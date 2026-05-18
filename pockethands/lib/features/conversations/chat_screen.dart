@@ -50,10 +50,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
+import '../../services/file_attachment_service.dart';
 import '../../services/image_attachment_service.dart';
 import '../settings/rules/rules_project_screen.dart';
 import 'event.dart';
 import 'events_service.dart';
+import 'file_upload_service.dart';
 import 'message_bubble.dart';
 import 'model_badge.dart';
 import 'pending_messages_service.dart';
@@ -613,6 +615,92 @@ class ComposerController extends StateNotifier<ComposerState> {
     state = state.copyWith(attachments: filtered);
   }
 
+  /// Pick a file via the system file picker, upload its bytes into
+  /// the conversation's sandbox, and stage the returned path as a
+  /// chip in the composer (PRD §7.4 + tracker line "+ button →
+  /// file picker → file uploaded to sandbox + path inserted as
+  /// chip"). Surfaces the entire flow as a single state-machine
+  /// step so the widget can show a spinner over the + button while
+  /// the upload is in flight.
+  ///
+  /// Returns the resulting [FileUploadResult] (or null when the
+  /// picker was cancelled / the controller was disposed mid-flight)
+  /// so widget tests can drive the failure paths deterministically.
+  /// No-op when an upload is already in flight (the + button is
+  /// disabled in that case, but we guard defensively).
+  Future<FileUploadResult?> pickAndUploadFile() async {
+    if (_disposed) return null;
+    if (state.isUploadingFile) return null;
+    final picker = _ref.read(fileAttachmentServiceProvider);
+    PickedFile? picked;
+    try {
+      picked = await picker.pickFile();
+    } on FileAttachmentException catch (e) {
+      if (_disposed) return null;
+      state = state.copyWith(lastError: e.message);
+      return null;
+    }
+    if (_disposed) return null;
+    if (picked == null) return null; // user cancelled
+    state = state.copyWith(isUploadingFile: true, clearError: true);
+
+    final cancel = CancelToken();
+    _inflight = cancel;
+    final service = _ref.read(fileUploadServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.upload(
+      baseUrl: baseUrl,
+      conversationId: conversationId,
+      file: picked,
+      cancelToken: cancel,
+    );
+    if (_disposed) return result;
+    _inflight = null;
+    switch (result) {
+      case FileUploadOk(:final sandboxPath, :final name):
+        state = state.copyWith(
+          isUploadingFile: false,
+          files: <UploadedFile>[
+            ...state.files,
+            UploadedFile(
+              sandboxPath: sandboxPath,
+              name: name,
+              sizeBytes: picked.sizeBytes,
+            ),
+          ],
+        );
+      case FileUploadUnauthorized():
+        state = state.copyWith(
+          isUploadingFile: false,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case FileUploadTooLarge(:final message):
+        state = state.copyWith(isUploadingFile: false, lastError: message);
+      case FileUploadNotSupported(:final message):
+        state = state.copyWith(isUploadingFile: false, lastError: message);
+      case FileUploadError(:final message):
+        state = state.copyWith(isUploadingFile: false, lastError: message);
+    }
+    return result;
+  }
+
+  /// Remove a previously-uploaded file chip by reference. Called
+  /// from the × on each chip. The bytes already live in the sandbox
+  /// — this is a client-side display remove only (mirrors the
+  /// pending-messages × behaviour). The agent never sees the path
+  /// once it's removed before send.
+  void removeUploadedFile(UploadedFile file) {
+    if (_disposed) return;
+    final current = state.files;
+    if (current.isEmpty) return;
+    final filtered = <UploadedFile>[
+      for (final f in current)
+        if (!identical(f, file)) f,
+    ];
+    if (filtered.length == current.length) return;
+    state = state.copyWith(files: filtered);
+  }
+
   /// POST the current text. Routes to one of two endpoints depending
   /// on the agent's current state (PRD §7.4: "if agent is idle, sends
   /// immediately; if agent is running, queues to pending-messages"):
@@ -639,10 +727,23 @@ class ComposerController extends StateNotifier<ComposerState> {
     if (_disposed) return null;
     final trimmed = state.text.trim();
     final attachments = state.attachments;
-    // Allow attachment-only sends (PRD §4.2 — `content` may be an
-    // image-only array). We still bail if both are empty.
-    if (trimmed.isEmpty && attachments.isEmpty) return null;
+    final files = state.files;
+    // Allow attachment-only or file-only sends (PRD §4.2 — `content`
+    // may be an image-only array; file paths are inlined as chips
+    // in the text part). We still bail if everything is empty.
+    if (trimmed.isEmpty && attachments.isEmpty && files.isEmpty) return null;
     if (state.isSending) return null;
+    if (state.isUploadingFile) return null;
+
+    // Compose the outgoing text by prepending one `📎 <path>` line
+    // per uploaded file (PRD §7.4 + tracker line "+ button → file
+    // picker → file uploaded to sandbox + path inserted as chip" —
+    // the chip is the composer's preview AND a literal text token
+    // in the message body so the agent's transcript records which
+    // file the user attached). The order is: file chips first,
+    // then a blank line, then the user's typed text. When no text
+    // was typed, the file-chip lines stand alone.
+    final outgoingText = composeOutgoingTextWithFiles(trimmed, files);
 
     final chatNotifier =
         _ref.read(chatEventsControllerProvider(conversationId).notifier);
@@ -659,15 +760,17 @@ class ComposerController extends StateNotifier<ComposerState> {
     // always go through /send-message — the pending-messages
     // endpoint (PRD §4.4) is documented as text-only and the
     // server's `ImageContent` plumbing lives on the send-message
-    // route. The + button is disabled while the agent is running
-    // (see Composer widget below) so we don't expect to hit the
+    // route. File chips (sandbox paths) are pure text and CAN go
+    // through pending-messages; we don't change routing for them.
+    // The + button is disabled while the agent is running (see
+    // Composer widget below) so we don't expect to hit the
     // "attachments + busy" combination from real users; this guard
     // is a defensive fall-through.
     final isBusy = chatState.agentStatus == AgentStatus.running;
     if (isBusy && attachments.isEmpty) {
-      return _enqueuePending(trimmed, chatNotifier, chatState);
+      return _enqueuePending(outgoingText, chatNotifier, chatState);
     }
-    return _sendImmediate(trimmed, attachments, chatNotifier);
+    return _sendImmediate(outgoingText, attachments, chatNotifier);
   }
 
   /// Immediate-send path. Same behaviour the composer has always
@@ -821,6 +924,64 @@ class ComposerController extends StateNotifier<ComposerState> {
   }
 }
 
+/// A file the user picked + uploaded into the sandbox via the +
+/// bottom sheet (PRD §7.4 + tracker line "+ button → file picker
+/// → file uploaded to sandbox + path inserted as chip").
+/// Immutable value type — once the upload completes we hold the
+/// sandbox path and the original filename for chip display.
+@immutable
+class UploadedFile {
+  const UploadedFile({
+    required this.sandboxPath,
+    required this.name,
+    required this.sizeBytes,
+  });
+
+  /// In-sandbox path returned by `/files/upload`. Inserted verbatim
+  /// into the outgoing message body so the agent sees the same path
+  /// when it `cat`s / `read`s the file from its workspace.
+  final String sandboxPath;
+
+  /// Original filename — used as the chip's primary label.
+  final String name;
+
+  /// Size of the upload — used as the chip subtitle so the user
+  /// can confirm they picked the right thing.
+  final int sizeBytes;
+}
+
+/// Build the outgoing message text by inlining one `📎 <path>`
+/// line per uploaded file ahead of the user's typed body. The
+/// 📎 prefix is a visual marker the agent can recognise in the
+/// transcript (and the same glyph the composer chip uses, so the
+/// rendered chat matches the composer preview).
+///
+/// Behaviour:
+///   - Empty files list → returns [typed] verbatim (no change).
+///   - Files present + non-empty text → `📎 <path1>\n📎 <path2>\n\n<typed>`.
+///   - Files present + empty text → `📎 <path1>\n📎 <path2>` (no
+///     trailing newline; we don't want to ship a stray "\n" the
+///     agent has to ignore).
+///
+/// Pulled out as a top-level pure function so unit tests can pin
+/// the formatting without spinning up a full Riverpod controller.
+String composeOutgoingTextWithFiles(
+  String typed,
+  List<UploadedFile> files,
+) {
+  if (files.isEmpty) return typed;
+  final buf = StringBuffer();
+  for (var i = 0; i < files.length; i++) {
+    buf.write('📎 ${files[i].sandboxPath}');
+    if (i < files.length - 1) buf.write('\n');
+  }
+  if (typed.isNotEmpty) {
+    buf.write('\n\n');
+    buf.write(typed);
+  }
+  return buf.toString();
+}
+
 @immutable
 class ComposerState {
   const ComposerState({
@@ -828,6 +989,8 @@ class ComposerState {
     this.isSending = false,
     this.lastError,
     this.attachments = const <PickedAttachment>[],
+    this.files = const <UploadedFile>[],
+    this.isUploadingFile = false,
   });
 
   /// Current text-field contents. Mirrors what the user has typed
@@ -850,11 +1013,29 @@ class ComposerState {
   /// alongside the typed text. Cleared on successful send.
   final List<PickedAttachment> attachments;
 
+  /// Sandbox-resident files staged by the + button's "File from
+  /// device" row (PRD §7.4 + tracker line "+ button → file picker
+  /// → file uploaded to sandbox + path inserted as chip"). Each
+  /// entry was already uploaded to the conversation's sandbox via
+  /// [FileUploadService]; on send, the entry's [UploadedFile.sandboxPath]
+  /// is appended to the outgoing message text as a chip
+  /// (`📎 path`) so the agent sees the path in the canonical
+  /// transcript. Cleared on successful send.
+  final List<UploadedFile> files;
+
+  /// True while a file upload is in flight. The + button shows a
+  /// spinner so the user can't double-tap a second upload while we
+  /// still have bytes on the wire.
+  final bool isUploadingFile;
+
   /// The send button is enabled when there's something to send
-  /// (typed text OR at least one staged image attachment) and we're
-  /// not already mid-flight.
+  /// (typed text OR at least one staged image attachment OR at
+  /// least one uploaded sandbox file) and we're not already mid-
+  /// flight (sending or uploading).
   bool get canSend =>
-      (text.trim().isNotEmpty || attachments.isNotEmpty) && !isSending;
+      (text.trim().isNotEmpty || attachments.isNotEmpty || files.isNotEmpty) &&
+      !isSending &&
+      !isUploadingFile;
 
   ComposerState copyWith({
     String? text,
@@ -862,15 +1043,25 @@ class ComposerState {
     String? lastError,
     bool clearError = false,
     List<PickedAttachment>? attachments,
+    List<UploadedFile>? files,
+    bool? isUploadingFile,
   }) {
     return ComposerState(
       text: text ?? this.text,
       isSending: isSending ?? this.isSending,
       lastError: clearError ? null : (lastError ?? this.lastError),
       attachments: attachments ?? this.attachments,
+      files: files ?? this.files,
+      isUploadingFile: isUploadingFile ?? this.isUploadingFile,
     );
   }
 }
+
+/// Discriminator returned by the + bottom sheet so the composer
+/// knows which downstream picker to invoke. Internal — never
+/// surfaces in widget tests directly; tests drive the sheet rows
+/// by their `ValueKey`s.
+enum _AttachSource { camera, gallery, file }
 
 /// Sticky composer at the bottom of the chat. Multi-line text field
 /// + send button. See file-header comment for scope.
@@ -916,15 +1107,16 @@ class _ComposerState extends ConsumerState<Composer> {
   }
 
   /// Open the + bottom sheet (PRD §7.4 "Composer: + button (left) →
-  /// bottom sheet: Photo from camera / Photo from library / …").
-  /// Today only the two image rows are wired — the file-picker /
-  /// clipboard / share-sheet siblings sit on separate tracker
-  /// lines. We split the picker call into two top-level handlers
-  /// so widget tests can drive each path independently (and so we
-  /// don't have to mock the sheet's `showModalBottomSheet` future).
+  /// bottom sheet: Photo from camera / Photo from library / File
+  /// from device / …"). Three rows wired today — camera, gallery,
+  /// and file. The clipboard / share-sheet siblings sit on
+  /// separate tracker lines. We split the picker call into typed
+  /// per-source handlers so widget tests can drive each path
+  /// independently (and so we don't have to mock the sheet's
+  /// `showModalBottomSheet` future).
   Future<void> _openAttachmentSheet() async {
     final scheme = Theme.of(context).colorScheme;
-    final source = await showModalBottomSheet<ImagePickerSource>(
+    final source = await showModalBottomSheet<_AttachSource>(
       context: context,
       builder: (sheetCtx) {
         return SafeArea(
@@ -936,14 +1128,23 @@ class _ComposerState extends ConsumerState<Composer> {
                 leading: Icon(Icons.photo_camera, color: scheme.primary),
                 title: const Text('Photo from camera'),
                 onTap: () =>
-                    Navigator.of(sheetCtx).pop(ImagePickerSource.camera),
+                    Navigator.of(sheetCtx).pop(_AttachSource.camera),
               ),
               ListTile(
                 key: const ValueKey('composer-attach-gallery'),
                 leading: Icon(Icons.photo_library, color: scheme.primary),
                 title: const Text('Photo from library'),
                 onTap: () =>
-                    Navigator.of(sheetCtx).pop(ImagePickerSource.gallery),
+                    Navigator.of(sheetCtx).pop(_AttachSource.gallery),
+              ),
+              ListTile(
+                key: const ValueKey('composer-attach-file'),
+                leading: Icon(Icons.attach_file, color: scheme.primary),
+                title: const Text('File from device'),
+                subtitle: const Text(
+                  'Uploaded to the sandbox, path inserted as a chip',
+                ),
+                onTap: () => Navigator.of(sheetCtx).pop(_AttachSource.file),
               ),
             ],
           ),
@@ -951,10 +1152,17 @@ class _ComposerState extends ConsumerState<Composer> {
       },
     );
     if (!mounted || source == null) return;
-    await _pickFrom(source);
+    switch (source) {
+      case _AttachSource.camera:
+        await _pickImageFrom(ImagePickerSource.camera);
+      case _AttachSource.gallery:
+        await _pickImageFrom(ImagePickerSource.gallery);
+      case _AttachSource.file:
+        await _pickAndUploadFile();
+    }
   }
 
-  Future<void> _pickFrom(ImagePickerSource source) async {
+  Future<void> _pickImageFrom(ImagePickerSource source) async {
     final service = ref.read(imageAttachmentServiceProvider);
     PickedAttachment? picked;
     try {
@@ -977,6 +1185,18 @@ class _ComposerState extends ConsumerState<Composer> {
     ref
         .read(composerControllerProvider(widget.conversationId).notifier)
         .addAttachment(picked);
+  }
+
+  /// Drive the file picker → upload → chip flow via the controller.
+  /// The controller surfaces failures via [ComposerState.lastError]
+  /// (rendered as a SnackBar by the existing post-frame callback)
+  /// and the chip preview row is rebuilt by Riverpod when the
+  /// upload completes. This widget-side method exists only so the
+  /// "+ → File from device" tap has a clean call-site.
+  Future<void> _pickAndUploadFile() async {
+    final notifier =
+        ref.read(composerControllerProvider(widget.conversationId).notifier);
+    await notifier.pickAndUploadFile();
   }
 
   @override
@@ -1014,6 +1234,19 @@ class _ComposerState extends ConsumerState<Composer> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (state.files.isNotEmpty)
+              _FilePreviewRow(
+                key: const ValueKey('composer-file-row'),
+                files: state.files,
+                onRemove: state.isSending
+                    ? null
+                    : (f) => ref
+                        .read(composerControllerProvider(
+                                widget.conversationId)
+                            .notifier)
+                        .removeUploadedFile(f),
+              ),
+            if (state.files.isNotEmpty) const SizedBox(height: 6),
             if (state.attachments.isNotEmpty)
               _AttachmentPreviewRow(
                 key: const ValueKey('composer-attachment-row'),
@@ -1038,13 +1271,24 @@ class _ComposerState extends ConsumerState<Composer> {
                 SizedBox(
                   width: 40,
                   height: 48,
-                  child: IconButton(
-                    key: const ValueKey('composer-attach-button'),
-                    tooltip: 'Attach image',
-                    icon: const Icon(Icons.add_circle_outline),
-                    onPressed:
-                        state.isSending ? null : _openAttachmentSheet,
-                  ),
+                  child: state.isUploadingFile
+                      ? const Center(
+                          child: SizedBox(
+                            key: ValueKey('composer-attach-uploading'),
+                            width: 20,
+                            height: 20,
+                            child:
+                                CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : IconButton(
+                          key: const ValueKey('composer-attach-button'),
+                          tooltip: 'Attach image or file',
+                          icon: const Icon(Icons.add_circle_outline),
+                          onPressed: state.isSending
+                              ? null
+                              : _openAttachmentSheet,
+                        ),
                 ),
                 Expanded(
                   child: TextField(
@@ -1176,6 +1420,115 @@ class _AttachmentPreviewRow extends StatelessWidget {
         },
       ),
     );
+  }
+}
+
+/// Horizontal scroll of file chips with an × button per item.
+/// Rendered above the image preview row when
+/// [ComposerState.files] is non-empty. Tracker line "+ button →
+/// file picker → file uploaded to sandbox + path inserted as
+/// chip".
+///
+/// Each chip shows the 📎 attach glyph, the filename (truncated
+/// with ellipsis if long), and the file size — enough for the
+/// user to confirm "yes, that's the file I want to send" without
+/// having to memorise the sandbox path. The full sandbox path is
+/// exposed via the tooltip so it's still inspectable if needed.
+class _FilePreviewRow extends StatelessWidget {
+  const _FilePreviewRow({
+    super.key,
+    required this.files,
+    required this.onRemove,
+  });
+
+  final List<UploadedFile> files;
+  final void Function(UploadedFile)? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return SizedBox(
+      height: 44,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: files.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final f = files[index];
+          return Tooltip(
+            message: f.sandboxPath,
+            child: Container(
+              key: ValueKey('composer-file-$index'),
+              constraints: const BoxConstraints(maxWidth: 260),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: scheme.outlineVariant),
+              ),
+              padding: const EdgeInsets.only(left: 10, right: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '📎',
+                    style: textTheme.bodyMedium,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          f.name,
+                          style: textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          _prettySize(f.sizeBytes),
+                          style: textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    key: ValueKey('composer-file-remove-$index'),
+                    tooltip: 'Remove file',
+                    icon: const Icon(Icons.close, size: 16),
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 32, minHeight: 32),
+                    onPressed: onRemove == null ? null : () => onRemove!(f),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Tiny duplicate of [PickedFile.prettySize] — we don't carry the
+  /// raw [PickedFile] into the chip (it would retain the bytes
+  /// after upload, which is wasteful), so we recompute from the
+  /// stored size. Kept private to the widget; if a third caller
+  /// emerges this can be hoisted.
+  static String _prettySize(int n) {
+    if (n < 1024) return '$n B';
+    if (n < 1024 * 1024) return '${(n / 1024).toStringAsFixed(0)} KB';
+    if (n < 1024 * 1024 * 1024) {
+      return '${(n / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(n / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
   }
 }
 

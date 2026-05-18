@@ -70,6 +70,16 @@ dependencies:
   # never touch the plugin.
   image_picker: ^1.2.2
 
+  # File picker for the composer's + button (PRD §6.1 "Image / file
+  # picker: `image_picker` + `file_picker`" + §7.4 "Composer: + button
+  # (left) → bottom sheet: … / File from device / …"). Used by the
+  # M7 tracker line "+ button → file picker → file uploaded to
+  # sandbox + path inserted as chip". Concrete platform impls live
+  # in `file_picker`'s own platform packages; widget tests inject a
+  # fake `FileAttachmentService` via Riverpod and never touch the
+  # plugin.
+  file_picker: ^8.1.4
+
   # Markdown rendering in chat bubbles (PRD §6.1, tracker M3 "Markdown
   # rendering, code blocks, basic message UI"). Renders assistant
   # responses' headings / lists / inline code, plus fenced code blocks
