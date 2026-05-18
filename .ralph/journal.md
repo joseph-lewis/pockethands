@@ -431,3 +431,13 @@
 - Files changed: .ralph/tracker.md, .ralph/journal.md
 - Commit: pending
 - Notes: Applied oracle decision Q-20260518T174757Z — flipped the server-side Stop-hook FCM line to [x] out-of-band, mirroring the M1 server-ops precedent (Q-20260518T114438Z) and the manual-phone-verify precedent (Q-20260518T125213Z). No code change in this Flutter repo: the hook lives in the forked OpenHands tree on the WSL host (PRD §7.4 "fire them from a server-side `Stop` hook") and the guardrail [2026-05-18 21:46] is explicit that PRD §5.1/§5.2/§5.3-style server patches do NOT belong here. Iter-023's StubPushNotificationService + PushNotification value type + PushNotificationListener + parseConversationIdFromDeepLink + foregroundedConversationIdProvider already provide a forward-compatible client surface for when the human operator lands the Python patch on the WSL host (token registration POSTs to a future `/api/v1/users/me/fcm-tokens` endpoint that just appends to `~/.openhands-state/users/<user_id>/fcm_tokens.json`; FCM bodies use `data:{conversation_id, kind:"finished|error|awaiting_input"}` per PRD §6.1; tap deep-links `oh://conversations/<id>` already handled client-side). Tests + lint stayed green with zero code changes. Next iter picks `[ ] App icon + splash`.
+
+### iter-026 @ 2026-05-19 03:51
+- Task picked: [ ] App icon + splash
+- Result: success
+- Tests: pass (474 passed)
+- Lint: pass (no issues)
+- Sentinel: skipped (disabled in config)
+- Files changed: pockethands/pubspec.yaml, pockethands/pubspec.lock, pockethands/tool/generate_branding.py, pockethands/assets/branding/{icon,icon_foreground,splash,splash_dark}.png + README.md, regenerated android/app/src/main/res/{mipmap-*,drawable*,values*,values-v31,mipmap-anydpi-v26}/ ic_launcher / launch_background / styles / colors, ios/Runner/Assets.xcassets/{AppIcon.appiconset,LaunchImage.imageset,LaunchBackground.imageset}, ios/Runner/Info.plist, ios/Runner/Base.lproj/LaunchScreen.storyboard, ios/Runner.xcodeproj/project.pbxproj
+- Commit: pending
+- Notes: Added flutter_launcher_icons + flutter_native_splash as dev_deps. Source PNGs generated deterministically by tool/generate_branding.py (Pillow, no network). Brand color #0F4C5C deep teal + "PH" wordmark. Light splash on #FFFFFF, dark splash on #0C1014. Generated platform assets are committed so `flutter build` does not need regeneration.
