@@ -31,7 +31,9 @@ import 'features/settings/llm_profiles/llm_profiles_screen.dart';
 import 'features/settings/mcp/mcp_global_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
 import 'features/settings/rules/rules_project_screen.dart';
+import 'features/settings/server/server_settings_screen.dart';
 import 'features/settings/system_prompt/system_prompt_screen.dart';
+import 'features/settings/theme/theme_controller.dart';
 import 'features/share_intake/share_intake_screen.dart';
 import 'services/background_polling.dart';
 import 'services/image_attachment_service.dart';
@@ -190,6 +192,17 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const McpGlobalScreen(),
       ),
       GoRoute(
+        // M8 tracker line: "Theme toggle (System / Light / Dark) in
+        // Settings → Server (see §7.8)" — PRD §7.7 navigation map
+        // line `/settings/server → ServerConfigScreen`. This is the
+        // ServerConfigScreen's first iter: only the Appearance row
+        // is filled in today; base URL, accounts list, etc. are
+        // future tracker items.
+        path: ServerSettingsScreen.routePath,
+        name: ServerSettingsScreen.routeName,
+        builder: (context, state) => const ServerSettingsScreen(),
+      ),
+      GoRoute(
         // M7 tracker line: "Share-sheet target for images (see §7.8)".
         // Routed to by the [ShareIntakeListener] (mounted under the
         // root MaterialApp) when the [shareIntakeServiceProvider]
@@ -306,6 +319,13 @@ class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(goRouterProvider);
+    // M8 tracker line: "Theme toggle (System / Light / Dark) in
+    // Settings → Server (see §7.8)". The provider seeds with
+    // [kDefaultThemeMode] (= dark) while the persisted value is
+    // loading from `shared_preferences` on cold start, preserving
+    // the PRD §6.1 "dark by default — this is a developer tool,
+    // not a wellness app" invariant across the first frame.
+    final themeMode = ref.watch(themeModeProvider);
     // M8 tracker line: "FCM integration for push when agent
     // finishes / errors / needs input". Mounting the listener
     // here (under the ProviderScope, above MaterialApp.router)
@@ -316,9 +336,7 @@ class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
     return PushNotificationListener(
       child: MaterialApp.router(
       title: 'PocketHands',
-      // Dark by default — this is a developer tool, not a wellness app
-      // (PRD §6.1). The light/system toggle is a later (M8) task.
-      themeMode: ThemeMode.dark,
+      themeMode: themeMode,
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),

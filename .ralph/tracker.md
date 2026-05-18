@@ -54,7 +54,7 @@
 - [x] FCM integration for push when agent finishes / errors / needs input
 - [x] Server-side: add a `Stop`-event hook in OpenHands that calls FCM (small patch)
 - [x] App icon + splash
-- [ ] Theme toggle (System / Light / Dark) in Settings → Server (see §7.8)
+- [x] Theme toggle (System / Light / Dark) in Settings → Server (see §7.8)
 - [ ] 4-step first-run onboarding wizard replacing bare ServerConfigScreen (see §7.8)
 - [ ] TestFlight / sideload build for personal install
 <!-- TASKS_END -->

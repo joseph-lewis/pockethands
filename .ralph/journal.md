@@ -441,3 +441,13 @@
 - Files changed: pockethands/pubspec.yaml, pockethands/pubspec.lock, pockethands/tool/generate_branding.py, pockethands/assets/branding/{icon,icon_foreground,splash,splash_dark}.png + README.md, regenerated android/app/src/main/res/{mipmap-*,drawable*,values*,values-v31,mipmap-anydpi-v26}/ ic_launcher / launch_background / styles / colors, ios/Runner/Assets.xcassets/{AppIcon.appiconset,LaunchImage.imageset,LaunchBackground.imageset}, ios/Runner/Info.plist, ios/Runner/Base.lproj/LaunchScreen.storyboard, ios/Runner.xcodeproj/project.pbxproj
 - Commit: pending
 - Notes: Added flutter_launcher_icons + flutter_native_splash as dev_deps. Source PNGs generated deterministically by tool/generate_branding.py (Pillow, no network). Brand color #0F4C5C deep teal + "PH" wordmark. Light splash on #FFFFFF, dark splash on #0C1014. Generated platform assets are committed so `flutter build` does not need regeneration.
+
+### iter-027 @ 2026-05-19 03:56
+- Task picked: [ ] Theme toggle (System / Light / Dark) in Settings → Server (see §7.8)
+- Result: success
+- Tests: pass (484 tests, +10 new in test/theme_toggle_test.dart)
+- Lint: pass (no issues)
+- Sentinel: skipped (disabled in .ralph/config.json — Python runner has no MCP)
+- Files changed: pockethands/pubspec.yaml, pockethands/pubspec.lock, pockethands/lib/app.dart, pockethands/lib/features/settings/theme/theme_controller.dart (new), pockethands/lib/features/settings/server/server_settings_screen.dart (new), pockethands/test/theme_toggle_test.dart (new)
+- Commit: pending
+- Notes: Added shared_preferences dep; `themeModeControllerProvider` AsyncNotifier with injectable [ThemeModeStore] (prefs in prod, fake in tests); ServerSettingsScreen at /settings/server with Appearance radio group; wired into MaterialApp.themeMode in app.dart while preserving "dark by default" §6.1 on cold start via `kDefaultThemeMode` fallback during loading. Highlight-theme swap (github/vs2015) deferred — depends on `flutter_highlight` which is not yet a dep.

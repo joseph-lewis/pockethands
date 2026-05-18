@@ -80,6 +80,13 @@ dependencies:
   # plugin.
   file_picker: ^8.1.4
 
+  # Light-weight on-device key-value store for non-secret preferences
+  # (PRD §7.8 "Theme toggle (M8) … Persist via `shared_preferences`").
+  # Use this ONLY for non-secret, non-sensitive settings (theme mode,
+  # ephemeral UI flags). Per-account JWTs and anything else identifying
+  # MUST continue to use `flutter_secure_storage` (see PRD §3.6).
+  shared_preferences: ^2.5.5
+
   # Markdown rendering in chat bubbles (PRD §6.1, tracker M3 "Markdown
   # rendering, code blocks, basic message UI"). Renders assistant
   # responses' headings / lists / inline code, plus fenced code blocks
