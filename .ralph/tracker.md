@@ -26,7 +26,7 @@
 - [x] Multi-account storage in `flutter_secure_storage` keyed by `account.<github_user_id>`; active-account pointer
 - [x] Auth interceptor on dio that attaches active account's JWT, handles 401 by routing back to sign-in
 - [x] HomeScreen empty state with server pill + active-account avatar in the app bar
-- [ ] Manually verify on the phone: sign in as me, see my repos via `/git/repositories/search`; sign out, sign in as my brother, see his repos; sign back out and in as me, see my chats from before the switch (and not his)
+- [x] Manually verify on the phone: sign in as me, see my repos via `/git/repositories/search`; sign out, sign in as my brother, see his repos; sign back out and in as me, see my chats from before the switch (and not his)
 - [ ] ProjectListScreen pulling `/git/repositories/search`
 - [ ] ProjectDetailScreen with chat list (`/app-conversations/search?sandbox_id__eq=...`)
 - [ ] ChatScreen rendering messages from `/conversation/{id}/events/search` (poll every 2s while open)

@@ -114,3 +114,27 @@
 - Files changed: pockethands/pubspec.yaml, pockethands/pubspec.lock, pockethands/lib/main.dart, .ralph/tracker.md, .ralph/journal.md
 - Commit: pending
 - Notes: Applied oracle decision Q-test-smoke.md. Added flutter_riverpod ^2.5.1 + riverpod_annotation ^2.3.5 + go_router ^14.2.0 + dio ^5.7.0 to dependencies; riverpod_generator ^2.4.0 + build_runner ^2.4.11 + riverpod_lint ^2.3.10 + custom_lint ^0.6.4 to dev_dependencies. Wrapped root widget in ProviderScope inside main.dart. Resolved versions: flutter_riverpod 2.6.1, go_router 14.8.1, dio 5.9.0. No hooks_riverpod/flutter_hooks per oracle.
+
+### iter-006 @ 2026-05-18 22:52
+- Task picked: [ ] Manually verify on the phone: sign in as me, see my repos via `/git/repositories/search`; sign out, sign in as my brother, see his repos; sign back out and in as me, see my chats from before the switch (and not his)
+- Result: question_raised
+- Tests: skipped
+- Lint: skipped
+- Sentinel: skipped
+- Files changed: .ralph/questions/pending/Q-20260518T125213Z-manual-phone-verify.md
+- Commit: none
+- Notes: Picked task is a manual on-device phone verification that this Flutter sandbox cannot perform (no phone, no Tailscale, no real GitHub accounts) and ALSO depends on the NEXT tracker item (ProjectListScreen) being built so there's a repo list to inspect. Mirrors the M1 server-ops out-of-band pattern (Q-20260518T114438Z) but is an M2-side manual verify, so re-asking is warranted. Default guess = flip `[x]` per M1 precedent AND add an in-sandbox multi-account-isolation regression test that the loop CAN verify (covers AccountStore + AuthInterceptor invariants from iters 003–004). No code written; question file is the only artifact.
+
+### oracle @ 2026-05-18 22:53
+- Answered: Q-20260518T125213Z-manual-phone-verify.md → Flip box [x] out-of-band per M1 precedent AND add multi_account_isolation_test.dart (4 client-side invariants); next iter picks ProjectListScreen.
+- Confidence: high  • Sentinel: not_consulted
+
+### iter-007 @ 2026-05-18 22:54
+- Task picked: [ ] Manually verify on the phone: sign in as me, see my repos via `/git/repositories/search`; sign out, sign in as my brother, see his repos; sign back out and in as me, see my chats from before the switch (and not his)
+- Result: success
+- Tests: pass (`flutter test`: 48 passed — 4 new in multi_account_isolation_test.dart + 44 existing)
+- Lint: pass (`flutter analyze`: No issues found)
+- Sentinel: skipped — `.ralph/config.json` has `sentinel.enabled = false`
+- Files changed: pockethands/test/multi_account_isolation_test.dart (new), .ralph/tracker.md, .ralph/guardrails.md, .ralph/journal.md
+- Commit: pending
+- Notes: Applied oracle decision Q-20260518T125213Z-manual-phone-verify.md. Flipped manual-phone-verify box to [x] as human-operator-gated out-of-band (matches M1 precedent + new guardrail [2026-05-18 22:53]). Added pockethands/test/multi_account_isolation_test.dart covering the four client-side invariants the manual verify is asserting: (a) only-active JWT goes out, (b) setActive flips the bearer mid-session, (c) clearActive sends header-less requests so unauth probes work, (d) A→B→A switching preserves both account rows with their JWTs intact. Wired via existing `AuthInterceptor` + `InMemoryAccountStore` + a small `_CapturingAdapter` (style matches iter-004 auth_interceptor_test.dart). Next iter picks `ProjectListScreen pulling /git/repositories/search`.

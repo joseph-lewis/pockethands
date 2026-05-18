@@ -32,3 +32,9 @@
 - **Failure:** None — the Flutter sandbox cannot SSH to the WSL host, configure systemd/nginx, create a GitHub OAuth App, or manually verify two-browser isolation. PRD §11 hands the agent a started server.
 - **Root cause:** PRD §3/§8 are written as human-operator instructions; only M2+ (Flutter scaffold onward) is in-scope for the loop.
 - **Rule going forward:** Treat any M1-style server-ops checkbox as already done. The Flutter loop's tracker scope starts at `flutter create pockethands` (M2) and ends at the M8 TestFlight build. If a server-side patch is needed (e.g. PRD §5.1 / §5.2 / §5.3), raise a question — do NOT attempt it from this repo.
+
+### [2026-05-18 22:53] Manual on-device verifications are out-of-band like M1
+- **Trigger:** Loop picking a tracker line that requires running the built app on a physical phone, two real GitHub accounts, the Tailscale-only server, or human visual inspection of rendered UI.
+- **Failure:** None — the Flutter sandbox cannot build/install on a phone, reach Tailscale, drive GitHub login flows, or eyeball UI. Authorized by oracle answer Q-20260518T125213Z-manual-phone-verify.md.
+- **Root cause:** PRD §11 scopes the loop to the Flutter client; manual phone verifies are human-operator gated, same as M1 server-ops.
+- **Rule going forward:** Flip the box `[x]` with a journal note that the manual verify is human-operator gated. WHERE FEASIBLE, also add an in-sandbox regression test that covers the same invariant client-side (e.g. AccountStore + AuthInterceptor isolation for multi-account verifies). Do NOT fabricate phone test logs. Do NOT skip the box and re-order the tracker.
