@@ -1,29 +1,32 @@
 // Root app widget — sets up theming and routing.
 //
-// Routing rules (PRD §7.8 + §9 "JWT expires after 30 days"):
+// Routing rules (PRD §7.1, §7.8 + §9 "JWT expires after 30 days"):
 //   - When no active account is present, every route except
 //     `/onboarding` redirects to `/onboarding` so the user lands in the
 //     wizard's "Sign in with GitHub" step.
+//   - Once an active account is present, `/onboarding` redirects to
+//     `/` (the HomeScreen). This is what carries the user out of the
+//     wizard after the OAuth flow completes.
 //   - The AuthInterceptor (see `core/api/auth_interceptor.dart`) flips
 //     the active-account pointer to "signed out" on any 401, then the
 //     `authControllerProvider` change triggers a re-evaluation of this
 //     redirect and the user is sent back to sign-in automatically —
 //     no widget needs to know about it.
-//
-// The post-sign-in landing screen (`HomeScreen` with the server pill
-// and avatar) is a later tracker task. For now we keep the user on
-// `/onboarding` even after a successful sign-in; the wizard's final
-// step shows a "signed in as <handle>" confirmation.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/auth/auth_controller.dart';
+import 'features/home/home_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 
 /// Path the auth redirect sends signed-out users to.
 const String kSignInRoute = '/onboarding';
+
+/// Path the auth redirect sends signed-in users to once onboarding is
+/// complete (PRD §7.1).
+const String kHomeRoute = '/';
 
 /// Top-level go_router instance. Provider-scoped so future iterations
 /// can override it in tests or swap initial routes based on auth state.
@@ -37,7 +40,7 @@ final goRouterProvider = Provider<GoRouter>((ref) {
   ref.onDispose(notifier.dispose);
 
   return GoRouter(
-    initialLocation: kSignInRoute,
+    initialLocation: kHomeRoute,
     refreshListenable: notifier,
     redirect: (context, state) {
       final auth = ref.read(authControllerProvider);
@@ -46,12 +49,23 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       if (auth.isLoading) return null;
       final account = auth.valueOrNull;
       final goingToSignIn = state.matchedLocation == kSignInRoute;
-      if (account == null && !goingToSignIn) {
-        return kSignInRoute;
+      if (account == null) {
+        // Signed out: every route except `/onboarding` funnels through
+        // the wizard's "Sign in with GitHub" step.
+        return goingToSignIn ? null : kSignInRoute;
       }
+      // Signed in: keep them off `/onboarding` so a finished sign-in
+      // immediately lands on the HomeScreen instead of the "signed in
+      // as @handle" confirmation page.
+      if (goingToSignIn) return kHomeRoute;
       return null;
     },
     routes: <RouteBase>[
+      GoRoute(
+        path: kHomeRoute,
+        name: 'home',
+        builder: (context, state) => const HomeScreen(),
+      ),
       GoRoute(
         path: kSignInRoute,
         name: 'onboarding',

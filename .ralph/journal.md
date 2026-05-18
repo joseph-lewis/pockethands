@@ -95,6 +95,16 @@
 - Commit: pending
 - Notes: New `AuthInterceptor` (Dio `Interceptor`): onRequest attaches `Authorization: Bearer <jwt>` from `accountStore.snapshot().activeAccount` (never overwrites an explicit per-request header; omits when no active account so unauthenticated probes like `/web-client/config` keep working); onError on 401 calls `accountStore.clearActive()` and fires an `onUnauthorized` callback. PRD §9: 401 keeps the account row (preserving chat history on the server keyed by userId) and only drops the active pointer. 403 (allow-list rejection per PRD §3.6) is explicitly NOT treated as sign-out — would otherwise loop the user. New `AuthController` (`AsyncNotifier<Account?>`) caches the active account for the router; `refresh()` after successful sign-in, `markSignedOut()` invoked by the interceptor's wired callback. New `authenticatedDioProvider` returns a Dio with the interceptor pre-attached for downstream feature clients. Router gained an auth-aware `redirect` + `refreshListenable` so any 401 (background or foreground) sends the user back to `/onboarding`. Onboarding controller now refreshes the auth cache after `upsert`.
 
+### iter-005 @ 2026-05-18 22:44
+- Task picked: [ ] HomeScreen empty state with server pill + active-account avatar in the app bar
+- Result: success
+- Tests: pass (`flutter test`: 44 passed — 13 new home_screen_test.dart + 31 existing; updated 1 wizard test to assert post-sign-in HomeScreen redirect)
+- Lint: pass (`flutter analyze`: No issues found)
+- Sentinel: skipped — `.ralph/config.json` has `sentinel.enabled = false`
+- Files changed: pockethands/lib/features/home/home_screen.dart (new), pockethands/lib/core/server/server_config.dart (new), pockethands/lib/app.dart, pockethands/lib/features/onboarding/onboarding_controller.dart, pockethands/test/home_screen_test.dart (new), pockethands/test/widget_test.dart, .ralph/tracker.md, .ralph/journal.md
+- Commit: pending
+- Notes: New `HomeScreen` mounted at `/`; app bar = "PocketHands" title + `ServerStatusPill` (Online/Offline/Checking dot driven by a 30s `Timer.periodic` polling `ApiClient.pingServer`, also re-probes on `serverConfigProvider` change) + `ActiveAccountAvatar` using `https://avatars.githubusercontent.com/u/<numeric_id>` derived from `account.userId` (strips `github:` prefix, rejects non-numeric ids; `onForegroundImageError` falls back to initials so flutter_test's HTTP-400 image stub doesn't fail the test). Empty-state body = chat-bubble icon + "No chats yet" + copy. New `serverConfigProvider` (Notifier<ServerConfig>) holds the active base URL; onboarding pushes the confirmed URL on sign-in. `kDefaultServerBaseUrl` canonicalized in `core/server/server_config.dart` and re-exported from `onboarding_controller.dart` to keep existing test imports stable. Router redirect: signed-out users on `/` → `/onboarding`; signed-in users on `/onboarding` → `/`. Future scope (project/chat lists, FAB, drawer, tap-pill → ServerConfigScreen) explicitly deferred — those are separate tracker items.
+
 ### iter-003 @ 2026-05-18 22:18
 - Task picked: [ ] Riverpod, go_router, dio set up
 - Result: success

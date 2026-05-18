@@ -116,7 +116,8 @@ void main() {
       expect(find.text('Sign in with GitHub'), findsWidgets);
     });
 
-    testWidgets('successful GitHub sign-in shows the signed-in confirmation',
+    testWidgets(
+        'successful GitHub sign-in routes to HomeScreen with avatar + pill',
         (tester) async {
       final store = InMemoryAccountStore();
       await tester.pumpWidget(_harness(
@@ -137,11 +138,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in with GitHub'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('octocat'), findsOneWidget);
-      // Done button becomes enabled once signed in.
-      final doneButton =
-          tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Done'));
-      expect(doneButton.onPressed, isNotNull);
+      // The router redirects /onboarding → / once signed in. HomeScreen
+      // shows the app title, the server status pill, the avatar, and
+      // the "no chats yet" empty state.
+      expect(find.text('PocketHands'), findsOneWidget);
+      expect(find.text('No chats yet'), findsOneWidget);
 
       // Account persistence: the JWT must have landed in the store
       // with the JWT-derived userId AND become the active account.

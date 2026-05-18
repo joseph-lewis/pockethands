@@ -15,10 +15,14 @@ import '../../core/auth/account.dart';
 import '../../core/auth/account_store.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/github_oauth_service.dart';
+import '../../core/server/server_config.dart'
+    show kDefaultServerBaseUrl, serverConfigProvider;
 
-/// Default base URL pre-filled into the wizard's step 2 input — points at
-/// our own deployment (PRD §3.4, §10).
-const kDefaultServerBaseUrl = 'https://oh.jeltechsolutions.com';
+// `kDefaultServerBaseUrl` is re-exported below so existing imports of
+// `onboarding_controller.dart` (notably the widget tests) keep working
+// without rewriting their imports. The canonical declaration lives in
+// `core/server/server_config.dart`.
+export '../../core/server/server_config.dart' show kDefaultServerBaseUrl;
 
 enum PingStatus { idle, probing, reachable, unreachable }
 
@@ -172,6 +176,10 @@ class OnboardingController extends Notifier<OnboardingState> {
           login: login,
         );
         await ref.read(accountStoreProvider).upsert(account);
+        // Promote the wizard-local base URL to the app-wide server
+        // config so the post-onboarding HomeScreen's status pill pings
+        // the URL the user just confirmed (PRD §7.1).
+        ref.read(serverConfigProvider.notifier).setBaseUrl(normalized);
         // Refresh the auth-state cache the router listens to so it
         // can move us off `/onboarding`. Done after `upsert` so the
         // controller reads the freshly-active row from storage.
