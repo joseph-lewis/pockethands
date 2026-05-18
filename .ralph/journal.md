@@ -287,3 +287,13 @@
 - Files changed: pockethands/lib/features/settings/system_prompt/settings_service.dart, pockethands/lib/features/settings/system_prompt/system_prompt_screen.dart, pockethands/lib/app.dart, pockethands/test/system_prompt_screen_test.dart, .ralph/tracker.md
 - Commit: (see git log)
 - Notes: Built client-side System prompt tab against existing `POST /api/v1/settings` (deep-merge `agent_settings_diff.global_system_prompt` per PRD §4.1+§5.1). Server-side §5.1 patch itself is server-ops (out-of-band per guardrails); client treats missing field as null for forward compat. Editor: monospace textarea, "leave blank to skip" subtitle, Save button enables on dirty, blur-debounced auto-save (1s) per PRD §7.7. Line-number gutter deferred (no first-class Flutter widget; documented in code).
+
+### iter-011 @ 2026-05-19 02:00
+- Task picked: [ ] Rules tab — Global side (after applying server patch §5.2)
+- Result: success
+- Tests: pass (`flutter test`: 294 passed — 17 new in `rules_global_screen_test.dart` covering UserSkillsService list/save/delete + screen list/empty/401/FAB-→-PUT/invalid-name-inline)
+- Lint: pass (`flutter analyze`: No issues found)
+- Sentinel: skipped — `.ralph/config.json` has `sentinel.enabled = false`
+- Files changed: pockethands/lib/features/settings/rules/user_skills_service.dart (new), pockethands/lib/features/settings/rules/rules_global_screen.dart (new), pockethands/lib/app.dart, pockethands/test/rules_global_screen_test.dart (new), .ralph/tracker.md, .ralph/journal.md
+- Commit: pending
+- Notes: PRD §5.2 + §7.7. Service hits `GET/PUT/DELETE /api/v1/user-skills/{name}` with `{content: "..."}` body on PUT; treats 404 as idempotent-OK on DELETE per spec. Screen lists rules alphabetically with trigger chips ("Always-on" subtitle when no triggers), markdown preview via flutter_markdown with show/hide toggle, fullscreen editor for create+edit, long-press confirm-delete dialog. Route mounted at `/settings/rules` so deep links survive when the future Project-side sibling adds a parent TabBar. Per-user isolation via authenticatedDioProvider (PRD §3.6).

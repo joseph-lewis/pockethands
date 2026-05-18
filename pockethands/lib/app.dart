@@ -26,6 +26,7 @@ import 'features/onboarding/onboarding_screen.dart';
 import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
+import 'features/settings/rules/rules_global_screen.dart';
 import 'features/settings/system_prompt/system_prompt_screen.dart';
 import 'services/background_polling.dart';
 
@@ -145,6 +146,16 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: SystemPromptScreen.routePath,
         name: SystemPromptScreen.routeName,
         builder: (context, state) => const SystemPromptScreen(),
+      ),
+      GoRoute(
+        // M6 tracker line: "Rules tab — Global side (after applying
+        // server patch §5.2)" — see PRD §7.7. Mounted standalone at
+        // `/settings/rules` for this iter; the project-side
+        // tracker item will turn this path into a parent with a
+        // TabBar (Global | Project) without breaking deep links.
+        path: RulesGlobalScreen.routePath,
+        name: RulesGlobalScreen.routeName,
+        builder: (context, state) => const RulesGlobalScreen(),
       ),
     ],
   );
