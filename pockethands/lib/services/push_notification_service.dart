@@ -1,0 +1,428 @@
+// PushNotificationService — abstraction over "receive a push when
+// the agent finishes / errors / needs input, tap to open the chat"
+// for the M8 push-notification flow (PRD §6.1 "Push notifications:
+// Firebase Cloud Messaging for 'your agent finished' toasts" + PRD
+// §6.3 "Deep links: `oh://conversations/<id>` from push
+// notifications opens the chat directly" + PRD §7.4 "FCM push
+// notifications are the real solution here — fire them from a
+// server-side `Stop` hook" + PRD §9 "Push notification fires for a
+// chat the user is already viewing | Suppress (the chat screen is
+// foregrounded, no need)" + tracker line "FCM integration for push
+// when agent finishes / errors / needs input").
+//
+// What this service does:
+//   - Exposes a tiny five-method interface (request-permission,
+//     get-device-token, incoming-messages stream, subscribe /
+//     unsubscribe-by-conversation-id, register-token-with-server).
+//     The composer / chat lifecycle never see Firebase types; they
+//     see [PushNotification] values + a `Stream<PushNotification>`.
+//   - Defines [PushNotification] as a value type with a `kind`
+//     enum (`finished` / `error` / `awaitingInput`) and the
+//     conversation id the agent is running in, so the router /
+//     deep-link layer can route by conversation id alone.
+//   - Defines [parseConversationIdFromDeepLink] so the deep-link
+//     path is exercisable in pure-Dart unit tests with no
+//     `go_router` / `platform_dispatcher` shimming required.
+//   - Defines [PushNotificationListener], a `ConsumerStatefulWidget`
+//     that subscribes to the service's `incomingMessages` stream
+//     at app root + routes to `oh://conversations/<id>` UNLESS the
+//     active foreground conversation matches (PRD §9
+//     suppress-when-foregrounded rule). The chat screen
+//     publishes the active foreground conversation id via
+//     [foregroundedConversationIdProvider].
+//
+// What this service does NOT do (deliberate scope cuts):
+//   - Add `firebase_core` / `firebase_messaging` to `pubspec.yaml`.
+//     The real Firebase plugins require a Firebase project +
+//     `google-services.json` (Android) + `GoogleService-Info.plist`
+//     (iOS) + an APNs cert provisioned via the Apple Developer
+//     portal. None of those can be created from the Ralph sandbox
+//     (iter-18 / iter-19 hit the same offline-pub-cache wall and
+//     shipped stub services; see those files' headers). This iter
+//     ships the full abstraction surface + the deep-link router
+//     hook + the foreground-suppression provider + the tests; a
+//     future iter on a Firebase-equipped host swaps
+//     [StubPushNotificationService] for
+//     `FirebasePushNotificationService` without touching call
+//     sites.
+//   - The server-side `Stop`-event hook in OpenHands that calls
+//     FCM. That's a separate tracker line ("Server-side: add a
+//     `Stop`-event hook in OpenHands that calls FCM (small
+//     patch)") and is M1-style server-ops out-of-band per the
+//     guardrails — the Flutter loop flips that box with a journal
+//     note when it reaches it.
+//   - Local notifications (`flutter_local_notifications`) for
+//     in-app banners. Today the OS surfaces FCM payloads as system
+//     notifications directly; an in-app heads-up banner UI is a
+//     polish item, not in the tracker.
+//   - Token rotation / refresh on JWT change. The service exposes
+//     a `registerDeviceTokenWithServer` method the auth-controller
+//     can call after each sign-in; the wiring of that into the
+//     auth flow is a follow-up tracker line ("Server-side: ... FCM
+//     (small patch)") because it depends on a server endpoint
+//     that doesn't exist yet.
+//
+// Why the abstraction (not inlining `FirebaseMessaging.instance`):
+//   - Identical to iter-15/17/18/19/22 — widget + unit tests run
+//     on a host with no Firebase SDK available, so the service is
+//     injected via Riverpod and the production impl is a stub.
+//     Tests pump an in-memory fake (a `StreamController` for
+//     `incomingMessages`, a record of `subscribeToConversation`
+//     calls, etc.) and exercise the FULL composer / router
+//     contract end-to-end with no platform plugins involved.
+
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../app.dart';
+
+/// Permission outcome for the OS-level "Allow push notifications?"
+/// prompt. Mirrors the iOS / Android / WebPush three-state model
+/// without binding to any specific plugin's enum.
+enum PushPermissionStatus {
+  /// User explicitly allowed push.
+  granted,
+
+  /// User explicitly denied push (or device policy denies).
+  denied,
+
+  /// Permission has never been asked yet — first-launch baseline.
+  notDetermined,
+}
+
+/// The kind of agent transition a push payload is announcing. PRD
+/// §6.1 lists "finished / errors / needs input" as the three
+/// events worth interrupting the user for.
+enum PushNotificationKind {
+  /// Agent transitioned to a stopped / done state with new
+  /// content. Mirrors the server's `Stop` hook (PRD §7.4) firing
+  /// after the agent settles.
+  finished,
+
+  /// Agent errored mid-run. Surface immediately so the user can
+  /// open the chat and re-issue / adjust.
+  error,
+
+  /// Agent paused awaiting user input (a confirm-yes-no, a
+  /// missing-credential, etc). The user MUST see this — without
+  /// the push the agent sits idle indefinitely.
+  awaitingInput,
+}
+
+/// Payload shape the service hands to the listener / router. All
+/// fields except `conversationId` and `kind` are optional — the
+/// title / body are surfaced by the OS notification UI; the app
+/// only routes by id.
+@immutable
+class PushNotification {
+  const PushNotification({
+    required this.conversationId,
+    required this.kind,
+    this.title,
+    this.body,
+  });
+
+  /// Conversation the agent is running in. Used both to route
+  /// (`oh://conversations/<id>`) and to check against
+  /// [foregroundedConversationIdProvider] for suppression.
+  final String conversationId;
+
+  /// Which transition this push is announcing.
+  final PushNotificationKind kind;
+
+  /// Optional human-readable title (e.g. "Agent finished").
+  final String? title;
+
+  /// Optional human-readable body (e.g. "5 files changed, ready
+  /// to review.").
+  final String? body;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PushNotification &&
+          other.conversationId == conversationId &&
+          other.kind == kind &&
+          other.title == title &&
+          other.body == body);
+
+  @override
+  int get hashCode => Object.hash(conversationId, kind, title, body);
+
+  @override
+  String toString() =>
+      'PushNotification(conversationId: $conversationId, kind: $kind, '
+      'title: $title, body: $body)';
+}
+
+/// Error wrapper so callers can surface a SnackBar / inline banner
+/// without having to catch `PlatformException` or
+/// `firebase_messaging`'s own error types. Mirrors the
+/// [PickedAttachment]-error wrappers from sibling services.
+class PushNotificationException implements Exception {
+  PushNotificationException(this.message);
+  final String message;
+  @override
+  String toString() => 'PushNotificationException: $message';
+}
+
+/// Public surface the app talks to. The [PushNotificationListener]
+/// mounted under [PocketHandsApp] is the only consumer of
+/// [incomingMessages]; the auth controller (future iter) calls
+/// [registerDeviceTokenWithServer] after each sign-in; the
+/// chat-events controller (future iter) calls
+/// [subscribeToConversation] when it starts a new chat.
+abstract class PushNotificationService {
+  /// Request permission to show push notifications. Idempotent —
+  /// callers can invoke at every app launch; the underlying plugin
+  /// will short-circuit if the user has already answered. Returns
+  /// the current status either way.
+  Future<PushPermissionStatus> requestPermission();
+
+  /// Read the FCM device token for this install, or null if the
+  /// plugin hasn't bootstrapped yet / permission was denied.
+  Future<String?> getDeviceToken();
+
+  /// Stream of decoded push payloads. Fires both when the app is
+  /// foregrounded (the OS hands the payload to the in-process
+  /// plugin) AND when the user taps a system notification while
+  /// the app was backgrounded (cold-start or warm-start, both
+  /// surface through this stream by the time the listener mounts).
+  Stream<PushNotification> get incomingMessages;
+
+  /// Subscribe this device to a per-conversation FCM topic so the
+  /// server-side `Stop` hook can fan out a push to every device
+  /// that's "interested" in this chat. PRD §7.4 names per-chat
+  /// topics implicitly via "your agent finished" — a global topic
+  /// is too noisy for a multi-conversation user.
+  Future<void> subscribeToConversation(String conversationId);
+
+  /// Mirror of [subscribeToConversation] — fire-and-forget on
+  /// chat archive / explicit unsubscribe.
+  Future<void> unsubscribeFromConversation(String conversationId);
+
+  /// POST the device token to the OpenHands server so the
+  /// server-side `Stop` hook knows which token to FCM-send to.
+  /// The endpoint is `/api/v1/push/device-tokens` (server-side
+  /// patch, future tracker line); this method ships the body
+  /// shape today so the wire-up is one swap-line when the
+  /// endpoint lands.
+  Future<void> registerDeviceTokenWithServer({
+    required Dio dio,
+    required String? jwt,
+  });
+}
+
+/// Production stub. Returns [PushPermissionStatus.notDetermined]
+/// from [requestPermission], null from [getDeviceToken], an empty
+/// broadcast stream from [incomingMessages], no-op
+/// subscribe / unsubscribe / register. See file header for why.
+@visibleForTesting
+class StubPushNotificationService implements PushNotificationService {
+  StubPushNotificationService();
+
+  // Broadcast so multiple listeners (none today, possibly the
+  // listener + a future settings-screen "test push" subscriber)
+  // don't fight over a single-subscription stream.
+  final StreamController<PushNotification> _controller =
+      StreamController<PushNotification>.broadcast();
+
+  @override
+  Future<PushPermissionStatus> requestPermission() async {
+    // Real impl path: `FirebaseMessaging.instance.requestPermission()`
+    // then translate `AuthorizationStatus.{authorized,provisional}`
+    // → granted, `.denied` → denied, `.notDetermined` →
+    // notDetermined. Until then we report "haven't asked" so the
+    // OS doesn't believe permission was decided one way or the
+    // other.
+    return PushPermissionStatus.notDetermined;
+  }
+
+  @override
+  Future<String?> getDeviceToken() async {
+    // Real impl path: `FirebaseMessaging.instance.getToken()`.
+    // Returns null until then so callers branch into "no FCM yet"
+    // without crashing.
+    return null;
+  }
+
+  @override
+  Stream<PushNotification> get incomingMessages => _controller.stream;
+
+  @override
+  Future<void> subscribeToConversation(String conversationId) async {
+    // Real impl path:
+    //   await FirebaseMessaging.instance
+    //       .subscribeToTopic('conversations.$conversationId');
+    // Today a no-op so callers don't crash.
+  }
+
+  @override
+  Future<void> unsubscribeFromConversation(String conversationId) async {
+    // Real impl path:
+    //   await FirebaseMessaging.instance
+    //       .unsubscribeFromTopic('conversations.$conversationId');
+    // Today a no-op so callers don't crash.
+  }
+
+  @override
+  Future<void> registerDeviceTokenWithServer({
+    required Dio dio,
+    required String? jwt,
+  }) async {
+    // Real impl path: POST `/api/v1/push/device-tokens` with the
+    // body shape below. Server endpoint is a future server-side
+    // tracker line ("Server-side: add a `Stop`-event hook ..."),
+    // so we don't actually fire the request today — but the
+    // body-shape decision is made here so the future swap is
+    // mechanical.
+    //
+    //   await dio.post('/api/v1/push/device-tokens',
+    //     options: Options(headers: jwt == null
+    //         ? null
+    //         : {'Authorization': 'Bearer $jwt'}),
+    //     data: {
+    //       'token': await getDeviceToken(),
+    //       'platform': Theme.of(context).platform.name,
+    //       // The server uses `app_install_id` to dedup tokens
+    //       // across re-installs of the same app on the same
+    //       // device-id; future-proofs token churn.
+    //       'app_install_id': await _installId(),
+    //     });
+  }
+
+  /// Test hook — push a fake payload through the stream so
+  /// integration tests can exercise the listener's full code
+  /// path without touching a real Firebase SDK.
+  @visibleForTesting
+  void emitForTest(PushNotification notification) {
+    _controller.add(notification);
+  }
+
+  /// Test hook — close the stream so listeners' onDone
+  /// branches can be verified.
+  @visibleForTesting
+  Future<void> closeForTest() => _controller.close();
+}
+
+/// Riverpod-injectable singleton — overridden by widget tests to
+/// inject a deterministic fake (same pattern as
+/// `shareIntakeServiceProvider` / `clipboardImageServiceProvider`).
+final pushNotificationServiceProvider = Provider<PushNotificationService>((
+  ref,
+) {
+  final service = StubPushNotificationService();
+  ref.onDispose(service.closeForTest);
+  return service;
+});
+
+/// Active foreground conversation id, or null when no chat screen
+/// is open. The `ChatScreen`'s `initState` / `dispose` set / clear
+/// this. The [PushNotificationListener] reads it before deciding
+/// whether to route to the chat (PRD §9 suppress-when-foregrounded
+/// rule).
+final foregroundedConversationIdProvider = StateProvider<String?>(
+  (ref) => null,
+);
+
+/// Mirror of `ChatScreen.routeName` kept here to avoid a cyclic
+/// import (chat_screen depends on this file's
+/// [foregroundedConversationIdProvider]; importing chat_screen
+/// back here just for the route name would form a pointless
+/// cycle). A guard test asserts the two strings stay in sync.
+const String kChatRouteName = 'chat';
+
+/// Parse a deep-link URI of the form `oh://conversations/<id>` into
+/// just the conversation id, or null when the URI doesn't match.
+/// Lives at top-level so it's exhaustively unit-testable without
+/// pulling in the listener or router infrastructure.
+String? parseConversationIdFromDeepLink(String raw) {
+  if (raw.trim().isEmpty) return null;
+  final Uri uri;
+  try {
+    uri = Uri.parse(raw.trim());
+  } on FormatException {
+    return null;
+  }
+  // The scheme is registered as `oh` (iter-2 onboarding wizard
+  // added `<intent-filter android:scheme="oh"/>` and
+  // `CFBundleURLSchemes:[oh]`). Anything else is foreign.
+  if (uri.scheme != 'oh') return null;
+  // Path-style: `oh://conversations/<id>`. `host` is
+  // `conversations`, `pathSegments` is `[<id>]`. Reject when id
+  // is missing or empty.
+  if (uri.host != 'conversations') return null;
+  if (uri.pathSegments.length != 1) return null;
+  final id = uri.pathSegments.single;
+  if (id.isEmpty) return null;
+  return id;
+}
+
+/// App-root listener for incoming push payloads. Mounted under
+/// [PocketHandsApp] so it's alive for the whole session. On each
+/// emit:
+///   1. If the payload's conversation matches
+///      [foregroundedConversationIdProvider], suppress (PRD §9).
+///   2. Otherwise `goRouterProvider.goNamed(ChatScreen.routeName, ...)`
+///      to open the chat.
+///
+/// The widget renders [child] unchanged; it's a pure side-effect
+/// host. Mount it once at the root of the app tree.
+class PushNotificationListener extends ConsumerStatefulWidget {
+  const PushNotificationListener({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<PushNotificationListener> createState() =>
+      _PushNotificationListenerState();
+}
+
+class _PushNotificationListenerState
+    extends ConsumerState<PushNotificationListener> {
+  StreamSubscription<PushNotification>? _sub;
+
+  @override
+  void initState() {
+    super.initState();
+    final service = ref.read(pushNotificationServiceProvider);
+    _sub = service.incomingMessages.listen(_onPush);
+  }
+
+  void _onPush(PushNotification push) {
+    if (!mounted) return;
+    final foregrounded = ref.read(foregroundedConversationIdProvider);
+    if (foregrounded == push.conversationId) {
+      // PRD §9: "Push notification fires for a chat the user is
+      // already viewing — Suppress (the chat screen is
+      // foregrounded, no need)." Drop the route so the user's
+      // current scroll position / composer text aren't churned.
+      return;
+    }
+    final router = ref.read(goRouterProvider);
+    // Route name kept as a string literal to break the cyclic
+    // import that would otherwise form (chat_screen imports this
+    // file for the foreground provider, and importing
+    // chat_screen back here for `ChatScreen.routeName` is a
+    // pointless circular hop). The route name is asserted by
+    // `chat_screen_routeName_matches_listener_constant_test` so
+    // a future rename can't silently drift.
+    router.goNamed(
+      kChatRouteName,
+      pathParameters: {'id': push.conversationId},
+    );
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _sub = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}

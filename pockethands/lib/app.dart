@@ -35,6 +35,7 @@ import 'features/settings/system_prompt/system_prompt_screen.dart';
 import 'features/share_intake/share_intake_screen.dart';
 import 'services/background_polling.dart';
 import 'services/image_attachment_service.dart';
+import 'services/push_notification_service.dart';
 import 'services/share_intake_service.dart';
 
 /// Path the auth redirect sends signed-out users to.
@@ -305,7 +306,15 @@ class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(goRouterProvider);
-    return MaterialApp.router(
+    // M8 tracker line: "FCM integration for push when agent
+    // finishes / errors / needs input". Mounting the listener
+    // here (under the ProviderScope, above MaterialApp.router)
+    // keeps it alive for the whole session; it's a pure side-
+    // effect host so wrapping MaterialApp.router with it doesn't
+    // affect the visual tree. See [PushNotificationListener] for
+    // the suppress-when-foregrounded contract.
+    return PushNotificationListener(
+      child: MaterialApp.router(
       title: 'PocketHands',
       // Dark by default — this is a developer tool, not a wellness app
       // (PRD §6.1). The light/system toggle is a later (M8) task.
@@ -323,6 +332,7 @@ class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
         ),
       ),
       routerConfig: router,
+      ),
     );
   }
 }

@@ -53,6 +53,7 @@ import '../../core/server/server_config.dart';
 import '../../services/clipboard_image_service.dart';
 import '../../services/file_attachment_service.dart';
 import '../../services/image_attachment_service.dart';
+import '../../services/push_notification_service.dart';
 import 'mic_button_controller.dart';
 import '../settings/rules/rules_project_screen.dart';
 import '../share_intake/share_intake_screen.dart';
@@ -375,7 +376,7 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
   }
 }
 
-class ChatScreen extends ConsumerWidget {
+class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({super.key, required this.conversationId});
 
   /// Conversation UUID — passed in via the route path parameter.
@@ -387,7 +388,65 @@ class ChatScreen extends ConsumerWidget {
   static const String routeName = 'chat';
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ChatScreen> createState() => _ChatScreenState();
+}
+
+class _ChatScreenState extends ConsumerState<ChatScreen> {
+  // Captured at first `didChangeDependencies` (when an `InheritedWidget`
+  // lookup is still valid) and reused in `dispose` (when it is not).
+  // Riverpod's `ConsumerStatefulElement` invalidates its `ref` before
+  // `State.dispose` runs, so we keep a direct container handle here
+  // to clear the foregrounded marker on teardown.
+  ProviderContainer? _container;
+
+  @override
+  void initState() {
+    super.initState();
+    // PRD §9: when a push notification fires for a chat the user
+    // is already viewing, suppress it. We publish the currently-
+    // foregrounded conversation id on a post-frame callback so
+    // the provider mutation doesn't happen inside `initState`
+    // (Riverpod forbids that — modifying a provider mid-build
+    // throws). The post-frame callback fires once the first
+    // build settles, which is in-time for any push that arrives
+    // after the screen is visible. See [PushNotificationListener].
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref
+          .read(foregroundedConversationIdProvider.notifier)
+          .state = widget.conversationId;
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Cache the container while the widget is still mounted so
+    // `dispose` can read from it without going through `ref`.
+    _container = ProviderScope.containerOf(context, listen: false);
+  }
+
+  @override
+  void dispose() {
+    // Clear the foregrounded pointer ONLY if it's still pointing
+    // at us — a fast push-routed nav (Chat A → Chat B) may have
+    // overwritten it in the meantime, and we don't want to clear
+    // someone else's marker.
+    final container = _container;
+    if (container != null) {
+      final notifier = container.read(
+        foregroundedConversationIdProvider.notifier,
+      );
+      if (notifier.state == widget.conversationId) {
+        notifier.state = null;
+      }
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final conversationId = widget.conversationId;
     final s = ref.watch(chatEventsControllerProvider(conversationId));
     return Scaffold(
       appBar: AppBar(
