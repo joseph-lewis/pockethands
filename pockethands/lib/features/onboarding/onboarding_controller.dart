@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/api_client.dart';
 import '../../core/auth/account.dart';
 import '../../core/auth/account_store.dart';
+import '../../core/auth/auth_controller.dart';
 import '../../core/auth/github_oauth_service.dart';
 
 /// Default base URL pre-filled into the wizard's step 2 input — points at
@@ -171,6 +172,10 @@ class OnboardingController extends Notifier<OnboardingState> {
           login: login,
         );
         await ref.read(accountStoreProvider).upsert(account);
+        // Refresh the auth-state cache the router listens to so it
+        // can move us off `/onboarding`. Done after `upsert` so the
+        // controller reads the freshly-active row from storage.
+        await ref.read(authControllerProvider.notifier).refresh();
         state = state.copyWith(
           signInStatus: SignInStatus.success,
           jwt: jwt,

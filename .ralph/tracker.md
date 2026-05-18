@@ -24,7 +24,7 @@
 - [x] `flutter_web_auth_2` + deep-link scheme `oh://` registered (iOS Info.plist, Android intent-filter)
 - [x] Onboarding wizard steps 1-3 (welcome → base URL → "Sign in with GitHub" OAuth flow per §7.8)
 - [x] Multi-account storage in `flutter_secure_storage` keyed by `account.<github_user_id>`; active-account pointer
-- [ ] Auth interceptor on dio that attaches active account's JWT, handles 401 by routing back to sign-in
+- [x] Auth interceptor on dio that attaches active account's JWT, handles 401 by routing back to sign-in
 - [ ] HomeScreen empty state with server pill + active-account avatar in the app bar
 - [ ] Manually verify on the phone: sign in as me, see my repos via `/git/repositories/search`; sign out, sign in as my brother, see his repos; sign back out and in as me, see my chats from before the switch (and not his)
 - [ ] ProjectListScreen pulling `/git/repositories/search`

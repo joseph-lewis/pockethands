@@ -8,6 +8,8 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'auth_interceptor.dart';
+
 /// Result of [ApiClient.pingServer].
 class PingResult {
   const PingResult({
@@ -121,3 +123,14 @@ class ApiClient {
 /// Riverpod-injectable singleton client. Provider-scoped so tests can
 /// override it with a mock.
 final apiClientProvider = Provider<ApiClient>((ref) => ApiClient());
+
+/// Authenticated `Dio` instance — the [AuthInterceptor] is pre-attached
+/// so every request automatically gets the active account's JWT, and
+/// 401 responses trigger a sign-out + router redirect. Downstream
+/// feature clients (chat, projects, settings) should `ref.watch` this
+/// rather than constructing their own `Dio`.
+final authenticatedDioProvider = Provider<Dio>((ref) {
+  final dio = Dio();
+  dio.interceptors.add(ref.watch(authInterceptorProvider));
+  return dio;
+});

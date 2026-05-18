@@ -85,6 +85,16 @@
 - Commit: pending
 - Notes: Added flutter_secure_storage ^9.2.2 (resolved 9.2.4). New `Account` value model + `JwtClaims.tryDecode` reads `sub`/`login` from the JWT payload (no signature verification — server is source of truth per PRD §5.3). New `AccountStore` interface with `SecureAccountStore` (FlutterSecureStorage-backed, EncryptedSharedPreferences on Android) and `InMemoryAccountStore` for tests. Storage layout: `account.<userId>` JSON blob, `active_account` pointer, `account_index` JSON list (handles `readAll` gaps on iOS Keychain). Wired `OnboardingController.signInWithGitHub` success path to decode the JWT, build an `Account` with `userId = sub` (canonical, immutable per PRD §3.6), upsert + set active. Server-returned `login` claim takes precedence over the `?login=...` query param (JWT is authoritative). Unreadable JWT → SignInStatus.error.
 
+### iter-004 @ 2026-05-18 22:39
+- Task picked: [ ] Auth interceptor on dio that attaches active account's JWT, handles 401 by routing back to sign-in
+- Result: success
+- Tests: pass (`flutter test`: 36 passed — 13 new auth_interceptor_test.dart + 23 existing)
+- Lint: pass (`flutter analyze`: No issues found)
+- Sentinel: skipped — `.ralph/config.json` has `sentinel.enabled = false`
+- Files changed: pockethands/lib/core/api/auth_interceptor.dart (new), pockethands/lib/core/api/api_client.dart, pockethands/lib/core/auth/auth_controller.dart (new), pockethands/lib/features/onboarding/onboarding_controller.dart, pockethands/lib/app.dart, pockethands/test/auth_interceptor_test.dart (new), .ralph/tracker.md, .ralph/journal.md
+- Commit: pending
+- Notes: New `AuthInterceptor` (Dio `Interceptor`): onRequest attaches `Authorization: Bearer <jwt>` from `accountStore.snapshot().activeAccount` (never overwrites an explicit per-request header; omits when no active account so unauthenticated probes like `/web-client/config` keep working); onError on 401 calls `accountStore.clearActive()` and fires an `onUnauthorized` callback. PRD §9: 401 keeps the account row (preserving chat history on the server keyed by userId) and only drops the active pointer. 403 (allow-list rejection per PRD §3.6) is explicitly NOT treated as sign-out — would otherwise loop the user. New `AuthController` (`AsyncNotifier<Account?>`) caches the active account for the router; `refresh()` after successful sign-in, `markSignedOut()` invoked by the interceptor's wired callback. New `authenticatedDioProvider` returns a Dio with the interceptor pre-attached for downstream feature clients. Router gained an auth-aware `redirect` + `refreshListenable` so any 401 (background or foreground) sends the user back to `/onboarding`. Onboarding controller now refreshes the auth cache after `upsert`.
+
 ### iter-003 @ 2026-05-18 22:18
 - Task picked: [ ] Riverpod, go_router, dio set up
 - Result: success
