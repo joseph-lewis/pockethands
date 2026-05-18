@@ -54,3 +54,13 @@
 - Files changed: pockethands/** (75 files, full Flutter scaffold), .ralph/tracker.md, .ralph/journal.md
 - Commit: pending
 - Notes: Ran `flutter create --org com.jeltechsolutions --project-name pockethands --platforms=ios,android --description "PocketHands - Flutter mobile client for self-hosted OpenHands" pockethands`. Flutter 3.41.4 / Dart 3.11.1. Default counter app + widget test scaffolded. Riverpod/go_router/dio deps deferred to next tracker task per oracle Q-test-smoke.
+
+### iter-003 @ 2026-05-18 22:18
+- Task picked: [ ] Riverpod, go_router, dio set up
+- Result: success
+- Tests: pass (`flutter test`: 1 passed — counter smoke test still green after wrapping in ProviderScope)
+- Lint: pass (`flutter analyze`: No issues found)
+- Sentinel: skipped — `.ralph/config.json` now has `sentinel.enabled = false` (loop driver set this between iter-002 and iter-003 with note "Ralph Python runner cannot call MCP tools. Tests+lint are the real guardrail."); pass-through per config
+- Files changed: pockethands/pubspec.yaml, pockethands/pubspec.lock, pockethands/lib/main.dart, .ralph/tracker.md, .ralph/journal.md
+- Commit: pending
+- Notes: Applied oracle decision Q-test-smoke.md. Added flutter_riverpod ^2.5.1 + riverpod_annotation ^2.3.5 + go_router ^14.2.0 + dio ^5.7.0 to dependencies; riverpod_generator ^2.4.0 + build_runner ^2.4.11 + riverpod_lint ^2.3.10 + custom_lint ^0.6.4 to dev_dependencies. Wrapped root widget in ProviderScope inside main.dart. Resolved versions: flutter_riverpod 2.6.1, go_router 14.8.1, dio 5.9.0. No hooks_riverpod/flutter_hooks per oracle.

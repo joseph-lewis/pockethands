@@ -20,7 +20,7 @@
 - [x] Reach `https://oh.jeltechsolutions.com` from the phone over Tailscale, sign in via GitHub OAuth, run a chat
 <!-- M1 (tasks 1–11) completed out-of-band by human operator on the WSL host; authorized by oracle answer Q-20260518T114438Z-server-ops-tasks.md. The Flutter loop begins at M2. -->
 - [x] `flutter create pockethands`
-- [ ] Riverpod, go_router, dio set up
+- [x] Riverpod, go_router, dio set up
 - [ ] `flutter_web_auth_2` + deep-link scheme `oh://` registered (iOS Info.plist, Android intent-filter)
 - [ ] Onboarding wizard steps 1-3 (welcome → base URL → "Sign in with GitHub" OAuth flow per §7.8)
 - [ ] Multi-account storage in `flutter_secure_storage` keyed by `account.<github_user_id>`; active-account pointer

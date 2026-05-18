@@ -35,6 +35,18 @@ dependencies:
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
 
+  # State management (Riverpod 2, annotations + code-gen flavour).
+  # Decided per oracle Q-test-smoke: use `flutter_riverpod` (NOT
+  # `hooks_riverpod`) — fewer concepts, hooks can be added later if needed.
+  flutter_riverpod: ^2.5.1
+  riverpod_annotation: ^2.3.5
+
+  # Routing.
+  go_router: ^14.2.0
+
+  # HTTP client for the OpenHands REST API.
+  dio: ^5.7.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -45,6 +57,12 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+
+  # Riverpod code-gen toolchain (paired with `riverpod_annotation` above).
+  riverpod_generator: ^2.4.0
+  build_runner: ^2.4.11
+  riverpod_lint: ^2.3.10
+  custom_lint: ^0.6.4
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

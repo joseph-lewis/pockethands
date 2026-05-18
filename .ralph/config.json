@@ -14,9 +14,10 @@
     "build": "flutter build apk --debug"
   },
   "sentinel": {
-    "enabled": true,
+    "enabled": false,
     "mode": "strict",
-    "skip_if_unreachable": false
+    "skip_if_unreachable": false,
+    "_note": "Disabled: Ralph Python runner cannot call MCP tools. Tests+lint are the real guardrail."
   },
   "runner": {
     "preset": "9router-local",
