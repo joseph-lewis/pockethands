@@ -20,12 +20,22 @@
 //     with the server event): sibling M4 line.
 //   - Pending-messages queue when the agent is busy
 //     (`POST /conversations/{id}/pending-messages`): M5.
-//   - Image / file content parts: M7.
+//   - File content parts (sandbox upload + path chip): sibling M7
+//     tracker line ("+ button → file picker → file uploaded …").
+//
+// Image content parts (added in the M7 image-picker tracker line):
+//   - Each [PickedAttachment] is appended after the text part as
+//     `{type:"image", image_url:"data:<mime>;base64,…"}` per PRD
+//     §4.2 send-message body shape. The text part is omitted from
+//     the array entirely when the user only attached images (i.e.
+//     no typed text), so the agent isn't sent a stray empty
+//     `text:""` part.
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import '../../services/image_attachment_service.dart';
 
 /// Outcome of [SendMessageService.send]. Mirrors the typed-result
 /// pattern used by the other services in this codebase.
@@ -76,6 +86,7 @@ class SendMessageService {
     required String baseUrl,
     required String conversationId,
     required String text,
+    List<PickedAttachment> attachments = const <PickedAttachment>[],
     CancelToken? cancelToken,
   }) async {
     final normalized = ApiClient.normalizeBaseUrl(baseUrl);
@@ -87,15 +98,26 @@ class SendMessageService {
       return const SendMessageError('Conversation id is empty.');
     }
     final body = text.trim();
-    if (body.isEmpty) {
+    if (body.isEmpty && attachments.isEmpty) {
       return const SendMessageError('Message is empty.');
     }
     final url = '$normalized/api/v1/app-conversations/$id/send-message';
+    // Build the multipart `content` array per PRD §4.2:
+    //   [{type:"text", text:"…"}, {type:"image", image_url:"…"}].
+    // The text part is only included when the user actually typed
+    // something — an attachment-only message ships with an
+    // image-only content array. That matches how OpenAI's vision
+    // API + LiteLLM treat the request.
+    final parts = <Map<String, Object>>[];
+    if (body.isNotEmpty) {
+      parts.add({'type': 'text', 'text': body});
+    }
+    for (final att in attachments) {
+      parts.add({'type': 'image', 'image_url': att.toDataUrl()});
+    }
     final payload = <String, Object>{
       'role': 'user',
-      'content': <Map<String, Object>>[
-        {'type': 'text', 'text': body},
-      ],
+      'content': parts,
       'run': true,
     };
     try {

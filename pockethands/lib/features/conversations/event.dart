@@ -53,6 +53,7 @@ class ConversationEvent {
     this.timestamp,
     this.role,
     this.text,
+    this.imageUrls = const <String>[],
     this.agentState,
     this.isOptimistic = false,
   });
@@ -75,6 +76,7 @@ class ConversationEvent {
   factory ConversationEvent.optimisticUserMessage({
     required String id,
     required String text,
+    List<String> imageUrls = const <String>[],
     DateTime? timestamp,
   }) {
     return ConversationEvent(
@@ -82,6 +84,7 @@ class ConversationEvent {
       kind: ConversationEventKind.message,
       role: MessageRole.user,
       text: text,
+      imageUrls: imageUrls,
       timestamp: timestamp,
       isOptimistic: true,
     );
@@ -107,6 +110,15 @@ class ConversationEvent {
   /// content part. May be empty for a message that's only an image.
   final String? text;
 
+  /// For `message` events: every `type=image` content part's
+  /// `image_url` value, in document order (PRD §4.2 send-message
+  /// body shape). Empty for non-message events and for plain text
+  /// messages. URLs are either HTTPS strings or
+  /// `data:image/...;base64,...` data-URLs (the format the composer
+  /// sends for picked images, M7 tracker line "+ button → image
+  /// picker → image inline in chat").
+  final List<String> imageUrls;
+
   /// For `agent_state_change` events: the new state (raw server
   /// string, lower-cased). Read by the chat screen's status pill in
   /// the next tracker iteration.
@@ -122,13 +134,17 @@ class ConversationEvent {
   final bool isOptimistic;
 
   /// Returns true when this event has something worth showing in the
-  /// message list. Today that's a `message` event with non-empty
-  /// text. Action / observation / agent-state / metrics events drive
-  /// status UI later but aren't rendered as bubbles in this iter.
-  bool get isRenderableMessage =>
-      kind == ConversationEventKind.message &&
-      text != null &&
-      text!.trim().isNotEmpty;
+  /// message list. A `message` event is renderable if it has either
+  /// non-empty text OR at least one image attachment (PRD §4.2 — a
+  /// content array can be `[{type:"image", image_url:"…"}]` with no
+  /// text part). Action / observation / agent-state / metrics
+  /// events drive status UI elsewhere and aren't rendered as bubbles.
+  bool get isRenderableMessage {
+    if (kind != ConversationEventKind.message) return false;
+    if (text != null && text!.trim().isNotEmpty) return true;
+    if (imageUrls.isNotEmpty) return true;
+    return false;
+  }
 
   /// Decode a single event row. Returns `null` when the row is missing
   /// its canonical identifier — we'd rather drop a malformed row than
@@ -146,10 +162,13 @@ class ConversationEvent {
     );
     MessageRole? role;
     String? text;
+    var imageUrls = const <String>[];
     String? agentState;
     if (kind == ConversationEventKind.message) {
       role = _roleFromJson(raw['role'] ?? raw['source']);
-      text = _extractText(raw['content'] ?? raw['text'] ?? raw['message']);
+      final content = raw['content'] ?? raw['text'] ?? raw['message'];
+      text = _extractText(content);
+      imageUrls = _extractImageUrls(content);
     } else if (kind == ConversationEventKind.agentStateChange) {
       final s = raw['agent_state'] ?? raw['state'] ?? raw['new_state'];
       if (s is String && s.isNotEmpty) agentState = s.toLowerCase();
@@ -160,6 +179,7 @@ class ConversationEvent {
       timestamp: timestamp,
       role: role,
       text: text,
+      imageUrls: imageUrls,
       agentState: agentState,
     );
   }
@@ -228,8 +248,10 @@ class ConversationEvent {
   ///   - a bare string (legacy / simple events), or
   ///   - the OpenHands `content` array of parts where each part is a
   ///     `{type:"text", text:"..."}` or `{type:"image", ...}` map
-  ///     (PRD §7.4). Image parts are ignored at this layer; the
-  ///     attachments tracker line (M7) will surface them.
+  ///     (PRD §7.4 / §4.2). Image parts are not concatenated into
+  ///     the text — they are surfaced separately via
+  ///     [_extractImageUrls] and held on
+  ///     [ConversationEvent.imageUrls].
   static String? _extractText(Object? raw) {
     if (raw == null) return null;
     if (raw is String) return raw;
@@ -251,6 +273,38 @@ class ConversationEvent {
         }
       }
       return buf.isEmpty ? null : buf.toString();
+    }
+    return null;
+  }
+
+  /// Pull every `{type:"image", image_url:"..."}` part out of the
+  /// `content` array (PRD §4.2 send-message body). Accepts the URL
+  /// from either an `image_url` (OpenAI vision style — what our
+  /// composer writes), an `image` (some server echoes flatten the
+  /// field name), or a nested `{image_url:{url:"..."}}` (OpenAI's
+  /// own object form, which LiteLLM may pass through). Returns an
+  /// empty list when there are no image parts; never throws.
+  static List<String> _extractImageUrls(Object? raw) {
+    if (raw is! List) return const <String>[];
+    final out = <String>[];
+    for (final part in raw) {
+      if (part is! Map) continue;
+      final type = part['type'];
+      if (type != 'image' && type != 'image_url') continue;
+      final url = _flattenImageUrl(
+        part['image_url'] ?? part['image'] ?? part['url'],
+      );
+      if (url != null && url.isNotEmpty) out.add(url);
+    }
+    return out.isEmpty ? const <String>[] : List<String>.unmodifiable(out);
+  }
+
+  static String? _flattenImageUrl(Object? raw) {
+    if (raw is String) return raw.trim().isEmpty ? null : raw.trim();
+    if (raw is Map) {
+      // OpenAI shape: { "url": "...", "detail": "low" }.
+      final url = raw['url'];
+      if (url is String && url.trim().isNotEmpty) return url.trim();
     }
     return null;
   }
@@ -284,12 +338,30 @@ class ConversationEvent {
       other.timestamp == timestamp &&
       other.role == role &&
       other.text == text &&
+      _listEquals(other.imageUrls, imageUrls) &&
       other.agentState == agentState &&
       other.isOptimistic == isOptimistic;
 
   @override
-  int get hashCode =>
-      Object.hash(id, kind, timestamp, role, text, agentState, isOptimistic);
+  int get hashCode => Object.hash(
+        id,
+        kind,
+        timestamp,
+        role,
+        text,
+        Object.hashAll(imageUrls),
+        agentState,
+        isOptimistic,
+      );
+
+  static bool _listEquals(List<String> a, List<String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
 
   @override
   String toString() =>

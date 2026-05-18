@@ -34,6 +34,9 @@
 //   - Keeps the next tracker line ("Composer with plain text send")
 //     free to extend the screen without touching message rendering.
 
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 
@@ -63,6 +66,35 @@ class MessageBubble extends StatelessWidget {
             : scheme.surfaceContainer;
     final textColor = isUser ? scheme.onPrimaryContainer : scheme.onSurface;
 
+    // Build the bubble's stacked content: image attachments first
+    // (PRD §6.1 / §7.4 — "Image attachments inline"), then the
+    // Markdown text body. Either half may be absent: an
+    // attachment-only message has empty text; a plain-text reply
+    // has no images. The renderer never emits an empty SizedBox
+    // because [ConversationEvent.isRenderableMessage] gates the
+    // caller.
+    final hasText = (event.text ?? '').trim().isNotEmpty;
+    final hasImages = event.imageUrls.isNotEmpty;
+    final children = <Widget>[
+      if (hasImages)
+        _MessageImages(
+          key: ValueKey('message-images-${event.id}'),
+          imageUrls: event.imageUrls,
+        ),
+      if (hasImages && hasText) const SizedBox(height: 6),
+      // Always render the Markdown body even for an empty string —
+      // [_MarkdownBody] substitutes a single space so the renderer
+      // doesn't crash. But we only ADD it to the column when the
+      // event actually carries some text or carries no images
+      // (otherwise an image-only bubble would have a needless
+      // padding-only row underneath the picture).
+      if (hasText || !hasImages)
+        _MarkdownBody(
+          text: event.text ?? '',
+          textColor: textColor,
+        ),
+    ];
+
     final bubble = Align(
       alignment: alignment,
       child: ConstrainedBox(
@@ -75,9 +107,10 @@ class MessageBubble extends StatelessWidget {
             color: bubbleColor,
             borderRadius: BorderRadius.circular(12),
           ),
-          child: _MarkdownBody(
-            text: event.text ?? '',
-            textColor: textColor,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: children,
           ),
         ),
       ),
@@ -176,5 +209,125 @@ class _MarkdownBody extends StatelessWidget {
       fitContent: true,
       styleSheet: style,
     );
+  }
+}
+
+/// Inline image renderer for a message's `imageUrls` (PRD §6.1
+/// "Image attachments inline"). Handles both:
+///   - `data:image/...;base64,...` URLs — used by the composer for
+///     locally-picked images (M7 "+ button → image picker → image
+///     inline in chat"). Decoded inline via [Image.memory] so no
+///     network round-trip is required.
+///   - `https://...` URLs — used when the server echoes a hosted
+///     image. Rendered via [Image.network] with a small loading /
+///     error placeholder so a broken link doesn't take down the
+///     bubble.
+///
+/// Multi-image messages stack vertically with a tight gap, each
+/// capped at 240 logical pixels tall so a 4k camera roll photo
+/// doesn't blow out the bubble. The user can long-press to view the
+/// raw data if they want; full-screen image view + pinch-to-zoom is
+/// a future polish iter, not in scope for this tracker line.
+class _MessageImages extends StatelessWidget {
+  const _MessageImages({super.key, required this.imageUrls});
+
+  final List<String> imageUrls;
+
+  static const double _maxHeight = 240;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final children = <Widget>[];
+    for (var i = 0; i < imageUrls.length; i++) {
+      final url = imageUrls[i];
+      children.add(
+        ClipRRect(
+          key: ValueKey('message-image-$i'),
+          borderRadius: BorderRadius.circular(8),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: _maxHeight),
+            child: _buildImage(url, scheme),
+          ),
+        ),
+      );
+      if (i + 1 < imageUrls.length) {
+        children.add(const SizedBox(height: 4));
+      }
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: children,
+    );
+  }
+
+  Widget _buildImage(String url, ColorScheme scheme) {
+    final bytes = _decodeDataUrl(url);
+    if (bytes != null) {
+      return Image.memory(
+        bytes,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (context, error, stack) => _errorTile(scheme),
+      );
+    }
+    // Otherwise assume HTTPS / HTTP. flutter_test runs offline so
+    // network fetches fail; the [errorBuilder] keeps the bubble
+    // intact and the user sees the placeholder.
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      return Image.network(
+        url,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (context, error, stack) => _errorTile(scheme),
+        loadingBuilder: (context, child, progress) {
+          if (progress == null) return child;
+          return _loadingTile(scheme);
+        },
+      );
+    }
+    // Unknown scheme — render the placeholder rather than crash.
+    return _errorTile(scheme);
+  }
+
+  Widget _loadingTile(ColorScheme scheme) {
+    return Container(
+      height: 96,
+      alignment: Alignment.center,
+      color: scheme.surfaceContainerHigh,
+      child: const SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      ),
+    );
+  }
+
+  Widget _errorTile(ColorScheme scheme) {
+    return Container(
+      height: 96,
+      alignment: Alignment.center,
+      color: scheme.surfaceContainerHigh,
+      child: Icon(Icons.broken_image_outlined, color: scheme.onSurfaceVariant),
+    );
+  }
+
+  /// Decode the base64 payload of a `data:image/<type>;base64,<...>`
+  /// URL into bytes. Returns null when the URL is not a data-URL or
+  /// the payload is malformed — the caller falls back to
+  /// [Image.network].
+  static Uint8List? _decodeDataUrl(String url) {
+    if (!url.startsWith('data:')) return null;
+    final commaIdx = url.indexOf(',');
+    if (commaIdx <= 0) return null;
+    final meta = url.substring(5, commaIdx);
+    if (!meta.contains('base64')) return null;
+    final payload = url.substring(commaIdx + 1);
+    try {
+      return base64Decode(payload);
+    } catch (_) {
+      return null;
+    }
   }
 }

@@ -50,6 +50,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
+import '../../services/image_attachment_service.dart';
 import '../settings/rules/rules_project_screen.dart';
 import 'event.dart';
 import 'events_service.dart';
@@ -116,11 +117,15 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
   /// The next successful events poll calls [_reconcileOptimistic]
   /// which drops any optimistic row whose trimmed text matches a
   /// real server `kind=message` / `role=user` event.
-  String addOptimisticUserMessage(String text) {
+  String addOptimisticUserMessage(
+    String text, {
+    List<String> imageUrls = const <String>[],
+  }) {
     final id = 'optimistic-$conversationId-${_optimisticSeq++}';
     final event = ConversationEvent.optimisticUserMessage(
       id: id,
       text: text,
+      imageUrls: imageUrls,
       timestamp: DateTime.now(),
     );
     state = state.copyWith(
@@ -578,6 +583,36 @@ class ComposerController extends StateNotifier<ComposerState> {
     state = state.copyWith(text: text);
   }
 
+  /// Add a picked image to the composer's attachment list. Wired
+  /// from the + bottom sheet's "Photo from camera" / "Photo from
+  /// library" actions (PRD §7.4, tracker line "+ button → image
+  /// picker → image inline in chat (uses `ImageContent` part)").
+  /// Caller resolves the bytes via [ImageAttachmentService]; this
+  /// method just commits them to local state. The composer's image
+  /// preview row picks them up on the next rebuild.
+  void addAttachment(PickedAttachment attachment) {
+    if (_disposed) return;
+    state = state.copyWith(
+      attachments: <PickedAttachment>[...state.attachments, attachment],
+    );
+  }
+
+  /// Remove a previously-attached image by reference. Called from
+  /// the × button on each preview thumbnail. No-op when the
+  /// attachment is no longer present (defensive — the user could
+  /// double-tap the × on a slow build).
+  void removeAttachment(PickedAttachment attachment) {
+    if (_disposed) return;
+    final current = state.attachments;
+    if (current.isEmpty) return;
+    final filtered = <PickedAttachment>[
+      for (final a in current)
+        if (!identical(a, attachment)) a,
+    ];
+    if (filtered.length == current.length) return;
+    state = state.copyWith(attachments: filtered);
+  }
+
   /// POST the current text. Routes to one of two endpoints depending
   /// on the agent's current state (PRD §7.4: "if agent is idle, sends
   /// immediately; if agent is running, queues to pending-messages"):
@@ -603,7 +638,10 @@ class ComposerController extends StateNotifier<ComposerState> {
   Future<SendOutcome?> send() async {
     if (_disposed) return null;
     final trimmed = state.text.trim();
-    if (trimmed.isEmpty) return null;
+    final attachments = state.attachments;
+    // Allow attachment-only sends (PRD §4.2 — `content` may be an
+    // image-only array). We still bail if both are empty.
+    if (trimmed.isEmpty && attachments.isEmpty) return null;
     if (state.isSending) return null;
 
     final chatNotifier =
@@ -616,17 +654,30 @@ class ComposerController extends StateNotifier<ComposerState> {
     // goes through the regular send-message path. We deliberately
     // use the LIVE `AgentStatus` value from ChatEventsState so a
     // status_change event that lands between polls is honoured.
+    //
+    // Exception: if the user has attached one or more images we
+    // always go through /send-message — the pending-messages
+    // endpoint (PRD §4.4) is documented as text-only and the
+    // server's `ImageContent` plumbing lives on the send-message
+    // route. The + button is disabled while the agent is running
+    // (see Composer widget below) so we don't expect to hit the
+    // "attachments + busy" combination from real users; this guard
+    // is a defensive fall-through.
     final isBusy = chatState.agentStatus == AgentStatus.running;
-    if (isBusy) {
+    if (isBusy && attachments.isEmpty) {
       return _enqueuePending(trimmed, chatNotifier, chatState);
     }
-    return _sendImmediate(trimmed, chatNotifier);
+    return _sendImmediate(trimmed, attachments, chatNotifier);
   }
 
   /// Immediate-send path. Same behaviour the composer has always
-  /// had — POST `/send-message` with an optimistic bubble.
+  /// had — POST `/send-message` with an optimistic bubble. The
+  /// [attachments] list is forwarded verbatim and rendered into the
+  /// optimistic bubble so the user sees their attached image(s)
+  /// before the server echoes the canonical message event.
   Future<SendOutcome?> _sendImmediate(
     String trimmed,
+    List<PickedAttachment> attachments,
     ChatEventsController chatNotifier,
   ) async {
     final cancel = CancelToken();
@@ -635,8 +686,15 @@ class ComposerController extends StateNotifier<ComposerState> {
 
     // Insert the optimistic bubble BEFORE awaiting the POST so it
     // renders on the very next frame — "appears instantly" half of
-    // the optimistic-UI tracker line.
-    final optimisticId = chatNotifier.addOptimisticUserMessage(trimmed);
+    // the optimistic-UI tracker line. Carries the same data URLs we
+    // are about to send so the bubble shows the picked image
+    // immediately.
+    final optimisticId = chatNotifier.addOptimisticUserMessage(
+      trimmed,
+      imageUrls: <String>[
+        for (final a in attachments) a.toDataUrl(),
+      ],
+    );
 
     final service = _ref.read(sendMessageServiceProvider);
     final baseUrl = _ref.read(serverConfigProvider).baseUrl;
@@ -644,6 +702,7 @@ class ComposerController extends StateNotifier<ComposerState> {
       baseUrl: baseUrl,
       conversationId: conversationId,
       text: trimmed,
+      attachments: attachments,
       cancelToken: cancel,
     );
 
@@ -768,6 +827,7 @@ class ComposerState {
     this.text = '',
     this.isSending = false,
     this.lastError,
+    this.attachments = const <PickedAttachment>[],
   });
 
   /// Current text-field contents. Mirrors what the user has typed
@@ -782,20 +842,32 @@ class ComposerState {
   /// Surfaced once via SnackBar, then cleared by [ComposerController.clearError].
   final String? lastError;
 
-  /// The send button is enabled when there's something to send and
-  /// we're not already mid-flight.
-  bool get canSend => text.trim().isNotEmpty && !isSending;
+  /// Image attachments staged by the + button (PRD §6.1 / §7.4 +
+  /// tracker line "+ button → image picker → image inline in
+  /// chat"). Each entry is included on the next /send-message POST
+  /// as an `{type:"image", image_url:"data:…;base64,…"}` content
+  /// part (PRD §4.2) and rendered into the optimistic bubble
+  /// alongside the typed text. Cleared on successful send.
+  final List<PickedAttachment> attachments;
+
+  /// The send button is enabled when there's something to send
+  /// (typed text OR at least one staged image attachment) and we're
+  /// not already mid-flight.
+  bool get canSend =>
+      (text.trim().isNotEmpty || attachments.isNotEmpty) && !isSending;
 
   ComposerState copyWith({
     String? text,
     bool? isSending,
     String? lastError,
     bool clearError = false,
+    List<PickedAttachment>? attachments,
   }) {
     return ComposerState(
       text: text ?? this.text,
       isSending: isSending ?? this.isSending,
       lastError: clearError ? null : (lastError ?? this.lastError),
+      attachments: attachments ?? this.attachments,
     );
   }
 }
@@ -843,6 +915,70 @@ class _ComposerState extends ConsumerState<Composer> {
     }
   }
 
+  /// Open the + bottom sheet (PRD §7.4 "Composer: + button (left) →
+  /// bottom sheet: Photo from camera / Photo from library / …").
+  /// Today only the two image rows are wired — the file-picker /
+  /// clipboard / share-sheet siblings sit on separate tracker
+  /// lines. We split the picker call into two top-level handlers
+  /// so widget tests can drive each path independently (and so we
+  /// don't have to mock the sheet's `showModalBottomSheet` future).
+  Future<void> _openAttachmentSheet() async {
+    final scheme = Theme.of(context).colorScheme;
+    final source = await showModalBottomSheet<ImagePickerSource>(
+      context: context,
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                key: const ValueKey('composer-attach-camera'),
+                leading: Icon(Icons.photo_camera, color: scheme.primary),
+                title: const Text('Photo from camera'),
+                onTap: () =>
+                    Navigator.of(sheetCtx).pop(ImagePickerSource.camera),
+              ),
+              ListTile(
+                key: const ValueKey('composer-attach-gallery'),
+                leading: Icon(Icons.photo_library, color: scheme.primary),
+                title: const Text('Photo from library'),
+                onTap: () =>
+                    Navigator.of(sheetCtx).pop(ImagePickerSource.gallery),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (!mounted || source == null) return;
+    await _pickFrom(source);
+  }
+
+  Future<void> _pickFrom(ImagePickerSource source) async {
+    final service = ref.read(imageAttachmentServiceProvider);
+    PickedAttachment? picked;
+    try {
+      switch (source) {
+        case ImagePickerSource.camera:
+          picked = await service.pickFromCamera();
+          break;
+        case ImagePickerSource.gallery:
+          picked = await service.pickFromGallery();
+          break;
+      }
+    } on ImageAttachmentException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
+    if (!mounted || picked == null) return;
+    ref
+        .read(composerControllerProvider(widget.conversationId).notifier)
+        .addAttachment(picked);
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(composerControllerProvider(widget.conversationId));
@@ -874,54 +1010,170 @@ class _ComposerState extends ConsumerState<Composer> {
           12,
           8 + MediaQuery.of(context).viewInsets.bottom,
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: TextField(
-                key: const ValueKey('composer-text-field'),
-                controller: _textController,
-                focusNode: _focusNode,
-                minLines: 1,
-                maxLines: 5,
-                textInputAction: TextInputAction.newline,
-                enabled: !state.isSending,
-                decoration: const InputDecoration(
-                  hintText: 'Message',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                  contentPadding:
-                      EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                ),
-                onChanged: (v) => ref
-                    .read(composerControllerProvider(widget.conversationId)
-                        .notifier)
-                    .updateText(v),
+            if (state.attachments.isNotEmpty)
+              _AttachmentPreviewRow(
+                key: const ValueKey('composer-attachment-row'),
+                attachments: state.attachments,
+                onRemove: state.isSending
+                    ? null
+                    : (a) => ref
+                        .read(composerControllerProvider(
+                                widget.conversationId)
+                            .notifier)
+                        .removeAttachment(a),
               ),
-            ),
-            const SizedBox(width: 8),
-            // Send button — fixed footprint regardless of state so the
-            // composer doesn't jump when a send is in flight.
-            SizedBox(
-              width: 48,
-              height: 48,
-              child: state.isSending
-                  ? const Center(
-                      child: SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    )
-                  : IconButton(
-                      key: const ValueKey('composer-send-button'),
-                      tooltip: 'Send',
-                      icon: const Icon(Icons.send),
-                      onPressed: state.canSend ? _send : null,
+            if (state.attachments.isNotEmpty) const SizedBox(height: 6),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                // + button — opens the image-source bottom sheet.
+                // Disabled while a send is in flight so an in-flight
+                // POST can't get fresh attachments yanked from under
+                // it. (PRD §7.4 "Composer: + button (left) → bottom
+                // sheet …".)
+                SizedBox(
+                  width: 40,
+                  height: 48,
+                  child: IconButton(
+                    key: const ValueKey('composer-attach-button'),
+                    tooltip: 'Attach image',
+                    icon: const Icon(Icons.add_circle_outline),
+                    onPressed:
+                        state.isSending ? null : _openAttachmentSheet,
+                  ),
+                ),
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('composer-text-field'),
+                    controller: _textController,
+                    focusNode: _focusNode,
+                    minLines: 1,
+                    maxLines: 5,
+                    textInputAction: TextInputAction.newline,
+                    enabled: !state.isSending,
+                    decoration: const InputDecoration(
+                      hintText: 'Message',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
                     ),
+                    onChanged: (v) => ref
+                        .read(composerControllerProvider(
+                                widget.conversationId)
+                            .notifier)
+                        .updateText(v),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                // Send button — fixed footprint regardless of state
+                // so the composer doesn't jump when a send is in
+                // flight.
+                SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: state.isSending
+                      ? const Center(
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child:
+                                CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : IconButton(
+                          key: const ValueKey('composer-send-button'),
+                          tooltip: 'Send',
+                          icon: const Icon(Icons.send),
+                          onPressed: state.canSend ? _send : null,
+                        ),
+                ),
+              ],
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Horizontal scroll of attached-image thumbnails with an × button
+/// per item. Rendered directly above the text-field row when
+/// [ComposerState.attachments] is non-empty. Tracker line "+
+/// button → image picker → image inline in chat". Sibling
+/// file-picker / clipboard-paste tracker lines will share this row
+/// (file chips render alongside image thumbs in a later iter).
+class _AttachmentPreviewRow extends StatelessWidget {
+  const _AttachmentPreviewRow({
+    super.key,
+    required this.attachments,
+    required this.onRemove,
+  });
+
+  final List<PickedAttachment> attachments;
+  final void Function(PickedAttachment)? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: 72,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: attachments.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
+        itemBuilder: (context, index) {
+          final att = attachments[index];
+          return Stack(
+            key: ValueKey('composer-attachment-$index'),
+            clipBehavior: Clip.none,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  width: 72,
+                  height: 72,
+                  color: scheme.surfaceContainerHigh,
+                  child: Image.memory(
+                    att.bytes,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    errorBuilder: (context, error, stack) => Icon(
+                      Icons.broken_image_outlined,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: -6,
+                right: -6,
+                child: Material(
+                  color: scheme.surface,
+                  shape: const CircleBorder(),
+                  elevation: 2,
+                  child: InkWell(
+                    key: ValueKey('composer-attachment-remove-$index'),
+                    customBorder: const CircleBorder(),
+                    onTap: onRemove == null ? null : () => onRemove!(att),
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: Icon(
+                        Icons.close,
+                        size: 16,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
