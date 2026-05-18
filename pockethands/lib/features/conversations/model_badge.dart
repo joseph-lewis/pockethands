@@ -7,7 +7,9 @@
 //     - **Model badge** (tap to swap profile mid-conversation —
 //       bottom sheet of saved profiles)
 //     - Overflow menu: Pause sandbox, Resume sandbox, Export
-//       trajectory, Delete  (out of scope this iteration)
+//       trajectory, Delete  (Pause/Resume live in
+//       chat_screen.dart's `ChatOverflowMenu`; Export + Delete are
+//       still deferred to later tracker work)
 //
 // Behaviour:
 //   - The badge is a small `ActionChip` showing the currently-bound

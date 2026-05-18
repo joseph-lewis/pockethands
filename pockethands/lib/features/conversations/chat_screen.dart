@@ -54,6 +54,7 @@ import 'events_service.dart';
 import 'message_bubble.dart';
 import 'model_badge.dart';
 import 'pending_messages_service.dart';
+import 'sandbox_actions_service.dart';
 import 'send_message_service.dart';
 import 'status_pill.dart';
 
@@ -383,10 +384,15 @@ class ChatScreen extends ConsumerWidget {
         // PRD §7.4: app-bar model badge — tap → bottom sheet of
         // saved profiles → `switch_profile`. Hidden when the
         // session is unauthorized (no point letting the user try
-        // to swap a model with a dead JWT).
+        // to swap a model with a dead JWT). The overflow menu
+        // (Pause / Resume sandbox per PRD §4.5 + §7.4) follows
+        // the same rule — no point letting the user fire actions
+        // that will 401 immediately.
         actions: [
           if (!s.unauthorized)
             ModelBadge(conversationId: conversationId),
+          if (!s.unauthorized)
+            ChatOverflowMenu(conversationId: conversationId),
         ],
       ),
       // Stacked column: message list (scrollable) on top, sticky
@@ -1155,6 +1161,274 @@ class _ChatUnauthorized extends StatelessWidget {
         ),
       ],
     );
+  }
+}
+
+// =====================================================================
+//                       OVERFLOW MENU (Pause / Resume)
+// =====================================================================
+//
+// Tracker line: "Pause/Resume sandbox actions in overflow menu"
+// (PRD §4.5 + §7.4).
+//
+// PRD §7.4 spec:
+//   "Overflow menu: Pause sandbox, Resume sandbox, Export
+//    trajectory, Delete"
+//
+// This iteration ships the Pause + Resume pair. Export trajectory and
+// Delete are explicit scope cuts — they'll come along with the
+// sandbox-cleanup / export tracker work.
+//
+// Behaviour:
+//   - Renders as the standard Material 3 PopupMenuButton (three dots)
+//     on the right of the chat app bar, after the ModelBadge.
+//   - Two menu items: "Pause sandbox" and "Resume sandbox". Both are
+//     visible at all times — the PRD §4.5 cadence is "pause when a
+//     chat is idle 15+ minutes, resume on next message" so the user
+//     can want either at any moment regardless of the locally-known
+//     status, and we don't have a reliable client-side `paused?`
+//     signal (status_change events use `paused` as a coarse string
+//     that we don't always observe). We surface a 409 from the
+//     server as a friendly SnackBar instead.
+//   - On tap, the menu item:
+//       1. Resolves the conversation's sandbox id via
+//          `GET /app-conversations?ids=<id>` (PRD §4.2).
+//       2. POSTs `/sandboxes/{sandbox_id}/<verb>` (PRD §4.5).
+//       3. Surfaces success / failure as a SnackBar. Errors are
+//          terse and actionable ("Sandbox not found — start a new
+//          chat?" etc.).
+//   - The two actions can't overlap with each other or themselves
+//     — a per-menu lock disables both items while one is in flight.
+
+final chatOverflowControllerProvider = AutoDisposeStateNotifierProvider
+    .family<ChatOverflowController, ChatOverflowState, String>(
+        (ref, conversationId) {
+  return ChatOverflowController(ref: ref, conversationId: conversationId);
+});
+
+/// Coarse action the controller is currently performing — null when
+/// idle. Surfaced to the widget so it can disable both menu items
+/// at once and (optionally) show a tiny indicator next to the
+/// in-flight verb.
+enum ChatOverflowAction { pause, resume }
+
+@immutable
+class ChatOverflowState {
+  const ChatOverflowState({this.inflight, this.lastError});
+
+  /// Non-null while a pause or resume action is in flight. Drives
+  /// the menu's "disabled while busy" state.
+  final ChatOverflowAction? inflight;
+
+  /// Most recent error from the controller (network / 5xx / etc.).
+  /// Surfaced to the user via a SnackBar then cleared.
+  final String? lastError;
+
+  bool get isBusy => inflight != null;
+
+  ChatOverflowState copyWith({
+    ChatOverflowAction? inflight,
+    bool clearInflight = false,
+    String? lastError,
+    bool clearError = false,
+  }) {
+    return ChatOverflowState(
+      inflight: clearInflight ? null : (inflight ?? this.inflight),
+      lastError: clearError ? null : (lastError ?? this.lastError),
+    );
+  }
+}
+
+/// Outcome of [ChatOverflowController.pause] / [resume]. Surfaced
+/// from the controller so the widget can drive the SnackBar without
+/// re-implementing the verbose switch over the underlying service
+/// result types.
+@immutable
+class ChatOverflowOutcome {
+  const ChatOverflowOutcome({
+    required this.success,
+    required this.message,
+  });
+
+  /// True when the requested action succeeded end-to-end (lookup +
+  /// pause/resume both 2xx).
+  final bool success;
+
+  /// Human-readable text suitable for a SnackBar. Always populated.
+  final String message;
+}
+
+class ChatOverflowController extends StateNotifier<ChatOverflowState> {
+  ChatOverflowController({
+    required Ref ref,
+    required this.conversationId,
+  })  : _ref = ref,
+        super(const ChatOverflowState());
+
+  final Ref _ref;
+  final String conversationId;
+
+  CancelToken? _inflight;
+  bool _disposed = false;
+
+  Future<ChatOverflowOutcome?> pause() => _run(ChatOverflowAction.pause);
+  Future<ChatOverflowOutcome?> resume() => _run(ChatOverflowAction.resume);
+
+  Future<ChatOverflowOutcome?> _run(ChatOverflowAction verb) async {
+    if (_disposed) return null;
+    if (state.isBusy) return null;
+    final cancel = CancelToken();
+    _inflight = cancel;
+    state = state.copyWith(inflight: verb, clearError: true);
+
+    final service = _ref.read(sandboxActionsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+
+    // Step 1: resolve conversation -> sandbox id.
+    final lookup = await service.lookupSandboxId(
+      baseUrl: baseUrl,
+      conversationId: conversationId,
+      cancelToken: cancel,
+    );
+    if (_disposed) return null;
+    switch (lookup) {
+      case LookupSandboxIdUnauthorized():
+        state = state.copyWith(
+          clearInflight: true,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+        return const ChatOverflowOutcome(
+          success: false,
+          message: 'Your session expired. Please sign in again.',
+        );
+      case LookupSandboxIdNotFound(:final message):
+        state = state.copyWith(clearInflight: true, lastError: message);
+        return ChatOverflowOutcome(success: false, message: message);
+      case LookupSandboxIdMissing(:final message):
+        state = state.copyWith(clearInflight: true, lastError: message);
+        return ChatOverflowOutcome(success: false, message: message);
+      case LookupSandboxIdError(:final message):
+        state = state.copyWith(clearInflight: true, lastError: message);
+        return ChatOverflowOutcome(success: false, message: message);
+      case LookupSandboxIdOk(:final sandboxId):
+        // Step 2: pause or resume.
+        final action = verb == ChatOverflowAction.pause
+            ? await service.pause(
+                baseUrl: baseUrl,
+                sandboxId: sandboxId,
+                cancelToken: cancel,
+              )
+            : await service.resume(
+                baseUrl: baseUrl,
+                sandboxId: sandboxId,
+                cancelToken: cancel,
+              );
+        if (_disposed) return null;
+        _inflight = null;
+        switch (action) {
+          case SandboxActionOk():
+            state = state.copyWith(clearInflight: true);
+            final word = verb == ChatOverflowAction.pause
+                ? 'Sandbox paused.'
+                : 'Sandbox resumed.';
+            return ChatOverflowOutcome(success: true, message: word);
+          case SandboxActionUnauthorized():
+            const msg = 'Your session expired. Please sign in again.';
+            state = state.copyWith(clearInflight: true, lastError: msg);
+            return const ChatOverflowOutcome(success: false, message: msg);
+          case SandboxActionNotFound(:final message):
+            state = state.copyWith(clearInflight: true, lastError: message);
+            return ChatOverflowOutcome(success: false, message: message);
+          case SandboxActionConflict(:final message):
+            state = state.copyWith(clearInflight: true, lastError: message);
+            return ChatOverflowOutcome(success: false, message: message);
+          case SandboxActionError(:final message):
+            state = state.copyWith(clearInflight: true, lastError: message);
+            return ChatOverflowOutcome(success: false, message: message);
+        }
+    }
+  }
+
+  void clearError() {
+    if (state.lastError == null) return;
+    state = state.copyWith(clearError: true);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _inflight?.cancel();
+    _inflight = null;
+    super.dispose();
+  }
+}
+
+/// AppBar overflow action — the three-dot menu. Sized + keyed for
+/// stable widget-test targeting.
+class ChatOverflowMenu extends ConsumerWidget {
+  const ChatOverflowMenu({super.key, required this.conversationId});
+
+  final String conversationId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(chatOverflowControllerProvider(conversationId));
+    return PopupMenuButton<ChatOverflowAction>(
+      key: const ValueKey('chat-overflow-menu'),
+      tooltip: 'More actions',
+      enabled: !s.isBusy,
+      icon: s.isBusy
+          ? const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.more_vert),
+      onSelected: (action) => _runAction(context, ref, action),
+      itemBuilder: (context) => const <PopupMenuEntry<ChatOverflowAction>>[
+        PopupMenuItem<ChatOverflowAction>(
+          key: ValueKey('chat-overflow-pause'),
+          value: ChatOverflowAction.pause,
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.pause_circle_outline),
+            title: Text('Pause sandbox'),
+          ),
+        ),
+        PopupMenuItem<ChatOverflowAction>(
+          key: ValueKey('chat-overflow-resume'),
+          value: ChatOverflowAction.resume,
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.play_circle_outline),
+            title: Text('Resume sandbox'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _runAction(
+    BuildContext context,
+    WidgetRef ref,
+    ChatOverflowAction action,
+  ) async {
+    final notifier =
+        ref.read(chatOverflowControllerProvider(conversationId).notifier);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final outcome = action == ChatOverflowAction.pause
+        ? await notifier.pause()
+        : await notifier.resume();
+    if (!context.mounted) return;
+    if (outcome == null) return; // controller was busy / disposed
+    messenger?.hideCurrentSnackBar();
+    messenger?.showSnackBar(SnackBar(content: Text(outcome.message)));
+    // The controller already cleared its inflight flag; explicitly
+    // clear the lingering `lastError` so we don't re-trigger a
+    // future SnackBar on an unrelated state rebuild.
+    notifier.clearError();
   }
 }
 

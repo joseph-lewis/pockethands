@@ -257,3 +257,13 @@
 - Files changed: pockethands/lib/features/conversations/profiles_service.dart (new), pockethands/lib/features/conversations/model_badge.dart (new), pockethands/lib/features/conversations/chat_screen.dart, pockethands/test/model_badge_test.dart (new)
 - Commit: pending
 - Notes: New ProfilesService for `GET /settings/profiles` + `POST /switch_profile` (PRD §4.1/§4.2). ModelBadge ActionChip in AppBar opens modal bottom sheet; ★ on globally-active profile, "Currently using" on bound row, optimistic switch with rollback on failure. Hidden when chat unauthorized.
+
+### iter-008 @ 2026-05-19 01:37
+- Task picked: [ ] Pause/Resume sandbox actions in overflow menu
+- Result: success
+- Tests: pass (`flutter test`: 238 passed — 25 new sandbox_actions_test.dart + 213 existing)
+- Lint: pass (`flutter analyze`: No issues found)
+- Sentinel: skipped — `.ralph/config.json` has `sentinel.enabled = false` (Python runner has no MCP)
+- Files changed: pockethands/lib/features/conversations/sandbox_actions_service.dart (new), pockethands/lib/features/conversations/chat_screen.dart, pockethands/lib/features/conversations/model_badge.dart (comment fixup), pockethands/test/sandbox_actions_test.dart (new), .ralph/tracker.md, .ralph/journal.md
+- Commit: pending
+- Notes: New `SandboxActionsService` exposes `lookupSandboxId(conversationId)` (GETs `/api/v1/app-conversations?ids=<id>` per PRD §4.2 to resolve conv→sandbox), `pause(sandboxId)` and `resume(sandboxId)` (POST `/api/v1/sandboxes/{id}/{pause|resume}` per PRD §4.5). Typed result enums: `LookupSandboxId{Ok|Unauthorized|NotFound|Missing|Error}` and `SandboxAction{Ok|Unauthorized|NotFound|Conflict|Error}` (409 distinguished for "already paused/running" friendly SnackBar). New `ChatOverflowMenu` widget (Material 3 `PopupMenuButton<ChatOverflowAction>`) renders after `ModelBadge` in the chat app bar; two items "Pause sandbox" / "Resume sandbox" per PRD §7.4. Hidden when session unauthorized (same rule ModelBadge uses). Driven by family-keyed `ChatOverflowController` (autoDispose) — per-menu lock disables both items while one is in flight; success/failure surfaces as SnackBar; missing sandbox_id (sandbox still booting) suppresses the POST and shows a friendly "booting" message. Export trajectory + Delete from PRD §7.4 overflow remain deferred to later tracker work.
