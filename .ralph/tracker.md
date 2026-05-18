@@ -47,7 +47,7 @@
 - [x] MCP tab — Global side
 - [x] + button → image picker → image inline in chat (uses `ImageContent` part)
 - [x] + button → file picker → file uploaded to sandbox + path inserted as chip
-- [ ] Clipboard image paste in the composer (see §7.8)
+- [x] Clipboard image paste in the composer (see §7.8)
 - [ ] Share-sheet target for images (see §7.8)
 - [ ] `@` autocomplete with pagination + ignore patterns + cache invalidation (see §7.8)
 - [ ] Mic button with cancel-on-swipe + lock-to-hands-free gestures (see §7.8)

@@ -50,6 +50,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
+import '../../services/clipboard_image_service.dart';
 import '../../services/file_attachment_service.dart';
 import '../../services/image_attachment_service.dart';
 import '../settings/rules/rules_project_screen.dart';
@@ -1061,7 +1062,7 @@ class ComposerState {
 /// knows which downstream picker to invoke. Internal — never
 /// surfaces in widget tests directly; tests drive the sheet rows
 /// by their `ValueKey`s.
-enum _AttachSource { camera, gallery, file }
+enum _AttachSource { camera, gallery, file, clipboard }
 
 /// Sticky composer at the bottom of the chat. Multi-line text field
 /// + send button. See file-header comment for scope.
@@ -1108,12 +1109,13 @@ class _ComposerState extends ConsumerState<Composer> {
 
   /// Open the + bottom sheet (PRD §7.4 "Composer: + button (left) →
   /// bottom sheet: Photo from camera / Photo from library / File
-  /// from device / …"). Three rows wired today — camera, gallery,
-  /// and file. The clipboard / share-sheet siblings sit on
-  /// separate tracker lines. We split the picker call into typed
-  /// per-source handlers so widget tests can drive each path
-  /// independently (and so we don't have to mock the sheet's
-  /// `showModalBottomSheet` future).
+  /// from device / …" + PRD §7.8 "Clipboard image paste"). Four
+  /// rows wired today — camera, gallery, file, and clipboard
+  /// paste. The share-sheet sibling sits on a separate tracker
+  /// line. We split the picker call into typed per-source handlers
+  /// so widget tests can drive each path independently (and so we
+  /// don't have to mock the sheet's `showModalBottomSheet`
+  /// future).
   Future<void> _openAttachmentSheet() async {
     final scheme = Theme.of(context).colorScheme;
     final source = await showModalBottomSheet<_AttachSource>(
@@ -1146,6 +1148,21 @@ class _ComposerState extends ConsumerState<Composer> {
                 ),
                 onTap: () => Navigator.of(sheetCtx).pop(_AttachSource.file),
               ),
+              // PRD §7.8 "Clipboard image paste (M7)": this row is the
+              // explicit invocation surface for reading an image off
+              // the system clipboard. Same code path as the gallery
+              // route on the controller side — both end up calling
+              // `addAttachment` with a [PickedAttachment].
+              ListTile(
+                key: const ValueKey('composer-attach-clipboard'),
+                leading: Icon(Icons.content_paste, color: scheme.primary),
+                title: const Text('Paste image from clipboard'),
+                subtitle: const Text(
+                  'Reads a copied image (PNG / JPEG / HEIC)',
+                ),
+                onTap: () =>
+                    Navigator.of(sheetCtx).pop(_AttachSource.clipboard),
+              ),
             ],
           ),
         );
@@ -1159,6 +1176,8 @@ class _ComposerState extends ConsumerState<Composer> {
         await _pickImageFrom(ImagePickerSource.gallery);
       case _AttachSource.file:
         await _pickAndUploadFile();
+      case _AttachSource.clipboard:
+        await _pasteImageFromClipboard();
     }
   }
 
@@ -1182,6 +1201,47 @@ class _ComposerState extends ConsumerState<Composer> {
       return;
     }
     if (!mounted || picked == null) return;
+    ref
+        .read(composerControllerProvider(widget.conversationId).notifier)
+        .addAttachment(picked);
+  }
+
+  /// Read an image off the system clipboard and stage it as a
+  /// composer attachment (PRD §7.8 "Clipboard image paste (M7)" +
+  /// tracker line "Clipboard image paste in the composer"). Shares
+  /// the gallery / camera route's downstream code path — the
+  /// clipboard read produces the same [PickedAttachment] type, so
+  /// `addAttachment` handles preview, dedup, and send identically
+  /// regardless of where the bytes came from.
+  ///
+  /// User-facing failure modes:
+  ///   - Empty clipboard / non-image data → inline SnackBar
+  ///     ("Clipboard is empty — copy an image first") so the user
+  ///     knows the paste was attempted and got nothing back.
+  ///   - Plugin / OS error ([ClipboardImageException]) → SnackBar
+  ///     with the wrapped message; composer state is untouched
+  ///     (typed text + other staged attachments survive).
+  Future<void> _pasteImageFromClipboard() async {
+    final service = ref.read(clipboardImageServiceProvider);
+    PickedAttachment? picked;
+    try {
+      picked = await service.readImage();
+    } on ClipboardImageException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
+    if (!mounted) return;
+    if (picked == null) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+          content: Text('Clipboard is empty — copy an image first.'),
+        ));
+      return;
+    }
     ref
         .read(composerControllerProvider(widget.conversationId).notifier)
         .addAttachment(picked);
