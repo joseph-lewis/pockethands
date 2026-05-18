@@ -85,6 +85,83 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
   Timer? _scheduled;
   bool _disposed = false;
 
+  /// Monotonic counter for optimistic-message ids — every add gets a
+  /// unique `optimistic-N` so the value-equality check against
+  /// server-issued event ids can never collide.
+  int _optimisticSeq = 0;
+
+  /// Insert an optimistic user message bubble into the state and
+  /// return its synthesized id so the composer can later remove it
+  /// if the POST fails (tracker line "Optimistic UI: user bubble
+  /// appears instantly, then reconciles with the server event").
+  ///
+  /// The bubble is added to a separate `optimistic` queue so the
+  /// polled `lastCursor` is never moved by a local-clock timestamp.
+  /// The next successful events poll calls [_reconcileOptimistic]
+  /// which drops any optimistic row whose trimmed text matches a
+  /// real server `kind=message` / `role=user` event.
+  String addOptimisticUserMessage(String text) {
+    final id = 'optimistic-$conversationId-${_optimisticSeq++}';
+    final event = ConversationEvent.optimisticUserMessage(
+      id: id,
+      text: text,
+      timestamp: DateTime.now(),
+    );
+    state = state.copyWith(
+      optimistic: <ConversationEvent>[...state.optimistic, event],
+    );
+    return id;
+  }
+
+  /// Remove a previously-added optimistic message by its synthesized
+  /// id. Used by the composer when the POST fails so the failed
+  /// bubble doesn't linger in the chat.
+  void removeOptimistic(String optimisticId) {
+    final current = state.optimistic;
+    if (current.isEmpty) return;
+    final filtered = <ConversationEvent>[
+      for (final e in current)
+        if (e.id != optimisticId) e,
+    ];
+    if (filtered.length == current.length) return;
+    state = state.copyWith(optimistic: filtered);
+  }
+
+  /// Drop any optimistic user-message rows whose trimmed text now
+  /// appears as a real server `kind=message` / `role=user` event in
+  /// [serverEvents]. Each server event consumes at most one optimistic
+  /// row — sending the same text twice creates two optimistic rows
+  /// and they reconcile against two server rows, not one.
+  static List<ConversationEvent> _reconcileOptimistic(
+    List<ConversationEvent> optimistic,
+    List<ConversationEvent> serverEvents,
+  ) {
+    if (optimistic.isEmpty) return optimistic;
+    // Bag of server user-message texts (trimmed). Decrement as we
+    // match each optimistic row against it so duplicates pair up
+    // one-to-one rather than collapsing.
+    final bag = <String, int>{};
+    for (final e in serverEvents) {
+      if (e.isOptimistic) continue;
+      if (e.kind != ConversationEventKind.message) continue;
+      if (e.role != MessageRole.user) continue;
+      final t = e.text?.trim();
+      if (t == null || t.isEmpty) continue;
+      bag[t] = (bag[t] ?? 0) + 1;
+    }
+    final survivors = <ConversationEvent>[];
+    for (final opt in optimistic) {
+      final t = opt.text?.trim() ?? '';
+      final count = bag[t] ?? 0;
+      if (count > 0) {
+        bag[t] = count - 1;
+        continue; // server has echoed it — drop the placeholder.
+      }
+      survivors.add(opt);
+    }
+    return survivors;
+  }
+
   /// Public hook for pull-to-refresh — fires an immediate poll without
   /// disturbing the 2s cadence. Returns the future so the
   /// [RefreshIndicator] knows when to drop its spinner.
@@ -143,8 +220,15 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
             status = agentStatusFromRaw(e.agentState);
           }
         }
+        // Reconcile pending optimistic bubbles: drop any whose text
+        // is now echoed by a real server user-message event. Done
+        // against the freshly-merged event list (not just `items`)
+        // so a reconciliation that depends on an earlier batch still
+        // resolves on the next poll.
+        final reconciled = _reconcileOptimistic(state.optimistic, merged);
         state = state.copyWith(
           events: merged,
+          optimistic: reconciled,
           lastCursor: cursor,
           bootstrapping: false,
           lastResult: result,
@@ -251,8 +335,17 @@ class ChatScreen extends ConsumerWidget {
   Widget _body(BuildContext context, ChatEventsState s) {
     if (s.unauthorized) return const _ChatUnauthorized();
     if (s.bootstrapping) return const _ChatLoading();
-    final messages =
-        s.events.where((e) => e.isRenderableMessage).toList(growable: false);
+    // Combine server events (already-confirmed) with any still-pending
+    // optimistic user bubbles (PRD §7.4 tracker "Optimistic UI") —
+    // optimistic rows render after the server rows so the user sees
+    // their just-sent message at the bottom of the list, just like
+    // a real one.
+    final messages = <ConversationEvent>[
+      for (final e in s.events)
+        if (e.isRenderableMessage) e,
+      for (final e in s.optimistic)
+        if (e.isRenderableMessage) e,
+    ];
     if (messages.isEmpty) {
       // If there are zero events at all AND we had an error, surface
       // the error. If we just have an empty backlog, show the "no
@@ -332,6 +425,14 @@ class ComposerController extends StateNotifier<ComposerState> {
 
   /// POST the current text to `/send-message`. No-op when the field
   /// is empty or a previous send is still in flight.
+  ///
+  /// Drops an optimistic user bubble into the chat the instant we
+  /// start the request (PRD §7.4, tracker line "Optimistic UI: user
+  /// bubble appears instantly, then reconciles with the server
+  /// event"). On success the bubble stays — it will be reconciled
+  /// (de-duplicated) against the real server event once the next
+  /// poll lands. On any failure (4xx / 5xx / network) we revoke the
+  /// bubble so a failed send doesn't leave a ghost in the list.
   Future<SendMessageResult?> send() async {
     if (_disposed) return null;
     final trimmed = state.text.trim();
@@ -341,6 +442,15 @@ class ComposerController extends StateNotifier<ComposerState> {
     final cancel = CancelToken();
     _inflight = cancel;
     state = state.copyWith(isSending: true, clearError: true);
+
+    // Insert the optimistic bubble BEFORE awaiting the POST so it
+    // renders on the very next frame — that is the "appears
+    // instantly" half of the tracker line. The id is captured so we
+    // can revoke this exact bubble on failure even if the user
+    // queued another send in the meantime.
+    final chatNotifier =
+        _ref.read(chatEventsControllerProvider(conversationId).notifier);
+    final optimisticId = chatNotifier.addOptimisticUserMessage(trimmed);
 
     final service = _ref.read(sendMessageServiceProvider);
     final baseUrl = _ref.read(serverConfigProvider).baseUrl;
@@ -359,22 +469,25 @@ class ComposerController extends StateNotifier<ComposerState> {
         state = const ComposerState();
         // Trigger an immediate poll so the just-sent message and the
         // agent's first reply appear without waiting for the next
-        // scheduled tick.
-        unawaited(_ref
-            .read(chatEventsControllerProvider(conversationId).notifier)
-            .refresh());
+        // scheduled tick. The optimistic bubble will be reconciled
+        // against the server event by [ChatEventsController._apply].
+        unawaited(chatNotifier.refresh());
       case SendMessageUnauthorized():
         // The auth interceptor will route the user back to
-        // onboarding. We just clear the spinner and the in-flight
-        // text stays in the field in case the user signs back in
-        // and wants to retry.
+        // onboarding. Revoke the optimistic bubble — there is no
+        // session for the server to echo it back through.
+        chatNotifier.removeOptimistic(optimisticId);
         state = state.copyWith(
           isSending: false,
           lastError: 'Your session expired. Please sign in again.',
         );
       case SendMessageBusy(:final message):
+        // 429 / pending-queue full. Drop the placeholder — the
+        // message did not land on the server.
+        chatNotifier.removeOptimistic(optimisticId);
         state = state.copyWith(isSending: false, lastError: message);
       case SendMessageError(:final message):
+        chatNotifier.removeOptimistic(optimisticId);
         state = state.copyWith(isSending: false, lastError: message);
     }
     return result;

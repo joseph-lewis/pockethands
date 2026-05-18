@@ -63,7 +63,7 @@ class MessageBubble extends StatelessWidget {
             : scheme.surfaceContainer;
     final textColor = isUser ? scheme.onPrimaryContainer : scheme.onSurface;
 
-    return Align(
+    final bubble = Align(
       alignment: alignment,
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -82,6 +82,16 @@ class MessageBubble extends StatelessWidget {
         ),
       ),
     );
+
+    // Pending optimistic bubbles render at 60% opacity so the user
+    // can tell their message hasn't been confirmed by the server
+    // yet (PRD §7.4 tracker "Optimistic UI"). The exact value is
+    // not load-bearing — the value-equality reconciliation logic
+    // does the real work; the opacity is just a visual cue.
+    if (event.isOptimistic) {
+      return Opacity(opacity: 0.6, child: bubble);
+    }
+    return bubble;
   }
 }
 

@@ -159,6 +159,7 @@ final chatEventsClockProvider = Provider<DateTime Function()>(
 class ChatEventsState {
   const ChatEventsState({
     required this.events,
+    this.optimistic = const <ConversationEvent>[],
     this.lastCursor,
     this.lastResult,
     this.lastError,
@@ -171,6 +172,15 @@ class ChatEventsState {
   /// event id so a poll that briefly overlaps the prior `timestamp__gte`
   /// boundary doesn't double-render anything.
   final List<ConversationEvent> events;
+
+  /// Pending optimistic user messages — bubbles inserted by the
+  /// composer the instant Send is tapped, before the server has
+  /// echoed them back via the events poll (PRD §7.4, tracker line
+  /// "Optimistic UI"). The controller drops a row from here as
+  /// soon as a matching server `kind=message` / `role=user` event
+  /// appears in [events]. Always appended AFTER [events] in render
+  /// order — they are the newest, not-yet-confirmed messages.
+  final List<ConversationEvent> optimistic;
 
   /// Cursor used as `timestamp__gte` on the next poll. Advances to
   /// the timestamp of the newest event we've seen. Null until the
@@ -204,6 +214,7 @@ class ChatEventsState {
 
   ChatEventsState copyWith({
     List<ConversationEvent>? events,
+    List<ConversationEvent>? optimistic,
     DateTime? lastCursor,
     EventsResult? lastResult,
     String? lastError,
@@ -214,6 +225,7 @@ class ChatEventsState {
   }) {
     return ChatEventsState(
       events: events ?? this.events,
+      optimistic: optimistic ?? this.optimistic,
       lastCursor: lastCursor ?? this.lastCursor,
       lastResult: lastResult ?? this.lastResult,
       lastError: clearError ? null : (lastError ?? this.lastError),

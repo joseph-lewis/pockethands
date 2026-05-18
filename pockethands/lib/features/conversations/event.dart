@@ -54,7 +54,38 @@ class ConversationEvent {
     this.role,
     this.text,
     this.agentState,
+    this.isOptimistic = false,
   });
+
+  /// Build a client-side "optimistic" user message — used by the
+  /// composer to drop a bubble into the chat the instant the user
+  /// taps Send, before the server has acknowledged the POST or the
+  /// next events poll has surfaced the canonical row (tracker line
+  /// "Optimistic UI: user bubble appears instantly, then reconciles
+  /// with the server event").
+  ///
+  /// Optimistic rows are filtered out of the polled cursor logic
+  /// (their [timestamp] is local-clock-now, not server-authoritative)
+  /// and are dropped by the chat controller once a matching server
+  /// `kind=message` / `role=user` event arrives.
+  ///
+  /// [id] should be unique per pending send — callers typically use
+  /// a `optimistic-<seq>` synthesis so the value-equality check
+  /// against server ids never collides.
+  factory ConversationEvent.optimisticUserMessage({
+    required String id,
+    required String text,
+    DateTime? timestamp,
+  }) {
+    return ConversationEvent(
+      id: id,
+      kind: ConversationEventKind.message,
+      role: MessageRole.user,
+      text: text,
+      timestamp: timestamp,
+      isOptimistic: true,
+    );
+  }
 
   /// Canonical event id (`id` or `event_id`). Used as the dedup key
   /// across polls and as the `ValueKey` on the bubble widget so the
@@ -80,6 +111,15 @@ class ConversationEvent {
   /// string, lower-cased). Read by the chat screen's status pill in
   /// the next tracker iteration.
   final String? agentState;
+
+  /// True when this row was synthesised locally by the composer's
+  /// optimistic-UI path (PRD §7.4, tracker "Optimistic UI: user bubble
+  /// appears instantly, then reconciles with the server event"). The
+  /// chat screen renders these with a slightly faded look so the user
+  /// can tell the message has not yet been confirmed by the server,
+  /// and the events controller drops them once a matching server
+  /// `kind=message` / `role=user` event lands in a poll batch.
+  final bool isOptimistic;
 
   /// Returns true when this event has something worth showing in the
   /// message list. Today that's a `message` event with non-empty
@@ -244,11 +284,12 @@ class ConversationEvent {
       other.timestamp == timestamp &&
       other.role == role &&
       other.text == text &&
-      other.agentState == agentState;
+      other.agentState == agentState &&
+      other.isOptimistic == isOptimistic;
 
   @override
   int get hashCode =>
-      Object.hash(id, kind, timestamp, role, text, agentState);
+      Object.hash(id, kind, timestamp, role, text, agentState, isOptimistic);
 
   @override
   String toString() =>
