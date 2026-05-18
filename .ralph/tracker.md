@@ -44,7 +44,7 @@
 - [x] System prompt tab (after applying server patch §5.1)
 - [x] Rules tab — Global side (after applying server patch §5.2)
 - [x] Rules tab — Project side (read-only via `/app-conversations/{id}/skills`)
-- [ ] MCP tab — Global side
+- [x] MCP tab — Global side
 - [ ] + button → image picker → image inline in chat (uses `ImageContent` part)
 - [ ] + button → file picker → file uploaded to sandbox + path inserted as chip
 - [ ] Clipboard image paste in the composer (see §7.8)

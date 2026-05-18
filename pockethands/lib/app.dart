@@ -26,6 +26,7 @@ import 'features/onboarding/onboarding_screen.dart';
 import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
+import 'features/settings/mcp/mcp_global_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
 import 'features/settings/rules/rules_project_screen.dart';
 import 'features/settings/system_prompt/system_prompt_screen.dart';
@@ -171,6 +172,16 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           final id = state.pathParameters['id'] ?? '';
           return RulesProjectScreen(conversationId: id);
         },
+      ),
+      GoRoute(
+        // M6 tracker line: "MCP tab — Global side" — see PRD §7.7.
+        // Mounted standalone at `/settings/mcp` for this iter; the
+        // project-side tracker item is a future task that will turn
+        // this path into a parent with a TabBar (Global | Project)
+        // without breaking deep links.
+        path: McpGlobalScreen.routePath,
+        name: McpGlobalScreen.routeName,
+        builder: (context, state) => const McpGlobalScreen(),
       ),
     ],
   );
