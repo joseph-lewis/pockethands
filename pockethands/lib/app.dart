@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/auth/auth_controller.dart';
+import 'features/active_runs/active_runs_screen.dart';
 import 'features/conversations/chat_screen.dart';
 import 'features/conversations/new_chat/new_chat_screen.dart';
 import 'features/home/home_screen.dart';
@@ -112,6 +113,11 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           final repo = state.uri.queryParameters['repo'] ?? '';
           return NewChatScreen(fullName: repo);
         },
+      ),
+      GoRoute(
+        path: ActiveRunsScreen.routePath,
+        name: ActiveRunsScreen.routeName,
+        builder: (context, state) => const ActiveRunsScreen(),
       ),
     ],
   );

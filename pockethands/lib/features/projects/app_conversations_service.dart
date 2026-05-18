@@ -55,11 +55,18 @@ class AppConversationsService {
   /// [sandboxId] filters by sandbox UUID — used by ActiveRunsScreen
   /// in a later tracker item.
   /// [titleContains] is the substring filter used by ChatHistorySearch.
+  /// [statusIn] filters by a set of server-side status strings — used
+  /// by ActiveRunsScreen (PRD §7.5) to fetch only `running` and
+  /// `awaiting_input` conversations. Empty / whitespace-only entries
+  /// are dropped; if the resulting list is empty the filter is omitted
+  /// entirely (so callers can pass `[]` to mean "no status filter"
+  /// without sending `status__in=` and triggering a server-side 422).
   Future<AppConversationsResult> search({
     required String baseUrl,
     String? selectedRepository,
     String? sandboxId,
     String? titleContains,
+    List<String>? statusIn,
     int? limit,
     CancelToken? cancelToken,
   }) async {
@@ -82,6 +89,18 @@ class AppConversationsService {
     final q = titleContains?.trim();
     if (q != null && q.isNotEmpty) {
       params['title__contains'] = q;
+    }
+    if (statusIn != null) {
+      final cleaned = statusIn
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false);
+      if (cleaned.isNotEmpty) {
+        // OpenHands' search uses comma-joined values for `__in` filters
+        // (mirrors the `status__in=running,awaiting_input` example in
+        // PRD §7.5). dio will url-encode the comma per the spec.
+        params['status__in'] = cleaned.join(',');
+      }
     }
     if (limit != null && limit > 0) {
       params['limit'] = limit;
@@ -157,12 +176,21 @@ class AppConversationsQuery {
     this.selectedRepository,
     this.sandboxId,
     this.titleContains,
+    this.statusIn,
     this.limit,
   });
   final String baseUrl;
   final String? selectedRepository;
   final String? sandboxId;
   final String? titleContains;
+
+  /// Server-side `status__in` filter — e.g. `['running', 'awaiting_input']`
+  /// for the ActiveRunsScreen (PRD §7.5). Kept as raw strings (not the
+  /// [AppConversationStatus] enum) because the server's vocabulary is
+  /// the source of truth here — the enum is a UI-side rollup that
+  /// merges `finished` and `stopped` into `idle`, which would change
+  /// the meaning of an `in` filter.
+  final List<String>? statusIn;
   final int? limit;
 
   @override
@@ -172,6 +200,7 @@ class AppConversationsQuery {
       other.selectedRepository == selectedRepository &&
       other.sandboxId == sandboxId &&
       other.titleContains == titleContains &&
+      _listEq(other.statusIn, statusIn) &&
       other.limit == limit;
 
   @override
@@ -180,8 +209,19 @@ class AppConversationsQuery {
         selectedRepository,
         sandboxId,
         titleContains,
+        statusIn == null ? null : Object.hashAll(statusIn!),
         limit,
       );
+
+  static bool _listEq(List<String>? a, List<String>? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null) return false;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
 }
 
 /// Async family provider — ProjectDetailScreen watches
@@ -197,6 +237,7 @@ final appConversationsSearchProvider = FutureProvider.autoDispose
     selectedRepository: q.selectedRepository,
     sandboxId: q.sandboxId,
     titleContains: q.titleContains,
+    statusIn: q.statusIn,
     limit: q.limit,
     cancelToken: cancelToken,
   );
