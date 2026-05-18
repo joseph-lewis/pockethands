@@ -25,6 +25,7 @@ import 'features/home/home_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
+import 'services/background_polling.dart';
 
 /// Path the auth redirect sends signed-out users to.
 const String kSignInRoute = '/onboarding';
@@ -143,11 +144,30 @@ class _AuthRouterListenable extends ChangeNotifier {
   }
 }
 
-class PocketHandsApp extends ConsumerWidget {
+class PocketHandsApp extends ConsumerStatefulWidget {
   const PocketHandsApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PocketHandsApp> createState() => _PocketHandsAppState();
+}
+
+class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
+  @override
+  void initState() {
+    super.initState();
+    // Mount the BackgroundLifecycleNotifier so the M5 background
+    // polling service learns about real `AppLifecycleState` changes
+    // (paused/hidden/resumed). The notifier registers itself as a
+    // `WidgetsBindingObserver` on `attach()`; the Provider's
+    // `onDispose` calls `detach()` when the ProviderScope tears
+    // down. Tests that pump a fresh `PocketHandsApp` get a fresh
+    // notifier; tests that override `appLifecycleStateProvider`
+    // directly bypass this layer entirely.
+    ref.read(backgroundLifecycleNotifierProvider).attach();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final router = ref.watch(goRouterProvider);
     return MaterialApp.router(
       title: 'PocketHands',

@@ -46,6 +46,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
+import '../../services/background_polling.dart';
 import '../conversations/chat_screen.dart';
 import '../projects/app_conversation.dart';
 import '../projects/app_conversations_service.dart';
@@ -171,6 +172,16 @@ class ActiveRunsController extends Notifier<ActiveRunsState> {
       result: result,
       lastUpdatedAt: DateTime.now(),
     );
+    // Tell the M5 background poller whether there's anything live so
+    // it can spin up / shut down its background timer. We only flip
+    // the flag when we got a real `Ok` response — a transient
+    // unauthorized/error reply should NOT make the background poller
+    // think every chat just stopped.
+    if (result is AppConversationsOk) {
+      ref
+          .read(backgroundChatPollingProvider.notifier)
+          .setHasRunningChat(result.items.isNotEmpty);
+    }
   }
 }
 

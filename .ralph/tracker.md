@@ -36,7 +36,7 @@
 - [x] Status pills wired to `agent_state_change` events
 - [x] Optimistic UI: user bubble appears instantly, then reconciles with the server event
 - [x] ActiveRunsScreen with polled list of running conversations
-- [ ] Background polling isolate (lightweight, only when there's a running chat)
+- [x] Background polling isolate (lightweight, only when there's a running chat)
 - [ ] Pending-messages queue UI (composer detects busy state, queues via `/pending-messages`)
 - [ ] Model badge in chat app bar → bottom sheet → `switch_profile`
 - [ ] Pause/Resume sandbox actions in overflow menu
