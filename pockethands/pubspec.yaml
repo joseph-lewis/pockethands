@@ -59,6 +59,17 @@ dependencies:
   # device") and §7.8 (multi-account list under Settings → Server).
   flutter_secure_storage: ^9.2.2
 
+  # Markdown rendering in chat bubbles (PRD §6.1, tracker M3 "Markdown
+  # rendering, code blocks, basic message UI"). Renders assistant
+  # responses' headings / lists / inline code, plus fenced code blocks
+  # in a monospace block. NOTE: pub marks `flutter_markdown` as
+  # discontinued, but it's still the recommended library in the PRD,
+  # actively buildable in Flutter 3.41, and has no equivalent
+  # drop-in replacement on pub.dev today. A migration to a maintained
+  # fork (e.g. `markdown_widget`) is a v2 polish task — not in scope
+  # for this iter per the strict no-drift rule.
+  flutter_markdown: ^0.7.7+1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

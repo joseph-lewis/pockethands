@@ -167,3 +167,13 @@
 - Files changed: pockethands/lib/features/projects/app_conversation.dart (new), app_conversations_service.dart (new), project_detail_screen.dart (new), project_list_screen.dart, app.dart, test/project_detail_screen_test.dart (new), test/project_list_screen_test.dart
 - Commit: see git log
 - Notes: PRD §7.3 specifies filtering by `selected_repository`; tracker line's `sandbox_id__eq` example is the API filter shape, not the screen's filter. Service supports both filters for ActiveRunsScreen parity. Repo full_name passes via `?repo=` query param because GitHub names contain `/`. Tap → SnackBar until ChatScreen (next item).
+
+### iter-011 @ 2026-05-18 23:17
+- Task picked: [ ] Markdown rendering, code blocks, basic message UI
+- Result: success
+- Tests: pass (`flutter test`: 108 passed — 8 new in message_bubble_test.dart + 100 existing)
+- Lint: pass (`flutter analyze`: No issues found)
+- Sentinel: skipped — `.ralph/config.json` has `sentinel.enabled = false`
+- Files changed: pockethands/pubspec.yaml, pockethands/pubspec.lock, pockethands/lib/features/conversations/message_bubble.dart (new), pockethands/lib/features/conversations/chat_screen.dart, pockethands/test/message_bubble_test.dart (new), .ralph/tracker.md, .ralph/journal.md
+- Commit: pending
+- Notes: Added `flutter_markdown ^0.7.7+1` (per PRD §6.1; package is marked discontinued upstream but still buildable in Flutter 3.41 and has no drop-in pub.dev replacement — documented inline + deferred a maintained-fork migration as v2 polish, NOT a tracker drift). New `MessageBubble` widget renders assistant prose (headings, bold/italic, lists, blockquotes, links) and inline `code` via `flutter_markdown`, with fenced ``` code blocks shown in a separately-decorated, rounded, tinted, monospace container (codeblockDecoration + codeblockPadding). `selectable: true` so users can long-press-copy code on mobile. `chat_screen.dart` swaps the inline `_MessageBubble` Text wrapper for the new shared `MessageBubble`. Empty/null text falls back to a single space so malformed events never crash the list. Syntax highlighting (PRD §6.1 `flutter_highlight`) and link-tap handling explicitly deferred — out-of-scope for this tracker line.

@@ -1,0 +1,170 @@
+// MessageBubble — renders a single `kind=message` event as a chat
+// bubble with Markdown body (PRD §6.1, §7.4, tracker line "Markdown
+// rendering, code blocks, basic message UI").
+//
+// What this iter ships:
+//   - Bubble container (user right-aligned with primary tint;
+//     assistant / system left-aligned with neutral surface) — same
+//     visuals as the previous plain-text iteration, just with the
+//     `Text` replaced by `MarkdownBody`.
+//   - Markdown body via `flutter_markdown` so assistant responses
+//     get headings, lists, bold/italic, blockquotes, links, and
+//     inline `code`.
+//   - Fenced code blocks rendered in a monospace block with a
+//     subtle surface fill so multi-line snippets don't blow out
+//     the bubble. No syntax highlighting in this iter — PRD §6.1
+//     calls for `flutter_highlight`, but the tracker line scopes
+//     this task to "code blocks, basic message UI" and adding a
+//     second library + theme is out of scope. A follow-up iter
+//     can layer syntax colours via `MarkdownStyleSheet.codeblock`
+//     + a `flutter_highlight` syntaxBuilder once a tracker line
+//     asks for it.
+//   - Defensive: empty / null text falls back to a single space so
+//     the bubble still renders with its meta (we never crash on a
+//     malformed event).
+//   - Links use the body text style so they don't visually compete
+//     with the bubble. `onTapLink` is left null — opening external
+//     URLs from chat is a separate UX call (M7/M8) and we don't
+//     want to silently launch a browser on every accidental tap.
+//
+// Why a new file (not inline in chat_screen.dart):
+//   - chat_screen.dart was already at ~13kB with controller +
+//     polling + placeholders. The bubble grows enough with
+//     Markdown styling to deserve its own file.
+//   - Keeps the next tracker line ("Composer with plain text send")
+//     free to extend the screen without touching message rendering.
+
+import 'package:flutter/material.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
+
+import 'event.dart';
+
+/// A single chat message bubble.
+///
+/// Renders the [event.text] body as Markdown. The caller is
+/// responsible for filtering to renderable messages (see
+/// [ConversationEvent.isRenderableMessage]); this widget never
+/// returns an empty `SizedBox`.
+class MessageBubble extends StatelessWidget {
+  const MessageBubble({super.key, required this.event});
+
+  final ConversationEvent event;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isUser = event.role == MessageRole.user;
+    final isSystem = event.role == MessageRole.system;
+    final alignment = isUser ? Alignment.centerRight : Alignment.centerLeft;
+    final bubbleColor = isUser
+        ? scheme.primaryContainer
+        : isSystem
+            ? scheme.surfaceContainerHighest
+            : scheme.surfaceContainer;
+    final textColor = isUser ? scheme.onPrimaryContainer : scheme.onSurface;
+
+    return Align(
+      alignment: alignment,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.85,
+        ),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: bubbleColor,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: _MarkdownBody(
+            text: event.text ?? '',
+            textColor: textColor,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Internal — the Markdown renderer + style sheet. Pulled out so we
+/// can keep the bubble shell terse and so future tests can mount
+/// only this widget if they want to assert the renderer's output.
+class _MarkdownBody extends StatelessWidget {
+  const _MarkdownBody({required this.text, required this.textColor});
+
+  final String text;
+  final Color textColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final base = theme.textTheme.bodyMedium ??
+        const TextStyle(fontSize: 14, height: 1.4);
+    final bodyStyle = base.copyWith(color: textColor);
+
+    // Code block surface: a subtle tint of the message surface so
+    // multi-line snippets are visually distinct without being
+    // visually loud. Falls back gracefully on either bubble colour.
+    final codeBg = scheme.surfaceContainerHigh;
+    final codeFg = scheme.onSurface;
+    // Monospace font — the platform default works on both iOS
+    // (.SF Mono via 'Menlo') and Android (Roboto Mono via
+    // 'monospace'). flutter_markdown will pick the right font for
+    // the platform when `fontFamily` is null *and* `fontFamilyFallback`
+    // includes monospace candidates.
+    const monoFamilies = <String>['Menlo', 'monospace'];
+
+    // `code` is the text style used for BOTH inline `code` spans and
+    // fenced ```code``` block text in flutter_markdown 0.7.x — the
+    // visual distinction is the surrounding `codeblockDecoration`
+    // (a rounded, tinted box) and `codeblockPadding`. There's no
+    // separate `codeblock` text style, so we configure monospace +
+    // the right colour here once.
+    final codeStyle = bodyStyle.copyWith(
+      fontFamilyFallback: monoFamilies,
+      fontSize: (base.fontSize ?? 14) - 1,
+      color: codeFg,
+    );
+
+    final style = MarkdownStyleSheet.fromTheme(theme).copyWith(
+      p: bodyStyle,
+      h1: bodyStyle.copyWith(
+          fontSize: (base.fontSize ?? 14) + 6, fontWeight: FontWeight.bold),
+      h2: bodyStyle.copyWith(
+          fontSize: (base.fontSize ?? 14) + 4, fontWeight: FontWeight.bold),
+      h3: bodyStyle.copyWith(
+          fontSize: (base.fontSize ?? 14) + 2, fontWeight: FontWeight.bold),
+      h4: bodyStyle.copyWith(fontWeight: FontWeight.bold),
+      h5: bodyStyle.copyWith(fontWeight: FontWeight.bold),
+      h6: bodyStyle.copyWith(fontWeight: FontWeight.bold),
+      em: bodyStyle.copyWith(fontStyle: FontStyle.italic),
+      strong: bodyStyle.copyWith(fontWeight: FontWeight.bold),
+      blockquote: bodyStyle.copyWith(color: textColor.withValues(alpha: 0.85)),
+      a: bodyStyle.copyWith(
+        color: scheme.primary,
+        decoration: TextDecoration.underline,
+      ),
+      listBullet: bodyStyle,
+      code: codeStyle,
+      // Fenced ```code``` block: bordered, padded, monospaced. The
+      // text inside picks up the `code` style above.
+      codeblockDecoration: BoxDecoration(
+        color: codeBg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      codeblockPadding: const EdgeInsets.all(10),
+      pPadding: EdgeInsets.zero,
+    );
+
+    // `selectable: true` so the user can long-press to copy a code
+    // block or a snippet of prose. Mobile users routinely paste
+    // assistant replies into another app.
+    return MarkdownBody(
+      data: text.isEmpty ? ' ' : text,
+      selectable: true,
+      shrinkWrap: true,
+      fitContent: true,
+      styleSheet: style,
+    );
+  }
+}

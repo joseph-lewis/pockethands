@@ -20,10 +20,11 @@
 //
 // Deliberate scope cuts (NOT in this task — explicit per tracker
 // order):
-//   - Markdown rendering, code-block syntax highlighting: NEXT
-//     tracker line ("Markdown rendering, code blocks, basic message
-//     UI"). Today we render `Text` widgets so the rendering layer
-//     can be swapped in cleanly.
+//   - Markdown rendering, code blocks: done in a sibling tracker
+//     line — see [MessageBubble] in `message_bubble.dart`. Syntax
+//     highlighting (flutter_highlight per PRD §6.1) is not in
+//     scope for that line either and stays deferred until a future
+//     tracker item asks for it.
 //   - Composer (text field, send button): M4 ("Composer with plain
 //     text send + /send-message").
 //   - Status pill wired to `agent_state_change`: M4 ("Status pills
@@ -50,6 +51,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/server/server_config.dart';
 import 'event.dart';
 import 'events_service.dart';
+import 'message_bubble.dart';
 
 /// Family-keyed controller. The key is the conversation id; one
 /// controller per open chat. `autoDispose` is what stops the poll
@@ -240,56 +242,12 @@ class _MessageList extends StatelessWidget {
       // lists (matches ProjectDetailScreen).
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
-      itemBuilder: (context, i) =>
-          _MessageBubble(key: ValueKey('event-${messages[i].id}'),
-              event: messages[i]),
+      itemBuilder: (context, i) => MessageBubble(
+        key: ValueKey('event-${messages[i].id}'),
+        event: messages[i],
+      ),
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemCount: messages.length,
-    );
-  }
-}
-
-class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({super.key, required this.event});
-  final ConversationEvent event;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final isUser = event.role == MessageRole.user;
-    final isSystem = event.role == MessageRole.system;
-    final alignment =
-        isUser ? Alignment.centerRight : Alignment.centerLeft;
-    final bubbleColor = isUser
-        ? scheme.primaryContainer
-        : isSystem
-            ? scheme.surfaceContainerHighest
-            : scheme.surfaceContainer;
-    final textColor = isUser
-        ? scheme.onPrimaryContainer
-        : isSystem
-            ? scheme.onSurface
-            : scheme.onSurface;
-    return Align(
-      alignment: alignment,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.85,
-        ),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: bubbleColor,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          // Plain `Text` — the next tracker line swaps this for a
-          // markdown renderer with code-block highlighting.
-          child: Text(
-            event.text ?? '',
-            style: TextStyle(color: textColor),
-          ),
-        ),
-      ),
     );
   }
 }
