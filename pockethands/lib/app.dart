@@ -19,6 +19,7 @@ import 'package:go_router/go_router.dart';
 
 import 'core/auth/auth_controller.dart';
 import 'features/conversations/chat_screen.dart';
+import 'features/conversations/new_chat/new_chat_screen.dart';
 import 'features/home/home_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/projects/project_detail_screen.dart';
@@ -99,6 +100,17 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) {
           final id = state.pathParameters['id'] ?? '';
           return ChatScreen(conversationId: id);
+        },
+      ),
+      GoRoute(
+        // Same query-param trick as ProjectDetailScreen — the repo
+        // is `owner/repo` and contains a `/` which go_router would
+        // otherwise treat as a path separator.
+        path: NewChatScreen.routePath,
+        name: NewChatScreen.routeName,
+        builder: (context, state) {
+          final repo = state.uri.queryParameters['repo'] ?? '';
+          return NewChatScreen(fullName: repo);
         },
       ),
     ],

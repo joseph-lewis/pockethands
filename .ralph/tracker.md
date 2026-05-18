@@ -31,7 +31,7 @@
 - [x] ProjectDetailScreen with chat list (`/app-conversations/search?sandbox_id__eq=...`)
 - [x] ChatScreen rendering messages from `/conversation/{id}/events/search` (poll every 2s while open)
 - [x] Markdown rendering, code blocks, basic message UI
-- [ ] NewChatScreen → POST `/app-conversations` with `stream-start` for the progress UI
+- [x] NewChatScreen → POST `/app-conversations` with `stream-start` for the progress UI
 - [ ] Composer with plain text send + `/send-message`
 - [ ] Status pills wired to `agent_state_change` events
 - [ ] Optimistic UI: user bubble appears instantly, then reconciles with the server event

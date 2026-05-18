@@ -28,6 +28,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
 import '../conversations/chat_screen.dart';
+import '../conversations/new_chat/new_chat_screen.dart';
 import 'app_conversation.dart';
 import 'app_conversations_service.dart';
 
@@ -68,6 +69,17 @@ class ProjectDetailScreen extends ConsumerWidget {
           fullName,
           overflow: TextOverflow.ellipsis,
         ),
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        key: const ValueKey('project-detail-new-chat-fab'),
+        onPressed: () {
+          GoRouter.of(context).pushNamed(
+            NewChatScreen.routeName,
+            queryParameters: {'repo': fullName},
+          );
+        },
+        icon: const Icon(Icons.add),
+        label: const Text('New chat'),
       ),
       body: RefreshIndicator(
         onRefresh: () async {
