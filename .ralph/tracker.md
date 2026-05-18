@@ -33,7 +33,7 @@
 - [x] Markdown rendering, code blocks, basic message UI
 - [x] NewChatScreen → POST `/app-conversations` with `stream-start` for the progress UI
 - [x] Composer with plain text send + `/send-message`
-- [ ] Status pills wired to `agent_state_change` events
+- [x] Status pills wired to `agent_state_change` events
 - [ ] Optimistic UI: user bubble appears instantly, then reconciles with the server event
 - [ ] ActiveRunsScreen with polled list of running conversations
 - [ ] Background polling isolate (lightweight, only when there's a running chat)

@@ -19,6 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
 import 'event.dart';
+import 'status_pill.dart';
 
 /// Outcome of an [EventsService.fetch] call. Pulled out into a value
 /// type so the chat screen can distinguish "auth expired" (401) from
@@ -163,6 +164,7 @@ class ChatEventsState {
     this.lastError,
     this.unauthorized = false,
     this.bootstrapping = true,
+    this.agentStatus = AgentStatus.idle,
   });
 
   /// All events seen so far, in chronological order. De-duplicated by
@@ -194,6 +196,12 @@ class ChatEventsState {
   /// to show the initial spinner instead of an empty list.
   final bool bootstrapping;
 
+  /// Latest agent state observed via an `agent_state_change` event
+  /// (PRD §4.3). Defaults to [AgentStatus.idle] until the first such
+  /// event arrives. Drives the [StatusPill] under the app bar
+  /// (PRD §7.4 "Status strip").
+  final AgentStatus agentStatus;
+
   ChatEventsState copyWith({
     List<ConversationEvent>? events,
     DateTime? lastCursor,
@@ -201,6 +209,7 @@ class ChatEventsState {
     String? lastError,
     bool? unauthorized,
     bool? bootstrapping,
+    AgentStatus? agentStatus,
     bool clearError = false,
   }) {
     return ChatEventsState(
@@ -210,6 +219,7 @@ class ChatEventsState {
       lastError: clearError ? null : (lastError ?? this.lastError),
       unauthorized: unauthorized ?? this.unauthorized,
       bootstrapping: bootstrapping ?? this.bootstrapping,
+      agentStatus: agentStatus ?? this.agentStatus,
     );
   }
 }

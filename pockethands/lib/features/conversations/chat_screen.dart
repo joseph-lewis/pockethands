@@ -53,6 +53,7 @@ import 'event.dart';
 import 'events_service.dart';
 import 'message_bubble.dart';
 import 'send_message_service.dart';
+import 'status_pill.dart';
 
 /// Family-keyed controller. The key is the conversation id; one
 /// controller per open chat. `autoDispose` is what stops the poll
@@ -129,10 +130,17 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
       case EventsOk(:final items):
         final merged = _mergeEvents(state.events, items);
         DateTime? cursor = state.lastCursor;
+        AgentStatus status = state.agentStatus;
         for (final e in items) {
           final t = e.timestamp;
           if (t != null && (cursor == null || t.isAfter(cursor))) {
             cursor = t;
+          }
+          // Walk the batch in arrival (chronological) order; the
+          // last `agent_state_change` event wins. PRD §4.3 lists
+          // `agent_state_change` as the canonical pill source.
+          if (e.kind == ConversationEventKind.agentStateChange) {
+            status = agentStatusFromRaw(e.agentState);
           }
         }
         state = state.copyWith(
@@ -140,6 +148,7 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
           lastCursor: cursor,
           bootstrapping: false,
           lastResult: result,
+          agentStatus: status,
           clearError: true,
         );
     }
@@ -214,6 +223,15 @@ class ChatScreen extends ConsumerWidget {
         top: false,
         child: Column(
           children: [
+            // Status pill — thin strip directly under the app bar
+            // showing the agent's current state (PRD §7.4 "Status
+            // strip"). Driven by the latest `agent_state_change`
+            // event in the polled stream; collapses to zero height
+            // when idle so a quiet chat doesn't carry a banner.
+            StatusPill(
+              key: const ValueKey('chat-status-pill'),
+              status: s.agentStatus,
+            ),
             Expanded(
               child: RefreshIndicator(
                 onRefresh: () => ref

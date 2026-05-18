@@ -17,7 +17,7 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -30,6 +30,7 @@ import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/features/conversations/chat_screen.dart';
 import 'package:pockethands/features/conversations/event.dart';
 import 'package:pockethands/features/conversations/events_service.dart';
+import 'package:pockethands/features/conversations/status_pill.dart';
 
 class _FakeAdapter implements HttpClientAdapter {
   _FakeAdapter({
@@ -520,6 +521,267 @@ void main() {
       // for one in-flight request that hadn't returned yet when we
       // tore down — but the count should not grow unboundedly.
       expect(after - before, lessThanOrEqualTo(1));
+    });
+  });
+
+  group('agentStatusFromRaw', () {
+    test('maps known server states onto the right bucket', () {
+      expect(agentStatusFromRaw('running'), AgentStatus.running);
+      expect(agentStatusFromRaw('RUNNING'), AgentStatus.running);
+      expect(agentStatusFromRaw('loop_running'), AgentStatus.running);
+      expect(agentStatusFromRaw('awaiting_user_input'),
+          AgentStatus.awaitingInput);
+      expect(agentStatusFromRaw('awaitingUserInput'),
+          AgentStatus.awaitingInput);
+      expect(agentStatusFromRaw('error'), AgentStatus.error);
+      expect(agentStatusFromRaw('failed'), AgentStatus.error);
+      expect(agentStatusFromRaw('paused'), AgentStatus.paused);
+      expect(agentStatusFromRaw('finished'), AgentStatus.idle);
+      expect(agentStatusFromRaw('stopped'), AgentStatus.idle);
+    });
+
+    test('routes unknown / null values to idle (defensive default)', () {
+      expect(agentStatusFromRaw(null), AgentStatus.idle);
+      expect(agentStatusFromRaw(''), AgentStatus.idle);
+      expect(agentStatusFromRaw('brand-new-state-we-dont-know-yet'),
+          AgentStatus.idle);
+    });
+  });
+
+  group('latestAgentStatus', () {
+    test('returns idle when there are no agent_state_change events', () {
+      final events = [
+        ConversationEvent.fromJson({
+          'id': 'm1',
+          'kind': 'message',
+          'role': 'user',
+          'content': 'hi',
+        })!,
+      ];
+      expect(latestAgentStatus(events), AgentStatus.idle);
+    });
+
+    test('returns the status of the last agent_state_change event', () {
+      final events = [
+        ConversationEvent.fromJson({
+          'id': 's1',
+          'kind': 'agent_state_change',
+          'agent_state': 'running',
+        })!,
+        ConversationEvent.fromJson({
+          'id': 'm1',
+          'kind': 'message',
+          'role': 'assistant',
+          'content': 'still here',
+        })!,
+        ConversationEvent.fromJson({
+          'id': 's2',
+          'kind': 'agent_state_change',
+          'agent_state': 'awaiting_user_input',
+        })!,
+      ];
+      expect(latestAgentStatus(events), AgentStatus.awaitingInput);
+    });
+  });
+
+  group('StatusPill widget', () {
+    Widget wrap(Widget child) {
+      return MaterialApp(home: Scaffold(body: child));
+    }
+
+    testWidgets('renders nothing when idle and showWhenIdle is false',
+        (tester) async {
+      await tester.pumpWidget(wrap(
+        const StatusPill(status: AgentStatus.idle),
+      ));
+      expect(find.text('Idle'), findsNothing);
+      expect(find.text('Running'), findsNothing);
+    });
+
+    testWidgets('renders the running label when status is running',
+        (tester) async {
+      await tester.pumpWidget(wrap(
+        const StatusPill(status: AgentStatus.running),
+      ));
+      expect(find.text('Running'), findsOneWidget);
+    });
+
+    testWidgets('renders the awaiting input label', (tester) async {
+      await tester.pumpWidget(wrap(
+        const StatusPill(status: AgentStatus.awaitingInput),
+      ));
+      expect(find.text('Awaiting input'), findsOneWidget);
+    });
+
+    testWidgets('renders the error label', (tester) async {
+      await tester.pumpWidget(wrap(
+        const StatusPill(status: AgentStatus.error),
+      ));
+      expect(find.text('Error'), findsOneWidget);
+    });
+
+    testWidgets('renders the paused label', (tester) async {
+      await tester.pumpWidget(wrap(
+        const StatusPill(status: AgentStatus.paused),
+      ));
+      expect(find.text('Paused'), findsOneWidget);
+    });
+  });
+
+  group('ChatScreen status pill integration', () {
+    testWidgets(
+        'pill stays hidden when the backlog has no agent_state_change events',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          {
+            'id': 'evt-1',
+            'kind': 'message',
+            'role': 'user',
+            'content': 'Hello',
+            'timestamp': '2024-01-02T03:04:05Z',
+          },
+        ],
+      );
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Hello'), findsOneWidget);
+      // No agent_state_change in the backlog → no pill visible.
+      expect(find.text('Running'), findsNothing);
+      expect(find.text('Awaiting input'), findsNothing);
+      expect(find.text('Error'), findsNothing);
+      expect(find.text('Paused'), findsNothing);
+    });
+
+    testWidgets(
+        'shows the running pill when the backlog ends with running state',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          {
+            'id': 'evt-1',
+            'kind': 'message',
+            'role': 'user',
+            'content': 'Do a thing',
+            'timestamp': '2024-01-02T03:04:05Z',
+          },
+          {
+            'id': 'evt-2',
+            'kind': 'agent_state_change',
+            'agent_state': 'running',
+            'timestamp': '2024-01-02T03:04:06Z',
+          },
+        ],
+      );
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Running'), findsOneWidget);
+    });
+
+    testWidgets(
+        'pill transitions running → awaiting input across two polls',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.script([
+        // First poll: agent starts running.
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-1',
+            'kind': 'agent_state_change',
+            'agent_state': 'running',
+            'timestamp': '2024-01-02T03:04:05Z',
+          },
+        ],
+        // Second poll: agent transitions to awaiting input.
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-2',
+            'kind': 'agent_state_change',
+            'agent_state': 'awaiting_user_input',
+            'timestamp': '2024-01-02T03:04:10Z',
+          },
+        ],
+      ]);
+      // Use a long interval so the first pumpAndSettle only fires
+      // the initial poll. Pumping past the interval below triggers
+      // the second poll explicitly.
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        pollInterval: const Duration(seconds: 5),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Running'), findsOneWidget);
+      expect(find.text('Awaiting input'), findsNothing);
+
+      // Fire the next poll by advancing past the interval.
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Running'), findsNothing);
+      expect(find.text('Awaiting input'), findsOneWidget);
+    });
+
+    testWidgets(
+        'a poll with no agent_state_change events preserves the prior status',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.script([
+        // First poll: agent starts running.
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-1',
+            'kind': 'agent_state_change',
+            'agent_state': 'running',
+            'timestamp': '2024-01-02T03:04:05Z',
+          },
+        ],
+        // Second poll: only a message — no state change.
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-2',
+            'kind': 'message',
+            'role': 'assistant',
+            'content': 'mid-stream chatter',
+            'timestamp': '2024-01-02T03:04:10Z',
+          },
+        ],
+      ]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        pollInterval: const Duration(seconds: 5),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Running'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+
+      // Pill must STILL say Running — the second poll didn't carry a
+      // state transition, so the prior status is preserved.
+      expect(find.text('Running'), findsOneWidget);
+      expect(find.text('mid-stream chatter'), findsOneWidget);
     });
   });
 

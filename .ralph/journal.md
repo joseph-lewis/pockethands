@@ -197,3 +197,13 @@
 - Files changed: pockethands/pubspec.yaml, pockethands/pubspec.lock, pockethands/lib/features/conversations/message_bubble.dart (new), pockethands/lib/features/conversations/chat_screen.dart, pockethands/test/message_bubble_test.dart (new), .ralph/tracker.md, .ralph/journal.md
 - Commit: pending
 - Notes: Added `flutter_markdown ^0.7.7+1` (per PRD §6.1; package is marked discontinued upstream but still buildable in Flutter 3.41 and has no drop-in pub.dev replacement — documented inline + deferred a maintained-fork migration as v2 polish, NOT a tracker drift). New `MessageBubble` widget renders assistant prose (headings, bold/italic, lists, blockquotes, links) and inline `code` via `flutter_markdown`, with fenced ``` code blocks shown in a separately-decorated, rounded, tinted, monospace container (codeblockDecoration + codeblockPadding). `selectable: true` so users can long-press-copy code on mobile. `chat_screen.dart` swaps the inline `_MessageBubble` Text wrapper for the new shared `MessageBubble`. Empty/null text falls back to a single space so malformed events never crash the list. Syntax highlighting (PRD §6.1 `flutter_highlight`) and link-tap handling explicitly deferred — out-of-scope for this tracker line.
+
+### iter-002 @ 2026-05-19 00:51
+- Task picked: [ ] Status pills wired to `agent_state_change` events
+- Result: success
+- Tests: pass (`flutter test`: 152 passed, +15 new in chat_screen_test.dart)
+- Lint: pass (`flutter analyze`: No issues found)
+- Sentinel: skipped — disabled in config (Python runner has no MCP)
+- Files changed: pockethands/lib/features/conversations/status_pill.dart (new), pockethands/lib/features/conversations/chat_screen.dart, pockethands/lib/features/conversations/events_service.dart, pockethands/test/chat_screen_test.dart, .ralph/tracker.md
+- Commit: pending
+- Notes: New AgentStatus enum (idle/running/awaitingInput/error/paused) + StatusPill widget rendered above the message list. ChatEventsState.agentStatus tracks latest agent_state_change event; _apply walks each batch in chronological order so the most recent transition wins. Idle collapses to zero height (no banner on quiet chats). Animated dots / overflow menu / pause-resume kept out of scope per tracker order.
