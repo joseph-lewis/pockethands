@@ -56,7 +56,7 @@
 - [x] App icon + splash
 - [x] Theme toggle (System / Light / Dark) in Settings → Server (see §7.8)
 - [x] 4-step first-run onboarding wizard replacing bare ServerConfigScreen (see §7.8)
-- [ ] TestFlight / sideload build for personal install
+- [x] TestFlight / sideload build for personal install
 <!-- TASKS_END -->
 
 ## When all boxes are checked
