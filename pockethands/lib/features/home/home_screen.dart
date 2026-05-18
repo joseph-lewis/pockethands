@@ -25,11 +25,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/auth/account.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/server/server_config.dart';
+import '../projects/project_list_screen.dart';
 
 /// How often the status pill re-probes the server while the home
 /// screen is foregrounded. Lightweight (a single GET) — kept long
@@ -137,6 +139,15 @@ class HomeScreen extends ConsumerWidget {
           ],
         ),
         actions: [
+          // Minimal entry point into ProjectListScreen — the full
+          // "Pick a project" FAB / drawer surface described in
+          // PRD §7.1 lands in a later tracker task. Until then this
+          // icon keeps the new screen reachable from the home.
+          IconButton(
+            tooltip: 'Projects',
+            icon: const Icon(Icons.folder_outlined),
+            onPressed: () => context.goNamed(ProjectListScreen.routeName),
+          ),
           if (account != null)
             Padding(
               padding: const EdgeInsets.only(right: 12),

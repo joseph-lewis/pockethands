@@ -20,6 +20,7 @@ import 'package:go_router/go_router.dart';
 import 'core/auth/auth_controller.dart';
 import 'features/home/home_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
+import 'features/projects/project_list_screen.dart';
 
 /// Path the auth redirect sends signed-out users to.
 const String kSignInRoute = '/onboarding';
@@ -70,6 +71,11 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: kSignInRoute,
         name: 'onboarding',
         builder: (context, state) => const OnboardingScreen(),
+      ),
+      GoRoute(
+        path: ProjectListScreen.routePath,
+        name: ProjectListScreen.routeName,
+        builder: (context, state) => const ProjectListScreen(),
       ),
     ],
   );
