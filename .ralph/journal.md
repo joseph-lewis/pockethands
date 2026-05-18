@@ -16,3 +16,21 @@
 - Commit: <sha or "none">
 - Notes: <one line, optional>
 ```
+
+### oracle @ 2026-05-18 21:42
+- Answered: Q-test-smoke.md → Use `flutter_riverpod` (not `hooks_riverpod`); add riverpod_annotation + code-gen dev deps; also add go_router + dio; wrap app in ProviderScope.
+- Confidence: high  • Sentinel: not_consulted
+
+### iter-001 @ 2026-05-18 21:44
+- Task picked: [ ] Install Docker in WSL, get OpenHands container running on `:3000`
+- Result: question_raised
+- Tests: skipped
+- Lint: skipped
+- Sentinel: skipped
+- Files changed: .ralph/questions/pending/Q-20260518T114438Z-server-ops-tasks.md
+- Commit: none
+- Notes: M1 tasks (lines 1–11) are remote server-ops on a Windows/WSL host this Flutter sandbox cannot reach; PRD genuinely contradicts itself (§3/§8 say "do it", §11 hands the agent a started server). Raised blocking question; default guess = flip M1 boxes externally and let loop begin at `flutter create pockethands`.
+
+### oracle @ 2026-05-18 21:46
+- Answered: Q-20260518T114438Z-server-ops-tasks.md → Flip M1 tasks 1–11 to [x] in tracker (server provisioned out-of-band by human); add guardrail lesson; next iter starts at `flutter create pockethands`.
+- Confidence: high  • Sentinel: not_consulted
