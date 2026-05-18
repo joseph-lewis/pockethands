@@ -15,17 +15,19 @@
 //     local store of last-opened repos; M5 territory.
 //   - "Start chat" per-row quick action — depends on NewChatScreen
 //     which is M4.
-//   - Tap-through to ProjectDetailScreen — that screen is the next
-//     tracker item, not this one. Tapping a row pops a SnackBar with
-//     the selected `full_name` so the wiring is testable today.
+//   - Tapping a row navigates to ProjectDetailScreen, which renders
+//     the chats filtered by `selected_repository__eq=<full_name>`
+//     against `/api/v1/app-conversations/search` (PRD §7.3, §4.2).
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
 import 'git_repositories_service.dart';
+import 'project_detail_screen.dart';
 import 'repository.dart';
 
 /// Debounce applied to the search bar — lets the user type a few
@@ -202,14 +204,13 @@ class _ProjectsList extends StatelessWidget {
                 ),
           trailing: const Icon(Icons.chevron_right),
           onTap: () {
-            // Until ProjectDetailScreen lands (next tracker item) we
-            // surface the selection via a SnackBar — keeps the row
-            // tappable + testable without committing to a route shape.
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Selected ${repo.fullName}'),
-                duration: const Duration(seconds: 2),
-              ),
+            // Navigate to the project's detail screen. `owner/repo`
+            // travels as a query parameter because GitHub repo names
+            // contain a `/` that go_router would otherwise treat as
+            // a path separator. See `app.dart`.
+            context.goNamed(
+              ProjectDetailScreen.routeName,
+              queryParameters: {'repo': repo.fullName},
             );
           },
         );

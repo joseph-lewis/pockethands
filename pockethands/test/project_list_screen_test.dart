@@ -353,7 +353,7 @@ void main() {
       expect(adapter.requests.last.uri.queryParameters['query'], 'hello');
     });
 
-    testWidgets('tapping a row surfaces the selection via a SnackBar',
+    testWidgets('tapping a row navigates to the ProjectDetailScreen',
         (tester) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
@@ -368,9 +368,16 @@ void main() {
       await tester.tap(find.byTooltip('Projects'));
       await tester.pumpAndSettle();
 
+      // Subsequent app-conversations/search calls hit the same fake
+      // adapter; with `statusCode: 200` and a list body we get an
+      // empty list back which is fine — the ProjectDetailScreen shows
+      // its "No chats yet" empty state and that's what we assert on.
+      adapter.reply(statusCode: 200, body: const <Object>[]);
       await tester.tap(find.text('octocat/Hello-World'));
-      await tester.pump();
-      expect(find.text('Selected octocat/Hello-World'), findsOneWidget);
+      await tester.pumpAndSettle();
+      // The AppBar of ProjectDetailScreen renders the repo full_name.
+      expect(find.text('octocat/Hello-World'), findsOneWidget);
+      expect(find.text('No chats yet'), findsOneWidget);
     });
   });
 }

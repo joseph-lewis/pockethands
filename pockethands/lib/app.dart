@@ -20,6 +20,7 @@ import 'package:go_router/go_router.dart';
 import 'core/auth/auth_controller.dart';
 import 'features/home/home_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
+import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
 
 /// Path the auth redirect sends signed-out users to.
@@ -76,6 +77,18 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: ProjectListScreen.routePath,
         name: ProjectListScreen.routeName,
         builder: (context, state) => const ProjectListScreen(),
+      ),
+      GoRoute(
+        // `owner/repo` is passed as a query parameter rather than a
+        // path segment because GitHub repo names contain a `/` that
+        // go_router would otherwise interpret as a path separator.
+        // The screen reads `state.uri.queryParameters['repo']`.
+        path: ProjectDetailScreen.routePath,
+        name: ProjectDetailScreen.routeName,
+        builder: (context, state) {
+          final repo = state.uri.queryParameters['repo'] ?? '';
+          return ProjectDetailScreen(fullName: repo);
+        },
       ),
     ],
   );

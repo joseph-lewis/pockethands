@@ -148,3 +148,13 @@
 - Files changed: pockethands/lib/features/projects/repository.dart (new), pockethands/lib/features/projects/git_repositories_service.dart (new), pockethands/lib/features/projects/project_list_screen.dart (new), pockethands/lib/app.dart, pockethands/lib/features/home/home_screen.dart, pockethands/test/project_list_screen_test.dart (new), .ralph/tracker.md, .ralph/journal.md
 - Commit: pending
 - Notes: Implemented ProjectListScreen (PRD §7.2). Repository value type decodes `full_name`/`git_provider`/`is_private`/`description` from bare-array OR `{items:[...]}` envelopes, dropping malformed rows. GitRepositoriesService hits `/api/v1/git/repositories/search?provider=github&query=...` via authenticatedDioProvider (auth interceptor attaches active JWT, isolation enforced server-side per PRD §3.6 / §4.6). Typed result hierarchy (Ok/Unauthorized/Error) so 401 maps to a "Sign-in required" placeholder distinct from network errors. Screen has debounced search (300ms; overridable to Duration.zero in tests via projectSearchDebounceProvider), pull-to-refresh, loading/empty/error/unauthorized placeholders, and an `Icons.lock_outline` indicator for private repos. Tapping a row pops a SnackBar with the selected full_name — ProjectDetailScreen is the next tracker item so committing to a route shape there is out-of-scope. Added a small `Icons.folder_outlined` IconButton to HomeScreen's app bar actions so the screen is reachable (full FAB / drawer per PRD §7.1 is later work). Route `/projects` registered in app.dart inside the signed-in branch — go_router's existing redirect already gates it behind an active account.
+
+### iter-009 @ 2026-05-18 23:03
+- Task picked: [ ] ProjectDetailScreen with chat list (`/app-conversations/search?sandbox_id__eq=...`)
+- Result: success
+- Tests: pass (80/80)
+- Lint: pass
+- Sentinel: skipped (disabled in config)
+- Files changed: pockethands/lib/features/projects/app_conversation.dart (new), app_conversations_service.dart (new), project_detail_screen.dart (new), project_list_screen.dart, app.dart, test/project_detail_screen_test.dart (new), test/project_list_screen_test.dart
+- Commit: see git log
+- Notes: PRD §7.3 specifies filtering by `selected_repository`; tracker line's `sandbox_id__eq` example is the API filter shape, not the screen's filter. Service supports both filters for ActiveRunsScreen parity. Repo full_name passes via `?repo=` query param because GitHub names contain `/`. Tap → SnackBar until ChatScreen (next item).

@@ -1,0 +1,216 @@
+// Plain value type for an OpenHands "app-conversation" row returned by
+// `GET /api/v1/app-conversations/search` (PRD §4.2, §7.3).
+//
+// Scope kept minimal — only the fields the ProjectDetailScreen renders
+// today plus the canonical identifier (`id`) that ChatScreen (next
+// tracker item) will need. Future fields (token counters, pending
+// message count, etc.) can be added without breaking [fromJson] —
+// unknown JSON keys are silently ignored.
+
+import 'package:flutter/foundation.dart';
+
+/// Coarse-grained agent status used to colour the row's status pill.
+/// Mirrors the values reported by the server's `agent_state_change`
+/// event (PRD §4.3) but folded down to what the list row needs to
+/// render. `unknown` is the catch-all so the UI never crashes on a
+/// new enum value the server adds later.
+enum AppConversationStatus { idle, running, awaitingInput, paused, error, done, unknown }
+
+@immutable
+class AppConversation {
+  const AppConversation({
+    required this.id,
+    required this.title,
+    this.status = AppConversationStatus.unknown,
+    this.model,
+    this.selectedRepository,
+    this.sandboxId,
+    this.lastUpdatedAt,
+    this.pendingMessageCount = 0,
+  });
+
+  /// UUID returned by the server — opaque to the client. The ChatScreen
+  /// route (next tracker item) will use this as the path parameter for
+  /// `/conversation/{id}/events/search` (PRD §4.3).
+  final String id;
+
+  /// Title shown in the list. Falls back to `"Untitled chat"` when the
+  /// server returns null/empty — see [fromJson].
+  final String title;
+
+  /// Coarse agent status used to colour the row's status pill.
+  final AppConversationStatus status;
+
+  /// Display name of the active LLM profile, e.g. `"opus"`. May be
+  /// null when the server hasn't reported it yet (sandbox still
+  /// booting).
+  final String? model;
+
+  /// `owner/repo` this conversation was started against. Used by
+  /// callers to confirm the row really matches the requested project.
+  final String? selectedRepository;
+
+  /// Server-assigned sandbox id. Multiple conversations can share a
+  /// sandbox; we don't depend on this today but expose it for parity
+  /// with the `sandbox_id__eq` filter referenced on the tracker.
+  final String? sandboxId;
+
+  /// Best-effort "last update" timestamp. Parsed lazily from any of
+  /// `updated_at`, `last_event_at`, `created_at` — whichever the server
+  /// returns. Used to render a relative time in the row subtitle.
+  final DateTime? lastUpdatedAt;
+
+  /// Number of queued user messages the agent hasn't picked up yet
+  /// (PRD §7.3 "queued-message count badge"). Defaults to 0 when the
+  /// server omits the field.
+  final int pendingMessageCount;
+
+  /// Decode a single conversation row. Returns `null` when the row is
+  /// missing its canonical identifier — we'd rather drop a malformed
+  /// row than crash the whole list.
+  static AppConversation? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'] ?? raw['conversation_id'] ?? raw['conversationId'];
+    if (id is! String || id.isEmpty) return null;
+    final rawTitle = raw['title'];
+    final title = (rawTitle is String && rawTitle.trim().isNotEmpty)
+        ? rawTitle
+        : 'Untitled chat';
+    final status = _statusFromJson(raw['status']);
+    final model = _stringOrNull(raw['model']) ??
+        _stringOrNull(raw['llm_model']) ??
+        _stringOrNull(raw['profile_name']);
+    final selectedRepository = _stringOrNull(raw['selected_repository']) ??
+        _stringOrNull(raw['selectedRepository']);
+    final sandboxId = _stringOrNull(raw['sandbox_id']) ??
+        _stringOrNull(raw['sandboxId']);
+    final lastUpdatedAt = _firstTimestamp(raw, const [
+      'updated_at',
+      'last_event_at',
+      'last_updated_at',
+      'created_at',
+    ]);
+    final pending = raw['pending_message_count'] ??
+        raw['pendingMessageCount'] ??
+        raw['queued_message_count'];
+    final pendingMessageCount = pending is int
+        ? pending
+        : pending is num
+            ? pending.toInt()
+            : 0;
+    return AppConversation(
+      id: id,
+      title: title,
+      status: status,
+      model: model,
+      selectedRepository: selectedRepository,
+      sandboxId: sandboxId,
+      lastUpdatedAt: lastUpdatedAt,
+      pendingMessageCount: pendingMessageCount,
+    );
+  }
+
+  /// Decode a list of conversation rows from either:
+  ///   - a bare JSON array, or
+  ///   - a paginated `{ "items": [...] }` envelope (current OpenHands
+  ///     shape — see PRD §4.2 `app-conversations/search`).
+  /// Drops rows that fail [fromJson]; never throws.
+  static List<AppConversation> listFromJson(Object? raw) {
+    final List<dynamic> rows;
+    if (raw is List) {
+      rows = raw;
+    } else if (raw is Map && raw['items'] is List) {
+      rows = raw['items'] as List<dynamic>;
+    } else if (raw is Map && raw['results'] is List) {
+      rows = raw['results'] as List<dynamic>;
+    } else {
+      return const <AppConversation>[];
+    }
+    final out = <AppConversation>[];
+    for (final row in rows) {
+      final c = AppConversation.fromJson(row);
+      if (c != null) out.add(c);
+    }
+    return out;
+  }
+
+  static AppConversationStatus _statusFromJson(Object? raw) {
+    if (raw is! String) return AppConversationStatus.unknown;
+    switch (raw.toLowerCase()) {
+      case 'idle':
+      case 'finished':
+      case 'stopped':
+        return AppConversationStatus.idle;
+      case 'running':
+      case 'in_progress':
+        return AppConversationStatus.running;
+      case 'awaiting_input':
+      case 'awaiting_user_input':
+      case 'awaiting_user_confirmation':
+        return AppConversationStatus.awaitingInput;
+      case 'paused':
+        return AppConversationStatus.paused;
+      case 'error':
+      case 'errored':
+      case 'failed':
+        return AppConversationStatus.error;
+      case 'done':
+      case 'completed':
+        return AppConversationStatus.done;
+      default:
+        return AppConversationStatus.unknown;
+    }
+  }
+
+  static String? _stringOrNull(Object? raw) {
+    if (raw is String && raw.isNotEmpty) return raw;
+    return null;
+  }
+
+  static DateTime? _firstTimestamp(Map raw, List<String> keys) {
+    for (final k in keys) {
+      final v = raw[k];
+      if (v is String && v.isNotEmpty) {
+        final parsed = DateTime.tryParse(v);
+        if (parsed != null) return parsed;
+      } else if (v is int) {
+        // Heuristic: treat values above year-2000 in ms as ms,
+        // otherwise seconds. Keeps us tolerant of either convention.
+        if (v > 1000000000000) {
+          return DateTime.fromMillisecondsSinceEpoch(v);
+        }
+        if (v > 1000000000) {
+          return DateTime.fromMillisecondsSinceEpoch(v * 1000);
+        }
+      }
+    }
+    return null;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is AppConversation &&
+      other.id == id &&
+      other.title == title &&
+      other.status == status &&
+      other.model == model &&
+      other.selectedRepository == selectedRepository &&
+      other.sandboxId == sandboxId &&
+      other.lastUpdatedAt == lastUpdatedAt &&
+      other.pendingMessageCount == pendingMessageCount;
+
+  @override
+  int get hashCode => Object.hash(
+        id,
+        title,
+        status,
+        model,
+        selectedRepository,
+        sandboxId,
+        lastUpdatedAt,
+        pendingMessageCount,
+      );
+
+  @override
+  String toString() => 'AppConversation($id, $title, $status)';
+}
