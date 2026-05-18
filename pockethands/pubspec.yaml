@@ -53,6 +53,12 @@ dependencies:
   # src/main/AndroidManifest.xml CallbackActivity intent-filter).
   flutter_web_auth_2: ^4.1.0
 
+  # Secure persistence for per-account JWTs (Keychain on iOS,
+  # EncryptedSharedPreferences on Android). Keyed by `account.<github_user_id>`
+  # plus an `active_account` pointer — see PRD §3.6 ("Token storage on
+  # device") and §7.8 (multi-account list under Settings → Server).
+  flutter_secure_storage: ^9.2.2
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

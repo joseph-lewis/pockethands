@@ -2,14 +2,17 @@
 //
 // Holds the in-flight values the user is entering across pages — base URL,
 // reachability probe result, OAuth outcome — so swiping back and forth in
-// the PageView doesn't lose work. Persistence (`flutter_secure_storage`
-// keyed by `account.<github_user_id>`) is the NEXT tracker task; here we
-// keep everything in memory.
+// the PageView doesn't lose work. Successful sign-ins are persisted via
+// [accountStoreProvider] (secure storage keyed by `account.<github_user_id>`
+// with an `active_account` pointer — PRD §3.6 + §7.8). Reachable-state and
+// in-flight messages remain in memory.
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/auth/account.dart';
+import '../../core/auth/account_store.dart';
 import '../../core/auth/github_oauth_service.dart';
 
 /// Default base URL pre-filled into the wizard's step 2 input — points at
@@ -145,10 +148,33 @@ class OnboardingController extends Notifier<OnboardingState> {
     final outcome = await service.signIn(serverBaseUrl: normalized);
     switch (outcome.kind) {
       case GitHubOAuthOutcomeKind.success:
+        final jwt = outcome.jwt;
+        final claims = jwt != null ? JwtClaims.tryDecode(jwt) : null;
+        if (jwt == null || claims == null) {
+          // Server returned a token we couldn't read the `sub` claim
+          // out of — treat as a server error rather than silently
+          // ignoring the failure (PRD §3.6: numeric user id is the
+          // backbone of per-user isolation).
+          state = state.copyWith(
+            signInStatus: SignInStatus.error,
+            signInMessage: 'Server returned an unreadable token. Try again.',
+          );
+          return;
+        }
+        // `login` from the JWT (server-minted) takes precedence over
+        // any `?login=...` query param — the JWT is the authoritative
+        // source. Fall back to the callback param for UI labels only.
+        final login = claims.login ?? outcome.githubLogin;
+        final account = Account(
+          userId: claims.sub,
+          jwt: jwt,
+          login: login,
+        );
+        await ref.read(accountStoreProvider).upsert(account);
         state = state.copyWith(
           signInStatus: SignInStatus.success,
-          jwt: outcome.jwt,
-          signInGithubLogin: outcome.githubLogin,
+          jwt: jwt,
+          signInGithubLogin: login,
           signInMessage: null,
         );
       case GitHubOAuthOutcomeKind.cancelled:

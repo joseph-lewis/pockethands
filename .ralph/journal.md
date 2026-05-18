@@ -75,6 +75,16 @@
 - Commit: pending
 - Notes: Built the 3-step onboarding wizard per PRD §7.8: (1) welcome pitch + "Get Started"; (2) server URL with `kDefaultServerBaseUrl=https://oh.jeltechsolutions.com` pre-filled, on-focus-loss + explicit "Test connection" reachability probe against `/api/v1/web-client/config` (2xx + 401/403 = healthy), inline accordion pointing at PRD §3; (3) "Sign in with GitHub" → `flutter_web_auth_2.authenticate(url=<base>/auth/github/login?redirect=oh://auth/callback, callbackUrlScheme="oh")`, parses `?token=`, `?error=not_allowed&login=...`, generic errors. JWT held in memory (account persistence is the NEXT tracker task per PRD §7.8 + §3.6). MaterialApp.router via go_router with `/onboarding` initial route. Riverpod-injectable services with overrides for tests. Step 4 (model picker) explicitly deferred.
 
+### iter-003 @ 2026-05-18 22:35
+- Task picked: [ ] Multi-account storage in `flutter_secure_storage` keyed by `account.<github_user_id>`; active-account pointer
+- Result: success
+- Tests: pass (`flutter test`: 23 passed — 12 new tests for JwtClaims/Account/InMemoryAccountStore + asserted onboarding-success now persists to the store; previous 11 still green)
+- Lint: pass (`flutter analyze`: No issues found)
+- Sentinel: skipped — `.ralph/config.json` has `sentinel.enabled = false` (Python runner has no MCP)
+- Files changed: pockethands/pubspec.yaml, pockethands/pubspec.lock, pockethands/lib/core/auth/account.dart (new), pockethands/lib/core/auth/account_store.dart (new), pockethands/lib/features/onboarding/onboarding_controller.dart, pockethands/test/widget_test.dart, .ralph/tracker.md, .ralph/journal.md
+- Commit: pending
+- Notes: Added flutter_secure_storage ^9.2.2 (resolved 9.2.4). New `Account` value model + `JwtClaims.tryDecode` reads `sub`/`login` from the JWT payload (no signature verification — server is source of truth per PRD §5.3). New `AccountStore` interface with `SecureAccountStore` (FlutterSecureStorage-backed, EncryptedSharedPreferences on Android) and `InMemoryAccountStore` for tests. Storage layout: `account.<userId>` JSON blob, `active_account` pointer, `account_index` JSON list (handles `readAll` gaps on iOS Keychain). Wired `OnboardingController.signInWithGitHub` success path to decode the JWT, build an `Account` with `userId = sub` (canonical, immutable per PRD §3.6), upsert + set active. Server-returned `login` claim takes precedence over the `?login=...` query param (JWT is authoritative). Unreadable JWT → SignInStatus.error.
+
 ### iter-003 @ 2026-05-18 22:18
 - Task picked: [ ] Riverpod, go_router, dio set up
 - Result: success

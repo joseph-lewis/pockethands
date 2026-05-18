@@ -4,14 +4,28 @@
 // reach out to `flutter_web_auth_2` (which needs a real platform
 // session). The reachability probe is similarly stubbed.
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pockethands/app.dart';
 import 'package:pockethands/core/api/api_client.dart';
+import 'package:pockethands/core/auth/account.dart';
+import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/features/onboarding/onboarding_controller.dart';
+
+/// Builds a minimal JWT (`header.payload.sig`) with the provided
+/// claims as the payload. Signature segment is unsigned — we never
+/// verify it client-side (PRD §5.3: server is the source of truth).
+String _fakeJwt(Map<String, Object?> claims) {
+  String b64(String s) => base64Url.encode(utf8.encode(s)).replaceAll('=', '');
+  final header = b64(jsonEncode({'alg': 'HS256', 'typ': 'JWT'}));
+  final payload = b64(jsonEncode(claims));
+  return '$header.$payload.signature';
+}
 
 class _StubApiClient extends ApiClient {
   _StubApiClient(this._result);
@@ -31,12 +45,15 @@ class _StubGitHubOAuthService implements GitHubOAuthService {
 Widget _harness({
   required PingResult pingResult,
   required GitHubOAuthOutcome oauthOutcome,
+  AccountStore? accountStore,
 }) {
   return ProviderScope(
     overrides: [
       apiClientProvider.overrideWithValue(_StubApiClient(pingResult)),
       githubOAuthServiceProvider
           .overrideWithValue(_StubGitHubOAuthService(oauthOutcome)),
+      accountStoreProvider
+          .overrideWithValue(accountStore ?? InMemoryAccountStore()),
     ],
     child: const PocketHandsApp(),
   );
@@ -79,9 +96,9 @@ void main() {
         (tester) async {
       await tester.pumpWidget(_harness(
         pingResult: const PingResult(ok: true, statusCode: 200),
-        oauthOutcome: const GitHubOAuthOutcome(
+        oauthOutcome: GitHubOAuthOutcome(
           kind: GitHubOAuthOutcomeKind.success,
-          jwt: 'fake.jwt.token',
+          jwt: _fakeJwt({'sub': 'github:1234567', 'login': 'octocat'}),
           githubLogin: 'octocat',
         ),
       ));
@@ -101,13 +118,15 @@ void main() {
 
     testWidgets('successful GitHub sign-in shows the signed-in confirmation',
         (tester) async {
+      final store = InMemoryAccountStore();
       await tester.pumpWidget(_harness(
         pingResult: const PingResult(ok: true, statusCode: 200),
-        oauthOutcome: const GitHubOAuthOutcome(
+        oauthOutcome: GitHubOAuthOutcome(
           kind: GitHubOAuthOutcomeKind.success,
-          jwt: 'fake.jwt.token',
+          jwt: _fakeJwt({'sub': 'github:1234567', 'login': 'octocat'}),
           githubLogin: 'octocat',
         ),
+        accountStore: store,
       ));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Get Started'));
@@ -123,6 +142,13 @@ void main() {
       final doneButton =
           tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Done'));
       expect(doneButton.onPressed, isNotNull);
+
+      // Account persistence: the JWT must have landed in the store
+      // with the JWT-derived userId AND become the active account.
+      final snap = await store.snapshot();
+      expect(snap.accounts, hasLength(1));
+      expect(snap.activeUserId, 'github:1234567');
+      expect(snap.activeAccount?.login, 'octocat');
     });
 
     testWidgets(
@@ -206,6 +232,127 @@ void main() {
       expect(ApiClient.normalizeBaseUrl('ftp://oh.example.com'), isNull);
       expect(ApiClient.normalizeBaseUrl('not a url'), isNull);
       expect(ApiClient.normalizeBaseUrl(''), isNull);
+    });
+  });
+
+  group('JwtClaims.tryDecode', () {
+    test('reads sub + login from a well-formed payload', () {
+      final jwt = _fakeJwt({'sub': 'github:42', 'login': 'octocat'});
+      final claims = JwtClaims.tryDecode(jwt);
+      expect(claims, isNotNull);
+      expect(claims!.sub, 'github:42');
+      expect(claims.login, 'octocat');
+    });
+
+    test('returns null when the sub claim is missing', () {
+      final jwt = _fakeJwt({'login': 'octocat'});
+      expect(JwtClaims.tryDecode(jwt), isNull);
+    });
+
+    test('returns null for malformed tokens', () {
+      expect(JwtClaims.tryDecode(''), isNull);
+      expect(JwtClaims.tryDecode('not-a-jwt'), isNull);
+      expect(JwtClaims.tryDecode('***.***.***'), isNull);
+    });
+
+    test('tolerates unpadded base64url payloads', () {
+      // Some JWT minters strip `=` padding; we must still decode.
+      final claims = JwtClaims.tryDecode(_fakeJwt({'sub': 'github:7'}));
+      expect(claims?.sub, 'github:7');
+    });
+  });
+
+  group('Account', () {
+    test('round-trips through encode/decode', () {
+      const a = Account(userId: 'github:42', jwt: 'jwt.string', login: 'oc');
+      final back = Account.decode(a.encode());
+      expect(back, equals(a));
+    });
+
+    test('decode rejects missing or empty userId/jwt', () {
+      expect(Account.decode('{}'), isNull);
+      expect(Account.decode('{"userId":"github:1"}'), isNull);
+      expect(Account.decode('{"userId":"","jwt":"j"}'), isNull);
+      expect(Account.decode('not json'), isNull);
+    });
+  });
+
+  group('InMemoryAccountStore', () {
+    test('upsert sets the new account as active by default', () async {
+      final store = InMemoryAccountStore();
+      await store.upsert(
+        const Account(userId: 'github:1', jwt: 'j1', login: 'me'),
+      );
+      final snap = await store.snapshot();
+      expect(snap.accounts, hasLength(1));
+      expect(snap.activeUserId, 'github:1');
+      expect(snap.activeAccount?.login, 'me');
+    });
+
+    test('upsert with setActive:false leaves the active pointer alone',
+        () async {
+      final store = InMemoryAccountStore();
+      await store.upsert(
+        const Account(userId: 'github:1', jwt: 'j1', login: 'me'),
+      );
+      await store.upsert(
+        const Account(userId: 'github:2', jwt: 'j2', login: 'bro'),
+        setActive: false,
+      );
+      final snap = await store.snapshot();
+      expect(snap.accounts, hasLength(2));
+      expect(snap.activeUserId, 'github:1');
+    });
+
+    test('setActive switches the pointer; remove of active clears it',
+        () async {
+      final store = InMemoryAccountStore();
+      await store.upsert(
+        const Account(userId: 'github:1', jwt: 'j1', login: 'me'),
+      );
+      await store.upsert(
+        const Account(userId: 'github:2', jwt: 'j2', login: 'bro'),
+        setActive: false,
+      );
+      await store.setActive('github:2');
+      expect((await store.snapshot()).activeUserId, 'github:2');
+      await store.remove('github:2');
+      final snap = await store.snapshot();
+      expect(snap.accounts, hasLength(1));
+      expect(snap.activeUserId, isNull);
+    });
+
+    test('setActive throws for an unknown userId', () async {
+      final store = InMemoryAccountStore();
+      expect(
+        () => store.setActive('github:does-not-exist'),
+        throwsStateError,
+      );
+    });
+
+    test('clearActive drops the pointer but keeps account rows', () async {
+      final store = InMemoryAccountStore();
+      await store.upsert(
+        const Account(userId: 'github:1', jwt: 'j1', login: 'me'),
+      );
+      await store.clearActive();
+      final snap = await store.snapshot();
+      expect(snap.accounts, hasLength(1));
+      expect(snap.activeUserId, isNull);
+    });
+
+    test('upsert with existing userId overwrites JWT (re-auth flow)',
+        () async {
+      final store = InMemoryAccountStore();
+      await store.upsert(
+        const Account(userId: 'github:1', jwt: 'stale', login: 'me'),
+      );
+      await store.upsert(
+        const Account(userId: 'github:1', jwt: 'fresh', login: 'me'),
+      );
+      final snap = await store.snapshot();
+      expect(snap.accounts, hasLength(1));
+      expect(snap.activeAccount?.jwt, 'fresh');
     });
   });
 }
