@@ -27,6 +27,7 @@ import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
+import 'features/settings/rules/rules_project_screen.dart';
 import 'features/settings/system_prompt/system_prompt_screen.dart';
 import 'services/background_polling.dart';
 
@@ -156,6 +157,20 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: RulesGlobalScreen.routePath,
         name: RulesGlobalScreen.routeName,
         builder: (context, state) => const RulesGlobalScreen(),
+      ),
+      GoRoute(
+        // M6 tracker line: "Rules tab — Project side (read-only via
+        // `/app-conversations/{id}/skills`)" — see PRD §7.7. Mounted
+        // at `/conversations/:id/rules` so the screen has an
+        // unambiguous "currently selected project" via the
+        // conversation it's tied to. Reached from the ChatScreen
+        // overflow menu ("View rules").
+        path: RulesProjectScreen.routePath,
+        name: RulesProjectScreen.routeName,
+        builder: (context, state) {
+          final id = state.pathParameters['id'] ?? '';
+          return RulesProjectScreen(conversationId: id);
+        },
       ),
     ],
   );

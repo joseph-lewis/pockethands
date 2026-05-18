@@ -47,8 +47,10 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
+import '../settings/rules/rules_project_screen.dart';
 import 'event.dart';
 import 'events_service.dart';
 import 'message_bubble.dart';
@@ -1210,7 +1212,7 @@ final chatOverflowControllerProvider = AutoDisposeStateNotifierProvider
 /// idle. Surfaced to the widget so it can disable both menu items
 /// at once and (optionally) show a tiny indicator next to the
 /// in-flight verb.
-enum ChatOverflowAction { pause, resume }
+enum ChatOverflowAction { pause, resume, viewRules }
 
 @immutable
 class ChatOverflowState {
@@ -1406,6 +1408,17 @@ class ChatOverflowMenu extends ConsumerWidget {
             title: Text('Resume sandbox'),
           ),
         ),
+        PopupMenuDivider(),
+        PopupMenuItem<ChatOverflowAction>(
+          key: ValueKey('chat-overflow-view-rules'),
+          value: ChatOverflowAction.viewRules,
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.rule_folder_outlined),
+            title: Text('View rules'),
+          ),
+        ),
       ],
     );
   }
@@ -1415,6 +1428,17 @@ class ChatOverflowMenu extends ConsumerWidget {
     WidgetRef ref,
     ChatOverflowAction action,
   ) async {
+    // Read-only navigation action — pop straight to the
+    // project-rules screen without involving the
+    // pause/resume-shaped overflow controller. See PRD §7.7
+    // "Rules tab — Project side".
+    if (action == ChatOverflowAction.viewRules) {
+      GoRouter.of(context).pushNamed(
+        RulesProjectScreen.routeName,
+        pathParameters: {'id': conversationId},
+      );
+      return;
+    }
     final notifier =
         ref.read(chatOverflowControllerProvider(conversationId).notifier);
     final messenger = ScaffoldMessenger.maybeOf(context);
