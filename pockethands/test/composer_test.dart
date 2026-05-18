@@ -1,0 +1,448 @@
+// Tests for the chat Composer (PRD §4.2, §7.4 — tracker line
+// "Composer with plain text send + /send-message").
+//
+// Covers:
+//   - SendMessageService hits the correct URL with the right body
+//     (`{role:"user", content:[{type:"text",text}], run:true}`).
+//   - 200 / 401 / 429 / 5xx / network failures all map to typed
+//     results.
+//   - Empty / missing-id / malformed-base-URL inputs are rejected
+//     before any HTTP call.
+//   - Composer widget renders inside the ChatScreen, the send
+//     button enables only when there's text, and a successful POST
+//     clears the field + triggers an immediate events poll.
+//   - 4xx / 5xx surface as a SnackBar without crashing the screen
+//     and without wiping the user's typed text on transient errors.
+
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+
+import 'package:pockethands/app.dart';
+import 'package:pockethands/core/api/api_client.dart';
+import 'package:pockethands/core/auth/account.dart';
+import 'package:pockethands/core/auth/account_store.dart';
+import 'package:pockethands/core/auth/github_oauth_service.dart';
+import 'package:pockethands/features/conversations/chat_screen.dart';
+import 'package:pockethands/features/conversations/events_service.dart';
+import 'package:pockethands/features/conversations/send_message_service.dart';
+
+class _FakeAdapter implements HttpClientAdapter {
+  _FakeAdapter();
+
+  final List<RequestOptions> requests = <RequestOptions>[];
+  final List<Uint8ListWrapper> bodies = <Uint8ListWrapper>[];
+
+  /// Reply mapping by url-suffix → (statusCode, body).
+  final Map<String, _ScriptedReply> _replies = <String, _ScriptedReply>{};
+
+  /// Multi-shot reply queue per suffix. First-in first-out per call.
+  final Map<String, List<_ScriptedReply>> _queue = <String, List<_ScriptedReply>>{};
+
+  void on(String suffix, int statusCode, Object body) {
+    _replies[suffix] = _ScriptedReply(statusCode, body);
+  }
+
+  void queue(String suffix, int statusCode, Object body) {
+    _queue.putIfAbsent(suffix, () => <_ScriptedReply>[]).add(
+          _ScriptedReply(statusCode, body),
+        );
+  }
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    if (requestStream != null) {
+      final chunks = <int>[];
+      await for (final c in requestStream) {
+        chunks.addAll(c);
+      }
+      bodies.add(Uint8ListWrapper(chunks));
+    } else {
+      bodies.add(const Uint8ListWrapper(<int>[]));
+    }
+    _ScriptedReply? reply;
+    for (final entry in _queue.entries) {
+      if (options.uri.path.endsWith(entry.key) && entry.value.isNotEmpty) {
+        reply = entry.value.removeAt(0);
+        break;
+      }
+    }
+    if (reply == null) {
+      for (final entry in _replies.entries) {
+        if (options.uri.path.endsWith(entry.key)) {
+          reply = entry.value;
+          break;
+        }
+      }
+    }
+    reply ??= _ScriptedReply(200, const <Object>[]);
+    final bytes = utf8.encode(jsonEncode(reply.body));
+    return ResponseBody.fromBytes(
+      bytes,
+      reply.statusCode,
+      headers: {
+        Headers.contentTypeHeader: ['application/json'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _ScriptedReply {
+  _ScriptedReply(this.statusCode, this.body);
+  final int statusCode;
+  final Object body;
+}
+
+class Uint8ListWrapper {
+  const Uint8ListWrapper(this.bytes);
+  final List<int> bytes;
+  String get asString => utf8.decode(bytes);
+  Object? get asJson => bytes.isEmpty ? null : jsonDecode(asString);
+}
+
+class _StubApiClient extends ApiClient {
+  _StubApiClient();
+  @override
+  Future<PingResult> pingServer(String baseUrl) async =>
+      const PingResult(ok: true, statusCode: 200);
+}
+
+class _StubGitHubOAuthService implements GitHubOAuthService {
+  @override
+  Future<GitHubOAuthOutcome> signIn({required String serverBaseUrl}) async {
+    return const GitHubOAuthOutcome(kind: GitHubOAuthOutcomeKind.cancelled);
+  }
+}
+
+Dio _fakeDio(_FakeAdapter adapter) {
+  final dio = Dio();
+  dio.httpClientAdapter = adapter;
+  return dio;
+}
+
+Future<void> _seedActiveAccount(InMemoryAccountStore store) async {
+  await store.upsert(
+    const Account(
+      userId: 'github:42',
+      jwt: 'jwt.payload.sig',
+      login: 'octocat',
+    ),
+  );
+}
+
+ProviderScope _harness({
+  required AccountStore store,
+  required _FakeAdapter adapter,
+  required String conversationId,
+  Duration pollInterval = const Duration(days: 1),
+}) {
+  return ProviderScope(
+    overrides: [
+      accountStoreProvider.overrideWithValue(store),
+      apiClientProvider.overrideWithValue(_StubApiClient()),
+      authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+      githubOAuthServiceProvider
+          .overrideWithValue(_StubGitHubOAuthService()),
+      chatEventsPollIntervalProvider.overrideWithValue(pollInterval),
+      goRouterProvider.overrideWith((ref) {
+        return GoRouter(
+          initialLocation: '/conversations/$conversationId',
+          routes: [
+            GoRoute(
+              path: ChatScreen.routePath,
+              name: ChatScreen.routeName,
+              builder: (context, state) {
+                final id = state.pathParameters['id'] ?? '';
+                return ChatScreen(conversationId: id);
+              },
+            ),
+          ],
+        );
+      }),
+    ],
+    child: const PocketHandsApp(),
+  );
+}
+
+void main() {
+  group('SendMessageService.send', () {
+    test('POSTs to /app-conversations/<id>/send-message with the PRD body',
+        () async {
+      final adapter = _FakeAdapter();
+      adapter.on('/send-message', 200, {'ok': true});
+      final service = SendMessageService(dio: _fakeDio(adapter));
+      final r = await service.send(
+        baseUrl: 'https://example.com',
+        conversationId: 'conv-1',
+        text: 'hello agent',
+      );
+      expect(r, isA<SendMessageOk>());
+      expect(adapter.requests, hasLength(1));
+      final req = adapter.requests.single;
+      expect(req.method, 'POST');
+      expect(req.uri.path,
+          '/api/v1/app-conversations/conv-1/send-message');
+      final body = adapter.bodies.single.asJson as Map<String, dynamic>;
+      expect(body['role'], 'user');
+      expect(body['run'], true);
+      final content = body['content'] as List<dynamic>;
+      expect(content, hasLength(1));
+      final part = content.single as Map<String, dynamic>;
+      expect(part['type'], 'text');
+      expect(part['text'], 'hello agent');
+    });
+
+    test('trims the text before sending', () async {
+      final adapter = _FakeAdapter();
+      adapter.on('/send-message', 200, {'ok': true});
+      final service = SendMessageService(dio: _fakeDio(adapter));
+      await service.send(
+        baseUrl: 'https://example.com',
+        conversationId: 'conv-1',
+        text: '   padded  \n',
+      );
+      final body = adapter.bodies.single.asJson as Map<String, dynamic>;
+      final content = body['content'] as List<dynamic>;
+      expect((content.single as Map)['text'], 'padded');
+    });
+
+    test('rejects empty text without an HTTP call', () async {
+      final adapter = _FakeAdapter();
+      final service = SendMessageService(dio: _fakeDio(adapter));
+      final r = await service.send(
+        baseUrl: 'https://example.com',
+        conversationId: 'conv-1',
+        text: '   ',
+      );
+      expect(r, isA<SendMessageError>());
+      expect(adapter.requests, isEmpty);
+    });
+
+    test('rejects empty conversation id without an HTTP call', () async {
+      final adapter = _FakeAdapter();
+      final service = SendMessageService(dio: _fakeDio(adapter));
+      final r = await service.send(
+        baseUrl: 'https://example.com',
+        conversationId: '',
+        text: 'hi',
+      );
+      expect(r, isA<SendMessageError>());
+      expect(adapter.requests, isEmpty);
+    });
+
+    test('rejects malformed base URL without an HTTP call', () async {
+      final adapter = _FakeAdapter();
+      final service = SendMessageService(dio: _fakeDio(adapter));
+      final r = await service.send(
+        baseUrl: 'not a url',
+        conversationId: 'conv-1',
+        text: 'hi',
+      );
+      expect(r, isA<SendMessageError>());
+      expect(adapter.requests, isEmpty);
+    });
+
+    test('maps 401/403 to Unauthorized', () async {
+      for (final code in [401, 403]) {
+        final adapter = _FakeAdapter();
+        adapter.on('/send-message', code, const {});
+        final service = SendMessageService(dio: _fakeDio(adapter));
+        final r = await service.send(
+          baseUrl: 'https://example.com',
+          conversationId: 'conv-1',
+          text: 'hi',
+        );
+        expect(r, isA<SendMessageUnauthorized>(), reason: 'status $code');
+      }
+    });
+
+    test('maps 429 to Busy with the server-supplied detail message',
+        () async {
+      final adapter = _FakeAdapter();
+      adapter.on('/send-message', 429, {'detail': 'queue full'});
+      final service = SendMessageService(dio: _fakeDio(adapter));
+      final r = await service.send(
+        baseUrl: 'https://example.com',
+        conversationId: 'conv-1',
+        text: 'hi',
+      );
+      expect(r, isA<SendMessageBusy>());
+      expect((r as SendMessageBusy).message, 'queue full');
+    });
+
+    test('maps 5xx to Error', () async {
+      final adapter = _FakeAdapter();
+      adapter.on('/send-message', 500, const {});
+      final service = SendMessageService(dio: _fakeDio(adapter));
+      final r = await service.send(
+        baseUrl: 'https://example.com',
+        conversationId: 'conv-1',
+        text: 'hi',
+      );
+      expect(r, isA<SendMessageError>());
+      expect((r as SendMessageError).message, contains('500'));
+    });
+  });
+
+  group('Composer widget', () {
+    testWidgets('renders inside ChatScreen with send button disabled when empty',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('composer-text-field')),
+          findsOneWidget);
+      final sendBtn = tester.widget<IconButton>(
+        find.byKey(const ValueKey('composer-send-button')),
+      );
+      expect(sendBtn.onPressed, isNull,
+          reason: 'send must be disabled with empty text');
+    });
+
+    testWidgets(
+        'typing enables send, tapping it POSTs and clears the field',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/send-message', 200, {'ok': true});
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'hello agent',
+      );
+      await tester.pump();
+
+      final sendBtn = tester.widget<IconButton>(
+        find.byKey(const ValueKey('composer-send-button')),
+      );
+      expect(sendBtn.onPressed, isNotNull);
+
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+
+      // The send request fired exactly once with the expected body.
+      final sendReqs = adapter.requests
+          .where((r) => r.uri.path.contains('/send-message'))
+          .toList();
+      expect(sendReqs, hasLength(1));
+      expect(sendReqs.single.method, 'POST');
+      // Field is cleared post-send.
+      final tf = tester.widget<TextField>(
+        find.byKey(const ValueKey('composer-text-field')),
+      );
+      expect(tf.controller!.text, isEmpty);
+    });
+
+    testWidgets('a successful send triggers an immediate events refresh',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/send-message', 200, {'ok': true});
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        pollInterval: const Duration(days: 1),
+      ));
+      await tester.pumpAndSettle();
+      final pollsBefore = adapter.requests
+          .where((r) => r.uri.path.contains('/events/search'))
+          .length;
+      expect(pollsBefore, greaterThanOrEqualTo(1));
+
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'hi',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+
+      final pollsAfter = adapter.requests
+          .where((r) => r.uri.path.contains('/events/search'))
+          .length;
+      expect(pollsAfter, greaterThan(pollsBefore),
+          reason: 'a fresh poll should fire after a successful send '
+              'so the user does not wait for the next scheduled tick');
+    });
+
+    testWidgets('5xx surfaces a SnackBar and preserves the typed text',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/send-message', 500, {'detail': 'kaboom'});
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'oops',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('kaboom'), findsOneWidget);
+      // The typed text stays so the user can retry without
+      // re-dictating.
+      final tf = tester.widget<TextField>(
+        find.byKey(const ValueKey('composer-text-field')),
+      );
+      expect(tf.controller!.text, 'oops');
+    });
+
+    testWidgets('composer is hidden when the session is unauthorized',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 401, const {});
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sign-in required'), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-text-field')),
+          findsNothing);
+    });
+  });
+}

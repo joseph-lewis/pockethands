@@ -1,0 +1,182 @@
+// Thin client for `POST /api/v1/app-conversations/{id}/send-message`
+// (PRD §4.2 — "Send a follow-up message to a running chat").
+//
+// Request body shape, per PRD §4.2:
+//   { "role": "user",
+//     "content": [{ "type": "text", "text": "..." }],
+//     "run": true }
+//
+// The endpoint is auth-gated: the auth interceptor attaches the
+// active account's JWT and OpenHands scopes the message to that
+// user's conversation (PRD §3.6, §5.3). Server replies are not
+// rendered into the chat by this service — the agent's response
+// arrives via the existing events poll (PRD §4.3) and is rendered
+// by `ChatEventsController` / `MessageBubble`.
+//
+// Deliberate scope cuts (NOT in this task per the tracker line —
+// they belong to later M4/M5 items):
+//   - Status pills wired to agent_state_change: sibling M4 line.
+//   - Optimistic UI (user bubble appears instantly, reconciles
+//     with the server event): sibling M4 line.
+//   - Pending-messages queue when the agent is busy
+//     (`POST /conversations/{id}/pending-messages`): M5.
+//   - Image / file content parts: M7.
+
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/api/api_client.dart';
+
+/// Outcome of [SendMessageService.send]. Mirrors the typed-result
+/// pattern used by the other services in this codebase.
+sealed class SendMessageResult {
+  const SendMessageResult();
+}
+
+class SendMessageOk extends SendMessageResult {
+  const SendMessageOk();
+}
+
+/// 401 / 403 — the auth interceptor will also fire and bounce the
+/// user back to onboarding, but we still want a typed result so the
+/// composer can surface a clean "Sign in again" hint.
+class SendMessageUnauthorized extends SendMessageResult {
+  const SendMessageUnauthorized();
+}
+
+/// 429 — OpenHands returns 429 when the pending-messages queue is
+/// full (PRD §4.4: "max 10 queued per conversation"). Surfaced as a
+/// distinct result so a later iteration (M5 pending-messages queue)
+/// can react with the right UX without re-shaping the service.
+class SendMessageBusy extends SendMessageResult {
+  const SendMessageBusy(this.message);
+  final String message;
+}
+
+class SendMessageError extends SendMessageResult {
+  const SendMessageError(this.message);
+  final String message;
+}
+
+class SendMessageService {
+  SendMessageService({required Dio dio}) : _dio = dio;
+
+  final Dio _dio;
+
+  /// Hits `POST /api/v1/app-conversations/{id}/send-message` (PRD
+  /// §4.2). Returns immediately once the server accepts the message;
+  /// the agent's reply flows back through the events poll.
+  ///
+  /// [baseUrl] is the OpenHands server URL (no trailing slash — see
+  /// [ApiClient.normalizeBaseUrl]).
+  /// [conversationId] is the conversation UUID (path segment).
+  /// [text] is the user message body. Trimmed; empty input is
+  /// rejected with an [SendMessageError] before any HTTP call.
+  Future<SendMessageResult> send({
+    required String baseUrl,
+    required String conversationId,
+    required String text,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const SendMessageError('Server URL is not configured.');
+    }
+    final id = conversationId.trim();
+    if (id.isEmpty) {
+      return const SendMessageError('Conversation id is empty.');
+    }
+    final body = text.trim();
+    if (body.isEmpty) {
+      return const SendMessageError('Message is empty.');
+    }
+    final url = '$normalized/api/v1/app-conversations/$id/send-message';
+    final payload = <String, Object>{
+      'role': 'user',
+      'content': <Map<String, Object>>[
+        {'type': 'text', 'text': body},
+      ],
+      'run': true,
+    };
+    try {
+      final response = await _dio.post<dynamic>(
+        url,
+        data: payload,
+        cancelToken: cancelToken,
+        options: Options(
+          contentType: 'application/json',
+          // Inspect the status code ourselves so 401 / 429 map cleanly
+          // to typed results.
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 30),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) {
+        return const SendMessageUnauthorized();
+      }
+      if (code == 429) {
+        return SendMessageBusy(
+          _extractServerMessage(response.data) ??
+              'Agent is busy — try again in a moment.',
+        );
+      }
+      if (code < 200 || code >= 300) {
+        return SendMessageError(
+          _extractServerMessage(response.data) ??
+              'Server replied with HTTP $code.',
+        );
+      }
+      return const SendMessageOk();
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        return const SendMessageError('Send cancelled.');
+      }
+      return SendMessageError(_humanize(e));
+    } catch (e) {
+      return SendMessageError(e.toString());
+    }
+  }
+
+  /// Best-effort extraction of a human-readable error message from
+  /// an OpenHands error body. The server uses several shapes —
+  /// `{detail:"..."}`, `{message:"..."}`, `{error:"..."}` — so we
+  /// probe each and fall through to null.
+  static String? _extractServerMessage(Object? body) {
+    if (body is Map) {
+      for (final key in const ['detail', 'message', 'error']) {
+        final v = body[key];
+        if (v is String && v.trim().isNotEmpty) return v.trim();
+      }
+    }
+    if (body is String && body.trim().isNotEmpty) return body.trim();
+    return null;
+  }
+
+  static String _humanize(DioException e) {
+    switch (e.type) {
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.sendTimeout:
+      case DioExceptionType.receiveTimeout:
+        return 'Connection timed out. Check Tailscale is up and try again.';
+      case DioExceptionType.badCertificate:
+        return 'TLS certificate rejected.';
+      case DioExceptionType.connectionError:
+        return 'Could not reach the server. Is Tailscale connected?';
+      case DioExceptionType.cancel:
+        return 'Send cancelled.';
+      case DioExceptionType.badResponse:
+        return 'Server returned an unexpected response.';
+      case DioExceptionType.unknown:
+        return e.message ?? 'Unknown network error.';
+    }
+  }
+}
+
+/// Riverpod-injectable singleton — built on top of
+/// [authenticatedDioProvider] so requests automatically carry the
+/// active account's JWT.
+final sendMessageServiceProvider = Provider<SendMessageService>((ref) {
+  return SendMessageService(dio: ref.watch(authenticatedDioProvider));
+});

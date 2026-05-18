@@ -32,7 +32,7 @@
 - [x] ChatScreen rendering messages from `/conversation/{id}/events/search` (poll every 2s while open)
 - [x] Markdown rendering, code blocks, basic message UI
 - [x] NewChatScreen → POST `/app-conversations` with `stream-start` for the progress UI
-- [ ] Composer with plain text send + `/send-message`
+- [x] Composer with plain text send + `/send-message`
 - [ ] Status pills wired to `agent_state_change` events
 - [ ] Optimistic UI: user bubble appears instantly, then reconciles with the server event
 - [ ] ActiveRunsScreen with polled list of running conversations
