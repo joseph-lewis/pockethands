@@ -65,6 +65,16 @@
 - Commit: pending
 - Notes: Added flutter_web_auth_2 ^4.1.0 to dependencies (resolved 4.1.0). iOS: added CFBundleURLTypes with CFBundleURLSchemes=[oh] (URLName com.jeltechsolutions.pockethands.oauth, role Editor). Android: registered `com.linusu.flutter_web_auth_2.CallbackActivity` with intent-filter (VIEW + DEFAULT + BROWSABLE + scheme="oh"). Scheme matches PRD §3.6 (`oh://auth/callback`) and §7.8 onboarding step 3.
 
+### iter-002 @ 2026-05-18 22:28
+- Task picked: [ ] Onboarding wizard steps 1-3 (welcome → base URL → "Sign in with GitHub" OAuth flow per §7.8)
+- Result: success
+- Tests: pass (`flutter test`: 11 passed — 5 wizard widget tests + 4 OAuth parse-callback / login-URL unit tests + 2 base-URL normalize unit tests)
+- Lint: pass (`flutter analyze`: No issues found)
+- Sentinel: skipped — `.ralph/config.json` has `sentinel.enabled = false` (Python runner has no MCP)
+- Files changed: pockethands/lib/main.dart, pockethands/lib/app.dart, pockethands/lib/core/api/api_client.dart (new), pockethands/lib/core/auth/github_oauth_service.dart (new), pockethands/lib/features/onboarding/onboarding_controller.dart (new), pockethands/lib/features/onboarding/onboarding_screen.dart (new), pockethands/lib/features/onboarding/steps/welcome_step.dart (new), pockethands/lib/features/onboarding/steps/server_url_step.dart (new), pockethands/lib/features/onboarding/steps/github_signin_step.dart (new), pockethands/test/widget_test.dart, .ralph/tracker.md, .ralph/journal.md
+- Commit: pending
+- Notes: Built the 3-step onboarding wizard per PRD §7.8: (1) welcome pitch + "Get Started"; (2) server URL with `kDefaultServerBaseUrl=https://oh.jeltechsolutions.com` pre-filled, on-focus-loss + explicit "Test connection" reachability probe against `/api/v1/web-client/config` (2xx + 401/403 = healthy), inline accordion pointing at PRD §3; (3) "Sign in with GitHub" → `flutter_web_auth_2.authenticate(url=<base>/auth/github/login?redirect=oh://auth/callback, callbackUrlScheme="oh")`, parses `?token=`, `?error=not_allowed&login=...`, generic errors. JWT held in memory (account persistence is the NEXT tracker task per PRD §7.8 + §3.6). MaterialApp.router via go_router with `/onboarding` initial route. Riverpod-injectable services with overrides for tests. Step 4 (model picker) explicitly deferred.
+
 ### iter-003 @ 2026-05-18 22:18
 - Task picked: [ ] Riverpod, go_router, dio set up
 - Result: success

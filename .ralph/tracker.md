@@ -22,7 +22,7 @@
 - [x] `flutter create pockethands`
 - [x] Riverpod, go_router, dio set up
 - [x] `flutter_web_auth_2` + deep-link scheme `oh://` registered (iOS Info.plist, Android intent-filter)
-- [ ] Onboarding wizard steps 1-3 (welcome → base URL → "Sign in with GitHub" OAuth flow per §7.8)
+- [x] Onboarding wizard steps 1-3 (welcome → base URL → "Sign in with GitHub" OAuth flow per §7.8)
 - [ ] Multi-account storage in `flutter_secure_storage` keyed by `account.<github_user_id>`; active-account pointer
 - [ ] Auth interceptor on dio that attaches active account's JWT, handles 401 by routing back to sign-in
 - [ ] HomeScreen empty state with server pill + active-account avatar in the app bar

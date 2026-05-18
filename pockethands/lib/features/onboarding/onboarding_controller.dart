@@ -1,0 +1,186 @@
+// Riverpod state for the 3-step onboarding wizard (PRD §7.8).
+//
+// Holds the in-flight values the user is entering across pages — base URL,
+// reachability probe result, OAuth outcome — so swiping back and forth in
+// the PageView doesn't lose work. Persistence (`flutter_secure_storage`
+// keyed by `account.<github_user_id>`) is the NEXT tracker task; here we
+// keep everything in memory.
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/api/api_client.dart';
+import '../../core/auth/github_oauth_service.dart';
+
+/// Default base URL pre-filled into the wizard's step 2 input — points at
+/// our own deployment (PRD §3.4, §10).
+const kDefaultServerBaseUrl = 'https://oh.jeltechsolutions.com';
+
+enum PingStatus { idle, probing, reachable, unreachable }
+
+enum SignInStatus { idle, signingIn, success, cancelled, notAllowed, error }
+
+@immutable
+class OnboardingState {
+  const OnboardingState({
+    required this.currentStep,
+    required this.baseUrl,
+    required this.pingStatus,
+    this.pingMessage,
+    required this.signInStatus,
+    this.signInMessage,
+    this.signInGithubLogin,
+    this.jwt,
+  });
+
+  factory OnboardingState.initial() => const OnboardingState(
+        currentStep: 0,
+        baseUrl: kDefaultServerBaseUrl,
+        pingStatus: PingStatus.idle,
+        signInStatus: SignInStatus.idle,
+      );
+
+  /// 0 = welcome, 1 = base URL, 2 = sign in with GitHub.
+  final int currentStep;
+  final String baseUrl;
+  final PingStatus pingStatus;
+  final String? pingMessage;
+  final SignInStatus signInStatus;
+  final String? signInMessage;
+  final String? signInGithubLogin;
+
+  /// JWT captured from the OAuth callback. Held in memory only for this
+  /// iteration — persistence is the next tracker task.
+  final String? jwt;
+
+  bool get canAdvanceFromBaseUrl => pingStatus == PingStatus.reachable;
+  bool get isSignedIn => signInStatus == SignInStatus.success && jwt != null;
+
+  OnboardingState copyWith({
+    int? currentStep,
+    String? baseUrl,
+    PingStatus? pingStatus,
+    Object? pingMessage = _sentinel,
+    SignInStatus? signInStatus,
+    Object? signInMessage = _sentinel,
+    Object? signInGithubLogin = _sentinel,
+    Object? jwt = _sentinel,
+  }) {
+    return OnboardingState(
+      currentStep: currentStep ?? this.currentStep,
+      baseUrl: baseUrl ?? this.baseUrl,
+      pingStatus: pingStatus ?? this.pingStatus,
+      pingMessage: identical(pingMessage, _sentinel)
+          ? this.pingMessage
+          : pingMessage as String?,
+      signInStatus: signInStatus ?? this.signInStatus,
+      signInMessage: identical(signInMessage, _sentinel)
+          ? this.signInMessage
+          : signInMessage as String?,
+      signInGithubLogin: identical(signInGithubLogin, _sentinel)
+          ? this.signInGithubLogin
+          : signInGithubLogin as String?,
+      jwt: identical(jwt, _sentinel) ? this.jwt : jwt as String?,
+    );
+  }
+
+  static const Object _sentinel = Object();
+}
+
+class OnboardingController extends Notifier<OnboardingState> {
+  @override
+  OnboardingState build() => OnboardingState.initial();
+
+  void goToStep(int step) {
+    state = state.copyWith(currentStep: step.clamp(0, 2));
+  }
+
+  void next() => goToStep(state.currentStep + 1);
+  void back() => goToStep(state.currentStep - 1);
+
+  void setBaseUrl(String value) {
+    // Editing the URL invalidates any previous probe result.
+    state = state.copyWith(
+      baseUrl: value,
+      pingStatus: PingStatus.idle,
+      pingMessage: null,
+    );
+  }
+
+  Future<void> probeServer() async {
+    state = state.copyWith(
+      pingStatus: PingStatus.probing,
+      pingMessage: null,
+    );
+    final client = ref.read(apiClientProvider);
+    final result = await client.pingServer(state.baseUrl);
+    if (result.ok) {
+      state = state.copyWith(
+        pingStatus: PingStatus.reachable,
+        pingMessage: 'Server is reachable.',
+      );
+    } else {
+      state = state.copyWith(
+        pingStatus: PingStatus.unreachable,
+        pingMessage: result.message ?? 'Could not reach the server.',
+      );
+    }
+  }
+
+  Future<void> signInWithGitHub() async {
+    state = state.copyWith(
+      signInStatus: SignInStatus.signingIn,
+      signInMessage: null,
+      signInGithubLogin: null,
+    );
+    final service = ref.read(githubOAuthServiceProvider);
+    final normalized = ApiClient.normalizeBaseUrl(state.baseUrl);
+    if (normalized == null) {
+      state = state.copyWith(
+        signInStatus: SignInStatus.error,
+        signInMessage: 'Server URL is invalid — go back and fix it.',
+      );
+      return;
+    }
+    final outcome = await service.signIn(serverBaseUrl: normalized);
+    switch (outcome.kind) {
+      case GitHubOAuthOutcomeKind.success:
+        state = state.copyWith(
+          signInStatus: SignInStatus.success,
+          jwt: outcome.jwt,
+          signInGithubLogin: outcome.githubLogin,
+          signInMessage: null,
+        );
+      case GitHubOAuthOutcomeKind.cancelled:
+        state = state.copyWith(
+          signInStatus: SignInStatus.cancelled,
+          signInMessage: 'Sign-in cancelled. Try again when ready.',
+        );
+      case GitHubOAuthOutcomeKind.notAllowed:
+        final who = outcome.githubLogin ?? 'this GitHub account';
+        state = state.copyWith(
+          signInStatus: SignInStatus.notAllowed,
+          signInGithubLogin: outcome.githubLogin,
+          signInMessage:
+              "This server's owner hasn't added $who to the allow-list. "
+              'Ask them to add it to OPENHANDS_ALLOWED_GITHUB_LOGINS and '
+              'restart the server.',
+        );
+      case GitHubOAuthOutcomeKind.serverError:
+        state = state.copyWith(
+          signInStatus: SignInStatus.error,
+          signInMessage: outcome.message ?? 'Server rejected sign-in.',
+        );
+      case GitHubOAuthOutcomeKind.ioError:
+        state = state.copyWith(
+          signInStatus: SignInStatus.error,
+          signInMessage: outcome.message ?? 'Could not start OAuth flow.',
+        );
+    }
+  }
+}
+
+final onboardingControllerProvider =
+    NotifierProvider<OnboardingController, OnboardingState>(
+  OnboardingController.new,
+);
