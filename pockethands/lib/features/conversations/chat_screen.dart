@@ -54,6 +54,7 @@ import '../../services/clipboard_image_service.dart';
 import '../../services/file_attachment_service.dart';
 import '../../services/image_attachment_service.dart';
 import '../settings/rules/rules_project_screen.dart';
+import '../share_intake/share_intake_screen.dart';
 import 'event.dart';
 import 'events_service.dart';
 import 'file_upload_service.dart';
@@ -1086,6 +1087,26 @@ class _ComposerState extends ConsumerState<Composer> {
       text: ref.read(composerControllerProvider(widget.conversationId)).text,
     );
     _focusNode = FocusNode();
+    // M7 tracker line: "Share-sheet target for images (see §7.8)".
+    // Drain any images staged by the share-intake flow into the
+    // composer's attachment slot, then clear the staging area so a
+    // second mount (back-and-forward navigation) can't re-attach
+    // the same images. Pushed to a post-frame callback so the
+    // composer is fully built before we touch its state — calling
+    // `addAttachment` synchronously inside `initState` would
+    // mutate a provider during a build phase. Empty list → no-op.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final pending = ref.read(pendingShareImagesProvider);
+      if (pending.isEmpty) return;
+      final notifier = ref
+          .read(composerControllerProvider(widget.conversationId).notifier);
+      for (final att in pending) {
+        notifier.addAttachment(att);
+      }
+      ref.read(pendingShareImagesProvider.notifier).state =
+          const <PickedAttachment>[];
+    });
   }
 
   @override

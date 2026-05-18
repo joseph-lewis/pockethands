@@ -24,6 +24,39 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!--
+                PRD §7.8 + M7 tracker line "Share-sheet target for
+                images". Registering ACTION_SEND / ACTION_SEND_MULTIPLE
+                with mimeType="image/*" makes PocketHands appear in
+                another app's share sheet when the user is sharing an
+                image (camera roll, browser screenshot, etc.). On
+                receipt the OS launches (or foregrounds, thanks to
+                singleTop) MainActivity with the image bytes / content
+                URI in the intent extras.
+
+                The Dart-side `ShareIntakeService.initialImages()` /
+                `incomingImages` stream is what turns those extras
+                into staged `PickedAttachment`s and routes the user
+                to the share-intake screen. The current production
+                `SystemShareIntakeService` impl is a no-op stub (see
+                `lib/services/share_intake_service.dart` file header)
+                because the `receive_sharing_intent` plugin needs a
+                Rust / Xcode toolchain the Ralph sandbox doesn't have.
+                The intent-filter is registered anyway so the OS
+                already knows we accept image shares — a follow-up
+                iter only has to wire up the plugin's MethodChannel
+                to start delivering the staged batches.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
         <!-- flutter_web_auth_2 callback receiver: catches the `oh://`
              redirect that closes the GitHub OAuth ASWebAuthenticationSession /

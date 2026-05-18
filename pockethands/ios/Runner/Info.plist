@@ -35,6 +35,42 @@
 			</array>
 		</dict>
 	</array>
+	<!--
+		PRD §7.8 + M7 tracker line "Share-sheet target for images".
+		CFBundleDocumentTypes declares that PocketHands can open
+		(receive) public.image inputs from other apps via the iOS
+		Document / share interaction routes. This is the manifest
+		half of the share-target wiring; the second half is a
+		dedicated Share Extension target (`Share.appex`) under
+		`ios/Share/` that hands the image bytes over to the Flutter
+		container via App Groups + a shared UserDefaults key. The
+		extension target requires Xcode toolchain access to wire
+		up (NSExtensionAttributes → NSExtensionActivationRule →
+		NSExtensionActivationSupportsImageWithMaxCount > 0) and so
+		is deferred until an iter running on a macOS host with
+		Xcode swaps the no-op `SystemShareIntakeService` impl for
+		the real one. See `lib/services/share_intake_service.dart`
+		file header for the full toolchain story. Until then the
+		document-types entry below at least surfaces PocketHands in
+		Files.app's "Open in…" picker for image documents, which
+		covers the simplest "screenshot in Files → open in
+		PocketHands" path.
+	-->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Image</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.image</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>

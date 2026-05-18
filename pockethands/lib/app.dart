@@ -13,6 +13,8 @@
 //     redirect and the user is sent back to sign-in automatically —
 //     no widget needs to know about it.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -30,7 +32,10 @@ import 'features/settings/mcp/mcp_global_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
 import 'features/settings/rules/rules_project_screen.dart';
 import 'features/settings/system_prompt/system_prompt_screen.dart';
+import 'features/share_intake/share_intake_screen.dart';
 import 'services/background_polling.dart';
+import 'services/image_attachment_service.dart';
+import 'services/share_intake_service.dart';
 
 /// Path the auth redirect sends signed-out users to.
 const String kSignInRoute = '/onboarding';
@@ -183,6 +188,21 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         name: McpGlobalScreen.routeName,
         builder: (context, state) => const McpGlobalScreen(),
       ),
+      GoRoute(
+        // M7 tracker line: "Share-sheet target for images (see §7.8)".
+        // Routed to by the [ShareIntakeListener] (mounted under the
+        // root MaterialApp) when the [shareIntakeServiceProvider]
+        // emits a non-empty batch — either at cold-start (the OS
+        // launched us via a SEND intent) or while we're already
+        // foregrounded. Listed AFTER the auth redirect so an
+        // unauthenticated user gets bounced to onboarding before
+        // the screen renders (the staged images stay in
+        // `pendingShareImagesProvider` and the redirect listener
+        // re-routes here once sign-in completes).
+        path: ShareIntakeScreen.routePath,
+        name: ShareIntakeScreen.routeName,
+        builder: (context, state) => const ShareIntakeScreen(),
+      ),
     ],
   );
 });
@@ -215,6 +235,8 @@ class PocketHandsApp extends ConsumerStatefulWidget {
 }
 
 class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
+  StreamSubscription<List<PickedAttachment>>? _shareIntakeSub;
+
   @override
   void initState() {
     super.initState();
@@ -227,6 +249,57 @@ class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
     // notifier; tests that override `appLifecycleStateProvider`
     // directly bypass this layer entirely.
     ref.read(backgroundLifecycleNotifierProvider).attach();
+
+    // M7 tracker line: "Share-sheet target for images (see §7.8)".
+    // Wire the [ShareIntakeService] into the router so cold-start
+    // share intents AND warm-share intents both surface in the
+    // intake screen. The listener is the only mount-point — once
+    // it stages images via `pendingShareImagesProvider` and
+    // navigates, the intake screen and its downstream chat-drain
+    // effect take over.
+    //
+    // Stub-impl note: `SystemShareIntakeService` currently returns
+    // no images and emits no stream events (see service header for
+    // why — the platform plugin requires a Rust / Xcode toolchain
+    // unavailable to the Ralph sandbox). So this listener is a
+    // no-op in production today; it becomes alive the moment a
+    // future iter swaps in the real plugin impl. Tests inject a
+    // fake via `shareIntakeServiceProvider.overrideWithValue(...)`
+    // and exercise both code paths today.
+    final share = ref.read(shareIntakeServiceProvider);
+    _shareIntakeSub = share.incomingImages.listen((batch) {
+      if (!mounted || batch.isEmpty) return;
+      _stageAndRouteToIntake(batch);
+    });
+    // Cold-start path: drain whatever the OS launched us with.
+    // Fired on a post-frame callback so the router has finished
+    // its first build and `context` is wired up.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final initial = await share.initialImages();
+      if (!mounted || initial.isEmpty) return;
+      _stageAndRouteToIntake(initial);
+    });
+  }
+
+  void _stageAndRouteToIntake(List<PickedAttachment> batch) {
+    // Stage the images for the intake screen and route. The router
+    // redirect ensures an unauthenticated user lands on /onboarding
+    // first; the staged images stay live in the provider so the
+    // next route-change after sign-in (triggered by the auth
+    // controller's `refreshListenable`) lets the listener re-route
+    // here. Until then the images sit safely in
+    // `pendingShareImagesProvider`.
+    ref.read(pendingShareImagesProvider.notifier).state = batch;
+    final router = ref.read(goRouterProvider);
+    router.goNamed(ShareIntakeScreen.routeName);
+  }
+
+  @override
+  void dispose() {
+    _shareIntakeSub?.cancel();
+    _shareIntakeSub = null;
+    super.dispose();
   }
 
   @override
