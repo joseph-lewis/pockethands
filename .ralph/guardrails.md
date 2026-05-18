@@ -27,4 +27,8 @@
 
 ## Project-specific rules
 
-(Loop appends here. Initially empty.)
+### [2026-05-18 21:46] M1 server-ops tasks are out-of-band
+- **Trigger:** Loop picking `Install Docker in WSL…` or any other M1 (tasks 1–11) item.
+- **Failure:** None — the Flutter sandbox cannot SSH to the WSL host, configure systemd/nginx, create a GitHub OAuth App, or manually verify two-browser isolation. PRD §11 hands the agent a started server.
+- **Root cause:** PRD §3/§8 are written as human-operator instructions; only M2+ (Flutter scaffold onward) is in-scope for the loop.
+- **Rule going forward:** Treat any M1-style server-ops checkbox as already done. The Flutter loop's tracker scope starts at `flutter create pockethands` (M2) and ends at the M8 TestFlight build. If a server-side patch is needed (e.g. PRD §5.1 / §5.2 / §5.3), raise a question — do NOT attempt it from this repo.

@@ -34,3 +34,13 @@
 ### oracle @ 2026-05-18 21:46
 - Answered: Q-20260518T114438Z-server-ops-tasks.md → Flip M1 tasks 1–11 to [x] in tracker (server provisioned out-of-band by human); add guardrail lesson; next iter starts at `flutter create pockethands`.
 - Confidence: high  • Sentinel: not_consulted
+
+### iter-001 @ 2026-05-18 22:16
+- Task picked: [ ] Install Docker in WSL, get OpenHands container running on `:3000` (and M1 tasks 1–11 as a block)
+- Result: success
+- Tests: skipped — pre-scaffold (no Flutter project exists yet; authorized by oracle Q-20260518T114438Z)
+- Lint: skipped — pre-scaffold (no Flutter project exists yet; authorized by oracle Q-20260518T114438Z)
+- Sentinel: skipped — pre-scaffold, doc-only change (tracker + guardrails)
+- Files changed: .ralph/tracker.md, .ralph/guardrails.md, .ralph/journal.md
+- Commit: pending
+- Notes: Applied oracle decision Q-20260518T114438Z-server-ops-tasks.md: flipped M1 tasks 1–11 to [x] (server provisioned out-of-band); added guardrail lesson; next iter begins M2 at flutter create pockethands.

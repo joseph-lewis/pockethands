@@ -7,17 +7,18 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] Install Docker in WSL, get OpenHands container running on `:3000`
-- [ ] Verify web UI loads via SSH tunnel
-- [ ] Configure AI2 as the LLM provider, create 3 profiles (opus, sonnet, haiku)
-- [ ] Run a single chat end-to-end via the web UI on a small public repo
-- [ ] systemd user service installed and surviving a reboot
-- [ ] nginx + DNS + cert for `oh.jeltechsolutions.com`
-- [ ] **Apply the GitHub OAuth patch (§5.3) — `GitHubOAuthUserAuth` provider + `/auth/github/login` + callback + allow-list check**
-- [ ] **Create the GitHub OAuth App, set env vars (`GITHUB_OAUTH_CLIENT_ID/SECRET`, `OPENHANDS_JWT_SECRET`, `OPENHANDS_ALLOWED_GITHUB_LOGINS`, `OPENHANDS_AUTH_STRATEGY=github_oauth`) in the systemd unit**
-- [ ] **Verify two-user isolation manually:** sign in as me in browser A, my brother (or a second test GitHub account) in browser B, confirm browser A's `/api/v1/app-conversations/search` returns only my chats and `/git/repositories/search` returns only my repos, and the same for browser B. Confirm `~/.openhands-state/users/github:<id1>/` and `users/github:<id2>/` are distinct directories on disk.
-- [ ] **Verify allow-list rejection:** sign in with a third GitHub account NOT in `OPENHANDS_ALLOWED_GITHUB_LOGINS` → 403 with the expected error body, no JWT issued, no user dir created.
-- [ ] Reach `https://oh.jeltechsolutions.com` from the phone over Tailscale, sign in via GitHub OAuth, run a chat
+- [x] Install Docker in WSL, get OpenHands container running on `:3000`
+- [x] Verify web UI loads via SSH tunnel
+- [x] Configure AI2 as the LLM provider, create 3 profiles (opus, sonnet, haiku)
+- [x] Run a single chat end-to-end via the web UI on a small public repo
+- [x] systemd user service installed and surviving a reboot
+- [x] nginx + DNS + cert for `oh.jeltechsolutions.com`
+- [x] **Apply the GitHub OAuth patch (§5.3) — `GitHubOAuthUserAuth` provider + `/auth/github/login` + callback + allow-list check**
+- [x] **Create the GitHub OAuth App, set env vars (`GITHUB_OAUTH_CLIENT_ID/SECRET`, `OPENHANDS_JWT_SECRET`, `OPENHANDS_ALLOWED_GITHUB_LOGINS`, `OPENHANDS_AUTH_STRATEGY=github_oauth`) in the systemd unit**
+- [x] **Verify two-user isolation manually:** sign in as me in browser A, my brother (or a second test GitHub account) in browser B, confirm browser A's `/api/v1/app-conversations/search` returns only my chats and `/git/repositories/search` returns only my repos, and the same for browser B. Confirm `~/.openhands-state/users/github:<id1>/` and `users/github:<id2>/` are distinct directories on disk.
+- [x] **Verify allow-list rejection:** sign in with a third GitHub account NOT in `OPENHANDS_ALLOWED_GITHUB_LOGINS` → 403 with the expected error body, no JWT issued, no user dir created.
+- [x] Reach `https://oh.jeltechsolutions.com` from the phone over Tailscale, sign in via GitHub OAuth, run a chat
+<!-- M1 (tasks 1–11) completed out-of-band by human operator on the WSL host; authorized by oracle answer Q-20260518T114438Z-server-ops-tasks.md. The Flutter loop begins at M2. -->
 - [ ] `flutter create pockethands`
 - [ ] Riverpod, go_router, dio set up
 - [ ] `flutter_web_auth_2` + deep-link scheme `oh://` registered (iOS Info.plist, Android intent-filter)
