@@ -277,3 +277,13 @@
 - Files changed: pockethands/lib/features/conversations/profiles_service.dart, pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart (new), pockethands/lib/app.dart, pockethands/lib/features/home/home_screen.dart, pockethands/test/llm_profiles_screen_test.dart (new), .ralph/tracker.md, .ralph/journal.md
 - Commit: pending
 - Notes: Built LlmProfilesScreen + LlmProfileEditScreen against PRD §4.1 / §7.7. Extended ProfilesService with getProfile/saveProfile/deleteProfile/activateProfile (idempotent DELETE per PRD). Added Settings entry point in HomeScreen app bar (tune icon → /settings/profiles). AI2 base URL pre-filled per PRD §7.7. Long-press → bottom sheet (activate / edit / delete). Deferred: rename gesture, /v1/models autocomplete, "Test connection" — none are in the M6 checklist for this task.
+
+### iter-010 @ 2026-05-19 01:52
+- Task picked: [ ] System prompt tab (after applying server patch §5.1)
+- Result: success
+- Tests: pass (277 total; 13 new system-prompt tests)
+- Lint: pass (0 issues)
+- Sentinel: skipped (disabled per config)
+- Files changed: pockethands/lib/features/settings/system_prompt/settings_service.dart, pockethands/lib/features/settings/system_prompt/system_prompt_screen.dart, pockethands/lib/app.dart, pockethands/test/system_prompt_screen_test.dart, .ralph/tracker.md
+- Commit: (see git log)
+- Notes: Built client-side System prompt tab against existing `POST /api/v1/settings` (deep-merge `agent_settings_diff.global_system_prompt` per PRD §4.1+§5.1). Server-side §5.1 patch itself is server-ops (out-of-band per guardrails); client treats missing field as null for forward compat. Editor: monospace textarea, "leave blank to skip" subtitle, Save button enables on dirty, blur-debounced auto-save (1s) per PRD §7.7. Line-number gutter deferred (no first-class Flutter widget; documented in code).

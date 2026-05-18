@@ -26,6 +26,7 @@ import 'features/onboarding/onboarding_screen.dart';
 import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
+import 'features/settings/system_prompt/system_prompt_screen.dart';
 import 'services/background_polling.dart';
 
 /// Path the auth redirect sends signed-out users to.
@@ -132,6 +133,18 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: LlmProfilesScreen.routePath,
         name: LlmProfilesScreen.routeName,
         builder: (context, state) => const LlmProfilesScreen(),
+      ),
+      GoRoute(
+        // M6 tracker line: "System prompt tab (after applying server
+        // patch §5.1)" — see PRD §7.7. Mounted under
+        // `/settings/system-prompt` rather than as a tab of a full
+        // SettingsScreen because the sibling tabs (Rules, MCP,
+        // Server, About) are still future tracker items. The route
+        // name is stable so a later SettingsScreen with a TabBar
+        // can include this route without breaking deep links.
+        path: SystemPromptScreen.routePath,
+        name: SystemPromptScreen.routeName,
+        builder: (context, state) => const SystemPromptScreen(),
       ),
     ],
   );

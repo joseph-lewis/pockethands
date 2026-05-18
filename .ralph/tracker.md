@@ -41,7 +41,7 @@
 - [x] Model badge in chat app bar → bottom sheet → `switch_profile`
 - [x] Pause/Resume sandbox actions in overflow menu
 - [x] LLM Profiles tab: list/create/edit/delete/activate, fully working
-- [ ] System prompt tab (after applying server patch §5.1)
+- [x] System prompt tab (after applying server patch §5.1)
 - [ ] Rules tab — Global side (after applying server patch §5.2)
 - [ ] Rules tab — Project side (read-only via `/app-conversations/{id}/skills`)
 - [ ] MCP tab — Global side
