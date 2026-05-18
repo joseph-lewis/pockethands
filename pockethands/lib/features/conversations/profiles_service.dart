@@ -23,12 +23,25 @@
 //       Hot-swaps the LLM for a conversation mid-flight without a
 //       restart. Body: `{ "profile_name": "haiku" }` (PRD §4.2).
 //
-// Deliberate scope cuts (NOT in this task — they belong to the M6
-// "LLM Profiles tab" tracker line):
-//   - Create / edit / delete / rename / activate-as-default profile.
-//     This service is read-only + switch-in-conversation only.
-//   - `/v1/models` autocomplete (PRD §7.5 "Profiles tab"). Out of
-//     scope for the chat-screen model badge.
+// The M6 "LLM Profiles tab" tracker line additionally needs
+// create / update / delete / activate-as-default endpoints — those
+// are the [getProfile], [saveProfile], [deleteProfile], and
+// [activateProfile] methods on this service. Each maps 1:1 to PRD
+// §4.1's table:
+//
+//   - `GET /api/v1/settings/profiles/{name}`
+//   - `POST /api/v1/settings/profiles/{name}`   (create OR update)
+//   - `DELETE /api/v1/settings/profiles/{name}` (idempotent)
+//   - `POST /api/v1/settings/profiles/{name}/activate`
+//
+// Deliberate scope cuts:
+//   - Rename (PRD §4.1's `/rename` endpoint). The M6 tracker line
+//     only requires "list/create/edit/delete/activate" — rename is
+//     reserved for a later polish pass.
+//   - `/v1/models` autocomplete (PRD §7.5 "Profiles tab" Model
+//     field). The M6 list spec says "create/edit" but the freeform
+//     model field is enough for v1; autocomplete is a follow-up.
+//   - "Test connection" button (PRD §7.5). Not in the M6 checklist.
 //
 // All public functions return typed result wrappers so the widget
 // layer can switch on `Ok` / `Unauthorized` / `Error` without
@@ -114,6 +127,97 @@ class ListProfilesError extends ListProfilesResult {
   final String message;
 }
 
+/// Outcome of [ProfilesService.getProfile] — used by the M6
+/// "LLM Profiles tab" edit screen to populate its form.
+sealed class GetProfileResult {
+  const GetProfileResult();
+}
+
+class GetProfileOk extends GetProfileResult {
+  const GetProfileOk(this.profile);
+  final LlmProfile profile;
+}
+
+class GetProfileUnauthorized extends GetProfileResult {
+  const GetProfileUnauthorized();
+}
+
+class GetProfileNotFound extends GetProfileResult {
+  const GetProfileNotFound(this.message);
+  final String message;
+}
+
+class GetProfileError extends GetProfileResult {
+  const GetProfileError(this.message);
+  final String message;
+}
+
+/// Outcome of [ProfilesService.saveProfile] — covers BOTH create
+/// (profile didn't exist) and update (profile existed) since PRD
+/// §4.1 documents the same `POST /settings/profiles/{name}`
+/// endpoint for both.
+sealed class SaveProfileResult {
+  const SaveProfileResult();
+}
+
+class SaveProfileOk extends SaveProfileResult {
+  const SaveProfileOk();
+}
+
+class SaveProfileUnauthorized extends SaveProfileResult {
+  const SaveProfileUnauthorized();
+}
+
+class SaveProfileError extends SaveProfileResult {
+  const SaveProfileError(this.message);
+  final String message;
+}
+
+/// Outcome of [ProfilesService.deleteProfile] — PRD §4.1 calls the
+/// endpoint "idempotent" so 404 maps to Ok, not NotFound.
+sealed class DeleteProfileResult {
+  const DeleteProfileResult();
+}
+
+class DeleteProfileOk extends DeleteProfileResult {
+  const DeleteProfileOk();
+}
+
+class DeleteProfileUnauthorized extends DeleteProfileResult {
+  const DeleteProfileUnauthorized();
+}
+
+class DeleteProfileError extends DeleteProfileResult {
+  const DeleteProfileError(this.message);
+  final String message;
+}
+
+/// Outcome of [ProfilesService.activateProfile] — sets a profile
+/// as the user's GLOBAL default (PRD §4.1
+/// `/settings/profiles/{name}/activate`). This is NOT the
+/// conversation-scoped switch (use [switchProfile] for that).
+sealed class ActivateProfileResult {
+  const ActivateProfileResult();
+}
+
+class ActivateProfileOk extends ActivateProfileResult {
+  const ActivateProfileOk();
+}
+
+class ActivateProfileUnauthorized extends ActivateProfileResult {
+  const ActivateProfileUnauthorized();
+}
+
+class ActivateProfileNotFound extends ActivateProfileResult {
+  const ActivateProfileNotFound(this.message);
+  final String message;
+}
+
+class ActivateProfileError extends ActivateProfileResult {
+  const ActivateProfileError(this.message);
+  final String message;
+}
+
 /// Outcome of [ProfilesService.switchProfile].
 sealed class SwitchProfileResult {
   const SwitchProfileResult();
@@ -182,6 +286,245 @@ class ProfilesService {
       return ListProfilesError(_humanize(e));
     } catch (e) {
       return ListProfilesError(e.toString());
+    }
+  }
+
+  /// Hits `GET /api/v1/settings/profiles/{name}` (PRD §4.1).
+  /// Used by the M6 edit screen to populate its form. The API key
+  /// itself is never returned (only `api_key_set: bool`).
+  Future<GetProfileResult> getProfile({
+    required String baseUrl,
+    required String name,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const GetProfileError('Server URL is not configured.');
+    }
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      return const GetProfileError('Profile name is empty.');
+    }
+    final encoded = Uri.encodeComponent(trimmed);
+    final url = '$normalized/api/v1/settings/profiles/$encoded';
+    try {
+      final response = await _dio.get<dynamic>(
+        url,
+        cancelToken: cancelToken,
+        options: Options(
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) {
+        return const GetProfileUnauthorized();
+      }
+      if (code == 404) {
+        return GetProfileNotFound(
+          _extractServerMessage(response.data) ??
+              'Profile "$trimmed" was not found.',
+        );
+      }
+      if (code < 200 || code >= 300) {
+        return GetProfileError(
+          _extractServerMessage(response.data) ??
+              'Server replied with HTTP $code.',
+        );
+      }
+      // The body is sometimes the profile object directly, sometimes
+      // wrapped: `{ "profile": {...} }`. Tolerate both.
+      Object? body = response.data;
+      if (body is Map && body['profile'] is Map) {
+        body = body['profile'];
+      }
+      final p = LlmProfile.fromJson(body) ??
+          // Fall back: the server might have echoed the name only in
+          // the URL — at minimum we know the profile exists.
+          LlmProfile(name: trimmed);
+      return GetProfileOk(p);
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        return const GetProfileError('Request cancelled.');
+      }
+      return GetProfileError(_humanize(e));
+    } catch (e) {
+      return GetProfileError(e.toString());
+    }
+  }
+
+  /// Hits `POST /api/v1/settings/profiles/{name}` (PRD §4.1).
+  /// Body: `{ "llm": { "model": "...", "base_url": "...",
+  /// "api_key": "..." } }`. PRD §4.1 says "omit `api_key` to
+  /// preserve existing" — so [apiKey] is genuinely optional and we
+  /// only include it in the JSON when non-null.
+  ///
+  /// This single endpoint covers BOTH create (PUT-equivalent) and
+  /// update — the server distinguishes by whether `<name>` exists.
+  Future<SaveProfileResult> saveProfile({
+    required String baseUrl,
+    required String name,
+    String? model,
+    String? profileBaseUrl,
+    String? apiKey,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const SaveProfileError('Server URL is not configured.');
+    }
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      return const SaveProfileError('Profile name is empty.');
+    }
+    final encoded = Uri.encodeComponent(trimmed);
+    final url = '$normalized/api/v1/settings/profiles/$encoded';
+    final llm = <String, Object>{};
+    final m = model?.trim();
+    if (m != null && m.isNotEmpty) llm['model'] = m;
+    final b = profileBaseUrl?.trim();
+    if (b != null && b.isNotEmpty) llm['base_url'] = b;
+    // PRD §4.1: omit `api_key` to preserve the existing key. An
+    // EMPTY-string `apiKey` is explicit clear-intent — we still
+    // send it through so the user can blank out a key from the
+    // edit screen if they want to. The widget enforces "leave
+    // blank to keep" UX.
+    if (apiKey != null) llm['api_key'] = apiKey;
+    try {
+      final response = await _dio.post<dynamic>(
+        url,
+        data: <String, Object>{'llm': llm},
+        cancelToken: cancelToken,
+        options: Options(
+          contentType: 'application/json',
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) {
+        return const SaveProfileUnauthorized();
+      }
+      if (code < 200 || code >= 300) {
+        return SaveProfileError(
+          _extractServerMessage(response.data) ??
+              'Server replied with HTTP $code.',
+        );
+      }
+      return const SaveProfileOk();
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        return const SaveProfileError('Request cancelled.');
+      }
+      return SaveProfileError(_humanize(e));
+    } catch (e) {
+      return SaveProfileError(e.toString());
+    }
+  }
+
+  /// Hits `DELETE /api/v1/settings/profiles/{name}` (PRD §4.1).
+  /// PRD calls this idempotent so 404 is still success.
+  Future<DeleteProfileResult> deleteProfile({
+    required String baseUrl,
+    required String name,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const DeleteProfileError('Server URL is not configured.');
+    }
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      return const DeleteProfileError('Profile name is empty.');
+    }
+    final encoded = Uri.encodeComponent(trimmed);
+    final url = '$normalized/api/v1/settings/profiles/$encoded';
+    try {
+      final response = await _dio.delete<dynamic>(
+        url,
+        cancelToken: cancelToken,
+        options: Options(
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) {
+        return const DeleteProfileUnauthorized();
+      }
+      // PRD §4.1: "Idempotent." → treat 404 as success.
+      if (code == 404 || (code >= 200 && code < 300)) {
+        return const DeleteProfileOk();
+      }
+      return DeleteProfileError(
+        _extractServerMessage(response.data) ??
+            'Server replied with HTTP $code.',
+      );
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        return const DeleteProfileError('Request cancelled.');
+      }
+      return DeleteProfileError(_humanize(e));
+    } catch (e) {
+      return DeleteProfileError(e.toString());
+    }
+  }
+
+  /// Hits `POST /api/v1/settings/profiles/{name}/activate` (PRD
+  /// §4.1). Sets the profile as the user's global default.
+  Future<ActivateProfileResult> activateProfile({
+    required String baseUrl,
+    required String name,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const ActivateProfileError('Server URL is not configured.');
+    }
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      return const ActivateProfileError('Profile name is empty.');
+    }
+    final encoded = Uri.encodeComponent(trimmed);
+    final url = '$normalized/api/v1/settings/profiles/$encoded/activate';
+    try {
+      final response = await _dio.post<dynamic>(
+        url,
+        cancelToken: cancelToken,
+        options: Options(
+          contentType: 'application/json',
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) {
+        return const ActivateProfileUnauthorized();
+      }
+      if (code == 404) {
+        return ActivateProfileNotFound(
+          _extractServerMessage(response.data) ??
+              'Profile "$trimmed" was not found.',
+        );
+      }
+      if (code < 200 || code >= 300) {
+        return ActivateProfileError(
+          _extractServerMessage(response.data) ??
+              'Server replied with HTTP $code.',
+        );
+      }
+      return const ActivateProfileOk();
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        return const ActivateProfileError('Request cancelled.');
+      }
+      return ActivateProfileError(_humanize(e));
+    } catch (e) {
+      return ActivateProfileError(e.toString());
     }
   }
 

@@ -267,3 +267,13 @@
 - Files changed: pockethands/lib/features/conversations/sandbox_actions_service.dart (new), pockethands/lib/features/conversations/chat_screen.dart, pockethands/lib/features/conversations/model_badge.dart (comment fixup), pockethands/test/sandbox_actions_test.dart (new), .ralph/tracker.md, .ralph/journal.md
 - Commit: pending
 - Notes: New `SandboxActionsService` exposes `lookupSandboxId(conversationId)` (GETs `/api/v1/app-conversations?ids=<id>` per PRD §4.2 to resolve conv→sandbox), `pause(sandboxId)` and `resume(sandboxId)` (POST `/api/v1/sandboxes/{id}/{pause|resume}` per PRD §4.5). Typed result enums: `LookupSandboxId{Ok|Unauthorized|NotFound|Missing|Error}` and `SandboxAction{Ok|Unauthorized|NotFound|Conflict|Error}` (409 distinguished for "already paused/running" friendly SnackBar). New `ChatOverflowMenu` widget (Material 3 `PopupMenuButton<ChatOverflowAction>`) renders after `ModelBadge` in the chat app bar; two items "Pause sandbox" / "Resume sandbox" per PRD §7.4. Hidden when session unauthorized (same rule ModelBadge uses). Driven by family-keyed `ChatOverflowController` (autoDispose) — per-menu lock disables both items while one is in flight; success/failure surfaces as SnackBar; missing sandbox_id (sandbox still booting) suppresses the POST and shows a friendly "booting" message. Export trajectory + Delete from PRD §7.4 overflow remain deferred to later tracker work.
+
+### iter-009 @ 2026-05-19 01:44
+- Task picked: [ ] LLM Profiles tab: list/create/edit/delete/activate, fully working
+- Result: success
+- Tests: pass (`flutter test` → 264 passed, +26 new in test/llm_profiles_screen_test.dart)
+- Lint: pass (`flutter analyze` → No issues found)
+- Sentinel: skipped (disabled in config — Python runner cannot call MCP)
+- Files changed: pockethands/lib/features/conversations/profiles_service.dart, pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart (new), pockethands/lib/app.dart, pockethands/lib/features/home/home_screen.dart, pockethands/test/llm_profiles_screen_test.dart (new), .ralph/tracker.md, .ralph/journal.md
+- Commit: pending
+- Notes: Built LlmProfilesScreen + LlmProfileEditScreen against PRD §4.1 / §7.7. Extended ProfilesService with getProfile/saveProfile/deleteProfile/activateProfile (idempotent DELETE per PRD). Added Settings entry point in HomeScreen app bar (tune icon → /settings/profiles). AI2 base URL pre-filled per PRD §7.7. Long-press → bottom sheet (activate / edit / delete). Deferred: rename gesture, /v1/models autocomplete, "Test connection" — none are in the M6 checklist for this task.

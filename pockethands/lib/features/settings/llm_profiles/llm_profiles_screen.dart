@@ -1,0 +1,787 @@
+// LLM Profiles tab (M6 tracker line: "LLM Profiles tab:
+// list/create/edit/delete/activate, fully working") — PRD §7.7
+// "Profiles tab":
+//
+//   - List of saved profiles with model badge and `★ active` star.
+//   - "+" → Create profile form: Name, Model, Base URL, API Key.
+//   - Tap row → edit. Long-press → rename / delete.
+//   - Default base URL pre-filled with
+//     `https://ai2.jeltechsolutions.com/v1` so adding our AI2
+//     profiles is one-tap.
+//
+// Deliberate scope cuts for this iteration (the tracker line
+// scopes this to "list/create/edit/delete/activate"):
+//
+//   - `/v1/models` autocomplete on the Model field (PRD §7.7).
+//     Out of scope; freeform text input is fine for v1.
+//   - "Test connection" button (PRD §7.7). Not in the M6
+//     checklist; planned for the polish pass.
+//   - Rename gesture from long-press. The PRD calls for
+//     "Long-press → rename / delete"; rename is reserved for a
+//     follow-up. The long-press menu in this screen offers
+//     **Delete** + **Activate**; rename happens at the M6+ polish
+//     stage.
+//   - In-place edit of the existing profile name. The Name field
+//     is read-only in edit mode — that's how the server's
+//     `POST /settings/profiles/{name}` endpoint is shaped (PRD
+//     §4.1 documents a separate `/rename` endpoint for changing
+//     the name).
+//
+// Per-user isolation is handled by the auth interceptor (PRD
+// §3.6) — every request carries the active account's JWT, and
+// the server namespaces profiles by `user_id`. Two signed-in
+// users on the same server never see each other's profiles.
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/server/server_config.dart';
+import '../../conversations/profiles_service.dart';
+
+/// Default Base URL pre-filled when the user opens the "create"
+/// form. PRD §7.7: "Default base URL pre-filled with
+/// `https://ai2.jeltechsolutions.com/v1` so adding our AI2
+/// profiles is one-tap."
+const String kDefaultProfileBaseUrl =
+    'https://ai2.jeltechsolutions.com/v1';
+
+// ─── List / state controller ──────────────────────────────────────
+
+@immutable
+class ProfilesListState {
+  const ProfilesListState({
+    this.isLoading = false,
+    this.profiles = const <LlmProfile>[],
+    this.activeProfile,
+    this.unauthorized = false,
+    this.lastError,
+  });
+
+  /// True while `GET /settings/profiles` is in flight.
+  final bool isLoading;
+
+  /// Last-fetched profile list.
+  final List<LlmProfile> profiles;
+
+  /// User's globally-active profile (PRD §4.1 `active_profile`).
+  /// Rendered with a ★ in the list.
+  final String? activeProfile;
+
+  /// 401/403 observed on the last call.
+  final bool unauthorized;
+
+  /// Most recent error message (null after a successful refresh).
+  final String? lastError;
+
+  ProfilesListState copyWith({
+    bool? isLoading,
+    List<LlmProfile>? profiles,
+    String? activeProfile,
+    bool clearActiveProfile = false,
+    bool? unauthorized,
+    String? lastError,
+    bool clearError = false,
+  }) {
+    return ProfilesListState(
+      isLoading: isLoading ?? this.isLoading,
+      profiles: profiles ?? this.profiles,
+      activeProfile: clearActiveProfile
+          ? null
+          : (activeProfile ?? this.activeProfile),
+      unauthorized: unauthorized ?? this.unauthorized,
+      lastError: clearError ? null : (lastError ?? this.lastError),
+    );
+  }
+}
+
+class ProfilesListController extends StateNotifier<ProfilesListState> {
+  ProfilesListController({required Ref ref})
+      : _ref = ref,
+        super(const ProfilesListState());
+
+  final Ref _ref;
+
+  /// (Re)fetch `/settings/profiles`. Used on screen mount and after
+  /// each mutating action (create / edit / delete / activate).
+  Future<void> refresh() async {
+    state = state.copyWith(isLoading: true, clearError: true);
+    final service = _ref.read(profilesServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.list(baseUrl: baseUrl);
+    if (!mounted) return;
+    switch (result) {
+      case ListProfilesOk(:final profiles, :final activeProfile):
+        state = state.copyWith(
+          isLoading: false,
+          profiles: profiles,
+          activeProfile: activeProfile,
+          clearActiveProfile: activeProfile == null,
+          unauthorized: false,
+        );
+      case ListProfilesUnauthorized():
+        state = state.copyWith(
+          isLoading: false,
+          unauthorized: true,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case ListProfilesError(:final message):
+        state = state.copyWith(isLoading: false, lastError: message);
+    }
+  }
+
+  /// Delete a profile, then refresh the list. Returns a typed
+  /// result so the calling widget can drive its SnackBar.
+  Future<DeleteProfileResult> delete(String name) async {
+    final service = _ref.read(profilesServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result =
+        await service.deleteProfile(baseUrl: baseUrl, name: name);
+    // Always refresh — even on failure, the server state might
+    // have moved (e.g. concurrent delete from another device).
+    await refresh();
+    return result;
+  }
+
+  /// Set a profile as the user's global default, then refresh the
+  /// list so the ★ moves.
+  Future<ActivateProfileResult> activate(String name) async {
+    final service = _ref.read(profilesServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result =
+        await service.activateProfile(baseUrl: baseUrl, name: name);
+    await refresh();
+    return result;
+  }
+}
+
+final profilesListControllerProvider = StateNotifierProvider.autoDispose<
+    ProfilesListController, ProfilesListState>((ref) {
+  final c = ProfilesListController(ref: ref);
+  // Kick off the initial fetch on mount. Discarded future is fine —
+  // any error will surface via `state.lastError`.
+  // ignore: discarded_futures
+  c.refresh();
+  return c;
+});
+
+// ─── List screen ──────────────────────────────────────────────────
+
+class LlmProfilesScreen extends ConsumerWidget {
+  const LlmProfilesScreen({super.key});
+
+  /// Route path — registered in `app.dart`.
+  static const String routePath = '/settings/profiles';
+  static const String routeName = 'llm-profiles';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(profilesListControllerProvider);
+    final notifier = ref.read(profilesListControllerProvider.notifier);
+
+    Widget body;
+    if (state.isLoading && state.profiles.isEmpty) {
+      body = ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [
+          SizedBox(height: 120),
+          Center(child: CircularProgressIndicator()),
+          SizedBox(height: 16),
+          Center(child: Text('Loading profiles…')),
+        ],
+      );
+    } else if (state.unauthorized) {
+      body = const _ProfilesUnauthorized();
+    } else if (state.profiles.isEmpty) {
+      body = _ProfilesEmpty(error: state.lastError);
+    } else {
+      body = _ProfilesList(
+        state: state,
+        onTap: (p) => _openEdit(context, ref, name: p.name),
+        onLongPress: (p) => _openRowMenu(context, ref, p),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('LLM Profiles'),
+      ),
+      body: RefreshIndicator(
+        onRefresh: notifier.refresh,
+        child: body,
+      ),
+      floatingActionButton: state.unauthorized
+          ? null
+          : FloatingActionButton(
+              key: const ValueKey('llm-profiles-fab-create'),
+              tooltip: 'Create profile',
+              onPressed: () => _openEdit(context, ref, name: null),
+              child: const Icon(Icons.add),
+            ),
+    );
+  }
+
+  Future<void> _openEdit(
+    BuildContext context,
+    WidgetRef ref, {
+    required String? name,
+  }) async {
+    // Push the edit screen. On return, refresh the list so the
+    // new row (or edited model/base_url) shows up.
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => LlmProfileEditScreen(name: name),
+      ),
+    );
+    if (!context.mounted) return;
+    // ignore: discarded_futures
+    ref.read(profilesListControllerProvider.notifier).refresh();
+  }
+
+  Future<void> _openRowMenu(
+    BuildContext context,
+    WidgetRef ref,
+    LlmProfile p,
+  ) async {
+    final isActive = p.name == ref.read(profilesListControllerProvider).activeProfile;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 8),
+              ListTile(
+                title: Text(
+                  p.name,
+                  style: Theme.of(sheetCtx).textTheme.titleMedium,
+                ),
+                subtitle: p.model == null ? null : Text(p.model!),
+              ),
+              const Divider(height: 1),
+              if (!isActive)
+                ListTile(
+                  key: const ValueKey('llm-profiles-row-menu-activate'),
+                  leading: const Icon(Icons.star_outline),
+                  title: const Text('Set as default'),
+                  onTap: () => Navigator.of(sheetCtx).pop('activate'),
+                ),
+              ListTile(
+                key: const ValueKey('llm-profiles-row-menu-edit'),
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Edit'),
+                onTap: () => Navigator.of(sheetCtx).pop('edit'),
+              ),
+              ListTile(
+                key: const ValueKey('llm-profiles-row-menu-delete'),
+                leading: Icon(Icons.delete_outline,
+                    color: Theme.of(sheetCtx).colorScheme.error),
+                title: Text(
+                  'Delete',
+                  style: TextStyle(
+                      color: Theme.of(sheetCtx).colorScheme.error),
+                ),
+                onTap: () => Navigator.of(sheetCtx).pop('delete'),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+    if (!context.mounted || action == null) return;
+    switch (action) {
+      case 'activate':
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final r = await ref
+            .read(profilesListControllerProvider.notifier)
+            .activate(p.name);
+        if (!context.mounted) return;
+        switch (r) {
+          case ActivateProfileOk():
+            messenger?.showSnackBar(
+              SnackBar(content: Text('Activated ${p.name}')),
+            );
+          case ActivateProfileUnauthorized():
+            messenger?.showSnackBar(
+              const SnackBar(
+                content:
+                    Text('Your session expired. Please sign in again.'),
+              ),
+            );
+          case ActivateProfileNotFound(:final message):
+          case ActivateProfileError(:final message):
+            messenger?.showSnackBar(SnackBar(content: Text(message)));
+        }
+      case 'edit':
+        await _openEdit(context, ref, name: p.name);
+      case 'delete':
+        await _confirmAndDelete(context, ref, p);
+    }
+  }
+
+  Future<void> _confirmAndDelete(
+    BuildContext context,
+    WidgetRef ref,
+    LlmProfile p,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Delete profile?'),
+        content: Text(
+          'This will remove "${p.name}" from your saved profiles. '
+          'You can recreate it later if you need to.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton.tonal(
+            key: const ValueKey('llm-profiles-delete-confirm'),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            style: FilledButton.styleFrom(
+              foregroundColor: Theme.of(dialogCtx).colorScheme.error,
+            ),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted || confirmed != true) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final r =
+        await ref.read(profilesListControllerProvider.notifier).delete(p.name);
+    if (!context.mounted) return;
+    switch (r) {
+      case DeleteProfileOk():
+        messenger?.showSnackBar(
+          SnackBar(content: Text('Deleted ${p.name}')),
+        );
+      case DeleteProfileUnauthorized():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Your session expired. Please sign in again.'),
+          ),
+        );
+      case DeleteProfileError(:final message):
+        messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+}
+
+class _ProfilesList extends StatelessWidget {
+  const _ProfilesList({
+    required this.state,
+    required this.onTap,
+    required this.onLongPress,
+  });
+  final ProfilesListState state;
+  final void Function(LlmProfile) onTap;
+  final void Function(LlmProfile) onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListView.separated(
+      physics: const AlwaysScrollableScrollPhysics(),
+      itemCount: state.profiles.length,
+      separatorBuilder: (_, _) => const Divider(height: 1),
+      itemBuilder: (context, i) {
+        final p = state.profiles[i];
+        final isActive = p.name == state.activeProfile;
+        return ListTile(
+          key: ValueKey('llm-profiles-row-${p.name}'),
+          leading: Icon(
+            Icons.tune,
+            color: isActive ? scheme.primary : scheme.onSurfaceVariant,
+          ),
+          title: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  p.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              if (isActive)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: Icon(Icons.star, size: 16, color: scheme.primary),
+                ),
+            ],
+          ),
+          subtitle: p.model == null
+              ? null
+              : Text(p.model!,
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => onTap(p),
+          onLongPress: () => onLongPress(p),
+        );
+      },
+    );
+  }
+}
+
+class _ProfilesEmpty extends StatelessWidget {
+  const _ProfilesEmpty({this.error});
+  final String? error;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final isError = error != null;
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        const SizedBox(height: 96),
+        Icon(
+          isError ? Icons.error_outline : Icons.tune,
+          size: 64,
+          color: isError ? scheme.error : scheme.onSurfaceVariant,
+        ),
+        const SizedBox(height: 12),
+        Center(
+          child: Text(
+            isError ? "Couldn't load profiles" : 'No profiles yet',
+            style: text.titleMedium,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Text(
+            isError
+                ? error!
+                : 'Tap + to create your first one. The AI2 base URL is pre-filled.',
+            style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ProfilesUnauthorized extends StatelessWidget {
+  const _ProfilesUnauthorized();
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        const SizedBox(height: 96),
+        Icon(Icons.lock_person_outlined,
+            size: 64, color: scheme.onSurfaceVariant),
+        const SizedBox(height: 12),
+        Center(child: Text('Sign-in required', style: text.titleMedium)),
+        const SizedBox(height: 4),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Text(
+            "Your session expired. We'll send you back to sign in.",
+            style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ─── Edit / Create screen ─────────────────────────────────────────
+
+/// Form for both "create new" (when [name] is null) and "edit
+/// existing" (when [name] is set). The server uses the same
+/// `POST /settings/profiles/{name}` endpoint for both (PRD §4.1).
+class LlmProfileEditScreen extends ConsumerStatefulWidget {
+  const LlmProfileEditScreen({super.key, required this.name});
+
+  /// When null: create-mode (the Name field is editable).
+  /// When set: edit-mode (Name is read-only, server doesn't expose
+  /// in-place rename on this endpoint).
+  final String? name;
+
+  @override
+  ConsumerState<LlmProfileEditScreen> createState() =>
+      _LlmProfileEditScreenState();
+}
+
+class _LlmProfileEditScreenState
+    extends ConsumerState<LlmProfileEditScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _nameCtrl = TextEditingController();
+  final _modelCtrl = TextEditingController();
+  final _baseUrlCtrl = TextEditingController(text: kDefaultProfileBaseUrl);
+  final _apiKeyCtrl = TextEditingController();
+
+  bool _saving = false;
+  bool _loading = false;
+  bool _apiKeyAlreadySet = false; // populated from GET in edit mode
+  String? _loadError;
+  String? _saveError;
+
+  bool get _isEdit => widget.name != null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isEdit) {
+      _nameCtrl.text = widget.name!;
+      // Fetch the existing profile so the form is pre-filled.
+      // ignore: discarded_futures
+      _loadExisting();
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _modelCtrl.dispose();
+    _baseUrlCtrl.dispose();
+    _apiKeyCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadExisting() async {
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
+    final service = ref.read(profilesServiceProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final r =
+        await service.getProfile(baseUrl: baseUrl, name: widget.name!);
+    if (!mounted) return;
+    switch (r) {
+      case GetProfileOk(:final profile):
+        setState(() {
+          _modelCtrl.text = profile.model ?? '';
+          _baseUrlCtrl.text = profile.baseUrl ?? kDefaultProfileBaseUrl;
+          _apiKeyAlreadySet = profile.apiKeySet;
+          _loading = false;
+        });
+      case GetProfileUnauthorized():
+        setState(() {
+          _loading = false;
+          _loadError = 'Your session expired. Please sign in again.';
+        });
+      case GetProfileNotFound(:final message):
+      case GetProfileError(:final message):
+        setState(() {
+          _loading = false;
+          _loadError = message;
+        });
+    }
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+    final service = ref.read(profilesServiceProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final typedKey = _apiKeyCtrl.text;
+    final r = await service.saveProfile(
+      baseUrl: baseUrl,
+      name: _nameCtrl.text,
+      model: _modelCtrl.text,
+      profileBaseUrl: _baseUrlCtrl.text,
+      // PRD §4.1: "Omit `api_key` to preserve existing." In edit
+      // mode we pass null when the user leaves the field blank so
+      // the existing key sticks. In create mode we always include
+      // the typed value (even if empty) so the API key state is
+      // explicit.
+      apiKey: _isEdit && typedKey.isEmpty ? null : typedKey,
+    );
+    if (!mounted) return;
+    setState(() => _saving = false);
+    switch (r) {
+      case SaveProfileOk():
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        Navigator.of(context).pop();
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              _isEdit
+                  ? 'Updated ${_nameCtrl.text.trim()}'
+                  : 'Created ${_nameCtrl.text.trim()}',
+            ),
+          ),
+        );
+      case SaveProfileUnauthorized():
+        setState(() {
+          _saveError = 'Your session expired. Please sign in again.';
+        });
+      case SaveProfileError(:final message):
+        setState(() => _saveError = message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_isEdit ? 'Edit profile' : 'New profile'),
+      ),
+      body: SafeArea(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _loadError != null
+                ? _LoadFailed(message: _loadError!)
+                : Form(
+                    key: _formKey,
+                    child: ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        TextFormField(
+                          key: const ValueKey('llm-profile-edit-name'),
+                          controller: _nameCtrl,
+                          enabled: !_isEdit,
+                          decoration: const InputDecoration(
+                            labelText: 'Name',
+                            helperText:
+                                'Short label (e.g. "opus", "haiku-work")',
+                            border: OutlineInputBorder(),
+                          ),
+                          validator: (v) {
+                            final t = v?.trim() ?? '';
+                            if (t.isEmpty) return 'Name is required';
+                            // PRD §4.1: name travels in the URL
+                            // path. Keep it filesystem-safe.
+                            if (RegExp(r'[\\/]').hasMatch(t)) {
+                              return 'Name cannot contain slashes';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 16),
+                        TextFormField(
+                          key: const ValueKey('llm-profile-edit-model'),
+                          controller: _modelCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Model',
+                            helperText:
+                                'e.g. openai/cp/claude-opus-4-7 — the LiteLLM model id.',
+                            border: OutlineInputBorder(),
+                          ),
+                          validator: (v) {
+                            final t = v?.trim() ?? '';
+                            if (t.isEmpty) return 'Model is required';
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 16),
+                        TextFormField(
+                          key: const ValueKey('llm-profile-edit-base-url'),
+                          controller: _baseUrlCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Base URL',
+                            helperText:
+                                'OpenAI-compatible endpoint. Defaults to AI2.',
+                            border: OutlineInputBorder(),
+                          ),
+                          validator: (v) {
+                            final t = v?.trim() ?? '';
+                            if (t.isEmpty) return 'Base URL is required';
+                            final u = Uri.tryParse(t);
+                            if (u == null ||
+                                !u.hasScheme ||
+                                (u.scheme != 'http' &&
+                                    u.scheme != 'https') ||
+                                u.host.isEmpty) {
+                              return 'Enter a full https:// URL';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 16),
+                        TextFormField(
+                          key: const ValueKey('llm-profile-edit-api-key'),
+                          controller: _apiKeyCtrl,
+                          obscureText: true,
+                          decoration: InputDecoration(
+                            labelText: 'API Key',
+                            helperText: _isEdit && _apiKeyAlreadySet
+                                ? 'A key is already saved. Leave blank to keep it.'
+                                : 'Stored server-side, never echoed back.',
+                            border: const OutlineInputBorder(),
+                          ),
+                          validator: (v) {
+                            if (_isEdit) return null; // optional in edit
+                            final t = v ?? '';
+                            if (t.isEmpty) return 'API key is required';
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 24),
+                        if (_saveError != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Text(
+                              _saveError!,
+                              style: text.bodyMedium
+                                  ?.copyWith(color: scheme.error),
+                            ),
+                          ),
+                        FilledButton(
+                          key: const ValueKey('llm-profile-edit-save'),
+                          onPressed: _saving ? null : _save,
+                          child: _saving
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2),
+                                )
+                              : Text(_isEdit ? 'Save' : 'Create'),
+                        ),
+                      ],
+                    ),
+                  ),
+      ),
+    );
+  }
+}
+
+class _LoadFailed extends StatelessWidget {
+  const _LoadFailed({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.error_outline, size: 64, color: scheme.error),
+            const SizedBox(height: 12),
+            Text("Couldn't load profile", style: text.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              message,
+              style: text.bodyMedium
+                  ?.copyWith(color: scheme.onSurfaceVariant),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

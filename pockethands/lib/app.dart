@@ -25,6 +25,7 @@ import 'features/home/home_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
+import 'features/settings/llm_profiles/llm_profiles_screen.dart';
 import 'services/background_polling.dart';
 
 /// Path the auth redirect sends signed-out users to.
@@ -119,6 +120,18 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: ActiveRunsScreen.routePath,
         name: ActiveRunsScreen.routeName,
         builder: (context, state) => const ActiveRunsScreen(),
+      ),
+      GoRoute(
+        // M6 tracker line: "LLM Profiles tab" — see PRD §7.7.
+        // Mounted under `/settings/profiles` rather than as a tab of
+        // a full SettingsScreen because the sibling tabs (System
+        // prompt, Rules, MCP, Server, About) are still future
+        // tracker items. The route name is stable so a later
+        // SettingsScreen with a TabBar can include this route as
+        // its first tab without breaking deep links.
+        path: LlmProfilesScreen.routePath,
+        name: LlmProfilesScreen.routeName,
+        builder: (context, state) => const LlmProfilesScreen(),
       ),
     ],
   );

@@ -32,6 +32,7 @@ import '../../core/auth/account.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/server/server_config.dart';
 import '../projects/project_list_screen.dart';
+import '../settings/llm_profiles/llm_profiles_screen.dart';
 
 /// How often the status pill re-probes the server while the home
 /// screen is foregrounded. Lightweight (a single GET) — kept long
@@ -147,6 +148,11 @@ class HomeScreen extends ConsumerWidget {
             tooltip: 'Projects',
             icon: const Icon(Icons.folder_outlined),
             onPressed: () => context.goNamed(ProjectListScreen.routeName),
+          ),
+          IconButton(
+            tooltip: 'LLM Profiles',
+            icon: const Icon(Icons.tune),
+            onPressed: () => context.goNamed(LlmProfilesScreen.routeName),
           ),
           if (account != null)
             Padding(
