@@ -52,8 +52,16 @@ import '../../core/server/server_config.dart';
 import 'event.dart';
 import 'events_service.dart';
 import 'message_bubble.dart';
+import 'pending_messages_service.dart';
 import 'send_message_service.dart';
 import 'status_pill.dart';
+
+/// PRD §4.4: "max 10 queued per conversation". Surfaced as a const so
+/// the composer can pre-emptively disable enqueue once we've already
+/// got 10 unconfirmed pendings on screen — the server would 429
+/// anyway, but the local cap avoids a wasted round-trip and gives the
+/// user immediate feedback ("queue full").
+const int kPendingMessagesLimit = 10;
 
 /// Family-keyed controller. The key is the conversation id; one
 /// controller per open chat. `autoDispose` is what stops the poll
@@ -90,6 +98,10 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
   /// server-issued event ids can never collide.
   int _optimisticSeq = 0;
 
+  /// Monotonic counter for pending (queued) message ids. Disjoint
+  /// from [_optimisticSeq] so a stray dedup never crosses streams.
+  int _pendingSeq = 0;
+
   /// Insert an optimistic user message bubble into the state and
   /// return its synthesized id so the composer can later remove it
   /// if the POST fails (tracker line "Optimistic UI: user bubble
@@ -113,6 +125,54 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     return id;
   }
 
+  /// Insert a pending (queued-via-`/pending-messages`) user message
+  /// into the state and return its synthesized id (PRD §4.4 +
+  /// tracker line "Pending-messages queue UI"). The bubble renders
+  /// in the PendingMessagesBar above the composer until either:
+  ///   - the server echoes the matching `kind=message` /
+  ///     `role=user` event in a poll batch (then it's reconciled
+  ///     into the regular message list), or
+  ///   - the user taps the × button on the chip and we call
+  ///     [removePending] to drop it from the local view.
+  ///
+  /// Pending rows are tagged `isOptimistic=true` so they share the
+  /// faded-bubble visual treatment with the in-flight optimistic
+  /// row — to the user they are both "this has not yet been seen
+  /// in the agent's transcript".
+  String addPendingMessage(String text) {
+    final id = 'pending-$conversationId-${_pendingSeq++}';
+    final event = ConversationEvent.optimisticUserMessage(
+      id: id,
+      text: text,
+      timestamp: DateTime.now(),
+    );
+    state = state.copyWith(
+      pending: <ConversationEvent>[...state.pending, event],
+    );
+    return id;
+  }
+
+  /// Remove a previously-added pending message by its synthesized
+  /// id. Used by the composer (on enqueue failure) and by the user
+  /// tapping the × on a queued chip.
+  ///
+  /// NOTE: PRD §4.4 documents only POST for the pending-messages
+  /// endpoint — there is no documented DELETE. Tapping × removes
+  /// the chip from local state but the server may still deliver
+  /// the message when the agent next idles. A future tracker line
+  /// can wire a real DELETE once the server exposes one. We
+  /// surface this caveat in the UI via the chip's tooltip.
+  void removePending(String pendingId) {
+    final current = state.pending;
+    if (current.isEmpty) return;
+    final filtered = <ConversationEvent>[
+      for (final e in current)
+        if (e.id != pendingId) e,
+    ];
+    if (filtered.length == current.length) return;
+    state = state.copyWith(pending: filtered);
+  }
+
   /// Remove a previously-added optimistic message by its synthesized
   /// id. Used by the composer when the POST fails so the failed
   /// bubble doesn't linger in the chat.
@@ -127,19 +187,17 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     state = state.copyWith(optimistic: filtered);
   }
 
-  /// Drop any optimistic user-message rows whose trimmed text now
-  /// appears as a real server `kind=message` / `role=user` event in
-  /// [serverEvents]. Each server event consumes at most one optimistic
-  /// row — sending the same text twice creates two optimistic rows
-  /// and they reconcile against two server rows, not one.
-  static List<ConversationEvent> _reconcileOptimistic(
-    List<ConversationEvent> optimistic,
+  /// Build a multiset (bag) of trimmed server user-message texts
+  /// from a merged event list. Used to reconcile both the optimistic
+  /// (in-flight `/send-message`) and pending (queued via
+  /// `/pending-messages`) bubbles against the canonical transcript.
+  /// The bag is consumed in-place by [_reconcileAgainstBag] so two
+  /// callers can drain a single bag jointly — if a user typed the
+  /// same text twice (once queued, once sent) only one server echo
+  /// will arrive, so we must NOT clear both placeholders.
+  static Map<String, int> _userMessageBag(
     List<ConversationEvent> serverEvents,
   ) {
-    if (optimistic.isEmpty) return optimistic;
-    // Bag of server user-message texts (trimmed). Decrement as we
-    // match each optimistic row against it so duplicates pair up
-    // one-to-one rather than collapsing.
     final bag = <String, int>{};
     for (final e in serverEvents) {
       if (e.isOptimistic) continue;
@@ -149,15 +207,27 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
       if (t == null || t.isEmpty) continue;
       bag[t] = (bag[t] ?? 0) + 1;
     }
+    return bag;
+  }
+
+  /// Drop any [rows] whose trimmed text has a positive count in
+  /// [bag], decrementing the bag entry in-place. Sending the same
+  /// text twice produces two placeholder rows and they reconcile
+  /// against two server rows one-for-one, not greedily.
+  static List<ConversationEvent> _reconcileAgainstBag(
+    List<ConversationEvent> rows,
+    Map<String, int> bag,
+  ) {
+    if (rows.isEmpty) return rows;
     final survivors = <ConversationEvent>[];
-    for (final opt in optimistic) {
-      final t = opt.text?.trim() ?? '';
+    for (final r in rows) {
+      final t = r.text?.trim() ?? '';
       final count = bag[t] ?? 0;
       if (count > 0) {
         bag[t] = count - 1;
         continue; // server has echoed it — drop the placeholder.
       }
-      survivors.add(opt);
+      survivors.add(r);
     }
     return survivors;
   }
@@ -225,10 +295,21 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
         // against the freshly-merged event list (not just `items`)
         // so a reconciliation that depends on an earlier batch still
         // resolves on the next poll.
-        final reconciled = _reconcileOptimistic(state.optimistic, merged);
+        //
+        // The bag of server user-message texts is consumed jointly
+        // by [optimistic] (in-flight `/send-message`) AND [pending]
+        // (queued via `/pending-messages`) — if the same text was
+        // both queued and (later) sent, only one server echo will
+        // arrive, so we drain the bag in a single pass to avoid
+        // double-clearing.
+        final bag = _userMessageBag(merged);
+        final reconciledOptimistic =
+            _reconcileAgainstBag(state.optimistic, bag);
+        final reconciledPending = _reconcileAgainstBag(state.pending, bag);
         state = state.copyWith(
           events: merged,
-          optimistic: reconciled,
+          optimistic: reconciledOptimistic,
+          pending: reconciledPending,
           lastCursor: cursor,
           bootstrapping: false,
           lastResult: result,
@@ -324,6 +405,16 @@ class ChatScreen extends ConsumerWidget {
                 child: _body(context, s),
               ),
             ),
+            // Pending-messages bar (PRD §4.4 + §7.4 — tracker line
+            // "Pending-messages queue UI"). Renders the queued ghost
+            // bubbles + "N queued — agent is busy" header directly
+            // above the composer. Hidden when the queue is empty so
+            // the composer sits flush against the message list.
+            if (!s.unauthorized && s.pending.isNotEmpty)
+              PendingMessagesBar(
+                key: const ValueKey('chat-pending-bar'),
+                conversationId: conversationId,
+              ),
             if (!s.unauthorized)
               Composer(conversationId: conversationId),
           ],
@@ -381,16 +472,63 @@ class ChatScreen extends ConsumerWidget {
 //     an immediate `refresh()` on the events controller so the user
 //     doesn't have to wait for the next scheduled tick.
 //
-// Deliberate scope cuts (explicit per tracker order — DO NOT add
-// these here without a tracker line):
-//   - Status pills wired to `agent_state_change` events: next M4 line.
-//   - Optimistic UI (user bubble appears instantly, then reconciles
-//     with the server event): next M4 line. This iter waits for the
-//     server event to arrive via the events poll.
-//   - Pending-messages queue (composer detects busy state, queues
-//     via `/pending-messages`): M5.
+// Composer behaviour (live as of M5 "Pending-messages queue UI"):
+//   - Routes to `/send-message` (PRD §4.2) when the agent is idle /
+//     awaiting input / paused / error / unknown.
+//   - Routes to `/conversations/{id}/pending-messages` (PRD §4.4)
+//     when the agent's status is `running`. Adds a ghost chip to
+//     the PendingMessagesBar above the composer; the chip is
+//     reconciled against the canonical user-message event once the
+//     server drains it to the agent and our events poll picks it up.
+//   - Locally enforces the PRD §4.4 "max 10 queued" cap so the user
+//     gets an immediate "queue full" message instead of round-
+//     tripping a 429.
+//
+// Deliberate scope cuts (explicit per future tracker lines — DO NOT
+// add these here without a corresponding tracker item):
+//   - Server-side cancel of a queued message: PRD §4.4 documents
+//     POST only; tapping × is a client-side display remove.
 //   - Mic button: M7.
 //   - + button (attach image / file / `@file`): M7.
+
+/// Unified outcome wrapper so the Composer widget doesn't have to
+/// fork on which underlying service ran. The widget only cares
+/// "did this succeed enough to clear the field?".
+sealed class SendOutcome {
+  const SendOutcome();
+  const factory SendOutcome.queueFull() = _SendOutcomeQueueFull;
+
+  /// True when the action succeeded — the composer field is cleared.
+  bool get cleared;
+
+  static SendOutcome fromImmediate(SendMessageResult r) {
+    return _SendOutcomeImmediate(r);
+  }
+
+  static SendOutcome fromEnqueue(EnqueuePendingMessageResult r) {
+    return _SendOutcomeEnqueue(r);
+  }
+}
+
+class _SendOutcomeImmediate extends SendOutcome {
+  const _SendOutcomeImmediate(this.result);
+  final SendMessageResult result;
+  @override
+  bool get cleared => result is SendMessageOk;
+}
+
+class _SendOutcomeEnqueue extends SendOutcome {
+  const _SendOutcomeEnqueue(this.result);
+  final EnqueuePendingMessageResult result;
+  @override
+  bool get cleared => result is EnqueuePendingMessageOk;
+}
+
+class _SendOutcomeQueueFull extends SendOutcome {
+  const _SendOutcomeQueueFull();
+  @override
+  bool get cleared => false;
+}
 
 /// Family-keyed controller for the composer. Holds the text field's
 /// current value, the in-flight `isSending` flag, and any transient
@@ -423,33 +561,64 @@ class ComposerController extends StateNotifier<ComposerState> {
     state = state.copyWith(text: text);
   }
 
-  /// POST the current text to `/send-message`. No-op when the field
-  /// is empty or a previous send is still in flight.
+  /// POST the current text. Routes to one of two endpoints depending
+  /// on the agent's current state (PRD §7.4: "if agent is idle, sends
+  /// immediately; if agent is running, queues to pending-messages"):
   ///
-  /// Drops an optimistic user bubble into the chat the instant we
-  /// start the request (PRD §7.4, tracker line "Optimistic UI: user
-  /// bubble appears instantly, then reconciles with the server
-  /// event"). On success the bubble stays — it will be reconciled
-  /// (de-duplicated) against the real server event once the next
-  /// poll lands. On any failure (4xx / 5xx / network) we revoke the
-  /// bubble so a failed send doesn't leave a ghost in the list.
-  Future<SendMessageResult?> send() async {
+  ///   - [AgentStatus.running] → `POST /conversations/{id}/pending-messages`
+  ///     (PRD §4.4). Drops a `pending` ghost bubble into the
+  ///     PendingMessagesBar above the composer until the server
+  ///     echoes the message in the events transcript.
+  ///   - Everything else (idle / awaiting input / paused / error)
+  ///     → `POST /app-conversations/{id}/send-message` (PRD §4.2)
+  ///     with an optimistic bubble in the main list.
+  ///
+  /// Returns the underlying `SendMessageResult` for the immediate-
+  /// send path or `null` for the enqueue path so the widget can
+  /// keep using a single "did this succeed?" check (the field is
+  /// cleared in both success paths regardless).
+  ///
+  /// No-op when the field is empty or a previous send is still in
+  /// flight. Also no-op (with a typed error) when the agent is busy
+  /// AND we already have [kPendingMessagesLimit] pendings on screen
+  /// — the server would 429 anyway and the local cap gives the user
+  /// immediate feedback.
+  Future<SendOutcome?> send() async {
     if (_disposed) return null;
     final trimmed = state.text.trim();
     if (trimmed.isEmpty) return null;
     if (state.isSending) return null;
 
+    final chatNotifier =
+        _ref.read(chatEventsControllerProvider(conversationId).notifier);
+    final chatState =
+        _ref.read(chatEventsControllerProvider(conversationId));
+
+    // Route decision: agent busy → queue via pending-messages. Any
+    // other state (idle / awaiting input / paused / error / unknown)
+    // goes through the regular send-message path. We deliberately
+    // use the LIVE `AgentStatus` value from ChatEventsState so a
+    // status_change event that lands between polls is honoured.
+    final isBusy = chatState.agentStatus == AgentStatus.running;
+    if (isBusy) {
+      return _enqueuePending(trimmed, chatNotifier, chatState);
+    }
+    return _sendImmediate(trimmed, chatNotifier);
+  }
+
+  /// Immediate-send path. Same behaviour the composer has always
+  /// had — POST `/send-message` with an optimistic bubble.
+  Future<SendOutcome?> _sendImmediate(
+    String trimmed,
+    ChatEventsController chatNotifier,
+  ) async {
     final cancel = CancelToken();
     _inflight = cancel;
     state = state.copyWith(isSending: true, clearError: true);
 
     // Insert the optimistic bubble BEFORE awaiting the POST so it
-    // renders on the very next frame — that is the "appears
-    // instantly" half of the tracker line. The id is captured so we
-    // can revoke this exact bubble on failure even if the user
-    // queued another send in the meantime.
-    final chatNotifier =
-        _ref.read(chatEventsControllerProvider(conversationId).notifier);
+    // renders on the very next frame — "appears instantly" half of
+    // the optimistic-UI tracker line.
     final optimisticId = chatNotifier.addOptimisticUserMessage(trimmed);
 
     final service = _ref.read(sendMessageServiceProvider);
@@ -461,7 +630,7 @@ class ComposerController extends StateNotifier<ComposerState> {
       cancelToken: cancel,
     );
 
-    if (_disposed) return result;
+    if (_disposed) return SendOutcome.fromImmediate(result);
     _inflight = null;
 
     switch (result) {
@@ -473,24 +642,91 @@ class ComposerController extends StateNotifier<ComposerState> {
         // against the server event by [ChatEventsController._apply].
         unawaited(chatNotifier.refresh());
       case SendMessageUnauthorized():
-        // The auth interceptor will route the user back to
-        // onboarding. Revoke the optimistic bubble — there is no
-        // session for the server to echo it back through.
         chatNotifier.removeOptimistic(optimisticId);
         state = state.copyWith(
           isSending: false,
           lastError: 'Your session expired. Please sign in again.',
         );
       case SendMessageBusy(:final message):
-        // 429 / pending-queue full. Drop the placeholder — the
-        // message did not land on the server.
         chatNotifier.removeOptimistic(optimisticId);
         state = state.copyWith(isSending: false, lastError: message);
       case SendMessageError(:final message):
         chatNotifier.removeOptimistic(optimisticId);
         state = state.copyWith(isSending: false, lastError: message);
     }
-    return result;
+    return SendOutcome.fromImmediate(result);
+  }
+
+  /// Pending-queue path. POST `/conversations/{id}/pending-messages`
+  /// (PRD §4.4) — used when the agent is mid-turn. Adds a pending
+  /// ghost bubble to the PendingMessagesBar; on success the
+  /// composer clears the field exactly like a regular send (the
+  /// user has expressed intent; the message will land on the
+  /// agent's queue server-side).
+  Future<SendOutcome?> _enqueuePending(
+    String trimmed,
+    ChatEventsController chatNotifier,
+    ChatEventsState chatState,
+  ) async {
+    // Local cap: PRD §4.4 says the server holds at most 10 queued
+    // messages. We track local pendings (the ones we've added since
+    // the chat opened, not yet reconciled). If we already have the
+    // limit on screen, refuse the enqueue with a clean error — the
+    // server would 429 us anyway.
+    if (chatState.pending.length >= kPendingMessagesLimit) {
+      state = state.copyWith(
+        lastError:
+            'Queue is full ($kPendingMessagesLimit pending). '
+            'Wait for the agent to catch up.',
+      );
+      return const SendOutcome.queueFull();
+    }
+
+    final cancel = CancelToken();
+    _inflight = cancel;
+    state = state.copyWith(isSending: true, clearError: true);
+
+    // Drop the ghost bubble into the pending bar BEFORE awaiting
+    // the POST so the user sees their queued message immediately.
+    final pendingId = chatNotifier.addPendingMessage(trimmed);
+
+    final service = _ref.read(pendingMessagesServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.enqueue(
+      baseUrl: baseUrl,
+      conversationId: conversationId,
+      text: trimmed,
+      cancelToken: cancel,
+    );
+
+    if (_disposed) return SendOutcome.fromEnqueue(result);
+    _inflight = null;
+
+    switch (result) {
+      case EnqueuePendingMessageOk():
+        // Keep the pending ghost bubble — it will be reconciled
+        // out by the next events poll once the server hands the
+        // message to the agent and the user-message event lands.
+        state = const ComposerState();
+        // Trigger an immediate poll so the chip drops as soon as
+        // the server echoes the queued message (rather than after
+        // the next scheduled tick). Same pattern the /send-message
+        // path uses for its optimistic bubble.
+        unawaited(chatNotifier.refresh());
+      case EnqueuePendingMessageUnauthorized():
+        chatNotifier.removePending(pendingId);
+        state = state.copyWith(
+          isSending: false,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case EnqueuePendingMessageFull(:final message):
+        chatNotifier.removePending(pendingId);
+        state = state.copyWith(isSending: false, lastError: message);
+      case EnqueuePendingMessageError(:final message):
+        chatNotifier.removePending(pendingId);
+        state = state.copyWith(isSending: false, lastError: message);
+    }
+    return SendOutcome.fromEnqueue(result);
   }
 
   /// Clear the last error after the UI has surfaced it. Lets us hide
@@ -583,7 +819,7 @@ class _ComposerState extends ConsumerState<Composer> {
         ref.read(composerControllerProvider(widget.conversationId).notifier);
     final result = await notifier.send();
     if (!mounted) return;
-    if (result is SendMessageOk) {
+    if (result != null && result.cleared) {
       _textController.clear();
       // Keep focus so dictation / fast follow-up works naturally.
       _focusNode.requestFocus();
@@ -669,6 +905,152 @@ class _ComposerState extends ConsumerState<Composer> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+// =====================================================================
+//                       PENDING MESSAGES BAR
+// =====================================================================
+//
+// Tracker line: "Pending-messages queue UI (composer detects busy
+// state, queues via `/pending-messages`)" (PRD §4.4 + §7.4).
+//
+// PRD §7.4 spec:
+//   "Pending messages bar (only if > 0):
+//      - Horizontal scroll of queued bubbles with × buttons
+//      - 'N queued — agent is busy'"
+//
+// Behaviour:
+//   - Renders directly above the composer, hidden when
+//     `ChatEventsState.pending` is empty.
+//   - Header text reflects the count and pluralizes correctly.
+//   - Each pending row is a small chip with the message text and an
+//     × IconButton that calls
+//     `ChatEventsController.removePending(id)`.
+//   - The × is a CLIENT-SIDE remove only — PRD §4.4 documents only
+//     POST for the pending-messages endpoint. The chip's tooltip
+//     surfaces this caveat so users know cancel-after-queue is
+//     best-effort. A future server release that adds DELETE can be
+//     wired here without changing the public Composer contract.
+
+class PendingMessagesBar extends ConsumerWidget {
+  const PendingMessagesBar({super.key, required this.conversationId});
+
+  final String conversationId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pending = ref
+        .watch(chatEventsControllerProvider(conversationId))
+        .pending;
+    if (pending.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    final headerLabel = pending.length == 1
+        ? '1 queued — agent is busy'
+        : '${pending.length} queued — agent is busy';
+
+    return Material(
+      color: scheme.surfaceContainerHighest,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.schedule,
+                  size: 16,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  headerLabel,
+                  key: const ValueKey('chat-pending-header'),
+                  style: textTheme.labelMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 40,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemBuilder: (context, i) {
+                  final row = pending[i];
+                  return _PendingChip(
+                    key: ValueKey('chat-pending-chip-${row.id}'),
+                    text: row.text ?? '',
+                    onRemove: () {
+                      ref
+                          .read(chatEventsControllerProvider(conversationId)
+                              .notifier)
+                          .removePending(row.id);
+                    },
+                  );
+                },
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemCount: pending.length,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PendingChip extends StatelessWidget {
+  const _PendingChip({super.key, required this.text, required this.onRemove});
+
+  final String text;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 240),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      padding: const EdgeInsets.only(left: 12, right: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Opacity(
+              opacity: 0.7,
+              child: Text(
+                text,
+                style: textTheme.bodySmall,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          IconButton(
+            // PRD §4.4 documents POST only — no server-side DELETE.
+            // Tapping × removes the chip from local view, but the
+            // server may still deliver the message to the agent.
+            // Surfaced via tooltip so the user is not surprised.
+            tooltip: 'Remove from view (server may still deliver)',
+            icon: const Icon(Icons.close, size: 16),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            onPressed: onRemove,
+          ),
+        ],
       ),
     );
   }

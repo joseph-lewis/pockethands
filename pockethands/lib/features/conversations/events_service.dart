@@ -160,6 +160,7 @@ class ChatEventsState {
   const ChatEventsState({
     required this.events,
     this.optimistic = const <ConversationEvent>[],
+    this.pending = const <ConversationEvent>[],
     this.lastCursor,
     this.lastResult,
     this.lastError,
@@ -181,6 +182,18 @@ class ChatEventsState {
   /// appears in [events]. Always appended AFTER [events] in render
   /// order — they are the newest, not-yet-confirmed messages.
   final List<ConversationEvent> optimistic;
+
+  /// Queued (pending) messages — sent via
+  /// `POST /api/v1/conversations/{id}/pending-messages` (PRD §4.4)
+  /// while the agent is busy. These are server-side committed (the
+  /// queue persists across restarts) but not yet delivered to the
+  /// agent — delivery happens when the agent next returns to
+  /// `awaiting_user_input`. Rendered as ghost bubbles in the
+  /// PendingMessagesBar (PRD §7.4) directly above the composer.
+  /// Drops a row from here as soon as the server echoes the
+  /// matching `kind=message` / `role=user` event (same bag-style
+  /// reconciliation used for [optimistic]).
+  final List<ConversationEvent> pending;
 
   /// Cursor used as `timestamp__gte` on the next poll. Advances to
   /// the timestamp of the newest event we've seen. Null until the
@@ -215,6 +228,7 @@ class ChatEventsState {
   ChatEventsState copyWith({
     List<ConversationEvent>? events,
     List<ConversationEvent>? optimistic,
+    List<ConversationEvent>? pending,
     DateTime? lastCursor,
     EventsResult? lastResult,
     String? lastError,
@@ -226,6 +240,7 @@ class ChatEventsState {
     return ChatEventsState(
       events: events ?? this.events,
       optimistic: optimistic ?? this.optimistic,
+      pending: pending ?? this.pending,
       lastCursor: lastCursor ?? this.lastCursor,
       lastResult: lastResult ?? this.lastResult,
       lastError: clearError ? null : (lastError ?? this.lastError),
