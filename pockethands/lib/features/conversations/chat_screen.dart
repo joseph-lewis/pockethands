@@ -52,6 +52,7 @@ import '../../core/server/server_config.dart';
 import 'event.dart';
 import 'events_service.dart';
 import 'message_bubble.dart';
+import 'model_badge.dart';
 import 'pending_messages_service.dart';
 import 'send_message_service.dart';
 import 'status_pill.dart';
@@ -379,6 +380,14 @@ class ChatScreen extends ConsumerWidget {
           'Chat $conversationId',
           overflow: TextOverflow.ellipsis,
         ),
+        // PRD §7.4: app-bar model badge — tap → bottom sheet of
+        // saved profiles → `switch_profile`. Hidden when the
+        // session is unauthorized (no point letting the user try
+        // to swap a model with a dead JWT).
+        actions: [
+          if (!s.unauthorized)
+            ModelBadge(conversationId: conversationId),
+        ],
       ),
       // Stacked column: message list (scrollable) on top, sticky
       // composer at the bottom. We don't show the composer when the

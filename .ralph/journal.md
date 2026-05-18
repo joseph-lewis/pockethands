@@ -247,3 +247,13 @@
 - Files changed: pockethands/lib/features/active_runs/active_runs_screen.dart (new), pockethands/lib/features/projects/app_conversations_service.dart, pockethands/lib/app.dart, pockethands/test/active_runs_screen_test.dart (new), .ralph/tracker.md, .ralph/journal.md
 - Commit: pending
 - Notes: Extended `AppConversationsService.search` with a `statusIn: List<String>?` parameter that emits `status__in=running,awaiting_user_input` per PRD §7.5; empty/whitespace-only entries are dropped and the filter is omitted entirely when no entries remain (avoids server-side 422 on `status__in=`). `AppConversationsQuery` gained the same field with content-based list equality so `FutureProvider.family` de-dupes identical queries. New `ActiveRunsScreen` at `/active` route owns its own `ActiveRunsController` Notifier rather than a `FutureProvider`, so the existing rows stay on screen while a new poll is in flight (no flicker every 5s); a thin `LinearProgressIndicator` in the app bar `bottom` surfaces the refresh state. Tile renders status dot + title + status label + repo + model + relative-time subtitle; tap → `ChatScreen` via `pushNamed`. Pull-to-refresh calls `controller.refresh()`. Loading / empty ("Nothing running") / unauthorized / error placeholders mirror ProjectListScreen/ProjectDetailScreen. Out of scope (explicit per PRD §7.5 + tracker order): live token counter (depends on next M5 background-polling-isolate task), 2-col tablet grid, Stop/Pause per-row quick actions. Status enum constants kept as raw server strings (not `AppConversationStatus`) because the enum folds `finished`/`stopped` into `idle`, which would change the meaning of an `__in` filter — UI rollup vs. server vocabulary, deliberately distinct.
+
+### iter-007 @ 2026-05-19 01:30
+- Task picked: [x] Model badge in chat app bar → bottom sheet → `switch_profile`
+- Result: success
+- Tests: pass (213 total, +20 new in model_badge_test.dart)
+- Lint: pass
+- Sentinel: skipped (disabled in config)
+- Files changed: pockethands/lib/features/conversations/profiles_service.dart (new), pockethands/lib/features/conversations/model_badge.dart (new), pockethands/lib/features/conversations/chat_screen.dart, pockethands/test/model_badge_test.dart (new)
+- Commit: pending
+- Notes: New ProfilesService for `GET /settings/profiles` + `POST /switch_profile` (PRD §4.1/§4.2). ModelBadge ActionChip in AppBar opens modal bottom sheet; ★ on globally-active profile, "Currently using" on bound row, optimistic switch with rollback on failure. Hidden when chat unauthorized.

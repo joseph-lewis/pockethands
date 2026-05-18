@@ -38,7 +38,7 @@
 - [x] ActiveRunsScreen with polled list of running conversations
 - [x] Background polling isolate (lightweight, only when there's a running chat)
 - [x] Pending-messages queue UI (composer detects busy state, queues via `/pending-messages`)
-- [ ] Model badge in chat app bar → bottom sheet → `switch_profile`
+- [x] Model badge in chat app bar → bottom sheet → `switch_profile`
 - [ ] Pause/Resume sandbox actions in overflow menu
 - [ ] LLM Profiles tab: list/create/edit/delete/activate, fully working
 - [ ] System prompt tab (after applying server patch §5.1)
