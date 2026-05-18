@@ -53,6 +53,7 @@ import '../../core/server/server_config.dart';
 import '../../services/clipboard_image_service.dart';
 import '../../services/file_attachment_service.dart';
 import '../../services/image_attachment_service.dart';
+import 'mic_button_controller.dart';
 import '../settings/rules/rules_project_screen.dart';
 import '../share_intake/share_intake_screen.dart';
 import 'at_autocomplete_controller.dart';
@@ -587,6 +588,30 @@ class ComposerController extends StateNotifier<ComposerState> {
   void updateText(String text) {
     if (state.text == text) return;
     state = state.copyWith(text: text);
+  }
+
+  /// Append [transcribed] to the existing composer text without
+  /// replacing it (PRD §7.8 "Voice input — cancel-on-swipe (M7)":
+  /// "Release in the original spot → recording ends, speech_to_text
+  /// transcribes, text is **appended** to the existing composer
+  /// text (not replaced) so you can dictate additions"). Inserts a
+  /// single space between the existing tail and the new fragment
+  /// when both sides are non-empty so consecutive dictations don't
+  /// collide. Caller is responsible for syncing the [TextEditingController]
+  /// (the composer widget reads the returned text via Riverpod and
+  /// rewrites the field's value with the cursor placed at the
+  /// end). Returns the new composed text so widget code can mirror
+  /// it into the [TextEditingController] in one shot.
+  String appendTranscription(String transcribed) {
+    if (_disposed) return state.text;
+    final fragment = transcribed.trim();
+    if (fragment.isEmpty) return state.text;
+    final existing = state.text;
+    final composed = existing.isEmpty
+        ? fragment
+        : (existing.endsWith(' ') ? '$existing$fragment' : '$existing $fragment');
+    state = state.copyWith(text: composed);
+    return composed;
   }
 
   /// Add a picked image to the composer's attachment list. Wired
@@ -1373,6 +1398,20 @@ class _ComposerState extends ConsumerState<Composer> {
                     .updateText(replacement.text);
               },
             ),
+            // Mic-recording overlay (PRD §7.8 "A red overlay slides
+            // up with a live waveform and elapsed time" / "Slide
+            // finger left past a '← Slide to cancel' hint" / "Slide
+            // finger up to 'lock' recording → hands-free mode").
+            // Renders only when the controller's phase is
+            // recording / cancelArmed / lockedHandsFree; collapses
+            // to zero-height otherwise so the composer sits flush
+            // against the message list in the resting case.
+            _MicRecordingOverlay(
+              conversationId: widget.conversationId,
+              composerNotifier: ref.read(composerControllerProvider(
+                  widget.conversationId).notifier),
+              textController: _textController,
+            ),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
@@ -1441,7 +1480,26 @@ class _ComposerState extends ConsumerState<Composer> {
                     },
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 4),
+                // Mic button — press-and-hold to record, slide left
+                // to cancel, slide up to lock for hands-free
+                // dictation (PRD §7.4 "🎤 Mic button (right of text
+                // field)" + PRD §7.8 "Voice input — cancel-on-swipe
+                // (M7)" + tracker line "Mic button with cancel-on-
+                // swipe + lock-to-hands-free gestures"). All gesture
+                // / threshold / haptic logic lives in
+                // [MicButtonController]; the widget here only
+                // forwards GestureDetector callbacks. Disabled while
+                // a send is in flight so a press-and-hold can't
+                // race with `/send-message`.
+                _ComposerMicButton(
+                  conversationId: widget.conversationId,
+                  composerNotifier: ref.read(composerControllerProvider(
+                      widget.conversationId).notifier),
+                  textController: _textController,
+                  enabled: !state.isSending,
+                ),
+                const SizedBox(width: 4),
                 // Send button — fixed footprint regardless of state
                 // so the composer doesn't jump when a send is in
                 // flight.
@@ -2444,5 +2502,251 @@ class _AtAutocompleteOverlayState
         );
       },
     );
+  }
+}
+
+// =====================================================================
+//                         MIC BUTTON WIDGETS
+// =====================================================================
+//
+// PRD §7.4 + §7.8 + tracker line "Mic button with cancel-on-swipe +
+// lock-to-hands-free gestures". Two widgets:
+//
+//   _ComposerMicButton — the press-and-hold button in the composer
+//                        row, between the text field and Send. Forwards
+//                        gesture callbacks to [MicButtonController].
+//   _MicRecordingOverlay — the red banner above the composer that shows
+//                          the live elapsed time + "← Slide to cancel" /
+//                          "↑ Lock" hints while recording. Collapses to
+//                          zero height when the controller is idle.
+//
+// Both widgets register an effect-sink on the controller via
+// [MicButtonController.onEffect] so the controller can ask the
+// composer to append transcribed text or surface a SnackBar without
+// the controller having to depend on this widget tree.
+
+class _ComposerMicButton extends ConsumerStatefulWidget {
+  const _ComposerMicButton({
+    required this.conversationId,
+    required this.composerNotifier,
+    required this.textController,
+    required this.enabled,
+  });
+
+  final String conversationId;
+  final ComposerController composerNotifier;
+  final TextEditingController textController;
+  final bool enabled;
+
+  @override
+  ConsumerState<_ComposerMicButton> createState() => _ComposerMicButtonState();
+}
+
+class _ComposerMicButtonState extends ConsumerState<_ComposerMicButton> {
+  Offset _pressOrigin = Offset.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    // Wire the controller's effect sink once the widget mounts so
+    // transcription-success / cancel / error effects route to the
+    // composer's text field + a SnackBar without the controller
+    // needing a Ref into the composer's provider family.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final notifier = ref.read(
+        micButtonControllerProvider(widget.conversationId).notifier,
+      );
+      notifier.onEffect = _handleEffect;
+    });
+  }
+
+  void _handleEffect(MicEffect effect) {
+    if (!mounted) return;
+    switch (effect) {
+      case MicEffectAppendTranscription(:final text):
+        final composed = widget.composerNotifier.appendTranscription(text);
+        widget.textController.value = TextEditingValue(
+          text: composed,
+          selection: TextSelection.collapsed(offset: composed.length),
+        );
+      case MicEffectEmptyTranscription():
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text("Couldn't catch that — try again."),
+            ),
+          );
+      case MicEffectPermissionDenied():
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Microphone access denied. Enable it in Settings to dictate.',
+              ),
+            ),
+          );
+      case MicEffectError(:final message):
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(message)));
+      case MicEffectCancelled():
+        // Intentional no-op — the overlay disappearance + cancel
+        // haptic are the user-facing receipt; no SnackBar needed
+        // (PRD §7.8 — cancel is silent).
+        break;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final notifier = ref.read(
+      micButtonControllerProvider(widget.conversationId).notifier,
+    );
+    final state =
+        ref.watch(micButtonControllerProvider(widget.conversationId));
+    final isActive = state.isActive;
+    return SizedBox(
+      width: 40,
+      height: 48,
+      child: GestureDetector(
+        key: const ValueKey('composer-mic-button'),
+        behavior: HitTestBehavior.opaque,
+        onLongPressStart: widget.enabled
+            ? (details) {
+                _pressOrigin = details.localPosition;
+                notifier.onPressStart();
+              }
+            : null,
+        onLongPressMoveUpdate: widget.enabled
+            ? (details) {
+                final offset = details.localPosition - _pressOrigin;
+                notifier.onPressMove(dx: offset.dx, dy: offset.dy);
+              }
+            : null,
+        onLongPressEnd: widget.enabled
+            ? (_) => notifier.onPressRelease()
+            : null,
+        onLongPressCancel: widget.enabled
+            ? () => notifier.onPressRelease()
+            : null,
+        child: Center(
+          child: Icon(
+            isActive ? Icons.mic : Icons.mic_none,
+            color: widget.enabled
+                ? (isActive
+                    ? Theme.of(context).colorScheme.error
+                    : Theme.of(context).colorScheme.primary)
+                : Theme.of(context).disabledColor,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MicRecordingOverlay extends ConsumerWidget {
+  const _MicRecordingOverlay({
+    required this.conversationId,
+    required this.composerNotifier,
+    required this.textController,
+  });
+
+  final String conversationId;
+  final ComposerController composerNotifier;
+  final TextEditingController textController;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(micButtonControllerProvider(conversationId));
+    if (!state.isActive) {
+      return const SizedBox.shrink(
+        key: ValueKey('mic-overlay-hidden'),
+      );
+    }
+    final scheme = Theme.of(context).colorScheme;
+    final elapsed = _formatElapsed(state.elapsedMs);
+    if (state.phase == MicState.lockedHandsFree) {
+      final notifier =
+          ref.read(micButtonControllerProvider(conversationId).notifier);
+      return Container(
+        key: const ValueKey('mic-overlay-locked'),
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: scheme.errorContainer,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.fiber_manual_record, color: scheme.error, size: 14),
+            const SizedBox(width: 8),
+            Text(
+              'Recording $elapsed',
+              style: TextStyle(color: scheme.onErrorContainer),
+            ),
+            const Spacer(),
+            TextButton(
+              key: const ValueKey('mic-overlay-cancel-tap'),
+              onPressed: notifier.onCancelLockedTap,
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const ValueKey('mic-overlay-stop-tap'),
+              onPressed: notifier.onStopLockedTap,
+              child: const Text('Stop'),
+            ),
+          ],
+        ),
+      );
+    }
+    final armed = state.isCancelArmed;
+    return Container(
+      key: const ValueKey('mic-overlay-recording'),
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: armed ? scheme.error : scheme.errorContainer,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.fiber_manual_record,
+            color: armed ? scheme.onError : scheme.error,
+            size: 14,
+          ),
+          const SizedBox(width: 8),
+          Text(
+            armed ? 'Release to cancel' : elapsed,
+            style: TextStyle(
+              color: armed ? scheme.onError : scheme.onErrorContainer,
+              fontWeight: armed ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+          const Spacer(),
+          if (!armed)
+            Text(
+              '← Slide to cancel    ↑ Lock',
+              style: TextStyle(
+                color: scheme.onErrorContainer.withValues(alpha: 0.7),
+                fontSize: 12,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  static String _formatElapsed(int ms) {
+    final totalSeconds = ms ~/ 1000;
+    final minutes = totalSeconds ~/ 60;
+    final seconds = totalSeconds % 60;
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
   }
 }

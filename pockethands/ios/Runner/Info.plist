@@ -75,6 +75,29 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!--
+		PRD §7.4 + §7.8 + tracker line "Mic button with cancel-on-swipe +
+		lock-to-hands-free gestures". iOS requires this Info.plist key
+		(human-readable purpose string) BEFORE the OS will surface the
+		mic-permission prompt; missing it is an App Store reject and a
+		runtime crash on first `AVAudioSession.recordPermission` query.
+		The on-device recorder (`record` / `flutter_sound` swapped in by
+		a follow-up iter — see `lib/services/mic_button_service.dart`
+		file header for the toolchain story) reads this string verbatim
+		into the system permission sheet.
+	-->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>PocketHands records short voice notes you dictate to your OpenHands agent.</string>
+	<!--
+		PRD §7.4 names `speech_to_text` for on-device transcription.
+		Apple's Speech framework also requires a usage-description key
+		separate from the microphone one (it gates "is this app allowed
+		to send recorded audio to the system's speech recogniser?").
+		Included alongside the mic key so the follow-up iter that wires
+		`speech_to_text` doesn't have to revisit Info.plist.
+	-->
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>PocketHands transcribes your voice notes locally so you can dictate without typing.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

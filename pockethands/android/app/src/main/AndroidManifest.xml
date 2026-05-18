@@ -1,4 +1,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+        PRD §7.4 + §7.8 + tracker line "Mic button with cancel-on-swipe +
+        lock-to-hands-free gestures". Android needs RECORD_AUDIO at install
+        time AND a runtime request (handled by the `MicPermissionGate`
+        impl). Without this manifest entry the runtime request would
+        throw with "permission not declared". MODIFY_AUDIO_SETTINGS is
+        required by some recorder plugins (`record` and `flutter_sound`)
+        when they reconfigure the audio mode for input capture; declared
+        here pre-emptively so the follow-up iter that swaps in the real
+        recorder doesn't have to revisit the manifest.
+    -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <application
         android:label="pockethands"
         android:name="${applicationName}"

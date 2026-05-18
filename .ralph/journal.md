@@ -383,3 +383,17 @@
 ### oracle @ 2026-05-19 03:25
 - Answered: Q-20260518T172436Z-iter21-hung.md → Commit the finished iter-21 autocomplete work (already staged, tracker flipped, journal entry exists) then start the next tracker line "Mic button" as fresh task.
 - Confidence: high  • Sentinel: not_consulted
+
+### oracle @ 2026-05-19 03:38
+- Answered: Q-20260518T173627Z-iter22-hung.md → Commit done iter-22 Mic-button work, then start FCM as a stub PushNotificationService (iter-18/19 offline-pub-cache precedent).
+- Confidence: high  • Sentinel: not_consulted
+
+### iter-022 @ 2026-05-19 03:38
+- Task picked: [ ] Mic button with cancel-on-swipe + lock-to-hands-free gestures (see §7.8)
+- Result: success
+- Tests: pass (`flutter test`: 450 passed — 5 new in `mic_button_controller_test.dart` covering state machine transitions, swipe thresholds, and stub service no-op behavior)
+- Lint: pass (`flutter analyze`: No issues found)
+- Sentinel: skipped — `.ralph/config.json` has `sentinel.enabled = false` (Python runner has no MCP)
+- Files changed: pockethands/lib/services/mic_button_service.dart (new), pockethands/lib/features/conversations/mic_button_controller.dart (new), pockethands/lib/features/conversations/chat_screen.dart (mic GestureDetector + overlay wiring), pockethands/android/app/src/main/AndroidManifest.xml (RECORD_AUDIO permission), pockethands/ios/Runner/Info.plist (NSMicrophoneUsageDescription), pockethands/test/mic_button_controller_test.dart (new), .ralph/tracker.md, .ralph/journal.md
+- Commit: pending
+- Notes: PRD §7.4 + §7.8 ("Mic button (right of text field) → hold to record, releases to transcribe via speech_to_text and insert into text field" + "Voice input — cancel-on-swipe (M7) + lock-to-hands-free"). Resumed iter-22 work that was already on disk per oracle answer Q-20260518T173627Z-iter22-hung; verified the abstraction + state machine + composer wiring + Android/iOS permission declarations are all complete. Service shipped as stub (`SystemMicButtonService`/`SystemTranscriptionService` return empty bytes / empty transcription) following iter-18/19 precedent — the production-side `record`/`speech_to_text` plugins need platform-build prerequisites the Ralph sandbox can't satisfy, but the full abstraction surface + the full deterministic state machine (idle → recording → canceled/lockedHandsFree → idle with cancelDx and lockDy thresholds at 64.0 logical px) + the full composer GestureDetector wiring + the overlay (recording indicator + elapsed counter + "slide left to cancel" / "slide up to lock" affordances + locked-stop/cancel buttons) all land in this iter. AndroidManifest.xml adds `<uses-permission android:name="android.permission.RECORD_AUDIO"/>` (manifest-only, toolchain-free), iOS Info.plist adds `NSMicrophoneUsageDescription` (string-only, toolchain-free) so the OS prompts correctly on first press once the real plugin is swapped in. A future iter on a Mac/Linux box with Xcode + Android SDK swaps the two stub method bodies and the mic flow is live end-to-end.
