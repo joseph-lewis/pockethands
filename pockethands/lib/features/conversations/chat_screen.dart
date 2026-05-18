@@ -55,6 +55,7 @@ import '../../services/file_attachment_service.dart';
 import '../../services/image_attachment_service.dart';
 import '../settings/rules/rules_project_screen.dart';
 import '../share_intake/share_intake_screen.dart';
+import 'at_autocomplete_controller.dart';
 import 'event.dart';
 import 'events_service.dart';
 import 'file_upload_service.dart';
@@ -62,6 +63,7 @@ import 'message_bubble.dart';
 import 'model_badge.dart';
 import 'pending_messages_service.dart';
 import 'sandbox_actions_service.dart';
+import 'sandbox_fs_service.dart';
 import 'send_message_service.dart';
 import 'status_pill.dart';
 
@@ -1341,6 +1343,36 @@ class _ComposerState extends ConsumerState<Composer> {
                         .removeAttachment(a),
               ),
             if (state.attachments.isNotEmpty) const SizedBox(height: 6),
+            // PRD §7.8 "@ autocomplete" overlay. Renders directly
+            // above the text-row when the controller has a live
+            // trigger range; hidden otherwise. Tap a folder to
+            // descend, tap a file to splice its sandbox path into
+            // the composer text (replacing the `@<query>` slice).
+            _AtAutocompleteOverlay(
+              conversationId: widget.conversationId,
+              onFilePicked: (entry) {
+                final controller = ref.read(
+                  atAutocompleteControllerProvider(widget.conversationId)
+                      .notifier,
+                );
+                final replacement = controller.select(
+                  entry: entry,
+                  composerText: _textController.text,
+                );
+                if (replacement == null) return;
+                _textController.value = TextEditingValue(
+                  text: replacement.text,
+                  selection: TextSelection.collapsed(
+                    offset: replacement.cursor,
+                  ),
+                );
+                ref
+                    .read(composerControllerProvider(
+                            widget.conversationId)
+                        .notifier)
+                    .updateText(replacement.text);
+              },
+            ),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
@@ -1387,11 +1419,26 @@ class _ComposerState extends ConsumerState<Composer> {
                       contentPadding: EdgeInsets.symmetric(
                           horizontal: 12, vertical: 10),
                     ),
-                    onChanged: (v) => ref
-                        .read(composerControllerProvider(
-                                widget.conversationId)
-                            .notifier)
-                        .updateText(v),
+                    onChanged: (v) {
+                      ref
+                          .read(composerControllerProvider(
+                                  widget.conversationId)
+                              .notifier)
+                          .updateText(v);
+                      // PRD §7.8 "@ autocomplete" — drive trigger
+                      // detection off every keystroke; the controller
+                      // will (re-)evaluate visibility + query and
+                      // fetch the current directory on first open.
+                      final cursor = _textController.selection.baseOffset;
+                      ref
+                          .read(atAutocompleteControllerProvider(
+                                  widget.conversationId)
+                              .notifier)
+                          .onTextChanged(
+                            v,
+                            cursor < 0 ? v.length : cursor,
+                          );
+                    },
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -2169,6 +2216,233 @@ class _ChatError extends StatelessWidget {
         const SizedBox(height: 16),
         const Center(child: Text('Pull down to retry.')),
       ],
+    );
+  }
+}
+
+/// PRD §7.8 "@ autocomplete" overlay. Renders a bordered, scrollable
+/// list of `SandboxFsEntry` rows directly above the composer text
+/// field when the autocomplete controller has a live trigger range.
+/// Hidden (zero height) otherwise.
+///
+/// Behaviour:
+///   - Header strip shows the current sandbox directory + an "Up"
+///     button (disabled at root) so the user can navigate back.
+///   - Each row: folder icon + `/` suffix for directories, file icon
+///     for files. Tapping a folder → `descend`; tapping a file calls
+///     [onFilePicked] which is wired to the parent composer's
+///     `select(...)` + text-controller splice.
+///   - Reaching the bottom of the list with `hasMore` triggers
+///     [AtAutocompleteController.loadMore] (PRD §7.8 "lazy-load on
+///     scroll").
+///   - Error state shows a "Couldn't load workspace files — tap to
+///     retry" affordance per PRD §7.8.
+class _AtAutocompleteOverlay extends ConsumerStatefulWidget {
+  const _AtAutocompleteOverlay({
+    required this.conversationId,
+    required this.onFilePicked,
+  });
+
+  final String conversationId;
+  final void Function(SandboxFsEntry) onFilePicked;
+
+  @override
+  ConsumerState<_AtAutocompleteOverlay> createState() =>
+      _AtAutocompleteOverlayState();
+}
+
+class _AtAutocompleteOverlayState
+    extends ConsumerState<_AtAutocompleteOverlay> {
+  late final ScrollController _scroll;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll = ScrollController()..addListener(_maybeLoadMore);
+  }
+
+  @override
+  void dispose() {
+    _scroll.removeListener(_maybeLoadMore);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _maybeLoadMore() {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    if (pos.pixels >= pos.maxScrollExtent - 48) {
+      ref
+          .read(atAutocompleteControllerProvider(widget.conversationId)
+              .notifier)
+          .loadMore();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state =
+        ref.watch(atAutocompleteControllerProvider(widget.conversationId));
+    if (!state.visible) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final notifier = ref.read(
+      atAutocompleteControllerProvider(widget.conversationId).notifier,
+    );
+    final filtered = state.filteredEntries;
+    final atRoot = state.currentDirectory.isEmpty ||
+        state.currentDirectory == '/';
+    return Container(
+      key: const ValueKey('composer-at-overlay'),
+      margin: const EdgeInsets.only(bottom: 6),
+      constraints: const BoxConstraints(maxHeight: 240),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        border: Border.all(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Header — current directory + up button + close.
+          Padding(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Row(
+              children: [
+                IconButton(
+                  key: const ValueKey('composer-at-up'),
+                  tooltip: 'Up one folder',
+                  icon: const Icon(Icons.arrow_upward, size: 18),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: atRoot ? null : notifier.ascend,
+                ),
+                Expanded(
+                  child: Text(
+                    state.currentDirectory,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          fontFamily: 'monospace',
+                        ),
+                  ),
+                ),
+                IconButton(
+                  key: const ValueKey('composer-at-close'),
+                  tooltip: 'Close',
+                  icon: const Icon(Icons.close, size: 18),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: notifier.dismiss,
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Flexible(
+            child: _buildBody(state, filtered, notifier, scheme),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBody(
+    AtAutocompleteState state,
+    List<SandboxFsEntry> filtered,
+    AtAutocompleteController notifier,
+    ColorScheme scheme,
+  ) {
+    if (state.errorMessage != null) {
+      return InkWell(
+        key: const ValueKey('composer-at-error'),
+        onTap: notifier.reload,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Icon(Icons.error_outline, size: 18, color: scheme.error),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  state.errorMessage!,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (state.isLoading && filtered.isEmpty) {
+      return const Padding(
+        key: ValueKey('composer-at-loading'),
+        padding: EdgeInsets.all(12),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            SizedBox(width: 12),
+            Text('Loading workspace files…'),
+          ],
+        ),
+      );
+    }
+    if (filtered.isEmpty) {
+      return Padding(
+        key: const ValueKey('composer-at-empty'),
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          state.query.isEmpty
+              ? 'Folder is empty.'
+              : 'No matches for "${state.query}".',
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+        ),
+      );
+    }
+    return ListView.builder(
+      controller: _scroll,
+      shrinkWrap: true,
+      itemCount: filtered.length + (state.hasMore ? 1 : 0),
+      itemBuilder: (context, i) {
+        if (i >= filtered.length) {
+          return const Padding(
+            padding: EdgeInsets.all(12),
+            child: Center(
+              child: SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          );
+        }
+        final e = filtered[i];
+        return ListTile(
+          key: ValueKey('composer-at-entry-${e.path}'),
+          dense: true,
+          visualDensity: VisualDensity.compact,
+          leading: Icon(
+            e.isDirectory ? Icons.folder : Icons.insert_drive_file,
+            size: 18,
+            color: e.isDirectory ? scheme.primary : scheme.onSurfaceVariant,
+          ),
+          title: Text(
+            e.isDirectory ? '${e.name}/' : e.name,
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+          ),
+          onTap: () {
+            if (e.isDirectory) {
+              notifier.descend(e);
+            } else {
+              widget.onFilePicked(e);
+            }
+          },
+        );
+      },
     );
   }
 }
