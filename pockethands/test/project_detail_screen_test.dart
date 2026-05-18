@@ -24,6 +24,8 @@ import 'package:pockethands/core/api/api_client.dart';
 import 'package:pockethands/core/auth/account.dart';
 import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
+import 'package:pockethands/features/conversations/chat_screen.dart';
+import 'package:pockethands/features/conversations/events_service.dart';
 import 'package:pockethands/features/projects/app_conversation.dart';
 import 'package:pockethands/features/projects/app_conversations_service.dart';
 import 'package:pockethands/features/projects/project_detail_screen.dart';
@@ -123,9 +125,22 @@ ProviderScope _harness({
                 return ProjectDetailScreen(fullName: repo);
               },
             ),
+            GoRoute(
+              path: ChatScreen.routePath,
+              name: ChatScreen.routeName,
+              builder: (context, state) {
+                final id = state.pathParameters['id'] ?? '';
+                return ChatScreen(conversationId: id);
+              },
+            ),
           ],
         );
       }),
+      // Tests don't want a 2s real-time poll cycle running. The
+      // controller fires the first poll immediately regardless; this
+      // just keeps subsequent polls from re-firing during the test.
+      chatEventsPollIntervalProvider
+          .overrideWithValue(const Duration(days: 1)),
       if (now != null) projectDetailNowProvider.overrideWithValue(() => now),
     ],
     child: const PocketHandsApp(),
@@ -387,10 +402,18 @@ void main() {
       expect(find.text("Couldn't load chats"), findsOneWidget);
     });
 
-    testWidgets('tapping a row surfaces the conversation id via a SnackBar',
+    testWidgets('tapping a row navigates to the ChatScreen',
         (tester) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
+      // The adapter is reused for BOTH the conversations list and the
+      // ChatScreen's events poll — the second screen issues
+      // `/api/v1/conversation/<id>/events/search`, which the
+      // _FakeAdapter happily answers with the same `body`. Returning
+      // an empty events array means the ChatScreen lands on the
+      // "No messages yet" placeholder, which is enough to assert the
+      // navigation happened without depending on chat-rendering
+      // internals here.
       final adapter = _FakeAdapter(
         statusCode: 200,
         body: <Map<String, Object?>>[
@@ -408,9 +431,14 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      // Make the events poll return an empty list so the ChatScreen
+      // shows the empty-state placeholder rather than rendering the
+      // conversation-list payload as bubbles.
+      adapter.reply(statusCode: 200, body: const <Object>[]);
       await tester.tap(find.text('Refactor login'));
-      await tester.pump();
-      expect(find.text('Open chat conv-1'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.text('No messages yet'), findsOneWidget);
+      expect(find.text('Chat conv-1'), findsOneWidget);
     });
   });
 }

@@ -24,8 +24,10 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
+import '../conversations/chat_screen.dart';
 import 'app_conversation.dart';
 import 'app_conversations_service.dart';
 
@@ -122,14 +124,12 @@ class _ChatsList extends ConsumerWidget {
           subtitle: _ChatRowSubtitle(conv: conv, now: now),
           trailing: const Icon(Icons.chevron_right),
           onTap: () {
-            // ChatScreen is the next tracker item — until then we
-            // surface the selection via a SnackBar so the row is
-            // tappable + testable without committing to a route shape.
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Open chat ${conv.id}'),
-                duration: const Duration(seconds: 2),
-              ),
+            // Navigate to the ChatScreen — the conversation id is
+            // opaque so we can use it directly as the path parameter
+            // (ChatScreen.routePath is `/conversations/:id`).
+            GoRouter.of(context).pushNamed(
+              ChatScreen.routeName,
+              pathParameters: {'id': conv.id},
             );
           },
         );

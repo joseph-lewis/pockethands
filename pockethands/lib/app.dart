@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/auth/auth_controller.dart';
+import 'features/conversations/chat_screen.dart';
 import 'features/home/home_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/projects/project_detail_screen.dart';
@@ -88,6 +89,16 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) {
           final repo = state.uri.queryParameters['repo'] ?? '';
           return ProjectDetailScreen(fullName: repo);
+        },
+      ),
+      GoRoute(
+        // Conversation UUIDs are opaque strings; safe as a path
+        // segment (no embedded `/`).
+        path: ChatScreen.routePath,
+        name: ChatScreen.routeName,
+        builder: (context, state) {
+          final id = state.pathParameters['id'] ?? '';
+          return ChatScreen(conversationId: id);
         },
       ),
     ],

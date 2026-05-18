@@ -29,7 +29,7 @@
 - [x] Manually verify on the phone: sign in as me, see my repos via `/git/repositories/search`; sign out, sign in as my brother, see his repos; sign back out and in as me, see my chats from before the switch (and not his)
 - [x] ProjectListScreen pulling `/git/repositories/search`
 - [x] ProjectDetailScreen with chat list (`/app-conversations/search?sandbox_id__eq=...`)
-- [ ] ChatScreen rendering messages from `/conversation/{id}/events/search` (poll every 2s while open)
+- [x] ChatScreen rendering messages from `/conversation/{id}/events/search` (poll every 2s while open)
 - [ ] Markdown rendering, code blocks, basic message UI
 - [ ] NewChatScreen → POST `/app-conversations` with `stream-start` for the progress UI
 - [ ] Composer with plain text send + `/send-message`
