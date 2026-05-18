@@ -1,11 +1,23 @@
-// Riverpod state for the 3-step onboarding wizard (PRD §7.8).
+// Riverpod state for the 4-step onboarding wizard (PRD §7.8).
 //
 // Holds the in-flight values the user is entering across pages — base URL,
-// reachability probe result, OAuth outcome — so swiping back and forth in
-// the PageView doesn't lose work. Successful sign-ins are persisted via
-// [accountStoreProvider] (secure storage keyed by `account.<github_user_id>`
-// with an `active_account` pointer — PRD §3.6 + §7.8). Reachable-state and
-// in-flight messages remain in memory.
+// reachability probe result, OAuth outcome, finish-in-flight flag — so
+// swiping back and forth in the PageView doesn't lose work. Successful
+// sign-ins are persisted via [accountStoreProvider] (secure storage
+// keyed by `account.<github_user_id>` with an `active_account` pointer
+// — PRD §3.6 + §7.8). Reachable-state and in-flight messages remain in
+// memory.
+//
+// Step layout (PRD §7.8):
+//   0 — Welcome / pitch / "Get Started"
+//   1 — Server URL + reachability probe ("Test connection")
+//   2 — "Sign in with GitHub" OAuth flow
+//   3 — "Almost done — pick a default model" (post-sign-in confirmation)
+//
+// After step 3 the controller calls
+// [OnboardingCompletionController.markCompleted], which flips the
+// persisted flag the router redirect reads — sending the just-finished
+// user from `/onboarding` to `/`.
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +29,7 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/auth/github_oauth_service.dart';
 import '../../core/server/server_config.dart'
     show kDefaultServerBaseUrl, serverConfigProvider;
+import 'onboarding_completion_store.dart';
 
 // `kDefaultServerBaseUrl` is re-exported below so existing imports of
 // `onboarding_controller.dart` (notably the widget tests) keep working
@@ -39,6 +52,7 @@ class OnboardingState {
     this.signInMessage,
     this.signInGithubLogin,
     this.jwt,
+    this.isFinishing = false,
   });
 
   factory OnboardingState.initial() => const OnboardingState(
@@ -48,7 +62,8 @@ class OnboardingState {
         signInStatus: SignInStatus.idle,
       );
 
-  /// 0 = welcome, 1 = base URL, 2 = sign in with GitHub.
+  /// 0 = welcome, 1 = base URL, 2 = sign in with GitHub,
+  /// 3 = "Almost done — pick a default model" (PRD §7.8).
   final int currentStep;
   final String baseUrl;
   final PingStatus pingStatus;
@@ -57,9 +72,16 @@ class OnboardingState {
   final String? signInMessage;
   final String? signInGithubLogin;
 
-  /// JWT captured from the OAuth callback. Held in memory only for this
-  /// iteration — persistence is the next tracker task.
+  /// JWT captured from the OAuth callback. Persisted via
+  /// [accountStoreProvider] alongside the active-account pointer; the
+  /// in-memory copy here lets the wizard greet the user by handle on
+  /// step 4 without re-reading the store.
   final String? jwt;
+
+  /// True while [OnboardingController.finishOnboarding] is in flight —
+  /// disables the step-4 Finish button so a double-tap can't
+  /// double-flip the persisted completion flag.
+  final bool isFinishing;
 
   bool get canAdvanceFromBaseUrl => pingStatus == PingStatus.reachable;
   bool get isSignedIn => signInStatus == SignInStatus.success && jwt != null;
@@ -73,6 +95,7 @@ class OnboardingState {
     Object? signInMessage = _sentinel,
     Object? signInGithubLogin = _sentinel,
     Object? jwt = _sentinel,
+    bool? isFinishing,
   }) {
     return OnboardingState(
       currentStep: currentStep ?? this.currentStep,
@@ -89,6 +112,7 @@ class OnboardingState {
           ? this.signInGithubLogin
           : signInGithubLogin as String?,
       jwt: identical(jwt, _sentinel) ? this.jwt : jwt as String?,
+      isFinishing: isFinishing ?? this.isFinishing,
     );
   }
 
@@ -99,12 +123,42 @@ class OnboardingController extends Notifier<OnboardingState> {
   @override
   OnboardingState build() => OnboardingState.initial();
 
+  /// Total number of pages in the wizard. The PageView in
+  /// [OnboardingScreen] and the step-indicator dots derive their
+  /// count from this constant (PRD §7.8 4-step wizard).
+  static const int totalSteps = 4;
+
   void goToStep(int step) {
-    state = state.copyWith(currentStep: step.clamp(0, 2));
+    state = state.copyWith(currentStep: step.clamp(0, totalSteps - 1));
   }
 
   void next() => goToStep(state.currentStep + 1);
   void back() => goToStep(state.currentStep - 1);
+
+  /// Mark the wizard as completed — called from step 4 once the user
+  /// has tapped "Finish setup". Persists the flag through
+  /// [OnboardingCompletionController.markCompleted]; the router
+  /// redirect subscribes to [onboardingCompletedProvider] and sends
+  /// the now-completed signed-in user from `/onboarding` to `/` on
+  /// the next refresh.
+  Future<void> finishOnboarding() async {
+    if (state.isFinishing) return;
+    state = state.copyWith(isFinishing: true);
+    try {
+      await ref
+          .read(onboardingCompletionControllerProvider.notifier)
+          .markCompleted();
+    } finally {
+      // The router redirect fires off the completion-flag flip and
+      // tears this widget down on the next frame; leave `isFinishing`
+      // true on success so a stray rebuild doesn't briefly re-enable
+      // the button. If the persist throws, restore the false state so
+      // the user can retry.
+      if (ref.read(onboardingCompletedProvider) != true) {
+        state = state.copyWith(isFinishing: false);
+      }
+    }
+  }
 
   void setBaseUrl(String value) {
     // Editing the URL invalidates any previous probe result.
@@ -180,11 +234,20 @@ class OnboardingController extends Notifier<OnboardingState> {
         // config so the post-onboarding HomeScreen's status pill pings
         // the URL the user just confirmed (PRD §7.1).
         ref.read(serverConfigProvider.notifier).setBaseUrl(normalized);
-        // Refresh the auth-state cache the router listens to so it
-        // can move us off `/onboarding`. Done after `upsert` so the
+        // Refresh the auth-state cache. The router redirect now ALSO
+        // consults [onboardingCompletedProvider]: while that flag is
+        // `false` (the wizard hasn't finished yet) the signed-in user
+        // is allowed to stay on `/onboarding` so step 4 can render
+        // (PRD §7.8 4-step wizard). Done after `upsert` so the
         // controller reads the freshly-active row from storage.
         await ref.read(authControllerProvider.notifier).refresh();
         state = state.copyWith(
+          // Advance to step 4 (currentStep = 3) so the PageView
+          // animates onto the default-model confirmation as soon as
+          // the OAuth round-trip resolves — the user never has to
+          // tap a "Next" after the sign-in step, just like the M2
+          // tests expected when the wizard was a 3-step.
+          currentStep: 3,
           signInStatus: SignInStatus.success,
           jwt: jwt,
           signInGithubLogin: login,

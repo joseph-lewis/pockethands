@@ -3,10 +3,11 @@
 // Tap the button → opens `<baseUrl>/auth/github/login?redirect=oh://auth/callback`
 // in a `flutter_web_auth_2` session (ASWebAuthenticationSession on iOS /
 // Custom Tab on Android). On success the server callback redirects to
-// `oh://auth/callback?token=<jwt>` and the controller captures the JWT.
-// Account persistence (`flutter_secure_storage` keyed by `account.<sub>`)
-// and the step-4 default-model picker are deliberately NOT part of this
-// task — they're separate tracker items handled by later iterations.
+// `oh://auth/callback?token=<jwt>` and the controller captures the JWT
+// AND auto-advances the wizard to step 4 (the default-model
+// confirmation). Account persistence (`flutter_secure_storage` keyed
+// by `account.<sub>`) is done in
+// [OnboardingController.signInWithGitHub] before the step transition.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -47,33 +48,19 @@ class GitHubSignInStep extends ConsumerWidget {
           const SizedBox(height: 16),
           _SignInStatusRow(state: state),
           const Spacer(),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: controller.back,
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(52),
-                  ),
-                  child: const Text('Back'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton(
-                  // Step 4 (default-model picker) and post-onboarding
-                  // navigation are intentionally deferred — see file
-                  // header. For now this CTA is a no-op until persistence
-                  // lands; visual disabled-state communicates that the
-                  // wizard's last step is the sign-in itself.
-                  onPressed: state.isSignedIn ? () {} : null,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(52),
-                  ),
-                  child: const Text('Done'),
-                ),
-              ),
-            ],
+          // Single "Back" CTA: a successful sign-in auto-advances the
+          // wizard to step 4 (the default-model confirmation) via
+          // [OnboardingController.signInWithGitHub], so there's no
+          // "Done" affordance on this page. If the user wants to
+          // change the server URL after a failure they can go back.
+          OutlinedButton(
+            onPressed: state.signInStatus == SignInStatus.signingIn
+                ? null
+                : controller.back,
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+            ),
+            child: const Text('Back'),
           ),
           const SizedBox(height: 16),
         ],

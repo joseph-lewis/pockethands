@@ -4,9 +4,14 @@
 //   - When no active account is present, every route except
 //     `/onboarding` redirects to `/onboarding` so the user lands in the
 //     wizard's "Sign in with GitHub" step.
-//   - Once an active account is present, `/onboarding` redirects to
-//     `/` (the HomeScreen). This is what carries the user out of the
-//     wizard after the OAuth flow completes.
+//   - Once an active account is present AND the wizard's persisted
+//     completion flag is set, `/onboarding` redirects to `/` (the
+//     HomeScreen). This is what carries the user out of the wizard
+//     after step 4 (the default-model confirmation) finishes.
+//   - If the completion flag is NOT set yet (the user has signed in
+//     mid-wizard — this is the cold-start first-run path), the redirect
+//     LEAVES the user on `/onboarding` so step 4 can render — see
+//     `features/onboarding/onboarding_completion_store.dart`.
 //   - The AuthInterceptor (see `core/api/auth_interceptor.dart`) flips
 //     the active-account pointer to "signed out" on any 401, then the
 //     `authControllerProvider` change triggers a re-evaluation of this
@@ -24,6 +29,7 @@ import 'features/active_runs/active_runs_screen.dart';
 import 'features/conversations/chat_screen.dart';
 import 'features/conversations/new_chat/new_chat_screen.dart';
 import 'features/home/home_screen.dart';
+import 'features/onboarding/onboarding_completion_store.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
@@ -73,10 +79,19 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         // the wizard's "Sign in with GitHub" step.
         return goingToSignIn ? null : kSignInRoute;
       }
-      // Signed in: keep them off `/onboarding` so a finished sign-in
-      // immediately lands on the HomeScreen instead of the "signed in
-      // as @handle" confirmation page.
-      if (goingToSignIn) return kHomeRoute;
+      // Signed in. Two sub-cases:
+      //   1) Onboarding wizard has previously been completed → keep
+      //      them off `/onboarding` so a finished sign-in immediately
+      //      lands on the HomeScreen and a returning user never
+      //      re-sees the welcome page on cold start.
+      //   2) Wizard has not been completed yet → allow `/onboarding`
+      //      so step 4 (the default-model confirmation) can render
+      //      after the OAuth flow lands them with an active account
+      //      (PRD §7.8 4-step wizard).
+      final completed = ref.read(onboardingCompletedProvider);
+      if (goingToSignIn) {
+        return completed ? kHomeRoute : null;
+      }
       return null;
     },
     routes: <RouteBase>[
@@ -222,21 +237,30 @@ final goRouterProvider = Provider<GoRouter>((ref) {
 });
 
 /// `ChangeNotifier` adapter so go_router can re-run `redirect` whenever
-/// the auth state changes. Keeps a `ProviderSubscription` alive for the
-/// lifetime of the router and `notifyListeners()` on every emission.
+/// either the auth state OR the onboarding-completion flag changes.
+/// The step-4 "Finish setup" path flips
+/// [onboardingCompletedProvider]; without subscribing to it here the
+/// signed-in-but-mid-wizard user would stay stranded on `/onboarding`
+/// until they manually tapped something else.
 class _AuthRouterListenable extends ChangeNotifier {
   _AuthRouterListenable(Ref ref) {
-    _sub = ref.listen<AsyncValue<dynamic>>(
+    _authSub = ref.listen<AsyncValue<dynamic>>(
       authControllerProvider,
+      (_, _) => notifyListeners(),
+    );
+    _onboardingSub = ref.listen<bool>(
+      onboardingCompletedProvider,
       (_, _) => notifyListeners(),
     );
   }
 
-  late final ProviderSubscription<AsyncValue<dynamic>> _sub;
+  late final ProviderSubscription<AsyncValue<dynamic>> _authSub;
+  late final ProviderSubscription<bool> _onboardingSub;
 
   @override
   void dispose() {
-    _sub.close();
+    _authSub.close();
+    _onboardingSub.close();
     super.dispose();
   }
 }
@@ -263,6 +287,20 @@ class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
     // notifier; tests that override `appLifecycleStateProvider`
     // directly bypass this layer entirely.
     ref.read(backgroundLifecycleNotifierProvider).attach();
+
+    // M8 tracker line: "4-step first-run onboarding wizard replacing
+    // bare ServerConfigScreen". Read the persisted completion flag on
+    // cold start so a returning user (who finished the wizard on a
+    // previous launch) bypasses `/onboarding` even though the
+    // in-memory default of [onboardingCompletedProvider] is `false`.
+    // Fire-and-forget — the router redirect's first pass uses the
+    // safe default and the `refreshListenable` re-runs once the
+    // bootstrap completes, swapping the user onto HomeScreen if the
+    // persisted flag was `true`.
+    // ignore: discarded_futures
+    ref
+        .read(onboardingCompletionControllerProvider.notifier)
+        .bootstrap();
 
     // M7 tracker line: "Share-sheet target for images (see §7.8)".
     // Wire the [ShareIntakeService] into the router so cold-start

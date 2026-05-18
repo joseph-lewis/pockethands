@@ -1,12 +1,24 @@
-// 3-step onboarding wizard — PocketHands' first-run experience.
-// Implements steps 1–3 of PRD §7.8 (welcome → server URL → "Sign in with
-// GitHub"). Step 4 (default-model picker) and account persistence are
-// separate tracker items handled by later iterations.
+// 4-step onboarding wizard — PocketHands' first-run experience
+// (PRD §7.8 + tracker line "4-step first-run onboarding wizard
+// replacing bare ServerConfigScreen (see §7.8)").
+//
+// Step layout:
+//   0 — Welcome / pitch / "Get Started"
+//   1 — Server URL + reachability probe ("Test connection")
+//   2 — "Sign in with GitHub" OAuth flow
+//   3 — "Almost done — pick a default model" (post-sign-in confirmation)
+//
+// The screen itself is a thin shell — page-level logic lives in the
+// individual step widgets, all reading/writing through
+// [onboardingControllerProvider]. The router redirect (see `app.dart`)
+// reads [onboardingCompletedProvider] to know when to stop sending
+// signed-in users back here.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'onboarding_controller.dart';
+import 'steps/default_model_step.dart';
 import 'steps/github_signin_step.dart';
 import 'steps/server_url_step.dart';
 import 'steps/welcome_step.dart';
@@ -48,7 +60,10 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            _StepIndicator(currentStep: state.currentStep, totalSteps: 3),
+            _StepIndicator(
+              currentStep: state.currentStep,
+              totalSteps: OnboardingController.totalSteps,
+            ),
             Expanded(
               child: PageView(
                 controller: _pageController,
@@ -60,6 +75,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                   WelcomeStep(),
                   ServerUrlStep(),
                   GitHubSignInStep(),
+                  DefaultModelStep(),
                 ],
               ),
             ),

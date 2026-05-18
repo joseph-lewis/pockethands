@@ -1,8 +1,11 @@
-// Widget + unit tests for the onboarding wizard (M2 / PRD §7.8).
+// Widget + unit tests for the onboarding wizard
+// (M2 / M8 / PRD §7.8 — 4-step first-run wizard).
 //
 // We mock the OAuth service via a Riverpod override so tests don't
 // reach out to `flutter_web_auth_2` (which needs a real platform
-// session). The reachability probe is similarly stubbed.
+// session). The reachability probe is similarly stubbed. The
+// onboarding-completion flag is mocked through an in-memory store
+// so the prefs platform channel doesn't need to be bootstrapped.
 
 import 'dart:convert';
 
@@ -15,6 +18,7 @@ import 'package:pockethands/core/api/api_client.dart';
 import 'package:pockethands/core/auth/account.dart';
 import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
+import 'package:pockethands/features/onboarding/onboarding_completion_store.dart';
 import 'package:pockethands/features/onboarding/onboarding_controller.dart';
 
 /// Builds a minimal JWT (`header.payload.sig`) with the provided
@@ -46,6 +50,7 @@ Widget _harness({
   required PingResult pingResult,
   required GitHubOAuthOutcome oauthOutcome,
   AccountStore? accountStore,
+  OnboardingCompletionStore? completionStore,
 }) {
   return ProviderScope(
     overrides: [
@@ -54,6 +59,14 @@ Widget _harness({
           .overrideWithValue(_StubGitHubOAuthService(oauthOutcome)),
       accountStoreProvider
           .overrideWithValue(accountStore ?? InMemoryAccountStore()),
+      // PRD §7.8 4-step wizard — first-run path. Default is the
+      // in-memory completion store seeded `false` (the wizard hasn't
+      // been finished yet) so the freshly-signed-in user stays on
+      // `/onboarding` to render step 4. Tests that exercise the
+      // returning-user path override with `initial: true`.
+      onboardingCompletionStoreProvider.overrideWithValue(
+        completionStore ?? InMemoryOnboardingCompletionStore(),
+      ),
     ],
     child: const PocketHandsApp(),
   );
@@ -117,7 +130,7 @@ void main() {
     });
 
     testWidgets(
-        'successful GitHub sign-in routes to HomeScreen with avatar + pill',
+        'successful GitHub sign-in advances to step 4 (default-model confirmation)',
         (tester) async {
       final store = InMemoryAccountStore();
       await tester.pumpWidget(_harness(
@@ -138,11 +151,18 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in with GitHub'));
       await tester.pumpAndSettle();
-      // The router redirects /onboarding → / once signed in. HomeScreen
-      // shows the app title, the server status pill, the avatar, and
-      // the "no chats yet" empty state.
-      expect(find.text('PocketHands'), findsOneWidget);
-      expect(find.text('No chats yet'), findsOneWidget);
+
+      // PRD §7.8 4-step wizard: post-sign-in lands on step 4
+      // ("Almost done — pick a default model") because the
+      // completion flag has not been flipped yet. The user is
+      // greeted by GitHub handle.
+      expect(
+        find.text('Almost done — pick a default model'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('@octocat'), findsOneWidget);
+      // HomeScreen has NOT loaded.
+      expect(find.text('No chats yet'), findsNothing);
 
       // Account persistence: the JWT must have landed in the store
       // with the JWT-derived userId AND become the active account.
@@ -150,6 +170,74 @@ void main() {
       expect(snap.accounts, hasLength(1));
       expect(snap.activeUserId, 'github:1234567');
       expect(snap.activeAccount?.login, 'octocat');
+    });
+
+    testWidgets(
+        'tapping Finish setup on step 4 flips the completion flag and routes to HomeScreen',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      final completionStore = InMemoryOnboardingCompletionStore();
+      await tester.pumpWidget(_harness(
+        pingResult: const PingResult(ok: true, statusCode: 200),
+        oauthOutcome: GitHubOAuthOutcome(
+          kind: GitHubOAuthOutcomeKind.success,
+          jwt: _fakeJwt({'sub': 'github:1234567', 'login': 'octocat'}),
+          githubLogin: 'octocat',
+        ),
+        accountStore: store,
+        completionStore: completionStore,
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Get Started'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Test connection'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Next'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in with GitHub'));
+      await tester.pumpAndSettle();
+
+      // Step 4 visible. Tap Finish setup → router redirects to /.
+      expect(
+        find.text('Almost done — pick a default model'),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Finish setup'));
+      await tester.pumpAndSettle();
+
+      // Persisted flag flipped + HomeScreen rendered.
+      expect(completionStore.completedForTest, isTrue);
+      expect(find.text('PocketHands'), findsOneWidget);
+      expect(find.text('No chats yet'), findsOneWidget);
+    });
+
+    testWidgets(
+        'returning user with completed onboarding bypasses the wizard on cold start',
+        (tester) async {
+      // Seed both an active account AND the persisted completion
+      // flag — this is the post-first-run cold-start scenario. The
+      // router redirect must land them on HomeScreen, not the wizard.
+      final store = InMemoryAccountStore();
+      await store.upsert(
+        const Account(
+          userId: 'github:1234567',
+          jwt: 'jwt.payload.sig',
+          login: 'octocat',
+        ),
+      );
+      await tester.pumpWidget(_harness(
+        pingResult: const PingResult(ok: true, statusCode: 200),
+        oauthOutcome: const GitHubOAuthOutcome(
+          kind: GitHubOAuthOutcomeKind.cancelled,
+        ),
+        accountStore: store,
+        completionStore: InMemoryOnboardingCompletionStore(initial: true),
+      ));
+      await tester.pumpAndSettle();
+
+      // HomeScreen, not the wizard.
+      expect(find.text('No chats yet'), findsOneWidget);
+      expect(find.text('Welcome to PocketHands'), findsNothing);
     });
 
     testWidgets(
