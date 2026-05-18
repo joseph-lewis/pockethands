@@ -55,6 +55,16 @@
 - Commit: pending
 - Notes: Ran `flutter create --org com.jeltechsolutions --project-name pockethands --platforms=ios,android --description "PocketHands - Flutter mobile client for self-hosted OpenHands" pockethands`. Flutter 3.41.4 / Dart 3.11.1. Default counter app + widget test scaffolded. Riverpod/go_router/dio deps deferred to next tracker task per oracle Q-test-smoke.
 
+### iter-004 @ 2026-05-18 22:26
+- Task picked: [ ] `flutter_web_auth_2` + deep-link scheme `oh://` registered (iOS Info.plist, Android intent-filter)
+- Result: success
+- Tests: pass (`flutter test` inside pockethands/: 1 passed — counter smoke test)
+- Lint: pass (`flutter analyze` inside pockethands/: No issues found)
+- Sentinel: skipped — `.ralph/config.json` has `sentinel.enabled = false` (Python runner has no MCP); pass-through per config
+- Files changed: pockethands/pubspec.yaml, pockethands/pubspec.lock, pockethands/ios/Runner/Info.plist, pockethands/android/app/src/main/AndroidManifest.xml, .ralph/tracker.md, .ralph/journal.md
+- Commit: pending
+- Notes: Added flutter_web_auth_2 ^4.1.0 to dependencies (resolved 4.1.0). iOS: added CFBundleURLTypes with CFBundleURLSchemes=[oh] (URLName com.jeltechsolutions.pockethands.oauth, role Editor). Android: registered `com.linusu.flutter_web_auth_2.CallbackActivity` with intent-filter (VIEW + DEFAULT + BROWSABLE + scheme="oh"). Scheme matches PRD §3.6 (`oh://auth/callback`) and §7.8 onboarding step 3.
+
 ### iter-003 @ 2026-05-18 22:18
 - Task picked: [ ] Riverpod, go_router, dio set up
 - Result: success

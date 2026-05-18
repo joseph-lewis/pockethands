@@ -47,6 +47,12 @@ dependencies:
   # HTTP client for the OpenHands REST API.
   dio: ^5.7.0
 
+  # GitHub OAuth flow via ASWebAuthenticationSession (iOS) / Custom Tabs
+  # (Android). Deep-link return scheme is `oh://` — registered on both
+  # platforms below (ios/Runner/Info.plist CFBundleURLTypes + android/app/
+  # src/main/AndroidManifest.xml CallbackActivity intent-filter).
+  flutter_web_auth_2: ^4.1.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
