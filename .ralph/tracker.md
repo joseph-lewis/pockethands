@@ -52,7 +52,7 @@
 - [x] `@` autocomplete with pagination + ignore patterns + cache invalidation (see §7.8)
 - [x] Mic button with cancel-on-swipe + lock-to-hands-free gestures (see §7.8)
 - [x] FCM integration for push when agent finishes / errors / needs input
-- [ ] Server-side: add a `Stop`-event hook in OpenHands that calls FCM (small patch)
+- [x] Server-side: add a `Stop`-event hook in OpenHands that calls FCM (small patch)
 - [ ] App icon + splash
 - [ ] Theme toggle (System / Light / Dark) in Settings → Server (see §7.8)
 - [ ] 4-step first-run onboarding wizard replacing bare ServerConfigScreen (see §7.8)
