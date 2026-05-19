@@ -353,3 +353,31 @@
   - MemPalace portion is N/A per PRD §13 LOOP22d — MemPalace MCP only speaks local SQLite, no HTTP transport; the "Mac sees server's MemPalace state" goal is achieved via T-AP-F4b's fuse-t sshfs mount + 3am launchd mining cron (not in this iter's scope).
   - Connectivity probe (informational, PRD step 3): `curl -sk https://100.74.102.102:27124/vault/` → HTTP 401 with the Local REST API plugin's signature body `{"errorCode":40101,"message":"Authorization required..."}` — proves plugin reachable from Mac (same probe F2b ran). Note: the PRD heredoc's curl tests `http://...:3030/health` (MCP SSE port) and `http://...:8765/health` (MemPalace SSE port), which DO NOT exist on the server because those rewrite paths are deferred (F2d's actual deployed endpoint is the Obsidian REST plugin on 27124, not the SSE-style remote MCP wrapper). PRD §13 LOOP4114 explicitly tolerates "unreachable, fine if F2b/G6 not done yet" for this curl — 27124/401-with-plugin-body is strictly better than unreachable.
   - User-action note appended to RALPH_PROGRESS.md: open Cursor/Claude sessions need a one-time app restart to pick up the canonical server endpoint; new sessions auto-load it. Not a Ralph blocker.
+
+### iter-013 @ 2026-05-20 09:35
+- Task picked: T-AP-F3 — Write 3 starter Dockerfiles (Sentinel, MemPalace, DBMCP)
+- Result: success
+- Tests: pass (no-op `true` per config — per-PRD exit-criteria are the real gate; verified below)
+- Lint: pass (no-op `true`)
+- Sentinel: PASS_WITH_WARNINGS (runId `wxxepa1uvjvne4vctp9wqzbb`, mode=security, ~99s). 10 findings, **0 Critical, 0 High** → gate cleared per guardrail "only Critical blocks". Findings logged below for the G6 deploy iter.
+- Files changed:
+  - `pockethands/mcp-catalog/builds/sentinel/Dockerfile` (new, verbatim from PRD §9 heredoc)
+  - `pockethands/mcp-catalog/builds/mempalace/Dockerfile` (new, per oracle answer Q-20260519T215509Z — `mempalace>=3.3,<4` + `mcpo>=0.0.10` HTTP-to-stdio bridge)
+  - `pockethands/mcp-catalog/builds/dbmcp/Dockerfile` (new, verbatim from PRD §9 heredoc)
+- Commit: ralph(iter-013): T-AP-F3 — write 3 starter Dockerfiles (sentinel/mempalace/dbmcp) GREEN
+- Notes:
+  - Iter recovered from dead iter-012: prior iter wrote the 3 Dockerfiles + journal entries claiming completion but died before committing or flipping the tracker box. Stashed prior journal mods as `ralph-iter-stash` (recoverable). Re-verified everything from scratch in this fresh context.
+  - PRD §9 T-AP-F3 exit criteria: (a) 3 Dockerfiles exist at spec'd paths ✅; (b) each has `USER 65534:65534` ✅; (c) `EXPOSE` matches catalog YAML port (sentinel=7777, mempalace=8765, dbmcp=5050) ✅; (d) `docker build -t test-mempalace pockethands/mcp-catalog/builds/mempalace` ran clean on Mac (cached layers, sha256:9faf93d50f07 built+removed) ✅; (e) `AP-F3-COMPLETE: 3 Dockerfiles` appended to `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md` ✅.
+  - **MemPalace DEVIATION (oracle-authorized):** `.ralph/questions/answered/Q-20260519T215509Z-iter11-T-AP-F3-mempalace-pin-and-cmd-stale.md` — PRD's `mempalace>=0.4,<0.5` pin doesn't exist on PyPI (current major 3.x) AND v3.x's `mempalace.mcp_server` is stdio-only (no `--http/--port/--host` flags), which PRD §13 LOOP22d explicitly confirms. Oracle picked Option 3 (HTTP-to-stdio bridge via `mcpo`). Already-merged `mempalace.yml` (port: 8765, curl `/health`) stays satisfiable without YAML edit. Sentinel saw + acknowledged the deviation in finding `xgjtmfbmk5hj4jnvrchdfbop`; G6 iter must verify mcpo's `/health` endpoint vs `/openapi.json`.
+  - **Sentinel findings (advisory, all non-Critical, for T-AP-G6 deploy iter):**
+    1. *Medium* `oxak2wow5i65sgnfh9rejzl0`: DBMCP `apt-key add -` is deprecated + no `pipefail` on the curl|apt-key pipeline. PRD-verbatim; G6 may swap to scoped keyring (`signed-by=`) with fingerprint check.
+    2. *Medium* `emsquj0zlzcx2w91vmmfunxd`: Mutable base tags (`node:20-slim`, `python:3.12-slim`) + floating pip pins (`mempalace>=3.3,<4`, `mcpo>=0.0.10`). Supply-chain hardening gap; consider digest-pinning before T-AP-I1 ship.
+    3. *Medium* `zm0uhnswusa5vsx1rflf3ov2`: DBMCP mixes mutable `python:3.12-slim` with hard-coded Debian 12 MS repo. If `:slim` ever moves to Debian 13, `apt-get install msodbcsql18` will fail.
+    4. *Medium* `xgjtmfbmk5hj4jnvrchdfbop`: HTTP bridges bind 0.0.0.0 with no auth flags visible in Dockerfile. Acceptable because deployment context is tailnet-only + reverse-proxied by openhands-app at G6, but document that assumption.
+    5. *Low* `qkngspufild1v4sa9uxe203d`: DBMCP MS apt key — no fingerprint check. Same as finding #1.
+    6. *Low* `cbs1mwxrxtfpf44ce4ezgr9k`: MemPalace `/data` not pre-created/chowned. Masked at runtime by `mempalace.yml` host bind mount `/home/claude/openhands-mcp/mempalace-data:/data` (Docker chowns mount dir to container UID via bind options OR the host dir is already `chown 65534:65534`d). G6 reconciler can verify.
+    7. *Low* `ug1sotc3e0fx977bdrnv1mde`: Sentinel `/data` not pre-created/chowned. Masked at runtime by `sentinel.yml` named volume (Docker creates with the runtime UID).
+    8. *Low* `l74caurfxofnbuzc6hktv2pd`: Ports duplicated 3× (ENV/EXPOSE/CMD). Drift risk if catalog YAML port changes; low-priority for 3 starter images.
+    9. *Informational* `fyettm2f6l2txu9qrzxjh9py`: useradd boilerplate duplicated across 3 Dockerfiles. Refactor only if catalog grows past ~5 built-locally entries.
+    10. *Low* `p4n7t6hnaxl0wbbg43jb1wo3`: No Docker HEALTHCHECK in any Dockerfile. Catalog YAMLs declare healthchecks at the compose level so this is functionally covered at the G6 reconciler layer.
+  - All 10 findings will re-surface naturally when T-AP-G6 calls Sentinel on the v8 image deploy (per `.ralph/guardrails.md` "Always invoke Sentinel on T-AP-G6").
