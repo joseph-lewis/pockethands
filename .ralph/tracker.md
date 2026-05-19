@@ -29,7 +29,7 @@
 - [x] **T-AP-B3** — Create `pockethands/.openhands/microagents/` with translated rules per PRD §5 T-AP-B3 (project-docs-generation.md). DONE when the file exists with PRD-specified frontmatter + body.
 - [x] **T-AP-B4** — Write the remaining 4 microagent files per PRD §5 T-AP-B4 (knowledge-and-memory.md, mcp-tool-usage-protocol.md, e2e-testing.md, sentinel.md). DONE when all 5 files exist in `pockethands/.openhands/microagents/`.
 - [x] **T-AP-C1** — Single commit covering Phase B per PRD §6 T-AP-C1, push. DONE when commit lands and remote has the new paths.
-- [ ] **T-AP-D1** — Flutter: new `AgentConfigSyncService` per PRD §7 T-AP-D1 (signatures + tests from the heredoc). DONE when the service file compiles (`flutter analyze pockethands/lib/features/settings/agent_config_sync/`) and its unit tests pass.
+- [x] **T-AP-D1** — Flutter: new `AgentConfigSyncService` per PRD §7 T-AP-D1 (signatures + tests from the heredoc). DONE when the service file compiles (`flutter analyze pockethands/lib/features/settings/agent_config_sync/`) and its unit tests pass.
 - [ ] **T-AP-D2** — Flutter: new `AgentConfigSyncScreen` per PRD §7 T-AP-D2. DONE when the screen file compiles and renders in `flutter analyze`.
 - [ ] **T-AP-D3** — Wire the screen into the Settings drawer per PRD §7 T-AP-D3. DONE when `pockethands/lib/features/settings/...` shows the new entry AND `flutter analyze` is clean.
 - [ ] **T-AP-E1** — Survey: read the upstream conversation-start path per PRD §8 T-AP-E1; write findings to `/Users/bigsms/notes/openhandapp/AP_SURVEY_E1.md`. DONE when that file exists with the PRD-required content (hook point, function signature to wrap, file:line refs).
