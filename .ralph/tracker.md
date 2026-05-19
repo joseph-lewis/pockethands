@@ -18,7 +18,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] **T-AP-A0** — Pre-flight environment checks (RALPH-AUTOMATED, MUST RUN FIRST). Run the verification block from PRD §4 T-AP-A0 verbatim. HALT-AND-REPORT on any failure — do NOT proceed to A1 if any check is red. DONE when the script emits `PREFLIGHT-GREEN` to `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md`.
+- [x] **T-AP-A0** — Pre-flight environment checks (RALPH-AUTOMATED, MUST RUN FIRST). Run the verification block from PRD §4 T-AP-A0 verbatim. HALT-AND-REPORT on any failure — do NOT proceed to A1 if any check is red. DONE when the script emits `PREFLIGHT-GREEN` to `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md`.
 - [ ] **T-AP-A1** — Create private GitHub repo for PocketHands per PRD §4 T-AP-A1. Use `gh repo create` non-interactively (`--confirm` / `--source . --private --remote origin`). DONE when `git remote get-url origin` returns the new URL AND `gh repo view` succeeds.
 - [ ] **T-AP-A2** — Update `.gitignore` to exclude Ralph + secrets per PRD §4 T-AP-A2. DONE when `.gitignore` contains all required entries from the PRD's heredoc.
 - [ ] **T-AP-A3** — Write the root `AGENTS.md` per PRD §4 T-AP-A3 (canonical agent-instructions file, verbatim heredoc). DONE when `AGENTS.md` exists at repo root and contains the required section headings.
