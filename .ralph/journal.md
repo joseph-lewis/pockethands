@@ -244,3 +244,14 @@
 - Files changed: REVERTED. Wrote `.pockethands-patches/v0/openhands/app_server/app_conversation/{app_conversation_models.py, app_conversation_service_base.py}` then deleted on Sentinel fail. RALPH_PROGRESS.md truncated back to pre-iter-022 state.
 - Commit: <pending — guardrails + journal lesson only>
 - Notes: Custom stdout-delimiter mirror protocol was the root cause. Next iter should swap to per-file `workspace.file_download(...)` (already used in `maybe_setup_git_hooks` of the same file) which removes the entire parser surface area AND the path-traversal class of bugs. See guardrails entry [2026-05-19 22:05] for the full recipe.
+
+### iter-023 @ 2026-05-19 22:11 → 2026-05-20 06:11 (CRASH RECOVERY)
+- Task picked: T-AP-E5 (re-attempt with iter-022 guardrail recipe)
+- Result: SYSTEM CRASH — host Mac restarted; not a Ralph/Sentinel failure
+- Symptom in agent.log: `ENFILE: file table overflow` from claude bash tool; pane then froze in "Coalescing… almost done thinking"
+- Partial work on disk (untracked, NOT staged after recovery cleanup):
+  - `.pockethands-patches/v0/openhands/app_server/app_conversation/app_conversation_models.py` (361 lines)
+  - `.pockethands-patches/v0/openhands/app_server/app_conversation/app_conversation_service_base.py` (907 lines) — already uses `_ph_run_import_on_mirror` prefix per guardrail recipe
+- Recovery action (human-driven, 2026-05-20 06:11): unstaged via `git reset HEAD` (was `intent-to-add` zero-byte blobs). Files left on disk as untracked. iter-024 should inspect them, verify they satisfy ALL three recipe items from `.ralph/guardrails.md` [2026-05-19 22:05] entry (path-traversal guard, bool return, marker-on-real-success), and either continue from there OR scrap and rewrite. Tracker box stays unchecked.
+- Commits: none (recovery is documentation-only)
+- Notes: host crash unrelated to Ralph; just resume the loop. ENFILE is a macOS launchd file-table exhaustion that hits when many long-lived processes (claude + tmux + sshfs etc.) accumulate over 10+ hrs.
