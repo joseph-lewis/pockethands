@@ -290,3 +290,13 @@
   - Smoke 3/3 GREEN: GET /last-sync-status → 200 + zeroed body. POST /sync `/workspace/non-existent-test-repo` → 200 with `errors:["repo_path /workspace/non-existent-test-repo does not exist"]` (auth gate passed, allow-list passed, core's path-exists check rejected). POST /sync `/etc/passwd` → 400 + `"repo_path must be under one of [PosixPath('/workspace'), PosixPath('/tmp/sandbox')]"` (sandbox-allow-list correctly rejected). docker logs grep ERROR|Traceback|500 over 2-min window = zero hits.
   - Sentinel security-mode review of the diff: pass_with_warnings; 1 informational finding (maintainability nit re duplication of iter-003 lesson between guardrails.md and journal.md — that duplication is intentional; the guardrail is the "rule going forward" + the journal is the chronological incident — both are referenced by future iters). No HIGH, no CRITICAL.
   - Forward implication for G4 (T-AP-G6) + H2 (T-AP-H3): the same `get_user_auth(request)` pattern must be used in those routers when they're written. The PRD-heredoc template for those routers wasn't checked this iter (they don't exist yet), but a future iter writing them MUST not template from §8's stale heredoc — verify against `openhands/app_server/user_auth/user_auth.py:119` first.
+
+### iter-005 @ 2026-05-20 07:14
+- Task picked: T-AP-F1 — Write the catalog schema doc (`pockethands/mcp-catalog/SCHEMA.md`)
+- Result: success
+- Tests: pass (no-op `true` per config; per-PRD exit-criteria is the real gate — file exists, 120 lines ≥80, all required headings present)
+- Lint: pass (no-op `true`)
+- Sentinel: findings (run `dh3ayf6yl2broaltp01n1a61`, verdict `pass_with_warnings`, 1 LOW `il10iraksesomb67bmof8fof` / no Critical / no High / no Medium)
+- Files changed: pockethands/mcp-catalog/SCHEMA.md (new, 120 lines), pockethands/mcp-catalog/builds/ (new empty dir, populated in T-AP-F3), .ralph/tracker.md (T-AP-F1 box flip), .ralph/journal.md (this entry). Outside repo: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (appended T-AP-F1 block + AP-F1-COMPLETE token).
+- Commit: <pending>
+- Notes: Verbatim copy of PRD §9 T-AP-F1 heredoc — no transformations. Sentinel LOW notes the Redis brand-new-MCP example uses `redis:7.4-alpine` (no slash, Docker Hub shorthand) while the `image` constraint table mentions `<registry>/<image>:<tag>` form. PRD-text inconsistency, not editable by the loop. Phase G T-AP-G1 validator should accept the Docker Hub shorthand or the example will fail its own schema — flagged for T-AP-G1 design.
