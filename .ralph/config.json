@@ -52,8 +52,9 @@
     "iter_log_lines_kept": 500,
     "min_seconds_between_iters": 2,
     "max_consecutive_failures": 5,
-    "hang_timeout_seconds": 600,
-    "hang_stall_seconds": 180
+    "hang_timeout_seconds": 1800,
+    "hang_stall_seconds": 300,
+    "_hang_comment": "hang_timeout_seconds matches runner.claude_total_timeout_sec (1800s) so the runner's own watchdog fires FIRST. Setting hang_timeout below claude_total_timeout causes spurious hang-questions on heavy-IO iters (Docker rebuilds, large test suites, big SCP/SSH). hang_stall=300s lets Docker RUN steps with ~5min of silent output (e.g. apt-get install) breathe without triggering a hang verdict."
   },
   "oracle": {
     "claude_idle_timeout_sec": 90,
