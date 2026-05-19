@@ -61,6 +61,16 @@
 - Answered: Q-20260519T033644Z-iter10-hung.md → Resume T-B2 chunked into four STEP{1..4} markers; next iter does STEP 1 only (author overlay files + alembic migration locally, no rebuild).
 - Confidence: high  • Sentinel: not_consulted (sequencing/runner-budget decision, not architectural; T-B2 architecture already approved by Q-20260519T025516Z)
 
+### iter-002 (server-remaining loop) @ 2026-05-19 16:14
+- Task picked: T-C1 — POST default LLM profile (opus → AI2)
+- Result: success
+- Tests: pass (no-op `true` per config)
+- Lint: pass (no-op `true` per config)
+- Sentinel: pass (quick mode, verdict=pass, confidence=1.0, 0 findings, runId gxsi2gqqd7xc5emzibthkvjx; runtime API POST, no upstream/Mac repo code touched — only `.ralph/tracker.md` + `.ralph/journal.md` diffed)
+- Files changed: .ralph/tracker.md, .ralph/journal.md (+ /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md outside repo; on WSL: /home/claude/.openhands/users/github:42229769/settings.json rewritten by the app, /tmp/settings.json.bak-pre-tc1 backup saved)
+- Commit: pending
+- Notes: Hard gate T-C-GATE passed — `stat -c "%a %s" /home/claude/ai2-bootstrap.key` returned `600 65` (chmod 600, non-zero) per .ralph/questions/answered/Q-20260519T060500Z-T-C0-RESOLVED.md guidance. POST to `http://localhost:3000/api/v1/settings` from inside WSL returned HTTP 200 `{"message":"Settings stored"}`. All three exit criteria met: GET shows `"model": "openai/cp/claude-opus-4-7"` + `"base_url": "https://ai2.jeltechsolutions.com/v1"` + `"llm_api_key_set": true`; on-disk `settings.json` contains both the model and base_url lines (root-owned 2680B vs prior root-owned 2607B with sonnet default). Secrets discipline: AI2_KEY sourced via `$(cat /home/claude/ai2-bootstrap.key)` on WSL, used in curl `-d`, immediately `unset`; key value never echoed to chat/journal/RALPH_PROGRESS/shell-history; defensive `sed "s|$AI2_KEY|<REDACTED_AI2_KEY>|g"` filter applied to all output anyway. Image tag unchanged (`:e3d9abf-patches-v5` from T-B2). Service `active` before + after. Revert path: restore /tmp/settings.json.bak-pre-tc1 OR POST `{"agent_settings_diff": {"llm": null}}`. Next unchecked: T-C2 (sonnet + haiku profiles).
+
 ### iter-012 @ 2026-05-19 13:55
 - Task picked: T-B2 STEP 1 (author overlay patches, Mac-local only) per oracle Q-20260519T033644Z-iter10-hung.md
 - Result: success (partial — STEP 1 of 4; T-B2 box stays `[ ]` until STEP 4)
