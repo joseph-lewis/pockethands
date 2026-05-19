@@ -101,3 +101,12 @@
   - Copy `/tmp/oh-rebuild-v3.sh` on WSL, change `NEW_TAG` and `PATCH_TGZ`, run.
   - Patch overlay tree is `/home/claude/openhands-build/current/patches/v0/openhands/...`.
   - All patch authoring happens on Mac at `/tmp/oh-patches/v0/openhands/...`, then `tar czf /tmp/oh-patches-vN.tgz v0/`, SCP to WSL.
+
+### [2026-05-19 15:55] User-blocking questions must be tagged `severity: user_blocking`
+- **Trigger:** Raising a `RALPH_QUESTION` for a task that needs a HUMAN to do something the oracle cannot (paste a secret, sign into a web GUI, plug in a phone, provide a second account).
+- **Rule going forward:**
+  - Use `severity: user_blocking` (NOT `blocking`) in the question YAML header.
+  - The loop driver detects this and HALTS the loop immediately (skips the oracle call) — looping while waiting for a human burns iters for nothing.
+  - For T-C0 (AI2 key paste), T-D2 (second GitHub login), T-F1/F2/F3 (Flutter sideload to a physical phone) — ALL must use `severity: user_blocking` if blocked.
+  - For ordinary ambiguities the oracle can resolve (design choices, PRD contradictions, naming) — keep `severity: blocking` (the oracle will help).
+  - If you raise `RALPH_BLOCKED` on a tracker line that literally contains the word `User-blocking`, the driver will also halt (same effect, but `RALPH_QUESTION` + `user_blocking` leaves a clearer audit trail).
