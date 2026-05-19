@@ -55,7 +55,13 @@
     "max_consecutive_failures": 5,
     "hang_timeout_seconds": 1800,
     "hang_stall_seconds": 300,
-    "_hang_comment": "hang_timeout_seconds should be >= runner.claude_total_timeout_sec so the runner's own watchdog fires FIRST. If hang_timeout < runner.claude_total_timeout, heavy-IO iters (Docker rebuilds, large test suites, big SCP/SSH transfers) get spurious hang-questions even though they're actively working. hang_stall_seconds=300 lets long-silence operations (apt-get install inside a Docker RUN, slow tar/gzip, model warmup) breathe without triggering a hang verdict. For trivial edit-then-test loops you can lower both — but 300/1800 is a safer default."
+    "_hang_comment": "hang_timeout_seconds should be >= runner.claude_total_timeout_sec so the runner's own watchdog fires FIRST. If hang_timeout < runner.claude_total_timeout, heavy-IO iters (Docker rebuilds, large test suites, big SCP/SSH transfers) get spurious hang-questions even though they're actively working. hang_stall_seconds=300 lets long-silence operations (apt-get install inside a Docker RUN, slow tar/gzip, model warmup) breathe without triggering a hang verdict. For trivial edit-then-test loops you can lower both — but 300/1800 is a safer default.",
+    "network": {
+      "check_url": "https://api.anthropic.com/",
+      "check_timeout_sec": 5,
+      "retry_interval_sec": 60,
+      "_comment": "Network resilience. Before every iter the driver curls check_url with check_timeout_sec; if the curl fails with a network-layer error (DNS/connect-refused/timeout) the loop sleeps retry_interval_sec and probes again — INDEFINITELY. Only .ralph/STOP or kill-9 ends the wait. Also: if an iter's agent.log contains API-error fingerprints (FailedToOpenSocket, ConnectionRefused, etc.) the iter is reclassified RALPH_API_OFFLINE — does NOT count against consecutive_failures. This means overnight internet outages of arbitrary length never kill the loop. For an OpenAI/local endpoint, set check_url to that endpoint's root. To make the probe more aggressive set retry_interval_sec to 30; less aggressive set to 300 (5 min)."
+    }
   },
   "oracle": {
     "claude_idle_timeout_sec": 90,
