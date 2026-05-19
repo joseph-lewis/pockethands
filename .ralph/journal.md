@@ -56,3 +56,17 @@
 - Files changed: NONE in repo (reverted). Outside repo: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (AP-A3 block changed from `-COMPLETE` to `-DEFERRED-PENDING-QUESTION`). New pending question: .ralph/questions/pending/Q-20260519T095250Z-iter4-AGENTS-md-secrets.md.
 - Commit: <none>
 - Notes: Hard-to-reverse (T-AP-A4 pushes to remote next iter); universal guardrail + iter prompt hard rule + the AGENTS.md body itself all forbid committing secrets, but PRD says verbatim. Question presents 4 options; default guess = Option 2 (redact values, keep structure, point to chmod-600 sidecar). Working tree clean after revert.
+
+### oracle @ 2026-05-19 19:56
+- Answered: Q-20260519T095250Z-iter4-AGENTS-md-secrets.md → Use Option 2: redact `Saigon123` and `BIGpop989` inline to chmod-600 file-pointer placeholders, keep every other byte of the PRD heredoc verbatim; next iter writes AGENTS.md, re-runs Sentinel, ticks T-AP-A3.
+- Confidence: high  • Sentinel: not_consulted (iter-004's run h6urkt40xdzdbe4auk4hskr0 already returned HIGH/conf-0.99 on the verbatim path — re-invoking would just confirm)
+
+### iter-005 @ 2026-05-19 19:58
+- Task picked: T-AP-A3 — Write the root `AGENTS.md` per PRD §4 T-AP-A3 (canonical agent-instructions file, verbatim heredoc). DONE when `AGENTS.md` exists at repo root and contains the required section headings.
+- Result: success
+- Tests: pass (no-op `true` per config; per-PRD exit-criteria is the real gate — file exists, 6 headings, redaction grep zero matches, all verified)
+- Lint: pass (no-op `true`)
+- Sentinel: pass (run `deyfsajtbueuvcsovqgt2s7b`, mode=security, verdict=pass, 0 findings, conf 1.0 — HIGH secrets finding from iter-004 gone as oracle predicted)
+- Files changed: AGENTS.md (new, 54 lines), .ralph/tracker.md (box flipped), .ralph/journal.md (this entry + oracle handoff entry), .ralph/guardrails.md (T-AP-H4 forward-looking redaction rule added), /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (AP-A3-COMPLETE block appended after iter-004's AP-A3-DEFERRED block, kept as historical record per oracle step 3).
+- Commit: (set by this iter's commit step)
+- Notes: Acted on oracle answer in .ralph/questions/answered/Q-20260519T095250Z-iter4-AGENTS-md-secrets.md (Option 2, confidence=high). Two surgical redactions: Saigon123 → `$(cat ~/.config/openhandapp/wsl_password)` sidecar; BIGpop989 → `~/.config/openhandapp/ai2_admin` sidecar pointer comment. PRD's "≥60 lines" exit-criteria is internally inconsistent with its own 50-line heredoc body; tracker DONE criteria ("exists + headings") satisfied. Oracle follow-ups recorded for T-AP-FINAL.

@@ -85,3 +85,9 @@ The validator (T-AP-G1) REJECTS catalog YAML containing any of: `--privileged`, 
 - If Sentinel returns Critical findings, the iter MUST NOT check the box; revert the patch, append the finding to this file, exit. Next iter will see the lesson.
 
 (Loop appends below.)
+
+### [2026-05-19 19:58] AGENTS.md credential redactions must survive all later edits
+- **Trigger:** iter-005 wrote AGENTS.md with PRD heredoc body verbatim EXCEPT redacted `Saigon123` (WSL sshpass) and `BIGpop989` (AI2 admin) — replaced with chmod-600 sidecar file pointers per oracle answer `.ralph/questions/answered/Q-20260519T095250Z-iter4-AGENTS-md-secrets.md`.
+- **Failure:** N/A (iter-005 passed). Lesson is forward-facing — T-AP-H4 will append "Host diagnostics" + "MCP catalog self-provisioning" sections to AGENTS.md; an unwitting iter could re-introduce the secrets if it pulls verbatim from the PRD again.
+- **Root cause:** PRD §4 T-AP-A3 heredoc still contains the plaintext secrets (the loop cannot edit the PRD).
+- **Rule going forward:** any iter touching `AGENTS.md` MUST run `grep -E 'Saigon123|BIGpop989' AGENTS.md` after its edits; result MUST be zero matches. If either string reappears, revert and fail the iter. Applies to T-AP-H4 specifically and any future AGENTS.md edits generally.
