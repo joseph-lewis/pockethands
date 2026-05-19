@@ -33,6 +33,7 @@ import 'features/onboarding/onboarding_completion_store.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
+import 'features/settings/agent_config_sync/agent_config_sync_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
 import 'features/settings/mcp/mcp_global_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
@@ -216,6 +217,17 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: ServerSettingsScreen.routePath,
         name: ServerSettingsScreen.routeName,
         builder: (context, state) => const ServerSettingsScreen(),
+      ),
+      GoRoute(
+        // T-AP-D3 (PRD §7) — wires the AgentConfigSyncScreen route so
+        // the Settings entry can `goNamed` to it. The screen lets the
+        // signed-in user import the portable subset of an
+        // OpenHands-cloned repo (`.cursor/`, `.claude/`,
+        // `pockethands/.openhands/microagents/`) into their per-user
+        // namespace on the server.
+        path: AgentConfigSyncScreen.routePath,
+        name: AgentConfigSyncScreen.routeName,
+        builder: (context, state) => const AgentConfigSyncScreen(),
       ),
       GoRoute(
         // M7 tracker line: "Share-sheet target for images (see §7.8)".

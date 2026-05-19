@@ -32,6 +32,7 @@ import '../../core/auth/account.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/server/server_config.dart';
 import '../projects/project_list_screen.dart';
+import '../settings/agent_config_sync/agent_config_sync_screen.dart';
 import '../settings/llm_profiles/llm_profiles_screen.dart';
 
 /// How often the status pill re-probes the server while the home
@@ -153,6 +154,16 @@ class HomeScreen extends ConsumerWidget {
             tooltip: 'LLM Profiles',
             icon: const Icon(Icons.tune),
             onPressed: () => context.goNamed(LlmProfilesScreen.routeName),
+          ),
+          // T-AP-D3 (PRD §7) — Agent Config Sync entry. Until a full
+          // Settings drawer/sidebar lands, the screen is reached via
+          // a sibling icon in the app bar (same pattern as LLM
+          // Profiles above). The icon + tooltip mirror the PRD's
+          // ListTile spec (Icons.sync + "Agent Config Sync").
+          IconButton(
+            tooltip: 'Agent Config Sync',
+            icon: const Icon(Icons.sync),
+            onPressed: () => context.goNamed(AgentConfigSyncScreen.routeName),
           ),
           if (account != null)
             Padding(
