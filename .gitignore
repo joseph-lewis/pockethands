@@ -1,0 +1,50 @@
+# === Ralph runtime state (never commit) ===
+.ralph/iterations/
+.ralph/STOP
+.ralph/state.json
+.ralph/questions/
+.ralph.flutter-done/iterations/
+.ralph.flutter-done/state.json
+
+# === Secrets / keys (NEVER commit) ===
+*.env
+*.env.*
+!*.env.example
+!*.env.template
+**/openhands-app.env*
+**/ai2-bootstrap.key
+**/joseph-lewis-jwt.txt
+**/*.jwt
+**/*.pem
+**/*-key.txt
+google-services.json
+GoogleService-Info.plist
+ios/Runner/GoogleService-Info.plist
+android/app/google-services.json
+
+# === Local temp / scratch ===
+/tmp/
+*.bak
+*.bak.*
+*~
+
+# === Flutter / Dart standard ===
+pockethands/.dart_tool/
+pockethands/.flutter-plugins-dependencies
+pockethands/build/
+pockethands/.idea/
+pockethands/ios/Pods/
+pockethands/ios/.symlinks/
+pockethands/ios/Flutter/Generated.xcconfig
+pockethands/ios/Flutter/flutter_export_environment.sh
+pockethands/android/.gradle/
+pockethands/android/local.properties
+pockethands/android/key.properties
+pockethands/android/app/release/
+pockethands/android/app/*.jks
+pockethands/android/app/*.keystore
+
+# === macOS / IDE ===
+.DS_Store
+.vscode/
+*.iml
