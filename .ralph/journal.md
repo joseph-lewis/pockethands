@@ -70,3 +70,13 @@
 - Files changed: AGENTS.md (new, 54 lines), .ralph/tracker.md (box flipped), .ralph/journal.md (this entry + oracle handoff entry), .ralph/guardrails.md (T-AP-H4 forward-looking redaction rule added), /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (AP-A3-COMPLETE block appended after iter-004's AP-A3-DEFERRED block, kept as historical record per oracle step 3).
 - Commit: (set by this iter's commit step)
 - Notes: Acted on oracle answer in .ralph/questions/answered/Q-20260519T095250Z-iter4-AGENTS-md-secrets.md (Option 2, confidence=high). Two surgical redactions: Saigon123 → `$(cat ~/.config/openhandapp/wsl_password)` sidecar; BIGpop989 → `~/.config/openhandapp/ai2_admin` sidecar pointer comment. PRD's "≥60 lines" exit-criteria is internally inconsistent with its own 50-line heredoc body; tracker DONE criteria ("exists + headings") satisfied. Oracle follow-ups recorded for T-AP-FINAL.
+
+### iter-006 @ 2026-05-19 20:05
+- Task picked: T-AP-A4 — First commit + push to GitHub per PRD §4 T-AP-A4. DONE when `git log origin/HEAD..HEAD` is empty (push succeeded) AND PRD-listed paths appear on the remote.
+- Result: question_raised
+- Tests: pass (no-op `true` per config; per-PRD exit-criteria is the real gate but never reached this iter)
+- Lint: pass (no-op `true`)
+- Sentinel: skipped (no code change; revert before any edits)
+- Files changed: NONE in repo (no working-tree edits attempted). New pending question: `.ralph/questions/pending/Q-20260519T100511Z-iter6-T-AP-A4-push-secrets-in-history.md` (gitignored). This commit only appends the journal block.
+- Commit: <set by this iter's commit step>
+- Notes: T-AP-A4 wants `git push -u origin HEAD` on branch `ralph/20260519-192907`. Branch carries 79 prior commits / 446 tracked files of Ralph loop history; `git ls-files | xargs grep -lE 'Saigon123|BIGpop989'` returns 12 tracked files with 65 plaintext-secret matches across `.ralph/prd.md`, `.ralph/guardrails.md`, `.ralph/journal.md`, `.ralph.flutter-done/prd.md`, 6 question files, and `AI2_OPENHANDS_FLUTTER_APP_BUILD_PLAN.md`. Pushing would violate the universal hard guardrail "Never commit secrets" + iter-prompt hard rule + the iter-005 redaction lesson (which the iter-004 Sentinel HIGH finding `yfha00x3dkrmrk3e2ko0vmaf` already validated at conf 0.99). PRD §4 A4 explicitly expects `git status -s` to show only `A .gitignore A AGENTS.md`, which contradicts actual tree state. Hard-to-reverse (push to private GH remote leaves blob footprints not fully scrubbed by `git push -d`). Default guess: Option 4 — push a single-commit orphan `main` branch with only `.gitignore`+`AGENTS.md`, keep `ralph/*` local-only. Oracle decides.
