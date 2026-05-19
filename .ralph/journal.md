@@ -224,3 +224,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/agent_config_import/router.py (new, 138 lines), .ralph/tracker.md (T-AP-E3 box flip), .ralph/journal.md (this entry). Outside repo: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (appended AP-E3-COMPLETE block).
 - Commit: <pending>
 - Notes: Verbatim per PRD §8 T-AP-E3 with cosmetic additions only: (a) `_user_microagents_dir(user_id)` helper extracted for symmetry with existing `_last_sync_file(user_id)`, (b) top-of-file docstring describing the security-critical sandbox-path allow-list. APIRouter prefix `/api/v1/admin/agent-config`; full endpoint paths `POST /api/v1/admin/agent-config/sync` + `GET /api/v1/admin/agent-config/last-sync-status` (note: tracker line text says `/agent-config-sync/run` and `/agent-config-sync/status` which is stale shorthand from an earlier PRD draft — PRD §8 T-AP-E3 itself, lines 1610/1625/1671 of `.ralph/prd.md`, specifies the `/admin/agent-config/{sync,last-sync-status}` shape the implementation uses). Sandbox-path allow-list = [`/workspace`, `/tmp/sandbox`] enforced via `Path.resolve()` + `is_relative_to`. T-AP-E4 (next iter) wires the router into the overlay `app.py`; T-AP-E6 rebuilds the patches-v7 image. Runtime import verification deferred to T-AP-E6 (openhands.* packages not on Mac-side PYTHONPATH).
+
+### iter-021 @ 2026-05-19 21:55
+- Task picked: T-AP-E4 — Register the router in `app.py` overlay
+- Result: success
+- Tests: pass (no-op `true` per config; PRD E4 exit-criteria (a) file-exists is real gate, (b) HTTP runtime is gated on E6 rebuild)
+- Lint: pass (no-op `true`)
+- Sentinel: findings (1 LOW maintainability, no Critical; pass_with_warnings, runId `t92ibqymt70e1trpusb6rr04`) — full-file overlay duplicates upstream; accepted because overlay pattern is the chosen strategy per PRD §17.
+- Files changed: .pockethands-patches/v0/openhands/app_server/app.py (new, 94 lines), .ralph/tracker.md (T-AP-E4 box flip), .ralph/journal.md (this entry). Outside repo: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (appended AP-E4-COMPLETE block).
+- Commit: <pending>
+- Notes: Overlay copied from upstream `/tmp/oh-survey/openhands/app_server/app.py` (87 lines) + PRD heredoc block (4-line comment + import + include_router, 7 lines total) inserted between existing `app.include_router(health_router)` and the middleware setup. PRD heredoc placed import inline inside the module body (not at top with other imports) — kept as-is to match PRD verbatim and to make the patch a contiguous removable block. Middleware order unchanged. `openhands.server` namespace is new (no upstream collision).
