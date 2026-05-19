@@ -91,3 +91,9 @@ The validator (T-AP-G1) REJECTS catalog YAML containing any of: `--privileged`, 
 - **Failure:** N/A (iter-005 passed). Lesson is forward-facing — T-AP-H4 will append "Host diagnostics" + "MCP catalog self-provisioning" sections to AGENTS.md; an unwitting iter could re-introduce the secrets if it pulls verbatim from the PRD again.
 - **Root cause:** PRD §4 T-AP-A3 heredoc still contains the plaintext secrets (the loop cannot edit the PRD).
 - **Rule going forward:** any iter touching `AGENTS.md` MUST run `grep -E 'Saigon123|BIGpop989' AGENTS.md` after its edits; result MUST be zero matches. If either string reappears, revert and fail the iter. Applies to T-AP-H4 specifically and any future AGENTS.md edits generally.
+
+### [2026-05-19 21:00] Sentinel needs full diff inline — disk-read fallback is broken
+- **Trigger:** iter-015 first Sentinel call (`ah7scu17gbxaryhpdp3lt15b`) for T-AP-D2 supplied an abbreviated `gitDiff` ("file body — 664-line Flutter screen, see agentSummary"). Sentinel's analyzer tried to read the changed file from disk inside its container at `/app/...` and failed with `ANALYZER_NO_REPO_ACCESS`.
+- **Failure:** Sentinel returned `status:failed`, zero findings, refused-to-bluff error. No verdict obtained from that run.
+- **Root cause:** Sentinel-Core runs in a Docker container that does not have the host repo bind-mounted at the expected path. The analyzer falls back to disk-read when the supplied diff omits file bodies.
+- **Rule going forward:** when invoking `sentinel.review` with a new file (or any change > ~50 lines), embed the FULL post-change file content inline in the `gitDiff` argument — do not abbreviate with placeholders like "(file body — N lines, see X)". If diff > 200KB, split across `externalStateSnapshots`. Iter-015 retry (`cspi4y9yhkirlzic7o2u72uj`) with full inline diff completed cleanly with 7 LOW/MEDIUM findings, no Critical.
