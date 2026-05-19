@@ -36,3 +36,13 @@
 - Files changed: .ralph/tracker.md (T-AP-A1 box flip), .ralph/journal.md (this entry). Outside repo: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (appended AP-A1-COMPLETE block), .git/config (origin remote added).
 - Commit: <pending>
 - Notes: `gh repo create joseph-lewis/pockethands --private --source . --remote origin --push=false` → https://github.com/joseph-lewis/pockethands. Exit-criteria verified: `gh repo view ... visibility -q .visibility` == PRIVATE; `git remote get-url origin` returns the https URL; AP-A1-COMPLETE token appended to RALPH_PROGRESS.md. No push performed (--push=false; T-AP-A4 will push after A2/A3).
+
+### iter-003 @ 2026-05-19 19:45
+- Task picked: T-AP-A2 — Update `.gitignore` to exclude Ralph + secrets
+- Result: success
+- Tests: pass (no-op `true` per config; per-PRD exit-criteria is real gate — verified below)
+- Lint: pass (no-op `true`)
+- Sentinel: pass (verdict=pass, confidence=1.0, 0 findings, mode=quick, 30.2s)
+- Files changed: .gitignore (3 lines → 50 lines, verbatim PRD §4 T-AP-A2 heredoc), .ralph/tracker.md (T-AP-A2 box flip), .ralph/journal.md (this entry). Outside repo: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (appended AP-A2-COMPLETE block).
+- Commit: <pending>
+- Notes: Exit-criteria verified — `wc -l .gitignore` = 50 (≥40 ✅); `git check-ignore -v .ralph/state.json` → `.gitignore:4:.ralph/state.json` ✅; `git check-ignore -v pockethands/ios/Runner/GoogleService-Info.plist` → `.gitignore:21:GoogleService-Info.plist` ✅. New ignores cover: Ralph runtime state (questions/, sibling .ralph.flutter-done/*), secrets (.env globs, openhands-app.env, ai2-bootstrap.key, JWTs, .pem, *-key.txt, Firebase configs), local temp/scratch, Flutter/Dart standard, macOS/IDE.
