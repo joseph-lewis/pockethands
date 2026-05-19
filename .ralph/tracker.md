@@ -28,7 +28,7 @@
 - [x] **T-D2** — User-blocking. Two-account isolation test per PRD §5 T-D2. Wait for the user to provide JWT_A and JWT_B (or a file `/Users/bigsms/notes/openhandapp/JWT_B.txt` with the second account's JWT). If JWT_B is missing, RAISE A QUESTION. Then run the marker test from §5 T-D2; both users must see only their own settings. DONE when isolation is empirically proven and recorded in RALPH_PROGRESS.md.
 - [x] **T-E1** — (OPTIONAL POLISH) Patch `/api/v1/users/me` first-time-user 500 per PRD §6 T-E1. Rebuild as `:patches-v6`, restart, test that a brand-new GitHub user gets 200 (or 404, whichever frontend expects) instead of 500. DONE when test passes OR explicitly skipped by user in guardrails.md.
 - [x] **T-E2** — (OPTIONAL POLISH) Implement §5.1 global_system_prompt prefix per PRD §6 T-E2. Overlay settings_models.py + conversation router, rebuild, smoke-test that the prefix appears in conversation system message. DONE when smoke test passes OR explicitly skipped.
-- [ ] **T-FINAL** — Write `/Users/bigsms/src/Projects/OpenHandApp/.ralph/SUMMARY.md` listing every box's final state, every question raised + answered, every audit verdict, and every image tag deployed. Append `RALPH-COMPLETE` to `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md`. DONE when both files exist with those markers.
+- [x] **T-FINAL** — Write `/Users/bigsms/src/Projects/OpenHandApp/.ralph/SUMMARY.md` listing every box's final state, every question raised + answered, every audit verdict, and every image tag deployed. Append `RALPH-COMPLETE` to `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md`. DONE when both files exist with those markers.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
