@@ -34,9 +34,11 @@ from openhands.server.agent_config_import.core import (
     import_agent_config_from_repo,
 )
 
-# Resolve UserAuth + per-user stores via existing OpenHands DI. The exact
-# import path comes from the T-AP-E1 survey — adjust to match.
-from openhands.app_server.user_auth.user_auth import UserAuth
+# Resolve UserAuth + per-user stores via existing OpenHands DI. The module
+# exposes `get_user_auth(request)` which looks up the configured
+# implementation via `server_config.user_auth_class` — the abstract
+# `UserAuth.get_instance(request)` cannot be called directly.
+from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 from openhands.app_server.settings.file_settings_store import FileSettingsStore
 
 logger = logging.getLogger(__name__)
@@ -74,7 +76,7 @@ async def sync_agent_config(
     request: Request,
     body: SyncRequest,
 ) -> dict[str, Any]:
-    user_auth: UserAuth = await UserAuth.get_instance(request)
+    user_auth: UserAuth = await get_user_auth(request)
     user_id = await user_auth.get_user_id()
     if not user_id:
         raise HTTPException(401, "Missing user identity")
@@ -122,7 +124,7 @@ async def sync_agent_config(
 
 @auto_import_router.get("/last-sync-status")
 async def last_sync_status(request: Request) -> dict[str, Any]:
-    user_auth: UserAuth = await UserAuth.get_instance(request)
+    user_auth: UserAuth = await get_user_auth(request)
     user_id = await user_auth.get_user_id()
     if not user_id:
         raise HTTPException(401, "Missing user identity")
