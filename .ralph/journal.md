@@ -381,3 +381,22 @@
     9. *Informational* `fyettm2f6l2txu9qrzxjh9py`: useradd boilerplate duplicated across 3 Dockerfiles. Refactor only if catalog grows past ~5 built-locally entries.
     10. *Low* `p4n7t6hnaxl0wbbg43jb1wo3`: No Docker HEALTHCHECK in any Dockerfile. Catalog YAMLs declare healthchecks at the compose level so this is functionally covered at the G6 reconciler layer.
   - All 10 findings will re-surface naturally when T-AP-G6 calls Sentinel on the v8 image deploy (per `.ralph/guardrails.md` "Always invoke Sentinel on T-AP-G6").
+
+### iter-014 @ 2026-05-20 09:45
+- Task picked: T-AP-F4 — Populate build-injection blobs on the server (RALPH-AUTOMATED)
+- Result: success
+- Tests: pass (no-op `true` per config — per-PRD exit-criteria are the real gate; verified below)
+- Lint: pass (no-op `true`)
+- Sentinel: PASS (runId `seut6vz28j32g3i2pgzts5fw`, mode=security, ~33s). **0 findings** at any severity. Gate cleared cleanly.
+- Files changed:
+  - `.ralph/tracker.md` (T-AP-F4 box flip `- [ ]` → `- [x]`).
+  - `.ralph/journal.md` (this entry).
+  - Outside repo: `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md` (appended `AP-F4-COMPLETE: ralph-automated, blobs in place` block).
+  - Outside repo: WSL `/home/claude/openhands-mcp/build-injections/sentinel/dist.tgz` (78970 bytes) + `/home/claude/openhands-mcp/build-injections/dbmcp/dbmcp-source/server.py` (87501 bytes) + sibling files.
+- Commit: ralph(iter-014): T-AP-F4 — build-injection blobs populated on server GREEN
+- Notes:
+  - PRD §9 T-AP-F4 exit criteria, all ✅: (a) `dist.tgz` non-empty (78970 bytes, `test -s` green); (b) `dbmcp-source/server.py` exists (87501 bytes, `test -f` green); (c) Mac `/tmp/{sentinel-dist,dbmcp-source}.tgz` + `/tmp/oh-f4-install.sh` removed; (d) Windows staging `C:\Users\MVRAdmin\{sentinel-dist,dbmcp-source}.tgz` removed by install script (post-install ls confirmed); (e) `AP-F4-COMPLETE` marker appended to RALPH_PROGRESS.md.
+  - **PRD-contradiction handled (for human's post-loop review):** PRD §9 T-AP-F4 heredoc (line 2705 + bash on 2712) uses `/Users/bigsms/src/Projects/alerc8/dbmcp/`; PRD §16 verified-facts table (line 4161) + the tracker line both specify `/Users/bigsms/src/Projects/alerc8/dbmcp-joelocal/` (with §16 explicitly noting "Apr 2026 fix — was previously `dbmcp/`"). Evidence: `dbmcp-joelocal/.active-database` has SERVER_HOST=100.74.102.102 PORT=14330 (matches PRD §16 deployment target); `dbmcp/.active-database` has SERVER_HOST=100.84.134.68 PORT=1433 (wrong host). Used `dbmcp-joelocal/` per tracker + §16 (§16's preamble is the trusted-facts source). Did NOT raise a RALPH_QUESTION because the choice is reversible (revert command just rm's the WSL dir) and §16 + tracker agreed. Human action: amend PRD §9 to match §16 so future iters do not re-encounter this contradiction (Ralph cannot edit prd.md per Hard Rules).
+  - Guardrail lessons applied: (1) [2026-05-20 06:58 PowerShell mangling] — wrote `/tmp/oh-f4-install.sh`, SCP'd to Windows, executed via `wsl bash -lc "cp ... && /tmp/...sh"` — no inline multi-line bash through PowerShell. (2) `--exclude='.env'` on `dbmcp-source.tgz` per PRD §9 step 2 — no credentials shipped to server (F5 will populate the `.env` separately with chmod 600).
+  - Operational note: one mid-sequence SCP returned `Permission denied` on a 3rd-in-quick-succession auth attempt; resolved by 5s sleep + retry (consistent with `sshpass`/Windows OpenSSH rate-limit behavior — not a guardrail violation).
+  - macOS AppleDouble `._*` files crept into the dbmcp tarball (BSD finfo metadata, harmless). Did not strip — out of scope per "one checkbox per iter".
