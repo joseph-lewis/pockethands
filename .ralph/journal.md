@@ -47,3 +47,13 @@
 - Commit: pending
 - Notes: Gate condition was already satisfied — RALPH_PROGRESS.md:30-31 contains `B-APPROVED-BY-USER: T-B2 — patch four leaking tables...` and `B1-SKIPPED: T-A1 verdict SAFE` (appended by iter-005 from oracle answer in .ralph/questions/answered/Q-20260519T025516Z.md, confidence high, answered_at 2026-05-19T12:56:43Z). Iters 005, 006, 007 hung before flipping the tracker box (see Q-20260519T031658Z-iter7-hung.md). This iter only flipped `[ ]`→`[x]` on T-B-GATE; no other repo files touched. AUDIT_KEYS.md=SAFE, AUDIT_SQL_ISOLATION.md=PARTIAL. Next unchecked is T-B1 (will short-circuit on B1-SKIPPED marker since T-A1 was SAFE) then T-B2 (the actual SQL-isolation patch — security-mode Sentinel review mandatory there).
 
+### iter-009 @ 2026-05-19 13:23
+- Task picked: T-B1 — (CONDITIONAL) patch `.keys` if T-A1 was a leak
+- Result: success (SKIP-via-marker — conditional branch did not fire)
+- Tests: pass (no-op `true` per config)
+- Lint: pass (no-op `true` per config)
+- Sentinel: pass (quick mode, 0 findings, confidence 1.0, verdict pass, runId k2rniwi4so9ugehmebrf9w7c)
+- Files changed: .ralph/tracker.md, .ralph/journal.md
+- Commit: pending
+- Notes: T-A1 verdict is SAFE (AUDIT_KEYS.md:13) — the CONDITIONAL preconditions for T-B1 do NOT fire. RALPH_PROGRESS.md:31 already contains the explicit `B1-SKIPPED: T-A1 verdict SAFE — .keys is server-wide envelope-encryption master key...` marker (appended iter-005 from oracle answer Q-20260519T025516Z, confidence high). Tracker exit criterion "DONE when ... explicitly marked SKIP in RALPH_PROGRESS.md" is satisfied — flipped `[ ]`→`[x]` on T-B1. No image rebuild, no `.keys` patch, no upstream OpenHands code touched. Per-iter guardrail "Patch versioning is monotonic" preserved: `:e3d9abf-patches-v4` remains unallocated for any future re-do. Next unchecked is T-B2 — the real SQL-isolation patch (4 files, ~5 columns, alembic migration, image bump to `:e3d9abf-patches-v5`), which must run security-mode Sentinel review per oracle's follow-up reminder.
+
