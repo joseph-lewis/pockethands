@@ -1,0 +1,340 @@
+"""Unit tests for agent_config_import.core (PRD §8 T-AP-E2b).
+
+Covers the 8 cases enumerated in the PRD:
+1. Empty settings store → fresh import (3 MCP + 5 microagents).
+2. Dedup MCP servers by name.
+3. Dedup microagents by filename.
+4. Non-portable MCP imported with portability_warning entry.
+5. Dry-run does not write to disk or call save().
+6. Missing repo_path → result.errors populated, all counts zero.
+7. Malformed `.cursor/mcp.json` → mcp count zero, no exception.
+8. AGENTS.md + .claude/CLAUDE.md present → portability_warnings notes
+   the fragments but they are not folded in v1.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from openhands.server.agent_config_import.core import (
+    ImportResult,
+    import_agent_config_from_repo,
+)
+
+
+class FakeSettingsStore:
+    """In-memory stand-in for FileSettingsStore. Tracks save() calls."""
+
+    def __init__(self, initial: dict[str, Any] | None = None) -> None:
+        self._data: dict[str, Any] = (
+            json.loads(json.dumps(initial)) if initial else {}
+        )
+        self.save_calls = 0
+        self.saved_with: dict[str, Any] | None = None
+
+    def load(self) -> dict[str, Any]:
+        return json.loads(json.dumps(self._data))
+
+    def save(self, data: dict[str, Any]) -> None:
+        self.save_calls += 1
+        self.saved_with = json.loads(json.dumps(data))
+        self._data = json.loads(json.dumps(data))
+
+
+def _seed_mcp_json(repo: Path, servers: dict[str, dict[str, Any]]) -> None:
+    cursor_dir = repo / ".cursor"
+    cursor_dir.mkdir(parents=True, exist_ok=True)
+    (cursor_dir / "mcp.json").write_text(
+        json.dumps({"mcpServers": servers}),
+        encoding="utf-8",
+    )
+
+
+def _seed_microagents(repo: Path, names: list[str]) -> None:
+    d = repo / ".openhands" / "microagents"
+    d.mkdir(parents=True, exist_ok=True)
+    for n in names:
+        (d / n).write_text(f"# {n}\nBody for {n}\n", encoding="utf-8")
+
+
+# ─── Test 1 ───────────────────────────────────────────────────────────────────
+
+def test_import_into_empty_settings_store(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_mcp_json(
+        repo,
+        {
+            "alpha": {"command": "npx", "args": ["-y", "@a/mcp"], "env": {}},
+            "bravo": {"command": "npx", "args": ["-y", "@b/mcp"], "env": {}},
+            "charlie": {"command": "npx", "args": ["-y", "@c/mcp"], "env": {}},
+        },
+    )
+    _seed_microagents(
+        repo, ["one.md", "two.md", "three.md", "four.md", "five.md"]
+    )
+
+    store = FakeSettingsStore()
+    user_microagents = tmp_path / "user_microagents"
+
+    result = import_agent_config_from_repo(
+        repo_path=repo,
+        user_id="joseph-lewis",
+        settings_store=store,
+        user_microagents_dir=user_microagents,
+        dry_run=False,
+    )
+
+    assert isinstance(result, ImportResult)
+    assert result.synced_mcp_servers == 3
+    assert result.synced_rules == 5
+    assert result.skipped_duplicate == 0
+    assert result.errors == []
+    assert store.save_calls == 1
+    md_files = sorted(p.name for p in user_microagents.glob("*.md"))
+    assert md_files == ["five.md", "four.md", "one.md", "three.md", "two.md"]
+
+
+# ─── Test 2 ───────────────────────────────────────────────────────────────────
+
+def test_dedup_by_name_for_mcp(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_mcp_json(
+        repo,
+        {
+            "obsidian": {"command": "npx", "args": ["-y", "@ob/mcp"], "env": {}},
+            "mempalace": {"command": "npx", "args": ["-y", "@mp/mcp"], "env": {}},
+        },
+    )
+
+    store = FakeSettingsStore(
+        initial={
+            "agent_settings": {
+                "mcp_config": {
+                    "servers": [
+                        {
+                            "name": "obsidian",
+                            "command": "npx",
+                            "args": [],
+                            "env": {},
+                        }
+                    ]
+                }
+            }
+        }
+    )
+    user_microagents = tmp_path / "user_microagents"
+
+    result = import_agent_config_from_repo(
+        repo_path=repo,
+        user_id="joseph-lewis",
+        settings_store=store,
+        user_microagents_dir=user_microagents,
+        dry_run=False,
+    )
+
+    assert result.synced_mcp_servers == 1
+    assert result.skipped_duplicate == 1
+    assert result.errors == []
+    assert store.saved_with is not None
+    names = [
+        s["name"]
+        for s in store.saved_with["agent_settings"]["mcp_config"]["servers"]
+    ]
+    assert sorted(names) == ["mempalace", "obsidian"]
+
+
+# ─── Test 3 ───────────────────────────────────────────────────────────────────
+
+def test_dedup_by_filename_for_microagents(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_microagents(repo, ["sentinel.md", "e2e-testing.md"])
+
+    user_microagents = tmp_path / "user_microagents"
+    user_microagents.mkdir()
+    (user_microagents / "sentinel.md").write_text(
+        "# pre-existing\n", encoding="utf-8"
+    )
+
+    store = FakeSettingsStore()
+
+    result = import_agent_config_from_repo(
+        repo_path=repo,
+        user_id="joseph-lewis",
+        settings_store=store,
+        user_microagents_dir=user_microagents,
+        dry_run=False,
+    )
+
+    assert result.synced_rules == 1
+    assert result.skipped_duplicate == 1
+    assert result.errors == []
+    assert (user_microagents / "sentinel.md").read_text(encoding="utf-8") == (
+        "# pre-existing\n"
+    )
+    assert (user_microagents / "e2e-testing.md").exists()
+
+
+# ─── Test 4 ───────────────────────────────────────────────────────────────────
+
+def test_non_portable_mcp_imported_with_warning(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_mcp_json(
+        repo,
+        {
+            "obsidian": {
+                "command": "npx",
+                "args": ["-y", "obsidian-mcp", "http://localhost:27123"],
+                "env": {},
+            },
+            "shadcn": {
+                "command": "npx",
+                "args": ["-y", "@shadcn/mcp"],
+                "env": {},
+            },
+        },
+    )
+
+    store = FakeSettingsStore()
+    user_microagents = tmp_path / "user_microagents"
+
+    result = import_agent_config_from_repo(
+        repo_path=repo,
+        user_id="joseph-lewis",
+        settings_store=store,
+        user_microagents_dir=user_microagents,
+        dry_run=False,
+    )
+
+    assert result.synced_mcp_servers == 2
+    obsidian_warnings = [
+        w for w in result.portability_warnings if w.startswith("obsidian:")
+    ]
+    shadcn_warnings = [
+        w for w in result.portability_warnings if w.startswith("shadcn:")
+    ]
+    assert len(obsidian_warnings) == 1
+    assert shadcn_warnings == []
+
+
+# ─── Test 5 ───────────────────────────────────────────────────────────────────
+
+def test_dry_run_does_not_write(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_mcp_json(
+        repo,
+        {
+            "alpha": {"command": "npx", "args": ["-y", "@a/mcp"], "env": {}},
+            "bravo": {"command": "npx", "args": ["-y", "@b/mcp"], "env": {}},
+            "charlie": {"command": "npx", "args": ["-y", "@c/mcp"], "env": {}},
+        },
+    )
+    _seed_microagents(
+        repo, ["one.md", "two.md", "three.md", "four.md", "five.md"]
+    )
+
+    store = FakeSettingsStore()
+    user_microagents = tmp_path / "user_microagents"  # intentionally not created
+
+    result = import_agent_config_from_repo(
+        repo_path=repo,
+        user_id="joseph-lewis",
+        settings_store=store,
+        user_microagents_dir=user_microagents,
+        dry_run=True,
+    )
+
+    assert result.synced_mcp_servers == 3
+    assert result.synced_rules == 5
+    assert store.save_calls == 0
+    assert (not user_microagents.exists()) or list(
+        user_microagents.glob("*.md")
+    ) == []
+
+
+# ─── Test 6 ───────────────────────────────────────────────────────────────────
+
+def test_missing_repo_returns_error(tmp_path: Path) -> None:
+    missing = tmp_path / "does_not_exist"
+    store = FakeSettingsStore()
+    user_microagents = tmp_path / "user_microagents"
+
+    result = import_agent_config_from_repo(
+        repo_path=missing,
+        user_id="joseph-lewis",
+        settings_store=store,
+        user_microagents_dir=user_microagents,
+        dry_run=False,
+    )
+
+    assert result.errors
+    assert result.synced_mcp_servers == 0
+    assert result.synced_rules == 0
+    assert result.synced_skills == 0
+    assert result.skipped_duplicate == 0
+    assert store.save_calls == 0
+
+
+# ─── Test 7 ───────────────────────────────────────────────────────────────────
+
+def test_malformed_mcp_json_logged_not_crashed(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / ".cursor").mkdir(parents=True)
+    (repo / ".cursor" / "mcp.json").write_text(
+        "{not valid json", encoding="utf-8"
+    )
+
+    store = FakeSettingsStore()
+    user_microagents = tmp_path / "user_microagents"
+
+    result = import_agent_config_from_repo(
+        repo_path=repo,
+        user_id="joseph-lewis",
+        settings_store=store,
+        user_microagents_dir=user_microagents,
+        dry_run=False,
+    )
+
+    assert result.synced_mcp_servers == 0
+    mcp_errors = [
+        e for e in result.errors if e.startswith("mcp import failed:")
+    ]
+    assert mcp_errors == []
+
+
+# ─── Test 8 ───────────────────────────────────────────────────────────────────
+
+def test_system_prompt_fragments_warned_but_not_folded(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "AGENTS.md").write_text(
+        "# Agent instructions\n", encoding="utf-8"
+    )
+    (repo / ".claude").mkdir(parents=True)
+    (repo / ".claude" / "CLAUDE.md").write_text(
+        "# Claude instructions\n", encoding="utf-8"
+    )
+
+    store = FakeSettingsStore()
+    user_microagents = tmp_path / "user_microagents"
+
+    result = import_agent_config_from_repo(
+        repo_path=repo,
+        user_id="joseph-lewis",
+        settings_store=store,
+        user_microagents_dir=user_microagents,
+        dry_run=False,
+    )
+
+    fragment_warnings = [
+        w
+        for w in result.portability_warnings
+        if "system-prompt fragments seen" in w
+    ]
+    assert len(fragment_warnings) == 1
+    assert "(2)" in fragment_warnings[0]

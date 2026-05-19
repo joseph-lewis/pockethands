@@ -34,7 +34,7 @@
 - [x] **T-AP-D3** — Wire the screen into the Settings drawer per PRD §7 T-AP-D3. DONE when `pockethands/lib/features/settings/...` shows the new entry AND `flutter analyze` is clean.
 - [x] **T-AP-E1** — Survey: read the upstream conversation-start path per PRD §8 T-AP-E1; write findings to `/Users/bigsms/notes/openhandapp/AP_SURVEY_E1.md`. DONE when that file exists with the PRD-required content (hook point, function signature to wrap, file:line refs).
 - [x] **T-AP-E2** — Write the auto-import core module per PRD §8 T-AP-E2 (`.pockethands-patches/v0/openhands/server/agent_config_import/core.py`). DONE when the file exists at the spec'd path with the spec'd function signatures.
-- [ ] **T-AP-E2b** — Unit tests for the import core per PRD §8 T-AP-E2b. DONE when `pytest .pockethands-patches/v0/tests/agent_config_import/` is green (run inside a temporary venv per PRD).
+- [x] **T-AP-E2b** — Unit tests for the import core per PRD §8 T-AP-E2b. DONE when `pytest .pockethands-patches/v0/tests/agent_config_import/` is green (run inside a temporary venv per PRD).
 - [ ] **T-AP-E3** — Write the FastAPI router per PRD §8 T-AP-E3 (`.pockethands-patches/v0/openhands/server/agent_config_import/router.py`). DONE when the file exists with the required endpoints (`POST /api/v1/agent-config-sync/run`, `GET /api/v1/agent-config-sync/status`).
 - [ ] **T-AP-E4** — Register the router in `app.py` overlay per PRD §8 T-AP-E4. DONE when `.pockethands-patches/v0/openhands/app_server/app.py` imports and registers the router.
 - [ ] **T-AP-E5** — Conversation-start auto-trigger per PRD §8 T-AP-E5 (the "automatic on clone" hook). DONE when the hook overlay file exists and matches PRD spec.
