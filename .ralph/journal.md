@@ -255,3 +255,13 @@
 - Recovery action (human-driven, 2026-05-20 06:11): unstaged via `git reset HEAD` (was `intent-to-add` zero-byte blobs). Files left on disk as untracked. iter-024 should inspect them, verify they satisfy ALL three recipe items from `.ralph/guardrails.md` [2026-05-19 22:05] entry (path-traversal guard, bool return, marker-on-real-success), and either continue from there OR scrap and rewrite. Tracker box stays unchecked.
 - Commits: none (recovery is documentation-only)
 - Notes: host crash unrelated to Ralph; just resume the loop. ENFILE is a macOS launchd file-table exhaustion that hits when many long-lived processes (claude + tmux + sshfs etc.) accumulate over 10+ hrs.
+
+### iter-001 @ 2026-05-20 06:34 (fresh Ralph run on same branch — driver restart post-crash)
+- Task picked: T-AP-E5 — Conversation-start auto-trigger overlay (re-attempt; iter-022's HIGH path-traversal had been reverted)
+- Result: success
+- Tests: pass (no-op `true` per config; real gate is T-AP-E6 sandbox smoke-test)
+- Lint: pass (no-op `true`); `python3 -m py_compile` clean on both overlay files
+- Sentinel: pass (security mode, runId `vzhbsyfi30s9abbfbxslx4m7`, 0 findings — addressed all three lesson rules from 2026-05-19 22:05 entry)
+- Files changed: .pockethands-patches/v0/openhands/app_server/app_conversation/app_conversation_models.py (new, additive IMPORTING_AGENT_CONFIG enum value), .pockethands-patches/v0/openhands/app_server/app_conversation/app_conversation_service_base.py (new, full-file overlay: splices the new status + adds `_maybe_import_agent_config` / `_stage_fixed_files` / `_stage_scanned_md_files` / `_is_within` helpers), .ralph/tracker.md (T-AP-E5 box flip), .ralph/journal.md (this entry).
+- Commit: <pending>
+- Notes: Dropped iter-022's delimiter-protocol mirror entirely. Uses `workspace.file_download(src, dst)` per-file (same transport as upstream `maybe_setup_git_hooks`). Source paths are module constants; dir listings filtered through strict regex `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$` (rejects `..`, `.foo`, control chars). Belt-and-suspenders `_is_within(dst, tmp_root)` on every resolved destination. Marker is HOST-side (path `OPENHANDS_STATE_DIR/users/<safe_user>/agent_config_import/<sha256(repo)[:16]>.marker`) — never written unless `_maybe_import_agent_config` returns True (no user/repo/import-error suppresses retry). Outer try/except in `run_setup_scripts` makes the helper hard non-fatal. Upstream service_base + models fetched read-only from WSL to verify API shape (`workspace.file_download(src,dst)->{.success}`).
