@@ -25,6 +25,63 @@
 - If a guardrail fails twice in a row on the same task, append a lesson AND stop the loop (the loop driver enforces this via `max_consecutive_failures`).
 - Prefer reverting failing changes over committing partial work. Clean working tree at iter end.
 
-## Project-specific rules
+## Project-specific rules (PocketHands Agent Provisioning v2)
 
-(Loop appends here. Initially empty.)
+### Hard gates — NEVER skip
+
+**GATE-1 (before any T-AP-E*/F*/G*/H* work):**
+- Sibling-plan T-A1 verdict must be `SAFE` (or T-B1 patch deployed).
+- Sibling-plan T-A2 verdict must be `SAFE` (or T-B2 patch deployed).
+- Sibling-plan T-C3 (PONG smoke) must be green.
+- Sibling-plan T-D2 (two-account isolation) is **DEFERRED per PRD §13 LOOP4070** — user supplies brother's handle in a follow-up. Ralph proceeds WITHOUT T-D2 green; the single-user allow-list remains clamped to `joseph-lewis` until user runs T-D2 manually after Ralph finishes.
+
+**Status (verified 2026-05-19 from `.ralph.20260519-123433-server-remaining/SUMMARY.md`):**
+- T-A1 = SAFE ✅
+- T-A2 = SAFE ✅ (v2 verdict; v1 was PARTIAL, patched by T-B2 → `:patches-v5-fix1`)
+- T-C3 = green ✅ (`:patches-v5-fix2` PONG end-to-end)
+- T-D2 = DEFERRED (user task)
+- **→ GATE-1 IS CLEAR; Ralph may proceed straight through.**
+
+**Other gates:**
+- Cannot run T-AP-G* without T-AP-F4 + T-AP-F5 exit-criteria GREEN (build-injection blobs + server `.env` must exist first; reconciler will fail without them).
+- T-AP-F2d's curl verification at end may fail until T-AP-F2b verify passes AND T-AP-G6 spins up `oh-mcp-obsidian` — that's expected and tolerated per PRD §13.
+- T-AP-F4b's launchd job won't successfully `mempalace mine` until T-AP-G6 ships `oh-mcp-mempalace` — F4b's one-shot test run TOLERATES "db locked" / "not initialised" errors per PRD §13.
+
+### Patch tag chain (continues from sibling plan)
+
+- Current LIVE image at loop start: `pockethands-openhands:e3d9abf-patches-v7` (built by sibling plan T-E2).
+- This loop bumps tags: `v7` stays live until T-AP-E6 builds `:patches-v7` IF reusing the tag for the AP overlays (collision — coordinate). **Decision:** if `e3d9abf-patches-v7` is already in use by the sibling plan, this AP loop should bump to `:patches-v8` for E6, `:patches-v9` for G6, `:patches-v10` for H3. Update tracker exit-criteria if so when first detected.
+- **Never reuse a tag, never skip a tag** (per sibling-plan guardrail honored across loops).
+
+### Remote-execution conventions (inherited from sibling plan)
+
+- WSL command pattern: `sshpass -p 'Saigon123' ssh MVRAdmin@100.74.102.102 'wsl -d Ubuntu-24.04 --user claude -- bash -lc "<cmd>"'`.
+- Windows command pattern (RDP/PowerShell): `sshpass -p 'Saigon123' ssh MVRAdmin@100.74.102.102 'powershell -Command "<cmd>"'`.
+- Mac patch overlay source-of-truth: `.pockethands-patches/v0/openhands/...` in this repo (NOT `/tmp/oh-patches/v0/...` like sibling plan — this loop puts patches IN the repo per PRD §17).
+- Patches SCP'd to WSL: `/home/claude/openhands-build/current/patches/v0/openhands/...` then rebuild via the pattern in `/tmp/oh-rebuild-v3.sh` (already on WSL).
+- After every openhands-app restart: `sleep 15` then verify `systemctl --user is-active openhands-app` returns `active`.
+- Never echo secrets to chat or shell history. Use `read -s` or files at `chmod 600`.
+
+### Audit / progress doc locations
+
+- Progress log (one source of truth): `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md` (continues the sibling plan's log; append each task's outcome).
+- AP-specific audit docs: `/Users/bigsms/notes/openhandapp/AP_*.md` (e.g. `AP_SURVEY_E1.md`).
+- Cross-reference: when an AP task depends on sibling-plan output, cite the sibling SUMMARY at `.ralph.20260519-123433-server-remaining/SUMMARY.md`.
+
+### Long-running operations
+
+- Image rebuilds take 10-15 min — use `nohup ... &` + poll for completion (pattern adopted in sibling-plan iter-013); do NOT block the iter on the build.
+- Large SCP (1.5GB MemPalace data in T-AP-F4b) — use `rsync` with `--partial --append-verify` so resumption works if the iter times out.
+- If an iter is approaching the 30-min `claude_total_timeout_sec`, write a checkpoint to `.ralph/journal.md` describing where you are so the next iter resumes cleanly.
+
+### Catalog YAML constraints (T-AP-F* and T-AP-G* enforcement)
+
+The validator (T-AP-G1) REJECTS catalog YAML containing any of: `--privileged`, host bind mounts outside the `oh-mcp` namespace, `network: host`, `docker.sock` bind, or `cap_add: SYS_ADMIN`. When seeding catalog YAMLs in T-AP-F2, do NOT use any of those fields — the validator tests will catch them and block G6 deploy.
+
+### Sentinel review expectations
+
+- **Always invoke Sentinel on T-AP-E6 (patches-v7 deploy), T-AP-G6 (patches-v8 deploy), T-AP-H3 (patches-v9 deploy).** These are the meaningful security-surface changes.
+- T-AP-I2 is a final whole-surface review — use `sentinel_review` directly per the Sentinel skill (skip `sentinel_decide` for explicit user-requested reviews).
+- If Sentinel returns Critical findings, the iter MUST NOT check the box; revert the patch, append the finding to this file, exit. Next iter will see the lesson.
+
+(Loop appends below.)
