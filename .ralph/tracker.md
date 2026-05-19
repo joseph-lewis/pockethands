@@ -26,7 +26,7 @@
 - [x] **T-AP-A5** — Switch default branch to `main`, push it per PRD §4 T-AP-A5. DONE when `gh api repos/{owner}/{repo} -q .default_branch` returns `main`.
 - [x] **T-AP-B1** — Copy `~/.cursor/` global configs into `.cursor/` at repo root per PRD §5 T-AP-B1. Include the §5 "Security note — mcp.json contains live tokens" subsection (keys must NOT be committed in plaintext). DONE when `.cursor/{mcp.json.example,rules/,skills/,skills-cursor/}` exists with the structure PRD specifies and `.cursor/mcp.json` is either redacted or `.gitignore`d.
 - [x] **T-AP-B2** — Copy `~/.claude/` global configs into `.claude/` at repo root per PRD §5 T-AP-B2. DONE when `.claude/{skills/goal/,CLAUDE.md}` (or equivalent per PRD heredoc) exists with the structure specified.
-- [ ] **T-AP-B3** — Create `pockethands/.openhands/microagents/` with translated rules per PRD §5 T-AP-B3 (project-docs-generation.md). DONE when the file exists with PRD-specified frontmatter + body.
+- [x] **T-AP-B3** — Create `pockethands/.openhands/microagents/` with translated rules per PRD §5 T-AP-B3 (project-docs-generation.md). DONE when the file exists with PRD-specified frontmatter + body.
 - [ ] **T-AP-B4** — Write the remaining 4 microagent files per PRD §5 T-AP-B4 (knowledge-and-memory.md, mcp-tool-usage-protocol.md, e2e-testing.md, sentinel.md). DONE when all 5 files exist in `pockethands/.openhands/microagents/`.
 - [ ] **T-AP-C1** — Single commit covering Phase B per PRD §6 T-AP-C1, push. DONE when commit lands and remote has the new paths.
 - [ ] **T-AP-D1** — Flutter: new `AgentConfigSyncService` per PRD §7 T-AP-D1 (signatures + tests from the heredoc). DONE when the service file compiles (`flutter analyze pockethands/lib/features/settings/agent_config_sync/`) and its unit tests pass.
