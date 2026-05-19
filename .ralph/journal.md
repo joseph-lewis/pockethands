@@ -26,3 +26,13 @@
 - Files changed: .ralph/tracker.md (checkbox flip), .ralph/journal.md (this entry). Outside repo: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (appended T-AP-A0 block + PREFLIGHT-GREEN marker).
 - Commit: <pending>
 - Notes: All 6 preflight checks green (gh, tailscale, WSL, sshpass, paths, brew). Bash-tool heredoc → zsh wrapper spuriously fails `command -v brew`; reproduce-via-bash-script-file works. PRD heredoc must be run via `bash file.sh` not inline.
+
+### iter-002 @ 2026-05-19 19:43
+- Task picked: T-AP-A1 — Create private GitHub repo for PocketHands
+- Result: success
+- Tests: pass (no-op `true` per config; PRD A1 exit-criteria is the real gate — verified below)
+- Lint: pass (no-op `true`)
+- Sentinel: findings (3 Medium, no Critical; pass_with_warnings). Findings flagged that the supplied diff did not contain A1 work — true, because A1's only on-disk effects are (a) `.git/config` `origin =` line (config, not tracked) and (b) append to the EXTERNAL progress log `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md` (outside repo). `git diff HEAD` is empty by design for this task. Box-flip + journal entry in this commit are the in-tree audit trail.
+- Files changed: .ralph/tracker.md (T-AP-A1 box flip), .ralph/journal.md (this entry). Outside repo: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (appended AP-A1-COMPLETE block), .git/config (origin remote added).
+- Commit: <pending>
+- Notes: `gh repo create joseph-lewis/pockethands --private --source . --remote origin --push=false` → https://github.com/joseph-lewis/pockethands. Exit-criteria verified: `gh repo view ... visibility -q .visibility` == PRIVATE; `git remote get-url origin` returns the https URL; AP-A1-COMPLETE token appended to RALPH_PROGRESS.md. No push performed (--push=false; T-AP-A4 will push after A2/A3).
