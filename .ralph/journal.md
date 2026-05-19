@@ -46,3 +46,13 @@
 - Files changed: .gitignore (3 lines → 50 lines, verbatim PRD §4 T-AP-A2 heredoc), .ralph/tracker.md (T-AP-A2 box flip), .ralph/journal.md (this entry). Outside repo: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (appended AP-A2-COMPLETE block).
 - Commit: <pending>
 - Notes: Exit-criteria verified — `wc -l .gitignore` = 50 (≥40 ✅); `git check-ignore -v .ralph/state.json` → `.gitignore:4:.ralph/state.json` ✅; `git check-ignore -v pockethands/ios/Runner/GoogleService-Info.plist` → `.gitignore:21:GoogleService-Info.plist` ✅. New ignores cover: Ralph runtime state (questions/, sibling .ralph.flutter-done/*), secrets (.env globs, openhands-app.env, ai2-bootstrap.key, JWTs, .pem, *-key.txt, Firebase configs), local temp/scratch, Flutter/Dart standard, macOS/IDE.
+
+### iter-004 @ 2026-05-19 19:48
+- Task picked: T-AP-A3 — Write the root `AGENTS.md` per PRD §4 T-AP-A3 (verbatim heredoc)
+- Result: question_raised
+- Tests: pass (no-op `true` per config)
+- Lint: pass (no-op `true`)
+- Sentinel: findings (verdict=fail, 1 HIGH, 1 Low, mode=quick, 50.3s, runId h6urkt40xdzdbe4auk4hskr0). HIGH finding `yfha00x3dkrmrk3e2ko0vmaf` (conf 0.99): AGENTS.md commits live credentials — sshpass password `Saigon123` and AI2 admin password `BIGpop989` — while the file body itself states "Never commit secrets." Verbatim PRD heredoc internally contradicts itself.
+- Files changed: NONE in repo (reverted). Outside repo: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (AP-A3 block changed from `-COMPLETE` to `-DEFERRED-PENDING-QUESTION`). New pending question: .ralph/questions/pending/Q-20260519T095250Z-iter4-AGENTS-md-secrets.md.
+- Commit: <none>
+- Notes: Hard-to-reverse (T-AP-A4 pushes to remote next iter); universal guardrail + iter prompt hard rule + the AGENTS.md body itself all forbid committing secrets, but PRD says verbatim. Question presents 4 options; default guess = Option 2 (redact values, keep structure, point to chmod-600 sidecar). Working tree clean after revert.
