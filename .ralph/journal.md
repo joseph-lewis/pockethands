@@ -198,3 +198,13 @@
 ### oracle @ 2026-05-19 05:59
 - Answered: Q-20260519T055854Z-iter4-blocked.md → DUPLICATE (3rd in a row) → HALT, do not flip T-C0, wait for human paste
 - Confidence: high  • Sentinel: not_consulted
+
+### iter-001 @ 2026-05-19 16:09
+- Task picked: T-C0 — User-blocking. Wait for `/home/claude/ai2-bootstrap.key` to exist on WSL with `chmod 600`.
+- Result: success
+- Tests: pass (no-op `true`)
+- Lint: pass (no-op `true`)
+- Sentinel: pass (mode=quick, 0 findings, overallConfidence 1.0, runId np40bodujkzdptmvu4clxv3j against the 1-line tracker.md checkbox-flip diff)
+- Files changed: .ralph/tracker.md, .ralph/journal.md (+ /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md `iter-001 T-C0 COMPLETE` block outside repo)
+- Commit: pending
+- Notes: Single SSH `stat -c %a %s /home/claude/ai2-bootstrap.key` returned exactly `600 65` — matches the expected output in .ralph/questions/answered/Q-20260519T060500Z-T-C0-RESOLVED.md (severity=resolved, answered_by=human-direct, oracle_confidence=high). The RESOLVED file's instruction was explicit: "If you see this output → the file exists and T-C0 is DONE. Flip the checkbox [ ] → [x] and continue." Both criteria met: mode 600 (`-rw-------`), size 65 (non-zero). Key value NOT read/cat'd/printed/logged — only metadata observed per secrets-discipline guardrail (HARD RULE). The pre-flip git status was clean (no stash needed). Branch is ralph/20260519-123433-server-remaining (starts with `ralph/`, gate passes). RALPH_PROGRESS.md got an `iter-001 T-C0 COMPLETE` block citing the stat-only verification, the RESOLVED Q file, and naming T-C1 as next. Did NOT touch any LLM-config curl, image, env, or systemd surface — those belong to T-C1/C2/C3 in subsequent iters. Did NOT re-read the quarantined stale Q files in `.ralph/questions/answered/stale-pre-tc0-resolved/` per RESOLVED file's explicit guidance. Next unchecked task: T-C1 (POST default opus profile to /api/v1/settings using `AI2_KEY=$(cat /home/claude/ai2-bootstrap.key)` then `unset AI2_KEY` inside the WSL shell).
