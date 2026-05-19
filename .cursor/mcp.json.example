@@ -1,0 +1,61 @@
+{
+  "mcpServers": {
+    "playwright": {
+      "command": "npx",
+      "args": [
+        "@playwright/mcp@latest"
+      ]
+    },
+    "marionette": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "cd /Users/bigsms/src/Personal/Brandon/Hub2One/genesisind/FlutterApp/Hub2One && exec /Users/bigsms/development/flutter/bin/dart run marionette_mcp"
+      ]
+    },
+    "obsidian": {
+      "command": "npx",
+      "args": [
+        "obsidian-mcp-server@3.1.4"
+      ],
+      "env": {
+        "OBSIDIAN_API_KEY": "${OBSIDIAN_API_KEY}",
+        "OBSIDIAN_BASE_URL": "https://100.74.102.102:27124",
+        "OBSIDIAN_VERIFY_SSL": "false",
+        "OBSIDIAN_ENABLE_CACHE": "true"
+      }
+    },
+    "sentinel": {
+      "command": "node",
+      "args": [
+        "/Users/bigsms/src/Personal/Sentinal/apps/mcp/dist/main.js"
+      ],
+      "env": {
+        "SENTINEL_CORE_URL": "http://127.0.0.1:7777",
+        "SENTINEL_API_TOKEN": "${SENTINEL_API_TOKEN}"
+      }
+    },
+    "mempalace": {
+      "command": "/Users/bigsms/.local/pipx/venvs/mempalace/bin/python",
+      "args": [
+        "-m",
+        "mempalace.mcp_server"
+      ]
+    },
+    "shadcn": {
+      "command": "npx",
+      "args": [
+        "shadcn@latest",
+        "mcp"
+      ]
+    },
+    "magic": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@21st-dev/magic@latest",
+        "API_KEY=\"${MAGIC_API_KEY}\""
+      ]
+    }
+  }
+}

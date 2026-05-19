@@ -21,6 +21,11 @@ google-services.json
 GoogleService-Info.plist
 ios/Runner/GoogleService-Info.plist
 android/app/google-services.json
+# .cursor/mcp.json contains live OBSIDIAN_API_KEY, SENTINEL_API_TOKEN, magic API_KEY
+# in env: blocks. Committed counterpart is .cursor/mcp.json.example (placeholders).
+# Same policy for .claude/.claude.json when added in T-AP-B2.
+.cursor/mcp.json
+.claude/.claude.json
 
 # === Local temp / scratch ===
 /tmp/
