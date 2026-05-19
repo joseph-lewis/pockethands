@@ -392,3 +392,26 @@
    - Disposition: contract-level concern, mitigated by upstream design. `user_auth.get_user_settings()` is documented (in upstream user_auth.py) to return `Settings | None` where None means "no persisted settings" — it doesn't swallow read errors (those propagate as IOError / pydantic ValidationError). The FileSettingsStore.load() implementation reads & parses settings.json and raises on parse error. So `settings is None` here strictly means "no file exists" = brand-new user. If upstream ever broadens the None contract to include "read failure", that would warrant a re-review, but for now the semantics are stable.
 
 **Gate verdict: PASS_WITH_WARNINGS → continue per step 15 (0 Critical findings).**
+
+### iter-003 (server-remaining loop) @ 2026-05-19 19:08 UTC — T-E2 COMPLETE
+- Task picked: T-E2 — implement §5.1 `global_system_prompt` prefix per PRD §6 T-E2.
+- Result: success — smoke test passes, image v6 → v7 deployed.
+- Tests: pass (no-op `true` per config).
+- Lint: pass (no-op `true` per config; AST-parsed both overlay files OK pre-tar).
+- Sentinel: `pass_with_warnings`, 1 Low finding (observability — failure-path log could include `user_id` for correlation). Non-blocking per guardrail rules (only Critical fails the gate). Deferred to a future polish iter; current behaviour already meets the PRD requirement.
+- Patch surface (2 overlay files, +20 LoC total):
+  * `openhands/app_server/settings/settings_models.py` — add `global_system_prompt: str | None = None` field on `Settings` (line 146). Inherits into `UserInfo` automatically via subclass.
+  * `openhands/app_server/app_conversation/live_status_app_conversation_service.py` — in `_start_app_conversation` after `user_id` is resolved, read `user_info.global_system_prompt`; if truthy, prepend onto `request.system_message_suffix` (with `\n\n` separator if a pre-existing suffix is present). Try/except wraps the read so any failure logs + continues — never blocks conversation start.
+- Image chain: `pockethands-openhands:e3d9abf-patches-v6` → `:e3d9abf-patches-v7` (skipping no tags). APPLIED.txt confirms 14 patched files inside image.
+- Deploy: env file backed up at `openhands-app.env.bak-pre-v7`, `POCKETHANDS_IMAGE` flipped to v7, `systemctl --user restart openhands-app`, `sleep 18`, `is-active=active`.
+- Empirical smoke test (joseph-lewis JWT, on WSL):
+  * `POST /api/v1/settings` with `{"global_system_prompt": "POCKETHANDS-T-E2-MARKER: ..."}` → HTTP 200 `{"message":"Settings stored"}`.
+  * `GET /api/v1/settings` → field round-trips, value matches.
+  * `grep POCKETHANDS-T-E2-MARKER /home/claude/.openhands/users/github:42229769/settings.json` → 1 hit (persisted to disk).
+  * Started new app_conversation (no `system_message_suffix` in start request) → `app_conversation_id=f1edc68945534642bd8b5fc5ff657bcf`, finished with `execution_status=finished`.
+  * Marker found at TWO JSON paths in the conversation events:
+    - `ConversationStateUpdateEvent.value.agent.agent_context.system_message_suffix` (state broadcast confirms overlay wrote into agent state)
+    - `SystemPromptEvent.dynamic_context.text` (THE system prompt the LLM saw — exit criterion met)
+  * Post-test: `POST {"global_system_prompt": null}` → reset to null for hygiene.
+- Secrets discipline: JWT_A read inline (`$(cat /home/claude/joseph-lewis-jwt.txt)`); never echoed; bearer-only in HTTP header.
+- Commit: see `ralph(iter-003): T-E2 COMPLETE — global_system_prompt overlay, image v7 deployed`.
