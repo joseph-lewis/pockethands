@@ -334,3 +334,22 @@
   - Task design: principal MVRAdmin S4U (no stored password), RunLevel Limited (NOT elevated — vault and backups dir are both under MVRAdmin profile, no need to escalate). Trigger Daily @ 4 AM. Action = single PowerShell inline command doing `Compress-Archive -Path ...\JoeDefault -DestinationPath ...\backups\vault-yyyyMMdd-HHmm.zip -Force; Get-ChildItem ...\backups\vault-*.zip | Where LastWriteTime < (Get-Date).AddDays(-30) | Remove-Item -Force` — daily snapshot + 30-day retention in one shot per PRD heredoc. Out-of-PRD-scope intentional additive hardening: `-WindowStyle Hidden`, `-StartWhenAvailable`, `-AllowStartIfOnBatteries`, `-DontStopIfGoingOnBatteries` so the run doesn't get skipped when the box is asleep or on UPS (no behavioral conflict with PRD).
   - PRD exit-criteria GREEN: (a) `C:\Users\MVRAdmin\Documents\Obsidian\JoeDefault\.obsidian\app.json` still exists (Test-Path=True); (b) `schtasks /query /tn ObsidianVaultBackup /fo LIST` returns `TaskName=\ObsidianVaultBackup, Status=Ready, Next Run Time=21/05/2026 4:00:00 AM` (tracker's exact DONE criterion); (c) backups dir `C:\Users\MVRAdmin\Documents\Obsidian\backups` exists (Test-Path=True); (d) AP-F2c-COMPLETE token appended to RALPH_PROGRESS.md.
   - Unblocks T-AP-F2d next (Mac MCP config rewrite — also PRE-DONE per PRD §13, idempotency-verify only).
+
+### iter-010 @ 2026-05-20 07:40
+- Task picked: T-AP-F2d — Rewrite Mac's global MCP configs to point at server (RALPH-AUTOMATED, Obsidian portion PRE-DONE 2026-05-19; idempotency-verify only)
+- Result: success
+- Tests: pass (no-op `true` per config; per-PRD T-AP-F2d exit-criteria GREEN — see Notes)
+- Lint: pass (no-op `true`)
+- Sentinel: pass (run `qnese2h15gkb5uybuvizjxb1`, mode=quick, verdict=pass, overallConfidence=1.0, 26.4s, 0 findings — clean gate)
+- Files changed: `.ralph/tracker.md` (single box flip - [ ] → - [x] for T-AP-F2d), `.ralph/journal.md` (this block). Outside repo: `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md` (appended T-AP-F2d block + AP-F2d-COMPLETE marker); two new backup files on the Mac filesystem: `/Users/bigsms/.cursor/mcp.json.bak-pre-server-canonical` (1533 bytes, pre-rewrite state preserved) and `/Users/bigsms/.claude.json.bak-pre-server-canonical` (52049 bytes, pre-rewrite state preserved).
+- Commit: <set by this iter's commit step>
+- Notes: PRE-DONE 2026-05-19 for the Obsidian rewrite portion; only remaining gap was the `.bak-pre-server-canonical`-suffixed backup files the tracker exit-criteria requires. Idempotency verify (4 inspections via `python3 json.loads`):
+  - Live `/Users/bigsms/.cursor/mcp.json`: `mcpServers.obsidian.env.OBSIDIAN_BASE_URL = https://100.74.102.102:27124` ✅
+  - Live `/Users/bigsms/.claude.json`: same value ✅
+  - Existing timestamped backup `/Users/bigsms/.cursor/mcp.json.bak-20260519-175116`: `OBSIDIAN_BASE_URL = http://127.0.0.1:27123` (genuine pre-rewrite state) ✅
+  - Existing timestamped backup `/Users/bigsms/.claude.json.bak-20260519-175116`: same pre-rewrite value ✅
+  - Therefore: `cp .bak-20260519-175116 → .bak-pre-server-canonical` preserves the actual pre-rewrite state under the PRD-canonical name. No live file modified — purely additive on the backup side.
+  - Re-verified post-cp: both new `.bak-pre-server-canonical` files contain `OBSIDIAN_BASE_URL = http://127.0.0.1:27123` (pre-rewrite preserved).
+  - MemPalace portion is N/A per PRD §13 LOOP22d — MemPalace MCP only speaks local SQLite, no HTTP transport; the "Mac sees server's MemPalace state" goal is achieved via T-AP-F4b's fuse-t sshfs mount + 3am launchd mining cron (not in this iter's scope).
+  - Connectivity probe (informational, PRD step 3): `curl -sk https://100.74.102.102:27124/vault/` → HTTP 401 with the Local REST API plugin's signature body `{"errorCode":40101,"message":"Authorization required..."}` — proves plugin reachable from Mac (same probe F2b ran). Note: the PRD heredoc's curl tests `http://...:3030/health` (MCP SSE port) and `http://...:8765/health` (MemPalace SSE port), which DO NOT exist on the server because those rewrite paths are deferred (F2d's actual deployed endpoint is the Obsidian REST plugin on 27124, not the SSE-style remote MCP wrapper). PRD §13 LOOP4114 explicitly tolerates "unreachable, fine if F2b/G6 not done yet" for this curl — 27124/401-with-plugin-body is strictly better than unreachable.
+  - User-action note appended to RALPH_PROGRESS.md: open Cursor/Claude sessions need a one-time app restart to pick up the canonical server endpoint; new sessions auto-load it. Not a Ralph blocker.
