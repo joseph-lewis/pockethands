@@ -234,3 +234,13 @@
 - Files changed: .pockethands-patches/v0/openhands/app_server/app.py (new, 94 lines), .ralph/tracker.md (T-AP-E4 box flip), .ralph/journal.md (this entry). Outside repo: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (appended AP-E4-COMPLETE block).
 - Commit: <pending>
 - Notes: Overlay copied from upstream `/tmp/oh-survey/openhands/app_server/app.py` (87 lines) + PRD heredoc block (4-line comment + import + include_router, 7 lines total) inserted between existing `app.include_router(health_router)` and the middleware setup. PRD heredoc placed import inline inside the module body (not at top with other imports) — kept as-is to match PRD verbatim and to make the patch a contiguous removable block. Middleware order unchanged. `openhands.server` namespace is new (no upstream collision).
+
+### iter-022 @ 2026-05-19 22:05
+- Task picked: T-AP-E5 — Conversation-start auto-trigger
+- Result: failed
+- Tests: pass (no-op `true`)
+- Lint: pass (no-op `true`)
+- Sentinel: findings (HIGH path-traversal in sandbox→host mirror parser; 2 MEDIUM idempotency-marker-on-internal-failure; verdict=fail). Run id: `i7enpaz1ciqf8enskhd8iv5w`.
+- Files changed: REVERTED. Wrote `.pockethands-patches/v0/openhands/app_server/app_conversation/{app_conversation_models.py, app_conversation_service_base.py}` then deleted on Sentinel fail. RALPH_PROGRESS.md truncated back to pre-iter-022 state.
+- Commit: <pending — guardrails + journal lesson only>
+- Notes: Custom stdout-delimiter mirror protocol was the root cause. Next iter should swap to per-file `workspace.file_download(...)` (already used in `maybe_setup_git_hooks` of the same file) which removes the entire parser surface area AND the path-traversal class of bugs. See guardrails entry [2026-05-19 22:05] for the full recipe.
