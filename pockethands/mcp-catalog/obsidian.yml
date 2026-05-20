@@ -1,6 +1,6 @@
 name: obsidian
 image: ghcr.io/cyanheads/obsidian-mcp-server:3.1.4
-port: 3030
+port: 3010
 description: Obsidian Local REST API bridge — talks to Obsidian.app running on the Windows host (server-canonical vault, see §15 decision 1+5)
 env_passthrough:
   - OBSIDIAN_API_KEY
@@ -21,7 +21,7 @@ healthcheck:
   # /dev/tcp shell-builtin. Use explicit ["CMD","bash","-c", ...] wrapper — bash is at
   # /usr/bin/bash (verified same probe). Matches Sentinel iter-044 finding #1's
   # documented dash-vs-bash fallback shape.
-  test: ["CMD", "bash", "-c", "(echo > /dev/tcp/127.0.0.1/3030) >/dev/null 2>&1"]
+  test: ["CMD", "bash", "-c", "(echo > /dev/tcp/127.0.0.1/3010) >/dev/null 2>&1"]
   interval: 60s
   timeout: 3s
   retries: 2
