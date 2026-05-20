@@ -2116,3 +2116,13 @@ G6_SD_FINAL_OK
 - Files changed: pockethands/lib/features/settings/knowledge_health/knowledge_health_service.dart (NEW), pockethands/lib/features/settings/knowledge_health/knowledge_health_screen.dart (NEW), pockethands/lib/app.dart (+route), pockethands/lib/features/home/home_screen.dart (+IconButton). Outside repo: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (appended AP-G8-COMPLETE block + Sentinel triage).
 - Commit: <pending>
 - Notes: Sentinel Medium "wired as home app-bar IconButton not Settings drawer" reflects sibling pattern — MCP Catalog + Agent Config Sync are also app-bar IconButtons per existing comments ("until a full Settings drawer/sidebar lands"). Future Settings-drawer task would convert all three together. New tile renders between Agent Config Sync and MCP Catalog icons. KnowledgeHealthService mirrors mcp_catalog_service.dart shape (sealed result types, tolerant parsers, Dio interceptor for JWT).
+
+### iter-077 @ 2026-05-21 08:53
+- Task picked: T-AP-H1 — Diagnostics dispatch module per PRD §11 T-AP-H1 (host_diagnostics/dispatch.py — 8 fixed commands, no agent-supplied args)
+- Result: success
+- Tests: pass (40/40 unit tests on Python 3.14.4 / pytest 9.0.3; repo-wide `true` no-op also pass)
+- Lint: pass (no-op `true`; no python linter configured)
+- Sentinel: findings (xq2xqomwhsx9djz1cddxp75l, mode=security, verdict=pass_with_warnings, 1 Medium + 2 Low — all acknowledged in RALPH_PROGRESS.md; zero Critical → gate passes)
+- Files changed: .pockethands-patches/v0/openhands/server/host_diagnostics/{__init__.py,dispatch.py}, .pockethands-patches/v0/tests/unit/server/host_diagnostics/{conftest.py,test_dispatch.py}
+- Commit: <pending>
+- Notes: New phase-H surface (overlay-only, no upstream OpenHands edits). Dispatcher exposes 7 STATIC + 1 parameterized (docker_logs_oh_mcp_<name>); regex MCP_NAME_RE='^[a-z][a-z0-9_-]{1,30}$' is the load-bearing security boundary on the parameterized form. shell=False + timeout=30s + 16KB stdout cap match PRD §11 heredoc. Added one minor improvement over PRD draft: FileNotFoundError → exit_code=127 branch (POSIX `command not found` convention). T-AP-H2 (router) and T-AP-H3 (deploy as :patches-v9) follow.
