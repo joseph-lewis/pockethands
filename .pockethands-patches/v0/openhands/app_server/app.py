@@ -85,6 +85,12 @@ app.include_router(auto_import_router)
 from openhands.server.mcp_catalog.router import catalog_router
 app.include_router(catalog_router)
 
+# PocketHands Phase G — knowledge-health admin endpoint (T-AP-G7).
+# Mounts GET /api/v1/admin/knowledge-health → reachability + freshness for
+# Obsidian + MemPalace (both server-canonical now per Phase F).
+from openhands.server.knowledge_health.router import knowledge_health_router
+app.include_router(knowledge_health_router)
+
 # Middleware and static file setup (merged from listen.py)
 if os.getenv('SERVE_FRONTEND', 'true').lower() == 'true':
     if os.path.isdir('./frontend/build'):
