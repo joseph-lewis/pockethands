@@ -2237,3 +2237,14 @@ JSON shape check on every diagnostic body: 6 required keys (command_id, exit_cod
 - Sentinel: pass_with_warnings (runId=i203vunvynn3eooplc2jxi5h, mode=quick, 0 Critical, 2 Medium). Both Mediums (`peo480gsup1ip2ae7khy0ak6`, `bwufwpx8fp21ii634e77fpzx`, both conf 0.98, requirement_compliance) flagged the missing `AP-H4-COMPLETE` marker in `RALPH_PROGRESS.md`. Acknowledged — by design Sentinel was called before the close-out append, since the marker file lives OUTSIDE the repo at `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md` and is not part of the git diff. Marker has been appended post-Sentinel as part of the close-out step.
 - Files changed: AGENTS.md (+30 lines), .ralph/tracker.md (box flipped), .ralph/journal.md (this entry). Also: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md appended `AP-H4-COMPLETE` block (not in commit — outside repo).
 - Verifications: `grep -c "^## Host diagnostics\|^## MCP catalog self-provisioning" AGENTS.md` = 2 ✅. `grep -E 'Saigon123|BIGpop989' AGENTS.md` exit=1, zero matches ✅ (honored guardrail [2026-05-19 19:58]).
+
+
+### iter-081 @ 2026-05-21 09:42
+- Task picked: T-AP-I1 — Document the full system in `pockethands/docs/AGENT_PROVISIONING_OVERVIEW.md` per PRD §12 T-AP-I1.
+- Result: success
+- Tests: pass (no-op `true` per .ralph/config.json — docs-only iter, no code touched)
+- Lint: pass (no-op `true` per .ralph/config.json)
+- Sentinel: pass_with_warnings (runId=qujrpmvf15k6dabzauav0gow, mode=quick, 0 Critical, 1 LOW). The LOW (`zak19xb52kkxlnw6uamr0p6i`, conf 0.70, correctness) caught a real doc bug — I had documented host-diagnostics `/run` as taking `?command_id=<id>` but the actual router (`.pockethands-patches/v0/openhands/server/host_diagnostics/router.py:67`) declares `async def run(request: Request, command: str)`, so the FastAPI query parameter is `command`. Fixed before commit: now reads `GET /run?command=<command_id>` with a parenthetical noting the param name vs the dispatched value.
+- Files changed: pockethands/docs/AGENT_PROVISIONING_OVERVIEW.md (+~260 lines new file), .ralph/tracker.md (box flipped), .ralph/journal.md (this entry). Also: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md appended `AP-I1-COMPLETE` block (not in commit — outside repo).
+- Verifications: file exists ✅; all 7 PRD §12 T-AP-I1 bullets covered (system overview, every endpoint, image-tag timeline, running containers, schema pointer, how-to-add-MCP, how-to-add-diagnostic, emergency disable). `grep -E 'Saigon123|BIGpop989|<actual-JWT>' pockethands/docs/AGENT_PROVISIONING_OVERVIEW.md` exit=1, zero matches ✅ (honored guardrails [2026-05-20 18:50] / [2026-05-20 21:08] — credentials referenced by file-path only, no inline literals).
+- Commit: <pending>
