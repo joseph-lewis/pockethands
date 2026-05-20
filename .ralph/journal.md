@@ -2106,3 +2106,13 @@ G6_SD_FINAL_OK
   - **No image rebuild**: deploys on the next image bump (T-AP-H3 will combine G7+H1+H2 into `:patches-v16` per natural tracker order).
 - Next iter: picks up `T-AP-G8` — Flutter "Knowledge Store Health" tile in Settings per PRD §10 T-AP-G8. G7's endpoint is the data source; G8 is Flutter-only (no backend changes).
 
+
+### iter-076 @ 2026-05-21 08:55
+- Task picked: T-AP-G8 — Flutter "Knowledge Store Health" tile in Settings per PRD §10 T-AP-G8.
+- Result: success
+- Tests: skipped (no per-task tests in PRD scope — exit-criteria is "tile renders + flutter analyze clean"; sibling Settings screens also ship without screen-widget tests)
+- Lint: pass (`flutter analyze` clean: "No issues found! (ran in 1.8s)")
+- Sentinel: findings (runId ld169d2bidqa8jxegr07bty9, verdict pass_with_warnings, 0 Critical / 1 Medium / 5 Low / 1 Info; gate passes per iter-prompt step 15)
+- Files changed: pockethands/lib/features/settings/knowledge_health/knowledge_health_service.dart (NEW), pockethands/lib/features/settings/knowledge_health/knowledge_health_screen.dart (NEW), pockethands/lib/app.dart (+route), pockethands/lib/features/home/home_screen.dart (+IconButton). Outside repo: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (appended AP-G8-COMPLETE block + Sentinel triage).
+- Commit: <pending>
+- Notes: Sentinel Medium "wired as home app-bar IconButton not Settings drawer" reflects sibling pattern — MCP Catalog + Agent Config Sync are also app-bar IconButtons per existing comments ("until a full Settings drawer/sidebar lands"). Future Settings-drawer task would convert all three together. New tile renders between Agent Config Sync and MCP Catalog icons. KnowledgeHealthService mirrors mcp_catalog_service.dart shape (sealed result types, tolerant parsers, Dio interceptor for JWT).

@@ -33,6 +33,7 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/server/server_config.dart';
 import '../projects/project_list_screen.dart';
 import '../settings/agent_config_sync/agent_config_sync_screen.dart';
+import '../settings/knowledge_health/knowledge_health_screen.dart';
 import '../settings/llm_profiles/llm_profiles_screen.dart';
 import '../settings/mcp_catalog/mcp_catalog_screen.dart';
 
@@ -165,6 +166,17 @@ class HomeScreen extends ConsumerWidget {
             tooltip: 'Agent Config Sync',
             icon: const Icon(Icons.sync),
             onPressed: () => context.goNamed(AgentConfigSyncScreen.routeName),
+          ),
+          // T-AP-G8 (PRD §10) — Knowledge Store Health tile in
+          // Settings. Placed between Agent Config Sync and MCP Catalog
+          // per the PRD's "between MCP Catalog and Agent Config Sync"
+          // placement; same app-bar IconButton pattern as its siblings
+          // until a full Settings drawer lands.
+          IconButton(
+            tooltip: 'Knowledge Store Health',
+            icon: const Icon(Icons.health_and_safety_outlined),
+            onPressed: () =>
+                context.goNamed(KnowledgeHealthScreen.routeName),
           ),
           // T-AP-G5 (PRD §10) — server-managed MCP catalog. Sibling
           // of the per-user "MCP Servers" entry; until the Settings

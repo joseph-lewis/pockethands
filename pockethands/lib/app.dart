@@ -34,6 +34,7 @@ import 'features/onboarding/onboarding_screen.dart';
 import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
 import 'features/settings/agent_config_sync/agent_config_sync_screen.dart';
+import 'features/settings/knowledge_health/knowledge_health_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
 import 'features/settings/mcp/mcp_global_screen.dart';
 import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
@@ -238,6 +239,16 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: AgentConfigSyncScreen.routePath,
         name: AgentConfigSyncScreen.routeName,
         builder: (context, state) => const AgentConfigSyncScreen(),
+      ),
+      GoRoute(
+        // T-AP-G8 (PRD §10) — Knowledge Store Health tile in Settings.
+        // Sibling of the MCP Catalog + Agent Config Sync screens.
+        // Surfaces the G7 endpoint's Obsidian + MemPalace reachability
+        // and freshness so the user notices at a glance if sync goes
+        // stale (Mac was off, launchd job didn't fire).
+        path: KnowledgeHealthScreen.routePath,
+        name: KnowledgeHealthScreen.routeName,
+        builder: (context, state) => const KnowledgeHealthScreen(),
       ),
       GoRoute(
         // M7 tracker line: "Share-sheet target for images (see §7.8)".
