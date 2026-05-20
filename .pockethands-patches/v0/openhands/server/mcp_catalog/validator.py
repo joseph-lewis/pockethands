@@ -133,8 +133,8 @@ def validate_file(yaml_path: Path) -> tuple[CatalogEntry | None, list[str]]:
             errors.append(f"{yaml_path}: 'healthcheck' must be a mapping")
         else:
             t = healthcheck.get('test')
-            if not isinstance(t, list) or len(t) < 2 or t[0] != 'CMD':
-                errors.append(f"{yaml_path}: healthcheck.test must start with 'CMD' (no shell)")
+            if not isinstance(t, list) or len(t) < 2 or t[0] not in ('CMD', 'CMD-SHELL'):
+                errors.append(f"{yaml_path}: healthcheck.test must start with 'CMD' or 'CMD-SHELL'")
 
     disabled = raw.get('disabled', False)
     if not isinstance(disabled, bool):

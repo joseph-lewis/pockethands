@@ -293,7 +293,30 @@ healthcheck:
 """)
     entry, errors = validate_file(p)
     assert entry is None
-    assert any("healthcheck.test must start with 'CMD'" in e for e in errors)
+    assert any(
+        "healthcheck.test must start with 'CMD' or 'CMD-SHELL'" in e
+        for e in errors
+    )
+
+
+def test_healthcheck_cmd_shell_accepted(tmp_path: Path) -> None:
+    p = _write(tmp_path, 'mempalace.yml', """\
+name: mempalace
+image: built-locally
+build_from: pockethands/mcp-catalog/builds/mempalace
+port: 8765
+description: MemPalace knowledge graph MCP server
+healthcheck:
+  test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8765 && echo ok >&3"]
+  interval: 30s
+  timeout: 3s
+  retries: 3
+""")
+    entry, errors = validate_file(p)
+    assert errors == []
+    assert entry is not None
+    assert entry.healthcheck is not None
+    assert entry.healthcheck['test'][0] == 'CMD-SHELL'
 
 
 def test_built_locally_bad_build_from(tmp_path: Path) -> None:
