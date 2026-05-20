@@ -56,7 +56,6 @@ def generate(entries: list[CatalogEntry]) -> dict[str, Any]:
 
         if entry.env_passthrough:
             svc['env_file'] = [SERVER_ENV_FILE]
-            svc['environment'] = list(entry.env_passthrough)
 
         if entry.volumes:
             svc_volumes: list[str] = []

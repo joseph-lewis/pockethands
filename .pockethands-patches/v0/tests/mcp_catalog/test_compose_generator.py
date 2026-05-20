@@ -61,7 +61,11 @@ def test_single_registry_entry_produces_expected_service_and_networks() -> None:
     assert svc['networks'] == [OH_MCP_NETWORK]
     assert svc['ports'] == ['127.0.0.1:3030:3030']
     assert svc['env_file'] == [SERVER_ENV_FILE]
-    assert svc['environment'] == ['OBSIDIAN_API_KEY']
+    # env_passthrough must NOT emit a bare-key `environment:` block — docker-compose
+    # treats bare keys as "forward from caller shell"; the reconciler runs with no
+    # such shell, so the bare key resolves to undefined AND clobbers the env_file
+    # value per compose precedence. env_file alone is the correct contract.
+    assert 'environment' not in svc
     # Server defaults must be present and unmodifiable from catalog
     for k, v in DEFAULTS.items():
         assert svc[k] == v, f'default {k} not applied'
@@ -179,8 +183,8 @@ def test_mixed_catalog_combines_registry_built_locally_volumes_and_healthcheck(
     # built-locally with env + command, no volumes
     db = doc['services']['oh-mcp-dbmcp']
     assert db['image'] == 'pockethands-mcp-dbmcp:from-catalog'
-    assert db['environment'] == ['DBMCP_TARGETS']
     assert db['env_file'] == [SERVER_ENV_FILE]
+    assert 'environment' not in db
     assert db['command'] == ['python', '-m', 'dbmcp.server']
     assert 'volumes' not in db
 
@@ -197,7 +201,18 @@ def test_mixed_catalog_combines_registry_built_locally_volumes_and_healthcheck(
     assert set(reparsed['services'].keys()) == set(doc['services'].keys())
 
 
-# --- 6. EMPTY CATALOG ------------------------------------------------------
+# --- 6. ENV_PASSTHROUGH ABSENT EMITS NEITHER env_file NOR environment -------
+
+
+def test_entry_without_env_passthrough_emits_no_env_file_or_environment() -> None:
+    e = _entry(name='quiet', port=4500)
+    doc = generate([e])
+    svc = doc['services']['oh-mcp-quiet']
+    assert 'env_file' not in svc
+    assert 'environment' not in svc
+
+
+# --- 7. EMPTY CATALOG ------------------------------------------------------
 
 
 def test_empty_catalog_emits_networks_and_empty_services() -> None:
