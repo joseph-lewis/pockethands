@@ -89,7 +89,7 @@
 - [x] **T-AP-G8** — Flutter "Knowledge Store Health" tile in Settings per PRD §10 T-AP-G8. DONE when the tile renders + `flutter analyze` is clean.
 - [x] **T-AP-H1** — Diagnostics dispatch module per PRD §11 T-AP-H1 (`host_diagnostics/dispatch.py` — 8 fixed commands, no agent-supplied args). DONE when the module exists with the 8 commands AND unit tests pass.
 - [x] **T-AP-H2** — FastAPI diagnostics router per PRD §11 T-AP-H2 (`POST /api/v1/admin/host-diagnostics/run`). DONE when the router file exists and is registered in `app.py` overlay.
-- [ ] **T-AP-H3** — Rebuild as `:e3d9abf-patches-v9` (catalog v8 + diagnostics), deploy per PRD §11 T-AP-H3. DONE when (a) image deployed; (b) all 8 diagnostics commands return 200 with expected stdout shape.
+- [x] **T-AP-H3** — Rebuild as `:e3d9abf-patches-v9` (catalog v8 + diagnostics), deploy per PRD §11 T-AP-H3. DONE when (a) image deployed; (b) all 8 diagnostics commands return 200 with expected stdout shape.
 - [ ] **T-AP-H4** — Update `AGENTS.md` so the agent knows about diagnostics + catalog per PRD §11 T-AP-H4 (append "Host diagnostics" + "MCP catalog self-provisioning" sections). DONE when `AGENTS.md` contains both new sections.
 - [ ] **T-AP-I1** — Document the full system in `pockethands/docs/AGENT_PROVISIONING_OVERVIEW.md` per PRD §12 T-AP-I1. DONE when the file exists with the PRD-required sections.
 - [ ] **T-AP-I2** — Sentinel final review of the full v3 → v9 surface per PRD §12 T-AP-I2. Use the Sentinel MCP (`sentinel_review` directly per skill); cap at 2 re-reviews. DONE when Sentinel returns a terminal report with no Critical findings (Highs allowed if recorded with `record_feedback` reasoning).

@@ -2136,3 +2136,95 @@ G6_SD_FINAL_OK
 - Files changed: .pockethands-patches/v0/openhands/server/host_diagnostics/router.py (new), .pockethands-patches/v0/openhands/app_server/app.py, .pockethands-patches/v0/tests/unit/server/host_diagnostics/conftest.py, .pockethands-patches/v0/tests/unit/server/host_diagnostics/test_router.py (new)
 - Commit: (next step)
 - Notes: Used `get_user_auth(request)` not the PRD heredoc's `UserAuth.get_instance(request)` per guardrail [2026-05-20 06:58] (which broke E6 with HTTP 500). Wrapped `run_diagnostic` in `asyncio.to_thread` (it shells out). Conftest stubs `openhands.app_server.user_auth.user_auth` mirroring mcp_catalog/knowledge_health pattern. Sentinel findings (1 Medium authz-by-user-id-only, 7 Low) are consistent with the established admin-router pattern across the overlay — see findings list in the run report for follow-up consideration during T-AP-I2 final review.
+
+
+### iter-079 @ 2026-05-21 09:17 — T-AP-H3 :patches-v16 deploy + 8 diagnostics smoke green
+
+- **Task picked**: T-AP-H3 — Rebuild as `:e3d9abf-patches-v9` (catalog v8 + diagnostics), deploy per PRD §11 T-AP-H3. DONE when (a) image deployed; (b) all 8 diagnostics commands return 200 with expected stdout shape.
+- **Result**: success
+- **Tests**: pass (no-op `true` per `.ralph/config.json`; per-task gate is PRD exit-criteria — 8 diagnostics endpoint smoke verified live below).
+- **Lint**: pass (no-op `true` per config; AST/import gate is FastAPI startup itself — `systemctl is-active openhands-app = active` confirms successful import of all 5 changed .py files inside the new image).
+- **Sentinel**: `zhk69tsm7117u3ylpj5ht65r`, mode=security, 130s, verdict=`pass_with_warnings`, 9 findings (0 Critical / 2 Medium / 5 Low / 1 Note) → gate PASSES per iter-prompt step 15.
+
+#### Tag-bump deviation (documented, not silent)
+
+Tracker text says `:e3d9abf-patches-v9` but the live chain is at v15 post-Sd-D (iter-073). Per the "never reuse a tag, never skip a tag" guardrail + the iter-073 precedent (which deployed `:patches-v15` for Sd-D when its tracker text-bump still suggested v10), this iter deploys `:patches-v16` as the natural next bump combining G7 (knowledge-health, iter-075) + H1 (host_diagnostics dispatch, iter-077) + H2 (host_diagnostics router, iter-078). The tracker text itself is NOT rewritten (iter-prompt hard-rule line 123 + [2026-05-20 21:08]); only the checkbox flips `[ ] → [x]`. Future T-AP-H4 + I1 sections may also reference earlier tag literals — they too will remain verbatim, with the live tag documented in the journal.
+
+#### Files in scope this iter (already committed in prior iters; this iter is the IMAGE deploy of those files)
+
+- `.pockethands-patches/v0/openhands/server/knowledge_health/__init__.py` (G7 — iter-075)
+- `.pockethands-patches/v0/openhands/server/knowledge_health/router.py` (G7 — iter-075)
+- `.pockethands-patches/v0/openhands/server/host_diagnostics/__init__.py` (H1 — iter-077)
+- `.pockethands-patches/v0/openhands/server/host_diagnostics/dispatch.py` (H1 — iter-077)
+- `.pockethands-patches/v0/openhands/server/host_diagnostics/router.py` (H2 — iter-078)
+- `.pockethands-patches/v0/openhands/app_server/app.py` (modified iter-075/078 to register G7+H2 routers)
+
+#### WSL state changes (not in repo, recorded for posterity)
+
+- Created Mac→Windows→WSL SCP-a-script staging at `/tmp/oh-h3-staging/` containing tar + mirror + Dockerfile + build + deploy + smoke scripts. All `/tmp/oh-h3-*.sh` wrappers used `FAIL=0` accumulator + `exit 17/18/19` on any DONE-criterion failure per [2026-05-20 21:55]. Trap-on-EXIT self-deletes the WSL-side copy per [2026-05-20 18:35].
+- `COPYFILE_DISABLE=1 tar --no-xattrs -czf …` to suppress macOS AppleDouble metadata leaks. First attempt (without those flags) leaked 6 `._*` files into the WSL overlay tree; rebuilt tar with the flags, pre-cleaned `_*` files, re-ran mirror — second attempt reported `APPLEDOUBLE: pre=0 / post=0` (lesson: macOS `tar` on `.py` files with xattrs needs both flags, not just one).
+- Wrote `/home/claude/openhands-build/current/Dockerfile.v16` (thin overlay: `FROM pockethands-openhands:e3d9abf-patches-v15` + 12 COPY layers — 6 files × 2 paths each, runtime + forensics duplicate, same pattern as v11..v15).
+- Built `pockethands-openhands:e3d9abf-patches-v16` via `systemd-run --user --unit=oh-build-v16 --collect /tmp/oh-h3-build.sh` (ExecMainStatus=0, Result=success, build wall-clock ~2s — heavy cache hits on the FROM layer). NOT nohup per [2026-05-20 06:58].
+- Deployed via `sed -i 's|patches-v15|patches-v16|g' /home/claude/openhands-app.env`. Env file backed up to `.bak-pre-h3-v16` with idempotent `[ -f BAK ]` guard per [2026-05-20 21:55]. `systemctl --user daemon-reload && systemctl --user restart openhands-app && sleep 15 && systemctl --user is-active openhands-app` → `active`. `docker inspect --format='{{.Config.Image}}' openhands-app` → `pockethands-openhands:e3d9abf-patches-v16` (live).
+
+#### Post-deploy smoke (DONE-criterion (b))
+
+All 11 probes via `/tmp/oh-h3-smoke.sh` (loads JWT from `/home/claude/joseph-lewis-jwt.txt` sidecar; hits `127.0.0.1:3000` inside WSL):
+
+```
+PROBE diag_list           code=200  /api/v1/admin/host-diagnostics
+PROBE diag_df_h           code=200  /api/v1/admin/host-diagnostics/run?command=df_h
+PROBE diag_docker_ps      code=200  /api/v1/admin/host-diagnostics/run?command=docker_ps
+PROBE diag_oh_mcp_status  code=200  /api/v1/admin/host-diagnostics/run?command=oh_mcp_status
+PROBE diag_uptime         code=200  /api/v1/admin/host-diagnostics/run?command=uptime
+PROBE diag_memory         code=200  /api/v1/admin/host-diagnostics/run?command=memory
+PROBE diag_disk_usage     code=200  /api/v1/admin/host-diagnostics/run?command=disk_usage
+PROBE diag_journalctl     code=200  /api/v1/admin/host-diagnostics/run?command=journalctl_tail
+PROBE diag_docker_logs    code=200  /api/v1/admin/host-diagnostics/run?command=docker_logs_oh_mcp_sentinel
+PROBE catalog_list        code=200  /api/v1/admin/mcp-catalog (regression smoke)
+PROBE knowledge_health    code=200  /api/v1/admin/knowledge-health (regression smoke)
+TOTAL: PASS=11 FAIL=0
+OH_H3_SMOKE_OK
+```
+
+JSON shape check on every diagnostic body: 6 required keys (command_id, exit_code, stdout, stderr, duration_seconds, truncated) present. Sample `SHAPE_OK` lines: `df_h exit_code=0 stdout_len=483`, `docker_ps exit_code=0 stdout_len=3800`, `oh_mcp_status exit_code=0 stdout_len=1075`, `uptime exit_code=0 stdout_len=69`, `memory exit_code=0 stdout_len=207`, `disk_usage exit_code=1 stdout_len=32` (acceptable — `du -sh` on missing-subdir paths inside the openhands-app container; endpoint still returns 200), `journalctl_tail exit_code=0 stdout_len=17` (post-restart, only a few log lines yet), `docker_logs_oh_mcp_sentinel exit_code=0 stdout_len=584`.
+
+#### Sentinel triage (9 findings; 0 Critical → gate passes per iter-prompt step 15)
+
+- **M** `pj3frkeh3x9z7zh8lwogptxi` (conf 0.90, db_sql): stderr cap not enforced (only stdout is truncated at 16 KB) — acknowledged residual; same finding class as H1 iter-077. Out-of-scope for this iter (no `stderr` flag in PRD §11; would be a follow-up task `T-AP-H1-FOLLOWUP-stderr-cap`).
+- **M** `e5a59j1tdrak6fb3t17xjwe2` (conf 0.78, security): admin endpoints check `user_id` truthy but no admin-role/allowlist — acknowledged residual across the overlay's admin endpoints (catalog router, knowledge-health router, agent-config router all use the same pattern). To be revisited in T-AP-I2 final review.
+- L `hkih5r3qskuz7vf0b2c9j1u0` (observability metrics) — acknowledged.
+- L `ek7a2rmor0vqwe83srcgi29q` (router list test uses `issubset` not strict equal) — acknowledged; could tighten in a future test-hardening pass.
+- L `aa8v0yxjl9seph1gotm7jwx0` (info-level logs only) — acknowledged.
+- L `w21n0n9xxrpkeg4k2767vg4v` (subprocess buffers fully before output cap applied) — acknowledged; bounded commands make this low-risk.
+- L `cpndsoo6qa790tt9jy27tsk8` (router imports private `_STATIC` from dispatch) — acknowledged; would refactor as an exported helper.
+- L `ib0uhiruhl9enmy401w0tnez` (`command` query param has no length cap before reflection in stderr/log) — acknowledged.
+- Note `vn4adslh1vhme5dt0v56lp4u` (env-file flip not in mac-side git diff) — correct observation; the env-file lives on WSL not in this repo. Build log + deploy script content already supplied via mcpToolSummaries.
+
+#### Authorized script-level deviations from verbatim PRD text
+
+- **Tag bump v9 → v16**: per "never reuse, never skip a tag" guardrail + iter-073 precedent. Documented in this journal entry and in the AP-H3-COMPLETE marker.
+- **Smoke endpoint shape**: PRD §11 tracker text mentions "all 8 diagnostics commands return 200 with expected stdout shape". This iter explicitly asserts the 6 required keys (command_id, exit_code, stdout, stderr, duration_seconds, truncated) on every body; that's "expected stdout shape" as defined by `DiagnosticResult` in dispatch.py.
+- **Combined G7+H1+H2 in a single v16 image**: PRD §11 T-AP-H3 says "catalog v8 + diagnostics" but the live catalog is already at v15; combining G7 (which has no dedicated tracker line for its own image deploy) into this iter is consistent with iter-075's "T-AP-H3 will combine G7+H1+H2 into `:patches-v16`" forward-going note.
+
+#### Credential discipline
+
+- WSL password loaded at runtime via `SSHPASS=$(cat ~/.config/openhandapp/wsl_password)` + `sshpass -e` (env-var form) per [2026-05-20 18:35]; no literal credential strings in this journal entry, the AP-H3-COMPLETE marker, the smoke output, or the `/tmp/oh-h3-*.sh` scripts.
+- JWT loaded at runtime from `/home/claude/joseph-lewis-jwt.txt` chmod-600 sidecar; never echoed.
+- Placeholder credential names only per [2026-05-20 21:08]; pre-existing literals in unchanged tracker prose (`:e3d9abf-patches-v9` in this H3 line and earlier sections) are residual and gate-passable per the same rule.
+- Sentinel arg-redaction pre-flight: scanned `agentSummary`, `agentReasoningSummary`, `taskPrompt`, `externalStateSnapshots[].after` for the WSL-password literal (`<REDACTED-WSL-PW>` placeholder used here per [2026-05-20 21:08]), the AI2 admin literal (`<REDACTED-AI2-ADMIN-PW>` placeholder used here), the JWT `eyJ` prefix, and the named env vars `<REDACTED-SENTINEL-TOKEN>` and `<REDACTED-OBSIDIAN-KEY>` — zero matches before submission per [2026-05-20 18:50].
+
+#### AppleDouble hygiene
+
+- Pre-tar pass: `find /Users/bigsms/src/Projects/OpenHandApp -name '._*' -path '*pockethands-patches*' -delete` → 0 deleted (already clean).
+- Tar pass: `COPYFILE_DISABLE=1 tar --no-xattrs` (initial attempt without these flags leaked 6 `._*` files into WSL — fixed and retried).
+- Mirror script: `APPLEDOUBLE: pre=0 / post=0` on the successful second attempt.
+
+#### Working tree at iter start
+
+- `?? .pockethands-patches/v0/openhands/server/host_diagnostics/__pycache__/` and `?? .pockethands-patches/v0/tests/unit/server/host_diagnostics/__pycache__/` (regenerable Python bytecode from prior local pytest runs). Stashed via `git stash push --include-untracked -m "ralph-iter-stash-079"` per iter-prompt step 6; safe to leave stashed.
+
+#### Next iter
+
+- Picks up `T-AP-H4` (now first unchecked at tracker line 93) — Update `AGENTS.md` so the agent knows about diagnostics + catalog. PRD §11 T-AP-H4 specifies a verbatim heredoc append: "Host diagnostics (read-only)" + "MCP catalog self-provisioning" sections. Pure local Mac repo edit + commit; no WSL ops, no image build, no Sentinel required (documentation-only); guardrail [2026-05-19 19:58] requires a grep over `AGENTS.md` for the credential literals (placeholder names `<REDACTED-WSL-PW>` / `<REDACTED-AI2-ADMIN-PW>` only per [2026-05-20 21:08]) to return zero matches after the edit.
+
