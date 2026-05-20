@@ -230,6 +230,25 @@ def test_user_field_absent_uses_default_uid() -> None:
     assert svc['user'] == '65534:65534'
 
 
+# --- 6c. publish_host FIELD CONTROLS HOST PORT BINDING ---------------------
+
+
+def test_publish_host_true_default_emits_ports_block() -> None:
+    e = _entry(name='sentinel', port=7777)
+    doc = generate([e])
+    svc = doc['services']['oh-mcp-sentinel']
+    assert svc['ports'] == ['127.0.0.1:7777:7777']
+
+
+def test_publish_host_false_omits_ports_block() -> None:
+    e = _entry(name='dbmcp', port=5050, publish_host=False)
+    doc = generate([e])
+    svc = doc['services']['oh-mcp-dbmcp']
+    assert 'ports' not in svc
+    # the service is still reachable in-cluster via the oh-mcp network
+    assert svc['networks'] == [OH_MCP_NETWORK]
+
+
 # --- 7. EMPTY CATALOG ------------------------------------------------------
 
 

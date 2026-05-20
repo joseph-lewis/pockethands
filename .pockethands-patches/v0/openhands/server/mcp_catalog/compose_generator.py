@@ -45,7 +45,8 @@ def generate(entries: list[CatalogEntry]) -> dict[str, Any]:
             svc['user'] = entry.user
         svc['container_name'] = service_name
         svc['networks'] = [OH_MCP_NETWORK]
-        svc['ports'] = [f'127.0.0.1:{entry.port}:{entry.port}']
+        if entry.publish_host:
+            svc['ports'] = [f'127.0.0.1:{entry.port}:{entry.port}']
 
         if entry.image == 'built-locally':
             svc['build'] = {

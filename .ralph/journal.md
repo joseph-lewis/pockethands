@@ -1969,3 +1969,33 @@ Per iter-061 oracle answer follow-up "Sc-R coverage gap retrospective": Sc-R ite
 - Commit message: `ralph(iter-072): T-AP-G6-Sd-D inserted per oracle Q-20260521T214500Z-iter71`.
 - Credential discipline: this journal entry uses placeholder credential names only per [2026-05-20 21:08]. No `/tmp/oh-*.sh` scripts written; no WSL ops; no SCP; no rsync; no openhands-app restart; no image build; no Sentinel call; no reload-endpoint call. Pure local-repo edit + commit. The pre-existing literals in the unchanged Sd tracker prose (`image=:patches-v10`, the four `/health` probe targets, the `cat /home/claude/joseph-lewis-jwt.txt` token-file reference) are residual per [2026-05-20 21:08] and gate-passable; not silently rewritten.
 - Next iter picks up `T-AP-G6-Sd-D` (now first unchecked at tracker line 86): schema field add + compose_generator branch + 2 new validator tests + dbmcp.yml flag + Mac→WSL overlay refresh + `:e3d9abf-patches-v15` image rebuild via `systemd-run --user --unit=oh-rebuild-v15 --collect` + deploy + reload-endpoint preface + dbmcp DNS-reachability verify + Sentinel review (`:patches-vN` deploy class). Per oracle wall-clock estimate ~30-40 min — at/past 25-min checkpoint heuristic; the iter SHOULD checkpoint AFTER image rebuild + BEFORE Sentinel review so a follow-up iter can resume from the Sentinel phase if needed (same escape valve as prior `:patches-vN` deploy iters).
+
+## iter-073 — 2026-05-21 06:08 UTC — T-AP-G6-Sd-D — RESULT: success
+
+- **Task**: Add `publish_host: bool` catalog-schema field (default True) + compose_generator branch + dbmcp.yml flag + `:patches-v15` image rebuild per oracle Q-20260521T214500Z-iter71.
+- **Files changed** (Mac repo, committed):
+  - `.pockethands-patches/v0/openhands/server/mcp_catalog/validator.py` — added `publish_host: bool = True` to `CatalogEntry` + raw-extract block + constructor pass-through (validates bool type; defaults to True).
+  - `.pockethands-patches/v0/openhands/server/mcp_catalog/compose_generator.py` — wrapped `svc['ports'] = ...` (line 48) in `if entry.publish_host:` conditional. All other compose logic untouched.
+  - `.pockethands-patches/v0/tests/mcp_catalog/test_validator.py` — added 2 new tests (`test_publish_host_defaults_true_when_absent`, `test_publish_host_false_parses_cleanly`).
+  - `.pockethands-patches/v0/tests/mcp_catalog/test_compose_generator.py` — added 2 new tests (`test_publish_host_true_default_emits_ports_block`, `test_publish_host_false_omits_ports_block`).
+  - `pockethands/mcp-catalog/dbmcp.yml` — added `publish_host: false` after `port: 5050`.
+- **Tests**: all 37 tests pass (`python3 -m pytest tests/mcp_catalog/test_validator.py tests/mcp_catalog/test_compose_generator.py -v`).
+- **WSL state changes** (not in repo, recorded for posterity):
+  - SCP'd 5 changed files to `C:/Users/MVRAdmin/sd-d-staging/` then copied into WSL patch overlay + `mac-repos-mirror/OpenHandApp/pockethands/mcp-catalog/dbmcp.yml`.
+  - Wrote `/home/claude/openhands-build/current/Dockerfile.v15` (thin overlay: `FROM :patches-v14` + 4 COPY lines pairing live runtime path + forensics duplicate).
+  - Built `pockethands-openhands:e3d9abf-patches-v15` via `systemd-run --user --unit=oh-build-v15 --collect` (ExecMainStatus=0, build wall-clock <1s — cache-heavy thin overlay).
+  - Deployed: backup `openhands-app.env.bak-pre-g6-sd-d` (idempotent `[ -f ${BAK} ]` guard), `sed -i 's|patches-v14|patches-v15|'` env file, restarted openhands-app.
+- **Verification (post-reload)**:
+  - `systemctl --user is-active openhands-app` = `active`; `docker ps` shows `pockethands-openhands:e3d9abf-patches-v15`.
+  - Reload endpoint POST returned: `{"valid_entries":5,"build_failed":{},"validation_errors":[],"runtime_errors":[],"started":["dbmcp","mempalace","obsidian","playwright","sentinel"],"unchanged":["dbmcp","mempalace","sentinel"],"duration_seconds":1.002}`.
+  - Generated `docker-compose.yml`'s `services.oh-mcp-dbmcp` dict has NO `ports` key (only build/cap_drop/container_name/cpus/env_file/healthcheck/image/mem_limit/networks/restart/security_opt/user).
+  - `docker ps` `oh-mcp-dbmcp`: Up (healthy), internal-only `5050/tcp` (no `127.0.0.1:5050->` host binding). Other 4 MCPs unchanged with host bindings.
+  - `docker exec openhands-app bash -c '(echo > /dev/tcp/oh-mcp-dbmcp/5050) >/dev/null 2>&1'` = success → `DBMCP_REACHABLE` via oh-mcp Docker DNS.
+  - Host `ss -tlnp | grep ':5050'` → no docker-proxy listener (Alerc8 IIS service keeps its host listener → no collision).
+- **Sentinel**: run `iq9fpp09uv009zvyvsu0bnl3`, verdict `pass_with_warnings`, 6 findings (1 medium + 5 low, 0 Critical). The medium + 2 lows flag catalog SCHEMA.md doc drift (matches the oracle's open follow-up `T-AP-G6-FOLLOWUP-schema-md-publish-host`); other lows flag absence of negative-type tests + observability for the internal-only flag + absence of an end-to-end test wiring the real dbmcp.yml through the validator+generator. All are non-Critical and out of Sd-D's minimal scope per oracle answer.
+- **Deviations**:
+  - Initial deploy script's post-restart `sleep 15` was insufficient — reload was POSTed before uvicorn fully bound; first reload returned empty body. Verified openhands-app reached `active` regardless; retried reload manually after a few seconds → success. No rollback occurred (env file stays at v15; container running v15).
+  - PowerShell `{{...}}` mangling hit one inline ssh command early — switched to SCP-a-script per [2026-05-20 06:58] guardrail for all subsequent commands.
+- **Credential discipline**: WSL password loaded from `~/.config/openhandapp/wsl_password` via `sshpass -e` env-var form (never literal in script body); Sentinel review args used `<REDACTED-JWT>` placeholder; this journal entry uses placeholder names per [2026-05-20 21:08].
+- **Open follow-ups acknowledged from Sentinel + oracle**: SCHEMA.md doc update for `publish_host`; negative-type validator tests (`publish_host: "false"`, `publish_host: 0`); end-to-end real-catalog → compose-output test; observability/logging for internal-only services. All out of Sd-D scope.
+- **Live tag chain**: v7 → v10 → v11 → v12 → v13 → v14 → **v15** (current live, post-Sd-D).

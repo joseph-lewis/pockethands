@@ -46,6 +46,7 @@ class CatalogEntry:
     healthcheck: dict[str, Any] | None = None
     disabled: bool = False
     user: str | None = None
+    publish_host: bool = True
 
 
 def validate_file(yaml_path: Path) -> tuple[CatalogEntry | None, list[str]]:
@@ -147,6 +148,10 @@ def validate_file(yaml_path: Path) -> tuple[CatalogEntry | None, list[str]]:
             f"with UID/GID in 0..65535"
         )
 
+    publish_host = raw.get('publish_host', True)
+    if not isinstance(publish_host, bool):
+        errors.append(f"{yaml_path}: 'publish_host' must be a boolean")
+
     if errors:
         return None, errors
 
@@ -162,6 +167,7 @@ def validate_file(yaml_path: Path) -> tuple[CatalogEntry | None, list[str]]:
         healthcheck=healthcheck,
         disabled=disabled,
         user=user,
+        publish_host=publish_host,
     )
     return entry, []
 

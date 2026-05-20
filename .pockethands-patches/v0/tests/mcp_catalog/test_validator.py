@@ -373,6 +373,33 @@ user: "abc"
     assert any("'user' must be string of form" in e for e in errors)
 
 
+def test_publish_host_defaults_true_when_absent(tmp_path: Path) -> None:
+    p = _write(tmp_path, 'sentinel.yml', """\
+name: sentinel
+image: redis:7.4-alpine
+port: 7777
+description: sentinel without explicit publish_host defaults to True
+""")
+    entry, errors = validate_file(p)
+    assert errors == []
+    assert entry is not None
+    assert entry.publish_host is True
+
+
+def test_publish_host_false_parses_cleanly(tmp_path: Path) -> None:
+    p = _write(tmp_path, 'dbmcp.yml', """\
+name: dbmcp
+image: redis:7.4-alpine
+port: 5050
+publish_host: false
+description: dbmcp opts out of host port binding (internal-only via oh-mcp net)
+""")
+    entry, errors = validate_file(p)
+    assert errors == []
+    assert entry is not None
+    assert entry.publish_host is False
+
+
 def test_duplicate_name_across_files(tmp_path: Path) -> None:
     _write(tmp_path, 'a.yml', """\
 name: a
