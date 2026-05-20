@@ -9,9 +9,10 @@
   "state_path": ".ralph/state.json",
   "branch": "ralph/20260521-103053",
   "commands": {
-    "test": "echo 'no test cmd configured' && true",
-    "lint": "echo 'no lint cmd configured' && true",
-    "build": ":"
+    "test": "true",
+    "lint": "true",
+    "build": "true",
+    "_comment": "No-op gates by design. Per PRD §11, each T-AP2 task's exit-criteria from prd.md is the real gate — Ralph greps for the exact marker the PRD specifies (file existence under .pockethands-patches/, pytest output for specific test files, audit-log path under docs/audits/T-AP2-*-DATE.md, RALPH_PROGRESS.md marker). PRD spans local Flutter dev + remote WSL ops + Windows-host PowerShell + pytest in patch overlays; no single repo-wide test/lint command applies. The iter MUST run the per-task exit-criteria verification before checking a box."
   },
   "sentinel": {
     "enabled": true,
