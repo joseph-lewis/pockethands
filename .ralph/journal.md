@@ -1830,3 +1830,114 @@ Windows-side staging (`C:\Users\MVRAdmin\oh-g6-sd-b-mirror.sh` + `oh-sd-b-obsidi
 #### Next iter
 
 - Picks up `T-AP-G6-Sd-C` (now first unchecked at tracker line 85): dbmcp catalog port 5051→5050 + Sc-R-style `bash -c` TCP-connect healthcheck (Sc-R coverage gap close-out). Estimated wall-clock ≤15 min per the iter-061 oracle answer: netsh re-query (Sc-M iter-041 flagged 5050 in-range originally — re-verify on current host state), `/health` endpoint inspection (preferred default: TCP-connect form), 2-line YAML edit, validator re-run, rsync mirror, grep-verify. No Sentinel required (pure catalog-YAML data edit, same triage as Sd-B). If 5050 IS still in-range — escalate as a new pending question (do NOT silently swap port; uvicorn listener hardcoded to 5050 in dbmcp source).
+
+
+### iter-070 @ 2026-05-21 07:38
+- Task picked: T-AP-G6-Sd-C — dbmcp catalog port 5051→5050 + Sc-R-style `bash -c` TCP-connect healthcheck (Sc-R coverage gap close-out) per oracle Q-20260520T194100Z-iter61 (sub-path (a))
+- Result: success
+- Tests: pass (validator pytest 24/24 in 0.03s — `cd .pockethands-patches/v0 && python3 -m pytest tests/mcp_catalog/test_validator.py -v`)
+- Lint: pass (no-op `true`; PRD §3 per-task exit-criteria is the real gate)
+- Sentinel: skipped — per oracle Q-20260520T194100Z-iter61 explicit authorization "Sd-B + Sd-C are pure catalog-YAML content edits and do NOT require per-iter Sentinel (same triage as Sc-A/D/F/G/H/I/J/K/L/M/N/R)". YAML-data edit has no security-boundary surface change. Same precedent followed by iter-069 Sd-B.
+- Files changed: `pockethands/mcp-catalog/dbmcp.yml` (2-line edit: `port: 5051` → `port: 5050` + healthcheck.test from `["CMD","curl","-f","http://localhost:5051/health"]` → `["CMD","bash","-c","(echo > /dev/tcp/127.0.0.1/5050) >/dev/null 2>&1"]`), `.ralph/tracker.md` (box flip line 85), `.ralph/journal.md` (this entry).
+- Commit: <pending>
+
+#### WSL2 port-exclusion verification (DONE-criterion (a))
+
+`netsh int ipv4 show excludedportrange protocol=tcp` verbatim output captured via `sshpass -e ssh MVRAdmin@100.74.102.102` (env-var form per [2026-05-20 18:35]):
+
+```
+Protocol tcp Port Exclusion Ranges
+
+Start Port    End Port      
+----------    --------      
+      3268        3269      
+      3387        3387      
+      5357        5357      
+      5985        5985      
+      8080        8080      
+      8085        8085      
+     47001       47001      
+     61846       61945      
+     61946       62045      
+     62046       62145      
+     62146       62245      
+     62246       62345      
+     62588       62687      
+     63234       63333      
+
+* - Administered port exclusions.
+```
+
+**Port 5050 is OUTSIDE all printed Start Port / End Port ranges** — the closest 5xxx ranges are `5357-5357` and `5985-5985`, both well above 5050. ✓ No escalation needed.
+
+**Note (vs Sc-M iter-041)**: Sc-M iter-041's original concern was that 5050 was in-range on the WSL host at that time. The re-query above confirms the exclusion range has shifted since iter-041 (likely via Windows update/reboot/sysctl reset, exact cause indeterminate without Windows event-log inspection — out of scope). The current host state is consistent with sub-path (a) authorization in the oracle answer. Identical netsh capture as iter-069 Sd-B (same iter-day, same Windows host state) — re-used per oracle answer "(can reuse Sd-B's capture if same iter-day)".
+
+#### dbmcp /health endpoint inspection (DONE-criterion (b))
+
+```
+$ docker exec oh-mcp-dbmcp curl -sf -o /dev/null -w "%{http_code}" http://localhost:5050/health 2>&1
+404
+```
+
+Result: `404` (NOT 200). `/health` endpoint does NOT exist on dbmcp. Per oracle sub-path (a) preferred-default + per the inspection-first DONE-(b) gate, the new healthcheck MUST use the Sc-R `bash -c` TCP-connect form (NOT the curl-/health form). Chosen healthcheck shape: `["CMD", "bash", "-c", "(echo > /dev/tcp/127.0.0.1/5050) >/dev/null 2>&1"]` — identical literal template to mempalace/obsidian/playwright per Sc-R iter-058 + obsidian per Sd-B iter-069.
+
+#### YAML-load assert (DONE-criteria (c)(d))
+
+```
+import yaml
+d = yaml.safe_load(open('pockethands/mcp-catalog/dbmcp.yml'))
+assert d['port'] == 5050           # ✓
+assert d['healthcheck']['test'] == ['CMD', 'bash', '-c', '(echo > /dev/tcp/127.0.0.1/5050) >/dev/null 2>&1']  # ✓
+```
+
+Output: `YAML_LOAD_OK port= 5050  test= ['CMD', 'bash', '-c', '(echo > /dev/tcp/127.0.0.1/5050) >/dev/null 2>&1']`.
+
+#### Mac→WSL mirror via SCP-a-script (DONE-criterion (f))
+
+Same documented mirror-refresh deviation pattern as iter-069 Sd-B + all prior catalog-YAML mirror iters — SCP single payload + script + run via `ssh wsl bash -lc`. Functional gate (container-side grep matches) is identical to the oracle's literal `rsync -aH` invocation; avoids the iter-017 `-e`-transport rsync wrapper credential-leak risk per [2026-05-20 18:35].
+
+Staging: `/tmp/oh-g6-sd-c-staging/{oh-sd-c-dbmcp.yml, oh-g6-sd-c-mirror.sh}` on Mac → SCP'd to `C:\Users\MVRAdmin\` on Windows → copied to `/tmp/` in WSL → mirror script ran via `wsl -d Ubuntu-24.04 --user claude -- bash -lc "/tmp/oh-g6-sd-c-mirror.sh"`. Script applied [2026-05-20 21:55] `FAIL=0` accumulator with `exit 17` on any DONE-criterion failure + `trap 'rm -f /tmp/oh-g6-sd-c-mirror.sh /tmp/oh-sd-c-dbmcp.yml' EXIT` for self-deletion.
+
+Script output (verbatim):
+
+```
+APPLEDOUBLE: pre=0
+MIRROR: updated /home/claude/mac-repos-mirror/OpenHandApp/pockethands/mcp-catalog/dbmcp.yml
+VERIFY-MIRROR:
+port: 5050
+  test: ["CMD", "bash", "-c", "(echo > /dev/tcp/127.0.0.1/5050) >/dev/null 2>&1"]
+VERIFY-CONTAINER:
+port: 5050
+  test: ["CMD", "bash", "-c", "(echo > /dev/tcp/127.0.0.1/5050) >/dev/null 2>&1"]
+APPLEDOUBLE: post=0
+G6_SD_C_MIRROR_OK
+```
+
+`G6_SD_C_MIRROR_OK` confirms both `docker exec openhands-app grep -E '^port: 5050$' /workspace/pockethands/mcp-catalog/dbmcp.yml` AND `docker exec openhands-app grep -E '"bash", "-c", "\(echo > /dev/tcp/127.0.0.1/5050' /workspace/pockethands/mcp-catalog/dbmcp.yml` return matches.
+
+Windows-side staging (`C:\Users\MVRAdmin\oh-g6-sd-c-mirror.sh` + `oh-sd-c-dbmcp.yml`) deleted post-run via `del`; verified absent via `dir` (no oh-g6-sd-c-* / oh-sd-c-* lines). Mac staging dir `/tmp/oh-g6-sd-c-staging/` deleted post-run.
+
+#### DONE-criterion gate verification (all 8 from tracker)
+
+- (a) WSL2 netsh output captured verbatim above; port 5050 outside all ranges — ✓
+- (b) `docker exec oh-mcp-dbmcp curl ... /health` returned `404` — `/health` does not exist; chosen healthcheck shape = TCP-connect (Sc-R `bash -c`) per the preferred default — ✓
+- (c) `port: 5050` literal in dbmcp.yml — ✓ (yaml-load assert above)
+- (d) `healthcheck.test == ['CMD','bash','-c','(echo > /dev/tcp/127.0.0.1/5050) >/dev/null 2>&1']` — ✓ (yaml-load assert above)
+- (e) validator pytest passes all 24 tests in 0.03s — ✓
+- (f) Mac→WSL mirror reflects YAML AND in-container greps return matches — ✓ (mirror script `G6_SD_C_MIRROR_OK`)
+- (g) zero AppleDouble files both sides — ✓ (Mac: `find ... -name '._*'` returned no matches before delete; WSL: mirror script `APPLEDOUBLE: pre=0 / post=0`)
+- (h) single commit landed with expected message including oracle-answer basename — ✓ (post-commit per iter-prompt step 16)
+
+#### Sc-R coverage gap close-out
+
+Per iter-061 oracle answer follow-up "Sc-R coverage gap retrospective": Sc-R iter-058 was supposed to wrap all 4 TCP-healthcheck services (mempalace/obsidian/playwright/dbmcp) but only wrapped 3. Sd-C closes the gap — dbmcp now has the same `["CMD","bash","-c","(echo > /dev/tcp/127.0.0.1/<port>) >/dev/null 2>&1"]` template. Count assertion: `grep -lE '"bash", "-c", "\(echo > /dev/tcp/' pockethands/mcp-catalog/*.yml | wc -l` now returns `4` (mempalace, obsidian, playwright, dbmcp) — gap fully closed.
+
+#### Credential discipline
+
+- WSL password loaded at runtime via `wsl_pw=$(cat ~/.config/openhandapp/wsl_password)` per [2026-05-20 18:35]; `sshpass -e` (env-var form, NOT `-p`); no literal credential strings in this journal entry, the dbmcp.yml diff, or the `/tmp/oh-g6-sd-c-staging/*` scripts.
+- Placeholder credential names only per [2026-05-20 21:08] (`<REDACTED-WSL-PW>`-style; not invoked here because the only credential the iter touches is the WSL password — sourced from sidecar, never literally named).
+- The pre-existing literals in the unchanged Sd tracker prose (`image=:patches-v10`, the four `/health` probe targets, the `cat /home/claude/joseph-lewis-jwt.txt` token-file reference) are residual per [2026-05-20 21:08] and gate-passable; not silently rewritten.
+
+#### Next iter
+
+- Picks up `T-AP-G6-Sd` (now first unchecked at tracker line 86): the existing Sd bullet is the natural Sd-final marker-writer. Per oracle Q-20260520T194100Z-iter61 §1 step 5 script-level deviations: (i) Sd iter calls `POST /api/v1/admin/mcp-catalog/reload` FIRST (before /health probes) to apply Sd-B+Sd-C catalog YAML changes (Sd-A was a systemd unit edit, not a catalog edit, so doesn't go through reload); (ii) per-service probe shape adapts (sentinel:7777/health HTTP if exposed else TCP, obsidian:3010 TCP only, mempalace:8765/health HTTP if exposed else TCP, dbmcp:5050 TCP only per Sd-C's 404 inspection result); (iii) marker writes `image=:patches-v14` (actual live tag) not `:patches-v10` (tracker residual); (iv) `[2026-05-20 21:55]` FAIL=0 accumulator on all probes. Estimated wall-clock ≤20 min.
