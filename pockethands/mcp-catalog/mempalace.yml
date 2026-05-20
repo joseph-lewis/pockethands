@@ -4,7 +4,7 @@ build_from: pockethands/mcp-catalog/builds/mempalace
 port: 8765
 description: MemPalace — semantic memory over code + conversations (server-canonical store; Mac sshfs-mounts the same dir + runs `mempalace mine` on 3am cron, see §15 decision 5)
 volumes:
-  - /home/claude/openhands-mcp/mempalace-data:/data   # host-path (NOT named volume) so Mac can sshfs-mount the same dir for mining
+  - mempalace-data:/data   # Docker-managed named volume; host-side population path is a post-G6 follow-up (see oracle Q-20260520T101802Z Open follow-ups)
 healthcheck:
   test: ["CMD", "curl", "-f", "http://localhost:8765/health"]
   interval: 30s

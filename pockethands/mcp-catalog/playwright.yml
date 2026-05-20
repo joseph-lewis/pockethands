@@ -1,11 +1,11 @@
 name: playwright
-image: mcr.microsoft.com/playwright/mcp:latest
+image: mcr.microsoft.com/playwright/mcp:v0.0.75
 port: 8931
-description: Playwright MCP — headless Chromium/Firefox/WebKit for web E2E testing. Used by Pockethands phone chats to test deployed sites. Mac Cursor/Claude continue using their local Playwright for localhost dev work.
+description: Playwright MCP — headless Chromium/Firefox/WebKit for web E2E testing. Used by Pockethands phone chats to test deployed sites.
 # No env_passthrough — Playwright MCP self-configures
 # No volumes needed for stateless browser sessions; traces/screenshots get returned inline as base64
 healthcheck:
-  test: ["CMD-SHELL", "wget -q -O- http://localhost:8931/ || exit 1"]
+  test: ["CMD", "wget", "-q", "-O-", "http://localhost:8931/"]
   interval: 30s
   timeout: 5s
   retries: 3
