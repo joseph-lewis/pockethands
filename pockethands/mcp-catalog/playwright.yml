@@ -2,6 +2,10 @@ name: playwright
 image: mcr.microsoft.com/playwright/mcp:v0.0.75
 port: 8931
 description: Playwright MCP — headless Chromium/Firefox/WebKit for web E2E testing. Used by Pockethands phone chats to test deployed sites.
+# Image entrypoint already includes --headless --browser chromium --no-sandbox;
+# we only add --port/--host so SSE listens on all interfaces inside the container
+# (verified via `docker run --rm --entrypoint /bin/sh ...:v0.0.75 -c 'node /app/cli.js --help'`).
+command: ["--port", "8931", "--host", "0.0.0.0"]
 # No env_passthrough — Playwright MCP self-configures
 # No volumes needed for stateless browser sessions; traces/screenshots get returned inline as base64
 healthcheck:
