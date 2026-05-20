@@ -39,6 +39,9 @@ RUN pip install --no-cache-dir -r /opt/dbmcp/requirements.txt
 ENV PYTHONPATH=/opt/dbmcp/server:/opt/dbmcp
 
 RUN useradd -u 65534 -m -d /home/dbmcp-app nobody-app 2>/dev/null || true
+
+RUN mkdir -p /opt/dbmcp/backups && chown 65534:65534 /opt/dbmcp/backups && chmod 0755 /opt/dbmcp/backups
+
 USER 65534:65534
 
 ENV PORT=5050
