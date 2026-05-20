@@ -19,7 +19,7 @@
 
 - [x] T-AP2-Y2 — Write JSON-schema validator for catalog YAMLs at `pockethands/mcp-catalog/catalog_schema.py` (or wherever Part 1's catalog lives — confirm via grep first). Uses pydantic, rejects unknown fields. Exit: 6 unit tests cover valid + each error path (missing category, unknown category, bad type, traversal-bait template, etc.); `pytest` GREEN for the new test file.
 - [x] T-AP2-Y1 — Add `isolation:` block per PRD §5 schema to each existing catalog YAML: `sentinel.yaml`, `obsidian.yaml`, `mempalace.yaml`, `dbmcp.yaml`, `playwright.yaml`. Exit: each YAML validates against T-AP2-Y2's validator; `pytest tests/catalog/test_schema.py` (or equivalent path) GREEN for all 5 files.
-- [ ] T-AP2-Y3 — Create `catalog/marionette.yaml` (new file). category=C, image=`oh-mcp-marionette:latest`, port-pool 6100-6199, isolation block per PRD §5. Exit: YAML validates; loads without errors via the validator.
+- [x] T-AP2-Y3 — Create `catalog/marionette.yaml` (new file). category=C, image=`oh-mcp-marionette:latest`, port-pool 6100-6199, isolation block per PRD §5. Exit: YAML validates; loads without errors via the validator.
 
 ### Phase S — Schema migration (PRD §7)
 

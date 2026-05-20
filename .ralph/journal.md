@@ -66,3 +66,16 @@
 - Files changed: pockethands/mcp-catalog/catalog_schema.py (new, 263 LOC), pockethands/mcp-catalog/test_catalog_schema.py (new, 8 tests), .gitignore (+`.venv-ralph`), .ralph/tracker.md (box flip)
 - Commit: pending
 - Notes: New validator is standalone — intentionally does NOT replace Part 1's dataclass validator at `.pockethands-patches/v0/openhands/server/mcp_catalog/validator.py`. Module docstring + a TODO-equivalent comment notes a later task will reconcile the two on the server side (most likely surfaces in T-AP2-RC1 or a dedicated Y3 follow-on). Pydantic was not installed system-wide (Homebrew Python 3.14 enforces PEP 668); created project-local `.venv-ralph` and gitignored. Future iters that touch this module should reuse `.venv-ralph/bin/python3` for pytest. Tracker spec required 6 tests; shipped 8 (added category-D-rejects-per_user_resource and unknown-template-var coverage that the security claim depends on).
+
+### iter-006 @ 2026-05-21 11:06 (UTC 2026-05-20 23:06)
+- Task picked: T-AP2-Y3 — Create `catalog/marionette.yaml` (new file). category=C, image=`oh-mcp-marionette:latest`, port-pool 6100-6199, isolation block per PRD §5.
+- Result: success
+- Tests: pass (18 GREEN via `.venv-ralph/bin/pytest test_catalog_files.py test_catalog_schema.py` — no regression on prior 5 YAMLs or the validator; plus 11 spot-check assertions on the new entry's parsed structure)
+- Lint: pass (no-op `true`)
+- Sentinel: pass_with_warnings (runId oopcc4yt520co5o4xqv9zj6v, mode=quick, verdict=pass_with_warnings, 0 critical, 1 medium + 2 low) — gate passes per prompt step 15. Findings logged:
+   #1 (medium) — file ext `.yml` not `.yaml`. All 5 sibling files use `.yml`; validator keys on `Path.stem` so extension is invisible to it. Tracker text was editorial; local convention preserved (reversible — `git mv` later if anyone insists).
+   #2 (low) — healthcheck port `8930` duplicated as a literal. Same shape as ALL 5 sibling YAMLs (compose healthcheck has no $port interpolation). Not a new pattern.
+   #3 (low) — image identity `oh-mcp-marionette` dropped in favor of `built-locally` + `build_from`. Schema rejects `:latest` (SCHEMA.md line 10 + catalog_schema.py:211); follows sentinel/mempalace/dbmcp pattern. T-AP2-MAR1 will populate `pockethands/mcp-catalog/builds/marionette/` (Dockerfile per PRD §9.8 — node:20-slim + `@marionette/mcp` pinned by lockfile).
+- Files changed: pockethands/mcp-catalog/marionette.yml (new, 32 LOC including comments), .ralph/tracker.md (Y3 box flip)
+- Commit: pending
+- Notes: per_user_resource.type = `emulator_avd` (marionette-specific enum from PRD §5 schema; template `AVD_${user_safe_id}_Pixel6API34` verbatim from PRD §4.6). port_allocation.range [6100,6199] disjoint from playwright [6000,6099] and dbmcp [5000,5999]. cleanup_on_optout = hard_delete_immediate (PRD §4.6 — ephemeral, no 7-day archive). resource_limits.max_concurrent_users = 3 (PRD §4.6 — emulators are RAM-heavy). extra_hosts: host.docker.internal:host-gateway so the container can reach Windows-host adb:5037 + windows-bridge:8765 (PRD §9.4 + §9.3). Phase Y now complete (Y1+Y2+Y3 all GREEN); iter-7 enters Phase S — first unchecked is T-AP2-S1.

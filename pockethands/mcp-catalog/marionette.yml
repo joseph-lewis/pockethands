@@ -1,0 +1,32 @@
+name: marionette
+image: built-locally
+build_from: pockethands/mcp-catalog/builds/marionette
+port: 8930
+description: Marionette MCP — Flutter native app testing via per-user Android emulator on the Windows host. One container + dedicated AVD per opt-in user (max 3 concurrent per PRD §4.6).
+extra_hosts:
+  - "host.docker.internal:host-gateway"  # marionette container reaches the Windows host's adb server (port 5037) and the windows-bridge agent (port 8765) via WSL2 mirrored networking — same pattern as obsidian.yml
+healthcheck:
+  # dash-vs-bash fallback (same shape as playwright.yml / mempalace.yml / dbmcp.yml).
+  # /bin/sh in node:20-slim is dash; bash is at /usr/bin/bash.
+  test: ["CMD", "bash", "-c", "(echo > /dev/tcp/127.0.0.1/8930) >/dev/null 2>&1"]
+  interval: 30s
+  timeout: 5s
+  retries: 3
+isolation:
+  category: C
+  per_user_resource:
+    # The per-user AVD on the Windows host is the marionette-distinguishing resource
+    # (PRD §4.6 — one AVD per user prevents AVD lock conflicts). The container
+    # itself is also per-user, but the schema's per_user_resource is single-valued
+    # and emulator_avd is the marionette-specific enum value.
+    type: emulator_avd
+    template: "AVD_${user_safe_id}_Pixel6API34"
+  port_allocation:
+    range: [6100, 6199]
+    persistence: "file:/data/openhands/mcp-ports.json"
+  cleanup_on_optout:
+    # PRD §4.6: container removed, AVD deleted from Windows host, snapshots removed.
+    # No 7-day archive — emulator state is ephemeral.
+    strategy: hard_delete_immediate
+  resource_limits:
+    max_concurrent_users: 3  # PRD §4.6 — emulators are RAM-heavy (~2 GB each)
