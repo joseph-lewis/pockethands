@@ -1,0 +1,193 @@
+// Thin client for the agent-config sync endpoints — Phase D + E of
+// POCKETHANDS_AGENT_PROVISIONING_PLAN.md.
+//
+// Two endpoints, both behind the auth interceptor (JWT-bearer scoped
+// to the active GitHub user, per PRD §3.6):
+//
+//   - POST /api/v1/admin/agent-config/sync
+//       Body: { "repo_path": "/path/to/cloned/repo", "dry_run": false }
+//       Reads .cursor/, .claude/, pockethands/.openhands/microagents/ from
+//       the repo and imports the portable subset into the user's
+//       OpenHands per-user namespace. Dedup by filename. Returns:
+//         {
+//           "synced": { "rules": N, "skills": N, "mcp_servers": N },
+//           "skipped": { "duplicate": N, "non_portable": N },
+//           "errors": [ ... ]
+//         }
+//
+//   - GET /api/v1/admin/agent-config/last-sync-status
+//       Returns the same shape as the last sync's response, plus
+//       timestamp. Used to render the "Last synced: ..." subtitle.
+
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/api/api_client.dart';
+
+@immutable
+class AgentConfigSyncResult {
+  const AgentConfigSyncResult({
+    required this.syncedRules,
+    required this.syncedSkills,
+    required this.syncedMcpServers,
+    required this.skippedDuplicates,
+    required this.skippedNonPortable,
+    required this.errors,
+    this.timestampIso,
+  });
+  final int syncedRules;
+  final int syncedSkills;
+  final int syncedMcpServers;
+  final int skippedDuplicates;
+  final int skippedNonPortable;
+  final List<String> errors;
+  final String? timestampIso;
+
+  bool get hasErrors => errors.isNotEmpty;
+  int get totalSynced => syncedRules + syncedSkills + syncedMcpServers;
+}
+
+sealed class SyncAgentConfigResult {
+  const SyncAgentConfigResult();
+}
+
+class SyncAgentConfigOk extends SyncAgentConfigResult {
+  const SyncAgentConfigOk(this.result);
+  final AgentConfigSyncResult result;
+}
+
+class SyncAgentConfigUnauthorized extends SyncAgentConfigResult {
+  const SyncAgentConfigUnauthorized();
+}
+
+class SyncAgentConfigError extends SyncAgentConfigResult {
+  const SyncAgentConfigError(this.message);
+  final String message;
+}
+
+sealed class LastSyncStatusResult {
+  const LastSyncStatusResult();
+}
+
+class LastSyncStatusOk extends LastSyncStatusResult {
+  const LastSyncStatusOk(this.result);
+  final AgentConfigSyncResult result;
+}
+
+class LastSyncStatusNever extends LastSyncStatusResult {
+  const LastSyncStatusNever();
+}
+
+class LastSyncStatusUnauthorized extends LastSyncStatusResult {
+  const LastSyncStatusUnauthorized();
+}
+
+class LastSyncStatusError extends LastSyncStatusResult {
+  const LastSyncStatusError(this.message);
+  final String message;
+}
+
+class AgentConfigSyncService {
+  AgentConfigSyncService({required Dio dio}) : _dio = dio;
+  final Dio _dio;
+
+  Future<SyncAgentConfigResult> sync({
+    required String baseUrl,
+    required String repoPath,
+    bool dryRun = false,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const SyncAgentConfigError('Server URL is not configured.');
+    }
+    final url = '$normalized/api/v1/admin/agent-config/sync';
+    try {
+      final response = await _dio.post<dynamic>(
+        url,
+        data: <String, Object>{'repo_path': repoPath, 'dry_run': dryRun},
+        cancelToken: cancelToken,
+        options: Options(
+          contentType: 'application/json',
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 30),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) return const SyncAgentConfigUnauthorized();
+      if (code < 200 || code >= 300) {
+        return SyncAgentConfigError('Server replied HTTP $code.');
+      }
+      final body = response.data;
+      if (body is! Map) return const SyncAgentConfigError('Bad response shape.');
+      return SyncAgentConfigOk(_parse(body));
+    } on DioException catch (e) {
+      return SyncAgentConfigError(e.message ?? 'Network error.');
+    }
+  }
+
+  /// Mirrors [McpService.getServers] — GET against the
+  /// `last-sync-status` endpoint, parsing the same shape returned by
+  /// the POST. Returns [LastSyncStatusNever] when the server reports
+  /// 404 (no sync has ever run for this user).
+  Future<LastSyncStatusResult> getLastSyncStatus({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const LastSyncStatusError('Server URL is not configured.');
+    }
+    final url = '$normalized/api/v1/admin/agent-config/last-sync-status';
+    try {
+      final response = await _dio.get<dynamic>(
+        url,
+        cancelToken: cancelToken,
+        options: Options(
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) return const LastSyncStatusUnauthorized();
+      if (code == 404) return const LastSyncStatusNever();
+      if (code < 200 || code >= 300) {
+        return LastSyncStatusError('Server replied HTTP $code.');
+      }
+      final body = response.data;
+      if (body is! Map) return const LastSyncStatusError('Bad response shape.');
+      return LastSyncStatusOk(_parse(body));
+    } on DioException catch (e) {
+      return LastSyncStatusError(e.message ?? 'Network error.');
+    }
+  }
+
+  static AgentConfigSyncResult _parse(Map<dynamic, dynamic> body) {
+    int intOr(Object? v, int fallback) => v is int ? v : fallback;
+    final synced = body['synced'] is Map ? body['synced'] as Map : const {};
+    final skipped = body['skipped'] is Map ? body['skipped'] as Map : const {};
+    final errors = <String>[];
+    final rawErrors = body['errors'];
+    if (rawErrors is List) {
+      for (final e in rawErrors) {
+        if (e is String) errors.add(e);
+      }
+    }
+    return AgentConfigSyncResult(
+      syncedRules: intOr(synced['rules'], 0),
+      syncedSkills: intOr(synced['skills'], 0),
+      syncedMcpServers: intOr(synced['mcp_servers'], 0),
+      skippedDuplicates: intOr(skipped['duplicate'], 0),
+      skippedNonPortable: intOr(skipped['non_portable'], 0),
+      errors: List<String>.unmodifiable(errors),
+      timestampIso: body['timestamp'] is String ? body['timestamp'] as String : null,
+    );
+  }
+}
+
+final agentConfigSyncServiceProvider = Provider<AgentConfigSyncService>((ref) {
+  return AgentConfigSyncService(dio: ref.watch(authenticatedDioProvider));
+});

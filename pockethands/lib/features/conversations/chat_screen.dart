@@ -1,0 +1,2811 @@
+// ChatScreen — message list with REST polling (PRD §4.3, §7.4, tracker M3).
+//
+// What this iteration ships (tracker line: "ChatScreen rendering
+// messages from /conversation/{id}/events/search (poll every 2s while
+// open)"):
+//   - App bar showing the conversation id (renamable UX is later work).
+//   - Message list rendering `kind=message` events as bubbles (user
+//     right, assistant left). Other event kinds (action, observation,
+//     agent_state_change, metrics) are decoded and held in state but
+//     not visually rendered yet — see the next tracker lines for
+//     markdown / composer / status pill.
+//   - Polling: every 2s (overridable via [chatEventsPollIntervalProvider])
+//     the screen fires `GET /api/v1/conversation/{id}/events/search`
+//     with a `timestamp__gte` cursor that advances after each batch.
+//   - Loading / empty / error / unauthorized placeholders so the user
+//     never sees a half-broken list. Matches the placeholder model
+//     used by ProjectDetailScreen for consistency.
+//   - Pull-to-refresh forces an immediate re-poll from the current
+//     cursor.
+//
+// Deliberate scope cuts (NOT in this task — explicit per tracker
+// order):
+//   - Markdown rendering, code blocks: done in a sibling tracker
+//     line — see [MessageBubble] in `message_bubble.dart`. Syntax
+//     highlighting (flutter_highlight per PRD §6.1) is not in
+//     scope for that line either and stays deferred until a future
+//     tracker item asks for it.
+//   - Composer (text field, send button): M4 ("Composer with plain
+//     text send + /send-message").
+//   - Status pill wired to `agent_state_change`: M4 ("Status pills
+//     wired to agent_state_change events").
+//   - Tool-call / observation blocks: M4-ish, listed as part of the
+//     basic message UI / status pill work.
+//   - Model badge → switch_profile bottom sheet: M5.
+//   - Pause/Resume / overflow menu / export: M5+.
+//
+// Polling lifecycle:
+//   - The state notifier registered via `chatEventsControllerProvider`
+//     is family-keyed by conversation id and `autoDispose`. Riverpod
+//     calls `dispose` when the ChatScreen is popped, which cancels
+//     the in-flight Dio call and the next-tick Timer. This is the
+//     "while open" half of the tracker line — no polling once you
+//     leave the screen.
+
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/server/server_config.dart';
+import '../../services/clipboard_image_service.dart';
+import '../../services/file_attachment_service.dart';
+import '../../services/image_attachment_service.dart';
+import '../../services/push_notification_service.dart';
+import 'mic_button_controller.dart';
+import '../settings/rules/rules_project_screen.dart';
+import '../share_intake/share_intake_screen.dart';
+import 'at_autocomplete_controller.dart';
+import 'event.dart';
+import 'events_service.dart';
+import 'file_upload_service.dart';
+import 'message_bubble.dart';
+import 'model_badge.dart';
+import 'pending_messages_service.dart';
+import 'sandbox_actions_service.dart';
+import 'sandbox_fs_service.dart';
+import 'send_message_service.dart';
+import 'status_pill.dart';
+
+/// PRD §4.4: "max 10 queued per conversation". Surfaced as a const so
+/// the composer can pre-emptively disable enqueue once we've already
+/// got 10 unconfirmed pendings on screen — the server would 429
+/// anyway, but the local cap avoids a wasted round-trip and gives the
+/// user immediate feedback ("queue full").
+const int kPendingMessagesLimit = 10;
+
+/// Family-keyed controller. The key is the conversation id; one
+/// controller per open chat. `autoDispose` is what stops the poll
+/// when the user navigates away from this screen.
+final chatEventsControllerProvider = AutoDisposeStateNotifierProvider.family<
+    ChatEventsController, ChatEventsState, String>((ref, conversationId) {
+  return ChatEventsController(
+    ref: ref,
+    conversationId: conversationId,
+  );
+});
+
+class ChatEventsController extends StateNotifier<ChatEventsState> {
+  ChatEventsController({
+    required Ref ref,
+    required this.conversationId,
+  })  : _ref = ref,
+        super(const ChatEventsState(events: <ConversationEvent>[])) {
+    // Kick off the first poll immediately — don't make the user wait
+    // 2s to see the backlog. Subsequent polls are scheduled by
+    // [_scheduleNext].
+    _pollOnce();
+  }
+
+  final Ref _ref;
+  final String conversationId;
+
+  CancelToken? _inflight;
+  Timer? _scheduled;
+  bool _disposed = false;
+
+  /// Monotonic counter for optimistic-message ids — every add gets a
+  /// unique `optimistic-N` so the value-equality check against
+  /// server-issued event ids can never collide.
+  int _optimisticSeq = 0;
+
+  /// Monotonic counter for pending (queued) message ids. Disjoint
+  /// from [_optimisticSeq] so a stray dedup never crosses streams.
+  int _pendingSeq = 0;
+
+  /// Insert an optimistic user message bubble into the state and
+  /// return its synthesized id so the composer can later remove it
+  /// if the POST fails (tracker line "Optimistic UI: user bubble
+  /// appears instantly, then reconciles with the server event").
+  ///
+  /// The bubble is added to a separate `optimistic` queue so the
+  /// polled `lastCursor` is never moved by a local-clock timestamp.
+  /// The next successful events poll calls [_reconcileOptimistic]
+  /// which drops any optimistic row whose trimmed text matches a
+  /// real server `kind=message` / `role=user` event.
+  String addOptimisticUserMessage(
+    String text, {
+    List<String> imageUrls = const <String>[],
+  }) {
+    final id = 'optimistic-$conversationId-${_optimisticSeq++}';
+    final event = ConversationEvent.optimisticUserMessage(
+      id: id,
+      text: text,
+      imageUrls: imageUrls,
+      timestamp: DateTime.now(),
+    );
+    state = state.copyWith(
+      optimistic: <ConversationEvent>[...state.optimistic, event],
+    );
+    return id;
+  }
+
+  /// Insert a pending (queued-via-`/pending-messages`) user message
+  /// into the state and return its synthesized id (PRD §4.4 +
+  /// tracker line "Pending-messages queue UI"). The bubble renders
+  /// in the PendingMessagesBar above the composer until either:
+  ///   - the server echoes the matching `kind=message` /
+  ///     `role=user` event in a poll batch (then it's reconciled
+  ///     into the regular message list), or
+  ///   - the user taps the × button on the chip and we call
+  ///     [removePending] to drop it from the local view.
+  ///
+  /// Pending rows are tagged `isOptimistic=true` so they share the
+  /// faded-bubble visual treatment with the in-flight optimistic
+  /// row — to the user they are both "this has not yet been seen
+  /// in the agent's transcript".
+  String addPendingMessage(String text) {
+    final id = 'pending-$conversationId-${_pendingSeq++}';
+    final event = ConversationEvent.optimisticUserMessage(
+      id: id,
+      text: text,
+      timestamp: DateTime.now(),
+    );
+    state = state.copyWith(
+      pending: <ConversationEvent>[...state.pending, event],
+    );
+    return id;
+  }
+
+  /// Remove a previously-added pending message by its synthesized
+  /// id. Used by the composer (on enqueue failure) and by the user
+  /// tapping the × on a queued chip.
+  ///
+  /// NOTE: PRD §4.4 documents only POST for the pending-messages
+  /// endpoint — there is no documented DELETE. Tapping × removes
+  /// the chip from local state but the server may still deliver
+  /// the message when the agent next idles. A future tracker line
+  /// can wire a real DELETE once the server exposes one. We
+  /// surface this caveat in the UI via the chip's tooltip.
+  void removePending(String pendingId) {
+    final current = state.pending;
+    if (current.isEmpty) return;
+    final filtered = <ConversationEvent>[
+      for (final e in current)
+        if (e.id != pendingId) e,
+    ];
+    if (filtered.length == current.length) return;
+    state = state.copyWith(pending: filtered);
+  }
+
+  /// Remove a previously-added optimistic message by its synthesized
+  /// id. Used by the composer when the POST fails so the failed
+  /// bubble doesn't linger in the chat.
+  void removeOptimistic(String optimisticId) {
+    final current = state.optimistic;
+    if (current.isEmpty) return;
+    final filtered = <ConversationEvent>[
+      for (final e in current)
+        if (e.id != optimisticId) e,
+    ];
+    if (filtered.length == current.length) return;
+    state = state.copyWith(optimistic: filtered);
+  }
+
+  /// Build a multiset (bag) of trimmed server user-message texts
+  /// from a merged event list. Used to reconcile both the optimistic
+  /// (in-flight `/send-message`) and pending (queued via
+  /// `/pending-messages`) bubbles against the canonical transcript.
+  /// The bag is consumed in-place by [_reconcileAgainstBag] so two
+  /// callers can drain a single bag jointly — if a user typed the
+  /// same text twice (once queued, once sent) only one server echo
+  /// will arrive, so we must NOT clear both placeholders.
+  static Map<String, int> _userMessageBag(
+    List<ConversationEvent> serverEvents,
+  ) {
+    final bag = <String, int>{};
+    for (final e in serverEvents) {
+      if (e.isOptimistic) continue;
+      if (e.kind != ConversationEventKind.message) continue;
+      if (e.role != MessageRole.user) continue;
+      final t = e.text?.trim();
+      if (t == null || t.isEmpty) continue;
+      bag[t] = (bag[t] ?? 0) + 1;
+    }
+    return bag;
+  }
+
+  /// Drop any [rows] whose trimmed text has a positive count in
+  /// [bag], decrementing the bag entry in-place. Sending the same
+  /// text twice produces two placeholder rows and they reconcile
+  /// against two server rows one-for-one, not greedily.
+  static List<ConversationEvent> _reconcileAgainstBag(
+    List<ConversationEvent> rows,
+    Map<String, int> bag,
+  ) {
+    if (rows.isEmpty) return rows;
+    final survivors = <ConversationEvent>[];
+    for (final r in rows) {
+      final t = r.text?.trim() ?? '';
+      final count = bag[t] ?? 0;
+      if (count > 0) {
+        bag[t] = count - 1;
+        continue; // server has echoed it — drop the placeholder.
+      }
+      survivors.add(r);
+    }
+    return survivors;
+  }
+
+  /// Public hook for pull-to-refresh — fires an immediate poll without
+  /// disturbing the 2s cadence. Returns the future so the
+  /// [RefreshIndicator] knows when to drop its spinner.
+  Future<void> refresh() async {
+    _scheduled?.cancel();
+    _scheduled = null;
+    _inflight?.cancel();
+    await _pollOnce();
+  }
+
+  Future<void> _pollOnce() async {
+    if (_disposed) return;
+    final cancel = CancelToken();
+    _inflight = cancel;
+    final service = _ref.read(eventsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.fetch(
+      baseUrl: baseUrl,
+      conversationId: conversationId,
+      sinceTimestamp: state.lastCursor,
+      cancelToken: cancel,
+    );
+    if (_disposed) return;
+    _apply(result);
+    _scheduleNext();
+  }
+
+  void _apply(EventsResult result) {
+    switch (result) {
+      case EventsUnauthorized():
+        state = state.copyWith(
+          unauthorized: true,
+          bootstrapping: false,
+          lastResult: result,
+          clearError: true,
+        );
+      case EventsError(:final message):
+        state = state.copyWith(
+          bootstrapping: false,
+          lastResult: result,
+          lastError: message,
+        );
+      case EventsOk(:final items):
+        final merged = _mergeEvents(state.events, items);
+        DateTime? cursor = state.lastCursor;
+        AgentStatus status = state.agentStatus;
+        for (final e in items) {
+          final t = e.timestamp;
+          if (t != null && (cursor == null || t.isAfter(cursor))) {
+            cursor = t;
+          }
+          // Walk the batch in arrival (chronological) order; the
+          // last `agent_state_change` event wins. PRD §4.3 lists
+          // `agent_state_change` as the canonical pill source.
+          if (e.kind == ConversationEventKind.agentStateChange) {
+            status = agentStatusFromRaw(e.agentState);
+          }
+        }
+        // Reconcile pending optimistic bubbles: drop any whose text
+        // is now echoed by a real server user-message event. Done
+        // against the freshly-merged event list (not just `items`)
+        // so a reconciliation that depends on an earlier batch still
+        // resolves on the next poll.
+        //
+        // The bag of server user-message texts is consumed jointly
+        // by [optimistic] (in-flight `/send-message`) AND [pending]
+        // (queued via `/pending-messages`) — if the same text was
+        // both queued and (later) sent, only one server echo will
+        // arrive, so we drain the bag in a single pass to avoid
+        // double-clearing.
+        final bag = _userMessageBag(merged);
+        final reconciledOptimistic =
+            _reconcileAgainstBag(state.optimistic, bag);
+        final reconciledPending = _reconcileAgainstBag(state.pending, bag);
+        state = state.copyWith(
+          events: merged,
+          optimistic: reconciledOptimistic,
+          pending: reconciledPending,
+          lastCursor: cursor,
+          bootstrapping: false,
+          lastResult: result,
+          agentStatus: status,
+          clearError: true,
+        );
+    }
+  }
+
+  /// Merge a freshly-polled batch into the existing event list:
+  ///   - De-duplicate by event id (a poll firing right on the second
+  ///     boundary can briefly see the same row twice).
+  ///   - Preserve chronological order — incoming batch is appended
+  ///     in arrival order; since we request `sort_order=TIMESTAMP`
+  ///     the server returns them sorted, so a flat append is correct.
+  static List<ConversationEvent> _mergeEvents(
+    List<ConversationEvent> existing,
+    List<ConversationEvent> incoming,
+  ) {
+    if (incoming.isEmpty) return existing;
+    final seen = <String>{for (final e in existing) e.id};
+    final merged = List<ConversationEvent>.of(existing);
+    for (final e in incoming) {
+      if (seen.add(e.id)) {
+        merged.add(e);
+      }
+    }
+    return merged;
+  }
+
+  void _scheduleNext() {
+    if (_disposed) return;
+    if (state.unauthorized) return; // No point polling — auth is gone.
+    final interval = _ref.read(chatEventsPollIntervalProvider);
+    _scheduled?.cancel();
+    _scheduled = Timer(interval, _pollOnce);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _scheduled?.cancel();
+    _scheduled = null;
+    _inflight?.cancel();
+    _inflight = null;
+    super.dispose();
+  }
+}
+
+class ChatScreen extends ConsumerStatefulWidget {
+  const ChatScreen({super.key, required this.conversationId});
+
+  /// Conversation UUID — passed in via the route path parameter.
+  final String conversationId;
+
+  /// Route registered in `app.dart`. The `:id` segment is captured
+  /// via `state.pathParameters['id']`.
+  static const String routePath = '/conversations/:id';
+  static const String routeName = 'chat';
+
+  @override
+  ConsumerState<ChatScreen> createState() => _ChatScreenState();
+}
+
+class _ChatScreenState extends ConsumerState<ChatScreen> {
+  // Captured at first `didChangeDependencies` (when an `InheritedWidget`
+  // lookup is still valid) and reused in `dispose` (when it is not).
+  // Riverpod's `ConsumerStatefulElement` invalidates its `ref` before
+  // `State.dispose` runs, so we keep a direct container handle here
+  // to clear the foregrounded marker on teardown.
+  ProviderContainer? _container;
+
+  @override
+  void initState() {
+    super.initState();
+    // PRD §9: when a push notification fires for a chat the user
+    // is already viewing, suppress it. We publish the currently-
+    // foregrounded conversation id on a post-frame callback so
+    // the provider mutation doesn't happen inside `initState`
+    // (Riverpod forbids that — modifying a provider mid-build
+    // throws). The post-frame callback fires once the first
+    // build settles, which is in-time for any push that arrives
+    // after the screen is visible. See [PushNotificationListener].
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref
+          .read(foregroundedConversationIdProvider.notifier)
+          .state = widget.conversationId;
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Cache the container while the widget is still mounted so
+    // `dispose` can read from it without going through `ref`.
+    _container = ProviderScope.containerOf(context, listen: false);
+  }
+
+  @override
+  void dispose() {
+    // Clear the foregrounded pointer ONLY if it's still pointing
+    // at us — a fast push-routed nav (Chat A → Chat B) may have
+    // overwritten it in the meantime, and we don't want to clear
+    // someone else's marker.
+    final container = _container;
+    if (container != null) {
+      final notifier = container.read(
+        foregroundedConversationIdProvider.notifier,
+      );
+      if (notifier.state == widget.conversationId) {
+        notifier.state = null;
+      }
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final conversationId = widget.conversationId;
+    final s = ref.watch(chatEventsControllerProvider(conversationId));
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          'Chat $conversationId',
+          overflow: TextOverflow.ellipsis,
+        ),
+        // PRD §7.4: app-bar model badge — tap → bottom sheet of
+        // saved profiles → `switch_profile`. Hidden when the
+        // session is unauthorized (no point letting the user try
+        // to swap a model with a dead JWT). The overflow menu
+        // (Pause / Resume sandbox per PRD §4.5 + §7.4) follows
+        // the same rule — no point letting the user fire actions
+        // that will 401 immediately.
+        actions: [
+          if (!s.unauthorized)
+            ModelBadge(conversationId: conversationId),
+          if (!s.unauthorized)
+            ChatOverflowMenu(conversationId: conversationId),
+        ],
+      ),
+      // Stacked column: message list (scrollable) on top, sticky
+      // composer at the bottom. We don't show the composer when the
+      // session is unauthorized — sending while signed-out would just
+      // 401 again and the user is about to be bounced to /onboarding.
+      body: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            // Status pill — thin strip directly under the app bar
+            // showing the agent's current state (PRD §7.4 "Status
+            // strip"). Driven by the latest `agent_state_change`
+            // event in the polled stream; collapses to zero height
+            // when idle so a quiet chat doesn't carry a banner.
+            StatusPill(
+              key: const ValueKey('chat-status-pill'),
+              status: s.agentStatus,
+            ),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: () => ref
+                    .read(chatEventsControllerProvider(conversationId).notifier)
+                    .refresh(),
+                child: _body(context, s),
+              ),
+            ),
+            // Pending-messages bar (PRD §4.4 + §7.4 — tracker line
+            // "Pending-messages queue UI"). Renders the queued ghost
+            // bubbles + "N queued — agent is busy" header directly
+            // above the composer. Hidden when the queue is empty so
+            // the composer sits flush against the message list.
+            if (!s.unauthorized && s.pending.isNotEmpty)
+              PendingMessagesBar(
+                key: const ValueKey('chat-pending-bar'),
+                conversationId: conversationId,
+              ),
+            if (!s.unauthorized)
+              Composer(conversationId: conversationId),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _body(BuildContext context, ChatEventsState s) {
+    if (s.unauthorized) return const _ChatUnauthorized();
+    if (s.bootstrapping) return const _ChatLoading();
+    // Combine server events (already-confirmed) with any still-pending
+    // optimistic user bubbles (PRD §7.4 tracker "Optimistic UI") —
+    // optimistic rows render after the server rows so the user sees
+    // their just-sent message at the bottom of the list, just like
+    // a real one.
+    final messages = <ConversationEvent>[
+      for (final e in s.events)
+        if (e.isRenderableMessage) e,
+      for (final e in s.optimistic)
+        if (e.isRenderableMessage) e,
+    ];
+    if (messages.isEmpty) {
+      // If there are zero events at all AND we had an error, surface
+      // the error. If we just have an empty backlog, show the "no
+      // messages yet" placeholder so the user knows polling is live.
+      if (s.events.isEmpty && s.lastError != null) {
+        return _ChatError(message: s.lastError!);
+      }
+      return const _ChatEmpty();
+    }
+    return _MessageList(messages: messages);
+  }
+}
+
+// =====================================================================
+//                           COMPOSER
+// =====================================================================
+//
+// Tracker line: "Composer with plain text send + /send-message".
+//
+// This is the minimal version of the composer per PRD §7.4:
+//   - Multi-line text field (1–5 lines, then internal scroll).
+//   - "Send" icon button on the right that POSTs to
+//     `/api/v1/app-conversations/{id}/send-message` (PRD §4.2) via
+//     [SendMessageService].
+//   - Disabled when the field is empty or a send is in flight.
+//   - Surfaces 401 / 429 / network errors as a non-blocking SnackBar.
+//     401 also tears down the active account via the existing auth
+//     interceptor (so the router redirect kicks the user back to
+//     onboarding) — we don't double-handle it here.
+//   - After a successful send, the field clears and the message
+//     appears in the chat the next time the events poll completes
+//     (PRD §4.3 — typically within 2s). The composer also triggers
+//     an immediate `refresh()` on the events controller so the user
+//     doesn't have to wait for the next scheduled tick.
+//
+// Composer behaviour (live as of M5 "Pending-messages queue UI"):
+//   - Routes to `/send-message` (PRD §4.2) when the agent is idle /
+//     awaiting input / paused / error / unknown.
+//   - Routes to `/conversations/{id}/pending-messages` (PRD §4.4)
+//     when the agent's status is `running`. Adds a ghost chip to
+//     the PendingMessagesBar above the composer; the chip is
+//     reconciled against the canonical user-message event once the
+//     server drains it to the agent and our events poll picks it up.
+//   - Locally enforces the PRD §4.4 "max 10 queued" cap so the user
+//     gets an immediate "queue full" message instead of round-
+//     tripping a 429.
+//
+// Deliberate scope cuts (explicit per future tracker lines — DO NOT
+// add these here without a corresponding tracker item):
+//   - Server-side cancel of a queued message: PRD §4.4 documents
+//     POST only; tapping × is a client-side display remove.
+//   - Mic button: M7.
+//   - + button (attach image / file / `@file`): M7.
+
+/// Unified outcome wrapper so the Composer widget doesn't have to
+/// fork on which underlying service ran. The widget only cares
+/// "did this succeed enough to clear the field?".
+sealed class SendOutcome {
+  const SendOutcome();
+  const factory SendOutcome.queueFull() = _SendOutcomeQueueFull;
+
+  /// True when the action succeeded — the composer field is cleared.
+  bool get cleared;
+
+  static SendOutcome fromImmediate(SendMessageResult r) {
+    return _SendOutcomeImmediate(r);
+  }
+
+  static SendOutcome fromEnqueue(EnqueuePendingMessageResult r) {
+    return _SendOutcomeEnqueue(r);
+  }
+}
+
+class _SendOutcomeImmediate extends SendOutcome {
+  const _SendOutcomeImmediate(this.result);
+  final SendMessageResult result;
+  @override
+  bool get cleared => result is SendMessageOk;
+}
+
+class _SendOutcomeEnqueue extends SendOutcome {
+  const _SendOutcomeEnqueue(this.result);
+  final EnqueuePendingMessageResult result;
+  @override
+  bool get cleared => result is EnqueuePendingMessageOk;
+}
+
+class _SendOutcomeQueueFull extends SendOutcome {
+  const _SendOutcomeQueueFull();
+  @override
+  bool get cleared => false;
+}
+
+/// Family-keyed controller for the composer. Holds the text field's
+/// current value, the in-flight `isSending` flag, and any transient
+/// error. Family-keyed by conversation id so two open chats don't
+/// share state (currently we only ever show one at a time, but the
+/// family keeps `autoDispose` semantics consistent with the events
+/// controller).
+final composerControllerProvider = AutoDisposeStateNotifierProvider.family<
+    ComposerController, ComposerState, String>((ref, conversationId) {
+  return ComposerController(ref: ref, conversationId: conversationId);
+});
+
+class ComposerController extends StateNotifier<ComposerState> {
+  ComposerController({
+    required Ref ref,
+    required this.conversationId,
+  })  : _ref = ref,
+        super(const ComposerState());
+
+  final Ref _ref;
+  final String conversationId;
+
+  CancelToken? _inflight;
+  bool _disposed = false;
+
+  /// Update the in-progress text. Called from the text field's
+  /// `onChanged` so the send button's enabled state stays in sync.
+  void updateText(String text) {
+    if (state.text == text) return;
+    state = state.copyWith(text: text);
+  }
+
+  /// Append [transcribed] to the existing composer text without
+  /// replacing it (PRD §7.8 "Voice input — cancel-on-swipe (M7)":
+  /// "Release in the original spot → recording ends, speech_to_text
+  /// transcribes, text is **appended** to the existing composer
+  /// text (not replaced) so you can dictate additions"). Inserts a
+  /// single space between the existing tail and the new fragment
+  /// when both sides are non-empty so consecutive dictations don't
+  /// collide. Caller is responsible for syncing the [TextEditingController]
+  /// (the composer widget reads the returned text via Riverpod and
+  /// rewrites the field's value with the cursor placed at the
+  /// end). Returns the new composed text so widget code can mirror
+  /// it into the [TextEditingController] in one shot.
+  String appendTranscription(String transcribed) {
+    if (_disposed) return state.text;
+    final fragment = transcribed.trim();
+    if (fragment.isEmpty) return state.text;
+    final existing = state.text;
+    final composed = existing.isEmpty
+        ? fragment
+        : (existing.endsWith(' ') ? '$existing$fragment' : '$existing $fragment');
+    state = state.copyWith(text: composed);
+    return composed;
+  }
+
+  /// Add a picked image to the composer's attachment list. Wired
+  /// from the + bottom sheet's "Photo from camera" / "Photo from
+  /// library" actions (PRD §7.4, tracker line "+ button → image
+  /// picker → image inline in chat (uses `ImageContent` part)").
+  /// Caller resolves the bytes via [ImageAttachmentService]; this
+  /// method just commits them to local state. The composer's image
+  /// preview row picks them up on the next rebuild.
+  void addAttachment(PickedAttachment attachment) {
+    if (_disposed) return;
+    state = state.copyWith(
+      attachments: <PickedAttachment>[...state.attachments, attachment],
+    );
+  }
+
+  /// Remove a previously-attached image by reference. Called from
+  /// the × button on each preview thumbnail. No-op when the
+  /// attachment is no longer present (defensive — the user could
+  /// double-tap the × on a slow build).
+  void removeAttachment(PickedAttachment attachment) {
+    if (_disposed) return;
+    final current = state.attachments;
+    if (current.isEmpty) return;
+    final filtered = <PickedAttachment>[
+      for (final a in current)
+        if (!identical(a, attachment)) a,
+    ];
+    if (filtered.length == current.length) return;
+    state = state.copyWith(attachments: filtered);
+  }
+
+  /// Pick a file via the system file picker, upload its bytes into
+  /// the conversation's sandbox, and stage the returned path as a
+  /// chip in the composer (PRD §7.4 + tracker line "+ button →
+  /// file picker → file uploaded to sandbox + path inserted as
+  /// chip"). Surfaces the entire flow as a single state-machine
+  /// step so the widget can show a spinner over the + button while
+  /// the upload is in flight.
+  ///
+  /// Returns the resulting [FileUploadResult] (or null when the
+  /// picker was cancelled / the controller was disposed mid-flight)
+  /// so widget tests can drive the failure paths deterministically.
+  /// No-op when an upload is already in flight (the + button is
+  /// disabled in that case, but we guard defensively).
+  Future<FileUploadResult?> pickAndUploadFile() async {
+    if (_disposed) return null;
+    if (state.isUploadingFile) return null;
+    final picker = _ref.read(fileAttachmentServiceProvider);
+    PickedFile? picked;
+    try {
+      picked = await picker.pickFile();
+    } on FileAttachmentException catch (e) {
+      if (_disposed) return null;
+      state = state.copyWith(lastError: e.message);
+      return null;
+    }
+    if (_disposed) return null;
+    if (picked == null) return null; // user cancelled
+    state = state.copyWith(isUploadingFile: true, clearError: true);
+
+    final cancel = CancelToken();
+    _inflight = cancel;
+    final service = _ref.read(fileUploadServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.upload(
+      baseUrl: baseUrl,
+      conversationId: conversationId,
+      file: picked,
+      cancelToken: cancel,
+    );
+    if (_disposed) return result;
+    _inflight = null;
+    switch (result) {
+      case FileUploadOk(:final sandboxPath, :final name):
+        state = state.copyWith(
+          isUploadingFile: false,
+          files: <UploadedFile>[
+            ...state.files,
+            UploadedFile(
+              sandboxPath: sandboxPath,
+              name: name,
+              sizeBytes: picked.sizeBytes,
+            ),
+          ],
+        );
+      case FileUploadUnauthorized():
+        state = state.copyWith(
+          isUploadingFile: false,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case FileUploadTooLarge(:final message):
+        state = state.copyWith(isUploadingFile: false, lastError: message);
+      case FileUploadNotSupported(:final message):
+        state = state.copyWith(isUploadingFile: false, lastError: message);
+      case FileUploadError(:final message):
+        state = state.copyWith(isUploadingFile: false, lastError: message);
+    }
+    return result;
+  }
+
+  /// Remove a previously-uploaded file chip by reference. Called
+  /// from the × on each chip. The bytes already live in the sandbox
+  /// — this is a client-side display remove only (mirrors the
+  /// pending-messages × behaviour). The agent never sees the path
+  /// once it's removed before send.
+  void removeUploadedFile(UploadedFile file) {
+    if (_disposed) return;
+    final current = state.files;
+    if (current.isEmpty) return;
+    final filtered = <UploadedFile>[
+      for (final f in current)
+        if (!identical(f, file)) f,
+    ];
+    if (filtered.length == current.length) return;
+    state = state.copyWith(files: filtered);
+  }
+
+  /// POST the current text. Routes to one of two endpoints depending
+  /// on the agent's current state (PRD §7.4: "if agent is idle, sends
+  /// immediately; if agent is running, queues to pending-messages"):
+  ///
+  ///   - [AgentStatus.running] → `POST /conversations/{id}/pending-messages`
+  ///     (PRD §4.4). Drops a `pending` ghost bubble into the
+  ///     PendingMessagesBar above the composer until the server
+  ///     echoes the message in the events transcript.
+  ///   - Everything else (idle / awaiting input / paused / error)
+  ///     → `POST /app-conversations/{id}/send-message` (PRD §4.2)
+  ///     with an optimistic bubble in the main list.
+  ///
+  /// Returns the underlying `SendMessageResult` for the immediate-
+  /// send path or `null` for the enqueue path so the widget can
+  /// keep using a single "did this succeed?" check (the field is
+  /// cleared in both success paths regardless).
+  ///
+  /// No-op when the field is empty or a previous send is still in
+  /// flight. Also no-op (with a typed error) when the agent is busy
+  /// AND we already have [kPendingMessagesLimit] pendings on screen
+  /// — the server would 429 anyway and the local cap gives the user
+  /// immediate feedback.
+  Future<SendOutcome?> send() async {
+    if (_disposed) return null;
+    final trimmed = state.text.trim();
+    final attachments = state.attachments;
+    final files = state.files;
+    // Allow attachment-only or file-only sends (PRD §4.2 — `content`
+    // may be an image-only array; file paths are inlined as chips
+    // in the text part). We still bail if everything is empty.
+    if (trimmed.isEmpty && attachments.isEmpty && files.isEmpty) return null;
+    if (state.isSending) return null;
+    if (state.isUploadingFile) return null;
+
+    // Compose the outgoing text by prepending one `📎 <path>` line
+    // per uploaded file (PRD §7.4 + tracker line "+ button → file
+    // picker → file uploaded to sandbox + path inserted as chip" —
+    // the chip is the composer's preview AND a literal text token
+    // in the message body so the agent's transcript records which
+    // file the user attached). The order is: file chips first,
+    // then a blank line, then the user's typed text. When no text
+    // was typed, the file-chip lines stand alone.
+    final outgoingText = composeOutgoingTextWithFiles(trimmed, files);
+
+    final chatNotifier =
+        _ref.read(chatEventsControllerProvider(conversationId).notifier);
+    final chatState =
+        _ref.read(chatEventsControllerProvider(conversationId));
+
+    // Route decision: agent busy → queue via pending-messages. Any
+    // other state (idle / awaiting input / paused / error / unknown)
+    // goes through the regular send-message path. We deliberately
+    // use the LIVE `AgentStatus` value from ChatEventsState so a
+    // status_change event that lands between polls is honoured.
+    //
+    // Exception: if the user has attached one or more images we
+    // always go through /send-message — the pending-messages
+    // endpoint (PRD §4.4) is documented as text-only and the
+    // server's `ImageContent` plumbing lives on the send-message
+    // route. File chips (sandbox paths) are pure text and CAN go
+    // through pending-messages; we don't change routing for them.
+    // The + button is disabled while the agent is running (see
+    // Composer widget below) so we don't expect to hit the
+    // "attachments + busy" combination from real users; this guard
+    // is a defensive fall-through.
+    final isBusy = chatState.agentStatus == AgentStatus.running;
+    if (isBusy && attachments.isEmpty) {
+      return _enqueuePending(outgoingText, chatNotifier, chatState);
+    }
+    return _sendImmediate(outgoingText, attachments, chatNotifier);
+  }
+
+  /// Immediate-send path. Same behaviour the composer has always
+  /// had — POST `/send-message` with an optimistic bubble. The
+  /// [attachments] list is forwarded verbatim and rendered into the
+  /// optimistic bubble so the user sees their attached image(s)
+  /// before the server echoes the canonical message event.
+  Future<SendOutcome?> _sendImmediate(
+    String trimmed,
+    List<PickedAttachment> attachments,
+    ChatEventsController chatNotifier,
+  ) async {
+    final cancel = CancelToken();
+    _inflight = cancel;
+    state = state.copyWith(isSending: true, clearError: true);
+
+    // Insert the optimistic bubble BEFORE awaiting the POST so it
+    // renders on the very next frame — "appears instantly" half of
+    // the optimistic-UI tracker line. Carries the same data URLs we
+    // are about to send so the bubble shows the picked image
+    // immediately.
+    final optimisticId = chatNotifier.addOptimisticUserMessage(
+      trimmed,
+      imageUrls: <String>[
+        for (final a in attachments) a.toDataUrl(),
+      ],
+    );
+
+    final service = _ref.read(sendMessageServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.send(
+      baseUrl: baseUrl,
+      conversationId: conversationId,
+      text: trimmed,
+      attachments: attachments,
+      cancelToken: cancel,
+    );
+
+    if (_disposed) return SendOutcome.fromImmediate(result);
+    _inflight = null;
+
+    switch (result) {
+      case SendMessageOk():
+        state = const ComposerState();
+        // Trigger an immediate poll so the just-sent message and the
+        // agent's first reply appear without waiting for the next
+        // scheduled tick. The optimistic bubble will be reconciled
+        // against the server event by [ChatEventsController._apply].
+        unawaited(chatNotifier.refresh());
+      case SendMessageUnauthorized():
+        chatNotifier.removeOptimistic(optimisticId);
+        state = state.copyWith(
+          isSending: false,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case SendMessageBusy(:final message):
+        chatNotifier.removeOptimistic(optimisticId);
+        state = state.copyWith(isSending: false, lastError: message);
+      case SendMessageError(:final message):
+        chatNotifier.removeOptimistic(optimisticId);
+        state = state.copyWith(isSending: false, lastError: message);
+    }
+    return SendOutcome.fromImmediate(result);
+  }
+
+  /// Pending-queue path. POST `/conversations/{id}/pending-messages`
+  /// (PRD §4.4) — used when the agent is mid-turn. Adds a pending
+  /// ghost bubble to the PendingMessagesBar; on success the
+  /// composer clears the field exactly like a regular send (the
+  /// user has expressed intent; the message will land on the
+  /// agent's queue server-side).
+  Future<SendOutcome?> _enqueuePending(
+    String trimmed,
+    ChatEventsController chatNotifier,
+    ChatEventsState chatState,
+  ) async {
+    // Local cap: PRD §4.4 says the server holds at most 10 queued
+    // messages. We track local pendings (the ones we've added since
+    // the chat opened, not yet reconciled). If we already have the
+    // limit on screen, refuse the enqueue with a clean error — the
+    // server would 429 us anyway.
+    if (chatState.pending.length >= kPendingMessagesLimit) {
+      state = state.copyWith(
+        lastError:
+            'Queue is full ($kPendingMessagesLimit pending). '
+            'Wait for the agent to catch up.',
+      );
+      return const SendOutcome.queueFull();
+    }
+
+    final cancel = CancelToken();
+    _inflight = cancel;
+    state = state.copyWith(isSending: true, clearError: true);
+
+    // Drop the ghost bubble into the pending bar BEFORE awaiting
+    // the POST so the user sees their queued message immediately.
+    final pendingId = chatNotifier.addPendingMessage(trimmed);
+
+    final service = _ref.read(pendingMessagesServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.enqueue(
+      baseUrl: baseUrl,
+      conversationId: conversationId,
+      text: trimmed,
+      cancelToken: cancel,
+    );
+
+    if (_disposed) return SendOutcome.fromEnqueue(result);
+    _inflight = null;
+
+    switch (result) {
+      case EnqueuePendingMessageOk():
+        // Keep the pending ghost bubble — it will be reconciled
+        // out by the next events poll once the server hands the
+        // message to the agent and the user-message event lands.
+        state = const ComposerState();
+        // Trigger an immediate poll so the chip drops as soon as
+        // the server echoes the queued message (rather than after
+        // the next scheduled tick). Same pattern the /send-message
+        // path uses for its optimistic bubble.
+        unawaited(chatNotifier.refresh());
+      case EnqueuePendingMessageUnauthorized():
+        chatNotifier.removePending(pendingId);
+        state = state.copyWith(
+          isSending: false,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case EnqueuePendingMessageFull(:final message):
+        chatNotifier.removePending(pendingId);
+        state = state.copyWith(isSending: false, lastError: message);
+      case EnqueuePendingMessageError(:final message):
+        chatNotifier.removePending(pendingId);
+        state = state.copyWith(isSending: false, lastError: message);
+    }
+    return SendOutcome.fromEnqueue(result);
+  }
+
+  /// Clear the last error after the UI has surfaced it. Lets us hide
+  /// the SnackBar without re-shaping the state on the next keystroke.
+  void clearError() {
+    if (state.lastError == null) return;
+    state = state.copyWith(clearError: true);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _inflight?.cancel();
+    _inflight = null;
+    super.dispose();
+  }
+}
+
+/// A file the user picked + uploaded into the sandbox via the +
+/// bottom sheet (PRD §7.4 + tracker line "+ button → file picker
+/// → file uploaded to sandbox + path inserted as chip").
+/// Immutable value type — once the upload completes we hold the
+/// sandbox path and the original filename for chip display.
+@immutable
+class UploadedFile {
+  const UploadedFile({
+    required this.sandboxPath,
+    required this.name,
+    required this.sizeBytes,
+  });
+
+  /// In-sandbox path returned by `/files/upload`. Inserted verbatim
+  /// into the outgoing message body so the agent sees the same path
+  /// when it `cat`s / `read`s the file from its workspace.
+  final String sandboxPath;
+
+  /// Original filename — used as the chip's primary label.
+  final String name;
+
+  /// Size of the upload — used as the chip subtitle so the user
+  /// can confirm they picked the right thing.
+  final int sizeBytes;
+}
+
+/// Build the outgoing message text by inlining one `📎 <path>`
+/// line per uploaded file ahead of the user's typed body. The
+/// 📎 prefix is a visual marker the agent can recognise in the
+/// transcript (and the same glyph the composer chip uses, so the
+/// rendered chat matches the composer preview).
+///
+/// Behaviour:
+///   - Empty files list → returns [typed] verbatim (no change).
+///   - Files present + non-empty text → `📎 <path1>\n📎 <path2>\n\n<typed>`.
+///   - Files present + empty text → `📎 <path1>\n📎 <path2>` (no
+///     trailing newline; we don't want to ship a stray "\n" the
+///     agent has to ignore).
+///
+/// Pulled out as a top-level pure function so unit tests can pin
+/// the formatting without spinning up a full Riverpod controller.
+String composeOutgoingTextWithFiles(
+  String typed,
+  List<UploadedFile> files,
+) {
+  if (files.isEmpty) return typed;
+  final buf = StringBuffer();
+  for (var i = 0; i < files.length; i++) {
+    buf.write('📎 ${files[i].sandboxPath}');
+    if (i < files.length - 1) buf.write('\n');
+  }
+  if (typed.isNotEmpty) {
+    buf.write('\n\n');
+    buf.write(typed);
+  }
+  return buf.toString();
+}
+
+@immutable
+class ComposerState {
+  const ComposerState({
+    this.text = '',
+    this.isSending = false,
+    this.lastError,
+    this.attachments = const <PickedAttachment>[],
+    this.files = const <UploadedFile>[],
+    this.isUploadingFile = false,
+  });
+
+  /// Current text-field contents. Mirrors what the user has typed
+  /// but not yet sent.
+  final String text;
+
+  /// True while a `/send-message` POST is in flight. The send button
+  /// shows a spinner and is disabled.
+  final bool isSending;
+
+  /// Most recent error message (from a 4xx / 5xx / network failure).
+  /// Surfaced once via SnackBar, then cleared by [ComposerController.clearError].
+  final String? lastError;
+
+  /// Image attachments staged by the + button (PRD §6.1 / §7.4 +
+  /// tracker line "+ button → image picker → image inline in
+  /// chat"). Each entry is included on the next /send-message POST
+  /// as an `{type:"image", image_url:"data:…;base64,…"}` content
+  /// part (PRD §4.2) and rendered into the optimistic bubble
+  /// alongside the typed text. Cleared on successful send.
+  final List<PickedAttachment> attachments;
+
+  /// Sandbox-resident files staged by the + button's "File from
+  /// device" row (PRD §7.4 + tracker line "+ button → file picker
+  /// → file uploaded to sandbox + path inserted as chip"). Each
+  /// entry was already uploaded to the conversation's sandbox via
+  /// [FileUploadService]; on send, the entry's [UploadedFile.sandboxPath]
+  /// is appended to the outgoing message text as a chip
+  /// (`📎 path`) so the agent sees the path in the canonical
+  /// transcript. Cleared on successful send.
+  final List<UploadedFile> files;
+
+  /// True while a file upload is in flight. The + button shows a
+  /// spinner so the user can't double-tap a second upload while we
+  /// still have bytes on the wire.
+  final bool isUploadingFile;
+
+  /// The send button is enabled when there's something to send
+  /// (typed text OR at least one staged image attachment OR at
+  /// least one uploaded sandbox file) and we're not already mid-
+  /// flight (sending or uploading).
+  bool get canSend =>
+      (text.trim().isNotEmpty || attachments.isNotEmpty || files.isNotEmpty) &&
+      !isSending &&
+      !isUploadingFile;
+
+  ComposerState copyWith({
+    String? text,
+    bool? isSending,
+    String? lastError,
+    bool clearError = false,
+    List<PickedAttachment>? attachments,
+    List<UploadedFile>? files,
+    bool? isUploadingFile,
+  }) {
+    return ComposerState(
+      text: text ?? this.text,
+      isSending: isSending ?? this.isSending,
+      lastError: clearError ? null : (lastError ?? this.lastError),
+      attachments: attachments ?? this.attachments,
+      files: files ?? this.files,
+      isUploadingFile: isUploadingFile ?? this.isUploadingFile,
+    );
+  }
+}
+
+/// Discriminator returned by the + bottom sheet so the composer
+/// knows which downstream picker to invoke. Internal — never
+/// surfaces in widget tests directly; tests drive the sheet rows
+/// by their `ValueKey`s.
+enum _AttachSource { camera, gallery, file, clipboard }
+
+/// Sticky composer at the bottom of the chat. Multi-line text field
+/// + send button. See file-header comment for scope.
+class Composer extends ConsumerStatefulWidget {
+  const Composer({super.key, required this.conversationId});
+
+  final String conversationId;
+
+  @override
+  ConsumerState<Composer> createState() => _ComposerState();
+}
+
+class _ComposerState extends ConsumerState<Composer> {
+  late final TextEditingController _textController;
+  late final FocusNode _focusNode;
+
+  @override
+  void initState() {
+    super.initState();
+    _textController = TextEditingController(
+      text: ref.read(composerControllerProvider(widget.conversationId)).text,
+    );
+    _focusNode = FocusNode();
+    // M7 tracker line: "Share-sheet target for images (see §7.8)".
+    // Drain any images staged by the share-intake flow into the
+    // composer's attachment slot, then clear the staging area so a
+    // second mount (back-and-forward navigation) can't re-attach
+    // the same images. Pushed to a post-frame callback so the
+    // composer is fully built before we touch its state — calling
+    // `addAttachment` synchronously inside `initState` would
+    // mutate a provider during a build phase. Empty list → no-op.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final pending = ref.read(pendingShareImagesProvider);
+      if (pending.isEmpty) return;
+      final notifier = ref
+          .read(composerControllerProvider(widget.conversationId).notifier);
+      for (final att in pending) {
+        notifier.addAttachment(att);
+      }
+      ref.read(pendingShareImagesProvider.notifier).state =
+          const <PickedAttachment>[];
+    });
+  }
+
+  @override
+  void dispose() {
+    _textController.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final notifier =
+        ref.read(composerControllerProvider(widget.conversationId).notifier);
+    final result = await notifier.send();
+    if (!mounted) return;
+    if (result != null && result.cleared) {
+      _textController.clear();
+      // Keep focus so dictation / fast follow-up works naturally.
+      _focusNode.requestFocus();
+    }
+  }
+
+  /// Open the + bottom sheet (PRD §7.4 "Composer: + button (left) →
+  /// bottom sheet: Photo from camera / Photo from library / File
+  /// from device / …" + PRD §7.8 "Clipboard image paste"). Four
+  /// rows wired today — camera, gallery, file, and clipboard
+  /// paste. The share-sheet sibling sits on a separate tracker
+  /// line. We split the picker call into typed per-source handlers
+  /// so widget tests can drive each path independently (and so we
+  /// don't have to mock the sheet's `showModalBottomSheet`
+  /// future).
+  Future<void> _openAttachmentSheet() async {
+    final scheme = Theme.of(context).colorScheme;
+    final source = await showModalBottomSheet<_AttachSource>(
+      context: context,
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                key: const ValueKey('composer-attach-camera'),
+                leading: Icon(Icons.photo_camera, color: scheme.primary),
+                title: const Text('Photo from camera'),
+                onTap: () =>
+                    Navigator.of(sheetCtx).pop(_AttachSource.camera),
+              ),
+              ListTile(
+                key: const ValueKey('composer-attach-gallery'),
+                leading: Icon(Icons.photo_library, color: scheme.primary),
+                title: const Text('Photo from library'),
+                onTap: () =>
+                    Navigator.of(sheetCtx).pop(_AttachSource.gallery),
+              ),
+              ListTile(
+                key: const ValueKey('composer-attach-file'),
+                leading: Icon(Icons.attach_file, color: scheme.primary),
+                title: const Text('File from device'),
+                subtitle: const Text(
+                  'Uploaded to the sandbox, path inserted as a chip',
+                ),
+                onTap: () => Navigator.of(sheetCtx).pop(_AttachSource.file),
+              ),
+              // PRD §7.8 "Clipboard image paste (M7)": this row is the
+              // explicit invocation surface for reading an image off
+              // the system clipboard. Same code path as the gallery
+              // route on the controller side — both end up calling
+              // `addAttachment` with a [PickedAttachment].
+              ListTile(
+                key: const ValueKey('composer-attach-clipboard'),
+                leading: Icon(Icons.content_paste, color: scheme.primary),
+                title: const Text('Paste image from clipboard'),
+                subtitle: const Text(
+                  'Reads a copied image (PNG / JPEG / HEIC)',
+                ),
+                onTap: () =>
+                    Navigator.of(sheetCtx).pop(_AttachSource.clipboard),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (!mounted || source == null) return;
+    switch (source) {
+      case _AttachSource.camera:
+        await _pickImageFrom(ImagePickerSource.camera);
+      case _AttachSource.gallery:
+        await _pickImageFrom(ImagePickerSource.gallery);
+      case _AttachSource.file:
+        await _pickAndUploadFile();
+      case _AttachSource.clipboard:
+        await _pasteImageFromClipboard();
+    }
+  }
+
+  Future<void> _pickImageFrom(ImagePickerSource source) async {
+    final service = ref.read(imageAttachmentServiceProvider);
+    PickedAttachment? picked;
+    try {
+      switch (source) {
+        case ImagePickerSource.camera:
+          picked = await service.pickFromCamera();
+          break;
+        case ImagePickerSource.gallery:
+          picked = await service.pickFromGallery();
+          break;
+      }
+    } on ImageAttachmentException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
+    if (!mounted || picked == null) return;
+    ref
+        .read(composerControllerProvider(widget.conversationId).notifier)
+        .addAttachment(picked);
+  }
+
+  /// Read an image off the system clipboard and stage it as a
+  /// composer attachment (PRD §7.8 "Clipboard image paste (M7)" +
+  /// tracker line "Clipboard image paste in the composer"). Shares
+  /// the gallery / camera route's downstream code path — the
+  /// clipboard read produces the same [PickedAttachment] type, so
+  /// `addAttachment` handles preview, dedup, and send identically
+  /// regardless of where the bytes came from.
+  ///
+  /// User-facing failure modes:
+  ///   - Empty clipboard / non-image data → inline SnackBar
+  ///     ("Clipboard is empty — copy an image first") so the user
+  ///     knows the paste was attempted and got nothing back.
+  ///   - Plugin / OS error ([ClipboardImageException]) → SnackBar
+  ///     with the wrapped message; composer state is untouched
+  ///     (typed text + other staged attachments survive).
+  Future<void> _pasteImageFromClipboard() async {
+    final service = ref.read(clipboardImageServiceProvider);
+    PickedAttachment? picked;
+    try {
+      picked = await service.readImage();
+    } on ClipboardImageException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
+    if (!mounted) return;
+    if (picked == null) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+          content: Text('Clipboard is empty — copy an image first.'),
+        ));
+      return;
+    }
+    ref
+        .read(composerControllerProvider(widget.conversationId).notifier)
+        .addAttachment(picked);
+  }
+
+  /// Drive the file picker → upload → chip flow via the controller.
+  /// The controller surfaces failures via [ComposerState.lastError]
+  /// (rendered as a SnackBar by the existing post-frame callback)
+  /// and the chip preview row is rebuilt by Riverpod when the
+  /// upload completes. This widget-side method exists only so the
+  /// "+ → File from device" tap has a clean call-site.
+  Future<void> _pickAndUploadFile() async {
+    final notifier =
+        ref.read(composerControllerProvider(widget.conversationId).notifier);
+    await notifier.pickAndUploadFile();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(composerControllerProvider(widget.conversationId));
+    // Surface a transient error once. Hide it from state after we've
+    // shown it so the next keystroke doesn't re-trigger the SnackBar.
+    final err = state.lastError;
+    if (err != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        messenger?.hideCurrentSnackBar();
+        messenger?.showSnackBar(SnackBar(content: Text(err)));
+        ref
+            .read(composerControllerProvider(widget.conversationId).notifier)
+            .clearError();
+      });
+    }
+
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surface,
+      elevation: 4,
+      child: Padding(
+        // Bottom inset = keyboard + system gesture area, so the
+        // composer floats above the on-screen keyboard cleanly.
+        padding: EdgeInsets.fromLTRB(
+          12,
+          8,
+          12,
+          8 + MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (state.files.isNotEmpty)
+              _FilePreviewRow(
+                key: const ValueKey('composer-file-row'),
+                files: state.files,
+                onRemove: state.isSending
+                    ? null
+                    : (f) => ref
+                        .read(composerControllerProvider(
+                                widget.conversationId)
+                            .notifier)
+                        .removeUploadedFile(f),
+              ),
+            if (state.files.isNotEmpty) const SizedBox(height: 6),
+            if (state.attachments.isNotEmpty)
+              _AttachmentPreviewRow(
+                key: const ValueKey('composer-attachment-row'),
+                attachments: state.attachments,
+                onRemove: state.isSending
+                    ? null
+                    : (a) => ref
+                        .read(composerControllerProvider(
+                                widget.conversationId)
+                            .notifier)
+                        .removeAttachment(a),
+              ),
+            if (state.attachments.isNotEmpty) const SizedBox(height: 6),
+            // PRD §7.8 "@ autocomplete" overlay. Renders directly
+            // above the text-row when the controller has a live
+            // trigger range; hidden otherwise. Tap a folder to
+            // descend, tap a file to splice its sandbox path into
+            // the composer text (replacing the `@<query>` slice).
+            _AtAutocompleteOverlay(
+              conversationId: widget.conversationId,
+              onFilePicked: (entry) {
+                final controller = ref.read(
+                  atAutocompleteControllerProvider(widget.conversationId)
+                      .notifier,
+                );
+                final replacement = controller.select(
+                  entry: entry,
+                  composerText: _textController.text,
+                );
+                if (replacement == null) return;
+                _textController.value = TextEditingValue(
+                  text: replacement.text,
+                  selection: TextSelection.collapsed(
+                    offset: replacement.cursor,
+                  ),
+                );
+                ref
+                    .read(composerControllerProvider(
+                            widget.conversationId)
+                        .notifier)
+                    .updateText(replacement.text);
+              },
+            ),
+            // Mic-recording overlay (PRD §7.8 "A red overlay slides
+            // up with a live waveform and elapsed time" / "Slide
+            // finger left past a '← Slide to cancel' hint" / "Slide
+            // finger up to 'lock' recording → hands-free mode").
+            // Renders only when the controller's phase is
+            // recording / cancelArmed / lockedHandsFree; collapses
+            // to zero-height otherwise so the composer sits flush
+            // against the message list in the resting case.
+            _MicRecordingOverlay(
+              conversationId: widget.conversationId,
+              composerNotifier: ref.read(composerControllerProvider(
+                  widget.conversationId).notifier),
+              textController: _textController,
+            ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                // + button — opens the image-source bottom sheet.
+                // Disabled while a send is in flight so an in-flight
+                // POST can't get fresh attachments yanked from under
+                // it. (PRD §7.4 "Composer: + button (left) → bottom
+                // sheet …".)
+                SizedBox(
+                  width: 40,
+                  height: 48,
+                  child: state.isUploadingFile
+                      ? const Center(
+                          child: SizedBox(
+                            key: ValueKey('composer-attach-uploading'),
+                            width: 20,
+                            height: 20,
+                            child:
+                                CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : IconButton(
+                          key: const ValueKey('composer-attach-button'),
+                          tooltip: 'Attach image or file',
+                          icon: const Icon(Icons.add_circle_outline),
+                          onPressed: state.isSending
+                              ? null
+                              : _openAttachmentSheet,
+                        ),
+                ),
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('composer-text-field'),
+                    controller: _textController,
+                    focusNode: _focusNode,
+                    minLines: 1,
+                    maxLines: 5,
+                    textInputAction: TextInputAction.newline,
+                    enabled: !state.isSending,
+                    decoration: const InputDecoration(
+                      hintText: 'Message',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                    ),
+                    onChanged: (v) {
+                      ref
+                          .read(composerControllerProvider(
+                                  widget.conversationId)
+                              .notifier)
+                          .updateText(v);
+                      // PRD §7.8 "@ autocomplete" — drive trigger
+                      // detection off every keystroke; the controller
+                      // will (re-)evaluate visibility + query and
+                      // fetch the current directory on first open.
+                      final cursor = _textController.selection.baseOffset;
+                      ref
+                          .read(atAutocompleteControllerProvider(
+                                  widget.conversationId)
+                              .notifier)
+                          .onTextChanged(
+                            v,
+                            cursor < 0 ? v.length : cursor,
+                          );
+                    },
+                  ),
+                ),
+                const SizedBox(width: 4),
+                // Mic button — press-and-hold to record, slide left
+                // to cancel, slide up to lock for hands-free
+                // dictation (PRD §7.4 "🎤 Mic button (right of text
+                // field)" + PRD §7.8 "Voice input — cancel-on-swipe
+                // (M7)" + tracker line "Mic button with cancel-on-
+                // swipe + lock-to-hands-free gestures"). All gesture
+                // / threshold / haptic logic lives in
+                // [MicButtonController]; the widget here only
+                // forwards GestureDetector callbacks. Disabled while
+                // a send is in flight so a press-and-hold can't
+                // race with `/send-message`.
+                _ComposerMicButton(
+                  conversationId: widget.conversationId,
+                  composerNotifier: ref.read(composerControllerProvider(
+                      widget.conversationId).notifier),
+                  textController: _textController,
+                  enabled: !state.isSending,
+                ),
+                const SizedBox(width: 4),
+                // Send button — fixed footprint regardless of state
+                // so the composer doesn't jump when a send is in
+                // flight.
+                SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: state.isSending
+                      ? const Center(
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child:
+                                CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : IconButton(
+                          key: const ValueKey('composer-send-button'),
+                          tooltip: 'Send',
+                          icon: const Icon(Icons.send),
+                          onPressed: state.canSend ? _send : null,
+                        ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Horizontal scroll of attached-image thumbnails with an × button
+/// per item. Rendered directly above the text-field row when
+/// [ComposerState.attachments] is non-empty. Tracker line "+
+/// button → image picker → image inline in chat". Sibling
+/// file-picker / clipboard-paste tracker lines will share this row
+/// (file chips render alongside image thumbs in a later iter).
+class _AttachmentPreviewRow extends StatelessWidget {
+  const _AttachmentPreviewRow({
+    super.key,
+    required this.attachments,
+    required this.onRemove,
+  });
+
+  final List<PickedAttachment> attachments;
+  final void Function(PickedAttachment)? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: 72,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: attachments.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
+        itemBuilder: (context, index) {
+          final att = attachments[index];
+          return Stack(
+            key: ValueKey('composer-attachment-$index'),
+            clipBehavior: Clip.none,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  width: 72,
+                  height: 72,
+                  color: scheme.surfaceContainerHigh,
+                  child: Image.memory(
+                    att.bytes,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    errorBuilder: (context, error, stack) => Icon(
+                      Icons.broken_image_outlined,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: -6,
+                right: -6,
+                child: Material(
+                  color: scheme.surface,
+                  shape: const CircleBorder(),
+                  elevation: 2,
+                  child: InkWell(
+                    key: ValueKey('composer-attachment-remove-$index'),
+                    customBorder: const CircleBorder(),
+                    onTap: onRemove == null ? null : () => onRemove!(att),
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: Icon(
+                        Icons.close,
+                        size: 16,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Horizontal scroll of file chips with an × button per item.
+/// Rendered above the image preview row when
+/// [ComposerState.files] is non-empty. Tracker line "+ button →
+/// file picker → file uploaded to sandbox + path inserted as
+/// chip".
+///
+/// Each chip shows the 📎 attach glyph, the filename (truncated
+/// with ellipsis if long), and the file size — enough for the
+/// user to confirm "yes, that's the file I want to send" without
+/// having to memorise the sandbox path. The full sandbox path is
+/// exposed via the tooltip so it's still inspectable if needed.
+class _FilePreviewRow extends StatelessWidget {
+  const _FilePreviewRow({
+    super.key,
+    required this.files,
+    required this.onRemove,
+  });
+
+  final List<UploadedFile> files;
+  final void Function(UploadedFile)? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return SizedBox(
+      height: 44,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: files.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final f = files[index];
+          return Tooltip(
+            message: f.sandboxPath,
+            child: Container(
+              key: ValueKey('composer-file-$index'),
+              constraints: const BoxConstraints(maxWidth: 260),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: scheme.outlineVariant),
+              ),
+              padding: const EdgeInsets.only(left: 10, right: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '📎',
+                    style: textTheme.bodyMedium,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          f.name,
+                          style: textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          _prettySize(f.sizeBytes),
+                          style: textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    key: ValueKey('composer-file-remove-$index'),
+                    tooltip: 'Remove file',
+                    icon: const Icon(Icons.close, size: 16),
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 32, minHeight: 32),
+                    onPressed: onRemove == null ? null : () => onRemove!(f),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Tiny duplicate of [PickedFile.prettySize] — we don't carry the
+  /// raw [PickedFile] into the chip (it would retain the bytes
+  /// after upload, which is wasteful), so we recompute from the
+  /// stored size. Kept private to the widget; if a third caller
+  /// emerges this can be hoisted.
+  static String _prettySize(int n) {
+    if (n < 1024) return '$n B';
+    if (n < 1024 * 1024) return '${(n / 1024).toStringAsFixed(0)} KB';
+    if (n < 1024 * 1024 * 1024) {
+      return '${(n / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(n / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
+}
+
+// =====================================================================
+//                       PENDING MESSAGES BAR
+// =====================================================================
+//
+// Tracker line: "Pending-messages queue UI (composer detects busy
+// state, queues via `/pending-messages`)" (PRD §4.4 + §7.4).
+//
+// PRD §7.4 spec:
+//   "Pending messages bar (only if > 0):
+//      - Horizontal scroll of queued bubbles with × buttons
+//      - 'N queued — agent is busy'"
+//
+// Behaviour:
+//   - Renders directly above the composer, hidden when
+//     `ChatEventsState.pending` is empty.
+//   - Header text reflects the count and pluralizes correctly.
+//   - Each pending row is a small chip with the message text and an
+//     × IconButton that calls
+//     `ChatEventsController.removePending(id)`.
+//   - The × is a CLIENT-SIDE remove only — PRD §4.4 documents only
+//     POST for the pending-messages endpoint. The chip's tooltip
+//     surfaces this caveat so users know cancel-after-queue is
+//     best-effort. A future server release that adds DELETE can be
+//     wired here without changing the public Composer contract.
+
+class PendingMessagesBar extends ConsumerWidget {
+  const PendingMessagesBar({super.key, required this.conversationId});
+
+  final String conversationId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pending = ref
+        .watch(chatEventsControllerProvider(conversationId))
+        .pending;
+    if (pending.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    final headerLabel = pending.length == 1
+        ? '1 queued — agent is busy'
+        : '${pending.length} queued — agent is busy';
+
+    return Material(
+      color: scheme.surfaceContainerHighest,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.schedule,
+                  size: 16,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  headerLabel,
+                  key: const ValueKey('chat-pending-header'),
+                  style: textTheme.labelMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 40,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemBuilder: (context, i) {
+                  final row = pending[i];
+                  return _PendingChip(
+                    key: ValueKey('chat-pending-chip-${row.id}'),
+                    text: row.text ?? '',
+                    onRemove: () {
+                      ref
+                          .read(chatEventsControllerProvider(conversationId)
+                              .notifier)
+                          .removePending(row.id);
+                    },
+                  );
+                },
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemCount: pending.length,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PendingChip extends StatelessWidget {
+  const _PendingChip({super.key, required this.text, required this.onRemove});
+
+  final String text;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 240),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      padding: const EdgeInsets.only(left: 12, right: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Opacity(
+              opacity: 0.7,
+              child: Text(
+                text,
+                style: textTheme.bodySmall,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          IconButton(
+            // PRD §4.4 documents POST only — no server-side DELETE.
+            // Tapping × removes the chip from local view, but the
+            // server may still deliver the message to the agent.
+            // Surfaced via tooltip so the user is not surprised.
+            tooltip: 'Remove from view (server may still deliver)',
+            icon: const Icon(Icons.close, size: 16),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            onPressed: onRemove,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MessageList extends StatelessWidget {
+  const _MessageList({required this.messages});
+  final List<ConversationEvent> messages;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView.separated(
+      // Always-scrollable so RefreshIndicator engages even for short
+      // lists (matches ProjectDetailScreen).
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+      itemBuilder: (context, i) => MessageBubble(
+        key: ValueKey('event-${messages[i].id}'),
+        event: messages[i],
+      ),
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemCount: messages.length,
+    );
+  }
+}
+
+class _ChatLoading extends StatelessWidget {
+  const _ChatLoading();
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: const [
+        SizedBox(height: 120),
+        Center(child: CircularProgressIndicator()),
+        SizedBox(height: 16),
+        Center(child: Text('Loading messages…')),
+      ],
+    );
+  }
+}
+
+class _ChatEmpty extends StatelessWidget {
+  const _ChatEmpty();
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        const SizedBox(height: 96),
+        Icon(Icons.chat_bubble_outline,
+            size: 64, color: scheme.onSurfaceVariant),
+        const SizedBox(height: 12),
+        Center(child: Text('No messages yet', style: text.titleMedium)),
+        const SizedBox(height: 4),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Text(
+            'Waiting for the agent. New events will appear here automatically.',
+            style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ChatUnauthorized extends StatelessWidget {
+  const _ChatUnauthorized();
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        const SizedBox(height: 96),
+        Icon(Icons.lock_person_outlined,
+            size: 64, color: scheme.onSurfaceVariant),
+        const SizedBox(height: 12),
+        Center(child: Text('Sign-in required', style: text.titleMedium)),
+        const SizedBox(height: 4),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Text(
+            "Your session expired. We'll send you back to sign in.",
+            style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// =====================================================================
+//                       OVERFLOW MENU (Pause / Resume)
+// =====================================================================
+//
+// Tracker line: "Pause/Resume sandbox actions in overflow menu"
+// (PRD §4.5 + §7.4).
+//
+// PRD §7.4 spec:
+//   "Overflow menu: Pause sandbox, Resume sandbox, Export
+//    trajectory, Delete"
+//
+// This iteration ships the Pause + Resume pair. Export trajectory and
+// Delete are explicit scope cuts — they'll come along with the
+// sandbox-cleanup / export tracker work.
+//
+// Behaviour:
+//   - Renders as the standard Material 3 PopupMenuButton (three dots)
+//     on the right of the chat app bar, after the ModelBadge.
+//   - Two menu items: "Pause sandbox" and "Resume sandbox". Both are
+//     visible at all times — the PRD §4.5 cadence is "pause when a
+//     chat is idle 15+ minutes, resume on next message" so the user
+//     can want either at any moment regardless of the locally-known
+//     status, and we don't have a reliable client-side `paused?`
+//     signal (status_change events use `paused` as a coarse string
+//     that we don't always observe). We surface a 409 from the
+//     server as a friendly SnackBar instead.
+//   - On tap, the menu item:
+//       1. Resolves the conversation's sandbox id via
+//          `GET /app-conversations?ids=<id>` (PRD §4.2).
+//       2. POSTs `/sandboxes/{sandbox_id}/<verb>` (PRD §4.5).
+//       3. Surfaces success / failure as a SnackBar. Errors are
+//          terse and actionable ("Sandbox not found — start a new
+//          chat?" etc.).
+//   - The two actions can't overlap with each other or themselves
+//     — a per-menu lock disables both items while one is in flight.
+
+final chatOverflowControllerProvider = AutoDisposeStateNotifierProvider
+    .family<ChatOverflowController, ChatOverflowState, String>(
+        (ref, conversationId) {
+  return ChatOverflowController(ref: ref, conversationId: conversationId);
+});
+
+/// Coarse action the controller is currently performing — null when
+/// idle. Surfaced to the widget so it can disable both menu items
+/// at once and (optionally) show a tiny indicator next to the
+/// in-flight verb.
+enum ChatOverflowAction { pause, resume, viewRules }
+
+@immutable
+class ChatOverflowState {
+  const ChatOverflowState({this.inflight, this.lastError});
+
+  /// Non-null while a pause or resume action is in flight. Drives
+  /// the menu's "disabled while busy" state.
+  final ChatOverflowAction? inflight;
+
+  /// Most recent error from the controller (network / 5xx / etc.).
+  /// Surfaced to the user via a SnackBar then cleared.
+  final String? lastError;
+
+  bool get isBusy => inflight != null;
+
+  ChatOverflowState copyWith({
+    ChatOverflowAction? inflight,
+    bool clearInflight = false,
+    String? lastError,
+    bool clearError = false,
+  }) {
+    return ChatOverflowState(
+      inflight: clearInflight ? null : (inflight ?? this.inflight),
+      lastError: clearError ? null : (lastError ?? this.lastError),
+    );
+  }
+}
+
+/// Outcome of [ChatOverflowController.pause] / [resume]. Surfaced
+/// from the controller so the widget can drive the SnackBar without
+/// re-implementing the verbose switch over the underlying service
+/// result types.
+@immutable
+class ChatOverflowOutcome {
+  const ChatOverflowOutcome({
+    required this.success,
+    required this.message,
+  });
+
+  /// True when the requested action succeeded end-to-end (lookup +
+  /// pause/resume both 2xx).
+  final bool success;
+
+  /// Human-readable text suitable for a SnackBar. Always populated.
+  final String message;
+}
+
+class ChatOverflowController extends StateNotifier<ChatOverflowState> {
+  ChatOverflowController({
+    required Ref ref,
+    required this.conversationId,
+  })  : _ref = ref,
+        super(const ChatOverflowState());
+
+  final Ref _ref;
+  final String conversationId;
+
+  CancelToken? _inflight;
+  bool _disposed = false;
+
+  Future<ChatOverflowOutcome?> pause() => _run(ChatOverflowAction.pause);
+  Future<ChatOverflowOutcome?> resume() => _run(ChatOverflowAction.resume);
+
+  Future<ChatOverflowOutcome?> _run(ChatOverflowAction verb) async {
+    if (_disposed) return null;
+    if (state.isBusy) return null;
+    final cancel = CancelToken();
+    _inflight = cancel;
+    state = state.copyWith(inflight: verb, clearError: true);
+
+    final service = _ref.read(sandboxActionsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+
+    // Step 1: resolve conversation -> sandbox id.
+    final lookup = await service.lookupSandboxId(
+      baseUrl: baseUrl,
+      conversationId: conversationId,
+      cancelToken: cancel,
+    );
+    if (_disposed) return null;
+    switch (lookup) {
+      case LookupSandboxIdUnauthorized():
+        state = state.copyWith(
+          clearInflight: true,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+        return const ChatOverflowOutcome(
+          success: false,
+          message: 'Your session expired. Please sign in again.',
+        );
+      case LookupSandboxIdNotFound(:final message):
+        state = state.copyWith(clearInflight: true, lastError: message);
+        return ChatOverflowOutcome(success: false, message: message);
+      case LookupSandboxIdMissing(:final message):
+        state = state.copyWith(clearInflight: true, lastError: message);
+        return ChatOverflowOutcome(success: false, message: message);
+      case LookupSandboxIdError(:final message):
+        state = state.copyWith(clearInflight: true, lastError: message);
+        return ChatOverflowOutcome(success: false, message: message);
+      case LookupSandboxIdOk(:final sandboxId):
+        // Step 2: pause or resume.
+        final action = verb == ChatOverflowAction.pause
+            ? await service.pause(
+                baseUrl: baseUrl,
+                sandboxId: sandboxId,
+                cancelToken: cancel,
+              )
+            : await service.resume(
+                baseUrl: baseUrl,
+                sandboxId: sandboxId,
+                cancelToken: cancel,
+              );
+        if (_disposed) return null;
+        _inflight = null;
+        switch (action) {
+          case SandboxActionOk():
+            state = state.copyWith(clearInflight: true);
+            final word = verb == ChatOverflowAction.pause
+                ? 'Sandbox paused.'
+                : 'Sandbox resumed.';
+            return ChatOverflowOutcome(success: true, message: word);
+          case SandboxActionUnauthorized():
+            const msg = 'Your session expired. Please sign in again.';
+            state = state.copyWith(clearInflight: true, lastError: msg);
+            return const ChatOverflowOutcome(success: false, message: msg);
+          case SandboxActionNotFound(:final message):
+            state = state.copyWith(clearInflight: true, lastError: message);
+            return ChatOverflowOutcome(success: false, message: message);
+          case SandboxActionConflict(:final message):
+            state = state.copyWith(clearInflight: true, lastError: message);
+            return ChatOverflowOutcome(success: false, message: message);
+          case SandboxActionError(:final message):
+            state = state.copyWith(clearInflight: true, lastError: message);
+            return ChatOverflowOutcome(success: false, message: message);
+        }
+    }
+  }
+
+  void clearError() {
+    if (state.lastError == null) return;
+    state = state.copyWith(clearError: true);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _inflight?.cancel();
+    _inflight = null;
+    super.dispose();
+  }
+}
+
+/// AppBar overflow action — the three-dot menu. Sized + keyed for
+/// stable widget-test targeting.
+class ChatOverflowMenu extends ConsumerWidget {
+  const ChatOverflowMenu({super.key, required this.conversationId});
+
+  final String conversationId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(chatOverflowControllerProvider(conversationId));
+    return PopupMenuButton<ChatOverflowAction>(
+      key: const ValueKey('chat-overflow-menu'),
+      tooltip: 'More actions',
+      enabled: !s.isBusy,
+      icon: s.isBusy
+          ? const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.more_vert),
+      onSelected: (action) => _runAction(context, ref, action),
+      itemBuilder: (context) => const <PopupMenuEntry<ChatOverflowAction>>[
+        PopupMenuItem<ChatOverflowAction>(
+          key: ValueKey('chat-overflow-pause'),
+          value: ChatOverflowAction.pause,
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.pause_circle_outline),
+            title: Text('Pause sandbox'),
+          ),
+        ),
+        PopupMenuItem<ChatOverflowAction>(
+          key: ValueKey('chat-overflow-resume'),
+          value: ChatOverflowAction.resume,
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.play_circle_outline),
+            title: Text('Resume sandbox'),
+          ),
+        ),
+        PopupMenuDivider(),
+        PopupMenuItem<ChatOverflowAction>(
+          key: ValueKey('chat-overflow-view-rules'),
+          value: ChatOverflowAction.viewRules,
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.rule_folder_outlined),
+            title: Text('View rules'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _runAction(
+    BuildContext context,
+    WidgetRef ref,
+    ChatOverflowAction action,
+  ) async {
+    // Read-only navigation action — pop straight to the
+    // project-rules screen without involving the
+    // pause/resume-shaped overflow controller. See PRD §7.7
+    // "Rules tab — Project side".
+    if (action == ChatOverflowAction.viewRules) {
+      GoRouter.of(context).pushNamed(
+        RulesProjectScreen.routeName,
+        pathParameters: {'id': conversationId},
+      );
+      return;
+    }
+    final notifier =
+        ref.read(chatOverflowControllerProvider(conversationId).notifier);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final outcome = action == ChatOverflowAction.pause
+        ? await notifier.pause()
+        : await notifier.resume();
+    if (!context.mounted) return;
+    if (outcome == null) return; // controller was busy / disposed
+    messenger?.hideCurrentSnackBar();
+    messenger?.showSnackBar(SnackBar(content: Text(outcome.message)));
+    // The controller already cleared its inflight flag; explicitly
+    // clear the lingering `lastError` so we don't re-trigger a
+    // future SnackBar on an unrelated state rebuild.
+    notifier.clearError();
+  }
+}
+
+class _ChatError extends StatelessWidget {
+  const _ChatError({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        const SizedBox(height: 96),
+        Icon(Icons.error_outline, size: 64, color: scheme.error),
+        const SizedBox(height: 12),
+        Center(child: Text("Couldn't load messages", style: text.titleMedium)),
+        const SizedBox(height: 4),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Text(
+            message,
+            style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            textAlign: TextAlign.center,
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Center(child: Text('Pull down to retry.')),
+      ],
+    );
+  }
+}
+
+/// PRD §7.8 "@ autocomplete" overlay. Renders a bordered, scrollable
+/// list of `SandboxFsEntry` rows directly above the composer text
+/// field when the autocomplete controller has a live trigger range.
+/// Hidden (zero height) otherwise.
+///
+/// Behaviour:
+///   - Header strip shows the current sandbox directory + an "Up"
+///     button (disabled at root) so the user can navigate back.
+///   - Each row: folder icon + `/` suffix for directories, file icon
+///     for files. Tapping a folder → `descend`; tapping a file calls
+///     [onFilePicked] which is wired to the parent composer's
+///     `select(...)` + text-controller splice.
+///   - Reaching the bottom of the list with `hasMore` triggers
+///     [AtAutocompleteController.loadMore] (PRD §7.8 "lazy-load on
+///     scroll").
+///   - Error state shows a "Couldn't load workspace files — tap to
+///     retry" affordance per PRD §7.8.
+class _AtAutocompleteOverlay extends ConsumerStatefulWidget {
+  const _AtAutocompleteOverlay({
+    required this.conversationId,
+    required this.onFilePicked,
+  });
+
+  final String conversationId;
+  final void Function(SandboxFsEntry) onFilePicked;
+
+  @override
+  ConsumerState<_AtAutocompleteOverlay> createState() =>
+      _AtAutocompleteOverlayState();
+}
+
+class _AtAutocompleteOverlayState
+    extends ConsumerState<_AtAutocompleteOverlay> {
+  late final ScrollController _scroll;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll = ScrollController()..addListener(_maybeLoadMore);
+  }
+
+  @override
+  void dispose() {
+    _scroll.removeListener(_maybeLoadMore);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _maybeLoadMore() {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    if (pos.pixels >= pos.maxScrollExtent - 48) {
+      ref
+          .read(atAutocompleteControllerProvider(widget.conversationId)
+              .notifier)
+          .loadMore();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state =
+        ref.watch(atAutocompleteControllerProvider(widget.conversationId));
+    if (!state.visible) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final notifier = ref.read(
+      atAutocompleteControllerProvider(widget.conversationId).notifier,
+    );
+    final filtered = state.filteredEntries;
+    final atRoot = state.currentDirectory.isEmpty ||
+        state.currentDirectory == '/';
+    return Container(
+      key: const ValueKey('composer-at-overlay'),
+      margin: const EdgeInsets.only(bottom: 6),
+      constraints: const BoxConstraints(maxHeight: 240),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        border: Border.all(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Header — current directory + up button + close.
+          Padding(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Row(
+              children: [
+                IconButton(
+                  key: const ValueKey('composer-at-up'),
+                  tooltip: 'Up one folder',
+                  icon: const Icon(Icons.arrow_upward, size: 18),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: atRoot ? null : notifier.ascend,
+                ),
+                Expanded(
+                  child: Text(
+                    state.currentDirectory,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          fontFamily: 'monospace',
+                        ),
+                  ),
+                ),
+                IconButton(
+                  key: const ValueKey('composer-at-close'),
+                  tooltip: 'Close',
+                  icon: const Icon(Icons.close, size: 18),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: notifier.dismiss,
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Flexible(
+            child: _buildBody(state, filtered, notifier, scheme),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBody(
+    AtAutocompleteState state,
+    List<SandboxFsEntry> filtered,
+    AtAutocompleteController notifier,
+    ColorScheme scheme,
+  ) {
+    if (state.errorMessage != null) {
+      return InkWell(
+        key: const ValueKey('composer-at-error'),
+        onTap: notifier.reload,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Icon(Icons.error_outline, size: 18, color: scheme.error),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  state.errorMessage!,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (state.isLoading && filtered.isEmpty) {
+      return const Padding(
+        key: ValueKey('composer-at-loading'),
+        padding: EdgeInsets.all(12),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            SizedBox(width: 12),
+            Text('Loading workspace files…'),
+          ],
+        ),
+      );
+    }
+    if (filtered.isEmpty) {
+      return Padding(
+        key: const ValueKey('composer-at-empty'),
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          state.query.isEmpty
+              ? 'Folder is empty.'
+              : 'No matches for "${state.query}".',
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+        ),
+      );
+    }
+    return ListView.builder(
+      controller: _scroll,
+      shrinkWrap: true,
+      itemCount: filtered.length + (state.hasMore ? 1 : 0),
+      itemBuilder: (context, i) {
+        if (i >= filtered.length) {
+          return const Padding(
+            padding: EdgeInsets.all(12),
+            child: Center(
+              child: SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          );
+        }
+        final e = filtered[i];
+        return ListTile(
+          key: ValueKey('composer-at-entry-${e.path}'),
+          dense: true,
+          visualDensity: VisualDensity.compact,
+          leading: Icon(
+            e.isDirectory ? Icons.folder : Icons.insert_drive_file,
+            size: 18,
+            color: e.isDirectory ? scheme.primary : scheme.onSurfaceVariant,
+          ),
+          title: Text(
+            e.isDirectory ? '${e.name}/' : e.name,
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+          ),
+          onTap: () {
+            if (e.isDirectory) {
+              notifier.descend(e);
+            } else {
+              widget.onFilePicked(e);
+            }
+          },
+        );
+      },
+    );
+  }
+}
+
+// =====================================================================
+//                         MIC BUTTON WIDGETS
+// =====================================================================
+//
+// PRD §7.4 + §7.8 + tracker line "Mic button with cancel-on-swipe +
+// lock-to-hands-free gestures". Two widgets:
+//
+//   _ComposerMicButton — the press-and-hold button in the composer
+//                        row, between the text field and Send. Forwards
+//                        gesture callbacks to [MicButtonController].
+//   _MicRecordingOverlay — the red banner above the composer that shows
+//                          the live elapsed time + "← Slide to cancel" /
+//                          "↑ Lock" hints while recording. Collapses to
+//                          zero height when the controller is idle.
+//
+// Both widgets register an effect-sink on the controller via
+// [MicButtonController.onEffect] so the controller can ask the
+// composer to append transcribed text or surface a SnackBar without
+// the controller having to depend on this widget tree.
+
+class _ComposerMicButton extends ConsumerStatefulWidget {
+  const _ComposerMicButton({
+    required this.conversationId,
+    required this.composerNotifier,
+    required this.textController,
+    required this.enabled,
+  });
+
+  final String conversationId;
+  final ComposerController composerNotifier;
+  final TextEditingController textController;
+  final bool enabled;
+
+  @override
+  ConsumerState<_ComposerMicButton> createState() => _ComposerMicButtonState();
+}
+
+class _ComposerMicButtonState extends ConsumerState<_ComposerMicButton> {
+  Offset _pressOrigin = Offset.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    // Wire the controller's effect sink once the widget mounts so
+    // transcription-success / cancel / error effects route to the
+    // composer's text field + a SnackBar without the controller
+    // needing a Ref into the composer's provider family.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final notifier = ref.read(
+        micButtonControllerProvider(widget.conversationId).notifier,
+      );
+      notifier.onEffect = _handleEffect;
+    });
+  }
+
+  void _handleEffect(MicEffect effect) {
+    if (!mounted) return;
+    switch (effect) {
+      case MicEffectAppendTranscription(:final text):
+        final composed = widget.composerNotifier.appendTranscription(text);
+        widget.textController.value = TextEditingValue(
+          text: composed,
+          selection: TextSelection.collapsed(offset: composed.length),
+        );
+      case MicEffectEmptyTranscription():
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text("Couldn't catch that — try again."),
+            ),
+          );
+      case MicEffectPermissionDenied():
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Microphone access denied. Enable it in Settings to dictate.',
+              ),
+            ),
+          );
+      case MicEffectError(:final message):
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(message)));
+      case MicEffectCancelled():
+        // Intentional no-op — the overlay disappearance + cancel
+        // haptic are the user-facing receipt; no SnackBar needed
+        // (PRD §7.8 — cancel is silent).
+        break;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final notifier = ref.read(
+      micButtonControllerProvider(widget.conversationId).notifier,
+    );
+    final state =
+        ref.watch(micButtonControllerProvider(widget.conversationId));
+    final isActive = state.isActive;
+    return SizedBox(
+      width: 40,
+      height: 48,
+      child: GestureDetector(
+        key: const ValueKey('composer-mic-button'),
+        behavior: HitTestBehavior.opaque,
+        onLongPressStart: widget.enabled
+            ? (details) {
+                _pressOrigin = details.localPosition;
+                notifier.onPressStart();
+              }
+            : null,
+        onLongPressMoveUpdate: widget.enabled
+            ? (details) {
+                final offset = details.localPosition - _pressOrigin;
+                notifier.onPressMove(dx: offset.dx, dy: offset.dy);
+              }
+            : null,
+        onLongPressEnd: widget.enabled
+            ? (_) => notifier.onPressRelease()
+            : null,
+        onLongPressCancel: widget.enabled
+            ? () => notifier.onPressRelease()
+            : null,
+        child: Center(
+          child: Icon(
+            isActive ? Icons.mic : Icons.mic_none,
+            color: widget.enabled
+                ? (isActive
+                    ? Theme.of(context).colorScheme.error
+                    : Theme.of(context).colorScheme.primary)
+                : Theme.of(context).disabledColor,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MicRecordingOverlay extends ConsumerWidget {
+  const _MicRecordingOverlay({
+    required this.conversationId,
+    required this.composerNotifier,
+    required this.textController,
+  });
+
+  final String conversationId;
+  final ComposerController composerNotifier;
+  final TextEditingController textController;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(micButtonControllerProvider(conversationId));
+    if (!state.isActive) {
+      return const SizedBox.shrink(
+        key: ValueKey('mic-overlay-hidden'),
+      );
+    }
+    final scheme = Theme.of(context).colorScheme;
+    final elapsed = _formatElapsed(state.elapsedMs);
+    if (state.phase == MicState.lockedHandsFree) {
+      final notifier =
+          ref.read(micButtonControllerProvider(conversationId).notifier);
+      return Container(
+        key: const ValueKey('mic-overlay-locked'),
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: scheme.errorContainer,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.fiber_manual_record, color: scheme.error, size: 14),
+            const SizedBox(width: 8),
+            Text(
+              'Recording $elapsed',
+              style: TextStyle(color: scheme.onErrorContainer),
+            ),
+            const Spacer(),
+            TextButton(
+              key: const ValueKey('mic-overlay-cancel-tap'),
+              onPressed: notifier.onCancelLockedTap,
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const ValueKey('mic-overlay-stop-tap'),
+              onPressed: notifier.onStopLockedTap,
+              child: const Text('Stop'),
+            ),
+          ],
+        ),
+      );
+    }
+    final armed = state.isCancelArmed;
+    return Container(
+      key: const ValueKey('mic-overlay-recording'),
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: armed ? scheme.error : scheme.errorContainer,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.fiber_manual_record,
+            color: armed ? scheme.onError : scheme.error,
+            size: 14,
+          ),
+          const SizedBox(width: 8),
+          Text(
+            armed ? 'Release to cancel' : elapsed,
+            style: TextStyle(
+              color: armed ? scheme.onError : scheme.onErrorContainer,
+              fontWeight: armed ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+          const Spacer(),
+          if (!armed)
+            Text(
+              '← Slide to cancel    ↑ Lock',
+              style: TextStyle(
+                color: scheme.onErrorContainer.withValues(alpha: 0.7),
+                fontSize: 12,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  static String _formatElapsed(int ms) {
+    final totalSeconds = ms ~/ 1000;
+    final minutes = totalSeconds ~/ 60;
+    final seconds = totalSeconds % 60;
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
+  }
+}

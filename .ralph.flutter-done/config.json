@@ -1,0 +1,60 @@
+{
+  "project_name": "OpenHandApp",
+  "project_root": "/Users/bigsms/src/Projects/OpenHandApp",
+  "stack": "flutter",
+  "prd_path": ".ralph/prd.md",
+  "tracker_path": ".ralph/tracker.md",
+  "guardrails_path": ".ralph/guardrails.md",
+  "journal_path": ".ralph/journal.md",
+  "state_path": ".ralph/state.json",
+  "branch": "ralph/20260518-211231",
+  "commands": {
+    "test": "flutter test",
+    "lint": "flutter analyze",
+    "build": "flutter build apk --debug"
+  },
+  "sentinel": {
+    "enabled": false,
+    "mode": "strict",
+    "skip_if_unreachable": false,
+    "_note": "Disabled: Ralph Python runner cannot call MCP tools. Tests+lint are the real guardrail."
+  },
+  "runner": {
+    "preset": "9router-local",
+    "endpoint": "https://localhost:20128/v1",
+    "model": "cc/claude-opus-4-7",
+    "api_key_env": "RALPH_API_KEY",
+    "max_rounds": 60,
+    "max_tokens": 8192,
+    "_presets": {
+      "ai2": {
+        "endpoint": "https://ai2.jeltechsolutions.com/v1",
+        "model": "cp/claude-opus-4-7",
+        "note": "Linux PTY bridge, internet-accessible"
+      },
+      "9router-local": {
+        "endpoint": "https://localhost:20128/v1",
+        "model": "cc/claude-opus-4-7",
+        "note": "Mac-local 9router"
+      },
+      "9router-tunnel": {
+        "endpoint": "https://ai.jeltechsolutions.com/v1",
+        "model": "cc/claude-opus-4-7",
+        "note": "9router via Cloudflare tunnel; tunnel-specific key required"
+      }
+    },
+    "_comment": "Switch endpoints via: bash ~/.cursor/skills/ralph/scripts/ralph_endpoint.sh --use <preset>"
+  },
+  "loop": {
+    "default_model": "cc/claude-opus-4-7",
+    "oracle_model": "cc/claude-opus-4-7",
+    "default_max_iterations": 100,
+    "iter_log_lines_kept": 500,
+    "min_seconds_between_iters": 2,
+    "max_consecutive_failures": 5,
+    "hang_timeout_seconds": 600,
+    "hang_stall_seconds": 180
+  },
+  "created_at": "2026-05-18T11:12:31Z",
+  "version": 1
+}

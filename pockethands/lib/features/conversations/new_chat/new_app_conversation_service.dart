@@ -1,0 +1,273 @@
+// Thin client for `POST /api/v1/app-conversations/stream-start`
+// (PRD §4.2 — the streaming variant of `/app-conversations`).
+//
+// The endpoint is auth-gated: the auth interceptor attaches the active
+// account's JWT and OpenHands scopes the resulting conversation (and
+// the sandbox container it boots) to that user (PRD §3.6, §5.3).
+//
+// The response is line-delimited JSON: each `\n`-terminated chunk is
+// parsed via [StartTaskUpdate.fromJson]. We expose the parsed updates
+// as a broadcast `Stream<StartTaskUpdate>` so the screen can both
+// render them as a progress list AND watch for the terminal
+// `conversation_id` to navigate.
+//
+// Deliberate scope cuts (NOT in this task per the tracker line — they
+// belong to later M4/M5/M7 items):
+//   - Composer / `/send-message`: the next tracker line.
+//   - Optimistic user bubble reconciliation: M4 sibling line.
+//   - WebSocket upgrade to the agent_server: PRD §4.3 Option B, v2.
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/api/api_client.dart';
+import 'app_conversation_start_task.dart';
+
+/// Outcome of [NewAppConversationService.start]. Mirrors the typed
+/// result pattern used by the other services in this codebase so the
+/// screen can branch on auth-expired vs network error vs success
+/// without inspecting [DioException].
+sealed class StartConversationResult {
+  const StartConversationResult();
+}
+
+/// The stream-start call returned a stream of updates. Subscribers
+/// should consume [updates] until it closes; the final update with a
+/// non-empty `conversationId` is the signal to navigate to the
+/// ChatScreen. The [done] future resolves when the stream closes
+/// (success OR error).
+class StartConversationStreaming extends StartConversationResult {
+  StartConversationStreaming({
+    required this.updates,
+    required this.done,
+    required this.cancel,
+  });
+
+  /// Broadcast stream of parsed updates.
+  final Stream<StartTaskUpdate> updates;
+
+  /// Resolves when the underlying HTTP stream closes. The value is
+  /// the very last update seen (or null when the stream closed with
+  /// no updates at all).
+  final Future<StartTaskUpdate?> done;
+
+  /// Cancel the in-flight request. Safe to call multiple times.
+  final void Function() cancel;
+}
+
+class StartConversationUnauthorized extends StartConversationResult {
+  const StartConversationUnauthorized();
+}
+
+class StartConversationError extends StartConversationResult {
+  const StartConversationError(this.message);
+  final String message;
+}
+
+/// Body of the `POST /app-conversations/stream-start` request
+/// (PRD §4.2 — only the fields this iteration sends).
+@immutable
+class StartConversationRequest {
+  const StartConversationRequest({
+    required this.selectedRepository,
+    this.selectedBranch,
+    this.gitProvider = 'github',
+    this.initialMessage,
+    this.llmModel,
+    this.systemMessageSuffix,
+  });
+
+  /// `owner/repo` — required. Without it the sandbox has nothing to
+  /// clone and the server rejects the request.
+  final String selectedRepository;
+
+  /// Branch to check out after clone. Optional — server defaults to
+  /// the repo's default branch when omitted.
+  final String? selectedBranch;
+
+  /// Git provider name. Always `"github"` today (PRD §3.6 / §4.6).
+  final String gitProvider;
+
+  /// First user message — sent to the agent as soon as the sandbox is
+  /// ready. Optional: a chat can start blank and the user can type the
+  /// first message later via the composer.
+  final String? initialMessage;
+
+  /// LLM profile name. Optional — server falls back to the user's
+  /// active profile (PRD §4.1).
+  final String? llmModel;
+
+  /// Per-conversation system-prompt suffix (PRD §4.2). Optional.
+  final String? systemMessageSuffix;
+
+  Map<String, Object> toJson() {
+    final out = <String, Object>{
+      'selected_repository': selectedRepository,
+      'git_provider': gitProvider,
+    };
+    final b = selectedBranch?.trim();
+    if (b != null && b.isNotEmpty) out['selected_branch'] = b;
+    final m = initialMessage?.trim();
+    if (m != null && m.isNotEmpty) out['initial_message'] = m;
+    final llm = llmModel?.trim();
+    if (llm != null && llm.isNotEmpty) out['llm_model'] = llm;
+    final sys = systemMessageSuffix?.trim();
+    if (sys != null && sys.isNotEmpty) out['system_message_suffix'] = sys;
+    return out;
+  }
+}
+
+class NewAppConversationService {
+  NewAppConversationService({required Dio dio}) : _dio = dio;
+
+  final Dio _dio;
+
+  /// Fire `POST /api/v1/app-conversations/stream-start`. Returns
+  /// immediately with a [StartConversationStreaming] result whose
+  /// [updates] stream emits each parsed line as it arrives — or one
+  /// of the failure result types when the request can't even be
+  /// dispatched.
+  ///
+  /// [baseUrl] is the OpenHands server URL (no trailing slash — see
+  /// [ApiClient.normalizeBaseUrl]).
+  Future<StartConversationResult> start({
+    required String baseUrl,
+    required StartConversationRequest request,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const StartConversationError('Server URL is not configured.');
+    }
+    if (request.selectedRepository.trim().isEmpty) {
+      return const StartConversationError(
+          'A repository must be selected before starting a chat.');
+    }
+    final url = '$normalized/api/v1/app-conversations/stream-start';
+    final cancelToken = CancelToken();
+    try {
+      final response = await _dio.post<ResponseBody>(
+        url,
+        data: request.toJson(),
+        cancelToken: cancelToken,
+        options: Options(
+          responseType: ResponseType.stream,
+          contentType: 'application/json',
+          // Inspect the status code ourselves so 401/403 maps cleanly
+          // to `Unauthorized`.
+          validateStatus: (_) => true,
+          // Sandbox boots routinely take 30–60s — make sure the
+          // receive timeout doesn't decapitate the stream.
+          sendTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(minutes: 5),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) {
+        cancelToken.cancel();
+        return const StartConversationUnauthorized();
+      }
+      if (code < 200 || code >= 300) {
+        cancelToken.cancel();
+        return StartConversationError('Server replied with HTTP $code.');
+      }
+      final body = response.data;
+      if (body == null) {
+        return const StartConversationError('Server returned an empty body.');
+      }
+      final controller = StreamController<StartTaskUpdate>.broadcast();
+      final doneCompleter = Completer<StartTaskUpdate?>();
+      StartTaskUpdate? last;
+      late StreamSubscription<String> sub;
+      // `body.stream` is `Stream<Uint8List>`; `utf8.decoder.bind` accepts
+      // it via `Stream<List<int>>`. We use `bind` rather than
+      // `.transform(utf8.decoder)` because the latter mis-resolves the
+      // type parameter on `Converter.transform` in Dart 3.x.
+      final lines = const LineSplitter()
+          .bind(utf8.decoder.bind(body.stream.cast<List<int>>()));
+      sub = lines.listen(
+        (line) {
+          final trimmed = line.trim();
+          if (trimmed.isEmpty) return;
+          // Tolerate SSE-style "data: " prefixes in case a future
+          // server flavour decides to switch transports. Strip the
+          // prefix; anything else is treated as raw NDJSON.
+          final payload = trimmed.startsWith('data:')
+              ? trimmed.substring(5).trim()
+              : trimmed;
+          if (payload.isEmpty) return;
+          Object? decoded;
+          try {
+            decoded = jsonDecode(payload);
+          } catch (_) {
+            // Garbage line — skip rather than crash the stream.
+            return;
+          }
+          final update = StartTaskUpdate.fromJson(decoded);
+          if (update == null) return;
+          last = update;
+          if (!controller.isClosed) controller.add(update);
+        },
+        onError: (Object e, StackTrace st) {
+          if (!controller.isClosed) {
+            controller.addError(e, st);
+          }
+        },
+        onDone: () async {
+          await controller.close();
+          if (!doneCompleter.isCompleted) doneCompleter.complete(last);
+        },
+        cancelOnError: false,
+      );
+      return StartConversationStreaming(
+        updates: controller.stream,
+        done: doneCompleter.future,
+        cancel: () {
+          sub.cancel();
+          if (!cancelToken.isCancelled) cancelToken.cancel();
+          if (!controller.isClosed) controller.close();
+          if (!doneCompleter.isCompleted) doneCompleter.complete(last);
+        },
+      );
+    } on DioException catch (e) {
+      if (!cancelToken.isCancelled) cancelToken.cancel();
+      if (CancelToken.isCancel(e)) {
+        return const StartConversationError('Start cancelled.');
+      }
+      return StartConversationError(_humanize(e));
+    } catch (e) {
+      if (!cancelToken.isCancelled) cancelToken.cancel();
+      return StartConversationError(e.toString());
+    }
+  }
+
+  static String _humanize(DioException e) {
+    switch (e.type) {
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.sendTimeout:
+      case DioExceptionType.receiveTimeout:
+        return 'Connection timed out. Check Tailscale is up and try again.';
+      case DioExceptionType.badCertificate:
+        return 'TLS certificate rejected.';
+      case DioExceptionType.connectionError:
+        return 'Could not reach the server. Is Tailscale connected?';
+      case DioExceptionType.cancel:
+        return 'Start cancelled.';
+      case DioExceptionType.badResponse:
+        return 'Server returned an unexpected response.';
+      case DioExceptionType.unknown:
+        return e.message ?? 'Unknown network error.';
+    }
+  }
+}
+
+/// Riverpod-injectable singleton — built on top of
+/// [authenticatedDioProvider] so requests automatically carry the
+/// active account's JWT.
+final newAppConversationServiceProvider =
+    Provider<NewAppConversationService>((ref) {
+  return NewAppConversationService(dio: ref.watch(authenticatedDioProvider));
+});

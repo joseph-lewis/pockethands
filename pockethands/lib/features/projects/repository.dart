@@ -1,0 +1,115 @@
+// Plain value type for a GitHub repository row returned by
+// `GET /api/v1/git/repositories/search?provider=github` (PRD §4.6).
+//
+// We deliberately keep this minimal — only the fields the
+// ProjectListScreen renders today plus the canonical identifier
+// (`fullName`, e.g. `octocat/Hello-World`) that downstream screens
+// (ProjectDetailScreen, NewChatScreen) will need to pass as
+// `selected_repository` when filtering chats or starting a new one
+// (PRD §7.3, §4.2).
+//
+// Future fields (stars, default branch, language, etc.) can be added
+// without breaking [decode] — unknown JSON keys are ignored.
+
+import 'package:flutter/foundation.dart';
+
+@immutable
+class Repository {
+  const Repository({
+    required this.fullName,
+    this.gitProvider = 'github',
+    this.isPrivate = false,
+    this.description,
+  });
+
+  /// Canonical identifier in the OpenHands API — `owner/repo`. This is
+  /// what `POST /app-conversations` accepts as `selected_repository`
+  /// (PRD §4.2) and what `/app-conversations/search?selected_repository=...`
+  /// filters by (PRD §7.3).
+  final String fullName;
+
+  /// Provider name — always `'github'` for now. The OpenHands API
+  /// returns this verbatim so we round-trip it.
+  final String gitProvider;
+
+  /// Whether the repo is private. Drives the lock icon in the list.
+  final bool isPrivate;
+
+  /// Optional short description, rendered as the row subtitle.
+  final String? description;
+
+  /// `owner` portion of `owner/repo`, or the whole string if there's
+  /// no slash (defensive — the server always sends `owner/repo`).
+  String get owner {
+    final i = fullName.indexOf('/');
+    return i <= 0 ? fullName : fullName.substring(0, i);
+  }
+
+  /// `repo` portion of `owner/repo`.
+  String get name {
+    final i = fullName.indexOf('/');
+    return i < 0 || i == fullName.length - 1
+        ? fullName
+        : fullName.substring(i + 1);
+  }
+
+  /// Decode a single repository row. Returns `null` if the row is
+  /// missing the canonical identifier — we'd rather drop a malformed
+  /// row than crash the whole list.
+  static Repository? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    // OpenHands returns `full_name` (snake_case). Accept `fullName`
+    // too in case a future client-side serialization round-trips it.
+    final fullName = raw['full_name'] ?? raw['fullName'];
+    if (fullName is! String || fullName.isEmpty) return null;
+    final provider = raw['git_provider'] ?? raw['gitProvider'];
+    final isPrivate = raw['is_private'] ?? raw['isPrivate'];
+    final description = raw['description'];
+    return Repository(
+      fullName: fullName,
+      gitProvider: provider is String && provider.isNotEmpty
+          ? provider
+          : 'github',
+      isPrivate: isPrivate is bool ? isPrivate : false,
+      description:
+          description is String && description.isNotEmpty ? description : null,
+    );
+  }
+
+  /// Decode a list of repository rows from either:
+  ///   - a bare JSON array (what `/git/repositories/search` returns
+  ///     in current OpenHands builds), or
+  ///   - a paginated `{ "items": [...] }` envelope (forwards-compat).
+  /// Drops rows that fail [fromJson]; never throws.
+  static List<Repository> listFromJson(Object? raw) {
+    final List<dynamic> rows;
+    if (raw is List) {
+      rows = raw;
+    } else if (raw is Map && raw['items'] is List) {
+      rows = raw['items'] as List<dynamic>;
+    } else {
+      return const <Repository>[];
+    }
+    final out = <Repository>[];
+    for (final row in rows) {
+      final r = Repository.fromJson(row);
+      if (r != null) out.add(r);
+    }
+    return out;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is Repository &&
+      other.fullName == fullName &&
+      other.gitProvider == gitProvider &&
+      other.isPrivate == isPrivate &&
+      other.description == description;
+
+  @override
+  int get hashCode =>
+      Object.hash(fullName, gitProvider, isPrivate, description);
+
+  @override
+  String toString() => 'Repository($fullName)';
+}

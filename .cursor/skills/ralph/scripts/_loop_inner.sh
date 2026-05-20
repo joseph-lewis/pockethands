@@ -1,0 +1,519 @@
+#!/usr/bin/env bash
+# _loop_inner.sh — the actual loop body, invoked by ralph_run.sh's background nohup
+# (so it has all the env vars it needs without re-parsing flags).
+#
+# Required env: PROJECT_ROOT MAX_ITER MODEL MAX_CONSECUTIVE_FAILURES MIN_SECONDS
+#               CURRENT_BRANCH PROJECT_NAME CURSOR_AGENT LOG_DIR CONFIG STATE
+#               TRACKER STOP_FILE RALPH_PROMPTS
+
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=_common.sh
+source "$SCRIPT_DIR/_common.sh"
+
+cd "$PROJECT_ROOT"
+
+LOOP_BODY_SRC="$RALPH_PROMPTS/loop_body.md"
+
+# Runner config — dispatch between Python (OpenAI-compatible endpoint) and
+# Claude (interactive in tmux with MCP access). runner.kind switches between
+# them; the contract (prompt-file, exit markers, exit codes) is identical so
+# the rest of this script doesn't care which one ran.
+RUNNER_KIND="$(json_get "$CONFIG" runner.kind)"
+[[ -z "$RUNNER_KIND" || "$RUNNER_KIND" == "null" ]] && RUNNER_KIND="python"
+
+RUNNER_PY="$SCRIPT_DIR/ralph_runner.py"
+RUNNER_CLAUDE="$SCRIPT_DIR/ralph_runner_claude.sh"
+
+# Python-runner config (only relevant when RUNNER_KIND=python)
+ENDPOINT="$(json_get "$CONFIG" runner.endpoint)"
+[[ -z "$ENDPOINT" || "$ENDPOINT" == "null" ]] && ENDPOINT="https://localhost:20128/v1"
+API_KEY_ENV_VAR="$(json_get "$CONFIG" runner.api_key_env)"
+[[ -z "$API_KEY_ENV_VAR" || "$API_KEY_ENV_VAR" == "null" ]] && API_KEY_ENV_VAR="RALPH_API_KEY"
+API_KEY="${!API_KEY_ENV_VAR:-}"
+[[ -z "$API_KEY" ]] && API_KEY="${RALPH_API_KEY:-}"
+if [[ "$RUNNER_KIND" == "python" && -z "$API_KEY" ]]; then
+  warn "No API key found in env var '$API_KEY_ENV_VAR' or RALPH_API_KEY. Python iterations will fail."
+fi
+RUNNER_MAX_ROUNDS="$(json_get "$CONFIG" runner.max_rounds)"
+[[ "$RUNNER_MAX_ROUNDS" =~ ^[0-9]+$ ]] || RUNNER_MAX_ROUNDS=60
+RUNNER_MAX_TOKENS="$(json_get "$CONFIG" runner.max_tokens)"
+[[ "$RUNNER_MAX_TOKENS" =~ ^[0-9]+$ ]] || RUNNER_MAX_TOKENS=8192
+
+# Claude-tmux runner config (only relevant when RUNNER_KIND=claude-tmux)
+CLAUDE_IDLE_TIMEOUT="$(json_get "$CONFIG" runner.claude_idle_timeout_sec)"
+[[ "$CLAUDE_IDLE_TIMEOUT" =~ ^[0-9]+$ ]] || CLAUDE_IDLE_TIMEOUT=300
+CLAUDE_TOTAL_TIMEOUT="$(json_get "$CONFIG" runner.claude_total_timeout_sec)"
+[[ "$CLAUDE_TOTAL_TIMEOUT" =~ ^[0-9]+$ ]] || CLAUDE_TOTAL_TIMEOUT=1800
+CLAUDE_PANE_SIZE="$(json_get "$CONFIG" runner.claude_pane_size)"
+[[ -z "$CLAUDE_PANE_SIZE" || "$CLAUDE_PANE_SIZE" == "null" ]] && CLAUDE_PANE_SIZE="220x60"
+# ON by default: pass --chrome to claude so Ralph always has the Claude for
+# Chrome extension available (real browser with your logins/cookies/extensions).
+# Claude itself decides whether to USE the browser per task — having the flag
+# on just means "the capability is available if needed". If the extension isn't
+# installed/signed in, claude prints a warning and proceeds without browser
+# access (no crash). Opt out by setting runner.claude_use_chrome: false (e.g.
+# for CI environments without Chrome).
+CLAUDE_USE_CHROME_RAW="$(json_get "$CONFIG" runner.claude_use_chrome)"
+case "$CLAUDE_USE_CHROME_RAW" in
+  false|False|FALSE|0) CLAUDE_USE_CHROME=0 ;;
+  *)                   CLAUDE_USE_CHROME=1 ;;   # default ON (includes null/missing/true)
+esac
+
+# Hang detection tunables (overridable via config).
+# NOTE: these are initial defaults — the actual values used per-iter are
+# re-read from config.json inside run_one_iter() so you can edit
+# .ralph/config.json mid-loop and have the new values take effect on the
+# very next iteration (no restart needed). See refresh_hang_tunables()
+# below.
+HANG_TIMEOUT_SEC=1800
+HANG_STALL_SEC=300
+
+# Re-read hang tunables from config (called at the start of each iter so
+# .ralph/config.json edits are picked up live). Sets HANG_TIMEOUT_SEC and
+# HANG_STALL_SEC globals.
+refresh_hang_tunables() {
+  local v
+  v="$(json_get "$CONFIG" loop.hang_timeout_seconds)"
+  [[ "$v" =~ ^[0-9]+$ ]] && HANG_TIMEOUT_SEC="$v" || HANG_TIMEOUT_SEC=1800
+  v="$(json_get "$CONFIG" loop.hang_stall_seconds)"
+  [[ "$v" =~ ^[0-9]+$ ]] && HANG_STALL_SEC="$v" || HANG_STALL_SEC=300
+}
+refresh_hang_tunables  # initial read at startup
+
+QUESTIONS_DIR=".ralph/questions"
+mkdir -p "$QUESTIONS_DIR/pending" "$QUESTIONS_DIR/answered" "$QUESTIONS_DIR/resolved" "$QUESTIONS_DIR/logs"
+
+# Run one iteration with a watchdog. Sets globals:
+#   ITER_MARKER (exit marker)
+#   ITER_LOG (log file path)
+#   ITER_HUNG (1 if watchdog killed it)
+run_one_iter() {
+  local iter_num="$1"
+  local iter_dir="$LOG_DIR/iter-$(printf '%03d' "$iter_num")"
+  mkdir -p "$iter_dir"
+  local prompt_file="$iter_dir/prompt.md"
+  ITER_LOG="$iter_dir/agent.log"
+  ITER_HUNG=0
+
+  # Re-read hang tunables from config — supports live-editing
+  # .ralph/config.json mid-loop without a restart.
+  refresh_hang_tunables
+
+  {
+    echo "# Ralph iteration $iter_num — $(ts_human)"
+    echo "# Project: $PROJECT_NAME"
+    echo "# Branch: $CURRENT_BRANCH"
+    echo "# Iteration log dir: $iter_dir"
+    echo ""
+    cat "$LOOP_BODY_SRC"
+  } > "$prompt_file"
+
+  # Spawn the runner. Dispatch on runner.kind:
+  #   - "python":     ralph_runner.py against OpenAI-compatible endpoint (9router/AI2)
+  #   - "claude-tmux": ralph_runner_claude.sh driving Claude Code in tmux (full MCP access)
+  : > "$ITER_LOG"
+
+  # Model resolution priority: --model flag (MODEL env) → runner.model → loop.default_model → cp/claude-opus-4-7.
+  local model_arg="$MODEL"
+  if [[ -z "$model_arg" || "$model_arg" == "auto" ]]; then
+    model_arg="$(json_get "$CONFIG" runner.model)"
+  fi
+  if [[ -z "$model_arg" || "$model_arg" == "null" ]]; then
+    model_arg="$(json_get "$CONFIG" loop.default_model)"
+  fi
+  if [[ -z "$model_arg" || "$model_arg" == "null" || "$model_arg" == "auto" ]]; then
+    model_arg="cp/claude-opus-4-7"
+  fi
+
+  local agent_pid
+  case "$RUNNER_KIND" in
+    python)
+      RALPH_API_KEY="$API_KEY" \
+        python3 "$RUNNER_PY" \
+          --prompt-file "$prompt_file" \
+          --workspace "$PROJECT_ROOT" \
+          --endpoint "$ENDPOINT" \
+          --model "$model_arg" \
+          --max-rounds "$RUNNER_MAX_ROUNDS" \
+          --max-tokens "$RUNNER_MAX_TOKENS" \
+          --verbose \
+          > "$ITER_LOG" 2>&1 &
+      agent_pid=$!
+      ;;
+    claude-tmux)
+      # Claude runner ignores --model (uses Claude Max sub directly via the CLI default).
+      [[ -x "$RUNNER_CLAUDE" ]] || { warn "claude-tmux runner missing/non-exec: $RUNNER_CLAUDE"; ITER_HUNG=1; return; }
+      chrome_flag=()
+      [[ "$CLAUDE_USE_CHROME" -eq 1 ]] && chrome_flag=(--chrome)
+      "$RUNNER_CLAUDE" \
+        --prompt-file "$prompt_file" \
+        --workspace "$PROJECT_ROOT" \
+        --idle-timeout-sec "$CLAUDE_IDLE_TIMEOUT" \
+        --total-timeout-sec "$CLAUDE_TOTAL_TIMEOUT" \
+        --pane-size "$CLAUDE_PANE_SIZE" \
+        "${chrome_flag[@]}" \
+        --verbose \
+        > "$ITER_LOG" 2>&1 &
+      agent_pid=$!
+      ;;
+    *)
+      warn "unknown runner.kind '$RUNNER_KIND' — defaulting to python"
+      RALPH_API_KEY="$API_KEY" \
+        python3 "$RUNNER_PY" \
+          --prompt-file "$prompt_file" \
+          --workspace "$PROJECT_ROOT" \
+          --endpoint "$ENDPOINT" \
+          --model "$model_arg" \
+          --max-rounds "$RUNNER_MAX_ROUNDS" \
+          --max-tokens "$RUNNER_MAX_TOKENS" \
+          --verbose \
+          > "$ITER_LOG" 2>&1 &
+      agent_pid=$!
+      ;;
+  esac
+  echo "$agent_pid" > "$iter_dir/agent.pid"
+
+  local start_time
+  start_time=$(date +%s)
+  local last_size=0
+  local last_change_time=$start_time
+
+  while kill -0 "$agent_pid" 2>/dev/null; do
+    sleep 5
+    local now
+    now=$(date +%s)
+    local elapsed=$((now - start_time))
+
+    # Hard total-time cap.
+    if (( elapsed > HANG_TIMEOUT_SEC )); then
+      warn "Iter $iter_num exceeded HANG_TIMEOUT_SEC=$HANG_TIMEOUT_SEC. Killing."
+      kill -TERM "$agent_pid" 2>/dev/null || true
+      sleep 2
+      kill -KILL "$agent_pid" 2>/dev/null || true
+      ITER_HUNG=1
+      break
+    fi
+
+    # Log-stall detection.
+    local cur_size
+    cur_size=$(wc -c < "$ITER_LOG" 2>/dev/null | tr -d ' ' || echo 0)
+    if [[ "$cur_size" -gt "$last_size" ]]; then
+      last_size="$cur_size"
+      last_change_time="$now"
+    else
+      local stall=$((now - last_change_time))
+      if (( stall > HANG_STALL_SEC )); then
+        # Check whether output looks like an interactive prompt ("?", "Choose", etc.) — heuristic.
+        local tail_chunk
+        tail_chunk="$(tail -c 4000 "$ITER_LOG" 2>/dev/null || true)"
+        if echo "$tail_chunk" | grep -qiE '\?|please confirm|y/n|\(yes/no\)|choose one|which option'; then
+          warn "Iter $iter_num appears to be waiting on a question (no log growth $stall s). Killing for oracle handoff."
+        else
+          warn "Iter $iter_num stalled $stall s with no log growth. Killing."
+        fi
+        kill -TERM "$agent_pid" 2>/dev/null || true
+        sleep 2
+        kill -KILL "$agent_pid" 2>/dev/null || true
+        ITER_HUNG=1
+        break
+      fi
+    fi
+  done
+
+  wait "$agent_pid" 2>/dev/null || true
+
+  # Determine marker. Priority:
+  #   1. Explicit marker in log.
+  #   2. If hung: synthesize a question file and return RALPH_QUESTION.
+  #   3. UNKNOWN otherwise.
+  local marker
+  marker="$(grep -oE 'RALPH_(ITER_OK|ITER_FAIL|ALL_DONE|WRONG_BRANCH|BLOCKED|QUESTION)' "$ITER_LOG" | tail -1 || true)"
+
+  if [[ -z "$marker" && "$ITER_HUNG" -eq 1 ]]; then
+    # Synthesize a question file so the oracle can handle it.
+    local q_file="$QUESTIONS_DIR/pending/Q-$(date -u +%Y%m%dT%H%M%SZ)-iter${iter_num}-hung.md"
+    local first_unchecked
+    first_unchecked="$(grep -nE '^\s*-\s*\[\s*\]' "$TRACKER" | head -1 | sed 's/^[0-9]*://' || true)"
+    cat > "$q_file" <<EOF
+---
+iter: $iter_num
+task: ${first_unchecked:-"(unknown — tracker was empty when hang detected)"}
+asked_at: $(timestamp)
+severity: blocking
+synthesized_by: hang_detector
+---
+# Question
+
+Iteration $iter_num hung (no log growth for $HANG_STALL_SEC s, or total runtime exceeded $HANG_TIMEOUT_SEC s) without producing an exit marker. The agent likely got stuck waiting on a clarification, an interactive prompt, or a deadlocked tool call.
+
+## Context
+
+Last 100 lines of agent.log are in: $ITER_LOG
+Total log size at kill: $last_size bytes.
+
+## Options I considered
+
+1. Resume the SAME task with a stricter, more decisive prompt that forbids any waiting/clarification (recommended if the log shows the agent was making progress before stalling).
+2. Skip to the NEXT tracker task and revisit this one later (recommended if the task seems blocked on something only a human can do).
+3. Append a guardrail lesson "do not call <tool that hung> for this task type" and move on.
+
+## My default guess (if forced)
+
+Option 1 — restart the same task with a fresh context. Most hangs are recoverable.
+EOF
+    say "Hang detected; synthesized question file: $q_file"
+    marker="RALPH_QUESTION"
+  fi
+
+  [[ -z "$marker" ]] && marker="RALPH_UNKNOWN"
+  echo "$marker" > "$iter_dir/exit_marker.txt"
+  ITER_MARKER="$marker"
+}
+
+json_set "$STATE" "status" "running"
+json_set "$STATE" "stop_requested" "false"
+# Ensure questions counter exists.
+if [[ -z "$(json_get "$STATE" questions_raised)" || "$(json_get "$STATE" questions_raised)" == "null" ]]; then
+  json_set "$STATE" "questions_raised" "0"
+fi
+
+consecutive_failures=0
+iter=0
+
+say "Background loop started (pid $$)"
+
+while (( iter < MAX_ITER )); do
+  iter=$((iter + 1))
+
+  if [[ -f "$STOP_FILE" ]]; then
+    say "STOP file detected. Exiting cleanly."
+    json_set "$STATE" "status" "stopped"
+    rm -f "$STOP_FILE"
+    break
+  fi
+
+  read -r unchecked checked <<<"$(count_tasks "$TRACKER")"
+  if (( unchecked == 0 )); then
+    say "All tracker tasks complete ($checked done). Exiting."
+    json_set "$STATE" "status" "completed"
+    json_set "$STATE" "completed_tasks" "$checked"
+    break
+  fi
+
+  say "Iter $iter / $MAX_ITER — tasks: $unchecked unchecked, $checked done"
+  json_set "$STATE" "current_iter" "$iter"
+  json_set "$STATE" "last_iter_at" "\"$(timestamp)\""
+
+  run_one_iter "$iter"
+  json_set "$STATE" "total_iters_run" "$iter"
+
+  case "$ITER_MARKER" in
+    RALPH_ITER_OK)
+      consecutive_failures=0
+      json_set "$STATE" "consecutive_failures" "0"
+      read -r unchecked checked <<<"$(count_tasks "$TRACKER")"
+      json_set "$STATE" "completed_tasks" "$checked"
+      say "  ✓ iter $iter OK ($checked / $((unchecked + checked)) tasks done)"
+      ;;
+    RALPH_ITER_FAIL)
+      consecutive_failures=$((consecutive_failures + 1))
+      json_set "$STATE" "consecutive_failures" "$consecutive_failures"
+      warn "  ✗ iter $iter FAILED ($consecutive_failures / $MAX_CONSECUTIVE_FAILURES)"
+      # Autonomous-mode escalation: at 3 fails on the same task, ESCALATE to the oracle
+      # by synthesizing a question. The oracle can then decide to skip the task, redesign,
+      # or genuinely halt. This prevents thrashing on a single broken task overnight.
+      if (( consecutive_failures == 3 )); then
+        say "  ! 3 consecutive failures — synthesizing question for the oracle (auto-escalation)"
+        synth_q_file=".ralph/questions/pending/Q-$(date -u +%Y%m%dT%H%M%SZ)-iter${iter}-stuck.md"
+        first_unchecked="$(grep -nE '^\s*-\s*\[\s*\]' "$TRACKER" | head -1 | sed 's/^[0-9]*://' || true)"
+        mkdir -p "$(dirname "$synth_q_file")"
+        cat > "$synth_q_file" <<EOF
+---
+iter: $iter
+task: ${first_unchecked:-"(unknown)"}
+asked_at: $(timestamp)
+severity: blocking
+synthesized_by: consecutive_failures_escalation
+---
+# Question
+
+The loop has now failed this task 3 iterations in a row. Each iter ran tests + lint and
+something kept failing. The fresh-context agent could not self-correct from \`guardrails.md\`
+alone. The recent guardrails lessons and journal entries show what was tried.
+
+## Context
+
+- Latest iter logs are in \`.ralph/iterations/iter-$(printf '%03d' $iter)/agent.log\`
+- Most recent guardrail lessons are at the bottom of \`.ralph/guardrails.md\`
+- Most recent journal entries are at the bottom of \`.ralph/journal.md\`
+
+## Options I considered
+
+1. **Reword the task** — split it into smaller, more verifiable sub-tasks.
+2. **Skip the task** — flip its checkbox to \`[x]\` with a journal note that it was
+   skipped due to repeated failures, and proceed to the next task.
+3. **Halt the loop** — the task is too important to skip and we don't know how to
+   make it pass. Wake the human.
+
+## My default guess (if forced)
+
+Option 1 (reword/split). Most stuck-task situations are caused by the task being
+too broad for one iter — splitting almost always unblocks. Halt only if the task
+is genuinely architectural and no PRD guidance applies.
+EOF
+        say "    auto-question written: $synth_q_file. Invoking oracle..."
+        if bash "$SCRIPT_DIR/ralph_answer_question.sh" --project-root "$PROJECT_ROOT" >> "$LOG_DIR/runner.log" 2>&1; then
+          say "    oracle answered the stuck-task question. Next iter will use the answer."
+          consecutive_failures=0
+          json_set "$STATE" "consecutive_failures" "0"
+          qcount="$(json_get "$STATE" questions_raised)"
+          [[ -z "$qcount" || "$qcount" == "null" ]] && qcount=0
+          qcount=$((qcount + 1))
+          json_set "$STATE" "questions_raised" "$qcount"
+        else
+          warn "    oracle could not resolve stuck-task. Continuing — may halt at $MAX_CONSECUTIVE_FAILURES."
+        fi
+      elif (( consecutive_failures >= MAX_CONSECUTIVE_FAILURES )); then
+        warn "Max consecutive failures even after oracle escalation. Pausing."
+        json_set "$STATE" "status" "paused_max_failures"
+        break
+      fi
+      ;;
+    RALPH_QUESTION)
+      # Increment questions counter, run the oracle, then continue the loop.
+      qcount="$(json_get "$STATE" questions_raised)"
+      [[ -z "$qcount" || "$qcount" == "null" ]] && qcount=0
+      qcount=$((qcount + 1))
+      json_set "$STATE" "questions_raised" "$qcount"
+
+      # User-blocking detector: if the agent flagged the freshest pending
+      # question with `severity: user_blocking` (or the question synthesized
+      # in the BLOCKED handler did so), halt the loop instead of asking the
+      # oracle. The oracle has no useful answer when a human action is
+      # required — looping just burns iters until the human shows up.
+      newest_pending_q="$(ls -1t .ralph/questions/pending/Q-*.md 2>/dev/null | head -1 || true)"
+      if [[ -n "$newest_pending_q" ]] \
+         && grep -qE '^severity:[[:space:]]*user[_-]blocking' "$newest_pending_q"; then
+        warn "  ⏸ iter $iter raised a USER-BLOCKING question. Halting loop."
+        warn "     Question: $newest_pending_q"
+        warn "     Resolve the blocker, then restart with: bash ~/.cursor/skills/ralph/scripts/ralph_run.sh --unlimited"
+        json_set "$STATE" "status" "awaiting_human"
+        json_set "$STATE" "blocked_on_question" "\"$newest_pending_q\""
+        break
+      fi
+
+      say "  ? iter $iter raised a question. Invoking oracle..."
+      # Run the oracle. Failure here is non-fatal — we still continue (with a warn).
+      if bash "$SCRIPT_DIR/ralph_answer_question.sh" --project-root "$PROJECT_ROOT" >> "$LOG_DIR/runner.log" 2>&1; then
+        say "    oracle answered. Next iter will read the answer."
+        # Reset consecutive_failures: a question is not a failure.
+        consecutive_failures=0
+        json_set "$STATE" "consecutive_failures" "0"
+      else
+        warn "    oracle returned non-zero. Question stays pending. Treating as failure."
+        consecutive_failures=$((consecutive_failures + 1))
+        json_set "$STATE" "consecutive_failures" "$consecutive_failures"
+        if (( consecutive_failures >= MAX_CONSECUTIVE_FAILURES )); then
+          warn "Max consecutive failures (oracle errors). Pausing."
+          json_set "$STATE" "status" "paused_oracle_failures"
+          break
+        fi
+      fi
+      ;;
+    RALPH_ALL_DONE)
+      say "  ✓ iter $iter reports ALL DONE"
+      json_set "$STATE" "status" "completed"
+      break
+      ;;
+    RALPH_WRONG_BRANCH)
+      warn "Iter $iter reports wrong branch. Aborting."
+      json_set "$STATE" "status" "aborted_wrong_branch"
+      break
+      ;;
+    RALPH_BLOCKED)
+      # Convert BLOCKED into a question — oracle decides whether to skip the task or halt.
+      # EXCEPTION: if the first unchecked task is marked "User-blocking" in the tracker,
+      # we know up front no oracle answer can unblock it — halt and wait for a human.
+      first_unchecked="$(grep -nE '^\s*-\s*\[\s*\]' "$TRACKER" | head -1 | sed 's/^[0-9]*://' || true)"
+      if [[ "$first_unchecked" == *"User-blocking"* ]] \
+         || [[ "$first_unchecked" == *"user-blocking"* ]] \
+         || [[ "$first_unchecked" == *"USER-BLOCKING"* ]]; then
+        warn "  ⏸ iter $iter reports BLOCKED on a user-blocking task. Halting loop."
+        warn "     Task: $first_unchecked"
+        warn "     Resolve the blocker, then restart with: bash ~/.cursor/skills/ralph/scripts/ralph_run.sh --unlimited"
+        json_set "$STATE" "status" "awaiting_human"
+        json_set "$STATE" "blocked_on_task" "\"$(printf '%s' "$first_unchecked" | head -c 200 | sed 's/"/\\"/g')\""
+        break
+      fi
+      warn "Iter $iter reports BLOCKED. Synthesizing oracle question instead of halting."
+      synth_q_file=".ralph/questions/pending/Q-$(date -u +%Y%m%dT%H%M%SZ)-iter${iter}-blocked.md"
+      mkdir -p "$(dirname "$synth_q_file")"
+      cat > "$synth_q_file" <<EOF
+---
+iter: $iter
+task: ${first_unchecked:-"(unknown)"}
+asked_at: $(timestamp)
+severity: blocking
+synthesized_by: ralph_blocked_marker
+---
+# Question
+
+Iter $iter exited \`RALPH_BLOCKED\` — the agent decided this task is genuinely unstartable
+from inside the loop's sandbox (e.g. needs external infra, credentials, manual ops). It
+left a journal entry explaining why.
+
+## Context
+
+- Iter log: \`.ralph/iterations/iter-$(printf '%03d' $iter)/agent.log\`
+- Latest journal entries at the bottom of \`.ralph/journal.md\`
+
+## Options I considered
+
+1. **Skip the blocked task** — flip its checkbox to \`[x]\` with a journal note that it
+   requires external action; the human will handle it during morning review. Loop proceeds.
+2. **Halt the loop** — wake the human now.
+
+## My default guess (if forced)
+
+Option 1 (skip + flip). Per the M1 precedent, infrastructure tasks should not block
+the Flutter loop. Only halt if NO subsequent task can make progress without this one.
+EOF
+      say "    auto-question written. Invoking oracle..."
+      if bash "$SCRIPT_DIR/ralph_answer_question.sh" --project-root "$PROJECT_ROOT" >> "$LOG_DIR/runner.log" 2>&1; then
+        say "    oracle answered the BLOCKED escalation. Loop continues."
+        consecutive_failures=0
+        json_set "$STATE" "consecutive_failures" "0"
+        qcount="$(json_get "$STATE" questions_raised)"
+        [[ -z "$qcount" || "$qcount" == "null" ]] && qcount=0
+        qcount=$((qcount + 1))
+        json_set "$STATE" "questions_raised" "$qcount"
+      else
+        warn "    oracle failed to resolve BLOCKED. Halting."
+        json_set "$STATE" "status" "blocked"
+        break
+      fi
+      ;;
+    *)
+      consecutive_failures=$((consecutive_failures + 1))
+      json_set "$STATE" "consecutive_failures" "$consecutive_failures"
+      warn "  ? iter $iter had no clean exit marker (got: $ITER_MARKER)."
+      if (( consecutive_failures >= MAX_CONSECUTIVE_FAILURES )); then
+        warn "Max consecutive failures (unknown markers). Pausing."
+        json_set "$STATE" "status" "paused_max_failures"
+        break
+      fi
+      ;;
+  esac
+
+  sleep "$MIN_SECONDS"
+done
+
+read -r unchecked checked <<<"$(count_tasks "$TRACKER")"
+json_set "$STATE" "completed_tasks" "$checked"
+final_status="$(json_get "$STATE" "status")"
+if [[ "$final_status" == "running" ]]; then
+  json_set "$STATE" "status" "finished"
+fi
+say "Loop finished. Status: $final_status. Tasks: $checked / $((unchecked + checked)). Iters run: $iter. Questions raised: $(json_get "$STATE" questions_raised)."

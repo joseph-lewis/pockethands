@@ -1,0 +1,739 @@
+// MCP tab — Global side (M6 tracker line: "MCP tab — Global side") —
+// PRD §7.7 "MCP tab":
+//
+//   - Similar dual-tab. Global = user setting via
+//     `agent_settings_diff.mcp_config`. Project = read-only viewer of
+//     `.openhands/mcp.json`.
+//   - Add/edit server: Name, Command, Args, Env vars, "Test" button
+//     (calls the MCP server's `tools/list` and shows the result).
+//
+// This iteration covers the GLOBAL side only. The PRD project side
+// is implicitly the "MCP tab" sibling and a future task; this screen
+// mounts standalone at `/settings/mcp` so deep links work and a
+// future parent screen can host both tabs.
+//
+// Deliberate scope cuts (NOT in this task):
+//   - "Test" button. The PRD describes it as "calls the MCP server's
+//     `tools/list` and shows the result", which requires a server-side
+//     endpoint OpenHands does not expose at the `/api/v1/settings`
+//     surface — it would need a dedicated probe route. Adding that is
+//     a polish concern; the save flow works without it, just like the
+//     System-prompt tab shipped without a line-number gutter. Tracked
+//     informally as a follow-up task.
+//   - Sub-tabs widget (Global | Project). Project side is its own
+//     future tracker line — until it lands, the global screen mounts
+//     standalone at `/settings/mcp`.
+//
+// Per-user isolation is handled by the auth interceptor (PRD §3.6):
+// every list / save lands against the active account's settings, so
+// two signed-in users never overwrite each other's MCP config.
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/server/server_config.dart';
+import 'mcp_service.dart';
+
+// ─── List state controller ────────────────────────────────────────
+
+@immutable
+class McpListState {
+  const McpListState({
+    this.isLoading = false,
+    this.isSaving = false,
+    this.servers = const <McpServerConfig>[],
+    this.unauthorized = false,
+    this.lastError,
+  });
+
+  /// True while `GET /api/v1/settings` is in flight.
+  final bool isLoading;
+
+  /// True while a `POST /api/v1/settings` save is in flight (drives
+  /// the per-row spinner during an edit/delete commit).
+  final bool isSaving;
+
+  /// Last-fetched (or last-saved) server list, alphabetical.
+  final List<McpServerConfig> servers;
+
+  /// 401/403 observed on the last call.
+  final bool unauthorized;
+
+  /// Most recent error message (null after a successful refresh).
+  final String? lastError;
+
+  McpListState copyWith({
+    bool? isLoading,
+    bool? isSaving,
+    List<McpServerConfig>? servers,
+    bool? unauthorized,
+    String? lastError,
+    bool clearLastError = false,
+  }) {
+    return McpListState(
+      isLoading: isLoading ?? this.isLoading,
+      isSaving: isSaving ?? this.isSaving,
+      servers: servers ?? this.servers,
+      unauthorized: unauthorized ?? this.unauthorized,
+      lastError: clearLastError ? null : (lastError ?? this.lastError),
+    );
+  }
+}
+
+class McpListController extends StateNotifier<McpListState> {
+  McpListController({required Ref ref})
+      : _ref = ref,
+        super(const McpListState());
+
+  final Ref _ref;
+
+  Future<void> refresh() async {
+    state = state.copyWith(isLoading: true, clearLastError: true);
+    final service = _ref.read(mcpServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final r = await service.getServers(baseUrl: baseUrl);
+    if (!mounted) return;
+    switch (r) {
+      case GetMcpServersOk(:final servers):
+        state = state.copyWith(
+          isLoading: false,
+          unauthorized: false,
+          servers: servers,
+        );
+      case GetMcpServersUnauthorized():
+        state = state.copyWith(
+          isLoading: false,
+          unauthorized: true,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case GetMcpServersError(:final message):
+        state = state.copyWith(isLoading: false, lastError: message);
+    }
+  }
+
+  /// Add or update [server] and persist via `POST /settings`. Match
+  /// is by name (the only identity we have); a brand-new server is
+  /// just one whose name isn't already in [state.servers].
+  Future<SaveMcpServersResult> upsertServer(McpServerConfig server,
+      {String? replacingName}) async {
+    final next = <McpServerConfig>[];
+    final replacementKey = replacingName ?? server.name;
+    var inserted = false;
+    for (final existing in state.servers) {
+      if (existing.name == replacementKey) {
+        next.add(server);
+        inserted = true;
+      } else {
+        next.add(existing);
+      }
+    }
+    if (!inserted) next.add(server);
+    return _commit(next);
+  }
+
+  /// Remove the server with [name] (idempotent) and persist.
+  Future<SaveMcpServersResult> deleteServer(String name) async {
+    final next = state.servers.where((s) => s.name != name).toList();
+    return _commit(next);
+  }
+
+  Future<SaveMcpServersResult> _commit(
+      List<McpServerConfig> next) async {
+    state = state.copyWith(isSaving: true, clearLastError: true);
+    // Stable alphabetical order on the wire matches the service's
+    // parse-time sort and avoids needless diffs on round-trip.
+    next.sort((a, b) =>
+        a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    final service = _ref.read(mcpServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final r = await service.saveServers(
+      baseUrl: baseUrl,
+      servers: next,
+    );
+    if (!mounted) return r;
+    switch (r) {
+      case SaveMcpServersOk():
+        state = state.copyWith(
+          isSaving: false,
+          servers: List<McpServerConfig>.unmodifiable(next),
+        );
+      case SaveMcpServersUnauthorized():
+        state = state.copyWith(
+          isSaving: false,
+          unauthorized: true,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case SaveMcpServersError(:final message):
+        state = state.copyWith(isSaving: false, lastError: message);
+    }
+    return r;
+  }
+}
+
+final mcpListControllerProvider = StateNotifierProvider.autoDispose<
+    McpListController, McpListState>((ref) {
+  final c = McpListController(ref: ref);
+  // ignore: discarded_futures
+  c.refresh();
+  return c;
+});
+
+// ─── Screen ───────────────────────────────────────────────────────
+
+class McpGlobalScreen extends ConsumerWidget {
+  const McpGlobalScreen({super.key});
+
+  /// Route path — registered in `app.dart`. Reserved for a future
+  /// parent `McpScreen` that will host both Global and Project tabs.
+  static const String routePath = '/settings/mcp';
+  static const String routeName = 'mcp-global';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(mcpListControllerProvider);
+    final ctrl = ref.read(mcpListControllerProvider.notifier);
+
+    Widget body;
+    if (state.isLoading && state.servers.isEmpty) {
+      body = ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [
+          SizedBox(height: 120),
+          Center(child: CircularProgressIndicator()),
+          SizedBox(height: 16),
+          Center(child: Text('Loading MCP servers…')),
+        ],
+      );
+    } else if (state.unauthorized) {
+      body = ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [SizedBox(height: 96), _Unauthorized()],
+      );
+    } else if (state.lastError != null && state.servers.isEmpty) {
+      body = ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          const SizedBox(height: 96),
+          _LoadFailed(message: state.lastError!),
+        ],
+      );
+    } else if (state.servers.isEmpty) {
+      body = ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [SizedBox(height: 96), _EmptyState()],
+      );
+    } else {
+      body = ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        itemCount: state.servers.length,
+        separatorBuilder: (_, _) => const Divider(height: 1),
+        itemBuilder: (context, i) {
+          final s = state.servers[i];
+          return _ServerTile(
+            server: s,
+            isBusy: state.isSaving,
+            onEdit: () => _openEditor(context, ref, existing: s),
+            onDelete: () => _confirmDelete(context, ref, s),
+          );
+        },
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('MCP servers'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: state.isLoading ? null : ctrl.refresh,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      floatingActionButton: state.unauthorized
+          ? null
+          : FloatingActionButton.extended(
+              key: const ValueKey('mcp-global-create-fab'),
+              onPressed: () => _openEditor(context, ref),
+              icon: const Icon(Icons.add),
+              label: const Text('Add server'),
+            ),
+      body: RefreshIndicator(
+        onRefresh: ctrl.refresh,
+        child: body,
+      ),
+    );
+  }
+
+  Future<void> _openEditor(
+    BuildContext context,
+    WidgetRef ref, {
+    McpServerConfig? existing,
+  }) async {
+    final result = await Navigator.of(context).push<McpServerConfig>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => _McpEditorPage(existing: existing),
+      ),
+    );
+    if (result == null) return;
+    final ctrl = ref.read(mcpListControllerProvider.notifier);
+    final r = await ctrl.upsertServer(
+      result,
+      replacingName: existing?.name,
+    );
+    if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    switch (r) {
+      case SaveMcpServersOk():
+        messenger?.showSnackBar(
+          SnackBar(content: Text('Saved "${result.name}"')),
+        );
+      case SaveMcpServersUnauthorized():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content:
+                Text('Your session expired. Please sign in again.'),
+          ),
+        );
+      case SaveMcpServersError(:final message):
+        messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _confirmDelete(
+    BuildContext context,
+    WidgetRef ref,
+    McpServerConfig server,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Remove MCP server?'),
+        content: Text(
+          '"${server.name}" will be removed from your global MCP '
+          'configuration. The agent will stop loading its tools on '
+          'the next conversation.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton.tonal(
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final r = await ref
+        .read(mcpListControllerProvider.notifier)
+        .deleteServer(server.name);
+    if (!context.mounted) return;
+    switch (r) {
+      case SaveMcpServersOk():
+        messenger?.showSnackBar(
+          SnackBar(content: Text('Removed "${server.name}"')),
+        );
+      case SaveMcpServersUnauthorized():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content:
+                Text('Your session expired. Please sign in again.'),
+          ),
+        );
+      case SaveMcpServersError(:final message):
+        messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+}
+
+// ─── Row tile ─────────────────────────────────────────────────────
+
+class _ServerTile extends StatelessWidget {
+  const _ServerTile({
+    required this.server,
+    required this.isBusy,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final McpServerConfig server;
+  final bool isBusy;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final argv = [server.command, ...server.args].join(' ');
+    final envCount = server.env.length;
+
+    final trailing = isBusy
+        ? const SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : PopupMenuButton<String>(
+            key: ValueKey('mcp-overflow-${server.name}'),
+            onSelected: (v) {
+              if (v == 'edit') onEdit();
+              if (v == 'delete') onDelete();
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem<String>(value: 'edit', child: Text('Edit')),
+              PopupMenuItem<String>(value: 'delete', child: Text('Remove')),
+            ],
+          );
+
+    return ListTile(
+      key: ValueKey('mcp-tile-${server.name}'),
+      onTap: isBusy ? null : onEdit,
+      onLongPress: isBusy ? null : onDelete,
+      title: Text(server.name),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            argv,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontFamily: 'monospace',
+              fontFamilyFallback: const ['Menlo', 'Consolas', 'Courier'],
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          if (envCount > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                '$envCount env var${envCount == 1 ? '' : 's'}',
+                style: theme.textTheme.labelSmall
+                    ?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+            ),
+        ],
+      ),
+      trailing: trailing,
+    );
+  }
+}
+
+// ─── Editor page ──────────────────────────────────────────────────
+
+class _McpEditorPage extends StatefulWidget {
+  const _McpEditorPage({this.existing});
+  final McpServerConfig? existing;
+
+  @override
+  State<_McpEditorPage> createState() => _McpEditorPageState();
+}
+
+class _McpEditorPageState extends State<_McpEditorPage> {
+  late final TextEditingController _name;
+  late final TextEditingController _command;
+  late final TextEditingController _args;
+  // Env vars are edited as KEY=VALUE lines, one per line. We chose
+  // a textarea over a structured key/value form to keep this iter
+  // tractable; the parser tolerates blank lines and trims whitespace.
+  late final TextEditingController _env;
+  String? _nameError;
+
+  bool get _isEditing => widget.existing != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    _name = TextEditingController(text: e?.name ?? '');
+    _command = TextEditingController(text: e?.command ?? '');
+    _args = TextEditingController(
+      text: e == null ? '' : e.args.join(' '),
+    );
+    _env = TextEditingController(
+      text: e == null
+          ? ''
+          : e.env.entries
+              .map((kv) => '${kv.key}=${kv.value}')
+              .join('\n'),
+    );
+    _name.addListener(_validate);
+    _command.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _command.dispose();
+    _args.dispose();
+    _env.dispose();
+    super.dispose();
+  }
+
+  void _validate() {
+    final v = _name.text.trim();
+    final err = v.isEmpty
+        ? 'Name is required.'
+        : (McpService.isValidName(v)
+            ? null
+            : 'Use only letters, numbers, underscores, or hyphens.');
+    if (err != _nameError) {
+      setState(() => _nameError = err);
+    }
+  }
+
+  bool get _canSave =>
+      _nameError == null &&
+      _name.text.trim().isNotEmpty &&
+      _command.text.trim().isNotEmpty;
+
+  /// Split argv on whitespace. We deliberately don't try to honour
+  /// shell quoting — the average MCP server is launched with simple
+  /// args (`-y @org/pkg`) and the few that need spaces in a single
+  /// arg are rare enough to defer until a real user hits the case.
+  List<String> _parsedArgs() {
+    final raw = _args.text.trim();
+    if (raw.isEmpty) return const <String>[];
+    return raw
+        .split(RegExp(r'\s+'))
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  /// Parse `KEY=VALUE` lines into a map. Empty / comment lines are
+  /// dropped; malformed lines (no `=`) are dropped silently — we
+  /// could surface an error but the env field is rarely-used polish.
+  Map<String, String> _parsedEnv() {
+    final out = <String, String>{};
+    for (final line in _env.text.split('\n')) {
+      final s = line.trim();
+      if (s.isEmpty || s.startsWith('#')) continue;
+      final eq = s.indexOf('=');
+      if (eq <= 0) continue;
+      final k = s.substring(0, eq).trim();
+      final v = s.substring(eq + 1);
+      if (k.isEmpty) continue;
+      out[k] = v;
+    }
+    return out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_isEditing ? 'Edit MCP server' : 'Add MCP server'),
+        actions: [
+          TextButton(
+            key: const ValueKey('mcp-editor-save'),
+            onPressed: _canSave
+                ? () {
+                    final server = McpServerConfig(
+                      name: _name.text.trim(),
+                      command: _command.text.trim(),
+                      args: _parsedArgs(),
+                      env: _parsedEnv(),
+                    );
+                    Navigator.of(context).pop(server);
+                  }
+                : null,
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(
+              'MCP servers extend the agent with extra tools. Global '
+              'servers apply to every conversation; per-project '
+              'servers live in `.openhands/mcp.json` and are loaded '
+              'automatically.',
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              key: const ValueKey('mcp-editor-name'),
+              controller: _name,
+              readOnly: _isEditing,
+              decoration: InputDecoration(
+                labelText: 'Name',
+                helperText: _isEditing
+                    ? 'Name is fixed (remove + re-add to rename).'
+                    : 'Letters, numbers, _ and - only.',
+                errorText: _isEditing ? null : _nameError,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              key: const ValueKey('mcp-editor-command'),
+              controller: _command,
+              decoration: const InputDecoration(
+                labelText: 'Command',
+                hintText: 'e.g. npx',
+                border: OutlineInputBorder(),
+              ),
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontFamilyFallback: <String>[
+                  'Menlo',
+                  'Consolas',
+                  'Courier',
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              key: const ValueKey('mcp-editor-args'),
+              controller: _args,
+              decoration: const InputDecoration(
+                labelText: 'Args (whitespace-separated)',
+                hintText: '-y @modelcontextprotocol/server-filesystem /tmp',
+                border: OutlineInputBorder(),
+              ),
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontFamilyFallback: <String>[
+                  'Menlo',
+                  'Consolas',
+                  'Courier',
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              key: const ValueKey('mcp-editor-env'),
+              controller: _env,
+              minLines: 3,
+              maxLines: 8,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+              decoration: const InputDecoration(
+                labelText: 'Env vars (one KEY=VALUE per line)',
+                hintText: 'GITHUB_TOKEN=ghp_…\nLOG_LEVEL=info',
+                border: OutlineInputBorder(),
+                alignLabelWithHint: true,
+              ),
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontFamilyFallback: <String>[
+                  'Menlo',
+                  'Consolas',
+                  'Courier',
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Empty / error / unauthorized states ──────────────────────────
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState();
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.extension_outlined,
+                size: 64, color: scheme.onSurfaceVariant),
+            const SizedBox(height: 12),
+            Text('No MCP servers configured', style: text.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              'Tap "Add server" to attach an MCP tool provider that '
+              'the agent will load on every conversation.',
+              style:
+                  text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Unauthorized extends StatelessWidget {
+  const _Unauthorized();
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.lock_person_outlined,
+                size: 64, color: scheme.onSurfaceVariant),
+            const SizedBox(height: 12),
+            Text('Sign-in required', style: text.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              "Your session expired. We'll send you back to sign in.",
+              style:
+                  text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LoadFailed extends StatelessWidget {
+  const _LoadFailed({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.error_outline, size: 64, color: scheme.error),
+            const SizedBox(height: 12),
+            Text("Couldn't load MCP servers", style: text.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              message,
+              style:
+                  text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

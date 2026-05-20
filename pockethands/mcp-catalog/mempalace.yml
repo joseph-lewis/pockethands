@@ -1,0 +1,31 @@
+name: mempalace
+image: built-locally
+build_from: pockethands/mcp-catalog/builds/mempalace
+port: 8765
+user: "0:0"  # T-AP-G6-Sc-J: override compose hardening default (uid 65534) to root inside the
+             # container's isolated namespace so it can mkdir under the root-owned /data named
+             # volume. Security tradeoff (root-in-container) is bounded by no host-FS escape
+             # surface — mempalace only writes to its named volume and serves HTTP on :8765.
+             # Same class as obsidian Sc-I path B fallback acceptance.
+description: MemPalace — semantic memory over code + conversations (server-canonical store; Mac sshfs-mounts the same dir + runs `mempalace mine` on 3am cron, see §15 decision 5)
+volumes:
+  - mempalace-data:/data   # Docker-managed named volume; host-side population path is a post-G6 follow-up (see oracle Q-20260520T101802Z Open follow-ups)
+# /data initialization: set HOME=/data so mempalace.mcp_server's `pathlib.Path("~/.mempalace").expanduser()`
+# resolves to /data (writable named volume) instead of /nonexistent (default for uid 65534 per
+# nobody:x:65534:65534:nobody:/nonexistent in /etc/passwd) — fixes iter-30 PermissionError on WAL dir
+# (see oracle Q-20260520T122354Z-iter30). Then ensure the volume mountpoint is writable then exec the
+# original mcpo→mcp_server chain. mempalace.mcp_server creates its own sqlite
+# (knowledge_graph.sqlite3) on first run, so no `init` subcommand is needed —
+# `mkdir -p /data` is a defensive guard for the empty-named-volume case
+# surfaced by iter-26 (see oracle Q-20260520T111830Z-iter26).
+command: ["sh", "-c", "export HOME=/data && mkdir -p /data && exec mcpo --host 0.0.0.0 --port 8765 -- python -m mempalace.mcp_server --palace /data"]
+healthcheck:
+  # T-AP-G6-Sc-R: image's /bin/sh is dash (verified iter-058 via
+  #   docker run --rm pockethands-mcp-mempalace:from-catalog sh -c 'readlink -f /bin/sh' -> /usr/bin/dash
+  # so CMD-SHELL form cannot use bash /dev/tcp builtin. Use explicit ["CMD","bash","-c", ...]
+  # wrapper — bash is present at /usr/bin/bash (verified same probe). Matches Sentinel
+  # iter-044 finding #1's documented dash-vs-bash fallback shape.
+  test: ["CMD", "bash", "-c", "(echo > /dev/tcp/127.0.0.1/8765) >/dev/null 2>&1"]
+  interval: 30s
+  timeout: 3s
+  retries: 3

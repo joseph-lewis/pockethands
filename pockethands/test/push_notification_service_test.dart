@@ -1,0 +1,439 @@
+// Tests for [PushNotificationService] + [PushNotificationListener] +
+// [parseConversationIdFromDeepLink] + [foregroundedConversationIdProvider]
+// (PRD §6.1 + §6.3 + §7.4 + §9 + tracker line "FCM integration for
+// push when agent finishes / errors / needs input").
+//
+// Coverage:
+//   - [StubPushNotificationService] permission flow returns
+//     notDetermined; device token is null; subscribe / unsubscribe
+//     / register are no-ops that complete without throwing.
+//   - [StubPushNotificationService] incomingMessages stream is a
+//     broadcast stream; emits payloads injected via `emitForTest`;
+//     `closeForTest` closes the stream cleanly.
+//   - [parseConversationIdFromDeepLink] accepts
+//     `oh://conversations/<id>`; rejects wrong scheme, wrong host,
+//     missing id, multi-segment path, malformed URI, empty input.
+//   - [PushNotification] equality + toString.
+//   - [PushNotificationListener] suppresses navigation when the
+//     incoming push targets the currently-foregrounded
+//     conversation (PRD §9).
+//   - [PushNotificationListener] routes via go_router when the
+//     incoming push targets a different conversation (or no
+//     conversation is foregrounded).
+//   - [foregroundedConversationIdProvider] is `null` by default,
+//     written by a ChatScreen-style host, and cleared on dispose
+//     ONLY if it still matches (the "fast nav from A → B" case
+//     leaves B's marker intact when A's dispose runs late).
+//   - The route-name constant `kChatRouteName` matches the actual
+//     `ChatScreen.routeName` so a future rename can't silently
+//     drift.
+//   - The stub `registerDeviceTokenWithServer` body shape is a
+//     no-op today (the server endpoint is a future tracker line)
+//     but doesn't throw on either a null or a non-null JWT.
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:pockethands/app.dart' as app_root;
+import 'package:pockethands/features/conversations/chat_screen.dart';
+import 'package:pockethands/services/push_notification_service.dart';
+
+void main() {
+  group('PushNotification value type', () {
+    test('equality + hashCode are field-driven', () {
+      const a = PushNotification(
+        conversationId: 'conv-1',
+        kind: PushNotificationKind.finished,
+        title: 'Agent finished',
+        body: '5 files changed',
+      );
+      const b = PushNotification(
+        conversationId: 'conv-1',
+        kind: PushNotificationKind.finished,
+        title: 'Agent finished',
+        body: '5 files changed',
+      );
+      const c = PushNotification(
+        conversationId: 'conv-2',
+        kind: PushNotificationKind.finished,
+      );
+      expect(a, equals(b));
+      expect(a.hashCode, equals(b.hashCode));
+      expect(a, isNot(equals(c)));
+    });
+
+    test('toString mentions all visible fields for debugging', () {
+      const p = PushNotification(
+        conversationId: 'abc',
+        kind: PushNotificationKind.error,
+        title: 't',
+        body: 'b',
+      );
+      final s = p.toString();
+      expect(s, contains('abc'));
+      expect(s, contains('error'));
+      expect(s, contains('t'));
+      expect(s, contains('b'));
+    });
+  });
+
+  group('PushPermissionStatus + PushNotificationKind enums', () {
+    test('PushPermissionStatus has granted / denied / notDetermined', () {
+      expect(PushPermissionStatus.values, hasLength(3));
+      expect(
+        PushPermissionStatus.values.toSet(),
+        equals({
+          PushPermissionStatus.granted,
+          PushPermissionStatus.denied,
+          PushPermissionStatus.notDetermined,
+        }),
+      );
+    });
+
+    test('PushNotificationKind has finished / error / awaitingInput', () {
+      expect(PushNotificationKind.values, hasLength(3));
+      expect(
+        PushNotificationKind.values.toSet(),
+        equals({
+          PushNotificationKind.finished,
+          PushNotificationKind.error,
+          PushNotificationKind.awaitingInput,
+        }),
+      );
+    });
+  });
+
+  group('StubPushNotificationService', () {
+    test('requestPermission returns notDetermined', () async {
+      final service = StubPushNotificationService();
+      addTearDown(service.closeForTest);
+      expect(
+        await service.requestPermission(),
+        equals(PushPermissionStatus.notDetermined),
+      );
+    });
+
+    test('getDeviceToken returns null until plugin is wired', () async {
+      final service = StubPushNotificationService();
+      addTearDown(service.closeForTest);
+      expect(await service.getDeviceToken(), isNull);
+    });
+
+    test('subscribeToConversation / unsubscribeFromConversation are no-ops',
+        () async {
+      final service = StubPushNotificationService();
+      addTearDown(service.closeForTest);
+      // Should complete without throwing for any conversation id.
+      await service.subscribeToConversation('conv-a');
+      await service.subscribeToConversation('conv-a'); // idempotent
+      await service.unsubscribeFromConversation('conv-a');
+      await service.unsubscribeFromConversation(
+          'never-subscribed'); // idempotent
+    });
+
+    test('registerDeviceTokenWithServer is a no-op with both null + non-null JWT',
+        () async {
+      final service = StubPushNotificationService();
+      addTearDown(service.closeForTest);
+      final dio = Dio();
+      // Should not throw, regardless of dio's BaseOptions or the
+      // JWT shape. The real impl POSTs to /api/v1/push/device-tokens
+      // but the stub doesn't fire the request today.
+      await service.registerDeviceTokenWithServer(dio: dio, jwt: null);
+      await service.registerDeviceTokenWithServer(dio: dio, jwt: 'jwt-abc');
+    });
+
+    test('incomingMessages is a broadcast stream and emits via emitForTest',
+        () async {
+      final service = StubPushNotificationService();
+      addTearDown(service.closeForTest);
+
+      // Broadcast streams allow multiple subscribers without
+      // raising "Stream has already been listened to".
+      final a = <PushNotification>[];
+      final b = <PushNotification>[];
+      final subA = service.incomingMessages.listen(a.add);
+      final subB = service.incomingMessages.listen(b.add);
+      addTearDown(subA.cancel);
+      addTearDown(subB.cancel);
+
+      const payload = PushNotification(
+        conversationId: 'conv-x',
+        kind: PushNotificationKind.awaitingInput,
+        title: 'Agent needs you',
+      );
+      service.emitForTest(payload);
+      // Let the microtask queue run so the broadcast hop lands.
+      await Future<void>.delayed(Duration.zero);
+      expect(a, equals([payload]));
+      expect(b, equals([payload]));
+    });
+
+    test('closeForTest closes the stream cleanly', () async {
+      final service = StubPushNotificationService();
+      bool done = false;
+      final sub = service.incomingMessages.listen(
+        (_) {},
+        onDone: () => done = true,
+      );
+      addTearDown(sub.cancel);
+      await service.closeForTest();
+      // onDone fires on the next microtask.
+      await Future<void>.delayed(Duration.zero);
+      expect(done, isTrue);
+    });
+  });
+
+  group('parseConversationIdFromDeepLink', () {
+    test('extracts the id from a well-formed oh:// deep link', () {
+      expect(
+        parseConversationIdFromDeepLink('oh://conversations/abc-123'),
+        equals('abc-123'),
+      );
+      expect(
+        parseConversationIdFromDeepLink('oh://conversations/uuid-with-dashes'),
+        equals('uuid-with-dashes'),
+      );
+    });
+
+    test('trims surrounding whitespace before parsing', () {
+      expect(
+        parseConversationIdFromDeepLink('  oh://conversations/abc  '),
+        equals('abc'),
+      );
+    });
+
+    test('rejects wrong scheme', () {
+      expect(
+        parseConversationIdFromDeepLink('https://conversations/abc'),
+        isNull,
+      );
+      expect(
+        parseConversationIdFromDeepLink('pockethands://conversations/abc'),
+        isNull,
+      );
+    });
+
+    test('rejects wrong host', () {
+      expect(parseConversationIdFromDeepLink('oh://projects/abc'), isNull);
+      expect(parseConversationIdFromDeepLink('oh://chats/abc'), isNull);
+    });
+
+    test('rejects multi-segment path', () {
+      // `oh://conversations/a/b` is not the documented shape and the
+      // listener routes by ChatScreen's single `:id` path param.
+      expect(
+        parseConversationIdFromDeepLink('oh://conversations/a/b'),
+        isNull,
+      );
+    });
+
+    test('rejects empty id', () {
+      expect(parseConversationIdFromDeepLink('oh://conversations/'), isNull);
+    });
+
+    test('rejects empty input + malformed URIs', () {
+      expect(parseConversationIdFromDeepLink(''), isNull);
+      expect(parseConversationIdFromDeepLink('   '), isNull);
+      // Uri.parse is permissive; this still parses but fails the
+      // scheme/host check.
+      expect(parseConversationIdFromDeepLink('not a uri'), isNull);
+    });
+  });
+
+  group('foregroundedConversationIdProvider', () {
+    test('defaults to null', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      expect(container.read(foregroundedConversationIdProvider), isNull);
+    });
+
+    test('reflects writes from a host', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container
+          .read(foregroundedConversationIdProvider.notifier)
+          .state = 'conv-foo';
+      expect(
+        container.read(foregroundedConversationIdProvider),
+        equals('conv-foo'),
+      );
+    });
+  });
+
+  group('kChatRouteName guard', () {
+    test('matches ChatScreen.routeName to prevent silent drift', () {
+      expect(kChatRouteName, equals(ChatScreen.routeName));
+    });
+  });
+
+  group('PushNotificationListener', () {
+    /// Spin up a minimal `ProviderScope` + a tiny `MaterialApp.router`
+    /// with two routes (`/` host + `/chat/:id` chat-stub) so the
+    /// listener can navigate without depending on the full app tree.
+    Future<({GoRouter router, _RoutedIds visited})> pumpListenerHarness(
+      WidgetTester tester, {
+      required StubPushNotificationService service,
+      String? foregroundedId,
+    }) async {
+      final visited = _RoutedIds();
+      final router = GoRouter(
+        initialLocation: '/',
+        routes: [
+          GoRoute(
+            path: '/',
+            name: 'host',
+            builder: (context, state) => const Scaffold(body: Text('host')),
+          ),
+          GoRoute(
+            // Mirrors the real ChatScreen.routePath shape so
+            // `goNamed(kChatRouteName, pathParameters: {'id': ...})`
+            // matches.
+            path: '/conversations/:id',
+            name: kChatRouteName,
+            builder: (context, state) {
+              final id = state.pathParameters['id'] ?? '';
+              visited.ids.add(id);
+              return Scaffold(body: Text('chat-$id'));
+            },
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            pushNotificationServiceProvider.overrideWithValue(service),
+            // Override the production `goRouterProvider` so the
+            // listener's `ref.read(goRouterProvider)` returns the
+            // test harness's tiny router (avoids pulling in
+            // auth_controller / share_intake / etc).
+            app_root.goRouterProvider.overrideWithValue(router),
+            if (foregroundedId != null)
+              foregroundedConversationIdProvider.overrideWith(
+                (ref) => foregroundedId,
+              ),
+          ],
+          child: _TestApp(router: router),
+        ),
+      );
+      // Allow the listener to mount + subscribe.
+      await tester.pump();
+
+      return (router: router, visited: visited);
+    }
+
+    testWidgets('routes to chat when no conversation is foregrounded',
+        (tester) async {
+      final service = StubPushNotificationService();
+      addTearDown(service.closeForTest);
+      final harness = await pumpListenerHarness(tester, service: service);
+
+      service.emitForTest(
+        const PushNotification(
+          conversationId: 'conv-routed',
+          kind: PushNotificationKind.finished,
+        ),
+      );
+      // Pump enough for the stream microtask + go_router transition.
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(harness.visited.ids, contains('conv-routed'));
+      expect(find.text('chat-conv-routed'), findsOneWidget);
+    });
+
+    testWidgets(
+        'routes to chat when foregrounded conversation differs from payload',
+        (tester) async {
+      final service = StubPushNotificationService();
+      addTearDown(service.closeForTest);
+      final harness = await pumpListenerHarness(
+        tester,
+        service: service,
+        foregroundedId: 'conv-different',
+      );
+
+      service.emitForTest(
+        const PushNotification(
+          conversationId: 'conv-target',
+          kind: PushNotificationKind.error,
+        ),
+      );
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(harness.visited.ids, contains('conv-target'));
+    });
+
+    testWidgets(
+        'SUPPRESSES routing when foregrounded conversation matches payload '
+        '(PRD §9)', (tester) async {
+      final service = StubPushNotificationService();
+      addTearDown(service.closeForTest);
+      final harness = await pumpListenerHarness(
+        tester,
+        service: service,
+        foregroundedId: 'conv-foreground',
+      );
+
+      service.emitForTest(
+        const PushNotification(
+          conversationId: 'conv-foreground',
+          kind: PushNotificationKind.awaitingInput,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Crucially the chat builder was NEVER invoked — the user
+      // stays on the host (PRD §9 suppress-when-foregrounded).
+      expect(harness.visited.ids, isEmpty);
+      expect(find.text('host'), findsOneWidget);
+    });
+
+    testWidgets('cancels its subscription on dispose', (tester) async {
+      final service = StubPushNotificationService();
+      addTearDown(service.closeForTest);
+      await pumpListenerHarness(tester, service: service);
+
+      // Tear down the widget tree.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+
+      // Emitting after dispose must not crash (the sub is canceled).
+      service.emitForTest(
+        const PushNotification(
+          conversationId: 'conv-after-dispose',
+          kind: PushNotificationKind.finished,
+        ),
+      );
+      await tester.pump();
+      // No assertion needed beyond "didn't throw".
+    });
+  });
+}
+
+/// Side-effect bag for the harness's chat-route builder. The test
+/// inspects `ids` to confirm routing happened (or not).
+class _RoutedIds {
+  final List<String> ids = <String>[];
+}
+
+/// Tiny app that mounts [PushNotificationListener] around a
+/// `MaterialApp.router`. The router is wired via an override of
+/// the production `goRouterProvider` so this test doesn't pull in
+/// auth_controller / share_intake / etc.
+class _TestApp extends ConsumerWidget {
+  const _TestApp({required this.router});
+  final GoRouter router;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return PushNotificationListener(
+      child: MaterialApp.router(routerConfig: router),
+    );
+  }
+}

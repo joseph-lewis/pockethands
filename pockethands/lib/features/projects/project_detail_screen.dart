@@ -1,0 +1,398 @@
+// ProjectDetailScreen — "Project home" surface (PRD §7.3).
+//
+// What this iteration ships:
+//   - App bar: `owner/repo` title + back arrow.
+//   - "Chats" body: list of conversations filtered by
+//     `selected_repository__eq=<full_name>` against
+//     `GET /api/v1/app-conversations/search` (PRD §4.2).
+//   - Each row shows the title, status pill (Idle / Running /
+//     Awaiting input / Paused / Error / Done), model badge if present,
+//     and a relative "last update" timestamp.
+//   - Loading / empty / error / unauthorized placeholders so the user
+//     never sees a half-broken list — matches the ProjectListScreen's
+//     placeholder model.
+//   - Pull-to-refresh re-runs the query.
+//
+// Deliberate scope cuts (NOT in this task — explicit per PRD §7.3 and
+// the tracker order):
+//   - Tabs (Files / Rules / MCP) — separate tracker items.
+//   - Branch dropdown — depends on `/git/branches/search`, later task.
+//   - FAB "New chat in this project" — depends on NewChatScreen, M4.
+//   - Tapping a row opens ChatScreen — ChatScreen is the NEXT tracker
+//     item. Until it lands, tapping a row pops a SnackBar with the
+//     conversation id so the wiring is testable today.
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/server/server_config.dart';
+import '../conversations/chat_screen.dart';
+import '../conversations/new_chat/new_chat_screen.dart';
+import 'app_conversation.dart';
+import 'app_conversations_service.dart';
+
+/// Source of "now" used to render relative timestamps. Provider-scoped
+/// so widget tests can pin it to a fixed value rather than wall-clock.
+final projectDetailNowProvider = Provider<DateTime Function()>(
+  (_) => DateTime.now,
+);
+
+class ProjectDetailScreen extends ConsumerWidget {
+  const ProjectDetailScreen({super.key, required this.fullName});
+
+  /// `owner/repo` identifier — passed in via the route parameter.
+  final String fullName;
+
+  /// Route path with the `fullName` parameter. Registered in `app.dart`.
+  /// We use a glob (`*` capture) because GitHub repo names contain a
+  /// `/` which go_router otherwise treats as a path separator. See
+  /// `app.dart` for the matching registration.
+  static const String routePath = '/projects/repo';
+  static const String routeName = 'project-detail';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final baseUrl = ref.watch(serverConfigProvider).baseUrl;
+    final async = ref.watch(
+      appConversationsSearchProvider(
+        AppConversationsQuery(
+          baseUrl: baseUrl,
+          selectedRepository: fullName,
+        ),
+      ),
+    );
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          fullName,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        key: const ValueKey('project-detail-new-chat-fab'),
+        onPressed: () {
+          GoRouter.of(context).pushNamed(
+            NewChatScreen.routeName,
+            queryParameters: {'repo': fullName},
+          );
+        },
+        icon: const Icon(Icons.add),
+        label: const Text('New chat'),
+      ),
+      body: RefreshIndicator(
+        onRefresh: () async {
+          final query = AppConversationsQuery(
+            baseUrl: baseUrl,
+            selectedRepository: fullName,
+          );
+          ref.invalidate(appConversationsSearchProvider(query));
+          // Wait on the new future so the spinner doesn't disappear
+          // instantly.
+          await ref.read(appConversationsSearchProvider(query).future);
+        },
+        child: async.when(
+          loading: () => const _ChatsLoading(),
+          error: (e, _) => _ChatsError(message: e.toString()),
+          data: (result) => _renderResult(context, result),
+        ),
+      ),
+    );
+  }
+
+  Widget _renderResult(BuildContext context, AppConversationsResult result) {
+    return switch (result) {
+      AppConversationsUnauthorized() => const _ChatsUnauthorized(),
+      AppConversationsError(:final message) => _ChatsError(message: message),
+      AppConversationsOk(:final items) when items.isEmpty =>
+        const _ChatsEmpty(),
+      AppConversationsOk(:final items) => _ChatsList(items: items),
+    };
+  }
+}
+
+class _ChatsList extends ConsumerWidget {
+  const _ChatsList({required this.items});
+  final List<AppConversation> items;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final now = ref.watch(projectDetailNowProvider).call();
+    return ListView.separated(
+      // Always-scrollable so RefreshIndicator engages even for short
+      // lists (mirrors ProjectListScreen).
+      physics: const AlwaysScrollableScrollPhysics(),
+      itemBuilder: (context, i) {
+        final conv = items[i];
+        return ListTile(
+          key: ValueKey('chat-row-${conv.id}'),
+          leading: _StatusDot(status: conv.status),
+          title: Text(
+            conv.title,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          subtitle: _ChatRowSubtitle(conv: conv, now: now),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () {
+            // Navigate to the ChatScreen — the conversation id is
+            // opaque so we can use it directly as the path parameter
+            // (ChatScreen.routePath is `/conversations/:id`).
+            GoRouter.of(context).pushNamed(
+              ChatScreen.routeName,
+              pathParameters: {'id': conv.id},
+            );
+          },
+        );
+      },
+      separatorBuilder: (_, _) => const Divider(height: 1),
+      itemCount: items.length,
+    );
+  }
+}
+
+class _ChatRowSubtitle extends StatelessWidget {
+  const _ChatRowSubtitle({required this.conv, required this.now});
+  final AppConversation conv;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final parts = <Widget>[];
+    parts.add(Text(
+      _statusLabel(conv.status),
+      style: text.bodySmall?.copyWith(
+        color: _statusColor(conv.status, scheme),
+        fontWeight: FontWeight.w600,
+      ),
+    ));
+    if (conv.model != null) {
+      parts.add(Text(
+        ' · ${conv.model}',
+        style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+      ));
+    }
+    if (conv.lastUpdatedAt != null) {
+      parts.add(Text(
+        ' · ${_relativeTime(conv.lastUpdatedAt!, now)}',
+        style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+      ));
+    }
+    if (conv.pendingMessageCount > 0) {
+      parts.add(Padding(
+        padding: const EdgeInsets.only(left: 6),
+        child: _QueuedBadge(count: conv.pendingMessageCount),
+      ));
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: parts,
+    );
+  }
+}
+
+class _StatusDot extends StatelessWidget {
+  const _StatusDot({required this.status});
+  final AppConversationStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = _statusColor(status, scheme);
+    return Semantics(
+      label: 'Status: ${_statusLabel(status)}',
+      child: Container(
+        width: 12,
+        height: 12,
+        margin: const EdgeInsets.only(top: 6),
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      ),
+    );
+  }
+}
+
+class _QueuedBadge extends StatelessWidget {
+  const _QueuedBadge({required this.count});
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: scheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        '$count queued',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: scheme.onSecondaryContainer,
+              fontWeight: FontWeight.w600,
+            ),
+      ),
+    );
+  }
+}
+
+String _statusLabel(AppConversationStatus status) {
+  switch (status) {
+    case AppConversationStatus.idle:
+      return 'Idle';
+    case AppConversationStatus.running:
+      return 'Running';
+    case AppConversationStatus.awaitingInput:
+      return 'Awaiting input';
+    case AppConversationStatus.paused:
+      return 'Paused';
+    case AppConversationStatus.error:
+      return 'Error';
+    case AppConversationStatus.done:
+      return 'Done';
+    case AppConversationStatus.unknown:
+      return 'Unknown';
+  }
+}
+
+Color _statusColor(AppConversationStatus status, ColorScheme scheme) {
+  switch (status) {
+    case AppConversationStatus.running:
+      return Colors.green;
+    case AppConversationStatus.awaitingInput:
+      return Colors.amber;
+    case AppConversationStatus.error:
+      return scheme.error;
+    case AppConversationStatus.paused:
+    case AppConversationStatus.idle:
+    case AppConversationStatus.done:
+      return scheme.outline;
+    case AppConversationStatus.unknown:
+      return scheme.outlineVariant;
+  }
+}
+
+/// Render a coarse "Xm ago" / "Xh ago" / "Xd ago" / `yyyy-MM-dd`
+/// timestamp relative to [now]. Deliberately approximate — exact
+/// timestamps live on the chat screen.
+String _relativeTime(DateTime when, DateTime now) {
+  final diff = now.difference(when);
+  if (diff.isNegative) return 'just now';
+  if (diff.inSeconds < 60) return 'just now';
+  if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+  if (diff.inHours < 24) return '${diff.inHours}h ago';
+  if (diff.inDays < 7) return '${diff.inDays}d ago';
+  final y = when.year.toString().padLeft(4, '0');
+  final m = when.month.toString().padLeft(2, '0');
+  final d = when.day.toString().padLeft(2, '0');
+  return '$y-$m-$d';
+}
+
+class _ChatsLoading extends StatelessWidget {
+  const _ChatsLoading();
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      // Inside RefreshIndicator we need *some* scrollable child so the
+      // user can pull-to-refresh even while loading. Centered spinner
+      // so it isn't pinned to the top.
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: const [
+        SizedBox(height: 120),
+        Center(child: CircularProgressIndicator()),
+        SizedBox(height: 16),
+        Center(child: Text('Loading chats…')),
+      ],
+    );
+  }
+}
+
+class _ChatsEmpty extends StatelessWidget {
+  const _ChatsEmpty();
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        const SizedBox(height: 96),
+        Icon(Icons.chat_bubble_outline,
+            size: 64, color: scheme.onSurfaceVariant),
+        const SizedBox(height: 12),
+        Center(child: Text('No chats yet', style: text.titleMedium)),
+        const SizedBox(height: 4),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Text(
+            'Start your first conversation in this project. '
+            'Pull down to refresh once you have.',
+            style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ChatsUnauthorized extends StatelessWidget {
+  const _ChatsUnauthorized();
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        const SizedBox(height: 96),
+        Icon(Icons.lock_person_outlined,
+            size: 64, color: scheme.onSurfaceVariant),
+        const SizedBox(height: 12),
+        Center(child: Text('Sign-in required', style: text.titleMedium)),
+        const SizedBox(height: 4),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Text(
+            "Your session expired. We'll send you back to sign in.",
+            style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ChatsError extends StatelessWidget {
+  const _ChatsError({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        const SizedBox(height: 96),
+        Icon(Icons.error_outline, size: 64, color: scheme.error),
+        const SizedBox(height: 12),
+        Center(child: Text("Couldn't load chats", style: text.titleMedium)),
+        const SizedBox(height: 4),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Text(
+            message,
+            style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            textAlign: TextAlign.center,
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Center(child: Text('Pull down to retry.')),
+      ],
+    );
+  }
+}

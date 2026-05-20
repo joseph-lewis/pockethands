@@ -1,0 +1,645 @@
+// Tests for the pending-messages queue UI + service (PRD §4.4,
+// §7.4 — tracker line "Pending-messages queue UI (composer detects
+// busy state, queues via `/pending-messages`)").
+//
+// What's covered:
+//   - PendingMessagesService POSTs to the PRD §4.4 URL with the
+//     documented body shape.
+//   - 200 / 401 / 429 / 5xx / network failures all map to typed
+//     results.
+//   - Empty / missing-id / malformed base URL rejected before any
+//     HTTP call.
+//   - Composer routes to `/pending-messages` when the agent's
+//     status is `running` (busy), keeps using `/send-message` when
+//     idle / awaiting / paused / error / unknown.
+//   - Tapping Send while busy:
+//       * adds a pending chip to the PendingMessagesBar above the
+//         composer,
+//       * clears the composer field on 200,
+//       * surfaces 429 + leaves the typed text intact.
+//   - Pending chip reconciles out when the server echoes the
+//     queued user-message in a later events poll.
+//   - PendingMessagesBar shows the right "N queued" header text
+//     (singular vs plural).
+//   - Tapping the × on a chip removes it from local view.
+//   - Local cap (kPendingMessagesLimit = 10) blocks the 11th
+//     enqueue without an HTTP round-trip.
+
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+
+import 'package:pockethands/app.dart';
+import 'package:pockethands/core/api/api_client.dart';
+import 'package:pockethands/core/auth/account.dart';
+import 'package:pockethands/core/auth/account_store.dart';
+import 'package:pockethands/core/auth/github_oauth_service.dart';
+import 'package:pockethands/features/conversations/chat_screen.dart';
+import 'package:pockethands/features/conversations/events_service.dart';
+import 'package:pockethands/features/conversations/message_bubble.dart';
+import 'package:pockethands/features/conversations/pending_messages_service.dart';
+
+class _ScriptedReply {
+  _ScriptedReply(this.statusCode, this.body);
+  final int statusCode;
+  final Object body;
+}
+
+class Uint8ListWrapper {
+  const Uint8ListWrapper(this.bytes);
+  final List<int> bytes;
+  String get asString => utf8.decode(bytes);
+  Object? get asJson => bytes.isEmpty ? null : jsonDecode(asString);
+}
+
+class _FakeAdapter implements HttpClientAdapter {
+  _FakeAdapter();
+
+  final List<RequestOptions> requests = <RequestOptions>[];
+  final List<Uint8ListWrapper> bodies = <Uint8ListWrapper>[];
+
+  final Map<String, _ScriptedReply> _replies = <String, _ScriptedReply>{};
+  final Map<String, List<_ScriptedReply>> _queue =
+      <String, List<_ScriptedReply>>{};
+
+  void on(String suffix, int statusCode, Object body) {
+    _replies[suffix] = _ScriptedReply(statusCode, body);
+  }
+
+  void queue(String suffix, int statusCode, Object body) {
+    _queue
+        .putIfAbsent(suffix, () => <_ScriptedReply>[])
+        .add(_ScriptedReply(statusCode, body));
+  }
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    if (requestStream != null) {
+      final chunks = <int>[];
+      await for (final c in requestStream) {
+        chunks.addAll(c);
+      }
+      bodies.add(Uint8ListWrapper(chunks));
+    } else {
+      bodies.add(const Uint8ListWrapper(<int>[]));
+    }
+    _ScriptedReply? reply;
+    for (final entry in _queue.entries) {
+      if (options.uri.path.endsWith(entry.key) && entry.value.isNotEmpty) {
+        reply = entry.value.removeAt(0);
+        break;
+      }
+    }
+    if (reply == null) {
+      for (final entry in _replies.entries) {
+        if (options.uri.path.endsWith(entry.key)) {
+          reply = entry.value;
+          break;
+        }
+      }
+    }
+    reply ??= _ScriptedReply(200, const <Object>[]);
+    final bytes = utf8.encode(jsonEncode(reply.body));
+    return ResponseBody.fromBytes(
+      bytes,
+      reply.statusCode,
+      headers: {
+        Headers.contentTypeHeader: ['application/json'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _StubApiClient extends ApiClient {
+  _StubApiClient();
+  @override
+  Future<PingResult> pingServer(String baseUrl) async =>
+      const PingResult(ok: true, statusCode: 200);
+}
+
+class _StubGitHubOAuthService implements GitHubOAuthService {
+  @override
+  Future<GitHubOAuthOutcome> signIn({required String serverBaseUrl}) async {
+    return const GitHubOAuthOutcome(kind: GitHubOAuthOutcomeKind.cancelled);
+  }
+}
+
+Dio _fakeDio(_FakeAdapter adapter) {
+  final dio = Dio();
+  dio.httpClientAdapter = adapter;
+  return dio;
+}
+
+Future<void> _seedActiveAccount(InMemoryAccountStore store) async {
+  await store.upsert(
+    const Account(
+      userId: 'github:42',
+      jwt: 'jwt.payload.sig',
+      login: 'octocat',
+    ),
+  );
+}
+
+/// Server event payload that flips the chat into the "running"
+/// agent-state — used in widget tests to seed the busy condition
+/// the composer must detect.
+const Map<String, Object?> _runningStateEvent = {
+  'id': 'state-1',
+  'kind': 'agent_state_change',
+  'agent_state': 'running',
+  'timestamp': '2024-01-02T03:04:05Z',
+};
+
+const Map<String, Object?> _idleStateEvent = {
+  'id': 'state-2',
+  'kind': 'agent_state_change',
+  'agent_state': 'finished',
+  'timestamp': '2024-01-02T03:04:05Z',
+};
+
+ProviderScope _harness({
+  required AccountStore store,
+  required _FakeAdapter adapter,
+  required String conversationId,
+  Duration pollInterval = const Duration(days: 1),
+}) {
+  return ProviderScope(
+    overrides: [
+      accountStoreProvider.overrideWithValue(store),
+      apiClientProvider.overrideWithValue(_StubApiClient()),
+      authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+      githubOAuthServiceProvider
+          .overrideWithValue(_StubGitHubOAuthService()),
+      chatEventsPollIntervalProvider.overrideWithValue(pollInterval),
+      goRouterProvider.overrideWith((ref) {
+        return GoRouter(
+          initialLocation: '/conversations/$conversationId',
+          routes: [
+            GoRoute(
+              path: ChatScreen.routePath,
+              name: ChatScreen.routeName,
+              builder: (context, state) {
+                final id = state.pathParameters['id'] ?? '';
+                return ChatScreen(conversationId: id);
+              },
+            ),
+          ],
+        );
+      }),
+    ],
+    child: const PocketHandsApp(),
+  );
+}
+
+void main() {
+  group('PendingMessagesService.enqueue', () {
+    test('POSTs to /conversations/<id>/pending-messages with the PRD body',
+        () async {
+      final adapter = _FakeAdapter();
+      adapter.on('/pending-messages', 200, {'ok': true});
+      final service = PendingMessagesService(dio: _fakeDio(adapter));
+      final r = await service.enqueue(
+        baseUrl: 'https://example.com',
+        conversationId: 'conv-1',
+        text: 'queued line',
+      );
+      expect(r, isA<EnqueuePendingMessageOk>());
+      expect(adapter.requests, hasLength(1));
+      final req = adapter.requests.single;
+      expect(req.method, 'POST');
+      expect(req.uri.path,
+          '/api/v1/conversations/conv-1/pending-messages');
+      final body = adapter.bodies.single.asJson as Map<String, dynamic>;
+      expect(body['role'], 'user');
+      // PRD §4.4 documents no `run` flag (that's a send-message only
+      // field) — make sure we don't accidentally ship it.
+      expect(body.containsKey('run'), isFalse,
+          reason: 'pending-messages body must not carry `run`');
+      final content = body['content'] as List<dynamic>;
+      expect(content, hasLength(1));
+      final part = content.single as Map<String, dynamic>;
+      expect(part['type'], 'text');
+      expect(part['text'], 'queued line');
+    });
+
+    test('trims the text before sending', () async {
+      final adapter = _FakeAdapter();
+      adapter.on('/pending-messages', 200, {'ok': true});
+      final service = PendingMessagesService(dio: _fakeDio(adapter));
+      await service.enqueue(
+        baseUrl: 'https://example.com',
+        conversationId: 'conv-1',
+        text: '   padded  \n',
+      );
+      final body = adapter.bodies.single.asJson as Map<String, dynamic>;
+      final content = body['content'] as List<dynamic>;
+      expect((content.single as Map)['text'], 'padded');
+    });
+
+    test('rejects empty text without an HTTP call', () async {
+      final adapter = _FakeAdapter();
+      final service = PendingMessagesService(dio: _fakeDio(adapter));
+      final r = await service.enqueue(
+        baseUrl: 'https://example.com',
+        conversationId: 'conv-1',
+        text: '   ',
+      );
+      expect(r, isA<EnqueuePendingMessageError>());
+      expect(adapter.requests, isEmpty);
+    });
+
+    test('rejects empty conversation id without an HTTP call', () async {
+      final adapter = _FakeAdapter();
+      final service = PendingMessagesService(dio: _fakeDio(adapter));
+      final r = await service.enqueue(
+        baseUrl: 'https://example.com',
+        conversationId: '',
+        text: 'hi',
+      );
+      expect(r, isA<EnqueuePendingMessageError>());
+      expect(adapter.requests, isEmpty);
+    });
+
+    test('rejects malformed base URL without an HTTP call', () async {
+      final adapter = _FakeAdapter();
+      final service = PendingMessagesService(dio: _fakeDio(adapter));
+      final r = await service.enqueue(
+        baseUrl: 'not a url',
+        conversationId: 'conv-1',
+        text: 'hi',
+      );
+      expect(r, isA<EnqueuePendingMessageError>());
+      expect(adapter.requests, isEmpty);
+    });
+
+    test('maps 401/403 to Unauthorized', () async {
+      for (final code in [401, 403]) {
+        final adapter = _FakeAdapter();
+        adapter.on('/pending-messages', code, const {});
+        final service = PendingMessagesService(dio: _fakeDio(adapter));
+        final r = await service.enqueue(
+          baseUrl: 'https://example.com',
+          conversationId: 'conv-1',
+          text: 'hi',
+        );
+        expect(r, isA<EnqueuePendingMessageUnauthorized>(),
+            reason: 'status $code');
+      }
+    });
+
+    test('maps 429 to Full with the server-supplied detail message',
+        () async {
+      final adapter = _FakeAdapter();
+      adapter.on('/pending-messages', 429, {'detail': 'queue full'});
+      final service = PendingMessagesService(dio: _fakeDio(adapter));
+      final r = await service.enqueue(
+        baseUrl: 'https://example.com',
+        conversationId: 'conv-1',
+        text: 'hi',
+      );
+      expect(r, isA<EnqueuePendingMessageFull>());
+      expect((r as EnqueuePendingMessageFull).message, 'queue full');
+    });
+
+    test('maps 5xx to Error', () async {
+      final adapter = _FakeAdapter();
+      adapter.on('/pending-messages', 500, const {});
+      final service = PendingMessagesService(dio: _fakeDio(adapter));
+      final r = await service.enqueue(
+        baseUrl: 'https://example.com',
+        conversationId: 'conv-1',
+        text: 'hi',
+      );
+      expect(r, isA<EnqueuePendingMessageError>());
+      expect((r as EnqueuePendingMessageError).message, contains('500'));
+    });
+  });
+
+  group('Composer routing (busy → /pending-messages)', () {
+    testWidgets(
+        'when agent is running, tapping Send POSTs to /pending-messages '
+        '(not /send-message) and adds a chip to the PendingMessagesBar',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      // First poll: a running state event so the composer detects
+      // busy. Subsequent polls: empty (no echo yet — we want the
+      // pending chip to stay on screen for the assertion).
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'queue me',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+
+      // /pending-messages was called exactly once.
+      final pendingReqs = adapter.requests
+          .where((r) => r.uri.path.contains('/pending-messages'))
+          .toList();
+      expect(pendingReqs, hasLength(1));
+      expect(pendingReqs.single.method, 'POST');
+      // /send-message was NOT called.
+      final sendReqs = adapter.requests
+          .where((r) => r.uri.path.contains('/send-message'))
+          .toList();
+      expect(sendReqs, isEmpty,
+          reason: 'busy state must route the composer to /pending-messages, '
+              'not /send-message');
+
+      // The PendingMessagesBar is on screen with the right header.
+      expect(find.byKey(const ValueKey('chat-pending-bar')), findsOneWidget);
+      expect(find.byKey(const ValueKey('chat-pending-header')),
+          findsOneWidget);
+      expect(find.text('1 queued — agent is busy'), findsOneWidget);
+      // The chip carries our text.
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-pending-bar')),
+          matching: find.text('queue me'),
+        ),
+        findsOneWidget,
+      );
+      // Composer field cleared.
+      final tf = tester.widget<TextField>(
+        find.byKey(const ValueKey('composer-text-field')),
+      );
+      expect(tf.controller!.text, isEmpty);
+    });
+
+    testWidgets(
+        'when agent is idle the composer keeps using /send-message',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      // First poll: a finished/idle state event. Subsequent polls
+      // empty so the screen settles.
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _idleStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/send-message', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'hi',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+
+      // /send-message hit; /pending-messages NOT hit.
+      expect(
+        adapter.requests
+            .where((r) => r.uri.path.contains('/send-message'))
+            .length,
+        1,
+      );
+      expect(
+        adapter.requests
+            .where((r) => r.uri.path.contains('/pending-messages'))
+            .length,
+        0,
+      );
+      // No pending bar.
+      expect(find.byKey(const ValueKey('chat-pending-bar')), findsNothing);
+    });
+
+    testWidgets('429 from /pending-messages surfaces a SnackBar and '
+        'preserves the typed text', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 429, {'detail': 'queue full'});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'overflow',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('queue full'), findsOneWidget);
+      // No pending chip stuck on screen.
+      expect(find.byKey(const ValueKey('chat-pending-bar')), findsNothing);
+      // The typed text stays so the user can retry.
+      final tf = tester.widget<TextField>(
+        find.byKey(const ValueKey('composer-text-field')),
+      );
+      expect(tf.controller!.text, 'overflow');
+    });
+
+    testWidgets(
+        'pending chip reconciles out once the server echoes the message',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      // 1) First poll: running state, no messages yet.
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      // 2) Refresh poll (triggered by composer.send completing):
+      //    server has echoed the queued message back as a user msg.
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+        {
+          'id': 'srv-1',
+          'kind': 'message',
+          'role': 'user',
+          'content': 'queue me',
+          'timestamp': '2024-01-02T03:04:06Z',
+        },
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'queue me',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+
+      // After reconciliation: pending bar is gone, the message lives
+      // in the main list as a real MessageBubble.
+      expect(find.byKey(const ValueKey('chat-pending-bar')), findsNothing,
+          reason: 'the pending chip must drop once the server echoes the '
+              'queued user-message event');
+      expect(find.byType(MessageBubble), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(MessageBubble),
+          matching: find.text('queue me'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+        'tapping × on a pending chip removes it from the local view',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // Queue two messages so we can assert removal of one of them.
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'first',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'second',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+
+      // Header reads "2 queued — agent is busy".
+      expect(find.text('2 queued — agent is busy'), findsOneWidget);
+
+      // Tap the × on the first chip. The chips share a tooltip we
+      // can target with `find.byTooltip` — first match is the first
+      // chip.
+      final closeFinder = find.descendant(
+        of: find.byKey(const ValueKey('chat-pending-bar')),
+        matching: find.byTooltip('Remove from view (server may still deliver)'),
+      );
+      expect(closeFinder, findsNWidgets(2));
+      await tester.tap(closeFinder.first);
+      await tester.pumpAndSettle();
+
+      // Now only one chip and the header reflects it.
+      expect(find.text('1 queued — agent is busy'), findsOneWidget);
+    });
+
+    testWidgets(
+        'local cap blocks the 11th enqueue without an HTTP round-trip',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // Send 10 messages — all should hit the server.
+      for (var i = 0; i < kPendingMessagesLimit; i++) {
+        await tester.enterText(
+          find.byKey(const ValueKey('composer-text-field')),
+          'msg-$i',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+        await tester.pumpAndSettle();
+      }
+
+      final beforeCap = adapter.requests
+          .where((r) => r.uri.path.contains('/pending-messages'))
+          .length;
+      expect(beforeCap, kPendingMessagesLimit);
+
+      // 11th attempt should NOT round-trip.
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'eleven',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+
+      final afterCap = adapter.requests
+          .where((r) => r.uri.path.contains('/pending-messages'))
+          .length;
+      expect(afterCap, beforeCap,
+          reason: '11th enqueue must be refused locally without HTTP');
+      // A "Queue is full" hint surfaces via SnackBar.
+      expect(find.textContaining('Queue is full'), findsOneWidget);
+      // The 11th typed text stays so the user can retry later.
+      final tf = tester.widget<TextField>(
+        find.byKey(const ValueKey('composer-text-field')),
+      );
+      expect(tf.controller!.text, 'eleven');
+    });
+  });
+}

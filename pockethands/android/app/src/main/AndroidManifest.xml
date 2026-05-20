@@ -1,0 +1,107 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+        PRD §7.4 + §7.8 + tracker line "Mic button with cancel-on-swipe +
+        lock-to-hands-free gestures". Android needs RECORD_AUDIO at install
+        time AND a runtime request (handled by the `MicPermissionGate`
+        impl). Without this manifest entry the runtime request would
+        throw with "permission not declared". MODIFY_AUDIO_SETTINGS is
+        required by some recorder plugins (`record` and `flutter_sound`)
+        when they reconfigure the audio mode for input capture; declared
+        here pre-emptively so the follow-up iter that swaps in the real
+        recorder doesn't have to revisit the manifest.
+    -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <application
+        android:label="pockethands"
+        android:name="${applicationName}"
+        android:icon="@mipmap/ic_launcher">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+            <!-- Specifies an Android theme to apply to this Activity as soon as
+                 the Android process has started. This theme is visible to the user
+                 while the Flutter UI initializes. After that, this theme continues
+                 to determine the Window background behind the Flutter UI. -->
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <!--
+                PRD §7.8 + M7 tracker line "Share-sheet target for
+                images". Registering ACTION_SEND / ACTION_SEND_MULTIPLE
+                with mimeType="image/*" makes PocketHands appear in
+                another app's share sheet when the user is sharing an
+                image (camera roll, browser screenshot, etc.). On
+                receipt the OS launches (or foregrounds, thanks to
+                singleTop) MainActivity with the image bytes / content
+                URI in the intent extras.
+
+                The Dart-side `ShareIntakeService.initialImages()` /
+                `incomingImages` stream is what turns those extras
+                into staged `PickedAttachment`s and routes the user
+                to the share-intake screen. The current production
+                `SystemShareIntakeService` impl is a no-op stub (see
+                `lib/services/share_intake_service.dart` file header)
+                because the `receive_sharing_intent` plugin needs a
+                Rust / Xcode toolchain the Ralph sandbox doesn't have.
+                The intent-filter is registered anyway so the OS
+                already knows we accept image shares — a follow-up
+                iter only has to wire up the plugin's MethodChannel
+                to start delivering the staged batches.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+        <!-- flutter_web_auth_2 callback receiver: catches the `oh://`
+             redirect that closes the GitHub OAuth ASWebAuthenticationSession /
+             Custom Tab and hands the token back to Dart. The scheme MUST
+             match the one passed to FlutterWebAuth2.authenticate's
+             `callbackUrlScheme` argument. -->
+        <activity
+            android:name="com.linusu.flutter_web_auth_2.CallbackActivity"
+            android:exported="true">
+            <intent-filter android:label="flutter_web_auth_2">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="oh" />
+            </intent-filter>
+        </activity>
+
+        <!-- Don't delete the meta-data below.
+             This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
+        <meta-data
+            android:name="flutterEmbedding"
+            android:value="2" />
+    </application>
+    <!-- Required to query activities that can process text, see:
+         https://developer.android.com/training/package-visibility and
+         https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
+
+         In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT"/>
+            <data android:mimeType="text/plain"/>
+        </intent>
+    </queries>
+</manifest>

@@ -1,0 +1,365 @@
+// Tests for ActiveRunsScreen (PRD §7.5, tracker M5).
+//
+// Covers:
+//   - AppConversationsService.search forwards a `status__in=...` query
+//     param (comma-joined) and drops the filter entirely when the list
+//     is empty / whitespace-only.
+//   - AppConversationsQuery is value-equal across identical statusIn
+//     lists (so FutureProvider.family doesn't refetch on every build).
+//   - The screen renders the running/awaiting-input chats returned by
+//     the service, an empty state, an unauthorized state, and an
+//     error state.
+//   - The first poll fires `status__in=running,awaiting_user_input`.
+//   - Pull-to-refresh hits the service again.
+//   - Tapping a row navigates to the ChatScreen.
+
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+
+import 'package:pockethands/app.dart';
+import 'package:pockethands/core/api/api_client.dart';
+import 'package:pockethands/core/auth/account.dart';
+import 'package:pockethands/core/auth/account_store.dart';
+import 'package:pockethands/core/auth/github_oauth_service.dart';
+import 'package:pockethands/features/active_runs/active_runs_screen.dart';
+import 'package:pockethands/features/conversations/chat_screen.dart';
+import 'package:pockethands/features/conversations/events_service.dart';
+import 'package:pockethands/features/projects/app_conversations_service.dart';
+
+class _FakeAdapter implements HttpClientAdapter {
+  _FakeAdapter({
+    this.statusCode = 200,
+    this.body = const <Object>[],
+  });
+
+  int statusCode;
+  Object body;
+  final List<RequestOptions> requests = <RequestOptions>[];
+
+  void reply({required int statusCode, Object body = const <Object>[]}) {
+    this.statusCode = statusCode;
+    this.body = body;
+  }
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    final bytes = utf8.encode(jsonEncode(body));
+    return ResponseBody.fromBytes(
+      bytes,
+      statusCode,
+      headers: {
+        Headers.contentTypeHeader: ['application/json'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _StubApiClient extends ApiClient {
+  _StubApiClient();
+  @override
+  Future<PingResult> pingServer(String baseUrl) async =>
+      const PingResult(ok: true, statusCode: 200);
+}
+
+class _StubGitHubOAuthService implements GitHubOAuthService {
+  @override
+  Future<GitHubOAuthOutcome> signIn({required String serverBaseUrl}) async {
+    return const GitHubOAuthOutcome(kind: GitHubOAuthOutcomeKind.cancelled);
+  }
+}
+
+Dio _fakeDio(_FakeAdapter adapter) {
+  final dio = Dio();
+  dio.httpClientAdapter = adapter;
+  return dio;
+}
+
+Future<void> _seedActiveAccount(InMemoryAccountStore store) async {
+  await store.upsert(
+    const Account(
+      userId: 'github:42',
+      jwt: 'jwt.payload.sig',
+      login: 'octocat',
+    ),
+  );
+}
+
+ProviderScope _harness({
+  required AccountStore store,
+  required _FakeAdapter adapter,
+  DateTime? now,
+}) {
+  return ProviderScope(
+    overrides: [
+      accountStoreProvider.overrideWithValue(store),
+      apiClientProvider.overrideWithValue(_StubApiClient()),
+      authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+      githubOAuthServiceProvider
+          .overrideWithValue(_StubGitHubOAuthService()),
+      // Pin the poll interval to "effectively never" so the test only
+      // observes the initial poll. We trigger subsequent fetches
+      // explicitly via the controller's `refresh()` (i.e. the pull-
+      // to-refresh handler).
+      activeRunsPollIntervalProvider
+          .overrideWithValue(const Duration(days: 1)),
+      // Keep ChatScreen's poll loop dormant too — some tests navigate
+      // to it after tapping a row.
+      chatEventsPollIntervalProvider
+          .overrideWithValue(const Duration(days: 1)),
+      if (now != null) activeRunsNowProvider.overrideWithValue(() => now),
+      goRouterProvider.overrideWith((ref) {
+        return GoRouter(
+          initialLocation: ActiveRunsScreen.routePath,
+          routes: [
+            GoRoute(
+              path: ActiveRunsScreen.routePath,
+              name: ActiveRunsScreen.routeName,
+              builder: (context, state) => const ActiveRunsScreen(),
+            ),
+            GoRoute(
+              path: ChatScreen.routePath,
+              name: ChatScreen.routeName,
+              builder: (context, state) {
+                final id = state.pathParameters['id'] ?? '';
+                return ChatScreen(conversationId: id);
+              },
+            ),
+          ],
+        );
+      }),
+    ],
+    child: const PocketHandsApp(),
+  );
+}
+
+void main() {
+  group('AppConversationsService.search statusIn filter', () {
+    test(
+        'forwards status__in as a comma-joined query param',
+        () async {
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      final service = AppConversationsService(dio: _fakeDio(adapter));
+      await service.search(
+        baseUrl: 'https://example.com',
+        statusIn: const ['running', 'awaiting_user_input'],
+      );
+      expect(
+        adapter.requests.single.uri.queryParameters['status__in'],
+        'running,awaiting_user_input',
+      );
+    });
+
+    test('omits status__in when the list is empty', () async {
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      final service = AppConversationsService(dio: _fakeDio(adapter));
+      await service.search(
+        baseUrl: 'https://example.com',
+        statusIn: const <String>[],
+      );
+      expect(
+        adapter.requests.single.uri.queryParameters
+            .containsKey('status__in'),
+        isFalse,
+      );
+    });
+
+    test(
+        'drops empty/whitespace entries and omits the filter if all are blank',
+        () async {
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      final service = AppConversationsService(dio: _fakeDio(adapter));
+      await service.search(
+        baseUrl: 'https://example.com',
+        statusIn: const ['', '   '],
+      );
+      expect(
+        adapter.requests.single.uri.queryParameters
+            .containsKey('status__in'),
+        isFalse,
+      );
+    });
+  });
+
+  group('AppConversationsQuery value equality', () {
+    test('two queries with identical statusIn lists are equal', () {
+      final a = AppConversationsQuery(
+        baseUrl: 'https://example.com',
+        statusIn: const ['running', 'awaiting_user_input'],
+      );
+      final b = AppConversationsQuery(
+        baseUrl: 'https://example.com',
+        statusIn: const ['running', 'awaiting_user_input'],
+      );
+      expect(a, equals(b));
+      expect(a.hashCode, b.hashCode);
+    });
+
+    test('differing statusIn lists are unequal', () {
+      final a = AppConversationsQuery(
+        baseUrl: 'https://example.com',
+        statusIn: const ['running'],
+      );
+      final b = AppConversationsQuery(
+        baseUrl: 'https://example.com',
+        statusIn: const ['running', 'awaiting_user_input'],
+      );
+      expect(a == b, isFalse);
+    });
+  });
+
+  group('ActiveRunsScreen widget', () {
+    testWidgets('renders the running chats returned by the service',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final now = DateTime.utc(2024, 1, 2, 10, 0, 0);
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          {
+            'id': 'conv-1',
+            'title': 'Refactor login',
+            'status': 'running',
+            'model': 'opus',
+            'selected_repository': 'octocat/Hello-World',
+            'updated_at': '2024-01-02T09:55:00Z',
+          },
+          {
+            'id': 'conv-2',
+            'title': 'Add password reset',
+            'status': 'awaiting_user_input',
+            'model': 'sonnet',
+            'selected_repository': 'octocat/Other',
+            'updated_at': '2024-01-02T09:30:00Z',
+          },
+        ],
+      );
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        now: now,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Active runs'), findsOneWidget);
+      expect(find.text('Refactor login'), findsOneWidget);
+      expect(find.text('Add password reset'), findsOneWidget);
+      expect(find.text('Running'), findsOneWidget);
+      expect(find.text('Awaiting input'), findsOneWidget);
+
+      // The poll fired with the active-runs status filter.
+      final searchRequests = adapter.requests
+          .where((r) => r.uri.path == '/api/v1/app-conversations/search')
+          .toList();
+      expect(searchRequests, isNotEmpty);
+      expect(
+        searchRequests.first.uri.queryParameters['status__in'],
+        'running,awaiting_user_input',
+      );
+    });
+
+    testWidgets('shows the empty state when no chats are running',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+      expect(find.text('Nothing running'), findsOneWidget);
+    });
+
+    testWidgets('shows the unauthorized state on a 401', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(statusCode: 401, body: const {});
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign-in required'), findsOneWidget);
+    });
+
+    testWidgets('shows the error state on a 500', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(statusCode: 500, body: const {});
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+      expect(find.text("Couldn't load active runs"), findsOneWidget);
+    });
+
+    testWidgets('pull-to-refresh re-queries the service', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          {
+            'id': 'conv-1',
+            'title': 'Refactor login',
+            'status': 'running',
+          },
+        ],
+      );
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      final initialCount = adapter.requests
+          .where((r) => r.uri.path == '/api/v1/app-conversations/search')
+          .length;
+      expect(initialCount, greaterThanOrEqualTo(1));
+
+      // Drag the list down to trigger pull-to-refresh.
+      await tester.fling(
+        find.text('Refactor login'),
+        const Offset(0, 400),
+        1000,
+      );
+      await tester.pumpAndSettle();
+
+      final afterCount = adapter.requests
+          .where((r) => r.uri.path == '/api/v1/app-conversations/search')
+          .length;
+      expect(afterCount, greaterThan(initialCount));
+    });
+
+    testWidgets('tapping a row navigates to the ChatScreen',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          {
+            'id': 'conv-1',
+            'title': 'Refactor login',
+            'status': 'running',
+          },
+        ],
+      );
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      // The ChatScreen will issue a follow-up
+      // `/api/v1/conversation/<id>/events/search` request; reply with
+      // an empty array so it lands on the "No messages yet"
+      // placeholder.
+      adapter.reply(statusCode: 200, body: const <Object>[]);
+      await tester.tap(find.text('Refactor login'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No messages yet'), findsOneWidget);
+      expect(find.text('Chat conv-1'), findsOneWidget);
+    });
+  });
+}

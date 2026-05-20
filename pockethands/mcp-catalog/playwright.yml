@@ -1,0 +1,22 @@
+name: playwright
+image: mcr.microsoft.com/playwright/mcp:v0.0.75
+port: 8931
+description: Playwright MCP — headless Chromium/Firefox/WebKit for web E2E testing. Used by Pockethands phone chats to test deployed sites.
+# Image entrypoint already includes --headless --browser chromium --no-sandbox;
+# we only add --port/--host so SSE listens on all interfaces inside the container
+# (verified via `docker run --rm --entrypoint /bin/sh ...:v0.0.75 -c 'node /app/cli.js --help'`).
+command: ["--port", "8931", "--host", "0.0.0.0"]
+# No env_passthrough — Playwright MCP self-configures
+# No volumes needed for stateless browser sessions; traces/screenshots get returned inline as base64
+healthcheck:
+  # T-AP-G6-Sc-R: image's /bin/sh is dash (verified iter-058 via
+  #   docker run --rm mcr.microsoft.com/playwright/mcp:v0.0.75 sh -c 'readlink -f /bin/sh' -> /usr/bin/dash
+  # so Sc-M's CMD-SHELL form (which passes the string to /bin/sh -c) can't use bash's
+  # /dev/tcp shell-builtin. Use explicit ["CMD","bash","-c", ...] wrapper — bash is at
+  # /usr/bin/bash (verified same probe). Matches Sentinel iter-044 finding #1's
+  # documented dash-vs-bash fallback shape.
+  test: ["CMD", "bash", "-c", "(echo > /dev/tcp/127.0.0.1/8931) >/dev/null 2>&1"]
+  interval: 30s
+  timeout: 5s
+  retries: 3
+# Headless browsers need a few Linux libs that Microsoft already bakes into the image — no extra setup

@@ -1,0 +1,14 @@
+name: sentinel
+image: built-locally
+build_from: pockethands/mcp-catalog/builds/sentinel
+port: 7777
+description: Sentinel Core — second-opinion code review (DIFFERENT model from agent's)
+env_passthrough:
+  - SENTINEL_API_TOKEN
+volumes:
+  - data:/data
+healthcheck:
+  test: ["CMD", "curl", "-f", "http://localhost:7777/health"]
+  interval: 30s
+  timeout: 3s
+  retries: 3

@@ -1,0 +1,427 @@
+// Root app widget — sets up theming and routing.
+//
+// Routing rules (PRD §7.1, §7.8 + §9 "JWT expires after 30 days"):
+//   - When no active account is present, every route except
+//     `/onboarding` redirects to `/onboarding` so the user lands in the
+//     wizard's "Sign in with GitHub" step.
+//   - Once an active account is present AND the wizard's persisted
+//     completion flag is set, `/onboarding` redirects to `/` (the
+//     HomeScreen). This is what carries the user out of the wizard
+//     after step 4 (the default-model confirmation) finishes.
+//   - If the completion flag is NOT set yet (the user has signed in
+//     mid-wizard — this is the cold-start first-run path), the redirect
+//     LEAVES the user on `/onboarding` so step 4 can render — see
+//     `features/onboarding/onboarding_completion_store.dart`.
+//   - The AuthInterceptor (see `core/api/auth_interceptor.dart`) flips
+//     the active-account pointer to "signed out" on any 401, then the
+//     `authControllerProvider` change triggers a re-evaluation of this
+//     redirect and the user is sent back to sign-in automatically —
+//     no widget needs to know about it.
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import 'core/auth/auth_controller.dart';
+import 'features/active_runs/active_runs_screen.dart';
+import 'features/conversations/chat_screen.dart';
+import 'features/conversations/new_chat/new_chat_screen.dart';
+import 'features/home/home_screen.dart';
+import 'features/onboarding/onboarding_completion_store.dart';
+import 'features/onboarding/onboarding_screen.dart';
+import 'features/projects/project_detail_screen.dart';
+import 'features/projects/project_list_screen.dart';
+import 'features/settings/agent_config_sync/agent_config_sync_screen.dart';
+import 'features/settings/knowledge_health/knowledge_health_screen.dart';
+import 'features/settings/llm_profiles/llm_profiles_screen.dart';
+import 'features/settings/mcp/mcp_global_screen.dart';
+import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
+import 'features/settings/rules/rules_global_screen.dart';
+import 'features/settings/rules/rules_project_screen.dart';
+import 'features/settings/server/server_settings_screen.dart';
+import 'features/settings/system_prompt/system_prompt_screen.dart';
+import 'features/settings/theme/theme_controller.dart';
+import 'features/share_intake/share_intake_screen.dart';
+import 'services/background_polling.dart';
+import 'services/image_attachment_service.dart';
+import 'services/push_notification_service.dart';
+import 'services/share_intake_service.dart';
+
+/// Path the auth redirect sends signed-out users to.
+const String kSignInRoute = '/onboarding';
+
+/// Path the auth redirect sends signed-in users to once onboarding is
+/// complete (PRD §7.1).
+const String kHomeRoute = '/';
+
+/// Top-level go_router instance. Provider-scoped so future iterations
+/// can override it in tests or swap initial routes based on auth state.
+final goRouterProvider = Provider<GoRouter>((ref) {
+  // `refreshListenable` wakes the router up when `authControllerProvider`
+  // emits a new value (sign-in succeeded, or 401 cleared the active
+  // pointer). Without it `redirect` would only fire on route changes,
+  // and a background 401 would leave the user stranded on the home
+  // screen with an empty header. See go_router's `refreshListenable` doc.
+  final notifier = _AuthRouterListenable(ref);
+  ref.onDispose(notifier.dispose);
+
+  return GoRouter(
+    initialLocation: kHomeRoute,
+    refreshListenable: notifier,
+    redirect: (context, state) {
+      final auth = ref.read(authControllerProvider);
+      // While we're loading from secure storage at startup, stay put —
+      // we'll re-evaluate the redirect on the next tick.
+      if (auth.isLoading) return null;
+      final account = auth.valueOrNull;
+      final goingToSignIn = state.matchedLocation == kSignInRoute;
+      if (account == null) {
+        // Signed out: every route except `/onboarding` funnels through
+        // the wizard's "Sign in with GitHub" step.
+        return goingToSignIn ? null : kSignInRoute;
+      }
+      // Signed in. Two sub-cases:
+      //   1) Onboarding wizard has previously been completed → keep
+      //      them off `/onboarding` so a finished sign-in immediately
+      //      lands on the HomeScreen and a returning user never
+      //      re-sees the welcome page on cold start.
+      //   2) Wizard has not been completed yet → allow `/onboarding`
+      //      so step 4 (the default-model confirmation) can render
+      //      after the OAuth flow lands them with an active account
+      //      (PRD §7.8 4-step wizard).
+      final completed = ref.read(onboardingCompletedProvider);
+      if (goingToSignIn) {
+        return completed ? kHomeRoute : null;
+      }
+      return null;
+    },
+    routes: <RouteBase>[
+      GoRoute(
+        path: kHomeRoute,
+        name: 'home',
+        builder: (context, state) => const HomeScreen(),
+      ),
+      GoRoute(
+        path: kSignInRoute,
+        name: 'onboarding',
+        builder: (context, state) => const OnboardingScreen(),
+      ),
+      GoRoute(
+        path: ProjectListScreen.routePath,
+        name: ProjectListScreen.routeName,
+        builder: (context, state) => const ProjectListScreen(),
+      ),
+      GoRoute(
+        // `owner/repo` is passed as a query parameter rather than a
+        // path segment because GitHub repo names contain a `/` that
+        // go_router would otherwise interpret as a path separator.
+        // The screen reads `state.uri.queryParameters['repo']`.
+        path: ProjectDetailScreen.routePath,
+        name: ProjectDetailScreen.routeName,
+        builder: (context, state) {
+          final repo = state.uri.queryParameters['repo'] ?? '';
+          return ProjectDetailScreen(fullName: repo);
+        },
+      ),
+      GoRoute(
+        // Conversation UUIDs are opaque strings; safe as a path
+        // segment (no embedded `/`).
+        path: ChatScreen.routePath,
+        name: ChatScreen.routeName,
+        builder: (context, state) {
+          final id = state.pathParameters['id'] ?? '';
+          return ChatScreen(conversationId: id);
+        },
+      ),
+      GoRoute(
+        // Same query-param trick as ProjectDetailScreen — the repo
+        // is `owner/repo` and contains a `/` which go_router would
+        // otherwise treat as a path separator.
+        path: NewChatScreen.routePath,
+        name: NewChatScreen.routeName,
+        builder: (context, state) {
+          final repo = state.uri.queryParameters['repo'] ?? '';
+          return NewChatScreen(fullName: repo);
+        },
+      ),
+      GoRoute(
+        path: ActiveRunsScreen.routePath,
+        name: ActiveRunsScreen.routeName,
+        builder: (context, state) => const ActiveRunsScreen(),
+      ),
+      GoRoute(
+        // M6 tracker line: "LLM Profiles tab" — see PRD §7.7.
+        // Mounted under `/settings/profiles` rather than as a tab of
+        // a full SettingsScreen because the sibling tabs (System
+        // prompt, Rules, MCP, Server, About) are still future
+        // tracker items. The route name is stable so a later
+        // SettingsScreen with a TabBar can include this route as
+        // its first tab without breaking deep links.
+        path: LlmProfilesScreen.routePath,
+        name: LlmProfilesScreen.routeName,
+        builder: (context, state) => const LlmProfilesScreen(),
+      ),
+      GoRoute(
+        // M6 tracker line: "System prompt tab (after applying server
+        // patch §5.1)" — see PRD §7.7. Mounted under
+        // `/settings/system-prompt` rather than as a tab of a full
+        // SettingsScreen because the sibling tabs (Rules, MCP,
+        // Server, About) are still future tracker items. The route
+        // name is stable so a later SettingsScreen with a TabBar
+        // can include this route without breaking deep links.
+        path: SystemPromptScreen.routePath,
+        name: SystemPromptScreen.routeName,
+        builder: (context, state) => const SystemPromptScreen(),
+      ),
+      GoRoute(
+        // M6 tracker line: "Rules tab — Global side (after applying
+        // server patch §5.2)" — see PRD §7.7. Mounted standalone at
+        // `/settings/rules` for this iter; the project-side
+        // tracker item will turn this path into a parent with a
+        // TabBar (Global | Project) without breaking deep links.
+        path: RulesGlobalScreen.routePath,
+        name: RulesGlobalScreen.routeName,
+        builder: (context, state) => const RulesGlobalScreen(),
+      ),
+      GoRoute(
+        // M6 tracker line: "Rules tab — Project side (read-only via
+        // `/app-conversations/{id}/skills`)" — see PRD §7.7. Mounted
+        // at `/conversations/:id/rules` so the screen has an
+        // unambiguous "currently selected project" via the
+        // conversation it's tied to. Reached from the ChatScreen
+        // overflow menu ("View rules").
+        path: RulesProjectScreen.routePath,
+        name: RulesProjectScreen.routeName,
+        builder: (context, state) {
+          final id = state.pathParameters['id'] ?? '';
+          return RulesProjectScreen(conversationId: id);
+        },
+      ),
+      GoRoute(
+        // M6 tracker line: "MCP tab — Global side" — see PRD §7.7.
+        // Mounted standalone at `/settings/mcp` for this iter; the
+        // project-side tracker item is a future task that will turn
+        // this path into a parent with a TabBar (Global | Project)
+        // without breaking deep links.
+        path: McpGlobalScreen.routePath,
+        name: McpGlobalScreen.routeName,
+        builder: (context, state) => const McpGlobalScreen(),
+      ),
+      GoRoute(
+        // T-AP-G5 (PRD §10) — server-managed MCP catalog. Sibling of
+        // the per-user "MCP servers" route above. Lists the fleet
+        // reconciled by the T-AP-G3 reconciler and offers a one-tap
+        // "Reload catalog" button that calls `POST /reload`.
+        path: McpCatalogScreen.routePath,
+        name: McpCatalogScreen.routeName,
+        builder: (context, state) => const McpCatalogScreen(),
+      ),
+      GoRoute(
+        // M8 tracker line: "Theme toggle (System / Light / Dark) in
+        // Settings → Server (see §7.8)" — PRD §7.7 navigation map
+        // line `/settings/server → ServerConfigScreen`. This is the
+        // ServerConfigScreen's first iter: only the Appearance row
+        // is filled in today; base URL, accounts list, etc. are
+        // future tracker items.
+        path: ServerSettingsScreen.routePath,
+        name: ServerSettingsScreen.routeName,
+        builder: (context, state) => const ServerSettingsScreen(),
+      ),
+      GoRoute(
+        // T-AP-D3 (PRD §7) — wires the AgentConfigSyncScreen route so
+        // the Settings entry can `goNamed` to it. The screen lets the
+        // signed-in user import the portable subset of an
+        // OpenHands-cloned repo (`.cursor/`, `.claude/`,
+        // `pockethands/.openhands/microagents/`) into their per-user
+        // namespace on the server.
+        path: AgentConfigSyncScreen.routePath,
+        name: AgentConfigSyncScreen.routeName,
+        builder: (context, state) => const AgentConfigSyncScreen(),
+      ),
+      GoRoute(
+        // T-AP-G8 (PRD §10) — Knowledge Store Health tile in Settings.
+        // Sibling of the MCP Catalog + Agent Config Sync screens.
+        // Surfaces the G7 endpoint's Obsidian + MemPalace reachability
+        // and freshness so the user notices at a glance if sync goes
+        // stale (Mac was off, launchd job didn't fire).
+        path: KnowledgeHealthScreen.routePath,
+        name: KnowledgeHealthScreen.routeName,
+        builder: (context, state) => const KnowledgeHealthScreen(),
+      ),
+      GoRoute(
+        // M7 tracker line: "Share-sheet target for images (see §7.8)".
+        // Routed to by the [ShareIntakeListener] (mounted under the
+        // root MaterialApp) when the [shareIntakeServiceProvider]
+        // emits a non-empty batch — either at cold-start (the OS
+        // launched us via a SEND intent) or while we're already
+        // foregrounded. Listed AFTER the auth redirect so an
+        // unauthenticated user gets bounced to onboarding before
+        // the screen renders (the staged images stay in
+        // `pendingShareImagesProvider` and the redirect listener
+        // re-routes here once sign-in completes).
+        path: ShareIntakeScreen.routePath,
+        name: ShareIntakeScreen.routeName,
+        builder: (context, state) => const ShareIntakeScreen(),
+      ),
+    ],
+  );
+});
+
+/// `ChangeNotifier` adapter so go_router can re-run `redirect` whenever
+/// either the auth state OR the onboarding-completion flag changes.
+/// The step-4 "Finish setup" path flips
+/// [onboardingCompletedProvider]; without subscribing to it here the
+/// signed-in-but-mid-wizard user would stay stranded on `/onboarding`
+/// until they manually tapped something else.
+class _AuthRouterListenable extends ChangeNotifier {
+  _AuthRouterListenable(Ref ref) {
+    _authSub = ref.listen<AsyncValue<dynamic>>(
+      authControllerProvider,
+      (_, _) => notifyListeners(),
+    );
+    _onboardingSub = ref.listen<bool>(
+      onboardingCompletedProvider,
+      (_, _) => notifyListeners(),
+    );
+  }
+
+  late final ProviderSubscription<AsyncValue<dynamic>> _authSub;
+  late final ProviderSubscription<bool> _onboardingSub;
+
+  @override
+  void dispose() {
+    _authSub.close();
+    _onboardingSub.close();
+    super.dispose();
+  }
+}
+
+class PocketHandsApp extends ConsumerStatefulWidget {
+  const PocketHandsApp({super.key});
+
+  @override
+  ConsumerState<PocketHandsApp> createState() => _PocketHandsAppState();
+}
+
+class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
+  StreamSubscription<List<PickedAttachment>>? _shareIntakeSub;
+
+  @override
+  void initState() {
+    super.initState();
+    // Mount the BackgroundLifecycleNotifier so the M5 background
+    // polling service learns about real `AppLifecycleState` changes
+    // (paused/hidden/resumed). The notifier registers itself as a
+    // `WidgetsBindingObserver` on `attach()`; the Provider's
+    // `onDispose` calls `detach()` when the ProviderScope tears
+    // down. Tests that pump a fresh `PocketHandsApp` get a fresh
+    // notifier; tests that override `appLifecycleStateProvider`
+    // directly bypass this layer entirely.
+    ref.read(backgroundLifecycleNotifierProvider).attach();
+
+    // M8 tracker line: "4-step first-run onboarding wizard replacing
+    // bare ServerConfigScreen". Read the persisted completion flag on
+    // cold start so a returning user (who finished the wizard on a
+    // previous launch) bypasses `/onboarding` even though the
+    // in-memory default of [onboardingCompletedProvider] is `false`.
+    // Fire-and-forget — the router redirect's first pass uses the
+    // safe default and the `refreshListenable` re-runs once the
+    // bootstrap completes, swapping the user onto HomeScreen if the
+    // persisted flag was `true`.
+    // ignore: discarded_futures
+    ref
+        .read(onboardingCompletionControllerProvider.notifier)
+        .bootstrap();
+
+    // M7 tracker line: "Share-sheet target for images (see §7.8)".
+    // Wire the [ShareIntakeService] into the router so cold-start
+    // share intents AND warm-share intents both surface in the
+    // intake screen. The listener is the only mount-point — once
+    // it stages images via `pendingShareImagesProvider` and
+    // navigates, the intake screen and its downstream chat-drain
+    // effect take over.
+    //
+    // Stub-impl note: `SystemShareIntakeService` currently returns
+    // no images and emits no stream events (see service header for
+    // why — the platform plugin requires a Rust / Xcode toolchain
+    // unavailable to the Ralph sandbox). So this listener is a
+    // no-op in production today; it becomes alive the moment a
+    // future iter swaps in the real plugin impl. Tests inject a
+    // fake via `shareIntakeServiceProvider.overrideWithValue(...)`
+    // and exercise both code paths today.
+    final share = ref.read(shareIntakeServiceProvider);
+    _shareIntakeSub = share.incomingImages.listen((batch) {
+      if (!mounted || batch.isEmpty) return;
+      _stageAndRouteToIntake(batch);
+    });
+    // Cold-start path: drain whatever the OS launched us with.
+    // Fired on a post-frame callback so the router has finished
+    // its first build and `context` is wired up.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final initial = await share.initialImages();
+      if (!mounted || initial.isEmpty) return;
+      _stageAndRouteToIntake(initial);
+    });
+  }
+
+  void _stageAndRouteToIntake(List<PickedAttachment> batch) {
+    // Stage the images for the intake screen and route. The router
+    // redirect ensures an unauthenticated user lands on /onboarding
+    // first; the staged images stay live in the provider so the
+    // next route-change after sign-in (triggered by the auth
+    // controller's `refreshListenable`) lets the listener re-route
+    // here. Until then the images sit safely in
+    // `pendingShareImagesProvider`.
+    ref.read(pendingShareImagesProvider.notifier).state = batch;
+    final router = ref.read(goRouterProvider);
+    router.goNamed(ShareIntakeScreen.routeName);
+  }
+
+  @override
+  void dispose() {
+    _shareIntakeSub?.cancel();
+    _shareIntakeSub = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final router = ref.watch(goRouterProvider);
+    // M8 tracker line: "Theme toggle (System / Light / Dark) in
+    // Settings → Server (see §7.8)". The provider seeds with
+    // [kDefaultThemeMode] (= dark) while the persisted value is
+    // loading from `shared_preferences` on cold start, preserving
+    // the PRD §6.1 "dark by default — this is a developer tool,
+    // not a wellness app" invariant across the first frame.
+    final themeMode = ref.watch(themeModeProvider);
+    // M8 tracker line: "FCM integration for push when agent
+    // finishes / errors / needs input". Mounting the listener
+    // here (under the ProviderScope, above MaterialApp.router)
+    // keeps it alive for the whole session; it's a pure side-
+    // effect host so wrapping MaterialApp.router with it doesn't
+    // affect the visual tree. See [PushNotificationListener] for
+    // the suppress-when-foregrounded contract.
+    return PushNotificationListener(
+      child: MaterialApp.router(
+      title: 'PocketHands',
+      themeMode: themeMode,
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
+      ),
+      darkTheme: ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.dark,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: Colors.deepPurple,
+          brightness: Brightness.dark,
+        ),
+      ),
+      routerConfig: router,
+      ),
+    );
+  }
+}

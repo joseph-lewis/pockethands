@@ -1,0 +1,817 @@
+// Tests for ChatScreen + ConversationEvent + EventsService
+// (PRD §4.3, tracker M3).
+//
+// Covers:
+//   - ConversationEvent.fromJson / listFromJson decode well-formed
+//     message events, fold `content` parts of `type=text` together,
+//     drop malformed rows, and accept both bare-array and
+//     `{items:[...]}` payloads.
+//   - EventsService hits the correct URL with `sort_order=TIMESTAMP`,
+//     advances `timestamp__gte` from the supplied cursor, and maps
+//     2xx / 401 / 5xx to the right typed result.
+//   - ChatScreen renders message bubbles, an empty state, an
+//     unauthorized state, and an error state.
+//   - Polling: a second poll uses the timestamp of the latest event
+//     as the cursor, and de-duplicates events that come back twice.
+
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+
+import 'package:pockethands/app.dart';
+import 'package:pockethands/core/api/api_client.dart';
+import 'package:pockethands/core/auth/account.dart';
+import 'package:pockethands/core/auth/account_store.dart';
+import 'package:pockethands/core/auth/github_oauth_service.dart';
+import 'package:pockethands/features/conversations/chat_screen.dart';
+import 'package:pockethands/features/conversations/event.dart';
+import 'package:pockethands/features/conversations/events_service.dart';
+import 'package:pockethands/features/conversations/status_pill.dart';
+
+class _FakeAdapter implements HttpClientAdapter {
+  _FakeAdapter({
+    this.statusCode = 200,
+    this.body = const <Object>[],
+  });
+
+  int statusCode;
+  Object body;
+  final List<RequestOptions> requests = <RequestOptions>[];
+
+  /// Optional per-call override — when set, the i-th request returns
+  /// this body instead of the default `body`. Lets a test simulate
+  /// "first poll: backlog; second poll: one new event".
+  final List<Object?> scriptedBodies = <Object?>[];
+
+  void reply({required int statusCode, Object body = const <Object>[]}) {
+    this.statusCode = statusCode;
+    this.body = body;
+  }
+
+  void script(List<Object> bodies) {
+    scriptedBodies
+      ..clear()
+      ..addAll(bodies);
+  }
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    Object responseBody = body;
+    if (scriptedBodies.isNotEmpty) {
+      final next = scriptedBodies.removeAt(0);
+      if (next != null) responseBody = next;
+    }
+    final bytes = utf8.encode(jsonEncode(responseBody));
+    return ResponseBody.fromBytes(
+      bytes,
+      statusCode,
+      headers: {
+        Headers.contentTypeHeader: ['application/json'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _StubApiClient extends ApiClient {
+  _StubApiClient();
+  @override
+  Future<PingResult> pingServer(String baseUrl) async =>
+      const PingResult(ok: true, statusCode: 200);
+}
+
+class _StubGitHubOAuthService implements GitHubOAuthService {
+  @override
+  Future<GitHubOAuthOutcome> signIn({required String serverBaseUrl}) async {
+    return const GitHubOAuthOutcome(kind: GitHubOAuthOutcomeKind.cancelled);
+  }
+}
+
+Dio _fakeDio(_FakeAdapter adapter) {
+  final dio = Dio();
+  dio.httpClientAdapter = adapter;
+  return dio;
+}
+
+Future<void> _seedActiveAccount(InMemoryAccountStore store) async {
+  await store.upsert(
+    const Account(
+      userId: 'github:42',
+      jwt: 'jwt.payload.sig',
+      login: 'octocat',
+    ),
+  );
+}
+
+ProviderScope _harness({
+  required AccountStore store,
+  required _FakeAdapter adapter,
+  required String conversationId,
+  Duration pollInterval = const Duration(days: 1),
+}) {
+  return ProviderScope(
+    overrides: [
+      accountStoreProvider.overrideWithValue(store),
+      apiClientProvider.overrideWithValue(_StubApiClient()),
+      authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+      githubOAuthServiceProvider
+          .overrideWithValue(_StubGitHubOAuthService()),
+      chatEventsPollIntervalProvider.overrideWithValue(pollInterval),
+      goRouterProvider.overrideWith((ref) {
+        return GoRouter(
+          initialLocation: '/conversations/$conversationId',
+          routes: [
+            GoRoute(
+              path: ChatScreen.routePath,
+              name: ChatScreen.routeName,
+              builder: (context, state) {
+                final id = state.pathParameters['id'] ?? '';
+                return ChatScreen(conversationId: id);
+              },
+            ),
+          ],
+        );
+      }),
+    ],
+    child: const PocketHandsApp(),
+  );
+}
+
+void main() {
+  group('ConversationEvent.fromJson / listFromJson', () {
+    test('decodes a well-formed message event with content parts', () {
+      final e = ConversationEvent.fromJson({
+        'id': 'evt-1',
+        'kind': 'message',
+        'role': 'assistant',
+        'timestamp': '2024-01-02T03:04:05Z',
+        'content': [
+          {'type': 'text', 'text': 'Hello'},
+          {'type': 'image', 'image_url': 'data:image/png;base64,...'},
+          {'type': 'text', 'text': 'world'},
+        ],
+      });
+      expect(e, isNotNull);
+      expect(e!.id, 'evt-1');
+      expect(e.kind, ConversationEventKind.message);
+      expect(e.role, MessageRole.assistant);
+      expect(e.text, 'Hello\nworld');
+      expect(e.timestamp, isNotNull);
+      expect(e.isRenderableMessage, isTrue);
+    });
+
+    test('accepts a bare-string content body', () {
+      final e = ConversationEvent.fromJson({
+        'id': 'evt-2',
+        'kind': 'message',
+        'role': 'user',
+        'content': 'Plain text',
+      });
+      expect(e!.text, 'Plain text');
+    });
+
+    test('decodes agent_state_change events without dropping them', () {
+      final e = ConversationEvent.fromJson({
+        'id': 'evt-3',
+        'kind': 'agent_state_change',
+        'agent_state': 'RUNNING',
+      });
+      expect(e!.kind, ConversationEventKind.agentStateChange);
+      expect(e.agentState, 'running');
+      expect(e.isRenderableMessage, isFalse);
+    });
+
+    test('rejects rows missing the canonical id', () {
+      expect(ConversationEvent.fromJson({'kind': 'message'}), isNull);
+      expect(ConversationEvent.fromJson({'id': ''}), isNull);
+      expect(ConversationEvent.fromJson('not-a-map'), isNull);
+      expect(ConversationEvent.fromJson(null), isNull);
+    });
+
+    test('listFromJson accepts bare arrays and envelopes', () {
+      final fromArray = ConversationEvent.listFromJson([
+        {'id': 'a', 'kind': 'message', 'role': 'user', 'content': 'hi'},
+        {'id': 'b', 'kind': 'message', 'role': 'assistant', 'content': 'hey'},
+      ]);
+      expect(fromArray.map((e) => e.id), ['a', 'b']);
+
+      final fromEnvelope = ConversationEvent.listFromJson({
+        'items': [
+          {'id': 'a', 'kind': 'message', 'role': 'user', 'content': 'hi'},
+        ],
+      });
+      expect(fromEnvelope.single.id, 'a');
+
+      // Malformed rows are dropped, not thrown.
+      final mixed = ConversationEvent.listFromJson([
+        {'id': 'a', 'kind': 'message', 'role': 'user', 'content': 'x'},
+        {'no_id': true},
+        42,
+      ]);
+      expect(mixed.map((e) => e.id), ['a']);
+    });
+
+    test('isRenderableMessage is false for empty-text messages', () {
+      final e = ConversationEvent.fromJson({
+        'id': 'evt',
+        'kind': 'message',
+        'role': 'user',
+        'content': '',
+      });
+      expect(e!.isRenderableMessage, isFalse);
+    });
+  });
+
+  group('EventsService.fetch', () {
+    test('hits /api/v1/conversation/<id>/events/search with sort_order',
+        () async {
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      final service = EventsService(dio: _fakeDio(adapter));
+      await service.fetch(
+        baseUrl: 'https://example.com',
+        conversationId: 'conv-xyz',
+      );
+      final req = adapter.requests.single;
+      expect(req.uri.path, '/api/v1/conversation/conv-xyz/events/search');
+      expect(req.uri.queryParameters['sort_order'], 'TIMESTAMP');
+      expect(req.uri.queryParameters['limit'], '100');
+      // First poll has no cursor.
+      expect(
+        req.uri.queryParameters.containsKey('timestamp__gte'),
+        isFalse,
+      );
+    });
+
+    test('sends timestamp__gte when a cursor is supplied', () async {
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      final service = EventsService(dio: _fakeDio(adapter));
+      final cursor = DateTime.utc(2024, 1, 2, 3, 4, 5);
+      await service.fetch(
+        baseUrl: 'https://example.com',
+        conversationId: 'conv-xyz',
+        sinceTimestamp: cursor,
+      );
+      expect(
+        adapter.requests.single.uri.queryParameters['timestamp__gte'],
+        cursor.toIso8601String(),
+      );
+    });
+
+    test('maps 401/403 to Unauthorized', () async {
+      for (final code in [401, 403]) {
+        final adapter = _FakeAdapter(statusCode: code, body: const {});
+        final service = EventsService(dio: _fakeDio(adapter));
+        final r = await service.fetch(
+          baseUrl: 'https://example.com',
+          conversationId: 'conv-xyz',
+        );
+        expect(r, isA<EventsUnauthorized>(), reason: 'status $code');
+      }
+    });
+
+    test('maps non-2xx to an Error result', () async {
+      final adapter = _FakeAdapter(statusCode: 500, body: const {});
+      final service = EventsService(dio: _fakeDio(adapter));
+      final r = await service.fetch(
+        baseUrl: 'https://example.com',
+        conversationId: 'conv-xyz',
+      );
+      expect(r, isA<EventsError>());
+      expect((r as EventsError).message, contains('500'));
+    });
+
+    test('errors when the conversation id is empty', () async {
+      final adapter = _FakeAdapter();
+      final service = EventsService(dio: _fakeDio(adapter));
+      final r = await service.fetch(
+        baseUrl: 'https://example.com',
+        conversationId: '',
+      );
+      expect(r, isA<EventsError>());
+      expect(adapter.requests, isEmpty);
+    });
+
+    test('errors when the base URL is malformed', () async {
+      final adapter = _FakeAdapter();
+      final service = EventsService(dio: _fakeDio(adapter));
+      final r = await service.fetch(
+        baseUrl: 'not a url',
+        conversationId: 'conv-xyz',
+      );
+      expect(r, isA<EventsError>());
+      expect(adapter.requests, isEmpty);
+    });
+  });
+
+  group('ChatScreen widget', () {
+    testWidgets('renders message bubbles from the backlog', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          {
+            'id': 'evt-1',
+            'kind': 'message',
+            'role': 'user',
+            'content': 'Hello agent',
+            'timestamp': '2024-01-02T03:04:05Z',
+          },
+          {
+            'id': 'evt-2',
+            'kind': 'message',
+            'role': 'assistant',
+            'content': 'Hello human',
+            'timestamp': '2024-01-02T03:04:06Z',
+          },
+          // Non-renderable events are decoded but not shown today.
+          {
+            'id': 'evt-3',
+            'kind': 'agent_state_change',
+            'agent_state': 'running',
+            'timestamp': '2024-01-02T03:04:07Z',
+          },
+        ],
+      );
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Hello agent'), findsOneWidget);
+      expect(find.text('Hello human'), findsOneWidget);
+      // App bar shows the conversation id (temporary title — full
+      // chat title is a later tracker item).
+      expect(find.text('Chat conv-1'), findsOneWidget);
+
+      // First request fired immediately.
+      final eventReqs = adapter.requests
+          .where((r) => r.uri.path.contains('/events/search'))
+          .toList();
+      expect(eventReqs, isNotEmpty);
+      expect(eventReqs.first.uri.path,
+          '/api/v1/conversation/conv-1/events/search');
+    });
+
+    testWidgets('shows the empty state when the backlog is empty',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('No messages yet'), findsOneWidget);
+    });
+
+    testWidgets('shows the unauthorized state on a 401', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(statusCode: 401, body: const {});
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign-in required'), findsOneWidget);
+    });
+
+    testWidgets('shows the error state when the very first poll fails',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(statusCode: 500, body: const {});
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text("Couldn't load messages"), findsOneWidget);
+    });
+
+    testWidgets('polls every interval and advances the timestamp cursor',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.script([
+        // First poll: one user message.
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-1',
+            'kind': 'message',
+            'role': 'user',
+            'content': 'first',
+            'timestamp': '2024-01-02T03:04:05Z',
+          },
+        ],
+        // Second poll: one new assistant message.
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-2',
+            'kind': 'message',
+            'role': 'assistant',
+            'content': 'second',
+            'timestamp': '2024-01-02T03:04:10Z',
+          },
+        ],
+      ]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        // Use a very short interval and pump past it.
+        pollInterval: const Duration(milliseconds: 50),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('first'), findsOneWidget);
+
+      // Let the 50ms timer fire and the second response paint.
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+
+      expect(find.text('first'), findsOneWidget);
+      expect(find.text('second'), findsOneWidget);
+
+      final eventReqs = adapter.requests
+          .where((r) => r.uri.path.contains('/events/search'))
+          .toList();
+      expect(eventReqs.length, greaterThanOrEqualTo(2));
+      // First poll: no cursor.
+      expect(
+        eventReqs[0].uri.queryParameters.containsKey('timestamp__gte'),
+        isFalse,
+      );
+      // Second poll: cursor is the timestamp of evt-1.
+      expect(
+        eventReqs[1].uri.queryParameters['timestamp__gte'],
+        DateTime.utc(2024, 1, 2, 3, 4, 5).toIso8601String(),
+      );
+    });
+
+    testWidgets('de-duplicates events that come back on two polls',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      // Both polls return the same event — the screen must show ONE
+      // bubble, not two.
+      final dupedRow = <Map<String, Object?>>[
+        {
+          'id': 'evt-dup',
+          'kind': 'message',
+          'role': 'user',
+          'content': 'only once',
+          'timestamp': '2024-01-02T03:04:05Z',
+        },
+      ];
+      adapter.script([dupedRow, dupedRow]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        pollInterval: const Duration(milliseconds: 50),
+      ));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+
+      expect(find.text('only once'), findsOneWidget);
+    });
+
+    testWidgets('stops polling once the screen is disposed', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        pollInterval: const Duration(milliseconds: 30),
+      ));
+      await tester.pumpAndSettle();
+      // Confirm at least one poll happened.
+      final before = adapter.requests.length;
+      expect(before, greaterThanOrEqualTo(1));
+
+      // Replace the widget tree — autoDispose should cancel the
+      // controller and its scheduled timer.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 150));
+      final after = adapter.requests.length;
+      // No new requests should have been fired after disposal. Allow
+      // for one in-flight request that hadn't returned yet when we
+      // tore down — but the count should not grow unboundedly.
+      expect(after - before, lessThanOrEqualTo(1));
+    });
+  });
+
+  group('agentStatusFromRaw', () {
+    test('maps known server states onto the right bucket', () {
+      expect(agentStatusFromRaw('running'), AgentStatus.running);
+      expect(agentStatusFromRaw('RUNNING'), AgentStatus.running);
+      expect(agentStatusFromRaw('loop_running'), AgentStatus.running);
+      expect(agentStatusFromRaw('awaiting_user_input'),
+          AgentStatus.awaitingInput);
+      expect(agentStatusFromRaw('awaitingUserInput'),
+          AgentStatus.awaitingInput);
+      expect(agentStatusFromRaw('error'), AgentStatus.error);
+      expect(agentStatusFromRaw('failed'), AgentStatus.error);
+      expect(agentStatusFromRaw('paused'), AgentStatus.paused);
+      expect(agentStatusFromRaw('finished'), AgentStatus.idle);
+      expect(agentStatusFromRaw('stopped'), AgentStatus.idle);
+    });
+
+    test('routes unknown / null values to idle (defensive default)', () {
+      expect(agentStatusFromRaw(null), AgentStatus.idle);
+      expect(agentStatusFromRaw(''), AgentStatus.idle);
+      expect(agentStatusFromRaw('brand-new-state-we-dont-know-yet'),
+          AgentStatus.idle);
+    });
+  });
+
+  group('latestAgentStatus', () {
+    test('returns idle when there are no agent_state_change events', () {
+      final events = [
+        ConversationEvent.fromJson({
+          'id': 'm1',
+          'kind': 'message',
+          'role': 'user',
+          'content': 'hi',
+        })!,
+      ];
+      expect(latestAgentStatus(events), AgentStatus.idle);
+    });
+
+    test('returns the status of the last agent_state_change event', () {
+      final events = [
+        ConversationEvent.fromJson({
+          'id': 's1',
+          'kind': 'agent_state_change',
+          'agent_state': 'running',
+        })!,
+        ConversationEvent.fromJson({
+          'id': 'm1',
+          'kind': 'message',
+          'role': 'assistant',
+          'content': 'still here',
+        })!,
+        ConversationEvent.fromJson({
+          'id': 's2',
+          'kind': 'agent_state_change',
+          'agent_state': 'awaiting_user_input',
+        })!,
+      ];
+      expect(latestAgentStatus(events), AgentStatus.awaitingInput);
+    });
+  });
+
+  group('StatusPill widget', () {
+    Widget wrap(Widget child) {
+      return MaterialApp(home: Scaffold(body: child));
+    }
+
+    testWidgets('renders nothing when idle and showWhenIdle is false',
+        (tester) async {
+      await tester.pumpWidget(wrap(
+        const StatusPill(status: AgentStatus.idle),
+      ));
+      expect(find.text('Idle'), findsNothing);
+      expect(find.text('Running'), findsNothing);
+    });
+
+    testWidgets('renders the running label when status is running',
+        (tester) async {
+      await tester.pumpWidget(wrap(
+        const StatusPill(status: AgentStatus.running),
+      ));
+      expect(find.text('Running'), findsOneWidget);
+    });
+
+    testWidgets('renders the awaiting input label', (tester) async {
+      await tester.pumpWidget(wrap(
+        const StatusPill(status: AgentStatus.awaitingInput),
+      ));
+      expect(find.text('Awaiting input'), findsOneWidget);
+    });
+
+    testWidgets('renders the error label', (tester) async {
+      await tester.pumpWidget(wrap(
+        const StatusPill(status: AgentStatus.error),
+      ));
+      expect(find.text('Error'), findsOneWidget);
+    });
+
+    testWidgets('renders the paused label', (tester) async {
+      await tester.pumpWidget(wrap(
+        const StatusPill(status: AgentStatus.paused),
+      ));
+      expect(find.text('Paused'), findsOneWidget);
+    });
+  });
+
+  group('ChatScreen status pill integration', () {
+    testWidgets(
+        'pill stays hidden when the backlog has no agent_state_change events',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          {
+            'id': 'evt-1',
+            'kind': 'message',
+            'role': 'user',
+            'content': 'Hello',
+            'timestamp': '2024-01-02T03:04:05Z',
+          },
+        ],
+      );
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Hello'), findsOneWidget);
+      // No agent_state_change in the backlog → no pill visible.
+      expect(find.text('Running'), findsNothing);
+      expect(find.text('Awaiting input'), findsNothing);
+      expect(find.text('Error'), findsNothing);
+      expect(find.text('Paused'), findsNothing);
+    });
+
+    testWidgets(
+        'shows the running pill when the backlog ends with running state',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          {
+            'id': 'evt-1',
+            'kind': 'message',
+            'role': 'user',
+            'content': 'Do a thing',
+            'timestamp': '2024-01-02T03:04:05Z',
+          },
+          {
+            'id': 'evt-2',
+            'kind': 'agent_state_change',
+            'agent_state': 'running',
+            'timestamp': '2024-01-02T03:04:06Z',
+          },
+        ],
+      );
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Running'), findsOneWidget);
+    });
+
+    testWidgets(
+        'pill transitions running → awaiting input across two polls',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.script([
+        // First poll: agent starts running.
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-1',
+            'kind': 'agent_state_change',
+            'agent_state': 'running',
+            'timestamp': '2024-01-02T03:04:05Z',
+          },
+        ],
+        // Second poll: agent transitions to awaiting input.
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-2',
+            'kind': 'agent_state_change',
+            'agent_state': 'awaiting_user_input',
+            'timestamp': '2024-01-02T03:04:10Z',
+          },
+        ],
+      ]);
+      // Use a long interval so the first pumpAndSettle only fires
+      // the initial poll. Pumping past the interval below triggers
+      // the second poll explicitly.
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        pollInterval: const Duration(seconds: 5),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Running'), findsOneWidget);
+      expect(find.text('Awaiting input'), findsNothing);
+
+      // Fire the next poll by advancing past the interval.
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Running'), findsNothing);
+      expect(find.text('Awaiting input'), findsOneWidget);
+    });
+
+    testWidgets(
+        'a poll with no agent_state_change events preserves the prior status',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.script([
+        // First poll: agent starts running.
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-1',
+            'kind': 'agent_state_change',
+            'agent_state': 'running',
+            'timestamp': '2024-01-02T03:04:05Z',
+          },
+        ],
+        // Second poll: only a message — no state change.
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-2',
+            'kind': 'message',
+            'role': 'assistant',
+            'content': 'mid-stream chatter',
+            'timestamp': '2024-01-02T03:04:10Z',
+          },
+        ],
+      ]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        pollInterval: const Duration(seconds: 5),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Running'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+
+      // Pill must STILL say Running — the second poll didn't carry a
+      // state transition, so the prior status is preserved.
+      expect(find.text('Running'), findsOneWidget);
+      expect(find.text('mid-stream chatter'), findsOneWidget);
+    });
+  });
+
+  group('ChatEventsController', () {
+    test('refresh fires an immediate poll regardless of the schedule',
+        () async {
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      final container = ProviderContainer(overrides: [
+        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+        chatEventsPollIntervalProvider
+            .overrideWithValue(const Duration(days: 1)),
+      ]);
+      addTearDown(container.dispose);
+      // Hold a live subscription so AutoDispose doesn't immediately
+      // tear the controller down after `read`.
+      final sub = container.listen(
+        chatEventsControllerProvider('conv-1'),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+      // Touching the provider boots the controller and fires poll #1.
+      final notifier = container
+          .read(chatEventsControllerProvider('conv-1').notifier);
+      // Wait for the initial poll to complete.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final before = adapter.requests.length;
+      expect(before, greaterThanOrEqualTo(1),
+          reason: 'initial poll should have fired');
+      await notifier.refresh();
+      expect(adapter.requests.length, greaterThan(before));
+    });
+  });
+}
