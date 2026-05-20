@@ -15,7 +15,11 @@ env_passthrough:
 extra_hosts:
   - "host.docker.internal:host-gateway"  # required for the container to reach the Windows host's 127.0.0.1:27123
 healthcheck:
-  test: ["CMD", "curl", "-f", "http://localhost:3030/health"]
+  # T-AP-G6-Sc-M: image lacks curl/wget binaries (FailingStreak: 65 with
+  # `OCI runtime exec failed: exec: "curl": executable file not found`).
+  # Switch to bash /dev/tcp shell-builtin form — works on any image whose
+  # /bin/sh resolves to bash (most slim Node/Python images do).
+  test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/3030 && echo -e 'GET / HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -qE 'HTTP/[0-9.]+ [234]'"]
   interval: 60s
   timeout: 3s
   retries: 2

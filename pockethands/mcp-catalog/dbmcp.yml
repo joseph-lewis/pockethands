@@ -1,12 +1,12 @@
 name: dbmcp
 image: built-locally
 build_from: pockethands/mcp-catalog/builds/dbmcp
-port: 5050
+port: 5051
 description: DBMCP — SQL Server bridge for MVR / Hub2One / project DBs
 env_passthrough:
   - DBMCP_TARGETS         # comma-separated SQL Server connection strings; .env on server
 healthcheck:
-  test: ["CMD", "curl", "-f", "http://localhost:5050/health"]
+  test: ["CMD", "curl", "-f", "http://localhost:5051/health"]
   interval: 30s
   timeout: 3s
   retries: 3
