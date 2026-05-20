@@ -19,6 +19,10 @@ import yaml
 NAME_RE = re.compile(r'^[a-z][a-z0-9_-]{1,30}$')
 ENV_NAME_RE = re.compile(r'^[A-Z][A-Z0-9_]*$')
 IMAGE_REGISTRY_RE = re.compile(r'^[a-zA-Z0-9._/\-]+:[a-zA-Z0-9._\-]+$')
+USER_RE = re.compile(
+    r'^(0|[1-9]\d{0,4}|[1-5]\d{4}|6[0-4]\d{3}|65[0-4]\d{2}|655[0-2]\d|6553[0-5])'
+    r'(:(0|[1-9]\d{0,4}|[1-5]\d{4}|6[0-4]\d{3}|65[0-4]\d{2}|655[0-2]\d|6553[0-5]))?$'
+)
 
 FORBIDDEN_KEYS = frozenset({
     'privileged', 'cap_add', 'cap_drop',
@@ -41,6 +45,7 @@ class CatalogEntry:
     command: list[str] | None = None
     healthcheck: dict[str, Any] | None = None
     disabled: bool = False
+    user: str | None = None
 
 
 def validate_file(yaml_path: Path) -> tuple[CatalogEntry | None, list[str]]:
@@ -135,6 +140,13 @@ def validate_file(yaml_path: Path) -> tuple[CatalogEntry | None, list[str]]:
     if not isinstance(disabled, bool):
         errors.append(f"{yaml_path}: 'disabled' must be a boolean")
 
+    user = raw.get('user')
+    if user is not None and (not isinstance(user, str) or not USER_RE.match(user)):
+        errors.append(
+            f"{yaml_path}: 'user' must be string of form 'UID' or 'UID:GID' "
+            f"with UID/GID in 0..65535"
+        )
+
     if errors:
         return None, errors
 
@@ -149,6 +161,7 @@ def validate_file(yaml_path: Path) -> tuple[CatalogEntry | None, list[str]]:
         command=command,
         healthcheck=healthcheck,
         disabled=disabled,
+        user=user,
     )
     return entry, []
 

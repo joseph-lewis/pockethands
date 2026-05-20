@@ -41,6 +41,8 @@ def generate(entries: list[CatalogEntry]) -> dict[str, Any]:
             continue
         service_name = f'oh-mcp-{entry.name}'
         svc: dict[str, Any] = dict(DEFAULTS)
+        if entry.user is not None:
+            svc['user'] = entry.user
         svc['container_name'] = service_name
         svc['networks'] = [OH_MCP_NETWORK]
         svc['ports'] = [f'127.0.0.1:{entry.port}:{entry.port}']

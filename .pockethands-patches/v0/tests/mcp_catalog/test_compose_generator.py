@@ -212,6 +212,24 @@ def test_entry_without_env_passthrough_emits_no_env_file_or_environment() -> Non
     assert 'environment' not in svc
 
 
+# --- 6b. USER FIELD PROPAGATES (PER ORACLE Q-20260520T161439Z) -------------
+
+
+def test_user_field_propagates_into_service() -> None:
+    e = _entry(name='mempalace', port=8765, user='0:0')
+    doc = generate([e])
+    svc = doc['services']['oh-mcp-mempalace']
+    assert svc['user'] == '0:0'
+
+
+def test_user_field_absent_uses_default_uid() -> None:
+    e = _entry(name='quietuser', port=4501)
+    doc = generate([e])
+    svc = doc['services']['oh-mcp-quietuser']
+    assert svc['user'] == DEFAULTS['user']
+    assert svc['user'] == '65534:65534'
+
+
 # --- 7. EMPTY CATALOG ------------------------------------------------------
 
 

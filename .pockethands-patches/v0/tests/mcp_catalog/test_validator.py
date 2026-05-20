@@ -320,6 +320,36 @@ def test_malformed_yaml(tmp_path: Path) -> None:
     assert "invalid YAML" in errors[0]
 
 
+# --- USER FIELD (PER ORACLE Q-20260520T161439Z) ----------------------------
+
+
+def test_valid_user_uid_gid(tmp_path: Path) -> None:
+    p = _write(tmp_path, 'mempalace.yml', """\
+name: mempalace
+image: redis:7.4-alpine
+port: 8765
+description: mempalace MCP needing root in container to write the named volume
+user: "0:0"
+""")
+    entry, errors = validate_file(p)
+    assert errors == []
+    assert entry is not None
+    assert entry.user == '0:0'
+
+
+def test_invalid_user_non_numeric_rejected(tmp_path: Path) -> None:
+    p = _write(tmp_path, 'r.yml', """\
+name: r
+image: redis:7.4-alpine
+port: 6379
+description: redis server with bogus user field
+user: "abc"
+""")
+    entry, errors = validate_file(p)
+    assert entry is None
+    assert any("'user' must be string of form" in e for e in errors)
+
+
 def test_duplicate_name_across_files(tmp_path: Path) -> None:
     _write(tmp_path, 'a.yml', """\
 name: a
