@@ -6,6 +6,12 @@ env_passthrough:
   - OBSIDIAN_API_KEY
   - OBSIDIAN_BASE_URL       # constant: https://host.docker.internal:27124 (Obsidian.app runs on Windows host, reached via WSL2 → host.docker.internal)
   - OBSIDIAN_WRITE_ALLOWED  # 'true' — enables obsidian_update_note from agent chats
+  - LOGS_DIR                # T-AP-G6-Sc-I path A: image default is /var/log/obsidian-mcp-server (root-owned),
+                            #  but compose hardening defaults run uid 65534 → EACCES on file logger.
+                            #  Override via /home/claude/openhands-mcp/.env → LOGS_DIR=/tmp (world-writable,
+                            #  always present in any Debian/Bun base image; uid 65534 can write).
+                            #  Image source: ghcr.io/cyanheads/obsidian-mcp-server:3.1.4 README documents
+                            #  `LOGS_DIR | Directory for log files (Node.js only). | <project-root>/logs`.
 extra_hosts:
   - "host.docker.internal:host-gateway"  # required for the container to reach the Windows host's 127.0.0.1:27123
 healthcheck:
