@@ -57,7 +57,7 @@
 - [x] **T-AP-G2** — Compose generator per PRD §10 T-AP-G2 (`compose_generator.py` + 6 unit tests). DONE when `pytest .pockethands-patches/v0/tests/mcp_catalog/test_compose_generator.py` passes all 6.
 - [x] **T-AP-G3** — Reconciler module per PRD §10 T-AP-G3 (`reconciler.py` + 6 integration tests). DONE when `pytest .pockethands-patches/v0/tests/mcp_catalog/test_reconciler.py` passes all 6.
 - [x] **T-AP-G4** — FastAPI catalog router per PRD §10 T-AP-G4 (`router.py` exposing PRD's endpoints). DONE when the router file exists with the spec'd endpoints AND is wired into the overlay `app.py`.
-- [ ] **T-AP-G5** — Flutter "MCP catalog" screen per PRD §10 T-AP-G5 (`pockethands/lib/features/settings/mcp_catalog/`). DONE when the screen compiles + `flutter analyze` is clean + it appears in the Settings drawer.
+- [x] **T-AP-G5** — Flutter "MCP catalog" screen per PRD §10 T-AP-G5 (`pockethands/lib/features/settings/mcp_catalog/`). DONE when the screen compiles + `flutter analyze` is clean + it appears in the Settings drawer.
 - [ ] **T-AP-G6** — Rebuild as `:e3d9abf-patches-v8`, deploy, end-to-end test per PRD §10 T-AP-G6. DONE when (a) image deployed; (b) `POST /api/v1/mcp-catalog/reload` returns 200 with the 5 seed entries reconciled; (c) `docker ps` on WSL shows `oh-mcp-sentinel`, `oh-mcp-mempalace`, `oh-mcp-dbmcp`, `oh-mcp-obsidian`, `oh-mcp-playwright` running.
 - [ ] **T-AP-G7** — Knowledge-health endpoint per PRD §10 T-AP-G7 (returns Obsidian + MemPalace reachability + counts; + 3 unit tests). DONE when `GET /api/v1/knowledge/health` returns 200 with the spec'd JSON shape AND tests pass.
 - [ ] **T-AP-G8** — Flutter "Knowledge Store Health" tile in Settings per PRD §10 T-AP-G8. DONE when the tile renders + `flutter analyze` is clean.

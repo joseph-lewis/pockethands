@@ -36,6 +36,7 @@ import 'features/projects/project_list_screen.dart';
 import 'features/settings/agent_config_sync/agent_config_sync_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
 import 'features/settings/mcp/mcp_global_screen.dart';
+import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
 import 'features/settings/rules/rules_project_screen.dart';
 import 'features/settings/server/server_settings_screen.dart';
@@ -206,6 +207,15 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: McpGlobalScreen.routePath,
         name: McpGlobalScreen.routeName,
         builder: (context, state) => const McpGlobalScreen(),
+      ),
+      GoRoute(
+        // T-AP-G5 (PRD §10) — server-managed MCP catalog. Sibling of
+        // the per-user "MCP servers" route above. Lists the fleet
+        // reconciled by the T-AP-G3 reconciler and offers a one-tap
+        // "Reload catalog" button that calls `POST /reload`.
+        path: McpCatalogScreen.routePath,
+        name: McpCatalogScreen.routeName,
+        builder: (context, state) => const McpCatalogScreen(),
       ),
       GoRoute(
         // M8 tracker line: "Theme toggle (System / Light / Dark) in

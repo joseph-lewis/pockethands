@@ -34,6 +34,7 @@ import '../../core/server/server_config.dart';
 import '../projects/project_list_screen.dart';
 import '../settings/agent_config_sync/agent_config_sync_screen.dart';
 import '../settings/llm_profiles/llm_profiles_screen.dart';
+import '../settings/mcp_catalog/mcp_catalog_screen.dart';
 
 /// How often the status pill re-probes the server while the home
 /// screen is foregrounded. Lightweight (a single GET) — kept long
@@ -164,6 +165,15 @@ class HomeScreen extends ConsumerWidget {
             tooltip: 'Agent Config Sync',
             icon: const Icon(Icons.sync),
             onPressed: () => context.goNamed(AgentConfigSyncScreen.routeName),
+          ),
+          // T-AP-G5 (PRD §10) — server-managed MCP catalog. Sibling
+          // of the per-user "MCP Servers" entry; until the Settings
+          // drawer lands the screen is reached via an app-bar icon
+          // (same pattern as Agent Config Sync above).
+          IconButton(
+            tooltip: 'MCP Catalog',
+            icon: const Icon(Icons.inventory_2_outlined),
+            onPressed: () => context.goNamed(McpCatalogScreen.routeName),
           ),
           if (account != null)
             Padding(
