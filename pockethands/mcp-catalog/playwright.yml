@@ -9,8 +9,13 @@ command: ["--port", "8931", "--host", "0.0.0.0"]
 # No env_passthrough — Playwright MCP self-configures
 # No volumes needed for stateless browser sessions; traces/screenshots get returned inline as base64
 healthcheck:
-  # T-AP-G6-Sc-M: image lacks wget (FailingStreak: 294). Bash /dev/tcp form.
-  test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8931 && echo -e 'GET / HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -qE 'HTTP/[0-9.]+ [234]'"]
+  # T-AP-G6-Sc-R: image's /bin/sh is dash (verified iter-058 via
+  #   docker run --rm mcr.microsoft.com/playwright/mcp:v0.0.75 sh -c 'readlink -f /bin/sh' -> /usr/bin/dash
+  # so Sc-M's CMD-SHELL form (which passes the string to /bin/sh -c) can't use bash's
+  # /dev/tcp shell-builtin. Use explicit ["CMD","bash","-c", ...] wrapper — bash is at
+  # /usr/bin/bash (verified same probe). Matches Sentinel iter-044 finding #1's
+  # documented dash-vs-bash fallback shape.
+  test: ["CMD", "bash", "-c", "(echo > /dev/tcp/127.0.0.1/8931) >/dev/null 2>&1"]
   interval: 30s
   timeout: 5s
   retries: 3

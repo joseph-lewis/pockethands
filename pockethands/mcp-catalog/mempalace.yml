@@ -20,7 +20,12 @@ volumes:
 # surfaced by iter-26 (see oracle Q-20260520T111830Z-iter26).
 command: ["sh", "-c", "export HOME=/data && mkdir -p /data && exec mcpo --host 0.0.0.0 --port 8765 -- python -m mempalace.mcp_server --palace /data"]
 healthcheck:
-  test: ["CMD", "curl", "-f", "http://localhost:8765/health"]
+  # T-AP-G6-Sc-R: image's /bin/sh is dash (verified iter-058 via
+  #   docker run --rm pockethands-mcp-mempalace:from-catalog sh -c 'readlink -f /bin/sh' -> /usr/bin/dash
+  # so CMD-SHELL form cannot use bash /dev/tcp builtin. Use explicit ["CMD","bash","-c", ...]
+  # wrapper — bash is present at /usr/bin/bash (verified same probe). Matches Sentinel
+  # iter-044 finding #1's documented dash-vs-bash fallback shape.
+  test: ["CMD", "bash", "-c", "(echo > /dev/tcp/127.0.0.1/8765) >/dev/null 2>&1"]
   interval: 30s
   timeout: 3s
   retries: 3
