@@ -52,3 +52,33 @@ This project has Sentinel registered as `pockethands` (run `sentinel_ensure_proj
 - Read the runbook first (`POCKETHANDS_DEPLOY_RUNBOOK.md`).
 - Check `POCKETHANDS_REMAINING_WORK_PLAN.md` for what's blocking the next ship.
 - Don't add new server endpoints without an overlay patch in `.pockethands-patches/v0/` (see runbook §2.5 for the rebuild flow).
+
+## Host diagnostics (read-only)
+
+You can inspect the WSL host via `GET /api/v1/admin/host-diagnostics/run?command=<id>`. Available command IDs:
+
+- `df_h` — disk free
+- `docker_ps` — list running containers
+- `oh_mcp_status` — status of the MCP catalog stack
+- `uptime` — host load + uptime
+- `memory` — memory usage
+- `disk_usage` — du -sh of OpenHands state + MCP host dirs
+- `journalctl_tail` — last 200 lines of the openhands-app systemd journal
+- `docker_logs_oh_mcp_<name>` — last 200 lines of an MCP container's docker log
+
+All commands are READ-ONLY. There is no way to run an arbitrary command. If you need something that's not in this list, ask the user to add it (it's a code change in `openhands/server/host_diagnostics/dispatch.py`).
+
+When debugging "MCP X won't start", call `oh_mcp_status` + `docker_logs_oh_mcp_<X>` + `journalctl_tail` in parallel and analyze the combined output.
+
+## MCP catalog self-provisioning
+
+You can add or modify MCP servers by editing the YAML catalog in this repo:
+
+1. Write `pockethands/mcp-catalog/<name>.yml` per `pockethands/mcp-catalog/SCHEMA.md`
+2. If the MCP needs a custom build, write `pockethands/mcp-catalog/builds/<name>/Dockerfile`
+3. Commit + push
+4. Ask the user to tap "Reload catalog" in the Flutter app (or call `POST /api/v1/admin/mcp-catalog/reload` yourself with the user's JWT)
+
+The catalog validator REJECTS YAMLs with: `privileged`, `cap_add`, `network: host`, host bind mounts, `:latest` tag, missing required fields, or bad names. Read SCHEMA.md before writing.
+
+Updating an existing MCP: edit its YAML, commit, reload. Server diffs and only restarts what changed.
