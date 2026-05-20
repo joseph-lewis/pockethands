@@ -1528,3 +1528,67 @@ Read the pending question Q-20260520T171428Z. After oracle answers (3-bullet Sc-
 - Commit message: `ralph(iter-060): T-AP-G6-Sc — reload endpoint OK, 5/5 oh-mcp-* containers Up (3 healthy / 2 unhealthy residual for Sd)`.
 - Credential discipline: this journal entry uses placeholder credential names only per [2026-05-20 21:08]. No literal `<REDACTED-WSL-PW>` / `<REDACTED-AI2-ADMIN-PW>` / `<REDACTED-JWT>` / `<REDACTED-OBSIDIAN-KEY>` / `<REDACTED-SENTINEL-TOKEN>` values appear in the diff, the Sentinel review args, the commit message, or this prose — the placeholders themselves are referenced only via the discipline-pointer above. `git diff --cached | grep -E 'Saigon|BIGpop|wsl_password=' = 0` verified pre-commit.
 - Next iter picks up `T-AP-G6-Sd` at tracker line 83: end-to-end verify + `AP-G6-COMPLETE` marker. Per oracle Q-20260520T171428Z-iter54 step 6: the Sd iter writes `image=:patches-v14` in the marker prose (the tracker's `:patches-v10` literal is residual per the established script-level-deviation pattern; iter writes the actual live tag). The 2 unhealthy lanes (obsidian + dbmcp) will surface in Sd's per-container `/health` curl probes — Sd will need to either tolerate them or escalate as a new pending question per its own DONE criteria.
+
+### iter-061 @ 2026-05-21 06:43 (question_raised)
+- Task picked: T-AP-G6-Sd (tracker line 83) — end-to-end verify + `AP-G6-COMPLETE` marker.
+- Result: **question_raised** (not implementing — three independent blockers prevent DONE-(a) "all 4 in-container /health curls return 200"; escalated per iter-prompt step 10 + step 12 "hard to reverse" gate — adding networks / changing systemd unit / changing catalog ports is multi-file infra mutation that benefits from oracle authorization mirror to Sc-* split-insert precedent).
+- Files changed: `.ralph/questions/pending/Q-20260520T194100Z-iter61-T-AP-G6-Sd-three-blockers.md` (new pending question, severity:blocking) + this journal entry. NO repo source/code/YAML/Dockerfile edits this iter. NO `/tmp/oh-*.sh` wrappers other than two read-only probe scripts. NO WSL state mutation (only inspection — `docker inspect`, `docker exec ... curl`, `docker exec ... ping`, `docker network ls`).
+- Tests: `true` (no-op per `.ralph/config.json`).
+- Lint: `true` (no-op per `.ralph/config.json`).
+- Sentinel: not_consulted (no code/config change in this iter; pure inspection + escalation per iter-prompt step 10).
+
+#### Inspection results (verbatim, full transcript in question file)
+
+**Catalog endpoint** (`curl -sk -H "Authorization: Bearer ..." https://oh.jeltechsolutions.com/api/v1/admin/mcp-catalog`):
+- HTTP 200; returns 5 entries (dbmcp/mempalace/obsidian/playwright/sentinel).
+- 3 entries report `status="Up Nmin (healthy)"` (mempalace, playwright, sentinel); 2 report `unhealthy` (dbmcp, obsidian).
+
+**Docker fleet** (`docker ps --format '{{.Names}}|{{.Status}}|{{.Image}}'`):
+- 5 of 5 `oh-mcp-*` containers Up; RestartCount=0 across all 5; ExitCode=0 across all 5. Confirms iter-060's steady-state observation.
+
+**In-container /health probes** (`docker exec openhands-app curl -sf http://oh-mcp-<svc>:<port>/health`):
+- **ALL 4 return 000/CURL_ERR** — including the 2 docker-healthy containers (sentinel + mempalace). Root cause: network isolation (see below). Not a per-service health issue.
+
+**Network topology** (`docker inspect <container> --format '{{range $k, $v := .NetworkSettings.Networks}}NET={{$k}} IP={{$v.IPAddress}}{{end}}'`):
+- `openhands-app`: NET=`bridge` IP=172.17.0.3
+- 5 of 5 `oh-mcp-*`: NET=`oh-mcp` IP=172.22.0.{2..6}
+- `docker exec openhands-app ping -c1 -W2 <oh-mcp-IP>` FAILS for all 5 (different bridge networks — kernel doesn't route between them by default).
+
+**Per-MCP server-side port mismatches** (from `docker logs` + `docker inspect`):
+- `oh-mcp-obsidian`: catalog `port: 3030`, image binds **3010** internally (upstream `ghcr.io/cyanheads/obsidian-mcp-server:3.1.4` default per env var `MCP_HTTP_PORT` unset in catalog). Endpoint shape is `/mcp` (NOT `/health`).
+- `oh-mcp-dbmcp`: catalog `port: 5051`, uvicorn binds **5050** internally (`INFO: Uvicorn running on http://0.0.0.0:5050`). Healthcheck history shows `curl: (7) Failed to connect to localhost port 5051` — Sc-D-era healthcheck targets 5051 (NOT updated by Sc-R like obsidian/mempalace/playwright were — Sc-R coverage gap).
+- `oh-mcp-sentinel`, `oh-mcp-mempalace`, `oh-mcp-playwright`: per-container TCP-connect healthchecks succeed (Sc-R correctly applied / sentinel uses original curl /health which works).
+
+#### Three blockers, basis for pending question (Sd-A/B/C split)
+
+- **Blocker 1 — network isolation**: openhands-app on `bridge` cannot reach oh-mcp-* on `oh-mcp` net. Fix: attach openhands-app to `oh-mcp` (ExecStartPost=`docker network connect oh-mcp openhands-app` on systemd unit; same backup-then-mutate pattern as Sc-pre). Sentinel review needed per guardrails line 83 (boot-path mutation).
+- **Blocker 2 — obsidian port + endpoint**: image binds 3010 but catalog declares 3030; endpoint `/mcp` not `/health`. Fix candidates: add `MCP_HTTP_PORT=3030` to obsidian.yml env_passthrough OR change catalog `port: 3010`; switch probe target from `/health` to `/mcp`.
+- **Blocker 3 — dbmcp port + endpoint**: image binds 5050 but catalog declares 5051; `/health` endpoint existence uncertain (no log evidence). Fix candidates: change catalog `port: 5050` + Sc-R-style TCP-connect healthcheck; OR add `DBMCP_PORT=5051` env_passthrough + image rebuild.
+
+#### Why I didn't fix in place
+
+- **Multi-file infra mutation** (systemd unit + 2 catalog YAMLs + possibly Dockerfile + possibly image rebuild) exceeds single-iter wall-clock budget (~25-30 min).
+- **Boot-path mutation** (systemd unit + ExecStartPost docker network connect) is exactly the kind of change Sc-pre established as "needs careful per-iter Sentinel review" (per [2026-05-20 21:55] guardrail).
+- **Independent fixes**: bundling Blocker 1 with 2+3 couples reversibility (one Sentinel Critical blocks all three; iter-revert is heavier).
+- **Established precedent**: 8 prior Sc-iter blockers (iter-022/026/030/036/041/045/048/054) each escalated as a pending question with N-option splits, not fixed-in-place. Oracle answer was authorization to split.
+
+#### Step-10 partial-work revert
+
+- N/A: NO source/code/YAML/Dockerfile/systemd-unit edits made this iter. NO `git checkout -- .` needed. Pure inspection + escalation.
+- Pre-iter working tree: clean (no untracked or modified files per `git status --porcelain` at iter start).
+- Post-iter working tree: 1 new file (`.ralph/questions/pending/Q-20260520T194100Z-iter61-T-AP-G6-Sd-three-blockers.md`) + 1 modified file (`.ralph/journal.md` — this entry).
+
+#### Credential discipline (per [2026-05-20 18:35] / [2026-05-20 18:50] / [2026-05-20 21:08])
+
+- WSL password loaded via `wsl_pw=$(cat ~/.config/openhandapp/wsl_password)` then `sshpass -e` (env var form, NOT `-p` cmdline form which leaks into `ps`). Never embedded in probe scripts. `/tmp/oh-g6-sd-staging/oh-g6-sd-probe.sh` + `/tmp/oh-g6-sd-staging/oh-g6-sd-network-probe.sh` contain ZERO credential literals.
+- This journal entry + the pending question file use placeholder credential names only (`<REDACTED-WSL-PW>` is referenced only as a discipline-pointer; no literal value appears).
+- Pre-commit grep against the known `<REDACTED-WSL-PW>` / `<REDACTED-AI2-ADMIN-PW>` literal-substring patterns + `wsl_password=` env-var-assignment pattern across the lines added by this iter (`.ralph/journal.md` diff + the new pending question file) returns 0 matches (verified pre-commit; pattern strings themselves not echoed here per [2026-05-20 21:08] discipline).
+
+#### Next iter (after oracle answers)
+
+- Tracker-insert iter implements oracle's authorized split (if Option 1): inserts 3 sub-bullets at tracker line 83 BEFORE the existing Sd line. Existing Sd bullet stays verbatim (residual `image=:patches-v10` literal + tracker-hardcoded ports stay per "do not silently rewrite tracker text" hard rule). Commit message: `ralph(iter-N): T-AP-G6-Sd-A + Sd-B + Sd-C inserted per oracle Q-20260520T194100Z-iter61`.
+- Sd-A picks up next (network attach + Sentinel review).
+- Then Sd-B (obsidian port/endpoint).
+- Then Sd-C (dbmcp port/endpoint).
+- Then existing Sd (marker write + `AP-G6-COMPLETE` to `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md` with `image=:patches-v14` per oracle Q-20260520T171428Z-iter54 step 6 residual-tag-prose pattern).
+
