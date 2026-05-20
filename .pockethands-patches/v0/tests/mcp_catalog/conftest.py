@@ -14,3 +14,10 @@ from pathlib import Path
 _V0_ROOT = Path(__file__).resolve().parents[2]
 if str(_V0_ROOT) not in sys.path:
     sys.path.insert(0, str(_V0_ROOT))
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        'markers',
+        'integration: tests that exercise the reconciler with a fake or real docker runner',
+    )
