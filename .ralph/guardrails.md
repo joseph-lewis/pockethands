@@ -121,3 +121,17 @@ The validator (T-AP-G1) REJECTS catalog YAML containing any of: `--privileged`, 
 - **Failure:** First form errored `'{{.Image}}' is not recognized as an internal or external command`. Second form errored `<< was unexpected at this time`.
 - **Root cause:** Windows OpenSSH-Server hands the remote command to PowerShell, which does its own metacharacter parsing before invoking `wsl.exe`. Even single-quoted args get re-parsed.
 - **Rule going forward:** For any WSL command containing `{{ }}`, heredocs, `&`, `|`, `<`, `>`, escaped quotes, or multi-line shell logic, write the script to a local file, `scp` it to `MVRAdmin@.../C:/Users/MVRAdmin/<name>.sh`, then `ssh ... 'wsl -d Ubuntu-24.04 --user claude -- bash -lc "cp /mnt/c/Users/MVRAdmin/<name>.sh /tmp/<name>.sh && chmod +x /tmp/<name>.sh && /tmp/<name>.sh"'`. Iter-003 used this for `/tmp/oh-deploy-v8.sh`, `/tmp/oh-smoke-v8.sh`, `/tmp/oh-revert-v8.sh` and it worked first try each time.
+
+## Lesson (2026-05-20, human-intervention after iters 4-7 hung)
+
+**Tasks involving large multi-step infrastructure work (1.5GB SCP + untar + tool install + mount + cron + test cycle) should NEVER be attempted atomically in one iter.** The default `hang_timeout_seconds=1800` is the right ceiling for normal iter work, but it kills heavy-IO multi-step tasks mid-stride. Three iters (4, 5, 6, 7) hung in a row on T-AP-F4b because each tried to do the whole 5-step migration in one Claude session, ran out of budget mid-SCP at minute ~27-29, got reclassified `RALPH_QUESTION`, and the oracle correctly said "restart same task" (which was the WRONG answer for budget-exhaustion).
+
+**Rule**: when a tracker line describes work involving any of:
+- File transfer > 100 MB between hosts
+- Docker image build > 500 MB
+- A multi-step migration with 4+ verifiable sub-results
+- Anything mentioning "1.5GB" or similar large quantity
+
+→ **You must FIRST split the tracker line into 3-5 sub-steps with explicit markers (STEP A / STEP B / STEP C) BEFORE attempting the work**. Do this as an oracle question if you're unsure of the split, or in the prompt's plan-then-execute phase. The single-iter-atomic approach guarantees a total-timeout kill.
+
+**Follow-up Ralph fix**: `_loop_inner.sh` now distinguishes `total_timeout` from `log_stall` and emits a chunk-recommendation question template instead of "retry same task" — see commit at 2026-05-20 ~17:55.

@@ -400,3 +400,33 @@
   - Guardrail lessons applied: (1) [2026-05-20 06:58 PowerShell mangling] — wrote `/tmp/oh-f4-install.sh`, SCP'd to Windows, executed via `wsl bash -lc "cp ... && /tmp/...sh"` — no inline multi-line bash through PowerShell. (2) `--exclude='.env'` on `dbmcp-source.tgz` per PRD §9 step 2 — no credentials shipped to server (F5 will populate the `.env` separately with chmod 600).
   - Operational note: one mid-sequence SCP returned `Permission denied` on a 3rd-in-quick-succession auth attempt; resolved by 5s sleep + retry (consistent with `sshpass`/Windows OpenSSH rate-limit behavior — not a guardrail violation).
   - macOS AppleDouble `._*` files crept into the dbmcp tarball (BSD finfo metadata, harmless). Did not strip — out of scope per "one checkbox per iter".
+
+---
+
+## 2026-05-20 17:55 — Human intervention: T-AP-F4b spiral recovery
+
+**What happened:** Iters 4, 5, 6, 7 all hung at the 30-min `hang_timeout_seconds` ceiling while attempting T-AP-F4b in one atomic step. The hangs were misclassified as "agent stuck on a question" by `_loop_inner.sh` — actually the agent was mid-SCP of a 614 MB tarball over a ~17 MB/min link (~38 min total), so the wall-clock budget ran out before the work could finish. The synthesized question's "default: restart same task" advice was the wrong answer; iters 5/6/7/8 all repeated the same death spiral.
+
+**Recovery (manual):**
+1. Stopped the loop (`ralph_stop.sh`).
+2. Killed in-flight iter-008 (which was repeating the same SCP and also about to hit total-timeout).
+3. Completed T-AP-F4b manually: cleaned partial tarballs on Windows, completed the 614 MB SCP, sudo-untarred into WSL at `/home/claude/openhands-mcp/mempalace-data/` (1.5 GB, sqlite + palace dir all present), cleaned up `/tmp/mempalace-data.tgz` on both Mac and Windows, bootstrapped the `com.bigsms.mempalace-remote-mine` launchd job.
+4. Mining wrapper FAILED at sshfs-mount step: Windows OpenSSH SFTP doesn't expose `/wsl$/Ubuntu-24.04/...` paths (virtual SMB share, not a real filesystem). Booted out the broken launchd job, added a follow-up task `T-AP-F4b-FOLLOWUP` to fix the mining path later.
+5. Marked F4b `[x]` since the DATA migration portion is verified done; mining is a separate follow-up.
+
+**Ralph script fix:** Updated `~/.cursor/skills/ralph/scripts/_loop_inner.sh` to distinguish three hang reasons (`total_timeout`, `interactive_prompt`, `log_stall`) and synthesize different question templates per reason, with a repeat-pattern detector that flags "same task hung N times" — so the oracle gets actionable advice ("chunk the work") instead of the misleading "retry same task" default.
+
+**Pending questions answered:** Both `Q-20260520T034753Z-iter6-hung.md` and `Q-20260520T042145Z-iter7-hung.md` moved to `answered/` with explanation.
+
+**State before restart:** 29/45 tasks done. T-AP-F5 is next.
+
+### iter-015 @ 2026-05-20 18:04
+- Task picked: T-AP-F4b-FOLLOWUP — Fix MemPalace remote-mine wrapper (broken `/wsl$/...` SFTP path; option (a) WSL OpenSSH+port-forward vs option (b) move mining ONTO server + rsync Mac repos first).
+- Result: question_raised
+- Tests: pass (no-op `true` per config; never reached per-task exit-criteria — question raised before any code edit).
+- Lint: pass (no-op `true`).
+- Sentinel: skipped (no code change to review; revert before any edits).
+- Files changed: `.ralph/journal.md` (this block). Pending question: `.ralph/questions/pending/Q-20260520T060606Z-iter2-T-AP-F4b-FOLLOWUP-split.md` (gitignored). NOT touched in this iter but bundled into the commit because they represent the prior in-flight human-intervention recovery state that hadn't been committed yet: `.ralph/tracker.md` (T-AP-F4b box flip + T-AP-F4b-FOLLOWUP line addition), `.ralph/guardrails.md` (anti-hang Lesson (2026-05-20) appended), `.ralph/journal.md` (human-intervention block @ 17:55).
+- Commit: <set by this iter's commit step>
+- Notes: T-AP-F4b-FOLLOWUP fires THREE anti-hang triggers from the bottom-of-guardrails Lesson (2026-05-20): (a) multi-step migration with ≥4 verifiable sub-results [WSL OpenSSH install + systemd-genie + Windows portproxy + firewall + key auth + wrapper edit + verify, OR rsync + WSL mempalace install + WSL cron + log-writeback + verify]; (b) potential file transfer >100 MB between hosts (option-b rsync of `/Users/bigsms/src/Projects/*`, multi-GB); (c) history-rhyme — F4b family already burned iters 4-7 in a hang spiral and triggered a human recovery + Ralph script fix at 17:55. Per the lesson's explicit instruction ("You must FIRST split the tracker line into 3-5 sub-steps with explicit markers ... Do this as an oracle question if you're unsure of the split"), and per Hard Rule ("only `- [ ]` → `- [x]` flips are allowed; no rewriting checkboxes"), the only path forward is an oracle question asking for: (1) confirmation of option choice (PRD says (b) recommended but doesn't lock it); (2) authored sub-checkbox text the next iter can apply as a SINGLE tracker rewrite (oracle-authorized deviation from the hard rule). Default guess in the question file: option (b), 5-step split (Sa=rsync curated repo list, Sb=install mempalace+write mine script, Sc=WSL systemd-timer 3am, Sd=log writeback Server→Mac preserving the existing DONE log-path contract, Se=end-to-end verify). Working tree NOT reverted: the popped `ralph-iter-stash` is legitimate prior recovery state (F4b box flip + F4b-FOLLOWUP add + the human-intervention journal block + the anti-hang guardrails lesson itself), not partial work for this task — see step 10 spirit ("revert any partial work for this task"), and committing it now is the cleanest way to land the recovery state alongside this question-raised journal block.
+
