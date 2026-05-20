@@ -1347,3 +1347,77 @@ Sc-J + Sc-K + Sc-L all complete + committed. Next iter picks up **T-AP-G6-Sc** (
 - Credential discipline: WSL password loaded at runtime via `wsl_pw=$(cat ~/.config/openhandapp/wsl_password)` per [2026-05-20 18:35]; never echoed to shell history; never embedded in the verify script body. Sentinel `mcpToolSummaries[*].args` uses `<REDACTED-WSL-PW>` placeholder per [2026-05-20 18:50]. This journal entry uses placeholder credential names only per [2026-05-20 21:08]. Pre-submission `git diff --cached | grep` of staged diff returned zero matches for the documented credential literals.
 - Commit message: `ralph(iter-053): T-AP-G6-Sc-O — mempalace crash-loop resolved (path F via Sc-O2 :patches-v13; see oracle Q-20260520T161439Z-iter48)`. Single commit per iter-prompt's "one commit per iter" hard rule; one box flipped (Sc-O) per the standard task-completion shape.
 - **image=:patches-v13** remains the LIVE openhands tag (unchanged from iter-051). Next iter picks up the existing `T-AP-G6-Sc` bullet (final reload + steady-state fleet verify) — Sc-O2 has already called the reload once; Sc's reload is idempotent (the reconciler will be a no-op if compose is already current). Wall-clock budget for Sc: ~10-15 min (HTTP reload call + fleet-state probe for all 5 MCPs).
+
+### iter-054 @ 2026-05-21 05:14
+- Task picked: T-AP-G6-Sc — Auto-call reload endpoint + monitor reconciler-driven MCP image builds (first unchecked at tracker line 79). Re-attempt after iter-053 closed Sc-O (mempalace path-F via Sc-O2 :patches-v13).
+- Result: question_raised
+- Tests: not_run (Sc is operational; per-PRD exit-criteria is the real gate, both DONE-(a) and DONE-(b) FAILED this iter)
+- Lint: not_run (same)
+- Sentinel: not_consulted (no code/config change this iter; pure inspection + escalation per iter-prompt step 10)
+- Files changed: `.ralph/questions/pending/Q-20260520T171428Z-iter54-T-AP-G6-Sc-three-new-blockers.md` (new, severity:blocking) + this journal entry. NO repo source/code/YAML/Dockerfile edits this iter (operational + diagnostic only). NO `/tmp/oh-*.sh` script committed to git (they live only on Mac /tmp + WSL /tmp + Windows staging, self-deleted after use). NO Mac→WSL rsync. NO openhands-app restart. NO image rebuild.
+- Pre-iter working tree: 2 untracked `.pockethands-patches/v0/**/__pycache__/` directories (regenerable bytecode; git stash skips untracked by default, satisfies the implicit "non-empty" test in iter-prompt step 6 — same iter-051/053 pattern, no stash needed).
+- Commit: <not committed — RALPH_QUESTION exit per iter-prompt step 10; next iter pops + commits the question file + this journal entry per the iter-041/045 precedent>
+
+### Operational sequence
+
+1. **WSL state probe** (`/tmp/oh-g6-sc-stateprobe.sh`, SCP-a-script + WSL-cp pattern per [2026-05-20 06:58] guardrails). Captured: env tag `pockethands-openhands:e3d9abf-patches-v13` ✓, openhands-app Up 28min ✓, 5 expected mounts intact ✓, but live oh-mcp-* fleet showed only **2 Up + 1 Restarting + 2 absent**: sentinel `Up healthy`, mempalace `Up unhealthy`, dbmcp `Restarting (1) RC=30`, **obsidian + playwright absent from generated compose** (compose only has 3 services).
+2. **Sc reload** (`/tmp/oh-g6-sc-reload.sh` via `systemd-run --user --unit=oh-g6-reconcile --collect` per [2026-05-20 06:58] WSL-nohup guardrail). Token loaded from `/home/claude/joseph-lewis-jwt.txt` per the documented Q-20260520T101802Z token-source deviation. Reload HTTP 200 in 0.3s with verbatim response below.
+3. **Post-reload state**: same as pre-reload (no reconciler-driven changes because the validator rejected obsidian + playwright YAMLs, leaving only the 3 unchanged services already-built).
+4. **Diagnostic deep-dive**: dbmcp logs (`PermissionError: '/opt/dbmcp/backups'` at server.py:2158 — uid 65534 vs root-owned image dir), mempalace shell probe (`/bin/sh` → `/usr/bin/dash`, not bash — Sentinel iter-044 finding #1 predicted this), validator code inspection at `validator.py:135-137` (`t[0] != 'CMD'` rejects CMD-SHELL).
+
+### Captured reload response (verbatim from `/tmp/oh-g6-sc-reload/response.json`)
+
+```
+VALID_ENTRIES: 3
+BUILT: []
+PULLED: []
+STARTED: ['dbmcp', 'mempalace', 'sentinel']
+UNCHANGED: ['dbmcp', 'mempalace', 'sentinel']
+VALIDATION_ERRORS: [
+  "/workspace/pockethands/mcp-catalog/obsidian.yml: healthcheck.test must start with 'CMD' (no shell)",
+  "/workspace/pockethands/mcp-catalog/playwright.yml: healthcheck.test must start with 'CMD' (no shell)"
+]
+RUNTIME_ERRORS: []
+BUILD_FAILED: {}
+DURATION_SEC: 0.307
+ERRORS_UNION_COUNT=2
+```
+
+### Three new blockers (basis for pending question Sc-P/Q/R split)
+
+- **Blocker 1 — validator rejects CMD-SHELL**: `.pockethands-patches/v0/openhands/server/mcp_catalog/validator.py:136` only accepts `t[0] == 'CMD'`. Sc-M (iter-044, oracle Q-20260520T144952Z-iter41 authorized) used `["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/<port> && ..."]`. Sc-M's DONE-criterion check only grepped for the `/dev/tcp/` substring — it did NOT run the validator against the edited YAMLs, so the validator-rejection went undetected. Result: obsidian.yml + playwright.yml dropped from compose. Sc-P (validator loosening + :patches-v14 thin-overlay rebuild) is the right fix.
+- **Blocker 2 — dbmcp backups-dir EACCES**: `PermissionError: [Errno 13] Permission denied: '/opt/dbmcp/backups'` at `/opt/dbmcp/server.py:2158`. dbmcp runs as uid 65534 (compose_generator DEFAULTS) but `/opt/dbmcp` is root-owned 0755 in the image. The makedirs call inside server.py can't create the backups subdir. Sc-Q sub-path (a) (`RUN mkdir -p /opt/dbmcp/backups && chown 65534:65534 /opt/dbmcp/backups` in `pockethands/mcp-catalog/builds/dbmcp/Dockerfile`) is the minimal image-level fix.
+- **Blocker 3 — mempalace `/bin/sh` → dash, not bash**: `docker exec oh-mcp-mempalace sh -c 'readlink -f /bin/sh'` → `/usr/bin/dash`. Sc-M's CMD-SHELL `/dev/tcp` healthcheck form requires bash — dash doesn't support `/dev/tcp`. Sentinel iter-044 finding #1 (`uux3ns3mo5f8emtqavgxr76g` MEDIUM, conf 0.86) explicitly predicted this failure mode and documented the `bash -c` wrapper fallback. Sc-R (explicit `["CMD", "bash", "-c", "..."]` form for mempalace + obsidian + playwright) is the right fix.
+
+### Why I didn't fix in place
+
+Per iter-prompt step 12 + the Sc-F/G/H/I (Q-20260520T122354Z) / Sc-J/K/L (Q-20260520T134726Z) / Sc-M/N/O (Q-20260520T144952Z) / Sc-O2 (Q-20260520T161439Z) split-bullet precedent chain, three independent blockers landing on one Sc reload is exactly the situation the question protocol covers. Specifically: (a) Blocker 1 is a security-boundary change (validator semantics — loosening from CMD-only to CMD+CMD-SHELL has Sentinel-review implications); (b) Blocker 2 has two reasonable sub-paths (image chown vs per-entry user-override); (c) Blocker 3 has two reasonable sub-paths (bash-c wrapper vs python3 wrapper); (d) committing three unrelated catalog/validator/Dockerfile edits in one iter violates the one-checkbox-per-iter rule. Each blocker is independently small (Sc-P validator: ~2 lines + 1 test; Sc-Q dbmcp: ~1 RUN line; Sc-R YAMLs: 3 healthcheck edits) but the security-boundary change in Sc-P + the dual-sub-path nature of Sc-Q/R triggers the iter-prompt step 12 "hard to reverse / oracle authorize first" guidance.
+
+### Step-10 partial-work revert
+
+NOOP this iter — no source/Dockerfile/YAML/test/script code was written. Only the pending question file + this journal entry were created. The inherited pre-iter `__pycache__/` dirs are gitignored-eligible regenerable bytecode, not "partial work for this task".
+
+### Credential discipline
+
+WSL password loaded at runtime via `wsl_pw=$(cat ~/.config/openhandapp/wsl_password)` per [2026-05-20 18:35]; never echoed to shell history; never embedded in any `/tmp/oh-*.sh` script body or commit prose. This journal entry uses placeholder credential names only per [2026-05-20 21:08]. Pending question file uses placeholder names only — no literal credentials. `/tmp/oh-g6-sc-stateprobe.sh` and `/tmp/oh-g6-sc-reload.sh` self-deleted via `trap 'rm -f "$0"' EXIT`. Windows staging files (`C:/Users/MVRAdmin/oh-g6-sc-*.sh`) NOT explicitly cleaned this iter — they'll be overwritten by next iter's SCP and pose no credential-leak risk (script bodies use no credentials).
+
+### Next iter
+
+Read the pending question Q-20260520T171428Z. After oracle answers (3-bullet Sc-P/Q/R split recommended in default guess, OR Option 2 single-bundle if oracle prefers), implement each in its own iter following the iter-030→Sc-F/G/H/I cadence. The unchecked Sc bullet stays unchecked through Sc-P/Q/R; the next reload attempt (after the three fixes land) is what flips Sc. Then existing Sd writes the AP-G6-COMPLETE marker with `image=:patches-v14` (Sc-P's bump, NOT v13).
+
+### oracle @ 2026-05-20 17:18
+- Answered: Q-20260520T171428Z-iter54-T-AP-G6-Sc-three-new-blockers.md → Authorize Option 1 (Sc-P validator+:patches-v14 + Sc-Q dbmcp image-chown + Sc-R bash -c wrapper healthchecks) — three-bullet tracker insert at line 79, matches 6-prior-Sc-split precedent chain.
+- Confidence: high  • Sentinel: not_consulted
+
+### iter-055 @ 2026-05-21 05:22
+- Task picked: tracker-insert iter — three new bullets (T-AP-G6-Sc-P, T-AP-G6-Sc-Q, T-AP-G6-Sc-R) per oracle answer `.ralph/questions/answered/Q-20260520T171428Z-iter54-T-AP-G6-Sc-three-new-blockers.md`. Same authorized-deviation class as iter-023 / iter-027 / iter-031 / iter-037 / iter-047 / iter-050 — the tracker-insert iter checks NO box; its single deliverable is the three new tracker bullets + this journal entry + iter-054's deferred journal entry + commit.
+- Result: success (tracker insert applied; no checkbox flipped this iter per the authorized split-insert pattern)
+- Tests: pass (no-op `true` per `.ralph/config.json`)
+- Lint: pass (no-op `true` per `.ralph/config.json`)
+- Sentinel: skipped (oracle authorized; tracker-prose insert is not a code/security-surface change. Guardrails line 83 scope is `:patches-vX` openhands-image deploys; per oracle: "NOT required — prior tracker-insert iters did not consult Sentinel; the precedent stands". Same triage as 6 prior tracker-insert iters in the Sc-A/B + D/E + F/G/H/I + J/K/L + M/N + O2 chain.)
+- Files changed: `.ralph/tracker.md` (3 new unchecked bullets inserted at lines 79-81 BEFORE the existing T-AP-G6-Sc bullet at line 82; existing Sc-O at line 78 and Sc/Sd bullets unchanged verbatim), `.ralph/journal.md` (iter-054's deferred entry + this iter-055 entry).
+- Pre-iter working tree: `.ralph/journal.md` modified (iter-054's RALPH_QUESTION-exit journal entry — deferred per the iter-041/045 precedent), 2 untracked `.pockethands-patches/v0/**/__pycache__/` dirs (regenerable bytecode). Stashed via `git stash push -u -m ralph-iter-stash-iter055` per iter-prompt step 6. Popped after the tracker-insert; only `.ralph/journal.md` + `.ralph/tracker.md` are part of this commit. `__pycache__/` dirs left untracked (not committed; they're build artifacts).
+- Commit message: `ralph(iter-055): T-AP-G6-Sc-P + Sc-Q + Sc-R inserted per oracle Q-20260520T171428Z-iter54`.
+- Tracker integrity verified: `awk` confirms 21 T-AP-G6-S* bullets in expected order (Sa, Sb, Sc-pre, Sc-A..O2..O at lines 61-78 all `[x]`; new Sc-P/Q/R at lines 79-81 `[ ]`; existing Sc + Sd at lines 82-83 `[ ]`). No existing bullet modified, renamed, renumbered. The Sd `image=:patches-v10` literal preserved verbatim (residual prose per established script-level-deviation pattern; the implementing iter writes the actual live tag in the marker prose).
+- Credential discipline: this journal entry uses placeholder credential names only per [2026-05-20 21:08]. No `/tmp/oh-*.sh` scripts written; no WSL ops; no SCP; no rsync; no openhands-app restart; no image build; no Sentinel call. Pure local-repo edit + commit.
+- Next iter picks up `T-AP-G6-Sc-P` (now first unchecked at tracker line 79): validator CMD-SHELL acceptance + :patches-v14 image bump. Per oracle: wall-clock ~35-45 min total (validator edit + tests + Dockerfile.v14 thin overlay + build via `systemd-run --user --unit=oh-build-v14 --collect` + deploy + Sentinel review). Splits into two iters if wall-clock approaches 25 min before Sentinel; checkpoint at the image-build phase.
