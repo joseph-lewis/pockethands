@@ -430,3 +430,17 @@
 - Commit: <set by this iter's commit step>
 - Notes: T-AP-F4b-FOLLOWUP fires THREE anti-hang triggers from the bottom-of-guardrails Lesson (2026-05-20): (a) multi-step migration with ≥4 verifiable sub-results [WSL OpenSSH install + systemd-genie + Windows portproxy + firewall + key auth + wrapper edit + verify, OR rsync + WSL mempalace install + WSL cron + log-writeback + verify]; (b) potential file transfer >100 MB between hosts (option-b rsync of `/Users/bigsms/src/Projects/*`, multi-GB); (c) history-rhyme — F4b family already burned iters 4-7 in a hang spiral and triggered a human recovery + Ralph script fix at 17:55. Per the lesson's explicit instruction ("You must FIRST split the tracker line into 3-5 sub-steps with explicit markers ... Do this as an oracle question if you're unsure of the split"), and per Hard Rule ("only `- [ ]` → `- [x]` flips are allowed; no rewriting checkboxes"), the only path forward is an oracle question asking for: (1) confirmation of option choice (PRD says (b) recommended but doesn't lock it); (2) authored sub-checkbox text the next iter can apply as a SINGLE tracker rewrite (oracle-authorized deviation from the hard rule). Default guess in the question file: option (b), 5-step split (Sa=rsync curated repo list, Sb=install mempalace+write mine script, Sc=WSL systemd-timer 3am, Sd=log writeback Server→Mac preserving the existing DONE log-path contract, Se=end-to-end verify). Working tree NOT reverted: the popped `ralph-iter-stash` is legitimate prior recovery state (F4b box flip + F4b-FOLLOWUP add + the human-intervention journal block + the anti-hang guardrails lesson itself), not partial work for this task — see step 10 spirit ("revert any partial work for this task"), and committing it now is the cleanest way to land the recovery state alongside this question-raised journal block.
 
+
+### oracle @ 2026-05-20 18:12
+- Answered: Q-20260520T060606Z-iter2-T-AP-F4b-FOLLOWUP-split.md → Option B (mining on server) + authored 5-sub-step tracker rewrite (Sa..Se) as one-time oracle-authorized exception to the no-rewrite-checkboxes hard rule.
+- Confidence: medium  • Sentinel: not_consulted
+
+### iter-016 @ 2026-05-20 18:15
+- Task picked: T-AP-F4b-FOLLOWUP — applied oracle-authorized tracker rewrite (single-line → 5 sub-steps Sa..Se), no sub-step work attempted.
+- Result: success
+- Tests: pass (no-op `true` per config)
+- Lint: pass (no-op `true`)
+- Sentinel: PASS (runId `rzkycav6daauk615ilz13dng`, mode=quick, ~25s, verdict=pass, confidence=1.0, 0 findings). First attempt `rogftvmq8kq1qvg45wpoidkj` failed with ANALYZER_NO_REPO_ACCESS — retry embedded full pre/post tracker.md + post-change journal.md as externalStateSnapshots per [2026-05-19 21:00] guardrail.
+- Files changed: `.ralph/tracker.md` (T-AP-F4b-FOLLOWUP single line replaced with Sa..Se 5-line block — verbatim from oracle answer Q-20260520T060606Z-iter2 section "What the next iteration should do"), `.ralph/journal.md` (this entry).
+- Commit: ralph(iter-016): T-AP-F4b-FOLLOWUP split into Sa..Se per oracle Q-20260520T060606Z-iter2
+- Notes: One-time oracle-authorized deviation from the "only `- [ ]` → `- [x]` flips are allowed" hard rule. Single deliverable = tracker rewrite + commit; checks no box (Sa..Se will each be picked up by subsequent iters one at a time). Preserves all surrounding lines + `<!-- TASKS_START -->` / `<!-- TASKS_END -->` markers; no renumbering. The rewrite content is verbatim from the oracle answer to avoid drift. Next iter picks up T-AP-F4b-FOLLOWUP-Sa (rsync curated Mac repo set to server).
