@@ -92,7 +92,7 @@
 - [x] **T-AP-H3** — Rebuild as `:e3d9abf-patches-v9` (catalog v8 + diagnostics), deploy per PRD §11 T-AP-H3. DONE when (a) image deployed; (b) all 8 diagnostics commands return 200 with expected stdout shape.
 - [x] **T-AP-H4** — Update `AGENTS.md` so the agent knows about diagnostics + catalog per PRD §11 T-AP-H4 (append "Host diagnostics" + "MCP catalog self-provisioning" sections). DONE when `AGENTS.md` contains both new sections.
 - [x] **T-AP-I1** — Document the full system in `pockethands/docs/AGENT_PROVISIONING_OVERVIEW.md` per PRD §12 T-AP-I1. DONE when the file exists with the PRD-required sections.
-- [ ] **T-AP-I2** — Sentinel final review of the full v3 → v9 surface per PRD §12 T-AP-I2. Use the Sentinel MCP (`sentinel_review` directly per skill); cap at 2 re-reviews. DONE when Sentinel returns a terminal report with no Critical findings (Highs allowed if recorded with `record_feedback` reasoning).
+- [x] **T-AP-I2** — Sentinel final review of the full v3 → v9 surface per PRD §12 T-AP-I2. Use the Sentinel MCP (`sentinel_review` directly per skill); cap at 2 re-reviews. DONE when Sentinel returns a terminal report with no Critical findings (Highs allowed if recorded with `record_feedback` reasoning).
 - [ ] **T-AP-FINAL** — Write `.ralph/SUMMARY.md` per PRD §12 T-AP-FINAL listing every box's final state, every question raised + answered, every audit verdict, every image tag deployed, every catalog entry. Append `RALPH-AP-COMPLETE` to `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md`. DONE when both markers exist.
 <!-- TASKS_END -->
 

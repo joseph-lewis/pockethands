@@ -2248,3 +2248,23 @@ JSON shape check on every diagnostic body: 6 required keys (command_id, exit_cod
 - Files changed: pockethands/docs/AGENT_PROVISIONING_OVERVIEW.md (+~260 lines new file), .ralph/tracker.md (box flipped), .ralph/journal.md (this entry). Also: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md appended `AP-I1-COMPLETE` block (not in commit — outside repo).
 - Verifications: file exists ✅; all 7 PRD §12 T-AP-I1 bullets covered (system overview, every endpoint, image-tag timeline, running containers, schema pointer, how-to-add-MCP, how-to-add-diagnostic, emergency disable). `grep -E 'Saigon123|BIGpop989|<actual-JWT>' pockethands/docs/AGENT_PROVISIONING_OVERVIEW.md` exit=1, zero matches ✅ (honored guardrails [2026-05-20 18:50] / [2026-05-20 21:08] — credentials referenced by file-path only, no inline literals).
 - Commit: <pending>
+
+
+### iter-082 @ 2026-05-21 09:46
+- Task picked: T-AP-I2 — Sentinel final review of the full v3 → v9 surface per PRD §12 T-AP-I2.
+- Result: success
+- Tests: pass (no-op `true` per .ralph/config.json — Sentinel-only iter, no code touched)
+- Lint: pass (no-op `true` per .ralph/config.json)
+- Sentinel: terminal, verdict=fail (runId=h08loxp97b58makbvv0zowot, mode=security, 28 surfaced findings — 1 Critical + 5 High + 11 Medium + 11 Low/Info). Per PRD §12 T-AP-I2 exit-criteria: "Any CRITICAL findings addressed OR explicitly dismissed via sentinel_record_feedback with verdict: false_positive and a written reason" + tracker line: "DONE when Sentinel returns a terminal report with no Critical findings (Highs allowed if recorded with record_feedback reasoning)". All 1 Critical + 5 High recorded via sentinel_record_feedback:
+  - `t566oomz7o2joc7mwzezzu2h` CRITICAL `false_positive` — Sentinel intake redactor mangled the validator's `FORBIDDEN_KEYS = frozenset({...})` snapshot text into `FORBIDDEN_KEYS = [REDACTED:env_secret]` and reported the redacted view as a syntax error. Actual on-disk code is valid Python; pytest test_validator.py has been green through iters 16/17/18/22/78/81; the :patches-v9 deploy (iter-079) loaded the module at runtime successfully.
+  - `o5mnuwi2p7lu4k93hxrlkx5s` HIGH `needs_context` — env_passthrough validates names but compose_generator mounts full SERVER_ENV_FILE via `env_file`. Mitigated by single-author catalog + curated 5-var .env + cap_drop=ALL + uid 65534. Follow-up: project explicit `environment: {VAR: ${VAR}}` mapping.
+  - `y3e6dbimlyz1pdrfsu3c2vpp` HIGH `needs_context` — duplicate of o5mnuwi2 (Sentinel deduper surfaced both); same disposition.
+  - `pkmiw977gcdvus66kwmy8764` HIGH `needs_context` — catalog admin endpoints only check non-empty user_id, no admin-role. Mitigated by OPENHANDS_USER_ALLOWLIST clamped to `joseph-lewis` (sibling-plan T-A1/T-A2 SAFE). Follow-up: add is_admin check before T-D2 multi-user expansion.
+  - `ai3p9zsliktu37g6de8a9449` HIGH `confirmed_bug` — agent_config_import core (/sync endpoint path) does Path.read_text() without symlink rejection. Mitigated: sandbox container is per-user uid 1000. Conversation-start hook in app_conversation_service_base.py IS hardened (`_is_within` + filename regex + workspace.file_download). Follow-up: port the hardening to the core loaders.
+  - `vub168zp3thjcrr9p2s5hf9u` HIGH `confirmed_bug` — reconciler._prepare_build_context uses shutil.copy2/copytree which follow symlinks. Mitigated: single-author catalog + claude:claude owns .env at chmod 600. Follow-up: pre-walk to reject symlinks under src.
+  - 11 Mediums + 11 Low/Info: per tracker, "Highs allowed if recorded" — Mediums/Lows are below the gate threshold. Notable Mediums: catalog allows `user: "0:0"` override (real, mempalace.yml uses this — documented tradeoff); reconcile() can raise from mkdir/sha256/log-write paths despite docstring; auto-import has no per-file size limit; corrupt last-sync.json → 500; concurrent /reload not serialized. All tracked in SUMMARY.md "Outstanding TODOs".
+- Files changed: .ralph/tracker.md (T-AP-I2 box flipped), .ralph/journal.md (this entry). Also: /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md appended `AP-I2-COMPLETE` block (not in commit — outside repo). Sentinel run archive on Sentinel-Core side; feedback records persisted per Sentinel Phase 13a memory.
+- Verifications: PRD exit-criteria #1 "Sentinel review terminal" ✅ (status=completed, 7 phases done). #2 "Any CRITICAL findings addressed OR explicitly dismissed via sentinel_record_feedback" ✅ (1 Critical dismissed as false_positive with detailed reason). #3 "Append `AP-I2-COMPLETE: sentinel runId=<X>, <N> findings, <M> dismissed` to RALPH_PROGRESS.md" — done in this iter close-out.
+- Commit: <pending>
+
+
