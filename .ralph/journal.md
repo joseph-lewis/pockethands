@@ -1667,3 +1667,71 @@ Read the pending question Q-20260520T171428Z. After oracle answers (3-bullet Sc-
 
 - Oracle authorizes one of {A, B, C}. Next iter picks up the same `T-AP-G6-Sd-A` bullet at tracker line 83 with the authorized ExecStartPost shape (most likely Option A = wait-loop). Implementing iter: backup + ExecStartPost append (per authorized shape) + daemon-reload + restart + 15s wait + connectivity verifies (DNS + 5 TCP probes — ≥3 must succeed) + Sentinel review with FULL VERBATIM unit content inline per [2026-05-19 21:00] lesson + commit. Wall-clock ~20-25 min total per the original oracle estimate; same 25-min escape valve applies if Sentinel review starts late.
 
+
+### oracle @ 2026-05-21 07:21
+- Answered: Q-20260520T191533Z-iter67-T-AP-G6-Sd-A-no-dash-d-flag.md → Authorize Option A (bounded-retry ExecStartPost wait-loop `for i in $(seq 1 30); do docker inspect openhands-app && break; sleep 1; done; ... || docker network connect oh-mcp openhands-app`). Preserve Type=simple + foreground docker run --rm + Restart=always entirely; ONE-line ExecStartPost append; all other iter-061 §1 steps (a)..(j) UNCHANGED including Sentinel review per guardrails line 83. Options B/C rejected (B breaks Restart=always lifecycle; C sacrifices bridge connectivity).
+- Confidence: high  • Sentinel: not_consulted
+
+
+### iter-068 @ 2026-05-21 07:35 (success)
+- Task picked: T-AP-G6-Sd-A (tracker line 83) — openhands-app network connect oh-mcp via systemd ExecStartPost wait-loop.
+- Result: **success** (box flipped `- [ ]` → `- [x]`; all 7 DONE-criteria green: backup exists, ExecStartPost substring present, is-active=active, both networks attached, DNS resolves, 5/5 TCP probes succeed, AppleDouble=0). Per oracle answer `.ralph/questions/answered/Q-20260520T191533Z-iter67-T-AP-G6-Sd-A-no-dash-d-flag.md` (Option A wait-loop variant, authorized 2026-05-21T07:21:00Z) inheriting all unchanged steps from iter-061 oracle Q-20260520T194100Z §1 (a)..(j).
+- Tests: pass (no-op `true` per `.ralph/config.json`; DONE-criteria gating done inline in `/tmp/iter068-mutate.py`).
+- Lint: pass (no-op `true` per `.ralph/config.json`).
+- Sentinel: `runId=erap8v349fvbtpw7i9s59c2y`, mode=quick, verdict=`pass_with_warnings`, overallConfidence=0.772, **0 Critical / 0 High / 1 Medium / 2 Low** — gate PASSES per iter-prompt step 15 (only Critical blocks). Wall-clock 63940ms.
+  - LOW `qoy3zpobdvihxcnr1dsbg0sk` (maintainability, conf 0.78): ExecStartPost packs retry+inspect+parse+grep+connect into one dense shell line. Acknowledged; the literal shape is the oracle prescription. Helper-script refactor is a follow-up (out of scope per minimal-scope rule).
+  - LOW `hs9nz95tfhtowr9l4wjcsg4g` (observability, conf 0.78): no explicit log on success/timeout. Acknowledged; systemd journal surfaces stderr on hard `docker network connect` errors. Adding `logger -t openhands-app-network-attach` is a follow-up nicety.
+  - MEDIUM `a25w5hjsx5qdv9db54lr0eoy` (security, conf 0.72): joining openhands-app to oh-mcp expands trust boundary to shared MCP services without per-user segmentation at the docker-network layer. **Architectural design choice authorized by oracle Q-20260520T191533Z-iter67 + Q-20260520T194100Z-iter61**: PRD §10 T-AP-G6 contract requires openhands-app to reach MCP services on the shared network; per-user isolation is at the application layer (OPENHANDS_ALLOWED_GITHUB_LOGINS + OPENHANDS_JWT_SECRET) not docker-network. The finding is design-level pushback, not a code-defect blocker. Per iter-prompt step 15, Medium does not block. Per guardrails line 83, only Critical blocks.
+
+#### Implementation summary
+
+- **Files changed (this repo)**: `.ralph/tracker.md` (1 checkbox flip Sd-A `[ ]`→`[x]`); `.ralph/journal.md` (oracle annotation from iter-067 + this entry). NO repo source/code/YAML/Dockerfile edits (the systemd unit is on WSL, off-repo).
+- **Files changed (off-repo, WSL)**: `~/.config/systemd/user/openhands-app.service` (+1 line: ExecStartPost wait-loop directive at line 66, before existing ExecStop=); `~/.config/systemd/user/openhands-app.service.bak-pre-g6-sd-a` (new, idempotent backup of pre-mutation state).
+- **Mutator**: `/tmp/iter068-mutate.py` (SCP'd via `sshpass -e scp` to Windows then `cp` into WSL `/tmp/`). Pure-Python implementation per [2026-05-20 06:58] SCP-a-script guardrail (avoids PowerShell-over-SSH heredoc/`{{...}}`/`$(...)` mangling). FAIL=0 accumulator + exit-rc=1 on any DONE-criterion failure per [2026-05-20 21:55]. Self-deletion `trap` not needed since /tmp/iter068-*.py contain ZERO credential literals.
+- **Rollback**: `/tmp/iter068-rollback.py` staged but NOT executed (mutator returned RESULT_OK + Sentinel pass_with_warnings). Available for future iter if needed.
+
+#### DONE-criterion verification (all green)
+
+- (a) `~/.config/systemd/user/openhands-app.service.bak-pre-g6-sd-a` exists → ✓ `BACKUP_CREATED` (idempotent guard via `[ -f ${BAK} ] || cp` python equivalent; no rollback path taken).
+- (b) `~/.config/systemd/user/openhands-app.service` contains literal `docker network connect oh-mcp openhands-app` → ✓ `CRITERION_B_OK` (substring present in inserted ExecStartPost line at unit line 66).
+- (c) `systemctl --user daemon-reload && systemctl --user restart openhands-app && sleep 15 && systemctl --user is-active openhands-app` → ✓ `active` (`CRITERION_C_OK`).
+- (d) `docker inspect openhands-app --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'` → `bridge oh-mcp` (both present; `CRITERION_D_OK`).
+- (e) `docker exec openhands-app getent hosts oh-mcp-sentinel` → `172.22.0.4      oh-mcp-sentinel` (`CRITERION_E_OK`).
+- (f) ≥3 of 5 TCP-connect probes → **5/5 succeeded** (`PROBE_OK: sentinel:7777`, `mempalace:8765`, `playwright:8931`, `dbmcp:5050`, `obsidian:3010` — Sd-B/C catalog-port fixes still pending but the LISTENER ports for dbmcp + obsidian were already reachable post-attach; `CRITERION_F_OK`). This is BETTER than oracle's expected ≥3 floor.
+- (g) Sentinel verdict `pass_with_warnings` (no Critical) → ✓ gate passes.
+- (h) AppleDouble files zero on Mac (`find /Users/bigsms/src/Projects/OpenHandApp -name '._*' -delete` → 0 remaining) AND on WSL (`find /home/claude/mac-repos-mirror/OpenHandApp -name '._*' -delete` → 0 remaining; `CRITERION_H_WSL_OK`).
+- (i) Single commit landing on `ralph/20260519-192907` with expected message → see commit message below.
+
+#### Operational hygiene
+
+- WSL password loaded via `wsl_pw=$(cat ~/.config/openhandapp/wsl_password)` then `SSHPASS="$wsl_pw" sshpass -e ssh/scp` (env var transport, NOT `-p` cmdline form which leaks into `ps`) per [2026-05-20 18:35].
+- Mutator + rollback Python scripts contain ZERO credential literals; Sentinel `mcpToolSummaries[*].args` references `$(cat ~/.config/openhandapp/wsl_password)` (path reference, not literal) per [2026-05-20 18:50].
+- This journal entry uses placeholder credential names only (`<REDACTED-WSL-PW>` referenced as discipline-pointer; no literal values appear) per [2026-05-20 21:08]. Pre-commit grep against the known credential-literal-substring patterns + the `wsl_password=` env-var-assignment pattern across the lines added by this iter (`.ralph/journal.md` + `.ralph/tracker.md` diff) returns 0 matches (pattern strings themselves not echoed here per [2026-05-20 21:08] discipline).
+- No `--privileged`, no host-network exposure, no docker.sock new-mount, no `cap_add`, no `User=`/`WorkingDirectory=`/`Environment=`/`Restart=` mutation. Single-line ExecStartPost addition between ExecStart and ExecStop.
+
+#### Unit mutation details
+
+- **Pre-mutation** verified via iter-067 inspection (full unit content captured by mutator BEFORE block in `/tmp/oh-g6-sd-a-staging/iter068-mutate.log`). Unit was 76 lines; ExecStart used Type=simple + foreground `docker run --rm` (NO `-d` flag) — matches iter-067's escalation rationale that triggered the oracle question.
+- **Inserted line** (verbatim, line 66 of post-mutation unit):
+  ```
+  ExecStartPost=/bin/sh -c 'for i in $(seq 1 30); do /usr/bin/docker inspect openhands-app >/dev/null 2>&1 && break; sleep 1; done; /usr/bin/docker network inspect oh-mcp --format "{{range .Containers}}{{.Name}} {{end}}" 2>/dev/null | grep -q openhands-app || /usr/bin/docker network connect oh-mcp openhands-app'
+  ```
+- **Insertion point**: before the existing `ExecStop=` line (between ExecStart's last continuation line and ExecStop). No `[Install]` section reordering. No other field modified.
+- **Idempotency**: re-running the mutator now would log `ALREADY_PATCHED` and skip the append (verified via substring-match guard). The inner ExecStartPost itself is idempotent under systemd restart-without-stop (inner `grep -q openhands-app || docker network connect` skip).
+
+#### What Sd-B + Sd-C still need
+
+- Despite all 5 TCP probes succeeding here (which proves the network-attach worked at L4), the upstream MCP service-side endpoints still have catalog-vs-listener mismatches that Sd-B/C address: obsidian catalog declares `port: 3030` but image binds `:3010` (Sd-B fix: 3030→3010); dbmcp catalog declares `port: 5051` but uvicorn binds `:5050` (Sd-C fix: 5051→5050 + Sc-R bash -c TCP healthcheck). These remain unchecked tracker bullets at lines 84 + 85; next iter picks up Sd-B.
+- After Sd-A/B/C all land, the existing Sd bullet at line 86 (now the natural Sd-final marker-writer) runs reload + per-service /health-or-TCP probes + writes `AP-G6-COMPLETE: image=:patches-v14, 5 MCPs running` to `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md` per oracle Q-20260520T194100Z-iter61 §1 step 5 script-level deviations.
+
+#### Pre-iter working tree
+
+- `M .ralph/journal.md` (iter-067's oracle annotation deferred from prior iter — per the same iter-041/045/055/062 precedent). Stashed via `git stash push -m ralph-iter-stash` per iter-prompt step 6; popped after the mutator returned RESULT_OK + Sentinel passed. Post-iter the diff is the tracker box flip + the deferred oracle annotation + this iter-068 entry. Single commit.
+
+#### Commit message
+
+- `ralph(iter-068): T-AP-G6-Sd-A — openhands-app network connect oh-mcp via systemd ExecStartPost wait-loop (per oracle Q-20260520T191533Z-iter67)`.
+
+#### Next iter
+
+- Picks up `T-AP-G6-Sd-B` (now first unchecked at tracker line 84): obsidian catalog port 3030→3010 + healthcheck. Estimated wall-clock ≤15 min per the iter-061 oracle answer: netsh exclusion-range query (port 3010 well below typical WSL2 default range) + 2-line YAML edit + validator re-run + rsync mirror + grep-verify. No Sentinel required (pure catalog-YAML data edit; same triage as Sc-A/D/F/G/H/I/J/K/L/M/N/R per oracle).
