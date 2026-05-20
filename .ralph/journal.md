@@ -536,3 +536,13 @@
     2. [2026-05-20 06:58 PowerShell mangling] — the WSL trigger commands have no heredocs / `{{...}}` / `&` / `|` — just `bash -lc "systemctl --user start mempalace-mine.service && echo STARTED && systemctl --user is-active mempalace-mine.service"` with simple `&&` chaining, properly escaped through PowerShell as a single-quoted outer arg. Verified working.
     3. [2026-05-19 22:05 Sentinel needs full diff inline] — diff is small (tracker box flip + journal append); supplied inline as `gitDiff`. Fresh log-tail content + service-result state passed via `externalStateSnapshots` so Sentinel can independently verify the GREEN finding.
   - Next iter picks up T-AP-F5 (populate server's MCP `.env` file with 5 vars + chmod 600).
+
+### iter-009 @ 2026-05-20 19:25
+- Task picked: T-AP-F5 — Populate server's MCP `.env` file (RALPH-AUTOMATED)
+- Result: success
+- Tests: pass (no-op `true` per config; PRD §9 T-AP-F5 exit-criteria is the real gate — verified below)
+- Lint: pass (no-op `true`)
+- Sentinel: findings (2 LOW, no Critical, verdict pass_with_warnings, runId axxefgp6z1a3lr53vuxl4i2b in security mode). Both LOW warnings addressed with follow-up evidence before box flip: (1) "Windows staging scrub not independently evidenced" → ran `powershell Test-Path C:\Users\MVRAdmin\{openhands-mcp.env,oh-install-mcp-env.sh}` → both returned False (scrubbed). (2) "Non-secret .env values not independently verified" → ran `grep -E '^OBSIDIAN_BASE_URL='` + `'^OBSIDIAN_WRITE_ALLOWED='` directly against WSL .env → `OBSIDIAN_BASE_URL=https://host.docker.internal:27124`, `OBSIDIAN_WRITE_ALLOWED=true` (exact PRD constants). DBMCP_TARGETS shape regex-validated: target_name=alerc8, user=sa, host:port=100.84.134.68:1433 (pw redacted).
+- Files changed: .ralph/tracker.md (T-AP-F5 box flip), .ralph/journal.md (this entry). Outside repo: /home/claude/openhands-mcp/.env (created on WSL, `-rw------- claude:claude`, 5 KEY=VALUE lines), /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (appended `AP-F5-COMPLETE: ralph-automated, 5 vars (server-canonical Obsidian on Windows host)`).
+- Commit: <pending>
+- Notes: Followed PRD §9 T-AP-F5 verbatim. Secrets sourced from ~/.cursor/mcp.json (SENTINEL_API_TOKEN, OBSIDIAN_API_KEY) + /Users/bigsms/src/Projects/alerc8/dbmcp/.env (MSSQL_*). WSL password loaded at runtime from chmod-600 sidecar `~/.config/openhandapp/wsl_password` — never embedded in any /tmp script or shell history (per guardrails [2026-05-20 18:35] + [2026-05-20 18:50]). Install script SCP'd to Windows then run inside WSL (per [2026-05-20 06:58] PowerShell guardrail — avoids heredoc/quote mangling). Mac /tmp + Windows staging scrubbed; Sentinel args used <REDACTED-*> placeholders for all secret values. Exit-criteria evidence captured in iter-009 log.
