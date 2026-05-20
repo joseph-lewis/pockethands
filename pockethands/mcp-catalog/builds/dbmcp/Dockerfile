@@ -21,7 +21,22 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY dbmcp-source /opt/dbmcp
-RUN pip install --no-cache-dir /opt/dbmcp
+
+# The dbmcp source (mirror of alerc8/dbmcp-joelocal) ships with a flat layout —
+# `server.py` + four `fix_*.py` files at /opt/dbmcp top level, no packages.
+# `pip install /opt/dbmcp` triggers a setuptools wheel build that refuses
+# flat-layout-multiple-modules ("Multiple top-level modules discovered..."),
+# so we install only the runtime dependencies from requirements.txt and run
+# server.py directly via its absolute path in CMD (no module resolution
+# required — see CMD at the bottom of this file).
+RUN pip install --no-cache-dir -r /opt/dbmcp/requirements.txt
+
+# PYTHONPATH lists /opt/dbmcp/server (forward-compat for a future packaged
+# layout where server/ becomes a package dir) then /opt/dbmcp (current flat
+# layout — where server.py lives, used by any future `from fix_procedures
+# import ...` cross-module imports). The CMD invokes server.py by absolute
+# path so PYTHONPATH isn't strictly required to launch it.
+ENV PYTHONPATH=/opt/dbmcp/server:/opt/dbmcp
 
 RUN useradd -u 65534 -m -d /home/dbmcp-app nobody-app 2>/dev/null || true
 USER 65534:65534
@@ -29,4 +44,4 @@ USER 65534:65534
 ENV PORT=5050
 EXPOSE 5050
 
-CMD ["python", "-m", "dbmcp.server", "--http", "--port", "5050", "--host", "0.0.0.0"]
+CMD ["python", "/opt/dbmcp/server.py", "--host", "0.0.0.0", "--port", "5050"]
