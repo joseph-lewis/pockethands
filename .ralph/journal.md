@@ -2126,3 +2126,13 @@ G6_SD_FINAL_OK
 - Files changed: .pockethands-patches/v0/openhands/server/host_diagnostics/{__init__.py,dispatch.py}, .pockethands-patches/v0/tests/unit/server/host_diagnostics/{conftest.py,test_dispatch.py}
 - Commit: <pending>
 - Notes: New phase-H surface (overlay-only, no upstream OpenHands edits). Dispatcher exposes 7 STATIC + 1 parameterized (docker_logs_oh_mcp_<name>); regex MCP_NAME_RE='^[a-z][a-z0-9_-]{1,30}$' is the load-bearing security boundary on the parameterized form. shell=False + timeout=30s + 16KB stdout cap match PRD §11 heredoc. Added one minor improvement over PRD draft: FileNotFoundError → exit_code=127 branch (POSIX `command not found` convention). T-AP-H2 (router) and T-AP-H3 (deploy as :patches-v9) follow.
+
+### iter-078 @ 2026-05-21 09:08
+- Task picked: T-AP-H2 — FastAPI diagnostics router per PRD §11 T-AP-H2
+- Result: success
+- Tests: pass (no-op `true` per config; 49/49 host_diagnostics unit tests green in one-off venv — 40 H1 dispatch + 9 new H2 router)
+- Lint: pass (no-op `true`; AST-parsed router.py + app.py overlay)
+- Sentinel: findings (`oprucpx4jm8hqy7bu5xxp0ly`, mode=quick, verdict=pass_with_warnings, 0 Critical → gate passes per iter-prompt §15)
+- Files changed: .pockethands-patches/v0/openhands/server/host_diagnostics/router.py (new), .pockethands-patches/v0/openhands/app_server/app.py, .pockethands-patches/v0/tests/unit/server/host_diagnostics/conftest.py, .pockethands-patches/v0/tests/unit/server/host_diagnostics/test_router.py (new)
+- Commit: (next step)
+- Notes: Used `get_user_auth(request)` not the PRD heredoc's `UserAuth.get_instance(request)` per guardrail [2026-05-20 06:58] (which broke E6 with HTTP 500). Wrapped `run_diagnostic` in `asyncio.to_thread` (it shells out). Conftest stubs `openhands.app_server.user_auth.user_auth` mirroring mcp_catalog/knowledge_health pattern. Sentinel findings (1 Medium authz-by-user-id-only, 7 Low) are consistent with the established admin-router pattern across the overlay — see findings list in the run report for follow-up consideration during T-AP-I2 final review.

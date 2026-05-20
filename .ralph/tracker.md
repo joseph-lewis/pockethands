@@ -88,7 +88,7 @@
 - [x] **T-AP-G7** — Knowledge-health endpoint per PRD §10 T-AP-G7 (returns Obsidian + MemPalace reachability + counts; + 3 unit tests). DONE when `GET /api/v1/knowledge/health` returns 200 with the spec'd JSON shape AND tests pass.
 - [x] **T-AP-G8** — Flutter "Knowledge Store Health" tile in Settings per PRD §10 T-AP-G8. DONE when the tile renders + `flutter analyze` is clean.
 - [x] **T-AP-H1** — Diagnostics dispatch module per PRD §11 T-AP-H1 (`host_diagnostics/dispatch.py` — 8 fixed commands, no agent-supplied args). DONE when the module exists with the 8 commands AND unit tests pass.
-- [ ] **T-AP-H2** — FastAPI diagnostics router per PRD §11 T-AP-H2 (`POST /api/v1/admin/host-diagnostics/run`). DONE when the router file exists and is registered in `app.py` overlay.
+- [x] **T-AP-H2** — FastAPI diagnostics router per PRD §11 T-AP-H2 (`POST /api/v1/admin/host-diagnostics/run`). DONE when the router file exists and is registered in `app.py` overlay.
 - [ ] **T-AP-H3** — Rebuild as `:e3d9abf-patches-v9` (catalog v8 + diagnostics), deploy per PRD §11 T-AP-H3. DONE when (a) image deployed; (b) all 8 diagnostics commands return 200 with expected stdout shape.
 - [ ] **T-AP-H4** — Update `AGENTS.md` so the agent knows about diagnostics + catalog per PRD §11 T-AP-H4 (append "Host diagnostics" + "MCP catalog self-provisioning" sections). DONE when `AGENTS.md` contains both new sections.
 - [ ] **T-AP-I1** — Document the full system in `pockethands/docs/AGENT_PROVISIONING_OVERVIEW.md` per PRD §12 T-AP-I1. DONE when the file exists with the PRD-required sections.

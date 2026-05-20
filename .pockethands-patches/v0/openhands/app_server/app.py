@@ -91,6 +91,12 @@ app.include_router(catalog_router)
 from openhands.server.knowledge_health.router import knowledge_health_router
 app.include_router(knowledge_health_router)
 
+# PocketHands Phase H — host-diagnostics admin endpoints (T-AP-H2).
+# Mounts /api/v1/admin/host-diagnostics{,/run} → list + dispatch the
+# bounded command set defined in host_diagnostics.dispatch.
+from openhands.server.host_diagnostics.router import diagnostics_router
+app.include_router(diagnostics_router)
+
 # Middleware and static file setup (merged from listen.py)
 if os.getenv('SERVE_FRONTEND', 'true').lower() == 'true':
     if os.path.isdir('./frontend/build'):
