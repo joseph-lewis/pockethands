@@ -13,7 +13,7 @@
 
 - [x] T-AP2-PRE1 — Verify `RALPH-AP-COMPLETE` marker exists in `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md`. If missing, HALT and ask the user via oracle question. Exit: marker present (grep returns ≥1 line).
 - [x] T-AP2-PRE2 — Verify T-D2 (empirical two-account isolation test from Part 1) is GREEN within 14 days. Exit: a recent green run logged in `docs/audits/T-D2-*.md`. If absent (sibling T-D2 was deferred per Part 1 SUMMARY §10), Ralph HALTS and raises oracle question with options: "skip TEST* and rely on unit tests" / "wait until user provides brother's GitHub handle" / "use a throwaway test account".
-- [ ] T-AP2-PRE3 — Read last shipped image tag (`pockethands-openhands:e3d9abf-patches-v16` per Part 1 SUMMARY §10) and record next tag as `:patches-v17` in `.ralph/state.json` under `IMAGE_TAG`. Exit: state.json has `IMAGE_TAG` key set to next version.
+- [x] T-AP2-PRE3 — Read last shipped image tag (`pockethands-openhands:e3d9abf-patches-v16` per Part 1 SUMMARY §10) and record next tag as `:patches-v17` in `.ralph/state.json` under `IMAGE_TAG`. Exit: state.json has `IMAGE_TAG` key set to next version.
 
 ### Phase Y — Catalog YAML schema (PRD §5)
 
