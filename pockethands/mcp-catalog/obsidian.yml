@@ -25,3 +25,14 @@ healthcheck:
   interval: 60s
   timeout: 3s
   retries: 2
+isolation:
+  category: A
+  per_user_resource:
+    type: vault_dir
+    template: "C:/Users/MVRAdmin/Documents/Obsidian/${user_safe_id}Default"
+    seed_from: "~/.pockethands/obsidian-empty-template"
+  request_headers_template:
+    X-Vault-Path: "/vaults/${user_safe_id}Default"
+  cleanup_on_optout:
+    strategy: archive_then_delete
+    archive_days: 7

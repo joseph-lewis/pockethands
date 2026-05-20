@@ -12,3 +12,13 @@ healthcheck:
   interval: 30s
   timeout: 3s
   retries: 3
+isolation:
+  category: A
+  per_user_resource:
+    type: sentinel_project_prefix
+    template: "${user_safe_id}/"
+  request_headers_template:
+    X-User-Id: "${user_safe_id}"
+  cleanup_on_optout:
+    strategy: sentinel_soft_delete
+    archive_days: 7

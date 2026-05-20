@@ -11,3 +11,13 @@ healthcheck:
   interval: 30s
   timeout: 3s
   retries: 3
+isolation:
+  category: B
+  per_user_resource:
+    type: container_per_user_per_project
+    template: "oh-mcp-dbmcp-${user_safe_id}-${project_safe_id}"
+  port_allocation:
+    range: [5000, 5999]
+    persistence: "file:/data/openhands/mcp-ports.json"
+  cleanup_on_optout:
+    strategy: hard_delete_immediate

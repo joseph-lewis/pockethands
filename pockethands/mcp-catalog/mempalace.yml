@@ -29,3 +29,13 @@ healthcheck:
   interval: 30s
   timeout: 3s
   retries: 3
+isolation:
+  category: A
+  per_user_resource:
+    type: sqlite_file
+    template: "/data/mempalace/${user_safe_id}/palace.db"
+  request_headers_template:
+    X-User-Id: "${user_safe_id}"
+  cleanup_on_optout:
+    strategy: archive_then_delete
+    archive_days: 7

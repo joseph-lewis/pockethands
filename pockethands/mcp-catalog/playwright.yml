@@ -20,3 +20,13 @@ healthcheck:
   timeout: 5s
   retries: 3
 # Headless browsers need a few Linux libs that Microsoft already bakes into the image — no extra setup
+isolation:
+  category: C
+  per_user_resource:
+    type: container_per_user
+    template: "oh-mcp-playwright-${user_safe_id}"
+  port_allocation:
+    range: [6000, 6099]
+    persistence: "file:/data/openhands/mcp-ports.json"
+  cleanup_on_optout:
+    strategy: hard_delete_immediate

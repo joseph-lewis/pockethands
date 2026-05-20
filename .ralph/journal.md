@@ -47,6 +47,16 @@
 - Commit: pending
 - Notes: Verified prior tag = `e3d9abf-patches-v16` via 3 independent confirmations in /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md (lines 1229 "AP-H3-COMPLETE: image=:patches-v16", 1290 "Final live image", 1311 "Live image"). State.json now carries: IMAGE_TAG=":patches-v17", IMAGE_TAG_PREVIOUS=":patches-v16", IMAGE_FULL="pockethands-openhands:e3d9abf-patches-v17" for T-AP2-MAR1 (build) and T-AP2-FINAL (rebuild+deploy) to consume. Phase 0 (pre-flight gates) now fully complete; iter-4 onward enters Phase Y (catalog YAML schema work) — first unchecked is T-AP2-Y2.
 
+### iter-005 @ 2026-05-21 10:58 (UTC 2026-05-20 22:58)
+- Task picked: T-AP2-Y1 — Add `isolation:` block per PRD §5 schema to each existing catalog YAML: sentinel/obsidian/mempalace/dbmcp/playwright.
+- Result: success
+- Tests: pass (18 GREEN via `.venv-ralph`: 8 prior T-AP2-Y2 + 10 new T-AP2-Y1 in test_catalog_files.py — 1 parametrized over all 5 .yml + 5 per-file content assertions)
+- Lint: pass (no-op `true`)
+- Sentinel: pass_with_warnings (runId gjloba8b1ywxsp5isvcr53qh, mode=security, verdict=pass_with_warnings, 0 critical, 5 medium/low/note findings) — tightened MemPalace+Playwright test assertions to address #1 (low). Remaining warnings logged: #2/#3 (`resource_limits` + `default_opted_in_users` omitted on all 5 files) — both OPTIONAL per schema; PRD §5 comment explicitly states `default_opted_in_users: usually empty; admin's pre-existing state handled via migration tasks NOT this field`, so empty-by-omission is intentional and resource_limits is deferred to per-MCP capacity work (T-AP2-MAR5 already encodes Marionette's max_concurrent_users=3; Playwright/dbmcp limits per PRD §4.4/§4.5 are "fine within server budget"). #4 (Playwright per-user vs session-scoped) contradicts PRD §4.5 ("container per opt-in user … browser profile persists session state across runs") — design-intentional, schema has no session_safe_id template variable. #5 (dbmcp global DBMCP_TARGETS env_passthrough survives) is a reconciler concern handled in T-AP2-RC3b per PRD §4.4 step 3 (FileSecretsStore --env-file overrides at runtime) — out of scope for Y1 which only touches schema metadata.
+- Files changed: pockethands/mcp-catalog/{sentinel,obsidian,mempalace,dbmcp,playwright}.yml (+isolation block), pockethands/mcp-catalog/test_catalog_files.py (new, 100 LOC), .ralph/tracker.md (Y1 box flip)
+- Commit: pending
+- Notes: Categories chosen per PRD §4.1–§4.5 (A/A/A/B/C). Per-user-resource templates use only the schema-allowed `${user_safe_id}` and `${project_safe_id}` variables. Playwright port pool [6000,6099] keeps it disjoint from dbmcp [5000,5999] and from the marionette [6100,6199] that T-AP2-Y3 will land. Tests cover not just schema-valid but PRD-intent: category/type/template/header/cleanup/port-range/archive_days per MCP.
+
 ### iter-004 @ 2026-05-21 10:47 (UTC 2026-05-20 22:47)
 - Task picked: T-AP2-Y2 — Write JSON-schema validator for catalog YAMLs at `pockethands/mcp-catalog/catalog_schema.py`. Uses pydantic, rejects unknown fields.
 - Result: success
