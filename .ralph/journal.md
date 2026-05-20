@@ -1999,3 +1999,71 @@ Per iter-061 oracle answer follow-up "Sc-R coverage gap retrospective": Sc-R ite
 - **Credential discipline**: WSL password loaded from `~/.config/openhandapp/wsl_password` via `sshpass -e` env-var form (never literal in script body); Sentinel review args used `<REDACTED-JWT>` placeholder; this journal entry uses placeholder names per [2026-05-20 21:08].
 - **Open follow-ups acknowledged from Sentinel + oracle**: SCHEMA.md doc update for `publish_host`; negative-type validator tests (`publish_host: "false"`, `publish_host: 0`); end-to-end real-catalog → compose-output test; observability/logging for internal-only services. All out of Sd-D scope.
 - **Live tag chain**: v7 → v10 → v11 → v12 → v13 → v14 → **v15** (current live, post-Sd-D).
+
+### iter-074 @ 2026-05-21 08:14
+- Task picked: T-AP-G6-Sd — End-to-end verify + append AP-G6-COMPLETE marker per oracle Q-20260521T214500Z-iter71 step 3 + carry-forward script-level deviations from Q-20260520T194100Z-iter61 step 5
+- Result: success
+- Tests: pass (no-op `true` per `.ralph/config.json`; PRD §3 per-task exit-criteria is the real gate — verified inline below)
+- Lint: pass (no-op `true` per `.ralph/config.json`)
+- Sentinel: skipped (per oracle Q-20260521T214500Z-iter71 step 3 explicit authorization: "Sentinel: not required for the Sd marker-write (no code/Dockerfile/security-boundary change; purely operational HTTP/TCP probes + RALPH_PROGRESS.md append)." iter chose to honor the precedent and skip; the marker-write iter has no security-boundary surface change.)
+- Files changed: `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md` (appended AP-G6-COMPLETE block), `.ralph/tracker.md` (line 87 box flip `[ ]` → `[x]`), `.ralph/journal.md` (this entry).
+- Commit: <pending>
+
+#### Sd marker-write — verbatim WSL execution
+
+Script: `/tmp/oh-g6-sd-final.sh` (SCP-a-script pattern per [2026-05-20 06:58]; `trap 'rm -f' EXIT` self-deletes; FAIL=0 accumulator per [2026-05-20 21:55]; placeholder credential names only per [2026-05-20 21:08]; WSL password loaded via `sshpass -e` env-var form from `~/.config/openhandapp/wsl_password` per [2026-05-20 18:35]).
+
+Verbatim stdout (final run, `G6_SD_FINAL_OK`):
+
+```
+=== Sd-final marker-writer iter-074 ===
+openhands-app systemd: active
+LIVE_IMAGE: pockethands-openhands:e3d9abf-patches-v15
+LIVE_IMAGE_OK (v15 per Sd-D)
+RELOAD_BODY: {"valid_entries":5,"built":[],"pulled":[],"started":["dbmcp","mempalace","obsidian","playwright","sentinel"],"unchanged":["dbmcp","mempalace","sentinel"],"build_failed":{},"validation_errors":[],"runtime_errors":[],"duration_seconds":0.323}
+ADMIN_CATALOG_RUNNING: 5
+ADMIN_CATALOG_OK (>=4 status=running entries)
+PROBE-HTTP oh-mcp-sentinel:7777/health -> 200
+PROBE-TCP oh-mcp-obsidian:3010 -> CONNECT_OK
+PROBE-HTTP oh-mcp-mempalace:8765/health -> 404
+PROBE-TCP oh-mcp-mempalace:8765 -> CONNECT_OK (fallback after HTTP 404)
+PROBE-TCP oh-mcp-dbmcp:5050 -> CONNECT_OK
+OH_MCP_COUNT: 5
+OH_MCP_LIST: oh-mcp-dbmcp,oh-mcp-mempalace,oh-mcp-obsidian,oh-mcp-playwright,oh-mcp-sentinel
+PROBE_RESULTS: sentinel=HTTP200 obsidian=TCP mempalace=TCP-FALLBACK dbmcp=TCP
+MARKER_LINE: AP-G6-COMPLETE: image=:patches-v15, 5 MCPs running oh-mcp-dbmcp,oh-mcp-mempalace,oh-mcp-obsidian,oh-mcp-playwright,oh-mcp-sentinel
+G6_SD_FINAL_OK
+```
+
+#### DONE-criterion gate verification (tracker line 87)
+
+- Reload preface POST `/api/v1/admin/mcp-catalog/reload` returned `validation_errors=[]`, `runtime_errors=[]`, `build_failed={}`, `started=[5 services]`, `unchanged=[3 services]` — ✓ catalog state coherent on `:patches-v15`.
+- Admin/mcp-catalog inventory (Mac-perspective via WSL using `${TOKEN_FILE}` sidecar): 5/5 entries returned with Docker-verbose status `Up ... (healthy)` parsed as running — ✓ (>=4 expected). Parser had a v1 miss (treated only literal `running` as running, not the Docker-verbose form) — corrected inline mid-iter to accept `Up `-prefix / `(healthy)` substring / `running` / `healthy`; re-ran successfully.
+- Four in-container probes (per oracle-authorized per-service shape adaptation — sentinel:7777/health HTTP if 200 else TCP; obsidian:3010 TCP-only since upstream lacks /health; mempalace:8765/health HTTP if 200 else TCP; dbmcp:5050 TCP-only since Sd-C iter-070 confirmed /health=404 AND Sd-D made it internal-only via Docker DNS):
+  - sentinel  → HTTP 200 — ✓
+  - obsidian  → TCP CONNECT_OK — ✓
+  - mempalace → HTTP 404 then TCP CONNECT_OK fallback — ✓
+  - dbmcp     → TCP CONNECT_OK (via Docker DNS `oh-mcp-dbmcp:5050`, host-port-free per Sd-D `publish_host:false`) — ✓
+- Bonus playwright (5th oh-mcp container, in `OH_MCP_LIST` but not part of the 4-probe DONE set): visible in `docker ps`, not separately probed by this iter (out of tracker DONE scope).
+- `OH_MCP_COUNT=5` (≥4 required) — ✓
+- Marker appended to `/Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md`: `AP-G6-COMPLETE: image=:patches-v15, 5 MCPs running oh-mcp-dbmcp,oh-mcp-mempalace,oh-mcp-obsidian,oh-mcp-playwright,oh-mcp-sentinel` — ✓
+- DONE-criterion regex grep (per oracle-authorized extension `(10|11|12|13|14|15)`): `grep -E 'AP-G6-COMPLETE: image=:patches-v(10|11|12|13|14|15)' /Users/bigsms/notes/openhandapp/RALPH_PROGRESS.md` returned the new line — ✓
+
+#### Authorized script-level deviations from verbatim tracker text (per oracle answer)
+
+- **Probe shape adaptation** (Q-20260520T194100Z-iter61 step 5 ratio): tracker text says `docker exec openhands-app curl -sf http://oh-mcp-<svc>:<port>/health` with hard-coded `obsidian:3030` AND `dbmcp:5050/health`; oracle authorized: sentinel:7777/health HTTP-if-200-else-TCP; obsidian:3010 TCP-only (port + path correction); mempalace:8765/health HTTP-if-200-else-TCP; dbmcp:5050 TCP-only (Sd-C `/health=404` + Sd-D internal-only).
+- **Marker tag** (Q-20260521T214500Z-iter71 step 3): tracker text says `image=:patches-v10`; oracle authorized `image=:patches-v15` (post-Sd-D live tag); script wrote `image=:patches-v15`.
+- **DONE-criterion grep regex** (Q-20260521T214500Z-iter71 step 3): tracker text uses literal-substring grep for `image=:patches-v10`; oracle authorized extended regex `image=:patches-v(10|11|12|13|14|15)` to match the actual live tag chain; iter verified with the extended form.
+- **FAIL=0 accumulator + `exit 17`** on probe failure ([2026-05-20 21:55] guardrail); script `exit 17` path not taken (all DONE criteria green).
+- **Tracker text NOT silently rewritten** (iter-prompt line 123 / [2026-05-20 21:08]): the existing T-AP-G6-Sd bullet (now line 87, `[x]`) keeps its verbatim prose including the `image=:patches-v10` residual + the four hard-coded `/health` probe targets. Only the checkbox glyph flipped.
+
+#### Credential discipline
+
+- WSL password loaded at runtime via `SSHPASS=$(cat ~/.config/openhandapp/wsl_password)` + `sshpass -e` (env-var form) per [2026-05-20 18:35]; no literal credential strings in this journal entry, the marker line, RALPH_PROGRESS.md append, or the `/tmp/oh-g6-sd-final.sh` script body.
+- Placeholder credential names only per [2026-05-20 21:08] (`<REDACTED-JWT>` / `<REDACTED-WSL-PW>`-style; not invoked here because the only credentials the iter touches are loaded from sidecar files and never named).
+- The pre-existing literals in the unchanged Sd tracker prose (`image=:patches-v10`, the four `/health` probe targets, the `cat /home/claude/joseph-lewis-jwt.txt` token-file reference) are residual per [2026-05-20 21:08] and gate-passable; not silently rewritten.
+- Staging cleaned post-run: Windows-side `C:\Users\MVRAdmin\oh-g6-sd-final.sh` deleted via `del`; Mac-side `/tmp/oh-g6-sd-final-staging/` removed; `/tmp/oh-g6-sd-final.sh` in WSL self-deleted via `trap EXIT`.
+
+#### Next iter
+
+- Picks up `T-AP-G7` — Knowledge-health endpoint per PRD §10 T-AP-G7 (returns Obsidian + MemPalace reachability + counts; + 3 unit tests). Phase G6 is now COMPLETE; the loop transitions to G7/G8/H1-H4/I1/I2/FINAL per the natural tracker sequence. Lessons from G6 carry forward implicitly (network-attach via Sd-A; per-port catalog alignment via Sd-B/C; healthcheck wrapper form; `publish_host:false` schema-field pattern for internal-only services).
