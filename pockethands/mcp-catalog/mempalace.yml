@@ -5,12 +5,15 @@ port: 8765
 description: MemPalace — semantic memory over code + conversations (server-canonical store; Mac sshfs-mounts the same dir + runs `mempalace mine` on 3am cron, see §15 decision 5)
 volumes:
   - mempalace-data:/data   # Docker-managed named volume; host-side population path is a post-G6 follow-up (see oracle Q-20260520T101802Z Open follow-ups)
-# /data initialization: ensure the volume mountpoint is writable then exec the
+# /data initialization: set HOME=/data so mempalace.mcp_server's `pathlib.Path("~/.mempalace").expanduser()`
+# resolves to /data (writable named volume) instead of /nonexistent (default for uid 65534 per
+# nobody:x:65534:65534:nobody:/nonexistent in /etc/passwd) — fixes iter-30 PermissionError on WAL dir
+# (see oracle Q-20260520T122354Z-iter30). Then ensure the volume mountpoint is writable then exec the
 # original mcpo→mcp_server chain. mempalace.mcp_server creates its own sqlite
 # (knowledge_graph.sqlite3) on first run, so no `init` subcommand is needed —
 # `mkdir -p /data` is a defensive guard for the empty-named-volume case
 # surfaced by iter-26 (see oracle Q-20260520T111830Z-iter26).
-command: ["sh", "-c", "mkdir -p /data && exec mcpo --host 0.0.0.0 --port 8765 -- python -m mempalace.mcp_server --palace /data"]
+command: ["sh", "-c", "export HOME=/data && mkdir -p /data && exec mcpo --host 0.0.0.0 --port 8765 -- python -m mempalace.mcp_server --palace /data"]
 healthcheck:
   test: ["CMD", "curl", "-f", "http://localhost:8765/health"]
   interval: 30s
