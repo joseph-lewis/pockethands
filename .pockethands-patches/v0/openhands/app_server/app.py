@@ -79,6 +79,12 @@ app.include_router(health_router)
 from openhands.server.agent_config_import.router import auto_import_router
 app.include_router(auto_import_router)
 
+# PocketHands Phase G — MCP catalog admin endpoints (T-AP-G4).
+# Mounts /api/v1/admin/mcp-catalog/{reload,/,/{name}/logs,/{name}/build-status}.
+# All endpoints require a valid UserAuth identity; catalog itself is global.
+from openhands.server.mcp_catalog.router import catalog_router
+app.include_router(catalog_router)
+
 # Middleware and static file setup (merged from listen.py)
 if os.getenv('SERVE_FRONTEND', 'true').lower() == 'true':
     if os.path.isdir('./frontend/build'):
