@@ -49,6 +49,11 @@ pockethands/android/app/release/
 pockethands/android/app/*.jks
 pockethands/android/app/*.keystore
 
+# === Python ===
+__pycache__/
+*.pyc
+.pytest_cache/
+
 # === macOS / IDE ===
 .DS_Store
 .vscode/

@@ -67,6 +67,25 @@
 - Commit: pending
 - Notes: New validator is standalone — intentionally does NOT replace Part 1's dataclass validator at `.pockethands-patches/v0/openhands/server/mcp_catalog/validator.py`. Module docstring + a TODO-equivalent comment notes a later task will reconcile the two on the server side (most likely surfaces in T-AP2-RC1 or a dedicated Y3 follow-on). Pydantic was not installed system-wide (Homebrew Python 3.14 enforces PEP 668); created project-local `.venv-ralph` and gitignored. Future iters that touch this module should reuse `.venv-ralph/bin/python3` for pytest. Tracker spec required 6 tests; shipped 8 (added category-D-rejects-per_user_resource and unknown-template-var coverage that the security claim depends on).
 
+### iter-007 @ 2026-05-21 11:14 (UTC 2026-05-20 23:14)
+- Task picked: T-AP2-S1 — Extend OpenHands' settings model with `mcp_opt_ins`, `mcp_resources`, `mcp_opt_in_history` (backward-compat: missing fields default to empty).
+- Result: success
+- Tests: pass (21 GREEN via `.venv-ralph/bin/pytest .pockethands-patches/v0/tests/settings/`; full repo-overlay regression of settings + catalog_schema + catalog_files = 39/39 GREEN in 0.07s)
+- Lint: pass (no-op `true`)
+- Sentinel: pass_with_warnings (runId axqf2ne1vzrqal2tfazpnz8w, mode=security, verdict=pass_with_warnings, overallConfidence=0.772, 0 critical, 2 medium + 4 low findings) — gate passes per prompt step 15. In-scope fixes applied: removed unused `Field` import (#3) and added `logger.warning(...)` when normalize discards wrong-typed persisted data (#1 — addresses "invalid settings silently discarded" observability gap).
+- Files changed: .pockethands-patches/v0/openhands/app_server/agent_settings_part2.py (new, 165 LOC), .pockethands-patches/v0/tests/settings/conftest.py (new), .pockethands-patches/v0/tests/settings/test_agent_settings_part2.py (new, 21 tests), .gitignore (+__pycache__/, *.pyc, .pytest_cache/), .ralph/tracker.md (S1 box flip)
+- Commit: pending
+- Notes: Per guardrails ("NEVER edit backend Python files on the Mac. Server-side Python work MUST happen on WSL only. Mac repo holds Flutter + patch overlays only."), new module sits ALONGSIDE upstream `openhands.app_server.agent_settings` (does NOT clobber a file we can't see; upstream OpenHands source is not available on the Mac repo). Defines:
+   • `PART2_FIELDS` constant, `OptInStatus` Literal (5 values per PRD §8.3 failure-handling)
+   • Pydantic models — `McpOptInEntry` (extra=forbid, status enum), `McpOptInHistoryEntry` (extra=forbid), `DbmcpProjectEntry` (extra=allow for RC3b forward-compat)
+   • `normalize_agent_settings(settings)` — in-place, idempotent, lenient backward-compat normalizer
+   • `opt_ins_as_strings()` / `opt_ins_as_entries()` — accept BOTH string and dict opt-in array elements (the task spec says `list[str|dict]` — both forms in-scope)
+   Sentinel non-blocking findings deferred to later tasks (not actionable from Mac side):
+   • #2 (medium, tests integration) + #4 (medium, requirement_compliance integration) — "no existing settings load path invokes normalize_agent_settings". This is the consequence of overlay-only constraint (we can't see upstream's FileSettingsStore.load() to inject the call). Wiring will land in T-AP2-S2 (migration script) or downstream where the real load path is reachable — T-AP2-S2's task description says "detects pre-Part-2 settings (no mcp_opt_ins), back-fills..." which is exactly the integration point.
+   • #5 (low, contracts) — "normalize doesn't fill when `agent_settings` is absent". Intentional: the field is owned by FileSettingsStore's broader schema, not by us. Filling agent_settings into a settings dict that doesn't have it would invent shape we don't own. Backward-compat is about "pre-Part-2 settings exist and load" — they always have `agent_settings` per Part 1 §13.1 (FileSettingsStore writes it on first call).
+   • #6 (low, scope) — "opt-in object/status helpers beyond S1". Task spec is `list[str|dict]` — `dict` form IS in-scope; status enum from PRD §8.3 (failure handling). Forward-compat helpers don't expand the migration surface — they just give T-AP2-RC2 a clean import point.
+   Test file location `tests/settings/` matches the tracker exit criteria text verbatim. Conftest mirrors the existing `tests/mcp_catalog/conftest.py` pattern (PEP-420 namespace packages, `_V0_ROOT = parents[2]`).
+
 ### iter-006 @ 2026-05-21 11:06 (UTC 2026-05-20 23:06)
 - Task picked: T-AP2-Y3 — Create `catalog/marionette.yaml` (new file). category=C, image=`oh-mcp-marionette:latest`, port-pool 6100-6199, isolation block per PRD §5.
 - Result: success
