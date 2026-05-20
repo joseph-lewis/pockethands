@@ -1609,3 +1609,61 @@ Read the pending question Q-20260520T171428Z. After oracle answers (3-bullet Sc-
 - Commit message: `ralph(iter-062): T-AP-G6-Sd-A + Sd-B + Sd-C inserted per oracle Q-20260520T194100Z-iter61`.
 - Credential discipline: this journal entry uses placeholder credential names only per [2026-05-20 21:08]. No `/tmp/oh-*.sh` scripts written; no WSL ops; no SCP; no rsync; no openhands-app restart; no image build; no Sentinel call. Pure local-repo edit + commit. The pre-existing literals in the unchanged Sd tracker prose (`image=:patches-v10`, the four `/health` probe targets, the `cat /home/claude/joseph-lewis-jwt.txt` token-file reference) are residual per [2026-05-20 21:08] and gate-passable; not silently rewritten.
 - Next iter picks up `T-AP-G6-Sd-A` (now first unchecked at tracker line 83): openhands-app network connect oh-mcp via systemd ExecStartPost. Per oracle: wall-clock ~20-25 min total (unit-file inspection + idempotent backup + ExecStartPost append + daemon-reload + restart + 15s wait + connectivity verifies + Sentinel review). If wall-clock approaches 25 min before Sentinel starts → checkpoint to journal + let next iter resume Sentinel phase (same escape valve as Sc-G/L/N/O2/P).
+
+
+### iter-067 @ 2026-05-21 07:14 (question_raised)
+- Task picked: T-AP-G6-Sd-A (tracker line 83) — openhands-app network connect oh-mcp via systemd ExecStartPost.
+- Result: **question_raised** (NOT implementing — the systemd unit at `~/.config/systemd/user/openhands-app.service` uses `Type=simple` + foreground `docker run --rm` form with **NO `-d` flag**; the Sd-A oracle (`Q-20260520T194100Z-iter61`) explicit escape valve fires: *"if it uses foreground `docker run` (no `-d` flag), ExecStartPost will not fire usefully; escalate as a new pending question (do NOT silently drop `-d` on a unit that doesn't have it)"*).
+- Files changed: `.ralph/questions/pending/Q-20260520T191533Z-iter67-T-AP-G6-Sd-A-no-dash-d-flag.md` (new pending question, severity:blocking; gitignored — oracle picks up via filesystem) + this journal entry. ZERO repo source/code/YAML/Dockerfile/systemd-unit edits this iter. ZERO WSL state mutation (only inspection — `grep -nE`, `cat -n`, `docker inspect`, `docker network ls`, `docker ps`, `systemctl --user is-active`, `docker exec ... which bash`). ZERO container restart, ZERO daemon-reload, ZERO `network connect` invocation.
+- Tests: `true` (no-op per `.ralph/config.json`).
+- Lint: `true` (no-op per `.ralph/config.json`).
+- Sentinel: not_consulted (no code/config/unit change in this iter; pure inspection + escalation per iter-prompt step 10).
+
+#### Inspection results (verbatim, full transcript in `/tmp/oh-g6-sd-a-staging/inspect-output.txt`)
+
+- **UNIT_PATH** = `/home/claude/.config/systemd/user/openhands-app.service` (exists, 69 lines).
+- **EXEC_LINES_VERBATIM** (grep -nE matches, lines 17/18/35/46/66):
+  ```
+  17:Type=simple
+  18:Restart=always
+  35:ExecStartPre=-/usr/bin/docker rm -f openhands-app
+  46:ExecStart=/usr/bin/docker run --rm --name openhands-app \
+  66:ExecStop=/usr/bin/docker stop --time=20 openhands-app
+  ```
+- **ExecStart full multi-line content** (lines 46-64; backslash-continuation form): begins `ExecStart=/usr/bin/docker run --rm --name openhands-app \` then `-e LOG_ALL_EVENTS=true` / `-e SERVE_FRONTEND=true` / `-e SANDBOX_RUNTIME_CONTAINER_IMAGE=ghcr.io/openhands/agent-server:1.19.1-python` / `-e OPENHANDS_AUTH_STRATEGY=${OPENHANDS_AUTH_STRATEGY}` / `-e OPENHANDS_JWT_SECRET=${OPENHANDS_JWT_SECRET}` / `-e OPENHANDS_ALLOWED_GITHUB_LOGINS=${OPENHANDS_ALLOWED_GITHUB_LOGINS}` / `-e GITHUB_OAUTH_CLIENT_ID=${GITHUB_OAUTH_CLIENT_ID}` / `-e GITHUB_OAUTH_CLIENT_SECRET=${GITHUB_OAUTH_CLIENT_SECRET}` / `-e OPENHANDS_PUBLIC_BASE_URL=${OPENHANDS_PUBLIC_BASE_URL}` / `-e OPENHANDS_OAUTH_REDIRECT_ALLOWED_SCHEMES=${OPENHANDS_OAUTH_REDIRECT_ALLOWED_SCHEMES}` / `-v /var/run/docker.sock:/var/run/docker.sock` / `-v ${POCKETHANDS_STATE_DIR}:/.openhands` / `-v /home/claude/mac-repos-mirror/OpenHandApp/pockethands/mcp-catalog:/workspace/pockethands/mcp-catalog:ro` / `-v /home/claude/openhands-mcp:/home/claude/openhands-mcp:rw` / `-v /home/claude/openhands-build-contexts:/home/claude/openhands-build-contexts:rw` / `-p 0.0.0.0:3000:3000` / `--add-host host.docker.internal:host-gateway` / `${POCKETHANDS_IMAGE}`. **HAS_DASH_D=False; HAS_DASH_RM=True** (Python tokenizer over the joined ExecStart).
+- **ALREADY_PATCHED=0** (no existing `ExecStartPost=.*docker network connect oh-mcp` line).
+- **BAK_EXISTS=NO** (`.bak-pre-g6-sd-a` not yet created — iter made no mutations).
+- **CURRENT_NETWORKS** = `bridge ` (single network; openhands-app NOT yet on oh-mcp — confirms iter-061's inspection).
+- **OH_MCP_NETWORK_EXISTS** = `oh-mcp` (catalog reconciler created it; ready for `network connect`).
+- **OH_MCP_CONTAINERS** = 5 (oh-mcp-mempalace, oh-mcp-obsidian, oh-mcp-playwright, oh-mcp-dbmcp, oh-mcp-sentinel — all attached to oh-mcp net).
+- **IS_ACTIVE** = `active`.
+- **BASH_IN_OH** = `/usr/bin/bash` (TCP-connect probes via `/dev/tcp` will work post-attach).
+
+#### Three remediation options surfaced in the question (with my default)
+
+- **Option A (default guess)** — ExecStartPost with bounded retry-loop (`for i in $(seq 1 30); do docker inspect openhands-app >/dev/null 2>&1 && break; sleep 1; done; ...`). Preserves Type=simple + Restart=always + foreground `docker run --rm`. Idempotent. No security-surface multi-field change.
+- **Option B** — switch to `-d` + Type=oneshot + RemainAfterExit=yes. Multi-field unit change; changes Restart=always failure-detection semantics; heavier Sentinel review payload.
+- **Option C** — replace ExecStart with `--network oh-mcp` directly. REJECTED on principle — sacrifices bridge connectivity (host-network egress, host-gateway add-host, `-p 0.0.0.0:3000:3000` publish semantics) for oh-mcp connectivity. Trades one problem for another.
+
+#### Why I didn't fix in place
+
+- **Oracle's explicit escape valve** for the no-`-d` case: "do NOT silently drop `-d` on a unit that doesn't have it; escalate as a new pending question". Adding a wait-loop ExecStartPost (Option A) is a deviation from the oracle's prescribed one-line `ExecStartPost=/bin/sh -c 'docker network inspect ... || /usr/bin/docker network connect ...'` — even though the deviation is small, the oracle explicitly fenced this case for re-authorization.
+- **Multi-field unit changes (Option B) are security-surface changes** to the boot path; iter-prompt step 12 "hard to reverse" gate fires (changing Type=/RemainAfterExit=/`-d` flag would need a careful Sentinel review pass per guardrails line 83); pre-authorization is the right path.
+- Adding `-d` while keeping Type=simple+Restart=always creates a restart-loop bug (with `-d` the `docker run` exits immediately; systemd considers the unit "finished"; Restart=always restarts it; new `docker run` finds name-conflict; ExecStartPre `docker rm -f` fires; new container starts; loop). Cannot silently apply.
+
+#### Step-10 partial-work revert
+
+- N/A: NO source/code/YAML/Dockerfile/systemd-unit edits made this iter. NO `git checkout -- .` needed. Pure inspection + escalation.
+- Pre-iter working tree: clean (no untracked or modified files per `git status --porcelain` at iter start).
+- Post-iter working tree: 1 modified file (`.ralph/journal.md` — this entry). The new question file at `.ralph/questions/pending/Q-20260520T191533Z-iter67-T-AP-G6-Sd-A-no-dash-d-flag.md` is gitignored (`.gitignore:5:.ralph/questions/`) and not tracked.
+
+#### Credential discipline (per [2026-05-20 18:35] / [2026-05-20 18:50] / [2026-05-20 21:08])
+
+- WSL password loaded via `wsl_pw=$(cat ~/.config/openhandapp/wsl_password)` then `SSHPASS="$wsl_pw" sshpass -e ssh ...` (env var form, NOT `-p` cmdline form which leaks into `ps`). Never embedded in inspection script body. `/tmp/oh-g6-sd-a-staging/iter067-inspect.sh` contains ZERO credential literals.
+- This journal entry + the pending question file use placeholder credential names only (`<REDACTED-WSL-PW>` is referenced only as a discipline-pointer; no literal value appears in NEW prose).
+- Pre-commit grep against the known credential-literal-substring patterns + `wsl_password=` env-var-assignment pattern across the lines added by this iter (`.ralph/journal.md` diff) returns 0 matches.
+
+#### Next iter (after oracle answers)
+
+- Oracle authorizes one of {A, B, C}. Next iter picks up the same `T-AP-G6-Sd-A` bullet at tracker line 83 with the authorized ExecStartPost shape (most likely Option A = wait-loop). Implementing iter: backup + ExecStartPost append (per authorized shape) + daemon-reload + restart + 15s wait + connectivity verifies (DNS + 5 TCP probes — ≥3 must succeed) + Sentinel review with FULL VERBATIM unit content inline per [2026-05-19 21:00] lesson + commit. Wall-clock ~20-25 min total per the original oracle estimate; same 25-min escape valve applies if Sentinel review starts late.
+
