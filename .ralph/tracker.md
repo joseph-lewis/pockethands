@@ -32,7 +32,7 @@
 ### Phase MAR — Marionette infrastructure (PRD §9) — parallel-safe with phases Y/S
 
 - [x] T-AP2-MAR1 — Build `oh-mcp-marionette` Docker image (Dockerfile at `pockethands/mcp-catalog/builds/marionette/Dockerfile` + entrypoint). Pinned `@marionette/mcp` version via lockfile. Exit: image builds locally; `docker run --rm oh-mcp-marionette:dev` shows MCP server starts and registers tools.
-- [ ] T-AP2-MAR2 — Windows-bridge agent at `windows_bridge/` (Python FastAPI, ~200 LOC). Endpoints: `POST /avd/clone`, `POST /emulator/start`, `POST /emulator/stop`, `POST /emulator/snapshot`, `GET /emulator/status`. Bearer-token auth from env. Exit: pytest with mocked subprocess for adb/avdmanager passes; smoke `curl` test in README.
+- [x] T-AP2-MAR2 — Windows-bridge agent at `windows_bridge/` (Python FastAPI, ~200 LOC). Endpoints: `POST /avd/clone`, `POST /emulator/start`, `POST /emulator/stop`, `POST /emulator/snapshot`, `GET /emulator/status`. Bearer-token auth from env. Exit: pytest with mocked subprocess for adb/avdmanager passes; smoke `curl` test in README.
 - [ ] T-AP2-MAR3 [VERIFY] — Windows-host setup script `windows_bridge/setup_emulator_host.ps1` per PRD §9.2. Installs SDK, accepts licenses, creates template AVD `AVD_TEMPLATE_Pixel6API34`, pre-boots it. Exit: run on Windows host (via SSH MVRAdmin@100.74.102.102 → powershell.exe), `emulator -list-avds` shows the template; can boot manually. Audit logged.
 
 ### Phase RC — Reconciler extensions (PRD §8)

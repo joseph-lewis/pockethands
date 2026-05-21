@@ -1,0 +1,4 @@
+# Test-only deps.
+-r requirements.txt
+pytest>=9,<10
+httpx==0.28.1
