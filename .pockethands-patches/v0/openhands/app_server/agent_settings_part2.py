@@ -170,3 +170,97 @@ def opt_ins_as_entries(opt_ins: list[Any] | None) -> list[McpOptInEntry]:
         elif isinstance(entry, dict):
             entries.append(McpOptInEntry(**entry))
     return entries
+
+
+# ─── T-AP2-RC2: in-place upgrade + per-name status mutation ──────────────────
+
+DEFAULT_OPT_IN_STATUS: OptInStatus = "active"
+
+
+def upgrade_opt_ins_in_place(opt_ins: list[Any]) -> int:
+    """Canonicalize `mcp_opt_ins` to the T-AP2-RC2 object form, in place.
+
+    For each element of `opt_ins`:
+    - bare string `"name"` → `{"name": "name", "status": "active"}`
+    - dict missing `status` → status filled with `"active"`
+    - dict already in canonical form → left untouched
+    - anything else (None, int, list, invalid dict with no string `name`)
+      → dropped silently, mirroring the lenient policy of the read helpers
+      (`opt_ins_as_strings` / `opt_ins_as_entries`). A single bad entry
+      must not break the surrounding migration pass.
+
+    Returns the count of entries that were upgraded or repaired (string→dict
+    coercion OR missing-status fill OR invalid-entry drop). Callers use the
+    return value to decide whether the surrounding settings file needs to
+    be re-persisted.
+
+    Idempotent: running on an already-canonical array yields zero upgrades
+    and leaves the array bitwise-identical.
+
+    The container list is mutated in place rather than replaced — this
+    matches `normalize_agent_settings`'s in-place mutation contract and
+    keeps any caller-held reference to the list valid (the reconciler
+    does this when it holds a transient `opt_ins = agent["mcp_opt_ins"]`
+    alias across status updates).
+    """
+    if not isinstance(opt_ins, list):
+        return 0
+
+    upgrades = 0
+    write_idx = 0
+    for entry in opt_ins:
+        if isinstance(entry, str):
+            opt_ins[write_idx] = {"name": entry, "status": DEFAULT_OPT_IN_STATUS}
+            write_idx += 1
+            upgrades += 1
+        elif isinstance(entry, dict):
+            name = entry.get("name")
+            if not isinstance(name, str) or not name:
+                # Drop invalid dicts (no name, empty name, non-string name).
+                upgrades += 1
+                continue
+            status = entry.get("status")
+            if status is None or "status" not in entry:
+                entry["status"] = DEFAULT_OPT_IN_STATUS
+                upgrades += 1
+            opt_ins[write_idx] = entry
+            write_idx += 1
+        else:
+            # Drop None, ints, lists, etc.
+            upgrades += 1
+
+    # Truncate to drop the tail elements that survived only as residue after
+    # invalid-entry compaction. del-on-slice mutates in place without
+    # reallocating, preserving aliasing.
+    del opt_ins[write_idx:]
+    return upgrades
+
+
+def set_opt_in_status(
+    opt_ins: list[Any], name: str, status: OptInStatus
+) -> bool:
+    """Set the `status` of the opt-in entry named `name`. Returns True on hit.
+
+    Walks the array, finds the first entry whose name matches (whether the
+    entry is a bare string or already a dict), upgrades it to canonical dict
+    form if necessary, and mutates `status` in place.
+
+    Returns False if no entry with that name is found — callers (the
+    reconciler) treat this as "nothing to update; the user opted out
+    between desired-state build and status write". No exception is raised.
+
+    The new status value is NOT validated here. The caller is expected to
+    pass a string from `OptInStatus`; passing an unknown literal is caught
+    at the next McpOptInEntry validation pass.
+    """
+    if not isinstance(opt_ins, list) or not isinstance(name, str) or not name:
+        return False
+    for idx, entry in enumerate(opt_ins):
+        if isinstance(entry, str):
+            if entry == name:
+                opt_ins[idx] = {"name": name, "status": status}
+                return True
+        elif isinstance(entry, dict) and entry.get("name") == name:
+            entry["status"] = status
+            return True
+    return False
