@@ -6,8 +6,15 @@ PRD references: ``.ralph/prd.md`` §4.2 lines 140-148.
 Endpoints:
 
     GET  /health              liveness — no auth, no user header
-    GET  /sessions            debug listing (X-User-Id ignored)
-    POST /mcp                 JSON-RPC body forwarded to the user's subprocess
+    GET  /sessions            per-user session view, X-User-Id required
+    POST /mcp                 raw JSON-RPC body forwarded to the user's subprocess
+    POST /<tool_name>         mcpo-compatible per-tool route; body is the
+                              tool's arguments object; response is the
+                              unwrapped tool output (matches the live
+                              ``oh-mcp-mempalace`` mcpo surface so OpenHands'
+                              MCP client sees the same wire shape after the
+                              CMD swap mcpo → uvicorn bridge). See
+                              ``MEMPALACE_TOOL_NAMES`` for the route set.
 
 Design summary (per PRD §4.2 + iter-020's stdio-orphan lesson):
 
@@ -70,6 +77,45 @@ _DEFAULT_IDLE_TIMEOUT_SEC = 300        # 5 min — PRD §4.2 line 147
 _DEFAULT_REAP_INTERVAL_SEC = 60        # PRD §4.2 line 147
 _DEFAULT_CALL_RESPONSE_TIMEOUT_SEC = 30
 _DEFAULT_SHUTDOWN_GRACE_SEC = 1.0
+
+
+# Canonical MemPalace tool surface — matches the live ``oh-mcp-mempalace``
+# container's mcpo OpenAPI paths (captured iter-23 via
+# ``curl http://127.0.0.1:8765/openapi.json``). Order kept stable so the
+# generated OpenAPI doc is diff-friendly. When MemPalace adds/removes a tool,
+# update this list (the README documents the procedure).
+MEMPALACE_TOOL_NAMES: tuple[str, ...] = (
+    "mempalace_status",
+    "mempalace_search",
+    "mempalace_sync",
+    "mempalace_list_wings",
+    "mempalace_list_rooms",
+    "mempalace_list_drawers",
+    "mempalace_get_drawer",
+    "mempalace_add_drawer",
+    "mempalace_update_drawer",
+    "mempalace_delete_drawer",
+    "mempalace_check_duplicate",
+    "mempalace_create_tunnel",
+    "mempalace_delete_tunnel",
+    "mempalace_find_tunnels",
+    "mempalace_follow_tunnels",
+    "mempalace_list_tunnels",
+    "mempalace_diary_read",
+    "mempalace_diary_write",
+    "mempalace_get_taxonomy",
+    "mempalace_get_aaak_spec",
+    "mempalace_graph_stats",
+    "mempalace_hook_settings",
+    "mempalace_kg_add",
+    "mempalace_kg_invalidate",
+    "mempalace_kg_query",
+    "mempalace_kg_stats",
+    "mempalace_kg_timeline",
+    "mempalace_memories_filed_away",
+    "mempalace_reconnect",
+    "mempalace_traverse",
+)
 
 
 def _is_safe_user_id(value: object) -> bool:
@@ -680,6 +726,35 @@ def get_session_manager(request: Request) -> SessionManager:
     return request.app.state.session_manager
 
 
+def _unwrap_mcpo_response(rpc_response: dict[str, Any]) -> Any:
+    """Match mcpo's HTTP response shape.
+
+    The MCP server returns ``{"jsonrpc":"2.0","id":N,"result":
+    {"content":[{"type":"text","text":"<JSON>"}],...}}`` for a ``tools/call``.
+    mcpo extracts ``result.content[0].text`` and JSON-parses it before
+    returning — that becomes the HTTP response body. If parsing fails (the
+    tool returned a non-JSON string), the raw text is returned instead so
+    the caller still sees the tool output. Anything unexpected falls back
+    to the full RPC envelope so caller-side debugging stays possible.
+    """
+    if not isinstance(rpc_response, dict):
+        return rpc_response
+    result = rpc_response.get("result")
+    if not isinstance(result, dict):
+        return rpc_response
+    content = result.get("content")
+    if isinstance(content, list) and content:
+        first = content[0]
+        if isinstance(first, dict) and first.get("type") == "text":
+            text = first.get("text")
+            if isinstance(text, str):
+                try:
+                    return json.loads(text)
+                except json.JSONDecodeError:
+                    return text
+    return result
+
+
 def create_app(manager: SessionManager | None = None) -> FastAPI:
     """Build the FastAPI app. ``manager`` lets callers (and tests) pin a
     pre-configured SessionManager; production passes ``None`` and uses the
@@ -737,6 +812,57 @@ def create_app(manager: SessionManager | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         return await mgr.call(user_safe_id, payload)
 
+    # mcpo-compatible per-tool routes (PRD §4.2 wire-shape gap; iter-23 oracle
+    # authorization Q-20260521T154500Z). Each route forwards through the SAME
+    # SessionManager.call() path as /mcp — identical per-user lock domain,
+    # identical orphan-PID handling, identical X-User-Id contract. Only the
+    # outward shape differs: clients POST the tool arguments object directly
+    # and receive the unwrapped tool output (matches the mcpo surface OpenHands'
+    # MCP client expects post-CMD-swap).
+    def make_tool_handler(tool_name: str):
+        async def handler(
+            payload: dict[str, Any] | None = None,
+            user_safe_id: str = Depends(require_user_safe_id),
+            mgr: SessionManager = Depends(get_session_manager),
+        ) -> Any:
+            # Contract: the request body MUST be a JSON object (the tool's
+            # arguments mapping) or absent. A scalar/array body is a client
+            # bug — fail fast with 422 rather than silently invoke the tool
+            # with empty arguments and hide the bug (Sentinel iter-23
+            # medium finding mxrp5mheqtqivrh505wm0tn3).
+            if payload is None:
+                arguments: dict[str, Any] = {}
+            elif isinstance(payload, dict):
+                arguments = payload
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=(
+                        "Request body must be a JSON object "
+                        "(the tool's arguments mapping) or absent."
+                    ),
+                )
+            rpc_envelope = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": tool_name, "arguments": arguments},
+            }
+            rpc_response = await mgr.call(user_safe_id, rpc_envelope)
+            return _unwrap_mcpo_response(rpc_response)
+
+        handler.__name__ = f"tool_{tool_name}"
+        return handler
+
+    for tool_name in MEMPALACE_TOOL_NAMES:
+        app.add_api_route(
+            f"/{tool_name}",
+            make_tool_handler(tool_name),
+            methods=["POST"],
+            name=f"tool_{tool_name}",
+            summary=tool_name.replace("_", " ").title(),
+        )
+
     return app
 
 
@@ -754,4 +880,5 @@ __all__ = [
     "Prober",
     "require_user_safe_id",
     "get_session_manager",
+    "MEMPALACE_TOOL_NAMES",
 ]

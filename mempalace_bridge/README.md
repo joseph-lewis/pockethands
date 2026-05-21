@@ -8,11 +8,12 @@ Reference: `.ralph/prd.md` §4.2 lines 140–148.
 
 ## Endpoints
 
-| Method | Path        | Auth                | Description |
-|--------|-------------|---------------------|-------------|
-| GET    | `/health`   | none                | Liveness probe. |
-| GET    | `/sessions` | `X-User-Id` header  | Per-user session status — returns ONLY the caller's own session(s). |
-| POST   | `/mcp`      | `X-User-Id` header  | Forwards the JSON body to the user's subprocess and returns the JSON-RPC response. |
+| Method | Path                | Auth                | Description |
+|--------|---------------------|---------------------|-------------|
+| GET    | `/health`           | none                | Liveness probe. |
+| GET    | `/sessions`         | `X-User-Id` header  | Per-user session status — returns ONLY the caller's own session(s). |
+| POST   | `/mcp`              | `X-User-Id` header  | Forwards the JSON body to the user's subprocess and returns the JSON-RPC response. |
+| POST   | `/mempalace_<tool>` | `X-User-Id` header  | mcpo-compatible per-tool route. Body is the tool's `arguments` object; response is the unwrapped tool output (matches `oh-mcp-mempalace`'s mcpo surface so OpenHands' MCP client sees the same wire shape after the CMD swap). 30 routes total — see `MEMPALACE_TOOL_NAMES` in `main.py` for the canonical list. |
 
 `X-User-Id` is validated against the **T-AP-E5** safe-id rule — must match
 `^[A-Za-z0-9][A-Za-z0-9-]{0,31}$`, must not be `.`, `..`, empty, or contain
@@ -51,17 +52,42 @@ user-id header:
 MEMPALACE_BRIDGE_PALACE_ROOT=/data/mempalace \
   uvicorn mempalace_bridge.main:app --host 127.0.0.1 --port 8765
 
-# Terminal B — single tool call
+# Terminal B — raw JSON-RPC call (internal/debug surface)
 curl -s -X POST http://127.0.0.1:8765/mcp \
   -H 'Content-Type: application/json' \
   -H 'X-User-Id: joseph-lewis' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call",
        "params":{"name":"mempalace_status","arguments":{}}}'
+
+# Terminal B — mcpo-compatible per-tool route (the path OpenHands' MCP
+# client uses; matches the old single-tenant mcpo wire shape)
+curl -s -X POST http://127.0.0.1:8765/mempalace_status \
+  -H 'Content-Type: application/json' \
+  -H 'X-User-Id: joseph-lewis' \
+  -d '{}'
 ```
 
-A real `mempalace_status` reply comes back as the response body. Calling
-again immediately reuses the same subprocess (warm); calling again after
-5 min triggers a respawn.
+A real `mempalace_status` reply comes back as the response body. The
+`/mempalace_*` form returns the tool output unwrapped (matches mcpo
+exactly: `{"total_drawers": 0, "wings": {}, "rooms": {}, ...}`); the
+`/mcp` form returns the full JSON-RPC envelope. Calling again immediately
+reuses the same subprocess (warm); calling again after 5 min triggers a
+respawn.
+
+### Updating the tool list
+
+The per-tool routes are hardcoded from `MEMPALACE_TOOL_NAMES` in
+`main.py`. When MemPalace adds or removes a tool:
+
+```bash
+# Capture the new canonical list from the live container.
+curl -s http://oh-mcp-mempalace:8765/openapi.json \
+  | jq -r '.paths | keys[]'
+```
+
+Update the tuple in `main.py` to match. The
+`test_canonical_tool_count_is_thirty` test fails when the count drifts,
+forcing the update to be deliberate (not a silent regression).
 
 ## Restart behaviour — the iter-020 lesson
 
@@ -93,3 +119,11 @@ clock — no real subprocess spawns, no real filesystem prober. Coverage:
   same-user serialisation, different-users parallelism, injectable timeout,
   corrupt/missing `.sessions.json` handled cleanly, tampered-PID defense
   via cmdline whitelist.
+- T-AP2-RC3a-bridge-openapi (iter-23): parametrized 200-OK + tools/call
+  forwarding for all 30 per-tool routes; 401 on missing `X-User-Id`; 400
+  on adversarial safe-id; two-user palace-db routing isolation; mcpo
+  wrapper-shape parity (extract `result.content[0].text` → JSON parse);
+  raw-text fallback when inner is not JSON; `/openapi.json` enumerates
+  every route + preserves legacy `/health`, `/sessions`, `/mcp`; per-user
+  lock domain shared with `/mcp` (warm subprocess reused across both
+  route shapes).

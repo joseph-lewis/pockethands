@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from mempalace_bridge import main as mb
 from mempalace_bridge.main import (
+    MEMPALACE_TOOL_NAMES,
     SessionManager,
     create_app,
     get_session_manager,
@@ -830,3 +831,348 @@ def test_reaper_pass_failure_logged_loop_continues(tmp_path, caplog):
         ), "reaper-pass failure must be logged"
 
     asyncio.run(go())
+
+
+# ---------------------------------------------------------------------------
+# T-AP2-RC3a-bridge-openapi — mcpo-compatible per-tool routes
+# (oracle Q-20260521T154500Z, iter-23). Each route accepts ``POST /<tool>``
+# with the tool's arguments object as the JSON body and ``X-User-Id`` header,
+# wraps it in a JSON-RPC ``tools/call`` envelope, forwards through the
+# existing SessionManager.call() path, and unwraps the MCP response's
+# ``result.content[0].text`` into a JSON object (the mcpo wire shape).
+# ---------------------------------------------------------------------------
+
+
+def _mcp_text_reply(payload: dict[str, Any]) -> dict[str, Any]:
+    """Build a real MCP-formatted tools/call response wrapping ``payload``
+    as the text content (matches what ``mempalace.mcp_server`` writes —
+    confirmed by direct stdio probe iter-23)."""
+    return {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+            "content": [
+                {"type": "text", "text": json.dumps(payload)},
+            ],
+        },
+    }
+
+
+def test_canonical_tool_count_is_thirty():
+    """Hardcoded route table mirrors the live mcpo container surface
+    (captured iter-23). 30 tools — if MemPalace adds/removes one, this
+    test fails and a deliberate update is required."""
+    assert len(MEMPALACE_TOOL_NAMES) == 30
+    assert "mempalace_status" in MEMPALACE_TOOL_NAMES
+    assert "mempalace_search" in MEMPALACE_TOOL_NAMES
+    assert "mempalace_sync" in MEMPALACE_TOOL_NAMES
+    # No duplicates.
+    assert len(set(MEMPALACE_TOOL_NAMES)) == len(MEMPALACE_TOOL_NAMES)
+
+
+@pytest.mark.parametrize("tool_name", MEMPALACE_TOOL_NAMES)
+def test_per_tool_route_exists_and_forwards_tools_call(tmp_path, tool_name):
+    """(a) Every tool route exists and returns 200 with valid body. Forwards
+    a ``tools/call`` envelope through SessionManager.call() and unwraps the
+    MCP response into mcpo's shape."""
+    mgr, spawner, _, _ = make_manager(tmp_path)
+    expected = {"tool": tool_name, "echo": "ok"}
+    spawner.on_spawn = lambda p: p.queue_response(_mcp_text_reply(expected))
+
+    app = create_app(manager=mgr)
+    with TestClient(app) as client:
+        r = client.post(
+            f"/{tool_name}",
+            headers={"X-User-Id": "joseph-lewis"},
+            json={"arg": "value"},
+        )
+
+    assert r.status_code == 200, r.text
+    assert r.json() == expected
+
+    # Verify the bridge actually sent a tools/call envelope with the right
+    # tool name and the request body forwarded as ``arguments``.
+    proc = spawner.last_process
+    assert proc is not None and len(proc.writes) == 1
+    sent = json.loads(proc.writes[0].decode())
+    assert sent["method"] == "tools/call"
+    assert sent["params"]["name"] == tool_name
+    assert sent["params"]["arguments"] == {"arg": "value"}
+    assert sent["jsonrpc"] == "2.0"
+
+
+@pytest.mark.parametrize("tool_name", MEMPALACE_TOOL_NAMES)
+def test_per_tool_route_missing_x_user_id_returns_401(tmp_path, tool_name):
+    """(b) Every per-tool route requires X-User-Id — same contract as /mcp."""
+    mgr, spawner, _, _ = make_manager(tmp_path)
+    app = create_app(manager=mgr)
+    with TestClient(app) as client:
+        r = client.post(f"/{tool_name}", json={})
+    assert r.status_code == 401
+    assert spawner.spawn_calls == []  # No spawn before identity check.
+
+
+@pytest.mark.parametrize("bad", [
+    ".", "..", "../escape", "/abs-path", "back\\slash",
+    "x" * 33, "-leading-dash", "has space", "with.dot",
+])
+def test_per_tool_route_adversarial_user_safe_id_returns_400(tmp_path, bad):
+    """(c) Adversarial user_safe_id values rejected with 400 on every tool
+    route, exercised on a representative subset of the 30 tools (status +
+    search + sync) to keep the parametrized blast small without losing
+    cross-route coverage. The validator itself is route-agnostic; the per-tool
+    handlers share one Depends, so this also implicitly covers all routes."""
+    mgr, spawner, _, _ = make_manager(tmp_path)
+    app = create_app(manager=mgr)
+    sample_routes = ["mempalace_status", "mempalace_search", "mempalace_sync"]
+    with TestClient(app) as client:
+        for tool in sample_routes:
+            r = client.post(
+                f"/{tool}",
+                headers={"X-User-Id": bad},
+                json={},
+            )
+            assert r.status_code == 400, (
+                f"{tool!r} should have rejected user-id {bad!r}"
+            )
+    assert spawner.spawn_calls == []
+
+
+def test_two_users_routed_to_different_palace_dbs(tmp_path):
+    """(d) POST /mempalace_status from joseph-lewis and brother spawns two
+    subprocesses pointed at two different palace.db files. Proves
+    per-user routing actually keeps state isolated — the whole point of
+    PRD §4.2."""
+    mgr, spawner, _, _ = make_manager(tmp_path)
+    app = create_app(manager=mgr)
+
+    def hook(proc: FakeProcess) -> None:
+        proc.queue_response(_mcp_text_reply({"user": proc.user_safe_id}))
+    spawner.on_spawn = hook
+
+    with TestClient(app) as client:
+        r_a = client.post(
+            "/mempalace_status",
+            headers={"X-User-Id": "joseph-lewis"},
+            json={},
+        )
+        r_b = client.post(
+            "/mempalace_status",
+            headers={"X-User-Id": "brother"},
+            json={},
+        )
+
+    assert r_a.status_code == 200
+    assert r_b.status_code == 200
+    assert r_a.json() == {"user": "joseph-lewis"}
+    assert r_b.json() == {"user": "brother"}
+
+    # Two distinct palace paths spawned.
+    palace_paths = {p for _, p in spawner.spawn_calls}
+    assert palace_paths == {
+        tmp_path / "joseph-lewis" / "palace.db",
+        tmp_path / "brother" / "palace.db",
+    }
+
+
+def test_mcpo_wrapper_shape_unwrapped_to_parsed_object(tmp_path):
+    """(e) Live mcpo extracts ``result.content[0].text`` and JSON-parses it
+    before returning. The bridge MUST match this byte-for-byte or OpenHands'
+    MCP client breaks after the CMD swap. Direct probe iter-23 confirmed the
+    inner text is a JSON-encoded tool reply (e.g. mempalace_status returns
+    ``{"total_drawers": 0, "wings": {}, "rooms": {}, ...}``)."""
+    mgr, spawner, _, _ = make_manager(tmp_path)
+    app = create_app(manager=mgr)
+
+    # Realistic mempalace_status reply shape.
+    tool_output = {
+        "total_drawers": 0,
+        "wings": {},
+        "rooms": {},
+        "protocol": "IMPORTANT — MemPalace Memory Protocol",
+    }
+    spawner.on_spawn = lambda p: p.queue_response(_mcp_text_reply(tool_output))
+
+    with TestClient(app) as client:
+        r = client.post(
+            "/mempalace_status",
+            headers={"X-User-Id": "joseph-lewis"},
+            json={},
+        )
+
+    assert r.status_code == 200
+    # Unwrapped — NOT the JSON-RPC envelope, NOT the content array.
+    assert r.json() == tool_output
+    assert "jsonrpc" not in r.json()
+    assert "content" not in r.json()
+
+
+def test_unwrap_falls_back_to_text_when_inner_is_not_json(tmp_path):
+    """Defensive: if the tool returns a non-JSON string (an MCP server choice
+    — e.g. error messages), surface the raw text so callers still see the
+    output instead of an empty body."""
+    mgr, spawner, _, _ = make_manager(tmp_path)
+    app = create_app(manager=mgr)
+
+    raw_text_reply = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+            "content": [{"type": "text", "text": "not-json-just-a-string"}],
+        },
+    }
+    spawner.on_spawn = lambda p: p.queue_response(raw_text_reply)
+
+    with TestClient(app) as client:
+        r = client.post(
+            "/mempalace_status",
+            headers={"X-User-Id": "joseph-lewis"},
+            json={},
+        )
+
+    assert r.status_code == 200
+    assert r.json() == "not-json-just-a-string"
+
+
+def test_per_tool_route_empty_body_still_forwards_empty_arguments(tmp_path):
+    """Smoke: ``POST /mempalace_status`` with body ``{}`` works (the live
+    mcpo surface accepts ``-d '{}'`` for parameter-less tools). Verified
+    that the forwarded ``arguments`` is an empty object."""
+    mgr, spawner, _, _ = make_manager(tmp_path)
+    app = create_app(manager=mgr)
+    spawner.on_spawn = lambda p: p.queue_response(_mcp_text_reply({"ok": True}))
+
+    with TestClient(app) as client:
+        r = client.post(
+            "/mempalace_status",
+            headers={"X-User-Id": "joseph-lewis"},
+            json={},
+        )
+
+    assert r.status_code == 200
+    sent = json.loads(spawner.last_process.writes[0].decode())
+    assert sent["params"]["arguments"] == {}
+
+
+def test_per_tool_route_absent_body_forwards_empty_arguments(tmp_path):
+    """No request body at all → handler receives ``payload=None`` → forwards
+    ``arguments={}``. Distinct from the ``json={}`` case (which explicitly
+    sends an empty object). This exercises the None branch of the new
+    422-defence in the handler."""
+    mgr, spawner, _, _ = make_manager(tmp_path)
+    app = create_app(manager=mgr)
+    spawner.on_spawn = lambda p: p.queue_response(_mcp_text_reply({"ok": True}))
+
+    with TestClient(app) as client:
+        # No json= kwarg AND no content header → truly empty body.
+        r = client.post(
+            "/mempalace_status",
+            headers={"X-User-Id": "joseph-lewis"},
+        )
+
+    assert r.status_code == 200
+    sent = json.loads(spawner.last_process.writes[0].decode())
+    assert sent["params"]["arguments"] == {}
+
+
+@pytest.mark.parametrize("bad_body", [
+    [1, 2, 3],          # JSON array
+    "just-a-string",    # JSON string
+    42,                 # JSON number
+    True,               # JSON boolean
+])
+def test_per_tool_route_rejects_non_object_bodies_with_422(tmp_path, bad_body):
+    """Sentinel iter-23 medium finding mxrp5mheqtqivrh505wm0tn3: a
+    non-object JSON body is a client bug — fail fast with 422 rather than
+    silently invoking the tool with empty arguments."""
+    mgr, spawner, _, _ = make_manager(tmp_path)
+    app = create_app(manager=mgr)
+    spawner.on_spawn = lambda p: p.queue_response(_mcp_text_reply({"ok": True}))
+
+    with TestClient(app) as client:
+        r = client.post(
+            "/mempalace_status",
+            headers={"X-User-Id": "joseph-lewis"},
+            json=bad_body,
+        )
+
+    assert r.status_code == 422, r.text
+    # No spawn — request rejected before forwarding.
+    assert spawner.spawn_calls == []
+
+
+def test_openapi_json_enumerates_all_tool_routes(tmp_path):
+    """(f) FastAPI auto-generates ``/openapi.json``; the doc must list every
+    per-tool route AND preserve the legacy routes (``/health``, ``/sessions``,
+    ``/mcp``). Diff-friendly for downstream MCP-client introspection."""
+    mgr, _, _, _ = make_manager(tmp_path)
+    app = create_app(manager=mgr)
+    with TestClient(app) as client:
+        r = client.get("/openapi.json")
+    assert r.status_code == 200
+    doc = r.json()
+    # Exit-criterion (f) calls for a 3.1.0 doc explicitly. FastAPI's default
+    # emits 3.1.0; pin so any version drift is caught (Sentinel iter-23 low
+    # finding kxgozd2m8fp76fyjm26vrd8g).
+    assert doc["openapi"] == "3.1.0"
+    paths = doc["paths"]
+    # All 30 tool routes present.
+    for tool_name in MEMPALACE_TOOL_NAMES:
+        route = f"/{tool_name}"
+        assert route in paths, f"missing route {route}"
+        assert "post" in paths[route], f"{route} must support POST"
+    # Legacy routes preserved (add-only change).
+    assert "/health" in paths
+    assert "/sessions" in paths
+    assert "/mcp" in paths
+
+
+def test_per_tool_route_uses_same_per_user_lock_as_mcp(tmp_path):
+    """Two same-user calls — one via /mcp, one via /mempalace_status — must
+    share the SAME per-user lock and the SAME warm subprocess. Verified by
+    making both calls inside one TestClient context (one lifespan, so the
+    subprocess survives between them) and asserting only one spawn happened
+    with both writes ordered."""
+    mgr, spawner, _, _ = make_manager(tmp_path)
+    app = create_app(manager=mgr)
+
+    responses = [
+        _mcp_text_reply({"order": 1, "tag": "raw-mcp"}),
+        _mcp_text_reply({"order": 2, "tag": "per-tool"}),
+    ]
+
+    def hook(p: FakeProcess) -> None:
+        for resp in responses:
+            p.queue_response(resp)
+    spawner.on_spawn = hook
+
+    with TestClient(app) as client:
+        r1 = client.post(
+            "/mcp",
+            headers={"X-User-Id": "joseph-lewis"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {
+                    "name": "mempalace_status",
+                    "arguments": {"tag": "raw-mcp"},
+                },
+            },
+        )
+        r2 = client.post(
+            "/mempalace_status",
+            headers={"X-User-Id": "joseph-lewis"},
+            json={"tag": "per-tool"},
+        )
+
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    # Warm reuse: one spawn for both calls.
+    assert len(spawner.spawn_calls) == 1
+    proc = spawner.last_process
+    sent_tags = [
+        json.loads(w.decode())["params"]["arguments"]["tag"]
+        for w in proc.writes
+    ]
+    assert sent_tags == ["raw-mcp", "per-tool"]
