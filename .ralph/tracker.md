@@ -50,7 +50,7 @@
 
 ### Phase MAR (cont.) — lifecycle + capacity
 
-- [ ] T-AP2-MAR4 — Hibernation loop in reconciler: idle detection (last-MCP-call timestamp per container), snapshot+stop after 10 min, wake-on-call via reverse proxy. Exit: integration test with fake clock advances time, asserts hibernation; second call wakes and serves.
+- [x] T-AP2-MAR4 — Hibernation loop in reconciler: idle detection (last-MCP-call timestamp per container), snapshot+stop after 10 min, wake-on-call via reverse proxy. Exit: integration test with fake clock advances time, asserts hibernation; second call wakes and serves.
 - [ ] T-AP2-MAR5 — Capacity enforcement: reconciler refuses Marionette opt-in past 3 concurrent emulators. UI shows queue position. Auto-grant when slot opens (per PRD §13.3 default). Exit: synthetic 4-user opt-in scenario; 4th sees `queued` status; freeing a slot promotes to `active`.
 
 ### Phase API — HTTP endpoints (PRD §6.3)
