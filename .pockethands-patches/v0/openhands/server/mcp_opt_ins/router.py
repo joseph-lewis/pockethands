@@ -1,10 +1,11 @@
-"""FastAPI router for per-user MCP opt-ins (T-AP2-API1, PRD §6.3).
+"""FastAPI router for per-user MCP opt-ins (T-AP2-API1 / API2, PRD §6.3 / §6.5).
 
-T-AP2-API1 ships ONE endpoint:
+Two endpoints:
 
-    POST /api/users/me/mcp_opt_ins/{name}   — toggle an MCP ON for the caller
+    POST   /api/users/me/mcp_opt_ins/{name}   — toggle an MCP ON  (T-AP2-API1)
+    DELETE /api/users/me/mcp_opt_ins/{name}   — toggle an MCP OFF (T-AP2-API2)
 
-The server-side flow mirrors PRD §6.3 steps 1–4:
+The opt-IN flow mirrors PRD §6.3 steps 1–4:
 
   1. Validate the caller has < 10 concurrent opt-ins (rate limit).
   2. Append `{"name": name, "status": "provisioning"}` to
@@ -15,8 +16,22 @@ The server-side flow mirrors PRD §6.3 steps 1–4:
   4. Enqueue a `provision_per_user_resource` job for the catalog reconciler
      (`opt_in_queue.enqueue_job`).
 
-Steps 5–7 (reconciler provisioning, websocket success event) belong to the
-reconciler / websocket layers, not this handler.
+The opt-OUT flow mirrors PRD §6.5 step 2:
+
+  1. Drop the MCP from `agent_settings.mcp_opt_ins` AND from
+     `agent_settings.mcp_config.servers` (the agent stops being able to call
+     it the moment its settings file is re-read).
+  2. Stamp `opted_out_at` on the open `mcp_opt_in_history` entry — this anchors
+     the 7-day restore window (T-AP2-API5).
+  3. Enqueue an `archive_per_user_resource` job for the catalog reconciler. The
+     handler reports the catalog's `isolation.cleanup_on_optout.strategy`
+     (`archive_then_delete` / `hard_delete_immediate` / `sentinel_soft_delete`)
+     so the caller knows which cleanup the reconciler will run; the reconciler
+     itself re-reads the catalog and acts on that strategy (PRD §6.5 step 3).
+
+Steps 5–7 of §6.3 / steps 3–5 of §6.5 (reconciler provisioning / archival,
+websocket status event) belong to the reconciler / websocket layers, not this
+handler.
 
 Concurrency (PRD §8.4): the whole read-modify-write-enqueue runs under a
 per-user `fcntl.flock` on `/data/openhands/.locks/<user_safe_id>.lock`, taken
@@ -25,7 +40,8 @@ so a user double-tapping the toggle cannot race their own settings file.
 
 Idempotency: opting into an MCP the caller has already opted into is a no-op
 that returns `already_opted_in: true` — no settings mutation, no second
-reconciler job.
+reconciler job. Symmetrically, opting OUT of an MCP the caller is not opted
+into returns `already_opted_out: true` — no settings mutation, no archive job.
 
 Security: `{name}` is validated against `NAME_RE` AND must resolve to a real
 catalog entry (404 otherwise). The caller's identity is sanitised to a
@@ -56,7 +72,11 @@ from openhands.app_server.agent_settings_part2 import (
     upgrade_opt_ins_in_place,
 )
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
-from openhands.server.mcp_catalog.opt_in_queue import JOB_PROVISION, enqueue_job
+from openhands.server.mcp_catalog.opt_in_queue import (
+    JOB_ARCHIVE,
+    JOB_PROVISION,
+    enqueue_job,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -239,6 +259,26 @@ def _server_entry(
     return {'url': url, 'headers': headers}
 
 
+def _cleanup_strategy(catalog_entry: dict[str, Any]) -> str | None:
+    """Return `isolation.cleanup_on_optout.strategy` from a catalog entry.
+
+    One of `archive_then_delete` / `hard_delete_immediate` /
+    `sentinel_soft_delete` (PRD §5). None when the catalog entry declares no
+    `cleanup_on_optout` block (e.g. a category-D stateless MCP) — the
+    reconciler then treats opt-out as a settings-only change with no per-user
+    resource to reclaim. Reported in the opt-out response so the caller (and
+    its tests) can confirm which cleanup the reconciler will run.
+    """
+    isolation = catalog_entry.get('isolation')
+    if isinstance(isolation, dict):
+        cleanup = isolation.get('cleanup_on_optout')
+        if isinstance(cleanup, dict):
+            strategy = cleanup.get('strategy')
+            if isinstance(strategy, str):
+                return strategy
+    return None
+
+
 # ─── Settings read ────────────────────────────────────────────────────────────
 
 
@@ -375,7 +415,108 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-# ─── Endpoint ─────────────────────────────────────────────────────────────────
+# ─── The blocking opt-out body (runs in a worker thread) ──────────────────────
+
+
+def _close_history_entry(history: list[Any], name: str) -> None:
+    """Stamp `opted_out_at` on the open `mcp_opt_in_history` entry for `name`.
+
+    PRD §7.2: each toggle OFF sets `opted_out_at`. Walks newest-first and
+    closes the first entry for this MCP that has no `opted_out_at` yet — that
+    is the row the matching toggle ON created. If no open entry exists (e.g. a
+    legacy opt-in that predates history tracking, or a manually-edited file), a
+    synthetic already-closed entry is appended so the 7-day restore window
+    (T-AP2-API5) still has an `opted_out_at` to anchor on.
+    """
+    now = _utc_now()
+    for entry in reversed(history):
+        if (
+            isinstance(entry, dict)
+            and entry.get('name') == name
+            and entry.get('opted_out_at') is None
+        ):
+            entry['opted_out_at'] = now
+            return
+    history.append({'name': name, 'opted_in_at': now, 'opted_out_at': now})
+
+
+def _do_opt_out(
+    user_safe_id: str, name: str, catalog_entry: dict[str, Any]
+) -> dict[str, Any]:
+    """Read-modify-write the settings file + enqueue the archive job (PRD §6.5).
+
+    Synchronous + filesystem-heavy + flock-blocking — the endpoint offloads it
+    to a thread so the asyncio event loop stays responsive. The whole
+    read-modify-write-enqueue runs under the same per-user `flock` as opt-in,
+    so a user double-tapping ON then OFF cannot race their own settings file.
+    """
+    settings_path = _settings_dir() / f'{user_safe_id}.json'
+    strategy = _cleanup_strategy(catalog_entry)
+
+    with _user_lock(user_safe_id):
+        settings = _read_settings(settings_path)
+        normalize_agent_settings(settings)
+
+        agent = settings.get('agent_settings')
+        if not isinstance(agent, dict):
+            raise HTTPException(409, 'settings file has no agent_settings block')
+
+        opt_ins: list[Any] = agent['mcp_opt_ins']  # normalize_agent_settings → list
+        current = opt_ins_as_strings(opt_ins)
+
+        # Idempotent: not opted in → no mutation, no archive job.
+        if name not in current:
+            logger.info(
+                'mcp_opt_ins: user=%s not opted into mcp=%s — opt-out no-op',
+                user_safe_id, name,
+            )
+            return {
+                'name': name,
+                'status': 'off',
+                'already_opted_out': True,
+                'opt_ins': current,
+                'job_id': None,
+                'cleanup_strategy': strategy,
+            }
+
+        # PRD §6.5 step 2 — drop the entry from mcp_opt_ins (canonicalize the
+        # surviving entries to object form first, mirroring opt-in's upgrade).
+        upgrade_opt_ins_in_place(opt_ins)
+        opt_ins[:] = [
+            entry for entry in opt_ins
+            if not (isinstance(entry, dict) and entry.get('name') == name)
+        ]
+
+        # PRD §6.5 step 2 — drop the agent-facing server entry.
+        mcp_config = agent.get('mcp_config')
+        if isinstance(mcp_config, dict):
+            servers = mcp_config.get('servers')
+            if isinstance(servers, dict):
+                servers.pop(name, None)
+
+        # PRD §7.2 — close the open history entry for the restore window.
+        _close_history_entry(agent['mcp_opt_in_history'], name)
+
+        _atomic_write_settings(settings_path, settings)
+
+        # PRD §6.5 step 2 — enqueue the archive job (still under the lock).
+        job = enqueue_job(JOB_ARCHIVE, user_safe_id, name)
+
+    logger.info(
+        'mcp_opt_ins: user=%s opted out of mcp=%s strategy=%s job=%s',
+        user_safe_id, name, strategy, job['id'],
+    )
+    return {
+        'name': name,
+        'status': 'off',
+        'already_opted_out': False,
+        'opt_ins': opt_ins_as_strings(opt_ins),
+        'job_id': job['id'],
+        'cleanup_strategy': strategy,
+    }
+
+
+# ─── Endpoints ────────────────────────────────────────────────────────────────
 
 
 @opt_ins_router.post('/{name}')
@@ -397,3 +538,24 @@ async def opt_in(name: str, request: Request) -> dict[str, Any]:
 
     # _do_opt_in is filesystem-heavy + flock-blocking — keep it off the loop.
     return await asyncio.to_thread(_do_opt_in, user_safe_id, name, catalog_entry)
+
+
+@opt_ins_router.delete('/{name}')
+async def opt_out(name: str, request: Request) -> dict[str, Any]:
+    """Toggle the MCP `name` OFF for the authenticated caller (PRD §6.5)."""
+    user_id = await _require_user_id(request)
+    user_safe_id = _sanitize_user_safe_id(user_id)
+    if user_safe_id is None:
+        raise HTTPException(400, 'caller identity cannot be made path-safe')
+
+    if not NAME_RE.match(name):
+        raise HTTPException(400, 'bad MCP name')
+
+    catalog_entry = await asyncio.to_thread(
+        _load_catalog_entry, _catalog_dir(), name
+    )
+    if catalog_entry is None:
+        raise HTTPException(404, f'unknown MCP {name!r}')
+
+    # _do_opt_out is filesystem-heavy + flock-blocking — keep it off the loop.
+    return await asyncio.to_thread(_do_opt_out, user_safe_id, name, catalog_entry)
