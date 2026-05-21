@@ -129,3 +129,13 @@
 - Files changed: pockethands/mcp-catalog/marionette.yml (new, 32 LOC including comments), .ralph/tracker.md (Y3 box flip)
 - Commit: pending
 - Notes: per_user_resource.type = `emulator_avd` (marionette-specific enum from PRD §5 schema; template `AVD_${user_safe_id}_Pixel6API34` verbatim from PRD §4.6). port_allocation.range [6100,6199] disjoint from playwright [6000,6099] and dbmcp [5000,5999]. cleanup_on_optout = hard_delete_immediate (PRD §4.6 — ephemeral, no 7-day archive). resource_limits.max_concurrent_users = 3 (PRD §4.6 — emulators are RAM-heavy). extra_hosts: host.docker.internal:host-gateway so the container can reach Windows-host adb:5037 + windows-bridge:8765 (PRD §9.4 + §9.3). Phase Y now complete (Y1+Y2+Y3 all GREEN); iter-7 enters Phase S — first unchecked is T-AP2-S1.
+
+### iter-011 @ 2026-05-21 12:55 (UTC 2026-05-21 00:55)
+- Task picked: T-AP2-S4 [VERIFY] — Migrate joseph-lewis's MemPalace DB.
+- Result: question_raised
+- Tests: skipped (no code path reached gates)
+- Lint: skipped
+- Sentinel: skipped (no code change to review; oracle question raised first)
+- Files changed: .ralph/questions/pending/Q-20260521T005458Z-iter11-T-AP2-S4-bridge-dep.md (new), .ralph/journal.md (this entry)
+- Commit: pending (question + journal only)
+- Notes: Second attempt at S4. Iter-010 already tried the S3-pattern (settings + symlink prep — both ON DISK on WSL today) and Sentinel returned verdict=fail (runId nanmmupb9zfu9kd1ze6n7chq, HIGH t68xb0zfeczs7oq5c9v6q658) calling out the structural gap: live `oh-mcp-mempalace` container mounts an EMPTY docker volume `oh-mcp-mempalace-mempalace-data` (chroma embeddings=0) while joseph's REAL palace lives at host path `/home/claude/openhands-mcp/mempalace-data` (chroma embeddings=2199, 1.5 GB, populated by `mempalace-mine.timer`). The "update bridge's per-user routing config" subclause of S4 depends on a per-user routing bridge that PRD itself commissions only in T-AP2-RC3a (Phase RC, AFTER Phase S). Iter-010 also failed to write its lesson + journal entry (truncated cleanup). Question Q-20260521T005458Z asks the oracle whether to (1) re-do iter-010's settings-only approach + accept HIGH-as-non-blocking, (2) reorder tracker to defer S4 until after RC3a, (3) move the bridge work into this iter (scope creep), or (4) `mv` data into the named volume + restart container. Default guess: option 2 (defer). Sentinel HIGH finding count toward consecutive_failures is the gating concern.
