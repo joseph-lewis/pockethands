@@ -1,0 +1,6 @@
+# mempalace_bridge runtime deps. Install inside the oh-mcp-mempalace container:
+#   python -m pip install -r requirements.txt
+# Dev deps (pytest, httpx) live in requirements-dev.txt.
+fastapi==0.136.1
+pydantic==2.13.4
+uvicorn[standard]>=0.30,<1.0
