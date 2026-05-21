@@ -17,6 +17,18 @@
 - Notes: <one line, optional>
 ```
 
+### iter-051 @ 2026-05-22 01:05 (UTC 2026-05-21 13:05)
+- Task picked: T-AP2-API3 — `POST /api/users/me/mcp_opt_ins/dbmcp/projects` — add a DBMCP project (multi-step form). Validates creds by test-connecting from a transient container BEFORE persisting secrets. Exit: happy-path + bad-password unit tests; secrets file mode 0600 asserted.
+- Result: success
+- Tests: pass (`.venv-ralph/bin/pytest tests/mcp_opt_ins/` = 48 GREEN — 33 prior + 15 new for API3; wider regression `tests/mcp_opt_ins/ tests/mcp_catalog/ tests/settings/` = 366 GREEN, no drift)
+- Lint: pass (no-op `true` per .ralph/config.json)
+- Sentinel: pass (runId nxrtuvmf1qgex23iers6kgtq, mode=thorough, verdict=pass, overallConfidence=1.0, 0 findings)
+- Files changed: .pockethands-patches/v0/openhands/server/mcp_opt_ins/router.py (+431 — T-AP2-API3 endpoint added to existing opt_ins_router), .pockethands-patches/v0/tests/mcp_opt_ins/test_dbmcp_projects_router.py (NEW, 405 LOC, 15 tests), .ralph/tracker.md (API3 box flip), .ralph/journal.md (this entry)
+- Commit: pending
+- Notes: First unchecked tracker task is T-AP2-S5, but it stays DEFERRED per the two 2026-05-21 oracle guardrail blocks (S5 needs a `T-AP2-RC3a-sentinel-proxy` task that has not been authorized/created) — skipped, picked next unchecked = API3.
+   New endpoint added to the existing `opt_ins_router` (no app.py change — same mount as API1/API2). Flow: derive path-safe `project_safe_id` from the friendly name; reject control chars; pre-check (settings 404 / dbmcp opted-in 409 / duplicate 409 / 10-project ceiling 429) WITHOUT the lock to fail fast before the slow probe; test-connect via a transient `docker run --rm` pyodbc probe BEFORE any credential touches disk (400 on failure, nothing persisted); under the per-user `flock` re-check (TOCTOU) then write `.env` secrets file mode 0600 FIRST (RC3b SKIP_MISSING_SECRETS_FILE if absent), record the project in `mcp_resources.dbmcp.projects`, atomic-write settings, enqueue a `provision_per_user_resource` job; orphaned `.env` rolled back if the settings write throws.
+   Deliberate scoping decisions (default-guess per prompt step 12, reversible, noted not question-raised): (1) endpoint does NOT write an `mcp_config.servers` entry — the agent-facing URL needs the dynamic 5000-5999 host port the reconciler allocates at container-create, which belongs to the provisioning layer, not API3; exit criterion does not require it. (2) project dict `name` field stores the safe id (RC3b's desired-state builder feeds `proj['name']` straight into its SAFE_ID_RE validator); friendly label kept as `friendly_name`. (3) `.env` holds `DBMCP_TARGETS=<ODBC DSN>` per catalog `env_passthrough`; all DSN values brace-escaped. (4) container name mirrors RC3b's injective `oh-mcp-dbmcp-${user}_${project}` (underscore boundary) as a documented local literal — no reconciler import. (5) reconciler job keyed on the `dbmcp` MCP (queue schema is fixed `(job,user,mcp)`; RC3b re-reads all projects from settings).
+
 ### iter-042 @ 2026-05-21 22:35 (UTC 2026-05-21 10:35)
 - Task picked: T-AP2-RC3b — Reconciler actions for category B (DBMCP). Per-user-per-project container provisioning. Exit: integration test with fake creds + fake Docker; asserts container spawned with `--env-file` pointing to per-user secrets path.
 - Result: success

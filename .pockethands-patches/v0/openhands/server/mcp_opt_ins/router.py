@@ -1,9 +1,23 @@
-"""FastAPI router for per-user MCP opt-ins (T-AP2-API1 / API2, PRD §6.3 / §6.5).
+"""FastAPI router for per-user MCP opt-ins (T-AP2-API1 / API2 / API3,
+PRD §6.3 / §6.4 / §6.5).
 
-Two endpoints:
+Three endpoints:
 
-    POST   /api/users/me/mcp_opt_ins/{name}   — toggle an MCP ON  (T-AP2-API1)
-    DELETE /api/users/me/mcp_opt_ins/{name}   — toggle an MCP OFF (T-AP2-API2)
+    POST   /api/users/me/mcp_opt_ins/{name}            — toggle ON   (T-AP2-API1)
+    DELETE /api/users/me/mcp_opt_ins/{name}            — toggle OFF  (T-AP2-API2)
+    POST   /api/users/me/mcp_opt_ins/dbmcp/projects    — add a DB    (T-AP2-API3)
+
+The DBMCP add-project flow mirrors PRD §6.4 + §4.4. DBMCP is the only category-B
+MCP: its secret IS the connection string, so a DB project is one container per
+user per project. `add_dbmcp_project` derives a `project_safe_id` from the
+caller's friendly name, **test-connects to the database from a transient
+`docker run --rm` container BEFORE any credential is written to disk** (PRD §6.4
+"Test connection … server connects from container BEFORE saving creds"; §4.4
+"if it can't connect … opt-in fails … creds are NOT stored"), and only on a
+green probe writes the per-user `.env` secrets file (mode 0600), records the
+project under `mcp_resources.dbmcp.projects`, and enqueues a
+`provision_per_user_resource` job for the reconciler (T-AP2-RC3b spawns the
+per-user-per-project container from that `.env`).
 
 The opt-IN flow mirrors PRD §6.3 steps 1–4:
 
@@ -58,13 +72,16 @@ import logging
 import os
 import random
 import re
+import subprocess
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Literal
 
 import yaml
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict
 
 from openhands.app_server.agent_settings_part2 import (
     normalize_agent_settings,
@@ -559,3 +576,410 @@ async def opt_out(name: str, request: Request) -> dict[str, Any]:
 
     # _do_opt_out is filesystem-heavy + flock-blocking — keep it off the loop.
     return await asyncio.to_thread(_do_opt_out, user_safe_id, name, catalog_entry)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# T-AP2-API3 — add a DBMCP database project (PRD §6.4 + §4.4)
+# ══════════════════════════════════════════════════════════════════════════════
+
+# DBMCP is the only category-B MCP. Per PRD §4.4 a DB project is a container
+# per user per project; per §6.4 the project is added via a multi-step form
+# whose creds are validated by a transient test-connect BEFORE they are stored.
+
+# PRD §4.4 — "Concurrent project DBs limited to 10 per user".
+MAX_DBMCP_PROJECTS = 10
+
+# Image the transient connection-test container runs. Mirrors
+# `per_user_category_b_actions.DEFAULT_DBMCP_IMAGE` (T-AP2-RC3b) — kept as a
+# literal so this module need not import the reconciler (and its docker-shelling
+# deps), same rationale as DEFAULT_CATALOG_DIR above. Env-overridable.
+DBMCP_IMAGE_ENV = 'OH_DBMCP_IMAGE'
+DEFAULT_DBMCP_IMAGE = 'pockethands-mcp-dbmcp:from-catalog'
+
+# FileSecretsStore root the API writes per-user `.env` files under and the
+# reconciler (T-AP2-RC3b) mounts via `--env-file`. PRD §4.4 path:
+# `${secrets_root}/${user_safe_id}/dbmcp/${project_safe_id}.env`.
+SECRETS_DIR_ENV = 'OH_USER_SECRETS_DIR'
+DEFAULT_SECRETS_DIR = Path('/data/openhands/secrets')
+
+# Overall budget for the transient test-connect container. PRD §4.4 caps the
+# in-container DB connect at 30s; the extra margin covers docker run overhead.
+_PROBE_TIMEOUT_SEC = 45
+
+# Probe body run inside the transient container: open + immediately close a
+# pyodbc connection. Exit 0 → reachable + creds good; non-zero → test failed.
+_PROBE_SCRIPT = (
+    'import os, sys\n'
+    'try:\n'
+    '    import pyodbc\n'
+    "    pyodbc.connect(os.environ['DBMCP_PROBE_DSN'], timeout=30).close()\n"
+    'except Exception as exc:\n'
+    '    sys.stderr.write(str(exc))\n'
+    '    sys.exit(1)\n'
+)
+
+
+class DbmcpProjectRequest(BaseModel):
+    """The §6.4 add-database form body.
+
+    `name` is the user-facing friendly name; the path-safe `project_safe_id`
+    is derived from it. `auth_type` is recorded for the reconciler/UI; the DSN
+    is built uniformly (UID/PWD) regardless — Windows-auth specifics are the
+    container image's concern, not this handler's.
+    """
+
+    model_config = ConfigDict(extra='forbid')
+
+    name: str
+    host: str
+    database: str
+    username: str
+    password: str
+    auth_type: Literal['sql', 'windows'] = 'sql'
+
+
+@dataclass
+class _ProbeResult:
+    """Outcome of the transient test-connect container."""
+
+    ok: bool
+    detail: str
+
+
+# ─── DBMCP path / name / DSN helpers ──────────────────────────────────────────
+
+
+def _secrets_dir() -> Path:
+    return Path(os.environ.get(SECRETS_DIR_ENV, str(DEFAULT_SECRETS_DIR)))
+
+
+def _dbmcp_secrets_path(user_safe_id: str, project_safe_id: str) -> Path:
+    """`${secrets_root}/${user_safe_id}/dbmcp/${project_safe_id}.env` (PRD §4.4)."""
+    return _secrets_dir() / user_safe_id / 'dbmcp' / f'{project_safe_id}.env'
+
+
+def _dbmcp_container_name(user_safe_id: str, project_safe_id: str) -> str:
+    """`oh-mcp-dbmcp-${user_safe_id}_${project_safe_id}` — INJECTIVE.
+
+    Mirrors `per_user_category_b_actions._container_name` (T-AP2-RC3b): the
+    user/project boundary is `_` (a char the safe-id regex can never produce),
+    not `-`, so distinct (user, project) pairs always get distinct names even
+    though both ids legitimately contain hyphens. Kept as a local literal to
+    avoid importing the reconciler — same rationale as DEFAULT_CATALOG_DIR.
+    """
+    return f'oh-mcp-dbmcp-{user_safe_id}_{project_safe_id}'
+
+
+def _derive_project_safe_id(friendly_name: str) -> str | None:
+    """Derive a path-safe project id from the user's friendly name (PRD §6.4).
+
+    `[^A-Za-z0-9-]` → `-`, truncated to 32 chars. Returns None when the result
+    is not a valid safe id (empty, leading non-alphanumeric) — the caller turns
+    that into a 400. The accepted shape is exactly `_USER_SAFE_ID_RE`, which is
+    what T-AP2-RC3b's `SAFE_ID_RE` validates project ids against, so a derived
+    id can never be rejected downstream by the reconciler.
+    """
+    safe = re.sub(r'[^A-Za-z0-9-]', '-', friendly_name.strip())[:32]
+    return safe if _USER_SAFE_ID_RE.fullmatch(safe) else None
+
+
+def _has_control_chars(value: str) -> bool:
+    """True if `value` contains an ASCII control char (incl. newline / NUL).
+
+    A credential field with a newline would break the `--env-file` line format
+    (one `KEY=VALUE` per line) or the single-line ODBC DSN — reject up front.
+    """
+    return any(ord(c) < 0x20 or ord(c) == 0x7f for c in value)
+
+
+def _odbc_escape(value: str) -> str:
+    """Brace-quote an ODBC connection-string value, doubling embedded braces.
+
+    Wrapping in `{}` lets the value safely contain `;`, `=`, spaces, etc.; a
+    literal `}` inside is escaped as `}}` per the ODBC grammar.
+    """
+    return '{' + value.replace('}', '}}') + '}'
+
+
+def _build_dbmcp_dsn(body: DbmcpProjectRequest) -> str:
+    """Build the ODBC connection string the dbmcp container consumes.
+
+    Targets the MS ODBC Driver 18 the dbmcp image ships (see
+    `pockethands/mcp-catalog/builds/dbmcp/Dockerfile`). Every value is
+    brace-escaped so a password containing `;` / `}` / spaces is safe.
+    """
+    return ';'.join([
+        'DRIVER={ODBC Driver 18 for SQL Server}',
+        f'SERVER={_odbc_escape(body.host)}',
+        f'DATABASE={_odbc_escape(body.database)}',
+        f'UID={_odbc_escape(body.username)}',
+        f'PWD={_odbc_escape(body.password)}',
+        'TrustServerCertificate=yes',
+        'Connect Timeout=30',
+    ])
+
+
+def _dbmcp_env_file(
+    body: DbmcpProjectRequest, project_safe_id: str, now: str, dsn: str
+) -> str:
+    """Render the per-project `.env` file the reconciler mounts via `--env-file`.
+
+    Only `DBMCP_TARGETS` is a real env line (the catalog `dbmcp.yml`
+    `env_passthrough`); the `#` lines are docker-`--env-file` comments for
+    operators. The DSN is single-line — credential fields are newline-rejected.
+    """
+    return (
+        '# DBMCP per-project credentials — managed by T-AP2-API3, do not hand-edit.\n'
+        f'# project: {body.name} (safe id: {project_safe_id}, auth: {body.auth_type})\n'
+        f'# added: {now}\n'
+        f'DBMCP_TARGETS={dsn}\n'
+    )
+
+
+# ─── Transient test-connect container (DI seam for tests) ─────────────────────
+
+
+def _probe_connection(dsn: str) -> _ProbeResult:
+    """Test-connect to the candidate database from a transient container.
+
+    PRD §6.4 / §4.4: the connection is validated BEFORE any credential is
+    written to disk. The DSN is handed to a one-shot `docker run --rm`
+    container that opens + closes a pyodbc connection. Exit 0 → creds good;
+    any non-zero exit / timeout → the test failed and NOTHING is persisted.
+
+    Tests replace this whole function via monkeypatch on the module attribute,
+    so no unit test shells out to docker.
+    """
+    image = os.environ.get(DBMCP_IMAGE_ENV, DEFAULT_DBMCP_IMAGE)
+    argv = [
+        'docker', 'run', '--rm',
+        '--env', f'DBMCP_PROBE_DSN={dsn}',
+        image, 'python', '-c', _PROBE_SCRIPT,
+    ]
+    try:
+        proc = subprocess.run(
+            argv, capture_output=True, text=True,
+            timeout=_PROBE_TIMEOUT_SEC, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return _ProbeResult(
+            False, f'connection test timed out after {_PROBE_TIMEOUT_SEC}s'
+        )
+    except (OSError, ValueError) as exc:
+        return _ProbeResult(False, f'could not run connection test: {exc}')
+    if proc.returncode == 0:
+        return _ProbeResult(True, 'ok')
+    detail = (proc.stderr or proc.stdout or '').strip()
+    return _ProbeResult(False, detail[-300:] or 'connection refused')
+
+
+# ─── Precondition checks + the blocking add body ─────────────────────────────
+
+
+def _existing_dbmcp_projects(agent: dict[str, Any]) -> list[Any]:
+    """Return `mcp_resources.dbmcp.projects` as a list (empty if absent/garbage)."""
+    resources = agent.get('mcp_resources')
+    if not isinstance(resources, dict):
+        return []
+    dbmcp = resources.get('dbmcp')
+    if not isinstance(dbmcp, dict):
+        return []
+    projects = dbmcp.get('projects')
+    return projects if isinstance(projects, list) else []
+
+
+def _check_dbmcp_preconditions(settings: dict[str, Any], project_safe_id: str) -> None:
+    """Reject (HTTPException) before persisting: missing dbmcp opt-in, duplicate
+    project, or the per-user project ceiling. Called both pre-lock (fail fast,
+    before the slow probe) and re-checked under the lock (TOCTOU guard)."""
+    agent = settings.get('agent_settings')
+    if not isinstance(agent, dict):
+        raise HTTPException(409, 'settings file has no agent_settings block')
+
+    opt_ins = agent.get('mcp_opt_ins')
+    names = opt_ins_as_strings(opt_ins if isinstance(opt_ins, list) else [])
+    if 'dbmcp' not in names:
+        raise HTTPException(
+            409, 'opt into the dbmcp MCP before adding a database project'
+        )
+
+    projects = _existing_dbmcp_projects(agent)
+    existing_ids = {
+        p.get('name') for p in projects if isinstance(p, dict)
+    }
+    if project_safe_id in existing_ids:
+        raise HTTPException(
+            409, f'a dbmcp project with safe id {project_safe_id!r} already exists'
+        )
+    if len(projects) >= MAX_DBMCP_PROJECTS:
+        raise HTTPException(
+            429, f'dbmcp project limit reached ({MAX_DBMCP_PROJECTS} per user)'
+        )
+
+
+def _do_add_dbmcp_project(
+    user_safe_id: str, body: DbmcpProjectRequest
+) -> dict[str, Any]:
+    """Validate creds → on success persist secrets + record project + enqueue.
+
+    Synchronous + filesystem-heavy + subprocess-blocking — the endpoint
+    offloads it to a worker thread so the asyncio event loop stays responsive.
+
+    Ordering matters for safety:
+      1. Derive `project_safe_id`; reject control chars in any credential field.
+      2. Pre-check (no lock): settings file exists, dbmcp opted in, no duplicate,
+         under the ceiling — cheap rejects BEFORE the slow connection probe.
+      3. Test-connect from a transient container. On failure → 400, nothing
+         touched disk.
+      4. Under the per-user `flock`: re-check (TOCTOU), write the `.env`
+         secrets file (mode 0600) FIRST — T-AP2-RC3b refuses to launch a
+         container whose `.env` is missing — then record the project in
+         settings, then enqueue the reconciler job. If the settings write
+         fails the orphaned `.env` is rolled back (credentials must not linger).
+    """
+    project_safe_id = _derive_project_safe_id(body.name)
+    if project_safe_id is None:
+        raise HTTPException(
+            400, f'project name {body.name!r} cannot be made into a safe id'
+        )
+
+    for label, value in (
+        ('host', body.host),
+        ('database', body.database),
+        ('username', body.username),
+        ('password', body.password),
+    ):
+        if _has_control_chars(value):
+            raise HTTPException(400, f'{label} contains control characters')
+
+    settings_path = _settings_dir() / f'{user_safe_id}.json'
+
+    # Pre-check (no lock) — fail fast before the slow test-connect.
+    pre = _read_settings(settings_path)
+    normalize_agent_settings(pre)
+    _check_dbmcp_preconditions(pre, project_safe_id)
+
+    # PRD §6.4 / §4.4 — test-connect BEFORE any credential touches disk.
+    dsn = _build_dbmcp_dsn(body)
+    probe = _probe_connection(dsn)
+    if not probe.ok:
+        raise HTTPException(
+            400, f'database connection test failed: {probe.detail}'
+        )
+
+    container = _dbmcp_container_name(user_safe_id, project_safe_id)
+    secrets_path = _dbmcp_secrets_path(user_safe_id, project_safe_id)
+    now = _utc_now()
+
+    with _user_lock(user_safe_id):
+        settings = _read_settings(settings_path)
+        normalize_agent_settings(settings)
+        _check_dbmcp_preconditions(settings, project_safe_id)  # TOCTOU re-check
+
+        agent = settings['agent_settings']  # _check_dbmcp_preconditions → dict
+
+        # Persist the verified credentials FIRST: T-AP2-RC3b lands a
+        # SKIP_MISSING_SECRETS_FILE (no container) if the `.env` is absent
+        # when the provision job is drained.
+        _atomic_write_secret(
+            secrets_path, _dbmcp_env_file(body, project_safe_id, now, dsn)
+        )
+
+        try:
+            resources = agent['mcp_resources']  # normalize_agent_settings → dict
+            dbmcp_res = resources.get('dbmcp')
+            if not isinstance(dbmcp_res, dict):
+                dbmcp_res = resources['dbmcp'] = {}
+            projects = dbmcp_res.get('projects')
+            if not isinstance(projects, list):
+                projects = dbmcp_res['projects'] = []
+
+            # `name` is the path-safe id (T-AP2-RC3b's desired-state builder
+            # feeds `proj['name']` straight into its SAFE_ID_RE validator);
+            # `friendly_name` carries the user-facing label. `port` is filled
+            # by the reconciler once it allocates one.
+            projects.append({
+                'name': project_safe_id,
+                'friendly_name': body.name,
+                'host': body.host,
+                'database': body.database,
+                'auth_type': body.auth_type,
+                'container': container,
+                'port': None,
+                'added_at': now,
+            })
+            _atomic_write_settings(settings_path, settings)
+        except Exception:
+            # Settings write failed — roll back the orphaned credential file.
+            try:
+                secrets_path.unlink()
+            except OSError:
+                pass
+            raise
+
+        # Enqueue the reconciler job (still under the lock). The job is keyed
+        # on the `dbmcp` MCP, not the individual project — the reconciler
+        # re-reads `mcp_resources.dbmcp.projects` and reconciles every project.
+        job = enqueue_job(JOB_PROVISION, user_safe_id, 'dbmcp')
+
+    logger.info(
+        'mcp_opt_ins: user=%s added dbmcp project=%s container=%s job=%s',
+        user_safe_id, project_safe_id, container, job['id'],
+    )
+    return {
+        'name': body.name,
+        'project_safe_id': project_safe_id,
+        'container': container,
+        'connection_ok': True,
+        'secrets_path': str(secrets_path),
+        'projects': [p['name'] for p in projects if isinstance(p, dict) and 'name' in p],
+        'job_id': job['id'],
+    }
+
+
+def _atomic_write_secret(path: Path, text: str) -> None:
+    """Persist a per-project `.env` via temp-file + `fsync` + atomic `os.replace`.
+
+    Mode 0600 — the file holds a live SQL Server password (PRD §4.4 "Secrets
+    file mode 0600"). The parent tree is created mode 0700.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = path.parent / f'.{path.name}.{os.getpid()}.{random.randint(0, 1_000_000)}.tmp'
+    try:
+        fd = os.open(str(tmp), os.O_CREAT | os.O_WRONLY | os.O_EXCL, _SETTINGS_FILE_MODE)
+        os.fchmod(fd, _SETTINGS_FILE_MODE)  # umask-proof
+        with os.fdopen(fd, 'w') as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+        dir_fd = os.open(str(path.parent), os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    finally:
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
+
+
+@opt_ins_router.post('/dbmcp/projects')
+async def add_dbmcp_project(
+    body: DbmcpProjectRequest, request: Request
+) -> dict[str, Any]:
+    """Add a DBMCP database project for the authenticated caller (PRD §6.4).
+
+    Validates the caller's connection details by test-connecting from a
+    transient container BEFORE persisting any credential, then records the
+    project and enqueues the reconciler job that spawns its container.
+    """
+    user_id = await _require_user_id(request)
+    user_safe_id = _sanitize_user_safe_id(user_id)
+    if user_safe_id is None:
+        raise HTTPException(400, 'caller identity cannot be made path-safe')
+
+    # _do_add_dbmcp_project is filesystem-heavy + subprocess-blocking +
+    # flock-blocking — keep it off the event loop.
+    return await asyncio.to_thread(_do_add_dbmcp_project, user_safe_id, body)
