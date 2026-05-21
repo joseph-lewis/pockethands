@@ -31,10 +31,13 @@
 // Per-user isolation is handled by the auth interceptor (PRD §3.6):
 // every read / toggle lands against the active account's settings.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/server/server_config.dart';
+import '../onboarding/first_sign_in_banner.dart';
 import 'global_mcps_service.dart';
 import 'mcp_optout_confirm_dialog.dart';
 
@@ -409,6 +412,16 @@ class GlobalMcpsScreen extends ConsumerWidget {
     if (!context.mounted) return;
     switch (r) {
       case ToggleMcpOptInOk():
+        if (turnOn) {
+          // PRD §6.1 (T-AP2-FL6): a first MCP opt-in retires the
+          // first-sign-in banner. Fire-and-forget — the banner
+          // controller persists the flag best-effort.
+          unawaited(
+            ref
+                .read(firstSignInBannerControllerProvider.notifier)
+                .markMcpOptedIn(),
+          );
+        }
         messenger?.showSnackBar(
           SnackBar(
             content: Text(

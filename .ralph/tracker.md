@@ -69,7 +69,7 @@
 - [x] T-AP2-FL3 — `pockethands/lib/features/settings/mcp_admin_screen.dart` — admin-only view per PRD §6.6. Hidden for non-admin. Exit: widget test asserts shown for `is_admin=true`, hidden for `is_admin=false`.
 - [x] T-AP2-FL4 — Confirmation dialogs with per-MCP wording from PRD §6.5 (vault → archive 7 days; DB → immediate). Exit: widget test asserts dialog text matches the table for each of 6 MCPs.
 - [x] T-AP2-FL5 — Status indicators on toggles: green=active, orange=provisioning, red=failed, gray=off. Realtime via existing OpenHands websocket events (event type `mcp.opt_in.status_change`). Exit: integration test using stub server transitions states correctly across all 4 states.
-- [ ] T-AP2-FL6 — First-sign-in banner widget per PRD §6.1. Dismissable, persists dismissal in `shared_preferences`. Auto-hides after 3 days OR first MCP opt-in. Exit: widget test dismisses + reloads, asserts banner stays gone; 3-day decay also tested with mocked clock.
+- [x] T-AP2-FL6 — First-sign-in banner widget per PRD §6.1. Dismissable, persists dismissal in `shared_preferences`. Auto-hides after 3 days OR first MCP opt-in. Exit: widget test dismisses + reloads, asserts banner stays gone; 3-day decay also tested with mocked clock.
 
 ### Phase TEST — Empirical multi-user tests (PRD §13)
 
