@@ -1,11 +1,12 @@
-"""FastAPI router for per-user MCP opt-ins (T-AP2-API1 / API2 / API3,
+"""FastAPI router for per-user MCP opt-ins (T-AP2-API1 / API2 / API3 / API4,
 PRD §6.3 / §6.4 / §6.5).
 
-Three endpoints:
+Four endpoints:
 
-    POST   /api/users/me/mcp_opt_ins/{name}            — toggle ON   (T-AP2-API1)
-    DELETE /api/users/me/mcp_opt_ins/{name}            — toggle OFF  (T-AP2-API2)
-    POST   /api/users/me/mcp_opt_ins/dbmcp/projects    — add a DB    (T-AP2-API3)
+    POST   /api/users/me/mcp_opt_ins/{name}                   — toggle ON   (API1)
+    DELETE /api/users/me/mcp_opt_ins/{name}                   — toggle OFF  (API2)
+    POST   /api/users/me/mcp_opt_ins/dbmcp/projects           — add a DB    (API3)
+    DELETE /api/users/me/mcp_opt_ins/dbmcp/projects/{name}    — remove a DB (API4)
 
 The DBMCP add-project flow mirrors PRD §6.4 + §4.4. DBMCP is the only category-B
 MCP: its secret IS the connection string, so a DB project is one container per
@@ -18,6 +19,17 @@ green probe writes the per-user `.env` secrets file (mode 0600), records the
 project under `mcp_resources.dbmcp.projects`, and enqueues a
 `provision_per_user_resource` job for the reconciler (T-AP2-RC3b spawns the
 per-user-per-project container from that `.env`).
+
+The DBMCP remove-project flow (`remove_dbmcp_project`, T-AP2-API4) is the
+inverse and is **immediate — no 7-day archive** (PRD §4.4 "Cleanup on opt-out
+(single project): Container stopped and removed. Secrets file deleted (NO 7-day
+archive — credentials shouldn't linger)"). It drops the project from
+`mcp_resources.dbmcp.projects` (settings is the reconciler's source of truth),
+then stops + removes the per-project container (`docker rm -f`) and deletes the
+per-project `.env` credential file, and finally enqueues a
+`provision_per_user_resource` job so the reconciler runs a dbmcp convergence
+pass (reclaims the freed port, sweeps any leftover). Removing a project that is
+already gone is an idempotent no-op (`already_removed: true`).
 
 The opt-IN flow mirrors PRD §6.3 steps 1–4:
 
@@ -983,3 +995,207 @@ async def add_dbmcp_project(
     # _do_add_dbmcp_project is filesystem-heavy + subprocess-blocking +
     # flock-blocking — keep it off the event loop.
     return await asyncio.to_thread(_do_add_dbmcp_project, user_safe_id, body)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# T-AP2-API4 — remove a DBMCP database project (PRD §6.5 + §4.4)
+# ══════════════════════════════════════════════════════════════════════════════
+
+# PRD §4.4 — "Cleanup on opt-out (single project): Container stopped and
+# removed. Secrets file deleted (NO 7-day archive — credentials shouldn't
+# linger)." Removal is immediate; there is no archive grace period (that is
+# the whole-MCP opt-out flow, T-AP2-API2). `docker rm -f` is given the same
+# 60s budget the reconciler's `_remove_dbmcp_container` (T-AP2-RC3b) uses.
+_CONTAINER_STOP_TIMEOUT_SEC = 60
+
+
+@dataclass
+class _ContainerStopResult:
+    """Outcome of stopping + removing a per-project dbmcp container."""
+
+    ok: bool
+    detail: str
+
+
+def _stop_dbmcp_container(container: str) -> _ContainerStopResult:
+    """Stop and remove a per-user-per-project dbmcp container (`docker rm -f`).
+
+    PRD §4.4 single-project opt-out is immediate: the container is stopped and
+    removed, no archive. `docker rm -f` stops a running container and removes
+    it in one call — mirroring the reconciler's `_remove_dbmcp_container`
+    (T-AP2-RC3b). A non-zero exit / failure is REPORTED, not raised: the
+    project has already been dropped from settings (the reconciler's source of
+    truth) by the time this runs, so a stale container is reclaimed by the
+    reconciler's next dbmcp convergence pass anyway — the caller logs a warning
+    rather than failing the whole removal.
+
+    Tests replace this whole function via monkeypatch on the module attribute,
+    so no unit test shells out to docker.
+    """
+    argv = ['docker', 'rm', '-f', container]
+    try:
+        proc = subprocess.run(
+            argv, capture_output=True, text=True,
+            timeout=_CONTAINER_STOP_TIMEOUT_SEC, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return _ContainerStopResult(
+            False, f'docker rm -f timed out after {_CONTAINER_STOP_TIMEOUT_SEC}s'
+        )
+    except (OSError, ValueError) as exc:
+        return _ContainerStopResult(False, f'could not run docker rm: {exc}')
+    if proc.returncode == 0:
+        return _ContainerStopResult(True, 'ok')
+    detail = (proc.stderr or proc.stdout or '').strip()
+    return _ContainerStopResult(
+        False, detail[-300:] or f'docker rm -f exited rc={proc.returncode}'
+    )
+
+
+def _do_remove_dbmcp_project(
+    user_safe_id: str, project_safe_id: str
+) -> dict[str, Any]:
+    """Remove one DBMCP project: drop it from settings, stop its container,
+    delete its credential file. Immediate, no archive (PRD §6.5 + §4.4).
+
+    Synchronous + filesystem-heavy + subprocess-blocking — the endpoint
+    offloads it to a worker thread so the asyncio event loop stays responsive.
+
+    Ordering for safety, all under the per-user `flock` (so a removal cannot
+    race a concurrent add/remove of the same project for this user):
+      1. Read settings; locate the project by its path-safe `name`. Absent →
+         idempotent no-op (`already_removed: true`) — a double-tapped remove
+         must not 404 or pile up reconciler work.
+      2. Drop the project from `mcp_resources.dbmcp.projects` and persist the
+         settings file FIRST — settings is the reconciler's source of truth,
+         so once it is written the project is gone even if a cleanup step
+         below fails (the reconciler reclaims any leftover container/port).
+      3. Stop + remove the container (`docker rm -f`).
+      4. Delete the per-project `.env` secrets file — credentials must not
+         linger (PRD §4.4, "no archive").
+      5. Enqueue a `provision_per_user_resource` job so the reconciler runs a
+         dbmcp convergence pass (reclaims the freed port, sweeps leftovers).
+    """
+    settings_path = _settings_dir() / f'{user_safe_id}.json'
+
+    with _user_lock(user_safe_id):
+        settings = _read_settings(settings_path)
+        normalize_agent_settings(settings)
+
+        agent = settings.get('agent_settings')
+        if not isinstance(agent, dict):
+            raise HTTPException(409, 'settings file has no agent_settings block')
+
+        projects = _existing_dbmcp_projects(agent)
+        match = next(
+            (
+                p for p in projects
+                if isinstance(p, dict) and p.get('name') == project_safe_id
+            ),
+            None,
+        )
+
+        # Idempotent: project already gone → no mutation, no docker, no job.
+        if match is None:
+            logger.info(
+                'mcp_opt_ins: user=%s dbmcp project=%s already removed — no-op',
+                user_safe_id, project_safe_id,
+            )
+            return {
+                'name': project_safe_id,
+                'removed': False,
+                'already_removed': True,
+                'container': None,
+                'container_stopped': False,
+                'secrets_deleted': False,
+                'projects': [
+                    p['name'] for p in projects
+                    if isinstance(p, dict) and 'name' in p
+                ],
+                'job_id': None,
+            }
+
+        # The container name was recorded by T-AP2-API3; fall back to the
+        # deterministic `_dbmcp_container_name` if the field is missing/garbage.
+        container = match.get('container')
+        if not isinstance(container, str) or not container:
+            container = _dbmcp_container_name(user_safe_id, project_safe_id)
+        secrets_path = _dbmcp_secrets_path(user_safe_id, project_safe_id)
+
+        # PRD §6.5 step 2 — drop the project; settings is the source of truth.
+        projects[:] = [
+            p for p in projects
+            if not (isinstance(p, dict) and p.get('name') == project_safe_id)
+        ]
+        _atomic_write_settings(settings_path, settings)
+
+        # PRD §4.4 — immediate cleanup: stop the container, delete the creds.
+        stop = _stop_dbmcp_container(container)
+        if not stop.ok:
+            logger.warning(
+                'mcp_opt_ins: user=%s dbmcp project=%s container=%s — stop '
+                'reported a problem: %s — reconciler will reclaim it',
+                user_safe_id, project_safe_id, container, stop.detail,
+            )
+
+        secrets_deleted = False
+        try:
+            secrets_path.unlink()
+            secrets_deleted = True
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logger.error(
+                'mcp_opt_ins: user=%s dbmcp project=%s — could not delete '
+                'secrets file %s: %s',
+                user_safe_id, project_safe_id, secrets_path, exc,
+            )
+
+        # Enqueue a dbmcp convergence pass — reclaims the freed port (T-AP2-RC5)
+        # and sweeps any container/`.env` a failed step above left behind.
+        job = enqueue_job(JOB_PROVISION, user_safe_id, 'dbmcp')
+
+    logger.info(
+        'mcp_opt_ins: user=%s removed dbmcp project=%s container=%s '
+        'stopped=%s secrets_deleted=%s job=%s',
+        user_safe_id, project_safe_id, container, stop.ok,
+        secrets_deleted, job['id'],
+    )
+    return {
+        'name': project_safe_id,
+        'removed': True,
+        'already_removed': False,
+        'container': container,
+        'container_stopped': stop.ok,
+        'secrets_deleted': secrets_deleted,
+        'projects': [
+            p['name'] for p in projects
+            if isinstance(p, dict) and 'name' in p
+        ],
+        'job_id': job['id'],
+    }
+
+
+@opt_ins_router.delete('/dbmcp/projects/{name}')
+async def remove_dbmcp_project(name: str, request: Request) -> dict[str, Any]:
+    """Remove one DBMCP database project for the authenticated caller (API4).
+
+    `name` is the project's path-safe id — the `name` field of the entries in
+    the add-project response's `projects` list. Removal is immediate (PRD §4.4
+    / §6.5): the project is dropped from settings, its container is stopped +
+    removed, and its credential file is deleted — no 7-day archive. Removing a
+    project that is already gone is an idempotent no-op.
+    """
+    user_id = await _require_user_id(request)
+    user_safe_id = _sanitize_user_safe_id(user_id)
+    if user_safe_id is None:
+        raise HTTPException(400, 'caller identity cannot be made path-safe')
+
+    # Same path-safe shape T-AP2-API3 derives project ids into — rejects `.`,
+    # `..`, leading non-alphanumerics, anything >32 chars (T-AP-E5 lesson).
+    if not _USER_SAFE_ID_RE.fullmatch(name):
+        raise HTTPException(400, 'bad dbmcp project name')
+
+    # _do_remove_dbmcp_project is filesystem-heavy + subprocess-blocking +
+    # flock-blocking — keep it off the event loop.
+    return await asyncio.to_thread(_do_remove_dbmcp_project, user_safe_id, name)
