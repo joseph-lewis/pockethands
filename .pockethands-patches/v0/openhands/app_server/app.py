@@ -97,11 +97,13 @@ app.include_router(knowledge_health_router)
 from openhands.server.host_diagnostics.router import diagnostics_router
 app.include_router(diagnostics_router)
 
-# PocketHands Part 2 Phase API — per-user MCP opt-in endpoints (T-AP2-API1).
-# Mounts POST /api/users/me/mcp_opt_ins/{name} → toggle an MCP ON: per-user
-# flock, settings mutation, reconciler-queue enqueue (PRD §6.3).
-from openhands.server.mcp_opt_ins.router import opt_ins_router
+# PocketHands Part 2 Phase API — per-user MCP opt-in endpoints (T-AP2-API1..6).
+# `opt_ins_router` mounts the /api/users/me/mcp_opt_ins/{...} toggle / DBMCP /
+# restore surface (PRD §6.3–§6.5); `admin_state_router` mounts the read-only
+# GET /api/admin/mcp_state.json admin view (T-AP2-API6, PRD §6.6 + §8 point 6).
+from openhands.server.mcp_opt_ins.router import admin_state_router, opt_ins_router
 app.include_router(opt_ins_router)
+app.include_router(admin_state_router)
 
 # Middleware and static file setup (merged from listen.py)
 if os.getenv('SERVE_FRONTEND', 'true').lower() == 'true':

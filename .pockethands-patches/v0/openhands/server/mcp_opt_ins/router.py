@@ -1,13 +1,18 @@
 """FastAPI router for per-user MCP opt-ins (T-AP2-API1 / API2 / API3 / API4 /
-API5, PRD §6.3 / §6.4 / §6.5).
+API5 / API6, PRD §6.3 / §6.4 / §6.5 / §6.6).
 
-Five endpoints:
+Six endpoints, on two routers:
 
     POST   /api/users/me/mcp_opt_ins/{name}                   — toggle ON   (API1)
     DELETE /api/users/me/mcp_opt_ins/{name}                   — toggle OFF  (API2)
     POST   /api/users/me/mcp_opt_ins/dbmcp/projects           — add a DB    (API3)
     DELETE /api/users/me/mcp_opt_ins/dbmcp/projects/{name}    — remove a DB (API4)
     POST   /api/users/me/mcp_opt_ins/{name}/restore           — restore     (API5)
+    GET    /api/admin/mcp_state.json                          — admin view  (API6)
+
+The first five are mounted on `opt_ins_router` (`/api/users/me/mcp_opt_ins`);
+the admin read-only state view is mounted on `admin_state_router`
+(`/api/admin`) — both routers are exported and wired in `app.py`.
 
 The DBMCP add-project flow mirrors PRD §6.4 + §4.4. DBMCP is the only category-B
 MCP: its secret IS the connection string, so a DB project is one container per
@@ -68,6 +73,17 @@ a `provision_per_user_resource` job so the reconciler un-archives the per-user
 resource. Restoring an MCP that is already opted in is an idempotent no-op
 (`already_restored: true`); restoring one with no opt-out on record is a 409;
 restoring past the window is a 410.
+
+The admin state view (`admin_mcp_state`, T-AP2-API6) is the read-only HTTP
+surface PRD §8 point 6 commissions for the Flutter admin section (PRD §6.6).
+It is gated on an admin allowlist (`OH_ADMIN_USER_SAFE_IDS`, default
+`joseph-lewis` — PRD §3.5 "you are the server admin"): a non-admin authenticated
+caller gets a 403, an anonymous caller a 401. It scans every per-user settings
+file once and reports, per catalog MCP, how many users have opted in (and which
+`user_safe_id`s — counts/identity only, never a user's vault/palace contents,
+PRD §6.6 "counts only, NOT his data"), plus the DBMCP project total and a
+roll-up of per-user MCP disk usage summed from the `size_bytes` fields the
+migration records under each user's `mcp_resources`.
 
 Steps 5–7 of §6.3 / steps 3–5 of §6.5 (reconciler provisioning / archival,
 websocket status event) belong to the reconciler / websocket layers, not this
@@ -1416,3 +1432,206 @@ async def restore_opt_in(name: str, request: Request) -> dict[str, Any]:
 
     # _do_restore is filesystem-heavy + flock-blocking — keep it off the loop.
     return await asyncio.to_thread(_do_restore, user_safe_id, name, catalog_entry)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# T-AP2-API6 — admin read-only per-MCP state view (PRD §6.6 + §8 point 6)
+# ══════════════════════════════════════════════════════════════════════════════
+
+# PRD §8 point 6 — "Surface state via a read-only HTTP endpoint
+# /admin/mcp_state.json for the Flutter admin view (§6.6)." PRD §6.6 shows the
+# admin section: one row per MCP with the opted-in user count, the DBMCP
+# project total, and a "Disk used by per-user MCP data" roll-up.
+#
+# Admin gating (PRD §3.5 — "You (joseph-lewis) are the server admin"): the
+# allowlist is an env var so the deploy can widen it later without a code
+# change; it defaults to joseph-lewis alone ("joseph-lewis only initially",
+# T-AP2-API6 exit criterion). Values are matched against the caller's
+# sanitised `user_safe_id`.
+ADMIN_IDS_ENV = 'OH_ADMIN_USER_SAFE_IDS'
+DEFAULT_ADMIN_IDS = 'joseph-lewis'
+
+admin_state_router = APIRouter(
+    prefix='/api/admin',
+    tags=['mcp-admin'],
+)
+
+
+def _admin_user_safe_ids() -> set[str]:
+    """Return the set of `user_safe_id`s allowed to read the admin state view.
+
+    Parsed from `OH_ADMIN_USER_SAFE_IDS` (comma-separated), defaulting to
+    `joseph-lewis`. Blank fields are dropped so a trailing comma is harmless.
+    """
+    raw = os.environ.get(ADMIN_IDS_ENV, DEFAULT_ADMIN_IDS)
+    return {part.strip() for part in raw.split(',') if part.strip()}
+
+
+def _load_catalog_entries(catalog_dir: Path) -> list[dict[str, Any]]:
+    """Return every parseable catalog YAML dict that carries a string `name`.
+
+    Mirrors `_load_catalog_entry`'s lenient parsing — a single malformed YAML
+    is skipped with a warning rather than failing the whole admin view. A
+    missing catalog dir yields an empty list (the view then reports only the
+    MCPs users have actually opted into).
+    """
+    entries: list[dict[str, Any]] = []
+    if not catalog_dir.exists():
+        logger.warning('admin mcp_state: catalog_dir %s does not exist', catalog_dir)
+        return entries
+    for path in sorted(list(catalog_dir.glob('*.yml')) + list(catalog_dir.glob('*.yaml'))):
+        try:
+            with path.open() as f:
+                raw = yaml.safe_load(f)
+        except (yaml.YAMLError, OSError) as exc:
+            logger.warning(
+                'admin mcp_state: skipping catalog file %s — %s: %s',
+                path.name, type(exc).__name__, exc,
+            )
+            continue
+        if isinstance(raw, dict) and isinstance(raw.get('name'), str):
+            entries.append(raw)
+    return entries
+
+
+def _sum_size_bytes(obj: Any) -> int:
+    """Recursively sum every integer `size_bytes` value found under `obj`.
+
+    PRD §7's `mcp_resources` schema records a `size_bytes` for the obsidian
+    vault and the mempalace palace; PRD §6.6's admin meter is the roll-up of
+    those. Walking recursively (rather than reading two fixed paths) keeps the
+    meter correct if a future catalog entry adds its own `size_bytes`. Booleans
+    are excluded (`bool` is an `int` subclass) and negatives are floored at 0
+    so a corrupt field cannot push the total below zero.
+    """
+    total = 0
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if key == 'size_bytes' and isinstance(value, int) and not isinstance(value, bool):
+                total += max(value, 0)
+            else:
+                total += _sum_size_bytes(value)
+    elif isinstance(obj, list):
+        for item in obj:
+            total += _sum_size_bytes(item)
+    return total
+
+
+def _human_bytes(num: int) -> str:
+    """Render a byte count as a human-readable string (PRD §6.6 "1.62 GB").
+
+    Uses 1024-based units; bytes are shown whole, larger units to 2 decimals.
+    """
+    size = float(num)
+    for unit in ('B', 'KB', 'MB', 'GB', 'TB'):
+        if size < 1024 or unit == 'TB':
+            return f'{int(size)} {unit}' if unit == 'B' else f'{size:.2f} {unit}'
+        size /= 1024
+    return f'{num} B'  # unreachable — the loop always returns
+
+
+def _collect_mcp_state() -> dict[str, Any]:
+    """Scan every per-user settings file and roll up the §6.6 admin state.
+
+    Synchronous + filesystem-heavy — the endpoint offloads it to a worker
+    thread so the asyncio event loop stays responsive. No per-user `flock` is
+    taken: this is a read-only snapshot, and a settings file changing mid-scan
+    only ever shifts a single user's row by one — an admin dashboard tolerates
+    that, and taking 100 locks for a read would be far worse.
+
+    For each catalog MCP it reports the opted-in `user_safe_id`s (counts +
+    identity only — never a user's vault/palace data, PRD §6.6); the DBMCP row
+    additionally carries the project total across all users. A settings file
+    that is unreadable / not JSON / not a dict is skipped with a warning so one
+    corrupt file cannot blank the whole dashboard.
+    """
+    catalog = _load_catalog_entries(_catalog_dir())
+    # Seed the tally with every catalog MCP so an MCP nobody opted into still
+    # shows a row at count 0 (PRD §6.6 mockup — "Marionette 0 users opted in").
+    counts: dict[str, set[str]] = {
+        entry['name']: set() for entry in catalog if isinstance(entry.get('name'), str)
+    }
+
+    total_users = 0
+    dbmcp_projects = 0
+    disk_usage_bytes = 0
+
+    settings_dir = _settings_dir()
+    if settings_dir.exists():
+        for path in sorted(settings_dir.glob('*.json')):
+            try:
+                data = json.loads(path.read_text())
+            except (OSError, json.JSONDecodeError) as exc:
+                logger.warning(
+                    'admin mcp_state: skipping settings file %s — %s: %s',
+                    path.name, type(exc).__name__, exc,
+                )
+                continue
+            if not isinstance(data, dict):
+                logger.warning(
+                    'admin mcp_state: skipping settings file %s — not a JSON object',
+                    path.name,
+                )
+                continue
+
+            total_users += 1
+            # The settings filename stem is the user_safe_id (the opt-in
+            # handlers above persist `<user_safe_id>.json`).
+            user_safe_id = path.stem
+
+            normalize_agent_settings(data)
+            agent = data.get('agent_settings')
+            if not isinstance(agent, dict):
+                continue
+
+            opt_ins = agent.get('mcp_opt_ins')
+            for name in opt_ins_as_strings(opt_ins if isinstance(opt_ins, list) else []):
+                # setdefault: a user opted into an MCP no longer in the catalog
+                # still surfaces — the admin needs to see the orphan.
+                counts.setdefault(name, set()).add(user_safe_id)
+
+            dbmcp_projects += sum(
+                1 for proj in _existing_dbmcp_projects(agent) if isinstance(proj, dict)
+            )
+            disk_usage_bytes += _sum_size_bytes(agent.get('mcp_resources'))
+
+    mcps: dict[str, Any] = {}
+    for name in sorted(counts):
+        user_ids = sorted(counts[name])
+        mcps[name] = {
+            'users_opted_in': len(user_ids),
+            'user_ids': user_ids,
+        }
+    # PRD §6.6 — the DBMCP row reads "N user(s), M projects".
+    if 'dbmcp' in mcps:
+        mcps['dbmcp']['total_projects'] = dbmcp_projects
+
+    return {
+        'generated_at': _utc_now(),
+        'total_users': total_users,
+        'mcps': mcps,
+        'disk_usage_bytes': disk_usage_bytes,
+        'disk_usage_human': _human_bytes(disk_usage_bytes),
+    }
+
+
+@admin_state_router.get('/mcp_state.json')
+async def admin_mcp_state(request: Request) -> dict[str, Any]:
+    """Admin read-only per-MCP state view (T-AP2-API6, PRD §6.6 + §8 point 6).
+
+    Gated on the admin allowlist (`OH_ADMIN_USER_SAFE_IDS`, default
+    `joseph-lewis`): an anonymous caller gets a 401, an authenticated
+    non-admin caller a 403. The body reports `total_users`, a per-MCP
+    `users_opted_in` count (with the opted-in `user_safe_id`s and, for DBMCP,
+    the project total), and a per-user MCP disk-usage roll-up.
+    """
+    user_id = await _require_user_id(request)
+    user_safe_id = _sanitize_user_safe_id(user_id)
+    if user_safe_id is None:
+        raise HTTPException(400, 'caller identity cannot be made path-safe')
+
+    if user_safe_id not in _admin_user_safe_ids():
+        raise HTTPException(403, 'admin access required')
+
+    # _collect_mcp_state is filesystem-heavy — keep it off the event loop.
+    return await asyncio.to_thread(_collect_mcp_state)
