@@ -65,7 +65,7 @@
 ### Phase FL — Flutter UI (PRD §6.2 / §6.4 / §6.5)
 
 - [x] T-AP2-FL1 — `pockethands/lib/features/settings/global_mcps_screen.dart` — toggle screen. Reads `GET /api/users/me/mcp_opt_ins`, displays one row per catalog entry per the PRD §6.2 mockup. Exit: screen renders with 6 mock catalog entries (the 5 from Part 1 + marionette); toggling fires correct API; widget test GREEN.
-- [ ] T-AP2-FL2 — `pockethands/lib/features/settings/dbmcp_projects_screen.dart` — sub-screen for DBMCP project list + add/remove form (PRD §6.4). Exit: form validates inputs; submits to API; widget test shows error on bad creds.
+- [x] T-AP2-FL2 — `pockethands/lib/features/settings/dbmcp_projects_screen.dart` — sub-screen for DBMCP project list + add/remove form (PRD §6.4). Exit: form validates inputs; submits to API; widget test shows error on bad creds.
 - [ ] T-AP2-FL3 — `pockethands/lib/features/settings/mcp_admin_screen.dart` — admin-only view per PRD §6.6. Hidden for non-admin. Exit: widget test asserts shown for `is_admin=true`, hidden for `is_admin=false`.
 - [ ] T-AP2-FL4 — Confirmation dialogs with per-MCP wording from PRD §6.5 (vault → archive 7 days; DB → immediate). Exit: widget test asserts dialog text matches the table for each of 6 MCPs.
 - [ ] T-AP2-FL5 — Status indicators on toggles: green=active, orange=provisioning, red=failed, gray=off. Realtime via existing OpenHands websocket events (event type `mcp.opt_in.status_change`). Exit: integration test using stub server transitions states correctly across all 4 states.
