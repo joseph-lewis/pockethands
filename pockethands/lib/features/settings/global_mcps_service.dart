@@ -18,17 +18,102 @@
 //
 // `mcp_opt_ins` elements are tolerated in BOTH the legacy string form
 // (`"sentinel"`) and the T-AP2-RC2 object form
-// (`{"name": "sentinel", "status": "active"}`); only the name is
-// needed here. Per-toggle status badges are a later task (T-AP2-FL5).
+// (`{"name": "sentinel", "status": "active"}`). The element's `status`
+// field is surfaced here as an [McpOptInStatus] so the toggle screen
+// can paint the per-toggle indicator (T-AP2-FL5, PRD §6.2): green=
+// active, orange=provisioning, red=failed, gray=off.
+//
+// Realtime status (T-AP2-FL5) rides the [mcpOptInStatusEventsProvider]
+// stream. The OpenHands event channel that Part 1 already uses for
+// tool-call status carries a new `mcp.opt_in.status_change` event type
+// (PRD §15 note 7); the Flutter app consumes that channel by polling
+// `GET /api/v1/settings` on an interval (PRD §4.3 "Option A" — the
+// same REST-poll choice `events_service.dart` made) and emitting an
+// [McpOptInStatusEvent] for every MCP whose status differs from the
+// previous poll. The provider is overridable so tests can drive the
+// four-state transition from a stub stream.
 //
 // Per-user isolation is handled by the auth interceptor (PRD §3.6):
 // every call lands against the active account's settings file, so two
 // signed-in users never read or mutate each other's opt-ins.
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/server/server_config.dart';
+
+// ─── Per-MCP status (T-AP2-FL5) ──────────────────────────────────────
+
+/// The lifecycle state of one catalog MCP, as painted on its toggle
+/// (T-AP2-FL5, PRD §6.2). `off` is the implicit state of any catalog
+/// MCP NOT present in `mcp_opt_ins`; the other three mirror the
+/// T-AP2-RC2 `status` values the reconciler writes back into each
+/// opt-in entry (`active` / `provisioning` / `provisioning_failed`).
+enum McpOptInStatus {
+  /// Not opted in — gray.
+  off,
+
+  /// Opt-in accepted; the reconciler is still creating per-user
+  /// resources (also covers the `archiving` tear-down) — orange.
+  provisioning,
+
+  /// Resources are live and the MCP is usable — green.
+  active,
+
+  /// Provisioning failed; the MCP is opted in but unusable — red.
+  failed,
+}
+
+/// Maps a T-AP2-RC2 wire `status` string to an [McpOptInStatus].
+/// RC2 statuses are `active | provisioning | provisioning_failed |
+/// archiving`. A legacy string-form opt-in carries no status, so it is
+/// treated as [McpOptInStatus.active] (it is opted in and, lacking any
+/// failure signal, assumed usable). Unknown strings degrade the same
+/// way rather than throwing.
+McpOptInStatus mcpOptInStatusFromWire(String? wire) {
+  switch (wire?.trim().toLowerCase()) {
+    case 'provisioning':
+    case 'archiving':
+      return McpOptInStatus.provisioning;
+    case 'provisioning_failed':
+    case 'failed':
+      return McpOptInStatus.failed;
+    case 'active':
+    case null:
+    case '':
+      return McpOptInStatus.active;
+    default:
+      return McpOptInStatus.active;
+  }
+}
+
+/// One `mcp.opt_in.status_change` event (PRD §15 note 7) — the unit of
+/// the realtime feed behind T-AP2-FL5. [status] is the MCP's new
+/// state; [McpOptInStatus.off] means it left the opt-in set.
+@immutable
+class McpOptInStatusEvent {
+  const McpOptInStatusEvent(this.name, this.status);
+
+  /// Catalog MCP name (the `{name}` route segment / catalog key).
+  final String name;
+
+  /// The MCP's new lifecycle state.
+  final McpOptInStatus status;
+
+  @override
+  bool operator ==(Object other) =>
+      other is McpOptInStatusEvent &&
+      other.name == name &&
+      other.status == status;
+
+  @override
+  int get hashCode => Object.hash(name, status);
+
+  @override
+  String toString() => 'McpOptInStatusEvent($name, $status)';
+}
 
 // ─── Result types ────────────────────────────────────────────────────
 
@@ -38,10 +123,15 @@ sealed class GetMcpOptInsResult {
 }
 
 class GetMcpOptInsOk extends GetMcpOptInsResult {
-  const GetMcpOptInsOk(this.optedIn);
+  const GetMcpOptInsOk(this.optedIn, {this.statuses = const {}});
 
   /// Set of catalog MCP names the caller is currently opted into.
   final Set<String> optedIn;
+
+  /// Per-MCP lifecycle status keyed by catalog name (T-AP2-FL5). Every
+  /// name in [optedIn] has an entry here; a name absent from both is
+  /// [McpOptInStatus.off].
+  final Map<String, McpOptInStatus> statuses;
 }
 
 class GetMcpOptInsUnauthorized extends GetMcpOptInsResult {
@@ -116,7 +206,11 @@ class GlobalMcpsService {
               'Server replied with HTTP $code.',
         );
       }
-      return GetMcpOptInsOk(_parseOptIns(response.data));
+      final entries = _parseOptInEntries(response.data);
+      return GetMcpOptInsOk(
+        entries.keys.toSet(),
+        statuses: entries,
+      );
     } on DioException catch (e) {
       if (CancelToken.isCancel(e)) {
         return const GetMcpOptInsError('Request cancelled.');
@@ -204,33 +298,39 @@ class GlobalMcpsService {
 
   // ─── Parse helpers ─────────────────────────────────────────────────
 
-  /// Pulls `mcp_opt_ins` out of the GET-settings body. Looks under
-  /// `agent_settings.mcp_opt_ins` first (the canonical PRD §7 location)
-  /// and then a flat top-level `mcp_opt_ins`, mirroring the tolerant
-  /// dual-shape parse `mcp_service.dart` uses for `mcp_config`.
-  static Set<String> _parseOptIns(Object? body) {
-    if (body is! Map) return const <String>{};
+  /// Pulls `mcp_opt_ins` out of the GET-settings body as a
+  /// name → [McpOptInStatus] map. Looks under `agent_settings.
+  /// mcp_opt_ins` first (the canonical PRD §7 location) and then a
+  /// flat top-level `mcp_opt_ins`, mirroring the tolerant dual-shape
+  /// parse `mcp_service.dart` uses for `mcp_config`. A legacy
+  /// string-form element carries no status and maps to
+  /// [McpOptInStatus.active] (T-AP2-FL5).
+  static Map<String, McpOptInStatus> _parseOptInEntries(Object? body) {
+    if (body is! Map) return const <String, McpOptInStatus>{};
     Object? optIns = body['mcp_opt_ins'];
     if (optIns is! List) {
       final agent = body['agent_settings'];
       if (agent is Map) optIns = agent['mcp_opt_ins'];
     }
-    if (optIns is! List) return const <String>{};
-    final out = <String>{};
+    if (optIns is! List) return const <String, McpOptInStatus>{};
+    final out = <String, McpOptInStatus>{};
     for (final raw in optIns) {
-      // Legacy string form: the element IS the name.
+      // Legacy string form: the element IS the name, no status.
       if (raw is String) {
         final n = raw.trim();
-        if (n.isNotEmpty) out.add(n);
+        if (n.isNotEmpty) out[n] = McpOptInStatus.active;
         continue;
       }
       // T-AP2-RC2 object form: {"name": ..., "status": ...}.
       if (raw is Map) {
         final n = raw['name'];
-        if (n is String && n.trim().isNotEmpty) out.add(n.trim());
+        if (n is String && n.trim().isNotEmpty) {
+          final s = raw['status'];
+          out[n.trim()] = mcpOptInStatusFromWire(s is String ? s : null);
+        }
       }
     }
-    return Set<String>.unmodifiable(out);
+    return Map<String, McpOptInStatus>.unmodifiable(out);
   }
 
   static String? _extractServerMessage(Object? body) {
@@ -270,3 +370,62 @@ class GlobalMcpsService {
 final globalMcpsServiceProvider = Provider<GlobalMcpsService>((ref) {
   return GlobalMcpsService(dio: ref.watch(authenticatedDioProvider));
 });
+
+// ─── Realtime status feed (T-AP2-FL5) ────────────────────────────────
+
+/// How often the production [mcpOptInStatusEventsProvider] polls
+/// `GET /api/v1/settings` for status changes. Overridable in tests.
+/// PRD §6.3 step 7: category-A opt-ins settle in <1s, category-C in
+/// ~5s, Marionette cold-start ~90s — a 10s cadence catches every
+/// transition without hammering the server.
+final mcpStatusPollIntervalProvider = Provider<Duration>(
+  (_) => const Duration(seconds: 10),
+);
+
+/// Realtime feed of `mcp.opt_in.status_change` events (T-AP2-FL5, PRD
+/// §15 note 7). The production implementation polls
+/// `GET /api/v1/settings` every [mcpStatusPollIntervalProvider] and
+/// emits an [McpOptInStatusEvent] for each MCP whose status changed
+/// since the previous poll (an MCP that dropped out of the opt-in set
+/// emits [McpOptInStatus.off]). Tests override this provider with a
+/// stub stream to drive the four-state transition deterministically.
+final mcpOptInStatusEventsProvider =
+    StreamProvider.autoDispose<McpOptInStatusEvent>((ref) {
+  final service = ref.watch(globalMcpsServiceProvider);
+  final baseUrl = ref.watch(serverConfigProvider).baseUrl;
+  final interval = ref.watch(mcpStatusPollIntervalProvider);
+  return _pollMcpOptInStatuses(service, baseUrl, interval);
+});
+
+/// Polls `getOptIns` on [interval] and yields one event per changed
+/// MCP. Diffing against the previous snapshot keeps the stream quiet
+/// when nothing moved, so a screen subscriber only rebuilds on a real
+/// transition.
+Stream<McpOptInStatusEvent> _pollMcpOptInStatuses(
+  GlobalMcpsService service,
+  String baseUrl,
+  Duration interval,
+) async* {
+  final seen = <String, McpOptInStatus>{};
+  await for (final _ in Stream<void>.periodic(interval)) {
+    final r = await service.getOptIns(baseUrl: baseUrl);
+    if (r is! GetMcpOptInsOk) continue;
+    final now = <String, McpOptInStatus>{
+      for (final name in r.optedIn)
+        name: r.statuses[name] ?? McpOptInStatus.active,
+    };
+    for (final entry in now.entries) {
+      if (seen[entry.key] != entry.value) {
+        yield McpOptInStatusEvent(entry.key, entry.value);
+      }
+    }
+    for (final name in seen.keys) {
+      if (!now.containsKey(name)) {
+        yield McpOptInStatusEvent(name, McpOptInStatus.off);
+      }
+    }
+    seen
+      ..clear()
+      ..addAll(now);
+  }
+}

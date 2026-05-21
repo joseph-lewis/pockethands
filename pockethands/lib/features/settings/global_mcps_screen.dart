@@ -18,8 +18,13 @@
 // dialog (T-AP2-FL4) — see [showMcpOptOutConfirmDialog] and the
 // `!turnOn` branch of [_onToggle].
 //
+// Each row carries a per-toggle status dot (T-AP2-FL5, PRD §6.2):
+// green=active, orange=provisioning, red=failed, gray=off. The dot
+// updates in realtime — the controller subscribes to
+// [mcpOptInStatusEventsProvider] and folds every
+// `mcp.opt_in.status_change` event into [GlobalMcpsState.statuses].
+//
 // Deliberate scope cuts (owned by sibling tracker tasks, NOT here):
-//   - Per-toggle status colours (green/orange/red/grey) — T-AP2-FL5.
 //   - The DBMCP "Connected Databases" sub-screen — T-AP2-FL2.
 //   - The admin "Server resources" section — T-AP2-FL3.
 //
@@ -126,6 +131,7 @@ class GlobalMcpsState {
   const GlobalMcpsState({
     this.isLoading = false,
     this.optedIn = const <String>{},
+    this.statuses = const <String, McpOptInStatus>{},
     this.toggling = const <String>{},
     this.unauthorized = false,
     this.loadError,
@@ -136,6 +142,13 @@ class GlobalMcpsState {
 
   /// Catalog names the caller is currently opted into.
   final Set<String> optedIn;
+
+  /// Per-MCP lifecycle status keyed by catalog name (T-AP2-FL5).
+  /// Seeded by the initial load and kept current by the
+  /// [mcpOptInStatusEventsProvider] realtime feed. A name absent here
+  /// resolves to [McpOptInStatus.off] (or [McpOptInStatus.active] if
+  /// it is opted in but the server sent no status) — see [statusFor].
+  final Map<String, McpOptInStatus> statuses;
 
   /// Catalog names whose toggle request is in flight (drives the
   /// per-row spinner + disables that one switch).
@@ -148,9 +161,21 @@ class GlobalMcpsState {
   /// errors are NOT stored here — they surface as a snackbar instead.
   final String? loadError;
 
+  /// The status dot colour-state for catalog entry [name] (T-AP2-FL5).
+  /// Falls back to [McpOptInStatus.active] for an opted-in MCP with no
+  /// explicit status, and [McpOptInStatus.off] otherwise.
+  McpOptInStatus statusFor(String name) {
+    final s = statuses[name];
+    if (s != null) return s;
+    return optedIn.contains(name)
+        ? McpOptInStatus.active
+        : McpOptInStatus.off;
+  }
+
   GlobalMcpsState copyWith({
     bool? isLoading,
     Set<String>? optedIn,
+    Map<String, McpOptInStatus>? statuses,
     Set<String>? toggling,
     bool? unauthorized,
     String? loadError,
@@ -159,6 +184,7 @@ class GlobalMcpsState {
     return GlobalMcpsState(
       isLoading: isLoading ?? this.isLoading,
       optedIn: optedIn ?? this.optedIn,
+      statuses: statuses ?? this.statuses,
       toggling: toggling ?? this.toggling,
       unauthorized: unauthorized ?? this.unauthorized,
       loadError: clearLoadError ? null : (loadError ?? this.loadError),
@@ -184,17 +210,38 @@ class GlobalMcpsController extends StateNotifier<GlobalMcpsState> {
     final r = await service.getOptIns(baseUrl: baseUrl);
     if (!mounted) return;
     switch (r) {
-      case GetMcpOptInsOk(:final optedIn):
+      case GetMcpOptInsOk(:final optedIn, :final statuses):
         state = state.copyWith(
           isLoading: false,
           unauthorized: false,
           optedIn: optedIn,
+          statuses: statuses,
         );
       case GetMcpOptInsUnauthorized():
         state = state.copyWith(isLoading: false, unauthorized: true);
       case GetMcpOptInsError(:final message):
         state = state.copyWith(isLoading: false, loadError: message);
     }
+  }
+
+  /// Folds one realtime `mcp.opt_in.status_change` event (T-AP2-FL5)
+  /// into the state. An [McpOptInStatus.off] event drops the MCP from
+  /// both the opt-in set and the status map (gray dot, switch OFF);
+  /// any other status keeps it opted in (switch ON) with the new dot
+  /// colour. The screen wires this to [mcpOptInStatusEventsProvider]
+  /// via `ref.listen` in its build.
+  void applyStatusEvent(McpOptInStatusEvent event) {
+    if (!mounted) return;
+    final nextStatuses = <String, McpOptInStatus>{...state.statuses};
+    final nextOptedIn = <String>{...state.optedIn};
+    if (event.status == McpOptInStatus.off) {
+      nextStatuses.remove(event.name);
+      nextOptedIn.remove(event.name);
+    } else {
+      nextStatuses[event.name] = event.status;
+      nextOptedIn.add(event.name);
+    }
+    state = state.copyWith(optedIn: nextOptedIn, statuses: nextStatuses);
   }
 
   /// Toggle [name] ON ([turnOn] true) or OFF. On success the local
@@ -217,14 +264,21 @@ class GlobalMcpsController extends StateNotifier<GlobalMcpsState> {
     switch (r) {
       case ToggleMcpOptInOk():
         final nextOptedIn = <String>{...state.optedIn};
+        final nextStatuses = <String, McpOptInStatus>{...state.statuses};
         if (turnOn) {
+          // PRD §6.3: the opt-in enqueues an async provisioning job —
+          // show `provisioning` (orange) until the realtime feed
+          // reports `active`. T-AP2-FL5.
           nextOptedIn.add(name);
+          nextStatuses[name] = McpOptInStatus.provisioning;
         } else {
           nextOptedIn.remove(name);
+          nextStatuses.remove(name);
         }
         state = state.copyWith(
           toggling: nextToggling,
           optedIn: nextOptedIn,
+          statuses: nextStatuses,
         );
       case ToggleMcpOptInUnauthorized():
         state = state.copyWith(
@@ -262,6 +316,15 @@ class GlobalMcpsScreen extends ConsumerWidget {
     final state = ref.watch(globalMcpsControllerProvider);
     final ctrl = ref.read(globalMcpsControllerProvider.notifier);
 
+    // T-AP2-FL5: fold realtime `mcp.opt_in.status_change` events into
+    // the controller so each toggle's status dot tracks the server.
+    ref.listen<AsyncValue<McpOptInStatusEvent>>(
+      mcpOptInStatusEventsProvider,
+      (previous, next) {
+        next.whenData(ctrl.applyStatusEvent);
+      },
+    );
+
     Widget body;
     if (state.isLoading) {
       body = ListView(
@@ -297,6 +360,7 @@ class GlobalMcpsScreen extends ConsumerWidget {
               entry: entry,
               isOptedIn: state.optedIn.contains(entry.name),
               isBusy: state.toggling.contains(entry.name),
+              status: state.statusFor(entry.name),
               onToggle: (turnOn) =>
                   _onToggle(context, ref, entry, turnOn),
             ),
@@ -394,12 +458,18 @@ class _McpToggleTile extends StatelessWidget {
     required this.entry,
     required this.isOptedIn,
     required this.isBusy,
+    required this.status,
     required this.onToggle,
   });
 
   final GlobalMcpCatalogEntry entry;
   final bool isOptedIn;
   final bool isBusy;
+
+  /// Per-MCP lifecycle status, painted as the row's status dot
+  /// (T-AP2-FL5).
+  final McpOptInStatus status;
+
   final ValueChanged<bool> onToggle;
 
   @override
@@ -442,9 +512,17 @@ class _McpToggleTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    entry.displayName,
-                    style: theme.textTheme.titleMedium,
+                  Row(
+                    children: [
+                      _StatusDot(name: entry.name, status: status),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          entry.displayName,
+                          style: theme.textTheme.titleMedium,
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 2),
                   Text(
@@ -468,6 +546,70 @@ class _McpToggleTile extends StatelessWidget {
             const SizedBox(width: 8),
             control,
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Status dot (T-AP2-FL5) ──────────────────────────────────────────
+
+/// PRD §6.2 / T-AP2-FL5 status → colour mapping. Fixed Material
+/// swatches — deliberately NOT theme-derived — so the mapping is the
+/// PRD's literal "green=active, orange=provisioning, red=failed,
+/// gray=off".
+Color mcpOptInStatusColor(McpOptInStatus status) {
+  switch (status) {
+    case McpOptInStatus.active:
+      return Colors.green;
+    case McpOptInStatus.provisioning:
+      return Colors.orange;
+    case McpOptInStatus.failed:
+      return Colors.red;
+    case McpOptInStatus.off:
+      return Colors.grey;
+  }
+}
+
+/// Human-readable label for a status, used as the dot's tooltip /
+/// accessibility text.
+String _mcpOptInStatusLabel(McpOptInStatus status) {
+  switch (status) {
+    case McpOptInStatus.active:
+      return 'Active';
+    case McpOptInStatus.provisioning:
+      return 'Setting up…';
+    case McpOptInStatus.failed:
+      return 'Setup failed';
+    case McpOptInStatus.off:
+      return 'Off';
+  }
+}
+
+/// The small coloured circle painted on each MCP row (T-AP2-FL5). The
+/// keyed [Container] lets widget tests read the dot's colour back, and
+/// the [Tooltip] doubles as the accessibility label.
+class _StatusDot extends StatelessWidget {
+  const _StatusDot({required this.name, required this.status});
+
+  final String name;
+  final McpOptInStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = _mcpOptInStatusLabel(status);
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        label: 'Status: $label',
+        child: Container(
+          key: ValueKey('global-mcp-status-$name'),
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            color: mcpOptInStatusColor(status),
+            shape: BoxShape.circle,
+          ),
         ),
       ),
     );

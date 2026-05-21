@@ -13,7 +13,11 @@
 //     current opt-ins on the switches, shows a Sign-in-required state
 //     on 401, and fires the correct toggle route (POST on → / DELETE
 //     off) when a switch is flipped.
+//   - T-AP2-FL5: the per-toggle status dot transitions across all
+//     four states (off → provisioning → active → failed → off) as
+//     `mcp.opt_in.status_change` events arrive on a stub stream.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -140,6 +144,7 @@ void _setTallViewport(WidgetTester tester) {
 ProviderScope _harness({
   required AccountStore store,
   required _FakeAdapter adapter,
+  Stream<McpOptInStatusEvent>? statusStream,
 }) {
   return ProviderScope(
     overrides: [
@@ -148,6 +153,13 @@ ProviderScope _harness({
       authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
       githubOAuthServiceProvider
           .overrideWithValue(_StubGitHubOAuthService()),
+      // T-AP2-FL5: the realtime status feed. By default a no-op empty
+      // stream (so the production 10s settings-poll timer never fires
+      // in a widget test); the FL5 transition test injects a stub
+      // stream it can drive event-by-event.
+      mcpOptInStatusEventsProvider.overrideWith(
+        (ref) => statusStream ?? const Stream<McpOptInStatusEvent>.empty(),
+      ),
       goRouterProvider.overrideWith((ref) {
         return GoRouter(
           initialLocation: GlobalMcpsScreen.routePath,
@@ -469,6 +481,208 @@ void main() {
         find.byKey(const ValueKey('global-mcp-toggle-playwright')),
       );
       expect(playwright.value, isTrue);
+    });
+  });
+
+  // ─── T-AP2-FL5 — per-toggle status indicators ─────────────────────
+
+  group('McpOptInStatus parsing (T-AP2-FL5)', () {
+    test('mcpOptInStatusFromWire maps the T-AP2-RC2 status strings', () {
+      expect(mcpOptInStatusFromWire('active'), McpOptInStatus.active);
+      expect(
+        mcpOptInStatusFromWire('provisioning'),
+        McpOptInStatus.provisioning,
+      );
+      expect(
+        mcpOptInStatusFromWire('provisioning_failed'),
+        McpOptInStatus.failed,
+      );
+      // `archiving` is an in-flight tear-down — painted busy (orange).
+      expect(
+        mcpOptInStatusFromWire('archiving'),
+        McpOptInStatus.provisioning,
+      );
+      // A legacy string-form opt-in carries no status → active.
+      expect(mcpOptInStatusFromWire(null), McpOptInStatus.active);
+      expect(mcpOptInStatusFromWire(''), McpOptInStatus.active);
+      // An unknown value degrades to active rather than throwing.
+      expect(mcpOptInStatusFromWire('weird'), McpOptInStatus.active);
+    });
+
+    test('mcpOptInStatusColor is the PRD §6.2 literal mapping', () {
+      expect(mcpOptInStatusColor(McpOptInStatus.active), Colors.green);
+      expect(
+        mcpOptInStatusColor(McpOptInStatus.provisioning),
+        Colors.orange,
+      );
+      expect(mcpOptInStatusColor(McpOptInStatus.failed), Colors.red);
+      expect(mcpOptInStatusColor(McpOptInStatus.off), Colors.grey);
+    });
+
+    test('getOptIns surfaces per-MCP status from the object form',
+        () async {
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, {
+        'mcp_opt_ins': [
+          {'name': 'sentinel', 'status': 'active'},
+          {'name': 'playwright', 'status': 'provisioning'},
+          {'name': 'dbmcp', 'status': 'provisioning_failed'},
+          'obsidian',
+        ],
+      });
+      final service = GlobalMcpsService(dio: _fakeDio(adapter));
+      final r = await service.getOptIns(baseUrl: 'https://example.com');
+      expect(r, isA<GetMcpOptInsOk>());
+      final ok = r as GetMcpOptInsOk;
+      expect(ok.statuses['sentinel'], McpOptInStatus.active);
+      expect(ok.statuses['playwright'], McpOptInStatus.provisioning);
+      expect(ok.statuses['dbmcp'], McpOptInStatus.failed);
+      // Legacy string form → active.
+      expect(ok.statuses['obsidian'], McpOptInStatus.active);
+    });
+  });
+
+  group('GlobalMcpsScreen status dot (T-AP2-FL5)', () {
+    /// Reads the fill colour of catalog row [mcp]'s status dot.
+    Color? dotColor(WidgetTester tester, String mcp) {
+      final container = tester.widget<Container>(
+        find.byKey(ValueKey('global-mcp-status-$mcp')),
+      );
+      return (container.decoration! as BoxDecoration).color;
+    }
+
+    testWidgets('initial load paints opted-in / off rows correctly',
+        (tester) async {
+      _setTallViewport(tester);
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, {
+        'mcp_opt_ins': [
+          {'name': 'sentinel', 'status': 'active'},
+          {'name': 'obsidian', 'status': 'provisioning'},
+          {'name': 'mempalace', 'status': 'provisioning_failed'},
+        ],
+      });
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      expect(dotColor(tester, 'sentinel'), Colors.green);
+      expect(dotColor(tester, 'obsidian'), Colors.orange);
+      expect(dotColor(tester, 'mempalace'), Colors.red);
+      // Not opted in → gray.
+      expect(dotColor(tester, 'playwright'), Colors.grey);
+    });
+
+    testWidgets(
+        'realtime events transition the dot across all four states',
+        (tester) async {
+      _setTallViewport(tester);
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      // Stub server: caller starts opted into nothing.
+      adapter.on('/api/v1/settings', 200, const {});
+      final events = StreamController<McpOptInStatusEvent>.broadcast();
+      addTearDown(events.close);
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        statusStream: events.stream,
+      ));
+      await tester.pumpAndSettle();
+
+      // State 1 — off (gray): never opted in.
+      expect(dotColor(tester, 'sentinel'), Colors.grey);
+      final offSwitch = tester.widget<Switch>(
+        find.byKey(const ValueKey('global-mcp-toggle-sentinel')),
+      );
+      expect(offSwitch.value, isFalse);
+
+      // State 2 — provisioning (orange).
+      events.add(
+        const McpOptInStatusEvent('sentinel', McpOptInStatus.provisioning),
+      );
+      await tester.pumpAndSettle();
+      expect(dotColor(tester, 'sentinel'), Colors.orange);
+      expect(
+        tester
+            .widget<Switch>(find.byKey(
+                const ValueKey('global-mcp-toggle-sentinel')))
+            .value,
+        isTrue,
+      );
+
+      // State 3 — active (green).
+      events.add(
+        const McpOptInStatusEvent('sentinel', McpOptInStatus.active),
+      );
+      await tester.pumpAndSettle();
+      expect(dotColor(tester, 'sentinel'), Colors.green);
+
+      // State 4 — failed (red).
+      events.add(
+        const McpOptInStatusEvent('sentinel', McpOptInStatus.failed),
+      );
+      await tester.pumpAndSettle();
+      expect(dotColor(tester, 'sentinel'), Colors.red);
+      // A failed MCP is still opted in — the switch stays ON.
+      expect(
+        tester
+            .widget<Switch>(find.byKey(
+                const ValueKey('global-mcp-toggle-sentinel')))
+            .value,
+        isTrue,
+      );
+
+      // Back to off (gray) — leaving the opt-in set flips the switch.
+      events.add(
+        const McpOptInStatusEvent('sentinel', McpOptInStatus.off),
+      );
+      await tester.pumpAndSettle();
+      expect(dotColor(tester, 'sentinel'), Colors.grey);
+      expect(
+        tester
+            .widget<Switch>(find.byKey(
+                const ValueKey('global-mcp-toggle-sentinel')))
+            .value,
+        isFalse,
+      );
+    });
+
+    testWidgets('a realtime event for one MCP leaves the others alone',
+        (tester) async {
+      _setTallViewport(tester);
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, {
+        'mcp_opt_ins': [
+          {'name': 'obsidian', 'status': 'active'},
+        ],
+      });
+      final events = StreamController<McpOptInStatusEvent>.broadcast();
+      addTearDown(events.close);
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        statusStream: events.stream,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(dotColor(tester, 'obsidian'), Colors.green);
+      expect(dotColor(tester, 'sentinel'), Colors.grey);
+
+      events.add(
+        const McpOptInStatusEvent('sentinel', McpOptInStatus.failed),
+      );
+      await tester.pumpAndSettle();
+
+      expect(dotColor(tester, 'sentinel'), Colors.red);
+      // Obsidian is untouched by a sentinel-scoped event.
+      expect(dotColor(tester, 'obsidian'), Colors.green);
     });
   });
 }
