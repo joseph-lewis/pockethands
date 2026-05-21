@@ -55,7 +55,7 @@
 
 ### Phase API — HTTP endpoints (PRD §6.3)
 
-- [ ] T-AP2-API1 — `POST /api/users/me/mcp_opt_ins/{name}` — toggle ON, per-user lock, settings mutation, reconciler enqueue. Exit: unit test toggles, asserts settings file mutated and reconciler queue contains item.
+- [x] T-AP2-API1 — `POST /api/users/me/mcp_opt_ins/{name}` — toggle ON, per-user lock, settings mutation, reconciler enqueue. Exit: unit test toggles, asserts settings file mutated and reconciler queue contains item.
 - [ ] T-AP2-API2 — `DELETE /api/users/me/mcp_opt_ins/{name}` — toggle OFF, archive flow per PRD §6.5. Exit: unit test toggles off, asserts archive scheduled with correct strategy from catalog.
 - [ ] T-AP2-API3 — `POST /api/users/me/mcp_opt_ins/dbmcp/projects` — add a DBMCP project (multi-step form). Validates creds by test-connecting from a transient container BEFORE persisting secrets. Exit: happy-path + bad-password unit tests; secrets file mode 0600 asserted.
 - [ ] T-AP2-API4 — `DELETE /api/users/me/mcp_opt_ins/dbmcp/projects/{name}` — remove a single DBMCP project (immediate, no archive). Exit: unit test removes project, asserts container stopped and secrets file deleted.
