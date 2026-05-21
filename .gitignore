@@ -37,6 +37,7 @@ android/app/google-services.json
 pockethands/.dart_tool/
 pockethands/.flutter-plugins-dependencies
 pockethands/build/
+pockethands/mcp-catalog/builds/*/.dart_tool/
 pockethands/.idea/
 pockethands/ios/Pods/
 pockethands/ios/.symlinks/

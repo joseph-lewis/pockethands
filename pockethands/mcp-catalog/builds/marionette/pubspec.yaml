@@ -1,0 +1,14 @@
+name: oh_mcp_marionette_host
+description: |
+  Container-side Dart project that pulls in marionette_mcp at a pinned
+  version so the image's CMD (`dart run marionette_mcp`) is reproducible.
+  This package itself ships no Dart code; pubspec.lock is the lockfile
+  that pins all transitive deps for the marionette MCP server.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  marionette_mcp: 0.5.0
