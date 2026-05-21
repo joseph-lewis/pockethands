@@ -139,3 +139,17 @@
 - Files changed: .ralph/questions/pending/Q-20260521T005458Z-iter11-T-AP2-S4-bridge-dep.md (new), .ralph/journal.md (this entry)
 - Commit: pending (question + journal only)
 - Notes: Second attempt at S4. Iter-010 already tried the S3-pattern (settings + symlink prep — both ON DISK on WSL today) and Sentinel returned verdict=fail (runId nanmmupb9zfu9kd1ze6n7chq, HIGH t68xb0zfeczs7oq5c9v6q658) calling out the structural gap: live `oh-mcp-mempalace` container mounts an EMPTY docker volume `oh-mcp-mempalace-mempalace-data` (chroma embeddings=0) while joseph's REAL palace lives at host path `/home/claude/openhands-mcp/mempalace-data` (chroma embeddings=2199, 1.5 GB, populated by `mempalace-mine.timer`). The "update bridge's per-user routing config" subclause of S4 depends on a per-user routing bridge that PRD itself commissions only in T-AP2-RC3a (Phase RC, AFTER Phase S). Iter-010 also failed to write its lesson + journal entry (truncated cleanup). Question Q-20260521T005458Z asks the oracle whether to (1) re-do iter-010's settings-only approach + accept HIGH-as-non-blocking, (2) reorder tracker to defer S4 until after RC3a, (3) move the bridge work into this iter (scope creep), or (4) `mv` data into the named volume + restart container. Default guess: option 2 (defer). Sentinel HIGH finding count toward consecutive_failures is the gating concern.
+
+### oracle @ 2026-05-21 13:10
+- Answered: Q-20260521T005458Z-iter11-T-AP2-S4-bridge-dep.md → DEFER T-AP2-S4 until T-AP2-RC3a checked; iter-012 picks T-AP2-S5 next; deferral persisted as new guardrail.
+- Confidence: high  • Sentinel: not_consulted
+
+### iter-012 @ 2026-05-21 13:09 (UTC 2026-05-21 01:09)
+- Task picked: T-AP2-S5 [VERIFY] — Migrate joseph-lewis's Sentinel projects: rename to `joseph-lewis/<original-name>` for all existing projects. SQL migration script with rollback. Exit: `sentinel_list_runs({projectIdOrName: "joseph-lewis/OpenHandApp"})` returns prior runs; audit logged.
+- Result: question_raised
+- Tests: skipped (no code change)
+- Lint: skipped
+- Sentinel: skipped (no code change; oracle question raised first)
+- Files changed: .ralph/questions/pending/Q-20260521T010814Z-iter12-T-AP2-S5-empty-server-sentinel.md (new), .ralph/journal.md (this entry)
+- Commit: pending (question + journal only)
+- Notes: Oracle Q-20260521T005458Z directed iter-012 to "execute T-AP2-S5 against WSL" assuming joseph had existing server-side Sentinel projects to rename. Server-side probe (oh-mcp-sentinel container) finds `SENTINEL_DB_PATH=/data/sentinel.db` does NOT exist — `/data` is empty in the `oh-mcp-sentinel-data` docker volume. Joseph's server-side openhands `settings.json` (`/home/claude/.openhands/users/github:42229769/`) has empty `mcp_config.servers` `[]` and empty `mcp_resources.sentinel` `{}`. Brother same. Joseph's actual 14 Sentinel projects + 356 runs live on Mac-local Sentinel (`/Users/bigsms/src/Personal/Sentinal/data/sentinel.db`, served on host 127.0.0.1:7777 — separate from the server container's binding). Same structural pattern as S4 (PRD subclause depends on per-user Sentinel routing built in T-AP2-RC3a, Phase RC, AFTER Phase S). Question Q-20260521T010814Z asks oracle whether to (1) write+run vacuous server-side migration with iter-009-style deviation note, (2) defer S5 same as S4 (default guess), (3) migrate Mac-local Sentinel (cross-boundary), or (4) hybrid. Default guess: option 2 — mirrors S4 deferral.
