@@ -1,12 +1,13 @@
-"""FastAPI router for per-user MCP opt-ins (T-AP2-API1 / API2 / API3 / API4,
-PRD §6.3 / §6.4 / §6.5).
+"""FastAPI router for per-user MCP opt-ins (T-AP2-API1 / API2 / API3 / API4 /
+API5, PRD §6.3 / §6.4 / §6.5).
 
-Four endpoints:
+Five endpoints:
 
     POST   /api/users/me/mcp_opt_ins/{name}                   — toggle ON   (API1)
     DELETE /api/users/me/mcp_opt_ins/{name}                   — toggle OFF  (API2)
     POST   /api/users/me/mcp_opt_ins/dbmcp/projects           — add a DB    (API3)
     DELETE /api/users/me/mcp_opt_ins/dbmcp/projects/{name}    — remove a DB (API4)
+    POST   /api/users/me/mcp_opt_ins/{name}/restore           — restore     (API5)
 
 The DBMCP add-project flow mirrors PRD §6.4 + §4.4. DBMCP is the only category-B
 MCP: its secret IS the connection string, so a DB project is one container per
@@ -55,6 +56,19 @@ The opt-OUT flow mirrors PRD §6.5 step 2:
      so the caller knows which cleanup the reconciler will run; the reconciler
      itself re-reads the catalog and acts on that strategy (PRD §6.5 step 3).
 
+The restore flow (`restore_opt_in`, T-AP2-API5) is the inverse of opt-out and
+mirrors PRD §6.5 step 4 ("UI shows toggle OFF + a separate 'Restore' button
+visible for 7 days"). It is allowed only while the most recent opt-out for the
+MCP is younger than `RESTORE_WINDOW_DAYS` (the soft-delete grace period before
+the reaper cron hard-deletes the archive). On a valid restore it re-adds the
+MCP to `mcp_opt_ins` AND `mcp_config.servers`, **re-opens the
+`mcp_opt_in_history` entry the opt-out closed** (it does NOT append a new row —
+restoring an opt-out returns the journal to its pre-opt-out shape), and enqueues
+a `provision_per_user_resource` job so the reconciler un-archives the per-user
+resource. Restoring an MCP that is already opted in is an idempotent no-op
+(`already_restored: true`); restoring one with no opt-out on record is a 409;
+restoring past the window is a 410.
+
 Steps 5–7 of §6.3 / steps 3–5 of §6.5 (reconciler provisioning / archival,
 websocket status event) belong to the reconciler / websocket layers, not this
 handler.
@@ -87,7 +101,7 @@ import re
 import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator, Literal
 
@@ -1199,3 +1213,206 @@ async def remove_dbmcp_project(name: str, request: Request) -> dict[str, Any]:
     # _do_remove_dbmcp_project is filesystem-heavy + subprocess-blocking +
     # flock-blocking — keep it off the event loop.
     return await asyncio.to_thread(_do_remove_dbmcp_project, user_safe_id, name)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# T-AP2-API5 — restore an opted-out MCP within the 7-day window (PRD §6.5)
+# ══════════════════════════════════════════════════════════════════════════════
+
+# PRD §6.5 step 4 — "UI shows toggle OFF + a separate 'Restore' button visible
+# for 7 days." §7.2 — `mcp_opt_in_history` is the data that window reads.
+# Restore is allowed only while the most recent opt-out for the MCP is younger
+# than RESTORE_WINDOW_DAYS; past that the reaper cron (PRD §6.5 step 5) has
+# hard-deleted the archive and there is nothing left to restore.
+RESTORE_WINDOW_DAYS = 7
+
+
+def _parse_utc_timestamp(value: Any) -> datetime | None:
+    """Parse an ISO-8601 UTC timestamp string to an aware datetime, else None.
+
+    Tolerates both the `...Z` suffix `_utc_now()` writes and the `+00:00`
+    offset form; a naive timestamp is assumed to be UTC. Any unparseable or
+    non-string value yields None — the caller turns that into an explicit
+    refusal rather than silently treating a corrupt timestamp as in-window.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    candidate = value.strip()
+    if candidate.endswith('Z'):
+        candidate = candidate[:-1] + '+00:00'
+    try:
+        parsed = datetime.fromisoformat(candidate)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _latest_closed_history_entry(
+    history: list[Any], name: str
+) -> dict[str, Any] | None:
+    """Return the newest `mcp_opt_in_history` entry for `name` an opt-out closed.
+
+    "Closed" = has a non-null `opted_out_at`. Walks newest-first: a user who
+    toggled the same MCP on/off several times has multiple closed rows; the
+    most recent one anchors the restore window. Returns None when no closed
+    entry for `name` exists (nothing was ever opted out).
+    """
+    for entry in reversed(history):
+        if (
+            isinstance(entry, dict)
+            and entry.get('name') == name
+            and entry.get('opted_out_at') is not None
+        ):
+            return entry
+    return None
+
+
+def _do_restore(
+    user_safe_id: str, name: str, catalog_entry: dict[str, Any]
+) -> dict[str, Any]:
+    """Re-instate an opted-out MCP within the 7-day window (PRD §6.5, API5).
+
+    Synchronous + filesystem-heavy + flock-blocking — the endpoint offloads it
+    to a worker thread so the asyncio event loop stays responsive. The whole
+    read-modify-write-enqueue runs under the same per-user `flock` as opt-in /
+    opt-out, so a restore cannot race a concurrent toggle of the same MCP.
+
+    Inverse of `_do_opt_out`: re-add the MCP to `mcp_opt_ins` (status
+    `provisioning` — the reconciler still has to un-archive the resource before
+    it is `active`) and to `mcp_config.servers`, re-open the history entry the
+    opt-out closed, and enqueue a `provision_per_user_resource` job. Re-opening
+    the existing history row rather than appending a new one returns the
+    settings file to its exact pre-opt-out shape ("resulting state identical to
+    pre-archive", T-AP2-API5 exit criterion).
+    """
+    settings_path = _settings_dir() / f'{user_safe_id}.json'
+
+    with _user_lock(user_safe_id):
+        settings = _read_settings(settings_path)
+        normalize_agent_settings(settings)
+
+        agent = settings.get('agent_settings')
+        if not isinstance(agent, dict):
+            raise HTTPException(409, 'settings file has no agent_settings block')
+
+        opt_ins: list[Any] = agent['mcp_opt_ins']  # normalize → list
+        current = opt_ins_as_strings(opt_ins)
+
+        # Idempotent: already opted in → nothing to restore. A double-tapped
+        # Restore button, or a restore racing an opt-in, is a no-op.
+        if name in current:
+            logger.info(
+                'mcp_opt_ins: user=%s mcp=%s already opted in — restore no-op',
+                user_safe_id, name,
+            )
+            return {
+                'name': name,
+                'status': _status_of(opt_ins, name),
+                'restored': False,
+                'already_restored': True,
+                'opt_ins': current,
+                'job_id': None,
+            }
+
+        # PRD §7.2 — the restore window is anchored on the history entry the
+        # matching opt-out (T-AP2-API2) closed.
+        history: list[Any] = agent['mcp_opt_in_history']  # normalize → list
+        entry = _latest_closed_history_entry(history, name)
+        if entry is None:
+            raise HTTPException(
+                409, f'no opted-out {name!r} on record to restore'
+            )
+
+        opted_out_at = _parse_utc_timestamp(entry.get('opted_out_at'))
+        if opted_out_at is None:
+            raise HTTPException(
+                409,
+                f'opt-out record for {name!r} has no valid opted_out_at '
+                'timestamp to anchor the restore window',
+            )
+        age = datetime.now(timezone.utc) - opted_out_at
+        if age > timedelta(days=RESTORE_WINDOW_DAYS):
+            raise HTTPException(
+                410,
+                f'restore window expired — {name!r} was opted out more than '
+                f'{RESTORE_WINDOW_DAYS} days ago',
+            )
+
+        # A restore is an opt-in — honour the same concurrent-opt-in ceiling
+        # (PRD §6.3 step 1) so restore cannot bypass the rate limit.
+        if len(set(current)) >= MAX_OPT_INS:
+            raise HTTPException(
+                429, f'opt-in limit reached ({MAX_OPT_INS} concurrent MCPs)'
+            )
+
+        # Re-add the opt-in entry (object form, T-AP2-RC2). Status is
+        # `provisioning`: the reconciler must still un-archive the per-user
+        # resource before flipping it to `active`.
+        upgrade_opt_ins_in_place(opt_ins)
+        opt_ins.append({'name': name, 'status': PROVISIONING_STATUS})
+
+        # Re-add the agent-facing server entry — identical to what opt-in
+        # builds, so the agent can call the MCP again the moment its settings
+        # file is re-read.
+        mcp_config = agent.setdefault('mcp_config', {})
+        if not isinstance(mcp_config, dict):
+            mcp_config = agent['mcp_config'] = {}
+        servers = mcp_config.setdefault('servers', {})
+        if not isinstance(servers, dict):
+            servers = mcp_config['servers'] = {}
+        servers[name] = _server_entry(catalog_entry, name, user_safe_id)
+
+        # Re-open the closed history entry — undo the opt-out's `opted_out_at`
+        # stamp rather than append a new row, so the restored state matches the
+        # pre-opt-out state exactly (PRD §6.5 "Restores archived resources").
+        entry['opted_out_at'] = None
+
+        _atomic_write_settings(settings_path, settings)
+
+        # Enqueue the reconciler job (still under the lock) — the reconciler
+        # un-archives the per-user vault/palace/project on its next pass.
+        job = enqueue_job(JOB_PROVISION, user_safe_id, name)
+
+    logger.info(
+        'mcp_opt_ins: user=%s restored mcp=%s job=%s',
+        user_safe_id, name, job['id'],
+    )
+    return {
+        'name': name,
+        'status': PROVISIONING_STATUS,
+        'restored': True,
+        'already_restored': False,
+        'opt_ins': opt_ins_as_strings(opt_ins),
+        'job_id': job['id'],
+    }
+
+
+@opt_ins_router.post('/{name}/restore')
+async def restore_opt_in(name: str, request: Request) -> dict[str, Any]:
+    """Restore an opted-out MCP for the authenticated caller (PRD §6.5, API5).
+
+    Undoes a `DELETE /api/users/me/mcp_opt_ins/{name}` (T-AP2-API2) while the
+    opt-out is younger than the 7-day soft-delete window: the MCP is re-added
+    to the caller's settings, the history entry the opt-out closed is re-opened,
+    and a reconciler job is enqueued to un-archive the per-user resource.
+    Restoring an MCP that is already opted in is an idempotent no-op; restoring
+    one with no opt-out on record is a 409; restoring past the window is a 410.
+    """
+    user_id = await _require_user_id(request)
+    user_safe_id = _sanitize_user_safe_id(user_id)
+    if user_safe_id is None:
+        raise HTTPException(400, 'caller identity cannot be made path-safe')
+
+    if not NAME_RE.match(name):
+        raise HTTPException(400, 'bad MCP name')
+
+    catalog_entry = await asyncio.to_thread(
+        _load_catalog_entry, _catalog_dir(), name
+    )
+    if catalog_entry is None:
+        raise HTTPException(404, f'unknown MCP {name!r}')
+
+    # _do_restore is filesystem-heavy + flock-blocking — keep it off the loop.
+    return await asyncio.to_thread(_do_restore, user_safe_id, name, catalog_entry)
