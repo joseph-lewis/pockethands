@@ -45,7 +45,7 @@
 - [x] T-AP2-RC3b — Reconciler actions for category B (DBMCP). Per-user-per-project container provisioning. Exit: integration test with fake creds + fake Docker; asserts container spawned with `--env-file` pointing to per-user secrets path.
 - [x] T-AP2-RC3c — Reconciler actions for category C (Playwright + Marionette). Per-user container provisioning, dynamic port allocation. Exit: integration test asserts unique ports per user; concurrent provision of 2 users yields 2 different ports.
 - [x] T-AP2-RC3d — Reconciler actions for category D (stateless). Pass-through: ensure shared container exists, no per-user logic. Exit: integration test asserts no per-user resources created for a category-D entry.
-- [ ] T-AP2-RC4 — Property-based test for idempotency: run `reconcile()` N=100 times in random order; assert state identical at each fixed-point. Use `hypothesis` (add to dev deps). Exit: test GREEN; CI config updated to run it on every reconciler-touching PR.
+- [x] T-AP2-RC4 — Property-based test for idempotency: run `reconcile()` N=100 times in random order; assert state identical at each fixed-point. Use `hypothesis` (add to dev deps). Exit: test GREEN; CI config updated to run it on every reconciler-touching PR.
 - [ ] T-AP2-RC5 — Port-registry file `/data/openhands/mcp-ports.json` with flock-based concurrent-safe allocation. Recovery on boot: scan running containers, rebuild from reality. Exit: simulated crash mid-allocation doesn't lose ports (unit test); double-allocation test asserts collision-free under concurrency.
 
 ### Phase MAR (cont.) — lifecycle + capacity

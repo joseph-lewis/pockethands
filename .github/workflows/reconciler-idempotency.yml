@@ -1,0 +1,42 @@
+# T-AP2-RC4 — runs the per-user MCP reconciler test suite (including the
+# property-based idempotency test, PRD §8.2) on every PR that touches the
+# reconciler. The reconciler MUST stay idempotent: it runs on boot, on
+# settings-file-change, AND on a 60s timer — a non-idempotent operation would
+# thrash containers / re-create resources on every tick.
+name: reconciler-idempotency
+
+on:
+  pull_request:
+    paths:
+      # Any change under the reconciler / per-user action layers.
+      - '.pockethands-patches/v0/openhands/server/mcp_catalog/**'
+      - '.pockethands-patches/v0/openhands/app_server/agent_settings_part2.py'
+      - '.pockethands-patches/v0/tests/mcp_catalog/**'
+      - '.pockethands-patches/v0/requirements-dev.txt'
+      - '.github/workflows/reconciler-idempotency.yml'
+  # Allow a manual run from the Actions tab.
+  workflow_dispatch:
+
+jobs:
+  reconciler-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dev dependencies
+        run: pip install -r .pockethands-patches/v0/requirements-dev.txt
+
+      - name: Run reconciler test suite (idempotency property + per-category)
+        # The overlay's `tests/mcp_catalog/conftest.py` prepends the v0 root to
+        # sys.path, but PYTHONPATH is set here too as belt-and-suspenders so a
+        # fresh runner resolves `openhands.server...` imports regardless of
+        # pytest's rootdir/conftest discovery order.
+        env:
+          PYTHONPATH: .pockethands-patches/v0
+        run: pytest .pockethands-patches/v0/tests/mcp_catalog/ -q
