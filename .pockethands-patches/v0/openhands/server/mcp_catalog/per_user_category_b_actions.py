@@ -127,10 +127,16 @@ class PortAllocator(Protocol):
     `owner` is an opaque label (RC3b passes the container name): the production
     registry records it so a crash-recovery scan can map a published port back
     to its container. The minimal `RangePortAllocator` stores it too.
+
+    `reserve` marks a port in-use WITHOUT picking one — used by cold-boot
+    recovery (RC3c) to register the ports of containers already running before
+    the reconciler started, so a fresh allocation never collides with a live
+    container. The flock-backed T-AP2-RC5 registry honours the same method.
     """
 
     def allocate(self, owner: str) -> int: ...
     def release(self, port: int) -> None: ...
+    def reserve(self, port: int, owner: str) -> None: ...
 
 
 @dataclass
@@ -160,6 +166,14 @@ class RangePortAllocator:
 
     def release(self, port: int) -> None:
         self.in_use.pop(port, None)
+
+    def reserve(self, port: int, owner: str) -> None:
+        """Mark `port` in-use without allocating it (cold-boot recovery).
+
+        Idempotent — a port already recorded keeps its original owner, so
+        re-running a reconcile pass never disturbs the registry.
+        """
+        self.in_use.setdefault(port, owner)
 
 
 # ─── Action vocabulary ───────────────────────────────────────────────────────
