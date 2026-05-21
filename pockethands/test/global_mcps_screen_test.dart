@@ -396,7 +396,8 @@ void main() {
       expect(sentinel.value, isTrue);
     });
 
-    testWidgets('flipping a toggle OFF DELETEs the opt-in route',
+    testWidgets(
+        'flipping a toggle OFF DELETEs the opt-in route after confirm',
         (tester) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
@@ -414,6 +415,21 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // FL4: the opt-out is gated by the §6.5 confirmation dialog — no
+      // DELETE fires until the destructive button is tapped.
+      expect(
+        find.byKey(const ValueKey('mcp-optout-dialog-playwright')),
+        findsOneWidget,
+      );
+      expect(
+        adapter.requests.where((r) => r.method == 'DELETE'),
+        isEmpty,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('mcp-optout-confirm-playwright')),
+      );
+      await tester.pumpAndSettle();
+
       final del =
           adapter.requests.where((r) => r.method == 'DELETE').toList();
       expect(del, hasLength(1));
@@ -423,6 +439,36 @@ void main() {
         find.byKey(const ValueKey('global-mcp-toggle-playwright')),
       );
       expect(playwright.value, isFalse);
+    });
+
+    testWidgets('cancelling the opt-out dialog fires no DELETE and '
+        'leaves the toggle ON', (tester) async {
+      _setTallViewport(tester);
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, {
+        'mcp_opt_ins': ['playwright'],
+      });
+      adapter.on('/mcp_opt_ins/playwright', 200, const {}, method: 'DELETE');
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('global-mcp-toggle-playwright')),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('mcp-optout-cancel-playwright')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(adapter.requests.where((r) => r.method == 'DELETE'), isEmpty);
+      final playwright = tester.widget<Switch>(
+        find.byKey(const ValueKey('global-mcp-toggle-playwright')),
+      );
+      expect(playwright.value, isTrue);
     });
   });
 }

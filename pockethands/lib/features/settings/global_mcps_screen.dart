@@ -14,10 +14,11 @@
 // exact rows, copy and order. Each row's description / "Stores:" /
 // "Server resource:" lines come straight from that mockup.
 //
+// The turn-OFF path is gated by the PRD §6.5 opt-out confirmation
+// dialog (T-AP2-FL4) — see [showMcpOptOutConfirmDialog] and the
+// `!turnOn` branch of [_onToggle].
+//
 // Deliberate scope cuts (owned by sibling tracker tasks, NOT here):
-//   - Confirmation dialogs with per-MCP opt-out wording — T-AP2-FL4.
-//     For now an opt-out fires immediately; FL4 will wrap [_onToggle]'s
-//     turn-OFF path with the §6.5 confirm dialog.
 //   - Per-toggle status colours (green/orange/red/grey) — T-AP2-FL5.
 //   - The DBMCP "Connected Databases" sub-screen — T-AP2-FL2.
 //   - The admin "Server resources" section — T-AP2-FL3.
@@ -30,6 +31,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/server/server_config.dart';
 import 'global_mcps_service.dart';
+import 'mcp_optout_confirm_dialog.dart';
 
 // ─── Catalog metadata (PRD §6.2 mockup) ──────────────────────────────
 
@@ -327,8 +329,15 @@ class GlobalMcpsScreen extends ConsumerWidget {
     GlobalMcpCatalogEntry entry,
     bool turnOn,
   ) async {
-    // T-AP2-FL4 will interpose the §6.5 opt-out confirmation dialog on
-    // the `!turnOn` branch here. For FL1 the toggle fires immediately.
+    // PRD §6.5 (T-AP2-FL4): an opt-out (ON → OFF) must be confirmed via
+    // the per-MCP wording dialog before the `DELETE` toggle fires. A
+    // cancel / barrier-dismiss leaves [optedIn] untouched, so the switch
+    // springs back to ON on the next build. Turn-ON is never gated.
+    if (!turnOn) {
+      final confirmed =
+          await showMcpOptOutConfirmDialog(context, entry: entry);
+      if (!context.mounted || !confirmed) return;
+    }
     final messenger = ScaffoldMessenger.maybeOf(context);
     final r = await ref
         .read(globalMcpsControllerProvider.notifier)
