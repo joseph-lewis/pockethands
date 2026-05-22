@@ -1,0 +1,24 @@
+# Ralph HALT-equivalent statuses — the single source of truth (PRD §5.4.1).
+#
+# A loop whose .ralph/state.json `status` is one of these values is TERMINAL:
+# the supervisor and the watchdog scripts MUST NOT respawn or restart it.
+# Any status NOT listed here (e.g. `running`, `waiting_for_network`) is
+# respawnable when no live PID is found.
+#
+# This file is read by BOTH:
+#   - the Python supervisor  (openhands/server/services/ralph_supervisor.py)
+#   - the bash watchdogs     (ralph_watchdog.sh / ralph_watchdog_daemon.sh)
+# so the two sides cannot drift. Keep it in sync with the supervisor module's
+# embedded _DEFAULT_HALT_STATUSES fallback (a unit test asserts they match).
+#
+# Format: one status per line. Blank lines and `#` comments are ignored.
+
+completed
+finished
+stopped
+killed
+paused_max_failures
+awaiting_human
+blocked
+paused_oracle_failures
+failed_to_start
