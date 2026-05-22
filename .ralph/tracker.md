@@ -77,7 +77,7 @@
 - [x] T-AP2-TEST1 [VERIFY] — Two-user opt-in Obsidian isolation test. joseph + test-account both opt into Obsidian; assert disjoint vault contents (cross-vault read returns 404). Exit: scripted test on live server returns GREEN; report archived to `docs/audits/T-AP2-TEST1-<date>.md`.
 - [x] T-AP2-TEST2 [VERIFY] — Two-user concurrent Playwright opt-in. Both opt-in, both launch browser, both navigate to different URLs, assert no cross-contamination (different cookies, different DOM). Exit: GREEN report at `docs/audits/T-AP2-TEST2-<date>.md`.
 - [x] T-AP2-TEST3 [VERIFY] — Two-user concurrent Marionette opt-in. Both opt-in, both run `takeScreenshot`, assert different emulators answer (different device IDs in screenshot metadata or pixel-diff). Exit: GREEN report at `docs/audits/T-AP2-TEST3-<date>.md`.
-- [ ] T-AP2-TEST4 [VERIFY] — Brother default-OFF test. Fresh GitHub account signs in → assert `mcp_opt_ins == []`, no containers spawned for him, no vault/palace/sentinel-project on disk for his user_safe_id. Exit: GREEN report at `docs/audits/T-AP2-TEST4-<date>.md`.
+- [x] T-AP2-TEST4 [VERIFY] — Brother default-OFF test. Fresh GitHub account signs in → assert `mcp_opt_ins == []`, no containers spawned for him, no vault/palace/sentinel-project on disk for his user_safe_id. Exit: GREEN report at `docs/audits/T-AP2-TEST4-<date>.md`.
 - [ ] T-AP2-TEST5 — Restore-within-7-days unit test (no [VERIFY] — can run locally with accelerated clock). Opt out → advance fake clock 3 days → restore → assert resources reinstated. Exit: integration test GREEN.
 
 ### Phase FINAL — Wrap up
