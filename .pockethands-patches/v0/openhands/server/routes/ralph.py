@@ -53,6 +53,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
+from openhands.server.auth.permissions import require_ralph_permission
 from openhands.server.services.ralph_supervisor import (
     LoopConflictError,
     ProjectNotFoundError,
@@ -117,13 +118,14 @@ async def _require_user_id(request: Request) -> str:
 async def _require_permission(request: Request, permission: str) -> str:
     """Authorise the caller for `permission` (one of the PRD §5.3 `ralph:*`).
 
-    T-RP-J6 ships the seam; T-RP-J10 fills it in against the `ralph:*`
-    GitHub-OAuth allow-list in `openhands/server/auth/permissions.py`. Until
-    then any authenticated user passes — the endpoint surface is the J6
-    deliverable, the allow-list is the J10 deliverable.
+    Resolves the caller's identity, then gates it on the `ralph:*`
+    GitHub-OAuth allow-list owned by `openhands.server.auth.permissions`
+    (T-RP-J10): a missing identity is a 401, an authenticated identity that is
+    not on the allow-list is a 403 naming the missing permission.
     """
-    # TODO(T-RP-J10): gate on the ralph:* GitHub-OAuth allow-list.
-    return await _require_user_id(request)
+    user_id = await _require_user_id(request)
+    require_ralph_permission(user_id, permission)
+    return user_id
 
 
 # --------------------------------------------------------------------------

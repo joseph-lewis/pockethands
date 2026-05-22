@@ -190,6 +190,19 @@ def test_unauthenticated_request_is_401(tmp_path, monkeypatch):
     assert resp.status_code == 401
 
 
+def test_non_allowlisted_user_is_403(tmp_path, monkeypatch):
+    # T-RP-J10: an authenticated identity that is not on the `ralph:*`
+    # GitHub-OAuth allow-list gets a 403 naming the missing permission.
+    monkeypatch.delenv('RALPH_ALLOWED_GITHUB_LOGINS', raising=False)
+    monkeypatch.delenv('OPENHANDS_ALLOWED_GITHUB_LOGINS', raising=False)
+    sup = _make_supervisor(tmp_path)
+    _make_project(sup.projects_root, 'p')
+    client = _make_client(monkeypatch, sup, user_id='mallory')
+    resp = client.get('/api/v1/ralph/status', params={'project_id': 'p'})
+    assert resp.status_code == 403
+    assert 'ralph:read' in resp.json()['detail']
+
+
 # --------------------------------------------------------------------------
 # /start
 # --------------------------------------------------------------------------
