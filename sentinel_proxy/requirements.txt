@@ -1,0 +1,10 @@
+# sentinel_proxy runtime deps. Install inside the oh-mcp-sentinel container
+# (or alongside it on the same Docker network):
+#   python -m pip install -r requirements.txt
+# Dev deps (pytest) live in requirements-dev.txt.
+fastapi==0.136.1
+pydantic==2.13.4
+uvicorn[standard]>=0.30,<1.0
+# httpx is a RUNTIME dep here (unlike mempalace_bridge): the proxy forwards
+# every call to the upstream oh-mcp-sentinel container over HTTP.
+httpx>=0.27,<1.0
