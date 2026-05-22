@@ -47,7 +47,7 @@
 ### Phase L — Polish + docs (PRD §9 Phase L)
 
 - [ ] T-RP-L1 — README + screenshots in `pockethands/docs/RALPH_ON_POCKETHANDS.md`. Setup instructions (Mac dev side + WSL server side), four-command primer (`/ralph`, `/ralph-progress`, `/ralph-stream`, `/ralph-queue`), screenshots from a real loop. Exit: doc exists; at least 4 phone screenshots embedded; doc passes a "could a new user follow this start to finish" smoke read.
-- [ ] T-RP-L2 — Update the `e2e-testing` skill (`~/.cursor/skills-cursor/e2e-testing/` if it exists, or `pockethands/skills/e2e-testing/`) so Pockethands E2E test sweeps include `/ralph` flow. Add a section about testing slash commands + SSE streams + queue management. Exit: skill update committed; one synthetic Pockethands E2E run uses the new section and GREEN's.
+- [x] T-RP-L2 — Update the `e2e-testing` skill (`~/.cursor/skills-cursor/e2e-testing/` if it exists, or `pockethands/skills/e2e-testing/`) so Pockethands E2E test sweeps include `/ralph` flow. Add a section about testing slash commands + SSE streams + queue management. Exit: skill update committed; one synthetic Pockethands E2E run uses the new section and GREEN's.
 - [ ] T-RP-L3 — Add Sentinel knowledge note about Ralph-on-server architecture (via GUI per Sentinel rule). Captures: the supervisor's role, the §7.4 silent-death five-fix lesson, the §7.5 smart-extension model, the §16 `--from-queue-advance` requirement, the per-project queue invariant. Exit: note appears in `sentinel_list_knowledge` for the pockethands project; future Sentinel reviews of Ralph-related code show the note in `<PROJECT_KNOWLEDGE>`.
 
 ### Phase V — Verification (PRD original 22 acceptance criteria)
