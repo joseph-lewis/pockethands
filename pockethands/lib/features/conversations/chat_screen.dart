@@ -54,6 +54,7 @@ import '../../services/clipboard_image_service.dart';
 import '../../services/file_attachment_service.dart';
 import '../../services/image_attachment_service.dart';
 import '../../services/push_notification_service.dart';
+import '../../services/slash_command_handler.dart';
 import 'mic_button_controller.dart';
 import '../settings/rules/rules_project_screen.dart';
 import '../share_intake/share_intake_screen.dart';
@@ -1205,6 +1206,19 @@ class _ComposerState extends ConsumerState<Composer> {
   Future<void> _send() async {
     final notifier =
         ref.read(composerControllerProvider(widget.conversationId).notifier);
+
+    // Ralph slash-command interception (PRD §6.2 "Option A", T-RP-K2):
+    // `/ralph*` commands bypass the normal conversation send and route
+    // straight to the Ralph REST API. Non-command text falls through
+    // unchanged.
+    final composerText =
+        ref.read(composerControllerProvider(widget.conversationId)).text;
+    final slash = SlashCommandParser.parse(composerText);
+    if (slash != null) {
+      await _handleSlashCommand(slash);
+      return;
+    }
+
     final result = await notifier.send();
     if (!mounted) return;
     if (result != null && result.cleared) {
@@ -1212,6 +1226,51 @@ class _ComposerState extends ConsumerState<Composer> {
       // Keep focus so dictation / fast follow-up works naturally.
       _focusNode.requestFocus();
     }
+  }
+
+  /// Dispatches a parsed `/ralph*` command to the Ralph API and
+  /// surfaces the outcome as a SnackBar. The Ralph supervisor keys
+  /// loops by an opaque project id; the chat [Composer.conversationId]
+  /// is the stable per-project key on the Pockethands side, so it is
+  /// passed through as `projectId`.
+  ///
+  /// Commands that need a PRD file ([SlashCommandNeedsPrd]) are
+  /// surfaced as a hint — the shared attach widget (T-RP-K3.5) wires
+  /// the actual file picker; live streams ([SlashCommandStreamOpened])
+  /// open the dedicated stream screen (T-RP-K3.2). For now both are
+  /// acknowledged so the command is never silently dropped.
+  Future<void> _handleSlashCommand(ParsedSlashCommand command) async {
+    final handler = ref.read(slashCommandHandlerProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final result = await handler.dispatch(
+      command,
+      baseUrl: baseUrl,
+      projectId: widget.conversationId,
+    );
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final String message;
+    var clearField = false;
+    switch (result) {
+      case SlashCommandSuccess(message: final m):
+        message = m;
+        clearField = true;
+      case SlashCommandFailure(message: final m):
+        message = m;
+      case SlashCommandNeedsPrd(message: final m):
+        message = m;
+      case SlashCommandStreamOpened():
+        message = 'Ralph stream opened.';
+        clearField = true;
+    }
+    if (clearField) {
+      _textController.clear();
+      ref
+          .read(composerControllerProvider(widget.conversationId).notifier)
+          .updateText('');
+      _focusNode.requestFocus();
+    }
+    messenger?.showSnackBar(SnackBar(content: Text(message)));
   }
 
   /// Open the + bottom sheet (PRD §7.4 "Composer: + button (left) →

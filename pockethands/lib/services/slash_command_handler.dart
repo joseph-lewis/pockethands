@@ -1,0 +1,566 @@
+// Client-side Ralph slash-command parser + dispatcher (PRD §6.2,
+// T-RP-K2).
+//
+// PRD §6.2 "Option A — Client-side parsing (recommended)": the chat
+// input regex-matches the finite set of `/ralph*` commands on submit
+// and routes matched commands straight to the typed [RalphApi] client
+// instead of the normal conversation send. This file is that router.
+//
+// Surface (PRD §6.2 regex — 12 commands + 3 stream aliases):
+//
+//   /ralph <text>            → POST  /ralph/start    (needs a PRD file)
+//   /ralph-status            → GET   /ralph/status
+//   /ralph-progress          → GET   /ralph/progress
+//   /ralph-stream            → GET   /ralph/stream  (SSE)
+//   /ralph-tail   (alias)    → GET   /ralph/stream
+//   /ralph-watch  (alias)    → GET   /ralph/stream
+//   /ralph-live   (alias)    → GET   /ralph/stream
+//   /ralph-stop [force]      → POST  /ralph/stop
+//   /ralph-answer <id> <txt> → POST  /ralph/answer
+//   /ralph-queue             → GET   /ralph/queue
+//   /ralph-queue-list        → GET   /ralph/queue
+//   /ralph-queue-add         → POST  /ralph/queue/add (needs a PRD file)
+//   /ralph-queue-remove <n>  → POST  /ralph/queue/remove
+//   /ralph-queue-clear       → POST  /ralph/queue/clear
+//   /ralph-review [<slug>]   → GET   /ralph/review
+//
+// The natural-language variants ("morning report", "show me what
+// ralph is doing") are deliberately NOT matched here — per PRD §6.2
+// they are the server-side microagents' job. This parser only ever
+// matches the exact `/`-prefixed token set.
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'ralph_api.dart';
+
+// ─── Command vocabulary ─────────────────────────────────────────────
+
+/// The distinct Ralph actions a slash command can map to. Several
+/// command tokens collapse onto one kind: `/ralph-queue` and
+/// `/ralph-queue-list` both → [queueList]; `/ralph-stream`, `-tail`,
+/// `-watch`, `-live` all → [stream].
+enum SlashCommandKind {
+  /// `/ralph <text>` — start a loop (requires an attached PRD).
+  start,
+
+  /// `/ralph-status` — cheap status poll.
+  status,
+
+  /// `/ralph-progress` — rich morning-after report.
+  progress,
+
+  /// `/ralph-stream` (+ `-tail`/`-watch`/`-live`) — live SSE pane.
+  stream,
+
+  /// `/ralph-stop [force]` — stop the loop.
+  stop,
+
+  /// `/ralph-answer <id> <text>` — resolve a pending question.
+  answer,
+
+  /// `/ralph-queue` / `/ralph-queue-list` — list the queue.
+  queueList,
+
+  /// `/ralph-queue-add` — append a PRD (requires an attached PRD).
+  queueAdd,
+
+  /// `/ralph-queue-remove <pos|id>` — remove a queued entry.
+  queueRemove,
+
+  /// `/ralph-queue-clear` — empty the queue.
+  queueClear,
+
+  /// `/ralph-review [<slug>]` — list archives, or open one.
+  review,
+}
+
+// ─── Parsed command ─────────────────────────────────────────────────
+
+/// A slash command recognised by [SlashCommandParser.parse].
+class ParsedSlashCommand {
+  const ParsedSlashCommand({
+    required this.kind,
+    required this.command,
+    required this.args,
+  });
+
+  /// The Ralph action this command maps to.
+  final SlashCommandKind kind;
+
+  /// The matched command token, lower-cased and without the leading
+  /// slash — e.g. `ralph-queue-add`. Aliases keep their typed form
+  /// (`ralph-tail`), so the caller can tell which alias was used.
+  final String command;
+
+  /// Everything after the command token, trimmed. Empty when the
+  /// command was typed bare (e.g. just `/ralph-status`).
+  final String args;
+
+  bool get hasArgs => args.isNotEmpty;
+
+  @override
+  String toString() => 'ParsedSlashCommand(/$command, args: "$args")';
+}
+
+/// Stateless regex parser for the `/ralph*` command family (PRD §6.2).
+class SlashCommandParser {
+  SlashCommandParser._();
+
+  /// Command tokens longest-first so `/ralph-queue-add` can never be
+  /// shadowed by `/ralph-queue`, nor `/ralph-status` by `/ralph`.
+  static const List<String> _tokens = <String>[
+    'ralph-queue-remove',
+    'ralph-queue-clear',
+    'ralph-queue-list',
+    'ralph-queue-add',
+    'ralph-queue',
+    'ralph-status',
+    'ralph-progress',
+    'ralph-stream',
+    'ralph-tail',
+    'ralph-watch',
+    'ralph-live',
+    'ralph-stop',
+    'ralph-answer',
+    'ralph-review',
+    'ralph',
+  ];
+
+  /// `^/(<token>)(\s+<args>)?$` — case-insensitive, args may span
+  /// multiple lines. Input is trimmed before matching so trailing
+  /// whitespace from the composer never breaks a bare command.
+  static final RegExp _pattern = RegExp(
+    '^/(${_tokens.join('|')})(?:\\s+([\\s\\S]+))?\$',
+    caseSensitive: false,
+  );
+
+  static const Map<String, SlashCommandKind> _kinds = <String, SlashCommandKind>{
+    'ralph': SlashCommandKind.start,
+    'ralph-status': SlashCommandKind.status,
+    'ralph-progress': SlashCommandKind.progress,
+    'ralph-stream': SlashCommandKind.stream,
+    'ralph-tail': SlashCommandKind.stream,
+    'ralph-watch': SlashCommandKind.stream,
+    'ralph-live': SlashCommandKind.stream,
+    'ralph-stop': SlashCommandKind.stop,
+    'ralph-answer': SlashCommandKind.answer,
+    'ralph-queue': SlashCommandKind.queueList,
+    'ralph-queue-list': SlashCommandKind.queueList,
+    'ralph-queue-add': SlashCommandKind.queueAdd,
+    'ralph-queue-remove': SlashCommandKind.queueRemove,
+    'ralph-queue-clear': SlashCommandKind.queueClear,
+    'ralph-review': SlashCommandKind.review,
+  };
+
+  /// Parses [text] into a [ParsedSlashCommand], or returns `null` when
+  /// it is not a recognised `/ralph*` command (the composer then sends
+  /// it through the normal chat path).
+  static ParsedSlashCommand? parse(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || !trimmed.startsWith('/')) return null;
+    final match = _pattern.firstMatch(trimmed);
+    if (match == null) return null;
+    final command = match.group(1)!.toLowerCase();
+    final kind = _kinds[command];
+    if (kind == null) return null; // defensive — every token is mapped.
+    return ParsedSlashCommand(
+      kind: kind,
+      command: command,
+      args: (match.group(2) ?? '').trim(),
+    );
+  }
+
+  /// True when [text] looks like a Ralph slash command — a cheap
+  /// pre-check for the composer's submit handler.
+  static bool isSlashCommand(String text) => parse(text) != null;
+}
+
+// ─── Attachment ─────────────────────────────────────────────────────
+
+/// A PRD markdown file attached alongside `/ralph` or
+/// `/ralph-queue-add`. Mirrors the file the user picks with the
+/// shared attach widget (T-RP-K3.5).
+class SlashCommandAttachment {
+  const SlashCommandAttachment({
+    required this.prdMarkdown,
+    required this.filename,
+  });
+
+  /// The raw PRD text (NOT base64 — [RalphApi] encodes it).
+  final String prdMarkdown;
+
+  /// The original filename, e.g. `auth-refactor-prd.md`.
+  final String filename;
+}
+
+// ─── Results ────────────────────────────────────────────────────────
+
+/// Outcome of [SlashCommandHandler.dispatch]. Sealed so the composer
+/// can `switch` over every variant exhaustively.
+sealed class SlashCommandResult {
+  const SlashCommandResult();
+}
+
+/// The command ran and the API call succeeded. [message] is a short
+/// human-readable summary the composer surfaces back into the chat.
+class SlashCommandSuccess extends SlashCommandResult {
+  const SlashCommandSuccess(this.kind, this.message);
+
+  final SlashCommandKind kind;
+  final String message;
+
+  @override
+  String toString() => 'SlashCommandSuccess($kind, $message)';
+}
+
+/// The command could not run — bad arguments, or the API replied with
+/// an error. [message] explains why, ready to show to the user.
+class SlashCommandFailure extends SlashCommandResult {
+  const SlashCommandFailure(this.message, {this.kind, this.statusCode});
+
+  final String message;
+  final SlashCommandKind? kind;
+
+  /// HTTP status when the failure came from the server (else `null`).
+  final int? statusCode;
+
+  @override
+  String toString() => 'SlashCommandFailure($message)';
+}
+
+/// The command needs a PRD file attached before it can run (`/ralph`
+/// and `/ralph-queue-add`). The composer should prompt the user to
+/// pick one with the shared attach widget, then re-dispatch.
+class SlashCommandNeedsPrd extends SlashCommandResult {
+  const SlashCommandNeedsPrd(this.kind, this.message);
+
+  final SlashCommandKind kind;
+  final String message;
+
+  @override
+  String toString() => 'SlashCommandNeedsPrd($kind)';
+}
+
+/// `/ralph-stream` (+ aliases) opened a live SSE connection. The
+/// composer hands [events] to the stream screen (T-RP-K3.2).
+class SlashCommandStreamOpened extends SlashCommandResult {
+  const SlashCommandStreamOpened(this.events);
+
+  final Stream<RalphStreamEvent> events;
+
+  @override
+  String toString() => 'SlashCommandStreamOpened()';
+}
+
+// ─── Handler ────────────────────────────────────────────────────────
+
+/// Routes a [ParsedSlashCommand] to the matching [RalphApi] call.
+///
+/// Per-call [baseUrl] / [projectId] (rather than constructor-bound)
+/// mirrors [RalphApi]'s own style — one handler instance serves every
+/// conversation. Construct via [slashCommandHandlerProvider].
+class SlashCommandHandler {
+  const SlashCommandHandler({required RalphApi api}) : _api = api;
+
+  final RalphApi _api;
+
+  /// Dispatches [command] to its REST endpoint and wraps the outcome.
+  ///
+  /// [attachment] is the PRD file the user picked — required for
+  /// [SlashCommandKind.start] and [SlashCommandKind.queueAdd]; ignored
+  /// otherwise. When one of those commands is dispatched without an
+  /// attachment the result is a [SlashCommandNeedsPrd] so the composer
+  /// can prompt for the file.
+  Future<SlashCommandResult> dispatch(
+    ParsedSlashCommand command, {
+    required String baseUrl,
+    required String projectId,
+    SlashCommandAttachment? attachment,
+  }) async {
+    try {
+      // `await` inside the try so a RalphApiException from any async
+      // branch is caught here (a bare `return _fn(...)` would let the
+      // future's error escape uncaught).
+      switch (command.kind) {
+        case SlashCommandKind.start:
+          return await _start(command, baseUrl, projectId, attachment);
+        case SlashCommandKind.status:
+          return await _status(baseUrl, projectId);
+        case SlashCommandKind.progress:
+          return await _progress(baseUrl, projectId);
+        case SlashCommandKind.stream:
+          return await _stream(baseUrl, projectId);
+        case SlashCommandKind.stop:
+          return await _stop(command, baseUrl, projectId);
+        case SlashCommandKind.answer:
+          return await _answer(command, baseUrl, projectId);
+        case SlashCommandKind.queueList:
+          return await _queueList(baseUrl, projectId);
+        case SlashCommandKind.queueAdd:
+          return await _queueAdd(baseUrl, projectId, attachment);
+        case SlashCommandKind.queueRemove:
+          return await _queueRemove(command, baseUrl, projectId);
+        case SlashCommandKind.queueClear:
+          return await _queueClear(baseUrl, projectId);
+        case SlashCommandKind.review:
+          return await _review(command, baseUrl, projectId);
+      }
+    } on RalphApiException catch (e) {
+      return SlashCommandFailure(e.message,
+          kind: command.kind, statusCode: e.statusCode);
+    }
+  }
+
+  // ── /ralph ──────────────────────────────────────────────────────
+
+  Future<SlashCommandResult> _start(
+    ParsedSlashCommand command,
+    String baseUrl,
+    String projectId,
+    SlashCommandAttachment? attachment,
+  ) async {
+    if (attachment == null) {
+      return const SlashCommandNeedsPrd(
+        SlashCommandKind.start,
+        'Attach a PRD markdown file to start a Ralph loop.',
+      );
+    }
+    final result = await _api.start(
+      baseUrl: baseUrl,
+      projectId: projectId,
+      prdMarkdown: attachment.prdMarkdown,
+      branchSuffix: _slugify(command.args),
+    );
+    final eta = result.expectedCompletionEtaMin;
+    return SlashCommandSuccess(
+      SlashCommandKind.start,
+      'Ralph started on ${result.branch} — ${result.trackerCount} '
+      'tasks${eta == null ? '' : ', ETA ~$eta min'}.',
+    );
+  }
+
+  // ── /ralph-status ───────────────────────────────────────────────
+
+  Future<SlashCommandResult> _status(String baseUrl, String projectId) async {
+    final s = await _api.status(baseUrl: baseUrl, projectId: projectId);
+    final queued =
+        s.queuePendingCount > 0 ? ' (+${s.queuePendingCount} queued)' : '';
+    return SlashCommandSuccess(
+      SlashCommandKind.status,
+      'Ralph ${s.status} — ${s.trackerDone}/${s.trackerTotal} tasks, '
+      'iter ${s.iterCurrent}$queued.',
+    );
+  }
+
+  // ── /ralph-progress ─────────────────────────────────────────────
+
+  Future<SlashCommandResult> _progress(
+      String baseUrl, String projectId) async {
+    final p = await _api.progress(baseUrl: baseUrl, projectId: projectId);
+    final attention = p.attentionItems.isEmpty
+        ? ''
+        : ' — ${p.attentionItems.length} item(s) need attention';
+    return SlashCommandSuccess(
+      SlashCommandKind.progress,
+      'Ralph progress: ${p.progress.tasksDone}/${p.progress.tasksTotal} '
+      'tasks, ${p.progress.itersRun} iters, ${p.commits.length} '
+      'commits$attention.',
+    );
+  }
+
+  // ── /ralph-stream (+ aliases) ───────────────────────────────────
+
+  Future<SlashCommandResult> _stream(String baseUrl, String projectId) async {
+    final events = await _api.stream(baseUrl: baseUrl, projectId: projectId);
+    return SlashCommandStreamOpened(events);
+  }
+
+  // ── /ralph-stop ─────────────────────────────────────────────────
+
+  Future<SlashCommandResult> _stop(
+    ParsedSlashCommand command,
+    String baseUrl,
+    String projectId,
+  ) async {
+    // `/ralph-stop force` (or `now`) → hard kill; default is graceful.
+    final lowered = command.args.toLowerCase();
+    final graceful = !(lowered == 'force' || lowered == 'now');
+    await _api.stop(
+        baseUrl: baseUrl, projectId: projectId, graceful: graceful);
+    return SlashCommandSuccess(
+      SlashCommandKind.stop,
+      graceful
+          ? 'Stopping Ralph after the current iter finishes.'
+          : 'Ralph stopped immediately.',
+    );
+  }
+
+  // ── /ralph-answer ───────────────────────────────────────────────
+
+  Future<SlashCommandResult> _answer(
+    ParsedSlashCommand command,
+    String baseUrl,
+    String projectId,
+  ) async {
+    // First whitespace-delimited token is the question id; the rest is
+    // the free-text answer.
+    final match = RegExp(r'^(\S+)\s+([\s\S]+)$').firstMatch(command.args);
+    if (match == null) {
+      return const SlashCommandFailure(
+        'Usage: /ralph-answer <question-id> <your answer>',
+        kind: SlashCommandKind.answer,
+      );
+    }
+    await _api.answer(
+      baseUrl: baseUrl,
+      projectId: projectId,
+      questionId: match.group(1)!,
+      answerMarkdown: match.group(2)!.trim(),
+    );
+    return SlashCommandSuccess(
+      SlashCommandKind.answer,
+      'Answered ${match.group(1)} — Ralph will resume on the next iter.',
+    );
+  }
+
+  // ── /ralph-queue, /ralph-queue-list ─────────────────────────────
+
+  Future<SlashCommandResult> _queueList(
+      String baseUrl, String projectId) async {
+    final queue =
+        await _api.queueList(baseUrl: baseUrl, projectId: projectId);
+    if (queue.entries.isEmpty) {
+      return const SlashCommandSuccess(
+        SlashCommandKind.queueList,
+        'The Ralph queue is empty.',
+      );
+    }
+    final next = queue.entries.first;
+    return SlashCommandSuccess(
+      SlashCommandKind.queueList,
+      '${queue.entries.length} PRD(s) queued — next: '
+      '${next.prdTitle ?? next.prdPath}.',
+    );
+  }
+
+  // ── /ralph-queue-add ────────────────────────────────────────────
+
+  Future<SlashCommandResult> _queueAdd(
+    String baseUrl,
+    String projectId,
+    SlashCommandAttachment? attachment,
+  ) async {
+    if (attachment == null) {
+      return const SlashCommandNeedsPrd(
+        SlashCommandKind.queueAdd,
+        'Attach a PRD markdown file to add it to the Ralph queue.',
+      );
+    }
+    final entry = await _api.queueAdd(
+      baseUrl: baseUrl,
+      projectId: projectId,
+      prdMarkdown: attachment.prdMarkdown,
+      prdFilename: attachment.filename,
+    );
+    return SlashCommandSuccess(
+      SlashCommandKind.queueAdd,
+      'Queued ${entry.prdTitle ?? entry.prdPath}.',
+    );
+  }
+
+  // ── /ralph-queue-remove ─────────────────────────────────────────
+
+  Future<SlashCommandResult> _queueRemove(
+    ParsedSlashCommand command,
+    String baseUrl,
+    String projectId,
+  ) async {
+    if (command.args.isEmpty) {
+      return const SlashCommandFailure(
+        'Usage: /ralph-queue-remove <position|id>',
+        kind: SlashCommandKind.queueRemove,
+      );
+    }
+    final removed = await _api.queueRemove(
+      baseUrl: baseUrl,
+      projectId: projectId,
+      target: command.args,
+    );
+    return SlashCommandSuccess(
+      SlashCommandKind.queueRemove,
+      'Removed ${removed.prdTitle ?? removed.prdPath} from the queue.',
+    );
+  }
+
+  // ── /ralph-queue-clear ──────────────────────────────────────────
+
+  Future<SlashCommandResult> _queueClear(
+      String baseUrl, String projectId) async {
+    final cleared =
+        await _api.queueClear(baseUrl: baseUrl, projectId: projectId);
+    return SlashCommandSuccess(
+      SlashCommandKind.queueClear,
+      cleared == 0
+          ? 'The Ralph queue was already empty.'
+          : 'Cleared $cleared PRD(s) from the Ralph queue.',
+    );
+  }
+
+  // ── /ralph-review ───────────────────────────────────────────────
+
+  Future<SlashCommandResult> _review(
+    ParsedSlashCommand command,
+    String baseUrl,
+    String projectId,
+  ) async {
+    // With a slug → open that archive's report; bare → list archives.
+    final slug = command.args.isEmpty ? null : command.args;
+    final result = await _api.review(
+      baseUrl: baseUrl,
+      projectId: projectId,
+      archive: slug,
+    );
+    switch (result) {
+      case RalphReviewArchiveList(:final archives):
+        if (archives.isEmpty) {
+          return const SlashCommandSuccess(
+            SlashCommandKind.review,
+            'No archived Ralph runs yet.',
+          );
+        }
+        return SlashCommandSuccess(
+          SlashCommandKind.review,
+          '${archives.length} archived run(s): '
+          '${archives.map((a) => a.slug).join(', ')}.',
+        );
+      case RalphReviewReport(:final report):
+        return SlashCommandSuccess(
+          SlashCommandKind.review,
+          'Archive $slug — ${report.progress.tasksDone}/'
+          '${report.progress.tasksTotal} tasks, '
+          '${report.commits.length} commits.',
+        );
+    }
+  }
+
+  // ── helpers ─────────────────────────────────────────────────────
+
+  /// Turns the free-text after `/ralph` into a git-branch-safe suffix
+  /// (`ralph/<ts>-<suffix>`). Returns `null` when nothing usable is
+  /// left, so [RalphApi.start] falls back to its timestamp-only branch.
+  static String? _slugify(String input) {
+    final slug = input
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    if (slug.isEmpty) return null;
+    if (slug.length <= 40) return slug;
+    return slug.substring(0, 40).replaceAll(RegExp(r'-+$'), '');
+  }
+}
+
+/// Riverpod-injectable handler, built on [ralphApiProvider] so every
+/// dispatched command carries the active account's JWT.
+final slashCommandHandlerProvider = Provider<SlashCommandHandler>((ref) {
+  return SlashCommandHandler(api: ref.watch(ralphApiProvider));
+});
