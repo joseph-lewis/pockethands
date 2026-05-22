@@ -27,3 +27,14 @@
 - Files changed: .pockethands-patches/v0/openhands/server/services/{__init__.py,ralph_supervisor.py}, .pockethands-patches/v0/tests/ralph/{conftest.py,test_ralph_supervisor.py}, pockethands/ralph/halt_statuses.txt
 - Commit: ralph(iter-002): T-RP-J5 server-side Ralph supervisor + halt-statuses source-of-truth
 - Notes: working tree had pre-existing unrelated WIP not touched by this iter — regenerated tracker.md/prd.md (iter-001's user_blocking question answer) and Flutter/firebase FCM files; commit scoped to J5 files + the T-RP-J5 checkbox flip (tracker.md also carries the prior regeneration). NOT stashed: stashing would revert the loop's own spec.
+
+### iter-004 @ 2026-05-22 16:35 UTC
+- Task picked: T-RP-J6 — Build the REST endpoints at `.pockethands-patches/v0/openhands/server/routes/ralph.py`
+- Task-skip note: first-unchecked T-RP-J1 is `User-blocking` (WSL install + human Claude Max auth) → not runnable autonomously; J2/J3/J4 need SSH-to-WSL; J4.6/J4.7 patch out-of-repo `~/.cursor/skills/` files (no in-repo deliverable). J6 is the first independent currently-runnable task — same skip-forward reasoning iter-002 used. NOT stashed (same rationale as iter-002).
+- Result: success
+- Tests: pass (configured cmd is a no-op; real verification: `pytest tests/ralph/` in a venv with fastapi/httpx → 73 passed = 50 supervisor + 23 new route tests)
+- Lint: pass (configured cmd is a no-op)
+- Sentinel: pass (run q9kftmz3ksynacdrsj9nsrbu — verdict pass, 0 findings, 0 Critical)
+- Files changed: .pockethands-patches/v0/openhands/server/routes/{__init__.py,ralph.py}, .pockethands-patches/v0/tests/ralph/{conftest.py,test_ralph_routes.py}
+- Commit: ralph(iter-004): T-RP-J6 REST endpoints for the server-side Ralph API
+- Notes: routes/ralph.py + test_ralph_routes.py + the conftest user-auth stub were authored by iter-003, which hung on the runner idle-timeout (exit_marker RALPH_UNKNOWN) before committing. iter-004 verified the WIP complete + correct against PRD §5.2 (11 endpoints, SSE, queue round-trip) — 73 tests GREEN — and committed it scoped to the J6 deliverable + the checkbox flip. fastapi not in host python (PEP 668 externally-managed); used a throwaway venv under .ralph/iterations/iter-004/venv.
