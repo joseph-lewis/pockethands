@@ -8,7 +8,7 @@
 
 <!-- TASKS_START -->
 - [x] T-MCP-O1 — Expose Obsidian REST API on Mac's Tailscale interface. Use a launchd-managed `socat` or configure the plugin directly. Verify: `curl -H "Authorization: Bearer <key>" http://100.112.195.57:27124/` returns 200 from WSL.
-- [ ] T-MCP-O2 — Register obsidian MCP on WSL claude with env vars. Verify: `claude mcp list` shows `obsidian: ✓ Connected`. Smoke test: search for a known note.
+- [x] T-MCP-O2 — Register obsidian MCP on WSL claude with env vars. Verify: `claude mcp list` shows `obsidian: ✓ Connected`. Smoke test: search for a known note.
 - [ ] T-MCP-M1 — Install mempalace on WSL (`pip3 install mempalace`), create palace dir at `/home/claude/.mempalace/`. Verify: `python3 -m mempalace.mcp_server --help` works.
 - [ ] T-MCP-M2 — Register mempalace MCP on WSL claude. Verify: `claude mcp list` shows `mempalace: ✓ Connected`. Mine the OpenHandApp repo into the WSL palace for initial context.
 - [ ] T-MCP-R1 — Install Dart SDK natively on WSL (apt). Verify: `dart --version` returns non-error.
