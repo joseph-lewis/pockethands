@@ -72,7 +72,7 @@
 - [ ] V-16 — When the loop pauses on a question, push-notify within 60s; tapping the notification opens the Ralph dashboard with the question + "Answer" button.
 - [x] V-17 — The Ralph dashboard accurately reflects state.json: tracker checkboxes, iter count, runtime, last commit.
 - [x] V-18 — All commits land on `ralph/<timestamp>-<suffix>` branch, never on `main`.
-- [ ] V-19 — After T-RP-J4 passes, all subsequent phase J/K tasks pass their own per-task acceptance criteria (Ralph itself enforces this when run on its own plan).
+- [x] V-19 — After T-RP-J4 passes, all subsequent phase J/K tasks pass their own per-task acceptance criteria (Ralph itself enforces this when run on its own plan).
 - [ ] V-20 — Brother's GitHub handle can `/ralph` on a project where they have access; cannot see/stop user-A's loops on projects they DON'T have access to (multi-tenant isolation test).
 - [ ] V-21 — Sentinel reviews of all new code pass with no Critical findings.
 - [ ] V-22 — `pockethands/docs/RALPH_ON_POCKETHANDS.md` exists with screenshots + setup instructions.
