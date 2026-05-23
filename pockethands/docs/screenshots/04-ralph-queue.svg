@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 720" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+  <rect x="2" y="2" width="396" height="716" rx="44" fill="#101418" stroke="#2a2f36" stroke-width="3"/>
+  <rect x="14" y="14" width="372" height="692" rx="32" fill="#0e1116"/>
+  <rect x="160" y="14" width="80" height="22" rx="11" fill="#000"/>
+  <text x="32" y="58" fill="#e6edf3" font-size="13" font-weight="600">9:44</text>
+  <text x="368" y="58" fill="#e6edf3" font-size="13" text-anchor="end">●●●●● 5G ▮▮▮</text>
+  <rect x="14" y="72" width="372" height="44" fill="#161b22"/>
+  <text x="28" y="100" fill="#e6edf3" font-size="14">←</text>
+  <text x="52" y="100" fill="#e6edf3" font-size="14" font-weight="600">Ralph queue · OpenHandApp</text>
+  <text x="370" y="100" fill="#8b949e" font-size="14" text-anchor="end">⋮</text>
+  <!-- Active strip -->
+  <rect x="28" y="132" width="344" height="44" rx="10" fill="#0d1f15" stroke="#2ea043"/>
+  <text x="42" y="154" fill="#7ee787" font-size="12" font-weight="700">Running: auth-refactor (iter 13/20)</text>
+  <text x="42" y="170" fill="#c9d1d9" font-size="10">Next up after current loop: billing-prd</text>
+  <!-- Queue list header -->
+  <text x="28" y="200" fill="#e6edf3" font-size="13" font-weight="700">Queued (3)</text>
+  <text x="370" y="200" fill="#58a6ff" font-size="11" text-anchor="end">＋ Add PRD</text>
+  <!-- Item 1 -->
+  <rect x="28" y="212" width="344" height="76" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text x="42" y="234" fill="#e6edf3" font-size="12" font-weight="700">1 · billing-prd</text>
+  <text x="42" y="252" fill="#c9d1d9" font-size="11">"Stripe integration + invoicing"</text>
+  <text x="42" y="270" fill="#8b949e" font-size="10">14 tasks · added 2026-05-23 09:12</text>
+  <text x="356" y="282" fill="#8b949e" font-size="10" text-anchor="end">swipe ← to remove</text>
+  <!-- Item 2 -->
+  <rect x="28" y="296" width="344" height="76" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text x="42" y="318" fill="#e6edf3" font-size="12" font-weight="700">2 · notifications-prd</text>
+  <text x="42" y="336" fill="#c9d1d9" font-size="11">"APNs/FCM unified send pipeline"</text>
+  <text x="42" y="354" fill="#8b949e" font-size="10">8 tasks · added 2026-05-23 09:15</text>
+  <!-- Item 3 -->
+  <rect x="28" y="380" width="344" height="76" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text x="42" y="402" fill="#e6edf3" font-size="12" font-weight="700">3 · analytics-dashboard</text>
+  <text x="42" y="420" fill="#c9d1d9" font-size="11">"Funnels + retention cohort views"</text>
+  <text x="42" y="438" fill="#8b949e" font-size="10">11 tasks · added 2026-05-23 09:18</text>
+  <!-- HALT example (greyed) -->
+  <text x="28" y="492" fill="#8b949e" font-size="11" font-weight="700">Halt policy</text>
+  <rect x="28" y="500" width="344" height="60" rx="10" fill="#2a1d0a" stroke="#d29922"/>
+  <text x="42" y="522" fill="#d29922" font-size="11" font-weight="700">⚠ Queue halts on non-clean finish</text>
+  <text x="42" y="540" fill="#c9d1d9" font-size="10">If active loop hits paused_max_failures / awaiting_human</text>
+  <text x="42" y="555" fill="#c9d1d9" font-size="10">/ stopped / killed → queue HALTS; phone notified within 60s.</text>
+  <!-- Slash command hint -->
+  <text x="28" y="592" fill="#8b949e" font-size="11">Commands</text>
+  <text x="28" y="610" fill="#c9d1d9" font-size="11">/ralph-queue              list (this screen)</text>
+  <text x="28" y="626" fill="#c9d1d9" font-size="11">/ralph-queue-add  + PRD   add to back of queue</text>
+  <text x="28" y="642" fill="#c9d1d9" font-size="11">/ralph-queue-remove &lt;n&gt;   remove position n</text>
+  <text x="28" y="658" fill="#c9d1d9" font-size="11">/ralph-queue-clear        empty the queue</text>
+  <!-- Footer -->
+  <rect x="28" y="676" width="344" height="22" rx="11" fill="#161b22" stroke="#30363d"/>
+  <text x="200" y="691" fill="#f85149" font-size="11" text-anchor="middle">Clear all</text>
+</svg>
