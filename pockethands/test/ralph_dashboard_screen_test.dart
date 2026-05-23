@@ -296,4 +296,24 @@ void main() {
     expect(find.byKey(const Key('ralph-dashboard-error')), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
   });
+
+  // V-17 — Ralph dashboard accurately reflects state.json: tracker
+  // checkboxes, iter count, runtime, last commit. The other tests cover
+  // these incidentally; this one pins all four assertions in one place so
+  // a future regression on any single field fails a clearly-named test.
+  testWidgets('V-17: dashboard reflects state.json — tracker, iter, '
+      'runtime, last commit', (tester) async {
+    await _pumpDashboard(tester, statusJson: _statusJson());
+    // Tracker checkboxes (tracker_done/tracker_total).
+    expect(find.text('11/18 done — 61%'), findsOneWidget);
+    expect(find.byKey(const Key('ralph-dashboard-tracker-bar')),
+        findsOneWidget);
+    // Iter count (iter_current / iter_total_done / iter_total_failed).
+    expect(find.text('13 (11 ✓, 1 ✗)'), findsOneWidget);
+    // Runtime (runtime_seconds → "4h 23m" via _fmtDuration).
+    expect(find.text('4h 23m'), findsOneWidget);
+    // Last commit (last_commit_msg row label + value).
+    expect(find.text('Last commit'), findsOneWidget);
+    expect(find.text('Add JWT refresh endpoint'), findsOneWidget);
+  });
 }

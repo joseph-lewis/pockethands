@@ -70,7 +70,7 @@
 - [x] V-14 — Typing `/ralph-stop` stops the loop cleanly within 1 iter completion (~3 min).
 - [ ] V-15 — When the loop completes, a push notification arrives on the phone within 60s (if push set up — otherwise visible in dashboard).
 - [ ] V-16 — When the loop pauses on a question, push-notify within 60s; tapping the notification opens the Ralph dashboard with the question + "Answer" button.
-- [ ] V-17 — The Ralph dashboard accurately reflects state.json: tracker checkboxes, iter count, runtime, last commit.
+- [x] V-17 — The Ralph dashboard accurately reflects state.json: tracker checkboxes, iter count, runtime, last commit.
 - [ ] V-18 — All commits land on `ralph/<timestamp>-<suffix>` branch, never on `main`.
 - [ ] V-19 — After T-RP-J4 passes, all subsequent phase J/K tasks pass their own per-task acceptance criteria (Ralph itself enforces this when run on its own plan).
 - [ ] V-20 — Brother's GitHub handle can `/ralph` on a project where they have access; cannot see/stop user-A's loops on projects they DON'T have access to (multi-tenant isolation test).
