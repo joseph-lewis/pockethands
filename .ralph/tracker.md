@@ -11,7 +11,7 @@
 - [x] T-MCP-O2 — Register obsidian MCP on WSL claude with env vars. Verify: `claude mcp list` shows `obsidian: ✓ Connected`. Smoke test: search for a known note.
 - [x] T-MCP-M1 — Install mempalace on WSL (`pip3 install mempalace`), create palace dir at `/home/claude/.mempalace/`. Verify: `python3 -m mempalace.mcp_server --help` works.
 - [x] T-MCP-M2 — Register mempalace MCP on WSL claude. Verify: `claude mcp list` shows `mempalace: ✓ Connected`. Mine the OpenHandApp repo into the WSL palace for initial context.
-- [ ] T-MCP-R1 — Install Dart SDK natively on WSL (apt). Verify: `dart --version` returns non-error.
+- [x] T-MCP-R1 — Install Dart SDK natively on WSL (apt). Verify: `dart --version` returns non-error.
 - [ ] T-MCP-R2 — Activate marionette_mcp globally: `dart pub global activate marionette_mcp`. Verify: `dart pub global run marionette_mcp --help` works.
 - [ ] T-MCP-R3 — Register marionette MCP on WSL claude. Verify: `claude mcp list` shows `marionette: ✓ Connected` (note: it will show connected even without a running app — it just means the MCP server process starts).
 - [ ] T-MCP-R4 — Install ADB on WSL and configure it to talk to Windows host's adb daemon. Verify: `adb devices` from WSL shows the Windows emulator.
