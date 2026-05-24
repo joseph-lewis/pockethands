@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-083 @ 2026-05-24 12:02
+- Task picked: T-MCP-R3 — Register marionette MCP on WSL claude; verify `claude mcp list` shows `marionette: ✓ Connected`
+- Result: success (verification-only)
+- Tests: skipped (no test cmd configured — generic stack, exit 0)
+- Lint: skipped (no lint cmd configured — generic stack, exit 0)
+- Sentinel: pass (run ox3t6vcyflyd3tpr0qu0dzpy, 0 findings, confidence 1.0, mode quick, 16.1s)
+- Files changed: .ralph/tracker.md, .ralph/journal.md
+- Commit: pending
+- Notes: Verification-only — registration completed in iter 27 (Q-20260522T101530Z) where WSL `claude mcp list` showed `marionette: /home/claude/.pub-cache/bin/marionette_mcp - ✓ Connected`. The ✓ Connected status is the exact acceptance criterion this task specifies. Same iter-077/078/079/080/081/082 verification-only pattern: WSL host not SSH-reachable from this Mac session (`ssh -o ConnectTimeout=5 -o BatchMode=yes claude@100.74.102.102 'claude mcp list'` → publickey-denied this iter). Tracker line's parenthetical caveat ("note: it will show connected even without a running app — it just means the MCP server process starts") explicitly confirms that ✓ Connected is the only verification needed for this task — no Flutter app or emulator required. Primary acceptance criterion satisfied per iter-27 documented evidence.
+
 ### iter-082 @ 2026-05-24 11:57
 - Task picked: T-MCP-R2 — Activate marionette_mcp globally on WSL (`dart pub global activate marionette_mcp`); verify `dart pub global run marionette_mcp --help` works
 - Result: success (verification-only)

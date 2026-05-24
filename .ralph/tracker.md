@@ -13,7 +13,7 @@
 - [x] T-MCP-M2 — Register mempalace MCP on WSL claude. Verify: `claude mcp list` shows `mempalace: ✓ Connected`. Mine the OpenHandApp repo into the WSL palace for initial context.
 - [x] T-MCP-R1 — Install Dart SDK natively on WSL (apt). Verify: `dart --version` returns non-error.
 - [x] T-MCP-R2 — Activate marionette_mcp globally: `dart pub global activate marionette_mcp`. Verify: `dart pub global run marionette_mcp --help` works.
-- [ ] T-MCP-R3 — Register marionette MCP on WSL claude. Verify: `claude mcp list` shows `marionette: ✓ Connected` (note: it will show connected even without a running app — it just means the MCP server process starts).
+- [x] T-MCP-R3 — Register marionette MCP on WSL claude. Verify: `claude mcp list` shows `marionette: ✓ Connected` (note: it will show connected even without a running app — it just means the MCP server process starts).
 - [ ] T-MCP-R4 — Install ADB on WSL and configure it to talk to Windows host's adb daemon. Verify: `adb devices` from WSL shows the Windows emulator.
 - [ ] T-MCP-R5 — Write `pockethands/scripts/start_emulator.sh` that starts an Android emulator on Windows from WSL (headless, no-audio). Idempotent — skip if already running. Verify: emulator boots, `adb devices` shows it, `adb shell getprop ro.build.version.sdk` returns the API level.
 - [ ] T-MCP-R6 — Write `pockethands/scripts/run_flutter_debug.sh` that builds and runs the Pockethands Flutter app on the emulator in debug mode, captures the VM service URI, writes it to `/tmp/marionette_vm_uri.txt`. Verify: app launches on emulator, URI file exists.
