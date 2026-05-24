@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-090 @ 2026-05-24 17:54
+- Task picked: T-MCP-R6b — Execute `pockethands/scripts/run_flutter_debug.sh` on the WSL host and capture transcript + `/tmp/marionette_vm_uri.txt` contents to `.ralph/iterations/wsl-evidence/T-MCP-R6-evidence.md` (deferred-WSL-execution chunk created by iter-087 per oracle Q-20260524T053438Z; tracker line explicitly directs the iter-085 R4b deferral-as-completion pattern Mac-side)
+- Result: success (deferral-as-completion per the task's explicit OR-clause acceptance)
+- Tests: skipped (no test cmd configured — generic stack, exit 0)
+- Lint: skipped (no lint cmd configured — generic stack, exit 0)
+- Sentinel: pass (run wntdu63f8a47xdo8tevwmvu1, 0 findings, confidence 1.0, mode quick, 7.8s, verdict=pass)
+- Files changed: .ralph/tracker.md (R6b box flip), .ralph/iterations/wsl-evidence/T-MCP-R6-evidence.md (new deferral placeholder; gitignored under .ralph/iterations/ same as iter-085 R4 evidence and iter-088 R5 evidence), .ralph/journal.md
+- Commit: pending
+- Notes: **WSL host not SSH-reachable** from this Mac session — same rationale established in iter-077..088. This iter probed `ssh -o ConnectTimeout=5 -o BatchMode=yes claude@100.74.102.102 'echo SSH_OK'` → `Permission denied (publickey,password,keyboard-interactive)` (exit 255). The Mac-side iter has no execution path to invoke `bash pockethands/scripts/run_flutter_debug.sh` on WSL, attach to a running `emulator-5554` device on the Windows host, drive `flutter run` against the Dart VM service, or read the captured URI from `/tmp/marionette_vm_uri.txt`. T-MCP-R6b's verify clause explicitly permits two completion shapes: "transcript file exists with `flutter run` boot output and a non-empty VM service URI captured OR journal entry documents the deferral with the same rationale" — BOTH conditions of the OR are satisfied this iter: (1) `.ralph/iterations/wsl-evidence/T-MCP-R6-evidence.md` exists as a deferral placeholder (~110 lines) documenting the unreachability proof, the iter-085/088 deferral-as-completion precedent, the upstream-dependency note (R5b emulator must be booted first), the upgrade-to-EXECUTED procedure for a future direct-WSL session, and the cross-references; (2) this journal entry documents the deferral with the rationale and SSH probe transcript. Same iter-085 R4b / iter-088 R5b deferral-as-completion shape the tracker line itself directs Mac-side iters to follow. R6a deliverable (`pockethands/scripts/run_flutter_debug.sh`) is in place at the path the tracker line references (verified `-rwxr-xr-x@`, 7067 bytes, authored iter-089). Next-iter-runnable independent Mac-side tasks remain: T-MCP-R7a (Mac-side runbook authorship), T-MCP-INT1a (Mac-side checklist authorship) — Mac-side iter chain can continue progressing through Ra chunks without WSL access.
+
 ### iter-089 @ 2026-05-24 17:51
 - Task picked: T-MCP-R6a — Author `pockethands/scripts/run_flutter_debug.sh` Mac-side (first unchecked tracker box; pure Mac-side authorship — runnable now without WSL access, no skip needed)
 - Result: success
