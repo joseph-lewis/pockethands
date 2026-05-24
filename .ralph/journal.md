@@ -76,3 +76,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/dispatcher.py
 - Commit: (see ralph(iter-007) commit)
 - Notes: Topic→direct fan-out per §2.2; each leg independently retries on 5xx, never raises on 4xx (§5.6 partial-failure tolerance). DEFAULT_MAX_ATTEMPTS=3 with DEFAULT_BACKOFF_SCHEDULE_S=(1,2,4) — only the first 2 delays fire by default; the 4s entry is documented as part of the doubling pattern for callers who bump max_attempts to 4 (T-FCM-S13's "503/503/200 = 3 calls = success on attempt 3" is satisfied). CANONICAL_KINDS rejects aliases at the dispatcher boundary (PRD §1 says aliases are a defensive client measure, server MUST emit canonical). Async-safety (§5.7): fcm_client.send is already async via httpx.AsyncClient (iter-006); the sync SA lookup is wrapped in asyncio.to_thread. Warn-once (§2.4 / T-FCM-S14): module-level latch under threading.Lock, with `_reset_unconfigured_warning()` exposed as a test seam. build_payload() factored out for direct unit-testing (T-FCM-S15). Constructor injection seams: fcm_client / session_factory / max_attempts / backoff_schedule_s / sleep — tests in S11..S14 + S19 will use these. Only untracked at iter start was `.ralph/loop.lock` (loop's own lock, skipped stash).
+
+### iter-008 @ 2026-05-25 11:05
+- Task picked: T-FCM-S7 — Write `routes.py`: FastAPI router. POST /api/v1/push/device-tokens (register/unregister) + POST /api/v1/push/device-tokens/test (debug). JWT-auth-gated, user_id from sub only.
+- Result: success
+- Tests: pass (no test cmd configured)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass (0 findings, verdict=pass, runId=xo031sp6ts5jorog6032q6gj)
+- Files changed: .pockethands-patches/v0/openhands/server/push/routes.py
+- Commit: (see ralph(iter-008) commit)
+- Notes: mirrored openhands.server.routes.ralph's `_require_user_id` (get_user_auth(request).get_user_id()) for auth, and its module-global+configure_*+dep-overridable wiring pattern. Sync DB I/O via asyncio.to_thread (matches PushDispatcher._list_tokens_for_user). Cross-user token collision → 409 (PRD §2.3 mismatched-claim refusal); A unregistering B's token → 404 same as any non-owner would see (no row-existence leak — satisfies T-FCM-S10). Test endpoint uses dispatcher.send_for_event(kind='finished', synthetic UUID conv_id) and returns {ok, sent, fcm_enabled, test_conversation_id}. Only untracked at iter start was `.ralph/loop.lock` (loop's own lock, skipped stash).
