@@ -18,7 +18,7 @@
 - [x] **T-FCM-S9** — Write `tests/push/test_routes_device_tokens.py`: register a token via POST → 200 ok + row in DB. Re-register same token → 200 ok + same row updated (no dup). JWT missing → 401. JWT invalid → 401.
 - [x] **T-FCM-S10** — Write `tests/push/test_routes_isolation.py`: two JWTs A + B. A registers token_A. B registers token_B. Asserts: A's lookup never sees token_B and vice versa. A's unregister with `{token: token_B}` 404s or no-ops (doesn't leak whether the row exists). (T-A1-style audit gate.)
 - [x] **T-FCM-S11** — Write `tests/push/test_dispatcher_topic_send.py`: mock the FCM client, call `send_for_event`, assert exactly one topic-targeted message was emitted with the right payload structure per §1.
-- [ ] **T-FCM-S12** — Write `tests/push/test_dispatcher_direct_send.py`: register two device tokens for the same user, call `send_for_event`, assert one topic send + two direct sends.
+- [x] **T-FCM-S12** — Write `tests/push/test_dispatcher_direct_send.py`: register two device tokens for the same user, call `send_for_event`, assert one topic send + two direct sends.
 - [ ] **T-FCM-S13** — Write `tests/push/test_dispatcher_retry.py`: mock FCM to return 503 twice then 200. Assert the dispatcher retried, succeeded on attempt 3, total 3 calls.
 - [ ] **T-FCM-S14** — Write `tests/push/test_dispatcher_unconfigured.py`: unset `FIREBASE_SERVICE_ACCOUNT_JSON_PATH`. Call `send_for_event`. Assert: returns 0, logs a warning ONCE per process, does NOT raise.
 - [ ] **T-FCM-S15** — Write `tests/push/test_dispatcher_kind_mapping.py`: parametrized test that each of `finished` / `error` / `awaiting_input` produces a payload whose `data.kind` is the canonical form (no aliases on the wire).
