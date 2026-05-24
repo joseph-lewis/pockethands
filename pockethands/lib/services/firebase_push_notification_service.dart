@@ -1,0 +1,305 @@
+// FirebasePushNotificationService — real production implementation
+// of [PushNotificationService] backed by `firebase_messaging`.
+//
+// Why this file lives alongside `push_notification_service.dart`:
+//   - `push_notification_service.dart` defines the abstract surface +
+//     value types + the listener widget + the `StubPushNotificationService`.
+//     That file is deliberately kept free of `firebase_messaging` imports
+//     so unit tests / widget tests on a Firebase-less host (CI, the
+//     Ralph sandbox, anyone running `flutter test` without
+//     `google-services.json` on disk) can still exercise the full
+//     PushNotificationListener / deep-link / foreground-suppression
+//     paths.
+//   - This file CAN import `firebase_messaging` because it is ONLY
+//     instantiated from `main.dart` at runtime via the Riverpod
+//     provider override, AFTER `Firebase.initializeApp(...)` has
+//     resolved successfully. Tests never see it.
+//
+// What this service does (real implementation of the comments left
+// behind in the stub):
+//   - `requestPermission()` → `FirebaseMessaging.instance.requestPermission()`,
+//     translates AuthorizationStatus enum to our PushPermissionStatus.
+//   - `getDeviceToken()` → `FirebaseMessaging.instance.getToken()`.
+//   - `incomingMessages` → merges three FCM streams:
+//       * `FirebaseMessaging.onMessage`           (foreground)
+//       * `FirebaseMessaging.onMessageOpenedApp`  (user tapped a system
+//                                                  notification while
+//                                                  app was backgrounded)
+//       * `FirebaseMessaging.getInitialMessage()` (app cold-started by
+//                                                  tapping a notification)
+//     Each FCM RemoteMessage is decoded into a [PushNotification]
+//     value via [decodeRemoteMessage]. Messages that can't be decoded
+//     (missing conversation_id / kind) are silently dropped — we will
+//     not crash the app over a malformed payload from the future
+//     server-side `Stop` hook.
+//   - `subscribeToConversation(id)` → subscribes this device to the
+//     FCM topic `conversations.<id>`. The server-side `Stop` hook
+//     publishes per-conversation messages to that topic so multiple
+//     devices on the same chat (phone + tablet) both wake up.
+//   - `unsubscribeFromConversation(id)` → mirror operation.
+//   - `registerDeviceTokenWithServer(...)` → POST `/api/v1/push/device-tokens`
+//     on the OpenHands server with the current token. Server endpoint
+//     is a future tracker line ("Server-side: add a `Stop`-event hook
+//     in OpenHands that calls FCM (small patch)"); this method ships
+//     the body shape today so the future wire-up is mechanical. Also
+//     wires `onTokenRefresh` so token rotations re-POST automatically.
+//
+// Payload contract (server side fires this exact JSON via FCM):
+//
+//   data: {
+//     "conversation_id": "<uuid>",
+//     "kind": "finished" | "error" | "awaiting_input",
+//     "title": "Optional human title",
+//     "body":  "Optional human body"
+//   }
+//
+//   notification: { "title": "...", "body": "..." }   (OS-rendered)
+//
+// We read kind/conversation_id from `data` (durable across iOS quirks
+// where `notification` is consumed by the OS before the app sees it).
+// `title`/`body` fall back to the `notification` block when `data`
+// omits them.
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
+
+import 'push_notification_service.dart';
+
+/// Real production [PushNotificationService] backed by Firebase
+/// Cloud Messaging. Instantiate exactly once from `main.dart` AFTER
+/// `Firebase.initializeApp(...)` has resolved.
+class FirebasePushNotificationService implements PushNotificationService {
+  FirebasePushNotificationService({
+    FirebaseMessaging? messaging,
+  }) : _messaging = messaging ?? FirebaseMessaging.instance {
+    _controller = StreamController<PushNotification>.broadcast(
+      onListen: _ensureWired,
+    );
+  }
+
+  final FirebaseMessaging _messaging;
+  late final StreamController<PushNotification> _controller;
+  final List<StreamSubscription<RemoteMessage>> _subs = [];
+  bool _wired = false;
+  bool _initialMessageProcessed = false;
+
+  /// Lazy-wire the three FCM streams the first time anyone listens.
+  /// Mirrors `BackgroundChatPolling._reconcileTimer()` — no work until
+  /// there's actually a consumer. Subscriptions are cancelled in
+  /// [dispose].
+  void _ensureWired() {
+    if (_wired) return;
+    _wired = true;
+
+    // 1. Foreground messages: agent fired a push while the app is
+    //    visible. The OS does NOT render a system notification in
+    //    this case (per iOS + Android default behaviour); we
+    //    surface the payload to the listener which routes /
+    //    suppresses per PRD §9.
+    _subs.add(FirebaseMessaging.onMessage.listen(_onRemoteMessage));
+
+    // 2. Background tap: user tapped a system notification while
+    //    the app was backgrounded (not killed). FCM hands us the
+    //    payload via this stream when the engine resumes.
+    _subs.add(FirebaseMessaging.onMessageOpenedApp.listen(_onRemoteMessage));
+
+    // 3. Cold-start tap: app was killed, user tapped a system
+    //    notification, OS launched the app fresh. The triggering
+    //    payload is in `getInitialMessage()` exactly once per
+    //    cold-start.
+    if (!_initialMessageProcessed) {
+      _initialMessageProcessed = true;
+      unawaited(_messaging.getInitialMessage().then((msg) {
+        if (msg != null) _onRemoteMessage(msg);
+      }));
+    }
+  }
+
+  void _onRemoteMessage(RemoteMessage message) {
+    final decoded = decodeRemoteMessage(message);
+    if (decoded == null) {
+      if (kDebugMode) {
+        debugPrint('[FCM] dropping undecodable message: '
+            'data=${message.data}, notification=${message.notification?.title}');
+      }
+      return;
+    }
+    if (_controller.isClosed) return;
+    _controller.add(decoded);
+  }
+
+  @override
+  Future<PushPermissionStatus> requestPermission() async {
+    final settings = await _messaging.requestPermission(
+      alert: true,
+      badge: true,
+      sound: true,
+      provisional: false,
+    );
+    return _translateAuthorizationStatus(settings.authorizationStatus);
+  }
+
+  @override
+  Future<String?> getDeviceToken() => _messaging.getToken();
+
+  @override
+  Stream<PushNotification> get incomingMessages => _controller.stream;
+
+  @override
+  Future<void> subscribeToConversation(String conversationId) async {
+    // FCM topic names must match `[a-zA-Z0-9-_.~%]+`. Conversation
+    // ids are UUIDs (already in that charset) — safe to use directly.
+    await _messaging.subscribeToTopic('conversations.$conversationId');
+  }
+
+  @override
+  Future<void> unsubscribeFromConversation(String conversationId) async {
+    await _messaging.unsubscribeFromTopic('conversations.$conversationId');
+  }
+
+  @override
+  Future<void> registerDeviceTokenWithServer({
+    required Dio dio,
+    required String? jwt,
+  }) async {
+    final token = await _messaging.getToken();
+    if (token == null) {
+      // No token yet (permission denied / not granted / iOS pre-APNs
+      // registration). Caller is expected to retry after a permission
+      // change; do not POST a null token.
+      return;
+    }
+    final platform = _platformLabel();
+    final body = <String, dynamic>{
+      'token': token,
+      'platform': platform,
+    };
+    try {
+      await dio.post(
+        '/api/v1/push/device-tokens',
+        options: Options(
+          headers: jwt == null ? null : {'Authorization': 'Bearer $jwt'},
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 5),
+          validateStatus: (_) => true,
+        ),
+        data: body,
+      );
+    } on Exception catch (e) {
+      // Swallow — the server endpoint may not be deployed yet (per
+      // the M8 tracker line). The next sign-in or token-refresh will
+      // retry. Logging only — we do not surface this to the user.
+      if (kDebugMode) {
+        debugPrint('[FCM] registerDeviceTokenWithServer failed: $e');
+      }
+    }
+  }
+
+  /// Wire token rotation: FCM rotates the device token periodically
+  /// (~weekly, plus on app reinstall / data clear). Re-POST whenever
+  /// it changes so the server's "send to this device" list stays
+  /// fresh. Call once from `main.dart` after sign-in plumbing is
+  /// ready so we know which [Dio] / JWT to use.
+  StreamSubscription<String> wireTokenRefresh({
+    required Dio Function() dioBuilder,
+    required String? Function() jwtBuilder,
+  }) {
+    return _messaging.onTokenRefresh.listen((_) async {
+      await registerDeviceTokenWithServer(
+        dio: dioBuilder(),
+        jwt: jwtBuilder(),
+      );
+    });
+  }
+
+  /// Cancel all FCM stream subscriptions + close the broadcast
+  /// controller. Wired via `ref.onDispose` in the provider override.
+  Future<void> dispose() async {
+    for (final s in _subs) {
+      await s.cancel();
+    }
+    _subs.clear();
+    if (!_controller.isClosed) await _controller.close();
+  }
+
+  String _platformLabel() {
+    if (kIsWeb) return 'web';
+    if (Platform.isAndroid) return 'android';
+    if (Platform.isIOS) return 'ios';
+    if (Platform.isMacOS) return 'macos';
+    return 'other';
+  }
+}
+
+/// Translate Firebase's [AuthorizationStatus] to our local
+/// [PushPermissionStatus] enum. Kept top-level for unit testability
+/// without instantiating the service.
+PushPermissionStatus _translateAuthorizationStatus(AuthorizationStatus s) {
+  switch (s) {
+    case AuthorizationStatus.authorized:
+    case AuthorizationStatus.provisional:
+      return PushPermissionStatus.granted;
+    case AuthorizationStatus.denied:
+      return PushPermissionStatus.denied;
+    case AuthorizationStatus.notDetermined:
+      return PushPermissionStatus.notDetermined;
+  }
+}
+
+/// Decode an FCM [RemoteMessage] into our [PushNotification] value
+/// type, or null when the payload doesn't carry the two required
+/// fields (`conversation_id` + `kind`). Top-level so unit tests can
+/// exercise it without a real FCM SDK.
+///
+/// Payload shape (server fires):
+///   data: { conversation_id, kind, title?, body? }
+///   notification: { title?, body? }   (optional, OS-rendered)
+@visibleForTesting
+PushNotification? decodeRemoteMessage(RemoteMessage message) {
+  final data = message.data;
+  final conversationId = data['conversation_id'] as String?;
+  final kindStr = data['kind'] as String?;
+  if (conversationId == null || conversationId.isEmpty) return null;
+  if (kindStr == null || kindStr.isEmpty) return null;
+
+  final kind = _parseKind(kindStr);
+  if (kind == null) return null;
+
+  // Prefer explicit `data.title` / `data.body` (server can set those
+  // for "data-only" pushes), fall back to the OS-rendered
+  // notification block.
+  final title = (data['title'] as String?) ?? message.notification?.title;
+  final body = (data['body'] as String?) ?? message.notification?.body;
+
+  return PushNotification(
+    conversationId: conversationId,
+    kind: kind,
+    title: title,
+    body: body,
+  );
+}
+
+PushNotificationKind? _parseKind(String raw) {
+  // Server-side hook uses snake_case keys. We accept a couple of
+  // common aliases so a sloppy hook doesn't silently fail.
+  switch (raw.toLowerCase()) {
+    case 'finished':
+    case 'done':
+    case 'stopped':
+      return PushNotificationKind.finished;
+    case 'error':
+    case 'errored':
+    case 'failed':
+      return PushNotificationKind.error;
+    case 'awaiting_input':
+    case 'awaitinginput':
+    case 'needs_input':
+      return PushNotificationKind.awaitingInput;
+    default:
+      return null;
+  }
+}

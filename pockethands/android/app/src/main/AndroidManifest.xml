@@ -12,6 +12,15 @@
     -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!--
+        Android 13+ (API 33+) requires runtime permission for posting
+        notifications. Without this manifest declaration the runtime
+        request from `FirebaseMessaging.requestPermission()` is a
+        no-op. Pre-13 devices ignore it (notifications are always
+        allowed by default). PRD §8 M8 "FCM integration for push
+        when agent finishes / errors / needs input".
+    -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:label="pockethands"
         android:name="${applicationName}"
