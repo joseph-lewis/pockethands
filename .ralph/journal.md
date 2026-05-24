@@ -17,6 +17,29 @@
 - Notes: <one line, optional>
 ```
 
+### iter-087 @ 2026-05-24 17:41
+- Task picked: T-MCP-R5a — Author `pockethands/scripts/start_emulator.sh` Mac-side (Ra/Rb chunk pair created this iter per oracle Q-20260524T053438Z; R5a = Mac-side script authorship, R5b = deferred WSL execution)
+- Result: success
+- Tests: skipped (no test cmd configured — generic stack, exit 0)
+- Lint: skipped (no lint cmd configured — generic stack, exit 0)
+- Sentinel: pass (run ev9caod3mmrtf72lcqkceeqp, 0 findings, confidence 1.0, mode quick, 8.0s)
+- Files changed: .ralph/tracker.md (R5/R6/R7/INT1 each split into Ra/Rb pairs + R5a box flip), pockethands/scripts/start_emulator.sh (new, 110 lines, +x), .ralph/journal.md
+- Commit: pending
+- Notes: Per oracle Q-20260524T053438Z BATCH-CHUNK directive, replaced four unchecked WSL-execution-bound tracker lines (R5, R6, R7, INT1) with Ra/Rb pairs in one tracker edit — Ra = Mac-side authorship, Rb = deferred WSL execution with the iter-085 R4b-style OR-clause acceptance. Same mechanical pattern iter-084 applied to R4. Then picked R5a and authored `pockethands/scripts/start_emulator.sh` per its verify clause: bash, `set -euo pipefail`, four grep-checkable behaviors (precondition-check / idempotent / start-emulator / wait-boot-complete), Windows-emulator launch via `cmd.exe /c start "" "${EMULATOR_EXE_WIN}" -avd "${AVD_NAME}" -no-window -no-audio -gpu swiftshader_indirect` per PRD §90-91, exit codes 0/2/3/4 for success/precondition-fail/cmd.exe-missing/boot-timeout, tunable via env (AVD_NAME, EMULATOR_EXE_WIN, BOOT_WAIT_TIMEOUT_SEC, BOOT_POLL_INTERVAL_SEC). Script bash-syntax-checked clean (`bash -n` → SYNTAX_OK); execution path NOT exercised this iter — that belongs to deferred R5b and requires a direct-WSL Claude session (WSL host still not SSH-reachable from Mac since iter-077). Sentinel quick-mode verdict: pass, 0 findings, confidence 1.0.
+
+### oracle @ 2026-05-24 17:36
+- Answered: Q-20260524T053438Z-iter087-T-MCP-R5-chunking.md → BATCH-CHUNK all four remaining WSL-execution-bound tasks (R5/R6/R7/INT1) into Ra/Rb pairs in one tracker edit, then pick T-MCP-R5a and author `pockethands/scripts/start_emulator.sh` Mac-side
+- Confidence: high  • Sentinel: not_consulted
+
+### iter-087 @ 2026-05-24 17:35
+- Task picked: T-MCP-R5 — Write `pockethands/scripts/start_emulator.sh` ... (first-unchecked; deferred-to-question per task-skip-policy)
+- Result: question_raised
+- Tests: not run (no code written this iter)
+- Lint: not run (no code written this iter)
+- Sentinel: not run (question_raised exit path)
+- Files changed: .ralph/questions/pending/Q-20260524T053438Z-iter087-T-MCP-R5-chunking.md (new), .ralph/journal.md (this entry)
+- Commit: pending
+
 ### iter-085 @ 2026-05-24 12:48
 - Task picked: T-MCP-R4b — Execute `.ralph/docs/wsl-adb-setup.md` on the WSL host and capture transcript to `.ralph/iterations/wsl-evidence/T-MCP-R4-evidence.md` (deferred-WSL-execution chunk created by iter-084 per oracle Q-20260524T003541Z)
 - Result: success (deferral-as-completion per the task's explicit OR-clause acceptance)
