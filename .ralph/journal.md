@@ -86,3 +86,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/routes.py
 - Commit: (see ralph(iter-008) commit)
 - Notes: mirrored openhands.server.routes.ralph's `_require_user_id` (get_user_auth(request).get_user_id()) for auth, and its module-global+configure_*+dep-overridable wiring pattern. Sync DB I/O via asyncio.to_thread (matches PushDispatcher._list_tokens_for_user). Cross-user token collision → 409 (PRD §2.3 mismatched-claim refusal); A unregistering B's token → 404 same as any non-owner would see (no row-existence leak — satisfies T-FCM-S10). Test endpoint uses dispatcher.send_for_event(kind='finished', synthetic UUID conv_id) and returns {ok, sent, fcm_enabled, test_conversation_id}. Only untracked at iter start was `.ralph/loop.lock` (loop's own lock, skipped stash).
+
+### iter-009 @ 2026-05-25 11:12
+- Task picked: T-FCM-S8 — Write `hooks.py` implementing `on_agent_state_change(session, old_state, new_state)`.
+- Result: success
+- Tests: pass (no test cmd configured)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass (0 findings, verdict=pass, runId=bk6dfvlgtl42zgp05lxvv9gg)
+- Files changed: .pockethands-patches/v0/openhands/server/push/hooks.py, .pockethands-patches/v0/openhands/server/push/README.md
+- Commit: (see ralph(iter-009) commit)
+- Notes: hooks.py exposes async `on_agent_state_change(session, old, new)` with canonical-kind mapping (`finished`/`error`/`awaiting_input`, aliases like `done`/`stopped`/`errored`/`failed`/`awaiting_user_input`/`needs_input` all normalized). Other transitions (running/idle/paused/init) → no-op. Discovery via `register(app)` walks three OpenHands surfaces in priority order (`openhands.app_server.event_callback`, `openhands.events.stream.EventStream.subscribe_agent_state_change`, `openhands.sdk.conversation.conversation_state.register_state_observer`) → "manual" fallback if none import; `is_registered()`/`registered_via()` introspection for the docker-exec verification command per T-FCM-S24. Session metadata extracted defensively via getattr chains (user_id from sub/owner_id/user_context.{user_id,sub}; conversation_id from sid/session_id/id). Title defaults: "Agent finished" / "Agent error" / "Agent needs your input" — overridable via `session.push_title`/`push_body`. PRD §5.6/§5.7 containment: dispatcher exceptions swallowed with logger.exception. Mac venv-ralph lacks SQLAlchemy so end-to-end smoke test was run with stubbed dispatcher module — directly replayed T-FCM-S16's `idle→running→awaiting_user_input→running→finished` sequence → exactly 2 dispatcher calls with correct kinds + identity + titles; negative paths (missing user_id, unconfigured dispatcher, dispatcher raising) all behave correctly. Only untracked at iter start was `.ralph/loop.lock`.

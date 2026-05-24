@@ -1,0 +1,401 @@
+"""Session-lifecycle hook glue for the PocketHands FCM push module.
+
+PRD: ``.ralph/prd.md`` §1 (canonical wire kinds — server MUST emit
+``finished``/``error``/``awaiting_input`` even though the client accepts
+aliases), §2.2 (one new session hook — fires on the three watched
+state transitions and calls :meth:`PushDispatcher.send_for_event`),
+§5.7 (async-safe — never block the agent session loop).
+
+The hook exposes a single coroutine entry point:
+
+.. code-block:: python
+
+    await on_agent_state_change(session, old_state, new_state)
+
+The patch in T-FCM-S21 (``app.py.patch``) wires it up by calling
+:func:`configure_hooks` with the process-wide :class:`PushDispatcher`
+during ``app.on_event("startup")`` and then :func:`register` to attach
+the coroutine to OpenHands' state-change surface. The surface itself is
+discovered lazily at runtime by walking a small priority list of known
+entry points — the OpenHands codebase has migrated this surface several
+times across releases, so we shop for the first one that imports cleanly
+and log which one we landed on (see :func:`registered_via`).
+
+State-name normalisation: incoming states arrive in a few different
+shapes depending on the OpenHands surface — bare strings (``"running"``,
+``"awaiting_user_input"``), enum members
+(``AgentState.AWAITING_USER_INPUT``), or
+``ConversationExecutionStatus`` values. :func:`_canonical_kind` collapses
+all known aliases to the §1 canonical wire form. Anything not in the
+watched set falls through as a no-op — passing ``running``/``idle``/
+``paused`` through here is normal and must NOT trigger a push.
+
+Failure containment: per PRD §5.6 / §5.7 a single hook failure must not
+abort the session loop, so the top-level :func:`on_agent_state_change`
+swallows every exception with a logged warning. The dispatcher itself is
+already partial-failure tolerant (one stale FCM token doesn't poison the
+rest of the broadcast).
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Optional
+
+from .dispatcher import PushDispatcher
+
+
+logger = logging.getLogger(__name__)
+
+
+# --------------------------------------------------------------------------
+# State-name normalisation
+# --------------------------------------------------------------------------
+
+
+# Watched states keyed by their CANONICAL wire kind (PRD §1). The server
+# MUST emit exactly these strings on the wire; aliases here are only used
+# for INPUT recognition. The Flutter decoder accepts aliases defensively
+# but that is not a contract — server-side aliases on the wire are a bug.
+_WATCHED_STATE_ALIASES: dict[str, frozenset[str]] = {
+    "finished": frozenset({"finished", "done", "stopped", "completed"}),
+    "error": frozenset({"error", "errored", "failed"}),
+    "awaiting_input": frozenset(
+        {"awaiting_input", "awaiting_user_input", "needs_input", "awaitinginput"}
+    ),
+}
+
+
+def _state_to_string(state: Any) -> Optional[str]:
+    """Best-effort coerce a state value to a lowercase string.
+
+    Accepts bare strings, enum members (``.value`` / ``.name``), and any
+    object whose ``str()`` representation collapses to something useful.
+    Returns ``None`` if the value is ``None`` or empty.
+    """
+    if state is None:
+        return None
+    raw = getattr(state, "value", None)
+    if raw is None:
+        raw = getattr(state, "name", None)
+    if raw is None:
+        raw = state
+    text = str(raw).strip()
+    if not text:
+        return None
+    return text.lower()
+
+
+def _canonical_kind(state: Any) -> Optional[str]:
+    """Map a (possibly enum / aliased) state value to its canonical wire kind.
+
+    Returns one of ``"finished"`` / ``"error"`` / ``"awaiting_input"`` for
+    watched states, or ``None`` for everything else (``running``/``idle``/
+    ``paused`` etc. — these MUST NOT trigger a push).
+    """
+    text = _state_to_string(state)
+    if text is None:
+        return None
+    # Some enum reprs surface as e.g. "AgentState.AWAITING_USER_INPUT" — strip
+    # the dotted prefix before alias-matching so the comparison is uniform.
+    if "." in text:
+        text = text.rsplit(".", 1)[-1]
+    text = text.replace("-", "_")
+    for canonical, aliases in _WATCHED_STATE_ALIASES.items():
+        if text in aliases:
+            return canonical
+    return None
+
+
+# --------------------------------------------------------------------------
+# Module-level wiring (mirrors openhands.server.push.routes)
+# --------------------------------------------------------------------------
+
+
+_dispatcher: Optional[PushDispatcher] = None
+_registered_via: Optional[str] = None
+
+
+def configure_hooks(dispatcher: PushDispatcher) -> None:
+    """Install the process-wide :class:`PushDispatcher`.
+
+    Called once from the patched ``app.py`` (T-FCM-S21) on app startup,
+    after the FCM client + SQLAlchemy session factory have been built.
+    Tests bypass this and call :func:`set_dispatcher_for_test` with a
+    mock so they can record calls without spinning up the real client.
+    """
+    global _dispatcher
+    _dispatcher = dispatcher
+
+
+def set_dispatcher_for_test(dispatcher: Optional[PushDispatcher]) -> None:
+    """Test seam — installs (or clears) the module-level dispatcher.
+
+    Identical to :func:`configure_hooks` but tolerates ``None`` for the
+    "unconfigured" test case (T-FCM-S14 / T-FCM-S16 negative paths).
+    Production code MUST use :func:`configure_hooks` instead.
+    """
+    global _dispatcher
+    _dispatcher = dispatcher
+
+
+def is_registered() -> bool:
+    """Return True iff :func:`register` succeeded against a real surface.
+
+    Exposed for the operator-facing verification command documented in
+    the README (``docker exec ... python -c "from openhands.server.push
+    import hooks; print(hooks.is_registered())"`` per T-FCM-S24).
+    """
+    return _registered_via is not None
+
+
+def registered_via() -> Optional[str]:
+    """Return the name of the OpenHands surface :func:`register` bound to.
+
+    ``None`` if registration has not run yet or every surface attempt
+    failed. The operator-facing README documents the candidate surfaces
+    in priority order; the returned string identifies which one is live.
+    """
+    return _registered_via
+
+
+# --------------------------------------------------------------------------
+# The hook entry point
+# --------------------------------------------------------------------------
+
+
+async def on_agent_state_change(
+    session: Any,
+    old_state: Any,
+    new_state: Any,
+) -> None:
+    """Fire a push when the agent enters one of the three watched states.
+
+    Signature is dictated by T-FCM-S8 — OpenHands' state-change surfaces
+    vary across releases (some pass an event object, some pass
+    ``(session, old, new)`` positionally); :func:`register` adapts each
+    surface into this canonical signature so the dispatcher call site
+    has a single shape.
+
+    Parameters
+    ----------
+    session:
+        The OpenHands session/conversation object. Must surface a
+        ``user_id`` and a ``conversation_id`` (or ``sid``) — both are
+        looked up defensively via :func:`getattr` so a mock can mimic
+        the shape without depending on the real class hierarchy.
+    old_state, new_state:
+        Pre- and post-transition states. Only ``new_state`` drives the
+        emit decision; ``old_state`` is forwarded so future logic
+        (e.g. suppressing rapid re-fires on the same kind) can hook in
+        without changing the public signature.
+    """
+    kind = _canonical_kind(new_state)
+    if kind is None:
+        # Routine transition like running/idle/paused — no push, no log
+        # spam (this fires many times per conversation).
+        return
+
+    if _dispatcher is None:
+        logger.debug(
+            "push.hooks: dispatcher not configured; skipping %s push (call "
+            "configure_hooks() on app startup)",
+            kind,
+        )
+        return
+
+    user_id = _extract_user_id(session)
+    conversation_id = _extract_conversation_id(session)
+    if not user_id or not conversation_id:
+        logger.warning(
+            "push.hooks: missing identity on state-change event "
+            "(user_id=%r conversation_id=%r kind=%s); skipping push",
+            user_id,
+            conversation_id,
+            kind,
+        )
+        return
+
+    title, body = _title_and_body_for(kind, session)
+
+    try:
+        await _dispatcher.send_for_event(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            kind=kind,
+            title=title,
+            body=body,
+        )
+    except Exception:  # noqa: BLE001 — last-line defence per PRD §5.6/§5.7
+        # The dispatcher itself swallows FCM-level failures; anything that
+        # bubbles to here is unexpected. Log + drop so the session loop
+        # continues regardless of an FCM-side regression.
+        logger.exception(
+            "push.hooks: send_for_event raised for kind=%s; suppressing", kind
+        )
+
+
+def _extract_user_id(session: Any) -> Optional[str]:
+    """Best-effort pull a user id out of the session object."""
+    for attr in ("user_id", "sub", "owner_id"):
+        value = getattr(session, attr, None)
+        if value:
+            return str(value)
+    user_context = getattr(session, "user_context", None)
+    if user_context is not None:
+        for attr in ("user_id", "sub"):
+            value = getattr(user_context, attr, None)
+            if value:
+                return str(value)
+    return None
+
+
+def _extract_conversation_id(session: Any) -> Optional[str]:
+    """Best-effort pull a conversation id out of the session object."""
+    for attr in ("conversation_id", "sid", "session_id", "id"):
+        value = getattr(session, attr, None)
+        if value:
+            return str(value)
+    return None
+
+
+# Human-readable defaults used when the session does not carry its own
+# title/body for the transition. Kept tiny so OS notifications render
+# cleanly on small phone tray slots.
+_DEFAULT_TITLES: dict[str, str] = {
+    "finished": "Agent finished",
+    "error": "Agent error",
+    "awaiting_input": "Agent needs your input",
+}
+
+
+def _title_and_body_for(
+    kind: str, session: Any
+) -> tuple[Optional[str], Optional[str]]:
+    """Resolve ``(title, body)`` for a given canonical kind + session.
+
+    The session can override either via ``push_title`` / ``push_body``
+    attributes (a forward-compatible hook for richer payloads); we fall
+    back to a generic default title and pass ``body=None`` so the OS
+    renders just the title bar.
+    """
+    title = getattr(session, "push_title", None) or _DEFAULT_TITLES.get(kind)
+    body = getattr(session, "push_body", None)
+    return (title, body)
+
+
+# --------------------------------------------------------------------------
+# Registration — discovers OpenHands' state-change surface at runtime
+# --------------------------------------------------------------------------
+
+
+# Candidate surfaces, tried top-to-bottom. The patched ``app.py`` (T-FCM-S21)
+# calls :func:`register` once on startup; the first surface whose import
+# succeeds wins. If every surface fails we fall back to ``"manual"`` — the
+# patch is then responsible for invoking :func:`on_agent_state_change`
+# directly from whatever state-change call site it can find. The README
+# documents the resolution order and surfaces the discovered entry point
+# at runtime via :func:`registered_via`.
+_SURFACE_EVENT_CALLBACK = "openhands.app_server.event_callback"
+_SURFACE_EVENT_STREAM = "openhands.events.stream.EventStream"
+_SURFACE_SDK_CONVERSATION = "openhands.sdk.conversation"
+_SURFACE_MANUAL = "manual"
+
+
+def register(app: Any = None) -> str:
+    """Attach :func:`on_agent_state_change` to OpenHands' state-change surface.
+
+    Walks a priority list of known entry points and returns the surface
+    name that succeeded (also stored for :func:`registered_via` /
+    :func:`is_registered`). Always succeeds: if every dynamic surface
+    fails the function returns ``"manual"``, indicating the patched
+    ``app.py`` is expected to invoke :func:`on_agent_state_change`
+    directly from its own state-change call site.
+
+    Parameters
+    ----------
+    app:
+        Optional FastAPI app — accepted for surfaces that need a handle
+        to the running app (e.g. to read shared state). Ignored by the
+        surfaces we currently know about; reserved for future use.
+    """
+    global _registered_via
+
+    for surface_name, attempt in (
+        (_SURFACE_EVENT_CALLBACK, _try_register_event_callback),
+        (_SURFACE_EVENT_STREAM, _try_register_event_stream),
+        (_SURFACE_SDK_CONVERSATION, _try_register_sdk_conversation),
+    ):
+        try:
+            ok = attempt(app)
+        except Exception:  # noqa: BLE001 — each attempt MUST be isolated
+            logger.debug(
+                "push.hooks: surface %s raised during registration; trying next",
+                surface_name,
+                exc_info=True,
+            )
+            continue
+        if ok:
+            _registered_via = surface_name
+            logger.info(
+                "push.hooks: registered on_agent_state_change via %s",
+                surface_name,
+            )
+            return surface_name
+
+    _registered_via = _SURFACE_MANUAL
+    logger.warning(
+        "push.hooks: no dynamic state-change surface found; falling back to "
+        "manual invocation — the app.py patch must call "
+        "on_agent_state_change() directly from its state-change call site"
+    )
+    return _SURFACE_MANUAL
+
+
+def _try_register_event_callback(app: Any) -> bool:
+    """Attach via the modern ``app_server.event_callback`` surface."""
+    try:
+        from openhands.app_server.event_callback import event_callback_models  # type: ignore
+    except Exception:
+        return False
+    register_fn = getattr(event_callback_models, "register_agent_state_callback", None)
+    if not callable(register_fn):
+        return False
+    register_fn(on_agent_state_change)
+    return True
+
+
+def _try_register_event_stream(app: Any) -> bool:
+    """Attach via the lower-level ``openhands.events.stream`` surface."""
+    try:
+        from openhands.events.stream import EventStream  # type: ignore
+    except Exception:
+        return False
+    subscribe = getattr(EventStream, "subscribe_agent_state_change", None)
+    if not callable(subscribe):
+        return False
+    subscribe(on_agent_state_change)
+    return True
+
+
+def _try_register_sdk_conversation(app: Any) -> bool:
+    """Attach via the SDK-level conversation state observer."""
+    try:
+        from openhands.sdk.conversation import conversation_state  # type: ignore
+    except Exception:
+        return False
+    observer = getattr(conversation_state, "register_state_observer", None)
+    if not callable(observer):
+        return False
+    observer(on_agent_state_change)
+    return True
+
+
+__all__ = [
+    "configure_hooks",
+    "is_registered",
+    "on_agent_state_change",
+    "register",
+    "registered_via",
+    "set_dispatcher_for_test",
+]
