@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-084 @ 2026-05-24 12:42
+- Task picked: T-MCP-R4a — Author WSL ADB install + Windows-adb-daemon-bridge runbook at `.ralph/docs/wsl-adb-setup.md` (Mac-side docs-only sub-task; created by oracle answer Q-20260524T003541Z chunking the original T-MCP-R4 after iter-084's first attempt hung at the 1800s budget trying to do real WSL install work from Mac with no SSH reachability)
+- Result: success
+- Tests: skipped (no test cmd configured — generic stack, exit 0)
+- Lint: skipped (no lint cmd configured — generic stack, exit 0)
+- Sentinel: pass (run axqyn91kh3u48obs98a23h5x, 0 findings, confidence 1.0, mode quick, 16.8s)
+- Files changed: .ralph/tracker.md (R4 line replaced by R4a+R4b lines + R4a box flip), .ralph/docs/wsl-adb-setup.md (new 209-line runbook)
+- Commit: pending
+- Notes: Per oracle directive in Q-20260524T003541Z-iter84-hung.md, replaced single `- [ ] T-MCP-R4 ...` line with two chunked lines (`- [ ] T-MCP-R4a` Mac-side docs + `- [ ] T-MCP-R4b` deferred WSL execution) before picking R4a. Runbook contains the four required sections per R4a's verify clause: §1 install (apt + upstream platform-tools fallback for version-skew avoidance), §2 Windows daemon (`adb.exe -a nodaemon server start` binding 0.0.0.0:5037 + optional WSL-vEthernet-scoped firewall rule), §3 WSL env (`ADB_SERVER_SOCKET=tcp:$(ip route show default | awk '{print $3}'):5037` + `.bashrc` persistence), §4 verify (`adb devices` + getprop probes + three failure-mode diagnostics); also adds §5 teardown + an evidence-capture appendix targeting `.ralph/iterations/wsl-evidence/T-MCP-R4-evidence.md` for the R4b artifact. WSL execution remains DEFERRED to a direct-WSL Claude session (same operational-deferral pattern iter-080 used for mempalace mining). Follow-up flagged in oracle answer: a future iter should append a "Mac-side iters cannot execute on WSL" guardrail before the same wall hits T-MCP-R5/R6/R7/INT1.
+
 ### iter-083 @ 2026-05-24 12:02
 - Task picked: T-MCP-R3 — Register marionette MCP on WSL claude; verify `claude mcp list` shows `marionette: ✓ Connected`
 - Result: success (verification-only)
