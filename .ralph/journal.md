@@ -36,3 +36,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/models.py
 - Commit: (see ralph(iter-002) commit)
 - Notes: no alembic in the overlay → used `create_all` per tracker's "else create_all"; restricted to `DeviceToken.__table__` so the private Base doesn't leak into unrelated schemas. Only untracked file at iter start was `.ralph/loop.lock` (loop's own lock, skipped stash).
+
+### iter-003 @ 2026-05-24 20:43
+- Task picked: T-FCM-S3 — Write `schemas.py`: RegisterTokenRequest / RegisterTokenResponse (Pydantic v2).
+- Result: success
+- Tests: pass (no test cmd configured)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass (0 findings, verdict=pass, runId=wfhjxyv6oefxjqcqf7ded496)
+- Files changed: .pockethands-patches/v0/openhands/server/push/schemas.py
+- Commit: (see ralph(iter-003) commit)
+- Notes: used Literal["android","ios","web"] for `platform` (PRD §1 mandates exactly these); `extra="forbid"` on both models so a client can't smuggle a body `user_id` field (PRD §2.3 isolation defense-in-depth); token min_length=1 / max_length=4096 to match models.py column width. Only untracked at iter start was `.ralph/loop.lock` (loop's own lock, skipped stash).
