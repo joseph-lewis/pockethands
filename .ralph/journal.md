@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-089 @ 2026-05-24 17:51
+- Task picked: T-MCP-R6a — Author `pockethands/scripts/run_flutter_debug.sh` Mac-side (first unchecked tracker box; pure Mac-side authorship — runnable now without WSL access, no skip needed)
+- Result: success
+- Tests: skipped (no test cmd configured — generic stack, echo+true exit 0)
+- Lint: skipped (no lint cmd configured — generic stack, echo+true exit 0)
+- Sentinel: pass (run n8p209nv1zr6oxoosaq5kcdt, 0 findings, confidence 1.0, mode quick, 1.3s, verdict=pass)
+- Files changed: pockethands/scripts/run_flutter_debug.sh (new, 149 lines, executable), .ralph/tracker.md (R6a box flip), .ralph/journal.md
+- Commit: pending
+- Notes: Authored a 149-line bash script modeled structurally on the iter-087 pockethands/scripts/start_emulator.sh for stylistic + comment-convention parity. All five tracker-required behaviors implemented and surfaced as grep-checkable `# behavior:` markers: cd-to-app-dir (cd $FLUTTER_APP_DIR with $(dirname $0)/.. default), flutter-run-debug (supports both --machine JSON mode and plain Observatory mode via FLUTTER_MODE env), parse-vm-uri (two regex branches — `"wsUri":"ws://..."` for --machine, `Dart VM Service ... available at: http://127.0.0.1:NNNN/TOKEN=/` for plain, with http→ws transform + `/ws` suffix normalization), write-uri-file (default /tmp/marionette_vm_uri.txt, stale-URI wipe before launch to prevent dead-port bleed), keep-flutter-running (foreground convention — the stdout-parser pipe blocks until flutter exits, which IS the "keep running" mechanism per the tracker's "background or foreground per script convention" clause). Preconditions: refuses to run if flutter not on PATH, FLUTTER_APP_DIR missing, or no pubspec.yaml. Exit codes 0/2/3 documented. `set -uo pipefail` (no -e) so PIPESTATUS[0] is inspectable. bash -n syntax check passed. Sentinel quick-mode verdict=pass with 0 findings (high-triage, completed in 1333ms). T-MCP-R6b (deferred WSL execution) remains for a future direct-WSL Claude session per the iter-085 R4b deferral pattern the tracker line directs. Next-iter runnable independent tasks remain: T-MCP-R7a (Mac-side runbook authorship), T-MCP-INT1a (Mac-side checklist authorship) — Mac-side iter chain continues progressing through Ra chunks.
+
 ### iter-088 @ 2026-05-24 17:45
 - Task picked: T-MCP-R5b — Execute `pockethands/scripts/start_emulator.sh` on the WSL host and capture transcript to `.ralph/iterations/wsl-evidence/T-MCP-R5-evidence.md` (deferred-WSL-execution chunk created by iter-087 per oracle Q-20260524T053438Z; tracker line explicitly directs the iter-085 R4b deferral-as-completion pattern Mac-side)
 - Result: success (deferral-as-completion per the task's explicit OR-clause acceptance)
