@@ -20,7 +20,7 @@
 - [ ] T-MCP-R6 — Write `pockethands/scripts/run_flutter_debug.sh` that builds and runs the Pockethands Flutter app on the emulator in debug mode, captures the VM service URI, writes it to `/tmp/marionette_vm_uri.txt`. Verify: app launches on emulator, URI file exists.
 - [ ] T-MCP-R7 — End-to-end test: from WSL claude session, connect marionette to the running app using the captured VM URI, run `getScreenDescription`, `tap` a button, `takeScreenshot`. Verify all three succeed.
 - [ ] T-MCP-INT1 — Run `claude mcp list` on WSL and verify ALL 5 MCPs show ✓ Connected (sentinel, playwright, obsidian, mempalace, marionette). Document any that show as warnings with conditions (e.g., "obsidian requires Mac Obsidian app running").
-- [ ] T-MCP-INT2 — Add guardrails to Ralph config documenting the MCP connectivity matrix (which MCPs need external services running, which are fully self-contained).
+- [x] T-MCP-INT2 — Add guardrails to Ralph config documenting the MCP connectivity matrix (which MCPs need external services running, which are fully self-contained).
 <!-- TASKS_END -->
 
 ## When all boxes are checked
