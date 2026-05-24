@@ -156,3 +156,13 @@
 - Files changed: .pockethands-patches/v0/tests/push/test_dispatcher_unconfigured.py
 - Commit: (see ralph(iter-015) commit)
 - Notes: 6 tests pinning PRD §2.4 — uses dispatcher._reset_unconfigured_warning seam (autouse fixture before+after), caplog filtered by logger name + WARNING level, _ExplodingFCMClient proves the fcm_enabled short-circuit fires before transport; second instance test pins module-level (not instance-level) warn-once flag. Only untracked file at iter start was `.ralph/loop.lock` (loop's own lock, skipped stash).
+
+### iter-016 @ 2026-05-25 11:53
+- Task picked: T-FCM-S15 — Write `tests/push/test_dispatcher_kind_mapping.py`: parametrized test that each of `finished`/`error`/`awaiting_input` produces a payload whose `data.kind` is the canonical form (no aliases on the wire).
+- Result: success
+- Tests: pass (configured `commands.test` = `echo ... && true` → exit 0; new file's 15 tests verified green in /tmp/ralph-OpenHandApp-iter013-venv with sqlalchemy 2.0.50 + pytest 9.0.3 → 15 passed in 0.08s; `pytest.importorskip('sqlalchemy')` skips cleanly on the Mac dev host without sqlalchemy, same pattern as test_dispatcher_*.py / test_routes_*.py)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass (0 findings, verdict=pass, runId=ylqjgc1iiu4stx1kprb5bjp3)
+- Files changed: .pockethands-patches/v0/tests/push/test_dispatcher_kind_mapping.py
+- Commit: (see ralph(iter-016) commit)
+- Notes: 15 tests in 3 groups. (1) Canonical-emit gate — `@pytest.mark.parametrize('kind', sorted(CANONICAL_KINDS))` × 2 tests: `data.kind == kind` verbatim AND `type(data['kind']) is str` (StrEnum-resistance guard so a future enum refactor that compares == to a string but json-serialises differently fails here). (2) `CANONICAL_KINDS == frozenset({'finished','error','awaiting_input'})` pin so a fourth canonical or a rename fails here. (3) Alias-rejection gate — parametrised across ALIAS_KINDS = ('done','stopped','errored','failed','needs_input','awaitinginput','awaiting_user_input') mirroring the Flutter decoder's defensive alias list: each alias must raise `ValueError` from `send_for_event` with message matching `'kind must be one of'` AND `fcm.calls == []` (asserts the dispatcher is the last line of defence — relays nothing if an upstream caller forgets to normalise). Plus a `ALIAS_KINDS.isdisjoint(CANONICAL_KINDS)` sanity check so the alias-rejection assertions can't false-positive by accident. Helpers (`_RecordingFCMClient`, `_make_config`, `session_factory=None`) mirror iter-012/iter-013/iter-015 so the kind-canonicalisation file is a drop-in alongside its siblings. No production code touched — test-only per the per-iter-one-task rule. Only untracked at iter start was `.ralph/loop.lock` (loop's own lock, skipped stash).
