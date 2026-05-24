@@ -1,153 +1,190 @@
-# WSL MCP Completeness Plan — Obsidian, MemPalace, Marionette
+# PocketHands — FCM Server-Side Plan
 
-> **Goal:** Make ALL MCPs that Ralph (and OpenHands agents) uses on the Mac available on the WSL server host too. This is NOT optional — the server-side Ralph loop needs full MCP parity with the Mac for automated testing, knowledge retrieval, and code review.
+> **Status:** Draft for Ralph (queued 2026-05-24, second attempt — first PRD on 2026-05-22 was lost when ralph re-scaffolded the branch).
+> **Scope:** Server-side OpenHands work to make Firebase Cloud Messaging push notifications actually fire on `finished` / `error` / `awaiting_input` agent state transitions.
+> **Out of scope:** All client-side / Flutter work. That's done — see `pockethands/docs/FCM_FIREBASE_SETUP.md`.
+> **Working directory for all patches:** `.pockethands-patches/v0/` on the Mac repo (per AGENTS.md rule 1 — NEVER edit live `/openhands/...` Python on Mac. New endpoints and services land as overlay patches that the WSL rebuild flow applies.)
+> **Test directory:** `.pockethands-patches/v0/tests/push/` (new) — pytest unit tests live next to the patches, get copied into the OpenHands container during the rebuild flow, and run as part of CI there.
 
-## Current State (UPDATED: ALL 5 MCPs installed 2026-05-22)
+---
 
-| MCP | WSL Status | Mac Status | External Dependency |
+## §0 — What "done" looks like
+
+When this PRD is fully merged + the WSL rebuild has been run + the Firebase service-account JSON has been dropped on the server, **any iteration of any agent on `oh.jeltechsolutions.com` that reaches a `finished` / `error` / `awaiting_user_input` state must cause Joseph's phone (and any other registered device) to receive an FCM push within 5 seconds**, with a payload that the existing Flutter `FirebasePushNotificationService.decodeRemoteMessage()` decoder accepts unchanged.
+
+This PRD does NOT require the server-side Firebase service-account JSON to actually be on the server. It produces all the code that USES the JSON; the JSON itself is a one-line scp the human will do after Ralph finishes.
+
+---
+
+## §1 — Payload contract (set in stone, do not deviate)
+
+Client decoder (already shipped): `pockethands/lib/services/firebase_push_notification_service.dart` lines 220-260 (function `decodeRemoteMessage`).
+
+**Required fields in `data` block:**
+
+| Field | Type | Required | Notes |
 |---|---|---|---|
-| sentinel | ✅ Connected (via Tailscale to Mac Core) | ✅ Connected | Mac Docker running |
-| playwright | ✅ Connected (npx local) | ✅ Connected | None |
-| obsidian | ✅ Connected (via socat proxy) | ✅ Connected | Mac Obsidian app running |
-| mempalace | ✅ Connected (pipx, local palace) | ✅ Connected | None |
-| marionette | ✅ Connected (Dart 3.12.0) | ✗ Failed to connect | Windows emulator + Flutter debug app |
+| `conversation_id` | string (UUID) | yes | If null/empty client drops the message |
+| `kind` | string enum | yes | One of `finished` / `error` / `awaiting_input`. Aliases accepted client-side: `done`/`stopped` → `finished`, `errored`/`failed` → `error`, `needs_input`/`awaitinginput` → `awaiting_input`. SERVER MUST USE THE CANONICAL FORMS — aliases are a defensive measure, not a contract. |
+| `title` | string | optional | Falls back to FCM `notification.title` if absent |
+| `body` | string | optional | Falls back to FCM `notification.body` if absent |
 
-> **Note:** Phases M1-M3 installation tasks are COMPLETE. What remains is Phase M3 automation (emulator lifecycle scripts) and Phase M4 integration testing.
+**Optional `notification` block** (OS renders this automatically — required only if you want the system tray notification when app is killed):
 
-## Architecture Decisions
-
-### Obsidian MCP — Tailscale Proxy to Mac's REST API
-
-**Why it works:** The Obsidian MCP server (`obsidian-mcp-server`) connects to Obsidian's Local REST API plugin. The plugin runs inside the Obsidian desktop app on the Mac at `http://localhost:27124`. WSL can reach the Mac at `100.112.195.57` via Tailscale (proven — same path as Sentinel).
-
-**Plan:**
-1. Expose Obsidian's Local REST API on the Mac's Tailscale interface (configure the plugin or use a socat/caddy proxy: `socat TCP-LISTEN:27124,bind=100.112.195.57,fork TCP:127.0.0.1:27124`)
-2. Install `obsidian-mcp-server` on WSL: `npm i -g obsidian-mcp-server`
-3. Register on WSL claude: `claude mcp add obsidian -s user -e OBSIDIAN_API_KEY=<key> -e OBSIDIAN_HOST=http://100.112.195.57:27124 -- npx obsidian-mcp-server@3.2.1`
-
-**Constraint:** Obsidian desktop app must be running on the Mac for the API to be reachable. When the Mac is asleep or Obsidian is closed, this MCP will be unreachable. That's acceptable for an "optional" MCP — Ralph and OpenHands agents can proceed without it.
-
-**API Key:** `5448d35523f9c63f4e1607867c92af511c929260349de2ef48513745a0472b99` (from the Obsidian plugin config)
-
-**Security:** The Tailscale network is private (only your devices). The API key provides an additional auth layer. Port 27124 is only exposed on the Tailscale interface, not publicly.
-
-### MemPalace MCP — Install Natively on WSL
-
-**Why it works:** MemPalace is a Python package (`pipx install mempalace`). It stores its data in a "palace" directory. The palace can be:
-- A fresh empty palace (WSL gets its own memory store)
-- A shared palace via network mount or rsync from Mac
-- The same palace synced via git
-
-**Plan:**
-1. Install on WSL: `pip3 install mempalace` (or `pipx install mempalace` if pipx is available)
-2. Create a fresh palace at `/home/claude/.mempalace/` (WSL's own memory)
-3. Register on WSL claude: `claude mcp add mempalace -s user -- python3 -m mempalace.mcp_server --palace /home/claude/.mempalace`
-4. Optionally: mine the OpenHandApp repo into WSL's palace so it has local context
-
-**Data sharing consideration:** The Mac palace and WSL palace will be independent. This is fine — WSL Ralph loops can still search code-local context. Cross-machine palace sync can be added later via a cron rsync over Tailscale if needed.
-
-### Marionette MCP — The Most Complex One
-
-**Why it's challenging:** Marionette needs:
-1. A Dart runtime to run the MCP server (`dart run marionette_mcp` or `dart pub global activate marionette_mcp`)
-2. A Flutter app running in **debug mode** on an emulator/device
-3. Network access to the Flutter app's VM service URI (websocket)
-
-**Architecture on the Windows server:**
-
-```
-┌─────────────────────────────────────────────────┐
-│ Windows Server 2022 (100.74.102.102)            │
-│                                                 │
-│  ┌──────────────┐    ┌────────────────────┐     │
-│  │ Android      │    │ Flutter App         │     │
-│  │ Emulator     │◄───│ (debug mode)        │     │
-│  │ (AVD)        │    │ VM service:         │     │
-│  │              │    │ ws://127.0.0.1:XXXX │     │
-│  └──────────────┘    └────────────────────┘     │
-│         ▲                       ▲               │
-│         │                       │               │
-│  ┌──────┴───────────────────────┴──────────┐    │
-│  │ WSL2 Ubuntu 24.04 (claude user)         │    │
-│  │                                         │    │
-│  │  Dart SDK + marionette_mcp              │    │
-│  │  → connects to ws://host.wsl:XXXX       │    │
-│  │                                         │    │
-│  │  Claude CLI ← uses marionette MCP       │    │
-│  └─────────────────────────────────────────┘    │
-└─────────────────────────────────────────────────┘
+```json
+{
+  "notification": { "title": "Agent finished", "body": "5 files changed" },
+  "data": {
+    "conversation_id": "550e8400-e29b-41d4-a716-446655440000",
+    "kind": "finished",
+    "title": "Agent finished",
+    "body": "5 files changed"
+  }
+}
 ```
 
-**Key insight:** WSL2 can access Windows host ports via the special gateway IP (typically `$(cat /etc/resolv.conf | grep nameserver | awk '{print $2}')` or hardcoded `host.docker.internal` / `172.x.x.1`). The Flutter app's VM service URI on Windows `127.0.0.1:XXXX` is reachable from WSL via this gateway.
+**Topic vs device-token send strategy:**
+- **Primary:** topic-based send to `conversations.<conversation_id>`. The client subscribes itself to per-conversation topics in `FirebasePushNotificationService.subscribeToConversation`. This is fan-out-on-FCM — server doesn't need to know which devices.
+- **Secondary fallback:** direct device-token send. Required for the cold-start case (a conversation the device has never subscribed to — e.g. a server-initiated agent run with no prior phone interaction). The server keeps a `{user_id → [fcm_tokens]}` map for this.
 
-**Plan:**
-1. Install Dart SDK natively on WSL: `sudo apt-get install -y dart` (from the Dart apt repo)
-2. Activate marionette_mcp globally: `dart pub global activate marionette_mcp`
-3. Register on WSL claude: `claude mcp add marionette -s user -- dart pub global run marionette_mcp`
-4. For testing: start an Android emulator on Windows, launch the Pockethands Flutter app in debug mode, note the VM service URI, connect via marionette
+---
 
-**Emulator lifecycle automation:**
-- The emulator can be started headlessly: `C:\Android\Sdk\emulator\emulator.exe -avd Medium_Phone_API_35 -no-window -no-audio -gpu swiftshader_indirect`
-- From WSL: `cmd.exe /c "C:\Android\Sdk\emulator\emulator.exe -avd Medium_Phone_API_35 -no-window -no-audio" &`
-- ADB from WSL: install adb on WSL, connect to Windows host's adb daemon
+## §2 — Architecture (must read before implementing)
 
-**VM Service URI discovery:**
-- When Flutter runs in debug mode, it prints the VM service URI to stdout
-- Ralph can parse this and pass it to marionette's `connect` tool
-- OR: configure a fixed debug port via `--observatory-port=<fixed>`
+### 2.1 Two new endpoints
 
-## §9 Phased Tasks
+1. `POST /api/v1/push/device-tokens` — client registers/updates its FCM token. Auth-gated (Bearer JWT). Stores `{user_id (from JWT sub), fcm_token, platform, last_seen}` in a small SQLite table on the OpenHands server.
+2. `POST /api/v1/push/device-tokens/test` — server-side debug endpoint that sends a test push to all of the calling user's registered tokens. Used by §6.
 
-### Phase M1 — Obsidian MCP on WSL (1-2 hours)
+### 2.2 One new session hook
 
-- [ ] T-MCP-O1 — Expose Obsidian REST API on Mac's Tailscale interface. Use a launchd-managed `socat` or configure the plugin directly. Verify: `curl -H "Authorization: Bearer <key>" http://100.112.195.57:27124/` returns 200 from WSL.
-- [ ] T-MCP-O2 — Register obsidian MCP on WSL claude with env vars. Verify: `claude mcp list` shows `obsidian: ✓ Connected`. Smoke test: search for a known note.
+Plug into OpenHands' existing **`Stop` / agent-state-change hook surface** (live code in `openhands/runtime/...`; the exact hook entry point is for Ralph to discover during impl — Ralph MUST NOT edit live `openhands/` files on Mac, only write its discovery findings into a patch). When an agent's state transitions to one of the three "should-notify" states, the hook calls `PushDispatcher.send_for_event(user_id, conversation_id, kind, title, body)`.
 
-### Phase M2 — MemPalace MCP on WSL (30 min)
+The dispatcher:
+1. Looks up the user's registered FCM tokens from the SQLite table (`device_tokens.db`).
+2. Sends a topic-based message to `conversations.<id>` (covers the user's currently-subscribed devices).
+3. ALSO sends one direct send per token in the user's list (covers cold-start / unsubscribed devices). Idempotent at FCM — duplicate sends to the same device collapse client-side via the FCM dedup window.
 
-- [ ] T-MCP-M1 — Install mempalace on WSL (`pip3 install mempalace`), create palace dir at `/home/claude/.mempalace/`. Verify: `python3 -m mempalace.mcp_server --help` works.
-- [ ] T-MCP-M2 — Register mempalace MCP on WSL claude. Verify: `claude mcp list` shows `mempalace: ✓ Connected`. Mine the OpenHandApp repo into the WSL palace for initial context.
+### 2.3 Per-user isolation (per AGENTS.md rule 3 — non-negotiable)
 
-### Phase M3 — Marionette MCP on WSL (3-4 hours, most complex)
+The endpoints must:
+- Read `user_id` from the JWT `sub` claim ONLY. Never trust a `user_id` body field.
+- Refuse any operation that would let user A see / modify user B's tokens. The SQLite query for "my tokens" must `WHERE user_id = :sub`.
+- Refuse to register a token with mismatched user_id (e.g. a `Bearer` token for user A trying to claim user B's device).
 
-- [ ] T-MCP-R1 — Install Dart SDK natively on WSL (apt). Verify: `dart --version` returns non-error.
-- [ ] T-MCP-R2 — Activate marionette_mcp globally: `dart pub global activate marionette_mcp`. Verify: `dart pub global run marionette_mcp --help` works.
-- [ ] T-MCP-R3 — Register marionette MCP on WSL claude. Verify: `claude mcp list` shows `marionette: ✓ Connected` (note: it will show connected even without a running app — it just means the MCP server process starts).
-- [ ] T-MCP-R4 — Install ADB on WSL and configure it to talk to Windows host's adb daemon. Verify: `adb devices` from WSL shows the Windows emulator.
-- [ ] T-MCP-R5 — Write `pockethands/scripts/start_emulator.sh` that starts an Android emulator on Windows from WSL (headless, no-audio). Idempotent — skip if already running. Verify: emulator boots, `adb devices` shows it, `adb shell getprop ro.build.version.sdk` returns the API level.
-- [ ] T-MCP-R6 — Write `pockethands/scripts/run_flutter_debug.sh` that builds and runs the Pockethands Flutter app on the emulator in debug mode, captures the VM service URI, writes it to `/tmp/marionette_vm_uri.txt`. Verify: app launches on emulator, URI file exists.
-- [ ] T-MCP-R7 — End-to-end test: from WSL claude session, connect marionette to the running app using the captured VM URI, run `getScreenDescription`, `tap` a button, `takeScreenshot`. Verify all three succeed.
+A T-A1-style audit test must exist that asserts: with two test JWTs A and B, A cannot read / overwrite / delete B's token row.
 
-### Phase M4 — Smoke test + integration (1 hour)
+### 2.4 FCM credentials
 
-- [ ] T-MCP-INT1 — Run `claude mcp list` on WSL and verify ALL 5 MCPs show ✓ Connected (sentinel, playwright, obsidian, mempalace, marionette). Document any that show as warnings with conditions (e.g., "obsidian requires Mac Obsidian app running").
-- [ ] T-MCP-INT2 — Add guardrails to Ralph config documenting the MCP connectivity matrix (which MCPs need external services running, which are fully self-contained).
+The server uses Firebase's HTTP v1 API (NOT the deprecated legacy server key). This requires a **Firebase service account JSON** loaded via the env var `FIREBASE_SERVICE_ACCOUNT_JSON_PATH` pointing at a file path on the WSL host. The file is mounted into the OpenHands container via the existing `docker-compose.yml` overlay — Ralph must add the volume mount + env var line.
 
-## §10 Acceptance Criteria
+**Ralph MUST NOT fail the loop if the env var is unset or the file is missing** — instead, the dispatcher should log a single warning per service start ("FCM not configured — pushes disabled") and degrade to no-op. This keeps the server bootable on dev hosts without Firebase, and keeps the existing chat flow unaffected by FCM outages.
 
-1. `claude mcp list` on WSL shows 5 MCPs registered (sentinel, playwright, obsidian, mempalace, marionette)
-2. sentinel → ✓ Connected (always, as long as Mac Docker is running)
-3. playwright → ✓ Connected (always, self-contained)
-4. obsidian → ✓ Connected (when Mac Obsidian app is running)
-5. mempalace → ✓ Connected (always, self-contained with local palace)
-6. marionette → ✓ Connected (when emulator + Flutter app running in debug)
-7. All MCPs usable from within a Ralph loop running on WSL
+The Firebase project to target: **`pockethands-app`** (project number `336721542364`). The service account JSON can be generated by Joseph in the Firebase Console → Project Settings → Service Accounts → "Generate new private key".
 
-## §11 Dependencies
+---
 
-- Mac must be awake with Tailscale connected (for sentinel, obsidian)
-- Obsidian desktop app must be running on Mac (for obsidian MCP)
-- Android emulator must be running on Windows host (for marionette)
-- Flutter app must be in debug mode on emulator (for marionette)
-- WSL must have: Node.js ✓, Python3 ✓, Dart SDK (to install), ADB (to install)
+## §3 — File layout (final state Ralph must produce)
 
-## §12 Risk / Fallback
+```
+.pockethands-patches/v0/
+  openhands/server/push/
+    __init__.py
+    routes.py                 # FastAPI router: POST /push/device-tokens, POST /push/device-tokens/test
+    models.py                 # SQLAlchemy models for the device_tokens table
+    schemas.py                # Pydantic request/response shapes
+    dispatcher.py             # PushDispatcher: send_for_event(), topic + direct fan-out, retry-with-backoff
+    fcm_client.py             # Firebase HTTP v1 API client (auth via google-auth, no firebase-admin SDK)
+    hooks.py                  # Session-lifecycle hook glue — registers itself with OpenHands' Stop/state-change hooks
+    config.py                 # Reads FIREBASE_SERVICE_ACCOUNT_JSON_PATH + DB path env vars
+    README.md                 # 30-line operator-facing summary: how to deploy, how to test, how to disable
 
-If marionette proves too fragile for headless emulator + WSL networking:
-- **Fallback A:** Run marionette MCP on the Windows side and expose as HTTP MCP (stdio↔HTTP bridge)
-- **Fallback B:** Use `adb` + custom test scripts instead of marionette (lower-level but works)
-- **Fallback C:** Reserve marionette for Mac-side testing only; WSL Ralph uses it via Tailscale proxy to Mac
+  openhands/server/app.py
+    # PATCH (small): include_router(push.router) + register_lifespan_hook(push.hooks.on_agent_state_change)
+    # The patch is an overlay over the upstream OpenHands app.py — Ralph writes the diff as a .patch file
+    # and a small Python applier script in tool/apply_push_overlay.py (mirrors the pattern in agent_provisioning/migrate_part2.py).
 
-For obsidian: if the Mac is frequently asleep, consider:
-- Running an Obsidian REST API mock with read-only vault data on WSL
-- Or syncing the vault to WSL and running obsidian-mcp-server directly against local files
+tests/push/
+  test_routes_device_tokens.py       # POST register + idempotent re-register + JWT auth required
+  test_routes_isolation.py           # User A cannot see / modify user B's tokens (per-user isolation gate, T-A1 style)
+  test_routes_test_endpoint.py       # /push/device-tokens/test sends a fake push (FCM client mocked)
+  test_dispatcher_topic_send.py      # send_for_event uses topic-based send by default
+  test_dispatcher_direct_send.py     # send_for_event falls back to direct device-token send for cold-start
+  test_dispatcher_retry.py           # Retry-with-backoff on FCM 503 (3 retries, exponential backoff, gives up)
+  test_dispatcher_unconfigured.py    # No FIREBASE_SERVICE_ACCOUNT_JSON_PATH → dispatcher is a no-op, no crash
+  test_dispatcher_kind_mapping.py    # finished/error/awaiting_input map to the right payload exactly (canonical, no aliases)
+  test_hooks_state_transitions.py    # Hook fires on the three states + suppresses for the other states (running/idle/paused/done)
+  test_token_rotation.py             # Same user registering a new token updates the row, doesn't insert a duplicate
+  test_token_cleanup.py              # POST /push/device-tokens with body {"unregister": true} removes the row (used on sign-out)
+  test_fcm_client_auth.py            # OAuth2 token minting from service-account JSON, with mocked google-auth
+  test_payload_contract.py           # Round-trip: dispatcher → FCM payload → client decoder accepts it (uses the SAME decoder code as the Flutter side via a Dart-string-to-Python-dict fixture)
+
+requirements-dev.txt patches:
+  + google-auth>=2.40.0
+  + httpx>=0.27.0  # if not already present
+```
+
+---
+
+## §4 — Tracker (buildable tasks, in order)
+
+These tasks are buildable from scratch — each one creates files OR modifies a clearly-named existing file. They are independently testable. Ralph picks them top-to-bottom.
+
+- [ ] **T-FCM-S1** — Create the `.pockethands-patches/v0/openhands/server/push/` directory with empty `__init__.py` + a 5-line `README.md` placeholder. (Confirms patch overlay path is right; no logic.)
+- [ ] **T-FCM-S2** — Write `models.py`: SQLAlchemy `DeviceToken` model with columns `id PK`, `user_id (str, indexed)`, `fcm_token (str, unique)`, `platform (str: android/ios/web)`, `created_at`, `last_seen_at`. UNIQUE constraint on `fcm_token`. Migration glue compatible with existing OpenHands DB stack (alembic if used, else create_all).
+- [ ] **T-FCM-S3** — Write `schemas.py`: `RegisterTokenRequest { token: str, platform: str, unregister: bool = False }`, `RegisterTokenResponse { ok: bool }`. Pydantic v2.
+- [ ] **T-FCM-S4** — Write `config.py`: reads `FIREBASE_SERVICE_ACCOUNT_JSON_PATH`, `POCKETHANDS_FCM_DB_PATH` (default `~/.openhands/push.db`). Validates the JSON parses + has the required keys (`project_id`, `private_key`, `client_email`).
+- [ ] **T-FCM-S5** — Write `fcm_client.py`: Firebase HTTP v1 client. Mints OAuth2 tokens from the service account JSON (cached, refreshed before expiry). One method: `send(message: dict) -> dict`. Mocks the network layer for tests via `httpx.MockTransport`.
+- [ ] **T-FCM-S6** — Write `dispatcher.py`: `PushDispatcher.send_for_event(user_id, conversation_id, kind, title=None, body=None)`. Looks up tokens, builds the payload per §1, calls `fcm_client.send()` once for the topic + once per direct token. Retry-with-backoff on FCM 5xx (3 attempts, exponential 1s/2s/4s). Returns a count of successful sends.
+- [ ] **T-FCM-S7** — Write `routes.py`: FastAPI router. Two endpoints: `POST /api/v1/push/device-tokens` (register/unregister), `POST /api/v1/push/device-tokens/test` (debug). Both auth-gated via existing OpenHands JWT dep. User-id from `sub` claim ONLY (per §2.3 — must NOT accept a body `user_id` field).
+- [ ] **T-FCM-S8** — Write `hooks.py`: implements `on_agent_state_change(session, old_state, new_state)` that calls `dispatcher.send_for_event()` for the three watched states. Uses the existing OpenHands hook registration surface — discover from the live code at runtime; record the discovered hook entry point in `README.md`.
+- [ ] **T-FCM-S9** — Write `tests/push/test_routes_device_tokens.py`: register a token via POST → 200 ok + row in DB. Re-register same token → 200 ok + same row updated (no dup). JWT missing → 401. JWT invalid → 401.
+- [ ] **T-FCM-S10** — Write `tests/push/test_routes_isolation.py`: two JWTs A + B. A registers token_A. B registers token_B. Asserts: A's lookup never sees token_B and vice versa. A's unregister with `{token: token_B}` 404s or no-ops (doesn't leak whether the row exists). (T-A1-style audit gate.)
+- [ ] **T-FCM-S11** — Write `tests/push/test_dispatcher_topic_send.py`: mock the FCM client, call `send_for_event`, assert exactly one topic-targeted message was emitted with the right payload structure per §1.
+- [ ] **T-FCM-S12** — Write `tests/push/test_dispatcher_direct_send.py`: register two device tokens for the same user, call `send_for_event`, assert one topic send + two direct sends.
+- [ ] **T-FCM-S13** — Write `tests/push/test_dispatcher_retry.py`: mock FCM to return 503 twice then 200. Assert the dispatcher retried, succeeded on attempt 3, total 3 calls.
+- [ ] **T-FCM-S14** — Write `tests/push/test_dispatcher_unconfigured.py`: unset `FIREBASE_SERVICE_ACCOUNT_JSON_PATH`. Call `send_for_event`. Assert: returns 0, logs a warning ONCE per process, does NOT raise.
+- [ ] **T-FCM-S15** — Write `tests/push/test_dispatcher_kind_mapping.py`: parametrized test that each of `finished` / `error` / `awaiting_input` produces a payload whose `data.kind` is the canonical form (no aliases on the wire).
+- [ ] **T-FCM-S16** — Write `tests/push/test_hooks_state_transitions.py`: mock the dispatcher. Simulate the agent state machine going through `idle` → `running` → `awaiting_user_input` → `running` → `finished`. Assert the dispatcher was called exactly twice (once for `awaiting_user_input`, once for `finished`).
+- [ ] **T-FCM-S17** — Write `tests/push/test_token_rotation.py`: register token_v1 for user A, then register token_v2 for the same user. Assert: user A's lookup returns both tokens (FCM rotates the token periodically — multiple devices per user is supported). Old `token_v1` is NOT deleted just because a new one was registered.
+- [ ] **T-FCM-S18** — Write `tests/push/test_token_cleanup.py`: register a token, then POST with `{token: <same>, unregister: true}`. Assert row is deleted.
+- [ ] **T-FCM-S19** — Write `tests/push/test_fcm_client_auth.py`: mock google-auth's `Credentials.refresh()`. Assert the FCM client mints a token on first send, reuses it across sends within the TTL, refreshes after expiry.
+- [ ] **T-FCM-S20** — Write `tests/push/test_payload_contract.py`: produce a sample payload via `dispatcher.send_for_event()`, then assert it matches the structure documented in `pockethands/lib/services/firebase_push_notification_service.dart` `decodeRemoteMessage()`. (Read the Dart file as a fixture, parse out the expected keys, assert.)
+- [ ] **T-FCM-S21** — Write the `app.py` overlay patch: in the FastAPI app factory, `app.include_router(push.router)` and `app.on_event("startup"): register push.hooks`. Lives at `.pockethands-patches/v0/openhands/server/app.py.patch` (unified diff format).
+- [ ] **T-FCM-S22** — Write `tool/apply_push_overlay.py`: a small Python script that applies the `app.py.patch` during the rebuild flow. Idempotent (check for marker comment before re-applying). Mirrors the pattern in `.pockethands-patches/v0/openhands/agent_provisioning/migrate_part2.py`.
+- [ ] **T-FCM-S23** — Add `google-auth>=2.40.0` + `httpx>=0.27.0` to `.pockethands-patches/v0/requirements-dev.txt`. (httpx may already be present — Ralph checks and skips if so.)
+- [ ] **T-FCM-S24** — Write `.pockethands-patches/v0/openhands/server/push/README.md`: operator-facing 30-50 line doc covering: (a) how to drop the Firebase service-account JSON onto the WSL host (`scp` from Mac, chmod 600, env var path), (b) how to verify the hook is registered (`docker exec ... python -c "from openhands.server.push import hooks; print(hooks.is_registered())"`), (c) how to fire a test push (`curl POST /api/v1/push/device-tokens/test` with a real JWT), (d) how to disable (`unset FIREBASE_SERVICE_ACCOUNT_JSON_PATH` + restart).
+- [ ] **T-FCM-S25** — Write `docs/POCKETHANDS_FCM_DEPLOYMENT_RUNBOOK.md` (top-level repo, NOT under .pockethands-patches): the deployment checklist for Joseph. Includes: (1) generate Firebase service-account JSON in console, (2) scp it to WSL with `chmod 600`, (3) set the env var in `~/.openhands/.env` on WSL, (4) run the rebuild flow per `POCKETHANDS_DEPLOY_RUNBOOK.md` §2.5, (5) verify with the `/test` endpoint.
+
+---
+
+## §5 — Constraints / "don't"s for Ralph
+
+1. **Do NOT** edit any file under `/openhands/...` on the Mac. All patches go to `.pockethands-patches/v0/openhands/...`. The rebuild flow applies them WSL-side. This is AGENTS.md hard rule 1.
+2. **Do NOT** require the Firebase service-account JSON to be on Ralph's machine. The dispatcher must be unit-testable with a mocked FCM client; the JSON only matters at runtime on WSL.
+3. **Do NOT** install `firebase-admin` Python package. It pulls in heavy GCP deps and we only need the messaging surface — use raw HTTP + google-auth for OAuth2 token minting.
+4. **Do NOT** commit any real `serviceAccountKey.json`. .gitignore already covers it; the deploy runbook tells the human where to put it.
+5. **Do** treat per-user isolation as the highest-priority correctness invariant. If you're unsure whether a query / route / hook leaks across users, write the isolation test FIRST and let it shape the impl.
+6. **Do** keep the dispatcher tolerant of partial failures: a single FCM 4xx for one stale device token must not abort the broadcast to other tokens / topics. Log the failure, continue.
+7. **Do** keep the hook async-safe. OpenHands' session loop is async; blocking on a synchronous HTTP call to FCM will stall every agent. Use `httpx.AsyncClient`.
+
+---
+
+## §6 — Done criteria
+
+This PRD is "done" when:
+
+1. All 25 trackable tasks above are checked off.
+2. The pytest suite under `tests/push/` is green (run via the OpenHands container's test stage).
+3. The deployment runbook at `docs/POCKETHANDS_FCM_DEPLOYMENT_RUNBOOK.md` is written and the human has done a single dry-run pass to confirm the steps work.
+4. The README at `.pockethands-patches/v0/openhands/server/push/README.md` lists the verified hook entry point Ralph discovered.
+
+After Ralph signals done, Joseph will:
+1. Generate the Firebase service-account JSON in the console.
+2. `scp` it to WSL (`/home/claude/.openhands/serviceAccountKey.json`, `chmod 600`).
+3. Set `FIREBASE_SERVICE_ACCOUNT_JSON_PATH` in `~/.openhands/.env`.
+4. Run the rebuild flow per `POCKETHANDS_DEPLOY_RUNBOOK.md` §2.5.
+5. Hit `POST /api/v1/push/device-tokens/test` from the phone.
+6. Verify a push arrives.
+
+End of PRD.
