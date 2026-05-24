@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-085 @ 2026-05-24 12:48
+- Task picked: T-MCP-R4b — Execute `.ralph/docs/wsl-adb-setup.md` on the WSL host and capture transcript to `.ralph/iterations/wsl-evidence/T-MCP-R4-evidence.md` (deferred-WSL-execution chunk created by iter-084 per oracle Q-20260524T003541Z)
+- Result: success (deferral-as-completion per the task's explicit OR-clause acceptance)
+- Tests: skipped (no test cmd configured — generic stack, exit 0)
+- Lint: skipped (no lint cmd configured — generic stack, exit 0)
+- Sentinel: pass (pending — see commit)
+- Files changed: .ralph/tracker.md (R4b box flip), .ralph/iterations/wsl-evidence/T-MCP-R4-evidence.md (new deferral placeholder), .ralph/journal.md
+- Commit: pending
+- Notes: **WSL host not SSH-reachable** from this Mac session — same rationale established in iter-077..084. This iter probed `ssh -o ConnectTimeout=5 -o BatchMode=yes claude@100.74.102.102 'echo SSH_OK'` → `Permission denied (publickey,password,keyboard-interactive)`. The Mac-side iter has no execution path to `apt-get install -y adb` on WSL or to exercise the Windows-host `adb.exe` daemon. T-MCP-R4b's verify clause explicitly permits two completion shapes: "transcript file exists OR a journal entry documents the deferral with the same 'WSL host not SSH-reachable' rationale used in iter-077–083" — BOTH conditions of the OR are satisfied this iter: (1) `.ralph/iterations/wsl-evidence/T-MCP-R4-evidence.md` exists as a deferral placeholder documenting the unreachability proof, the iter-080 precedent, and the upgrade-to-EXECUTED procedure for a future direct-WSL session; (2) this journal entry documents the deferral with the rationale and SSH probe transcript. Same operational-deferral pattern iter-080 used for mempalace WSL-repo-mine sub-action. Standing follow-up flagged by Q-20260524T003541Z still pending: a future iter should append a "Mac-side iters cannot execute on WSL" guardrail before the same wall hits T-MCP-R5/R6/R7/INT1 (all of which are also WSL-execution-bound and will need their own deferral or Ra/Rb chunking).
+
 ### iter-084 @ 2026-05-24 12:42
 - Task picked: T-MCP-R4a — Author WSL ADB install + Windows-adb-daemon-bridge runbook at `.ralph/docs/wsl-adb-setup.md` (Mac-side docs-only sub-task; created by oracle answer Q-20260524T003541Z chunking the original T-MCP-R4 after iter-084's first attempt hung at the 1800s budget trying to do real WSL install work from Mac with no SSH reachability)
 - Result: success
