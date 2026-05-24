@@ -26,3 +26,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/__init__.py, .pockethands-patches/v0/openhands/server/push/README.md
 - Commit: (see ralph(iter-001) commit)
 - Notes: scaffold-only first task; only untracked file at iter start was `.ralph/loop.lock` (loop's own lock, not stashable by git stash)
+
+### iter-002 @ 2026-05-24 20:39
+- Task picked: T-FCM-S2 — Write `models.py`: SQLAlchemy `DeviceToken` model.
+- Result: success
+- Tests: pass (no test cmd configured)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass (0 findings, verdict=pass, runId=f4be2xmr1gvapmfkjbec0uck)
+- Files changed: .pockethands-patches/v0/openhands/server/push/models.py
+- Commit: (see ralph(iter-002) commit)
+- Notes: no alembic in the overlay → used `create_all` per tracker's "else create_all"; restricted to `DeviceToken.__table__` so the private Base doesn't leak into unrelated schemas. Only untracked file at iter start was `.ralph/loop.lock` (loop's own lock, skipped stash).
