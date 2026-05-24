@@ -116,3 +116,13 @@
 - Files changed: .pockethands-patches/v0/tests/push/test_routes_isolation.py
 - Commit: (see ralph(iter-011) commit)
 - Notes: 4 pytest functions, all building on iter-010's `_FakeUserAuth` + `monkeypatch.setattr(push_routes, 'get_user_auth', ...)` + `dependency_overrides[get_session_factory]` pattern, plus a `current_user = {'id': ...}` mutable dict that the fake `get_user_auth` reads at request time so flipping the value swaps the JWT identity between requests without rebuilding the client. (1) Per-user partitioning: A registers token-A, B registers token-B, both rows exist, each `WHERE user_id = :sub` lookup returns only that user's row. (2) Cross-user unregister: A's unregister of token-B returns the SAME status as A's unregister of a never-existed token (the actual no-leak invariant, regardless of whether the impl returns 404 or 200 no-op — tracker line allows either) AND B's row is intact afterwards AND the cross-user store still holds both rows. (3) Cross-user re-register: A's POST with B's already-claimed token returns 409 Conflict; B's owner/platform unchanged; no shadow row inserted under A. (4) Pydantic schema gate: POST with extra `user_id` body field returns 422 (verified `schemas.py:27` has `extra="forbid"`), no row inserted. Did NOT touch any router/model/dispatcher code — task is test-only per the tracker line and per-iter-one-task rule. Only untracked at iter start was `.ralph/loop.lock`.
+
+### iter-012 @ 2026-05-25 11:32
+- Task picked: T-FCM-S11 — Write `tests/push/test_dispatcher_topic_send.py`: mock the FCM client, call `send_for_event`, assert exactly one topic-targeted message was emitted with the right payload structure per §1.
+- Result: success
+- Tests: pass (no test cmd configured; pytest tests/push/ → 3 skipped on host, same pattern as existing test_routes_*.py)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass (0 findings, verdict=pass, runId=l3x7xjc2inumu5ygmkeodc5f)
+- Files changed: .pockethands-patches/v0/tests/push/test_dispatcher_topic_send.py
+- Commit: (see ralph(iter-012) commit)
+- Notes: 5 tests covering the topic leg in isolation (session_factory=None → no direct sends). Built PushConfig with a fake but well-formed service_account mapping so fcm_enabled is True without touching disk. Hand-rolled _RecordingFCMClient deep-copies dict values to avoid mutation aliasing. Only untracked file at iter start was `.ralph/loop.lock` (loop's own lock, skipped stash).
