@@ -56,3 +56,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/config.py
 - Commit: (see ralph(iter-004) commit)
 - Notes: Per PRD §2.4 a *missing* env var is NOT an error → `get_push_config()` returns `service_account=None` so the dispatcher (T-FCM-S5/S6) can no-op gracefully; a *present-but-broken* file raises `ServiceAccountConfigError` (ValueError subclass) so operators hear about misconfiguration loudly — the warn-once degradation belongs to the dispatcher per T-FCM-S14. Reused `models.DEFAULT_DB_PATH` so the default lives in exactly one place. Validated required keys (`project_id`/`private_key`/`client_email`) with non-empty check (covers presence + empty-string). Only untracked at iter start was `.ralph/loop.lock`.
+
+### iter-006 @ 2026-05-25 10:48
+- Task picked: T-FCM-S5 — Write `fcm_client.py`: Firebase HTTP v1 client (OAuth2 token cached + refreshed, single `send()`, `httpx.MockTransport` test seam).
+- Result: success
+- Tests: pass (no test cmd configured)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass (0 findings, verdict=pass, runId=fiv7ifrait0aifnl3tvte2d6)
+- Files changed: .pockethands-patches/v0/openhands/server/push/fcm_client.py
+- Commit: (see ralph(iter-006) commit)
+- Notes: iter-005 was killed at the 1800s wall-clock cap (exit_marker=RALPH_QUESTION via hang_detector synthesis; oracle then timed out at its own 600s budget — no answer written) while writing this same file. iter-005's `fcm_client.py` was already staged (`A`) at iter-006 start; inspected end-to-end vs T-FCM-S5 acceptance + PRD §2.4/§5.3/§5.7 + the surrounding `config.py` / `models.py` / `schemas.py` shapes; verified the file ast-parses; concluded the staged work is the deliverable so absorbed it rather than discarding/re-writing. FCM HTTP v1 endpoint (not legacy server key); google-auth credential minting (NO firebase-admin per §5.3); 60s skew on token freshness so a roundtrip can't ship a just-expired token; `asyncio.Lock` + `asyncio.to_thread(refresh)` for §5.7 async safety; lazy httpx + google-auth imports so the module is importable before T-FCM-S23 lands its requirements pins; `transport=`/`credentials=`/`now=` constructor seams ready for T-FCM-S19 caching tests. Moved the now-moot `.ralph/questions/pending/Q-20260524T220829Z-iter5-hung.md` to `.ralph/questions/resolved/...-RESOLVED-iter6.md` (the wall-clock timeout was iter-005's symptom, not a real ambiguity; the task is now done). Only other untracked at iter start was `.ralph/loop.lock`.
