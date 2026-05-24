@@ -146,3 +146,13 @@
 - Files changed: .pockethands-patches/v0/tests/push/test_dispatcher_retry.py
 - Commit: (see ralph(iter-014) commit)
 - Notes: 4 pytest functions following the helper pattern from iter-012/iter-013 (_make_config builds a PushConfig with a well-formed service_account so fcm_enabled=True without disk I/O). _ScriptedFCMClient pops one outcome per send(): `int>=400` → raise `FCMSendError(status,'scripted-N')`, else return the dict as the response. session_factory=None scopes the dispatcher to a single topic-leg send so the retry budget can be inspected without direct-fan-out noise. _SleepRecorder wired via the dispatcher's `sleep=` constructor seam to avoid wall-clock waits AND pin the documented exponential schedule (1.0s then 2.0s between attempts; 4.0s entry stays documented for symmetry but doesn't fire at max_attempts=3 — confirmed against iter-007's commit). Four tests: (1) verbatim tracker assertion — 503/503/200 → 3 FCM calls + sends==1; (2) backoff observed == [1.0, 2.0] + re-pins DEFAULT_MAX_ATTEMPTS==3 and DEFAULT_BACKOFF_SCHEDULE_S==(1.0,2.0,4.0) so a future refactor flattening the schedule still fails here; (3) 400 → 1 call, 0 sleeps, sends==0 (PRD §5.6 + `_RETRYABLE_STATUS_FLOOR=500`); (4) all 5xx exhaustion → 3 calls, 2 sleeps, sends==0 without raising. No production code touched — test-only per the per-iter-one-task rule. Only untracked at iter start was `.ralph/loop.lock` (loop's own lock, skipped stash).
+
+### iter-015 @ 2026-05-25 11:48
+- Task picked: T-FCM-S14 — Write `tests/push/test_dispatcher_unconfigured.py`: unconfigured ⇒ returns 0, warns once, never raises.
+- Result: success
+- Tests: pass (no test cmd configured)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass (0 findings, verdict=pass, runId=gbqfu4k14lx3whi2jl6n70ba)
+- Files changed: .pockethands-patches/v0/tests/push/test_dispatcher_unconfigured.py
+- Commit: (see ralph(iter-015) commit)
+- Notes: 6 tests pinning PRD §2.4 — uses dispatcher._reset_unconfigured_warning seam (autouse fixture before+after), caplog filtered by logger name + WARNING level, _ExplodingFCMClient proves the fcm_enabled short-circuit fires before transport; second instance test pins module-level (not instance-level) warn-once flag. Only untracked file at iter start was `.ralph/loop.lock` (loop's own lock, skipped stash).
