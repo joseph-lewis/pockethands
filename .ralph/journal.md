@@ -46,3 +46,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/schemas.py
 - Commit: (see ralph(iter-003) commit)
 - Notes: used Literal["android","ios","web"] for `platform` (PRD §1 mandates exactly these); `extra="forbid"` on both models so a client can't smuggle a body `user_id` field (PRD §2.3 isolation defense-in-depth); token min_length=1 / max_length=4096 to match models.py column width. Only untracked at iter start was `.ralph/loop.lock` (loop's own lock, skipped stash).
+
+### iter-004 @ 2026-05-25 09:32
+- Task picked: T-FCM-S4 — Write `config.py`: reads `FIREBASE_SERVICE_ACCOUNT_JSON_PATH` + `POCKETHANDS_FCM_DB_PATH`, validates the service-account JSON.
+- Result: success
+- Tests: pass (no test cmd configured)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass (0 findings, verdict=pass, runId=s0gxiejsh5erqm4zz7twlt7f)
+- Files changed: .pockethands-patches/v0/openhands/server/push/config.py
+- Commit: (see ralph(iter-004) commit)
+- Notes: Per PRD §2.4 a *missing* env var is NOT an error → `get_push_config()` returns `service_account=None` so the dispatcher (T-FCM-S5/S6) can no-op gracefully; a *present-but-broken* file raises `ServiceAccountConfigError` (ValueError subclass) so operators hear about misconfiguration loudly — the warn-once degradation belongs to the dispatcher per T-FCM-S14. Reused `models.DEFAULT_DB_PATH` so the default lives in exactly one place. Validated required keys (`project_id`/`private_key`/`client_email`) with non-empty check (covers presence + empty-string). Only untracked at iter start was `.ralph/loop.lock`.
