@@ -37,6 +37,13 @@
       "added_at": "2026-05-25T05:18:20Z",
       "status": "pending",
       "init_args": []
+    },
+    {
+      "id": "q-1779687065-POCKETHANDS_E2E_QA_SWEEP_MAC",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_E2E_QA_SWEEP_MAC.md",
+      "added_at": "2026-05-25T05:31:05Z",
+      "status": "pending",
+      "init_args": []
     }
   ]
 }
