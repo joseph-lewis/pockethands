@@ -322,3 +322,12 @@
 - Sentinel: pass (0 findings, runId p9mgrnhupspd26akkgfgdumu)
 - Files changed: pockethands/test/features/settings/linked_providers/linked_providers_service_test.dart, .ralph/tracker.md, .ralph/journal.md
 - Notes: HttpClientAdapter-based mocking (mirrors agent_config_sync_service_test pattern) drives the real LinkedProvidersService through Dio so production validateStatus + _throwIfHttpError + _parseProvidersList branches execute. 503 acceptance asserted on both GET and DELETE; also covers 401/500/404-idempotent/non-Map malformed/missing-key malformed/empty-baseUrl invalid_base_url.
+
+### iter-038 @ 2026-05-25 23:41
+- Task picked: T-GL-F12 — gitlab_link_service_test.dart (mock flutter_web_auth_2)
+- Result: success
+- Tests: pass (15/15 in new file; configured `commands.test` is echo stub)
+- Lint: pass (echo stub)
+- Sentinel: pass (0 findings, runId g50u4nc1yyzb1r429q9vxjnd)
+- Files changed: pockethands/test/features/settings/linked_providers/gitlab_link_service_test.dart, .ralph/tracker.md, .ralph/journal.md
+- Notes: Installed fake FlutterWebAuth2Platform via MockPlatformInterfaceMixin to bypass token verification; setUp/tearDown save+restore the real instance so tests don't leak. Three required cases (ok parse / failed token_exchange / cancelled) covered as both pure parseCallback and end-to-end through GitlabLinkService.link. Plus parseCallback edge cases (missing username, missing reason, missing link=, unknown link state, unparseable URL), buildLinkStartUrl coverage (trailing slash, URL-special JWT chars, canonical path), and non-cancellation io_error mapping. No production code changed.
