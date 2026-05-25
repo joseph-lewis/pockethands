@@ -97,3 +97,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/mcp_community/README.md (new, 157 lines)
 - Commit: pending
 - Notes: All three required sections present. Cross-checked README content against actual code (routes_user.py:42 prefix, routes_admin.py:39 prefix, config.py env names + defaults + MAX_PENDING_PER_USER + MAX_YAML_BYTES, route status codes 201/401/403/409/413/422/429 on submit, 404/409 on withdraw, approve flow per §2.6 + catalog_writer.py). README also documents env-var table, validator rules, and rollback path. Scope kept narrow: only the README. No source code edits.
+
+### iter-010 @ 2026-05-25 16:55
+- Task picked: Sentinel review of the whole batch was triggered AND passed (any findings reviewed; false positives dismissed with reason, real bugs fixed)
+- Result: success
+- Tests: pass (configured echo+true; sanity ran pytest .pockethands-patches/v0/tests/mcp_community/ → 65/65)
+- Lint: pass (configured echo+true; sanity ran ruff + mypy on mcp_community/ → both clean)
+- Sentinel: pass (0 findings, verdict=pass, mode=thorough, runId=xsyq1o39xmrtt5jng5vwpxfh, overallConfidence=1, 7724ms)
+- Files changed: .ralph/tracker.md (box flip only); batch.diff archived under .ralph/iterations/iter-010/ (gitignored)
+- Commit: pending
+- Notes: Final-batch cross-iter Sentinel audit covering the whole iter-001..iter-009 delta (commit range 2d84178..HEAD, 22 files, 3357 insertions / 8 deletions). Per-iter narrow reviews previously all passed; this is the wider check for cross-cutting issues a single-iter review couldn't see (race conditions across modules, security boundaries between routes/storage/catalog_writer, isolation invariants, TOCTOU in approve flow). Verdict pass with 0 findings. Triage classifier flagged risk=high escalate=true (large-diff heuristic) but no actual findings surfaced. Scope kept tight: NO source/production code touched, NO PRD-wording-vs-impl drifts changed (200-vs-201, 422-vs-409, 9-vs-7-files items are deferred to the §10 implementation-notes task — next + last unchecked tracker line).
