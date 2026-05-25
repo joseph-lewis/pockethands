@@ -30,6 +30,13 @@
       "added_at": "2026-05-25T03:24:04Z",
       "status": "pending",
       "init_args": []
+    },
+    {
+      "id": "q-1779686300-POCKETHANDS_COMMERCIAL_LAUNCH_SETUP",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_COMMERCIAL_LAUNCH_SETUP.md",
+      "added_at": "2026-05-25T05:18:20Z",
+      "status": "pending",
+      "init_args": []
     }
   ]
 }
