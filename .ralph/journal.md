@@ -106,3 +106,13 @@
 - Files changed: .ralph/tracker.md, .ralph/journal.md
 - Commit: see git log
 - Notes: Verification-only iteration — no source files modified. Audited the PRD §6 16-row table row-by-row against the test suite: rows 1-13 own 13 real assertions in test_isolation.py (HTTP-surface via FastAPI TestClient — status codes 200/401/403/404/422/429, JSON body shape, cross-user empty-list invariant); rows 14-16 own 3 real assertions in test_catalog_writer.py (approve-flow direct calls — re-validate-on-approve → 422, mode-0644 write, flock-TOCTOU → 409). The row→test mapping is documented in test_isolation.py's module docstring (lines 11-29) and matches reality. All 16 §6 invariants are covered by real assertions, no placeholders. Full log: `.ralph/iterations/iter-006/test_isolation.log`.
+
+### iter-010 @ 2026-05-25 18:54
+- Task picked: docs/POCKETHANDS_COMMUNITY_MCP_CATALOG.md (this file) is updated with a "## §10 — Implementation notes" appendix listing any deviations from the PRD + the rationale
+- Result: success
+- Tests: pass (placeholder cmd)
+- Lint: pass (placeholder cmd)
+- Sentinel: pass (run uql4c7bi2etckb0jd88che5r, quick mode, 0 findings)
+- Files changed: docs/POCKETHANDS_COMMUNITY_MCP_CATALOG.md, .ralph/tracker.md, .ralph/journal.md
+- Commit: see git log
+- Notes: Wrote 8 sub-sections (10.1–10.8) covering deviations between PRD as written and the v1 impl: (10.1) §9 says "8 files" but §3 lists 10; (10.2) `_trigger_reconciler` has threading.Thread fallback for non-loop callers; (10.3) `SubmissionSummary.submitter_safe_id` is optional and shared by both router families; (10.4) `reset_engine_cache()` + `set_reconciler_hook()` test seams; (10.5) reject returns 409 if not pending; (10.6) admin `?status=` validates and returns 400 on unknown values; (10.7) `config.py` centralises every env read; (10.8) lock file mode 0o600. PRD (.ralph/prd.md) NOT touched — only the catalog doc.

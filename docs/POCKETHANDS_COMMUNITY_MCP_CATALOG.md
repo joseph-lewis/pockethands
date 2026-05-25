@@ -475,7 +475,121 @@ All of these must be true for Ralph to mark the loop complete:
 
 ## §10 — Implementation notes (Ralph appends here as it goes)
 
-(Ralph writes here. Initially empty.)
+Deviations from the PRD that landed in v1, plus the rationale for each.
+All other behaviour matches the PRD as written.
+
+### 10.1 File counts in §9 — corrected to match §3 file layout
+
+PRD §9's done-gate enumerates "All 8 files under `.../mcp_community/`"
+but §3 lists ten artefacts (`__init__.py`, `models.py`, `schemas.py`,
+`community_validator.py`, `storage.py`, `routes_user.py`,
+`routes_admin.py`, `catalog_writer.py`, `config.py`, `README.md`). The
+"7 test files" in §9 lines up with §3 because it counts the
+`test_*.py` files only (the directory also contains `__init__.py` and
+`conftest.py`, which are scaffolding, not tests).
+
+**Rationale:** §3 is the authoritative file inventory; §9's "8" is a
+counting bug from a PRD revision that added `config.py` + `README.md`
+without updating the done-gate. The implementation shipped the §3
+inventory verbatim (10 files), and the tracker checkboxes were
+written against the §3 list. No code change — just clarifying that
+"8" in §9 means "all §3-listed files exist", read literally.
+
+### 10.2 `_trigger_reconciler` has a `threading.Thread` fallback
+
+PRD §7.4 specifies the fire-and-forget shape as
+`asyncio.create_task(asyncio.to_thread(reconcile, ...))`. That works
+inside a running event loop (the FastAPI request path), but
+`catalog_writer.approve_submission` is also called from synchronous
+unit tests that drive the function directly without a loop. To keep
+those tests realistic (they assert `reconciler_started=True` to
+verify the hook fires), `_trigger_reconciler` detects "no running
+loop" via `asyncio.get_running_loop()` and falls back to
+`threading.Thread(target=..., daemon=True).start()`.
+
+**Rationale:** behavioural equivalence — the reconciler still runs
+off the caller's thread, the approve response still returns
+immediately with `reconciler_started: true`. The PRD's intent (don't
+block the approve response on reconciliation) is preserved across
+both call sites with no test-only branching at the route layer.
+
+### 10.3 `SubmissionSummary.submitter_safe_id` is `Optional`, shared by both router families
+
+PRD §4.2 (user listing) omits `submitter_safe_id` from the example
+JSON. PRD §4.5 (admin listing) requires it. The implementation
+exposes a single `SubmissionSummary` pydantic model used by both
+routers, with `submitter_safe_id: str | None = None`. The user
+router populates it (always equal to the caller) and the admin
+router populates it (equal to whoever submitted).
+
+**Rationale:** one model = one schema in the OpenAPI doc + simpler
+type-checking. The field being present-but-redundant in user
+responses is harmless (the value matches the caller's known id) and
+matches §4.5's strict requirement. The alternative — two near-
+identical models — would have invited drift on later fields.
+
+### 10.4 `reset_engine_cache()` + `set_reconciler_hook()` test seams
+
+`storage.reset_engine_cache()` and `catalog_writer.set_reconciler_hook()`
+exist solely to let pytest swap the per-process SQLite engine and the
+reconciler callable between tests. Neither is referenced by route or
+production code paths. They are not in the PRD but are needed to make
+the §6 isolation/concurrency assertions executable without docker
+shell-outs.
+
+**Rationale:** PRD §6 says "the reconciler is patched to a no-op via
+the same DI pattern the existing tests in `tests/mcp_catalog/` use".
+That DI seam was not specified in the public surface — these two
+helpers ARE that seam.
+
+### 10.5 Reject flow returns 409 if the submission is not `pending`
+
+PRD §2.7 describes the happy-path reject but does not explicitly
+specify the response shape when admin tries to reject an already-
+reviewed (approved / rejected / withdrawn) submission. The admin
+route returns `HTTPException(409, "cannot reject — submission is
+<status>")` mirroring the user-withdraw 409 in PRD §2.8.
+
+**Rationale:** consistent state-machine semantics — once a row leaves
+`pending`, no transition is permitted via the API. Silent re-write
+would erase the prior reviewer attribution / audit trail PRD §2.7
+explicitly preserves.
+
+### 10.6 Admin `?status=` filter validates against `ALL_STATUSES`
+
+PRD §4.5 shows `?status=pending` but does not specify behaviour for
+an unknown value (e.g. `?status=banana`). The admin list route
+returns `HTTPException(400, ...)` listing the allowed values.
+
+**Rationale:** the alternative (silently return an empty list) hides
+client bugs. `storage.list_submissions` itself returns `[]` on an
+unknown status — the route's 400 is layered on top as a UX guard.
+
+### 10.7 `config.py` centralises every env var read
+
+PRD §3 lists `config.py` in the file layout but does not enumerate
+its responsibilities. The implementation routes every `os.environ`
+read through `config.py` accessors (`submitter_allowlist()`,
+`image_registry_allowlist()`, `db_path()`, etc.) — no other module
+reads env vars directly.
+
+**Rationale:** lets tests monkeypatch the env between calls (each
+accessor is freshly evaluated, no module-load caching) and gives a
+single grep target when future PRDs introduce new knobs (e.g. the
+Stripe entitlement check that will replace `OH_MCP_COMMUNITY_SUBMITTERS`
+per PRD §2.4).
+
+### 10.8 Catalog-write lock file mode = 0o600
+
+PRD §7.2 mandates the flock pattern but does not specify the lock
+file's permission mode. The implementation creates it with mode
+`0o600` (rw for owner only) via the `LOCK_FILE_MODE` constant in
+`config.py`.
+
+**Rationale:** defence-in-depth — the lock file lives under
+`/data/openhands/.locks/` which should already be operator-owned,
+but explicit 0o600 prevents accidental world-readable creation if
+the parent dir's perms drift.
 
 ---
 
