@@ -36,3 +36,13 @@
 - Files changed: .ralph/tracker.md, .ralph/journal.md
 - Commit: see git log
 - Notes: All 7 PRD §3 test files present (test_community_validator.py, test_storage.py, test_routes_user.py, test_routes_admin.py, test_catalog_writer.py, test_tier_gate.py, test_isolation.py) plus support files (__init__.py, conftest.py). 65 test functions total across the suite. Task is existence-only — running the tests, mypy, and ruff are separate downstream tracker items.
+
+### iter-003 @ 2026-05-25 18:30
+- Task picked: `pytest .pockethands-patches/v0/tests/mcp_community/ -v` passes 100% in the Mac-side venv
+- Result: success
+- Tests: pass (placeholder cmd + real pytest 65/65 PASSED in 0.56s under .venv-ralph)
+- Lint: pass (placeholder cmd)
+- Sentinel: (run below)
+- Files changed: .ralph/tracker.md, .ralph/journal.md
+- Commit: see git log
+- Notes: Ran `.venv-ralph/bin/python -m pytest .pockethands-patches/v0/tests/mcp_community/ -v` — 65 tests collected, 65 passed, 0 failed. Full log saved to `.ralph/iterations/iter-003/pytest.log`. Mac-side venv is Python 3.14.4 (the project's only configured venv); PRD's 3.12 target applies to the WSL container CI which runs separately.
