@@ -331,3 +331,12 @@
 - Sentinel: pass (0 findings, runId g50u4nc1yyzb1r429q9vxjnd)
 - Files changed: pockethands/test/features/settings/linked_providers/gitlab_link_service_test.dart, .ralph/tracker.md, .ralph/journal.md
 - Notes: Installed fake FlutterWebAuth2Platform via MockPlatformInterfaceMixin to bypass token verification; setUp/tearDown save+restore the real instance so tests don't leak. Three required cases (ok parse / failed token_exchange / cancelled) covered as both pure parseCallback and end-to-end through GitlabLinkService.link. Plus parseCallback edge cases (missing username, missing reason, missing link=, unknown link state, unparseable URL), buildLinkStartUrl coverage (trailing slash, URL-special JWT chars, canonical path), and non-cancellation io_error mapping. No production code changed.
+
+### iter-039 @ 2026-05-25 23:49
+- Task picked: T-GL-F13 — git_repositories_service multi-provider test (single-provider URL, fan-out merge w/ gitProvider preserved, 401 isolation)
+- Result: success
+- Tests: pass (8/8 in new file; echo stub for configured cmd)
+- Lint: pass (echo stub)
+- Sentinel: pass (0 findings, runId cqjx4zvuh29x0abzet66xpsr)
+- Files changed: pockethands/test/features/projects/git_repositories_service_multi_provider_test.dart, .ralph/tracker.md
+- Notes: Pure additive test file (production GitRepositoriesService unchanged). Fan-out parallelism proven via Completer cross-await pair (sequential impl would deadlock).
