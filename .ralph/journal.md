@@ -66,3 +66,13 @@
 - Files changed: .ralph/tracker.md, .ralph/journal.md
 - Commit: (next)
 - Notes: `.pockethands-patches/v0/openhands/server/push/fcm_client.py` already on disk (10471 bytes), matches spec. Hits FCM v1 endpoint (`https://fcm.googleapis.com/v1/projects/{project_id}/messages:send`), mints OAuth2 token via google-auth `service_account.Credentials.from_service_account_info`, caches it with a 60-second refresh skew (larger than google-auth default 30s to absorb slow refresh roundtrips), refresh serialized by `asyncio.Lock`. `send()` is the single async method returning the parsed JSON. Constructor accepts `transport=` so tests can inject `httpx.MockTransport`. Lazy imports of `httpx` + `google.auth` keep the module importable when overlay deps aren't installed on the host. Retry/backoff intentionally lives in dispatcher (T-FCM-S6), not here — `FCMSendError` carries status_code/body for the dispatcher to branch on. AST-parses cleanly. Same minimal-change pattern as iters 001-004 — single tracker checkbox flip + journal entry.
+
+### iter-006 @ 2026-05-25 13:08
+- Task picked: T-FCM-S6 — Write `dispatcher.py`: `PushDispatcher.send_for_event(...)`, topic + per-token fan-out, retry/backoff on FCM 5xx (3 attempts 1s/2s/4s), returns count of successful sends
+- Result: success
+- Tests: pass (trivial echo)
+- Lint: pass (trivial echo)
+- Sentinel: pass (0 findings, quick mode, runId d6zqd5plymq8yehzn8876skt)
+- Files changed: .ralph/tracker.md, .ralph/journal.md
+- Commit: (next)
+- Notes: `.pockethands-patches/v0/openhands/server/push/dispatcher.py` already on disk (13071 bytes), matches T-FCM-S6 spec. `PushDispatcher.send_for_event(user_id, conversation_id, kind, title=None, body=None)` validates inputs + canonical kind (no aliases on the wire per PRD §1), fans out one topic send to `conversations.<conversation_id>` then one direct send per registered DB token. `build_payload()` produces the §1 shape (data.conversation_id + data.kind required, optional title/body in `data` + matching `notification` block when either is set). `_send_with_retry` enforces `DEFAULT_MAX_ATTEMPTS=3` with `DEFAULT_BACKOFF_SCHEDULE_S=(1.0, 2.0, 4.0)`; 5xx retries, 4xx fails fast per token, all exceptions swallowed so one bad token can't poison the broadcast (PRD §5.6). Async-safe: `_list_tokens_for_user` wraps the SQLAlchemy query in `asyncio.to_thread`, FCM transport is `httpx.AsyncClient` (PRD §5.7). Unconfigured path (PRD §2.4 / T-FCM-S14) returns 0 + warns once via module-level guard + reset seam. AST parses cleanly. Same minimal-change pattern as iters 001-005 — single tracker checkbox flip + journal entry.
