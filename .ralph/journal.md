@@ -66,3 +66,13 @@
 - Files changed: pockethands/lib/app.dart, pockethands/lib/features/settings/mcp_community/screens/{admin_review_screen,admin_submission_detail_screen,submission_detail_screen,submit_new_screen}.dart
 - Commit: pending
 - Notes: Added 5 GoRoutes per PRD §2.4 + routePath constants on the 4 screens that lacked them; mirrors existing McpCatalogScreen route pattern.
+
+### iter-006 @ 2026-05-25 17:32
+- Task picked: Entry-point tile added to `mcp_catalog_screen.dart`
+- Result: success
+- Tests: skipped (placeholder echo)
+- Lint: pass (flutter analyze on mcp_catalog_screen.dart — No issues found)
+- Sentinel: pass (0 findings, verdict=pass, mode=quick, 7924ms)
+- Files changed: pockethands/lib/features/settings/mcp_catalog/mcp_catalog_screen.dart
+- Commit: pending
+- Notes: New `_CommunityTile` ListTile (Icons.public, "Community Catalog") inserted ABOVE `_ReloadBanner` in the loaded-state body, navigates via `context.pushNamed(McpCommunityScreen.routeName)` — route registered in iter-005.

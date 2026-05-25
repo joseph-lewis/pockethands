@@ -12,7 +12,7 @@
 - [x] `flutter analyze` is clean (no warnings, no errors) for the new files
 - [x] `flutter test test/features/settings/mcp_community/` passes 100%
 - [x] Routes registered in `app.dart`
-- [ ] Entry-point tile added to `mcp_catalog_screen.dart`
+- [x] Entry-point tile added to `mcp_catalog_screen.dart`
 - [ ] No new lints introduced anywhere else in the codebase (run `flutter analyze` over the WHOLE project, compare with the pre-PRD baseline)
 - [ ] App builds on Android (`flutter build apk --debug` succeeds)
 - [ ] App builds on iOS (`flutter build ios --no-codesign` succeeds — this validates the iOS Pods integration didn't break)
