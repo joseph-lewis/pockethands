@@ -26,6 +26,27 @@ When this PRD is fully merged + the WSL rebuild has been run + the GitLab OAuth 
 
 This PRD does NOT require Ralph to have GitLab credentials. The implementation must be testable with mocked HTTP responses; the actual `client_id` / `client_secret` for `gitlab.com` is dropped onto the WSL host by Joseph in §6.
 
+### §0.1 — Credentials are ALREADY wired up on WSL (2026-05-25, pre-Ralph)
+
+Joseph has registered the GitLab OAuth application + provided the credentials. They are NOT in this repo (per AGENTS.md rule 2). Their on-host location is documented here so Ralph knows the env-loading path it must target:
+
+| Where | Path | Notes |
+|---|---|---|
+| Mac (source of truth) | `~/.config/openhandapp/gitlab_oauth.env` (chmod 600) | Mirrors the existing `wsl_password` pattern. Not in any git repo. Re-pushable via `scp` if WSL is rebuilt. |
+| WSL host | `/home/claude/.openhands/gitlab_oauth.env` (chmod 600, owner `claude:claude`) | Loaded by the systemd unit (see drop-in below). |
+| systemd drop-in | `/etc/systemd/system/openhands-app.service.d/gitlab-oauth.conf` | Single directive: `[Service]\nEnvironmentFile=/home/claude/.openhands/gitlab_oauth.env`. `daemon-reload` already run; env vars will be loaded on next `systemctl restart openhands-app` (which the rebuild flow does anyway). |
+| GitLab application | `gitlab.com/-/user_settings/applications` (under Joseph's account) | Redirect URI: `https://oh.jeltechsolutions.com/auth/gitlab/link/callback`. Scopes: `read_user read_api read_repository write_repository`. Application ID is non-sensitive (it's effectively public — see Joseph's pasted value). Secret is sensitive. |
+
+**Ralph implication:** the `gitlab_oauth_config.py` module (T-GL-S3) reads the same four env-var names this file uses — `GITLAB_OAUTH_CLIENT_ID`, `GITLAB_OAUTH_CLIENT_SECRET`, `GITLAB_OAUTH_REDIRECT_URI`, `POCKETHANDS_GITLAB_BASE_URL`. When the OpenHands container starts after the rebuild, those vars will be in the systemd-injected environment. Ralph should NOT hardcode them, NOT commit them, NOT log them. Ralph SHOULD assert (in `test_gitlab_oauth_config.py`, T-GL-S13) that the module fails clean (`is_configured() == False`) when they are missing — to keep the unit-test environment portable.
+
+**Operator unblock (§6) is therefore partially complete:** §6 steps 1 + 2 are done. After Ralph signals "done", Joseph only needs to run the rebuild flow (§6 step 3) and verify via the Flutter app (§6 steps 4-5).
+
+### §0.2 — Confirmed upstream provider-tokens path (resolves the AGENTS.md vs AI2 PRD discrepancy)
+
+Pre-Ralph reconnaissance on the live WSL host (2026-05-25) confirmed: the actual per-user state directory is **`~/.openhands/users/<user_id>/`**, NOT `~/.openhands-state/users/...` as the AI2 PRD §3.6 documented. Two real user dirs exist today: `~/.openhands/users/github:42229769/` and `~/.openhands/users/github:224364721/`. AGENTS.md was correct; the AI2 PRD was stale at the path level.
+
+The PRD's §1.1 and §2.3 references to `~/.openhands-state/users/<user_id>/provider_tokens.json` are therefore corrected to **`~/.openhands/users/<user_id>/provider_tokens.json`**. Ralph: use this path. The T-GL-S1 recon task is now answered — Ralph still must verify the JSON SHAPE inside the file matches what upstream `openhands/integrations/utils.py` expects (the recon I did only confirmed the directory; the schema of provider_tokens.json itself was not inspected).
+
 ---
 
 ## §1 — Contract (set in stone)
@@ -34,7 +55,7 @@ This PRD does NOT require Ralph to have GitLab credentials. The implementation m
 
 - **Primary identity stays `github:<numeric-id>`.** That is the JWT `sub`. The OAuth-callback redirect path for GitHub at `/auth/github/login` is **unchanged**.
 - **GitLab is an *attachment*, never a primary login in v1.** The new `/auth/gitlab/link/start` endpoint REQUIRES an existing Bearer JWT — it is NOT a sign-in surface, it is a link surface. Anonymous calls return 401.
-- **Per-user provider-tokens file** at `~/.openhands-state/users/<user_id>/provider_tokens.json` is the single source of truth for both providers. The GitHub OAuth callback (already on the server) writes the `github` key; this PRD writes the `gitlab` key. Exact shape MUST match what upstream `openhands/integrations/utils.py` expects (Ralph confirms by reading the live upstream file during T-GL-S1; if the upstream key is e.g. `{"github": {"token": "...", "user_id": "..."}, "gitlab": {"token": "...", "user_id": "..."}}` then this PRD MUST match that shape exactly).
+- **Per-user provider-tokens file** at `~/.openhands/users/<user_id>/provider_tokens.json` (confirmed path — see §0.2) is the single source of truth for both providers. The GitHub OAuth callback (already on the server) writes the `github` key; this PRD writes the `gitlab` key. Exact shape MUST match what upstream `openhands/integrations/utils.py` expects (Ralph confirms by reading the live upstream file during T-GL-S1; if the upstream key is e.g. `{"github": {"token": "...", "user_id": "..."}, "gitlab": {"token": "...", "user_id": "..."}}` then this PRD MUST match that shape exactly).
 - **If upstream uses a different file or DB-backed store**, Ralph documents that in `README.md` and writes to that store instead. The CRITICAL invariant is "upstream `GitLabService` reads the token without modification" — Ralph verifies by running `GitLabService` against a fixture token in a unit test (T-GL-S12).
 
 ### 1.2 — API contract (new endpoints)
@@ -95,7 +116,7 @@ The existing endpoint `GET /api/v1/git/repositories/search?provider=gitlab&query
 
 The new endpoints must:
 - Read `user_id` from the JWT `sub` claim ONLY (for endpoints that take a Bearer) or from the signed state cookie (for the OAuth callback). NEVER from a body / query field that the client controls.
-- Refuse to read / write any user's provider_tokens.json other than the authenticated user's. Path must be constructed server-side as `~/.openhands-state/users/<user_id_from_jwt>/provider_tokens.json` — NEVER from client input.
+- Refuse to read / write any user's provider_tokens.json other than the authenticated user's. Path must be constructed server-side as `~/.openhands/users/<user_id_from_jwt>/provider_tokens.json` (see §0.2) — NEVER from client input.
 - The DELETE endpoint MUST only delete the calling user's `gitlab` key. Re-read the file under the lock, delete the key, re-serialise, write back. NEVER replace the whole file (which would clobber the `github` key).
 
 A T-A1-style audit test exists at `test_linked_providers_isolation.py` that asserts: with two JWTs A and B, A cannot read B's linked-providers list, A cannot unlink B's GitLab, A's state-cookie cannot be replayed against user B's session.
@@ -229,7 +250,7 @@ These tasks are buildable from scratch — each one creates files OR modifies a 
 
 ### Server overlay (T-GL-S<N>)
 
-- [ ] **T-GL-S1** — Recon. Read the upstream OpenHands `openhands/integrations/utils.py` (or wherever the provider-token store is read on the *running* WSL server — Ralph uses the host-diagnostics MCP `journalctl_tail` + `docker_logs` if needed to confirm the file path is `~/.openhands-state/users/<user_id>/provider_tokens.json` vs `~/.openhands/...`). Document the discovered shape (JSON schema) in `.pockethands-patches/v0/openhands/server/auth/README.md`. **Do NOT proceed until this is confirmed** — guessing the wrong shape silently breaks the upstream `GitLabService` integration.
+- [ ] **T-GL-S1** — Recon. Per §0.2 the **directory** is confirmed to be `~/.openhands/users/<user_id>/`. Ralph still must read the upstream OpenHands `openhands/integrations/utils.py` (or wherever the provider-token store is read on the *running* WSL server — Ralph uses the host-diagnostics MCP `journalctl_tail` + `docker_logs` if needed) to confirm the JSON SCHEMA inside `provider_tokens.json`. Document the discovered shape in `.pockethands-patches/v0/openhands/server/auth/README.md`. **Do NOT proceed past this task until the schema is confirmed** — guessing the wrong shape silently breaks the upstream `GitLabService` integration.
 - [ ] **T-GL-S2** — Create `.pockethands-patches/v0/openhands/server/auth/` directory if not present (already exists from `permissions.py`). Add `__init__.py` if missing.
 - [ ] **T-GL-S3** — Write `gitlab_oauth_config.py`. Reads `GITLAB_OAUTH_CLIENT_ID`, `GITLAB_OAUTH_CLIENT_SECRET`, `GITLAB_OAUTH_REDIRECT_URI`, `POCKETHANDS_GITLAB_BASE_URL` (default `https://gitlab.com`). Exposes `is_configured() -> bool`, `client_id()`, `client_secret()`, `redirect_uri()`, `base_url()`, `authorize_url()`, `token_url()`, `userinfo_url()`. Validates env vars are non-empty strings (no whitespace-only).
 - [ ] **T-GL-S4** — Write `state_cookie.py`. Functions: `mint(user_id: str, ttl_seconds: int = 600) -> str` returns the base64url-encoded `<payload>.<hmac>` string. `verify(token: str) -> str` returns user_id or raises `StateCookieInvalid`. Uses `OPENHANDS_JWT_SECRET` from env (same secret the GitHub OAuth callback signs JWTs with — no new secret introduced). Unit tested.
@@ -237,7 +258,7 @@ These tasks are buildable from scratch — each one creates files OR modifies a 
 - [ ] **T-GL-S6** — Write `gitlab_oauth.py` router. Two endpoints (`/auth/gitlab/link/start`, `/auth/gitlab/link/callback`) per §1.2 + §2.2. Uses `httpx.AsyncClient` for the token-exchange + /user calls. Times out at 10s per call. Logs the link attempt (user_id, success/fail, gitlab username on success) but NEVER logs the access_token or client_secret.
 - [ ] **T-GL-S7** — Write `linked_providers.py` router. Two endpoints (`GET /api/v1/auth/linked-providers`, `DELETE /api/v1/auth/linked-providers/gitlab`) per §1.2. JWT-auth-gated via the same dep the existing routers use (Ralph greps for `Depends(get_current_user)` or equivalent in `permissions.py` / upstream).
 - [ ] **T-GL-S8** — Write `README.md` in `.pockethands-patches/v0/openhands/server/auth/`. Operator-facing 40-line doc: (a) the four env vars + where Joseph registers the GitLab OAuth app, (b) how to test the link flow with curl + a real JWT, (c) how to unlink, (d) known limitations (no refresh-token dance in v1; 2-hour token expiry → user re-links).
-- [ ] **T-GL-S9** — Write `tests/gitlab_oauth/conftest.py`. Shared fixtures: `temp_openhands_state` (creates `~/.openhands-state/users/github:111/` + `github:222/`), `jwt_user_a`, `jwt_user_b` (two valid JWTs minted via the same secret used by the live server, with different `sub` claims), `mock_gitlab_http` (`httpx.MockTransport` returning canned `/oauth/token` + `/api/v4/user` responses).
+- [ ] **T-GL-S9** — Write `tests/gitlab_oauth/conftest.py`. Shared fixtures: `temp_openhands_home` (creates a temp HOME with `<tmp>/.openhands/users/github:111/` + `<tmp>/.openhands/users/github:222/`, sets `HOME` env var for the test), `jwt_user_a`, `jwt_user_b` (two valid JWTs minted via the same secret used by the live server, with different `sub` claims), `mock_gitlab_http` (`httpx.MockTransport` returning canned `/oauth/token` + `/api/v4/user` responses).
 - [ ] **T-GL-S10** — Write `test_state_cookie.py`. Cases: mint+verify round-trips. Tampered HMAC → raises. Expired cookie → raises. Wrong-secret verification → raises.
 - [ ] **T-GL-S11** — Write `test_provider_token_store.py`. Cases: write `gitlab` key — read it back. Write `gitlab`, then write `github` separately — both keys present (never-clobber). Delete `gitlab` — `github` survives. Concurrent writes (two threads via `fcntl`) — last-write-wins, no corruption. user_id `../../../etc/passwd` → rejected by regex. user_id `github:abc` → rejected.
 - [ ] **T-GL-S12** — Write `test_upstream_gitlab_service_reads_token.py`. The acceptance gate. Imports `from openhands.integrations.gitlab.gitlab_service import GitLabService`, constructs one with `external_auth_token=` reading from a fixture provider_tokens.json that this PRD wrote. Mocks the gitlab.com HTTP layer. Asserts `GitLabService` makes a request with the right `PRIVATE-TOKEN` / `Authorization: Bearer` header. **If this test can't pass, the PRD's token shape is wrong — STOP and re-do T-GL-S1.**

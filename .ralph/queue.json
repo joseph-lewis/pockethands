@@ -9,6 +9,27 @@
       "init_args": [],
       "completed_at": "2026-05-25T01:00:00Z",
       "completed_by": "ralph/20260524-203610 (iter-026)"
+    },
+    {
+      "id": "q-1779674433-POCKETHANDS_COMMUNITY_MCP_CATALOG",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_COMMUNITY_MCP_CATALOG.md",
+      "added_at": "2026-05-25T02:00:33Z",
+      "status": "pending",
+      "init_args": []
+    },
+    {
+      "id": "q-1779679373-POCKETHANDS_COMMUNITY_MCP_CATALOG_FLUTTER_UI",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_COMMUNITY_MCP_CATALOG_FLUTTER_UI.md",
+      "added_at": "2026-05-25T03:22:53Z",
+      "status": "pending",
+      "init_args": []
+    },
+    {
+      "id": "q-1779679444-POCKETHANDS_GITLAB_OAUTH_PLAN",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_GITLAB_OAUTH_PLAN.md",
+      "added_at": "2026-05-25T03:24:04Z",
+      "status": "pending",
+      "init_args": []
     }
   ]
 }
