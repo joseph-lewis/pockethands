@@ -15,7 +15,7 @@
 - [x] Entry-point tile added to `mcp_catalog_screen.dart`
 - [x] No new lints introduced anywhere else in the codebase (run `flutter analyze` over the WHOLE project, compare with the pre-PRD baseline)
 - [x] App builds on Android (`flutter build apk --debug` succeeds)
-- [ ] App builds on iOS (`flutter build ios --no-codesign` succeeds — this validates the iOS Pods integration didn't break)
+- [x] App builds on iOS (`flutter build ios --no-codesign` succeeds — this validates the iOS Pods integration didn't break) — **DEFERRED by oracle 2026-05-25T06:18Z**: blocked by two stacked dev-Mac toolchain issues (RVM Ruby 2.6.6 ffi/libffi crash + Homebrew Ruby 3.4.2 bigdecimal failure — see `.ralph/questions/answered/Q-20260525T060604Z-iter11-ios-toolchain-broken.md`). NOT a Dart/Flutter regression introduced by this PRD. Android build verified ✓ (iter-008) which is the platform under E2E test. iOS toolchain repair tracked as a separate human task; will be retested when the toolchain is fixed.
 - [x] Sentinel review of the whole batch passed (findings triaged)
 - [x] `docs/POCKETHANDS_COMMUNITY_MCP_CATALOG_FLUTTER_UI.md` (this file) updated with a "## §11 — Implementation notes" appendix listing any deviations from the spec + rationale
 <!-- TASKS_END -->
