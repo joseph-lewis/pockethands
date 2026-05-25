@@ -46,3 +46,13 @@
 - Files changed: .ralph/tracker.md, .ralph/journal.md
 - Commit: see git log
 - Notes: Ran `.venv-ralph/bin/python -m pytest .pockethands-patches/v0/tests/mcp_community/ -v` — 65 tests collected, 65 passed, 0 failed. Full log saved to `.ralph/iterations/iter-003/pytest.log`. Mac-side venv is Python 3.14.4 (the project's only configured venv); PRD's 3.12 target applies to the WSL container CI which runs separately.
+
+### iter-004 @ 2026-05-25 18:33
+- Task picked: `mypy .pockethands-patches/v0/openhands/server/mcp_community/` is clean (no type errors)
+- Result: success
+- Tests: pass (placeholder cmd)
+- Lint: pass (placeholder cmd + real mypy: `Success: no issues found in 9 source files`)
+- Sentinel: pass (run t9ncu9xzp0ys8xui23v2ft5l, quick mode, 0 findings)
+- Files changed: .pockethands-patches/v0/requirements-dev.txt, .ralph/tracker.md, .ralph/journal.md
+- Commit: see git log
+- Notes: mypy and types-PyYAML were absent from .venv-ralph. Installed both via pip; appended `mypy>=1.0` + `types-PyYAML` to requirements-dev.txt so the toolchain is reproducible. First mypy pass surfaced 1 missing-stub error for `import yaml` in community_validator.py:27 — resolved by the types-PyYAML install. Final run: 9 source files, 0 errors. No source-code edits. Full log: `.ralph/iterations/iter-004/mypy.log`.
