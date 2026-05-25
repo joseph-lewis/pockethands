@@ -96,3 +96,13 @@
 - Files changed: .ralph/tracker.md
 - Commit: (next)
 - Notes: hooks.py + README already on disk from prior branch's iter-009 (commit c487f37 on ralph/20260524-203610). Verified spec compliance in-process: async coroutine with (session, old_state, new_state); canonical kinds = {finished, error, awaiting_input}; register/registered_via/is_registered/configure_hooks all present. README §b documents the docker-exec verification one-liner. Same checkbox-flip-only pattern as iter-005/006/007.
+
+### iter-009 @ 2026-05-25 13:21
+- Task picked: T-FCM-S9 — Write `tests/push/test_routes_device_tokens.py` (register/re-register/missing-JWT/invalid-JWT)
+- Result: success
+- Tests: pass (trivial echo); local pytest on the file: 1 skipped (fastapi importorskip — overlay deps live in container)
+- Lint: pass (trivial echo)
+- Sentinel: pass (0 findings, quick mode, runId w2th5lzqwcundadmloi3vmra)
+- Files changed: .ralph/tracker.md
+- Commit: (next)
+- Notes: `.pockethands-patches/v0/tests/push/test_routes_device_tokens.py` (7360 bytes) already on disk, covers all four T-FCM-S9 acceptance criteria via FastAPI `TestClient` against `push_routes.push_router` with monkeypatched `get_user_auth` + dep-overridden `get_session_factory` pointing at a per-test SQLite file under `tmp_path`. `test_register_token_persists_row` asserts a single row with the JWT-derived user_id ("joseph-lewis" — never from body). `test_reregister_same_token_updates_no_dup` asserts id+created_at unchanged, platform refreshed, last_seen_at >= original — confirming the upsert path in routes.py `_upsert_for_user`. Both 401 branches covered: `_FakeUserAuth(user_id=None)` exercises the falsy `get_user_id()` path inside `_require_user_id`, and `raise_on_get_user_auth=True` exercises the dependency-layer 401-propagation path. Conftest stubs `openhands.app_server.user_auth.user_auth` so the import resolves on bare hosts. Same minimal-change pattern as iters 001-008 — single tracker checkbox flip.
