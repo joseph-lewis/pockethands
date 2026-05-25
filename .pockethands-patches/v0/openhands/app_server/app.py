@@ -114,8 +114,19 @@ app.include_router(admin_state_router)
 # (empty=closed beta, "*"=open beta, otherwise=comma-separated allowlist).
 from openhands.server.mcp_community import admin_router as community_admin_router
 from openhands.server.mcp_community import user_router as community_user_router
-app.include_router(community_user_router)
-app.include_router(community_admin_router)
+
+
+def attach_pockethands_routers(app: FastAPI) -> None:
+    """Mount the PocketHands community MCP catalog routers on `app`.
+
+    Kept as a single named entry point so the patches-side wiring is easy to
+    grep for and so tests can attach the routers onto a fresh FastAPI() without
+    importing the full app module (see community-catalog PRD §3)."""
+    app.include_router(community_user_router)
+    app.include_router(community_admin_router)
+
+
+attach_pockethands_routers(app)
 
 # Middleware and static file setup (merged from listen.py)
 if os.getenv('SERVE_FRONTEND', 'true').lower() == 'true':
