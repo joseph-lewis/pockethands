@@ -1,1032 +1,500 @@
-# PocketHands — Commercial Launch Setup (Accounts + Billing + Landing Page)
+# PocketHands — Full E2E QA Sweep on Mac (Android Emulator + Playwright)
 
-> **Status:** Draft for Ralph (queued 2026-05-25). HIGH-STAKES PRD —
-> Ralph will create REAL accounts in Joseph's name with real
-> credentials. Read §1 (Safety Rails) BEFORE writing any code.
-> **Scope:** End-to-end commercial setup so PocketHands can take real
-> money via Stripe Checkout on a public landing page, gated by an
-> entitlement table on the OpenHands server.
-> **Out of scope:** Apple App Store Connect, Google Play Console,
-> RevenueCat, mobile in-app purchase. Joseph will handle those
-> separately when the app is ready for store submission.
-> **Out of scope:** Any modification of the existing per-user
-> isolation, OAuth, or MCP catalog code. This PRD adds ON TOP of
-> what's already there.
-> **Run host:** Mac (Cursor session for Ralph). agent-browser CLI at
-> `/opt/homebrew/bin/agent-browser` is REQUIRED for all account-
-> creation steps. `chrome-debug` helper at
-> `/Users/bigsms/.local/bin/chrome-debug` is REQUIRED for attaching
-> to a real Chrome with persistent cookies.
-> **Read the agent-browser SKILL first:** `~/.cursor/skills/agent-browser/SKILL.md`
-> — Pattern B (dedicated profile) is the right choice for this work
-> because we're creating long-lived business accounts that need their
-> own cookie jar, NOT attaching to Joseph's personal Chrome.
-> **User-rules to honour:** "agent-browser", "mcp-tool-usage-protocol",
-> "knowledge-and-memory", "Sentinel" — all the global rules apply.
-
----
-
-## §1 — Safety Rails (read FIRST — non-negotiable)
-
-These rules override any other instruction in this PRD. If Ralph
-finds itself about to violate one, it MUST stop and ask the human.
-
-1. **Never echo a password, recovery code, OTP, or 2FA secret to
-   chat, logs, journal entries, MemPalace, Sentinel context, or any
-   committed file.** The staging file already exists at
-   `~/.config/openhandapp/business-credentials-staging.json` (mode
-   0600). All credential operations read FROM and write TO this file
-   via `jq` / `python -c` pipelines — never via shell `echo`.
-2. **Never commit `~/.config/openhandapp/*` to git.** That directory
-   is outside the repo by design.
-3. **Never paste a credit-card number anywhere — including a Stripe
-   "Add bank" or "Add card" field.** If a service demands payment to
-   complete onboarding, STOP and surface that to the human as a
-   blocker. Joseph will complete payment-method linking manually.
-4. **Never enable two-factor SMS on any business account.** Use
-   TOTP (authenticator app codes) only. Joseph will scan QR codes
-   manually when prompted — Ralph never sees the TOTP secret. For
-   v1 we accept the security trade-off that the account is protected
-   by password + recovery codes only; Joseph adds TOTP himself.
-5. **All Chrome work uses a DEDICATED PROFILE at
-   `~/.agent-browser-profiles/pockethands-business/`.** Do NOT
-   attach to Joseph's personal Chrome (which would leak his
-   identity / existing sessions into the new business accounts).
-   Pattern B from the agent-browser skill.
-6. **Always use `--allowed-domains` on browser sessions** to scope
-   what the agent can navigate to. The list per phase is in §3+.
-7. **If a CAPTCHA / phone-verification / "are you human?" prompt
-   appears, STOP and ask the human.** Don't try to defeat it. These
-   are designed to catch bots and we are one.
-8. **Don't move money.** All Stripe work is on test-mode keys + the
-   account dashboard until Joseph manually flips to live mode. The
-   PRD ends with the account READY to take live payments, not
-   actively taking them.
-9. **Don't sign up to any service this PRD doesn't list.** If a
-   prompt asks "Connect with Slack? Discord? Notion?" — decline,
-   close the dialog, move on. Scope creep here is dangerous.
-10. **Sentinel reviews after every account creation** — not just
-    at the end. Sentinel reads the diff + the credentials file's
-    redacted summary + the agent-browser session log, and can flag
-    "this looks like you fell for a phishing page" / "this account
-    creation didn't actually succeed" before the next step depends
-    on it. See `Sentinel` user-rule for the protocol.
+> **Mode:** Ralph-driven QA pass on the **Mac** (not WSL). Drives the
+> PocketHands Flutter app on a Mac-local Android emulator end-to-end as
+> the real user `joseph-lewis` and produces a structured QA report.
+> Read-only on the user-facing product (no destructive server state
+> changes, no test fixtures left behind on the OpenHands server).
+> Source-code edits are PERMITTED **only** when a mobile-layout /
+> visual-polish improvement is required to make a screen "look good
+> on mobile" (see §6 — "Allowed source edits").
+>
+> **Why this PRD exists separately from `POCKETHANDS_E2E_QA_SWEEP.md`:**
+> The original PRD targets the WSL Ralph driving a Windows-host
+> emulator over an ADB bridge. That setup is human-only to provision
+> (start Windows emulator, install Flutter on WSL, share ADB daemon).
+> This PRD targets the **Mac-side Ralph** with everything already on
+> disk: Flutter SDK at `~/development/flutter/bin`, Android SDK at
+> `~/Library/Android/sdk/`, AVD `Medium_Phone_API_34` ready, Marionette
+> MCP installed at `~/.pub-cache/bin/marionette_mcp`, and Playwright
+> MCP available for the OAuth web bits.
+>
+> **Owner / contact context:** the human (Joseph) has authorised use
+> of his GitHub login `joseph.evan.lewis@gmail.com`. The password lives
+> (or will live) at `~/.config/openhandapp/github_test_password` —
+> chmod 600. If the file is missing at run start (Ralph cannot create
+> it), §2.2 explains the fallback (ask the human via a Ralph question
+> and pause).
+> Do NOT echo the password to a shell. Do NOT commit it. Do NOT push
+> it to MemPalace / Obsidian / Sentinel context.
+>
+> **Run host:** Mac (Ralph from Cursor session). Everything runs
+> locally — no SSH, no WSL, no Tailscale hop required for the QA
+> walk itself. The OpenHands server it talks to is still
+> `https://oh.jeltechsolutions.com` (the same production server
+> Joseph uses on his phone).
+>
+> **MCPs used:** `marionette` (Flutter native widget interaction +
+> screenshots) AND `playwright` (only during the OAuth web step, when
+> the Chrome custom tab takes over from the native app).
 
 ---
 
-## §2 — What "done" looks like
+## §1 — Goal
 
-When this PRD finishes cleanly, Joseph will have:
+Drive the PocketHands Flutter app on the Mac-local `Medium_Phone_API_34`
+Android emulator end-to-end as the real user `joseph-lewis` and produce
+a structured QA report covering every reachable screen, every
+interactive element, and every supporting feature. Specifically:
 
-1. A new Gmail account `pockethands.app@gmail.com` (or `.io` / `.dev`
-   fallback if `.app` is taken — see §3.1) used for ALL business
-   correspondence.
-2. A real Stripe account in **test mode** (live-mode pending
-   Joseph's bank verification — Ralph leaves it test-mode for safety
-   per Safety Rail #8), with one Product called "PocketHands Pro"
-   and two Prices: $12/month and $120/year.
-3. A new GitHub organisation `pockethands` (owned by the business
-   Gmail), used to host the public landing-page repo.
-4. A public landing page at `https://pockethands.app` (or fallback
-   domain), deployed via Cloudflare Pages from the new GitHub org's
-   `pockethands/landing` repo. Page content: hero, pricing, FAQ,
-   "Sign up" button → Stripe Checkout.
-5. A Cloudflare account that owns the domain `pockethands.app`,
-   with DNS pointing at Cloudflare Pages.
-6. A `legal/` folder in the landing repo containing draft Privacy
-   Policy and Terms of Service (templated, with placeholders for
-   Joseph to fill in his legal jurisdiction).
-7. An "entitlements" table on the OpenHands server
-   (`/data/openhands/entitlements.db`) and three new server
-   endpoints:
-   - `POST /api/v1/billing/stripe-webhook` — receives Stripe
-     `checkout.session.completed` events, sets the user's
-     entitlement
-   - `GET /api/users/me/entitlements` — user reads their own
-     entitlements
-   - `POST /api/v1/admin/entitlements/{user_safe_id}` — admin
-     manually grants/revokes entitlements (for support requests)
-8. A wiring layer that turns the `community_submit` entitlement
-   into membership of `OH_MCP_COMMUNITY_SUBMITTERS` automatically
-   (replacing the env-var allowlist gate from the sibling Community
-   MCP PRD).
-9. A populated credentials file at
-   `~/.config/openhandapp/business-credentials.json` (mode 0600)
-   with every account's email, password reference, recovery codes,
-   API keys (test mode), and creation timestamps.
-10. A `pockethands/docs/COMMERCIAL_LAUNCH_RUNBOOK.md` written by
-    Ralph that explains how Joseph completes the manual steps that
-    remain (bank linking on Stripe, TOTP scan-in on all accounts,
-    flipping Stripe to live mode, App Store stuff later).
+1. **Sign in** with the user's GitHub identity (OAuth flow, real
+   `joseph.evan.lewis@gmail.com`).
+2. **Navigate** every screen the app exposes (see §4 for the full
+   tree) and confirm each is reachable, renders without overflow /
+   clipping / dead buttons, and is usable on a phone-sized viewport.
+3. **Exercise every interactive element** on every screen — buttons,
+   tabs, text fields, dropdowns, switches, pull-to-refresh, app-bar
+   actions, overflow menus, FABs, sheets, dialogs. Flag dead buttons
+   and misleading-but-static elements.
+4. **Verify git project listing + detail** works — the user's GitHub
+   repos are listed via the OpenHands `/api/v1/git/repositories`
+   surface, detail loads, and starting a conversation against a repo
+   reaches the chat screen.
+5. **Verify MCP tooling works inside the app** — Settings → MCP
+   Catalog renders the server-managed fleet, Settings → MCP (Global)
+   lists user-scoped servers, Settings → Knowledge Health surfaces
+   Obsidian / MemPalace reachability, Settings → Agent Config Sync
+   runs an import without error.
+6. **Run a smoke conversation end-to-end** — create a new conversation
+   against the user's `joseph-lewis/OpenHandApp` repo, send a SAFE
+   read-only prompt (see §2.3), confirm a response arrives, confirm
+   the chat UI handles in-flight events / stream-events / status
+   pills correctly.
+7. **Catalogue layout / polish issues** screen-by-screen against the
+   `Medium_Phone_API_34` viewport (do not resize). Where a fix is
+   small and harmless (see §6) apply it in-place and commit; where it
+   is risky or scope-creeping, file it in the report as a
+   recommendation only.
+8. **Produce a final report** at
+   `docs/test-reports/<DATE>-pockethands-e2e-mac-report.md` with
+   embedded screenshots saved next to it (see §7).
 
 ---
 
-## §3 — Phase A — Google account creation (PRECEDES all other phases)
+## §2 — Environment + credentials + safety
 
-Every other account in this PRD uses the business Gmail as its
-recovery email + sign-up address, so this MUST go first.
+### §2.1 — Preconditions to verify before any test action
 
-### 3.1 — Pick the local-part
-
-Try `pockethands.app@gmail.com` first. Gmail rejects dots and ignores
-them, so `pockethandsapp@gmail.com` is the same address — Ralph
-should pick whichever Gmail accepts during signup. If both forms are
-unavailable, fall back to:
-- `pockethands.io@gmail.com`
-- `pockethands.dev@gmail.com`
-- `getpockethands@gmail.com`
-- `try.pockethands@gmail.com`
-
-Whichever succeeds gets written to
-`business-credentials-staging.json` under `accounts_created.google.email`.
-
-### 3.2 — Browser strategy
-
-Pattern B from agent-browser skill — dedicated profile.
+Run these in the order below. If any fails, fix that layer first; do
+not proceed past it. **All commands run on the Mac, no SSH hop.**
 
 ```bash
-PROFILE=~/.agent-browser-profiles/pockethands-business
-mkdir -p "$PROFILE"
-# Headed first run so Ralph can see CAPTCHAs if they appear:
-agent-browser --profile "$PROFILE" --headed \
-  --allowed-domains "accounts.google.com,*.google.com,*.gstatic.com,*.googleusercontent.com" \
-  open https://accounts.google.com/signup
+# Mac local environment
+which adb                                        # /opt/homebrew/bin/adb
+which flutter                                    # /Users/bigsms/development/flutter/bin/flutter
+test -x ~/.pub-cache/bin/marionette_mcp && echo "marionette ok"
+~/Library/Android/sdk/emulator/emulator -list-avds | grep -E '^Medium_Phone_API_34$'
+adb devices                                      # emulator-5554  device  (after boot)
+adb shell getprop sys.boot_completed             # 1
+test -s /tmp/marionette_vm_uri.txt && cat /tmp/marionette_vm_uri.txt
 ```
 
-### 3.3 — Form values
+**Boot order (Ralph drives these itself):**
 
-Read the pre-generated password from staging:
-```bash
-GMAIL_PW=$(jq -r '.passwords_pregenerated.google_account' ~/.config/openhandapp/business-credentials-staging.json)
-# DO NOT echo $GMAIL_PW anywhere. Pipe it directly via `agent-browser fill`.
+1. Start the emulator if not running:
+   ```bash
+   ~/Library/Android/sdk/emulator/emulator -avd Medium_Phone_API_34 \
+     -no-snapshot-save -no-boot-anim -netdelay none -netspeed full &
+   ```
+   Wait up to 120s for `adb shell getprop sys.boot_completed` to return
+   `1`. If it doesn't boot, capture `emulator` stderr into
+   `.ralph/iterations/<iter>/emulator-boot-failure.log` and raise a
+   `RALPH_QUESTION` (severity: `oracle_can_answer` — see §10).
+
+2. Launch the Flutter debug session:
+   ```bash
+   cd /Users/bigsms/src/Projects/OpenHandApp/pockethands
+   bash scripts/run_flutter_debug.sh
+   ```
+   That script (per its existing header) starts `flutter run -d
+   emulator-5554 --debug` and tees the VM service URI into
+   `/tmp/marionette_vm_uri.txt`. Wait up to 90s for the file to be
+   non-empty. Read it back via `cat`.
+
+3. Confirm the Marionette MCP can attach:
+   - Via MCP (preferred): `marionette.connect(vmServiceUri=<uri>)`
+   - If MCP returns "not connected" / "browser locked" twice in a
+     row, STOP and tell the human per the MCP Tool Usage Protocol.
+
+### §2.2 — GitHub login (real user)
+
+The OAuth flow on the emulator hands the WebView (Chrome custom tab)
+control during sign-in. Use Joseph's credentials ONLY for the sign-in
+step; do not log into any other site, do not touch other GitHub repos,
+do not change account settings.
+
+**Credentials live at:**
+
+```
+/Users/bigsms/.config/openhandapp/github_test_password   (chmod 600)
 ```
 
-| Field | Value |
-|---|---|
-| First name | PocketHands |
-| Last name | App |
-| Birthday | 1990-01-01 (a real adult DOB; doesn't matter beyond passing the age check) |
-| Gender | Prefer not to say |
-| Username | (per §3.1) |
-| Password | (from staging) |
-| Recovery email | `joseph.evan.lewis@gmail.com` (Joseph's existing personal Gmail) |
-| Recovery phone | SKIP if possible — Google often allows. If MANDATORY, STOP and ask Joseph to provide a phone number for SMS verification (he must enter it himself; Ralph never sees it). |
+If the file is missing at run start:
 
-### 3.4 — On success
+- Raise a `RALPH_QUESTION` with severity `user_blocking` titled
+  `github-test-password-missing` and pause. Do NOT try to read the
+  password from any other location, do NOT use `github_token` as a
+  substitute (it's a PAT, not a web-flow password, and won't
+  authenticate the OAuth UI).
 
-1. Capture the recovery codes Google shows once (a 10-digit grid).
-2. Write them to staging via `jq --arg ...` — never `echo`.
-3. Take a final screenshot, save to
-   `pockethands/docs/launch-evidence/gmail-account-created.png`.
-4. Sign out cleanly (so the next phase starts with a clean cookie
-   jar — Stripe should see itself being created by "PocketHands App"
-   not by a logged-in `pockethands.app@gmail.com`).
-5. Update staging: `.accounts_created.google = {email, created_at,
-   recovery_email, has_recovery_codes: true}` (NOT the password —
-   that stays in `passwords_pregenerated`).
+If present, pipe the password into the OAuth form via either:
 
-### 3.5 — Sentinel checkpoint
+- **Marionette path** (preferred when the Android Chrome Custom Tab
+  is sufficiently keyboard-accessible): `enterText(selector=<password
+  field>, text=<password>)`. Read the password into a local Dart-side
+  variable via the marionette MCP's environment-passthrough — never
+  echo to shell.
+- **Playwright path** (fallback when the Custom Tab opens a real
+  Chrome window outside the emulator window — the `--auto-connect`
+  variant): use `browser_type` against the password field. Same
+  rule — never echo the password to chat or shell.
 
-After §3.4, call `sentinel_review` with `taskPrompt: "Created Google
-account for PocketHands business"`, `agentSummary` listing exactly
-what was done, and the agent-browser session log. Sentinel will flag
-e.g. "you didn't actually complete the signup, you stopped at the
-phone-verification screen" — that's a real failure mode this catches.
+Email: `joseph.evan.lewis@gmail.com`
+
+### §2.3 — SAFE prompt for the smoke conversation
+
+The smoke prompt must be **strictly read-only** on the server side. Use
+exactly:
+
+> "List the top-level files in this repo, no edits. Reply with just the file names."
+
+Do NOT prompt anything that:
+- modifies repo content,
+- pushes commits,
+- runs MCP tools that mutate external state,
+- triggers any `gh` write command,
+- starts long-running tasks (no `npm install`, no `flutter build`).
+
+### §2.4 — Hard "do not touch" list
+
+- **Do NOT** push commits to any repo other than `OpenHandApp` itself
+  (and only for §6 mobile-polish edits we explicitly committed).
+- **Do NOT** modify the OpenHands server, its containers, its env
+  files, its MCP catalog YAMLs, or the user's per-user namespace on
+  the server.
+- **Do NOT** change any of the user's saved settings on the OpenHands
+  server (LLM profile, rules, MCP config, system prompt). Read-only
+  inspection only.
+- **Do NOT** sign Joseph out of GitHub on his behalf when the run ends
+  — leave the OAuth session intact.
+- **Do NOT** alter `.ralph/queue.json` by hand (per AGENTS.md hard
+  rule 6).
+- **Do NOT** call `OPENHANDS_ALLOWED_GITHUB_LOGINS` write paths.
+- **Do NOT** include the password in journal entries, evidence files,
+  reports, MemPalace drawers, Sentinel context, or any committed file.
+- **Do NOT** kill the running emulator at run end — leave it for the
+  human to dismiss when convenient (avoids losing the OAuth session).
+
+### §2.5 — Failure ceiling
+
+If marionette / the emulator / Flutter debug session fails 2x in a row
+on the SAME operation, STOP — do not loop. Capture diagnostics
+(`adb logcat -d | tail -200`, the failing logs, `flutter doctor -v`)
+into `.ralph/iterations/<iter>/e2e-blocker.md` and surface the blocker
+in the tracker as a `human-needed` row. Continue with any other
+testable screens that don't depend on the blocked operation.
 
 ---
 
-## §4 — Phase B — Cloudflare account + domain registration
+## §3 — Tooling
 
-We do Cloudflare BEFORE Stripe because Stripe's account onboarding
-asks for a business website URL — better to have the domain owned
-already.
+### §3.1 — Marionette MCP (Flutter native)
 
-### 4.1 — Create Cloudflare account
+Use the Marionette tool family in the Mac Cursor / Claude session:
 
-Pattern B again. New browser session (don't share cookies with the
-Google signup — separation of identity is the whole point).
+- `connect(vmServiceUri=<contents of /tmp/marionette_vm_uri.txt>)`
+- `getScreenDescription()` — widget tree of the current screen
+- `tap(selector="<widget key>")` — synthetic touch by Key()
+- `enterText(selector=..., text=...)` — type into a TextField
+- `scroll(direction=up|down, pixels=N)` — scroll the focused scrollable
+- `pressBack()` — Android back button
+- `takeScreenshot(outputPath=...)` — write a PNG to disk
 
-```bash
-agent-browser --profile ~/.agent-browser-profiles/pockethands-business \
-  --headed \
-  --allowed-domains "cloudflare.com,*.cloudflare.com,dash.cloudflare.com" \
-  open https://dash.cloudflare.com/sign-up
-```
+Selectors are widget `Key()` values from `pockethands/lib/...`. When
+a screen lacks a key on an element you need to interact with, use a
+`byText("...")` selector as fallback; if that also fails, file the
+missing-key as a §6-eligible polish edit (adding a stable
+`Key('<screen>-<element>')` is harmless).
 
-| Field | Value |
-|---|---|
-| Email | (the new business Gmail from §3) |
-| Password | (from staging `.passwords_pregenerated.cloudflare_account`) |
+### §3.2 — Playwright MCP (OAuth web step + Chrome Custom Tab fallback)
 
-Cloudflare sends a verification email — Ralph opens the business
-Gmail in another tab (`agent-browser ... open https://mail.google.com`),
-finds the verification link, clicks it. Tab management:
-- Tab 1: Cloudflare signup
-- Tab 2: Gmail (logged into business account)
+Used ONLY for the OAuth web bits when the Android Chrome Custom Tab
+opens a real Chrome window outside the emulator (rare but possible
+depending on how `flutter_web_auth_2` is configured). Pattern A from
+the `agent-browser` skill applies — attach to a debug-mode Chrome via
+`--auto-connect`. DO NOT navigate Playwright anywhere except
+`accounts.google.com` / `github.com/login` / the OpenHands OAuth
+callback URL.
 
-### 4.2 — Register the domain
+If the OAuth flow stays inside the emulator's Chrome Custom Tab (the
+expected case), Marionette is enough — Playwright is the fallback.
 
-Inside Cloudflare → "Register Domain" → search `pockethands.app`.
+### §3.3 — Other MCPs touched
 
-**Cost gate:** `.app` domains are ~$12/year via Cloudflare
-Registrar (no markup). If `pockethands.app` is taken, fall back to:
-- `pockethands.io` (~$32/year)
-- `pockethands.dev` (~$12/year)
-- `pockethandsapp.com` (~$10/year)
-
-Pick the cheapest available `.app` / `.dev` first. Avoid `.com`
-unless `pockethands*.com` is the only option.
-
-**Payment:** Cloudflare requires a credit card on file BEFORE
-registration. Per Safety Rail #3, Ralph DOES NOT enter card details.
-Action: STOP at the payment prompt, capture a screenshot, write to
-`pockethands/docs/launch-evidence/cloudflare-needs-payment.png`, and
-surface in the loop's tracker as `human-needed: Cloudflare payment
-method`. Continue with Phase C (Stripe) in parallel — that doesn't
-need the domain yet.
-
-When Joseph adds the card manually, he comments in the chat or in a
-file at `~/.config/openhandapp/cloudflare-card-added.flag` (any
-content). The next loop iter detects the flag, resumes registration.
-
-### 4.3 — On success
-
-- Update staging: `.accounts_created.cloudflare = {email, domain,
-  registered_at, account_id}`
-- Take screenshot → `pockethands/docs/launch-evidence/cloudflare-domain-registered.png`
-- Move to §5
-
-### 4.4 — Sentinel checkpoint
-
-Same pattern as §3.5. Sentinel will catch e.g. "you registered the
-domain to Joseph's personal email by mistake" or "the registration
-isn't actually complete, it's pending DNS propagation".
+- **Sentinel** — Call `sentinel_review` once per iter at iter end
+  with the full git diff + this PRD as `taskPrompt` + the screenshots
+  listed in `mcpToolSummaries`. Auto-mode picks strictness.
+- **DBMCP / Supabase / Vercel** — NOT used in this PRD.
+- **Obsidian / MemPalace** — search-only at iter start (look for prior
+  notes about UI bugs on this app); writes ONLY at the very end, ONE
+  AI-Capture summarising findings, no per-finding spam.
 
 ---
 
-## §5 — Phase C — Stripe account creation
+## §4 — Screen tree to cover
 
-### 5.1 — Sign up
+Walk these in order. Mark each with one of ✅ Pass / ⚠️ Warning /
+❌ Fail and capture a screenshot. The route paths come from
+`pockethands/lib/app.dart`.
 
-```bash
-agent-browser --profile ~/.agent-browser-profiles/pockethands-business \
-  --headed \
-  --allowed-domains "stripe.com,*.stripe.com,dashboard.stripe.com" \
-  open https://dashboard.stripe.com/register
-```
+1. **Onboarding wizard** (`/onboarding`)
+   - Step 1: Welcome — `WelcomeStep` — verify copy renders, button advances.
+   - Step 2: Server URL — `ServerUrlStep` — default value, validation
+     on bad URL, "Test connection" path.
+   - Step 3: GitHub sign-in — `GithubSignInStep` — **do the real OAuth**
+     with Joseph's credentials. Verify success returns the user to the
+     wizard with their GitHub avatar/username visible.
+   - Step 4: Default model — `DefaultModelStep` — list renders, pick
+     succeeds, "Finish" lands on Home.
+   - First-sign-in banner — `FirstSignInBanner` — appears after step 4
+     if applicable.
 
-| Field | Value |
-|---|---|
-| Email | (business Gmail from §3) |
-| Full name | PocketHands App / Joseph Lewis (real name required by Stripe AML rules) |
-| Password | (from staging `.passwords_pregenerated.stripe_account`) |
-| Country | New Zealand (per Joseph's location — confirmed in AGENTS.md context: Tailscale + WSL setup) |
+2. **Home** (`/`) — `HomeScreen`
+   - All home tiles render, tap each, confirm navigation.
+   - App-bar actions + overflow menu (settings entry-points).
+   - Pull-to-refresh / scroll behaviour.
 
-Stripe sends a verification email — same Gmail-tab trick as §4.1.
+3. **Project list** (`/projects` or whatever `ProjectListScreen.routePath` is)
+   - User's GitHub repos load. **Confirm `joseph-lewis/OpenHandApp` appears.**
+   - Search/filter (if present).
+   - Tap a repo → detail loads.
 
-### 5.2 — Business onboarding
+4. **Project detail** (`/projects/detail?repo=joseph-lewis/OpenHandApp`)
+   - Repo metadata renders.
+   - "Start a conversation" / new-chat affordance works.
+   - Existing app-conversations (if any) list correctly.
 
-Stripe asks for business details. Use:
+5. **New chat** (`/new-chat?repo=joseph-lewis/OpenHandApp`)
+   - Prompt text field accepts input.
+   - Send goes to chat screen with a conversation id.
 
-| Field | Value |
-|---|---|
-| Business type | Individual / Sole trader (Joseph can convert to a company later) |
-| Business website | `https://pockethands.app` (or fallback from §4.2). If Cloudflare blocked on payment, use `https://github.com/pockethands` as a placeholder. |
-| Product description | "Mobile-first AI coding assistant that lets developers run agentic coding sessions from their phone via a self-hosted OpenHands backend. Subscription-based access to community MCP tooling submissions." |
-| Industry | Software / SaaS |
-| Statement descriptor | `POCKETHANDS` (12 chars max, this is what appears on bank statements) |
+6. **Chat screen** (`/conversations/:id`)
+   - Smoke-prompt round-trip (§2.3 prompt).
+   - Message bubble layout (user vs agent), status pill, event stream,
+     auto-scroll, mic button (don't grant mic perms — just verify the
+     button is present + tappable).
+   - File-upload affordance present + opens picker (cancel the picker,
+     don't actually upload).
+   - Overflow menu → "View rules" routes to RulesProjectScreen.
 
-**Bank account linking — STOP HERE per Safety Rail #3.** Ralph
-saves the onboarding state and exits to test-mode dashboard. The
-test-mode API keys ARE usable without bank linking.
+7. **Active runs** (`ActiveRunsScreen.routePath`)
+   - List renders even when empty (empty state).
+   - Tap an active run (if any) → it routes correctly.
 
-### 5.3 — Capture test-mode API keys
+8. **Settings hub** (entry-points from HomeScreen overflow menu OR a
+   "Settings" tile — verify either path)
+   - Sub-screens (each via §4.9–§4.16 below).
 
-Navigate to Developers → API Keys → test mode.
+9. **Settings → LLM Profiles** (`/settings/profiles`)
+   - List renders, select-default works (do NOT change the default —
+     just verify the radio/check responds visually then back out).
 
-| Key | Where to write it |
-|---|---|
-| Publishable key (`pk_test_...`) | `business-credentials-staging.json` → `.accounts_created.stripe.test_publishable_key` |
-| Secret key (`sk_test_...`) | Same file → `.accounts_created.stripe.test_secret_key` |
+10. **Settings → System Prompt** (`/settings/system-prompt`)
+    - Text loads from server, editor is scrollable, "Save" button
+      reachable but **do not press save** — back out instead.
 
-These are read once and copied via `agent-browser eval` (NOT printed
-to chat). The "Reveal" button in the dashboard shows them — capture
-via DOM read.
+11. **Settings → Rules — Global** (`/settings/rules`)
+    - List of global rules renders.
+    - Open one rule → renders.
+    - Back to list.
 
-### 5.4 — Create the Product + Prices
+12. **Settings → Rules — Project (read-only)** (reached from chat overflow)
+    - Project-scoped rules render for the conversation.
 
-Navigate to Products → "Add product" (still in test mode).
+13. **Settings → MCP — Global** (`/settings/mcp`)
+    - Per-user MCP servers list renders, "Add server" sheet opens then
+      closes without saving.
 
-| Field | Value |
-|---|---|
-| Name | PocketHands Pro |
-| Description | "Submit custom MCPs to the community catalog. Priority support. Increased compute caps." |
-| Pricing model | Recurring |
-| Price 1 | $12.00 USD / month |
-| Price 2 | $120.00 USD / year (= 2 months free) |
+14. **Settings → MCP Catalog** (`/settings/mcp-catalog`)
+    - Server-managed fleet renders. "Reload catalog" button visible
+      but **do not press** (it's idempotent but generates server log
+      noise; recommend only if no recent reload showing).
 
-Capture the resulting `price_xxx` IDs into staging under
-`.accounts_created.stripe.prices = {monthly, yearly}`.
+15. **Settings → Server / Appearance** (`/settings/server`)
+    - Theme toggle (System / Light / Dark) — flip Light, screenshot,
+      flip back to original.
+    - Base URL row visible.
+    - About info visible.
 
-### 5.5 — Set up the webhook endpoint
+16. **Settings → Agent Config Sync** (`/settings/agent-config-sync`)
+    - Screen renders + the "Import" button is visible. Tap the button
+      and let the import run — it's read-only on disk; just verifies
+      the endpoint returns 200. Screenshot success state.
 
-Navigate to Developers → Webhooks → "Add endpoint".
+17. **Settings → Knowledge Health** (`/settings/knowledge-health`)
+    - Obsidian + MemPalace reachability + freshness tiles render.
+    - Stale states show their warning copy. Screenshot whatever state
+      it's in today.
 
-| Field | Value |
-|---|---|
-| Endpoint URL | `https://oh.jeltechsolutions.com/api/v1/billing/stripe-webhook` |
-| Events to send | `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_failed` |
-| API version | Latest |
-
-Capture the **signing secret** (`whsec_...`) into staging under
-`.accounts_created.stripe.test_webhook_secret`. This is the
-single most security-sensitive value in this PRD — without it the
-server cannot verify webhook authenticity. Write it via `jq --arg`,
-not `echo`.
-
-### 5.6 — Sentinel checkpoint
-
-Same pattern. Sentinel will catch e.g. "the webhook is pointing at
-prod URL but you saved a test-mode signing secret" — a real failure
-mode.
-
----
-
-## §6 — Phase D — GitHub organisation
-
-### 6.1 — Why a new org
-
-So `pockethands/landing` repo isn't tangled with Joseph's personal
-account, doesn't show his other repos, and can have separate access
-controls when collaborators join later.
-
-### 6.2 — Create the org
-
-```bash
-agent-browser --profile ~/.agent-browser-profiles/pockethands-business \
-  --headed \
-  --allowed-domains "github.com,*.github.com,*.githubusercontent.com" \
-  open https://github.com/account/organizations/new
-```
-
-Wait — GitHub requires you to be signed in as a user before creating
-an org. So FIRST create a user account `pockethands-app` (or similar)
-using the business Gmail + `passwords_pregenerated.github_org_account`,
-THEN create the org `pockethands` owned by that user.
-
-User account values:
-
-| Field | Value |
-|---|---|
-| Username | `pockethands-app` (fallback: `pockethandsapp`, `pockethands-team`) |
-| Email | (business Gmail from §3) |
-| Password | (from staging) |
-
-After email-verification round-trip (same Gmail-tab trick), create
-the org:
-
-| Field | Value |
-|---|---|
-| Org name | `pockethands` |
-| Contact email | (business Gmail) |
-| Plan | Free |
-
-### 6.3 — Create the landing repo
-
-Inside the new org → New repository → name `landing` → public →
-add a `.gitignore` for "Node" → MIT licence → create.
-
-Capture the clone URL into staging under
-`.accounts_created.github_org.landing_repo_url`.
-
-### 6.4 — Generate a deploy token
-
-For Cloudflare Pages to pull this repo: create a fine-grained PAT
-scoped to `pockethands/landing` with read-only contents access.
-
-Capture into staging under
-`.accounts_created.github_org.cloudflare_pages_pat` (mode 0600 still
-guards it). Token expires in 90 days — note this in the runbook.
-
-### 6.5 — Sentinel checkpoint
-
-Same pattern.
+18. **Share Intake** (`ShareIntakeScreen.routePath`)
+    - Not exercisable from inside the app (only from a SEND intent on
+      the OS). Document as "not exercised in this pass" — do NOT try
+      to mock a SEND intent.
 
 ---
 
-## §7 — Phase E — Landing page (code only, no browser work)
+## §5 — Element-level checklist per screen
 
-This phase is pure code — Ralph's comfort zone. NO agent-browser
-needed.
+For each screen above:
 
-### 7.1 — Tech choice
-
-**Astro** + **Tailwind CSS** + **Stripe Checkout** (no React, no
-Next.js — keep it static + fast). Cloudflare Pages builds Astro
-natively. Rationale: landing pages don't need React; Astro ships
-zero JS by default; Cloudflare's free tier handles 100k requests/day
-which is plenty for a v1 launch.
-
-### 7.2 — File layout
-
-Clone the new `pockethands/landing` repo to a local working dir
-(NOT inside the OpenHandApp repo — separate concern). Use
-`/Users/bigsms/src/Projects/pockethands-landing/`.
-
-```
-pockethands-landing/
-  astro.config.mjs
-  package.json
-  tailwind.config.mjs
-  src/
-    pages/
-      index.astro              # Hero, pricing, FAQ
-      privacy.astro            # Privacy policy
-      terms.astro              # Terms of service
-      success.astro            # Stripe success redirect
-      cancelled.astro          # Stripe cancel redirect
-    components/
-      Hero.astro
-      Pricing.astro
-      Faq.astro
-      Footer.astro
-    layouts/
-      Base.astro
-    styles/
-      global.css
-  public/
-    favicon.svg
-    og-image.png               # 1200x630 for social previews
-  legal/
-    privacy-policy-template.md # source markdown for the policy
-    terms-of-service-template.md
-  functions/                   # Cloudflare Pages Functions (serverless)
-    api/
-      create-checkout-session.ts  # POST → returns Stripe Checkout URL
-  README.md
-  .github/workflows/
-    deploy.yml                 # Auto-deploy to Cloudflare Pages on push to main
-```
-
-### 7.3 — Page content briefs
-
-Ralph writes the actual copy following this brief (don't quote the
-brief verbatim — write fresh marketing copy):
-
-**Hero** (above-the-fold):
-- Headline: "Code from anywhere. Your phone is now your IDE."
-- Subhead: "PocketHands is a mobile-first AI coding assistant. Run real agentic coding sessions from your phone, watch, or any device — your private server does the heavy lifting."
-- CTA: "Start Free" → scrolls to pricing
-- Secondary CTA: "View on GitHub" → `https://github.com/pockethands/landing` (or the future public OpenHandApp repo)
-- Visual: a placeholder (Joseph will replace) — for now, a phone-shaped SVG with a code-editor mock inside
-
-**Pricing** (three cards):
-
-| Card | Price | Tagline | Features (5 bullets each) |
-|---|---|---|---|
-| Free | $0 | "For trying it out" | BYO LLM key, 1 project, browse community MCPs, GitHub OAuth, basic support |
-| Pro ⭐ | $12 / mo or $120 / yr | "For working devs" | Everything in Free + submit community MCPs + priority queue + 10 concurrent MCPs + email support |
-| Power | "Contact us" | "For teams + power users" | Pro + private MCPs + self-host bundle + team workspace + SSO (coming) |
-
-The Pro card has a "Subscribe" button → POSTs to
-`/api/create-checkout-session` (Cloudflare Pages Function) which
-calls Stripe's API to create a Checkout Session and returns its URL,
-then `window.location` redirects.
-
-The Free card has a "Get started" button → links to a "How to
-self-host or sign in" doc page (placeholder for now).
-
-The Power card has a "Contact us" button → `mailto:hello@pockethands.app`
-(set up via Cloudflare Email Routing in §8.3).
-
-**FAQ** (six entries minimum):
-- "How is this different from Cursor / Copilot?"
-- "Do I pay for AI tokens too?" → "No. You bring your own Claude / OpenAI API key — we don't take a cut on LLM usage."
-- "Where does my code run?"
-- "Can I host this myself?"
-- "Is there a free plan?"
-- "What happens if I cancel?"
-
-**Footer**:
-- Links: Privacy, Terms, GitHub, Contact
-- Copyright: © 2026 PocketHands
-
-### 7.4 — Stripe Checkout function
-
-`functions/api/create-checkout-session.ts`:
-
-```typescript
-// Cloudflare Pages Function — POST /api/create-checkout-session
-// Body: { priceId: 'price_xxx' }   (one of the two prices from §5.4)
-// Returns: { url: 'https://checkout.stripe.com/...' }
-export const onRequestPost: PagesFunction<{ STRIPE_SECRET_KEY: string }> = async ({ request, env }) => {
-  const { priceId } = await request.json();
-  const ALLOWED_PRICES = new Set([
-    env.STRIPE_PRICE_PRO_MONTHLY,
-    env.STRIPE_PRICE_PRO_YEARLY,
-  ]);
-  if (!ALLOWED_PRICES.has(priceId)) {
-    return new Response('Invalid priceId', { status: 400 });
-  }
-
-  const params = new URLSearchParams({
-    'mode': 'subscription',
-    'line_items[0][price]': priceId,
-    'line_items[0][quantity]': '1',
-    'success_url': 'https://pockethands.app/success?session_id={CHECKOUT_SESSION_ID}',
-    'cancel_url': 'https://pockethands.app/cancelled',
-    'client_reference_id': '{{user_github_id}}',  // filled by the front-end if signed-in
-    'allow_promotion_codes': 'true',
-  });
-
-  const r = await fetch('https://api.stripe.com/v1/checkout/sessions', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${env.STRIPE_SECRET_KEY}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: params,
-  });
-  if (!r.ok) return new Response('Stripe error', { status: 502 });
-  const j: any = await r.json();
-  return Response.json({ url: j.url });
-};
-```
-
-Three env vars to set on Cloudflare Pages (encrypted at rest):
-- `STRIPE_SECRET_KEY` — test mode for now
-- `STRIPE_PRICE_PRO_MONTHLY` — from §5.4
-- `STRIPE_PRICE_PRO_YEARLY` — from §5.4
-
-### 7.5 — Legal docs (TEMPLATE — Joseph fills in jurisdiction)
-
-`legal/privacy-policy-template.md`:
-- Standard SaaS privacy policy template (Ralph writes a 1500-word
-  policy from scratch covering: data collected, how it's used, third
-  parties (Stripe, Cloudflare, GitHub, Anthropic/OpenAI for LLM
-  calls), retention, deletion rights, contact email,
-  GDPR/CCPA carve-outs)
-- Placeholders: `{{COMPANY_LEGAL_NAME}}`, `{{COMPANY_ADDRESS}}`,
-  `{{EFFECTIVE_DATE}}`, `{{JURISDICTION}}`
-
-`legal/terms-of-service-template.md`:
-- Standard SaaS ToS template (~2000 words): acceptable use, payment
-  terms, termination, IP, warranty disclaimer, limitation of
-  liability, governing law, dispute resolution
-- Same placeholders
-
-**Both files include a banner at the top:** "DRAFT — review with a
-lawyer before publishing. The {{...}} placeholders MUST be filled
-before launch."
-
-The PRD does NOT require these to be publicly visible at launch.
-Joseph reviews + fills placeholders + publishes them later.
-
-### 7.6 — Deploy to Cloudflare Pages
-
-Once the repo has the above files committed + pushed:
-1. Cloudflare dashboard → Pages → "Create application" → "Connect
-   to Git" → install Cloudflare's GitHub App on the `pockethands`
-   org → select `landing` repo.
-2. Build settings: Astro framework preset (Cloudflare auto-detects).
-3. Environment variables: set the three from §7.4 in the Pages
-   dashboard.
-4. Production branch: `main`.
-5. First deploy completes → temporary URL `pockethands.pages.dev`.
-
-### 7.7 — Custom domain
-
-If Cloudflare domain registration is unblocked (Joseph added the
-card per §4.2):
-- Pages → Custom domains → add `pockethands.app`
-- Cloudflare auto-configures DNS (since the domain is on Cloudflare)
-- Pages auto-issues a TLS cert (Universal SSL)
-- Site live at `https://pockethands.app` within ~5 minutes
-
-If Cloudflare is still blocked: skip custom domain, site live at
-`pockethands.pages.dev` for now. Joseph swaps when domain is ready.
-
-### 7.8 — Sentinel checkpoint
-
-Sentinel reviews the whole landing-page repo as one unit. Critical
-things to catch: hard-coded secrets in committed files (there
-shouldn't be any — all secrets come from Pages env vars), CSP
-weaknesses, mobile-viewport issues in the Astro layout, dead links
-in the footer.
+1. **Snapshot before**: `getScreenDescription()` + `takeScreenshot`.
+2. **Enumerate every interactive widget** the description returns.
+3. **Tap each** in turn. After each tap:
+   - Re-snapshot.
+   - If a route changed → screenshot the new route, finish testing
+     there, then `pressBack()` to return.
+   - If a dialog/sheet opened → screenshot the dialog, dismiss it
+     without confirming any destructive action.
+   - If nothing happened → flag as a "dead button" in the report.
+4. **Form fields**:
+   - Empty submit (verify validation error renders or button is
+     disabled).
+   - One valid input (verify it accepts).
+   - Discard / back out — do NOT actually save.
+5. **Scrolling**:
+   - Scroll the primary scrollable to the bottom — does it overflow?
+     does the FAB occlude content? does the bottom inset respect the
+     safe area?
+6. **Theme**:
+   - Verify each screen looks good in both Light and Dark (use
+     §4.15 to flip once, re-walk a sample of screens — Home, Project
+     list, Chat, one Settings screen — in the other theme, then flip
+     back).
 
 ---
 
-## §8 — Phase F — Email routing
+## §6 — Allowed source edits ("mobile-polish only")
 
-### 8.1 — Why
+You MAY edit Flutter source files when ALL of these are true:
 
-The business needs `hello@pockethands.app`, `support@pockethands.app`,
-`billing@pockethands.app`. Real Workspace costs $7/user/mo and is
-overkill for v1. Cloudflare Email Routing is FREE and forwards to
-the business Gmail.
+- The change is a layout / visual fix (overflow, clipping, missing
+  safe-area inset, dead button needing a no-op handler removed,
+  missing `Key()` you need for testing, missing semantic label,
+  contrast tweak, padding fix, broken `Hero`, etc.).
+- The change is local to a single screen (no shared widget refactor,
+  no provider rewiring, no API change).
+- The change has zero risk of regressing logic (UI-only).
+- The change does NOT touch server-side files (per AGENTS.md hard rule 1).
+- The change passes `flutter analyze` and `flutter test` cleanly.
 
-### 8.2 — Set up routing
+If a fix would violate any of the above → **report only**, don't fix.
 
-Inside Cloudflare → Email → Email Routing → Enable.
-
-Verify the domain (MX records auto-added by Cloudflare). Then add
-routes:
-
-| Custom address | Forwards to |
-|---|---|
-| `hello@pockethands.app` | (business Gmail from §3) |
-| `support@pockethands.app` | (business Gmail) |
-| `billing@pockethands.app` | (business Gmail) |
-| `*@pockethands.app` (catch-all) | (business Gmail) |
-
-Cloudflare sends a verification email to the destination — Ralph
-clicks the confirm link via the Gmail tab.
-
-### 8.3 — Test
-
-Send a test email from a different account (use Joseph's personal
-Gmail via `agent-browser ... open https://mail.google.com`) to
-`hello@pockethands.app`. Confirm it arrives in the business Gmail.
-Screenshot proof to `pockethands/docs/launch-evidence/email-routing-works.png`.
-
-### 8.4 — If §4.2 blocked
-
-If the domain registration is still blocked on Joseph's card, skip
-this phase. Surface as `human-needed` and continue. Email routing
-is non-blocking for the Stripe + landing-page deploy on
-`pockethands.pages.dev`.
-
----
-
-## §9 — Phase G — OpenHands server entitlements (CODE)
-
-This is the server-side wiring that turns "Stripe says they paid"
-into "the user can submit community MCPs". Pure Python work in
-`.pockethands-patches/v0/` — agent-browser not needed.
-
-### 9.1 — New SQLite table
-
-Path: `/data/openhands/billing/entitlements.db` (parent dir 0700).
-
-```python
-# .pockethands-patches/v0/openhands/server/billing/models.py
-class UserEntitlement(Base):
-    __tablename__ = 'user_entitlements'
-    user_safe_id     = Column(String, nullable=False, index=True)
-    entitlement      = Column(String, nullable=False)        # e.g. 'community_submit', 'pro_tier'
-    granted_at       = Column(DateTime(timezone=True), nullable=False)
-    expires_at       = Column(DateTime(timezone=True), nullable=True)
-    source           = Column(String, nullable=False)        # 'stripe' | 'admin' | 'beta'
-    stripe_subscription_id = Column(String, nullable=True)
-    stripe_customer_id     = Column(String, nullable=True)
-    last_updated_at  = Column(DateTime(timezone=True), nullable=False)
-    PrimaryKeyConstraint('user_safe_id', 'entitlement')
-```
-
-Migrations: alembic 011 creates the table. Idempotent — if the table
-already exists, no-op.
-
-### 9.2 — New endpoints
+When you do edit, commit each fix as its own commit with message:
 
 ```
-.pockethands-patches/v0/openhands/server/billing/
-  __init__.py
-  models.py
-  schemas.py
-  storage.py          # CRUD on UserEntitlement
-  stripe_webhook.py   # POST /api/v1/billing/stripe-webhook
-  routes_user.py      # GET /api/users/me/entitlements
-  routes_admin.py     # POST /api/v1/admin/entitlements/{user_safe_id} grant/revoke
-  config.py           # env: STRIPE_WEBHOOK_SECRET, STRIPE_SECRET_KEY
-  README.md
-```
+ui(mobile-polish): <screen-name> — <one-line description>
 
-### 9.3 — Webhook handler
-
-`POST /api/v1/billing/stripe-webhook`:
-1. Read raw body + `Stripe-Signature` header.
-2. Verify signature against `STRIPE_WEBHOOK_SECRET` (use `stripe`
-   library's `stripe.Webhook.construct_event` — add `stripe>=8.0.0`
-   to the OpenHands container's requirements via a tiny `pyproject`
-   overlay).
-3. Branch on event type:
-   - `checkout.session.completed` → look up Stripe Customer's
-     metadata for `user_safe_id` (which the landing page passes via
-     `client_reference_id` from §7.4), grant `community_submit`
-     entitlement with `expires_at = subscription.current_period_end`.
-   - `customer.subscription.updated` → refresh `expires_at`.
-   - `customer.subscription.deleted` → set `expires_at = now()`
-     (entitlement effectively revoked).
-   - `invoice.payment_failed` → log only (Stripe handles retry +
-     dunning emails).
-4. Return 200 quickly (under 5s). Stripe retries on non-2xx.
-
-The handler MUST be idempotent — Stripe occasionally re-delivers
-events. Use the event's `id` as a dedup key in a small in-memory
-LRU + a 1-hour expiry.
-
-### 9.4 — Replace the env-var gate
-
-In the sibling Community MCP PRD (`POCKETHANDS_COMMUNITY_MCP_CATALOG.md`)
-§2.4, the submitter gate is an env var `OH_MCP_COMMUNITY_SUBMITTERS`.
-
-This PRD REPLACES that gate with a database lookup:
-
-```python
-# .pockethands-patches/v0/openhands/server/mcp_community/config.py
-# Replace _is_submitter_allowed(user_safe_id) with:
-def is_submitter_allowed(user_safe_id: str) -> bool:
-    from openhands.server.billing.storage import has_entitlement
-    return has_entitlement(user_safe_id, 'community_submit')
-```
-
-The env var is now a FALLBACK only (set
-`OH_MCP_COMMUNITY_SUBMITTERS_FALLBACK=joseph-lewis,iworkr` to grant
-those users regardless of DB state — useful for the founders + early
-testers). Document the precedence in the README.
-
-### 9.5 — User-facing endpoint
-
-`GET /api/users/me/entitlements` returns:
-```json
-{
-  "entitlements": [
-    {
-      "name": "community_submit",
-      "granted_at": "...",
-      "expires_at": "...",
-      "source": "stripe"
-    }
-  ]
-}
-```
-
-So the Flutter app (future PRD) can show the user's subscription
-status.
-
-### 9.6 — Admin endpoint
-
-`POST /api/v1/admin/entitlements/{user_safe_id}`:
-- Body: `{entitlement: 'community_submit', action: 'grant'|'revoke', expires_at?: ISO8601, reason: string}`
-- Admin allowlist same as existing `OH_ADMIN_USER_SAFE_IDS`
-- Audit-logs every change to journal.
-
-Used for: support cases ("I paid but my account didn't unlock"),
-comping early users, revoking abusive accounts.
-
-### 9.7 — Tests
-
-`.pockethands-patches/v0/tests/billing/`:
-- `test_stripe_webhook.py` — signature verification (good + bad
-  signatures), event dispatch, idempotency
-- `test_entitlements_storage.py` — CRUD, expiry semantics
-- `test_routes_user.py` — per-user isolation (A cannot see B's
-  entitlements)
-- `test_routes_admin.py` — admin allowlist enforcement
-- `test_community_integration.py` — `is_submitter_allowed` reads
-  from DB; flipping a row flips the gate
-
-NO real Stripe API calls in tests — `stripe` library is mocked.
-
-### 9.8 — Sentinel checkpoint
-
-Sentinel sees ALL of these files in one review. Critical things to
-catch: signature verification bypass, missing `with_loader_criteria`
-user_id filtering (T-A2 pattern), webhook handler that does work
-synchronously and times out Stripe's 5s budget.
-
----
-
-## §10 — Phase H — Final credentials consolidation
-
-### 10.1 — Final credentials file
-
-Move from staging to final:
-
-```bash
-python3 - <<'PY'
-import json, os
-staging = os.path.expanduser('~/.config/openhandapp/business-credentials-staging.json')
-final   = os.path.expanduser('~/.config/openhandapp/business-credentials.json')
-with open(staging) as f:
-    data = json.load(f)
-data['_finalised_at'] = '2026-05-25T...'   # actual UTC time
-data['_finalised_by'] = 'ralph'
-data['_note'] = 'Final business credentials for PocketHands. DO NOT COMMIT. DO NOT ECHO. To read a single field: `jq -r .accounts_created.google.email business-credentials.json`'
-with open(final, 'w') as f:
-    json.dump(data, f, indent=2)
-os.chmod(final, 0o600)
-print(f"Wrote {final}")
-PY
-```
-
-Then DELETE the staging file:
-```bash
-shred -u ~/.config/openhandapp/business-credentials-staging.json 2>/dev/null \
-  || rm -f ~/.config/openhandapp/business-credentials-staging.json
-```
-
-### 10.2 — README
-
-`pockethands/docs/COMMERCIAL_LAUNCH_RUNBOOK.md` (NEW file, Ralph
-writes) — single source of truth for the human-still-needs-to-do
-list:
-
-1. **Bank link Stripe** — open Stripe dashboard, complete bank
-   account verification. Until done: test-mode only.
-2. **Add Cloudflare card** (if §4.2 was blocked) — complete domain
-   registration.
-3. **Flip Stripe to live mode** — only after bank link + landing
-   page reviewed + ToS published. Rotate the keys (live keys differ
-   from test keys); update Cloudflare Pages env vars; update OpenHands
-   server env vars (`STRIPE_WEBHOOK_SECRET`, `STRIPE_SECRET_KEY`).
-4. **Set up TOTP 2FA** on all four accounts (Google, Stripe, GitHub,
-   Cloudflare). Scan QR codes into Joseph's 1Password or Authy.
-5. **Fill legal placeholders** in `privacy-policy-template.md` and
-   `terms-of-service-template.md`; publish under `/privacy` and
-   `/terms`.
-6. **Add OG image** — replace the placeholder `og-image.png` with a
-   real social preview (1200×630).
-7. **Test end-to-end** — sign up via the landing page using a test
-   Stripe card (`4242 4242 4242 4242`), confirm the webhook fires,
-   confirm the user's `community_submit` entitlement appears,
-   confirm the user can now submit a community MCP.
-8. **Apple App Store** (deferred — separate PRD).
-
-### 10.3 — Sentinel final review
-
-`sentinel_review` on the full PRD's diff + the runbook + the
-credentials file's REDACTED summary (keys present, values hidden).
-This is the "final commit" check before declaring done.
-
----
-
-## §11 — File layout (final state Ralph must produce)
-
-```
-OpenHandApp/   (this repo)
-  .pockethands-patches/v0/
-    openhands/server/billing/
-      __init__.py
-      models.py
-      schemas.py
-      storage.py
-      stripe_webhook.py
-      routes_user.py
-      routes_admin.py
-      config.py
-      README.md
-    openhands/server/mcp_community/
-      config.py                     # MODIFIED — DB-based gate replaces env
-    alembic/versions/
-      011_user_entitlements.py
-    tests/billing/
-      __init__.py
-      conftest.py
-      test_stripe_webhook.py
-      test_entitlements_storage.py
-      test_routes_user.py
-      test_routes_admin.py
-      test_community_integration.py
-  pockethands/docs/
-    COMMERCIAL_LAUNCH_RUNBOOK.md     # NEW — human-still-needs-to-do list
-    launch-evidence/                 # NEW — screenshots from agent-browser
-      gmail-account-created.png
-      cloudflare-domain-registered.png  (or cloudflare-needs-payment.png)
-      stripe-account-created.png
-      stripe-product-created.png
-      stripe-webhook-configured.png
-      github-org-created.png
-      landing-page-deployed.png
-      email-routing-works.png  (or skip if §8.4 blocked)
-
-~/.config/openhandapp/
-  business-credentials.json         # NEW — chmod 600, never committed
-
-~/src/Projects/pockethands-landing/  (NEW separate repo, owned by github.com/pockethands org)
-  astro.config.mjs
-  package.json
-  tailwind.config.mjs
-  src/   (...as per §7.2)
-  functions/api/create-checkout-session.ts
-  legal/
-    privacy-policy-template.md
-    terms-of-service-template.md
-  .github/workflows/deploy.yml
-  README.md
-
-~/.agent-browser-profiles/pockethands-business/  (NEW profile dir)
+Found during E2E QA sweep (docs/POCKETHANDS_E2E_QA_SWEEP_MAC.md).
 ```
 
 ---
 
-## §12 — Implementation order
+## §7 — Final report
 
-1. **§3 Phase A — Google account** (precedes everything; blocking)
-2. **§4 Phase B — Cloudflare account** (domain registration may pause for card)
-3. **§5 Phase C — Stripe account** (can proceed in parallel with §4)
-4. **§6 Phase D — GitHub org** (parallel)
-5. **§9 Phase G — Server entitlements** (pure code, can start any
-   time after §5 — just needs the webhook secret + Stripe keys)
-6. **§7 Phase E — Landing page** (needs the Stripe price IDs from
-   §5 + the GitHub repo from §6)
-7. **§8 Phase F — Email routing** (needs domain from §4)
-8. **§10 Phase H — Final consolidation + runbook + Sentinel**
+Write `docs/test-reports/<YYYY-MM-DD>-pockethands-e2e-mac-report.md`
+following the structure in the user's `e2e-testing` rule (Summary,
+Critical 🔴, Warnings 🟡, Info 🔵, Screens Tested table,
+Recommendations). Save all screenshots into
+`docs/test-reports/screenshots/` next to the report, naming them
+`<YYYY-MM-DD>-<screen>-<n>.png`. Reference them via relative paths in
+the report.
 
-Ralph's loop can re-order opportunistically; the gates are:
-- Don't start §4–§6 until §3 Gmail is verified working
-- Don't start §7 deploy until §6 repo exists + §4 domain is on
-  Cloudflare (else use `pages.dev` URL)
-- Don't start §10 until everything else is done OR explicitly
-  blocked on a human-needed step
+**Build the report incrementally** — append findings + screenshots as
+you go; do not wait until the end.
 
 ---
 
-## §13 — Done definition (Ralph's exit gate)
+## §8 — Tracker (success criteria)
 
-- [ ] §3 Gmail created, can sign in via browser, recovery email set
-- [ ] §4 Cloudflare account created (domain registered OR clearly
-      blocked with `human-needed` flag)
-- [ ] §5 Stripe account created, Product + 2 Prices configured,
-      webhook endpoint registered, test-mode keys captured
-- [ ] §6 GitHub org `pockethands` exists, `landing` repo created
-- [ ] §7 Landing page repo built locally (`npm run build` passes),
-      deployed to Cloudflare Pages (`pages.dev` URL responds 200),
-      Stripe Checkout function tested with test card
-- [ ] §8 Email routing configured (or `human-needed` flag if §4
-      blocked)
-- [ ] §9 All `.pockethands-patches/v0/openhands/server/billing/`
-      files exist, `pytest tests/billing/ -v` passes 100%, `mypy`
-      clean, `ruff check` clean
-- [ ] §10 Final credentials file exists at
-      `~/.config/openhandapp/business-credentials.json` (mode 0600),
-      staging file deleted, runbook written
-- [ ] Sentinel reviewed every phase + a final whole-PRD review;
-      all critical/high findings either fixed or dismissed with
-      reason in `sentinel_record_feedback`
-- [ ] This PRD updated with §15 implementation-notes appendix
+This PRD is "done" when:
 
----
-
-## §14 — Hard "do NOT do this" list
-
-- Do NOT use Joseph's existing personal Chrome (Pattern A from
-  agent-browser skill). Always Pattern B with the dedicated profile.
-- Do NOT enter any credit card numbers anywhere.
-- Do NOT enable SMS 2FA on any account.
-- Do NOT commit `~/.config/openhandapp/*` to git.
-- Do NOT echo passwords, recovery codes, API keys, or webhook
-  secrets to chat, journal, MemPalace, Sentinel context, or any
-  committed file.
-- Do NOT sign up to extra services this PRD doesn't list (Slack
-  notifications, Discord webhooks, Notion integration, etc.).
-- Do NOT flip Stripe to live mode. Test mode only.
-- Do NOT touch the existing OpenHands `:e3d9abf-patches-vN` image —
-  the entitlements work lands in a new patches-vN+1 image that
-  Joseph rebuilds on WSL manually (per AGENTS.md rule 1, Ralph never
-  touches WSL).
-- Do NOT push the landing repo from inside OpenHandApp — keep them
-  separate. Landing repo is its own working dir
-  `/Users/bigsms/src/Projects/pockethands-landing/`.
-- Do NOT open `OPENHANDS_ALLOWED_GITHUB_LOGINS` further (it's
-  already open per Joseph's 2026-05-21 lockdown change).
+- [ ] Preconditions (§2.1) all ✓ at start — emulator booted, flutter
+      debug running, Marionette MCP attached.
+- [ ] OAuth sign-in with `joseph.evan.lewis@gmail.com` succeeds; the
+      app shows Joseph's GitHub avatar / username on Home.
+- [ ] All 18 screens in §4 visited; each has a screenshot saved.
+- [ ] Every interactive element on each screen has been tapped (or
+      explicitly skipped with a logged reason).
+- [ ] Smoke conversation (§2.3) sends + receives at least one reply.
+- [ ] `joseph-lewis/OpenHandApp` appears in the project list.
+- [ ] MCP Catalog / Global / Knowledge Health screens render without
+      error.
+- [ ] Theme toggle (Light ↔ Dark) exercised on at least 4 screens.
+- [ ] All mobile-polish edits (§6) committed individually with the
+      required commit-message prefix.
+- [ ] Final report at
+      `docs/test-reports/<DATE>-pockethands-e2e-mac-report.md`
+      with embedded screenshots is committed.
+- [ ] One Obsidian AI-Capture written at
+      `Inbox/AI-Captures/openhandapp-e2e-mac-<DATE>.md` summarising
+      the pass (title, total findings, critical bugs, polish fixes
+      applied, follow-ups).
+- [ ] Sentinel review of the final diff returns terminal with
+      `silentSuccess: true` OR all findings either dismissed (with a
+      written `reason`) or addressed.
 
 ---
 
-## §15 — Implementation notes (Ralph appends)
+## §9 — Notes for the runner
 
-(Initially empty.)
+- The emulator's target AVD is `Medium_Phone_API_34` — mid-size phone
+  form factor matching the WSL PRD's `Medium_Phone_API_35`. Do NOT
+  resize.
+- Marionette tap timing: no artificial sleeps. The `wait` only when
+  a real navigation is in flight (use `getScreenDescription` until
+  the expected key appears, max 5 attempts, then bail).
+- If a screen depends on the OpenHands server being healthy and the
+  server is unhealthy: capture diagnostics into the iter's evidence
+  dir, skip that screen, continue. Do NOT attempt to fix the server.
+- If the chat screen's mic button asks for permission: deny it, just
+  verify the button is reachable.
+- All evidence (screenshots, screen descriptions, transcripts) goes
+  under `.ralph/iterations/<iter-id>/e2e-evidence/`. The final
+  human-facing report lives at `docs/test-reports/...`.
+- This PRD does NOT install anything via brew, pip, npm, or flutter
+  pub. Everything it needs is already on disk. If something IS
+  missing, raise a `RALPH_QUESTION` rather than fixing the
+  environment yourself.
 
 ---
 
-## §16 — Pre-answered FAQs
+## §10 — Question severity guidance (Mac oracle)
 
-| Q | Default |
-|---|---|
-| What if Gmail demands phone verification? | STOP, ask Joseph for a number. He enters it himself; Ralph never sees it. |
-| What if the chosen domain is taken on Cloudflare? | Try the §4.2 fallbacks in order. If ALL taken, STOP and ask Joseph. |
-| What if Stripe demands ID verification (passport upload)? | STOP and ask Joseph. He uploads his ID via the dashboard himself. |
-| What name does Stripe see? | "Joseph Lewis" (real legal name, AML requirement). The PUBLIC-FACING brand is "PocketHands" (set via Statement Descriptor + Public Business Name in Stripe settings). |
-| Where does the Stripe account get tax registered? | New Zealand. GST registration is below the threshold for v1; Joseph handles this when revenue requires. |
-| Should we set up Plausible / Posthog / analytics on the landing page? | NO. Privacy-first launch. Cloudflare's free analytics is enough for v1. |
-| Should we set up a status page / uptime monitor? | NO. Out of scope. |
-| Should we offer free trials? | NO for v1 — Stripe Checkout supports it but adds complexity. Add later. |
-| What currency? | USD (largest addressable market). Stripe handles NZD payouts. |
-| Promotion codes? | YES (set `allow_promotion_codes: true` in §7.4) — Joseph creates a launch promo "EARLYBIRD-50OFF" manually from Stripe dashboard later. |
-| GDPR cookie banner? | NO (Cloudflare's edge handles essentials only; we collect no third-party tracking). The privacy policy explains this. |
+The Mac Ralph runs an oracle that can answer many questions
+autonomously. To get the most out of it:
 
----
+- **`oracle_can_answer`** (preferred default) — use this for
+  decisions that an LLM can reason about: "should I skip screen X
+  because it depends on Y", "this button looks ambiguous, is it
+  intentional", "the AVD didn't list as boot-completed within 120s,
+  should I extend the timeout or assume failure", "the OAuth Custom
+  Tab opened OUTSIDE the emulator window, should I use Playwright
+  instead of Marionette". The oracle will answer + you proceed.
+- **`user_blocking`** — reserve for genuinely human-only chains:
+  missing credential file at §2.2, emulator hardware-accel failure
+  that needs `flutter doctor`-level intervention, OAuth flow asks
+  for a 2FA code that the human has to provide.
 
-## §17 — Why this PRD exists
-
-PocketHands has a working multi-user server, an empirically-proven
-isolation model, an FCM push pipeline, and a sibling pair of PRDs
-(server + Flutter UI) that ship the community MCP catalog. The
-LAST missing piece for taking money is the commercial scaffolding —
-a business identity, a way for users to pay, a way for "they paid"
-to turn into "they can submit". This PRD ships that scaffolding.
-
-When this PRD merges + Joseph completes the manual gates in §10.2,
-PocketHands is taking real revenue.
-
-**End of PRD.**
+When in doubt → use `oracle_can_answer`. Joseph would rather have the
+oracle take a reasonable best-guess + a screenshot of the outcome
+than have the loop halt waiting for him.
