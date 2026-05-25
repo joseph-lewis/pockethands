@@ -26,3 +26,13 @@
 - Files changed: .ralph/tracker.md, .ralph/journal.md, .ralph/iterations/iter-001/verify_imports.py (untracked, gitignored)
 - Commit: see git log
 - Notes: All 9 .py files (8 modules + __init__.py) present. `py_compile` clean under Python 3.12; runtime imports clean under .venv-ralph (3.14, the project's only configured venv with deps) using conftest-style sys.path + user_auth stub. The PRD's prod target is the WSL container; Mac-side venv is 3.14 — interpreted "Python 3.12" as syntax-compat requirement, verified via py_compile.
+
+### iter-002 @ 2026-05-25 18:27
+- Task picked: All 7 test files under `.pockethands-patches/v0/tests/mcp_community/` exist
+- Result: success
+- Tests: pass (placeholder cmd)
+- Lint: pass (placeholder cmd)
+- Sentinel: (run below)
+- Files changed: .ralph/tracker.md, .ralph/journal.md
+- Commit: see git log
+- Notes: All 7 PRD §3 test files present (test_community_validator.py, test_storage.py, test_routes_user.py, test_routes_admin.py, test_catalog_writer.py, test_tier_gate.py, test_isolation.py) plus support files (__init__.py, conftest.py). 65 test functions total across the suite. Task is existence-only — running the tests, mypy, and ruff are separate downstream tracker items.
