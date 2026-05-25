@@ -102,3 +102,33 @@
 +# ──────────────────────────────────────────────────────────────────────────────
 +# POCKETHANDS_FCM_PATCH_V1 — end
 +# ──────────────────────────────────────────────────────────────────────────────
+
+# T-GL-S23 — Overlay patch APPEND for openhands/server/app.py
+#
+# Wires the PocketHands GitLab OAuth routers into the OpenHands FastAPI app:
+#   1. include_router(gitlab_oauth_router)      — /auth/gitlab/link/{start,callback}
+#   2. include_router(linked_providers_router)  — GET/DELETE /api/v1/auth/linked-providers
+#
+# Applied by tool/apply_gitlab_oauth_overlay.py (T-GL-S22) during the WSL
+# rebuild flow. The applier is idempotent — it detects the marker
+# `# POCKETHANDS_GITLAB_OAUTH_PATCH_V1` below and short-circuits when the
+# patch is already present in the target file. The FCM applier and this
+# applier each find their own fence block by marker and ignore the other's
+# hunk, so the two appliers are mutually safe in any order.
+#
+# PRD: .ralph/prd.md §3.1 (this exact append-block format) /
+#      §1.2 (the four endpoints) / §2.2 (the link callback contract).
+@@ -83,3 +84,11 @@
+ # POCKETHANDS_FCM_PATCH_V1 — end
+ # ──────────────────────────────────────────────────────────────────────────────
++
++# ──────────────────────────────────────────────────────────────────────────────
++# POCKETHANDS_GITLAB_OAUTH_PATCH_V1 — begin
++# Added by T-GL-S23. Idempotency marker: do NOT remove the begin/end fences;
++# tool/apply_gitlab_oauth_overlay.py (T-GL-S22) greps for them to detect re-apply.
++# ──────────────────────────────────────────────────────────────────────────────
++from openhands.server.auth.gitlab_oauth import gitlab_oauth_router as _ph_gl_oauth_router
++from openhands.server.auth.linked_providers import linked_providers_router as _ph_gl_lp_router
++app.include_router(_ph_gl_oauth_router)
++app.include_router(_ph_gl_lp_router)
++# POCKETHANDS_GITLAB_OAUTH_PATCH_V1 — end
