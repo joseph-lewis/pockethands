@@ -349,3 +349,12 @@
 - Sentinel: pass (0 findings, runId ep934o6lwtmrog9ajwtf1j5u)
 - Files changed: pockethands/test/features/projects/project_list_screen_provider_filter_test.dart, .ralph/tracker.md, .ralph/journal.md
 - Notes: Drives real `ProjectListScreen` under bare MaterialApp + ProviderScope. Overrides `linkedProvidersControllerProvider` with a fake AsyncNotifier subclass, `authenticatedDioProvider` with a Dio backed by a provider-keyed HttpClientAdapter, `projectSearchDebounceProvider`=Duration.zero, and resets `projectProviderFilterProvider` per test to insulate against module-scoped state bleed. Asserts chip-render conditions, fan-out wire shape, GitLab chip-tap → `?provider=gitlab`, and the gitlab→all fallback path.
+
+### iter-041 @ 2026-05-26 00:00
+- Task picked: T-GL-D1 — Write `docs/POCKETHANDS_GITLAB_OAUTH_RUNBOOK.md`
+- Result: success
+- Tests: pass (echo stub)
+- Lint: pass (echo stub)
+- Sentinel: pass (0 findings, runId w0hn9oi54ei6i2wshwws7qrh)
+- Files changed: docs/POCKETHANDS_GITLAB_OAUTH_RUNBOOK.md, .ralph/tracker.md
+- Notes: 429-line operator runbook mirroring docs/POCKETHANDS_FCM_DEPLOYMENT_RUNBOOK.md. Documents §0.1 deployment shape (separate gitlab_oauth.env + systemd drop-in) instead of literal `~/.openhands/.env` since §0.1 reflects the live state. Includes registration, copy/wire, rebuild, Flutter verify, curl-vs-fcntl unlink, rollback, secret rotation, troubleshooting cheat sheet, v1 limitations.
