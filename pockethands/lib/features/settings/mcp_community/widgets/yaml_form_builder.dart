@@ -118,6 +118,14 @@ class YamlFormBuilder {
 
   static bool _needsQuoting(String value) {
     if (value.trim() != value) return true;
+    // Leading `-` collides with YAML's list-item indicator; quote to
+    // disambiguate flag-style argv entries (e.g. `--port`, `-fsS`).
+    if (value.startsWith('-')) return true;
+    // Strings beginning with a digit (e.g. Docker durations like `30s`
+    // or numeric-prefixed tokens) are quoted defensively so YAML
+    // parsers can't coerce them to numbers or timestamps.
+    final firstCode = value.codeUnitAt(0);
+    if (firstCode >= 0x30 && firstCode <= 0x39) return true;
     const specials = [
       ':',
       '#',

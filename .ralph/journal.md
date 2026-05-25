@@ -46,3 +46,13 @@
 - Files changed: pockethands/test/features/settings/mcp_community/yaml_form_builder_test.dart (1 char: `'` → `r'` to make the test name string raw so `${user_safe_id}` is literal instead of attempted Dart interpolation against an undefined identifier)
 - Commit: pending
 - Notes: Only one issue surfaced (1 error + 1 info, both at line 137). The info `unnecessary_brace_in_string_interps` was an artifact of the same root cause (Dart parsing `${user_safe_id}` as interpolation); the raw-string fix collapsed both.
+
+### iter-004 @ 2026-05-25 17:22
+- Task picked: `flutter test test/features/settings/mcp_community/` passes 100%
+- Result: success
+- Tests: pass (43/43 — was 42/43; one yaml_form_builder test failed before the fix)
+- Lint: pass (`flutter analyze lib/features/settings/mcp_community/ test/features/settings/mcp_community/` → "No issues found!")
+- Sentinel: pass (0 findings, verdict=pass, mode=quick, 7766ms)
+- Files changed: pockethands/lib/features/settings/mcp_community/widgets/yaml_form_builder.dart (added 2 quoting rules in `_needsQuoting`: leading `-` → quote, leading digit → quote)
+- Commit: pending
+- Notes: argv flags (`--port`, `-fsS`) and Docker durations (`30s`, `5s`) now emit as quoted YAML scalars, per the test contract. Scoped change — only the private quoting helper, no API surface change.

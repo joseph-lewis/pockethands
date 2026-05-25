@@ -10,7 +10,7 @@
 - [x] All files under `pockethands/lib/features/settings/mcp_community/` exist
 - [x] All files under `pockethands/test/features/settings/mcp_community/` exist
 - [x] `flutter analyze` is clean (no warnings, no errors) for the new files
-- [ ] `flutter test test/features/settings/mcp_community/` passes 100%
+- [x] `flutter test test/features/settings/mcp_community/` passes 100%
 - [ ] Routes registered in `app.dart`
 - [ ] Entry-point tile added to `mcp_catalog_screen.dart`
 - [ ] No new lints introduced anywhere else in the codebase (run `flutter analyze` over the WHOLE project, compare with the pre-PRD baseline)
