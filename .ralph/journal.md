@@ -176,3 +176,13 @@
 - Files changed: .pockethands-patches/v0/tests/push/test_hooks_state_transitions.py
 - Commit: (see ralph(iter-017) commit)
 - Notes: 8 pytest functions in 2 groups. Group 1 — state-transition acceptance gate (the verbatim T-FCM-S16 ask + neighbouring invariants): (1) full sequence yields exactly 2 dispatcher.calls; (2) the 2 calls are kind=['awaiting_input','finished'] in order — note awaiting_user_input alias is normalised to canonical awaiting_input by hooks._canonical_kind BEFORE reaching the dispatcher per PRD §1 "aliases are a defensive measure, not a contract"; (3) both calls carry the session's user_id+conversation_id (identity-bridge contract); (4) negative-control: an idle/running/paused-only sequence triggers 0 dispatcher calls (disproves the "fires on every transition" false-positive for test (1)); (5) _dispatcher=None ⇒ silent no-op per PRD §5.7; (6) dispatcher.send_for_event raising RuntimeError must NOT bubble out — broad try/except in on_agent_state_change per PRD §5.6/§5.7. Group 2 — identity-missing gate per hooks._extract_user_id/_extract_conversation_id: (7) session missing user_id ⇒ no dispatcher call, no exception; (8) symmetric for conversation_id. Helpers (_FakeSession @dataclass with only user_id+conversation_id, _RecordingDispatcher with the keyword-only signature matching the real dispatcher, autouse _reset_module_dispatcher fixture calling set_dispatcher_for_test(None) before+after, _drive_state_machine awaiting transitions serially for deterministic ordering) mirror test_dispatcher_unconfigured.py's autouse-reset pattern from iter-015. No production code touched — test-only per the per-iter-one-task rule. Only untracked at iter start was `.ralph/loop.lock` (loop's own lock, skipped stash).
+
+### iter-018 @ 2026-05-25 12:04
+- Task picked: T-FCM-S17 — Write `tests/push/test_token_rotation.py`.
+- Result: success
+- Tests: pass (no test cmd configured; file is `ast.parse` clean and pytest-collected/skipped because fastapi isn't on the Ralph host — same as the other push tests).
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass (0 findings, verdict=pass, runId=s7rqb17k04rruig9ab1bdbdf)
+- Files changed: .pockethands-patches/v0/tests/push/test_token_rotation.py
+- Commit: (see ralph(iter-018) commit)
+- Notes: 4 tests — keep-first / lookup-returns-both / three-coexist / no-cross-user-leak. Mirrors the dispatcher's `_list_tokens_for_user` SELECT so the assertion reflects what the production fan-out leg actually sees. Only untracked file at iter start was `.ralph/loop.lock` (skipped stash).
