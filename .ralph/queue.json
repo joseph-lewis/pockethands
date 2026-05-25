@@ -14,8 +14,10 @@
       "id": "q-1779674433-POCKETHANDS_COMMUNITY_MCP_CATALOG",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_COMMUNITY_MCP_CATALOG.md",
       "added_at": "2026-05-25T02:00:33Z",
-      "status": "pending",
-      "init_args": []
+      "status": "completed",
+      "init_args": [],
+      "completed_at": "2026-05-25T06:54:00Z",
+      "completed_by": "ralph/20260525-182141 (iter-010, no-op redo \u2014 work was already shipped in 96638b2)"
     },
     {
       "id": "q-1779679373-POCKETHANDS_COMMUNITY_MCP_CATALOG_FLUTTER_UI",
