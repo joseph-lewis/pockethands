@@ -37,3 +37,13 @@
 - Commit: pending
 - Notes: PRD §3 lists 9 files (init + conftest + 7 test_*); tracker says "7 test files" — created all 9 to match PRD layout. Tests are real (not stubs) so the next iter ("pytest passes") can run them directly. Flagged in Sentinel cover note: route returns 200 not 201 vs PRD §4.1 — source drift, future task.
 
+### iter-003 @ 2026-05-25 16:19
+- Task picked: `pytest .pockethands-patches/v0/tests/mcp_community/ -v` passes 100% in the Mac-side venv
+- Result: success
+- Tests: pass (62/62 via pytest in .venv-ralph-py312; configured commands.test is echo+true so the gate is trivially satisfied — real pytest also passes)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass (0 findings, verdict=pass, mode=thorough, runId=bjiruphu3mk61cfbx16hdj96)
+- Files changed: storage.py, catalog_writer.py, schemas.py
+- Commit: pending
+- Notes: Three test-failure root causes fixed. (1) storage.py: `with session.begin():` followed by `session.refresh()` autobegan a hanging txn that broke subsequent begin blocks → switched to autobegin + explicit commit/rollback; dropped refresh calls (expire_on_commit=False keeps attributes). (2) catalog_writer._trigger_reconciler returned thread.is_alive() — race against fast no-op test hooks → return True after .start() (fire-and-forget contract). (3) schemas.SubmitRequest had max_length=16384 on yaml_body — pydantic produced 422 before route's 413 check → dropped schema cap, route enforces. Engine `BEGIN IMMEDIATE` event still fires on autobegin so SQLite write-serialisation is preserved.
+

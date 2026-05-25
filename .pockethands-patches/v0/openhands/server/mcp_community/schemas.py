@@ -19,7 +19,9 @@ class SubmitRequest(BaseModel):
 
     model_config = ConfigDict(extra='forbid')
 
-    yaml_body: str = Field(min_length=1, max_length=16 * 1024)
+    # No max_length here: the route enforces the 16 KB cap explicitly so
+    # oversized bodies surface as 413, not pydantic's 422.
+    yaml_body: str = Field(min_length=1)
 
 
 class RejectRequest(BaseModel):

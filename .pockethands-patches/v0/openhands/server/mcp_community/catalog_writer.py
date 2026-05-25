@@ -158,7 +158,10 @@ def _trigger_reconciler() -> bool:
 
     thread = threading.Thread(target=_reconciler_hook, daemon=True)
     thread.start()
-    return thread.is_alive()
+    # Returning .is_alive() races with fast hooks (test stubs finish in
+    # microseconds). A successful .start() means the work is dispatched —
+    # that's what "started" means for our caller contract.
+    return True
 
 
 # ─── public entry-point ──────────────────────────────────────────────────────

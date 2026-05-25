@@ -154,10 +154,10 @@ def create_submission(
     new_id = uuid.uuid4().hex
     now = utc_now()
 
-    with session.begin():
-        # The engine-level `begin` event listener issued BEGIN IMMEDIATE on
-        # SQLite, so this SELECT participates in a write-reserved txn — two
-        # concurrent submitters can't both pass the count check.
+    # The engine-level `begin` event listener issues BEGIN IMMEDIATE on
+    # autobegin too — the SELECT below participates in a write-reserved
+    # txn so two concurrent submitters can't both pass the count check.
+    try:
         pending_count = (
             session.execute(
                 select(CommunityMcpSubmission)
@@ -170,6 +170,7 @@ def create_submission(
             .all()
         )
         if len(pending_count) >= max_pending:
+            session.rollback()
             raise PendingLimitExceeded(
                 f'caller has {len(pending_count)} pending submissions '
                 f'(cap: {max_pending})'
@@ -184,9 +185,13 @@ def create_submission(
             submitted_at=now,
         )
         session.add(row)
+        session.commit()
+    except PendingLimitExceeded:
+        raise
+    except Exception:
+        session.rollback()
+        raise
 
-    # Reload outside the txn so the returned snapshot is plain Python.
-    session.refresh(row)
     return _to_row(row)
 
 
@@ -251,19 +256,23 @@ def update_status(
     doesn't exist. Raises `ValueError` on an unknown status."""
     if new_status not in ALL_STATUSES:
         raise ValueError(f'unknown status: {new_status!r}')
-    with session.begin():
+    try:
         row = session.execute(
             select(CommunityMcpSubmission).where(
                 CommunityMcpSubmission.id == submission_id
             )
         ).scalar_one_or_none()
         if row is None:
+            session.rollback()
             return None
         row.status = new_status
         row.reviewer_safe_id = reviewer_safe_id
         row.review_notes = review_notes
         row.reviewed_at = reviewed_at if reviewed_at is not None else utc_now()
-    session.refresh(row)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
     return _to_row(row)
 
 
@@ -279,7 +288,7 @@ def withdraw_submission(
       - `not_found`: id doesn't exist OR doesn't belong to caller
       - `not_pending`: row exists but status != pending (409 in the route)
     """
-    with session.begin():
+    try:
         row = session.execute(
             select(CommunityMcpSubmission).where(
                 CommunityMcpSubmission.id == submission_id,
@@ -287,14 +296,20 @@ def withdraw_submission(
             )
         ).scalar_one_or_none()
         if row is None:
+            session.rollback()
             return None, 'not_found'
         if row.status != STATUS_PENDING:
-            return _to_row(row), 'not_pending'
+            snapshot = _to_row(row)
+            session.rollback()
+            return snapshot, 'not_pending'
         row.status = STATUS_WITHDRAWN
         row.reviewed_at = utc_now()
         # PRD §2.8 — submitter withdrew themselves; no reviewer set.
         row.reviewer_safe_id = None
-    session.refresh(row)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
     return _to_row(row), None
 
 
