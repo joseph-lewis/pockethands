@@ -38,6 +38,11 @@ import 'features/settings/knowledge_health/knowledge_health_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
 import 'features/settings/mcp/mcp_global_screen.dart';
 import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
+import 'features/settings/mcp_community/mcp_community_screen.dart';
+import 'features/settings/mcp_community/screens/admin_review_screen.dart';
+import 'features/settings/mcp_community/screens/admin_submission_detail_screen.dart';
+import 'features/settings/mcp_community/screens/submission_detail_screen.dart';
+import 'features/settings/mcp_community/screens/submit_new_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
 import 'features/settings/rules/rules_project_screen.dart';
 import 'features/settings/server/server_settings_screen.dart';
@@ -217,6 +222,53 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: McpCatalogScreen.routePath,
         name: McpCatalogScreen.routeName,
         builder: (context, state) => const McpCatalogScreen(),
+      ),
+      GoRoute(
+        // Community MCP catalog (PRD §2.4) — tabbed shell hosting
+        // My Submissions / Submit New / (admin-gated) Admin Review.
+        // Reached from the MCP Catalog screen's "Community" tile.
+        path: McpCommunityScreen.routePath,
+        name: McpCommunityScreen.routeName,
+        builder: (context, state) => const McpCommunityScreen(),
+      ),
+      GoRoute(
+        // Deep-link target for the Submit New form (PRD §3.4). The
+        // tabbed shell also embeds this widget; the standalone route
+        // exists so future SnackBar / push-notification flows can
+        // jump directly to the form.
+        path: SubmitNewScreen.routePath,
+        name: SubmitNewScreen.routeName,
+        builder: (context, state) => const SubmitNewScreen(),
+      ),
+      GoRoute(
+        // Per-submission detail view (PRD §3.5). The `:id` path
+        // segment is the server-assigned submission UUID — opaque,
+        // safe as a path segment (no embedded `/`).
+        path: SubmissionDetailScreen.routePath,
+        name: SubmissionDetailScreen.routeName,
+        builder: (context, state) {
+          final id = state.pathParameters['id'] ?? '';
+          return SubmissionDetailScreen(submissionId: id);
+        },
+      ),
+      GoRoute(
+        // Admin-only pending-submissions list (PRD §3.6). Visibility
+        // is gated by the §2.6 admin probe at render time — the
+        // route itself is unguarded so a 403 from the server is the
+        // single source of truth for "not an admin".
+        path: AdminReviewScreen.routePath,
+        name: AdminReviewScreen.routeName,
+        builder: (context, state) => const AdminReviewScreen(),
+      ),
+      GoRoute(
+        // Admin detail view with Approve / Reject actions (PRD §3.8).
+        // Same `:id` convention as the user-facing detail route.
+        path: AdminSubmissionDetailScreen.routePath,
+        name: AdminSubmissionDetailScreen.routeName,
+        builder: (context, state) {
+          final id = state.pathParameters['id'] ?? '';
+          return AdminSubmissionDetailScreen(submissionId: id);
+        },
       ),
       GoRoute(
         // M8 tracker line: "Theme toggle (System / Light / Dark) in

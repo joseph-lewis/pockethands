@@ -17,6 +17,7 @@ class AdminSubmissionDetailScreen extends ConsumerWidget {
     super.key,
   });
 
+  static const String routePath = '/settings/mcp-community/admin/:id';
   static const String routeName = 'mcp-community-admin-detail';
 
   final String submissionId;

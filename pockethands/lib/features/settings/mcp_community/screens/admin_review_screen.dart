@@ -14,6 +14,7 @@ import 'admin_submission_detail_screen.dart';
 class AdminReviewScreen extends ConsumerStatefulWidget {
   const AdminReviewScreen({super.key});
 
+  static const String routePath = '/settings/mcp-community/admin';
   static const String routeName = 'mcp-community-admin';
 
   @override

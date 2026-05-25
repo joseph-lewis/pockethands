@@ -29,6 +29,7 @@ class SubmissionDetailScreen extends ConsumerWidget {
     super.key,
   });
 
+  static const String routePath = '/settings/mcp-community/submissions/:id';
   static const String routeName = 'mcp-community-submission-detail';
 
   final String submissionId;

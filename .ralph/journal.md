@@ -56,3 +56,13 @@
 - Files changed: pockethands/lib/features/settings/mcp_community/widgets/yaml_form_builder.dart (added 2 quoting rules in `_needsQuoting`: leading `-` → quote, leading digit → quote)
 - Commit: pending
 - Notes: argv flags (`--port`, `-fsS`) and Docker durations (`30s`, `5s`) now emit as quoted YAML scalars, per the test contract. Scoped change — only the private quoting helper, no API surface change.
+
+### iter-005 @ 2026-05-25 17:30
+- Task picked: Routes registered in `app.dart`
+- Result: success
+- Tests: skipped (placeholder echo)
+- Lint: skipped (placeholder echo); `flutter analyze` on touched files clean (0 issues)
+- Sentinel: pass (0 findings, verdict=pass, mode=quick)
+- Files changed: pockethands/lib/app.dart, pockethands/lib/features/settings/mcp_community/screens/{admin_review_screen,admin_submission_detail_screen,submission_detail_screen,submit_new_screen}.dart
+- Commit: pending
+- Notes: Added 5 GoRoutes per PRD §2.4 + routePath constants on the 4 screens that lacked them; mirrors existing McpCatalogScreen route pattern.

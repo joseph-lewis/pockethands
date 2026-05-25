@@ -12,6 +12,7 @@ import '../widgets/yaml_preview.dart';
 class SubmitNewScreen extends ConsumerStatefulWidget {
   const SubmitNewScreen({super.key});
 
+  static const String routePath = '/settings/mcp-community/submit';
   static const String routeName = 'mcp-community-submit';
 
   @override
