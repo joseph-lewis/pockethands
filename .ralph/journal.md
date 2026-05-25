@@ -66,3 +66,13 @@
 - Files changed: .pockethands-patches/v0/requirements-dev.txt, .ralph/tracker.md, .ralph/journal.md
 - Commit: see git log
 - Notes: ruff was absent from .venv-ralph (cache at .ruff_cache/0.15.14 existed but no binary). Installed `ruff>=0.6,<0.16` via pip → resolved to 0.15.14. Ran `.venv-ralph/bin/ruff check .pockethands-patches/v0/openhands/server/mcp_community/` → "All checks passed!" with zero findings using ruff's default ruleset. Appended `ruff>=0.6,<0.16` to requirements-dev.txt for reproducibility (matching iter-004's mypy pattern). No source-code edits. Full log: `.ralph/iterations/iter-005/ruff.log`.
+
+### iter-006 @ 2026-05-25 18:40
+- Task picked: `test_isolation.py` passes 100% — every scenario in §6 table is a real assertion
+- Result: success
+- Tests: pass (placeholder cmd + real pytest: 13/13 PASSED in 0.27s on test_isolation.py; plus 3/3 PASSED on the catalog_writer-owned §6 rows 14-16)
+- Lint: pass (placeholder cmd; mypy + ruff already verified clean in iter-004/iter-005)
+- Sentinel: pass (run xvzfzsywagl8tm8l2tes8qli, quick mode, 0 findings, verdict=pass, confidence=1.0)
+- Files changed: .ralph/tracker.md, .ralph/journal.md
+- Commit: see git log
+- Notes: Verification-only iteration — no source files modified. Audited the PRD §6 16-row table row-by-row against the test suite: rows 1-13 own 13 real assertions in test_isolation.py (HTTP-surface via FastAPI TestClient — status codes 200/401/403/404/422/429, JSON body shape, cross-user empty-list invariant); rows 14-16 own 3 real assertions in test_catalog_writer.py (approve-flow direct calls — re-validate-on-approve → 422, mode-0644 write, flock-TOCTOU → 409). The row→test mapping is documented in test_isolation.py's module docstring (lines 11-29) and matches reality. All 16 §6 invariants are covered by real assertions, no placeholders. Full log: `.ralph/iterations/iter-006/test_isolation.log`.
