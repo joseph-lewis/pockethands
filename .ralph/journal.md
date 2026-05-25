@@ -97,3 +97,12 @@
 - Sentinel: pass (0 findings, runId jry47i2fl3nbvc6aqfwnf9ml, security mode, 25s)
 - Files changed: .pockethands-patches/v0/tests/gitlab_oauth/conftest.py, .ralph/tracker.md, .ralph/journal.md
 - Notes: Mirrors tests/push/conftest.py for sys.path + user_auth stub. Fixtures: temp_openhands_home (seeds two `~/.openhands/users/github:NNN/` dirs + sets HOME + OPENHANDS_JWT_SECRET), jwt_secret, jwt_user_a/b (HS256 PyJWT via pytest.importorskip('jwt'), normalises bytes→str), gitlab_oauth_env (the 4 `GITLAB_OAUTH_*` vars), mock_gitlab_http (MockGitLabHTTP wrapping httpx.MockTransport with mutable response/timeout drivers for T-GL-S18 error paths). Smoke-tested locally — round-trips happy/error/timeout paths cleanly.
+
+### iter-012 @ 2026-05-25 20:30
+- Task picked: T-GL-S10 — Write `test_state_cookie.py`
+- Result: success
+- Tests: pass (33/33 pytest tests in 0.04s on Python 3.14.4; echo stub gate also pass)
+- Lint: pass (echo stub)
+- Sentinel: pass (0 findings, runId yh850l2aitx9j95d0o2epbx4, security mode, 69s)
+- Files changed: .pockethands-patches/v0/tests/gitlab_oauth/test_state_cookie.py, .ralph/tracker.md, .ralph/journal.md
+- Notes: 33 pytest functions covering the four PRD §2.4 contracts (round-trip integrity, HMAC tamper-evidence, expiry, secret-binding) + parse-level negatives. Self-contained: no conftest fixtures, stdlib-only deps (pytest + the module under test) so it runs on the host without httpx/fastapi/PyJWT. Time-travel via `monkeypatch.setattr(state_cookie.time, 'time', lambda: N)` keeps the suite sub-second. Exp boundary pinned at `exp == now still valid` because verify uses strict `<` — prevents accidental flip to `<=` collapsing effective TTL to 0. Tampered-payload tests forge BOTH a user_id rewrite (cross-account redirect attack) AND an exp extension (replay-window bypass), both keeping the original HMAC; both rejected. Bool-exp test pins `not isinstance(exp, bool)` guard (Python's True is an int subclass). Forged-cookie test builds payload+HMAC under `b'wrong-secret'` to prove format knowledge alone is insufficient. Local `_b64encode`/`_b64decode` helpers intentionally duplicated rather than imported — if the wire format ever changes, the tamper tests fail loudly.
