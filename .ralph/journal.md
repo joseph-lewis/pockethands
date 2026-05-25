@@ -77,6 +77,16 @@
 - Commit: see git log
 - Notes: Before this iter, the two community `include_router` calls existed at module level (lines 117-118) and `attach_pockethands_routers` was referenced by name from `mcp_community/__init__.py` (line 27) and `README.md` (line 14) but the function itself did not exist. Wrapped the two existing calls (community_user_router, community_admin_router) in a new `attach_pockethands_routers(app: FastAPI) -> None` function and invoke it once at module level immediately after — net runtime wiring is unchanged. Imports stay at module level. Deliberately did NOT also wrap older PocketHands phase routers (Phase E/G/H, Part 2 opt-ins/admin-state) — tracker line only mentions "the two include_router calls" (community v1 PRD §3); refactoring older phases is out of scope per Ralph one-checkbox-per-iter rule. Verified with `python3 -c "import ast; ast.parse(...)"`.
 
+### iter-008 @ 2026-05-25 18:46
+- Task picked: `README.md` exists, has a "How admin reviews submissions" section, a "How submitters use the API" section (curl examples), and a "How to enable open beta" section (set `OH_MCP_COMMUNITY_SUBMITTERS=*`)
+- Result: success
+- Tests: pass (placeholder cmd)
+- Lint: pass (placeholder cmd)
+- Sentinel: pass (run mpcdjwicybtfoamx0g6y11q8, quick mode, 0 findings, verdict=pass, confidence=1.0)
+- Files changed: .ralph/tracker.md, .ralph/journal.md
+- Commit: see git log
+- Notes: Verification-only iteration — README.md was already committed at .pockethands-patches/v0/openhands/server/mcp_community/README.md (commit a82bb27). Confirmed via grep the three required section headers are present: "## How to enable open beta" (line 31, with `OH_MCP_COMMUNITY_SUBMITTERS='*'` example at line 38), "## How submitters use the API" (line 49, with curl examples for POST/GET-list/GET-one/DELETE), and "## How admin reviews submissions" (line 105, with curl examples for list/get/approve/reject). No source-code edits. Sentinel review with empty diff returned pass/0 findings.
+
 ### iter-006 @ 2026-05-25 18:40
 - Task picked: `test_isolation.py` passes 100% — every scenario in §6 table is a real assertion
 - Result: success
