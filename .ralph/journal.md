@@ -87,3 +87,13 @@
 - Files changed: .pockethands-patches/v0/openhands/app_server/app.py
 - Commit: pending
 - Notes: PRD/tracker wording says "inside attach_pockethands_routers" but no such function exists in the overlay — every other PocketHands subsystem (auto_import_router, catalog_router, knowledge_health_router, diagnostics_router, opt_ins_router, admin_state_router) registers via module-level app.include_router(...). Followed that established pattern: imported user_router + admin_router with `community_` aliases (avoid shadowing neighbours), added two app.include_router calls between the opt_ins block and the middleware block. Refactoring all existing PocketHands router calls into a new function would be out of scope. Documented PRD-wording drift for the §10 implementation-notes task (last unchecked) — same pattern as iter-002's 9-vs-7-files note and iter-006's 422-vs-409 status-code note.
+
+### iter-009 @ 2026-05-25 16:51
+- Task picked: `README.md` exists, has a "How admin reviews submissions" section, a "How submitters use the API" section (curl examples), and a "How to enable open beta" section (set `OH_MCP_COMMUNITY_SUBMITTERS=*`)
+- Result: success
+- Tests: pass (configured echo+true; doc-only change — no code touched, no test regression possible)
+- Lint: pass (configured echo+true; markdown-only)
+- Sentinel: pass (0 findings, verdict=pass, mode=quick, runId=qwljsp8q28uz6iq32nkovwpt)
+- Files changed: .pockethands-patches/v0/openhands/server/mcp_community/README.md (new, 157 lines)
+- Commit: pending
+- Notes: All three required sections present. Cross-checked README content against actual code (routes_user.py:42 prefix, routes_admin.py:39 prefix, config.py env names + defaults + MAX_PENDING_PER_USER + MAX_YAML_BYTES, route status codes 201/401/403/409/413/422/429 on submit, 404/409 on withdraw, approve flow per §2.6 + catalog_writer.py). README also documents env-var table, validator rules, and rollback path. Scope kept narrow: only the README. No source code edits.
