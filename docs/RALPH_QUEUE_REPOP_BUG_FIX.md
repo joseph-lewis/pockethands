@@ -225,6 +225,102 @@ have identical shape; backup at
 returned `{ok:true, status:initialized, pid:69718, tracker_total:12}` and the
 loop is now running with branch `ralph/<ts>-e2e-qa-sweep`.
 
+## Follow-up: auto-commit-end-of-iter safety net (2026-05-25 16:30 NZST)
+
+User feedback: "Ralph needs to commit all its changes every iteration." The
+`loop_body.md` prompt already tells the agent "One commit per iter" but that
+is an instruction, not a guarantee. Some agent runs end with uncommitted
+working-tree changes (especially on large multi-file edits where the agent
+runs out of context budget mid-step). Those changes then get stashed at the
+top of the NEXT iter — recoverable, but it pollutes the audit trail and a
+naive observer thinks the iter "did nothing."
+
+**Fix:** added a post-iter sweep in `_loop_inner.sh`'s `RALPH_ITER_OK` branch
+(right after we tick `consecutive_failures=0`). If `git status --porcelain`
+is non-empty after a successful iter, the loop now auto-commits everything
+under `ralph(auto-iter-NNN): sweep uncommitted changes — <task-title>`. The
+agent's own commit (if it made one) is preserved as-is; only leftover files
+get the auto-commit. This is belt-and-suspenders, not a replacement for the
+agent's own commits.
+
+Applied to `~/.cursor/skills/ralph/scripts/_loop_inner.sh` on the Mac and
+synced to `/home/claude/openhands-ralph/bin/_loop_inner.sh` on WSL. Backups
+at `*.bak-autocommit-<unix-ts>` on both hosts.
+
+**Pushes remain manual** — Ralph never pushes to `origin/main`. That was
+confirmed by a grep across all 18 ralph scripts. User explicitly stated
+they handle pushes manually. The auto-commit only commits to the local
+`ralph/<timestamp>-...` branch.
+
+## Follow-up: WSL E2E emulator bootstrap attempt (2026-05-25 16:00-16:30 NZST)
+
+When the WSL Ralph loop for `POCKETHANDS_E2E_QA_SWEEP.md` halted in
+`awaiting_human` with the question
+`Q-20260525T035416Z-iter1-e2e-infra-missing.md`, we tried to bootstrap the
+emulator + ADB bridge autonomously from WSL instead of asking the human.
+
+**What we discovered the agent should have known:**
+
+- Flutter SDK IS installed at `/mnt/c/Flutter/flutter/bin/` (Windows-side,
+  visible to WSL). The agent's `which flutter` was checking Linux paths only.
+- Android SDK exists at `C:\Android\Sdk\` with `adb.exe` + `emulator.exe`.
+- The AVD `Medium_Phone_API_35` is already created at
+  `C:\Users\Administrator\.android\avd\Medium_Phone.avd` (matches the PRD).
+- `passwordless sudo: YES` on WSL — can install anything.
+- PowerShell.exe is invokable from WSL.
+
+**What still blocked autonomous bootstrap:**
+
+- WSL has no `/dev/kvm` → can't run a Linux-side Android emulator with
+  hardware acceleration. Linux-side emulator is out.
+- The Windows-side `emulator.exe -avd Medium_Phone_API_35 -no-window -gpu
+  swiftshader_indirect` invocation from WSL via `nohup setsid emulator.exe`
+  starts the process (visible in `ps -ef` and produces an `emulator.log`)
+  but the log stops at 3 lines (`Android emulator version ...`, `Graphics
+  backend: gfxstream`, `Found systemPath C:\Android\Sdk\system-images\
+  android-35\google_apis_playstore\x86_64\`) and never spawns a child
+  qemu-system process. Most likely cause: Hyper-V hypervisor / HAXM /
+  Windows Hypervisor Platform issue that's invisible from WSL — needs
+  `emulator -verbose` from a Windows desktop session OR enabling
+  `Windows Hypervisor Platform` feature OR installing Intel HAXM. Cannot
+  be diagnosed from WSL alone.
+- WSL auto-spawned an adb daemon at `tcp:5037` on its first `adb devices`
+  call, which prevented the Windows-side `adb.exe -a -P 5037 start-server`
+  from binding (`could not install *smartsocket* listener: cannot bind to
+  0.0.0.0:5037: Only one usage of each socket address`). Fixable by
+  `pkill -f "^adb -L tcp:5037"` before launching Windows-side adb, but
+  irrelevant until the emulator above starts.
+- Quote-escaping across the Mac→SSH→WSL bash→cmd.exe→PowerShell chain is
+  genuinely fragile (5 layers of shell). Workaround: upload scripts via
+  `ssh ... 'cat > /tmp/x.sh' < local_file` and execute by name. Direct
+  `bash -c "..."` invocations mangle reliably.
+
+**Why Ralph's iter-1 was right to halt:** the agent ran a 30-second
+probe, didn't see Flutter on Linux PATH, didn't see ADB devices, didn't
+see a marionette URI file, and the PRD §2.1 said all these MUST be true.
+The agent's failure was in not exploring `/mnt/c/` for Windows-side
+tooling — a fixable PRD-authoring miss + agent timidity. But its broader
+intuition (this can't be done autonomously from where I sit) was
+correct: with the Windows emulator silently failing to spawn its QEMU
+child, no amount of WSL-side cleverness gets us a running Android.
+
+**Next steps for the WSL E2E PRD:**
+
+1. The human runs `emulator -avd Medium_Phone_API_35 -verbose` from the
+   Windows desktop (or via RDP), pastes the failure point to chat.
+2. Likely fix: enable `Windows Hypervisor Platform` Windows feature OR
+   install Android Emulator Hypervisor Driver. After that the emulator
+   spawns its qemu-system child and the rest works.
+3. Once boot completes, restart the WSL Ralph loop with
+   `bash ~/.cursor/skills/ralph/scripts/ralph_run.sh --project-root
+   /home/claude/openhands-ralph/projects/openhandapp/workspace --unlimited`
+   (or via the supervisor `op:start`). The auto-commit and other fixes
+   are already in place.
+
+**Cleanup done:** all bootstrap attempts (`bootstrap_emu.sh`,
+`bootstrap_v2.sh`, `adb_fix.sh`, `adb_fix2.sh`) cleaned up on WSL. No
+orphan adb/emulator/cmd/powershell processes left. Ports free.
+
 ## Lineage / Related Docs
 
 - `pockethands/docs/FCM_FIREBASE_SETUP.md` — client-side FCM (May 22 + May 24 reconstruction)
