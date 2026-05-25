@@ -1,349 +1,1032 @@
-# PocketHands — Optional GitLab Linking Plan
+# PocketHands — Commercial Launch Setup (Accounts + Billing + Landing Page)
 
-> **Status:** Draft for Ralph (queued 2026-05-25).
-> **Scope:** Add optional GitLab account linking to PocketHands so a signed-in user (currently only GitHub OAuth) can ALSO link a GitLab account and see GitLab projects alongside their GitHub repos when starting a new conversation. The reverse direction (GitLab-as-primary, GitHub-as-link) is included — the two providers are symmetric — but GitHub remains the only **primary login** for v1 (see §1.4).
-> **Out of scope:**
->   - Bitbucket / Forgejo / Azure DevOps (defer — leave provider abstraction extensible but ship GitHub + GitLab only).
->   - Self-hosted GitLab (`gitlab.<company>.com`) — `gitlab.com` only for v1; add a `POCKETHANDS_GITLAB_BASE_URL` env var stub so v2 can flip it on without a schema migration.
->   - GitLab webhooks / MCP catalog entries for GitLab — separate PRD.
->   - Changing the JWT `sub` shape. `sub` stays `github:<numeric-id>` for users who logged in via GitHub. GitLab is an *attached* identity, not a primary identity.
->   - Backfilling GitLab tokens for existing users (they re-link via the new Settings → Linked Providers screen on next app open).
-> **Working directory for all patches:** `.pockethands-patches/v0/` on the Mac repo (per AGENTS.md rule 1 — NEVER edit live `/openhands/...` Python on Mac. New endpoints and services land as overlay patches that the WSL rebuild flow applies.)
-> **Test directory:** `.pockethands-patches/v0/tests/gitlab_oauth/` (new) — pytest unit tests live next to the patches, get copied into the OpenHands container during the rebuild flow, and run as part of CI there.
-> **Flutter test directory:** `pockethands/test/features/settings/linked_providers/` + `pockethands/test/features/projects/` (additions only — do not break existing tests).
-
----
-
-## §0 — What "done" looks like
-
-When this PRD is fully merged + the WSL rebuild has been run + the GitLab OAuth app has been registered in `gitlab.com` (the human will do that, see §6 below):
-
-1. A user who is already signed in via GitHub OAuth can open **Settings → Linked Providers** in the Flutter app, tap "Link GitLab account", complete the GitLab OAuth flow in an in-app browser, and return to PocketHands with their GitLab token stored server-side under their existing `github:<id>` user namespace.
-2. After linking, the "Start new conversation" repo picker shows **both** GitHub and GitLab repositories, each clearly badged with its provider (`github` / `gitlab`).
-3. Selecting a GitLab repo and starting a conversation results in the agent operating against the GitLab repo correctly (clone, push, branch, MR) — relying on the upstream OpenHands `GitLabService` that's already in the codebase and which only needs a token in `provider_tokens.json` to function.
-4. The same Settings → Linked Providers screen lets the user **unlink** GitLab, which deletes the token from disk and removes GitLab repos from the picker on next refresh.
-5. The flow is symmetric: a future GitLab-primary login (not in v1 scope) would link GitHub the same way. For v1 the Settings screen also offers "Link another GitHub account" as a no-op stub (existing planned feature from AI2_OPENHANDS_FLUTTER_APP_BUILD_PLAN.md:653 — out of scope here, **do not implement**, but the screen layout must not preclude it).
-
-This PRD does NOT require Ralph to have GitLab credentials. The implementation must be testable with mocked HTTP responses; the actual `client_id` / `client_secret` for `gitlab.com` is dropped onto the WSL host by Joseph in §6.
-
-### §0.1 — Credentials are ALREADY wired up on WSL (2026-05-25, pre-Ralph)
-
-Joseph has registered the GitLab OAuth application + provided the credentials. They are NOT in this repo (per AGENTS.md rule 2). Their on-host location is documented here so Ralph knows the env-loading path it must target:
-
-| Where | Path | Notes |
-|---|---|---|
-| Mac (source of truth) | `~/.config/openhandapp/gitlab_oauth.env` (chmod 600) | Mirrors the existing `wsl_password` pattern. Not in any git repo. Re-pushable via `scp` if WSL is rebuilt. |
-| WSL host | `/home/claude/.openhands/gitlab_oauth.env` (chmod 600, owner `claude:claude`) | Loaded by the systemd unit (see drop-in below). |
-| systemd drop-in | `/etc/systemd/system/openhands-app.service.d/gitlab-oauth.conf` | Single directive: `[Service]\nEnvironmentFile=/home/claude/.openhands/gitlab_oauth.env`. `daemon-reload` already run; env vars will be loaded on next `systemctl restart openhands-app` (which the rebuild flow does anyway). |
-| GitLab application | `gitlab.com/-/user_settings/applications` (under Joseph's account) | Redirect URI: `https://oh.jeltechsolutions.com/auth/gitlab/link/callback`. Scopes: `read_user read_api read_repository write_repository`. Application ID is non-sensitive (it's effectively public — see Joseph's pasted value). Secret is sensitive. |
-
-**Ralph implication:** the `gitlab_oauth_config.py` module (T-GL-S3) reads the same four env-var names this file uses — `GITLAB_OAUTH_CLIENT_ID`, `GITLAB_OAUTH_CLIENT_SECRET`, `GITLAB_OAUTH_REDIRECT_URI`, `POCKETHANDS_GITLAB_BASE_URL`. When the OpenHands container starts after the rebuild, those vars will be in the systemd-injected environment. Ralph should NOT hardcode them, NOT commit them, NOT log them. Ralph SHOULD assert (in `test_gitlab_oauth_config.py`, T-GL-S13) that the module fails clean (`is_configured() == False`) when they are missing — to keep the unit-test environment portable.
-
-**Operator unblock (§6) is therefore partially complete:** §6 steps 1 + 2 are done. After Ralph signals "done", Joseph only needs to run the rebuild flow (§6 step 3) and verify via the Flutter app (§6 steps 4-5).
-
-### §0.2 — Confirmed upstream provider-tokens path (resolves the AGENTS.md vs AI2 PRD discrepancy)
-
-Pre-Ralph reconnaissance on the live WSL host (2026-05-25) confirmed: the actual per-user state directory is **`~/.openhands/users/<user_id>/`**, NOT `~/.openhands-state/users/...` as the AI2 PRD §3.6 documented. Two real user dirs exist today: `~/.openhands/users/github:42229769/` and `~/.openhands/users/github:224364721/`. AGENTS.md was correct; the AI2 PRD was stale at the path level.
-
-The PRD's §1.1 and §2.3 references to `~/.openhands-state/users/<user_id>/provider_tokens.json` are therefore corrected to **`~/.openhands/users/<user_id>/provider_tokens.json`**. Ralph: use this path. The T-GL-S1 recon task is now answered — Ralph still must verify the JSON SHAPE inside the file matches what upstream `openhands/integrations/utils.py` expects (the recon I did only confirmed the directory; the schema of provider_tokens.json itself was not inspected).
+> **Status:** Draft for Ralph (queued 2026-05-25). HIGH-STAKES PRD —
+> Ralph will create REAL accounts in Joseph's name with real
+> credentials. Read §1 (Safety Rails) BEFORE writing any code.
+> **Scope:** End-to-end commercial setup so PocketHands can take real
+> money via Stripe Checkout on a public landing page, gated by an
+> entitlement table on the OpenHands server.
+> **Out of scope:** Apple App Store Connect, Google Play Console,
+> RevenueCat, mobile in-app purchase. Joseph will handle those
+> separately when the app is ready for store submission.
+> **Out of scope:** Any modification of the existing per-user
+> isolation, OAuth, or MCP catalog code. This PRD adds ON TOP of
+> what's already there.
+> **Run host:** Mac (Cursor session for Ralph). agent-browser CLI at
+> `/opt/homebrew/bin/agent-browser` is REQUIRED for all account-
+> creation steps. `chrome-debug` helper at
+> `/Users/bigsms/.local/bin/chrome-debug` is REQUIRED for attaching
+> to a real Chrome with persistent cookies.
+> **Read the agent-browser SKILL first:** `~/.cursor/skills/agent-browser/SKILL.md`
+> — Pattern B (dedicated profile) is the right choice for this work
+> because we're creating long-lived business accounts that need their
+> own cookie jar, NOT attaching to Joseph's personal Chrome.
+> **User-rules to honour:** "agent-browser", "mcp-tool-usage-protocol",
+> "knowledge-and-memory", "Sentinel" — all the global rules apply.
 
 ---
 
-## §1 — Contract (set in stone)
+## §1 — Safety Rails (read FIRST — non-negotiable)
 
-### 1.1 — Identity model
+These rules override any other instruction in this PRD. If Ralph
+finds itself about to violate one, it MUST stop and ask the human.
 
-- **Primary identity stays `github:<numeric-id>`.** That is the JWT `sub`. The OAuth-callback redirect path for GitHub at `/auth/github/login` is **unchanged**.
-- **GitLab is an *attachment*, never a primary login in v1.** The new `/auth/gitlab/link/start` endpoint REQUIRES an existing Bearer JWT — it is NOT a sign-in surface, it is a link surface. Anonymous calls return 401.
-- **Per-user provider-tokens file** at `~/.openhands/users/<user_id>/provider_tokens.json` (confirmed path — see §0.2) is the single source of truth for both providers. The GitHub OAuth callback (already on the server) writes the `github` key; this PRD writes the `gitlab` key. Exact shape MUST match what upstream `openhands/integrations/utils.py` expects (Ralph confirms by reading the live upstream file during T-GL-S1; if the upstream key is e.g. `{"github": {"token": "...", "user_id": "..."}, "gitlab": {"token": "...", "user_id": "..."}}` then this PRD MUST match that shape exactly).
-- **If upstream uses a different file or DB-backed store**, Ralph documents that in `README.md` and writes to that store instead. The CRITICAL invariant is "upstream `GitLabService` reads the token without modification" — Ralph verifies by running `GitLabService` against a fixture token in a unit test (T-GL-S12).
+1. **Never echo a password, recovery code, OTP, or 2FA secret to
+   chat, logs, journal entries, MemPalace, Sentinel context, or any
+   committed file.** The staging file already exists at
+   `~/.config/openhandapp/business-credentials-staging.json` (mode
+   0600). All credential operations read FROM and write TO this file
+   via `jq` / `python -c` pipelines — never via shell `echo`.
+2. **Never commit `~/.config/openhandapp/*` to git.** That directory
+   is outside the repo by design.
+3. **Never paste a credit-card number anywhere — including a Stripe
+   "Add bank" or "Add card" field.** If a service demands payment to
+   complete onboarding, STOP and surface that to the human as a
+   blocker. Joseph will complete payment-method linking manually.
+4. **Never enable two-factor SMS on any business account.** Use
+   TOTP (authenticator app codes) only. Joseph will scan QR codes
+   manually when prompted — Ralph never sees the TOTP secret. For
+   v1 we accept the security trade-off that the account is protected
+   by password + recovery codes only; Joseph adds TOTP himself.
+5. **All Chrome work uses a DEDICATED PROFILE at
+   `~/.agent-browser-profiles/pockethands-business/`.** Do NOT
+   attach to Joseph's personal Chrome (which would leak his
+   identity / existing sessions into the new business accounts).
+   Pattern B from the agent-browser skill.
+6. **Always use `--allowed-domains` on browser sessions** to scope
+   what the agent can navigate to. The list per phase is in §3+.
+7. **If a CAPTCHA / phone-verification / "are you human?" prompt
+   appears, STOP and ask the human.** Don't try to defeat it. These
+   are designed to catch bots and we are one.
+8. **Don't move money.** All Stripe work is on test-mode keys + the
+   account dashboard until Joseph manually flips to live mode. The
+   PRD ends with the account READY to take live payments, not
+   actively taking them.
+9. **Don't sign up to any service this PRD doesn't list.** If a
+   prompt asks "Connect with Slack? Discord? Notion?" — decline,
+   close the dialog, move on. Scope creep here is dangerous.
+10. **Sentinel reviews after every account creation** — not just
+    at the end. Sentinel reads the diff + the credentials file's
+    redacted summary + the agent-browser session log, and can flag
+    "this looks like you fell for a phishing page" / "this account
+    creation didn't actually succeed" before the next step depends
+    on it. See `Sentinel` user-rule for the protocol.
 
-### 1.2 — API contract (new endpoints)
+---
 
-| Method | Path | Auth | Purpose |
+## §2 — What "done" looks like
+
+When this PRD finishes cleanly, Joseph will have:
+
+1. A new Gmail account `pockethands.app@gmail.com` (or `.io` / `.dev`
+   fallback if `.app` is taken — see §3.1) used for ALL business
+   correspondence.
+2. A real Stripe account in **test mode** (live-mode pending
+   Joseph's bank verification — Ralph leaves it test-mode for safety
+   per Safety Rail #8), with one Product called "PocketHands Pro"
+   and two Prices: $12/month and $120/year.
+3. A new GitHub organisation `pockethands` (owned by the business
+   Gmail), used to host the public landing-page repo.
+4. A public landing page at `https://pockethands.app` (or fallback
+   domain), deployed via Cloudflare Pages from the new GitHub org's
+   `pockethands/landing` repo. Page content: hero, pricing, FAQ,
+   "Sign up" button → Stripe Checkout.
+5. A Cloudflare account that owns the domain `pockethands.app`,
+   with DNS pointing at Cloudflare Pages.
+6. A `legal/` folder in the landing repo containing draft Privacy
+   Policy and Terms of Service (templated, with placeholders for
+   Joseph to fill in his legal jurisdiction).
+7. An "entitlements" table on the OpenHands server
+   (`/data/openhands/entitlements.db`) and three new server
+   endpoints:
+   - `POST /api/v1/billing/stripe-webhook` — receives Stripe
+     `checkout.session.completed` events, sets the user's
+     entitlement
+   - `GET /api/users/me/entitlements` — user reads their own
+     entitlements
+   - `POST /api/v1/admin/entitlements/{user_safe_id}` — admin
+     manually grants/revokes entitlements (for support requests)
+8. A wiring layer that turns the `community_submit` entitlement
+   into membership of `OH_MCP_COMMUNITY_SUBMITTERS` automatically
+   (replacing the env-var allowlist gate from the sibling Community
+   MCP PRD).
+9. A populated credentials file at
+   `~/.config/openhandapp/business-credentials.json` (mode 0600)
+   with every account's email, password reference, recovery codes,
+   API keys (test mode), and creation timestamps.
+10. A `pockethands/docs/COMMERCIAL_LAUNCH_RUNBOOK.md` written by
+    Ralph that explains how Joseph completes the manual steps that
+    remain (bank linking on Stripe, TOTP scan-in on all accounts,
+    flipping Stripe to live mode, App Store stuff later).
+
+---
+
+## §3 — Phase A — Google account creation (PRECEDES all other phases)
+
+Every other account in this PRD uses the business Gmail as its
+recovery email + sign-up address, so this MUST go first.
+
+### 3.1 — Pick the local-part
+
+Try `pockethands.app@gmail.com` first. Gmail rejects dots and ignores
+them, so `pockethandsapp@gmail.com` is the same address — Ralph
+should pick whichever Gmail accepts during signup. If both forms are
+unavailable, fall back to:
+- `pockethands.io@gmail.com`
+- `pockethands.dev@gmail.com`
+- `getpockethands@gmail.com`
+- `try.pockethands@gmail.com`
+
+Whichever succeeds gets written to
+`business-credentials-staging.json` under `accounts_created.google.email`.
+
+### 3.2 — Browser strategy
+
+Pattern B from agent-browser skill — dedicated profile.
+
+```bash
+PROFILE=~/.agent-browser-profiles/pockethands-business
+mkdir -p "$PROFILE"
+# Headed first run so Ralph can see CAPTCHAs if they appear:
+agent-browser --profile "$PROFILE" --headed \
+  --allowed-domains "accounts.google.com,*.google.com,*.gstatic.com,*.googleusercontent.com" \
+  open https://accounts.google.com/signup
+```
+
+### 3.3 — Form values
+
+Read the pre-generated password from staging:
+```bash
+GMAIL_PW=$(jq -r '.passwords_pregenerated.google_account' ~/.config/openhandapp/business-credentials-staging.json)
+# DO NOT echo $GMAIL_PW anywhere. Pipe it directly via `agent-browser fill`.
+```
+
+| Field | Value |
+|---|---|
+| First name | PocketHands |
+| Last name | App |
+| Birthday | 1990-01-01 (a real adult DOB; doesn't matter beyond passing the age check) |
+| Gender | Prefer not to say |
+| Username | (per §3.1) |
+| Password | (from staging) |
+| Recovery email | `joseph.evan.lewis@gmail.com` (Joseph's existing personal Gmail) |
+| Recovery phone | SKIP if possible — Google often allows. If MANDATORY, STOP and ask Joseph to provide a phone number for SMS verification (he must enter it himself; Ralph never sees it). |
+
+### 3.4 — On success
+
+1. Capture the recovery codes Google shows once (a 10-digit grid).
+2. Write them to staging via `jq --arg ...` — never `echo`.
+3. Take a final screenshot, save to
+   `pockethands/docs/launch-evidence/gmail-account-created.png`.
+4. Sign out cleanly (so the next phase starts with a clean cookie
+   jar — Stripe should see itself being created by "PocketHands App"
+   not by a logged-in `pockethands.app@gmail.com`).
+5. Update staging: `.accounts_created.google = {email, created_at,
+   recovery_email, has_recovery_codes: true}` (NOT the password —
+   that stays in `passwords_pregenerated`).
+
+### 3.5 — Sentinel checkpoint
+
+After §3.4, call `sentinel_review` with `taskPrompt: "Created Google
+account for PocketHands business"`, `agentSummary` listing exactly
+what was done, and the agent-browser session log. Sentinel will flag
+e.g. "you didn't actually complete the signup, you stopped at the
+phone-verification screen" — that's a real failure mode this catches.
+
+---
+
+## §4 — Phase B — Cloudflare account + domain registration
+
+We do Cloudflare BEFORE Stripe because Stripe's account onboarding
+asks for a business website URL — better to have the domain owned
+already.
+
+### 4.1 — Create Cloudflare account
+
+Pattern B again. New browser session (don't share cookies with the
+Google signup — separation of identity is the whole point).
+
+```bash
+agent-browser --profile ~/.agent-browser-profiles/pockethands-business \
+  --headed \
+  --allowed-domains "cloudflare.com,*.cloudflare.com,dash.cloudflare.com" \
+  open https://dash.cloudflare.com/sign-up
+```
+
+| Field | Value |
+|---|---|
+| Email | (the new business Gmail from §3) |
+| Password | (from staging `.passwords_pregenerated.cloudflare_account`) |
+
+Cloudflare sends a verification email — Ralph opens the business
+Gmail in another tab (`agent-browser ... open https://mail.google.com`),
+finds the verification link, clicks it. Tab management:
+- Tab 1: Cloudflare signup
+- Tab 2: Gmail (logged into business account)
+
+### 4.2 — Register the domain
+
+Inside Cloudflare → "Register Domain" → search `pockethands.app`.
+
+**Cost gate:** `.app` domains are ~$12/year via Cloudflare
+Registrar (no markup). If `pockethands.app` is taken, fall back to:
+- `pockethands.io` (~$32/year)
+- `pockethands.dev` (~$12/year)
+- `pockethandsapp.com` (~$10/year)
+
+Pick the cheapest available `.app` / `.dev` first. Avoid `.com`
+unless `pockethands*.com` is the only option.
+
+**Payment:** Cloudflare requires a credit card on file BEFORE
+registration. Per Safety Rail #3, Ralph DOES NOT enter card details.
+Action: STOP at the payment prompt, capture a screenshot, write to
+`pockethands/docs/launch-evidence/cloudflare-needs-payment.png`, and
+surface in the loop's tracker as `human-needed: Cloudflare payment
+method`. Continue with Phase C (Stripe) in parallel — that doesn't
+need the domain yet.
+
+When Joseph adds the card manually, he comments in the chat or in a
+file at `~/.config/openhandapp/cloudflare-card-added.flag` (any
+content). The next loop iter detects the flag, resumes registration.
+
+### 4.3 — On success
+
+- Update staging: `.accounts_created.cloudflare = {email, domain,
+  registered_at, account_id}`
+- Take screenshot → `pockethands/docs/launch-evidence/cloudflare-domain-registered.png`
+- Move to §5
+
+### 4.4 — Sentinel checkpoint
+
+Same pattern as §3.5. Sentinel will catch e.g. "you registered the
+domain to Joseph's personal email by mistake" or "the registration
+isn't actually complete, it's pending DNS propagation".
+
+---
+
+## §5 — Phase C — Stripe account creation
+
+### 5.1 — Sign up
+
+```bash
+agent-browser --profile ~/.agent-browser-profiles/pockethands-business \
+  --headed \
+  --allowed-domains "stripe.com,*.stripe.com,dashboard.stripe.com" \
+  open https://dashboard.stripe.com/register
+```
+
+| Field | Value |
+|---|---|
+| Email | (business Gmail from §3) |
+| Full name | PocketHands App / Joseph Lewis (real name required by Stripe AML rules) |
+| Password | (from staging `.passwords_pregenerated.stripe_account`) |
+| Country | New Zealand (per Joseph's location — confirmed in AGENTS.md context: Tailscale + WSL setup) |
+
+Stripe sends a verification email — same Gmail-tab trick as §4.1.
+
+### 5.2 — Business onboarding
+
+Stripe asks for business details. Use:
+
+| Field | Value |
+|---|---|
+| Business type | Individual / Sole trader (Joseph can convert to a company later) |
+| Business website | `https://pockethands.app` (or fallback from §4.2). If Cloudflare blocked on payment, use `https://github.com/pockethands` as a placeholder. |
+| Product description | "Mobile-first AI coding assistant that lets developers run agentic coding sessions from their phone via a self-hosted OpenHands backend. Subscription-based access to community MCP tooling submissions." |
+| Industry | Software / SaaS |
+| Statement descriptor | `POCKETHANDS` (12 chars max, this is what appears on bank statements) |
+
+**Bank account linking — STOP HERE per Safety Rail #3.** Ralph
+saves the onboarding state and exits to test-mode dashboard. The
+test-mode API keys ARE usable without bank linking.
+
+### 5.3 — Capture test-mode API keys
+
+Navigate to Developers → API Keys → test mode.
+
+| Key | Where to write it |
+|---|---|
+| Publishable key (`pk_test_...`) | `business-credentials-staging.json` → `.accounts_created.stripe.test_publishable_key` |
+| Secret key (`sk_test_...`) | Same file → `.accounts_created.stripe.test_secret_key` |
+
+These are read once and copied via `agent-browser eval` (NOT printed
+to chat). The "Reveal" button in the dashboard shows them — capture
+via DOM read.
+
+### 5.4 — Create the Product + Prices
+
+Navigate to Products → "Add product" (still in test mode).
+
+| Field | Value |
+|---|---|
+| Name | PocketHands Pro |
+| Description | "Submit custom MCPs to the community catalog. Priority support. Increased compute caps." |
+| Pricing model | Recurring |
+| Price 1 | $12.00 USD / month |
+| Price 2 | $120.00 USD / year (= 2 months free) |
+
+Capture the resulting `price_xxx` IDs into staging under
+`.accounts_created.stripe.prices = {monthly, yearly}`.
+
+### 5.5 — Set up the webhook endpoint
+
+Navigate to Developers → Webhooks → "Add endpoint".
+
+| Field | Value |
+|---|---|
+| Endpoint URL | `https://oh.jeltechsolutions.com/api/v1/billing/stripe-webhook` |
+| Events to send | `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_failed` |
+| API version | Latest |
+
+Capture the **signing secret** (`whsec_...`) into staging under
+`.accounts_created.stripe.test_webhook_secret`. This is the
+single most security-sensitive value in this PRD — without it the
+server cannot verify webhook authenticity. Write it via `jq --arg`,
+not `echo`.
+
+### 5.6 — Sentinel checkpoint
+
+Same pattern. Sentinel will catch e.g. "the webhook is pointing at
+prod URL but you saved a test-mode signing secret" — a real failure
+mode.
+
+---
+
+## §6 — Phase D — GitHub organisation
+
+### 6.1 — Why a new org
+
+So `pockethands/landing` repo isn't tangled with Joseph's personal
+account, doesn't show his other repos, and can have separate access
+controls when collaborators join later.
+
+### 6.2 — Create the org
+
+```bash
+agent-browser --profile ~/.agent-browser-profiles/pockethands-business \
+  --headed \
+  --allowed-domains "github.com,*.github.com,*.githubusercontent.com" \
+  open https://github.com/account/organizations/new
+```
+
+Wait — GitHub requires you to be signed in as a user before creating
+an org. So FIRST create a user account `pockethands-app` (or similar)
+using the business Gmail + `passwords_pregenerated.github_org_account`,
+THEN create the org `pockethands` owned by that user.
+
+User account values:
+
+| Field | Value |
+|---|---|
+| Username | `pockethands-app` (fallback: `pockethandsapp`, `pockethands-team`) |
+| Email | (business Gmail from §3) |
+| Password | (from staging) |
+
+After email-verification round-trip (same Gmail-tab trick), create
+the org:
+
+| Field | Value |
+|---|---|
+| Org name | `pockethands` |
+| Contact email | (business Gmail) |
+| Plan | Free |
+
+### 6.3 — Create the landing repo
+
+Inside the new org → New repository → name `landing` → public →
+add a `.gitignore` for "Node" → MIT licence → create.
+
+Capture the clone URL into staging under
+`.accounts_created.github_org.landing_repo_url`.
+
+### 6.4 — Generate a deploy token
+
+For Cloudflare Pages to pull this repo: create a fine-grained PAT
+scoped to `pockethands/landing` with read-only contents access.
+
+Capture into staging under
+`.accounts_created.github_org.cloudflare_pages_pat` (mode 0600 still
+guards it). Token expires in 90 days — note this in the runbook.
+
+### 6.5 — Sentinel checkpoint
+
+Same pattern.
+
+---
+
+## §7 — Phase E — Landing page (code only, no browser work)
+
+This phase is pure code — Ralph's comfort zone. NO agent-browser
+needed.
+
+### 7.1 — Tech choice
+
+**Astro** + **Tailwind CSS** + **Stripe Checkout** (no React, no
+Next.js — keep it static + fast). Cloudflare Pages builds Astro
+natively. Rationale: landing pages don't need React; Astro ships
+zero JS by default; Cloudflare's free tier handles 100k requests/day
+which is plenty for a v1 launch.
+
+### 7.2 — File layout
+
+Clone the new `pockethands/landing` repo to a local working dir
+(NOT inside the OpenHandApp repo — separate concern). Use
+`/Users/bigsms/src/Projects/pockethands-landing/`.
+
+```
+pockethands-landing/
+  astro.config.mjs
+  package.json
+  tailwind.config.mjs
+  src/
+    pages/
+      index.astro              # Hero, pricing, FAQ
+      privacy.astro            # Privacy policy
+      terms.astro              # Terms of service
+      success.astro            # Stripe success redirect
+      cancelled.astro          # Stripe cancel redirect
+    components/
+      Hero.astro
+      Pricing.astro
+      Faq.astro
+      Footer.astro
+    layouts/
+      Base.astro
+    styles/
+      global.css
+  public/
+    favicon.svg
+    og-image.png               # 1200x630 for social previews
+  legal/
+    privacy-policy-template.md # source markdown for the policy
+    terms-of-service-template.md
+  functions/                   # Cloudflare Pages Functions (serverless)
+    api/
+      create-checkout-session.ts  # POST → returns Stripe Checkout URL
+  README.md
+  .github/workflows/
+    deploy.yml                 # Auto-deploy to Cloudflare Pages on push to main
+```
+
+### 7.3 — Page content briefs
+
+Ralph writes the actual copy following this brief (don't quote the
+brief verbatim — write fresh marketing copy):
+
+**Hero** (above-the-fold):
+- Headline: "Code from anywhere. Your phone is now your IDE."
+- Subhead: "PocketHands is a mobile-first AI coding assistant. Run real agentic coding sessions from your phone, watch, or any device — your private server does the heavy lifting."
+- CTA: "Start Free" → scrolls to pricing
+- Secondary CTA: "View on GitHub" → `https://github.com/pockethands/landing` (or the future public OpenHandApp repo)
+- Visual: a placeholder (Joseph will replace) — for now, a phone-shaped SVG with a code-editor mock inside
+
+**Pricing** (three cards):
+
+| Card | Price | Tagline | Features (5 bullets each) |
 |---|---|---|---|
-| `GET` | `/auth/gitlab/link/start?redirect=<oh://...>` | Bearer JWT (existing GitHub-minted JWT) | 302 to `https://gitlab.com/oauth/authorize?...` with a signed `state` cookie that embeds the user_id from the JWT + a CSRF nonce. The `redirect` query param is preserved through to the callback. |
-| `GET` | `/auth/gitlab/link/callback?code=&state=` | NO Bearer (browser-redirect — auth comes from the signed `state` cookie) | Exchanges `code` for an access token, verifies `state` cookie signature + extracts user_id from state, calls `GET https://gitlab.com/api/v4/user`, writes `provider_tokens.json[<user_id>].gitlab = {token, user_id, username, host:"gitlab.com"}`, then 302 to the `redirect` URL with `?provider=gitlab&link=ok`. Failure → 302 to redirect with `?provider=gitlab&link=failed&reason=<short_code>`. |
-| `DELETE` | `/api/v1/auth/linked-providers/gitlab` | Bearer JWT | Deletes the `gitlab` key from the user's provider_tokens.json. 204 on success, 404 if no link existed (idempotent — returning 204 either way is also acceptable; pick one and document). |
-| `GET` | `/api/v1/auth/linked-providers` | Bearer JWT | Returns `{providers: [{kind: "github", username: "...", linked_at: "..."}, {kind: "gitlab", username: "...", linked_at: "..."}]}`. The GitHub entry is derived from the JWT itself (no need to read provider_tokens to know GitHub is linked — the JWT proves it). The GitLab entry is read from provider_tokens.json. NEVER returns the actual tokens. |
+| Free | $0 | "For trying it out" | BYO LLM key, 1 project, browse community MCPs, GitHub OAuth, basic support |
+| Pro ⭐ | $12 / mo or $120 / yr | "For working devs" | Everything in Free + submit community MCPs + priority queue + 10 concurrent MCPs + email support |
+| Power | "Contact us" | "For teams + power users" | Pro + private MCPs + self-host bundle + team workspace + SSO (coming) |
 
-### 1.3 — Repo-picker contract
+The Pro card has a "Subscribe" button → POSTs to
+`/api/create-checkout-session` (Cloudflare Pages Function) which
+calls Stripe's API to create a Checkout Session and returns its URL,
+then `window.location` redirects.
 
-The existing endpoint `GET /api/v1/git/repositories/search?provider=gitlab&query=<q>` is **already implemented upstream** via `ProviderType.GITLAB` dispatch in OpenHands' `GitLabService`. This PRD does NOT add or modify that endpoint. It only ensures the access token is in place so the existing endpoint works.
+The Free card has a "Get started" button → links to a "How to
+self-host or sign in" doc page (placeholder for now).
 
+The Power card has a "Contact us" button → `mailto:hello@pockethands.app`
+(set up via Cloudflare Email Routing in §8.3).
 
-### 1.4 — Flutter contract
+**FAQ** (six entries minimum):
+- "How is this different from Cursor / Copilot?"
+- "Do I pay for AI tokens too?" → "No. You bring your own Claude / OpenAI API key — we don't take a cut on LLM usage."
+- "Where does my code run?"
+- "Can I host this myself?"
+- "Is there a free plan?"
+- "What happens if I cancel?"
 
-- **`Repository.gitProvider`** (already exists, `String` default `'github'`) MUST be set correctly per repo by the server response. For GitLab repos the value is `'gitlab'`. The Flutter UI MUST render a small provider badge per row.
-- **`StartConversationRequest.gitProvider`** (already exists, defaults to `'github'`) MUST be set to `repo.gitProvider` at the call site when the user starts a conversation. This is a single-line fix at `pockethands/lib/features/projects/project_detail_screen.dart` (or wherever `StartConversationRequest` is constructed — Ralph greps).
-- **`GitRepositoriesService.search`** MUST accept an optional `provider` parameter (default `null` → server defaults to GitHub, preserving today's behaviour). When the new picker tab is "All" the service issues two parallel requests (one per linked provider) and merges. When a single provider is selected, only that provider is queried.
+**Footer**:
+- Links: Privacy, Terms, GitHub, Contact
+- Copyright: © 2026 PocketHands
 
-### 1.5 — Failure mode contract
+### 7.4 — Stripe Checkout function
 
-- **GitLab OAuth env vars unset** → `/auth/gitlab/link/start` returns **503** with `{"error": "gitlab_oauth_not_configured"}`. The Flutter Linked-Providers screen surfaces this as "GitLab linking is not enabled on this server. Ask your admin."
-- **Token expired / revoked** → upstream `GitLabService` will already return 401 on its next API call. The Flutter app catches the 401 on `git/repositories/search?provider=gitlab` and shows a banner "GitLab link expired — tap to re-link". Ralph does NOT need to implement proactive token refresh in v1 (GitLab access tokens default to 2-hour lifetime but the OAuth response also returns a `refresh_token` — Ralph stores it but the refresh DANCE is deferred to a future PRD; document this in `README.md` under "Known limitations").
-- **User has no GitLab account at all** → linking still works (GitLab will offer to create one). Out of our control. Not a failure mode for us.
+`functions/api/create-checkout-session.ts`:
+
+```typescript
+// Cloudflare Pages Function — POST /api/create-checkout-session
+// Body: { priceId: 'price_xxx' }   (one of the two prices from §5.4)
+// Returns: { url: 'https://checkout.stripe.com/...' }
+export const onRequestPost: PagesFunction<{ STRIPE_SECRET_KEY: string }> = async ({ request, env }) => {
+  const { priceId } = await request.json();
+  const ALLOWED_PRICES = new Set([
+    env.STRIPE_PRICE_PRO_MONTHLY,
+    env.STRIPE_PRICE_PRO_YEARLY,
+  ]);
+  if (!ALLOWED_PRICES.has(priceId)) {
+    return new Response('Invalid priceId', { status: 400 });
+  }
+
+  const params = new URLSearchParams({
+    'mode': 'subscription',
+    'line_items[0][price]': priceId,
+    'line_items[0][quantity]': '1',
+    'success_url': 'https://pockethands.app/success?session_id={CHECKOUT_SESSION_ID}',
+    'cancel_url': 'https://pockethands.app/cancelled',
+    'client_reference_id': '{{user_github_id}}',  // filled by the front-end if signed-in
+    'allow_promotion_codes': 'true',
+  });
+
+  const r = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${env.STRIPE_SECRET_KEY}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: params,
+  });
+  if (!r.ok) return new Response('Stripe error', { status: 502 });
+  const j: any = await r.json();
+  return Response.json({ url: j.url });
+};
+```
+
+Three env vars to set on Cloudflare Pages (encrypted at rest):
+- `STRIPE_SECRET_KEY` — test mode for now
+- `STRIPE_PRICE_PRO_MONTHLY` — from §5.4
+- `STRIPE_PRICE_PRO_YEARLY` — from §5.4
+
+### 7.5 — Legal docs (TEMPLATE — Joseph fills in jurisdiction)
+
+`legal/privacy-policy-template.md`:
+- Standard SaaS privacy policy template (Ralph writes a 1500-word
+  policy from scratch covering: data collected, how it's used, third
+  parties (Stripe, Cloudflare, GitHub, Anthropic/OpenAI for LLM
+  calls), retention, deletion rights, contact email,
+  GDPR/CCPA carve-outs)
+- Placeholders: `{{COMPANY_LEGAL_NAME}}`, `{{COMPANY_ADDRESS}}`,
+  `{{EFFECTIVE_DATE}}`, `{{JURISDICTION}}`
+
+`legal/terms-of-service-template.md`:
+- Standard SaaS ToS template (~2000 words): acceptable use, payment
+  terms, termination, IP, warranty disclaimer, limitation of
+  liability, governing law, dispute resolution
+- Same placeholders
+
+**Both files include a banner at the top:** "DRAFT — review with a
+lawyer before publishing. The {{...}} placeholders MUST be filled
+before launch."
+
+The PRD does NOT require these to be publicly visible at launch.
+Joseph reviews + fills placeholders + publishes them later.
+
+### 7.6 — Deploy to Cloudflare Pages
+
+Once the repo has the above files committed + pushed:
+1. Cloudflare dashboard → Pages → "Create application" → "Connect
+   to Git" → install Cloudflare's GitHub App on the `pockethands`
+   org → select `landing` repo.
+2. Build settings: Astro framework preset (Cloudflare auto-detects).
+3. Environment variables: set the three from §7.4 in the Pages
+   dashboard.
+4. Production branch: `main`.
+5. First deploy completes → temporary URL `pockethands.pages.dev`.
+
+### 7.7 — Custom domain
+
+If Cloudflare domain registration is unblocked (Joseph added the
+card per §4.2):
+- Pages → Custom domains → add `pockethands.app`
+- Cloudflare auto-configures DNS (since the domain is on Cloudflare)
+- Pages auto-issues a TLS cert (Universal SSL)
+- Site live at `https://pockethands.app` within ~5 minutes
+
+If Cloudflare is still blocked: skip custom domain, site live at
+`pockethands.pages.dev` for now. Joseph swaps when domain is ready.
+
+### 7.8 — Sentinel checkpoint
+
+Sentinel reviews the whole landing-page repo as one unit. Critical
+things to catch: hard-coded secrets in committed files (there
+shouldn't be any — all secrets come from Pages env vars), CSP
+weaknesses, mobile-viewport issues in the Astro layout, dead links
+in the footer.
 
 ---
 
-## §2 — Architecture (must read before implementing)
+## §8 — Phase F — Email routing
 
-### 2.1 — New backend modules
+### 8.1 — Why
 
-```
-.pockethands-patches/v0/openhands/server/auth/
-  gitlab_oauth.py            # FastAPI router: /auth/gitlab/link/start, /auth/gitlab/link/callback
-  linked_providers.py        # FastAPI router: GET /api/v1/auth/linked-providers, DELETE /api/v1/auth/linked-providers/gitlab
-  provider_token_store.py    # Tiny wrapper around provider_tokens.json read/write with file-locking (fcntl). Used by both routers.
-  gitlab_oauth_config.py     # Reads GITLAB_OAUTH_CLIENT_ID / SECRET / BASE_URL env vars. Validates on startup.
-  state_cookie.py            # HMAC-signed state cookie for CSRF + user-id propagation through the OAuth redirect dance.
-```
+The business needs `hello@pockethands.app`, `support@pockethands.app`,
+`billing@pockethands.app`. Real Workspace costs $7/user/mo and is
+overkill for v1. Cloudflare Email Routing is FREE and forwards to
+the business Gmail.
 
-### 2.2 — OAuth link-flow state machine
+### 8.2 — Set up routing
 
-1. Flutter taps "Link GitLab" → opens `<server>/auth/gitlab/link/start?redirect=oh://auth/linked&jwt=<JWT>` in `flutter_web_auth_2`.
-   - **Note:** the JWT is passed as a **query param** (NOT as `Authorization: Bearer`) because the browser redirect dance can't carry headers. The server's `link/start` endpoint accepts the JWT either via Authorization header (preferred) OR via `?jwt=` query (fallback) — the latter is ONLY accepted on `/auth/gitlab/link/start` and is validated identically. The `?jwt=` value is consumed once and dropped from the redirect URL before the 302 to GitLab.
-2. Server validates JWT → mints a signed state cookie `state.v1.<base64(user_id|nonce|exp)>.<hmac>` with 10-minute TTL, signed with `OPENHANDS_JWT_SECRET` (re-use, no new secret).
-3. Server 302s to `https://gitlab.com/oauth/authorize?client_id=...&redirect_uri=<server>/auth/gitlab/link/callback&response_type=code&scope=read_user+read_api+read_repository+write_repository&state=<state>`. Scope justification — `read_user` (identity), `read_api` (general queries), `read_repository`+`write_repository` (clone & push for the agent). NO `api` (full write) — the agent doesn't need to delete projects.
-4. GitLab redirects back to `/auth/gitlab/link/callback?code=...&state=...`.
-5. Server verifies state cookie HMAC + expiry, extracts user_id.
-6. Server `POST https://gitlab.com/oauth/token` with `code`, `client_id`, `client_secret`, `redirect_uri`, `grant_type=authorization_code`. Receives `{access_token, refresh_token, expires_in, ...}`.
-7. Server `GET https://gitlab.com/api/v4/user` with the access token. Receives `{id, username, email, ...}`.
-8. Server writes provider_tokens.json[<user_id>].gitlab = `{"token": access_token, "refresh_token": refresh_token, "user_id": str(id), "username": username, "host": "gitlab.com", "linked_at": <iso8601>}`. File-lock during write.
-9. Server 302s to the saved `redirect` URL with `?provider=gitlab&link=ok&username=<gitlab_username>`. The Flutter callback parser closes the in-app browser and shows a success toast.
+Inside Cloudflare → Email → Email Routing → Enable.
 
-### 2.3 — Per-user isolation (per AGENTS.md rule 3 — non-negotiable)
+Verify the domain (MX records auto-added by Cloudflare). Then add
+routes:
 
-The new endpoints must:
-- Read `user_id` from the JWT `sub` claim ONLY (for endpoints that take a Bearer) or from the signed state cookie (for the OAuth callback). NEVER from a body / query field that the client controls.
-- Refuse to read / write any user's provider_tokens.json other than the authenticated user's. Path must be constructed server-side as `~/.openhands/users/<user_id_from_jwt>/provider_tokens.json` (see §0.2) — NEVER from client input.
-- The DELETE endpoint MUST only delete the calling user's `gitlab` key. Re-read the file under the lock, delete the key, re-serialise, write back. NEVER replace the whole file (which would clobber the `github` key).
+| Custom address | Forwards to |
+|---|---|
+| `hello@pockethands.app` | (business Gmail from §3) |
+| `support@pockethands.app` | (business Gmail) |
+| `billing@pockethands.app` | (business Gmail) |
+| `*@pockethands.app` (catch-all) | (business Gmail) |
 
-A T-A1-style audit test exists at `test_linked_providers_isolation.py` that asserts: with two JWTs A and B, A cannot read B's linked-providers list, A cannot unlink B's GitLab, A's state-cookie cannot be replayed against user B's session.
+Cloudflare sends a verification email to the destination — Ralph
+clicks the confirm link via the Gmail tab.
 
-### 2.4 — State-cookie design (CSRF + user binding)
+### 8.3 — Test
 
-The `state` parameter must:
-1. Be unguessable (HMAC-SHA256 over `user_id|nonce|exp` using `OPENHANDS_JWT_SECRET`).
-2. Bind the GitLab-callback to the *exact* user_id that initiated the link. A user-A request to `link/start` that gets intercepted and replayed by user-B MUST be rejected at the callback because the HMAC won't verify under user-B's JWT (which the callback doesn't even see — it only sees the state cookie itself, which it verifies independently).
-3. Expire in 10 minutes. Replayed state cookies past expiry are rejected.
-4. Be carried as a Set-Cookie on the `link/start` 302 response (Path=/auth/gitlab, HttpOnly, Secure, SameSite=Lax — Lax not Strict because the redirect from gitlab.com is cross-site) AND as the OAuth `state` query param. The callback verifies that the cookie and the query param match exactly (defence-in-depth).
+Send a test email from a different account (use Joseph's personal
+Gmail via `agent-browser ... open https://mail.google.com`) to
+`hello@pockethands.app`. Confirm it arrives in the business Gmail.
+Screenshot proof to `pockethands/docs/launch-evidence/email-routing-works.png`.
 
+### 8.4 — If §4.2 blocked
 
-### 2.5 — GitLab OAuth credentials
-
-The server reads:
-- `GITLAB_OAUTH_CLIENT_ID` — registered at https://gitlab.com/-/user_settings/applications by Joseph.
-- `GITLAB_OAUTH_CLIENT_SECRET` — same.
-- `GITLAB_OAUTH_REDIRECT_URI` — full URL to `/auth/gitlab/link/callback`, e.g. `https://oh.jeltechsolutions.com/auth/gitlab/link/callback`. Must match the value Joseph registered in the GitLab application settings EXACTLY.
-- `POCKETHANDS_GITLAB_BASE_URL` — defaults to `https://gitlab.com`. Stub for future self-hosted support. NOT used in v1 logic except as the base for the `/oauth/authorize`, `/oauth/token`, and `/api/v4/user` URLs.
-
-**If any of these are unset, the server must boot normally.** `gitlab_oauth_config.py` exposes `is_configured() -> bool` and the router's two endpoints return **503** with a clear JSON error if `is_configured() == False`. The Flutter app shows "GitLab linking not available on this server" in Settings when 503 is returned. This is the same degrade-gracefully pattern as the FCM PRD (§2.4 of the FCM plan).
-
-### 2.6 — Flutter architecture
-
-```
-pockethands/lib/features/settings/linked_providers/
-  linked_providers_screen.dart       # The new Settings screen at /settings/linked-providers
-  linked_providers_controller.dart   # Riverpod AsyncNotifier — loads {github, gitlab?} state from server
-  linked_providers_service.dart      # GET /api/v1/auth/linked-providers + DELETE /api/v1/auth/linked-providers/gitlab
-  gitlab_link_service.dart           # Wraps the flutter_web_auth_2 dance for GitLab linking (mirrors github_oauth_service.dart but for the LINK flow, not sign-in)
-```
-
-The existing `pockethands/lib/features/settings/server/server_settings_screen.dart` gains a "Linked Providers" tile (with the chevron-right + subtitle "1 linked" / "2 linked") that pushes the new screen.
-
-The router (`pockethands/lib/app.dart` — Ralph confirms the actual file location) gains a `/settings/linked-providers` route.
-
-The repo picker (`pockethands/lib/features/projects/project_list_screen.dart` + `git_repositories_service.dart`) is widened to support multi-provider listing per §1.4. A provider filter chip row above the search box is the simplest UX: `[All] [GitHub] [GitLab]`. Tapping "All" issues two parallel queries and merges with provider badges per row.
-
-### 2.7 — Existing-code touchpoints (read-only references, do NOT duplicate)
-
-- `pockethands/lib/features/projects/repository.dart` — `Repository.gitProvider` field already exists, default `'github'`. NO CHANGES needed — just READ it correctly when rendering badges.
-- `pockethands/lib/features/projects/git_repositories_service.dart:63` — hardcoded `'provider': 'github'`. CHANGE to accept an optional provider parameter (default null → omit the param so server falls back to today's behaviour for callers that don't pass it).
-- `pockethands/lib/features/conversations/new_chat/new_app_conversation_service.dart:74-121` — `StartConversationRequest.gitProvider` field already exists. NO CHANGES to the type. The CALLER must pass `repo.gitProvider` instead of relying on the default. Ralph greps for `StartConversationRequest(` to find all construction sites.
-- `pockethands/lib/core/auth/github_oauth_service.dart` — DO NOT MODIFY. The GitHub sign-in flow stays as-is. The new `gitlab_link_service.dart` is a sibling, not a replacement.
-- `pockethands/lib/core/auth/account_store.dart` — DO NOT MODIFY. GitLab is not a separate Account; it's an attachment on the existing GitHub-rooted Account. The `Account` value type stays single-provider.
+If the domain registration is still blocked on Joseph's card, skip
+this phase. Surface as `human-needed` and continue. Email routing
+is non-blocking for the Stripe + landing-page deploy on
+`pockethands.pages.dev`.
 
 ---
 
-## §3 — File layout (final state Ralph must produce)
+## §9 — Phase G — OpenHands server entitlements (CODE)
 
-```
-.pockethands-patches/v0/
-  openhands/server/auth/
-    gitlab_oauth.py              # FastAPI router — link/start, link/callback
-    linked_providers.py          # FastAPI router — GET list, DELETE gitlab
-    provider_token_store.py      # Read/write provider_tokens.json with fcntl file-locking
-    gitlab_oauth_config.py       # Env-var reader + is_configured()
-    state_cookie.py              # HMAC-signed state cookie mint/verify
-    README.md                    # 40-line operator-facing doc
-  openhands/server/app.py.patch  # OR (if a patch already exists for FCM) — APPEND a new fenced block. See §3.1.
-  tool/apply_gitlab_oauth_overlay.py  # Idempotent applier (mirrors apply_push_overlay.py)
-  requirements-dev.txt           # Patch — bump httpx if needed (likely already there post-FCM)
-  tests/gitlab_oauth/
-    __init__.py
-    conftest.py                          # Shared fixtures: temp HOME, mocked httpx, two test JWTs A+B
-    test_state_cookie.py                 # Mint/verify, expiry, tampered HMAC rejected
-    test_provider_token_store.py         # Read/write/delete-key, file-lock contention, never-clobber-github-key
-    test_gitlab_oauth_config.py          # is_configured() true/false, missing vars surface clearly
-    test_link_start_requires_jwt.py      # No JWT → 401. JWT as Authorization → 302. JWT as ?jwt= → 302.
-    test_link_start_redirects_to_gitlab.py  # Asserts Location header points at gitlab.com/oauth/authorize with right scopes
-    test_link_callback_happy_path.py     # Mock token-exchange + /user. Asserts token written to right user's file.
-    test_link_callback_state_mismatch.py # State cookie != state query → 400. Tampered HMAC → 400.
-    test_link_callback_state_expired.py  # 11-minute-old state → 400.
-    test_link_callback_user_id_binding.py  # State cookie minted for user A cannot link tokens onto user B's file.
-    test_link_callback_token_exchange_fails.py  # GitLab returns 400 on token exchange → callback 302s to redirect with link=failed.
-    test_linked_providers_get.py         # Returns {github} always, adds {gitlab} only if token file has it.
-    test_linked_providers_delete.py      # Deletes gitlab key, preserves github key, idempotent.
-    test_linked_providers_isolation.py   # T-A1-style: A cannot read/delete B's linked providers.
-    test_unconfigured_returns_503.py     # Both endpoints 503 when env vars unset.
-    test_upstream_gitlab_service_reads_token.py  # The acceptance gate — feed the written file to upstream GitLabService and assert no schema mismatch.
+This is the server-side wiring that turns "Stripe says they paid"
+into "the user can submit community MCPs". Pure Python work in
+`.pockethands-patches/v0/` — agent-browser not needed.
 
-pockethands/lib/features/settings/linked_providers/
-  linked_providers_screen.dart
-  linked_providers_controller.dart
-  linked_providers_service.dart
-  gitlab_link_service.dart
+### 9.1 — New SQLite table
 
-pockethands/test/features/settings/linked_providers/
-  linked_providers_controller_test.dart
-  linked_providers_service_test.dart
-  gitlab_link_service_test.dart
+Path: `/data/openhands/billing/entitlements.db` (parent dir 0700).
 
-pockethands/test/features/projects/
-  git_repositories_service_multi_provider_test.dart    # NEW — extends existing tests
-  project_list_screen_provider_filter_test.dart        # NEW — widget test for the [All][GitHub][GitLab] chip row
-
-pockethands/lib/features/projects/git_repositories_service.dart   # MODIFIED — provider param
-pockethands/lib/features/projects/project_list_screen.dart        # MODIFIED — provider chip row + badges
-pockethands/lib/features/conversations/new_chat/new_app_conversation_service.dart  # NO CHANGE (already supports gitProvider on the request)
-pockethands/lib/features/projects/project_detail_screen.dart      # MODIFIED — pass repo.gitProvider into StartConversationRequest
-pockethands/lib/features/settings/server/server_settings_screen.dart  # MODIFIED — add Linked Providers tile
-pockethands/lib/app.dart                                          # MODIFIED — register /settings/linked-providers route
+```python
+# .pockethands-patches/v0/openhands/server/billing/models.py
+class UserEntitlement(Base):
+    __tablename__ = 'user_entitlements'
+    user_safe_id     = Column(String, nullable=False, index=True)
+    entitlement      = Column(String, nullable=False)        # e.g. 'community_submit', 'pro_tier'
+    granted_at       = Column(DateTime(timezone=True), nullable=False)
+    expires_at       = Column(DateTime(timezone=True), nullable=True)
+    source           = Column(String, nullable=False)        # 'stripe' | 'admin' | 'beta'
+    stripe_subscription_id = Column(String, nullable=True)
+    stripe_customer_id     = Column(String, nullable=True)
+    last_updated_at  = Column(DateTime(timezone=True), nullable=False)
+    PrimaryKeyConstraint('user_safe_id', 'entitlement')
 ```
 
-### 3.1 — How the app.py patch is layered
+Migrations: alembic 011 creates the table. Idempotent — if the table
+already exists, no-op.
 
-If `.pockethands-patches/v0/openhands/server/app.py.patch` ALREADY EXISTS (from the FCM work), Ralph APPENDS a new fenced block:
+### 9.2 — New endpoints
 
-```diff
-+# ──────────────────────────────────────────────────────────────────────────────
-+# POCKETHANDS_GITLAB_OAUTH_PATCH_V1 — begin
-+# Added by T-GL-S21. Idempotency marker: do NOT remove the begin/end fences;
-+# tool/apply_gitlab_oauth_overlay.py greps for them to detect re-apply.
-+# ──────────────────────────────────────────────────────────────────────────────
-+from openhands.server.auth.gitlab_oauth import gitlab_oauth_router as _ph_gl_oauth_router
-+from openhands.server.auth.linked_providers import linked_providers_router as _ph_gl_lp_router
-+app.include_router(_ph_gl_oauth_router)
-+app.include_router(_ph_gl_lp_router)
-+# POCKETHANDS_GITLAB_OAUTH_PATCH_V1 — end
+```
+.pockethands-patches/v0/openhands/server/billing/
+  __init__.py
+  models.py
+  schemas.py
+  storage.py          # CRUD on UserEntitlement
+  stripe_webhook.py   # POST /api/v1/billing/stripe-webhook
+  routes_user.py      # GET /api/users/me/entitlements
+  routes_admin.py     # POST /api/v1/admin/entitlements/{user_safe_id} grant/revoke
+  config.py           # env: STRIPE_WEBHOOK_SECRET, STRIPE_SECRET_KEY
+  README.md
 ```
 
-If the patch file does NOT yet exist, Ralph creates it. Both branches must be idempotent — applier checks for `POCKETHANDS_GITLAB_OAUTH_PATCH_V1` marker and short-circuits if found.
+### 9.3 — Webhook handler
 
+`POST /api/v1/billing/stripe-webhook`:
+1. Read raw body + `Stripe-Signature` header.
+2. Verify signature against `STRIPE_WEBHOOK_SECRET` (use `stripe`
+   library's `stripe.Webhook.construct_event` — add `stripe>=8.0.0`
+   to the OpenHands container's requirements via a tiny `pyproject`
+   overlay).
+3. Branch on event type:
+   - `checkout.session.completed` → look up Stripe Customer's
+     metadata for `user_safe_id` (which the landing page passes via
+     `client_reference_id` from §7.4), grant `community_submit`
+     entitlement with `expires_at = subscription.current_period_end`.
+   - `customer.subscription.updated` → refresh `expires_at`.
+   - `customer.subscription.deleted` → set `expires_at = now()`
+     (entitlement effectively revoked).
+   - `invoice.payment_failed` → log only (Stripe handles retry +
+     dunning emails).
+4. Return 200 quickly (under 5s). Stripe retries on non-2xx.
+
+The handler MUST be idempotent — Stripe occasionally re-delivers
+events. Use the event's `id` as a dedup key in a small in-memory
+LRU + a 1-hour expiry.
+
+### 9.4 — Replace the env-var gate
+
+In the sibling Community MCP PRD (`POCKETHANDS_COMMUNITY_MCP_CATALOG.md`)
+§2.4, the submitter gate is an env var `OH_MCP_COMMUNITY_SUBMITTERS`.
+
+This PRD REPLACES that gate with a database lookup:
+
+```python
+# .pockethands-patches/v0/openhands/server/mcp_community/config.py
+# Replace _is_submitter_allowed(user_safe_id) with:
+def is_submitter_allowed(user_safe_id: str) -> bool:
+    from openhands.server.billing.storage import has_entitlement
+    return has_entitlement(user_safe_id, 'community_submit')
+```
+
+The env var is now a FALLBACK only (set
+`OH_MCP_COMMUNITY_SUBMITTERS_FALLBACK=joseph-lewis,iworkr` to grant
+those users regardless of DB state — useful for the founders + early
+testers). Document the precedence in the README.
+
+### 9.5 — User-facing endpoint
+
+`GET /api/users/me/entitlements` returns:
+```json
+{
+  "entitlements": [
+    {
+      "name": "community_submit",
+      "granted_at": "...",
+      "expires_at": "...",
+      "source": "stripe"
+    }
+  ]
+}
+```
+
+So the Flutter app (future PRD) can show the user's subscription
+status.
+
+### 9.6 — Admin endpoint
+
+`POST /api/v1/admin/entitlements/{user_safe_id}`:
+- Body: `{entitlement: 'community_submit', action: 'grant'|'revoke', expires_at?: ISO8601, reason: string}`
+- Admin allowlist same as existing `OH_ADMIN_USER_SAFE_IDS`
+- Audit-logs every change to journal.
+
+Used for: support cases ("I paid but my account didn't unlock"),
+comping early users, revoking abusive accounts.
+
+### 9.7 — Tests
+
+`.pockethands-patches/v0/tests/billing/`:
+- `test_stripe_webhook.py` — signature verification (good + bad
+  signatures), event dispatch, idempotency
+- `test_entitlements_storage.py` — CRUD, expiry semantics
+- `test_routes_user.py` — per-user isolation (A cannot see B's
+  entitlements)
+- `test_routes_admin.py` — admin allowlist enforcement
+- `test_community_integration.py` — `is_submitter_allowed` reads
+  from DB; flipping a row flips the gate
+
+NO real Stripe API calls in tests — `stripe` library is mocked.
+
+### 9.8 — Sentinel checkpoint
+
+Sentinel sees ALL of these files in one review. Critical things to
+catch: signature verification bypass, missing `with_loader_criteria`
+user_id filtering (T-A2 pattern), webhook handler that does work
+synchronously and times out Stripe's 5s budget.
 
 ---
 
-## §4 — Trackable tasks (buildable in order)
+## §10 — Phase H — Final credentials consolidation
 
-These tasks are buildable from scratch — each one creates files OR modifies a clearly-named existing file. They are independently testable. Ralph picks them top-to-bottom.
+### 10.1 — Final credentials file
 
-### Server overlay (T-GL-S<N>)
+Move from staging to final:
 
-- [ ] **T-GL-S1** — Recon. Per §0.2 the **directory** is confirmed to be `~/.openhands/users/<user_id>/`. Ralph still must read the upstream OpenHands `openhands/integrations/utils.py` (or wherever the provider-token store is read on the *running* WSL server — Ralph uses the host-diagnostics MCP `journalctl_tail` + `docker_logs` if needed) to confirm the JSON SCHEMA inside `provider_tokens.json`. Document the discovered shape in `.pockethands-patches/v0/openhands/server/auth/README.md`. **Do NOT proceed past this task until the schema is confirmed** — guessing the wrong shape silently breaks the upstream `GitLabService` integration.
-- [ ] **T-GL-S2** — Create `.pockethands-patches/v0/openhands/server/auth/` directory if not present (already exists from `permissions.py`). Add `__init__.py` if missing.
-- [ ] **T-GL-S3** — Write `gitlab_oauth_config.py`. Reads `GITLAB_OAUTH_CLIENT_ID`, `GITLAB_OAUTH_CLIENT_SECRET`, `GITLAB_OAUTH_REDIRECT_URI`, `POCKETHANDS_GITLAB_BASE_URL` (default `https://gitlab.com`). Exposes `is_configured() -> bool`, `client_id()`, `client_secret()`, `redirect_uri()`, `base_url()`, `authorize_url()`, `token_url()`, `userinfo_url()`. Validates env vars are non-empty strings (no whitespace-only).
-- [ ] **T-GL-S4** — Write `state_cookie.py`. Functions: `mint(user_id: str, ttl_seconds: int = 600) -> str` returns the base64url-encoded `<payload>.<hmac>` string. `verify(token: str) -> str` returns user_id or raises `StateCookieInvalid`. Uses `OPENHANDS_JWT_SECRET` from env (same secret the GitHub OAuth callback signs JWTs with — no new secret introduced). Unit tested.
-- [ ] **T-GL-S5** — Write `provider_token_store.py`. Functions: `read(user_id) -> dict`, `set_provider_token(user_id, provider, payload: dict) -> None`, `delete_provider_token(user_id, provider) -> bool`. All use `fcntl.flock(LOCK_EX)` while open. Path constructed server-side ONLY from a sanitised `user_id` (regex `^[a-z]+:[0-9]+$`; reject any other shape). Never-clobber-other-keys invariant is encoded as a test in T-GL-S11.
-- [ ] **T-GL-S6** — Write `gitlab_oauth.py` router. Two endpoints (`/auth/gitlab/link/start`, `/auth/gitlab/link/callback`) per §1.2 + §2.2. Uses `httpx.AsyncClient` for the token-exchange + /user calls. Times out at 10s per call. Logs the link attempt (user_id, success/fail, gitlab username on success) but NEVER logs the access_token or client_secret.
-- [ ] **T-GL-S7** — Write `linked_providers.py` router. Two endpoints (`GET /api/v1/auth/linked-providers`, `DELETE /api/v1/auth/linked-providers/gitlab`) per §1.2. JWT-auth-gated via the same dep the existing routers use (Ralph greps for `Depends(get_current_user)` or equivalent in `permissions.py` / upstream).
-- [ ] **T-GL-S8** — Write `README.md` in `.pockethands-patches/v0/openhands/server/auth/`. Operator-facing 40-line doc: (a) the four env vars + where Joseph registers the GitLab OAuth app, (b) how to test the link flow with curl + a real JWT, (c) how to unlink, (d) known limitations (no refresh-token dance in v1; 2-hour token expiry → user re-links).
-- [ ] **T-GL-S9** — Write `tests/gitlab_oauth/conftest.py`. Shared fixtures: `temp_openhands_home` (creates a temp HOME with `<tmp>/.openhands/users/github:111/` + `<tmp>/.openhands/users/github:222/`, sets `HOME` env var for the test), `jwt_user_a`, `jwt_user_b` (two valid JWTs minted via the same secret used by the live server, with different `sub` claims), `mock_gitlab_http` (`httpx.MockTransport` returning canned `/oauth/token` + `/api/v4/user` responses).
-- [ ] **T-GL-S10** — Write `test_state_cookie.py`. Cases: mint+verify round-trips. Tampered HMAC → raises. Expired cookie → raises. Wrong-secret verification → raises.
-- [ ] **T-GL-S11** — Write `test_provider_token_store.py`. Cases: write `gitlab` key — read it back. Write `gitlab`, then write `github` separately — both keys present (never-clobber). Delete `gitlab` — `github` survives. Concurrent writes (two threads via `fcntl`) — last-write-wins, no corruption. user_id `../../../etc/passwd` → rejected by regex. user_id `github:abc` → rejected.
-- [ ] **T-GL-S12** — Write `test_upstream_gitlab_service_reads_token.py`. The acceptance gate. Imports `from openhands.integrations.gitlab.gitlab_service import GitLabService`, constructs one with `external_auth_token=` reading from a fixture provider_tokens.json that this PRD wrote. Mocks the gitlab.com HTTP layer. Asserts `GitLabService` makes a request with the right `PRIVATE-TOKEN` / `Authorization: Bearer` header. **If this test can't pass, the PRD's token shape is wrong — STOP and re-do T-GL-S1.**
-- [ ] **T-GL-S13** — Write `test_gitlab_oauth_config.py`. Cases: all env vars set → `is_configured() == True`. Missing CLIENT_ID → False. Whitespace-only CLIENT_SECRET → False. `base_url()` default → `https://gitlab.com`.
-- [ ] **T-GL-S14** — Write `test_link_start_requires_jwt.py`. No JWT → 401. Invalid JWT → 401. Valid JWT via `Authorization: Bearer` → 302. Valid JWT via `?jwt=` query → 302. Valid JWT via BOTH (header wins) → 302 + header value used. **`?jwt=` query is NOT accepted on any OTHER endpoint — assert that the linked-providers DELETE rejects `?jwt=` and requires Authorization header.**
-- [ ] **T-GL-S15** — Write `test_link_start_redirects_to_gitlab.py`. Assert Location header parses to `https://gitlab.com/oauth/authorize`, query contains `client_id`, `redirect_uri`, `response_type=code`, `scope=read_user+read_api+read_repository+write_repository`, `state=...`. Assert `Set-Cookie` header carries the state cookie with `HttpOnly; Secure; SameSite=Lax`.
-- [ ] **T-GL-S16** — Write `test_link_callback_happy_path.py`. Mock the token-exchange + /user responses. Call callback with valid state cookie + matching state query. Assert provider_tokens.json[user_a].gitlab = `{token, refresh_token, user_id, username, host, linked_at}` exactly. Assert 302 to `oh://auth/linked?provider=gitlab&link=ok&username=<u>`.
-- [ ] **T-GL-S17** — Write `test_link_callback_state_mismatch.py` + `test_link_callback_state_expired.py` + `test_link_callback_user_id_binding.py` (three separate test functions in one file or three files — Ralph's choice). The user-id-binding test mints a state cookie via user A, then has the callback fire while the file under user B is set up — assert user A's tokens get written (because state cookie is the authority), NOT user B's. Conversely, a tampered state with user B encoded in the cookie but signed under user A's HMAC fails verification because the HMAC includes user_id.
-- [ ] **T-GL-S18** — Write `test_link_callback_token_exchange_fails.py`. GitLab `/oauth/token` returns 400 → callback 302s to redirect URL with `?provider=gitlab&link=failed&reason=token_exchange`. /user 401 → `reason=userinfo`. Network timeout → `reason=network`.
-- [ ] **T-GL-S19** — Write `test_linked_providers_get.py` + `test_linked_providers_delete.py`. GET with JWT for user A returns `[{kind: github, username: <login from jwt>}]` when no gitlab token, adds `{kind: gitlab, username: <stored>}` when present. DELETE removes gitlab key; second DELETE is idempotent (204 either way). Github key never touched.
-- [ ] **T-GL-S20** — Write `test_linked_providers_isolation.py`. T-A1-style audit. User A has gitlab linked. User B has gitlab linked. With JWT_A: GET returns only A's gitlab. DELETE /api/v1/auth/linked-providers/gitlab only removes A's. Cannot replay A's state cookie against B's callback (HMAC mismatch). Cannot construct a state cookie naming user B by signing with user A's session (HMAC uses server secret, not user secret — but assert the user_id in the verified cookie is what the callback uses, not anything client-controlled).
-- [ ] **T-GL-S21** — Write `test_unconfigured_returns_503.py`. Unset all GITLAB_OAUTH_* env vars. `/auth/gitlab/link/start` → 503 `{"error":"gitlab_oauth_not_configured"}`. `/auth/gitlab/link/callback` → 503. `/api/v1/auth/linked-providers` GET → 200 with only github (not 503 — listing must always work even if linking is disabled). DELETE → 503 (no point letting unlink go through if link surface is dead, but it's a judgement call — Ralph implements either behaviour and documents it).
-- [ ] **T-GL-S22** — Write `tool/apply_gitlab_oauth_overlay.py`. Mirrors `apply_push_overlay.py`. Applies the `app.py.patch` block. Idempotent via the `POCKETHANDS_GITLAB_OAUTH_PATCH_V1` marker.
-- [ ] **T-GL-S23** — Write the `app.py.patch` block per §3.1. Either append to existing FCM patch file or create. Includes `app.include_router(gitlab_oauth_router)` and `app.include_router(linked_providers_router)`.
+```bash
+python3 - <<'PY'
+import json, os
+staging = os.path.expanduser('~/.config/openhandapp/business-credentials-staging.json')
+final   = os.path.expanduser('~/.config/openhandapp/business-credentials.json')
+with open(staging) as f:
+    data = json.load(f)
+data['_finalised_at'] = '2026-05-25T...'   # actual UTC time
+data['_finalised_by'] = 'ralph'
+data['_note'] = 'Final business credentials for PocketHands. DO NOT COMMIT. DO NOT ECHO. To read a single field: `jq -r .accounts_created.google.email business-credentials.json`'
+with open(final, 'w') as f:
+    json.dump(data, f, indent=2)
+os.chmod(final, 0o600)
+print(f"Wrote {final}")
+PY
+```
 
-### Flutter (T-GL-F<N>)
+Then DELETE the staging file:
+```bash
+shred -u ~/.config/openhandapp/business-credentials-staging.json 2>/dev/null \
+  || rm -f ~/.config/openhandapp/business-credentials-staging.json
+```
 
-- [ ] **T-GL-F1** — Add `LinkedProvider` value type at `pockethands/lib/features/settings/linked_providers/linked_provider.dart`: `{kind: String, username: String, linkedAt: DateTime?}` with `fromJson`. Unit-tested.
-- [ ] **T-GL-F2** — Write `linked_providers_service.dart`. Dio-based. Two methods: `Future<List<LinkedProvider>> list()` → `GET /api/v1/auth/linked-providers`. `Future<void> unlinkGitlab()` → `DELETE /api/v1/auth/linked-providers/gitlab`. Returns typed `LinkedProvidersException` on 503 (linking disabled) so the UI can show a friendly message.
-- [ ] **T-GL-F3** — Write `gitlab_link_service.dart`. Mirrors `github_oauth_service.dart` but for the LINK flow (not sign-in). Builds the start URL: `<server>/auth/gitlab/link/start?redirect=oh://auth/linked&jwt=<JWT>`. Opens via `flutter_web_auth_2`. Parses the callback URL for `?provider=gitlab&link=ok|failed&reason=<short>`. Returns a discriminated result `LinkResult.ok(username) | LinkResult.failed(reason)`. Reuses `kOAuthCallbackScheme = 'oh'` but uses `oh://auth/linked` (different path from sign-in's `oh://auth/callback`).
-- [ ] **T-GL-F4** — Write `linked_providers_controller.dart`. Riverpod `AsyncNotifier<List<LinkedProvider>>`. Methods: `refresh()`, `linkGitlab()` (calls gitlab_link_service, on ok → calls refresh()), `unlinkGitlab()` (calls service.unlinkGitlab → refresh). Surfaces 503 as an `unsupported` state distinct from `error`.
-- [ ] **T-GL-F5** — Write `linked_providers_screen.dart`. List rendering:
-    - GitHub row: avatar + username, "Primary account" subtitle, no action button (cannot unlink — it's the login).
-    - GitLab row (if linked): GitLab logo + username, "Linked <relative time>" subtitle, "Unlink" trailing button (confirmation dialog before DELETE).
-    - GitLab row (if NOT linked): GitLab logo + "Not linked", trailing "Link GitLab" button → triggers controller.linkGitlab().
-    - 503 / unsupported state: a banner above the list "GitLab linking is not enabled on this server."
-- [ ] **T-GL-F6** — Register `/settings/linked-providers` route in `pockethands/lib/app.dart`. Add a "Linked Providers" tile to `server_settings_screen.dart` (or wherever the Settings index lives — Ralph confirms). Subtitle reflects current state: "1 linked" / "2 linked" / "Linking not enabled".
-- [ ] **T-GL-F7** — Modify `git_repositories_service.dart`: change `search(query)` signature to `search(query, {String? provider})`. When provider is null, omit the param (preserve current behaviour). When non-null, pass through. Add a sibling method `searchAllLinkedProviders({required List<String> providers, required String query}) -> Future<List<Repository>>` that fires N parallel requests via `Future.wait` and merges. Errors from one provider don't fail the others (return what succeeded + log).
-- [ ] **T-GL-F8** — Modify `project_list_screen.dart`: add a `Wrap` of `FilterChip` widgets above the search field: `[All] [GitHub] [GitLab (if linked)]`. State held in the screen (or hoisted to the existing controller — Ralph's call). Default to "All". Each `ListTile` gets a `Chip(label: Text(repo.gitProvider))` trailing (small, monochrome, github=dark, gitlab=orange-ish).
-- [ ] **T-GL-F9** — Modify the conversation-start call site (Ralph greps `StartConversationRequest(`): pass `gitProvider: repo.gitProvider` instead of relying on the default `'github'`. Add a regression widget test that selecting a gitlab repo + tapping "Start" results in a `StartConversationRequest` with `gitProvider: 'gitlab'`.
-- [ ] **T-GL-F10** — Write `pockethands/test/features/settings/linked_providers/linked_providers_controller_test.dart`: initial load returns 1 provider (github). After `linkGitlab()` success, refresh returns 2 providers. After `unlinkGitlab()`, returns 1.
-- [ ] **T-GL-F11** — Write `pockethands/test/features/settings/linked_providers/linked_providers_service_test.dart`: GET / DELETE round-trips. 503 surfaces as `LinkedProvidersException(reason: unsupported)`.
-- [ ] **T-GL-F12** — Write `pockethands/test/features/settings/linked_providers/gitlab_link_service_test.dart`: mock `flutter_web_auth_2`. `ok` callback URL parses correctly. `failed&reason=token_exchange` parses correctly. Cancelled flow (user closes browser) surfaces as `LinkResult.failed('cancelled')`.
-- [ ] **T-GL-F13** — Write `pockethands/test/features/projects/git_repositories_service_multi_provider_test.dart`: mock dio. Single-provider search hits one URL with `?provider=github`. All-providers search fires 2 requests, merges, preserves `gitProvider` field on each repo. One provider's 401 doesn't fail the other.
-- [ ] **T-GL-F14** — Write `pockethands/test/features/projects/project_list_screen_provider_filter_test.dart`: widget test. Initial render shows chips + GitHub repos (when only GitHub linked) or both (when both linked). Tapping the GitLab chip filters to GitLab-only repos. The provider badge per `ListTile` is rendered.
+### 10.2 — README
 
-### Operator runbook (T-GL-D<N>)
+`pockethands/docs/COMMERCIAL_LAUNCH_RUNBOOK.md` (NEW file, Ralph
+writes) — single source of truth for the human-still-needs-to-do
+list:
 
-- [ ] **T-GL-D1** — Write `docs/POCKETHANDS_GITLAB_OAUTH_RUNBOOK.md` (top-level, parallels the FCM deployment runbook). Sections: (1) register the GitLab application at https://gitlab.com/-/user_settings/applications (scopes: `read_user read_api read_repository write_repository`; redirect URI: `https://oh.jeltechsolutions.com/auth/gitlab/link/callback`); (2) add the 4 env vars to `~/.openhands/.env` on WSL; (3) run the rebuild flow per `POCKETHANDS_DEPLOY_RUNBOOK.md` §2.5; (4) verify by tapping "Link GitLab" in the Flutter app and listing a private gitlab repo; (5) how to unlink for a specific user (curl with their JWT or manual edit of provider_tokens.json — the manual edit ONLY if curl unavailable).
+1. **Bank link Stripe** — open Stripe dashboard, complete bank
+   account verification. Until done: test-mode only.
+2. **Add Cloudflare card** (if §4.2 was blocked) — complete domain
+   registration.
+3. **Flip Stripe to live mode** — only after bank link + landing
+   page reviewed + ToS published. Rotate the keys (live keys differ
+   from test keys); update Cloudflare Pages env vars; update OpenHands
+   server env vars (`STRIPE_WEBHOOK_SECRET`, `STRIPE_SECRET_KEY`).
+4. **Set up TOTP 2FA** on all four accounts (Google, Stripe, GitHub,
+   Cloudflare). Scan QR codes into Joseph's 1Password or Authy.
+5. **Fill legal placeholders** in `privacy-policy-template.md` and
+   `terms-of-service-template.md`; publish under `/privacy` and
+   `/terms`.
+6. **Add OG image** — replace the placeholder `og-image.png` with a
+   real social preview (1200×630).
+7. **Test end-to-end** — sign up via the landing page using a test
+   Stripe card (`4242 4242 4242 4242`), confirm the webhook fires,
+   confirm the user's `community_submit` entitlement appears,
+   confirm the user can now submit a community MCP.
+8. **Apple App Store** (deferred — separate PRD).
 
+### 10.3 — Sentinel final review
 
----
-
-## §5 — Constraints / "don't"s for Ralph
-
-1. **Do NOT** edit any file under `/openhands/...` on the Mac. All backend patches go to `.pockethands-patches/v0/openhands/...`. The rebuild flow applies them WSL-side. This is AGENTS.md hard rule 1.
-2. **Do NOT** change the JWT `sub` shape. `sub` stays `github:<numeric-id>` for v1. GitLab is an attached identity, not a primary identity.
-3. **Do NOT** introduce a separate "gitlab:<id>" user-namespace directory. GitLab tokens go INTO the existing `~/.openhands/users/github:<id>/provider_tokens.json` under a `gitlab` key (see §0.2).
-4. **Do NOT** modify `github_oauth_service.dart`, `account.dart`, `account_store.dart`, or `auth_controller.dart`. The primary-login surface is untouched. GitLab linking is a parallel, additive flow.
-5. **Do NOT** commit `GITLAB_OAUTH_CLIENT_SECRET` or any test access tokens. `.gitignore` covers `.env`; assert in tests that the secret is read from env, never hardcoded.
-6. **Do NOT** install `python-gitlab` or `aiohttp-gitlab` or any GitLab SDK. Use raw `httpx.AsyncClient` against the documented gitlab.com OAuth + REST endpoints. The actual repo-listing is the upstream `GitLabService`'s problem, not ours.
-7. **Do NOT** add a new MCP server, new Docker container, or new long-running process. This PRD is purely additive routes + a small Flutter screen.
-8. **Do NOT** fail the server boot if `GITLAB_OAUTH_*` env vars are unset. Degrade gracefully per §1.5.
-9. **Do** treat per-user isolation as the highest-priority correctness invariant (AGENTS.md rule 3). If the isolation test (T-GL-S20) does not pass, the PRD is not done — regardless of what other tests pass.
-10. **Do** validate user_id with the regex `^[a-z]+:[0-9]+$` before constructing any filesystem path. Reject everything else with 400. This is a path-traversal guard.
-11. **Do** keep the `?jwt=` query-param fallback strictly scoped to `/auth/gitlab/link/start`. No other endpoint accepts JWT-in-query. This is enforced by a test (T-GL-S14).
-12. **Do** log link attempts (user_id + success/fail + gitlab username on success) but NEVER log access_token, refresh_token, client_secret, or the raw state cookie. Assert via test that these substrings don't appear in caplog output during the happy path.
-13. **Do** keep the existing GitHub-only flow 100% backward compatible. A user who never visits Linked Providers MUST observe ZERO behavioural change. Repo picker default still queries `?provider=github`. Conversation start still defaults to `gitProvider: 'github'`. The chip row defaults to "All" but when only GitHub is linked it visually collapses to "GitHub" (or hides the chip row entirely — Ralph's UX call).
+`sentinel_review` on the full PRD's diff + the runbook + the
+credentials file's REDACTED summary (keys present, values hidden).
+This is the "final commit" check before declaring done.
 
 ---
 
-## §6 — Done criteria
+## §11 — File layout (final state Ralph must produce)
 
-This PRD is "done" when:
+```
+OpenHandApp/   (this repo)
+  .pockethands-patches/v0/
+    openhands/server/billing/
+      __init__.py
+      models.py
+      schemas.py
+      storage.py
+      stripe_webhook.py
+      routes_user.py
+      routes_admin.py
+      config.py
+      README.md
+    openhands/server/mcp_community/
+      config.py                     # MODIFIED — DB-based gate replaces env
+    alembic/versions/
+      011_user_entitlements.py
+    tests/billing/
+      __init__.py
+      conftest.py
+      test_stripe_webhook.py
+      test_entitlements_storage.py
+      test_routes_user.py
+      test_routes_admin.py
+      test_community_integration.py
+  pockethands/docs/
+    COMMERCIAL_LAUNCH_RUNBOOK.md     # NEW — human-still-needs-to-do list
+    launch-evidence/                 # NEW — screenshots from agent-browser
+      gmail-account-created.png
+      cloudflare-domain-registered.png  (or cloudflare-needs-payment.png)
+      stripe-account-created.png
+      stripe-product-created.png
+      stripe-webhook-configured.png
+      github-org-created.png
+      landing-page-deployed.png
+      email-routing-works.png  (or skip if §8.4 blocked)
 
-1. All T-GL-S1 through T-GL-S23 tasks are checked off.
-2. All T-GL-F1 through T-GL-F14 tasks are checked off.
-3. T-GL-D1 (runbook) is checked off.
-4. The pytest suite under `.pockethands-patches/v0/tests/gitlab_oauth/` is green.
-5. The Flutter test suite (`flutter test` from `pockethands/`) is green, with the new tests included.
-6. The acceptance gate test `test_upstream_gitlab_service_reads_token.py` (T-GL-S12) PASSES — proving the written token shape is consumable by the existing upstream `GitLabService` without modification.
-7. The operator runbook at `docs/POCKETHANDS_GITLAB_OAUTH_RUNBOOK.md` is committed.
-8. The README at `.pockethands-patches/v0/openhands/server/auth/README.md` documents the discovered upstream token-store path (the answer to T-GL-S1).
-9. No file under `/openhands/` (live, Mac-side) has been edited. `git status` shows changes only under `.pockethands-patches/`, `pockethands/lib/`, `pockethands/test/`, `docs/`, and `tool/`.
+~/.config/openhandapp/
+  business-credentials.json         # NEW — chmod 600, never committed
 
-After Ralph signals done, Joseph will:
+~/src/Projects/pockethands-landing/  (NEW separate repo, owned by github.com/pockethands org)
+  astro.config.mjs
+  package.json
+  tailwind.config.mjs
+  src/   (...as per §7.2)
+  functions/api/create-checkout-session.ts
+  legal/
+    privacy-policy-template.md
+    terms-of-service-template.md
+  .github/workflows/deploy.yml
+  README.md
 
-1. ✅ **DONE 2026-05-25** — Register the GitLab OAuth application at https://gitlab.com/-/user_settings/applications.
-   - Name: `PocketHands`
-   - Redirect URI: `https://oh.jeltechsolutions.com/auth/gitlab/link/callback`
-   - Scopes: `read_user read_api read_repository write_repository`
-   - Confidential: yes
-2. ✅ **DONE 2026-05-25** — `GITLAB_OAUTH_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI` are in `/home/claude/.openhands/gitlab_oauth.env` (chmod 600) on WSL, loaded by the systemd drop-in `/etc/systemd/system/openhands-app.service.d/gitlab-oauth.conf`. `daemon-reload` is done. Mac-side copy lives at `~/.config/openhandapp/gitlab_oauth.env` for re-push if WSL is rebuilt. See §0.1.
-3. Run the rebuild flow per `POCKETHANDS_DEPLOY_RUNBOOK.md` §2.5 (overlay-apply + container restart — this is the step that picks up the new env vars from the systemd drop-in AND lays down Ralph's new server overlay code).
-4. From the Flutter app: Settings → Linked Providers → "Link GitLab" → complete OAuth → confirm the GitLab username appears in the linked-providers list.
-5. From the Flutter app: tap "+ New conversation" → confirm the chip row shows `[All] [GitHub] [GitLab]` → tap `[GitLab]` → confirm a private gitlab.com repo appears in the list with the gitlab badge → tap it → start a conversation → confirm the agent clones the gitlab repo successfully (verify by asking the agent to `git remote -v` in its first turn).
+~/.agent-browser-profiles/pockethands-business/  (NEW profile dir)
+```
 
-End of PRD.
+---
+
+## §12 — Implementation order
+
+1. **§3 Phase A — Google account** (precedes everything; blocking)
+2. **§4 Phase B — Cloudflare account** (domain registration may pause for card)
+3. **§5 Phase C — Stripe account** (can proceed in parallel with §4)
+4. **§6 Phase D — GitHub org** (parallel)
+5. **§9 Phase G — Server entitlements** (pure code, can start any
+   time after §5 — just needs the webhook secret + Stripe keys)
+6. **§7 Phase E — Landing page** (needs the Stripe price IDs from
+   §5 + the GitHub repo from §6)
+7. **§8 Phase F — Email routing** (needs domain from §4)
+8. **§10 Phase H — Final consolidation + runbook + Sentinel**
+
+Ralph's loop can re-order opportunistically; the gates are:
+- Don't start §4–§6 until §3 Gmail is verified working
+- Don't start §7 deploy until §6 repo exists + §4 domain is on
+  Cloudflare (else use `pages.dev` URL)
+- Don't start §10 until everything else is done OR explicitly
+  blocked on a human-needed step
+
+---
+
+## §13 — Done definition (Ralph's exit gate)
+
+- [ ] §3 Gmail created, can sign in via browser, recovery email set
+- [ ] §4 Cloudflare account created (domain registered OR clearly
+      blocked with `human-needed` flag)
+- [ ] §5 Stripe account created, Product + 2 Prices configured,
+      webhook endpoint registered, test-mode keys captured
+- [ ] §6 GitHub org `pockethands` exists, `landing` repo created
+- [ ] §7 Landing page repo built locally (`npm run build` passes),
+      deployed to Cloudflare Pages (`pages.dev` URL responds 200),
+      Stripe Checkout function tested with test card
+- [ ] §8 Email routing configured (or `human-needed` flag if §4
+      blocked)
+- [ ] §9 All `.pockethands-patches/v0/openhands/server/billing/`
+      files exist, `pytest tests/billing/ -v` passes 100%, `mypy`
+      clean, `ruff check` clean
+- [ ] §10 Final credentials file exists at
+      `~/.config/openhandapp/business-credentials.json` (mode 0600),
+      staging file deleted, runbook written
+- [ ] Sentinel reviewed every phase + a final whole-PRD review;
+      all critical/high findings either fixed or dismissed with
+      reason in `sentinel_record_feedback`
+- [ ] This PRD updated with §15 implementation-notes appendix
+
+---
+
+## §14 — Hard "do NOT do this" list
+
+- Do NOT use Joseph's existing personal Chrome (Pattern A from
+  agent-browser skill). Always Pattern B with the dedicated profile.
+- Do NOT enter any credit card numbers anywhere.
+- Do NOT enable SMS 2FA on any account.
+- Do NOT commit `~/.config/openhandapp/*` to git.
+- Do NOT echo passwords, recovery codes, API keys, or webhook
+  secrets to chat, journal, MemPalace, Sentinel context, or any
+  committed file.
+- Do NOT sign up to extra services this PRD doesn't list (Slack
+  notifications, Discord webhooks, Notion integration, etc.).
+- Do NOT flip Stripe to live mode. Test mode only.
+- Do NOT touch the existing OpenHands `:e3d9abf-patches-vN` image —
+  the entitlements work lands in a new patches-vN+1 image that
+  Joseph rebuilds on WSL manually (per AGENTS.md rule 1, Ralph never
+  touches WSL).
+- Do NOT push the landing repo from inside OpenHandApp — keep them
+  separate. Landing repo is its own working dir
+  `/Users/bigsms/src/Projects/pockethands-landing/`.
+- Do NOT open `OPENHANDS_ALLOWED_GITHUB_LOGINS` further (it's
+  already open per Joseph's 2026-05-21 lockdown change).
+
+---
+
+## §15 — Implementation notes (Ralph appends)
+
+(Initially empty.)
+
+---
+
+## §16 — Pre-answered FAQs
+
+| Q | Default |
+|---|---|
+| What if Gmail demands phone verification? | STOP, ask Joseph for a number. He enters it himself; Ralph never sees it. |
+| What if the chosen domain is taken on Cloudflare? | Try the §4.2 fallbacks in order. If ALL taken, STOP and ask Joseph. |
+| What if Stripe demands ID verification (passport upload)? | STOP and ask Joseph. He uploads his ID via the dashboard himself. |
+| What name does Stripe see? | "Joseph Lewis" (real legal name, AML requirement). The PUBLIC-FACING brand is "PocketHands" (set via Statement Descriptor + Public Business Name in Stripe settings). |
+| Where does the Stripe account get tax registered? | New Zealand. GST registration is below the threshold for v1; Joseph handles this when revenue requires. |
+| Should we set up Plausible / Posthog / analytics on the landing page? | NO. Privacy-first launch. Cloudflare's free analytics is enough for v1. |
+| Should we set up a status page / uptime monitor? | NO. Out of scope. |
+| Should we offer free trials? | NO for v1 — Stripe Checkout supports it but adds complexity. Add later. |
+| What currency? | USD (largest addressable market). Stripe handles NZD payouts. |
+| Promotion codes? | YES (set `allow_promotion_codes: true` in §7.4) — Joseph creates a launch promo "EARLYBIRD-50OFF" manually from Stripe dashboard later. |
+| GDPR cookie banner? | NO (Cloudflare's edge handles essentials only; we collect no third-party tracking). The privacy policy explains this. |
+
+---
+
+## §17 — Why this PRD exists
+
+PocketHands has a working multi-user server, an empirically-proven
+isolation model, an FCM push pipeline, and a sibling pair of PRDs
+(server + Flutter UI) that ship the community MCP catalog. The
+LAST missing piece for taking money is the commercial scaffolding —
+a business identity, a way for users to pay, a way for "they paid"
+to turn into "they can submit". This PRD ships that scaffolding.
+
+When this PRD merges + Joseph completes the manual gates in §10.2,
+PocketHands is taking real revenue.
+
+**End of PRD.**
