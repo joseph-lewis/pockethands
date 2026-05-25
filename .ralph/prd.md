@@ -1,86 +1,231 @@
-# PocketHands — FCM Server-Side Plan
+# PocketHands — Community MCP Catalog (User-Submitted MCPs)
 
-> **Status:** Draft for Ralph (queued 2026-05-24, second attempt — first PRD on 2026-05-22 was lost when ralph re-scaffolded the branch).
-> **Scope:** Server-side OpenHands work to make Firebase Cloud Messaging push notifications actually fire on `finished` / `error` / `awaiting_input` agent state transitions.
-> **Out of scope:** All client-side / Flutter work. That's done — see `pockethands/docs/FCM_FIREBASE_SETUP.md`.
-> **Working directory for all patches:** `.pockethands-patches/v0/` on the Mac repo (per AGENTS.md rule 1 — NEVER edit live `/openhands/...` Python on Mac. New endpoints and services land as overlay patches that the WSL rebuild flow applies.)
-> **Test directory:** `.pockethands-patches/v0/tests/push/` (new) — pytest unit tests live next to the patches, get copied into the OpenHands container during the rebuild flow, and run as part of CI there.
+> **Status:** Draft for Ralph (queued 2026-05-25).
+> **Scope:** Server-side OpenHands work to let signed-in users submit
+> custom MCP catalog YAMLs from inside the Flutter app, have admin (you)
+> review/approve them, and once approved have them appear in the global
+> catalog that every user can browse + opt into.
+> **Out of scope:** Per-user *private* catalogs (Path 2 in the design
+> conversation). Sandboxed-runtime MCPs (Path 3). Both are future PRDs.
+> **Working directory for all patches:** `.pockethands-patches/v0/` on
+> the Mac repo (per AGENTS.md rule 1 — NEVER edit live `/openhands/...`
+> Python on Mac).
+> **Test directory:** `.pockethands-patches/v0/tests/mcp_community/`
+> (new) — pytest unit tests live next to the patches, get copied into
+> the OpenHands container during the rebuild flow, and run as part of
+> CI there.
 
 ---
 
 ## §0 — What "done" looks like
 
-When this PRD is fully merged + the WSL rebuild has been run + the Firebase service-account JSON has been dropped on the server, **any iteration of any agent on `oh.jeltechsolutions.com` that reaches a `finished` / `error` / `awaiting_user_input` state must cause Joseph's phone (and any other registered device) to receive an FCM push within 5 seconds**, with a payload that the existing Flutter `FirebasePushNotificationService.decodeRemoteMessage()` decoder accepts unchanged.
+When this PRD is fully merged + the WSL rebuild has been run, a real
+signed-in user (e.g. `iworkr`) can:
 
-This PRD does NOT require the server-side Firebase service-account JSON to actually be on the server. It produces all the code that USES the JSON; the JSON itself is a one-line scp the human will do after Ralph finishes.
+1. From the Flutter app's Settings → MCP Catalog tab, tap "Submit a
+   custom MCP", fill out a form (name, image, port, description,
+   isolation category, optional volumes/env/healthcheck/command), and
+   submit.
+2. The server validates the submission against the existing strict
+   `mcp_catalog/validator.py` rules (no `privileged`, no host bind
+   mounts, no `:latest`, etc.) PLUS new community-tier rules (image
+   must come from an allowlisted registry, name not already taken,
+   max one in-flight submission per user, etc.).
+3. The submission lands in a review queue, visible to admin
+   (`OH_ADMIN_USER_SAFE_IDS`) via a new `GET /api/v1/admin/mcp-community/submissions`
+   endpoint.
+4. Admin approves or rejects via `POST /api/v1/admin/mcp-community/submissions/{id}/approve`
+   or `/reject` (with optional reason).
+5. On approve, the YAML is written to `pockethands/mcp-catalog/<name>.yml`,
+   the reconciler is triggered, the new MCP appears in the global
+   catalog, and **every** signed-in user can now opt into it.
+6. The original submitter receives a "submission status" entry they
+   can read via `GET /api/users/me/mcp-community/submissions` (their
+   own submissions only — strictly per-user-scoped).
+
+This PRD ships the server APIs, the persistence model, the validator
+extensions, and the unit tests. **Flutter UI is OUT OF SCOPE for this
+PRD** — it's documented as a follow-up so Ralph can stay focused on
+server work (Ralph cannot drive the Flutter toolchain reliably).
 
 ---
 
-## §1 — Payload contract (set in stone, do not deviate)
+## §1 — Commercial framing (why this exists)
 
-Client decoder (already shipped): `pockethands/lib/services/firebase_push_notification_service.dart` lines 220-260 (function `decodeRemoteMessage`).
+Per the product strategy conversation (2026-05-25 chat with Joseph),
+the goal is to monetise PocketHands via three tiers:
 
-**Required fields in `data` block:**
+| Tier | Community catalog access |
+|---|---|
+| Free | READ-only — can opt into approved community MCPs |
+| Pro ($12–15/mo) | READ + SUBMIT — can submit MCPs for admin review |
+| Power / Team / Enterprise | All of the above + (future PRD) private catalogs |
 
-| Field | Type | Required | Notes |
-|---|---|---|---|
-| `conversation_id` | string (UUID) | yes | If null/empty client drops the message |
-| `kind` | string enum | yes | One of `finished` / `error` / `awaiting_input`. Aliases accepted client-side: `done`/`stopped` → `finished`, `errored`/`failed` → `error`, `needs_input`/`awaitinginput` → `awaiting_input`. SERVER MUST USE THE CANONICAL FORMS — aliases are a defensive measure, not a contract. |
-| `title` | string | optional | Falls back to FCM `notification.title` if absent |
-| `body` | string | optional | Falls back to FCM `notification.body` if absent |
-
-**Optional `notification` block** (OS renders this automatically — required only if you want the system tray notification when app is killed):
-
-```json
-{
-  "notification": { "title": "Agent finished", "body": "5 files changed" },
-  "data": {
-    "conversation_id": "550e8400-e29b-41d4-a716-446655440000",
-    "kind": "finished",
-    "title": "Agent finished",
-    "body": "5 files changed"
-  }
-}
-```
-
-**Topic vs device-token send strategy:**
-- **Primary:** topic-based send to `conversations.<conversation_id>`. The client subscribes itself to per-conversation topics in `FirebasePushNotificationService.subscribeToConversation`. This is fan-out-on-FCM — server doesn't need to know which devices.
-- **Secondary fallback:** direct device-token send. Required for the cold-start case (a conversation the device has never subscribed to — e.g. a server-initiated agent run with no prior phone interaction). The server keeps a `{user_id → [fcm_tokens]}` map for this.
+This PRD enforces the tier gate via a single env-driven allowlist
+(`OH_MCP_COMMUNITY_SUBMITTERS`, default = empty = closed beta = only
+explicitly-listed `user_safe_id`s can submit). When Stripe + RevenueCat
+land (future PRD), the entitlement check will replace the env
+allowlist; for now the env is the gate. **Ralph: do NOT implement
+Stripe/RevenueCat in this PRD** — only the env gate.
 
 ---
 
 ## §2 — Architecture (must read before implementing)
 
-### 2.1 Two new endpoints
+### 2.1 New endpoints — user-facing (require auth, per-user scoped)
 
-1. `POST /api/v1/push/device-tokens` — client registers/updates its FCM token. Auth-gated (Bearer JWT). Stores `{user_id (from JWT sub), fcm_token, platform, last_seen}` in a small SQLite table on the OpenHands server.
-2. `POST /api/v1/push/device-tokens/test` — server-side debug endpoint that sends a test push to all of the calling user's registered tokens. Used by §6.
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/api/users/me/mcp-community/submissions` | Submit a new MCP YAML for review |
+| `GET` | `/api/users/me/mcp-community/submissions` | List my own submissions + their status |
+| `GET` | `/api/users/me/mcp-community/submissions/{id}` | One submission detail (my own) |
+| `DELETE` | `/api/users/me/mcp-community/submissions/{id}` | Withdraw a pending submission (mine only, only while status=pending) |
 
-### 2.2 One new session hook
+### 2.2 New endpoints — admin (require admin allowlist match)
 
-Plug into OpenHands' existing **`Stop` / agent-state-change hook surface** (live code in `openhands/runtime/...`; the exact hook entry point is for Ralph to discover during impl — Ralph MUST NOT edit live `openhands/` files on Mac, only write its discovery findings into a patch). When an agent's state transitions to one of the three "should-notify" states, the hook calls `PushDispatcher.send_for_event(user_id, conversation_id, kind, title, body)`.
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/admin/mcp-community/submissions` | List all submissions (any user, any status), filterable by `?status=pending` |
+| `GET` | `/api/v1/admin/mcp-community/submissions/{id}` | Submission detail (any user) |
+| `POST` | `/api/v1/admin/mcp-community/submissions/{id}/approve` | Approve → write YAML, trigger reconcile |
+| `POST` | `/api/v1/admin/mcp-community/submissions/{id}/reject` | Reject with reason |
 
-The dispatcher:
-1. Looks up the user's registered FCM tokens from the SQLite table (`device_tokens.db`).
-2. Sends a topic-based message to `conversations.<id>` (covers the user's currently-subscribed devices).
-3. ALSO sends one direct send per token in the user's list (covers cold-start / unsubscribed devices). Idempotent at FCM — duplicate sends to the same device collapse client-side via the FCM dedup window.
+Admin gating reuses `OH_ADMIN_USER_SAFE_IDS` (default `joseph-lewis`),
+the same env var the existing `admin_mcp_state` router uses (see
+`openhands/server/mcp_opt_ins/router.py` line 1451). Non-admin =
+HTTP 403. Anonymous = HTTP 401.
 
-### 2.3 Per-user isolation (per AGENTS.md rule 3 — non-negotiable)
+### 2.3 Persistence — a new SQLite table
 
-The endpoints must:
-- Read `user_id` from the JWT `sub` claim ONLY. Never trust a `user_id` body field.
-- Refuse any operation that would let user A see / modify user B's tokens. The SQLite query for "my tokens" must `WHERE user_id = :sub`.
-- Refuse to register a token with mismatched user_id (e.g. a `Bearer` token for user A trying to claim user B's device).
+Stored in `/data/openhands/mcp_community/submissions.db` (parent dir
+created mode 0700). Schema (SQLAlchemy):
 
-A T-A1-style audit test must exist that asserts: with two test JWTs A and B, A cannot read / overwrite / delete B's token row.
+```python
+class CommunityMcpSubmission(Base):
+    __tablename__ = 'community_mcp_submissions'
+    id              = Column(String, primary_key=True)   # uuid4 hex
+    submitter_safe_id = Column(String, nullable=False, index=True)
+    name            = Column(String, nullable=False, index=True)   # the MCP name
+    yaml_body       = Column(Text, nullable=False)        # the raw YAML
+    status          = Column(String, nullable=False, index=True)   # pending|approved|rejected|withdrawn
+    submitted_at    = Column(DateTime(timezone=True), nullable=False)
+    reviewed_at     = Column(DateTime(timezone=True), nullable=True)
+    reviewer_safe_id = Column(String, nullable=True)
+    review_notes    = Column(Text, nullable=True)         # rejection reason or approval comment
+```
 
-### 2.4 FCM credentials
+Reads MUST always filter by `submitter_safe_id == :caller_safe_id` for
+the user-facing endpoints. Admin endpoints skip the filter. This
+mirrors the per-user isolation pattern already used by
+`sql_event_callback_service.py` after the T-B2 patches.
 
-The server uses Firebase's HTTP v1 API (NOT the deprecated legacy server key). This requires a **Firebase service account JSON** loaded via the env var `FIREBASE_SERVICE_ACCOUNT_JSON_PATH` pointing at a file path on the WSL host. The file is mounted into the OpenHands container via the existing `docker-compose.yml` overlay — Ralph must add the volume mount + env var line.
 
-**Ralph MUST NOT fail the loop if the env var is unset or the file is missing** — instead, the dispatcher should log a single warning per service start ("FCM not configured — pushes disabled") and degrade to no-op. This keeps the server bootable on dev hosts without Firebase, and keeps the existing chat flow unaffected by FCM outages.
+### 2.4 Submitter tier gating (env-driven for v1)
 
-The Firebase project to target: **`pockethands-app`** (project number `336721542364`). The service account JSON can be generated by Joseph in the Firebase Console → Project Settings → Service Accounts → "Generate new private key".
+A new env var `OH_MCP_COMMUNITY_SUBMITTERS` (comma-separated
+`user_safe_id`s) controls who can submit. Empty (default) = nobody
+can submit (closed beta). `*` (literal asterisk) = anyone signed-in
+can submit (open beta). Otherwise = strict allowlist.
+
+Non-submitters who hit `POST /submissions` get HTTP 403 with a body
+explaining how to request access. They can still LIST/READ approved
+community MCPs (that's the global catalog, no extra gate needed).
+
+When Stripe entitlements land in a future PRD, this env check will be
+replaced by a `user_has_entitlement(user_id, 'community_submit')`
+call. Ralph: do NOT pre-build the entitlement system — the env gate
+is the entire scope for now.
+
+### 2.5 Validator extensions (community-tier rules)
+
+The existing `mcp_catalog/validator.py` already enforces the SECURITY
+rules (no privileged, no host mounts, no `:latest`, etc.). We do NOT
+modify that file. Instead, a NEW module
+`mcp_community/community_validator.py` does a SECOND validation pass
+that adds these community-tier rules ON TOP of the base validator:
+
+1. **Image registry allowlist** — `image` must come from one of:
+   `ghcr.io/`, `mcr.microsoft.com/`, `docker.io/`, `registry-1.docker.io/`,
+   or `built-locally` (the last requires admin approval anyway —
+   community submissions can't ship Dockerfiles in v1). Configurable
+   via `OH_MCP_COMMUNITY_IMAGE_REGISTRIES` (comma-separated).
+2. **`built-locally` blocked for community v1** — community
+   submissions MUST point at a pre-built published image. Letting
+   users submit arbitrary Dockerfiles is a future PRD.
+3. **Name uniqueness check** — `name` must not collide with any
+   existing approved YAML in `pockethands/mcp-catalog/` AND not
+   collide with any other PENDING submission's `name`.
+4. **Description quality check** — `description` must be ≥ 20 chars
+   (the base validator allows ≥ 5, but for community we want real
+   descriptions; not a one-word YOLO).
+5. **`category: D` blocked for community v1** — shared / no-isolation
+   MCPs need careful audit and aren't worth the risk for unreviewed
+   submissions. Community submissions must be `A`, `B`, or `C`. (The
+   base validator doesn't currently enforce isolation category — but
+   the existing catalog YAMLs all declare one, and the
+   `per_user_desired_state.py` reconciler requires it. We mirror that
+   requirement here.)
+6. **Env passthrough quality check** — every entry in `env_passthrough`
+   must be documented in the YAML's `description` (we look for the
+   var name as a substring). This prevents drive-by env-leak attempts.
+
+Errors from BOTH validators (base + community) are merged into the
+submission's `review_notes` if validation fails — the submitter sees
+exactly what's wrong via `GET /submissions/{id}`.
+
+### 2.6 Approval flow (what happens server-side on approve)
+
+```
+1. Admin POSTs /admin/.../{id}/approve
+2. Server re-runs BOTH validators (the file might have been edited
+   between submission and approval; re-validation is a cheap check).
+3. If validation fails: refuse the approval, return 422 with the new
+   errors. Submission stays `pending`.
+4. If validation passes:
+   a. Take an `flock` on the catalog dir.
+   b. Re-check name collision (TOCTOU guard — another submission
+      might have been approved with the same name in the meantime).
+   c. Write `pockethands/mcp-catalog/<name>.yml` with the submission's
+      yaml_body. File mode 0644.
+   d. Update the submission row: status='approved', reviewed_at=now,
+      reviewer_safe_id=admin_safe_id.
+   e. Release the flock.
+   f. Asynchronously trigger the catalog reconciler (call into the
+      existing `reconcile()` in a thread, same pattern the
+      `/admin/mcp-catalog/reload` endpoint uses).
+5. Return 200 with `{status: 'approved', catalog_yaml_path: ...,
+   reconciler_job_id: ...}`.
+```
+
+The flock path is `/data/openhands/.locks/mcp_community_catalog.lock`
+(distinct from per-user locks — this guards the SHARED catalog dir).
+
+### 2.7 Rejection flow
+
+```
+1. Admin POSTs /admin/.../{id}/reject with body {reason: string}
+2. Server updates the submission row: status='rejected',
+   reviewed_at=now, reviewer_safe_id=admin_safe_id, review_notes=reason
+3. Returns 200 with the updated submission record.
+```
+
+Rejection does NOT delete the submission row — it's preserved for
+audit. The submitter can read the rejection reason from
+`GET /submissions/{id}`.
+
+### 2.8 Withdrawal flow (submitter cancels their own pending submission)
+
+```
+1. Submitter DELETEs /api/users/me/.../{id}
+2. Server checks: status must be 'pending'. If approved/rejected, 409.
+3. Sets status='withdrawn', no reviewer set (the submitter withdrew).
+4. Returns 200.
+```
+
+Withdrawal is allowed only while pending. Once approved, the only
+path back to "not in catalog" is for admin to delete the YAML
+manually + remove the table row — that's NOT exposed as an endpoint
+in v1; it's a git operation.
 
 ---
 
@@ -88,103 +233,308 @@ The Firebase project to target: **`pockethands-app`** (project number `336721542
 
 ```
 .pockethands-patches/v0/
-  openhands/server/push/
+  openhands/server/mcp_community/
     __init__.py
-    routes.py                 # FastAPI router: POST /push/device-tokens, POST /push/device-tokens/test
-    models.py                 # SQLAlchemy models for the device_tokens table
+    models.py                 # SQLAlchemy CommunityMcpSubmission model
     schemas.py                # Pydantic request/response shapes
-    dispatcher.py             # PushDispatcher: send_for_event(), topic + direct fan-out, retry-with-backoff
-    fcm_client.py             # Firebase HTTP v1 API client (auth via google-auth, no firebase-admin SDK)
-    hooks.py                  # Session-lifecycle hook glue — registers itself with OpenHands' Stop/state-change hooks
-    config.py                 # Reads FIREBASE_SERVICE_ACCOUNT_JSON_PATH + DB path env vars
-    README.md                 # 30-line operator-facing summary: how to deploy, how to test, how to disable
+    community_validator.py    # 2nd-pass validator (registry allowlist, name collision, etc.)
+    storage.py                # SQLite session + CRUD helpers (one submission, list, update status)
+    routes_user.py            # /api/users/me/mcp-community/... endpoints
+    routes_admin.py           # /api/v1/admin/mcp-community/... endpoints
+    catalog_writer.py         # Approve flow: flock + write YAML + trigger reconcile
+    config.py                 # Env var readers (submitter allowlist, registry allowlist, DB path)
+    README.md                 # 40-line operator-facing summary
+  tests/mcp_community/
+    __init__.py
+    conftest.py
+    test_community_validator.py
+    test_storage.py
+    test_routes_user.py
+    test_routes_admin.py
+    test_catalog_writer.py
+    test_tier_gate.py
+    test_isolation.py         # User A cannot see/modify User B's submissions (CRITICAL)
+```
 
-  openhands/server/app.py
-    # PATCH (small): include_router(push.router) + register_lifespan_hook(push.hooks.on_agent_state_change)
-    # The patch is an overlay over the upstream OpenHands app.py — Ralph writes the diff as a .patch file
-    # and a small Python applier script in tool/apply_push_overlay.py (mirrors the pattern in agent_provisioning/migrate_part2.py).
+`openhands/server/mcp_community/__init__.py` exports `user_router`,
+`admin_router`, and a tiny `register_routes(app)` helper. `app.py`
+overlay (already exists) gains two `include_router(...)` calls inside
+the existing patches-side `attach_pockethands_routers` block.
 
-tests/push/
-  test_routes_device_tokens.py       # POST register + idempotent re-register + JWT auth required
-  test_routes_isolation.py           # User A cannot see / modify user B's tokens (per-user isolation gate, T-A1 style)
-  test_routes_test_endpoint.py       # /push/device-tokens/test sends a fake push (FCM client mocked)
-  test_dispatcher_topic_send.py      # send_for_event uses topic-based send by default
-  test_dispatcher_direct_send.py     # send_for_event falls back to direct device-token send for cold-start
-  test_dispatcher_retry.py           # Retry-with-backoff on FCM 503 (3 retries, exponential backoff, gives up)
-  test_dispatcher_unconfigured.py    # No FIREBASE_SERVICE_ACCOUNT_JSON_PATH → dispatcher is a no-op, no crash
-  test_dispatcher_kind_mapping.py    # finished/error/awaiting_input map to the right payload exactly (canonical, no aliases)
-  test_hooks_state_transitions.py    # Hook fires on the three states + suppresses for the other states (running/idle/paused/done)
-  test_token_rotation.py             # Same user registering a new token updates the row, doesn't insert a duplicate
-  test_token_cleanup.py              # POST /push/device-tokens with body {"unregister": true} removes the row (used on sign-out)
-  test_fcm_client_auth.py            # OAuth2 token minting from service-account JSON, with mocked google-auth
-  test_payload_contract.py           # Round-trip: dispatcher → FCM payload → client decoder accepts it (uses the SAME decoder code as the Flutter side via a Dart-string-to-Python-dict fixture)
+---
 
-requirements-dev.txt patches:
-  + google-auth>=2.40.0
-  + httpx>=0.27.0  # if not already present
+## §4 — API contract (exact request/response shapes)
+
+### 4.1 `POST /api/users/me/mcp-community/submissions`
+
+Request body:
+```json
+{
+  "yaml_body": "name: my-cool-mcp\nimage: ghcr.io/me/my-cool-mcp:0.1.0\nport: 4500\ndescription: A cool MCP that does X for Y users.\nisolation:\n  category: C\n  per_user_resource:\n    type: container_per_user\n    template: oh-mcp-my-cool-mcp-${user_safe_id}\n"
+}
+```
+
+Server steps:
+1. Auth → sanitize → check `OH_MCP_COMMUNITY_SUBMITTERS` gate
+2. Parse YAML (catch yaml.YAMLError → 400)
+3. Run base validator (`mcp_catalog/validator.py`)
+4. Run community validator
+5. If errors: 422 with `{errors: [...]}`. Nothing written.
+6. Generate UUID, write row with status=pending, return 201
+
+Response (201):
+```json
+{
+  "id": "abc123def456...",
+  "name": "my-cool-mcp",
+  "status": "pending",
+  "submitted_at": "2026-05-25T13:50:00Z"
+}
+```
+
+Errors:
+- 400: malformed YAML, missing yaml_body, control chars in fields
+- 401: no auth
+- 403: caller not in `OH_MCP_COMMUNITY_SUBMITTERS`
+- 409: a pending submission with this name already exists (mine or someone else's)
+- 422: validation failed (body includes `errors: [...]`)
+- 429: caller has too many in-flight submissions (cap: 3 pending per user)
+
+### 4.2 `GET /api/users/me/mcp-community/submissions`
+
+Response (200):
+```json
+{
+  "submissions": [
+    {
+      "id": "...",
+      "name": "my-cool-mcp",
+      "status": "pending",
+      "submitted_at": "...",
+      "reviewed_at": null,
+      "review_notes": null
+    }
+  ]
+}
+```
+
+Strictly filtered by `submitter_safe_id == caller`. Never returns
+another user's row.
+
+### 4.3 `GET /api/users/me/mcp-community/submissions/{id}`
+
+Response (200): the full row including `yaml_body` (so user can copy
+their submission back into the form to edit + resubmit). 404 if id
+doesn't exist OR doesn't belong to caller (security: don't leak the
+existence of someone else's submission).
+
+### 4.4 `DELETE /api/users/me/mcp-community/submissions/{id}`
+
+Response (200): `{status: "withdrawn"}`. 404 if not found or not mine.
+409 if not pending.
+
+### 4.5 `GET /api/v1/admin/mcp-community/submissions?status=pending`
+
+Response (200): all submissions, optionally filtered. Includes the
+submitter's `user_safe_id` so admin knows who to communicate with.
+
+### 4.6 `POST /api/v1/admin/mcp-community/submissions/{id}/approve`
+
+No request body. Server runs the §2.6 flow.
+
+Response (200):
+```json
+{
+  "id": "...",
+  "name": "my-cool-mcp",
+  "status": "approved",
+  "catalog_yaml_path": "/workspace/pockethands/mcp-catalog/my-cool-mcp.yml",
+  "reconciler_started": true
+}
+```
+
+### 4.7 `POST /api/v1/admin/mcp-community/submissions/{id}/reject`
+
+Request body:
+```json
+{"reason": "Image ghcr.io/me/foo:0.1.0 returns 404 — please verify it's pushed before resubmitting."}
+```
+
+Response (200): the updated submission row.
+
+---
+
+## §5 — Implementation order (one PR per step would be nice but
+Ralph can land it as fewer commits)
+
+1. **Schema + storage** (`models.py`, `storage.py`) + tests
+2. **Community validator** (`community_validator.py`) + tests
+3. **User routes** (`routes_user.py`) + tests + isolation test
+4. **Admin routes** (`routes_admin.py`) + tests
+5. **Approve flow** (`catalog_writer.py`) + tests with mocked
+   reconciler
+6. **Wire into app.py overlay** — two `include_router` calls
+7. **README.md** documenting deploy + admin workflow
+8. **Sentinel review** of the whole batch — non-negotiable, this
+   touches an admin-only mutation surface
+
+---
+
+## §6 — Security / isolation requirements (test these explicitly)
+
+Per AGENTS.md rule 3 (per-user isolation is non-negotiable) and the
+T-A2 audit pattern, the test suite MUST include `test_isolation.py`
+with these scenarios:
+
+| Scenario | Expected |
+|---|---|
+| User A submits, User B GETs `/me/submissions` | B sees empty list (NOT A's submission) |
+| User A submits, User B GETs `/me/submissions/{A-id}` | 404 (don't leak existence) |
+| User A submits, User B DELETEs `/me/submissions/{A-id}` | 404 |
+| Non-admin authenticated user GETs `/admin/...` | 403 |
+| Anonymous GETs `/admin/...` | 401 |
+| User not in `OH_MCP_COMMUNITY_SUBMITTERS` POSTs | 403 |
+| User submits YAML with `privileged: true` | 422 (base validator catches it) |
+| User submits YAML with image `evil.example.com/foo:v1` | 422 (community validator: registry not allowed) |
+| User submits YAML with image `foo:latest` | 422 (base validator) |
+| User submits YAML with host bind `/etc/passwd:/data` | 422 (base validator) |
+| User submits YAML with `category: D` | 422 (community validator: D blocked for v1) |
+| User submits YAML named `obsidian` (already in catalog) | 409 |
+| User submits 4 pending in a row | 4th is 429 |
+| Approval re-validates YAML before writing | If now-invalid, 422, status stays pending |
+| Approval writes file with mode 0644 | Test asserts `os.stat().st_mode & 0o777 == 0o644` |
+| Concurrent approvals of same name | flock serializes; second one gets 409 |
+
+These tests run against a real SQLite file in a tmp dir + a real
+catalog dir in a tmp dir. NO docker shell-outs from these tests —
+the reconciler is patched to a no-op via the same DI pattern the
+existing tests in `tests/mcp_catalog/` use.
+
+---
+
+## §7 — Concurrency & atomicity rules (DO NOT skip)
+
+1. **Per-user lock NOT required for submission writes** — each row is
+   keyed on a fresh UUID; two simultaneous submissions from the same
+   user just create two rows. The 3-pending-per-user cap is enforced
+   via a COUNT query inside a SQLite transaction (`BEGIN IMMEDIATE`)
+   so the cap is honoured under race.
+2. **Catalog-write flock IS required** — see §2.6. Use
+   `fcntl.flock(fd, LOCK_EX)` on `/data/openhands/.locks/mcp_community_catalog.lock`
+   in a context manager pattern identical to `_user_lock` in
+   `mcp_opt_ins/router.py` line 211.
+3. **YAML write is atomic** — temp file + `fsync` + `os.replace` +
+   `fsync(parent_dir)`. Mirror `_atomic_write_settings` in
+   `mcp_opt_ins/router.py` line 231 — that's the working pattern.
+4. **Reconciler trigger is fire-and-forget** — the approve endpoint
+   spawns `asyncio.create_task(asyncio.to_thread(reconcile, ...))` and
+   returns 200 immediately with `reconciler_started: true`. If the
+   reconciler fails the YAML is still on disk (admin can investigate
+   via existing `GET /admin/mcp-catalog/{name}/build-status`).
+
+---
+
+## §8 — What Ralph MUST NOT do
+
+1. **Do NOT modify `mcp_catalog/validator.py`** — the base validator
+   is shared by the existing fleet; community rules go in a NEW file
+   that wraps it.
+2. **Do NOT modify `mcp_catalog/reconciler.py`** — just call its
+   existing `reconcile()` from `catalog_writer.py`.
+3. **Do NOT implement Stripe / RevenueCat / entitlement DB** — env
+   gate only for v1.
+4. **Do NOT add a Flutter UI tab** — server-only PRD. The Flutter UI
+   follow-up will be its own PRD.
+5. **Do NOT auto-approve any submission, ever** — admin review is
+   the whole point of v1.
+6. **Do NOT delete the `community_mcp_submissions` table on a failed
+   migration** — preserve audit trail. If the schema needs to change,
+   use alembic.
+7. **Do NOT trust any field from the request body as a user_id** —
+   read identity from the JWT via `get_user_auth(request)` (same
+   pattern every other patches-side router uses).
+
+---
+
+## §9 — Done definition (Ralph's exit gate)
+
+All of these must be true for Ralph to mark the loop complete:
+
+- [ ] All 8 files under `.pockethands-patches/v0/openhands/server/mcp_community/` exist and import cleanly under Python 3.12
+- [ ] All 7 test files under `.pockethands-patches/v0/tests/mcp_community/` exist
+- [ ] `pytest .pockethands-patches/v0/tests/mcp_community/ -v` passes 100% in the Mac-side venv (the WSL container CI runs separately and is not Ralph's gate)
+- [ ] `mypy .pockethands-patches/v0/openhands/server/mcp_community/` is clean (no type errors)
+- [ ] `ruff check .pockethands-patches/v0/openhands/server/mcp_community/` is clean
+- [ ] `test_isolation.py` passes 100% — every scenario in §6 table is a real assertion
+- [ ] `app.py` overlay has the two `include_router` calls inside `attach_pockethands_routers`
+- [ ] `README.md` exists, has a "How admin reviews submissions" section, a "How submitters use the API" section (curl examples), and a "How to enable open beta" section (set `OH_MCP_COMMUNITY_SUBMITTERS=*`)
+- [ ] Sentinel review of the whole batch was triggered AND passed (any findings reviewed; false positives dismissed with reason, real bugs fixed)
+- [ ] `docs/POCKETHANDS_COMMUNITY_MCP_CATALOG.md` (this file) is updated with a "## §10 — Implementation notes" appendix listing any deviations from the PRD + the rationale
+
+---
+
+## §10 — Implementation notes (Ralph appends here as it goes)
+
+(Ralph writes here. Initially empty.)
+
+---
+
+## §11 — Deploy steps (for the human, after Ralph finishes)
+
+These run on the WSL host, not the Mac. Ralph does NOT execute these
+(WSL operations are out of Ralph's safe scope per AGENTS.md rule 1).
+
+```bash
+# 1. SSH into WSL
+sshpass -p "$(cat ~/.config/openhandapp/wsl_password)" ssh MVRAdmin@100.74.102.102 \
+  'wsl -d Ubuntu-24.04 --user claude -- bash -lc "cd /home/claude/openhands-build/current && bash /tmp/oh-rebuild-v3.sh"'
+
+# 2. After rebuild, set the closed-beta allowlist (joseph-lewis + iworkr):
+sshpass -p "$(cat ~/.config/openhandapp/wsl_password)" ssh MVRAdmin@100.74.102.102 \
+  'wsl -d Ubuntu-24.04 --user claude -- bash -lc "echo OH_MCP_COMMUNITY_SUBMITTERS=joseph-lewis,iworkr >> /home/claude/openhands-app.env && systemctl --user restart openhands-app"'
+
+# 3. Smoke test (joseph-lewis JWT, from the env file):
+JWT=$(cat /home/claude/joseph-lewis-jwt.txt)
+curl -s -X POST -H "Authorization: Bearer $JWT" -H 'Content-Type: application/json' \
+  -d '{"yaml_body":"name: test-mcp\nimage: ghcr.io/test/test:0.1.0\nport: 4500\ndescription: A test community MCP submission for the v1 smoke test.\nisolation:\n  category: C\n  per_user_resource:\n    type: container_per_user\n    template: oh-mcp-test-mcp-${user_safe_id}\n"}' \
+  https://oh.jeltechsolutions.com/api/users/me/mcp-community/submissions
+
+# Should return 201 with a submission id.
+
+# 4. Admin lists pending:
+curl -s -H "Authorization: Bearer $JWT" \
+  https://oh.jeltechsolutions.com/api/v1/admin/mcp-community/submissions?status=pending
+
+# 5. To roll back: remove the env var, restart, drop the SQLite file.
 ```
 
 ---
 
-## §4 — Tracker (buildable tasks, in order)
+## §12 — Open questions for Joseph (Ralph asks via oracle if any)
 
-These tasks are buildable from scratch — each one creates files OR modifies a clearly-named existing file. They are independently testable. Ralph picks them top-to-bottom.
+These are the questions Ralph might raise during impl. Joseph's
+default answers are pre-baked here so Ralph doesn't have to pause.
 
-- [ ] **T-FCM-S1** — Create the `.pockethands-patches/v0/openhands/server/push/` directory with empty `__init__.py` + a 5-line `README.md` placeholder. (Confirms patch overlay path is right; no logic.)
-- [ ] **T-FCM-S2** — Write `models.py`: SQLAlchemy `DeviceToken` model with columns `id PK`, `user_id (str, indexed)`, `fcm_token (str, unique)`, `platform (str: android/ios/web)`, `created_at`, `last_seen_at`. UNIQUE constraint on `fcm_token`. Migration glue compatible with existing OpenHands DB stack (alembic if used, else create_all).
-- [ ] **T-FCM-S3** — Write `schemas.py`: `RegisterTokenRequest { token: str, platform: str, unregister: bool = False }`, `RegisterTokenResponse { ok: bool }`. Pydantic v2.
-- [ ] **T-FCM-S4** — Write `config.py`: reads `FIREBASE_SERVICE_ACCOUNT_JSON_PATH`, `POCKETHANDS_FCM_DB_PATH` (default `~/.openhands/push.db`). Validates the JSON parses + has the required keys (`project_id`, `private_key`, `client_email`).
-- [ ] **T-FCM-S5** — Write `fcm_client.py`: Firebase HTTP v1 client. Mints OAuth2 tokens from the service account JSON (cached, refreshed before expiry). One method: `send(message: dict) -> dict`. Mocks the network layer for tests via `httpx.MockTransport`.
-- [ ] **T-FCM-S6** — Write `dispatcher.py`: `PushDispatcher.send_for_event(user_id, conversation_id, kind, title=None, body=None)`. Looks up tokens, builds the payload per §1, calls `fcm_client.send()` once for the topic + once per direct token. Retry-with-backoff on FCM 5xx (3 attempts, exponential 1s/2s/4s). Returns a count of successful sends.
-- [ ] **T-FCM-S7** — Write `routes.py`: FastAPI router. Two endpoints: `POST /api/v1/push/device-tokens` (register/unregister), `POST /api/v1/push/device-tokens/test` (debug). Both auth-gated via existing OpenHands JWT dep. User-id from `sub` claim ONLY (per §2.3 — must NOT accept a body `user_id` field).
-- [ ] **T-FCM-S8** — Write `hooks.py`: implements `on_agent_state_change(session, old_state, new_state)` that calls `dispatcher.send_for_event()` for the three watched states. Uses the existing OpenHands hook registration surface — discover from the live code at runtime; record the discovered hook entry point in `README.md`.
-- [ ] **T-FCM-S9** — Write `tests/push/test_routes_device_tokens.py`: register a token via POST → 200 ok + row in DB. Re-register same token → 200 ok + same row updated (no dup). JWT missing → 401. JWT invalid → 401.
-- [ ] **T-FCM-S10** — Write `tests/push/test_routes_isolation.py`: two JWTs A + B. A registers token_A. B registers token_B. Asserts: A's lookup never sees token_B and vice versa. A's unregister with `{token: token_B}` 404s or no-ops (doesn't leak whether the row exists). (T-A1-style audit gate.)
-- [ ] **T-FCM-S11** — Write `tests/push/test_dispatcher_topic_send.py`: mock the FCM client, call `send_for_event`, assert exactly one topic-targeted message was emitted with the right payload structure per §1.
-- [ ] **T-FCM-S12** — Write `tests/push/test_dispatcher_direct_send.py`: register two device tokens for the same user, call `send_for_event`, assert one topic send + two direct sends.
-- [ ] **T-FCM-S13** — Write `tests/push/test_dispatcher_retry.py`: mock FCM to return 503 twice then 200. Assert the dispatcher retried, succeeded on attempt 3, total 3 calls.
-- [ ] **T-FCM-S14** — Write `tests/push/test_dispatcher_unconfigured.py`: unset `FIREBASE_SERVICE_ACCOUNT_JSON_PATH`. Call `send_for_event`. Assert: returns 0, logs a warning ONCE per process, does NOT raise.
-- [ ] **T-FCM-S15** — Write `tests/push/test_dispatcher_kind_mapping.py`: parametrized test that each of `finished` / `error` / `awaiting_input` produces a payload whose `data.kind` is the canonical form (no aliases on the wire).
-- [ ] **T-FCM-S16** — Write `tests/push/test_hooks_state_transitions.py`: mock the dispatcher. Simulate the agent state machine going through `idle` → `running` → `awaiting_user_input` → `running` → `finished`. Assert the dispatcher was called exactly twice (once for `awaiting_user_input`, once for `finished`).
-- [ ] **T-FCM-S17** — Write `tests/push/test_token_rotation.py`: register token_v1 for user A, then register token_v2 for the same user. Assert: user A's lookup returns both tokens (FCM rotates the token periodically — multiple devices per user is supported). Old `token_v1` is NOT deleted just because a new one was registered.
-- [ ] **T-FCM-S18** — Write `tests/push/test_token_cleanup.py`: register a token, then POST with `{token: <same>, unregister: true}`. Assert row is deleted.
-- [ ] **T-FCM-S19** — Write `tests/push/test_fcm_client_auth.py`: mock google-auth's `Credentials.refresh()`. Assert the FCM client mints a token on first send, reuses it across sends within the TTL, refreshes after expiry.
-- [ ] **T-FCM-S20** — Write `tests/push/test_payload_contract.py`: produce a sample payload via `dispatcher.send_for_event()`, then assert it matches the structure documented in `pockethands/lib/services/firebase_push_notification_service.dart` `decodeRemoteMessage()`. (Read the Dart file as a fixture, parse out the expected keys, assert.)
-- [ ] **T-FCM-S21** — Write the `app.py` overlay patch: in the FastAPI app factory, `app.include_router(push.router)` and `app.on_event("startup"): register push.hooks`. Lives at `.pockethands-patches/v0/openhands/server/app.py.patch` (unified diff format).
-- [ ] **T-FCM-S22** — Write `tool/apply_push_overlay.py`: a small Python script that applies the `app.py.patch` during the rebuild flow. Idempotent (check for marker comment before re-applying). Mirrors the pattern in `.pockethands-patches/v0/openhands/agent_provisioning/migrate_part2.py`.
-- [ ] **T-FCM-S23** — Add `google-auth>=2.40.0` + `httpx>=0.27.0` to `.pockethands-patches/v0/requirements-dev.txt`. (httpx may already be present — Ralph checks and skips if so.)
-- [ ] **T-FCM-S24** — Write `.pockethands-patches/v0/openhands/server/push/README.md`: operator-facing 30-50 line doc covering: (a) how to drop the Firebase service-account JSON onto the WSL host (`scp` from Mac, chmod 600, env var path), (b) how to verify the hook is registered (`docker exec ... python -c "from openhands.server.push import hooks; print(hooks.is_registered())"`), (c) how to fire a test push (`curl POST /api/v1/push/device-tokens/test` with a real JWT), (d) how to disable (`unset FIREBASE_SERVICE_ACCOUNT_JSON_PATH` + restart).
-- [ ] **T-FCM-S25** — Write `docs/POCKETHANDS_FCM_DEPLOYMENT_RUNBOOK.md` (top-level repo, NOT under .pockethands-patches): the deployment checklist for Joseph. Includes: (1) generate Firebase service-account JSON in console, (2) scp it to WSL with `chmod 600`, (3) set the env var in `~/.openhands/.env` on WSL, (4) run the rebuild flow per `POCKETHANDS_DEPLOY_RUNBOOK.md` §2.5, (5) verify with the `/test` endpoint.
+| Q | Default answer |
+|---|---|
+| Should the SQLite DB live alongside the existing one? | NO — separate file, separate concern, easier to drop/migrate independently. `/data/openhands/mcp_community/submissions.db`. |
+| Should we email/notify admin when a submission lands? | NOT in v1. Admin polls the list endpoint or uses the Flutter UI (future). |
+| Should we email/notify submitter on approval/rejection? | NOT in v1. They poll `GET /me/submissions`. FCM push notification on approval/rejection is a future PRD. |
+| Can users edit a pending submission? | NO — withdraw + resubmit. Simpler state machine, no diff-tracking. |
+| Can admin edit a submitter's YAML before approving? | NOT via API in v1. Admin must reject with a reason ("change X then resubmit") OR git-edit `pockethands/mcp-catalog/<name>.yml` after approval. |
+| What happens to opt-ins if admin deletes an approved YAML? | Out of scope — that's a git operation. The reconciler will stop the container; opt-in rows in user settings become "orphan" (already handled by `admin_mcp_state` — line 1590 `setdefault`). |
+| `built-locally` — really blocked? | YES for community v1. Users submitting Dockerfiles is a separate trust tier. |
+| What's the max yaml_body size? | 16 KB. Reject larger as 413. |
 
 ---
 
-## §5 — Constraints / "don't"s for Ralph
+## §13 — Why this PRD exists (one-liner for context)
 
-1. **Do NOT** edit any file under `/openhands/...` on the Mac. All patches go to `.pockethands-patches/v0/openhands/...`. The rebuild flow applies them WSL-side. This is AGENTS.md hard rule 1.
-2. **Do NOT** require the Firebase service-account JSON to be on Ralph's machine. The dispatcher must be unit-testable with a mocked FCM client; the JSON only matters at runtime on WSL.
-3. **Do NOT** install `firebase-admin` Python package. It pulls in heavy GCP deps and we only need the messaging surface — use raw HTTP + google-auth for OAuth2 token minting.
-4. **Do NOT** commit any real `serviceAccountKey.json`. .gitignore already covers it; the deploy runbook tells the human where to put it.
-5. **Do** treat per-user isolation as the highest-priority correctness invariant. If you're unsure whether a query / route / hook leaks across users, write the isolation test FIRST and let it shape the impl.
-6. **Do** keep the dispatcher tolerant of partial failures: a single FCM 4xx for one stale device token must not abort the broadcast to other tokens / topics. Log the failure, continue.
-7. **Do** keep the hook async-safe. OpenHands' session loop is async; blocking on a synchronous HTTP call to FCM will stall every agent. Use `httpx.AsyncClient`.
+PocketHands is being prepped for commercial launch. The community
+catalog is the "user-generated content" wedge — it lets Pro-tier
+users contribute MCPs that grow the platform's value for free users,
+creates marketing surface ("100 community MCPs and counting"), and
+gives admin a real review queue without taking on full UGC trust
+risk.
 
----
-
-## §6 — Done criteria
-
-This PRD is "done" when:
-
-1. All 25 trackable tasks above are checked off.
-2. The pytest suite under `tests/push/` is green (run via the OpenHands container's test stage).
-3. The deployment runbook at `docs/POCKETHANDS_FCM_DEPLOYMENT_RUNBOOK.md` is written and the human has done a single dry-run pass to confirm the steps work.
-4. The README at `.pockethands-patches/v0/openhands/server/push/README.md` lists the verified hook entry point Ralph discovered.
-
-After Ralph signals done, Joseph will:
-1. Generate the Firebase service-account JSON in the console.
-2. `scp` it to WSL (`/home/claude/.openhands/serviceAccountKey.json`, `chmod 600`).
-3. Set `FIREBASE_SERVICE_ACCOUNT_JSON_PATH` in `~/.openhands/.env`.
-4. Run the rebuild flow per `POCKETHANDS_DEPLOY_RUNBOOK.md` §2.5.
-5. Hit `POST /api/v1/push/device-tokens/test` from the phone.
-6. Verify a push arrives.
-
-End of PRD.
+**End of PRD.**
