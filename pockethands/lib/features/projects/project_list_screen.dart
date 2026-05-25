@@ -26,6 +26,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
+import '../settings/linked_providers/linked_providers_controller.dart';
 import 'git_repositories_service.dart';
 import 'project_detail_screen.dart';
 import 'repository.dart';
@@ -44,6 +45,16 @@ final projectSearchDebounceProvider =
 /// keystroke value should hold local state — this provider is only
 /// the debounced "settled" query used to drive HTTP requests.
 final projectSearchQueryProvider = StateProvider<String>((_) => '');
+
+/// Which provider-filter chip is currently selected. `all` fans out
+/// across every linked provider when more than one is linked; `github`
+/// and `gitlab` pin the search to that single provider. Held at the
+/// provider layer (not just screen state) so navigating away and back
+/// preserves the user's filter the same way the search query does.
+enum ProjectProviderFilter { all, github, gitlab }
+
+final projectProviderFilterProvider =
+    StateProvider<ProjectProviderFilter>((_) => ProjectProviderFilter.all);
 
 class ProjectListScreen extends ConsumerStatefulWidget {
   const ProjectListScreen({super.key});
@@ -95,11 +106,28 @@ class _ProjectListScreenState extends ConsumerState<ProjectListScreen> {
   Widget build(BuildContext context) {
     final baseUrl = ref.watch(serverConfigProvider).baseUrl;
     final query = ref.watch(projectSearchQueryProvider);
-    final async = ref.watch(
-      gitRepositoriesSearchProvider(
-        GitRepositoriesQuery(baseUrl: baseUrl, query: query),
-      ),
+    final linkedAsync = ref.watch(linkedProvidersControllerProvider);
+    final gitlabLinked = linkedAsync.maybeWhen(
+      data: (providers) => providers.any((p) => p.kind == 'gitlab'),
+      orElse: () => false,
     );
+
+    final selected = ref.watch(projectProviderFilterProvider);
+    // If the user previously selected GitLab on this device but it's no
+    // longer linked (e.g. they unlinked in Settings since), fall back
+    // to "All" so they don't stare at a permanently-empty list.
+    final filter =
+        (selected == ProjectProviderFilter.gitlab && !gitlabLinked)
+            ? ProjectProviderFilter.all
+            : selected;
+
+    final target = _resolveTarget(
+      baseUrl: baseUrl,
+      query: query,
+      filter: filter,
+      gitlabLinked: gitlabLinked,
+    );
+    final async = ref.watch(target.provider);
 
     return Scaffold(
       appBar: AppBar(
@@ -108,7 +136,17 @@ class _ProjectListScreenState extends ConsumerState<ProjectListScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: _ProviderFilterChips(
+              selected: filter,
+              gitlabLinked: gitlabLinked,
+              onSelected: (f) {
+                ref.read(projectProviderFilterProvider.notifier).state = f;
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: TextField(
               controller: _controller,
               onChanged: _onChanged,
@@ -139,16 +177,10 @@ class _ProjectListScreenState extends ConsumerState<ProjectListScreen> {
             child: RefreshIndicator(
               onRefresh: () async {
                 // Bumping the family-keyed provider forces a refetch.
-                ref.invalidate(gitRepositoriesSearchProvider(
-                  GitRepositoriesQuery(baseUrl: baseUrl, query: query),
-                ));
+                target.invalidate(ref);
                 // Give the new future a moment to settle so the
                 // refresh spinner doesn't disappear instantly.
-                await ref.read(
-                  gitRepositoriesSearchProvider(
-                    GitRepositoriesQuery(baseUrl: baseUrl, query: query),
-                  ).future,
-                );
+                await target.read(ref);
               },
               child: async.when(
                 loading: () => const _ProjectsLoading(),
@@ -160,6 +192,42 @@ class _ProjectListScreenState extends ConsumerState<ProjectListScreen> {
         ],
       ),
     );
+  }
+
+  /// Picks the right family-keyed provider for the active filter +
+  /// linked-provider state, plus the refresh helpers, so the
+  /// [RefreshIndicator] and the data watcher stay in sync without
+  /// branching twice. Returned as a small value type rather than
+  /// inlined so the build method stays linear.
+  _RepoSearchTarget _resolveTarget({
+    required String baseUrl,
+    required String query,
+    required ProjectProviderFilter filter,
+    required bool gitlabLinked,
+  }) {
+    switch (filter) {
+      case ProjectProviderFilter.github:
+        final q = GitRepositoriesQuery(
+            baseUrl: baseUrl, query: query, provider: 'github');
+        return _RepoSearchTarget.single(q);
+      case ProjectProviderFilter.gitlab:
+        final q = GitRepositoriesQuery(
+            baseUrl: baseUrl, query: query, provider: 'gitlab');
+        return _RepoSearchTarget.single(q);
+      case ProjectProviderFilter.all:
+        if (gitlabLinked) {
+          final q = GitRepositoriesAllProvidersQuery(
+            baseUrl: baseUrl,
+            providers: const ['github', 'gitlab'],
+            query: query,
+          );
+          return _RepoSearchTarget.all(q);
+        }
+        // Only GitHub linked → leave the param off so the server
+        // applies its existing default (GitHub today).
+        final q = GitRepositoriesQuery(baseUrl: baseUrl, query: query);
+        return _RepoSearchTarget.single(q);
+    }
   }
 
   Widget _renderResult(BuildContext context, GitRepositoriesResult result) {
@@ -202,7 +270,7 @@ class _ProjectsList extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-          trailing: const Icon(Icons.chevron_right),
+          trailing: _ProviderBadge(provider: repo.gitProvider),
           onTap: () {
             // Navigate to the project's detail screen. `owner/repo`
             // travels as a query parameter because GitHub repo names
@@ -218,6 +286,125 @@ class _ProjectsList extends StatelessWidget {
       separatorBuilder: (_, _) => const Divider(height: 1),
       itemCount: items.length,
     );
+  }
+}
+
+/// The `[All] [GitHub] [GitLab]` filter row above the search field.
+/// The GitLab chip is conditionally rendered — only when the server
+/// reports a linked GitLab account in the linked-providers list.
+class _ProviderFilterChips extends StatelessWidget {
+  const _ProviderFilterChips({
+    required this.selected,
+    required this.gitlabLinked,
+    required this.onSelected,
+  });
+
+  final ProjectProviderFilter selected;
+  final bool gitlabLinked;
+  final ValueChanged<ProjectProviderFilter> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        FilterChip(
+          key: const ValueKey('provider-filter-all'),
+          label: const Text('All'),
+          selected: selected == ProjectProviderFilter.all,
+          onSelected: (_) => onSelected(ProjectProviderFilter.all),
+        ),
+        FilterChip(
+          key: const ValueKey('provider-filter-github'),
+          label: const Text('GitHub'),
+          selected: selected == ProjectProviderFilter.github,
+          onSelected: (_) => onSelected(ProjectProviderFilter.github),
+        ),
+        if (gitlabLinked)
+          FilterChip(
+            key: const ValueKey('provider-filter-gitlab'),
+            label: const Text('GitLab'),
+            selected: selected == ProjectProviderFilter.gitlab,
+            onSelected: (_) => onSelected(ProjectProviderFilter.gitlab),
+          ),
+      ],
+    );
+  }
+}
+
+/// Small monochrome `Chip` shown in each row's trailing slot so a user
+/// scanning the list can tell which provider each repo lives on.
+/// GitHub → onSurface (dark), GitLab → brand orange — matches the
+/// `_ProviderAvatar` palette on the Linked Providers screen so the two
+/// surfaces feel coherent.
+class _ProviderBadge extends StatelessWidget {
+  const _ProviderBadge({required this.provider});
+  final String provider;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final lower = provider.toLowerCase();
+    final bg = switch (lower) {
+      'gitlab' => const Color(0xFFFC6D26),
+      'github' => scheme.onSurface,
+      _ => scheme.outline,
+    };
+    return Chip(
+      key: ValueKey('repo-provider-badge-$provider'),
+      label: Text(
+        provider,
+        style: TextStyle(
+          color: scheme.surface,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      backgroundColor: bg,
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      side: BorderSide.none,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+    );
+  }
+}
+
+/// Tagged union that bundles "which family-keyed provider should the
+/// screen watch + invalidate". Hides the single-provider vs.
+/// all-providers branching from the build method.
+class _RepoSearchTarget {
+  const _RepoSearchTarget._({
+    this.singleQuery,
+    this.allQuery,
+  });
+
+  factory _RepoSearchTarget.single(GitRepositoriesQuery q) =>
+      _RepoSearchTarget._(singleQuery: q);
+  factory _RepoSearchTarget.all(GitRepositoriesAllProvidersQuery q) =>
+      _RepoSearchTarget._(allQuery: q);
+
+  final GitRepositoriesQuery? singleQuery;
+  final GitRepositoriesAllProvidersQuery? allQuery;
+
+  ProviderListenable<AsyncValue<GitRepositoriesResult>> get provider =>
+      singleQuery != null
+          ? gitRepositoriesSearchProvider(singleQuery!)
+          : gitRepositoriesAllProvidersSearchProvider(allQuery!);
+
+  void invalidate(WidgetRef ref) {
+    if (singleQuery != null) {
+      ref.invalidate(gitRepositoriesSearchProvider(singleQuery!));
+    } else {
+      ref.invalidate(gitRepositoriesAllProvidersSearchProvider(allQuery!));
+    }
+  }
+
+  Future<GitRepositoriesResult> read(WidgetRef ref) {
+    if (singleQuery != null) {
+      return ref.read(gitRepositoriesSearchProvider(singleQuery!).future);
+    }
+    return ref.read(gitRepositoriesAllProvidersSearchProvider(allQuery!).future);
   }
 }
 
