@@ -134,7 +134,7 @@ void main() {
     );
   });
 
-  test('emits ${user_safe_id} literally (no client-side substitution)', () {
+  test(r'emits ${user_safe_id} literally (no client-side substitution)', () {
     final yaml = builder.build(
       const CommunityMcpFormData(
         name: 'literal',

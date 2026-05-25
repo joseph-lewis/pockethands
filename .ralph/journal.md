@@ -36,3 +36,13 @@
 - Files changed: 5 new test files (models/community_submission_test.dart, widgets/submission_status_badge_test.dart, widgets/submission_card_test.dart, yaml_form_builder_test.dart, mcp_community_service_test.dart)
 - Commit: pending
 - Notes: Mirrors auth_interceptor_test.dart's `_FakeAdapter` HttpClientAdapter pattern for dio mocking. Tests written to compile against the iter-001 lib shapes.
+
+### iter-003 @ 2026-05-25 17:22
+- Task picked: `flutter analyze` is clean (no warnings, no errors) for the new files
+- Result: success
+- Tests: skipped (placeholder echo)
+- Lint: pass (`flutter analyze lib/features/settings/mcp_community/ test/features/settings/mcp_community/` → "No issues found!")
+- Sentinel: pass (0 findings, verdict=pass, mode=quick, 7671ms)
+- Files changed: pockethands/test/features/settings/mcp_community/yaml_form_builder_test.dart (1 char: `'` → `r'` to make the test name string raw so `${user_safe_id}` is literal instead of attempted Dart interpolation against an undefined identifier)
+- Commit: pending
+- Notes: Only one issue surfaced (1 error + 1 info, both at line 137). The info `unnecessary_brace_in_string_interps` was an artifact of the same root cause (Dart parsing `${user_safe_id}` as interpolation); the raw-string fix collapsed both.
