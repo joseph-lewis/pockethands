@@ -37,6 +37,7 @@ android/app/google-services.json
 pockethands/.dart_tool/
 pockethands/.flutter-plugins-dependencies
 pockethands/build/
+pockethands/mcp-catalog/builds/*/.dart_tool/
 pockethands/.idea/
 pockethands/ios/Pods/
 pockethands/ios/.symlinks/
@@ -49,7 +50,13 @@ pockethands/android/app/release/
 pockethands/android/app/*.jks
 pockethands/android/app/*.keystore
 
+# === Python ===
+__pycache__/
+*.pyc
+.pytest_cache/
+
 # === macOS / IDE ===
 .DS_Store
 .vscode/
 *.iml
+.venv-ralph

@@ -1,0 +1,58 @@
+# Ralph supervisor — server-side process manager for autonomous Ralph loops
+# (PRD §5.4, §9 Phase J / T-RP-J9). Owns 0..N concurrent loops; exposes a
+# Unix-socket dispatch the OpenHands FastAPI router calls into.
+#
+# Deployed by `pockethands/scripts/install_systemd_unit.sh` to
+# /etc/systemd/system/ralph-supervisor.service on the WSL host.
+#
+# Runtime layout the unit assumes (the installer creates these):
+#   /opt/ralph-supervisor/ralph_supervisor.py   (the supervisor module)
+#   /opt/ralph-supervisor/launcher.py           (the entry-point)
+#   /opt/ralph-supervisor/halt_statuses.txt     (shared HALT list)
+#   /home/claude/openhands-ralph/{bin,projects,logs}/   (already exists)
+#
+# Socket lives under a systemd-managed runtime dir so the unit can run as
+# `claude` (the same user that owns /home/claude/openhands-ralph/). The
+# socket-path override is honoured by launcher.py.
+
+[Unit]
+Description=Ralph supervisor (server-side autonomous-loop manager)
+Documentation=file:///home/claude/openhands-ralph/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=claude
+Group=claude
+WorkingDirectory=/home/claude/openhands-ralph
+
+# /run/ralph-supervisor/ is created on start, owned by claude:claude, mode 0755.
+RuntimeDirectory=ralph-supervisor
+RuntimeDirectoryMode=0755
+
+Environment=PYTHONUNBUFFERED=1
+Environment=RALPH_SUPERVISOR_SOCKET=/run/ralph-supervisor/supervisor.sock
+Environment=RALPH_SUPERVISOR_PROJECTS_ROOT=/home/claude/openhands-ralph/projects
+Environment=RALPH_SUPERVISOR_SCRIPTS_DIR=/home/claude/openhands-ralph/bin
+Environment=RALPH_SUPERVISOR_HALT_STATUSES=/opt/ralph-supervisor/halt_statuses.txt
+
+ExecStart=/usr/bin/python3 /opt/ralph-supervisor/launcher.py
+
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+
+StandardOutput=append:/home/claude/openhands-ralph/logs/ralph-supervisor.log
+StandardError=append:/home/claude/openhands-ralph/logs/ralph-supervisor.log
+
+# Minimal hardening — the supervisor needs to spawn the vendored bash
+# scripts and read/write under /home/claude/openhands-ralph/, so keep
+# ProtectHome=no. Tighten further once the surface settles.
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=no
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

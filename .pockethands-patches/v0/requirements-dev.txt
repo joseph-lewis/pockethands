@@ -1,0 +1,17 @@
+# Dev/test dependencies for the `.pockethands-patches/v0/` OpenHands overlay.
+#
+# These are needed only to run the overlay's unit/integration test suite
+# (`tests/`) — production layers the overlay onto an upstream OpenHands image
+# that already provides its own runtime deps. Install with:
+#
+#     pip install -r .pockethands-patches/v0/requirements-dev.txt
+#
+# The CI workflow `.github/workflows/reconciler-idempotency.yml` installs this
+# file before running the reconciler test suite on every reconciler-touching PR.
+
+pytest>=9.0
+PyYAML>=6.0          # per_user_desired_state.py — catalog YAML parsing
+pydantic>=2.0        # agent_settings_part2 / catalog_schema
+hypothesis>=6.0      # T-AP2-RC4 — property-based reconciler idempotency test
+google-auth>=2.40.0  # T-FCM-S5 — FCM HTTP v1 OAuth2 token minting from service account
+httpx>=0.27.0        # T-FCM-S5 — FCM HTTP client + MockTransport for tests

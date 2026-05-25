@@ -1,0 +1,104 @@
+# T-FCM-S21 — Overlay patch for openhands/server/app.py
+#
+# Wires the PocketHands FCM push subsystem into the OpenHands FastAPI app:
+#   1. include_router(push_router)        — POST /api/v1/push/device-tokens(/test)
+#   2. on_event("startup")                — build engine + dispatcher, register hooks
+#
+# Applied by tool/apply_push_overlay.py (T-FCM-S22) during the WSL rebuild flow.
+# The applier is idempotent — it detects the marker `# POCKETHANDS_FCM_PATCH_V1`
+# below and short-circuits when the patch is already present.
+#
+# PRD: .ralph/prd.md §2.1 (the two routes) / §2.2 (the state-change hook) /
+#      §2.4 (FCM disabled mode — startup must NEVER crash when the service
+#      account JSON is unset or invalid; degrade to a no-op + warn ONCE).
+#
+# Format: unified diff (compatible with `patch -p1 --forward` and with the
+# Python `unidiff` library used by tool/apply_push_overlay.py). Target file:
+# `openhands/server/app.py` in the upstream OpenHands tree (NOT app_server).
+# Context lines are minimal; the applier matches on the surrounding shape
+# rather than exact byte-equality so this survives upstream churn.
+--- a/openhands/server/app.py
++++ b/openhands/server/app.py
+@@ -1,6 +1,7 @@
+ # OpenHands FastAPI application factory.
+ # NOTE: The PocketHands FCM overlay (T-FCM-S21) appends router + startup
+ # wiring at the bottom of this file. See `# POCKETHANDS_FCM_PATCH_V1` below.
++# POCKETHANDS_FCM_PATCH_V1_HEADER
+ from __future__ import annotations
+
+ from fastapi import FastAPI
+@@ -10,3 +11,73 @@
+ app = FastAPI(title="OpenHands")
+
+ # ... existing router registrations and middleware live above this marker ...
++
++# ──────────────────────────────────────────────────────────────────────────────
++# POCKETHANDS_FCM_PATCH_V1 — begin
++# Added by T-FCM-S21. Idempotency marker: do NOT remove the begin/end fences;
++# tool/apply_push_overlay.py (T-FCM-S22) greps for them to detect re-apply.
++# ──────────────────────────────────────────────────────────────────────────────
++
++import logging as _ph_fcm_logging
++
++from openhands.server.push import hooks as _ph_push_hooks
++from openhands.server.push.config import (
++    ServiceAccountConfigError as _PhServiceAccountConfigError,
++    get_push_config as _ph_get_push_config,
++)
++from openhands.server.push.dispatcher import PushDispatcher as _PhPushDispatcher
++from openhands.server.push.fcm_client import FCMClient as _PhFCMClient
++from openhands.server.push.models import (
++    init_db as _ph_init_db,
++    make_engine as _ph_make_engine,
++    make_session_factory as _ph_make_session_factory,
++)
++from openhands.server.push.routes import (
++    configure_push_router as _ph_configure_push_router,
++    push_router as _ph_push_router,
++)
++
++_ph_fcm_logger = _ph_fcm_logging.getLogger("openhands.server.push.bootstrap")
++
++app.include_router(_ph_push_router)
++
++
++@app.on_event("startup")
++async def _ph_fcm_startup() -> None:
++    """Build the device-token store + dispatcher and register the state hook.
++
++    Per PRD §2.4 this MUST NOT crash the server when FCM is unconfigured —
++    we always wire the registry (the registration endpoint is useful even
++    without sends) and degrade the dispatcher to no-op when the service
++    account JSON is absent or invalid. The hook registration call always
++    runs; an unconfigured dispatcher quietly drops events at hook time.
++    """
++    try:
++        push_config = _ph_get_push_config()
++    except _PhServiceAccountConfigError as exc:
++        _ph_fcm_logger.warning(
++            "FCM service-account JSON is set but invalid (%s); "
++            "FCM pushes will be disabled this process.",
++            exc,
++        )
++        push_config = _ph_get_push_config(service_account_path="")
++
++    engine = _ph_make_engine(str(push_config.db_path))
++    _ph_init_db(engine)
++    session_factory = _ph_make_session_factory(engine)
++
++    fcm_client = None
++    if push_config.fcm_enabled and push_config.service_account is not None:
++        fcm_client = _PhFCMClient(service_account=push_config.service_account)
++
++    dispatcher = _PhPushDispatcher(
++        config=push_config,
++        fcm_client=fcm_client,
++        session_factory=session_factory,
++    )
++    _ph_configure_push_router(session_factory=session_factory, dispatcher=dispatcher)
++    _ph_push_hooks.configure_hooks(dispatcher)
++    _ph_push_hooks.register(app)
++
++# ──────────────────────────────────────────────────────────────────────────────
++# POCKETHANDS_FCM_PATCH_V1 — end
++# ──────────────────────────────────────────────────────────────────────────────

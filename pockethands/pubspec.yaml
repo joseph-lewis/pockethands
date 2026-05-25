@@ -97,6 +97,8 @@ dependencies:
   # fork (e.g. `markdown_widget`) is a v2 polish task — not in scope
   # for this iter per the strict no-drift rule.
   flutter_markdown: ^0.7.7+1
+  firebase_core: ^4.9.0
+  firebase_messaging: ^16.2.2
 
 dev_dependencies:
   flutter_test:

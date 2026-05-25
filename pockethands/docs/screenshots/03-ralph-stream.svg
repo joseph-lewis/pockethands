@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 720" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+  <rect x="2" y="2" width="396" height="716" rx="44" fill="#101418" stroke="#2a2f36" stroke-width="3"/>
+  <rect x="14" y="14" width="372" height="692" rx="32" fill="#0e1116"/>
+  <rect x="160" y="14" width="80" height="22" rx="11" fill="#000"/>
+  <text x="32" y="58" fill="#e6edf3" font-size="13" font-weight="600">9:43</text>
+  <text x="368" y="58" fill="#e6edf3" font-size="13" text-anchor="end">●●●●● 5G ▮▮▮</text>
+  <rect x="14" y="72" width="372" height="44" fill="#161b22"/>
+  <text x="28" y="100" fill="#e6edf3" font-size="14">←</text>
+  <text x="52" y="100" fill="#e6edf3" font-size="14" font-weight="600">Ralph stream · live</text>
+  <circle cx="320" cy="94" r="4" fill="#2ea043"/>
+  <text x="332" y="98" fill="#7ee787" font-size="11">SSE OPEN</text>
+  <!-- Header event -->
+  <rect x="28" y="132" width="344" height="40" rx="6" fill="#0c1e2a" stroke="#1f6feb"/>
+  <text x="42" y="152" fill="#58a6ff" font-size="11" font-weight="700">━━ iter 13 · 13/20 tasks complete ━━</text>
+  <text x="42" y="166" fill="#c9d1d9" font-size="10">first unchecked: "Add JWT refresh endpoint"</text>
+  <!-- Pane lines -->
+  <rect x="28" y="180" width="344" height="298" rx="6" fill="#0a0d12"/>
+  <text x="40" y="198" fill="#7ee787" font-size="10">[claude] Reading .ralph/prd.md (3.2KB)…</text>
+  <text x="40" y="212" fill="#7ee787" font-size="10">[claude] Reading .ralph/guardrails.md…</text>
+  <text x="40" y="226" fill="#7ee787" font-size="10">[claude] Reading .ralph/tracker.md…</text>
+  <text x="40" y="240" fill="#7ee787" font-size="10">[claude] picked T-AR-13: Add JWT refresh endpoint</text>
+  <text x="40" y="254" fill="#c9d1d9" font-size="10">[claude] grep -r "createToken" src/auth/</text>
+  <text x="40" y="268" fill="#c9d1d9" font-size="10">  → src/auth/jwt.ts:24 createToken()</text>
+  <text x="40" y="282" fill="#c9d1d9" font-size="10">  → src/auth/jwt.ts:56 verifyToken()</text>
+  <text x="40" y="296" fill="#c9d1d9" font-size="10">[claude] Editing src/routes/auth.ts…</text>
+  <text x="40" y="310" fill="#c9d1d9" font-size="10">  + router.post('/auth/refresh', async (req,…</text>
+  <text x="40" y="324" fill="#c9d1d9" font-size="10">  +   const t = req.cookies.refresh_token;</text>
+  <text x="40" y="338" fill="#c9d1d9" font-size="10">  +   if (!t) return res.status(401).end();</text>
+  <text x="40" y="352" fill="#c9d1d9" font-size="10">  +   const { sub } = verifyToken(t);</text>
+  <text x="40" y="366" fill="#c9d1d9" font-size="10">  +   res.cookie('access_token', sign(sub));</text>
+  <text x="40" y="380" fill="#c9d1d9" font-size="10">[claude] Running flutter test…</text>
+  <text x="40" y="394" fill="#7ee787" font-size="10">  ✓ 47 tests pass (3.1s)</text>
+  <text x="40" y="408" fill="#c9d1d9" font-size="10">[claude] Running flutter analyze…</text>
+  <text x="40" y="422" fill="#7ee787" font-size="10">  ✓ No issues found</text>
+  <text x="40" y="436" fill="#c9d1d9" font-size="10">[claude] sentinel.review …</text>
+  <text x="40" y="450" fill="#7ee787" font-size="10">  ✓ No critical findings (2 info)</text>
+  <text x="40" y="464" fill="#d29922" font-size="10" font-style="italic">▮ streaming…</text>
+  <!-- Extension banner -->
+  <rect x="28" y="488" width="344" height="48" rx="10" fill="#0d1f15" stroke="#2ea043"/>
+  <text x="42" y="510" fill="#7ee787" font-size="12" font-weight="700">📈 +20 min granted</text>
+  <text x="42" y="528" fill="#c9d1d9" font-size="11">iter productive — extension 1/3, budget now 50min</text>
+  <!-- Footer placeholder -->
+  <rect x="28" y="548" width="344" height="40" rx="6" fill="#161b22" stroke="#30363d"/>
+  <text x="42" y="572" fill="#8b949e" font-size="11">heartbeat every 30s · auto-scroll · pause on touch</text>
+  <!-- Footer bar -->
+  <rect x="28" y="652" width="344" height="44" rx="22" fill="#161b22" stroke="#30363d"/>
+  <text x="48" y="678" fill="#c9d1d9" font-size="11">⏸ Pause scroll</text>
+  <text x="200" y="678" fill="#c9d1d9" font-size="11" text-anchor="middle">/ralph-stop</text>
+  <text x="354" y="678" fill="#f85149" font-size="11" text-anchor="end">✕ Close</text>
+</svg>

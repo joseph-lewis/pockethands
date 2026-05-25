@@ -1,0 +1,649 @@
+"""Unit tests for `openhands.server.services.ralph_supervisor` (T-RP-J5).
+
+Covers every supervisor dispatch method plus the load-bearing invariants from
+PRD §5.4 / §5.4.1 / §7.5:
+
+- §5.4.1 HALT-equivalent statuses — `failed_to_start` is terminal & NOT
+  respawnable; the embedded fallback set matches `pockethands/ralph/halt_statuses.txt`.
+- §5.4 file-derived registry reconstruction (`refresh()`).
+- `/status` with the §5.2 `current_iter_*` fields (incl. §7.5 extension count).
+- `run_report` success / non-zero exit / non-JSON output / archive variant.
+- `open_stream` content + the 1-stream-per-project limit (`StreamBusyError`),
+  with slot release on both exhaustion and `aclose()`.
+- `start_loop` argv construction, hang-override folding, path-traversal guard,
+  and the already-running conflict (`LoopConflictError`).
+- `handle_request` Unix-socket dispatch + error mapping, and a real Unix
+  socket round-trip via `serve()`.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from openhands.server.services.ralph_supervisor import (
+    HANG_DEFAULTS,
+    CommandResult,
+    LoopConflictError,
+    ProjectNotFoundError,
+    RalphSupervisor,
+    StreamBusyError,
+    SupervisorError,
+    _DEFAULT_HALT_STATUSES,
+    load_halt_statuses,
+)
+
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+_HALT_FILE = _REPO_ROOT / 'pockethands' / 'ralph' / 'halt_statuses.txt'
+
+
+# --------------------------------------------------------------------------
+# Fixtures / helpers
+# --------------------------------------------------------------------------
+
+
+def _make_project(projects_root: Path, project_id: str) -> Path:
+    """Create `<projects_root>/<id>/workspace/.ralph/` and return the workspace."""
+    workspace = projects_root / project_id / 'workspace'
+    (workspace / '.ralph').mkdir(parents=True, exist_ok=True)
+    return workspace
+
+
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2), encoding='utf-8')
+
+
+class FakeRunner:
+    """Records `command_runner` calls and replays scripted results."""
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+        self._results: dict[str, CommandResult] = {}
+        self._side_effects: dict[str, callable] = {}
+
+    def script(self, name: str, result: CommandResult, side_effect=None) -> None:
+        self._results[name] = result
+        if side_effect is not None:
+            self._side_effects[name] = side_effect
+
+    def __call__(self, argv, cwd, timeout) -> CommandResult:
+        argv = list(argv)
+        self.calls.append(argv)
+        name = os.path.basename(argv[0])
+        if name in self._side_effects:
+            self._side_effects[name](argv, Path(cwd))
+        return self._results.get(name, CommandResult(0, '', ''))
+
+
+async def _collect(handle) -> list[bytes]:
+    return [chunk async for chunk in handle]
+
+
+def _drain(handle) -> list[bytes]:
+    return asyncio.run(_collect(handle))
+
+
+# --------------------------------------------------------------------------
+# §5.4.1 — HALT-equivalent statuses
+# --------------------------------------------------------------------------
+
+
+def test_embedded_halt_set_matches_shared_file():
+    """The embedded fallback MUST match halt_statuses.txt — drift guard."""
+    assert _HALT_FILE.is_file(), f'missing shared file: {_HALT_FILE}'
+    assert load_halt_statuses(_HALT_FILE) == _DEFAULT_HALT_STATUSES
+
+
+def test_failed_to_start_is_terminal_not_respawnable():
+    sup = RalphSupervisor(Path('/nonexistent'))
+    assert sup.is_terminal('failed_to_start') is True
+    assert sup.is_respawnable('failed_to_start') is False
+
+
+@pytest.mark.parametrize(
+    'status',
+    [
+        'completed',
+        'finished',
+        'stopped',
+        'killed',
+        'paused_max_failures',
+        'awaiting_human',
+        'blocked',
+        'paused_oracle_failures',
+        'failed_to_start',
+    ],
+)
+def test_all_halt_statuses_are_terminal(status):
+    sup = RalphSupervisor(Path('/nonexistent'))
+    assert sup.is_terminal(status) is True
+    assert sup.is_respawnable(status) is False
+
+
+@pytest.mark.parametrize('status', ['running', 'waiting_for_network'])
+def test_active_statuses_are_respawnable(status):
+    sup = RalphSupervisor(Path('/nonexistent'))
+    assert sup.is_terminal(status) is False
+    assert sup.is_respawnable(status) is True
+
+
+def test_load_halt_statuses_falls_back_when_file_missing():
+    assert load_halt_statuses(None) == _DEFAULT_HALT_STATUSES
+    assert load_halt_statuses(Path('/no/such/file.txt')) == _DEFAULT_HALT_STATUSES
+
+
+# --------------------------------------------------------------------------
+# §5.4 — file-derived registry reconstruction
+# --------------------------------------------------------------------------
+
+
+def test_refresh_reconstructs_registry_from_disk(tmp_path):
+    root = tmp_path / 'projects'
+    ws_a = _make_project(root, 'proj-a')
+    _write_json(
+        ws_a / '.ralph' / 'state.json',
+        {'status': 'running', 'last_pid': 4242, 'current_iter': 5,
+         'completed_tasks': 3, 'total_tasks': 18, 'loop_id': 'proj-a-001'},
+    )
+    _write_json(
+        ws_a / '.ralph' / 'queue.json',
+        {'version': 1, 'entries': [
+            {'id': 'q-1', 'status': 'pending'},
+            {'id': 'q-2', 'status': 'pending'},
+        ]},
+    )
+    ws_b = _make_project(root, 'proj-b')
+    _write_json(ws_b / '.ralph' / 'state.json', {'status': 'completed'})
+    # proj-c has a dir but no workspace/.ralph/state.json → skipped.
+    (root / 'proj-c').mkdir()
+    # a stray file at the projects root → skipped.
+    (root / 'README').write_text('ignore me', encoding='utf-8')
+
+    sup = RalphSupervisor(root)
+    loops = sup.refresh()
+
+    assert set(loops) == {'proj-a', 'proj-b'}
+    assert loops['proj-a'].status == 'running'
+    assert loops['proj-a'].pid == 4242
+    assert loops['proj-a'].iter_current == 5
+    assert loops['proj-a'].tracker_done == 3
+    assert loops['proj-a'].tracker_total == 18
+    assert loops['proj-a'].queue_pending_count == 2
+    assert loops['proj-b'].status == 'completed'
+    assert loops['proj-b'].queue_pending_count == 0
+
+
+def test_refresh_on_empty_root_is_empty(tmp_path):
+    sup = RalphSupervisor(tmp_path / 'does-not-exist')
+    assert sup.refresh() == {}
+
+
+# --------------------------------------------------------------------------
+# /status — current_iter_* fields (§5.2 + §7.5)
+# --------------------------------------------------------------------------
+
+
+def test_get_status_unknown_project_raises(tmp_path):
+    sup = RalphSupervisor(tmp_path)
+    with pytest.raises(ProjectNotFoundError):
+        sup.get_status('ghost')
+
+
+def test_get_status_current_iter_fields_with_extensions(tmp_path):
+    root = tmp_path / 'projects'
+    ws = _make_project(root, 'p')
+    ralph = ws / '.ralph'
+    _write_json(ralph / 'state.json', {
+        'status': 'running', 'current_iter': 3, 'total_iters_run': 2,
+        'completed_tasks': 1, 'total_tasks': 9, 'last_pid': 0,
+    })
+    _write_json(ralph / 'config.json', {'loop': {}})
+
+    iter_dir = ralph / 'iterations' / 'iter-003'
+    iter_dir.mkdir(parents=True)
+    prompt = iter_dir / 'prompt.md'
+    prompt.write_text('iter 3 prompt', encoding='utf-8')
+    os.utime(prompt, (1000.0, 1000.0))
+
+    (ralph / 'iterations' / 'runner.log').write_text(
+        '[hang-watchdog] iter=3 extended limit=1800→3000 '
+        'extensions_used=1/3 reason=productive growth=3247 bytes\n'
+        '[hang-watchdog] iter=3 extended limit=3000→4200 '
+        'extensions_used=2/3 reason=productive growth=2010 bytes\n'
+        '[hang-watchdog] iter=2 extended limit=1800→3000 '
+        'extensions_used=1/3 reason=productive growth=9000 bytes\n',
+        encoding='utf-8',
+    )
+
+    sup = RalphSupervisor(root, clock=lambda: 1000.0 + 2400)
+    status = sup.get_status('p')
+
+    assert status['current_iter_elapsed_sec'] == 2400
+    # iter 3 got 2 extensions (the iter=2 line must not bleed in).
+    assert status['current_iter_extensions_used'] == 2
+    # budget = 1800 + 2 * 1200 = 4200, under the 5400 cap.
+    assert status['current_iter_hang_budget_sec'] == 4200
+    assert status['iter_current'] == 3
+    assert status['tracker_done'] == 1
+    assert status['tracker_total'] == 9
+
+
+def test_get_status_hang_budget_respects_cap_and_overrides(tmp_path):
+    root = tmp_path / 'projects'
+    ws = _make_project(root, 'p')
+    ralph = ws / '.ralph'
+    _write_json(ralph / 'state.json', {'status': 'running', 'current_iter': 1})
+    # Override the extend amount; defaults would give a different budget.
+    _write_json(ralph / 'config.json', {
+        'loop': {'hang_productive_extend_seconds': 600,
+                 'hang_max_total_seconds': 2500}})
+
+    iter_dir = ralph / 'iterations' / 'iter-001'
+    iter_dir.mkdir(parents=True)
+    (iter_dir / 'prompt.md').write_text('x', encoding='utf-8')
+    (ralph / 'iterations' / 'runner.log').write_text(
+        '[hang-watchdog] iter=1 extended limit=1800→2400 '
+        'extensions_used=3/3 reason=productive growth=5000 bytes\n',
+        encoding='utf-8',
+    )
+
+    sup = RalphSupervisor(root)
+    status = sup.get_status('p')
+    # 1800 + 3*600 = 3600, capped at the 2500 override.
+    assert status['current_iter_extensions_used'] == 3
+    assert status['current_iter_hang_budget_sec'] == 2500
+
+
+def test_get_status_no_current_iter(tmp_path):
+    root = tmp_path / 'projects'
+    ws = _make_project(root, 'p')
+    _write_json(ws / '.ralph' / 'state.json', {'status': 'completed'})
+    sup = RalphSupervisor(root)
+    status = sup.get_status('p')
+    assert status['current_iter_elapsed_sec'] is None
+    assert status['current_iter_extensions_used'] == 0
+    assert status['current_iter_hang_budget_sec'] == HANG_DEFAULTS['hang_timeout_seconds']
+
+
+@pytest.mark.parametrize(
+    'status_value,expect_halted',
+    [
+        ('paused_max_failures', True),
+        ('awaiting_human', True),
+        ('failed_to_start', True),
+        ('completed', False),   # clean finish → queue auto-advances, not halted
+        ('finished', False),
+        ('running', False),
+    ],
+)
+def test_get_status_queue_halted_flag(tmp_path, status_value, expect_halted):
+    root = tmp_path / 'projects'
+    ws = _make_project(root, 'p')
+    _write_json(ws / '.ralph' / 'state.json', {'status': status_value})
+    _write_json(ws / '.ralph' / 'queue.json',
+                {'entries': [{'id': 'q-1', 'status': 'pending'}]})
+    sup = RalphSupervisor(root)
+    status = sup.get_status('p')
+    assert status['queue_halted'] is expect_halted
+    assert status['queue_pending_count'] == 1
+    if expect_halted:
+        assert status['queue_halt_reason'] == status_value
+    else:
+        assert status['queue_halt_reason'] is None
+
+
+# --------------------------------------------------------------------------
+# run_report
+# --------------------------------------------------------------------------
+
+
+def test_run_report_parses_json(tmp_path):
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    runner = FakeRunner()
+    runner.script('report.sh', CommandResult(0, '{"progress": {"tasks_done": 4}}'))
+    sup = RalphSupervisor(root, command_runner=runner)
+
+    report = sup.run_report('p')
+    assert report['progress']['tasks_done'] == 4
+    assert os.path.basename(runner.calls[0][0]) == 'report.sh'
+    assert '--json' in runner.calls[0]
+
+
+def test_run_report_archive_variant_targets_archive_dir(tmp_path):
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    runner = FakeRunner()
+    runner.script('report.sh', CommandResult(0, '{}'))
+    sup = RalphSupervisor(root, command_runner=runner)
+
+    sup.run_report('p', archive='Auth Refactor!')
+    argv = runner.calls[0]
+    assert '--ralph-dir' in argv
+    # slug lowercases + hyphenates non-alnum runs.
+    assert argv[argv.index('--ralph-dir') + 1].endswith('.ralph-auth-refactor')
+
+
+def test_run_report_nonzero_exit_raises(tmp_path):
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    runner = FakeRunner()
+    runner.script('report.sh', CommandResult(2, '', 'boom'))
+    sup = RalphSupervisor(root, command_runner=runner)
+    with pytest.raises(SupervisorError, match='report.sh exited 2'):
+        sup.run_report('p')
+
+
+def test_run_report_bad_json_raises(tmp_path):
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    runner = FakeRunner()
+    runner.script('report.sh', CommandResult(0, 'not json at all'))
+    sup = RalphSupervisor(root, command_runner=runner)
+    with pytest.raises(SupervisorError, match='valid JSON'):
+        sup.run_report('p')
+
+
+def test_run_report_unknown_project_raises(tmp_path):
+    sup = RalphSupervisor(tmp_path)
+    with pytest.raises(ProjectNotFoundError):
+        sup.run_report('ghost')
+
+
+# --------------------------------------------------------------------------
+# open_stream + the 1-stream-per-project limit
+# --------------------------------------------------------------------------
+
+
+def _fake_stream_factory(chunks):
+    async def factory(argv, cwd):
+        for chunk in chunks:
+            yield chunk
+    return factory
+
+
+def test_open_stream_yields_factory_output(tmp_path):
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    sup = RalphSupervisor(
+        root, stream_factory=_fake_stream_factory([b'event: header\n', b'event: end\n'])
+    )
+    handle = sup.open_stream('p')
+    assert _drain(handle) == [b'event: header\n', b'event: end\n']
+
+
+def test_open_stream_second_concurrent_raises_busy(tmp_path):
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    sup = RalphSupervisor(root, stream_factory=_fake_stream_factory([b'x\n']))
+
+    first = sup.open_stream('p')
+    with pytest.raises(StreamBusyError):
+        sup.open_stream('p')
+
+    # Draining the first handle to exhaustion frees the slot.
+    _drain(first)
+    second = sup.open_stream('p')  # no longer busy
+    _drain(second)
+
+
+def test_open_stream_slot_released_on_aclose(tmp_path):
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    sup = RalphSupervisor(
+        root, stream_factory=_fake_stream_factory([b'a\n', b'b\n', b'c\n'])
+    )
+    handle = sup.open_stream('p')
+    # Early disconnect: close without consuming.
+    asyncio.run(handle.aclose())
+    # Slot is free again immediately.
+    sup.open_stream('p')
+
+
+def test_open_stream_distinct_projects_are_independent(tmp_path):
+    root = tmp_path / 'projects'
+    _make_project(root, 'p1')
+    _make_project(root, 'p2')
+    sup = RalphSupervisor(root, stream_factory=_fake_stream_factory([b'x\n']))
+    h1 = sup.open_stream('p1')
+    h2 = sup.open_stream('p2')  # different project → not busy
+    _drain(h1)
+    _drain(h2)
+
+
+def test_open_stream_unknown_project_raises(tmp_path):
+    sup = RalphSupervisor(tmp_path)
+    with pytest.raises(ProjectNotFoundError):
+        sup.open_stream('ghost')
+
+
+# --------------------------------------------------------------------------
+# start_loop
+# --------------------------------------------------------------------------
+
+
+def _init_side_effect(argv, cwd):
+    """Simulate ralph_init.sh: create a fresh .ralph/ with config + state."""
+    ralph = cwd / '.ralph'
+    ralph.mkdir(parents=True, exist_ok=True)
+    _write_json(ralph / 'config.json', {'loop': {'max_rounds': 60}})
+    _write_json(ralph / 'state.json',
+                {'status': 'running', 'current_iter': 1, 'loop_id': 'p-001'})
+
+
+def test_start_loop_runs_init_then_run_and_returns_status(tmp_path):
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner)
+
+    status = sup.start_loop('p', prd_markdown='# PRD\n- [ ] task one\n',
+                            branch_suffix='auth')
+
+    scripts_run = [os.path.basename(c[0]) for c in runner.calls]
+    assert scripts_run == ['ralph_init.sh', 'ralph_run.sh']
+    init_argv = runner.calls[0]
+    assert '--branch-suffix' in init_argv and 'auth' in init_argv
+    assert '--prd' in init_argv
+    assert '--unlimited' in runner.calls[1]
+    assert status['status'] == 'running'
+    # PRD was written into the workspace.
+    assert (root / 'p' / 'workspace' / 'ralph-prd.md').read_text().startswith('# PRD')
+
+
+def test_start_loop_applies_hang_overrides_to_config(tmp_path):
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner)
+
+    sup.start_loop('p', prd_markdown='- [ ] x',
+                   hang_overrides={'hang_max_extensions': 5,
+                                   'hang_max_total_seconds': 7200})
+
+    config = json.loads(
+        (root / 'p' / 'workspace' / '.ralph' / 'config.json').read_text())
+    assert config['loop']['hang_max_extensions'] == 5
+    assert config['loop']['hang_max_total_seconds'] == 7200
+    # Pre-existing config keys are preserved.
+    assert config['loop']['max_rounds'] == 60
+
+
+def test_start_loop_rejects_unknown_hang_override(tmp_path):
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner)
+
+    with pytest.raises(ValueError, match='unknown hang override'):
+        sup.start_loop('p', prd_markdown='- [ ] x',
+                       hang_overrides={'hang_max_typo': 1})
+
+
+def test_start_loop_conflict_when_live_loop_exists(tmp_path):
+    root = tmp_path / 'projects'
+    ws = _make_project(root, 'p')
+    # A running loop owned by THIS process (a guaranteed-alive PID).
+    _write_json(ws / '.ralph' / 'state.json',
+                {'status': 'running', 'last_pid': os.getpid(),
+                 'loop_id': 'p-existing'})
+    runner = FakeRunner()
+    sup = RalphSupervisor(root, command_runner=runner)
+
+    with pytest.raises(LoopConflictError) as excinfo:
+        sup.start_loop('p', prd_markdown='- [ ] x')
+    assert excinfo.value.loop_id == 'p-existing'
+    # No scripts were run.
+    assert runner.calls == []
+
+
+def test_start_loop_allows_restart_after_terminal_status(tmp_path):
+    root = tmp_path / 'projects'
+    ws = _make_project(root, 'p')
+    _write_json(ws / '.ralph' / 'state.json',
+                {'status': 'completed', 'last_pid': os.getpid()})
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner)
+
+    status = sup.start_loop('p', prd_markdown='- [ ] x')
+    assert status['status'] == 'running'
+
+
+def test_start_loop_init_failure_raises(tmp_path):
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(1, '', 'no checkboxes'))
+    sup = RalphSupervisor(root, command_runner=runner)
+    with pytest.raises(SupervisorError, match='ralph_init.sh exited 1'):
+        sup.start_loop('p', prd_markdown='no tasks here')
+    # ralph_run.sh must not run after a failed init.
+    assert [os.path.basename(c[0]) for c in runner.calls] == ['ralph_init.sh']
+
+
+def test_start_loop_sanitises_traversal_filename(tmp_path):
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner)
+
+    sup.start_loop('p', prd_markdown='- [ ] x',
+                   prd_filename='../../../etc/evil.md')
+    ws = root / 'p' / 'workspace'
+    # PRD landed at the leaf basename inside the workspace, not outside it.
+    assert (ws / 'evil.md').is_file()
+    assert not (tmp_path / 'etc' / 'evil.md').exists()
+
+
+# --------------------------------------------------------------------------
+# stop_loop
+# --------------------------------------------------------------------------
+
+
+def test_stop_loop_graceful_drops_stop_sentinel(tmp_path):
+    root = tmp_path / 'projects'
+    ws = _make_project(root, 'p')
+    _write_json(ws / '.ralph' / 'state.json', {'status': 'running'})
+    sup = RalphSupervisor(root)
+    result = sup.stop_loop('p', graceful=True)
+    assert result['stopped_via'] == 'stop_sentinel'
+    assert (ws / '.ralph' / 'STOP').is_file()
+
+
+# --------------------------------------------------------------------------
+# handle_request — Unix-socket dispatch
+# --------------------------------------------------------------------------
+
+
+def test_handle_request_status_ok(tmp_path):
+    root = tmp_path / 'projects'
+    ws = _make_project(root, 'p')
+    _write_json(ws / '.ralph' / 'state.json', {'status': 'running'})
+    sup = RalphSupervisor(root)
+    resp = sup.handle_request({'op': 'status', 'project_id': 'p'})
+    assert resp['ok'] is True
+    assert resp['data']['status'] == 'running'
+
+
+def test_handle_request_unknown_op(tmp_path):
+    sup = RalphSupervisor(tmp_path)
+    resp = sup.handle_request({'op': 'frobnicate'})
+    assert resp['ok'] is False
+    assert resp['error']['code'] == 'bad_request'
+
+
+def test_handle_request_missing_field(tmp_path):
+    sup = RalphSupervisor(tmp_path)
+    resp = sup.handle_request({'op': 'status'})
+    assert resp['ok'] is False
+    assert resp['error']['code'] == 'bad_request'
+
+
+def test_handle_request_not_found(tmp_path):
+    sup = RalphSupervisor(tmp_path)
+    resp = sup.handle_request({'op': 'status', 'project_id': 'ghost'})
+    assert resp['ok'] is False
+    assert resp['error']['code'] == 'not_found'
+
+
+def test_handle_request_refresh_lists_projects(tmp_path):
+    root = tmp_path / 'projects'
+    ws = _make_project(root, 'zeta')
+    _write_json(ws / '.ralph' / 'state.json', {'status': 'running'})
+    sup = RalphSupervisor(root)
+    resp = sup.handle_request({'op': 'refresh'})
+    assert resp['ok'] is True
+    assert resp['data']['loops'] == ['zeta']
+
+
+def test_serve_unix_socket_round_trip(tmp_path):
+    """End-to-end: bind the real Unix socket, send a request, read the reply."""
+    root = tmp_path / 'projects'
+    ws = _make_project(root, 'sock-proj')
+    _write_json(ws / '.ralph' / 'state.json', {'status': 'running'})
+
+    # Short socket path — macOS caps sun_path at ~104 bytes (pytest tmp_path
+    # can be longer). Namespaced for parallel-loop hygiene.
+    sock_dir = tempfile.mkdtemp(dir='/tmp', prefix='ralphsup-openhandapp-i2-')
+    sock_path = os.path.join(sock_dir, 's.sock')
+    sup = RalphSupervisor(root, socket_path=sock_path)
+
+    async def _round_trip() -> dict:
+        server = await sup.serve()
+        try:
+            reader, writer = await asyncio.open_unix_connection(sock_path)
+            writer.write(
+                (json.dumps({'op': 'status', 'project_id': 'sock-proj'}) + '\n')
+                .encode('utf-8')
+            )
+            await writer.drain()
+            line = await asyncio.wait_for(reader.readline(), timeout=5)
+            writer.close()
+            return json.loads(line)
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    try:
+        resp = asyncio.run(_round_trip())
+    finally:
+        shutil.rmtree(sock_dir, ignore_errors=True)
+
+    assert resp['ok'] is True
+    assert resp['data']['status'] == 'running'

@@ -31,6 +31,7 @@ import '../../core/api/api_client.dart';
 import '../../core/auth/account.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/server/server_config.dart';
+import '../onboarding/first_sign_in_banner.dart';
 import '../projects/project_list_screen.dart';
 import '../settings/agent_config_sync/agent_config_sync_screen.dart';
 import '../settings/knowledge_health/knowledge_health_screen.dart';
@@ -194,7 +195,16 @@ class HomeScreen extends ConsumerWidget {
             ),
         ],
       ),
-      body: const _HomeEmptyState(),
+      // T-AP2-FL6 (PRD §6.1): the non-blocking first-sign-in banner
+      // sits at the top of the conversation list. It collapses to
+      // nothing once dismissed / decayed / after a first MCP opt-in,
+      // so it can be included unconditionally above the body.
+      body: const Column(
+        children: [
+          FirstSignInBanner(),
+          Expanded(child: _HomeEmptyState()),
+        ],
+      ),
     );
   }
 }

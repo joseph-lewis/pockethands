@@ -1,0 +1,753 @@
+"""FastAPI router for the server-side Ralph autonomous-loop API (T-RP-J6).
+
+PocketHands Phase J — exposes the eleven `/api/v1/ralph/...` endpoints from
+PRD §5.2 that the Flutter client (`lib/services/ralph_api.dart`) and the Ralph
+microagents drive:
+
+  6 core
+    POST /api/v1/ralph/start      — init + spawn a loop
+    GET  /api/v1/ralph/status     — cheap JSON poll (dashboard tile)
+    GET  /api/v1/ralph/progress   — rich morning-after report
+    GET  /api/v1/ralph/stream     — continuous SSE of the live tmux pane
+    POST /api/v1/ralph/stop       — graceful (STOP sentinel) or forceful stop
+    POST /api/v1/ralph/answer     — resolve a paused oracle question
+
+  5 queue
+    GET  /api/v1/ralph/queue        — list pending PRDs
+    POST /api/v1/ralph/queue/add    — enqueue a PRD (base64)
+    POST /api/v1/ralph/queue/remove — drop one entry by position or id
+    POST /api/v1/ralph/queue/clear  — empty the queue
+    GET  /api/v1/ralph/review       — list archives, or report on one
+
+The router is a thin adapter: `start`/`status`/`progress`/`stream`/`stop`
+delegate to a single `RalphSupervisor` instance (one server process owns it,
+hence the in-process call rather than the Unix socket — the socket is for
+out-of-process clients; streaming is "proxied directly by the router" per the
+supervisor module docstring). `answer` and the queue ops are plain file I/O on
+the project's `.ralph/` dir, mirroring the Mac `ralph_queue.sh` semantics 1:1
+(PRD §5.2.1) — no logic is reimplemented that the bash already owns.
+
+Auth: every endpoint requires a valid `UserAuth` identity (same convention as
+the knowledge-health / mcp-catalog admin endpoints — `get_user_auth(request)`,
+not `UserAuth.get_instance(...)`). The fine-grained `ralph:*` GitHub-OAuth
+allow-list (PRD §5.3) is wired by T-RP-J10 into `_require_permission`; J6
+ships the endpoint surface with the seam in place.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import contextlib
+import json
+import logging
+import os
+import re
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, AsyncIterator, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
+from openhands.server.auth.permissions import require_ralph_permission
+from openhands.server.services.ralph_supervisor import (
+    LoopConflictError,
+    ProjectNotFoundError,
+    RalphSupervisor,
+    StreamBusyError,
+    SupervisorError,
+)
+
+logger = logging.getLogger(__name__)
+
+ralph_router = APIRouter(prefix='/api/v1/ralph', tags=['ralph'])
+
+#: Seconds of stream idleness after which a `heartbeat` SSE frame is emitted —
+#: keeps load balancers / Cloudflare / Caddy from reaping the connection
+#: (PRD §5.2 `GET /ralph/stream`).
+SSE_HEARTBEAT_SEC = 30.0
+
+#: Matches an unchecked tracker checkbox, e.g. `- [ ] T1 — do a thing`.
+_CHECKBOX_RE = re.compile(r'(?m)^[ \t]*[-*][ \t]+\[ \]')
+
+#: First markdown H1, used as a PRD's display title / slug source.
+_H1_RE = re.compile(r'(?m)^#[ \t]+(.+?)[ \t]*$')
+
+
+# --------------------------------------------------------------------------
+# Supervisor wiring
+# --------------------------------------------------------------------------
+
+_supervisor: Optional[RalphSupervisor] = None
+
+
+def configure_supervisor(supervisor: RalphSupervisor) -> None:
+    """Install the process-wide `RalphSupervisor` (called once from `app.py`)."""
+    global _supervisor
+    _supervisor = supervisor
+
+
+def get_supervisor() -> RalphSupervisor:
+    """FastAPI dependency yielding the configured supervisor.
+
+    Tests override this via `app.dependency_overrides`; production wires it
+    once through `configure_supervisor`.
+    """
+    if _supervisor is None:  # pragma: no cover - guarded by configure_supervisor
+        raise HTTPException(503, 'Ralph supervisor is not configured')
+    return _supervisor
+
+
+# --------------------------------------------------------------------------
+# Auth
+# --------------------------------------------------------------------------
+
+
+async def _require_user_id(request: Request) -> str:
+    user_auth: UserAuth = await get_user_auth(request)
+    user_id = await user_auth.get_user_id()
+    if not user_id:
+        raise HTTPException(401, 'Missing user identity')
+    return user_id
+
+
+async def _require_permission(request: Request, permission: str) -> str:
+    """Authorise the caller for `permission` (one of the PRD §5.3 `ralph:*`).
+
+    Resolves the caller's identity, then gates it on the `ralph:*`
+    GitHub-OAuth allow-list owned by `openhands.server.auth.permissions`
+    (T-RP-J10): a missing identity is a 401, an authenticated identity that is
+    not on the allow-list is a 403 naming the missing permission.
+    """
+    user_id = await _require_user_id(request)
+    require_ralph_permission(user_id, permission)
+    return user_id
+
+
+# --------------------------------------------------------------------------
+# Request models
+# --------------------------------------------------------------------------
+
+
+class StartRequest(BaseModel):
+    project_id: str
+    prd_markdown: str  # base64 of the PRD file
+    prd_filename: Optional[str] = None
+    branch_suffix: Optional[str] = None
+    model_override: Optional[str] = None
+    max_iter: Optional[int] = None
+    init_args: Optional[list[str]] = None
+    hang_overrides: Optional[dict[str, int]] = None
+
+
+class StopRequest(BaseModel):
+    project_id: str
+    graceful: bool = True
+
+
+class AnswerRequest(BaseModel):
+    project_id: str
+    question_id: str
+    answer_markdown: str
+
+
+class QueueAddRequest(BaseModel):
+    project_id: str
+    prd_markdown: str  # base64 of the PRD file
+    prd_filename: Optional[str] = None
+    init_args: Optional[list[str]] = None
+
+
+class QueueRemoveRequest(BaseModel):
+    project_id: str
+    target: str  # 1-based position OR full entry id
+
+
+class ProjectRequest(BaseModel):
+    project_id: str
+
+
+# --------------------------------------------------------------------------
+# Small helpers
+# --------------------------------------------------------------------------
+
+
+def _utcnow_iso() -> str:
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _utc_compact() -> str:
+    return datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
+
+
+def _read_json(path: Path) -> Optional[dict]:
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except (FileNotFoundError, NotADirectoryError, json.JSONDecodeError):
+        return None
+
+
+def _decode_prd(b64: str) -> str:
+    """Decode a base64 `prd_markdown` field → UTF-8 text (HTTP 422 on garbage)."""
+    try:
+        raw = base64.b64decode(b64.encode('ascii'), validate=True)
+        return raw.decode('utf-8')
+    except (binascii.Error, ValueError, UnicodeDecodeError) as exc:
+        raise HTTPException(
+            422, {'reason': 'invalid_base64', 'detail': f'prd_markdown: {exc}'}
+        ) from exc
+
+
+def _count_checkboxes(markdown: str) -> int:
+    return len(_CHECKBOX_RE.findall(markdown))
+
+
+def _require_checkboxes(markdown: str) -> None:
+    if _count_checkboxes(markdown) == 0:
+        raise HTTPException(
+            422,
+            {
+                'reason': 'no_tracker_checkboxes',
+                'detail': 'PRD has no extractable `- [ ]` checkboxes',
+            },
+        )
+
+
+def _first_h1(markdown: str) -> Optional[str]:
+    match = _H1_RE.search(markdown)
+    return match.group(1).strip() if match else None
+
+
+def _slugify(value: str) -> str:
+    """Lowercase, non-alnum → hyphen, trimmed, max 60 chars.
+
+    Matches `ralph_archive_and_advance.sh` / `RalphSupervisor._slug` exactly so
+    server- and Mac-side slugs never diverge (PRD §5.2 `/queue/add` step 2).
+    """
+    slug = re.sub(r'[^a-z0-9]+', '-', value.lower()).strip('-')
+    return slug[:60] or 'prd'
+
+
+def _safe_basename(name: str) -> str:
+    """Reduce an arbitrary filename to a safe leaf basename (traversal guard)."""
+    leaf = os.path.basename((name or '').strip())
+    if leaf in ('', '.', '..'):
+        return 'prd.md'
+    return leaf
+
+
+def _workspace(supervisor: RalphSupervisor, project_id: str) -> Path:
+    return supervisor.projects_root / project_id / 'workspace'
+
+
+def _require_workspace(supervisor: RalphSupervisor, project_id: str) -> Path:
+    ws = _workspace(supervisor, project_id)
+    if not ws.is_dir():
+        raise HTTPException(
+            404, f'no project workspace for project_id={project_id!r}'
+        )
+    return ws
+
+
+def _read_queue(ralph_dir: Path) -> dict:
+    """Read `queue.json` tolerantly — a missing/empty file is normal (PRD §5.2)."""
+    data = _read_json(ralph_dir / 'queue.json')
+    if not isinstance(data, dict):
+        return {'version': 1, 'entries': []}
+    data.setdefault('version', 1)
+    entries = data.get('entries')
+    data['entries'] = entries if isinstance(entries, list) else []
+    return data
+
+
+def _write_queue(ralph_dir: Path, queue: dict) -> None:
+    ralph_dir.mkdir(parents=True, exist_ok=True)
+    (ralph_dir / 'queue.json').write_text(
+        json.dumps(queue, indent=2) + '\n', encoding='utf-8'
+    )
+
+
+def _enrich_entry(entry: dict, position: int) -> dict:
+    """Add `position` + best-effort PRD metadata to a raw `queue.json` entry."""
+    enriched = dict(entry)
+    enriched['position'] = position
+    prd_path = entry.get('prd_path')
+    title: Optional[str] = None
+    first_line: Optional[str] = None
+    tracker_count = 0
+    if prd_path:
+        try:
+            text = Path(prd_path).read_text(encoding='utf-8', errors='replace')
+        except (OSError, ValueError):
+            text = None
+        if text is not None:
+            title = _first_h1(text)
+            tracker_count = _count_checkboxes(text)
+            for line in text.splitlines():
+                if line.strip():
+                    first_line = line.strip()[:200]
+                    break
+    enriched.setdefault('prd_title', title)
+    enriched.setdefault('prd_summary_first_line', first_line)
+    enriched.setdefault('tracker_count', tracker_count)
+    return enriched
+
+
+# --------------------------------------------------------------------------
+# Core endpoints
+# --------------------------------------------------------------------------
+
+
+@ralph_router.post('/start')
+async def ralph_start(
+    request: Request,
+    body: StartRequest,
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+) -> dict:
+    """Initialise + spawn a Ralph loop for `project_id` (PRD §5.2 `/start`)."""
+    await _require_permission(request, 'ralph:start')
+    prd = _decode_prd(body.prd_markdown)
+    _require_checkboxes(prd)
+    try:
+        return await asyncio.to_thread(
+            supervisor.start_loop,
+            body.project_id,
+            prd_markdown=prd,
+            prd_filename=body.prd_filename or 'ralph-prd.md',
+            branch_suffix=body.branch_suffix,
+            model_override=body.model_override,
+            max_iter=body.max_iter,
+            hang_overrides=body.hang_overrides,
+            init_args=body.init_args,
+        )
+    except ProjectNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except LoopConflictError as exc:
+        raise HTTPException(
+            409, {'reason': 'loop_already_running', 'loop_id': exc.loop_id}
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            422, {'reason': 'bad_hang_overrides', 'detail': str(exc)}
+        ) from exc
+    except SupervisorError as exc:
+        raise HTTPException(500, str(exc)) from exc
+
+
+@ralph_router.get('/status')
+async def ralph_status(
+    request: Request,
+    project_id: str = Query(...),
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+) -> dict:
+    """Cheap JSON poll of loop state (PRD §5.2 `/status`)."""
+    await _require_permission(request, 'ralph:read')
+    try:
+        return supervisor.get_status(project_id)
+    except ProjectNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@ralph_router.get('/progress')
+async def ralph_progress(
+    request: Request,
+    project_id: str = Query(...),
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+) -> dict:
+    """Rich morning-after report via `report.sh --json` (PRD §5.2 `/progress`)."""
+    await _require_permission(request, 'ralph:read')
+    try:
+        return await asyncio.to_thread(supervisor.run_report, project_id)
+    except ProjectNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except SupervisorError as exc:
+        raise HTTPException(500, str(exc)) from exc
+
+
+@ralph_router.get('/stream')
+async def ralph_stream(
+    request: Request,
+    project_id: str = Query(...),
+    duration_sec: int = Query(1800),
+    interval_sec: int = Query(3),
+    lines: int = Query(80),
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+) -> StreamingResponse:
+    """Continuous SSE of the live tmux pane (PRD §5.2 `/stream`).
+
+    Opening errors (404 no loop, 429 a stream is already live) are raised
+    *before* the `StreamingResponse` so they reach the client as plain HTTP
+    status codes rather than as an opened-then-broken event stream.
+    """
+    await _require_permission(request, 'ralph:read')
+    try:
+        handle = supervisor.open_stream(
+            project_id,
+            duration_sec=duration_sec,
+            interval_sec=interval_sec,
+            lines=lines,
+        )
+    except ProjectNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except StreamBusyError as exc:
+        raise HTTPException(429, str(exc)) from exc
+    return StreamingResponse(
+        _sse_event_stream(handle),
+        media_type='text/event-stream',
+        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'},
+    )
+
+
+@ralph_router.post('/stop')
+async def ralph_stop(
+    request: Request,
+    body: StopRequest,
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+) -> dict:
+    """Stop a loop — STOP sentinel (graceful) or SIGTERM (PRD §5.2 `/stop`)."""
+    await _require_permission(request, 'ralph:stop')
+    try:
+        return supervisor.stop_loop(body.project_id, graceful=body.graceful)
+    except ProjectNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except SupervisorError as exc:
+        raise HTTPException(500, str(exc)) from exc
+
+
+@ralph_router.post('/answer')
+async def ralph_answer(
+    request: Request,
+    body: AnswerRequest,
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+) -> dict:
+    """Resolve a paused oracle question (PRD §5.2 `/answer`).
+
+    Writes the answer into `.ralph/questions/answered/` (where the next iter
+    reads it) and moves the originating `pending/` file to `resolved/`.
+    """
+    await _require_permission(request, 'ralph:answer')
+    workspace = _require_workspace(supervisor, body.project_id)
+    return _write_answer(
+        workspace / '.ralph',
+        body.project_id,
+        body.question_id,
+        body.answer_markdown,
+    )
+
+
+def _write_answer(
+    ralph_dir: Path, project_id: str, question_id: str, answer_markdown: str
+) -> dict:
+    qid = _safe_basename(question_id)
+    pending = ralph_dir / 'questions' / 'pending'
+    answered = ralph_dir / 'questions' / 'answered'
+    resolved = ralph_dir / 'questions' / 'resolved'
+
+    match: Optional[Path] = None
+    if pending.is_dir():
+        for cand in sorted(pending.glob('*.md')):
+            stem = cand.stem
+            if stem == qid or stem == f'Q-{qid}' or stem.startswith(qid):
+                match = cand
+                break
+    if match is None:
+        raise HTTPException(
+            404, f'no pending question matching id={question_id!r}'
+        )
+
+    answered.mkdir(parents=True, exist_ok=True)
+    resolved.mkdir(parents=True, exist_ok=True)
+    original = match.read_text(encoding='utf-8', errors='replace')
+    answered_path = answered / match.name
+    answered_path.write_text(
+        original.rstrip()
+        + f'\n\n## Answer (via POST /api/v1/ralph/answer @ {_utcnow_iso()})\n\n'
+        + answer_markdown.strip()
+        + '\n',
+        encoding='utf-8',
+    )
+    resolved_path = resolved / match.name
+    match.replace(resolved_path)
+    return {
+        'project_id': project_id,
+        'question_id': question_id,
+        'status': 'answered',
+        'answered_file': str(answered_path),
+        'resolved_file': str(resolved_path),
+    }
+
+
+# --------------------------------------------------------------------------
+# Queue endpoints
+# --------------------------------------------------------------------------
+
+
+@ralph_router.get('/queue')
+async def ralph_queue_list(
+    request: Request,
+    project_id: str = Query(...),
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+) -> dict:
+    """List pending PRDs (PRD §5.2 `/queue`).
+
+    A missing project / `.ralph/` / `queue.json` is normal, not an error —
+    return `entries: []` with `active_loop_id: null`.
+    """
+    await _require_permission(request, 'ralph:read')
+    ralph_dir = _workspace(supervisor, project_id) / '.ralph'
+    queue = _read_queue(ralph_dir)
+    state = _read_json(ralph_dir / 'state.json') or {}
+    entries = [
+        _enrich_entry(entry, idx + 1)
+        for idx, entry in enumerate(queue['entries'])
+    ]
+    return {
+        'project_id': project_id,
+        'queue_file': str(ralph_dir / 'queue.json'),
+        'version': queue['version'],
+        'entries': entries,
+        'active_loop_id': state.get('loop_id'),
+        'active_loop_status': state.get('status'),
+        'auto_advance_enabled': True,
+    }
+
+
+@ralph_router.post('/queue/add')
+async def ralph_queue_add(
+    request: Request,
+    body: QueueAddRequest,
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+) -> dict:
+    """Enqueue a PRD for after the current loop finishes (PRD §5.2 `/queue/add`)."""
+    await _require_permission(request, 'ralph:queue:write')
+    workspace = _require_workspace(supervisor, body.project_id)
+    prd = _decode_prd(body.prd_markdown)
+    _require_checkboxes(prd)
+
+    ralph_dir = workspace / '.ralph'
+    prds_dir = ralph_dir / 'queue' / 'prds'
+    prds_dir.mkdir(parents=True, exist_ok=True)
+
+    leaf = _safe_basename(body.prd_filename or 'prd.md')
+    slug = _slugify(_first_h1(prd) or Path(leaf).stem)
+    prd_path = prds_dir / f'{_utc_compact()}-{slug}.md'
+
+    # Defence in depth (PRD §5.2.1 invariant 3): the written PRD MUST land
+    # inside `<project>/.ralph/queue/prds/` — never escape via traversal.
+    if not prd_path.resolve().is_relative_to(prds_dir.resolve()):
+        raise HTTPException(400, 'prd_filename resolves outside the queue dir')
+    prd_path.write_text(prd, encoding='utf-8')
+
+    entry = {
+        'id': f'q-{int(time.time())}-{slug}',
+        'prd_path': str(prd_path),
+        'added_at': _utcnow_iso(),
+        'status': 'pending',
+        'init_args': list(body.init_args or []),
+    }
+    queue = _read_queue(ralph_dir)
+    queue['entries'].append(entry)
+    _write_queue(ralph_dir, queue)
+    return _enrich_entry(entry, len(queue['entries']))
+
+
+@ralph_router.post('/queue/remove')
+async def ralph_queue_remove(
+    request: Request,
+    body: QueueRemoveRequest,
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+) -> dict:
+    """Remove one queue entry by 1-based position or id (PRD §5.2 `/queue/remove`)."""
+    await _require_permission(request, 'ralph:queue:write')
+    workspace = _require_workspace(supervisor, body.project_id)
+    ralph_dir = workspace / '.ralph'
+    queue = _read_queue(ralph_dir)
+    entries = queue['entries']
+
+    idx = _resolve_target(entries, body.target)
+    if idx is None:
+        raise HTTPException(
+            404, f'no queue entry matching target={body.target!r}'
+        )
+    removed = entries.pop(idx)
+    _write_queue(ralph_dir, queue)
+    return {
+        'removed': _enrich_entry(removed, idx + 1),
+        'entries': [
+            _enrich_entry(entry, i + 1) for i, entry in enumerate(entries)
+        ],
+    }
+
+
+def _resolve_target(entries: list[dict], target: str) -> Optional[int]:
+    """Map a remove `target` to a 0-based index — by id, else by 1-based position."""
+    target = (target or '').strip()
+    for idx, entry in enumerate(entries):
+        if entry.get('id') == target:
+            return idx
+    if target.isdigit():
+        pos = int(target)
+        if 1 <= pos <= len(entries):
+            return pos - 1
+    return None
+
+
+@ralph_router.post('/queue/clear')
+async def ralph_queue_clear(
+    request: Request,
+    body: ProjectRequest,
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+) -> dict:
+    """Empty the queue — PRD files under `queue/prds/` are kept (PRD §5.2 `/queue/clear`)."""
+    await _require_permission(request, 'ralph:queue:write')
+    workspace = _require_workspace(supervisor, body.project_id)
+    ralph_dir = workspace / '.ralph'
+    queue = _read_queue(ralph_dir)
+    cleared = len(queue['entries'])
+    queue['entries'] = []
+    _write_queue(ralph_dir, queue)
+    return {'project_id': body.project_id, 'cleared': cleared}
+
+
+@ralph_router.get('/review')
+async def ralph_review(
+    request: Request,
+    project_id: str = Query(...),
+    archive: Optional[str] = Query(None),
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+) -> dict:
+    """List `.ralph-<slug>/` archives, or report on one (PRD §5.2 `/review`).
+
+    With `archive=<slug>` → the `/progress` JSON shape pointed at the archive.
+    Without it → the list of available archives.
+    """
+    await _require_permission(request, 'ralph:read')
+    if archive:
+        try:
+            return await asyncio.to_thread(
+                supervisor.run_report, project_id, archive
+            )
+        except ProjectNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except SupervisorError as exc:
+            raise HTTPException(500, str(exc)) from exc
+
+    workspace = _workspace(supervisor, project_id)
+    archives: list[dict] = []
+    if workspace.is_dir():
+        for arch_dir in sorted(workspace.glob('.ralph-*')):
+            if not arch_dir.is_dir():
+                continue
+            state = _read_json(arch_dir / 'state.json') or {}
+            archives.append(
+                {
+                    'slug': arch_dir.name[len('.ralph-'):],
+                    'completed_at': state.get('completed_at')
+                    or state.get('last_iter_at'),
+                    'tracker_done': int(state.get('completed_tasks', 0) or 0),
+                    'tracker_total': int(state.get('total_tasks', 0) or 0),
+                    'branch': state.get('branch'),
+                }
+            )
+    return {'project_id': project_id, 'archives': archives}
+
+
+# --------------------------------------------------------------------------
+# SSE plumbing
+# --------------------------------------------------------------------------
+
+
+def _format_sse(event: str, data: dict) -> str:
+    """Render one NDJSON event as an SSE `event:`/`data:` frame."""
+    return f'event: {event}\ndata: {json.dumps(data)}\n\n'
+
+
+def _ndjson_to_sse(raw: bytes) -> Optional[str]:
+    """Translate one `ralph_stream.sh --json-events` NDJSON line to an SSE frame.
+
+    Returns `None` for blank / unparseable lines (defensive — the stream is
+    read-only and a stray line must never break the client).
+    """
+    line = raw.decode('utf-8', 'replace').strip()
+    if not line:
+        return None
+    try:
+        obj = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    event = str(obj.get('event', 'message'))
+    # A `rollover` into iter-001 is a queue auto-advance, not an in-PRD iter
+    # bump — annotate it so the Flutter stream screen can render the
+    # "✅ <prev> done → starting <next> 📋" banner (PRD §5.1 ralph-stream.md).
+    if (
+        event == 'rollover'
+        and 'reason' not in obj
+        and int(obj.get('next_iter', 0) or 0) == 1
+    ):
+        obj['reason'] = 'queue_advance'
+    return _format_sse(event, obj)
+
+
+async def _sse_event_stream(
+    handle: AsyncIterator[bytes],
+    *,
+    heartbeat_sec: float = SSE_HEARTBEAT_SEC,
+) -> AsyncIterator[str]:
+    """Proxy a supervisor stream handle as SSE frames, with idle heartbeats.
+
+    A background pump drains `handle` into a queue so the heartbeat timer is
+    decoupled from the (unbounded) pane-capture cadence. On client disconnect
+    the generator is cancelled — the `finally` cancels the pump and closes the
+    handle, which SIGTERMs the underlying `ralph_stream.sh` subprocess.
+    """
+    line_queue: asyncio.Queue = asyncio.Queue()
+    sentinel = object()
+
+    async def _pump() -> None:
+        try:
+            async for raw in handle:
+                await line_queue.put(raw)
+        finally:
+            await line_queue.put(sentinel)
+
+    pump_task = asyncio.ensure_future(_pump())
+    elapsed = 0.0
+    try:
+        while True:
+            try:
+                item = await asyncio.wait_for(
+                    line_queue.get(), timeout=heartbeat_sec
+                )
+            except asyncio.TimeoutError:
+                elapsed += heartbeat_sec
+                yield _format_sse(
+                    'heartbeat',
+                    {'at': _utcnow_iso(), 'elapsed_sec': int(elapsed)},
+                )
+                continue
+            if item is sentinel:
+                break
+            frame = _ndjson_to_sse(item)
+            if frame is not None:
+                yield frame
+    finally:
+        pump_task.cancel()
+        with contextlib.suppress(BaseException):
+            await pump_task
+        close = getattr(handle, 'aclose', None)
+        if close is not None:
+            with contextlib.suppress(BaseException):
+                await close()
+
+
+__all__ = [
+    'ralph_router',
+    'configure_supervisor',
+    'get_supervisor',
+]

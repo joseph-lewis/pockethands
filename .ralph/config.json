@@ -7,12 +7,11 @@
   "guardrails_path": ".ralph/guardrails.md",
   "journal_path": ".ralph/journal.md",
   "state_path": ".ralph/state.json",
-  "branch": "ralph/20260519-192907",
+  "branch": "ralph/20260525-125447",
   "commands": {
-    "test": "true",
-    "lint": "true",
-    "build": "true",
-    "_comment": "No-op gates by design. Per PRD §3, each T-AP task's exit-criteria from prd.md is the real gate — Ralph greps for the exact marker the PRD specifies (RALPH_PROGRESS.md lines, file existence, image tag, smoke-test output). PRD spans remote WSL ops + Flutter analyze + pytest in patch overlays; no single repo-wide test/lint command applies. The iter MUST run the per-task exit-criteria verification before checking a box."
+    "test": "echo 'no test cmd configured' && true",
+    "lint": "echo 'no lint cmd configured' && true",
+    "build": ":"
   },
   "sentinel": {
     "enabled": true,
@@ -68,6 +67,6 @@
     "claude_total_timeout_sec": 600,
     "_comment": "Only used when runner.kind=claude-tmux. Oracle is single-shot Q&A so it's timeboxed shorter than main iterations."
   },
-  "created_at": "2026-05-19T09:29:07Z",
+  "created_at": "2026-05-25T00:54:47Z",
   "version": 1
 }

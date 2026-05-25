@@ -1,0 +1,6 @@
+# windows-bridge runtime deps. Install on the Windows host:
+#   py -3.12 -m pip install -r requirements.txt
+# Dev deps (pytest, httpx) live in requirements-dev.txt.
+fastapi==0.136.1
+pydantic==2.13.4
+uvicorn[standard]>=0.30,<1.0

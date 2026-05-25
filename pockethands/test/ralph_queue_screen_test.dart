@@ -1,0 +1,361 @@
+// Widget tests for T-RP-K3.3 — `lib/screens/ralph_queue_screen.dart`.
+//
+// Covers the task's exit criteria — "widget tests cover render with
+// empty/halted/running+queued states; each action fires the right API
+// call":
+//   - The screen fetches `GET /ralph/queue` (+ `GET /ralph/status`)
+//     on mount and renders one row per pending PRD: title, tracker
+//     count, added timestamp, position.
+//   - The empty state renders when the queue has no entries.
+//   - A `queue_halted` `/status` renders the yellow halted banner.
+//   - The "Next up after current loop" strip renders when the active
+//     loop is running and the queue is non-empty.
+//   - Swipe-left removes a row and POSTs `/ralph/queue/remove`.
+//   - "+ Add PRD" picks a PRD and POSTs `/ralph/queue/add`.
+//   - "Clear all" opens a confirm modal and POSTs `/ralph/queue/clear`.
+//   - A non-2xx `/ralph/queue` renders the error state with Retry.
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:pockethands/core/api/api_client.dart';
+import 'package:pockethands/screens/ralph_queue_screen.dart';
+import 'package:pockethands/services/file_attachment_service.dart';
+
+// ─── Scripted fake HTTP adapter (mirrors ralph_dashboard_screen_test) ─
+
+class _Reply {
+  _Reply.json(this.statusCode, Object body)
+      : bytes = utf8.encode(jsonEncode(body));
+
+  final int statusCode;
+  final List<int> bytes;
+}
+
+class _FakeAdapter implements HttpClientAdapter {
+  final List<RequestOptions> requests = <RequestOptions>[];
+  final Map<String, _Reply> _rules = <String, _Reply>{};
+
+  void on(String suffix, _Reply reply) => _rules[suffix] = reply;
+
+  bool hit(String suffix, String method) => requests.any(
+        (r) => r.uri.path.endsWith(suffix) && r.method == method,
+      );
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    _Reply? reply;
+    // Longest-suffix-first so `/queue/remove` wins over `/queue`.
+    final keys = _rules.keys.toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    for (final k in keys) {
+      if (options.uri.path.endsWith(k)) {
+        reply = _rules[k];
+        break;
+      }
+    }
+    reply ??= _Reply.json(200, const <String, Object>{});
+    return ResponseBody.fromBytes(
+      reply.bytes,
+      reply.statusCode,
+      headers: <String, List<String>>{
+        Headers.contentTypeHeader: <String>['application/json'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+Dio _fakeDio(_FakeAdapter adapter) {
+  final dio = Dio();
+  dio.httpClientAdapter = adapter;
+  return dio;
+}
+
+// ─── Fake PRD picker ────────────────────────────────────────────────
+
+class _FakeFilePicker implements FileAttachmentService {
+  _FakeFilePicker(this.file);
+
+  /// Returned by [pickFile]. `null` simulates the user cancelling.
+  final PickedFile? file;
+  int calls = 0;
+
+  @override
+  Future<PickedFile?> pickFile() async {
+    calls++;
+    return file;
+  }
+}
+
+// ─── Fixtures ───────────────────────────────────────────────────────
+
+Map<String, dynamic> _entryJson({
+  required String id,
+  required String title,
+  int trackerCount = 12,
+  int position = 1,
+}) =>
+    <String, dynamic>{
+      'id': id,
+      'prd_path': '/abs/.ralph/queue/prds/20260520-$id.md',
+      'prd_title': title,
+      'prd_summary_first_line': 'Summary line for $title.',
+      'tracker_count': trackerCount,
+      'added_at': '2026-05-20T14:50:00Z',
+      'status': 'pending',
+      'init_args': <String>[],
+      'position': position,
+    };
+
+Map<String, dynamic> _queueJson({
+  List<Map<String, dynamic>> entries = const <Map<String, dynamic>>[],
+  String activeLoopStatus = 'running',
+}) =>
+    <String, dynamic>{
+      'project_id': 'openhandapp',
+      'queue_file': '/abs/.ralph/queue.json',
+      'version': 1,
+      'entries': entries,
+      'active_loop_id': 'openhandapp-20260520-031234',
+      'active_loop_status': activeLoopStatus,
+      'auto_advance_enabled': true,
+    };
+
+Map<String, dynamic> _statusJson({
+  bool queueHalted = false,
+  String? queueHaltReason,
+}) =>
+    <String, dynamic>{
+      'loop_id': 'openhandapp-20260520-031234',
+      'status': queueHalted ? 'paused_question' : 'running',
+      'iter_current': 3,
+      'iter_total_done': 2,
+      'iter_total_failed': 0,
+      'tracker_done': 2,
+      'tracker_total': 12,
+      'queue_halted': queueHalted,
+      'queue_halt_reason': ?queueHaltReason,
+      'queue_pending_count': 2,
+    };
+
+final List<Map<String, dynamic>> _twoEntries = <Map<String, dynamic>>[
+  _entryJson(id: 'q-1-billing', title: 'Stripe billing webhooks', position: 1),
+  _entryJson(
+      id: 'q-2-notifs',
+      title: 'Push notifications via FCM',
+      trackerCount: 8,
+      position: 2),
+];
+
+Future<_FakeAdapter> _pumpQueue(
+  WidgetTester tester, {
+  required Map<String, dynamic> queueJson,
+  int queueStatusCode = 200,
+  Map<String, dynamic>? statusJson,
+  FileAttachmentService? picker,
+}) async {
+  final adapter = _FakeAdapter()
+    ..on('/ralph/queue/add',
+        _Reply.json(200, _entryJson(id: 'q-3-new', title: 'New PRD')))
+    ..on(
+        '/ralph/queue/remove',
+        _Reply.json(200, <String, dynamic>{
+          'removed': _entryJson(id: 'q-1-billing', title: 'Stripe billing'),
+          'entries': <Map<String, dynamic>>[],
+        }))
+    ..on('/ralph/queue/clear',
+        _Reply.json(200, const <String, Object>{'cleared': 2}))
+    ..on('/ralph/queue', _Reply.json(queueStatusCode, queueJson))
+    ..on('/ralph/status',
+        _Reply.json(200, statusJson ?? _statusJson()));
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: <Override>[
+        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+        if (picker != null)
+          fileAttachmentServiceProvider.overrideWithValue(picker),
+      ],
+      child: MaterialApp(
+        home: RalphQueueScreen(projectId: 'openhandapp', title: 'auth'),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return adapter;
+}
+
+void main() {
+  testWidgets('renders the queue list from a stub-server fixture',
+      (tester) async {
+    final adapter = await _pumpQueue(
+      tester,
+      queueJson: _queueJson(entries: _twoEntries),
+    );
+
+    expect(adapter.hit('/ralph/queue', 'GET'), isTrue);
+    expect(find.byKey(const Key('ralph-queue-list')), findsOneWidget);
+    expect(find.text('Stripe billing webhooks'), findsOneWidget);
+    expect(find.text('Push notifications via FCM'), findsOneWidget);
+    // Tracker count + position rendered per row.
+    expect(find.textContaining('12 tasks'), findsOneWidget);
+    expect(find.textContaining('8 tasks'), findsOneWidget);
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+  });
+
+  testWidgets('renders the empty state when the queue has no entries',
+      (tester) async {
+    await _pumpQueue(tester, queueJson: _queueJson());
+    expect(find.byKey(const Key('ralph-queue-empty')), findsOneWidget);
+    expect(find.textContaining('queue is empty'), findsOneWidget);
+    expect(find.byKey(const Key('ralph-queue-list')), findsNothing);
+    // "Clear all" is disabled with nothing to clear.
+    final clearBtn = tester.widget<OutlinedButton>(
+      find.byKey(const Key('ralph-queue-clear-btn')),
+    );
+    expect(clearBtn.onPressed, isNull);
+  });
+
+  testWidgets('renders the halted banner when /status reports queue_halted',
+      (tester) async {
+    await _pumpQueue(
+      tester,
+      queueJson: _queueJson(entries: _twoEntries),
+      statusJson: _statusJson(
+        queueHalted: true,
+        queueHaltReason: 'paused_max_failures',
+      ),
+    );
+    expect(find.byKey(const Key('ralph-queue-halted-banner')), findsOneWidget);
+    expect(find.textContaining('Queue halted'), findsOneWidget);
+    expect(find.textContaining('paused_max_failures'), findsOneWidget);
+  });
+
+  testWidgets('renders the "Next up" strip when running and queue non-empty',
+      (tester) async {
+    await _pumpQueue(
+      tester,
+      queueJson: _queueJson(entries: _twoEntries, activeLoopStatus: 'running'),
+    );
+    expect(find.byKey(const Key('ralph-queue-next-up')), findsOneWidget);
+    expect(find.textContaining('Next up after current loop'), findsOneWidget);
+  });
+
+  testWidgets('no "Next up" strip when the active loop is not running',
+      (tester) async {
+    await _pumpQueue(
+      tester,
+      queueJson:
+          _queueJson(entries: _twoEntries, activeLoopStatus: 'completed'),
+    );
+    expect(find.byKey(const Key('ralph-queue-next-up')), findsNothing);
+  });
+
+  testWidgets('swipe-left removes a row and POSTs /ralph/queue/remove',
+      (tester) async {
+    final adapter = await _pumpQueue(
+      tester,
+      queueJson: _queueJson(entries: _twoEntries),
+    );
+
+    final row = find.byKey(const Key('ralph-queue-row-q-1-billing'));
+    expect(row, findsOneWidget);
+    // Swipe past the dismiss threshold; `pump` + `pump(1s)` drives the
+    // dismiss animation so the Dismissible runs `confirmDismiss`.
+    await tester.drag(row, const Offset(-800, 0));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+
+    expect(adapter.hit('/ralph/queue/remove', 'POST'), isTrue);
+  });
+
+  testWidgets('"+ Add PRD" picks a PRD and POSTs /ralph/queue/add',
+      (tester) async {
+    final picker = _FakeFilePicker(PickedFile(
+      bytes: Uint8List.fromList(
+          utf8.encode('# New PRD\n\n- [ ] T1 do a thing\n')),
+      name: 'new-prd.md',
+    ));
+    final adapter = await _pumpQueue(
+      tester,
+      queueJson: _queueJson(),
+      picker: picker,
+    );
+
+    await tester.tap(find.byKey(const Key('ralph-queue-add-btn')));
+    await tester.pumpAndSettle();
+
+    expect(picker.calls, 1);
+    expect(adapter.hit('/ralph/queue/add', 'POST'), isTrue);
+  });
+
+  testWidgets('cancelled picker does not POST /ralph/queue/add',
+      (tester) async {
+    final picker = _FakeFilePicker(null);
+    final adapter = await _pumpQueue(
+      tester,
+      queueJson: _queueJson(),
+      picker: picker,
+    );
+
+    await tester.tap(find.byKey(const Key('ralph-queue-add-btn')));
+    await tester.pumpAndSettle();
+
+    expect(picker.calls, 1);
+    expect(adapter.hit('/ralph/queue/add', 'POST'), isFalse);
+  });
+
+  testWidgets('"Clear all" confirms then POSTs /ralph/queue/clear',
+      (tester) async {
+    final adapter = await _pumpQueue(
+      tester,
+      queueJson: _queueJson(entries: _twoEntries),
+    );
+
+    final clearBtn = find.byKey(const Key('ralph-queue-clear-btn'));
+    await tester.tap(clearBtn);
+    await tester.pumpAndSettle();
+
+    // Confirm modal up — cancel first, no POST.
+    expect(find.text('Clear the entire queue?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(adapter.hit('/ralph/queue/clear', 'POST'), isFalse);
+
+    // Re-open and confirm — scope the tap to the dialog's button so it
+    // is not confused with the identically-labelled action-bar button.
+    await tester.tap(clearBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.widgetWithText(FilledButton, 'Clear all'),
+    ));
+    await tester.pumpAndSettle();
+    expect(adapter.hit('/ralph/queue/clear', 'POST'), isTrue);
+  });
+
+  testWidgets('renders the error state on a non-2xx /ralph/queue',
+      (tester) async {
+    await _pumpQueue(
+      tester,
+      queueJson: const <String, dynamic>{'detail': 'no project'},
+      queueStatusCode: 404,
+    );
+    expect(find.byKey(const Key('ralph-queue-error')), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+  });
+}

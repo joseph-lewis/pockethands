@@ -1,0 +1,594 @@
+// RalphQueueScreen — the dedicated Ralph queue-management view
+// (PRD §6.4 / §9.2 "lib/screens/ralph_queue_screen.dart", tracker
+// T-RP-K3.3).
+//
+// What this screen ships:
+//   - App bar: "Ralph queue: <suffix>" + a Refresh action.
+//   - A yellow halted banner when `/ralph/status` reports
+//     `queue_halted = true` (PRD §6.4 line "If queue_halted=true from
+//     /status, renders a yellow banner at top").
+//   - A "Next up after current loop: <title>" strip when the active
+//     loop is `running` and the queue is non-empty (PRD §6.4).
+//   - The pending-PRD list from `GET /ralph/queue`. Each row shows the
+//     title (first H1 / `prd_title`), tracker count, added timestamp
+//     and 1-based position. Swipe-left removes the entry
+//     (`POST /ralph/queue/remove`).
+//   - A bottom action bar: "+ Add PRD" (system file picker →
+//     `POST /ralph/queue/add` with the base64 PRD) and "Clear all"
+//     (confirm modal → `POST /ralph/queue/clear`).
+//
+// Data sources: `GET /ralph/queue` is the entry list (an error here
+// drives the error state). `GET /ralph/status` is fetched best-effort
+// purely for the `queue_halted` flag — a missing/404 `/status` (no
+// loop has ever run) is normal and simply means "not halted", never an
+// error. The two are fetched together on mount and after each action.
+//
+// The PRD picker is resolved through [fileAttachmentServiceProvider]
+// (shared with the chat composer) so widget tests inject a
+// deterministic fake and never touch the `file_picker` plugin. The
+// richer shared attach widget is a later task (T-RP-K3.5); this screen
+// stays self-contained until then.
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../core/server/server_config.dart';
+import '../services/file_attachment_service.dart';
+import '../services/ralph_api.dart';
+
+/// Full-screen queue manager for one project's Ralph loop.
+class RalphQueueScreen extends ConsumerStatefulWidget {
+  const RalphQueueScreen({super.key, required this.projectId, this.title});
+
+  /// Route path / name — wired into go_router by the status tile
+  /// (T-RP-K4) and the `/ralph-queue` slash command. Kept next to the
+  /// screen they name.
+  static const String routePath = '/ralph-queue';
+  static const String routeName = 'ralph-queue';
+
+  /// The project whose queue this screen manages. Forwarded verbatim
+  /// to every `/ralph/*` call.
+  final String projectId;
+
+  /// Shown after "Ralph queue: " in the app bar (typically the branch
+  /// suffix). Falls back to [projectId].
+  final String? title;
+
+  @override
+  ConsumerState<RalphQueueScreen> createState() => _RalphQueueScreenState();
+}
+
+class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
+  RalphQueue? _queue;
+  List<RalphQueueEntry> _entries = const <RalphQueueEntry>[];
+  RalphStatus? _status;
+  RalphApiException? _error;
+  bool _loading = true;
+  bool _refreshing = false;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  /// Fetches `GET /ralph/queue` (primary) and `GET /ralph/status`
+  /// (best-effort, for the `queue_halted` flag) together.
+  Future<void> _load() async {
+    if (!mounted) return;
+    setState(() {
+      _refreshing = _queue != null;
+      _loading = _queue == null;
+    });
+    final api = ref.read(ralphApiProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    try {
+      final results = await Future.wait<Object?>(<Future<Object?>>[
+        api.queueList(baseUrl: baseUrl, projectId: widget.projectId),
+        _safeStatus(api, baseUrl),
+      ]);
+      if (!mounted) return;
+      final queue = results[0] as RalphQueue;
+      setState(() {
+        _queue = queue;
+        _entries = queue.entries;
+        _status = results[1] as RalphStatus?;
+        _error = null;
+        _loading = false;
+        _refreshing = false;
+      });
+    } on RalphApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+        _refreshing = false;
+      });
+    }
+  }
+
+  /// `/status` is fetched only for the `queue_halted` flag — a 404
+  /// (no loop has run on this project) is expected, not an error.
+  Future<RalphStatus?> _safeStatus(RalphApi api, String baseUrl) async {
+    try {
+      return await api.status(baseUrl: baseUrl, projectId: widget.projectId);
+    } on RalphApiException {
+      return null;
+    }
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  // ── Remove ──────────────────────────────────────────────────────
+
+  /// Called from the row's [Dismissible.confirmDismiss]. POSTs the
+  /// removal and only lets the row animate away once the server
+  /// confirms — a failed call leaves the row in place.
+  Future<bool> _confirmRemove(RalphQueueEntry entry) async {
+    final api = ref.read(ralphApiProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    try {
+      await api.queueRemove(
+        baseUrl: baseUrl,
+        projectId: widget.projectId,
+        target: entry.id,
+      );
+      return true;
+    } on RalphApiException catch (e) {
+      _snack('Could not remove that PRD: ${e.message}');
+      return false;
+    }
+  }
+
+  /// Called once the dismiss animation completes — drops the entry
+  /// from the local list (mandatory so the dismissed widget leaves
+  /// the tree) and re-syncs positions from the server.
+  void _onRemoved(RalphQueueEntry entry) {
+    setState(() {
+      _entries =
+          _entries.where((e) => e.id != entry.id).toList(growable: false);
+    });
+    _snack('Removed ${entry.prdTitle ?? 'the PRD'} from the queue.');
+    unawaited(_load());
+  }
+
+  // ── Add ─────────────────────────────────────────────────────────
+
+  Future<void> _handleAddPrd() async {
+    final picker = ref.read(fileAttachmentServiceProvider);
+    PickedFile? picked;
+    try {
+      picked = await picker.pickFile();
+    } on FileAttachmentException catch (e) {
+      _snack('Could not pick a PRD: ${e.message}');
+      return;
+    }
+    if (picked == null || !mounted) return;
+    String markdown;
+    try {
+      markdown = utf8.decode(picked.bytes);
+    } on FormatException {
+      _snack('That file is not UTF-8 text — pick a markdown PRD.');
+      return;
+    }
+    setState(() => _busy = true);
+    final api = ref.read(ralphApiProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    try {
+      await api.queueAdd(
+        baseUrl: baseUrl,
+        projectId: widget.projectId,
+        prdMarkdown: markdown,
+        prdFilename: picked.name,
+      );
+      if (!mounted) return;
+      _snack('Added ${picked.name} to the queue.');
+      await _load();
+    } on RalphApiException catch (e) {
+      if (!mounted) return;
+      _snack(e.reason == 'no_tracker_checkboxes'
+          ? 'That PRD has no "- [ ]" task checkboxes — Ralph needs at '
+              'least one.'
+          : 'Could not queue the PRD: ${e.message}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // ── Clear ───────────────────────────────────────────────────────
+
+  Future<void> _handleClearAll() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Clear the entire queue?'),
+        content: const Text(
+          'Every pending PRD is removed from the queue. The currently '
+          'running loop is not affected, and the PRD files stay on the '
+          'server as an audit trail.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Clear all'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    final api = ref.read(ralphApiProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    try {
+      final cleared =
+          await api.queueClear(baseUrl: baseUrl, projectId: widget.projectId);
+      if (!mounted) return;
+      _snack('Cleared $cleared PRD${cleared == 1 ? '' : 's'} from the queue.');
+      await _load();
+    } on RalphApiException catch (e) {
+      if (!mounted) return;
+      _snack('Could not clear the queue: ${e.message}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // ── Build ───────────────────────────────────────────────────────
+
+  @override
+  Widget build(BuildContext context) {
+    final titleSuffix = widget.title ?? widget.projectId;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('Ralph queue: $titleSuffix',
+            overflow: TextOverflow.ellipsis),
+        actions: <Widget>[
+          IconButton(
+            key: const Key('ralph-queue-refresh'),
+            tooltip: 'Refresh',
+            onPressed: _refreshing ? null : () => unawaited(_load()),
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+        bottom: _refreshing
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(2),
+                child: LinearProgressIndicator(minHeight: 2),
+              )
+            : null,
+      ),
+      body: RefreshIndicator(onRefresh: _load, child: _buildBody(context)),
+      bottomNavigationBar: _queue == null
+          ? null
+          : _ActionBar(
+              busy: _busy,
+              canClear: _entries.isNotEmpty,
+              onAddPrd: _busy ? null : () => unawaited(_handleAddPrd()),
+              onClearAll: _busy ? null : () => unawaited(_handleClearAll()),
+            ),
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
+    if (_loading && _queue == null) {
+      return const Center(
+        key: Key('ralph-queue-loading'),
+        child: CircularProgressIndicator(),
+      );
+    }
+    final queue = _queue;
+    if (queue == null) {
+      return _ErrorState(
+        key: const Key('ralph-queue-error'),
+        message: _error?.message ?? 'Could not load the Ralph queue.',
+        onRetry: _load,
+      );
+    }
+    final halted = _status?.queueHalted ?? false;
+    final running = queue.activeLoopStatus == 'running';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (halted)
+          _QueueHaltedBanner(reason: _status?.queueHaltReason),
+        if (running && _entries.isNotEmpty)
+          _NextUpStrip(title: _entryTitle(_entries.first)),
+        Expanded(
+          child: _entries.isEmpty
+              ? _buildEmptyState(context)
+              : _buildList(context),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEmptyState(BuildContext context) {
+    // A scrollable so the RefreshIndicator still works when empty.
+    return ListView(
+      key: const Key('ralph-queue-empty'),
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 72),
+          child: Column(
+            children: <Widget>[
+              const Text('📋', style: TextStyle(fontSize: 40)),
+              const SizedBox(height: 12),
+              Text(
+                'The queue is empty.',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Tap "+ Add PRD" below to line up the next PRD. It runs '
+                'automatically after the current loop finishes cleanly.',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildList(BuildContext context) {
+    return ListView.builder(
+      key: const Key('ralph-queue-list'),
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      itemCount: _entries.length,
+      itemBuilder: (context, index) {
+        final entry = _entries[index];
+        return Dismissible(
+          key: Key('ralph-queue-row-${entry.id}'),
+          direction: DismissDirection.endToStart,
+          background: Container(
+            alignment: Alignment.centerRight,
+            color: Colors.red.shade400,
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: const Icon(Icons.delete, color: Colors.white),
+          ),
+          confirmDismiss: (_) => _confirmRemove(entry),
+          onDismissed: (_) => _onRemoved(entry),
+          child: _QueueRow(
+            position: entry.position ?? index + 1,
+            title: _entryTitle(entry),
+            trackerCount: entry.trackerCount,
+            addedAt: entry.addedAt,
+            summary: entry.prdSummaryFirstLine,
+          ),
+        );
+      },
+    );
+  }
+
+  /// Title for a row: the PRD's first-H1 (`prd_title`) when the server
+  /// extracted one, else the PRD file's basename.
+  String _entryTitle(RalphQueueEntry entry) {
+    final t = entry.prdTitle;
+    if (t != null && t.isNotEmpty) return t;
+    final path = entry.prdPath;
+    if (path.isEmpty) return entry.id;
+    return path.split('/').last;
+  }
+}
+
+// ─── Queue row ──────────────────────────────────────────────────────
+
+class _QueueRow extends StatelessWidget {
+  const _QueueRow({
+    required this.position,
+    required this.title,
+    required this.trackerCount,
+    required this.addedAt,
+    this.summary,
+  });
+
+  final int position;
+  final String title;
+  final int? trackerCount;
+  final DateTime? addedAt;
+  final String? summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final tracker = trackerCount == null
+        ? 'tracker count unknown'
+        : '$trackerCount task${trackerCount == 1 ? '' : 's'}';
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: ListTile(
+        leading: CircleAvatar(child: Text('$position')),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            if (summary != null && summary!.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  summary!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '$tracker • added ${_fmtTimestamp(addedAt)}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Next-up strip ──────────────────────────────────────────────────
+
+class _NextUpStrip extends StatelessWidget {
+  const _NextUpStrip({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('ralph-queue-next-up'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: Row(
+        children: <Widget>[
+          const Icon(Icons.skip_next),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Next up after current loop: $title',
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─── Queue-halted banner ────────────────────────────────────────────
+
+class _QueueHaltedBanner extends StatelessWidget {
+  const _QueueHaltedBanner({this.reason});
+
+  final String? reason;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('ralph-queue-halted-banner'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.amber.shade100,
+        border: Border(bottom: BorderSide(color: Colors.amber.shade700)),
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(Icons.warning_amber, color: Colors.amber.shade900),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Queue halted${reason == null ? '' : ' because $reason'} — '
+              'resolve the current loop before the next PRD runs.',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─── Bottom action bar ──────────────────────────────────────────────
+
+class _ActionBar extends StatelessWidget {
+  const _ActionBar({
+    required this.busy,
+    required this.canClear,
+    required this.onAddPrd,
+    required this.onClearAll,
+  });
+
+  final bool busy;
+  final bool canClear;
+  final VoidCallback? onAddPrd;
+  final VoidCallback? onClearAll;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: FilledButton.icon(
+                key: const Key('ralph-queue-add-btn'),
+                onPressed: onAddPrd,
+                icon: const Icon(Icons.add),
+                label: const Text('Add PRD'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const Key('ralph-queue-clear-btn'),
+                onPressed: canClear ? onClearAll : null,
+                icon: const Icon(Icons.clear_all),
+                label: const Text('Clear all'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Error state ────────────────────────────────────────────────────
+
+class _ErrorState extends StatelessWidget {
+  const _ErrorState({super.key, required this.message, required this.onRetry});
+
+  final String message;
+  final Future<void> Function() onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 64),
+          child: Column(
+            children: <Widget>[
+              const Icon(Icons.cloud_off, size: 48),
+              const SizedBox(height: 12),
+              Text(message, textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              OutlinedButton(
+                onPressed: () => unawaited(onRetry()),
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ─── Shared helpers ─────────────────────────────────────────────────
+
+/// "2026-05-20 14:50" in the device's local time — compact, no `intl`
+/// dependency. Falls back to a plain label when the server omitted the
+/// timestamp.
+String _fmtTimestamp(DateTime? dt) {
+  if (dt == null) return 'unknown time';
+  final l = dt.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${l.year}-${two(l.month)}-${two(l.day)} '
+      '${two(l.hour)}:${two(l.minute)}';
+}

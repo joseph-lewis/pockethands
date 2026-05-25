@@ -1,0 +1,694 @@
+// Settings → Global MCPs — the per-user MCP opt-in toggle screen.
+// T-AP2-FL1, PRD §6.2.
+//
+// PRD §3.1 "Default to OFF": a brand-new user sees every catalog MCP
+// toggle in the OFF position. Flipping a toggle ON triggers the
+// per-user provisioning flow (PRD §6.3); flipping it OFF triggers the
+// archive flow (PRD §6.5). This screen renders one row per catalog
+// entry, reflects the caller's current `mcp_opt_ins`, and fires the
+// Part-2 toggle routes.
+//
+// The catalog shown here is the fixed Part-2 set: the five Part-1
+// catalog entries (sentinel, obsidian, mempalace, dbmcp, playwright)
+// plus marionette — per the PRD §6.2 mockup, which spells out the
+// exact rows, copy and order. Each row's description / "Stores:" /
+// "Server resource:" lines come straight from that mockup.
+//
+// The turn-OFF path is gated by the PRD §6.5 opt-out confirmation
+// dialog (T-AP2-FL4) — see [showMcpOptOutConfirmDialog] and the
+// `!turnOn` branch of [_onToggle].
+//
+// Each row carries a per-toggle status dot (T-AP2-FL5, PRD §6.2):
+// green=active, orange=provisioning, red=failed, gray=off. The dot
+// updates in realtime — the controller subscribes to
+// [mcpOptInStatusEventsProvider] and folds every
+// `mcp.opt_in.status_change` event into [GlobalMcpsState.statuses].
+//
+// Deliberate scope cuts (owned by sibling tracker tasks, NOT here):
+//   - The DBMCP "Connected Databases" sub-screen — T-AP2-FL2.
+//   - The admin "Server resources" section — T-AP2-FL3.
+//
+// Per-user isolation is handled by the auth interceptor (PRD §3.6):
+// every read / toggle lands against the active account's settings.
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/server/server_config.dart';
+import '../onboarding/first_sign_in_banner.dart';
+import 'global_mcps_service.dart';
+import 'mcp_optout_confirm_dialog.dart';
+
+// ─── Catalog metadata (PRD §6.2 mockup) ──────────────────────────────
+
+/// One catalog row. `name` is the catalog key — it doubles as the
+/// `{name}` path segment on the toggle routes and the lookup key into
+/// the opted-in set.
+@immutable
+class GlobalMcpCatalogEntry {
+  const GlobalMcpCatalogEntry({
+    required this.name,
+    required this.displayName,
+    required this.icon,
+    required this.description,
+    required this.stores,
+    required this.serverResource,
+  });
+
+  final String name;
+  final String displayName;
+  final IconData icon;
+
+  /// One-line "what it does" (mockup line 2).
+  final String description;
+
+  /// What per-user data it keeps (mockup "Stores:" line).
+  final String stores;
+
+  /// Rough server footprint (mockup "Server resource:" line).
+  final String serverResource;
+}
+
+/// The fixed Part-2 catalog — five Part-1 entries + marionette, in the
+/// PRD §6.2 mockup order. The reconciler's catalog YAMLs are the
+/// server-side source of truth; this list is the UI-side mirror of the
+/// six rows the mockup pins down (icons + copy are presentation, so
+/// they live here rather than being fetched).
+const List<GlobalMcpCatalogEntry> kGlobalMcpCatalog = <GlobalMcpCatalogEntry>[
+  GlobalMcpCatalogEntry(
+    name: 'sentinel',
+    displayName: 'Sentinel',
+    icon: Icons.reviews_outlined,
+    description: 'AI code review on every change',
+    stores: 'your review history',
+    serverResource: '~10 MB / project',
+  ),
+  GlobalMcpCatalogEntry(
+    name: 'obsidian',
+    displayName: 'Obsidian',
+    icon: Icons.menu_book_outlined,
+    description: 'Searchable notes vault',
+    stores: 'your notes (private)',
+    serverResource: '~50 MB starter',
+  ),
+  GlobalMcpCatalogEntry(
+    name: 'mempalace',
+    displayName: 'MemPalace',
+    icon: Icons.psychology_outlined,
+    description: 'Semantic memory across sessions',
+    stores: 'your mined chats + code',
+    serverResource: 'grows over time',
+  ),
+  GlobalMcpCatalogEntry(
+    name: 'dbmcp',
+    displayName: 'DBMCP',
+    icon: Icons.storage_outlined,
+    description: 'Connect to a SQL Server DB',
+    stores: 'per-project credentials',
+    serverResource: 'one container per project you connect',
+  ),
+  GlobalMcpCatalogEntry(
+    name: 'playwright',
+    displayName: 'Playwright',
+    icon: Icons.theater_comedy_outlined,
+    description: 'Browser automation / E2E tests',
+    stores: 'nothing — a stateless browser instance',
+    serverResource: '~250 MB',
+  ),
+  GlobalMcpCatalogEntry(
+    name: 'marionette',
+    displayName: 'Marionette',
+    icon: Icons.phone_android_outlined,
+    description: 'Flutter native app testing',
+    stores: 'nothing — an Android emulator session',
+    serverResource: '~2 GB emulator (max 3 users concurrent)',
+  ),
+];
+
+// ─── Screen state controller ─────────────────────────────────────────
+
+@immutable
+class GlobalMcpsState {
+  const GlobalMcpsState({
+    this.isLoading = false,
+    this.optedIn = const <String>{},
+    this.statuses = const <String, McpOptInStatus>{},
+    this.toggling = const <String>{},
+    this.unauthorized = false,
+    this.loadError,
+  });
+
+  /// True while the initial `GET /api/v1/settings` is in flight.
+  final bool isLoading;
+
+  /// Catalog names the caller is currently opted into.
+  final Set<String> optedIn;
+
+  /// Per-MCP lifecycle status keyed by catalog name (T-AP2-FL5).
+  /// Seeded by the initial load and kept current by the
+  /// [mcpOptInStatusEventsProvider] realtime feed. A name absent here
+  /// resolves to [McpOptInStatus.off] (or [McpOptInStatus.active] if
+  /// it is opted in but the server sent no status) — see [statusFor].
+  final Map<String, McpOptInStatus> statuses;
+
+  /// Catalog names whose toggle request is in flight (drives the
+  /// per-row spinner + disables that one switch).
+  final Set<String> toggling;
+
+  /// 401/403 observed on the last call.
+  final bool unauthorized;
+
+  /// Error from the initial opt-ins load (null on success). Toggle
+  /// errors are NOT stored here — they surface as a snackbar instead.
+  final String? loadError;
+
+  /// The status dot colour-state for catalog entry [name] (T-AP2-FL5).
+  /// Falls back to [McpOptInStatus.active] for an opted-in MCP with no
+  /// explicit status, and [McpOptInStatus.off] otherwise.
+  McpOptInStatus statusFor(String name) {
+    final s = statuses[name];
+    if (s != null) return s;
+    return optedIn.contains(name)
+        ? McpOptInStatus.active
+        : McpOptInStatus.off;
+  }
+
+  GlobalMcpsState copyWith({
+    bool? isLoading,
+    Set<String>? optedIn,
+    Map<String, McpOptInStatus>? statuses,
+    Set<String>? toggling,
+    bool? unauthorized,
+    String? loadError,
+    bool clearLoadError = false,
+  }) {
+    return GlobalMcpsState(
+      isLoading: isLoading ?? this.isLoading,
+      optedIn: optedIn ?? this.optedIn,
+      statuses: statuses ?? this.statuses,
+      toggling: toggling ?? this.toggling,
+      unauthorized: unauthorized ?? this.unauthorized,
+      loadError: clearLoadError ? null : (loadError ?? this.loadError),
+    );
+  }
+}
+
+class GlobalMcpsController extends StateNotifier<GlobalMcpsState> {
+  GlobalMcpsController({required Ref ref})
+      : _ref = ref,
+        super(const GlobalMcpsState());
+
+  final Ref _ref;
+
+  Future<void> refresh() async {
+    state = state.copyWith(
+      isLoading: true,
+      unauthorized: false,
+      clearLoadError: true,
+    );
+    final service = _ref.read(globalMcpsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final r = await service.getOptIns(baseUrl: baseUrl);
+    if (!mounted) return;
+    switch (r) {
+      case GetMcpOptInsOk(:final optedIn, :final statuses):
+        state = state.copyWith(
+          isLoading: false,
+          unauthorized: false,
+          optedIn: optedIn,
+          statuses: statuses,
+        );
+      case GetMcpOptInsUnauthorized():
+        state = state.copyWith(isLoading: false, unauthorized: true);
+      case GetMcpOptInsError(:final message):
+        state = state.copyWith(isLoading: false, loadError: message);
+    }
+  }
+
+  /// Folds one realtime `mcp.opt_in.status_change` event (T-AP2-FL5)
+  /// into the state. An [McpOptInStatus.off] event drops the MCP from
+  /// both the opt-in set and the status map (gray dot, switch OFF);
+  /// any other status keeps it opted in (switch ON) with the new dot
+  /// colour. The screen wires this to [mcpOptInStatusEventsProvider]
+  /// via `ref.listen` in its build.
+  void applyStatusEvent(McpOptInStatusEvent event) {
+    if (!mounted) return;
+    final nextStatuses = <String, McpOptInStatus>{...state.statuses};
+    final nextOptedIn = <String>{...state.optedIn};
+    if (event.status == McpOptInStatus.off) {
+      nextStatuses.remove(event.name);
+      nextOptedIn.remove(event.name);
+    } else {
+      nextStatuses[event.name] = event.status;
+      nextOptedIn.add(event.name);
+    }
+    state = state.copyWith(optedIn: nextOptedIn, statuses: nextStatuses);
+  }
+
+  /// Toggle [name] ON ([turnOn] true) or OFF. On success the local
+  /// opted-in set is updated directly — the toggle routes are the
+  /// authority on the new state, so no extra round-trip is needed.
+  /// The result is returned to the caller so it can show a snackbar;
+  /// toggle errors are deliberately NOT written into [loadError].
+  Future<ToggleMcpOptInResult> toggle(String name, bool turnOn) async {
+    if (state.toggling.contains(name)) {
+      return const ToggleMcpOptInError('A change is already in progress.');
+    }
+    state = state.copyWith(toggling: <String>{...state.toggling, name});
+    final service = _ref.read(globalMcpsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final r = turnOn
+        ? await service.optIn(baseUrl: baseUrl, name: name)
+        : await service.optOut(baseUrl: baseUrl, name: name);
+    if (!mounted) return r;
+    final nextToggling = <String>{...state.toggling}..remove(name);
+    switch (r) {
+      case ToggleMcpOptInOk():
+        final nextOptedIn = <String>{...state.optedIn};
+        final nextStatuses = <String, McpOptInStatus>{...state.statuses};
+        if (turnOn) {
+          // PRD §6.3: the opt-in enqueues an async provisioning job —
+          // show `provisioning` (orange) until the realtime feed
+          // reports `active`. T-AP2-FL5.
+          nextOptedIn.add(name);
+          nextStatuses[name] = McpOptInStatus.provisioning;
+        } else {
+          nextOptedIn.remove(name);
+          nextStatuses.remove(name);
+        }
+        state = state.copyWith(
+          toggling: nextToggling,
+          optedIn: nextOptedIn,
+          statuses: nextStatuses,
+        );
+      case ToggleMcpOptInUnauthorized():
+        state = state.copyWith(
+          toggling: nextToggling,
+          unauthorized: true,
+        );
+      case ToggleMcpOptInError():
+        // Leave [optedIn] untouched — the switch springs back to its
+        // pre-tap position on the next build.
+        state = state.copyWith(toggling: nextToggling);
+    }
+    return r;
+  }
+}
+
+final globalMcpsControllerProvider = StateNotifierProvider.autoDispose<
+    GlobalMcpsController, GlobalMcpsState>((ref) {
+  final c = GlobalMcpsController(ref: ref);
+  // ignore: discarded_futures
+  c.refresh();
+  return c;
+});
+
+// ─── Screen ──────────────────────────────────────────────────────────
+
+class GlobalMcpsScreen extends ConsumerWidget {
+  const GlobalMcpsScreen({super.key});
+
+  /// Route path — a future Settings entry point links here.
+  static const String routePath = '/settings/global-mcps';
+  static const String routeName = 'global-mcps';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(globalMcpsControllerProvider);
+    final ctrl = ref.read(globalMcpsControllerProvider.notifier);
+
+    // T-AP2-FL5: fold realtime `mcp.opt_in.status_change` events into
+    // the controller so each toggle's status dot tracks the server.
+    ref.listen<AsyncValue<McpOptInStatusEvent>>(
+      mcpOptInStatusEventsProvider,
+      (previous, next) {
+        next.whenData(ctrl.applyStatusEvent);
+      },
+    );
+
+    Widget body;
+    if (state.isLoading) {
+      body = ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [
+          SizedBox(height: 120),
+          Center(child: CircularProgressIndicator()),
+          SizedBox(height: 16),
+          Center(child: Text('Loading your MCPs…')),
+        ],
+      );
+    } else if (state.unauthorized) {
+      body = ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [SizedBox(height: 96), _Unauthorized()],
+      );
+    } else if (state.loadError != null) {
+      body = ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          const SizedBox(height: 96),
+          _LoadFailed(message: state.loadError!),
+        ],
+      );
+    } else {
+      body = ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        children: [
+          const _Intro(),
+          for (final entry in kGlobalMcpCatalog)
+            _McpToggleTile(
+              entry: entry,
+              isOptedIn: state.optedIn.contains(entry.name),
+              isBusy: state.toggling.contains(entry.name),
+              status: state.statusFor(entry.name),
+              onToggle: (turnOn) =>
+                  _onToggle(context, ref, entry, turnOn),
+            ),
+          const SizedBox(height: 24),
+        ],
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Global MCPs'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: state.isLoading ? null : ctrl.refresh,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: ctrl.refresh,
+        child: body,
+      ),
+    );
+  }
+
+  Future<void> _onToggle(
+    BuildContext context,
+    WidgetRef ref,
+    GlobalMcpCatalogEntry entry,
+    bool turnOn,
+  ) async {
+    // PRD §6.5 (T-AP2-FL4): an opt-out (ON → OFF) must be confirmed via
+    // the per-MCP wording dialog before the `DELETE` toggle fires. A
+    // cancel / barrier-dismiss leaves [optedIn] untouched, so the switch
+    // springs back to ON on the next build. Turn-ON is never gated.
+    if (!turnOn) {
+      final confirmed =
+          await showMcpOptOutConfirmDialog(context, entry: entry);
+      if (!context.mounted || !confirmed) return;
+    }
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final r = await ref
+        .read(globalMcpsControllerProvider.notifier)
+        .toggle(entry.name, turnOn);
+    if (!context.mounted) return;
+    switch (r) {
+      case ToggleMcpOptInOk():
+        if (turnOn) {
+          // PRD §6.1 (T-AP2-FL6): a first MCP opt-in retires the
+          // first-sign-in banner. Fire-and-forget — the banner
+          // controller persists the flag best-effort.
+          unawaited(
+            ref
+                .read(firstSignInBannerControllerProvider.notifier)
+                .markMcpOptedIn(),
+          );
+        }
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              turnOn
+                  ? '${entry.displayName} turned on'
+                  : '${entry.displayName} turned off',
+            ),
+          ),
+        );
+      case ToggleMcpOptInUnauthorized():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Your session expired. Please sign in again.'),
+          ),
+        );
+      case ToggleMcpOptInError(:final message):
+        messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+}
+
+// ─── Intro blurb ─────────────────────────────────────────────────────
+
+class _Intro extends StatelessWidget {
+  const _Intro();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Text(
+        'These are tools your AI agent can use. Each one is opt-in — '
+        'turning one on creates a private, separate instance just for '
+        'you. Your data is never shared with other users.',
+        style: theme.textTheme.bodyMedium
+            ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+      ),
+    );
+  }
+}
+
+// ─── Row tile ────────────────────────────────────────────────────────
+
+class _McpToggleTile extends StatelessWidget {
+  const _McpToggleTile({
+    required this.entry,
+    required this.isOptedIn,
+    required this.isBusy,
+    required this.status,
+    required this.onToggle,
+  });
+
+  final GlobalMcpCatalogEntry entry;
+  final bool isOptedIn;
+  final bool isBusy;
+
+  /// Per-MCP lifecycle status, painted as the row's status dot
+  /// (T-AP2-FL5).
+  final McpOptInStatus status;
+
+  final ValueChanged<bool> onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    final Widget control = isBusy
+        ? const SizedBox(
+            width: 40,
+            height: 24,
+            child: Center(
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          )
+        : Switch(
+            key: ValueKey('global-mcp-toggle-${entry.name}'),
+            value: isOptedIn,
+            onChanged: onToggle,
+          );
+
+    return Card(
+      key: ValueKey('global-mcp-tile-${entry.name}'),
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Icon(entry.icon, color: scheme.primary),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      _StatusDot(name: entry.name, status: status),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          entry.displayName,
+                          style: theme.textTheme.titleMedium,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    entry.description,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Stores: ${entry.stores}',
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                  Text(
+                    'Server resource: ${entry.serverResource}',
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            control,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Status dot (T-AP2-FL5) ──────────────────────────────────────────
+
+/// PRD §6.2 / T-AP2-FL5 status → colour mapping. Fixed Material
+/// swatches — deliberately NOT theme-derived — so the mapping is the
+/// PRD's literal "green=active, orange=provisioning, red=failed,
+/// gray=off".
+Color mcpOptInStatusColor(McpOptInStatus status) {
+  switch (status) {
+    case McpOptInStatus.active:
+      return Colors.green;
+    case McpOptInStatus.provisioning:
+      return Colors.orange;
+    case McpOptInStatus.failed:
+      return Colors.red;
+    case McpOptInStatus.off:
+      return Colors.grey;
+  }
+}
+
+/// Human-readable label for a status, used as the dot's tooltip /
+/// accessibility text.
+String _mcpOptInStatusLabel(McpOptInStatus status) {
+  switch (status) {
+    case McpOptInStatus.active:
+      return 'Active';
+    case McpOptInStatus.provisioning:
+      return 'Setting up…';
+    case McpOptInStatus.failed:
+      return 'Setup failed';
+    case McpOptInStatus.off:
+      return 'Off';
+  }
+}
+
+/// The small coloured circle painted on each MCP row (T-AP2-FL5). The
+/// keyed [Container] lets widget tests read the dot's colour back, and
+/// the [Tooltip] doubles as the accessibility label.
+class _StatusDot extends StatelessWidget {
+  const _StatusDot({required this.name, required this.status});
+
+  final String name;
+  final McpOptInStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = _mcpOptInStatusLabel(status);
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        label: 'Status: $label',
+        child: Container(
+          key: ValueKey('global-mcp-status-$name'),
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            color: mcpOptInStatusColor(status),
+            shape: BoxShape.circle,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Unauthorized / load-failed states ───────────────────────────────
+
+class _Unauthorized extends StatelessWidget {
+  const _Unauthorized();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.lock_person_outlined,
+                size: 64, color: scheme.onSurfaceVariant),
+            const SizedBox(height: 12),
+            Text('Sign-in required', style: text.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              "Your session expired. We'll send you back to sign in.",
+              style:
+                  text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LoadFailed extends StatelessWidget {
+  const _LoadFailed({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.error_outline, size: 64, color: scheme.error),
+            const SizedBox(height: 12),
+            Text("Couldn't load your MCPs", style: text.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              message,
+              style:
+                  text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
