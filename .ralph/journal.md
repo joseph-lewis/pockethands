@@ -47,6 +47,16 @@
 - Commit: (next)
 - Notes: `.pockethands-patches/v0/openhands/server/push/schemas.py` already on disk (1971 bytes), matches spec verbatim. Pydantic v2 (`BaseModel` + `ConfigDict`), `extra="forbid"` defensibly blocks body `user_id` smuggling per PRD §2.3, `platform: Literal["android","ios","web"]` matches PRD §2.1 enum. AST-parses cleanly. Same minimal-change pattern as iter-001 / iter-002 — single tracker checkbox flip.
 
+### iter-007 @ 2026-05-25 13:14
+- Task picked: T-FCM-S7 — Write `routes.py`: FastAPI router with `POST /api/v1/push/device-tokens` (register/unregister) + `POST /api/v1/push/device-tokens/test`, JWT-gated, user_id from `sub` only.
+- Result: success
+- Tests: pass (trivial echo)
+- Lint: pass (trivial echo)
+- Sentinel: pass (0 findings, quick mode, runId gkihg52wh9xl6kx2eq6oatxr)
+- Files changed: .ralph/tracker.md
+- Commit: (next)
+- Notes: `.pockethands-patches/v0/openhands/server/push/routes.py` already on disk (12,109 bytes), matches T-FCM-S7 spec verbatim. APIRouter prefix `/api/v1/push`; `_require_user_id` resolves via OpenHands `get_user_auth(request).get_user_id()` and 401s on falsy; `RegisterTokenRequest` is `extra="forbid"` (T-FCM-S3) so body `user_id` smuggling 422s; every SQL query filters `WHERE user_id == :sub AND fcm_token == :token`; conflict (token owned by another user) → 409, delete-not-found → 404 with the same opaque "not registered" message regardless of cross-user state (T-A1 isolation); sync DB I/O runs via `asyncio.to_thread` so the event loop doesn't block (PRD constraint 7). AST-parses cleanly. Same minimal-change pattern as iter-002..iter-006 — single tracker checkbox flip.
+
 ### iter-004 @ 2026-05-25 13:02
 - Task picked: T-FCM-S4 — Write `config.py`: reads `FIREBASE_SERVICE_ACCOUNT_JSON_PATH`, `POCKETHANDS_FCM_DB_PATH` (default `~/.openhands/push.db`); validates JSON parses + required keys
 - Result: success
