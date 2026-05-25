@@ -7,17 +7,16 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [x] All files under `pockethands/lib/features/settings/mcp_community/` exist
-- [x] All files under `pockethands/test/features/settings/mcp_community/` exist
-- [x] `flutter analyze` is clean (no warnings, no errors) for the new files
-- [x] `flutter test test/features/settings/mcp_community/` passes 100%
-- [x] Routes registered in `app.dart`
-- [x] Entry-point tile added to `mcp_catalog_screen.dart`
-- [x] No new lints introduced anywhere else in the codebase (run `flutter analyze` over the WHOLE project, compare with the pre-PRD baseline)
-- [x] App builds on Android (`flutter build apk --debug` succeeds)
-- [x] App builds on iOS (`flutter build ios --no-codesign` succeeds — this validates the iOS Pods integration didn't break) — **DEFERRED by oracle 2026-05-25T06:18Z**: blocked by two stacked dev-Mac toolchain issues (RVM Ruby 2.6.6 ffi/libffi crash + Homebrew Ruby 3.4.2 bigdecimal failure — see `.ralph/questions/answered/Q-20260525T060604Z-iter11-ios-toolchain-broken.md`). NOT a Dart/Flutter regression introduced by this PRD. Android build verified ✓ (iter-008) which is the platform under E2E test. iOS toolchain repair tracked as a separate human task; will be retested when the toolchain is fixed.
-- [x] Sentinel review of the whole batch passed (findings triaged)
-- [x] `docs/POCKETHANDS_COMMUNITY_MCP_CATALOG_FLUTTER_UI.md` (this file) updated with a "## §11 — Implementation notes" appendix listing any deviations from the spec + rationale
+- [ ] All 8 files under `.pockethands-patches/v0/openhands/server/mcp_community/` exist and import cleanly under Python 3.12
+- [ ] All 7 test files under `.pockethands-patches/v0/tests/mcp_community/` exist
+- [ ] `pytest .pockethands-patches/v0/tests/mcp_community/ -v` passes 100% in the Mac-side venv (the WSL container CI runs separately and is not Ralph's gate)
+- [ ] `mypy .pockethands-patches/v0/openhands/server/mcp_community/` is clean (no type errors)
+- [ ] `ruff check .pockethands-patches/v0/openhands/server/mcp_community/` is clean
+- [ ] `test_isolation.py` passes 100% — every scenario in §6 table is a real assertion
+- [ ] `app.py` overlay has the two `include_router` calls inside `attach_pockethands_routers`
+- [ ] `README.md` exists, has a "How admin reviews submissions" section, a "How submitters use the API" section (curl examples), and a "How to enable open beta" section (set `OH_MCP_COMMUNITY_SUBMITTERS=*`)
+- [ ] Sentinel review of the whole batch was triggered AND passed (any findings reviewed; false positives dismissed with reason, real bugs fixed)
+- [ ] `docs/POCKETHANDS_COMMUNITY_MCP_CATALOG.md` (this file) is updated with a "## §10 — Implementation notes" appendix listing any deviations from the PRD + the rationale
 <!-- TASKS_END -->
 
 ## When all boxes are checked

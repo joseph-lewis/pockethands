@@ -1,585 +1,540 @@
-# PocketHands — Community MCP Catalog Flutter UI
+# PocketHands — Community MCP Catalog (User-Submitted MCPs)
 
-> **Status:** Draft for Ralph (queued 2026-05-25, immediately after
-> the server-side `POCKETHANDS_COMMUNITY_MCP_CATALOG.md` PRD).
-> **Scope:** Flutter app screens + services that consume the server
-> API built by the sibling PRD. Lets users submit MCPs, track their
-> own submissions, and (if admin) review/approve/reject pending
-> submissions — all from inside the PocketHands app.
-> **Depends on:** `POCKETHANDS_COMMUNITY_MCP_CATALOG.md` server PRD
-> must be fully merged + deployed FIRST. The user-facing endpoints
-> referenced here (`/api/users/me/mcp-community/...`) and admin
-> endpoints (`/api/v1/admin/mcp-community/...`) must respond live.
-> **Working directory:** `pockethands/lib/` (REAL Flutter source —
-> NOT `.pockethands-patches/v0/`). UI work happens directly on
-> Flutter source per AGENTS.md rule 1 ("Mac repo holds Flutter +
-> patch overlays only").
-> **Test directory:** `pockethands/test/features/settings/mcp_community/`
-> (new) — Flutter `flutter_test` unit + widget tests.
+> **Status:** Draft for Ralph (queued 2026-05-25).
+> **Scope:** Server-side OpenHands work to let signed-in users submit
+> custom MCP catalog YAMLs from inside the Flutter app, have admin (you)
+> review/approve them, and once approved have them appear in the global
+> catalog that every user can browse + opt into.
+> **Out of scope:** Per-user *private* catalogs (Path 2 in the design
+> conversation). Sandboxed-runtime MCPs (Path 3). Both are future PRDs.
+> **Working directory for all patches:** `.pockethands-patches/v0/` on
+> the Mac repo (per AGENTS.md rule 1 — NEVER edit live `/openhands/...`
+> Python on Mac).
+> **Test directory:** `.pockethands-patches/v0/tests/mcp_community/`
+> (new) — pytest unit tests live next to the patches, get copied into
+> the OpenHands container during the rebuild flow, and run as part of
+> CI there.
 
 ---
 
 ## §0 — What "done" looks like
 
-When this PRD is fully merged + a debug build is installed on the
-emulator + the user is signed in as `joseph-lewis` against the live
-server with `OH_MCP_COMMUNITY_SUBMITTERS=joseph-lewis,iworkr`, the
-user can:
+When this PRD is fully merged + the WSL rebuild has been run, a real
+signed-in user (e.g. `iworkr`) can:
 
-1. From **Settings → MCP Catalog**, see a new pill-button at the top
-   of the screen labelled "🌐 Community" (or similar) that routes to
-   the Community Catalog screen.
-2. On the **Community Catalog screen**, see three tabs / sections:
-   - **Browse** — approved community MCPs (already in the global
-     catalog; this overlaps with the existing MCP Catalog screen but
-     filters to "community-submitted" only via a tag/metadata field —
-     for v1 we'll skip this and let the existing screen show all).
-   - **My Submissions** — submissions THIS user has made, with
-     status badges (pending / approved / rejected / withdrawn).
-     Tapping one opens detail.
-   - **Submit New** — a form to submit a new MCP YAML.
-3. **Submit New** form: name, image, port, description (multiline),
-   isolation category dropdown (A/B/C — D is server-blocked),
-   per-user resource template (string), optional env-passthrough
-   (chips), optional volumes (chips), optional command (multi-line),
-   optional healthcheck. The form renders a live YAML preview at the
-   bottom so the user sees what's actually being submitted. A
-   "Submit for Review" button validates locally (basic shape only)
-   then POSTs.
-4. **My Submissions detail screen**: shows the full submission YAML
-   (read-only, monospace), status, submitted-at, reviewed-at (if
-   any), reviewer (if any), review notes (rejection reason / approval
-   comment). If status is `pending`, a "Withdraw" button is shown
-   (with confirm dialog).
-5. **Admin Review screen** (only visible if the signed-in user is in
-   the server's `OH_ADMIN_USER_SAFE_IDS` allowlist — discovered via
-   a new `GET /api/users/me/is-admin` endpoint OR by detecting
-   non-403 on the admin list endpoint): lists ALL pending
-   submissions across all users. Tapping a row opens a detail screen
-   with the YAML, submitter info, and Approve / Reject buttons.
-   Reject prompts for a reason via a dialog.
-6. On a successful submission, the user lands back on **My
-   Submissions** with the new row visible at the top (pull-to-refresh
-   also re-fetches).
-7. All screens handle these states gracefully: loading (spinner),
-   empty (illustrated empty-state), error (banner with retry), 401
-   (route to sign-in), 403 (friendly "not enabled for your account"
-   message with link to the closed-beta-request form — out of scope).
+1. From the Flutter app's Settings → MCP Catalog tab, tap "Submit a
+   custom MCP", fill out a form (name, image, port, description,
+   isolation category, optional volumes/env/healthcheck/command), and
+   submit.
+2. The server validates the submission against the existing strict
+   `mcp_catalog/validator.py` rules (no `privileged`, no host bind
+   mounts, no `:latest`, etc.) PLUS new community-tier rules (image
+   must come from an allowlisted registry, name not already taken,
+   max one in-flight submission per user, etc.).
+3. The submission lands in a review queue, visible to admin
+   (`OH_ADMIN_USER_SAFE_IDS`) via a new `GET /api/v1/admin/mcp-community/submissions`
+   endpoint.
+4. Admin approves or rejects via `POST /api/v1/admin/mcp-community/submissions/{id}/approve`
+   or `/reject` (with optional reason).
+5. On approve, the YAML is written to `pockethands/mcp-catalog/<name>.yml`,
+   the reconciler is triggered, the new MCP appears in the global
+   catalog, and **every** signed-in user can now opt into it.
+6. The original submitter receives a "submission status" entry they
+   can read via `GET /api/users/me/mcp-community/submissions` (their
+   own submissions only — strictly per-user-scoped).
+
+This PRD ships the server APIs, the persistence model, the validator
+extensions, and the unit tests. **Flutter UI is OUT OF SCOPE for this
+PRD** — it's documented as a follow-up so Ralph can stay focused on
+server work (Ralph cannot drive the Flutter toolchain reliably).
 
 ---
 
-## §1 — Why this exists (commercial context)
+## §1 — Commercial framing (why this exists)
 
-The sibling server PRD ships the API for community MCP submissions.
-**Without this UI PRD, no one will actually use it** — the whole
-point of PocketHands is that it's a mobile app. A `curl`-only feature
-is not a commercial feature.
+Per the product strategy conversation (2026-05-25 chat with Joseph),
+the goal is to monetise PocketHands via three tiers:
 
-This PRD is the user-facing surface that turns the server API into
-a real product feature. It's gated to the same closed-beta allowlist
-(`OH_MCP_COMMUNITY_SUBMITTERS`) on the server side — users not in
-the allowlist see the Browse tab + read-only "feature coming soon"
-copy on the Submit tab.
-
----
-
-## §2 — Architecture (Flutter conventions)
-
-### 2.1 Where files go
-
-Follow the existing pattern in `pockethands/lib/features/settings/`:
-
-```
-pockethands/lib/features/settings/mcp_community/
-  mcp_community_screen.dart             # Top-level screen with tabs
-  mcp_community_service.dart            # API client (all 7 endpoints)
-  mcp_community_state.dart              # Riverpod state notifiers
-  models/
-    community_submission.dart           # CommunitySubmission dataclass
-    submission_status.dart              # enum
-  widgets/
-    submission_card.dart                # Card widget for the list
-    submission_status_badge.dart        # Coloured pill (pending=orange, approved=green, etc.)
-    yaml_preview.dart                   # Monospace read-only YAML viewer
-    yaml_form_builder.dart              # The form that builds yaml_body
-  screens/
-    my_submissions_screen.dart
-    submission_detail_screen.dart
-    submit_new_screen.dart
-    admin_review_screen.dart
-    admin_submission_detail_screen.dart
-```
-
-### 2.2 State management — Riverpod
-
-Use `flutter_riverpod` (already a dep — see `pubspec.yaml`). Mirror
-the pattern in `mcp_catalog_screen.dart`:
-- `StateNotifier<CommunitySubmissionListState>` for the list screens
-- `AsyncValue` for one-shot fetches (submission detail)
-- `FutureProvider.family<Submission, String>` keyed on submission id
-
-### 2.3 API client
-
-`mcp_community_service.dart` exposes one method per endpoint, all
-using the existing `ApiClient` from `core/api/api_client.dart` (the
-same one `mcp_catalog_service.dart` uses). It auto-attaches the
-Bearer JWT from `ServerConfig`.
-
-### 2.4 Routes
-
-Add these to `app.dart`'s route table (look for the existing
-`mcp_catalog` route registration as the model):
-
-| Path | Screen |
+| Tier | Community catalog access |
 |---|---|
-| `/settings/mcp-community` | `McpCommunityScreen` (tabbed shell) |
-| `/settings/mcp-community/submit` | `SubmitNewScreen` |
-| `/settings/mcp-community/submissions/:id` | `SubmissionDetailScreen` |
-| `/settings/mcp-community/admin` | `AdminReviewScreen` (gated) |
-| `/settings/mcp-community/admin/:id` | `AdminSubmissionDetailScreen` |
+| Free | READ-only — can opt into approved community MCPs |
+| Pro ($12–15/mo) | READ + SUBMIT — can submit MCPs for admin review |
+| Power / Team / Enterprise | All of the above + (future PRD) private catalogs |
 
-### 2.5 Where the "Community" entry-point lives in the app
-
-Add a tile on the existing MCP Catalog screen
-(`pockethands/lib/features/settings/mcp_catalog/mcp_catalog_screen.dart`)
-at the top, ABOVE the "Reload catalog" button. Style it as a
-prominent ListTile or pill button with:
-- Leading icon: `Icons.public` or `Icons.groups` (Material)
-- Title: "Community Catalog"
-- Subtitle: "Browse, submit, and review user-contributed MCPs"
-- Trailing: chevron
-
-This is the single discovery surface for the new feature. **Do NOT
-add a separate top-level drawer entry** — keep it nested under the
-MCP Catalog screen so the navigation stays clean.
-
-### 2.6 Admin detection
-
-The Flutter side does NOT have a built-in concept of "admin". To
-discover whether the signed-in user is admin, the cleanest path is
-to **probe the admin endpoint on screen open** — if `GET
-/api/v1/admin/mcp-community/submissions` returns 200, show the
-"Admin Review" tab; if 403, hide it. Cache the result for the
-session in a `Provider<bool>` so we don't probe on every screen
-navigation.
-
-(Strictly speaking, the server-side PRD could have added a
-`/api/users/me/is-admin` endpoint to make this cleaner. If Ralph
-notices that during impl and the server-side endpoint exists, use
-it. If not, the probe-on-open pattern is fine for v1 — the cost is
-one extra API call on screen entry.)
+This PRD enforces the tier gate via a single env-driven allowlist
+(`OH_MCP_COMMUNITY_SUBMITTERS`, default = empty = closed beta = only
+explicitly-listed `user_safe_id`s can submit). When Stripe + RevenueCat
+land (future PRD), the entitlement check will replace the env
+allowlist; for now the env is the gate. **Ralph: do NOT implement
+Stripe/RevenueCat in this PRD** — only the env gate.
 
 ---
 
-## §3 — Screen designs (the actual UI work)
+## §2 — Architecture (must read before implementing)
 
-### 3.1 McpCommunityScreen — the tabbed shell
+### 2.1 New endpoints — user-facing (require auth, per-user scoped)
 
-Three tabs along the top using `TabBar` + `TabBarView` (Material 3
-style, matching the rest of the app):
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/api/users/me/mcp-community/submissions` | Submit a new MCP YAML for review |
+| `GET` | `/api/users/me/mcp-community/submissions` | List my own submissions + their status |
+| `GET` | `/api/users/me/mcp-community/submissions/{id}` | One submission detail (my own) |
+| `DELETE` | `/api/users/me/mcp-community/submissions/{id}` | Withdraw a pending submission (mine only, only while status=pending) |
 
-1. **My Submissions** (default tab on open)
-2. **Submit New**
-3. **Admin Review** (only visible if admin probe returned 200)
+### 2.2 New endpoints — admin (require admin allowlist match)
 
-AppBar title: "Community MCPs". Back arrow returns to MCP Catalog
-screen.
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/admin/mcp-community/submissions` | List all submissions (any user, any status), filterable by `?status=pending` |
+| `GET` | `/api/v1/admin/mcp-community/submissions/{id}` | Submission detail (any user) |
+| `POST` | `/api/v1/admin/mcp-community/submissions/{id}/approve` | Approve → write YAML, trigger reconcile |
+| `POST` | `/api/v1/admin/mcp-community/submissions/{id}/reject` | Reject with reason |
 
-### 3.2 My Submissions tab
+Admin gating reuses `OH_ADMIN_USER_SAFE_IDS` (default `joseph-lewis`),
+the same env var the existing `admin_mcp_state` router uses (see
+`openhands/server/mcp_opt_ins/router.py` line 1451). Non-admin =
+HTTP 403. Anonymous = HTTP 401.
 
-- Calls `GET /api/users/me/mcp-community/submissions` on first load.
-- Shows a `ListView.builder` of `SubmissionCard` widgets, newest
-  first.
-- Empty state: an illustration + "You haven't submitted any MCPs yet"
-  + "Tap 'Submit New' to share your first MCP with the community".
-- Pull-to-refresh re-fetches.
-- Tap a card → routes to `/settings/mcp-community/submissions/:id`.
-- 401 → show "Sign in required" with sign-in button.
-- 403 → show "Community submissions aren't enabled for your account
-  yet. (Closed beta — contact support to request access.)" — and
-  the My Submissions list will be empty anyway (server-side filter).
+### 2.3 Persistence — a new SQLite table
 
-### 3.3 SubmissionCard widget
+Stored in `/data/openhands/mcp_community/submissions.db` (parent dir
+created mode 0700). Schema (SQLAlchemy):
 
-A `Card` with:
-- Leading: status badge (coloured pill, see §3.7)
-- Title: the MCP name (monospace)
-- Subtitle line 1: submitted-at relative ("3 hours ago")
-- Subtitle line 2: review notes preview (one line, ellipsised) if
-  any; otherwise the YAML's `description` field (one line)
-- Trailing: chevron
+```python
+class CommunityMcpSubmission(Base):
+    __tablename__ = 'community_mcp_submissions'
+    id              = Column(String, primary_key=True)   # uuid4 hex
+    submitter_safe_id = Column(String, nullable=False, index=True)
+    name            = Column(String, nullable=False, index=True)   # the MCP name
+    yaml_body       = Column(Text, nullable=False)        # the raw YAML
+    status          = Column(String, nullable=False, index=True)   # pending|approved|rejected|withdrawn
+    submitted_at    = Column(DateTime(timezone=True), nullable=False)
+    reviewed_at     = Column(DateTime(timezone=True), nullable=True)
+    reviewer_safe_id = Column(String, nullable=True)
+    review_notes    = Column(Text, nullable=True)         # rejection reason or approval comment
+```
 
-### 3.4 Submit New tab
+Reads MUST always filter by `submitter_safe_id == :caller_safe_id` for
+the user-facing endpoints. Admin endpoints skip the filter. This
+mirrors the per-user isolation pattern already used by
+`sql_event_callback_service.py` after the T-B2 patches.
 
-A `Form` with these inputs (in order, with helper text under each):
 
-1. **Name** — TextFormField, validator: regex `^[a-z][a-z0-9_-]{1,30}$`
-   (matches server's `NAME_RE`). Helper: "lowercase, alphanumeric +
-   hyphens/underscores, 2–31 chars"
-2. **Image** — TextFormField. Helper: "Docker image with explicit
-   tag, e.g. `ghcr.io/me/my-mcp:0.1.0`. No `:latest`, no
-   `built-locally` for community submissions."
-3. **Port** — NumericField, validator: 1024–65535. Helper: "Port the
-   MCP listens on inside its container"
-4. **Description** — multiline TextFormField, min 20 chars max 200.
-   Helper: "What does this MCP do? Reviewed by admins."
-5. **Isolation category** — `DropdownButtonFormField<String>` with
-   options A / B / C (not D — server blocks it). Helper text varies
-   by category (paste from the existing catalog YAMLs):
-   - A: "Shared container, per-user filesystem resource"
-   - B: "Per-user-per-project container (like DBMCP)"
-   - C: "Per-user container (like Playwright, Marionette)"
-6. **Per-user resource type** — TextFormField. Helper: "e.g.
-   `container_per_user`, `vault_dir`, `sqlite_file`"
-7. **Per-user resource template** — TextFormField. Helper: "Use
-   `${user_safe_id}` and (for category B) `${project_safe_id}` —
-   e.g. `oh-mcp-my-mcp-${user_safe_id}`"
-8. **Env passthrough** — `Wrap` of `InputChip`s with an "Add" pill
-   that opens a small dialog to type a new var name. Validator on
-   add: regex `^[A-Z][A-Z0-9_]*$`. Helper: "Environment variables
-   your container needs (uppercase, e.g. `MY_API_TOKEN`)"
-9. **Volumes** — same chip pattern. Helper: "Named volumes, e.g.
-   `mympdata:/data/cache`. NO host paths."
-10. **Healthcheck** (collapsible advanced section, collapsed by
-    default) — three fields: test (CMD/CMD-SHELL + cmd), interval,
-    timeout
-11. **Command** (collapsible advanced) — multiline, one arg per line
+### 2.4 Submitter tier gating (env-driven for v1)
 
-Below the form: a **collapsible "YAML Preview"** panel showing the
-serialised YAML that will be submitted. Toggles open by default. Use
-a monospace font + syntax-highlighted (or just monospace plain — no
-need to ship a YAML highlighter dependency).
+A new env var `OH_MCP_COMMUNITY_SUBMITTERS` (comma-separated
+`user_safe_id`s) controls who can submit. Empty (default) = nobody
+can submit (closed beta). `*` (literal asterisk) = anyone signed-in
+can submit (open beta). Otherwise = strict allowlist.
 
-Submit button: `ElevatedButton` at the bottom labelled "Submit for
-Review". Disabled until validators pass.
+Non-submitters who hit `POST /submissions` get HTTP 403 with a body
+explaining how to request access. They can still LIST/READ approved
+community MCPs (that's the global catalog, no extra gate needed).
 
-On submit:
-1. Show a `CircularProgressIndicator` overlay.
-2. Serialise the form fields to the YAML body using
-   `yaml_form_builder.dart`.
-3. `POST /api/users/me/mcp-community/submissions` with `{yaml_body}`.
-4. On 201 → SnackBar "Submitted! Admin will review shortly." → route
-   to `/settings/mcp-community/submissions/:id` (the detail screen
-   for the new submission).
-5. On 422 → show the server's `errors` list in a Card above the
-   form (each error as a red bullet).
-6. On 409 (name collision) → SnackBar "An MCP named '<x>' already
-   exists or is pending."
-7. On 429 → SnackBar "You have too many pending submissions (3 max).
-   Wait for review or withdraw one."
-8. On 403 → SnackBar "Community submissions aren't enabled for your
-   account yet (closed beta)."
-9. On any 5xx → SnackBar "Server error, please try again."
+When Stripe entitlements land in a future PRD, this env check will be
+replaced by a `user_has_entitlement(user_id, 'community_submit')`
+call. Ralph: do NOT pre-build the entitlement system — the env gate
+is the entire scope for now.
 
-### 3.5 SubmissionDetailScreen
+### 2.5 Validator extensions (community-tier rules)
 
-- AppBar title: the MCP name
-- Status badge prominently at top
-- Submitted-at, reviewed-at, reviewer, review-notes (if any) shown
-  as a metadata block
-- YAML body shown read-only in a monospace `SelectableText` inside a
-  `Card` (selectable so the user can copy if they want to re-submit
-  a variant)
-- "Withdraw" button at the bottom — ONLY shown if status is `pending`.
-  Tapping it opens a confirm dialog "Withdraw this submission? You
-  can resubmit later." → on confirm calls `DELETE
-  /api/users/me/mcp-community/submissions/:id` → SnackBar + back to
-  list.
+The existing `mcp_catalog/validator.py` already enforces the SECURITY
+rules (no privileged, no host mounts, no `:latest`, etc.). We do NOT
+modify that file. Instead, a NEW module
+`mcp_community/community_validator.py` does a SECOND validation pass
+that adds these community-tier rules ON TOP of the base validator:
 
-### 3.6 AdminReviewScreen (admin only)
+1. **Image registry allowlist** — `image` must come from one of:
+   `ghcr.io/`, `mcr.microsoft.com/`, `docker.io/`, `registry-1.docker.io/`,
+   or `built-locally` (the last requires admin approval anyway —
+   community submissions can't ship Dockerfiles in v1). Configurable
+   via `OH_MCP_COMMUNITY_IMAGE_REGISTRIES` (comma-separated).
+2. **`built-locally` blocked for community v1** — community
+   submissions MUST point at a pre-built published image. Letting
+   users submit arbitrary Dockerfiles is a future PRD.
+3. **Name uniqueness check** — `name` must not collide with any
+   existing approved YAML in `pockethands/mcp-catalog/` AND not
+   collide with any other PENDING submission's `name`.
+4. **Description quality check** — `description` must be ≥ 20 chars
+   (the base validator allows ≥ 5, but for community we want real
+   descriptions; not a one-word YOLO).
+5. **`category: D` blocked for community v1** — shared / no-isolation
+   MCPs need careful audit and aren't worth the risk for unreviewed
+   submissions. Community submissions must be `A`, `B`, or `C`. (The
+   base validator doesn't currently enforce isolation category — but
+   the existing catalog YAMLs all declare one, and the
+   `per_user_desired_state.py` reconciler requires it. We mirror that
+   requirement here.)
+6. **Env passthrough quality check** — every entry in `env_passthrough`
+   must be documented in the YAML's `description` (we look for the
+   var name as a substring). This prevents drive-by env-leak attempts.
 
-- AppBar title: "Pending Submissions"
-- Filter chips at top: "Pending" (default), "All", "Approved",
-  "Rejected", "Withdrawn"
-- ListView of submission cards — but with an extra subtitle line
-  showing the submitter's `user_safe_id` (admin needs to know who).
-- Tap a row → `AdminSubmissionDetailScreen`.
+Errors from BOTH validators (base + community) are merged into the
+submission's `review_notes` if validation fails — the submitter sees
+exactly what's wrong via `GET /submissions/{id}`.
 
-### 3.7 SubmissionStatusBadge widget
+### 2.6 Approval flow (what happens server-side on approve)
 
-Coloured pill with status text:
-- `pending` — orange/amber
-- `approved` — green
-- `rejected` — red
-- `withdrawn` — grey
+```
+1. Admin POSTs /admin/.../{id}/approve
+2. Server re-runs BOTH validators (the file might have been edited
+   between submission and approval; re-validation is a cheap check).
+3. If validation fails: refuse the approval, return 422 with the new
+   errors. Submission stays `pending`.
+4. If validation passes:
+   a. Take an `flock` on the catalog dir.
+   b. Re-check name collision (TOCTOU guard — another submission
+      might have been approved with the same name in the meantime).
+   c. Write `pockethands/mcp-catalog/<name>.yml` with the submission's
+      yaml_body. File mode 0644.
+   d. Update the submission row: status='approved', reviewed_at=now,
+      reviewer_safe_id=admin_safe_id.
+   e. Release the flock.
+   f. Asynchronously trigger the catalog reconciler (call into the
+      existing `reconcile()` in a thread, same pattern the
+      `/admin/mcp-catalog/reload` endpoint uses).
+5. Return 200 with `{status: 'approved', catalog_yaml_path: ...,
+   reconciler_job_id: ...}`.
+```
 
-Use Material colour roles (`colorScheme.errorContainer` etc.) so it
-respects the user's theme (dark mode).
+The flock path is `/data/openhands/.locks/mcp_community_catalog.lock`
+(distinct from per-user locks — this guards the SHARED catalog dir).
 
-### 3.8 AdminSubmissionDetailScreen
+### 2.7 Rejection flow
 
-Same layout as the user-facing SubmissionDetailScreen, but with:
-- An extra metadata row at top: "Submitted by: <user_safe_id>"
-- Two action buttons at the bottom (only if status=pending):
-  - **Approve** (`FilledButton`, primary colour) — confirm dialog
-    "Approve this MCP? It will become available to all users." → on
-    confirm calls `POST /admin/.../approve` → SnackBar with the
-    server's response (`reconciler_started: true`) → back to list.
-  - **Reject** (`OutlinedButton` with red text) — opens a dialog with
-    a multiline TextField for the rejection reason (required, min 10
-    chars) → on confirm calls `POST /admin/.../reject` with the
-    reason → SnackBar → back to list.
+```
+1. Admin POSTs /admin/.../{id}/reject with body {reason: string}
+2. Server updates the submission row: status='rejected',
+   reviewed_at=now, reviewer_safe_id=admin_safe_id, review_notes=reason
+3. Returns 200 with the updated submission record.
+```
+
+Rejection does NOT delete the submission row — it's preserved for
+audit. The submitter can read the rejection reason from
+`GET /submissions/{id}`.
+
+### 2.8 Withdrawal flow (submitter cancels their own pending submission)
+
+```
+1. Submitter DELETEs /api/users/me/.../{id}
+2. Server checks: status must be 'pending'. If approved/rejected, 409.
+3. Sets status='withdrawn', no reviewer set (the submitter withdrew).
+4. Returns 200.
+```
+
+Withdrawal is allowed only while pending. Once approved, the only
+path back to "not in catalog" is for admin to delete the YAML
+manually + remove the table row — that's NOT exposed as an endpoint
+in v1; it's a git operation.
 
 ---
 
-## §4 — yaml_form_builder.dart spec
+## §3 — File layout (final state Ralph must produce)
 
-This is the trickiest single file in the PRD. It takes the form
-state and produces a YAML string the server will accept.
+```
+.pockethands-patches/v0/
+  openhands/server/mcp_community/
+    __init__.py
+    models.py                 # SQLAlchemy CommunityMcpSubmission model
+    schemas.py                # Pydantic request/response shapes
+    community_validator.py    # 2nd-pass validator (registry allowlist, name collision, etc.)
+    storage.py                # SQLite session + CRUD helpers (one submission, list, update status)
+    routes_user.py            # /api/users/me/mcp-community/... endpoints
+    routes_admin.py           # /api/v1/admin/mcp-community/... endpoints
+    catalog_writer.py         # Approve flow: flock + write YAML + trigger reconcile
+    config.py                 # Env var readers (submitter allowlist, registry allowlist, DB path)
+    README.md                 # 40-line operator-facing summary
+  tests/mcp_community/
+    __init__.py
+    conftest.py
+    test_community_validator.py
+    test_storage.py
+    test_routes_user.py
+    test_routes_admin.py
+    test_catalog_writer.py
+    test_tier_gate.py
+    test_isolation.py         # User A cannot see/modify User B's submissions (CRITICAL)
+```
 
-### Inputs (dart record / class)
+`openhands/server/mcp_community/__init__.py` exports `user_router`,
+`admin_router`, and a tiny `register_routes(app)` helper. `app.py`
+overlay (already exists) gains two `include_router(...)` calls inside
+the existing patches-side `attach_pockethands_routers` block.
 
-```dart
-class CommunityMcpFormData {
-  final String name;
-  final String image;
-  final int port;
-  final String description;
-  final String category;          // 'A' | 'B' | 'C'
-  final String resourceType;
-  final String resourceTemplate;
-  final List<String> envPassthrough;
-  final List<String> volumes;
-  final List<String>? command;     // null if collapsed
-  final HealthcheckSpec? healthcheck;  // null if collapsed
+---
+
+## §4 — API contract (exact request/response shapes)
+
+### 4.1 `POST /api/users/me/mcp-community/submissions`
+
+Request body:
+```json
+{
+  "yaml_body": "name: my-cool-mcp\nimage: ghcr.io/me/my-cool-mcp:0.1.0\nport: 4500\ndescription: A cool MCP that does X for Y users.\nisolation:\n  category: C\n  per_user_resource:\n    type: container_per_user\n    template: oh-mcp-my-cool-mcp-${user_safe_id}\n"
 }
 ```
 
-### Output (YAML string)
+Server steps:
+1. Auth → sanitize → check `OH_MCP_COMMUNITY_SUBMITTERS` gate
+2. Parse YAML (catch yaml.YAMLError → 400)
+3. Run base validator (`mcp_catalog/validator.py`)
+4. Run community validator
+5. If errors: 422 with `{errors: [...]}`. Nothing written.
+6. Generate UUID, write row with status=pending, return 201
 
-Use the `yaml` package (already a dep — confirm in pubspec.yaml; if
-not, add it). Build a `Map<String, dynamic>` and serialize via
-`YamlWriter` (or fall back to hand-rolling, since YAML output is
-trivial — strings + nested maps + lists).
-
-**Example output for category C, no extras:**
-```yaml
-name: my-cool-mcp
-image: ghcr.io/me/my-cool-mcp:0.1.0
-port: 4500
-description: A cool MCP that does X for Y users in their workflow.
-isolation:
-  category: C
-  per_user_resource:
-    type: container_per_user
-    template: oh-mcp-my-cool-mcp-${user_safe_id}
+Response (201):
+```json
+{
+  "id": "abc123def456...",
+  "name": "my-cool-mcp",
+  "status": "pending",
+  "submitted_at": "2026-05-25T13:50:00Z"
+}
 ```
 
-### Edge cases
+Errors:
+- 400: malformed YAML, missing yaml_body, control chars in fields
+- 401: no auth
+- 403: caller not in `OH_MCP_COMMUNITY_SUBMITTERS`
+- 409: a pending submission with this name already exists (mine or someone else's)
+- 422: validation failed (body includes `errors: [...]`)
+- 429: caller has too many in-flight submissions (cap: 3 pending per user)
 
-- Empty `command`, empty `healthcheck`, empty `env_passthrough`,
-  empty `volumes` → DO NOT emit those keys (the server tolerates
-  defaults).
-- Strings containing special YAML chars (`:`, `#`, `'`) → quoted.
-- The `${user_safe_id}` template substitution must be EMITTED
-  LITERALLY — don't try to resolve it on the client.
+### 4.2 `GET /api/users/me/mcp-community/submissions`
+
+Response (200):
+```json
+{
+  "submissions": [
+    {
+      "id": "...",
+      "name": "my-cool-mcp",
+      "status": "pending",
+      "submitted_at": "...",
+      "reviewed_at": null,
+      "review_notes": null
+    }
+  ]
+}
+```
+
+Strictly filtered by `submitter_safe_id == caller`. Never returns
+another user's row.
+
+### 4.3 `GET /api/users/me/mcp-community/submissions/{id}`
+
+Response (200): the full row including `yaml_body` (so user can copy
+their submission back into the form to edit + resubmit). 404 if id
+doesn't exist OR doesn't belong to caller (security: don't leak the
+existence of someone else's submission).
+
+### 4.4 `DELETE /api/users/me/mcp-community/submissions/{id}`
+
+Response (200): `{status: "withdrawn"}`. 404 if not found or not mine.
+409 if not pending.
+
+### 4.5 `GET /api/v1/admin/mcp-community/submissions?status=pending`
+
+Response (200): all submissions, optionally filtered. Includes the
+submitter's `user_safe_id` so admin knows who to communicate with.
+
+### 4.6 `POST /api/v1/admin/mcp-community/submissions/{id}/approve`
+
+No request body. Server runs the §2.6 flow.
+
+Response (200):
+```json
+{
+  "id": "...",
+  "name": "my-cool-mcp",
+  "status": "approved",
+  "catalog_yaml_path": "/workspace/pockethands/mcp-catalog/my-cool-mcp.yml",
+  "reconciler_started": true
+}
+```
+
+### 4.7 `POST /api/v1/admin/mcp-community/submissions/{id}/reject`
+
+Request body:
+```json
+{"reason": "Image ghcr.io/me/foo:0.1.0 returns 404 — please verify it's pushed before resubmitting."}
+```
+
+Response (200): the updated submission row.
 
 ---
 
-## §5 — Tests
+## §5 — Implementation order (one PR per step would be nice but
+Ralph can land it as fewer commits)
 
-### 5.1 Unit tests (`flutter test`)
-
-```
-pockethands/test/features/settings/mcp_community/
-  models/
-    community_submission_test.dart      # JSON round-trip
-  widgets/
-    submission_status_badge_test.dart   # colour mapping per status
-    submission_card_test.dart           # renders without overflow at 320px wide
-  yaml_form_builder_test.dart           # form → YAML serialization
-  mcp_community_service_test.dart       # mock dio, assert correct paths + headers
-```
-
-### 5.2 Widget tests for screens
-
-Mock the service with a `FakeMcpCommunityService` and assert:
-- My Submissions empty state renders
-- My Submissions populated state renders 3 cards
-- Submit form's validators fire (bad name, port out of range, etc.)
-- Submit form's YAML preview updates as fields change
-- Submit form disables submit button while invalid
-- Submission detail shows Withdraw button when pending, hides it
-  otherwise
-- Admin review screen filter chips swap the list contents
-
-### 5.3 NO integration tests in this PRD
-
-The integration test (Marionette-driven end-to-end on emulator)
-belongs to the E2E QA sweep PRD that already runs after this. No
-need to duplicate it here.
+1. **Schema + storage** (`models.py`, `storage.py`) + tests
+2. **Community validator** (`community_validator.py`) + tests
+3. **User routes** (`routes_user.py`) + tests + isolation test
+4. **Admin routes** (`routes_admin.py`) + tests
+5. **Approve flow** (`catalog_writer.py`) + tests with mocked
+   reconciler
+6. **Wire into app.py overlay** — two `include_router` calls
+7. **README.md** documenting deploy + admin workflow
+8. **Sentinel review** of the whole batch — non-negotiable, this
+   touches an admin-only mutation surface
 
 ---
 
-## §6 — Implementation order
+## §6 — Security / isolation requirements (test these explicitly)
 
-1. **Models + service** (`community_submission.dart`,
-   `mcp_community_service.dart`) + their unit tests
-2. **YAML form builder** (`yaml_form_builder.dart`) + unit tests
-3. **Widgets** (`submission_card.dart`,
-   `submission_status_badge.dart`, `yaml_preview.dart`) + widget
-   tests
-4. **State notifiers** (`mcp_community_state.dart`)
-5. **My Submissions screen + Submission Detail screen** + widget
-   tests
-6. **Submit New screen** (the form) + widget tests
-7. **Admin Review screen + Admin Detail screen** (with the probe)
-   + widget tests
-8. **Wire into MCP Catalog screen** (add the entry tile)
-9. **Routes** in `app.dart`
-10. **Sentinel review** — non-negotiable, ESPECIALLY for the form
-    validation logic (security-sensitive: bad client validation can
-    let users waste server validation cycles, though the server is
-    authoritative)
+Per AGENTS.md rule 3 (per-user isolation is non-negotiable) and the
+T-A2 audit pattern, the test suite MUST include `test_isolation.py`
+with these scenarios:
 
----
-
-## §7 — Existing patterns to mirror
-
-When in doubt, copy the structure from these existing files (do NOT
-copy code verbatim — adapt to the new domain):
-
-| New file | Mirror the structure of |
+| Scenario | Expected |
 |---|---|
-| `mcp_community_screen.dart` | `mcp_catalog/mcp_catalog_screen.dart` |
-| `mcp_community_service.dart` | `mcp_catalog/mcp_catalog_service.dart` |
-| `submission_card.dart` | (none — new pattern, but look at how the catalog list items render) |
-| `yaml_preview.dart` | (none — but `pockethands/lib/features/settings/system_prompt_screen.dart` has a read-only multiline pattern that's close) |
+| User A submits, User B GETs `/me/submissions` | B sees empty list (NOT A's submission) |
+| User A submits, User B GETs `/me/submissions/{A-id}` | 404 (don't leak existence) |
+| User A submits, User B DELETEs `/me/submissions/{A-id}` | 404 |
+| Non-admin authenticated user GETs `/admin/...` | 403 |
+| Anonymous GETs `/admin/...` | 401 |
+| User not in `OH_MCP_COMMUNITY_SUBMITTERS` POSTs | 403 |
+| User submits YAML with `privileged: true` | 422 (base validator catches it) |
+| User submits YAML with image `evil.example.com/foo:v1` | 422 (community validator: registry not allowed) |
+| User submits YAML with image `foo:latest` | 422 (base validator) |
+| User submits YAML with host bind `/etc/passwd:/data` | 422 (base validator) |
+| User submits YAML with `category: D` | 422 (community validator: D blocked for v1) |
+| User submits YAML named `obsidian` (already in catalog) | 409 |
+| User submits 4 pending in a row | 4th is 429 |
+| Approval re-validates YAML before writing | If now-invalid, 422, status stays pending |
+| Approval writes file with mode 0644 | Test asserts `os.stat().st_mode & 0o777 == 0o644` |
+| Concurrent approvals of same name | flock serializes; second one gets 409 |
 
-The existing code uses:
-- `flutter_riverpod` for state
-- `dio` for HTTP
-- `freezed` for immutable dataclasses (some places — check
-  `pubspec.yaml`; if not used here, plain classes with `==` overrides
-  are fine)
-- Material 3 (`useMaterial3: true` in theme)
+These tests run against a real SQLite file in a tmp dir + a real
+catalog dir in a tmp dir. NO docker shell-outs from these tests —
+the reconciler is patched to a no-op via the same DI pattern the
+existing tests in `tests/mcp_catalog/` use.
 
 ---
 
-## §8 — Mobile polish requirements
+## §7 — Concurrency & atomicity rules (DO NOT skip)
 
-### 8.1 Phone viewport (the primary target)
+1. **Per-user lock NOT required for submission writes** — each row is
+   keyed on a fresh UUID; two simultaneous submissions from the same
+   user just create two rows. The 3-pending-per-user cap is enforced
+   via a COUNT query inside a SQLite transaction (`BEGIN IMMEDIATE`)
+   so the cap is honoured under race.
+2. **Catalog-write flock IS required** — see §2.6. Use
+   `fcntl.flock(fd, LOCK_EX)` on `/data/openhands/.locks/mcp_community_catalog.lock`
+   in a context manager pattern identical to `_user_lock` in
+   `mcp_opt_ins/router.py` line 211.
+3. **YAML write is atomic** — temp file + `fsync` + `os.replace` +
+   `fsync(parent_dir)`. Mirror `_atomic_write_settings` in
+   `mcp_opt_ins/router.py` line 231 — that's the working pattern.
+4. **Reconciler trigger is fire-and-forget** — the approve endpoint
+   spawns `asyncio.create_task(asyncio.to_thread(reconcile, ...))` and
+   returns 200 immediately with `reconciler_started: true`. If the
+   reconciler fails the YAML is still on disk (admin can investigate
+   via existing `GET /admin/mcp-catalog/{name}/build-status`).
 
-All screens MUST work on a 360×640 logical pixel viewport (the
-emulator's default Pixel 6 size — the actual viewport from §4 of the
-E2E QA PRD). Specifically:
+---
 
-- Form fields stack vertically, never side-by-side
-- No horizontal overflow at any field length
-- The YAML preview panel collapses to a "tap to expand" tile when
-  the form is the primary surface — otherwise it eats half the
-  screen
-- The chip rows (env passthrough, volumes) wrap to new lines
-  gracefully (use `Wrap`, never `Row`)
-- The submit button is reachable without losing form context (use
-  a sticky `BottomAppBar` rather than scrolling)
+## §8 — What Ralph MUST NOT do
 
-### 8.2 Keyboard handling
-
-- Form scrolls so the focused field is above the keyboard
-  (`Scaffold` with `resizeToAvoidBottomInset: true` — the default,
-  just don't override)
-- "Next" / "Done" actions on the keyboard advance focus correctly
-- Tapping outside a field dismisses the keyboard
-
-### 8.3 Dark mode
-
-- All status badges still legible against dark backgrounds
-- The YAML preview's monospace background uses
-  `Theme.of(context).colorScheme.surfaceContainerHighest`
-- No hardcoded colours — use the theme everywhere
-
-### 8.4 Empty / error states
-
-- Empty My Submissions: illustration + helper text + a "Submit
-  your first MCP" CTA button (deep-links to the Submit tab)
-- 403 on Submit tab: friendly "closed beta" copy + (future) request-
-  access link
-- Network error: red banner at top with retry button
-- 5xx: same as network error
+1. **Do NOT modify `mcp_catalog/validator.py`** — the base validator
+   is shared by the existing fleet; community rules go in a NEW file
+   that wraps it.
+2. **Do NOT modify `mcp_catalog/reconciler.py`** — just call its
+   existing `reconcile()` from `catalog_writer.py`.
+3. **Do NOT implement Stripe / RevenueCat / entitlement DB** — env
+   gate only for v1.
+4. **Do NOT add a Flutter UI tab** — server-only PRD. The Flutter UI
+   follow-up will be its own PRD.
+5. **Do NOT auto-approve any submission, ever** — admin review is
+   the whole point of v1.
+6. **Do NOT delete the `community_mcp_submissions` table on a failed
+   migration** — preserve audit trail. If the schema needs to change,
+   use alembic.
+7. **Do NOT trust any field from the request body as a user_id** —
+   read identity from the JWT via `get_user_auth(request)` (same
+   pattern every other patches-side router uses).
 
 ---
 
 ## §9 — Done definition (Ralph's exit gate)
 
-- [ ] All files under `pockethands/lib/features/settings/mcp_community/` exist
-- [ ] All files under `pockethands/test/features/settings/mcp_community/` exist
-- [ ] `flutter analyze` is clean (no warnings, no errors) for the new files
-- [ ] `flutter test test/features/settings/mcp_community/` passes 100%
-- [ ] Routes registered in `app.dart`
-- [ ] Entry-point tile added to `mcp_catalog_screen.dart`
-- [ ] No new lints introduced anywhere else in the codebase (run
-      `flutter analyze` over the WHOLE project, compare with the
-      pre-PRD baseline)
-- [ ] App builds on Android (`flutter build apk --debug` succeeds)
-- [ ] App builds on iOS (`flutter build ios --no-codesign` succeeds —
-      this validates the iOS Pods integration didn't break)
-- [ ] Sentinel review of the whole batch passed (findings triaged)
-- [ ] `docs/POCKETHANDS_COMMUNITY_MCP_CATALOG_FLUTTER_UI.md` (this file)
-      updated with a "## §11 — Implementation notes" appendix
-      listing any deviations from the spec + rationale
+All of these must be true for Ralph to mark the loop complete:
+
+- [ ] All 8 files under `.pockethands-patches/v0/openhands/server/mcp_community/` exist and import cleanly under Python 3.12
+- [ ] All 7 test files under `.pockethands-patches/v0/tests/mcp_community/` exist
+- [ ] `pytest .pockethands-patches/v0/tests/mcp_community/ -v` passes 100% in the Mac-side venv (the WSL container CI runs separately and is not Ralph's gate)
+- [ ] `mypy .pockethands-patches/v0/openhands/server/mcp_community/` is clean (no type errors)
+- [ ] `ruff check .pockethands-patches/v0/openhands/server/mcp_community/` is clean
+- [ ] `test_isolation.py` passes 100% — every scenario in §6 table is a real assertion
+- [ ] `app.py` overlay has the two `include_router` calls inside `attach_pockethands_routers`
+- [ ] `README.md` exists, has a "How admin reviews submissions" section, a "How submitters use the API" section (curl examples), and a "How to enable open beta" section (set `OH_MCP_COMMUNITY_SUBMITTERS=*`)
+- [ ] Sentinel review of the whole batch was triggered AND passed (any findings reviewed; false positives dismissed with reason, real bugs fixed)
+- [ ] `docs/POCKETHANDS_COMMUNITY_MCP_CATALOG.md` (this file) is updated with a "## §10 — Implementation notes" appendix listing any deviations from the PRD + the rationale
 
 ---
 
-## §10 — Manual smoke test (Joseph runs after Ralph finishes)
+## §10 — Implementation notes (Ralph appends here as it goes)
 
-After Ralph completes, Joseph runs the app on emulator and:
-
-1. Open the app, sign in if not already.
-2. Settings → MCP Catalog → tap the new "Community Catalog" tile.
-3. Tab to "Submit New", fill the form with a test MCP:
-   - Name: `test-community-mcp-1`
-   - Image: `ghcr.io/example/test:0.1.0`
-   - Port: `4501`
-   - Description: `A first community submission to test the flow.`
-   - Category: C
-   - Resource type: `container_per_user`
-   - Template: `oh-mcp-test-community-mcp-1-${user_safe_id}`
-4. Verify YAML preview matches expectations.
-5. Tap "Submit for Review" → expect SnackBar success + route to
-   detail.
-6. Back to My Submissions → see the new row with `pending` badge.
-7. (If admin) tab to Admin Review → see the same submission.
-8. Tap it, tap Reject, type "test rejection — please ignore",
-   confirm.
-9. Back to My Submissions → see status flip to `rejected` with the
-   note.
-10. Tap the row → see the rejection reason in detail.
-11. Resubmit with a slightly different name; this time Approve.
-12. Verify the new MCP appears in the regular MCP Catalog screen as
-    available to opt into.
+(Ralph writes here. Initially empty.)
 
 ---
 
-## §11 — Implementation notes (Ralph appends here)
+## §11 — Deploy steps (for the human, after Ralph finishes)
 
-(Initially empty — Ralph fills as it goes.)
+These run on the WSL host, not the Mac. Ralph does NOT execute these
+(WSL operations are out of Ralph's safe scope per AGENTS.md rule 1).
+
+```bash
+# 1. SSH into WSL
+sshpass -p "$(cat ~/.config/openhandapp/wsl_password)" ssh MVRAdmin@100.74.102.102 \
+  'wsl -d Ubuntu-24.04 --user claude -- bash -lc "cd /home/claude/openhands-build/current && bash /tmp/oh-rebuild-v3.sh"'
+
+# 2. After rebuild, set the closed-beta allowlist (joseph-lewis + iworkr):
+sshpass -p "$(cat ~/.config/openhandapp/wsl_password)" ssh MVRAdmin@100.74.102.102 \
+  'wsl -d Ubuntu-24.04 --user claude -- bash -lc "echo OH_MCP_COMMUNITY_SUBMITTERS=joseph-lewis,iworkr >> /home/claude/openhands-app.env && systemctl --user restart openhands-app"'
+
+# 3. Smoke test (joseph-lewis JWT, from the env file):
+JWT=$(cat /home/claude/joseph-lewis-jwt.txt)
+curl -s -X POST -H "Authorization: Bearer $JWT" -H 'Content-Type: application/json' \
+  -d '{"yaml_body":"name: test-mcp\nimage: ghcr.io/test/test:0.1.0\nport: 4500\ndescription: A test community MCP submission for the v1 smoke test.\nisolation:\n  category: C\n  per_user_resource:\n    type: container_per_user\n    template: oh-mcp-test-mcp-${user_safe_id}\n"}' \
+  https://oh.jeltechsolutions.com/api/users/me/mcp-community/submissions
+
+# Should return 201 with a submission id.
+
+# 4. Admin lists pending:
+curl -s -H "Authorization: Bearer $JWT" \
+  https://oh.jeltechsolutions.com/api/v1/admin/mcp-community/submissions?status=pending
+
+# 5. To roll back: remove the env var, restart, drop the SQLite file.
+```
 
 ---
 
-## §12 — Open questions for Joseph (pre-answered defaults)
+## §12 — Open questions for Joseph (Ralph asks via oracle if any)
 
-| Q | Default |
+These are the questions Ralph might raise during impl. Joseph's
+default answers are pre-baked here so Ralph doesn't have to pause.
+
+| Q | Default answer |
 |---|---|
-| Should we ship a YAML syntax highlighter for the preview? | NO — monospace plain is fine for v1. |
-| Should we offer to import an existing catalog YAML to pre-fill the form? | NO — too much surface area for v1. |
-| Should we support drafts (save form without submitting)? | NO — closing the screen drops state. Future PRD if users complain. |
-| Should the admin tab badge show a count of pending submissions? | YES — small UX win, ~30 min of work. Probe count via `?status=pending` on screen open. |
-| Should we push-notify (FCM) on approval/rejection? | NO — separate PRD. Users poll via My Submissions for v1. |
-| Should the form support per-screen drafts (autosave)? | NO. |
-| Should admins be able to edit a submission before approving? | NO — same constraint as the server PRD §12. Reject + ask user to resubmit. |
-| Should we show the docker image's pull status (does the image exist?) inline as the user types? | NO — server validates on submit. Could add a "Check image" button later. |
+| Should the SQLite DB live alongside the existing one? | NO — separate file, separate concern, easier to drop/migrate independently. `/data/openhands/mcp_community/submissions.db`. |
+| Should we email/notify admin when a submission lands? | NOT in v1. Admin polls the list endpoint or uses the Flutter UI (future). |
+| Should we email/notify submitter on approval/rejection? | NOT in v1. They poll `GET /me/submissions`. FCM push notification on approval/rejection is a future PRD. |
+| Can users edit a pending submission? | NO — withdraw + resubmit. Simpler state machine, no diff-tracking. |
+| Can admin edit a submitter's YAML before approving? | NOT via API in v1. Admin must reject with a reason ("change X then resubmit") OR git-edit `pockethands/mcp-catalog/<name>.yml` after approval. |
+| What happens to opt-ins if admin deletes an approved YAML? | Out of scope — that's a git operation. The reconciler will stop the container; opt-in rows in user settings become "orphan" (already handled by `admin_mcp_state` — line 1590 `setdefault`). |
+| `built-locally` — really blocked? | YES for community v1. Users submitting Dockerfiles is a separate trust tier. |
+| What's the max yaml_body size? | 16 KB. Reject larger as 413. |
 
 ---
 
-## §13 — Why this PRD is separate from the server PRD
+## §13 — Why this PRD exists (one-liner for context)
 
-Per the design conversation (2026-05-25): Ralph reliably builds
-Python server code; Ralph is less reliable when a single PRD spans
-both Python + Flutter because the Flutter toolchain occasionally
-flakes and the loop's failure-recovery isn't optimized for mid-build
-toolchain failures. Splitting keeps the success rate high and lets
-the human (Joseph) test the server side independently via curl
-before committing to the UI work.
+PocketHands is being prepped for commercial launch. The community
+catalog is the "user-generated content" wedge — it lets Pro-tier
+users contribute MCPs that grow the platform's value for free users,
+creates marketing surface ("100 community MCPs and counting"), and
+gives admin a real review queue without taking on full UGC trust
+risk.
 
 **End of PRD.**
