@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] **T-FCM-S1** — Create the `.pockethands-patches/v0/openhands/server/push/` directory with empty `__init__.py` + a 5-line `README.md` placeholder. (Confirms patch overlay path is right; no logic.)
+- [x] **T-FCM-S1** — Create the `.pockethands-patches/v0/openhands/server/push/` directory with empty `__init__.py` + a 5-line `README.md` placeholder. (Confirms patch overlay path is right; no logic.)
 - [ ] **T-FCM-S2** — Write `models.py`: SQLAlchemy `DeviceToken` model with columns `id PK`, `user_id (str, indexed)`, `fcm_token (str, unique)`, `platform (str: android/ios/web)`, `created_at`, `last_seen_at`. UNIQUE constraint on `fcm_token`. Migration glue compatible with existing OpenHands DB stack (alembic if used, else create_all).
 - [ ] **T-FCM-S3** — Write `schemas.py`: `RegisterTokenRequest { token: str, platform: str, unregister: bool = False }`, `RegisterTokenResponse { ok: bool }`. Pydantic v2.
 - [ ] **T-FCM-S4** — Write `config.py`: reads `FIREBASE_SERVICE_ACCOUNT_JSON_PATH`, `POCKETHANDS_FCM_DB_PATH` (default `~/.openhands/push.db`). Validates the JSON parses + has the required keys (`project_id`, `private_key`, `client_email`).
