@@ -65,11 +65,34 @@ def submitter_allowlist() -> set[str]:
 def can_submit(user_safe_id: str) -> bool:
     """True iff `user_safe_id` may POST a new submission.
 
-    PRD §2.4: empty allowlist (default) = closed beta; `*` literal = open
-    beta (anyone signed-in); otherwise strict membership match.
+    Precedence (commercial-launch PRD §9.4 added a DB gate above the env
+    gate so Stripe subscriptions can unlock submission rights):
+      1. `billing.storage.has_entitlement(uid, 'community_submit')` — the
+         Stripe-driven DB gate. Errors (DB absent, schema not built) fall
+         through silently so test envs that don't provision billing still
+         exercise the env-var path.
+      2. `OH_MCP_COMMUNITY_SUBMITTERS_FALLBACK` — comp founders + early
+         testers regardless of DB state.
+      3. `OH_MCP_COMMUNITY_SUBMITTERS` — original closed-beta env gate
+         (empty = nobody; `*` = any signed-in user; CSV = strict list).
     """
     if not isinstance(user_safe_id, str) or not user_safe_id:
         return False
+    # 1. DB gate (Stripe entitlements). Best-effort — never raises.
+    try:
+        from openhands.server.billing.storage import has_entitlement
+        if has_entitlement(user_safe_id, 'community_submit'):
+            return True
+    except Exception:  # noqa: BLE001 — DB absent / not provisioned in test envs
+        pass
+    # 2. Fallback allowlist (founders, early testers).
+    try:
+        from openhands.server.billing.config import community_fallback_allowlist
+        if user_safe_id in community_fallback_allowlist():
+            return True
+    except Exception:  # noqa: BLE001 — billing package not importable
+        pass
+    # 3. Original env gate.
     allow = submitter_allowlist()
     if '*' in allow:
         return True

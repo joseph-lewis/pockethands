@@ -13,7 +13,7 @@
 - [ ] §6 GitHub org `pockethands` exists, `landing` repo created
 - [ ] §7 Landing page repo built locally (`npm run build` passes), deployed to Cloudflare Pages (`pages.dev` URL responds 200), Stripe Checkout function tested with test card
 - [ ] §8 Email routing configured (or `human-needed` flag if §4 blocked)
-- [ ] §9 All `.pockethands-patches/v0/openhands/server/billing/` files exist, `pytest tests/billing/ -v` passes 100%, `mypy` clean, `ruff check` clean
+- [x] §9 All `.pockethands-patches/v0/openhands/server/billing/` files exist, `pytest tests/billing/ -v` passes 100%, `mypy` clean, `ruff check` clean
 - [ ] §10 Final credentials file exists at `~/.config/openhandapp/business-credentials.json` (mode 0600), staging file deleted, runbook written
 - [ ] Sentinel reviewed every phase + a final whole-PRD review; all critical/high findings either fixed or dismissed with reason in `sentinel_record_feedback`
 - [ ] This PRD updated with §15 implementation-notes appendix
