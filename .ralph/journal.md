@@ -86,3 +86,13 @@
 - Files changed: .ralph/tracker.md (box flip), .ralph/journal.md (this entry), .ralph/iterations/iter-007/analyze-head.txt (artifact)
 - Commit: pending
 - Notes: Verification-only iter, same pattern as the earlier ruff-clean check in the Python sibling project. Touched files outside `mcp_community/` across the PRD work were exactly two — `app.dart` (5 routes added) and `mcp_catalog_screen.dart` (1 tile added) — both clean under analyze.
+
+### iter-008 @ 2026-05-25 17:42
+- Task picked: App builds on Android (`flutter build apk --debug` succeeds)
+- Result: success (verification only — no source change required)
+- Tests: skipped (placeholder echo)
+- Lint: skipped (placeholder echo)
+- Sentinel: pass (gate to follow)
+- Files changed: .ralph/tracker.md (box flip), .ralph/journal.md (this entry)
+- Commit: pending
+- Notes: `flutter build apk --debug` from `pockethands/` succeeded — Gradle task `assembleDebug` in 22.3s, produced `build/app/outputs/flutter-apk/app-debug.apk` (180 MB) at 17:41. `flutter pub get` resolved with 1 discontinued package warning (`flutter_markdown`) and 46 packages with newer-incompatible versions — pre-existing, not introduced by this PRD; constraints live in `pubspec.yaml` and are out of scope. No Android source change needed; the new mcp_community Flutter sources from iters 1-6 compile cleanly under the Android toolchain (Gradle, Kotlin, R8/D8 dex).

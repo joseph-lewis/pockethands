@@ -14,7 +14,7 @@
 - [x] Routes registered in `app.dart`
 - [x] Entry-point tile added to `mcp_catalog_screen.dart`
 - [x] No new lints introduced anywhere else in the codebase (run `flutter analyze` over the WHOLE project, compare with the pre-PRD baseline)
-- [ ] App builds on Android (`flutter build apk --debug` succeeds)
+- [x] App builds on Android (`flutter build apk --debug` succeeds)
 - [ ] App builds on iOS (`flutter build ios --no-codesign` succeeds — this validates the iOS Pods integration didn't break)
 - [ ] Sentinel review of the whole batch passed (findings triaged)
 - [ ] `docs/POCKETHANDS_COMMUNITY_MCP_CATALOG_FLUTTER_UI.md` (this file) updated with a "## §11 — Implementation notes" appendix listing any deviations from the spec + rationale
