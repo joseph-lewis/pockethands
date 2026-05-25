@@ -15,3 +15,6 @@ pydantic>=2.0        # agent_settings_part2 / catalog_schema
 hypothesis>=6.0      # T-AP2-RC4 — property-based reconciler idempotency test
 google-auth>=2.40.0  # T-FCM-S5 — FCM HTTP v1 OAuth2 token minting from service account
 httpx>=0.27.0        # T-FCM-S5 — FCM HTTP client + MockTransport for tests
+SQLAlchemy>=2.0      # mcp_community/models.py — community submission table
+fastapi>=0.110.0     # mcp_community/routes_*.py — APIRouter; production stack ships this already
+
