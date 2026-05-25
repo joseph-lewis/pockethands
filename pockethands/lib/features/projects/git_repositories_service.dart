@@ -39,15 +39,18 @@ class GitRepositoriesService {
 
   final Dio _dio;
 
-  /// Hits `GET /api/v1/git/repositories/search?provider=github&query=<q>`.
+  /// Hits `GET /api/v1/git/repositories/search?provider=<p>&query=<q>`.
   ///
   /// [baseUrl] is the OpenHands server URL (no trailing slash — see
   /// [ApiClient.normalizeBaseUrl]). [query] is the user's search text;
   /// when empty the server returns the user's recent / pinned repos
-  /// (current OpenHands behaviour).
+  /// (current OpenHands behaviour). [provider] is the linked-provider
+  /// kind (e.g. `'github'`, `'gitlab'`); when `null` the param is
+  /// omitted and the server applies its own default (GitHub today).
   Future<GitRepositoriesResult> search({
     required String baseUrl,
     String query = '',
+    String? provider,
     CancelToken? cancelToken,
   }) async {
     final normalized = ApiClient.normalizeBaseUrl(baseUrl);
@@ -59,7 +62,7 @@ class GitRepositoriesService {
       final response = await _dio.get<dynamic>(
         url,
         queryParameters: <String, dynamic>{
-          'provider': 'github',
+          'provider': ?provider,
           if (query.trim().isNotEmpty) 'query': query.trim(),
         },
         cancelToken: cancelToken,
@@ -91,6 +94,50 @@ class GitRepositoriesService {
     } catch (e) {
       return GitRepositoriesError(e.toString());
     }
+  }
+
+  /// Fans out [search] across every linked provider in [providers] in
+  /// parallel and concatenates the successful results. One provider's
+  /// 401/error never aborts the others — failed providers are logged
+  /// via [debugPrint] and their slot contributes zero rows.
+  ///
+  /// Repos keep their per-row `gitProvider` field (decoded from the
+  /// server payload, see [Repository.fromJson]) so callers can group
+  /// or badge by provider after the merge.
+  Future<List<Repository>> searchAllLinkedProviders({
+    required String baseUrl,
+    required List<String> providers,
+    required String query,
+    CancelToken? cancelToken,
+  }) async {
+    if (providers.isEmpty) return const <Repository>[];
+    final results = await Future.wait(
+      providers.map(
+        (p) => search(
+          baseUrl: baseUrl,
+          query: query,
+          provider: p,
+          cancelToken: cancelToken,
+        ),
+      ),
+    );
+    final merged = <Repository>[];
+    for (var i = 0; i < providers.length; i++) {
+      final r = results[i];
+      switch (r) {
+        case GitRepositoriesOk(:final items):
+          merged.addAll(items);
+        case GitRepositoriesUnauthorized():
+          debugPrint(
+            'searchAllLinkedProviders: ${providers[i]} unauthorized',
+          );
+        case GitRepositoriesError(:final message):
+          debugPrint(
+            'searchAllLinkedProviders: ${providers[i]} error: $message',
+          );
+      }
+    }
+    return merged;
   }
 
   static String _humanize(DioException e) {
