@@ -340,3 +340,12 @@
 - Sentinel: pass (0 findings, runId cqjx4zvuh29x0abzet66xpsr)
 - Files changed: pockethands/test/features/projects/git_repositories_service_multi_provider_test.dart, .ralph/tracker.md
 - Notes: Pure additive test file (production GitRepositoriesService unchanged). Fan-out parallelism proven via Completer cross-await pair (sequential impl would deadlock).
+
+### iter-040 @ 2026-05-25 23:53
+- Task picked: T-GL-F14 — project_list_screen_provider_filter widget test
+- Result: success
+- Tests: pass (flutter test 4/4; echo gates pass)
+- Lint: pass (echo stub)
+- Sentinel: pass (0 findings, runId ep934o6lwtmrog9ajwtf1j5u)
+- Files changed: pockethands/test/features/projects/project_list_screen_provider_filter_test.dart, .ralph/tracker.md, .ralph/journal.md
+- Notes: Drives real `ProjectListScreen` under bare MaterialApp + ProviderScope. Overrides `linkedProvidersControllerProvider` with a fake AsyncNotifier subclass, `authenticatedDioProvider` with a Dio backed by a provider-keyed HttpClientAdapter, `projectSearchDebounceProvider`=Duration.zero, and resets `projectProviderFilterProvider` per test to insulate against module-scoped state bleed. Asserts chip-render conditions, fan-out wire shape, GitLab chip-tap → `?provider=gitlab`, and the gitlab→all fallback path.
