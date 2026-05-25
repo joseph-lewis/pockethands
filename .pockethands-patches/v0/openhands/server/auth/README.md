@@ -127,6 +127,59 @@ For an OAuth-issued GitLab token the conventional header is `Authorization: Bear
 
 ---
 
-## §B — Operator notes
+## §B — Operator notes (T-GL-S8)
 
-*(Filled in by T-GL-S8 — env-var registration, curl test recipe, unlink procedure, known limitations. T-GL-S1 left this section as a stub.)*
+Operator-facing recipe for enabling, smoke-testing and unlinking the GitLab link surface. The dev runbook at `docs/POCKETHANDS_GITLAB_OAUTH_RUNBOOK.md` (T-GL-D1) covers the WSL rebuild flow; this section is the local-to-the-overlay quick-reference.
+
+### B.1 — Required env vars + OAuth-app registration
+
+The overlay reads four env vars (defaults shown):
+
+| Var | Required | Default | Where it comes from |
+|---|---|---|---|
+| `GITLAB_OAUTH_CLIENT_ID`     | yes | — | GitLab application id (non-sensitive, but treat the secret as paired with it) |
+| `GITLAB_OAUTH_CLIENT_SECRET` | yes | — | GitLab application secret (NEVER log, NEVER commit) |
+| `GITLAB_OAUTH_REDIRECT_URI`  | yes | — | Full callback URL, e.g. `https://oh.jeltechsolutions.com/auth/gitlab/link/callback` — must match the value registered in the GitLab application EXACTLY (trailing-slash mismatch → `invalid_redirect_uri`) |
+| `POCKETHANDS_GITLAB_BASE_URL`| no  | `https://gitlab.com` | Stub for future self-hosted GitLab; leave unset for v1 |
+
+If any of the three required vars are unset, the server boots cleanly and the link endpoints return 503 `{"error":"gitlab_oauth_not_configured"}` (PRD §1.5). `GET /api/v1/auth/linked-providers` still returns 200 with the GitHub row (T-GL-S21).
+
+Register the application at <https://gitlab.com/-/user_settings/applications> with redirect URI matching `GITLAB_OAUTH_REDIRECT_URI` and scopes `read_user read_api read_repository write_repository`. The on-host env-file location for the current deployment is documented in PRD §0.1.
+
+### B.2 — Smoke-test the link flow with curl
+
+Replace `<SERVER>` with the API origin (e.g. `https://oh.jeltechsolutions.com`) and `<JWT>` with a valid GitHub-minted Bearer JWT (extract from the Flutter app's secure storage, or mint locally with `OPENHANDS_JWT_SECRET`).
+
+```sh
+# 1. Kick off the link dance. The 302 Location is the gitlab.com authorize URL.
+curl -i -c /tmp/gl_link_jar -H "Authorization: Bearer <JWT>" \
+  "<SERVER>/auth/gitlab/link/start?redirect=oh://auth/linked"
+# Expect: HTTP/1.1 302; Location: https://gitlab.com/oauth/authorize?...
+#         Set-Cookie: gl_link_state=...; HttpOnly; Secure; SameSite=Lax
+# The browser then completes the dance and GitLab redirects back to
+# GITLAB_OAUTH_REDIRECT_URI?code=...&state=... — the callback writes the token
+# and 302s the browser at oh://auth/linked?provider=gitlab&link=ok&username=<u>.
+
+# 2. Confirm the token landed under your user's namespace.
+curl -s -H "Authorization: Bearer <JWT>" "<SERVER>/api/v1/auth/linked-providers" | jq .
+# Expect: {"providers":[{"kind":"github",...},{"kind":"gitlab","username":"<u>",...}]}
+```
+
+The `?jwt=<JWT>` query-param fallback is accepted **only** on `/auth/gitlab/link/start` (it lets `flutter_web_auth_2` carry auth across the browser hop). Every other endpoint requires `Authorization: Bearer` and returns 401 to `?jwt=` (T-GL-S14).
+
+### B.3 — Unlink a user's GitLab account
+
+```sh
+curl -i -X DELETE -H "Authorization: Bearer <JWT>" \
+  "<SERVER>/api/v1/auth/linked-providers/gitlab"
+# Expect: HTTP/1.1 204 (idempotent — repeat calls also return 204; T-GL-S19).
+```
+
+DELETE removes only the `gitlab` key from the caller's `~/.openhands/users/<user_id>/provider_tokens.json`; the `github` key is preserved verbatim (PRD §2.3 isolation invariant; T-GL-S11 + T-GL-S20). If `curl` is unavailable on the host, an operator may edit `provider_tokens.json` by hand under `fcntl.flock` — preferred only as a break-glass.
+
+### B.4 — Known limitations (v1)
+
+1. **No refresh-token dance.** The OAuth response's `refresh_token` is stored alongside the access token (README §A.4) but is **never used** in v1. GitLab.com access tokens default to a 2-hour TTL — when the upstream `GitLabService` next returns 401 (PRD §1.5), the Flutter app surfaces a "GitLab link expired — tap to re-link" banner and the user re-runs the link flow. A future PRD introduces the proactive refresh dance.
+2. **gitlab.com only.** Self-hosted GitLab is explicitly out of scope (PRD §0); `POCKETHANDS_GITLAB_BASE_URL` is a stub plumbed through the URL helpers but not exercised in v1.
+3. **No GitLab-as-primary login.** GitLab is an *attachment* on the existing `github:<id>` primary identity; there is no `gitlab:<id>` user namespace (PRD §5 rule 3). A user must first sign in via GitHub OAuth before they can link GitLab.
+4. **Tokens are server-side only.** The link surface never returns the access or refresh tokens to clients — `GET /api/v1/auth/linked-providers` returns metadata only (kind/username/linked_at; PRD §1.2).

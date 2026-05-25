@@ -79,3 +79,12 @@
 - Sentinel: pass (0 findings, runId yj2qhe0vv44pyu0v79obdakt)
 - Files changed: .pockethands-patches/v0/openhands/server/auth/linked_providers.py, .ralph/tracker.md, .ralph/journal.md
 - Notes: GET /api/v1/auth/linked-providers always-200 (PRD §1.5 / T-GL-S21); DELETE /gitlab idempotent 204 + permitted even when unconfigured (don't trap users who linked in a prior configured deployment). Authorization header ONLY — short-circuit 401 before get_user_auth so ?jwt= can never satisfy auth here (T-GL-S14 negative assertion). user_id sourced solely from validated JWT sub; provider_token_store.delete preserves the github key via in-place key removal under fcntl LOCK_EX.
+
+### iter-008 @ 2026-05-25 19:55
+- Task picked: T-GL-S8 — Write `README.md` operator notes
+- Result: success
+- Tests: pass (echo stub)
+- Lint: pass (echo stub)
+- Sentinel: pass (0 findings, runId ax9m6iwersqa5mq6e0kdjfhn)
+- Files changed: .pockethands-patches/v0/openhands/server/auth/README.md, .ralph/tracker.md, .ralph/journal.md
+- Notes: Filled in §B operator notes that T-GL-S1 left as a stub. Four subsections: B.1 env-var table + OAuth-app registration pointers (links to gitlab.com user_settings/applications + redirect/scope requirements), B.2 curl smoke-test for link/start showing 302+Set-Cookie response shape and the followup GET /api/v1/auth/linked-providers, B.3 curl DELETE unlink + idempotency note + break-glass manual edit, B.4 four known limitations (no refresh dance / 2h TTL → user re-links; gitlab.com only; no GitLab-as-primary; tokens never leave server). All curl examples cross-verified against actual router constants (cookie name `gl_link_state`, default redirect `oh://auth/linked`, `?jwt=` scoped only to link/start). §A recon section unchanged.
