@@ -53,6 +53,15 @@
 - Files changed: .pockethands-patches/v0/openhands/server/auth/state_cookie.py, .ralph/tracker.md, .ralph/journal.md
 - Notes: HMAC-signed state cookie per PRD §2.4. Wire format `state.v1.<base64url(payload-json)>.<base64url(hmac)>`; PREFIX is part of HMAC input → no v2→v1 downgrade. Payload = `{user_id, nonce (secrets.token_urlsafe 16B), exp}` with sorted-keys+minimal-separator JSON for deterministic bytes. Constant-time compare via `hmac.compare_digest`. Two exception classes: `StateCookieInvalid` (user-input failures → 400) vs `StateCookieMisconfigured` (missing `OPENHANDS_JWT_SECRET` → server 500, surfaces misconfiguration loudly instead of masking as bad cookie). `isinstance(exp, int) or isinstance(exp, bool)` guards against Python bool-is-int gotcha. Smoke-tested all paths via python -c: round-trip, tampered HMAC, expired, garbage prefix, wrong-secret, missing-secret, empty user_id — all expected behaviours. Pytest unit test deferred to T-GL-S10.
 
+### iter-006 @ 2026-05-25 19:37
+- Task picked: T-GL-S6 — Write `gitlab_oauth.py` router
+- Result: success
+- Tests: pass (echo stub)
+- Lint: pass (echo stub)
+- Sentinel: pass (0 findings, runId wo0hcqbmf6ht4o5um0fodry6, mode=thorough)
+- Files changed: .pockethands-patches/v0/openhands/server/auth/gitlab_oauth.py, .ralph/tracker.md, .ralph/journal.md
+- Notes: FastAPI router with two endpoints (`/auth/gitlab/link/start`, `/auth/gitlab/link/callback`) per PRD §1.2+§2.2. `?jwt=` query fallback scoped ONLY to link/start; header beats query when both present by resolving header first via `get_user_auth` and falling back to a synthesised Request with the query JWT stuffed into a new `Authorization` header (re-uses upstream JWT validation, no re-implementation). Two cookies `gl_link_state` + `gl_link_redirect` both `HttpOnly+Secure+SameSite=lax+Path=/auth/gitlab+Max-Age=600` — sibling redirect cookie chosen over packing into OAuth `state` because §2.4 part 4 requires exact `cookie_state == query_state` match. Open-redirect guard rejects non-`oh://` redirects to default `oh://auth/linked`. Per-failure-mode `?reason=` codes: state_mismatch/state_invalid/missing_code/token_exchange/userinfo/network/persistence/invalid_user/server_error. `httpx.AsyncClient` built via module-level `_http_client()` helper so tests can monkeypatch a `MockTransport`-backed client without globally patching httpx. 10s timeout per call. Logs `user_id` + success/fail + gitlab username on success; NEVER logs access_token/refresh_token/client_secret/raw state cookie/raw ?jwt= value (verified via code grep). Persisted payload shape matches README §A.4: `{token, user_id, host, username, linked_at, refresh_token?}`. Smoke-tested via FastAPI TestClient + httpx.MockTransport covering all 8 paths (unconfigured/no-jwt/header/query/both-header-wins/callback-happy/state-mismatch/token-exchange-fail) — all green. Pytest unit tests deferred to T-GL-S14–S18.
+
 ### iter-005 @ 2026-05-25 19:19
 - Task picked: T-GL-S5 — Write `provider_token_store.py`
 - Result: success
