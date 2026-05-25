@@ -43,3 +43,12 @@
 - Sentinel: pass (0 findings, runId ghpe6u10fewux1hxfxv40pzv, mode=thorough)
 - Files changed: .pockethands-patches/v0/openhands/server/auth/gitlab_oauth_config.py, .ralph/tracker.md, .ralph/journal.md
 - Notes: New env-var reader module per PRD §2.5. All eight accessors implemented with PRD-mandated names. Whitespace-only values treated as unset via `_read_nonempty`. `base_url()` defaults to https://gitlab.com and strips trailing slashes. `is_configured()` gates only the three credential vars (PRD §1.5 — server boots clean when unset). Smoke-tested via python -c covering all paths (unset / whitespace-only / fully set / custom base). Pytest unit test deferred to T-GL-S13.
+
+### iter-004 @ 2026-05-25 19:13
+- Task picked: T-GL-S4 — Write `state_cookie.py`
+- Result: success
+- Tests: pass (echo stub)
+- Lint: pass (echo stub)
+- Sentinel: pass (0 findings, runId v6jbxc8w8twqroeksqausro2, mode=thorough)
+- Files changed: .pockethands-patches/v0/openhands/server/auth/state_cookie.py, .ralph/tracker.md, .ralph/journal.md
+- Notes: HMAC-signed state cookie per PRD §2.4. Wire format `state.v1.<base64url(payload-json)>.<base64url(hmac)>`; PREFIX is part of HMAC input → no v2→v1 downgrade. Payload = `{user_id, nonce (secrets.token_urlsafe 16B), exp}` with sorted-keys+minimal-separator JSON for deterministic bytes. Constant-time compare via `hmac.compare_digest`. Two exception classes: `StateCookieInvalid` (user-input failures → 400) vs `StateCookieMisconfigured` (missing `OPENHANDS_JWT_SECRET` → server 500, surfaces misconfiguration loudly instead of masking as bad cookie). `isinstance(exp, int) or isinstance(exp, bool)` guards against Python bool-is-int gotcha. Smoke-tested all paths via python -c: round-trip, tampered HMAC, expired, garbage prefix, wrong-secret, missing-secret, empty user_id — all expected behaviours. Pytest unit test deferred to T-GL-S10.
