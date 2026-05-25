@@ -141,6 +141,32 @@ If/when that happens, capture a screenshot of `.ralph/queue.json` mid-flight (wi
 
 **Next step:** decide whether to merge `ralph/20260524-203610` (which has the real FCM work) into `main`, or keep iterating on it. That's a deployment-readiness call independent of this bug fix.
 
+## WSL deployment (2026-05-25 13:54 NZST)
+
+The OpenHands WSL server (`100.74.102.102` → WSL Ubuntu 24.04 → `claude` user) runs an independent ralph install under `/home/claude/openhands-ralph/bin/`, called by the `ralph-supervisor.service` systemd daemon. Discovery on 2026-05-25 showed it had the **buggy pre-fix versions** of all three patched scripts.
+
+Sync method:
+1. Tarred the 16 shared scripts from `~/.cursor/skills/ralph/scripts/` on the Mac → `/tmp/ralph_scripts_mac.tar.gz`
+2. SCP'd to `MVRAdmin@100.74.102.102:~/ralph_scripts_mac.tar.gz` (landed at `/mnt/c/Users/Administrator/` per Windows OpenSSH default home)
+3. On WSL: `cp -a /home/claude/openhands-ralph/bin /home/claude/openhands-ralph/bin.bak-20260525-015427`
+4. `cd bin && tar xzf /mnt/c/Users/Administrator/ralph_scripts_mac.tar.gz`
+5. `rm bin/._*` (cleanup of macOS AppleDouble metadata files)
+6. Verified all 3 fix markers (`running_prd_path`, `Mark this loop's queue.json entry`, `REFUSING to advance`) → all present
+7. `bash -n` on all 18 scripts → clean
+8. `ralph-supervisor.service` was NOT restarted — it's a long-running Python daemon that spawns shell scripts as subprocesses on each request, so new loops will pick up the new scripts automatically. Mid-iter loops (none active) would have finished with old scripts (acceptable).
+
+**Two WSL-only scripts preserved untouched:**
+- `ralph_report.sh` (34.6 KB, May 23) — WSL-specific reporting tool
+- `ralph_stream.sh` (21.3 KB, May 23) — WSL-specific streaming/SSE for OpenHands API
+
+The WSL install also gained a side-benefit beyond the bug fix: the "immediate-retry-after-oracle-answer" optimization (~1.2 KB in `_loop_inner.sh`) that was on the Mac since 2026-05-23 but never made it to WSL. That saves ~8 min per oracle round-trip on the WSL supervisor's loops.
+
+**Backup location for emergency rollback:**
+```
+/home/claude/openhands-ralph/bin.bak-20260525-015427
+```
+To rollback: `rm -rf /home/claude/openhands-ralph/bin && mv /home/claude/openhands-ralph/bin.bak-20260525-015427 /home/claude/openhands-ralph/bin`
+
 ## Lineage / Related Docs
 
 - `pockethands/docs/FCM_FIREBASE_SETUP.md` — client-side FCM (May 22 + May 24 reconstruction)
