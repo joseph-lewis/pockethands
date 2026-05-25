@@ -178,7 +178,12 @@ ProviderScope _harness({
   required AccountStore store,
   required _StreamingAdapter adapter,
   required String fullName,
+  String gitProvider = 'github',
 }) {
+  final initial = StringBuffer('/projects/repo/new-chat?repo=')
+    ..write(Uri.encodeQueryComponent(fullName))
+    ..write('&gitProvider=')
+    ..write(Uri.encodeQueryComponent(gitProvider));
   return ProviderScope(
     overrides: [
       accountStoreProvider.overrideWithValue(store),
@@ -193,15 +198,16 @@ ProviderScope _harness({
           .overrideWithValue(const Duration(days: 1)),
       goRouterProvider.overrideWith((ref) {
         return GoRouter(
-          initialLocation:
-              '/projects/repo/new-chat?repo=${Uri.encodeQueryComponent(fullName)}',
+          initialLocation: initial.toString(),
           routes: [
             GoRoute(
               path: NewChatScreen.routePath,
               name: NewChatScreen.routeName,
               builder: (context, state) {
                 final repo = state.uri.queryParameters['repo'] ?? '';
-                return NewChatScreen(fullName: repo);
+                final provider =
+                    state.uri.queryParameters['gitProvider'] ?? 'github';
+                return NewChatScreen(fullName: repo, gitProvider: provider);
               },
             ),
             GoRoute(
@@ -528,6 +534,41 @@ void main() {
 
       expect(find.text("Couldn't start the chat"), findsOneWidget);
       expect(find.byKey(const ValueKey('new-chat-retry')), findsOneWidget);
+    });
+
+    testWidgets(
+        'gitlab repo: tapping Start posts git_provider=gitlab (T-GL-F9)',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _StreamingAdapter(
+        chunks: [
+          {'status': 'starting', 'message': 'Booting sandbox'},
+        ],
+        holdOpenAfterChunks: true,
+      );
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        fullName: 'octocat/Hello-World',
+        gitProvider: 'gitlab',
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('new-chat-start')));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+
+      final postReqs = adapter.requests
+          .where((r) => r.uri.path.endsWith('/stream-start'))
+          .toList();
+      expect(postReqs.length, 1);
+      final body = postReqs.single.data as Map<String, Object?>;
+      expect(body['selected_repository'], 'octocat/Hello-World');
+      expect(body['git_provider'], 'gitlab');
+
+      adapter.close();
     });
 
     testWidgets('an error update from the stream surfaces inline',

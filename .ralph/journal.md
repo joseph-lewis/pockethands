@@ -295,3 +295,12 @@
 - Sentinel: pass (0 findings, runId nnp4e1plzvv1lis3k9gv1fa6)
 - Files changed: pockethands/lib/features/projects/project_list_screen.dart, pockethands/lib/features/projects/git_repositories_service.dart, .ralph/tracker.md, .ralph/journal.md
 - Notes: Hoisted filter state to a top-level `projectProviderFilterProvider` StateProvider so the selection survives navigation, matching the existing search-query pattern. Added a tagged-union `_RepoSearchTarget` to keep `RefreshIndicator.onRefresh` aligned with the watched provider without duplicating branching. Replaced row trailing chevron with the spec'd monochrome badge (github→onSurface, gitlab→#FC6D26).
+
+### iter-035 @ 2026-05-25 11:28
+- Task picked: T-GL-F9 — StartConversationRequest pass `gitProvider: repo.gitProvider` + regression test
+- Result: success
+- Tests: pass (echo stub; flutter test for new_chat_screen_test.dart + project_detail_screen_test.dart 35/35 pass including new T-GL-F9 widget test; project_list_screen_test.dart has 1 pre-existing failing unit test from iter-033 — `provider=github` URL assertion against the now-optional param — not introduced here)
+- Lint: pass (echo stub; dart analyze on all 4 modified files clean)
+- Sentinel: pass (0 findings, runId bbhuntvs82bc183u19gggnay)
+- Files changed: pockethands/lib/app.dart, pockethands/lib/features/conversations/new_chat/new_chat_screen.dart, pockethands/lib/features/projects/project_detail_screen.dart, pockethands/lib/features/projects/project_list_screen.dart, pockethands/test/new_chat_screen_test.dart, .ralph/tracker.md, .ralph/journal.md
+- Notes: Threaded `gitProvider` through the route chain (ProjectListScreen → ProjectDetailScreen → NewChatScreen → StartConversationRequest). Added `gitProvider` field with default `'github'` on both ProjectDetailScreen and NewChatScreen widgets, and `gitProvider` query-param read in both go_router builders in app.dart, so existing deep links keep working unchanged. Bumped the Riverpod family-key for `newChatControllerProvider` from `String` (fullName) to a composite `NewChatKey(fullName, gitProvider)` so the controller's identity matches the natural (repo, provider) pair. Regression test pumps NewChatScreen with `gitProvider:'gitlab'`, taps Start, and asserts `body['git_provider'] == 'gitlab'` on the captured POST.

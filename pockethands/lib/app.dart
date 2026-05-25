@@ -128,7 +128,9 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         name: ProjectDetailScreen.routeName,
         builder: (context, state) {
           final repo = state.uri.queryParameters['repo'] ?? '';
-          return ProjectDetailScreen(fullName: repo);
+          final provider =
+              state.uri.queryParameters['gitProvider'] ?? 'github';
+          return ProjectDetailScreen(fullName: repo, gitProvider: provider);
         },
       ),
       GoRoute(
@@ -149,7 +151,9 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         name: NewChatScreen.routeName,
         builder: (context, state) {
           final repo = state.uri.queryParameters['repo'] ?? '';
-          return NewChatScreen(fullName: repo);
+          final provider =
+              state.uri.queryParameters['gitProvider'] ?? 'github';
+          return NewChatScreen(fullName: repo, gitProvider: provider);
         },
       ),
       GoRoute(

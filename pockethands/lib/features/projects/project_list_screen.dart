@@ -275,10 +275,16 @@ class _ProjectsList extends StatelessWidget {
             // Navigate to the project's detail screen. `owner/repo`
             // travels as a query parameter because GitHub repo names
             // contain a `/` that go_router would otherwise treat as
-            // a path separator. See `app.dart`.
+            // a path separator. See `app.dart`. `gitProvider` rides
+            // alongside so the New-chat FAB downstream can pass the
+            // right `git_provider` to StartConversationRequest
+            // (T-GL-F9, PRD §3.6 / §4.6).
             context.goNamed(
               ProjectDetailScreen.routeName,
-              queryParameters: {'repo': repo.fullName},
+              queryParameters: {
+                'repo': repo.fullName,
+                'gitProvider': repo.gitProvider,
+              },
             );
           },
         );

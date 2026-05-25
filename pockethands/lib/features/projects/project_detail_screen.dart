@@ -39,10 +39,20 @@ final projectDetailNowProvider = Provider<DateTime Function()>(
 );
 
 class ProjectDetailScreen extends ConsumerWidget {
-  const ProjectDetailScreen({super.key, required this.fullName});
+  const ProjectDetailScreen({
+    super.key,
+    required this.fullName,
+    this.gitProvider = 'github',
+  });
 
   /// `owner/repo` identifier — passed in via the route parameter.
   final String fullName;
+
+  /// Provider hosting [fullName]. Threaded through so the "New chat"
+  /// FAB can pass the right `git_provider` to `StartConversationRequest`
+  /// (PRD §3.6 / §4.6). Defaults to `'github'` so existing deep links
+  /// without the param keep working.
+  final String gitProvider;
 
   /// Route path with the `fullName` parameter. Registered in `app.dart`.
   /// We use a glob (`*` capture) because GitHub repo names contain a
@@ -75,7 +85,10 @@ class ProjectDetailScreen extends ConsumerWidget {
         onPressed: () {
           GoRouter.of(context).pushNamed(
             NewChatScreen.routeName,
-            queryParameters: {'repo': fullName},
+            queryParameters: {
+              'repo': fullName,
+              'gitProvider': gitProvider,
+            },
           );
         },
         icon: const Icon(Icons.add),
