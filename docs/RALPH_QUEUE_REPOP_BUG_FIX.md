@@ -1,0 +1,149 @@
+---
+tags: [project-doc, OpenHandApp, ralph, bug-fix, infrastructure]
+date: 2026-05-25
+status: complete
+---
+# Ralph Queue Re-Pop Bug — Root Cause & Fix
+
+## Summary
+
+After the previous ralph loop on branch `ralph/20260524-203610` completed all 25 tasks of `POCKETHANDS_FCM_SERVER_PLAN.md` overnight (26 commits, all deliverables on disk), the queue-advance machinery **re-popped the SAME PRD** and spawned a redundant verification loop on a new branch (`ralph/20260525-125447`). The redundant loop ran 12 pointless "verify" iters (~30 min of API spend, no new code, just ticked tracker boxes) before I caught it and stopped it.
+
+This document captures the root cause, the fix, and the verification that the fix prevents future infinite-loop spawns.
+
+## What Changed
+
+### `~/.cursor/skills/ralph/scripts/ralph_init.sh`
+- After writing the new `.ralph/state.json`, record `running_prd_path = "<abs PRD path>"` so downstream tools can identify which PRD this loop is in-flight on.
+
+### `~/.cursor/skills/ralph/scripts/_loop_inner.sh`
+- New post-loop hook (just before `archive_and_advance.sh` is called): mark the entry in `.ralph/queue.json` whose `prd_path` matches `running_prd_path` as `status="completed"` (or `"failed"` for non-clean exits). Before this, the live queue.json never recorded that the PRD was done.
+
+### `~/.cursor/skills/ralph/scripts/ralph_archive_and_advance.sh`
+Three changes:
+1. **Self-heal:** Read `running_prd_path` from the archive's `state.json` and mark the matching entry in the archive's `queue.json` as `completed` if it wasn't already. (Belt to the `_loop_inner.sh` suspenders.)
+2. **Safety net:** If the next-pending entry's `prd_path` exactly matches the just-completed PRD path, **REFUSE to advance** and exit 0 with a clear error message and recovery instructions. This catches every conceivable infinite-loop case regardless of how the queue got into that state.
+3. **Propagate logic:** When carrying entries to the new `.ralph/queue.json`, drop entries marked `completed`/`failed` (historical cruft) and mark the just-popped entry as `status="active"` so future archive_and_advance calls can see what's in flight.
+
+### `docs/RALPH_QUEUE_REPOP_BUG_FIX.md`
+- This file. Captures the incident for future debugging.
+
+### Backup
+- Pre-patch ralph skill: `~/.cursor/skills/ralph-backup-20260525-133512/`
+
+## Architecture / Design Decisions
+
+### Why three coordinated changes instead of one?
+
+Originally I considered a minimal fix (just the safety net in archive_and_advance). I rejected it because it would catch the symptom (infinite loop) but leave the underlying state corruption (queue.json shows `pending` for a PRD that's been built). That makes other tooling unreliable: `ralph_queue.sh list` would lie, monitoring scripts would misreport, and the next person to look at the queue would be confused.
+
+The state-machine fix is small enough to be safe (~30 lines of Python + 3 bash blocks across 3 files) and makes the queue.json actually mean what it says.
+
+### Status state machine
+
+```
+              ┌──────────────────────────────────────┐
+              ▼                                      │
+        ┌──────────┐                                 │
+        │ pending  │  ← /ralph-queue (user adds)     │
+        └──────────┘                                 │
+              │                                      │
+              ▼  archive_and_advance pops it         │
+        ┌──────────┐                                 │
+        │  active  │  ← ralph_init.sh marks it here  │
+        └──────────┘                                 │
+              │                                      │
+       ┌──────┴──────┐                               │
+       ▼             ▼                               │
+  loop completed   loop failed   (loop runs… new PRDs may be added → top)
+       │             │
+       ▼             ▼
+   completed       failed   ← _loop_inner.sh marks at end-of-loop
+                              ← archive_and_advance.sh self-heals if missed
+```
+
+Terminal states (`completed`, `failed`) are dropped on the next archive_and_advance to keep `queue.json` from growing unbounded.
+
+### Why not just delete completed entries instead of keeping a status field?
+
+Two reasons:
+1. **Diagnostics.** When something goes wrong (like this bug), having the historical state in the queue makes the post-mortem 10x easier. We can see "yeah, FCM was marked completed at T+x, then re-pending appeared at T+y" — that's a smoking gun.
+2. **Forward compatibility.** A future feature might want `failed` entries to auto-retry (with backoff). Keeping the status field as a state machine makes that a one-line addition.
+
+The `_loop_inner.sh` final propagate step DOES drop terminal-state entries, so the live `.ralph/queue.json` stays small.
+
+### Backward compatibility
+
+Legacy `.ralph` runs (started before this fix) won't have `running_prd_path` in their `state.json`. In that case:
+- The self-heal step in archive_and_advance is a no-op (just_completed = "" → no entries match → no changes).
+- The safety net is also disabled (skipped when just_completed is empty).
+- The propagate step still works — it just lacks the active-entry mark.
+
+This means existing in-flight loops are unaffected, and the fix takes effect on the next `ralph_init.sh` run.
+
+## Key Files
+
+| File | Path | Role |
+|---|---|---|
+| `ralph_init.sh` | `~/.cursor/skills/ralph/scripts/` | Records `running_prd_path` |
+| `_loop_inner.sh` | `~/.cursor/skills/ralph/scripts/` | Marks entry `completed`/`failed` at loop end |
+| `ralph_archive_and_advance.sh` | `~/.cursor/skills/ralph/scripts/` | Self-heal + safety net + propagate-with-status |
+
+## Testing / Verification
+
+### Syntax check
+```bash
+bash -n ~/.cursor/skills/ralph/scripts/ralph_init.sh                # OK
+bash -n ~/.cursor/skills/ralph/scripts/_loop_inner.sh               # OK
+bash -n ~/.cursor/skills/ralph/scripts/ralph_archive_and_advance.sh # OK
+```
+
+### Logic dry-run (Python simulation)
+
+**Case 1 — normal flow (PRD_A completed, PRD_B + PRD_C still pending):**
+- Self-heal: PRD_A marked `completed` in archive queue ✓
+- Next-pending: PRD_B selected ✓
+- Safety net: PRD_B ≠ PRD_A, proceed ✓
+- New `.ralph/queue.json`: `[{B, active}, {C, pending}]` ✓ (PRD_A dropped as terminal)
+
+**Case 2 — bug-symptom (PRD_A never got marked completed):**
+- Self-heal: marks PRD_A completed in archive ✓
+- Next-pending: nothing pending → exit 0 cleanly ✓
+
+**Case 3 — legacy run (no `running_prd_path` in state.json):**
+- Self-heal: no-op (can't find what's just-completed) ✓
+- Safety net: disabled ✓
+- Falls back to original behavior (acceptable for one-time migration) ✓
+
+**Case 4 — adversarial (queue manually corrupted with two `pending` entries of same PRD):**
+- Self-heal: marks the matching one completed ✓
+- Next-pending: finds the OTHER duplicate pending → safety net triggers → refuses to advance ✓
+
+### Integration test plan (manual)
+
+The fix won't be exercised end-to-end until the next time we have an actual loop completing with a queue still containing entries. Plan: once we queue the NEXT PRD (which we should do soon since FCM server work is done and needs deployment + verification), we'll see the new state machine in action — loop end should mark the entry `completed`, archive_and_advance should propagate the rest cleanly.
+
+If/when that happens, capture a screenshot of `.ralph/queue.json` mid-flight (with one `active` and rest `pending`) for posterity.
+
+## Dependencies / Side Effects
+
+- **No effect on running loops.** All ralph skill scripts are read at invocation time; in-flight loops use their already-loaded scripts.
+- **Affects EVERY project using the ralph skill** (Cursor skill scripts live in `~/.cursor/skills/ralph/`, not per-project). If you have other projects with active ralph loops, they'll get the fix on the next iter that calls into these scripts.
+- **Schema change to queue.json:** entries now may have `completed_at` and `completed_by` fields. Forward-compatible (older parsers will just ignore them).
+- **AGENTS.md hard rule #5** (commit-before-walking-away, 2026-05-24) is now joined by an implicit corollary: ralph queue.json status fields actually reflect reality post-fix, so `git diff .ralph/queue.json` is a meaningful signal of "what changed during this loop."
+
+## Recovery: how the FCM incident was unwound
+
+1. The previous loop's real work is on branch `ralph/20260524-203610` (26 commits, all FCM server deliverables).
+2. The redundant verification loop on `ralph/20260525-125447` was stopped via `ralph_stop.sh` at iter-12 (status=stopped, no real code changes — only `.ralph/journal.md` + `.ralph/tracker.md` ticks).
+3. `.ralph/queue.json` was manually edited to mark the FCM PRD entry as `status="completed"` with provenance fields.
+4. This fix was applied to prevent recurrence.
+
+**Next step:** decide whether to merge `ralph/20260524-203610` (which has the real FCM work) into `main`, or keep iterating on it. That's a deployment-readiness call independent of this bug fix.
+
+## Lineage / Related Docs
+
+- `pockethands/docs/FCM_FIREBASE_SETUP.md` — client-side FCM (May 22 + May 24 reconstruction)
+- `docs/POCKETHANDS_FCM_SERVER_PLAN.md` — the PRD that triggered both loops
+- `AGENTS.md` hard rule #5 — commit-before-walking-away (May 24)
+- `AGENTS.md` hard rule #1 — never edit backend Python on the Mac (canonical)
