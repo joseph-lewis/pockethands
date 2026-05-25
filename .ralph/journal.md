@@ -26,3 +26,13 @@
 - Files changed: .ralph/tracker.md
 - Commit: (next)
 - Notes: artifacts (dir, empty __init__.py, README.md) already existed on disk — survived the .ralph scaffold reset; README is the richer T-FCM-S24 doc (strictly stronger than placeholder). Only on-disk change is the tracker box flip.
+
+### iter-002 @ 2026-05-25 12:58
+- Task picked: T-FCM-S2 — Write `models.py`: SQLAlchemy `DeviceToken` model (id PK / user_id indexed / fcm_token unique / platform / created_at / last_seen_at; create_all migration glue)
+- Result: success
+- Tests: pass (trivial echo)
+- Lint: pass (trivial echo)
+- Sentinel: pass (0 findings, quick mode, runId ygmhtvzwoumos9nl4socrweh)
+- Files changed: .ralph/tracker.md
+- Commit: (next)
+- Notes: `.pockethands-patches/v0/openhands/server/push/models.py` already on disk, matches spec verbatim (UniqueConstraint on fcm_token, indexed user_id, tz-aware timestamps, private `Base` + idempotent `init_db()` create_all). Mac smoke import failed only on missing sqlalchemy (overlay deps live in OpenHands container, not host). Same pattern as iter-001 — single tracker checkbox flip.
