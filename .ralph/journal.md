@@ -47,3 +47,13 @@
 - Commit: pending
 - Notes: Three test-failure root causes fixed. (1) storage.py: `with session.begin():` followed by `session.refresh()` autobegan a hanging txn that broke subsequent begin blocks → switched to autobegin + explicit commit/rollback; dropped refresh calls (expire_on_commit=False keeps attributes). (2) catalog_writer._trigger_reconciler returned thread.is_alive() — race against fast no-op test hooks → return True after .start() (fire-and-forget contract). (3) schemas.SubmitRequest had max_length=16384 on yaml_body — pydantic produced 422 before route's 413 check → dropped schema cap, route enforces. Engine `BEGIN IMMEDIATE` event still fires on autobegin so SQLite write-serialisation is preserved.
 
+
+### iter-004 @ 2026-05-25 16:30
+- Task picked: `mypy .pockethands-patches/v0/openhands/server/mcp_community/` is clean (no type errors)
+- Result: success
+- Tests: pass (62/62 pytest in .venv-ralph-py312; configured commands.test is echo+true)
+- Lint: pass (mypy clean — 0 errors across 9 source files; configured commands.lint is echo+true)
+- Sentinel: pass (0 findings, verdict=pass, mode=quick, runId=byxsw5qy9iit0tqtk8t1mxya)
+- Files changed: mypy.ini (new), .pockethands-patches/v0/openhands/server/mcp_community/models.py
+- Commit: pending
+- Notes: mypy/types-PyYAML installed into venv. Config sets mypy_path=.pockethands-patches/v0 + namespace_packages (overlay has no top-level __init__.py); app_server.* → ignore_missing_imports (upstream-only, conftest stubs at runtime); mcp_catalog.* → follow_imports=silent (sibling overlay, not our gate). models.py migrated Column()→Mapped[X]+mapped_column() (SA-2.0 typed) so storage.py column assignments type-check; STATUS_* constants typed Literal['...'] so routes_admin.py can pass STATUS_APPROVED into Pydantic Literal field without cast(). No runtime change.

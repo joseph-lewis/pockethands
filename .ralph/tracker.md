@@ -10,7 +10,7 @@
 - [x] All 8 files under `.pockethands-patches/v0/openhands/server/mcp_community/` exist and import cleanly under Python 3.12
 - [x] All 7 test files under `.pockethands-patches/v0/tests/mcp_community/` exist
 - [x] `pytest .pockethands-patches/v0/tests/mcp_community/ -v` passes 100% in the Mac-side venv (the WSL container CI runs separately and is not Ralph's gate)
-- [ ] `mypy .pockethands-patches/v0/openhands/server/mcp_community/` is clean (no type errors)
+- [x] `mypy .pockethands-patches/v0/openhands/server/mcp_community/` is clean (no type errors)
 - [ ] `ruff check .pockethands-patches/v0/openhands/server/mcp_community/` is clean
 - [ ] `test_isolation.py` passes 100% — every scenario in §6 table is a real assertion
 - [ ] `app.py` overlay has the two `include_router` calls inside `attach_pockethands_routers`

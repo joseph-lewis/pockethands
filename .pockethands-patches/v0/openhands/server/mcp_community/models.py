@@ -13,15 +13,18 @@ alembic, not by patching this file.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Literal
 
-from sqlalchemy import Column, DateTime, String, Text
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy import DateTime, String, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # Status values the `status` column is allowed to hold (PRD §2.3).
-STATUS_PENDING = 'pending'
-STATUS_APPROVED = 'approved'
-STATUS_REJECTED = 'rejected'
-STATUS_WITHDRAWN = 'withdrawn'
+# Typed as `Literal[...]` so callers that assign these into Pydantic
+# Literal fields (e.g. `ApproveResponse.status`) type-check cleanly.
+STATUS_PENDING: Literal['pending'] = 'pending'
+STATUS_APPROVED: Literal['approved'] = 'approved'
+STATUS_REJECTED: Literal['rejected'] = 'rejected'
+STATUS_WITHDRAWN: Literal['withdrawn'] = 'withdrawn'
 
 ALL_STATUSES = frozenset(
     {STATUS_PENDING, STATUS_APPROVED, STATUS_REJECTED, STATUS_WITHDRAWN}
@@ -40,15 +43,23 @@ class Base(DeclarativeBase):
 class CommunityMcpSubmission(Base):
     __tablename__ = 'community_mcp_submissions'
 
-    id = Column(String, primary_key=True)
-    submitter_safe_id = Column(String, nullable=False, index=True)
-    name = Column(String, nullable=False, index=True)
-    yaml_body = Column(Text, nullable=False)
-    status = Column(String, nullable=False, index=True, default=STATUS_PENDING)
-    submitted_at = Column(DateTime(timezone=True), nullable=False)
-    reviewed_at = Column(DateTime(timezone=True), nullable=True)
-    reviewer_safe_id = Column(String, nullable=True)
-    review_notes = Column(Text, nullable=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    submitter_safe_id: Mapped[str] = mapped_column(
+        String, nullable=False, index=True,
+    )
+    name: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    yaml_body: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String, nullable=False, index=True, default=STATUS_PENDING,
+    )
+    submitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False,
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+    )
+    reviewer_safe_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 def utc_now() -> datetime:
