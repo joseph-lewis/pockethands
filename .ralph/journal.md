@@ -48,6 +48,16 @@
 - Notes: Three test-failure root causes fixed. (1) storage.py: `with session.begin():` followed by `session.refresh()` autobegan a hanging txn that broke subsequent begin blocks → switched to autobegin + explicit commit/rollback; dropped refresh calls (expire_on_commit=False keeps attributes). (2) catalog_writer._trigger_reconciler returned thread.is_alive() — race against fast no-op test hooks → return True after .start() (fire-and-forget contract). (3) schemas.SubmitRequest had max_length=16384 on yaml_body — pydantic produced 422 before route's 413 check → dropped schema cap, route enforces. Engine `BEGIN IMMEDIATE` event still fires on autobegin so SQLite write-serialisation is preserved.
 
 
+### iter-005 @ 2026-05-25 16:33
+- Task picked: `ruff check .pockethands-patches/v0/openhands/server/mcp_community/` is clean
+- Result: success
+- Tests: pass (configured commands.test is echo+true; sanity ran pytest in .venv-ralph-py312 — 62/62 still pass after iter-004 mypy changes)
+- Lint: pass (`ruff check ...` → "All checks passed!" exit 0; ruff 0.15.14 installed into existing .venv-ralph-py312; configured commands.lint is echo+true)
+- Sentinel: pass (0 findings, verdict=pass, mode=quick, runId=s14p999iosb6w4sfo6yh4uyh)
+- Files changed: .ralph/tracker.md (box flip only)
+- Commit: pending
+- Notes: No project ruff/pyproject config exists anywhere — default rules (E+F = pycodestyle errors + pyflakes) apply. Tracker line specifies the literal command; that command is clean → criterion met. Scope kept tight: tracker-only flip, no source edits, no widening of ruleset, no gitignore tweak (.venv-ralph-py312 stays untracked but harmless).
+
 ### iter-004 @ 2026-05-25 16:30
 - Task picked: `mypy .pockethands-patches/v0/openhands/server/mcp_community/` is clean (no type errors)
 - Result: success
