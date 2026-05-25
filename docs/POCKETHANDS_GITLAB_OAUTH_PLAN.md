@@ -306,7 +306,7 @@ These tasks are buildable from scratch — each one creates files OR modifies a 
 
 1. **Do NOT** edit any file under `/openhands/...` on the Mac. All backend patches go to `.pockethands-patches/v0/openhands/...`. The rebuild flow applies them WSL-side. This is AGENTS.md hard rule 1.
 2. **Do NOT** change the JWT `sub` shape. `sub` stays `github:<numeric-id>` for v1. GitLab is an attached identity, not a primary identity.
-3. **Do NOT** introduce a separate "gitlab:<id>" user-namespace directory. GitLab tokens go INTO the existing `~/.openhands-state/users/github:<id>/provider_tokens.json` under a `gitlab` key.
+3. **Do NOT** introduce a separate "gitlab:<id>" user-namespace directory. GitLab tokens go INTO the existing `~/.openhands/users/github:<id>/provider_tokens.json` under a `gitlab` key (see §0.2).
 4. **Do NOT** modify `github_oauth_service.dart`, `account.dart`, `account_store.dart`, or `auth_controller.dart`. The primary-login surface is untouched. GitLab linking is a parallel, additive flow.
 5. **Do NOT** commit `GITLAB_OAUTH_CLIENT_SECRET` or any test access tokens. `.gitignore` covers `.env`; assert in tests that the secret is read from env, never hardcoded.
 6. **Do NOT** install `python-gitlab` or `aiohttp-gitlab` or any GitLab SDK. Use raw `httpx.AsyncClient` against the documented gitlab.com OAuth + REST endpoints. The actual repo-listing is the upstream `GitLabService`'s problem, not ours.
@@ -336,18 +336,13 @@ This PRD is "done" when:
 
 After Ralph signals done, Joseph will:
 
-1. Register the GitLab OAuth application at https://gitlab.com/-/user_settings/applications.
+1. ✅ **DONE 2026-05-25** — Register the GitLab OAuth application at https://gitlab.com/-/user_settings/applications.
    - Name: `PocketHands`
    - Redirect URI: `https://oh.jeltechsolutions.com/auth/gitlab/link/callback`
    - Scopes: `read_user read_api read_repository write_repository`
    - Confidential: yes
-2. Copy the `Application ID` and `Secret` into `~/.openhands/.env` on WSL:
-   ```
-   GITLAB_OAUTH_CLIENT_ID=...
-   GITLAB_OAUTH_CLIENT_SECRET=...
-   GITLAB_OAUTH_REDIRECT_URI=https://oh.jeltechsolutions.com/auth/gitlab/link/callback
-   ```
-3. Run the rebuild flow per `POCKETHANDS_DEPLOY_RUNBOOK.md` §2.5 (overlay-apply + container restart).
+2. ✅ **DONE 2026-05-25** — `GITLAB_OAUTH_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI` are in `/home/claude/.openhands/gitlab_oauth.env` (chmod 600) on WSL, loaded by the systemd drop-in `/etc/systemd/system/openhands-app.service.d/gitlab-oauth.conf`. `daemon-reload` is done. Mac-side copy lives at `~/.config/openhandapp/gitlab_oauth.env` for re-push if WSL is rebuilt. See §0.1.
+3. Run the rebuild flow per `POCKETHANDS_DEPLOY_RUNBOOK.md` §2.5 (overlay-apply + container restart — this is the step that picks up the new env vars from the systemd drop-in AND lays down Ralph's new server overlay code).
 4. From the Flutter app: Settings → Linked Providers → "Link GitLab" → complete OAuth → confirm the GitLab username appears in the linked-providers list.
 5. From the Flutter app: tap "+ New conversation" → confirm the chip row shows `[All] [GitHub] [GitLab]` → tap `[GitLab]` → confirm a private gitlab.com repo appears in the list with the gitlab badge → tap it → start a conversation → confirm the agent clones the gitlab repo successfully (verify by asking the agent to `git remote -v` in its first turn).
 
