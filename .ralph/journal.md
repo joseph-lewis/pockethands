@@ -77,3 +77,13 @@
 - Files changed: mypy.ini (new), .pockethands-patches/v0/openhands/server/mcp_community/models.py
 - Commit: pending
 - Notes: mypy/types-PyYAML installed into venv. Config sets mypy_path=.pockethands-patches/v0 + namespace_packages (overlay has no top-level __init__.py); app_server.* → ignore_missing_imports (upstream-only, conftest stubs at runtime); mcp_catalog.* → follow_imports=silent (sibling overlay, not our gate). models.py migrated Column()→Mapped[X]+mapped_column() (SA-2.0 typed) so storage.py column assignments type-check; STATUS_* constants typed Literal['...'] so routes_admin.py can pass STATUS_APPROVED into Pydantic Literal field without cast(). No runtime change.
+
+### iter-008 @ 2026-05-25 16:46
+- Task picked: `app.py` overlay has the two `include_router` calls inside `attach_pockethands_routers`
+- Result: success
+- Tests: pass (configured echo+true; sanity ran real pytest .pockethands-patches/v0/tests/mcp_community/ → 65/65; ast.parse on modified app.py → syntax OK)
+- Lint: pass (configured echo+true; sanity ran ruff on mcp_community/ → All checks passed)
+- Sentinel: pass (0 findings, verdict=pass, mode=quick, runId=h3vez3q7mwg0ddav2yednhji)
+- Files changed: .pockethands-patches/v0/openhands/app_server/app.py
+- Commit: pending
+- Notes: PRD/tracker wording says "inside attach_pockethands_routers" but no such function exists in the overlay — every other PocketHands subsystem (auto_import_router, catalog_router, knowledge_health_router, diagnostics_router, opt_ins_router, admin_state_router) registers via module-level app.include_router(...). Followed that established pattern: imported user_router + admin_router with `community_` aliases (avoid shadowing neighbours), added two app.include_router calls between the opt_ins block and the middleware block. Refactoring all existing PocketHands router calls into a new function would be out of scope. Documented PRD-wording drift for the §10 implementation-notes task (last unchecked) — same pattern as iter-002's 9-vs-7-files note and iter-006's 422-vs-409 status-code note.

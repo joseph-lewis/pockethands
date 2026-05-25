@@ -105,6 +105,18 @@ from openhands.server.mcp_opt_ins.router import admin_state_router, opt_ins_rout
 app.include_router(opt_ins_router)
 app.include_router(admin_state_router)
 
+# PocketHands Community MCP catalog — user submission + admin review surface
+# (community-catalog PRD §0–§13). `user_router` mounts
+# /api/users/me/mcp-community/submissions{,/{id}} (submit / list / detail /
+# withdraw, strictly per-user-scoped). `admin_router` mounts
+# /api/v1/admin/mcp-community/submissions{,/{id}/{approve,reject}} (gated by
+# OH_ADMIN_USER_SAFE_IDS). Submitter tier gate uses OH_MCP_COMMUNITY_SUBMITTERS
+# (empty=closed beta, "*"=open beta, otherwise=comma-separated allowlist).
+from openhands.server.mcp_community import admin_router as community_admin_router
+from openhands.server.mcp_community import user_router as community_user_router
+app.include_router(community_user_router)
+app.include_router(community_admin_router)
+
 # Middleware and static file setup (merged from listen.py)
 if os.getenv('SERVE_FRONTEND', 'true').lower() == 'true':
     if os.path.isdir('./frontend/build'):
