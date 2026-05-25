@@ -96,3 +96,13 @@
 - Files changed: .ralph/tracker.md (box flip), .ralph/journal.md (this entry)
 - Commit: pending
 - Notes: `flutter build apk --debug` from `pockethands/` succeeded — Gradle task `assembleDebug` in 22.3s, produced `build/app/outputs/flutter-apk/app-debug.apk` (180 MB) at 17:41. `flutter pub get` resolved with 1 discontinued package warning (`flutter_markdown`) and 46 packages with newer-incompatible versions — pre-existing, not introduced by this PRD; constraints live in `pubspec.yaml` and are out of scope. No Android source change needed; the new mcp_community Flutter sources from iters 1-6 compile cleanly under the Android toolchain (Gradle, Kotlin, R8/D8 dex).
+
+### iter-009 @ 2026-05-25 17:46
+- Task picked: Sentinel review of the whole batch passed (findings triaged)
+- Result: success
+- Tests: skipped (placeholder echo)
+- Lint: skipped (placeholder echo)
+- Sentinel: pass (verdict=pass, 0 findings, confidence=1, mode=thorough, 7845ms, runId=gsa7oa84lm6yfbfoe496i760)
+- Files changed: .ralph/tracker.md (box flip), .ralph/journal.md (this entry), .ralph/iterations/iter-009/whole-batch.diff (artifact, 100KB / 2933 lines / 21 files)
+- Commit: pending
+- Notes: Skip-forward iter — the first unchecked task ("App builds on iOS") is blocked by a PRE-EXISTING infra issue NOT caused by the PRD work: `firebase_core ^4.9.0` (added in commit 3673511 `feat(fcm): wire Android Firebase Cloud Messaging`, BEFORE the PRD started) requires iOS deployment target >= 15.0, but `pockethands/ios/Runner.xcodeproj` targets 13.0 (in 3 build configs) and `pockethands/ios/Podfile` has the platform line commented out (defaults to 13.0). `pod install` fails with "firebase_core requires a higher minimum iOS deployment version" — the build never reaches the Dart compile stage, so an iOS regression from the PRD work (pure Dart, no iOS native code) cannot be verified or ruled out via this path. Additional environment finding: `/opt/homebrew/bin/pod` is broken (bigdecimal gem can't resolve under Homebrew Ruby 3.4.2); the working pod is `/Users/bigsms/.rvm/gems/ruby-2.6.6/bin/pod` (1.16.2) — `PATH=/Users/bigsms/.rvm/gems/ruby-2.6.6/bin:$PATH flutter build ios --no-codesign` is the invocation that gets past the CocoaPods broken-install warning. Per the task-skip policy, picked the next runnable independent task ("Sentinel review of the whole batch"). Sentinel ran in `thorough` mode against the full 21-file batch diff and returned verdict=pass with 0 findings. The iOS task and the docs-appendix task remain for subsequent iters / human review.
