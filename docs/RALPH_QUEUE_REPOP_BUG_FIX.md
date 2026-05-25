@@ -167,9 +167,69 @@ The WSL install also gained a side-benefit beyond the bug fix: the "immediate-re
 ```
 To rollback: `rm -rf /home/claude/openhands-ralph/bin && mv /home/claude/openhands-ralph/bin.bak-20260525-015427 /home/claude/openhands-ralph/bin`
 
+## Follow-up: supervisor-compat flags (2026-05-25 15:51 NZST)
+
+When we attempted to launch the WSL-side E2E PRD via the `ralph-supervisor`
+systemd service, the supervisor's `start` op failed immediately with:
+
+```
+ralph_init.sh exited 1: [ralph ERROR] Unknown flag: --prd
+```
+
+Root cause: the WSL `ralph-supervisor` (at `/opt/ralph-supervisor/ralph_supervisor.py`)
+builds its argv as:
+
+```python
+argv = [
+    str(self.scripts_dir / 'ralph_init.sh'),
+    '--project-root', str(workspace),
+    '--prd', str(prd_path),
+]
+if branch_suffix:
+    argv += ['--branch-suffix', branch_suffix]
+if max_iter is not None:
+    argv += ['--max-iter', str(max_iter)]
+if model_override:
+    argv += ['--model-override', model_override]
+```
+
+But the canonical `ralph_init.sh` only ever accepted:
+- `<prd-path>` as a POSITIONAL argument (not `--prd`)
+- `--branch <name>` (not `--branch-suffix <s>`)
+- No `--max-iter` (loop max is in `config.json` only)
+- No `--model-override` (model is config-driven)
+
+The supervisor has been broken since day 1 — every supervisor-driven loop start
+must have failed with this error. (Side effect: nobody was actually using
+supervisor-driven starts; the WSL host has been operated by hand-edited
+`.ralph/` dirs.)
+
+**Fix:** instead of patching the supervisor (which would diverge the WSL
+`ralph_supervisor.py` from any future upstream), I added the four flags as
+*aliases* in `ralph_init.sh` so the SAME script works for both Mac-direct CLI
+use and WSL supervisor-driven invocation:
+
+- `--prd <path>` — alias for the positional `<prd-path>`
+- `--branch-suffix <s>` — appends `-<s>` to the auto-generated
+  `ralph/<timestamp>` branch (sanitised to `[A-Za-z0-9._-]`)
+- `--max-iter <N>` — folds into `config.json.loop.max_iter` (advisory cap)
+- `--model-override <m>` — folds into `config.json.loop.model_override`
+  (advisory; runner reads from config)
+
+Applied on the Mac (`~/.cursor/skills/ralph/scripts/ralph_init.sh`) and synced
+to WSL (`/home/claude/openhands-ralph/bin/ralph_init.sh`). Both scripts now
+have identical shape; backup at
+`/home/claude/openhands-ralph/bin/ralph_init.sh.bak-supervisor-compat-*`.
+
+**Verified by:** WSL supervisor `op:start` for `POCKETHANDS_E2E_QA_SWEEP.md`
+returned `{ok:true, status:initialized, pid:69718, tracker_total:12}` and the
+loop is now running with branch `ralph/<ts>-e2e-qa-sweep`.
+
 ## Lineage / Related Docs
 
 - `pockethands/docs/FCM_FIREBASE_SETUP.md` — client-side FCM (May 22 + May 24 reconstruction)
 - `docs/POCKETHANDS_FCM_SERVER_PLAN.md` — the PRD that triggered both loops
+- `docs/POCKETHANDS_E2E_QA_SWEEP.md` — the PRD that triggered the supervisor-compat fix
 - `AGENTS.md` hard rule #5 — commit-before-walking-away (May 24)
 - `AGENTS.md` hard rule #1 — never edit backend Python on the Mac (canonical)
+- `AGENTS.md` hard rule #6 — ralph queue state machine is authoritative (May 25)
