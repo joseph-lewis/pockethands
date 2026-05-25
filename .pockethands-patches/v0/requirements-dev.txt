@@ -19,4 +19,5 @@ SQLAlchemy>=2.0      # mcp_community/models.py — community submission table
 fastapi>=0.110.0     # mcp_community/routes_*.py — APIRouter; production stack ships this already
 mypy>=1.0            # mcp_community static type-check gate (Ralph tracker)
 types-PyYAML         # type stubs for `import yaml` in community_validator.py
+ruff>=0.6,<0.16      # mcp_community lint gate (Ralph tracker)
 

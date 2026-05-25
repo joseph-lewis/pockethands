@@ -56,3 +56,13 @@
 - Files changed: .pockethands-patches/v0/requirements-dev.txt, .ralph/tracker.md, .ralph/journal.md
 - Commit: see git log
 - Notes: mypy and types-PyYAML were absent from .venv-ralph. Installed both via pip; appended `mypy>=1.0` + `types-PyYAML` to requirements-dev.txt so the toolchain is reproducible. First mypy pass surfaced 1 missing-stub error for `import yaml` in community_validator.py:27 — resolved by the types-PyYAML install. Final run: 9 source files, 0 errors. No source-code edits. Full log: `.ralph/iterations/iter-004/mypy.log`.
+
+### iter-005 @ 2026-05-25 18:38
+- Task picked: `ruff check .pockethands-patches/v0/openhands/server/mcp_community/` is clean
+- Result: success
+- Tests: pass (placeholder cmd)
+- Lint: pass (placeholder cmd + real ruff: `All checks passed!` over 9 source files)
+- Sentinel: pass (run mkijfli5mv4f9jr4v4t3uryt, quick mode, 0 findings, verdict=pass)
+- Files changed: .pockethands-patches/v0/requirements-dev.txt, .ralph/tracker.md, .ralph/journal.md
+- Commit: see git log
+- Notes: ruff was absent from .venv-ralph (cache at .ruff_cache/0.15.14 existed but no binary). Installed `ruff>=0.6,<0.16` via pip → resolved to 0.15.14. Ran `.venv-ralph/bin/ruff check .pockethands-patches/v0/openhands/server/mcp_community/` → "All checks passed!" with zero findings using ruff's default ruleset. Appended `ruff>=0.6,<0.16` to requirements-dev.txt for reproducibility (matching iter-004's mypy pattern). No source-code edits. Full log: `.ralph/iterations/iter-005/ruff.log`.
