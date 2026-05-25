@@ -7,16 +7,17 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [x] All 8 files under `.pockethands-patches/v0/openhands/server/mcp_community/` exist and import cleanly under Python 3.12
-- [x] All 7 test files under `.pockethands-patches/v0/tests/mcp_community/` exist
-- [x] `pytest .pockethands-patches/v0/tests/mcp_community/ -v` passes 100% in the Mac-side venv (the WSL container CI runs separately and is not Ralph's gate)
-- [x] `mypy .pockethands-patches/v0/openhands/server/mcp_community/` is clean (no type errors)
-- [x] `ruff check .pockethands-patches/v0/openhands/server/mcp_community/` is clean
-- [x] `test_isolation.py` passes 100% — every scenario in §6 table is a real assertion
-- [x] `app.py` overlay has the two `include_router` calls inside `attach_pockethands_routers`
-- [x] `README.md` exists, has a "How admin reviews submissions" section, a "How submitters use the API" section (curl examples), and a "How to enable open beta" section (set `OH_MCP_COMMUNITY_SUBMITTERS=*`)
-- [x] Sentinel review of the whole batch was triggered AND passed (any findings reviewed; false positives dismissed with reason, real bugs fixed)
-- [ ] `docs/POCKETHANDS_COMMUNITY_MCP_CATALOG.md` (this file) is updated with a "## §10 — Implementation notes" appendix listing any deviations from the PRD + the rationale
+- [ ] All files under `pockethands/lib/features/settings/mcp_community/` exist
+- [ ] All files under `pockethands/test/features/settings/mcp_community/` exist
+- [ ] `flutter analyze` is clean (no warnings, no errors) for the new files
+- [ ] `flutter test test/features/settings/mcp_community/` passes 100%
+- [ ] Routes registered in `app.dart`
+- [ ] Entry-point tile added to `mcp_catalog_screen.dart`
+- [ ] No new lints introduced anywhere else in the codebase (run `flutter analyze` over the WHOLE project, compare with the pre-PRD baseline)
+- [ ] App builds on Android (`flutter build apk --debug` succeeds)
+- [ ] App builds on iOS (`flutter build ios --no-codesign` succeeds — this validates the iOS Pods integration didn't break)
+- [ ] Sentinel review of the whole batch passed (findings triaged)
+- [ ] `docs/POCKETHANDS_COMMUNITY_MCP_CATALOG_FLUTTER_UI.md` (this file) updated with a "## §11 — Implementation notes" appendix listing any deviations from the spec + rationale
 <!-- TASKS_END -->
 
 ## When all boxes are checked
