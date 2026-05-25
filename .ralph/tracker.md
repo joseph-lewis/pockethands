@@ -17,7 +17,7 @@
 - [x] App builds on Android (`flutter build apk --debug` succeeds)
 - [ ] App builds on iOS (`flutter build ios --no-codesign` succeeds — this validates the iOS Pods integration didn't break)
 - [x] Sentinel review of the whole batch passed (findings triaged)
-- [ ] `docs/POCKETHANDS_COMMUNITY_MCP_CATALOG_FLUTTER_UI.md` (this file) updated with a "## §11 — Implementation notes" appendix listing any deviations from the spec + rationale
+- [x] `docs/POCKETHANDS_COMMUNITY_MCP_CATALOG_FLUTTER_UI.md` (this file) updated with a "## §11 — Implementation notes" appendix listing any deviations from the spec + rationale
 <!-- TASKS_END -->
 
 ## When all boxes are checked

@@ -97,6 +97,16 @@
 - Commit: pending
 - Notes: `flutter build apk --debug` from `pockethands/` succeeded — Gradle task `assembleDebug` in 22.3s, produced `build/app/outputs/flutter-apk/app-debug.apk` (180 MB) at 17:41. `flutter pub get` resolved with 1 discontinued package warning (`flutter_markdown`) and 46 packages with newer-incompatible versions — pre-existing, not introduced by this PRD; constraints live in `pubspec.yaml` and are out of scope. No Android source change needed; the new mcp_community Flutter sources from iters 1-6 compile cleanly under the Android toolchain (Gradle, Kotlin, R8/D8 dex).
 
+### iter-010 @ 2026-05-25 17:55
+- Task picked: `docs/POCKETHANDS_COMMUNITY_MCP_CATALOG_FLUTTER_UI.md` updated with §11 Implementation notes appendix
+- Result: success
+- Tests: skipped (placeholder echo)
+- Lint: skipped (placeholder echo)
+- Sentinel: pass (verdict=pass, 0 findings, confidence=1, mode=quick, 8773ms, runId=v4t88in32cvl3cfsmjpekyvu)
+- Files changed: docs/POCKETHANDS_COMMUNITY_MCP_CATALOG_FLUTTER_UI.md (+103/-1), .ralph/tracker.md (box flip), .ralph/journal.md (this entry), .ralph/iterations/iter-010/docs-appendix.diff (artifact)
+- Commit: pending
+- Notes: Skip-forward iter — first-unchecked task ("App builds on iOS") reconfirmed blocked by the SAME pre-existing infra issue iter-009 documented: `firebase_core ^4.9.0` (added in commit 3673511 BEFORE this PRD) requires iOS ≥15.0 but `pockethands/ios/Runner.xcodeproj` targets 13.0 in three configs and `Podfile` platform line is commented out. Retried with `PATH=/Users/bigsms/.rvm/gems/ruby-2.6.6/bin:$PATH flutter build ios --no-codesign` (the working pod per iter-009) — still fails at `pod install` with the deployment-target error. Skip-forward picked the next runnable independent task: the docs-appendix update. NOTE: edited the `docs/` copy of the spec file (not `.ralph/prd.md`, which is hard-rule read-only and remains identical to its iter-001 frozen copy). Wrote 7 subsections covering: extended YAML quoting rules (iter-004), raw-string test fixture (iter-003), routePath constants on 4 screens (iter-005), entry-tile placement (iter-006), admin probe-on-open pattern (§2.6), iOS build verification deferred with full rationale (this iter), and a pointer to the iter-009 thorough Sentinel pass. Only the iOS task remains unchecked after this iter — recommend the human bump `IPHONEOS_DEPLOYMENT_TARGET` to 15.0 in `Runner.xcodeproj` + uncomment `Podfile` platform line, then re-run the loop to clear that final box.
+
 ### iter-009 @ 2026-05-25 17:46
 - Task picked: Sentinel review of the whole batch passed (findings triaged)
 - Result: success
