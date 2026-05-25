@@ -70,3 +70,12 @@
 - Sentinel: pass (0 findings, runId z4m9do6up1sukal9ss8rjear, mode=thorough)
 - Files changed: .pockethands-patches/v0/openhands/server/auth/provider_token_store.py, .ralph/tracker.md, .ralph/journal.md
 - Notes: Stdlib-only file-locked store for `~/.openhands/users/<user_id>/provider_tokens.json`. Three public fns per PRD: `read`, `set_provider_token`, `delete_provider_token`; all guard with `fcntl.flock(LOCK_EX)` on a single `os.open` fd so the kernel's advisory lock queues across threads AND processes. Regex `\A[a-z]+:[0-9]+\Z` (not `^...$`) because Python's `$` matches before a trailing `\n` — verified `github:111\n` is rejected. Path traversal blocked by upfront `_validate_user_id` before any `Path` construction. Never-clobber: read-modify-write the *single targeted* provider key inside the lock; threaded smoke test (30 iters × 2 keys) keeps both `github` and `gitlab` intact. Permissions: dir 0o700 on mkdir, file 0o600 on first `os.open(O_CREAT, 0o600)`. `_write_fd` does `seek(0)+ftruncate(0)+write+fsync` so a shorter post-delete document doesn't leave stale bytes and crash-mid-write leaves the prior document on disk (not a half-written tail). Empty/whitespace file → {}; invalid JSON / non-object root → `ProviderTokenStoreCorrupted`. `delete_provider_token` returns False on missing file OR missing key — both flatten to idempotent 204 in T-GL-S7. Pytest unit tests deferred to T-GL-S11.
+
+### iter-007 @ 2026-05-25 19:38
+- Task picked: T-GL-S7 — Write `linked_providers.py` router
+- Result: success
+- Tests: pass (echo stub)
+- Lint: pass (echo stub)
+- Sentinel: pass (0 findings, runId yj2qhe0vv44pyu0v79obdakt)
+- Files changed: .pockethands-patches/v0/openhands/server/auth/linked_providers.py, .ralph/tracker.md, .ralph/journal.md
+- Notes: GET /api/v1/auth/linked-providers always-200 (PRD §1.5 / T-GL-S21); DELETE /gitlab idempotent 204 + permitted even when unconfigured (don't trap users who linked in a prior configured deployment). Authorization header ONLY — short-circuit 401 before get_user_auth so ?jwt= can never satisfy auth here (T-GL-S14 negative assertion). user_id sourced solely from validated JWT sub; provider_token_store.delete preserves the github key via in-place key removal under fcntl LOCK_EX.
