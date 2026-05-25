@@ -1,47 +1,48 @@
 # PocketHands FCM Push (server-side)
 
-Patch overlay for OpenHands server. Adds FCM push notifications fired on
-`finished` / `error` / `awaiting_input` agent state transitions.
+Patch overlay for OpenHands. Fires FCM pushes on `finished` / `error` /
+`awaiting_input` agent state transitions. PRD: `.ralph/prd.md` §1–§3.
+Full deploy checklist: `docs/POCKETHANDS_FCM_DEPLOYMENT_RUNBOOK.md`.
 
-Placeholder — see `.ralph/prd.md` §3 for the final file layout. Modules
-(`models`, `schemas`, `config`, `fcm_client`, `dispatcher`, `routes`,
-`hooks`) land in subsequent tracker tasks.
+## a) Drop the service-account JSON on the WSL host
 
-## Hook entry point (T-FCM-S8 discovery findings)
-
-`hooks.py` exposes a single coroutine that the OpenHands state-change
-surface calls on every transition:
-
-```python
-await on_agent_state_change(session, old_state, new_state)
-```
-
-Only the three canonical kinds (PRD §1) trigger a push — everything else
-(running / idle / paused / etc.) falls through as a no-op:
-
-| Canonical wire kind | Accepted incoming state aliases                                                  |
-|---------------------|-----------------------------------------------------------------------------------|
-| `finished`          | `finished`, `done`, `stopped`, `completed`                                        |
-| `error`             | `error`, `errored`, `failed`                                                      |
-| `awaiting_input`    | `awaiting_input`, `awaiting_user_input`, `needs_input`, `awaitinginput`           |
-
-`hooks.register(app)` walks a priority list of known OpenHands surfaces
-on app startup (called from the `app.py` overlay patch — T-FCM-S21):
-
-1. `openhands.app_server.event_callback.event_callback_models.register_agent_state_callback`
-2. `openhands.events.stream.EventStream.subscribe_agent_state_change`
-3. `openhands.sdk.conversation.conversation_state.register_state_observer`
-4. `manual` fallback — the `app.py` overlay invokes
-   `on_agent_state_change` directly from a state-change call site it
-   patches in. Used when none of the above surfaces are present in the
-   running OpenHands build.
-
-Verify which surface is live in a deployed container:
+Generate the key in Firebase Console → Project Settings → Service
+Accounts → "Generate new private key" (project `pockethands-app`,
+number `336721542364`). From the Mac:
 
 ```bash
-docker exec openhands python -c \
-  "from openhands.server.push import hooks; print(hooks.registered_via())"
+scp ~/Downloads/pockethands-app-firebase-adminsdk-*.json \
+    claude@oh.jeltechsolutions.com:/home/claude/.openhands/serviceAccountKey.json
+ssh claude@oh.jeltechsolutions.com 'chmod 600 /home/claude/.openhands/serviceAccountKey.json'
 ```
 
-The T-FCM-S24 operator README will fold the verified entry point + the
-full deploy/test/disable runbook into this file.
+Add `FIREBASE_SERVICE_ACCOUNT_JSON_PATH=/home/claude/.openhands/serviceAccountKey.json`
+to `/home/claude/.openhands/.env`, then restart the container.
+
+## b) Verify the hook is registered
+
+`hooks.register(app)` walks state-change surfaces in order — first one
+that imports wins: `app_server.event_callback`,
+`events.stream.EventStream`, `sdk.conversation.conversation_state`, then
+the `manual` fallback (the `app.py` overlay calls `on_agent_state_change`
+directly). Check which one bound:
+
+    docker exec openhands python -c "from openhands.server.push import hooks; \
+      print('registered=', hooks.is_registered(), 'via=', hooks.registered_via())"
+
+## c) Fire a test push
+
+```bash
+curl -X POST https://oh.jeltechsolutions.com/api/v1/push/device-tokens/test \
+     -H "Authorization: Bearer $JWT"
+# → {"ok": true, "fcm_enabled": true, "sends": N, "test_conversation_id": "..."}
+```
+
+Phone should buzz within ~5s. `fcm_enabled: false` means the env var is
+unset or the JSON failed validation — see logs for the warn-once line.
+
+## d) Disable
+
+Remove `FIREBASE_SERVICE_ACCOUNT_JSON_PATH` from `/home/claude/.openhands/.env`
+on WSL and restart the container. The dispatcher degrades to a no-op
+(PRD §2.4); chat flow is unaffected.
