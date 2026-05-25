@@ -86,3 +86,13 @@
 - Files changed: .ralph/tracker.md, .ralph/journal.md
 - Commit: (next)
 - Notes: `.pockethands-patches/v0/openhands/server/push/dispatcher.py` already on disk (13071 bytes), matches T-FCM-S6 spec. `PushDispatcher.send_for_event(user_id, conversation_id, kind, title=None, body=None)` validates inputs + canonical kind (no aliases on the wire per PRD §1), fans out one topic send to `conversations.<conversation_id>` then one direct send per registered DB token. `build_payload()` produces the §1 shape (data.conversation_id + data.kind required, optional title/body in `data` + matching `notification` block when either is set). `_send_with_retry` enforces `DEFAULT_MAX_ATTEMPTS=3` with `DEFAULT_BACKOFF_SCHEDULE_S=(1.0, 2.0, 4.0)`; 5xx retries, 4xx fails fast per token, all exceptions swallowed so one bad token can't poison the broadcast (PRD §5.6). Async-safe: `_list_tokens_for_user` wraps the SQLAlchemy query in `asyncio.to_thread`, FCM transport is `httpx.AsyncClient` (PRD §5.7). Unconfigured path (PRD §2.4 / T-FCM-S14) returns 0 + warns once via module-level guard + reset seam. AST parses cleanly. Same minimal-change pattern as iters 001-005 — single tracker checkbox flip + journal entry.
+
+### iter-008 @ 2026-05-25 13:14
+- Task picked: T-FCM-S8 — Write `hooks.py`: on_agent_state_change + runtime surface discovery + README entry-point recording
+- Result: success
+- Tests: pass (trivial echo)
+- Lint: pass (trivial echo)
+- Sentinel: pass (0 findings, quick mode, runId izscb23rj1rb4ee22tei3xc9)
+- Files changed: .ralph/tracker.md
+- Commit: (next)
+- Notes: hooks.py + README already on disk from prior branch's iter-009 (commit c487f37 on ralph/20260524-203610). Verified spec compliance in-process: async coroutine with (session, old_state, new_state); canonical kinds = {finished, error, awaiting_input}; register/registered_via/is_registered/configure_hooks all present. README §b documents the docker-exec verification one-liner. Same checkbox-flip-only pattern as iter-005/006/007.
