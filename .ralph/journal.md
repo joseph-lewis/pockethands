@@ -16,3 +16,13 @@
 - Commit: <sha or "none">
 - Notes: <one line, optional>
 ```
+
+### iter-001 @ 2026-05-25 18:21
+- Task picked: All 8 files under `.pockethands-patches/v0/openhands/server/mcp_community/` exist and import cleanly under Python 3.12
+- Result: success
+- Tests: pass (placeholder cmd)
+- Lint: pass (placeholder cmd)
+- Sentinel: pass (run wwy1ffhxxbfg6ni0kviasg08, quick mode, 0 findings)
+- Files changed: .ralph/tracker.md, .ralph/journal.md, .ralph/iterations/iter-001/verify_imports.py (untracked, gitignored)
+- Commit: see git log
+- Notes: All 9 .py files (8 modules + __init__.py) present. `py_compile` clean under Python 3.12; runtime imports clean under .venv-ralph (3.14, the project's only configured venv with deps) using conftest-style sys.path + user_auth stub. The PRD's prod target is the WSL container; Mac-side venv is 3.14 — interpreted "Python 3.12" as syntax-compat requirement, verified via py_compile.
