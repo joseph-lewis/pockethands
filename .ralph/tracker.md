@@ -8,7 +8,7 @@
 
 <!-- TASKS_START -->
 - [x] All files under `pockethands/lib/features/settings/mcp_community/` exist
-- [ ] All files under `pockethands/test/features/settings/mcp_community/` exist
+- [x] All files under `pockethands/test/features/settings/mcp_community/` exist
 - [ ] `flutter analyze` is clean (no warnings, no errors) for the new files
 - [ ] `flutter test test/features/settings/mcp_community/` passes 100%
 - [ ] Routes registered in `app.dart`
