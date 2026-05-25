@@ -46,3 +46,13 @@
 - Files changed: .ralph/tracker.md
 - Commit: (next)
 - Notes: `.pockethands-patches/v0/openhands/server/push/schemas.py` already on disk (1971 bytes), matches spec verbatim. Pydantic v2 (`BaseModel` + `ConfigDict`), `extra="forbid"` defensibly blocks body `user_id` smuggling per PRD §2.3, `platform: Literal["android","ios","web"]` matches PRD §2.1 enum. AST-parses cleanly. Same minimal-change pattern as iter-001 / iter-002 — single tracker checkbox flip.
+
+### iter-004 @ 2026-05-25 13:02
+- Task picked: T-FCM-S4 — Write `config.py`: reads `FIREBASE_SERVICE_ACCOUNT_JSON_PATH`, `POCKETHANDS_FCM_DB_PATH` (default `~/.openhands/push.db`); validates JSON parses + required keys
+- Result: success
+- Tests: pass (trivial echo)
+- Lint: pass (trivial echo)
+- Sentinel: pass (0 findings, quick mode, runId ha9uigex2tye3q2yb0vc6mjn)
+- Files changed: .ralph/tracker.md
+- Commit: (next)
+- Notes: `.pockethands-patches/v0/openhands/server/push/config.py` already on disk (5724 bytes), matches spec exactly. Reads both env vars (FIREBASE_SERVICE_ACCOUNT_JSON_PATH / POCKETHANDS_FCM_DB_PATH), defaults DB to `~/.openhands/push.db` via models.DEFAULT_DB_PATH, validates JSON parses (ServiceAccountConfigError on JSONDecodeError or non-object) and validates all three required keys (`project_id`, `private_key`, `client_email`). Unset path returns None → no exception (FCM-disabled path per PRD §2.4 / T-FCM-S14). AST-parses cleanly. Same minimal-change pattern as iters 001/002/003 — single tracker checkbox flip.
