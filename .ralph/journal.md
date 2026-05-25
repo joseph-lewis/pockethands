@@ -87,6 +87,16 @@
 - Commit: see git log
 - Notes: Verification-only iteration — README.md was already committed at .pockethands-patches/v0/openhands/server/mcp_community/README.md (commit a82bb27). Confirmed via grep the three required section headers are present: "## How to enable open beta" (line 31, with `OH_MCP_COMMUNITY_SUBMITTERS='*'` example at line 38), "## How submitters use the API" (line 49, with curl examples for POST/GET-list/GET-one/DELETE), and "## How admin reviews submissions" (line 105, with curl examples for list/get/approve/reject). No source-code edits. Sentinel review with empty diff returned pass/0 findings.
 
+### iter-009 @ 2026-05-25 18:48
+- Task picked: Sentinel review of the whole batch was triggered AND passed (any findings reviewed; false positives dismissed with reason, real bugs fixed)
+- Result: success
+- Tests: pass (placeholder cmd + real pytest 65/65 PASSED in 0.48s)
+- Lint: pass (placeholder cmd + real mypy: 0 errors in 9 files; ruff: All checks passed)
+- Sentinel: pass (run yy0yqh17fwmvu4a0xwjqvaz6, **thorough mode**, 0 findings, verdict=pass, confidence=1.0; 7960ms; phases: intake/requirements/core_verify/security/specialists/consolidate/verdict all done, remediation skipped — nothing to remediate)
+- Files changed: .ralph/tracker.md, .ralph/journal.md
+- Commit: see git log
+- Notes: Whole-batch security-focused review across the 9 .py source files + README + app.py overlay + 7 test files (3241 LOC total, source diff ~1747 lines / 64KB). Passed gitDiff (header + handler-extract digest) + repoPath so Sentinel could read the rest from disk. Targeted scrutiny per PRD §6: per-user isolation in routes_user.py (caller's user_safe_id scopes every read/mutation; no leakage of other users' rows), admin gate 401 vs 403, submitter tier gate (closed-beta default empty / "*" = open beta / strict allowlist), community validator extras (registry allowlist, built-locally blocked, name collision, ≥20-char description, A/B/C only, env_passthrough documented), approve-flow atomicity (flock + tmp + fsync + os.replace + parent fsync + mode 0644 + TOCTOU recheck), SQLite BEGIN IMMEDIATE for 3-pending-per-user cap, 16 KB yaml_body 413 cap, no PRD §8 violations. Verdict: clean — no critical, no warning, no info findings. Triage flagged risk=high/escalate=true because Sentinel rates a fresh admin-mutation surface as inherently sensitive, but produced 0 surfaced findings after review. Last unchecked box: §10 implementation-notes appendix in docs/POCKETHANDS_COMMUNITY_MCP_CATALOG.md.
+
 ### iter-006 @ 2026-05-25 18:40
 - Task picked: `test_isolation.py` passes 100% — every scenario in §6 table is a real assertion
 - Result: success
