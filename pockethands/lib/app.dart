@@ -35,6 +35,7 @@ import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
 import 'features/settings/agent_config_sync/agent_config_sync_screen.dart';
 import 'features/settings/knowledge_health/knowledge_health_screen.dart';
+import 'features/settings/linked_providers/linked_providers_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
 import 'features/settings/mcp/mcp_global_screen.dart';
 import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
@@ -280,6 +281,17 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: ServerSettingsScreen.routePath,
         name: ServerSettingsScreen.routeName,
         builder: (context, state) => const ServerSettingsScreen(),
+      ),
+      GoRoute(
+        // T-GL-F6 (GitLab linking PRD §1.2 / §7.7) — Settings →
+        // Linked Providers. Reached from the "Linked Providers" tile
+        // on `/settings/server`. Standalone path so deep links from
+        // a future SnackBar (e.g. "GitLab link expired — tap to
+        // re-link") can jump straight to the screen without going
+        // through the Settings index.
+        path: LinkedProvidersScreen.routePath,
+        name: LinkedProvidersScreen.routeName,
+        builder: (context, state) => const LinkedProvidersScreen(),
       ),
       GoRoute(
         // T-AP-D3 (PRD §7) — wires the AgentConfigSyncScreen route so

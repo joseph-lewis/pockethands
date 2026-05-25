@@ -27,7 +27,10 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../linked_providers/linked_providers_controller.dart';
+import '../linked_providers/linked_providers_screen.dart';
 import '../theme/theme_controller.dart';
 
 /// Screen at `/settings/server`. See file header for scope notes.
@@ -71,8 +74,59 @@ class ServerSettingsScreen extends ConsumerWidget {
             title: 'Dark',
             subtitle: 'Default — easier on the eyes at night',
           ),
+          // T-GL-F6 (GitLab linking PRD §1.2 / §7.7) — entry point to
+          // the Settings → Linked Providers screen. Subtitle reflects
+          // current state ("1 linked" / "2 linked" / "Linking not
+          // enabled") so the user can see at a glance whether GitLab
+          // is attached without drilling in. Watching the controller
+          // here is cheap — the AsyncNotifier is shared with the
+          // detail screen so the list isn't re-fetched on entry.
+          const _SectionHeader(text: 'Accounts'),
+          const _LinkedProvidersTile(),
         ],
       ),
+    );
+  }
+}
+
+/// Settings tile that pushes the Linked Providers screen and shows a
+/// live-updating count subtitle. The count is read from the same
+/// [linkedProvidersControllerProvider] the detail screen uses; the
+/// `unsupported` flag is read from the sibling
+/// [gitlabLinkingUnsupportedProvider] so a 503-disabled server reads
+/// as "Linking not enabled" rather than a generic count.
+class _LinkedProvidersTile extends ConsumerWidget {
+  const _LinkedProvidersTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final asyncProviders = ref.watch(linkedProvidersControllerProvider);
+    final unsupported = ref.watch(gitlabLinkingUnsupportedProvider);
+    return ListTile(
+      leading: const Icon(Icons.link),
+      title: const Text('Linked Providers'),
+      subtitle: Text(_subtitle(asyncProviders, unsupported: unsupported)),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => context.goNamed(LinkedProvidersScreen.routeName),
+    );
+  }
+
+  /// Resolves the three PRD-specified subtitle states. Loading and
+  /// error surfaces fall back to a neutral placeholder so a transient
+  /// blip never blanks the row — the detail screen owns the full
+  /// error-handling UX.
+  static String _subtitle(
+    AsyncValue<List<dynamic>> async, {
+    required bool unsupported,
+  }) {
+    if (unsupported) return 'Linking not enabled';
+    return async.when(
+      data: (list) {
+        final count = list.length;
+        return count == 1 ? '1 linked' : '$count linked';
+      },
+      loading: () => 'Checking…',
+      error: (_, _) => 'Tap to manage',
     );
   }
 }
