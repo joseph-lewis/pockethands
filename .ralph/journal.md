@@ -36,3 +36,13 @@
 - Files changed: .ralph/tracker.md
 - Commit: (next)
 - Notes: `.pockethands-patches/v0/openhands/server/push/models.py` already on disk, matches spec verbatim (UniqueConstraint on fcm_token, indexed user_id, tz-aware timestamps, private `Base` + idempotent `init_db()` create_all). Mac smoke import failed only on missing sqlalchemy (overlay deps live in OpenHands container, not host). Same pattern as iter-001 — single tracker checkbox flip.
+
+### iter-003 @ 2026-05-25 13:02
+- Task picked: T-FCM-S3 — Write `schemas.py`: Pydantic v2 RegisterTokenRequest (token/platform/unregister=False) + RegisterTokenResponse (ok)
+- Result: success
+- Tests: pass (trivial echo)
+- Lint: pass (trivial echo)
+- Sentinel: pass (0 findings, quick mode, runId xpixfn7t85htuwcvioqndrw8)
+- Files changed: .ralph/tracker.md
+- Commit: (next)
+- Notes: `.pockethands-patches/v0/openhands/server/push/schemas.py` already on disk (1971 bytes), matches spec verbatim. Pydantic v2 (`BaseModel` + `ConfigDict`), `extra="forbid"` defensibly blocks body `user_id` smuggling per PRD §2.3, `platform: Literal["android","ios","web"]` matches PRD §2.1 enum. AST-parses cleanly. Same minimal-change pattern as iter-001 / iter-002 — single tracker checkbox flip.
