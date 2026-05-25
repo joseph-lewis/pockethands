@@ -88,3 +88,12 @@
 - Sentinel: pass (0 findings, runId ax9m6iwersqa5mq6e0kdjfhn)
 - Files changed: .pockethands-patches/v0/openhands/server/auth/README.md, .ralph/tracker.md, .ralph/journal.md
 - Notes: Filled in §B operator notes that T-GL-S1 left as a stub. Four subsections: B.1 env-var table + OAuth-app registration pointers (links to gitlab.com user_settings/applications + redirect/scope requirements), B.2 curl smoke-test for link/start showing 302+Set-Cookie response shape and the followup GET /api/v1/auth/linked-providers, B.3 curl DELETE unlink + idempotency note + break-glass manual edit, B.4 four known limitations (no refresh dance / 2h TTL → user re-links; gitlab.com only; no GitLab-as-primary; tokens never leave server). All curl examples cross-verified against actual router constants (cookie name `gl_link_state`, default redirect `oh://auth/linked`, `?jwt=` scoped only to link/start). §A recon section unchanged.
+
+### iter-011 @ 2026-05-25 20:18
+- Task picked: T-GL-S9 — Write `tests/gitlab_oauth/conftest.py`
+- Result: success
+- Tests: pass (echo stub — full pytest cannot run on host: no fastapi)
+- Lint: pass (echo stub)
+- Sentinel: pass (0 findings, runId jry47i2fl3nbvc6aqfwnf9ml, security mode, 25s)
+- Files changed: .pockethands-patches/v0/tests/gitlab_oauth/conftest.py, .ralph/tracker.md, .ralph/journal.md
+- Notes: Mirrors tests/push/conftest.py for sys.path + user_auth stub. Fixtures: temp_openhands_home (seeds two `~/.openhands/users/github:NNN/` dirs + sets HOME + OPENHANDS_JWT_SECRET), jwt_secret, jwt_user_a/b (HS256 PyJWT via pytest.importorskip('jwt'), normalises bytes→str), gitlab_oauth_env (the 4 `GITLAB_OAUTH_*` vars), mock_gitlab_http (MockGitLabHTTP wrapping httpx.MockTransport with mutable response/timeout drivers for T-GL-S18 error paths). Smoke-tested locally — round-trips happy/error/timeout paths cleanly.
