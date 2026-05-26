@@ -67,6 +67,15 @@ from typing import Iterator
 #: ``~/.openhands-state/``.
 _OPENHANDS_USERS_SUBPATH = ('.openhands', 'users')
 
+#: Env var an operator may set to relocate the per-user state tree off the
+#: ``$HOME``-derived default. Shared contract with ``refresh_tokens`` (both
+#: own files in the SAME ``<user_id>`` dir, so they MUST resolve it
+#: identically). The container's ``HOME`` is ``/root`` (ephemeral on ``--rm``
+#: restart); the persisted bind mount is ``/.openhands``, so the deploy sets
+#: ``OPENHANDS_USERS_DIR=/.openhands/users`` (FOLLOW-UP T-OH-S9). Read fresh
+#: per call; left UNSET by the ``$HOME``-monkeypatching tests → default.
+ENV_USERS_DIR = 'OPENHANDS_USERS_DIR'
+
 #: File-name inside each per-user state directory.
 PROVIDER_TOKENS_FILENAME = 'provider_tokens.json'
 
@@ -134,8 +143,24 @@ def _validate_provider(provider: object) -> str:
     return provider
 
 
+def _users_root() -> Path:
+    """Return the per-user state-tree root (the parent of every ``<user_id>``).
+
+    Defaults to ``~/.openhands/users`` (``Path.home()``-derived, so the
+    ``$HOME``-monkeypatching fixtures keep isolating tests). Overridable via
+    :data:`ENV_USERS_DIR` so the container deploy can point it at the
+    persisted ``/.openhands/users`` volume instead of the ephemeral
+    ``/root/.openhands``. Mirrors ``refresh_tokens._users_root`` so the two
+    stores always agree on where ``<user_id>/`` lives.
+    """
+    override = os.environ.get(ENV_USERS_DIR)
+    if override:
+        return Path(override).expanduser()
+    return Path.home().joinpath(*_OPENHANDS_USERS_SUBPATH)
+
+
 def _user_dir(user_id: str) -> Path:
-    return Path.home().joinpath(*_OPENHANDS_USERS_SUBPATH, user_id)
+    return _users_root() / user_id
 
 
 def _token_path(user_id: str) -> Path:

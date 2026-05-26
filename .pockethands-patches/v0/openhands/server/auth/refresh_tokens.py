@@ -76,6 +76,17 @@ logger = logging.getLogger(__name__)
 #: test can relocate it by monkeypatching ``$HOME``.
 _OPENHANDS_USERS_SUBPATH = ('.openhands', 'users')
 
+#: Env var an operator may set (systemd EnvironmentFile) to relocate the
+#: per-user state tree off the ``$HOME``-derived default. The container's
+#: ``HOME`` is ``/root`` — ephemeral, wiped on every ``--rm`` restart — but the
+#: persisted bind mount is ``/.openhands``; without this override a real
+#: login's refresh token lands in ``/root/.openhands/users`` and is LOST on
+#: restart (FOLLOW-UP T-OH-S9). The deploy sets it to ``/.openhands/users`` so
+#: Fix C's sliding window actually survives. Read fresh on every call (so a
+#: deploy can move it without a code rebuild); left UNSET by the
+#: ``$HOME``-monkeypatching test fixtures → they keep getting the default.
+ENV_USERS_DIR = 'OPENHANDS_USERS_DIR'
+
 #: File-name inside each per-user state directory. New, non-colliding name
 #: (T-OH-S1 recon: ``grep refresh_tokens`` had zero hits in the overlay).
 REFRESH_TOKENS_FILENAME = 'refresh_tokens.json'
@@ -118,8 +129,23 @@ def _validate_user_id(user_id: object) -> str:
     return user_id
 
 
+def _users_root() -> Path:
+    """Return the per-user state-tree root (the parent of every ``<user_id>``).
+
+    Defaults to ``~/.openhands/users`` (``Path.home()``-derived, so the
+    ``$HOME``-monkeypatching fixtures keep isolating tests). An operator may
+    override it via :data:`ENV_USERS_DIR`; the container deploy points it at
+    the persisted ``/.openhands/users`` volume since the default
+    ``/root/.openhands`` is wiped on every ``--rm`` restart.
+    """
+    override = os.environ.get(ENV_USERS_DIR)
+    if override:
+        return Path(override).expanduser()
+    return Path.home().joinpath(*_OPENHANDS_USERS_SUBPATH)
+
+
 def _user_dir(user_id: str) -> Path:
-    return Path.home().joinpath(*_OPENHANDS_USERS_SUBPATH, user_id)
+    return _users_root() / user_id
 
 
 def _token_path(user_id: str) -> Path:
