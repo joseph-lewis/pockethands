@@ -63,6 +63,22 @@ DEFAULT_MEMPALACE_DB_PATH = (
 )
 DEFAULT_MEMPALACE_PALACE_PATH = '/home/claude/openhands-mcp/mempalace-data'
 
+# Obsidian probe mode (PRD §1.3, Fix #2). `local_only` (the new default) means
+# the server does NOT see the Mac-local vault and skips the HTTP probe entirely;
+# `server_mounted` preserves today's stat-the-vault + reachability-probe behavior
+# for operators who bind-mounted their vault into the container;
+# `mac_tailscale_probe` is reserved for a future PRD and raises
+# NotImplementedError if explicitly selected (guards the contract). NOTE: we keep
+# DEFAULT_OBSIDIAN_HEALTH_URL above — the `server_mounted` arm is "exactly as
+# today" (PRD §1.3) and still probes, so the constant remains live.
+DEFAULT_OBSIDIAN_MODE = 'local_only'
+OBSIDIAN_MODES = ('local_only', 'server_mounted', 'mac_tailscale_probe')
+DEFAULT_OBSIDIAN_LOCAL_ONLY_SUMMARY = (
+    'Obsidian vault lives on your Mac (not on the OpenHands server). Use the '
+    'Mac launchd job + obsidian-sync to keep your local copy fresh; the server '
+    'intentionally does not mirror it.'
+)
+
 # MemPalace DB filename auto-detect (PRD §1.1, Fix #1). Ordered tuple — order is
 # significant: the current upstream Chroma schema is preferred over the legacy
 # single-file schema, which is preferred over the Phase F-era name. NOT a set.
@@ -334,12 +350,83 @@ def _check_obsidian_reachable(
 # --------------------------------------------------------------------------- #
 
 
+_legacy_vault_mode_warned = False
+
+
+def _obsidian_mode() -> str:
+    """Resolve the Obsidian probe mode (PRD §1.3, §8.6).
+
+    Reads ``OH_OBSIDIAN_MODE``:
+      - unset → ``local_only`` (the new default), UNLESS a legacy
+        ``OH_OBSIDIAN_VAULT_PATH`` is set with no explicit mode, in which case we
+        preserve today's behavior (``server_mounted``) and log a one-time WARNING
+        nudging the operator to set the mode explicitly (PRD §8.6 migration).
+      - a known value → returned verbatim.
+      - an unknown value → log WARNING, fall back to ``local_only``.
+    """
+    raw = os.environ.get('OH_OBSIDIAN_MODE')
+    if raw is None:
+        if os.environ.get('OH_OBSIDIAN_VAULT_PATH'):
+            global _legacy_vault_mode_warned
+            if not _legacy_vault_mode_warned:
+                logger.warning(
+                    'knowledge_health: legacy server_mounted config detected '
+                    '(OH_OBSIDIAN_VAULT_PATH set, OH_OBSIDIAN_MODE unset) — set '
+                    'OH_OBSIDIAN_MODE=server_mounted explicitly to silence this '
+                    'warning, or unset OH_OBSIDIAN_VAULT_PATH for the new '
+                    'local_only default.'
+                )
+                _legacy_vault_mode_warned = True
+            return 'server_mounted'
+        return DEFAULT_OBSIDIAN_MODE
+    if raw in OBSIDIAN_MODES:
+        return raw
+    logger.warning(
+        'knowledge_health: unknown OH_OBSIDIAN_MODE=%r; falling back to %r.',
+        raw,
+        DEFAULT_OBSIDIAN_MODE,
+    )
+    return DEFAULT_OBSIDIAN_MODE
+
+
 def _gather_obsidian() -> dict[str, Any]:
+    """Dispatch on the configured Obsidian mode (PRD §1.3, §3.A.3).
+
+    ``local_only`` (default) returns a static, privacy-preserving summary and
+    makes NO filesystem or HTTP probe. ``server_mounted`` delegates to the
+    legacy stat-the-vault path. ``mac_tailscale_probe`` is reserved for a future
+    PRD and raises NotImplementedError (caught by the route-handler wrapper in
+    T-KH-S3 and surfaced as a 503)."""
+    mode = _obsidian_mode()
+    if mode == 'local_only':
+        return {
+            'mode': 'local_only',
+            'reachable': True,
+            'summary': DEFAULT_OBSIDIAN_LOCAL_ONLY_SUMMARY,
+            'vault_path': None,
+            'vault_size_mb': None,
+            'last_write_iso': None,
+            'obsidian_app_reachable': None,
+            'backup_count': None,
+            'newest_backup_iso': None,
+        }
+    if mode == 'mac_tailscale_probe':
+        # Explicit "not implemented yet" — guards future-us from regressing the
+        # contract before the probe is actually built.
+        raise NotImplementedError(
+            'OH_OBSIDIAN_MODE=mac_tailscale_probe is reserved for a future PRD'
+        )
+    # mode == 'server_mounted' — today's existing logic, unchanged.
+    return _gather_obsidian_server_mounted()
+
+
+def _gather_obsidian_server_mounted() -> dict[str, Any]:
     vault = _vault_path()
     backup_dir = _backup_dir()
     url = _obsidian_health_url()
 
     section: dict[str, Any] = {
+        'mode': 'server_mounted',
         'vault_path': str(vault),
         'vault_size_mb': 0.0,
         'obsidian_app_reachable': False,

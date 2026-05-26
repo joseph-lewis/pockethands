@@ -479,3 +479,92 @@ def test_sighup_invalidates_resolution_cache(
     db2, schema2 = router_module._resolve_mempalace_db()
     assert schema2 == 'legacy'
     assert db2 == palace2 / 'knowledge_graph.sqlite3'
+
+
+# --------------------------------------------------------------------------- #
+# T-KH-S2 — Obsidian mode branching (PRD §1.3, §8.6, §3.A.3)                   #
+# --------------------------------------------------------------------------- #
+
+
+def test_obsidian_local_only_mode_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T-KH-T6 — with all OH_OBSIDIAN_* env vars unset, _gather_obsidian()
+    returns the local_only shape and makes NO HTTP probe (PRD §1.3, §3.C)."""
+    for var in (
+        'OH_OBSIDIAN_MODE',
+        'OH_OBSIDIAN_VAULT_PATH',
+        'OH_OBSIDIAN_BACKUP_DIR',
+        'OH_OBSIDIAN_HEALTH_URL',
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    def _spy_urlopen(*args: Any, **kwargs: Any):
+        raise AssertionError('urlopen must not be called in local_only mode')
+
+    monkeypatch.setattr(router_module.urllib.request, 'urlopen', _spy_urlopen)
+
+    section = router_module._gather_obsidian()
+    assert section['mode'] == 'local_only'
+    assert section['reachable'] is True
+    assert section['summary'] == router_module.DEFAULT_OBSIDIAN_LOCAL_ONLY_SUMMARY
+    # Vault-specific fields are NULL (Flutter renders "—" not "0 MB"/"unknown").
+    assert section['vault_path'] is None
+    assert section['vault_size_mb'] is None
+    assert section['last_write_iso'] is None
+    assert section['obsidian_app_reachable'] is None
+    assert section['backup_count'] is None
+    assert section['newest_backup_iso'] is None
+
+
+def test_obsidian_server_mounted_mode_preserves_legacy_behavior(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """T-KH-T7 — OH_OBSIDIAN_MODE=server_mounted reproduces today's v1 shape
+    plus a `mode` discriminator (PRD §1.3, §3.A.3)."""
+    vault = tmp_path / 'vault'
+    backup = tmp_path / 'backups'
+    vault.mkdir()
+    (vault / 'note.md').write_text('hello\n')
+    backup.mkdir()
+    (backup / '2026-05-27.zip').write_bytes(b'x' * 2048)
+
+    monkeypatch.setenv('OH_OBSIDIAN_MODE', 'server_mounted')
+    monkeypatch.setenv('OH_OBSIDIAN_VAULT_PATH', str(vault))
+    monkeypatch.setenv('OH_OBSIDIAN_BACKUP_DIR', str(backup))
+    monkeypatch.setattr(
+        router_module, '_check_obsidian_reachable', lambda *a, **kw: True
+    )
+
+    section = router_module._gather_obsidian()
+    assert section['mode'] == 'server_mounted'
+    # All v1 keys present with real (non-None) values.
+    assert section['vault_path'] == str(vault)
+    assert section['vault_size_mb'] >= 0.0
+    assert section['last_write_iso'] is not None
+    assert section['obsidian_app_reachable'] is True
+    assert section['backup_count'] == 1
+    assert section['newest_backup_iso'] is not None
+
+
+def test_legacy_vault_path_implies_server_mounted(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """T-KH-T10 — OH_OBSIDIAN_VAULT_PATH set with no OH_OBSIDIAN_MODE resolves
+    to server_mounted and logs a one-time WARNING (PRD §8.6 migration path)."""
+    import logging
+
+    monkeypatch.delenv('OH_OBSIDIAN_MODE', raising=False)
+    monkeypatch.setenv('OH_OBSIDIAN_VAULT_PATH', '/tmp/oh-test-vault-nonexistent')
+    # Reset the one-time guard so the WARNING fires regardless of earlier calls
+    # in the same process (monkeypatch restores the original value after).
+    monkeypatch.setattr(router_module, '_legacy_vault_mode_warned', False)
+
+    with caplog.at_level(logging.WARNING, logger=router_module.logger.name):
+        mode = router_module._obsidian_mode()
+
+    assert mode == 'server_mounted'
+    assert any(
+        'server_mounted config detected' in rec.message for rec in caplog.records
+    )
