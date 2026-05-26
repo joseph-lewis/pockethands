@@ -100,7 +100,6 @@ def test_github_login_uses_configured_ttl(
     import json
     from urllib.parse import parse_qs, urlparse
 
-    from fastapi import HTTPException
     from fastapi.responses import RedirectResponse
 
     # Env must be set BEFORE (re)importing the GitHub module, because it
@@ -140,12 +139,18 @@ def test_github_login_uses_configured_ttl(
     # The state was consumed (popped) by the successful callback.
     assert not state_file.exists()
 
-    # ── Phase C: a fresh login whose state ages past the window expires.
+    # ── Phase C: a fresh login whose state ages past the window now renders
+    # the Fix B (T-OH-S5) friendly retry page (200 text/html) instead of
+    # raising HTTPException(400, "Expired state"). The TTL is still enforced —
+    # the state is genuinely past its window — only the surface changed from
+    # raw JSON to a branded, single-click-recoverable HTML page.
     frozen_time.set(0)
     login_resp2 = asyncio.run(gh.github_login(redirect=redirect))
     state_expired = _state_of(login_resp2)
     frozen_time.set(configured_ttl + 1)
-    with pytest.raises(HTTPException) as exc_info:
-        asyncio.run(gh.github_callback(code='fake-code', state=state_expired))
-    assert exc_info.value.status_code == 400
-    assert exc_info.value.detail == 'Expired state'
+    expired_resp = asyncio.run(
+        gh.github_callback(code='fake-code', state=state_expired)
+    )
+    assert expired_resp.status_code == 200
+    assert 'text/html' in expired_resp.headers['content-type']
+    assert 'Try again' in expired_resp.body.decode()

@@ -41,12 +41,13 @@ import os
 import secrets as csprng
 import time
 from dataclasses import dataclass, field
-from urllib.parse import urlencode, urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 import jwt
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
 from pydantic import SecretStr
 
 from openhands.app_server.user_auth.default_user_auth import DefaultUserAuth
@@ -125,6 +126,63 @@ def _validate_redirect(redirect: str) -> str:
     return redirect
 
 
+# ── Friendly retry surface (Fix B, T-OH-S5). ─────────────────────────────────
+# The callback used to dead-end on a raw `{"detail":"Expired state"}` JSON
+# page whenever state expired/missing or GitHub failed — the exact failure
+# traced in PRD §0.1. Fix B renders a branded HTML page instead (inline CSS,
+# no JS, no external requests so it paints in the in-app Chrome Custom Tab),
+# carrying the user's original `redirect` in a single-click "Try again" form
+# that POSTs to /auth/github/restart and bounces straight back into /login.
+_TEMPLATES_DIR = os.path.join(os.path.dirname(__file__), "templates")
+_templates = Jinja2Templates(directory=_TEMPLATES_DIR)
+
+# Human-language summaries shown on the error page. Deliberately vague about
+# internals (PRD §1.2) — operator detail stays in the server logs; the user
+# sees a calm next step.
+_ERR_INVALID_STATE = (
+    "We couldn't verify this sign-in link. It may have already been used or "
+    "opened in a different browser. Please head back to PocketHands and start "
+    "sign-in again."
+)
+_ERR_EXPIRED_STATE = (
+    "Your sign-in took a little longer than the secure window allows, so the "
+    "link expired. No problem — tap the button below to try again."
+)
+_ERR_GITHUB = (
+    "We couldn't finish signing you in with GitHub. This is usually temporary "
+    "— please try again."
+)
+_ERR_NOT_ALLOWED = (
+    "The GitHub account “{login}” isn't authorized for this "
+    "PocketHands instance. If you have access through a different account, "
+    "you can try again."
+)
+_ERR_BAD_REDIRECT = (
+    "We couldn't safely return you to PocketHands. Please open the app and "
+    "start sign-in again from there."
+)
+
+
+def _render_oauth_error(
+    *, error_summary: str, redirect: str, can_retry: bool
+) -> HTMLResponse:
+    """Render the branded OAuth error page (Fix B, T-OH-S5).
+
+    Status 200 (NOT 4xx) so the in-app Chrome Custom Tab paints OUR page
+    rather than its own "site can't be reached" overlay (PRD §1.2). The
+    template is pure HTML + inline CSS — no JavaScript, no external requests
+    — and autoescapes ``error_summary`` / ``redirect`` (Starlette default),
+    so a hostile redirect cannot inject markup. ``can_retry`` is forced off
+    when no ``redirect`` is available (there'd be nothing to retry into).
+    """
+    html = _templates.env.get_template("oauth_error.html").render(
+        error_summary=error_summary,
+        redirect=redirect or "",
+        can_retry=bool(can_retry and redirect),
+    )
+    return HTMLResponse(content=html, status_code=200)
+
+
 # ── Auth router (mounted at app root by app.py overlay) ──────────────────────
 auth_router = APIRouter()
 
@@ -160,53 +218,98 @@ async def github_login(redirect: str):
 
 
 @auth_router.get("/auth/github/callback")
-async def github_callback(code: str, state: str):
-    """Complete GitHub OAuth flow. Mints JWT on success; redirects with token."""
+async def github_callback(code: str | None = None, state: str | None = None):
+    """Complete GitHub OAuth flow. Mints JWT on success; redirects with token.
+
+    Fix B (T-OH-S5): every error path now renders the branded friendly-retry
+    page (200 text/html via :func:`_render_oauth_error`) instead of raising
+    raw-JSON HTTPExceptions — so a 2FA-delayed user gets single-click recovery
+    rather than the dead-end traced in PRD §0.1. ``code`` / ``state`` are
+    optional so a *missing* query param renders the page too (FastAPI would
+    otherwise 422 before this handler runs).
+    """
+    # Missing or unknown/already-consumed state: no redirect to recover into,
+    # so the page asks the app to restart sign-in (no retry button).
+    if not state:
+        return _render_oauth_error(
+            error_summary=_ERR_INVALID_STATE, redirect="", can_retry=False
+        )
     entry = oauth_state_store.pop(state)
     if entry is None:
-        raise HTTPException(400, "Invalid or expired state")
+        return _render_oauth_error(
+            error_summary=_ERR_INVALID_STATE, redirect="", can_retry=False
+        )
     redirect, expires_at = entry
     if expires_at < time.time():
-        raise HTTPException(400, "Expired state")
-
-    async with httpx.AsyncClient(timeout=10) as client:
-        token_resp = await client.post(
-            "https://github.com/login/oauth/access_token",
-            headers={"Accept": "application/json"},
-            data={
-                "client_id": CLIENT_ID,
-                "client_secret": CLIENT_SECRET,
-                "code": code,
-            },
+        return _render_oauth_error(
+            error_summary=_ERR_EXPIRED_STATE, redirect=redirect, can_retry=True
         )
-        try:
-            token_data = token_resp.json()
-        except Exception as e:
-            raise HTTPException(502, f"Bad token response from GitHub: {e}")
-        access_token = token_data.get("access_token")
-        if not access_token:
-            err = token_data.get("error", "no_token")
-            raise HTTPException(400, f"OAuth failed: {err}")
-
-        user_resp = await client.get(
-            "https://api.github.com/user",
-            headers={
-                "Authorization": f"Bearer {access_token}",
-                "Accept": "application/vnd.github+json",
-            },
+    if not code:
+        return _render_oauth_error(
+            error_summary=_ERR_GITHUB, redirect=redirect, can_retry=True
         )
-        if user_resp.status_code != 200:
-            raise HTTPException(502, "Could not fetch GitHub user")
-        user = user_resp.json()
-        login_raw = user.get("login") or ""
-        login = login_raw.lower()
-        numeric_id = user.get("id")
-        if not login or not isinstance(numeric_id, int):
-            raise HTTPException(502, "GitHub /user response missing login/id")
+
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            token_resp = await client.post(
+                "https://github.com/login/oauth/access_token",
+                headers={"Accept": "application/json"},
+                data={
+                    "client_id": CLIENT_ID,
+                    "client_secret": CLIENT_SECRET,
+                    "code": code,
+                },
+            )
+            try:
+                token_data = token_resp.json()
+            except Exception:
+                logger.warning("oauth token-exchange: non-JSON response from GitHub")
+                return _render_oauth_error(
+                    error_summary=_ERR_GITHUB, redirect=redirect, can_retry=True
+                )
+            access_token = token_data.get("access_token")
+            if not access_token:
+                logger.warning(
+                    "oauth token-exchange failed: %s",
+                    token_data.get("error", "no_token"),
+                )
+                return _render_oauth_error(
+                    error_summary=_ERR_GITHUB, redirect=redirect, can_retry=True
+                )
+
+            user_resp = await client.get(
+                "https://api.github.com/user",
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Accept": "application/vnd.github+json",
+                },
+            )
+            if user_resp.status_code != 200:
+                logger.warning("oauth /user fetch failed: %s", user_resp.status_code)
+                return _render_oauth_error(
+                    error_summary=_ERR_GITHUB, redirect=redirect, can_retry=True
+                )
+            user = user_resp.json()
+            login_raw = user.get("login") or ""
+            login = login_raw.lower()
+            numeric_id = user.get("id")
+            if not login or not isinstance(numeric_id, int):
+                logger.warning("oauth /user response missing login/id")
+                return _render_oauth_error(
+                    error_summary=_ERR_GITHUB, redirect=redirect, can_retry=True
+                )
+    except httpx.HTTPError as e:
+        logger.warning("oauth upstream HTTP error: %s", e)
+        return _render_oauth_error(
+            error_summary=_ERR_GITHUB, redirect=redirect, can_retry=True
+        )
 
     # Allow-list semantics: empty env = OPEN (anyone with a GitHub account can
     # sign in). Non-empty env = strict allow-list. The PocketHands envfile
     # documents this and the deploy runbook explains the cost/security trade.
+    # Fix B: a rejection now renders the friendly page (in HTML) rather than a
+    # `?error=not_allowed` redirect, with retry so the user can try a different
+    # account.
     if ALLOWED_LOGINS and login not in ALLOWED_LOGINS:
         logger.warning(
             "oauth_rejected login=%s id=%s reason=not_in_allow_list size=%d",
@@ -214,10 +317,10 @@ async def github_callback(code: str, state: str):
             numeric_id,
             len(ALLOWED_LOGINS),
         )
-        sep = "&" if "?" in redirect else "?"
-        return RedirectResponse(
-            f"{redirect}{sep}error=not_allowed&login={login}",
-            status_code=302,
+        return _render_oauth_error(
+            error_summary=_ERR_NOT_ALLOWED.format(login=login),
+            redirect=redirect,
+            can_retry=True,
         )
     elif not ALLOWED_LOGINS:
         logger.info(
@@ -236,6 +339,36 @@ async def github_callback(code: str, state: str):
     sep = "&" if "?" in redirect else "?"
     logger.info("OAuth ok: login=%s id=%s", login, numeric_id)
     return RedirectResponse(f"{redirect}{sep}token={token}", status_code=302)
+
+
+@auth_router.post("/auth/github/restart")
+async def github_restart(request: Request):
+    """Friendly-retry button target (Fix B, T-OH-S5).
+
+    Reads the ``redirect`` the error page preserved in its hidden form field,
+    re-validates it through the same allow-list as ``/auth/github/login``,
+    and 302s straight back into the login flow — single-click recovery. A
+    redirect that fails validation re-renders the friendly page WITHOUT a
+    retry button (the app must restart sign-in itself). ``Cache-Control:
+    no-store`` on every response so the (possibly sensitive) redirect never
+    lands in a browser/proxy cache (PRD §1.2). POST (not GET) keeps the
+    redirect out of the URL bar / history.
+    """
+    form = await request.form()
+    redirect = (form.get("redirect") or "").strip()
+    try:
+        validated = _validate_redirect(redirect)
+    except HTTPException:
+        resp = _render_oauth_error(
+            error_summary=_ERR_BAD_REDIRECT, redirect=redirect, can_retry=False
+        )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    login_url = f"/auth/github/login?redirect={quote(validated, safe='')}"
+    resp = RedirectResponse(login_url, status_code=302)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 # ── UserAuth implementation ──────────────────────────────────────────────────
