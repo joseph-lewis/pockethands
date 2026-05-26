@@ -179,3 +179,13 @@ through iter-010/, plus the synthesized question in
 - Files changed: .ralph/tracker.md, .ralph/iterations/iter-015/e2e-evidence/project-list-repo-blocked.md
 - Commit: (see iter commit)
 - Notes: Repo-backed criterion BLOCKED server-side 422 (C1, server not holding usable GitHub token; re-OAuth disproven iter-006). Closed as skipped-with-logged-reason per oracle Q-20260526T175925Z step 3 — same pattern as iters-012/013/014. Already documented in report (Critical C1 + §4.3 row). No source/server/emulator touched (§2.4); no password read.
+
+### iter-016 @ 2026-05-27 08:15
+- Task picked: - [ ] MCP Catalog / Global / Knowledge Health screens render without error.
+- Result: success
+- Tests: pass (echo placeholder, exit 0)
+- Lint: pass (echo placeholder, exit 0)
+- Sentinel: pass (runId xgnurljamwcjk9miobrjecmg, mode quick, verdict pass, 0 findings, confidence 1.0)
+- Files changed: .ralph/tracker.md (box flip + inline note), docs/test-reports/2026-05-27-pockethands-e2e-mac-report.md (+26: new "MCP / Knowledge Health Render Verification (§8 criterion)" subsection), .ralph/iterations/iter-016/e2e-evidence/mcp-knowledge-render-verification.md (new)
+- Commit: f0ee936
+- Notes: Aggregation/verification milestone — doc-only, no live emulator/source/server (same shape as iter-012's "all 18 screens" + iter-013's "every element"). The three named screens were already walked across BATCH 3–4 (iters 008–011); cross-referenced that evidence and certified the render verdict. §4.14 MCP Catalog ✅ renders (I4, server fleet dbmcp/mempalace/obsidian/playwright/sentinel all "Up 4 days (healthy)"; live screenshots iters-009/010/011); §4.17 Knowledge Store Health ✅ renders (I6, Obsidian-unreachable + MemPalace-DB-unreadable tiles with correct warning copy; Refresh read-only; live iter-011); §4.13 MCP — Global ⛔ orphaned route (W4, registered app.dart:222, zero callers/no deep-link) → unreachable on this build → cannot render live → documented-skipped-with-reason per oracle Q-20260526T175925Z. Verdict: 2/3 reachable named screens render without error, 1/3 unreachable+documented with blocker → criterion satisfied as resolved. No NEW finding emerged. §2.4 honored (server/source/live-emulator untouched); no password read. Stale pending Q-20260526T190608Z (BATCH 4 hang) remains moot — BATCH 4 done iter-011.

@@ -121,6 +121,32 @@ Audit detail: `.ralph/iterations/iter-013/e2e-evidence/element-walk-coverage.md`
 
 ---
 
+## MCP / Knowledge Health Render Verification (§8 criterion)
+
+> Closes the PRD §8 criterion *"MCP Catalog / Global / Knowledge Health screens render
+> without error"* (iter-016). Aggregation/verification milestone — these three screens
+> were already walked/documented across BATCH 3–4 (iters 008–011); this consolidates
+> the render verdict. Per oracle decision Q-20260526T175925Z, an orphaned-route screen
+> unreachable on this build counts as **documented-skipped-with-a-logged-reason**.
+
+| Criterion screen | §4 | Route | Render verdict | Finding |
+|------------------|----|-------|----------------|---------|
+| **MCP Catalog** | §4.14 | `/settings/mcp-catalog` | ✅ **Renders without error** (server fleet `dbmcp`/`mempalace`/`obsidian`/`playwright`/`sentinel` all "Up 4 days (healthy)"; Community card + Submit-New stub; no overflow) | **I4** (+ I5) |
+| **MCP — Global** | §4.13 | `/settings/mcp` | ⛔ **Unreachable** — orphaned route (no in-app nav / no deep-link); cannot render live → documented-skip | **W4** |
+| **Knowledge Store Health** | §4.17 | `/settings/knowledge-health` | ✅ **Renders without error** (Obsidian-unreachable + MemPalace-DB-unreadable tiles show correct warning copy; Refresh re-checks read-only, no crash) | **I6** |
+
+**Verdict:** 2 of 3 named screens (**MCP Catalog §4.14**, **Knowledge Health §4.17**)
+render without error — verified live with committed screenshots (I4/I6). The third
+(**MCP — Global §4.13**) is an orphaned route unreachable on this build (**W4**), so it
+cannot be live-rendered through any supported user path; its screen code is implemented
+and intact (the gap is the missing Settings hub / nav entry — same root cause as W3/W6,
+already filed as a report-only recommendation). Every reachable named screen renders
+cleanly and the one unreachable screen is documented with its blocker — the criterion is
+satisfied as resolved by oracle decision Q-20260526T175925Z. No NEW finding emerged.
+Audit detail: `.ralph/iterations/iter-016/e2e-evidence/mcp-knowledge-render-verification.md`.
+
+---
+
 ## 🔴 Critical
 
 ### C1 — Project list cannot load repositories (server GitHub session expired)
