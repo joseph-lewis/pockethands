@@ -16,15 +16,19 @@
 | Severity | Count (so far) |
 |----------|----------------|
 | 🔴 Critical | 1 |
-| 🟡 Warning | 1 |
+| 🟡 Warning | 2 |
 | 🔵 Info | 2 |
 
 **Headline:** Home renders and OAuth identity (Joseph's avatar) is intact, but
-the **Project list cannot load repositories** — the server-side GitHub session
-has **expired**, so `/api/v1/git/repositories` returns **HTTP 422** (and the
-GitHub-scoped query reports *"Sign-in required — Your session expired"*). This
-blocks repo-dependent flows (Project detail, smoke conversation) until the
-session is re-authenticated.
+the **Project list cannot load repositories** — `/api/v1/git/repositories`
+returns **HTTP 422** (and the GitHub-scoped query reports *"Sign-in required —
+Your session expired"*). A full **re-OAuth was executed and DISPROVED as a fix**
+(iter-006): a freshly-minted GitHub sign-in still hits 422/401/403, so the root
+cause is **server-side** — `oh.jeltechsolutions.com` is not holding a usable
+GitHub token for `joseph-lewis`. This is **out of §2.4 scope** (loop must not
+modify the server) and is now tracked as a **human-only / User-blocking** item.
+It blocks all repo-dependent flows (Project detail, New chat, Chat, smoke
+conversation, "repo appears in list").
 
 ---
 
@@ -36,19 +40,29 @@ session is re-authenticated.
   repositories — Server replied with HTTP 422. Pull down to retry."* Tapping the
   **GitHub** filter chip re-queries and shows *"Sign-in required — Your session
   expired. We'll send you back to sign in."*
-- **Root cause (inferred):** The per-user GitHub OAuth session/token held by the
-  OpenHands server (the one established in iter-003) has expired; the git
-  provider endpoints reject the request. Server root itself is healthy (HTTP 200).
+- **Root cause (CONFIRMED server-side):** The OpenHands server is not holding a
+  usable GitHub token for `joseph-lewis` to enumerate repos. **Re-OAuth was tried
+  and disproved** (iter-006): the client was reset (`pm clear`, client-only — server
+  untouched), onboarding was re-driven, and GitHub OAuth re-authorized **instantly**
+  via Joseph's saved Chrome session (no password) → *"You're signed in as
+  @joseph-lewis."* → Home. With that **fresh** session: Project list **still 422**,
+  pull-to-refresh **still 422**, GitHub chip **still 401/403** ("session expired").
+  Completing the OAuth dance mints a fresh app JWT but does **not** repair the
+  server-side GitHub token. Server root itself is healthy (HTTP 200) — this is a
+  GitHub-integration/token problem, not an outage.
 - **Impact:** `joseph-lewis/OpenHandApp` does **NOT** appear in the project list
   (PRD §8 / §4.3 criterion unmet). **Project detail (§4.4) is unreachable** — no
-  repos to tap. Downstream **smoke conversation (§2.3)** is also blocked.
-- **Action:** Per §2.4 the OpenHands server is NOT modified. Per §9 the screen is
-  documented and the sweep continues. **Re-auth is required** before repo-backed
-  screens can be exercised — filed as a FOLLOW-UP tracker line. (Re-auth is
-  expected to be autonomous: iter-003 showed instant OAuth via the saved Chrome
-  Custom Tab session, no password.)
+  repos to tap. **New chat (§4.5)**, **Chat (§4.6)**, and the **smoke conversation
+  (§2.3)** are all blocked (no repo to start a conversation against).
+- **Action:** Per §2.4 the OpenHands server is NOT modified. Per §9/§2.5/§5 the
+  repo-backed screens are **documented and skipped-with-reason**, and the sweep
+  continues on all non-repo work. The fix is **human-only** (re-link/refresh this
+  user's GitHub token on the server) — tracked on a `User-blocking` tracker line
+  (oracle decision Q-20260526T175925Z). The original FOLLOW-UP "re-auth" remedy is
+  marked RESOLVED-as-disproven; it must **not** be re-driven in any loop iter.
 - **Evidence:** `screenshots/2026-05-27-projectlist-01.png` (422 / All filter),
-  `screenshots/2026-05-27-projectlist-02-github-session-expired.png` (session expired / GitHub filter).
+  `screenshots/2026-05-27-projectlist-02-github-session-expired.png` (session expired / GitHub filter);
+  iter-006 disproof writeup: `.ralph/iterations/iter-006/e2e-evidence/reauth-finding.md`.
 
 ---
 
@@ -64,6 +78,21 @@ session is re-authenticated.
   on the app-bar title Row — a candidate mobile-polish edit, deferred to the §6
   polish task (one fix per commit, separate from this QA walk).
 - **Evidence:** `screenshots/2026-05-27-home-01.png` (top app-bar).
+
+### W2 — "Your session expired" copy promises a redirect that never happens
+- **Screen:** §4.3 Project list (`Projects`), GitHub provider filter.
+- **Observed:** On the GitHub-scoped 401/403, the screen shows *"Sign-in required —
+  Your session expired. We'll send you back to sign in."* but the app **never
+  redirects** to sign-in.
+- **Root cause:** `git_repositories_service.dart` sets `validateStatus: (_) => true`,
+  which suppresses the `AuthInterceptor`'s normal 401 → `markSignedOut` →
+  `/onboarding` redirect for this endpoint. The copy advertises an automatic
+  redirect that the code path doesn't perform.
+- **§6 eligibility:** **Report-only** — not a pure layout/visual fix (it touches
+  error-handling/auth-redirect logic), so it exceeds the §6 "UI-only, zero logic
+  risk" fence. Recommend either softening the copy or wiring the redirect; out of
+  scope for this read-only QA sweep.
+- **Evidence:** `.ralph/iterations/iter-006/e2e-evidence/reauth-finding.md` (secondary finding).
 
 ---
 
@@ -110,9 +139,16 @@ session is re-authenticated.
 ---
 
 ## Recommendations (running)
-1. **Re-authenticate the GitHub session** (FOLLOW-UP filed) before continuing
-   repo-backed QA (Project detail, New chat, Chat smoke, "repo appears" criterion).
+1. **[HUMAN-ONLY] Repair the server-side GitHub integration for `joseph-lewis`**
+   on `oh.jeltechsolutions.com` (re-link / refresh this user's GitHub token).
+   Re-OAuth from the app was tried and **does not fix it** (C1) — the fix lives on
+   the server, which §2.4 forbids the loop from touching. Until this is done, all
+   repo-backed QA stays blocked (Project detail, New chat, Chat smoke, "repo
+   appears" criterion). Tracked as the `User-blocking` tracker line.
 2. **Fix the Home app-bar title overflow** (W1) under the §6 mobile-polish task.
+3. **Fix the misleading "session expired" copy / missing redirect** (W2) — report-only,
+   exceeds §6 (logic change); soften the copy or wire the `AuthInterceptor` redirect
+   for the repositories endpoint.
 
 ---
 
