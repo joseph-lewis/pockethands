@@ -169,3 +169,13 @@ through iter-010/, plus the synthesized question in
 - Files changed: .ralph/tracker.md (box flip only)
 - Commit: 70d2c4f
 - Notes: Closed §2.3 as skipped-with-logged-reason per oracle Q-20260526T175925Z step 3. Smoke prompt needs a conversation against joseph-lewis/OpenHandApp → requires Project list (422) → New chat → Chat, all transitively blocked by C1 (server GitHub token; re-OAuth disproven iter-006). Already documented in report (C1 impact + §4.6 row + criteria summary). Server/source/emulator untouched (§2.4); no password read. Evidence in .ralph/iterations/iter-014/e2e-evidence/ (gitignored).
+
+### iter-015 @ 2026-05-27 08:12
+- Task picked: - [ ] `joseph-lewis/OpenHandApp` appears in the project list.
+- Result: success
+- Tests: skipped (no-op echo, exit 0)
+- Lint: skipped (no-op echo, exit 0)
+- Sentinel: pass (runId if3094n27upaxdotmz9pwy0f, 0 findings, verdict=pass)
+- Files changed: .ralph/tracker.md, .ralph/iterations/iter-015/e2e-evidence/project-list-repo-blocked.md
+- Commit: (see iter commit)
+- Notes: Repo-backed criterion BLOCKED server-side 422 (C1, server not holding usable GitHub token; re-OAuth disproven iter-006). Closed as skipped-with-logged-reason per oracle Q-20260526T175925Z step 3 — same pattern as iters-012/013/014. Already documented in report (Critical C1 + §4.3 row). No source/server/emulator touched (§2.4); no password read.
