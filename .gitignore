@@ -5,6 +5,14 @@
 .ralph/questions/
 .ralph.flutter-done/iterations/
 .ralph.flutter-done/state.json
+# 2026-05-26 fix (archive-loss bug): without these, `git stash -u` during
+# `ralph_init.sh` would grab archived `.ralph-<slug>/` directories AND then
+# its internal `git clean` would delete them from disk. Result was silent
+# total loss of the prior run's forensic logs / pane.log / question history.
+# See scripts/ralph_archive_and_advance.sh for the matching server-side fix.
+.ralph-*/
+.ralph.*-done/
+.ralph-rescue/
 
 # === Secrets / keys (NEVER commit) ===
 *.env
