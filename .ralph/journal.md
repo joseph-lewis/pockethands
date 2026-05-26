@@ -43,3 +43,12 @@ through iter-001/, plus the synthesized question in
 - Sentinel: pass (runId khsvlmirmcjmoolyp4ivns7g, verdict pass, 0 findings)
 - Files changed: .ralph/guardrails.md, .ralph/tracker.md, .ralph/iterations/iter-002/{preconditions-evidence.md,flutter-debug.log,iter-diff.patch}
 - Notes: Followed oracle (Q-20260526T155834Z) operationally WITHOUT chunking the tracker (re-scaffold reset it to monolithic; respected the no-restructure hard rule). Found the exact stale state oracle diagnosed: orphaned DDS :50794, URI file :50800, 2 stale run_flutter_debug.sh procs, app behind OAuth Custom Tab. Clean restart → detached flutter → normalized malformed URI (ws:\/\/ → ws://127.0.0.1:50773/-lVnaDDwwo0=/ws) → curl getVM confirmed live non-paused Flutter isolate → foreground confirmed pockethands (not Chrome) → single marionette.connect SUCCEEDED first try → get_interactive_elements returned live WelcomeStep tree. Restored the 2 wiped guardrail lessons. Left flutter + emulator running for downstream tasks.
+
+### iter-003 @ 2026-05-27 04:18
+- Task picked: - [ ] OAuth sign-in with `joseph.evan.lewis@gmail.com` succeeds; the app shows Joseph's GitHub avatar / username on Home.
+- Result: success
+- Tests: pass (no test cmd configured)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass (runId xrl000hvn1ge56u8bnzyofu7, verdict pass, 0 findings)
+- Files changed: .ralph/tracker.md (box flip); evidence in .ralph/iterations/iter-003/{oauth-signin-evidence.md, e2e-evidence/*.png} (gitignored)
+- Notes: Env from iter-002 intact (curl getVM on :50773 = live Flutter isolate; flutter run + DDS up; app foreground). marionette.connect once = OK. Drove onboarding: Welcome→Get Started; ServerUrl pre-filled https://oh.jeltechsolutions.com, Test connection="Server is reachable"→Next; GithubSignInStep→tap "Sign in with GitHub" launched Chrome Custom Tab which had Joseph's saved GitHub session → authorized INSTANTLY, NO login form, so password file (present, 600) was NEVER read/echoed. Step 4 read "You're signed in as @joseph-lewis." → Finish setup → Home. OAuth verified 3 ways: onboarding @joseph-lewis copy + Home avatar (CircleAvatar initial "J") + first-sign-in-banner MaterialBanner. Incidental: RenderFlex "OVERFLOWED BY 1" on Home app-bar title — logged in evidence for the §6 polish task + final report; NOT fixed here (one task/iter).
