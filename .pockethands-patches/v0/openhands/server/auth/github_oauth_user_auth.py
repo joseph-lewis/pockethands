@@ -45,8 +45,8 @@ from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 import jwt
-from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import SecretStr
 
@@ -113,6 +113,24 @@ def _mint_jwt(numeric_id: int, login: str) -> str:
         "exp": now + JWT_TTL_SECONDS,
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALG)
+
+
+def _numeric_id_from_user_id(user_id: str) -> int | None:
+    """Extract the numeric GitHub id from a canonical ``github:<id>`` user_id.
+
+    The JWT ``sub`` (and the refresh-token's out-of-band user-id prefix) is
+    ``github:<numeric_id>`` (PRD §1.1). ``/auth/github/refresh`` needs the
+    numeric id back to re-mint the access JWT. Returns ``None`` for any value
+    that isn't a clean ``github:<digits>`` so a malformed/forged user-id can
+    never reach :func:`_mint_jwt`.
+    """
+    prefix = "github:"
+    if not isinstance(user_id, str) or not user_id.startswith(prefix):
+        return None
+    tail = user_id[len(prefix):]
+    if not tail.isdigit():
+        return None
+    return int(tail)
 
 
 def _validate_redirect(redirect: str) -> str:
@@ -395,6 +413,105 @@ async def github_restart(request: Request):
     resp = RedirectResponse(login_url, status_code=302)
     resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+# ── Refresh + logout endpoints (Fix C part 2, T-OH-S7). ──────────────────────
+# The 30-day access JWT is now paired with a long-lived PocketHands refresh
+# token (minted in the callback, T-OH-S6). These two routes let the Flutter
+# app renew its JWT silently before expiry and revoke every device on logout:
+#
+#   POST /auth/github/refresh   — anonymous; body {"refresh_token": "<rt>"}.
+#       Verifies + rotates the refresh token (old one dies, fresh one issued)
+#       and returns a new access JWT. PRD §1.3 response shape.
+#   POST /api/v1/auth/logout    — Bearer-JWT-gated; revokes ALL of the caller's
+#       refresh tokens so any other signed-in device must re-OAuth. 204.
+
+
+@auth_router.post("/auth/github/refresh")
+async def github_refresh(request: Request):
+    """Rotate a refresh token for a fresh access JWT (Fix C part 2, T-OH-S7).
+
+    Anonymous (no Bearer header) — the refresh token in the body IS the
+    credential (PRD §1.3 / test ``test_refresh_anonymous_no_jwt_required``).
+    On success rotates the token (the old one is invalidated, a new one
+    minted under the same 365-day hard cap) and returns::
+
+        {"access_token": "<jwt>", "refresh_token": "<new_rt>", "expires_in": 2592000}
+
+    Any failure (missing / malformed / invalid / expired / revoked / unknown
+    user) collapses to ``401 {"error": "invalid_refresh_token"}`` — no detail
+    leak about which check failed. A disk-write failure during rotation is
+    surfaced as ``503`` with the OLD token still valid (rotation invariant,
+    PRD §1.3) so the client can retry without being logged out.
+
+    The re-minted JWT carries the same ``sub`` (``github:<id>``) but an empty
+    ``login`` claim: the login handle isn't persisted on the refresh token
+    (PRD §1.3 schema), and ``sub`` is the authoritative identity — ``login``
+    is cosmetic/logging only (see ``GitHubOAuthUserAuth.get_instance``).
+    """
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001 — empty/non-JSON body → invalid request.
+        body = None
+    rt = body.get("refresh_token") if isinstance(body, dict) else None
+    if not isinstance(rt, str) or not rt:
+        return JSONResponse({"error": "invalid_refresh_token"}, status_code=401)
+
+    verified = refresh_tokens.verify(rt)
+    if verified is None:
+        return JSONResponse({"error": "invalid_refresh_token"}, status_code=401)
+    user_id, _entry = verified
+    numeric_id = _numeric_id_from_user_id(user_id)
+    if numeric_id is None:
+        # Refresh tokens are only ever minted for github:<id> users today;
+        # a non-GitHub user-id means the token can't map to a JWT we mint.
+        return JSONResponse({"error": "invalid_refresh_token"}, status_code=401)
+
+    user_agent = request.headers.get("user-agent", "")
+    ip = request.client.host if request.client else ""
+    try:
+        rotated = refresh_tokens.rotate(rt, user_agent, ip)
+    except Exception as e:  # noqa: BLE001 — persist failure: old RT stays valid.
+        logger.warning("refresh-token rotate failed for %s: %s", user_id, e)
+        return JSONResponse({"error": "refresh_unavailable"}, status_code=503)
+    if rotated is None:
+        # Lost a rotation race (token consumed between verify and rotate) or
+        # otherwise no longer valid — treat as an invalid refresh attempt.
+        return JSONResponse({"error": "invalid_refresh_token"}, status_code=401)
+    new_wire, _new_entry = rotated
+
+    access_token = _mint_jwt(numeric_id, "")
+    logger.info("refresh ok: user_id=%s", user_id)
+    return JSONResponse(
+        {
+            "access_token": access_token,
+            "refresh_token": new_wire,
+            "expires_in": JWT_TTL_SECONDS,
+        }
+    )
+
+
+@auth_router.post("/api/v1/auth/logout", status_code=204)
+async def github_logout(request: Request):
+    """Revoke ALL of the caller's refresh tokens (Fix C part 2, T-OH-S7).
+
+    Bearer-JWT-gated: signing out on one device invalidates every other
+    device's silent refresh (defense-in-depth, PRD §1.3 / §2.4). Auth runs
+    through :meth:`GitHubOAuthUserAuth.get_instance`, the module's canonical
+    JWT path — a missing/invalid ``Authorization: Bearer`` header raises 401
+    there before any revocation (test ``test_logout_requires_jwt``). The
+    revoke is scoped to the JWT-derived ``user_id`` only, so one user's
+    logout never touches another user's tokens (test
+    ``test_logout_other_users_unaffected``). Returns 204 (idempotent — zero
+    tokens to revoke is still a successful logout).
+    """
+    auth = await GitHubOAuthUserAuth.get_instance(request)
+    user_id = await auth.get_user_id()
+    if not user_id:
+        raise HTTPException(401, "Missing user identity")
+    revoked = refresh_tokens.revoke_all(user_id)
+    logger.info("logout: user_id=%s revoked=%d", user_id, revoked)
+    return Response(status_code=204)
 
 
 # ── UserAuth implementation ──────────────────────────────────────────────────
