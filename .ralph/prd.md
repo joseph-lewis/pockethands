@@ -1,500 +1,366 @@
-# PocketHands — Full E2E QA Sweep on Mac (Android Emulator + Playwright)
+# PocketHands — OAuth Hardening Plan
 
-> **Mode:** Ralph-driven QA pass on the **Mac** (not WSL). Drives the
-> PocketHands Flutter app on a Mac-local Android emulator end-to-end as
-> the real user `joseph-lewis` and produces a structured QA report.
-> Read-only on the user-facing product (no destructive server state
-> changes, no test fixtures left behind on the OpenHands server).
-> Source-code edits are PERMITTED **only** when a mobile-layout /
-> visual-polish improvement is required to make a screen "look good
-> on mobile" (see §6 — "Allowed source edits").
->
-> **Why this PRD exists separately from `POCKETHANDS_E2E_QA_SWEEP.md`:**
-> The original PRD targets the WSL Ralph driving a Windows-host
-> emulator over an ADB bridge. That setup is human-only to provision
-> (start Windows emulator, install Flutter on WSL, share ADB daemon).
-> This PRD targets the **Mac-side Ralph** with everything already on
-> disk: Flutter SDK at `~/development/flutter/bin`, Android SDK at
-> `~/Library/Android/sdk/`, AVD `Medium_Phone_API_34` ready, Marionette
-> MCP installed at `~/.pub-cache/bin/marionette_mcp`, and Playwright
-> MCP available for the OAuth web bits.
->
-> **Owner / contact context:** the human (Joseph) has authorised use
-> of his GitHub login `joseph.evan.lewis@gmail.com`. The password lives
-> (or will live) at `~/.config/openhandapp/github_test_password` —
-> chmod 600. If the file is missing at run start (Ralph cannot create
-> it), §2.2 explains the fallback (ask the human via a Ralph question
-> and pause).
-> Do NOT echo the password to a shell. Do NOT commit it. Do NOT push
-> it to MemPalace / Obsidian / Sentinel context.
->
-> **Run host:** Mac (Ralph from Cursor session). Everything runs
-> locally — no SSH, no WSL, no Tailscale hop required for the QA
-> walk itself. The OpenHands server it talks to is still
-> `https://oh.jeltechsolutions.com` (the same production server
-> Joseph uses on his phone).
->
-> **MCPs used:** `marionette` (Flutter native widget interaction +
-> screenshots) AND `playwright` (only during the OAuth web step, when
-> the Chrome custom tab takes over from the native app).
+> **Status:** Draft for Ralph (queued 2026-05-26).
+> **Scope:** Make the existing GitHub OAuth flow robust against realistic delays (2FA emails, device verification, container restarts) and ergonomic for end users. Today the flow has four bugs that compound: a 10-minute server-side `state` TTL too short for typical 2FA round-trips; a raw `{"detail":"Expired state"}` JSON page (no retry path) when state DOES expire; no refresh-token support (forces full re-auth every 30 days); and the in-memory `_state_store` dict that loses every in-flight login on container restart. All four ship in this PRD as bounded, tested fixes.
+> **Origin:** The E2E QA sweep PRD (`POCKETHANDS_E2E_QA_SWEEP_MAC.md`) hit the "Expired state" page at T2.d on 2026-05-26 after the human took ~35 min to complete GitHub Device Verification (email-delivered 2FA code). That PRD is paused with status `pending`; it auto-resumes once this PRD ships, and T2.d will then exercise the hardened flow end-to-end.
+> **Out of scope:**
+>   - GitLab OAuth (already shipped via `POCKETHANDS_GITLAB_OAUTH_PLAN.md` — the linking flow uses an HMAC-signed cookie, not the in-memory `_state_store`, so it's unaffected by this PRD's Fix A/B/D. Fix C — refresh tokens — applies symmetrically and IS in scope for the GitLab provider, see §1.4).
+>   - Changing OAuth provider semantics (still GitHub OAuth Apps, not GitHub Apps; still authorization-code flow).
+>   - Multi-instance OpenHands deployments (single-instance WSL deploy assumption stays; Fix D persistence uses a file on disk, not Redis).
+>   - Account-deletion / token-revocation UX (separate PRD).
+>   - Server-side rate-limiting of `/auth/github/login` (separate concern; Tailscale-only access today).
+> **Working directory for all patches:** `.pockethands-patches/v0/openhands/server/auth/` on the Mac repo (per AGENTS.md rule 1 — NEVER edit live `/openhands/...` Python on Mac. All changes land as overlay patches that the WSL rebuild flow applies).
+> **Test directory:** `.pockethands-patches/v0/tests/oauth_hardening/` (new) — pytest unit tests live next to the patches, get copied into the OpenHands container during the rebuild flow, and run as part of CI there.
+> **Flutter test directory:** `pockethands/test/features/auth/` (additions only — do not break existing tests).
 
 ---
 
-## §1 — Goal
+## §0 — What "done" looks like
 
-Drive the PocketHands Flutter app on the Mac-local `Medium_Phone_API_34`
-Android emulator end-to-end as the real user `joseph-lewis` and produce
-a structured QA report covering every reachable screen, every
-interactive element, and every supporting feature. Specifically:
+When this PRD is fully merged + the WSL rebuild has been run:
 
-1. **Sign in** with the user's GitHub identity (OAuth flow, real
-   `joseph.evan.lewis@gmail.com`).
-2. **Navigate** every screen the app exposes (see §4 for the full
-   tree) and confirm each is reachable, renders without overflow /
-   clipping / dead buttons, and is usable on a phone-sized viewport.
-3. **Exercise every interactive element** on every screen — buttons,
-   tabs, text fields, dropdowns, switches, pull-to-refresh, app-bar
-   actions, overflow menus, FABs, sheets, dialogs. Flag dead buttons
-   and misleading-but-static elements.
-4. **Verify git project listing + detail** works — the user's GitHub
-   repos are listed via the OpenHands `/api/v1/git/repositories`
-   surface, detail loads, and starting a conversation against a repo
-   reaches the chat screen.
-5. **Verify MCP tooling works inside the app** — Settings → MCP
-   Catalog renders the server-managed fleet, Settings → MCP (Global)
-   lists user-scoped servers, Settings → Knowledge Health surfaces
-   Obsidian / MemPalace reachability, Settings → Agent Config Sync
-   runs an import without error.
-6. **Run a smoke conversation end-to-end** — create a new conversation
-   against the user's `joseph-lewis/OpenHandApp` repo, send a SAFE
-   read-only prompt (see §2.3), confirm a response arrives, confirm
-   the chat UI handles in-flight events / stream-events / status
-   pills correctly.
-7. **Catalogue layout / polish issues** screen-by-screen against the
-   `Medium_Phone_API_34` viewport (do not resize). Where a fix is
-   small and harmless (see §6) apply it in-place and commit; where it
-   is risky or scope-creeping, file it in the report as a
-   recommendation only.
-8. **Produce a final report** at
-   `docs/test-reports/<DATE>-pockethands-e2e-mac-report.md` with
-   embedded screenshots saved next to it (see §7).
+1. **Fix A (longer state TTL):** A user can start a GitHub login, get redirected to GitHub, complete a 2FA email round-trip taking up to **30 minutes**, and successfully complete the callback. The TTL is env-var-overridable (`OPENHANDS_OAUTH_STATE_TTL_SECONDS`, default `1800`).
+2. **Fix B (friendly retry page):** If state DOES expire (or is missing / tampered), the callback renders a **branded HTML page** (not raw JSON) with the user's `redirect` preserved in a form, a "Try again" button that hits `GET /auth/github/restart?redirect=<original>`, and a clear explanation of what happened. The button mints fresh state and 302s straight back into `/auth/github/login?redirect=<original>` — single click recovery.
+3. **Fix C (refresh tokens):** The minted JWT is now **paired with a refresh token** at login. The Flutter app silently refreshes its access JWT in the background before expiry; the user never sees a re-login screen for the lifetime of the refresh token (90 days, sliding-window). Refresh tokens are stored server-side per-user (so revocation works) at `~/.openhands/users/<user_id>/refresh_tokens.json`.
+4. **Fix D (persisted state store):** The `_state_store` dict is replaced by a tiny file-backed store at `~/.openhands/oauth_state/` (one file per state token, named `<state>.json`, mode `0600`). Container restarts no longer kill in-flight logins. Stale files are GC'd lazily on each `/auth/github/login`.
 
----
+This PRD does NOT require Ralph to have any new credentials. The existing `GITHUB_OAUTH_CLIENT_ID` / `_SECRET` already in `~/openhands-app.env` are sufficient. The implementation must be testable with mocked HTTP responses; the actual `client_id` is dropped onto the WSL host already.
 
-## §2 — Environment + credentials + safety
+### §0.1 — The bug-trace that motivated this PRD
 
-### §2.1 — Preconditions to verify before any test action
-
-Run these in the order below. If any fails, fix that layer first; do
-not proceed past it. **All commands run on the Mac, no SSH hop.**
-
-```bash
-# Mac local environment
-which adb                                        # /opt/homebrew/bin/adb
-which flutter                                    # /Users/bigsms/development/flutter/bin/flutter
-test -x ~/.pub-cache/bin/marionette_mcp && echo "marionette ok"
-~/Library/Android/sdk/emulator/emulator -list-avds | grep -E '^Medium_Phone_API_34$'
-adb devices                                      # emulator-5554  device  (after boot)
-adb shell getprop sys.boot_completed             # 1
-test -s /tmp/marionette_vm_uri.txt && cat /tmp/marionette_vm_uri.txt
-```
-
-**Boot order (Ralph drives these itself):**
-
-1. Start the emulator if not running:
-   ```bash
-   ~/Library/Android/sdk/emulator/emulator -avd Medium_Phone_API_34 \
-     -no-snapshot-save -no-boot-anim -netdelay none -netspeed full &
-   ```
-   Wait up to 120s for `adb shell getprop sys.boot_completed` to return
-   `1`. If it doesn't boot, capture `emulator` stderr into
-   `.ralph/iterations/<iter>/emulator-boot-failure.log` and raise a
-   `RALPH_QUESTION` (severity: `oracle_can_answer` — see §10).
-
-2. Launch the Flutter debug session:
-   ```bash
-   cd /Users/bigsms/src/Projects/OpenHandApp/pockethands
-   bash scripts/run_flutter_debug.sh
-   ```
-   That script (per its existing header) starts `flutter run -d
-   emulator-5554 --debug` and tees the VM service URI into
-   `/tmp/marionette_vm_uri.txt`. Wait up to 90s for the file to be
-   non-empty. Read it back via `cat`.
-
-3. Confirm the Marionette MCP can attach:
-   - Via MCP (preferred): `marionette.connect(vmServiceUri=<uri>)`
-   - If MCP returns "not connected" / "browser locked" twice in a
-     row, STOP and tell the human per the MCP Tool Usage Protocol.
-
-### §2.2 — GitHub login (real user)
-
-The OAuth flow on the emulator hands the WebView (Chrome custom tab)
-control during sign-in. Use Joseph's credentials ONLY for the sign-in
-step; do not log into any other site, do not touch other GitHub repos,
-do not change account settings.
-
-**Credentials live at:**
+A human resolution note in `.ralph/questions/answered/Q-20260526T092824Z-iter15-T2d-github-device-verification.md` records the live failure. Reproduction (2026-05-26 21:14–21:49 NZST):
 
 ```
-/Users/bigsms/.config/openhandapp/github_test_password   (chmod 600)
+1. Iter-13 ran `adb` to open https://oh.jeltechsolutions.com/auth/github/login?redirect=oh://auth/callback
+2. Server minted state S = csprng.token_urlsafe(32) at t=0, stored in _state_store with expiry t+600
+3. 302 → github.com/login/oauth/authorize?...&state=S
+4. Iter-14 typed username + password via `adb shell input text`
+5. GitHub presented "Device Verification" — emailed code to j****@gmail.com (expires t+540s on GitHub side)
+6. Iter-15 raised user_blocking question Q-20260526T092824Z; loop halted
+7. Human read the email at t+2100s (~35 min later)
+8. Human typed code into the Custom Tab + tapped Verify
+9. GitHub validated 2FA → 302 to oh.jeltechsolutions.com/auth/github/callback?code=...&state=S
+10. Server: _state_store.pop(state, None) returned the entry (state hadn't been GC'd yet because the lazy GC runs only on /login, not on /callback) → but expires_at < time.time() → raise HTTPException(400, "Expired state")
+11. Chrome rendered the raw JSON `{"detail":"Expired state"}` — dead end, no recovery path
 ```
 
-If the file is missing at run start:
+This is a recurring real-world UX failure: 2FA delivery latency + human attention switching means 10 minutes is not enough headroom. The Fix A bump to 30 min covers the realistic worst case (typical email <5 min + human attention ~10 min = ~15 min; 30 min is 2× that).
 
-- Raise a `RALPH_QUESTION` with severity `user_blocking` titled
-  `github-test-password-missing` and pause. Do NOT try to read the
-  password from any other location, do NOT use `github_token` as a
-  substitute (it's a PAT, not a web-flow password, and won't
-  authenticate the OAuth UI).
+### §0.2 — Why the existing `state_cookie.py` (GitLab) is not affected
 
-If present, pipe the password into the OAuth form via either:
+The GitLab linking flow uses `.pockethands-patches/v0/openhands/server/auth/state_cookie.py` — an HMAC-signed cookie that is verified statelessly. It has its own TTL (also 600s per the GitLab PRD §2.4). The GitLab cookie's expiry IS bumped to 30 min in this PRD (mirror change in §3.B) but the storage model is unchanged.
 
-- **Marionette path** (preferred when the Android Chrome Custom Tab
-  is sufficiently keyboard-accessible): `enterText(selector=<password
-  field>, text=<password>)`. Read the password into a local Dart-side
-  variable via the marionette MCP's environment-passthrough — never
-  echo to shell.
-- **Playwright path** (fallback when the Custom Tab opens a real
-  Chrome window outside the emulator window — the `--auto-connect`
-  variant): use `browser_type` against the password field. Same
-  rule — never echo the password to chat or shell.
-
-Email: `joseph.evan.lewis@gmail.com`
-
-### §2.3 — SAFE prompt for the smoke conversation
-
-The smoke prompt must be **strictly read-only** on the server side. Use
-exactly:
-
-> "List the top-level files in this repo, no edits. Reply with just the file names."
-
-Do NOT prompt anything that:
-- modifies repo content,
-- pushes commits,
-- runs MCP tools that mutate external state,
-- triggers any `gh` write command,
-- starts long-running tasks (no `npm install`, no `flutter build`).
-
-### §2.4 — Hard "do not touch" list
-
-- **Do NOT** push commits to any repo other than `OpenHandApp` itself
-  (and only for §6 mobile-polish edits we explicitly committed).
-- **Do NOT** modify the OpenHands server, its containers, its env
-  files, its MCP catalog YAMLs, or the user's per-user namespace on
-  the server.
-- **Do NOT** change any of the user's saved settings on the OpenHands
-  server (LLM profile, rules, MCP config, system prompt). Read-only
-  inspection only.
-- **Do NOT** sign Joseph out of GitHub on his behalf when the run ends
-  — leave the OAuth session intact.
-- **Do NOT** alter `.ralph/queue.json` by hand (per AGENTS.md hard
-  rule 6).
-- **Do NOT** call `OPENHANDS_ALLOWED_GITHUB_LOGINS` write paths.
-- **Do NOT** include the password in journal entries, evidence files,
-  reports, MemPalace drawers, Sentinel context, or any committed file.
-- **Do NOT** kill the running emulator at run end — leave it for the
-  human to dismiss when convenient (avoids losing the OAuth session).
-
-### §2.5 — Failure ceiling
-
-If marionette / the emulator / Flutter debug session fails 2x in a row
-on the SAME operation, STOP — do not loop. Capture diagnostics
-(`adb logcat -d | tail -200`, the failing logs, `flutter doctor -v`)
-into `.ralph/iterations/<iter>/e2e-blocker.md` and surface the blocker
-in the tracker as a `human-needed` row. Continue with any other
-testable screens that don't depend on the blocked operation.
+The GitHub flow uses an entirely different mechanism: an in-process dict `_state_store` in `github_oauth_user_auth.py`. That dict is what this PRD replaces (Fix D) and lengthens (Fix A).
 
 ---
 
-## §3 — Tooling
+## §1 — Contract (set in stone)
 
-### §3.1 — Marionette MCP (Flutter native)
+### 1.1 — State TTL (Fix A)
 
-Use the Marionette tool family in the Mac Cursor / Claude session:
+- **Config:** New env var `OPENHANDS_OAUTH_STATE_TTL_SECONDS`. Default: `1800` (30 min). Range: 60–7200 (1 min to 2 hours). Out-of-range values fall back to default with a log warning at boot.
+- **Applies to both GitHub and GitLab.** `github_oauth_user_auth.py::STATE_TTL_SECONDS` and `state_cookie.py::DEFAULT_TTL_SECONDS` BOTH read this env var at module-import time (lazily, with the same fallback semantics).
+- **Backwards-compatible default change:** today's default is 600. The bump to 1800 is a deliberate UX choice; documented in `README.md` and called out in the deploy runbook.
+- **No env var present:** behavior is exactly today's-default-times-3 (30 min instead of 10). Any deployment that wanted to KEEP 10 min can set `OPENHANDS_OAUTH_STATE_TTL_SECONDS=600` explicitly.
 
-- `connect(vmServiceUri=<contents of /tmp/marionette_vm_uri.txt>)`
-- `getScreenDescription()` — widget tree of the current screen
-- `tap(selector="<widget key>")` — synthetic touch by Key()
-- `enterText(selector=..., text=...)` — type into a TextField
-- `scroll(direction=up|down, pixels=N)` — scroll the focused scrollable
-- `pressBack()` — Android back button
-- `takeScreenshot(outputPath=...)` — write a PNG to disk
+### 1.2 — Friendly retry surface (Fix B)
 
-Selectors are widget `Key()` values from `pockethands/lib/...`. When
-a screen lacks a key on an element you need to interact with, use a
-`byText("...")` selector as fallback; if that also fails, file the
-missing-key as a §6-eligible polish edit (adding a stable
-`Key('<screen>-<element>')` is harmless).
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/auth/github/callback?code=&state=` | none (browser redirect) | UNCHANGED happy path. On **any** error path (state missing / state expired / code missing / GitHub token exchange fails / user not allow-listed) — render a **branded HTML page** (NOT raw JSON) with: a clear error summary in human language; the original `redirect` value preserved in a hidden form field; a single primary "Try again" button that POSTs to `/auth/github/restart`. Status code: `200` (so the browser doesn't add its own "site can't be reached" overlay over our friendly UI). |
+| `POST` | `/auth/github/restart` | none (form post from the error page) | Reads the `redirect` form field; 302s straight to `/auth/github/login?redirect=<redirect>`. Idempotent. The `redirect` value MUST go through `_validate_redirect()` — if validation fails, render the same friendly error page WITHOUT the retry button and an "ask the app to retry" message. |
 
-### §3.2 — Playwright MCP (OAuth web step + Chrome Custom Tab fallback)
+- **HTML template:** lives at `.pockethands-patches/v0/openhands/server/auth/templates/oauth_error.html`. Inline CSS only (no external dependencies). Renders in any user-agent (including the in-app Custom Tab). Single `<form>` element; no JavaScript required. Contains the PocketHands logo (inline SVG; we already ship one in `pockethands/assets/`).
+- **Why POST not GET for restart:** preserves the `redirect` value without putting it in the URL bar (so it doesn't get cached / logged / shared). The hidden form field is server-side-validated identically to a query param. The restart endpoint MUST set `Cache-Control: no-store`.
 
-Used ONLY for the OAuth web bits when the Android Chrome Custom Tab
-opens a real Chrome window outside the emulator (rare but possible
-depending on how `flutter_web_auth_2` is configured). Pattern A from
-the `agent-browser` skill applies — attach to a debug-mode Chrome via
-`--auto-connect`. DO NOT navigate Playwright anywhere except
-`accounts.google.com` / `github.com/login` / the OpenHands OAuth
-callback URL.
+### 1.3 — Refresh tokens (Fix C)
 
-If the OAuth flow stays inside the emulator's Chrome Custom Tab (the
-expected case), Marionette is enough — Playwright is the fallback.
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `POST` | `/auth/github/refresh` | none (refresh-token in body) | Body: `{"refresh_token": "<rt>"}`. Validates the refresh token against the user's `~/.openhands/users/<user_id>/refresh_tokens.json`; if valid and not revoked, rotates it (issues a new refresh token + invalidates the old one) and mints a new access JWT. Returns `{"access_token": "<jwt>", "refresh_token": "<new_rt>", "expires_in": 2592000}`. Failure (invalid / expired / revoked / user not found) → `401 {"error": "invalid_refresh_token"}`. |
+| `POST` | `/api/v1/auth/logout` | Bearer JWT | Revokes ALL of the calling user's refresh tokens (so any other device they were signed in on must re-OAuth). 204. |
 
-### §3.3 — Other MCPs touched
+- **Refresh token storage:** `~/.openhands/users/<user_id>/refresh_tokens.json`, mode `0600`, owner `claude:claude`. Schema:
+  ```json
+  {
+    "tokens": [
+      {"jti": "<random-uuid4>", "issued_at": 1779999999, "expires_at": 1787775999, "last_used_at": 1779999999, "user_agent": "<from POST header>", "ip": "<from POST header>"}
+    ]
+  }
+  ```
+  The refresh-token wire value is `<jti>.<hmac>` where `hmac = HMAC-SHA256(OPENHANDS_JWT_SECRET, jti).hex()[:32]`. Storing only the `jti` on disk means a leaked file does NOT let an attacker forge refresh tokens (they still need the HMAC secret). Sliding window: TTL is 90 days from `issued_at`, but `last_used_at` extends the effective expiry on each rotation up to a hard cap of 365 days from `issued_at`.
+- **Rotation invariant:** every successful `/auth/github/refresh` MUST atomically (a) generate a new `jti`, (b) append the new entry, (c) remove the old entry, (d) `fsync` before returning. If the file write fails, the response MUST be `503` and the OLD refresh token MUST still be valid (no half-revocation).
+- **Flutter integration:** `pockethands/lib/features/auth/auth_service.dart` (or wherever `JwtStore` lives — Ralph greps) gains a background `Timer.periodic(Duration(minutes: 60), ...)` that calls `/auth/github/refresh` when the access JWT is within 7 days of expiry. The new tokens are stored in the existing secure storage; the access JWT replaces the old one atomically. If refresh fails with 401, the app prompts the user to re-login (existing flow).
+- **No refresh-token at login = backwards-compatible:** the current `/auth/github/callback` only returns `?token=<jwt>` in the redirect URL. Post-Fix C, the callback ALSO sets a JSON body fragment or a second query param for the refresh token: `?token=<jwt>&refresh=<rt>`. The Flutter app reads both. Older app builds (without refresh awareness) simply ignore the `refresh` param — they degrade to today's behavior (30-day re-login).
 
-- **Sentinel** — Call `sentinel_review` once per iter at iter end
-  with the full git diff + this PRD as `taskPrompt` + the screenshots
-  listed in `mcpToolSummaries`. Auto-mode picks strictness.
-- **DBMCP / Supabase / Vercel** — NOT used in this PRD.
-- **Obsidian / MemPalace** — search-only at iter start (look for prior
-  notes about UI bugs on this app); writes ONLY at the very end, ONE
-  AI-Capture summarising findings, no per-finding spam.
+### 1.4 — Symmetric refresh-token support for GitLab
 
----
+GitLab's linking flow (per `POCKETHANDS_GITLAB_OAUTH_PLAN.md`) currently stores the GitLab access token verbatim in `provider_tokens.json`. GitLab.com supports refresh tokens too. Fix C MUST also implement refresh for the stored GitLab token:
 
-## §4 — Screen tree to cover
+- The GitLab callback (`/auth/gitlab/link/callback`) already receives `refresh_token` from GitLab's token endpoint when the `gitlab.com` OAuth app is configured with the right grant types. Ralph adds a background refresher (NEW `openhands.server.auth.gitlab_refresher` module) that runs lazily before each upstream GitLab API call: if the stored access token is within 7 days of its TTL, attempt a refresh; if the refresh fails, leave the access token in place and let the upstream call surface a 401 (existing behavior).
+- This is a SMALLER scope than Fix C for GitHub. GitHub OAuth Apps don't return refresh tokens in the access_token response by default; GitHub Apps (a different product) do. For our GitHub flow, the "refresh token" is a PocketHands-MINTED token (see §1.3), NOT a GitHub-issued one. For GitLab, we use GitLab's own refresh-token grant.
 
-Walk these in order. Mark each with one of ✅ Pass / ⚠️ Warning /
-❌ Fail and capture a screenshot. The route paths come from
-`pockethands/lib/app.dart`.
+### 1.5 — Persisted state store (Fix D)
 
-1. **Onboarding wizard** (`/onboarding`)
-   - Step 1: Welcome — `WelcomeStep` — verify copy renders, button advances.
-   - Step 2: Server URL — `ServerUrlStep` — default value, validation
-     on bad URL, "Test connection" path.
-   - Step 3: GitHub sign-in — `GithubSignInStep` — **do the real OAuth**
-     with Joseph's credentials. Verify success returns the user to the
-     wizard with their GitHub avatar/username visible.
-   - Step 4: Default model — `DefaultModelStep` — list renders, pick
-     succeeds, "Finish" lands on Home.
-   - First-sign-in banner — `FirstSignInBanner` — appears after step 4
-     if applicable.
-
-2. **Home** (`/`) — `HomeScreen`
-   - All home tiles render, tap each, confirm navigation.
-   - App-bar actions + overflow menu (settings entry-points).
-   - Pull-to-refresh / scroll behaviour.
-
-3. **Project list** (`/projects` or whatever `ProjectListScreen.routePath` is)
-   - User's GitHub repos load. **Confirm `joseph-lewis/OpenHandApp` appears.**
-   - Search/filter (if present).
-   - Tap a repo → detail loads.
-
-4. **Project detail** (`/projects/detail?repo=joseph-lewis/OpenHandApp`)
-   - Repo metadata renders.
-   - "Start a conversation" / new-chat affordance works.
-   - Existing app-conversations (if any) list correctly.
-
-5. **New chat** (`/new-chat?repo=joseph-lewis/OpenHandApp`)
-   - Prompt text field accepts input.
-   - Send goes to chat screen with a conversation id.
-
-6. **Chat screen** (`/conversations/:id`)
-   - Smoke-prompt round-trip (§2.3 prompt).
-   - Message bubble layout (user vs agent), status pill, event stream,
-     auto-scroll, mic button (don't grant mic perms — just verify the
-     button is present + tappable).
-   - File-upload affordance present + opens picker (cancel the picker,
-     don't actually upload).
-   - Overflow menu → "View rules" routes to RulesProjectScreen.
-
-7. **Active runs** (`ActiveRunsScreen.routePath`)
-   - List renders even when empty (empty state).
-   - Tap an active run (if any) → it routes correctly.
-
-8. **Settings hub** (entry-points from HomeScreen overflow menu OR a
-   "Settings" tile — verify either path)
-   - Sub-screens (each via §4.9–§4.16 below).
-
-9. **Settings → LLM Profiles** (`/settings/profiles`)
-   - List renders, select-default works (do NOT change the default —
-     just verify the radio/check responds visually then back out).
-
-10. **Settings → System Prompt** (`/settings/system-prompt`)
-    - Text loads from server, editor is scrollable, "Save" button
-      reachable but **do not press save** — back out instead.
-
-11. **Settings → Rules — Global** (`/settings/rules`)
-    - List of global rules renders.
-    - Open one rule → renders.
-    - Back to list.
-
-12. **Settings → Rules — Project (read-only)** (reached from chat overflow)
-    - Project-scoped rules render for the conversation.
-
-13. **Settings → MCP — Global** (`/settings/mcp`)
-    - Per-user MCP servers list renders, "Add server" sheet opens then
-      closes without saving.
-
-14. **Settings → MCP Catalog** (`/settings/mcp-catalog`)
-    - Server-managed fleet renders. "Reload catalog" button visible
-      but **do not press** (it's idempotent but generates server log
-      noise; recommend only if no recent reload showing).
-
-15. **Settings → Server / Appearance** (`/settings/server`)
-    - Theme toggle (System / Light / Dark) — flip Light, screenshot,
-      flip back to original.
-    - Base URL row visible.
-    - About info visible.
-
-16. **Settings → Agent Config Sync** (`/settings/agent-config-sync`)
-    - Screen renders + the "Import" button is visible. Tap the button
-      and let the import run — it's read-only on disk; just verifies
-      the endpoint returns 200. Screenshot success state.
-
-17. **Settings → Knowledge Health** (`/settings/knowledge-health`)
-    - Obsidian + MemPalace reachability + freshness tiles render.
-    - Stale states show their warning copy. Screenshot whatever state
-      it's in today.
-
-18. **Share Intake** (`ShareIntakeScreen.routePath`)
-    - Not exercisable from inside the app (only from a SEND intent on
-      the OS). Document as "not exercised in this pass" — do NOT try
-      to mock a SEND intent.
+- **Storage:** `~/.openhands/oauth_state/` directory, mode `0700`, owner `claude:claude`. One file per state: `<state_token>.json`, mode `0600`. Schema:
+  ```json
+  {"redirect": "oh://auth/callback", "expires_at": 1779999999, "created_at": 1779998199}
+  ```
+- **Reads/writes:** atomic via `tempfile.NamedTemporaryFile` + `os.replace`. No file-locking required (UUIDs collide ~never; race between concurrent reads of the same state is irrelevant because we `pop` — see below).
+- **Pop semantics:** the callback reads + `os.unlink` in one operation (rename to `/tmp/.oauth_state_consumed-<pid>-<uuid>` first to ensure exactly-once even under concurrent callback hits with the same state — second hit gets `FileNotFoundError` and is treated as "invalid or expired state" → friendly retry page). Acceptable to skip the rename if Ralph determines the OS guarantees atomic-unlink-or-fail (Linux `unlink(2)` does).
+- **GC:** lazy on each `/auth/github/login` (the existing `_gc_states()` pattern); iterates the directory, `os.stat`s each file, deletes any whose `expires_at < now`. Wraps in `try/except` so a corrupt JSON or perms problem doesn't kill the login flow.
+- **In-memory cache:** an LRU dict (size 256) on top of the file store, write-through. Optimizes the same-process hot path (a user's login → callback within seconds) without changing correctness — the LRU is invalidated on `pop` so the file remains the source of truth.
 
 ---
 
-## §5 — Element-level checklist per screen
+## §2 — Hard isolation invariants (don't break these)
 
-For each screen above:
-
-1. **Snapshot before**: `getScreenDescription()` + `takeScreenshot`.
-2. **Enumerate every interactive widget** the description returns.
-3. **Tap each** in turn. After each tap:
-   - Re-snapshot.
-   - If a route changed → screenshot the new route, finish testing
-     there, then `pressBack()` to return.
-   - If a dialog/sheet opened → screenshot the dialog, dismiss it
-     without confirming any destructive action.
-   - If nothing happened → flag as a "dead button" in the report.
-4. **Form fields**:
-   - Empty submit (verify validation error renders or button is
-     disabled).
-   - One valid input (verify it accepts).
-   - Discard / back out — do NOT actually save.
-5. **Scrolling**:
-   - Scroll the primary scrollable to the bottom — does it overflow?
-     does the FAB occlude content? does the bottom inset respect the
-     safe area?
-6. **Theme**:
-   - Verify each screen looks good in both Light and Dark (use
-     §4.15 to flip once, re-walk a sample of screens — Home, Project
-     list, Chat, one Settings screen — in the other theme, then flip
-     back).
+1. **Per-user refresh tokens stay per-user.** `~/.openhands/users/github:42229769/refresh_tokens.json` MUST never be read or written under any other user's request. Test T-OH-S6 exercises this with two simulated users.
+2. **State store directory is not user-namespaced** (it's at `~/.openhands/oauth_state/`) because the state token itself is the lookup key and isn't bound to a user_id until AFTER the callback resolves. This is acceptable — the state token is high-entropy (csprng 32 bytes) and the file content reveals only the `redirect` URL (which the user picked themselves) and an expiry timestamp. Test T-OH-S8 confirms no PII leaks here.
+3. **No new env-required secrets.** All four fixes reuse `OPENHANDS_JWT_SECRET` (HMAC for refresh tokens) and the existing `GITHUB_OAUTH_*` vars. Adding a new secret would expand the deploy surface — explicitly disallowed.
+4. **No new endpoints under `/api/v1/`** except `/api/v1/auth/logout` (which fits the existing `/api/v1/auth/...` namespace; see GitLab PRD §1.2). All new public-facing OAuth endpoints stay at the app root under `/auth/github/` for symmetry with the existing endpoints.
+5. **The `oh://auth/callback` deep-link contract is backwards-compatible.** Old app builds (no refresh-token support) read `?token=<jwt>` and ignore `?refresh=<rt>`. New app builds read both. The Flutter team does NOT need to coordinate a synchronized release.
+6. **Friendly HTML error page MUST work in the in-app Chrome Custom Tab.** No JavaScript dependencies, no external CSS/font requests (so first paint is instant even on a slow link), no iframes. Tested manually on emulator + listed in §5 acceptance.
 
 ---
 
-## §6 — Allowed source edits ("mobile-polish only")
+## §3 — Implementation tasks (Ralph order-of-operations)
 
-You MAY edit Flutter source files when ALL of these are true:
+> **Convention:** task IDs use `T-OH-S<N>` (Server) or `T-OH-F<N>` (Flutter). Numbered in the order Ralph should ship them — each task is independently mergeable and leaves the system in a working state. Sentinel-review every server task on `thorough`; Flutter tasks on `quick` unless they touch auth-state code.
 
-- The change is a layout / visual fix (overflow, clipping, missing
-  safe-area inset, dead button needing a no-op handler removed,
-  missing `Key()` you need for testing, missing semantic label,
-  contrast tweak, padding fix, broken `Hero`, etc.).
-- The change is local to a single screen (no shared widget refactor,
-  no provider rewiring, no API change).
-- The change has zero risk of regressing logic (UI-only).
-- The change does NOT touch server-side files (per AGENTS.md hard rule 1).
-- The change passes `flutter analyze` and `flutter test` cleanly.
+### T-OH-S1 — Reconnaissance (~10 min, no code)
 
-If a fix would violate any of the above → **report only**, don't fix.
+- Read the live `/app/openhands/server/auth/github_oauth_user_auth.py` on WSL (via `docker exec`). Confirm the line numbers / function bodies match `.pockethands-patches/v0/openhands/server/auth/github_oauth_user_auth.py` on Mac. **If they differ:** the Mac patch is stale → Ralph copies WSL → Mac, commits, and uses the WSL version as the base. The OAuth patch was last touched by a hot-fix on 2026-05-26 (see `HUMAN_ACTIONS_PENDING.md`); double-check the include is there.
+- Read upstream OpenHands' `openhands/integrations/utils.py` to confirm `provider_tokens.json` schema is unchanged since the GitLab PRD (Fix C extends the per-user dir with `refresh_tokens.json`, NOT `provider_tokens.json`; verify there's no naming collision).
+- `grep -r "JwtStore\|access_token\|secure_storage" pockethands/lib/features/auth/` to find the Flutter side of the JWT plumbing (for Fix C wiring later).
+- Write findings to `.ralph/notes/T-OH-S1-recon.md`.
 
-When you do edit, commit each fix as its own commit with message:
+### T-OH-S2 — Test scaffolding (~20 min)
 
-```
-ui(mobile-polish): <screen-name> — <one-line description>
+- Create `.pockethands-patches/v0/tests/oauth_hardening/__init__.py`, `conftest.py`, and a `README.md` that documents how to run the suite locally (`pytest -xvs tests/oauth_hardening/` inside the container).
+- `conftest.py` fixtures:
+  - `monkeypatch_env(monkeypatch, **kwargs)` — sets the OAuth env vars to known-good test values.
+  - `state_store_dir(tmp_path)` — points the file-backed state store at a temp dir (env var `OPENHANDS_OAUTH_STATE_DIR`, default `~/.openhands/oauth_state/`).
+  - `mock_github_token_endpoint(httpx_mock)` — canned successful + failing responses.
+  - `mock_github_user_endpoint(httpx_mock)` — same.
+  - `frozen_time(monkeypatch)` — pins `time.time()` so TTL tests are deterministic.
+- A single dummy test that asserts `True is True` — confirms the import path resolves inside the container.
 
-Found during E2E QA sweep (docs/POCKETHANDS_E2E_QA_SWEEP_MAC.md).
-```
+### T-OH-S3 — Fix A: configurable state TTL (~30 min, ~80 LOC)
+
+- New module `openhands/server/auth/oauth_config.py` — exposes `state_ttl_seconds() -> int` reading `OPENHANDS_OAUTH_STATE_TTL_SECONDS`. Validation: int parse; clamp to [60, 7200]; on parse error or out-of-range → log a `WARNING` and return 1800.
+- Patch `github_oauth_user_auth.py::STATE_TTL_SECONDS` to call `oauth_config.state_ttl_seconds()` lazily (NOT at module-import time — env can change at restart). Specifically, in `github_login()` line 142, replace `time.time() + STATE_TTL_SECONDS` with `time.time() + oauth_config.state_ttl_seconds()`.
+- Patch `state_cookie.py::DEFAULT_TTL_SECONDS` to similarly delegate (line 55).
+- Tests in `tests/oauth_hardening/test_state_ttl.py`:
+  - `test_default_ttl_is_1800()` — no env var → 1800.
+  - `test_env_override()` — `OPENHANDS_OAUTH_STATE_TTL_SECONDS=300` → 300.
+  - `test_clamp_low()` → 60.
+  - `test_clamp_high()` → 7200.
+  - `test_invalid_falls_back_to_default()` — `OPENHANDS_OAUTH_STATE_TTL_SECONDS=banana` → 1800 + WARNING logged.
+  - `test_github_login_uses_configured_ttl()` — start a login at `t=0`, advance frozen time to `t=1799`, callback should succeed; advance to `t=1801`, callback should hit the expired-state path.
+- **Acceptance:** all 6 tests green; existing tests in `tests/gitlab_oauth/test_state_cookie.py` still green (Fix A is BC).
+- **Commit:** `oauth-hardening: T-OH-S3 — configurable state TTL (default 30 min)`
+
+### T-OH-S4 — Fix D: file-backed state store (~90 min, ~200 LOC)
+
+- New module `openhands/server/auth/oauth_state_store.py` — exposes `put(state, redirect, expires_at)`, `pop(state) -> tuple[str, float] | None`, `gc() -> int`. File-per-state under `OPENHANDS_OAUTH_STATE_DIR` (default `~/.openhands/oauth_state/`). LRU cache size 256 on top, write-through.
+- Patch `github_oauth_user_auth.py::_state_store` and `_gc_states()` to delegate to `oauth_state_store`.
+- Tests in `tests/oauth_hardening/test_state_store.py`:
+  - `test_put_pop_roundtrip()`
+  - `test_pop_missing_returns_none()`
+  - `test_pop_is_destructive()` — `pop` twice = second returns None.
+  - `test_gc_removes_expired()`
+  - `test_gc_skips_corrupt_files()` — write a `.json` with garbage; GC should log + skip, not crash.
+  - `test_persists_across_process_restart()` — put, simulate restart by re-instantiating the module, pop should succeed.
+  - `test_directory_is_0700()`
+  - `test_file_is_0600()`
+  - `test_concurrent_pop_race()` — two threads pop same state, exactly one wins, other gets None.
+  - `test_lru_cache_invalidated_on_pop()`
+- **Acceptance:** all 10 tests green; manual smoke test on WSL — start a login, `systemctl restart openhands-app`, complete callback within new TTL window, should succeed.
+- **Commit:** `oauth-hardening: T-OH-S4 — file-backed state store survives restarts`
+
+### T-OH-S5 — Fix B: friendly retry surface (~120 min, ~250 LOC)
+
+- New template `openhands/server/auth/templates/oauth_error.html`. Use `fastapi.templating.Jinja2Templates` (already a transitive dep via Starlette). Inline SVG logo (extract from `pockethands/assets/icon/icon.png` → convert to SVG → paste inline, or use a placeholder text logo "PocketHands" if SVG conversion is non-trivial — Ralph picks).
+- Patch `github_oauth_user_auth.py::github_callback()` to wrap the entire body in a `try/except` that catches `HTTPException(400)` AND `HTTPException(502)` (token-exchange and `/user` failures) and renders the template instead of raising. The template gets passed `{"error_summary": "...", "redirect": "...", "can_retry": True/False}`.
+- New endpoint `/auth/github/restart` (POST) — reads `redirect` from form data, runs `_validate_redirect`, 302s to `/auth/github/login?redirect=<urlencoded>`. If `_validate_redirect` raises → render the same template with `can_retry=False` and an "ask the app to retry" message.
+- Tests in `tests/oauth_hardening/test_friendly_retry.py`:
+  - `test_callback_with_expired_state_renders_html()` — `Content-Type: text/html`, contains "Try again", contains the original redirect URL.
+  - `test_callback_with_missing_state_renders_html()`
+  - `test_callback_with_invalid_state_renders_html()`
+  - `test_callback_with_github_token_exchange_failure_renders_html()`
+  - `test_callback_with_user_not_allowlisted_renders_html()` — preserves today's allow-list rejection but in HTML wrapper.
+  - `test_restart_validates_redirect()` — bad redirect scheme → friendly error page WITHOUT retry.
+  - `test_restart_good_redirect_302s_to_login()` — valid → 302 to `/auth/github/login?redirect=<roundtripped>`.
+  - `test_no_javascript_in_template()` — `<script>` tag count == 0.
+  - `test_no_external_requests_in_template()` — no `http://` or `https://` URLs in the rendered HTML except for the form action.
+  - `test_template_passes_csp_no_inline_handlers()` — no `onclick=` etc.
+- **Acceptance:** all 10 tests green; manual smoke on WSL — force a state to expire, navigate to callback, see the friendly page, click retry, complete login successfully.
+- **Commit:** `oauth-hardening: T-OH-S5 — friendly retry page on OAuth error`
+
+### T-OH-S6 — Fix C part 1: refresh-token issuance + storage (~150 min, ~300 LOC)
+
+- New module `openhands/server/auth/refresh_tokens.py`:
+  - `mint(user_id: str, user_agent: str, ip: str) -> tuple[str, dict]` — generates a `jti` (uuid4), computes `<jti>.<hmac>`, persists to `~/.openhands/users/<user_id>/refresh_tokens.json`, returns the wire token + the stored entry.
+  - `verify(wire_token: str) -> tuple[str, dict] | None` — splits on `.`, recomputes HMAC, compares constant-time. Returns `(user_id, entry)` if valid + not expired + not revoked, else `None`. Note: verify needs the user_id; we encode it OUT-OF-BAND in the wire token by prefixing `<user_id_b64>.<jti>.<hmac>`. Document this choice; it's a deliberate trade-off so the server can look up the right file.
+  - `rotate(old_wire_token: str, user_agent: str, ip: str) -> tuple[str, dict] | None` — atomic: verify + remove old + mint new + persist, all under a single open of the user's file.
+  - `revoke_all(user_id: str) -> int` — empties the user's file. Returns the number of tokens revoked.
+- Patch `github_oauth_user_auth.py::github_callback()` to mint a refresh token alongside the JWT and append `&refresh=<rt>` to the redirect URL.
+- Tests in `tests/oauth_hardening/test_refresh_tokens.py`:
+  - `test_mint_and_verify_roundtrip()`
+  - `test_verify_rejects_tampered_hmac()`
+  - `test_verify_rejects_expired()`
+  - `test_verify_rejects_unknown_jti()` — known user_id, but jti not in their file.
+  - `test_rotate_invalidates_old_token()`
+  - `test_rotate_atomic_on_failure()` — simulate a disk-write failure mid-rotate; old token MUST still verify.
+  - `test_revoke_all_empties_file()`
+  - `test_per_user_isolation()` — user A's refresh token MUST NOT verify under user B's namespace.
+  - `test_callback_returns_refresh_in_redirect()` — happy-path login → redirect URL contains both `token=` and `refresh=`.
+  - `test_user_agent_and_ip_recorded()`
+- **Acceptance:** all 10 tests green.
+- **Commit:** `oauth-hardening: T-OH-S6 — refresh-token issuance + storage`
+
+### T-OH-S7 — Fix C part 2: refresh + logout endpoints (~60 min, ~120 LOC)
+
+- New routes in `github_oauth_user_auth.py::auth_router`:
+  - `POST /auth/github/refresh` — body `{"refresh_token": "<rt>"}`. Verifies, rotates, returns `{"access_token": "<jwt>", "refresh_token": "<new_rt>", "expires_in": 2592000}`. Failure → `401 {"error": "invalid_refresh_token"}`.
+  - `POST /api/v1/auth/logout` — requires Bearer JWT (use the existing dependency that the GitLab PRD added: `get_authenticated_user_id`). Calls `refresh_tokens.revoke_all(user_id)`. Returns 204.
+- Tests in `tests/oauth_hardening/test_refresh_endpoint.py`:
+  - `test_refresh_happy_path()`
+  - `test_refresh_invalid_token_returns_401()`
+  - `test_refresh_rotates_token()` — old token returns 401 after rotation.
+  - `test_refresh_returns_new_jwt_with_correct_sub()`
+  - `test_refresh_anonymous_no_jwt_required()` — no Bearer header needed.
+  - `test_logout_requires_jwt()`
+  - `test_logout_revokes_all_user_tokens()` — mint 3 RTs, logout, all 3 should now 401 on refresh.
+  - `test_logout_other_users_unaffected()` — per-user-isolation.
+- **Acceptance:** all 8 tests green.
+- **Commit:** `oauth-hardening: T-OH-S7 — /auth/github/refresh + /api/v1/auth/logout`
+
+### T-OH-S8 — Fix C part 3 (parallel): GitLab refresh-token plumbing (~75 min, ~150 LOC)
+
+- New module `openhands/server/auth/gitlab_refresher.py` — `maybe_refresh(user_id: str) -> bool`. Reads `provider_tokens.json[user_id].gitlab`; if `expires_at - now < 7 days` AND `refresh_token` is present, POST to `https://gitlab.com/oauth/token` with grant `refresh_token`; on success, atomically update `provider_tokens.json`. On failure, leave provider_tokens unchanged + log + return `False`.
+- Patch `linked_providers.py::list_providers()` (or whatever the existing route is — Ralph greps in T-OH-S1) to call `maybe_refresh()` before reading the GitLab token for the listing response. This means the user opening the Linked Providers screen lazily refreshes any nearly-expired GitLab token.
+- Tests in `tests/oauth_hardening/test_gitlab_refresher.py`:
+  - `test_no_refresh_when_token_fresh()`
+  - `test_refresh_when_token_near_expiry()`
+  - `test_refresh_failure_leaves_old_token_in_place()`
+  - `test_refresh_no_refresh_token_in_file_is_noop()`
+  - `test_provider_tokens_atomic_write()` — simulated mid-write crash leaves the OLD valid token.
+- **Acceptance:** all 5 tests green; existing GitLab tests in `tests/gitlab_oauth/` still green.
+- **Commit:** `oauth-hardening: T-OH-S8 — GitLab refresh-token background refresher`
+
+### T-OH-F1 — Flutter: read refresh token from callback (~30 min, ~40 LOC)
+
+- Patch the Flutter deep-link handler (`pockethands/lib/features/auth/deep_link_handler.dart` or similar — Ralph confirms via T-OH-S1 grep) to parse `?refresh=<rt>` from the `oh://auth/callback?...` URL alongside the existing `?token=<jwt>`. Store the refresh token in the same secure storage that holds the JWT.
+- Tests in `pockethands/test/features/auth/deep_link_handler_test.dart`:
+  - `test_parses_token_and_refresh_from_callback()`
+  - `test_handles_missing_refresh_gracefully()` — old-server compatibility.
+  - `test_refresh_token_stored_in_secure_storage()`
+- **Acceptance:** `flutter test test/features/auth/` green.
+- **Commit:** `oauth-hardening: T-OH-F1 — Flutter parses refresh token from deep-link callback`
+
+### T-OH-F2 — Flutter: background refresh timer (~60 min, ~120 LOC)
+
+- New service `pockethands/lib/features/auth/refresh_service.dart`. On app launch, schedule `Timer.periodic(Duration(hours: 6), _maybeRefresh)`. `_maybeRefresh` decodes the JWT, checks `exp - now < 7 days`; if so, POST to `/auth/github/refresh` with the stored refresh token. On 200, replace both tokens atomically in secure storage. On 401, clear both tokens and emit an "auth expired" stream event that the app's existing auth-state listener consumes (forcing the user to the login screen).
+- Wire `refresh_service.dart` into `pockethands/lib/main.dart` (start it after the JWT is loaded but before the first authenticated network call). MUST NOT block app startup.
+- Tests in `pockethands/test/features/auth/refresh_service_test.dart`:
+  - `test_no_refresh_when_jwt_fresh()`
+  - `test_refreshes_when_jwt_near_expiry()`
+  - `test_replaces_tokens_atomically()`
+  - `test_clears_tokens_on_401()`
+  - `test_emits_auth_expired_event_on_401()`
+  - `test_does_not_block_app_startup()` — simulate slow /refresh; app UI must paint within 500ms.
+- **Acceptance:** `flutter test test/features/auth/refresh_service_test.dart` green; manual smoke on emulator — set device clock forward 25 days; relaunch app; observe network log shows `/auth/github/refresh` fires; JWT in secure storage replaced.
+- **Commit:** `oauth-hardening: T-OH-F2 — Flutter background JWT refresh service`
+
+### T-OH-F3 — Flutter: logout calls server (~20 min, ~30 LOC)
+
+- Existing logout button (if it exists — Ralph greps) gains a call to `POST /api/v1/auth/logout` BEFORE clearing local storage. Best-effort: if the network call fails, still clear local storage (the user wanted to log out; server-side revocation is a defense-in-depth bonus).
+- Tests:
+  - `test_logout_calls_server_then_clears_local()`
+  - `test_logout_clears_local_even_if_server_fails()`
+- **Commit:** `oauth-hardening: T-OH-F3 — Flutter logout revokes server-side refresh tokens`
+
+### T-OH-S9 — Deploy + smoke-test on WSL (~30 min, no code)
+
+- Rebuild the OpenHands Docker image with the new patches: `cd /home/claude/openhands-build/current && ./build.sh <new-tag>` (or the existing script — Ralph reads). Tag it `pockethands-openhands:<sha>-patches-v19-oauth-hardening`.
+- Update `~/openhands-app.env`: `POCKETHANDS_IMAGE=<new-tag>`. Optionally set `OPENHANDS_OAUTH_STATE_TTL_SECONDS=1800` (it's the new default, but being explicit in env makes the runbook self-documenting).
+- `systemctl --user restart openhands-app`.
+- Smoke tests (curl + manual):
+  - `curl https://oh.jeltechsolutions.com/auth/github/login?redirect=oh://auth/callback -i` → 302 with `Location: https://github.com/login/oauth/authorize?...`
+  - Force a state expiry: `curl 'https://oh.jeltechsolutions.com/auth/github/callback?code=fake&state=bogus' -i` → 200 with `Content-Type: text/html` and "Try again" in body.
+  - Restart smoke: start a login, `systemctl restart`, callback within new TTL → should still succeed (the state file survives).
+  - Refresh smoke: complete a full login on the emulator, decode the JWT, confirm both `token` AND `refresh` came back in the redirect URL.
+- **Acceptance:** all smoke tests pass. Commit a brief deploy note to `docs/HUMAN_ACTIONS_PENDING.md` ONLY if anything human needs to be done (probably nothing).
+- **Commit:** `oauth-hardening: T-OH-S9 — deploy v19 + smoke pass`
 
 ---
 
-## §7 — Final report
+## §4 — Test plan summary
 
-Write `docs/test-reports/<YYYY-MM-DD>-pockethands-e2e-mac-report.md`
-following the structure in the user's `e2e-testing` rule (Summary,
-Critical 🔴, Warnings 🟡, Info 🔵, Screens Tested table,
-Recommendations). Save all screenshots into
-`docs/test-reports/screenshots/` next to the report, naming them
-`<YYYY-MM-DD>-<screen>-<n>.png`. Reference them via relative paths in
-the report.
+| Layer | Suite | Count | Where |
+|---|---|---|---|
+| Server | `tests/oauth_hardening/test_state_ttl.py` | 6 | T-OH-S3 |
+| Server | `tests/oauth_hardening/test_state_store.py` | 10 | T-OH-S4 |
+| Server | `tests/oauth_hardening/test_friendly_retry.py` | 10 | T-OH-S5 |
+| Server | `tests/oauth_hardening/test_refresh_tokens.py` | 10 | T-OH-S6 |
+| Server | `tests/oauth_hardening/test_refresh_endpoint.py` | 8 | T-OH-S7 |
+| Server | `tests/oauth_hardening/test_gitlab_refresher.py` | 5 | T-OH-S8 |
+| Flutter | `test/features/auth/deep_link_handler_test.dart` | 3 | T-OH-F1 |
+| Flutter | `test/features/auth/refresh_service_test.dart` | 6 | T-OH-F2 |
+| Flutter | `test/features/auth/logout_test.dart` | 2 | T-OH-F3 |
+| **Total** | | **60** | |
 
-**Build the report incrementally** — append findings + screenshots as
-you go; do not wait until the end.
-
----
-
-## §8 — Tracker (success criteria)
-
-This PRD is "done" when:
-
-- [ ] Preconditions (§2.1) all ✓ at start — emulator booted, flutter
-      debug running, Marionette MCP attached.
-- [ ] OAuth sign-in with `joseph.evan.lewis@gmail.com` succeeds; the
-      app shows Joseph's GitHub avatar / username on Home.
-- [ ] All 18 screens in §4 visited; each has a screenshot saved.
-- [ ] Every interactive element on each screen has been tapped (or
-      explicitly skipped with a logged reason).
-- [ ] Smoke conversation (§2.3) sends + receives at least one reply.
-- [ ] `joseph-lewis/OpenHandApp` appears in the project list.
-- [ ] MCP Catalog / Global / Knowledge Health screens render without
-      error.
-- [ ] Theme toggle (Light ↔ Dark) exercised on at least 4 screens.
-- [ ] All mobile-polish edits (§6) committed individually with the
-      required commit-message prefix.
-- [ ] Final report at
-      `docs/test-reports/<DATE>-pockethands-e2e-mac-report.md`
-      with embedded screenshots is committed.
-- [ ] One Obsidian AI-Capture written at
-      `Inbox/AI-Captures/openhandapp-e2e-mac-<DATE>.md` summarising
-      the pass (title, total findings, critical bugs, polish fixes
-      applied, follow-ups).
-- [ ] Sentinel review of the final diff returns terminal with
-      `silentSuccess: true` OR all findings either dismissed (with a
-      written `reason`) or addressed.
+All existing tests in `tests/gitlab_oauth/` and any existing tests touching the OAuth flow MUST still pass. CI greenness gates the merge of each task — Ralph does NOT advance to the next task until the previous task's tests green.
 
 ---
 
-## §9 — Notes for the runner
+## §5 — Acceptance / sign-off
 
-- The emulator's target AVD is `Medium_Phone_API_34` — mid-size phone
-  form factor matching the WSL PRD's `Medium_Phone_API_35`. Do NOT
-  resize.
-- Marionette tap timing: no artificial sleeps. The `wait` only when
-  a real navigation is in flight (use `getScreenDescription` until
-  the expected key appears, max 5 attempts, then bail).
-- If a screen depends on the OpenHands server being healthy and the
-  server is unhealthy: capture diagnostics into the iter's evidence
-  dir, skip that screen, continue. Do NOT attempt to fix the server.
-- If the chat screen's mic button asks for permission: deny it, just
-  verify the button is reachable.
-- All evidence (screenshots, screen descriptions, transcripts) goes
-  under `.ralph/iterations/<iter-id>/e2e-evidence/`. The final
-  human-facing report lives at `docs/test-reports/...`.
-- This PRD does NOT install anything via brew, pip, npm, or flutter
-  pub. Everything it needs is already on disk. If something IS
-  missing, raise a `RALPH_QUESTION` rather than fixing the
-  environment yourself.
+Ralph signals "done" when ALL of the following are true:
+
+1. All 60 tests (§4) green in CI inside the container.
+2. The §3 T-OH-S9 smoke tests all pass on the live WSL host.
+3. `docker exec openhands-app curl -sI 'https://oh.jeltechsolutions.com/auth/github/callback?code=x&state=y'` returns `200 text/html` (NOT `400 application/json`).
+4. The PocketHands Flutter app on emulator-5554 can complete a full GitHub OAuth login flow with the 30-min TTL, AND the `?refresh=<rt>` query param appears in the network log of the deep-link receiver.
+5. Sentinel passes on every task commit (mode: `thorough` for server tasks, `quick` for Flutter unless touching `refresh_service.dart`).
+6. The `.ralph/state.json` for the parent E2E PRD (`POCKETHANDS_E2E_QA_SWEEP_MAC.md`) is unchanged — that PRD is parked, will auto-resume after this one ships, and its T2.d task will then exercise the hardened flow.
 
 ---
 
-## §10 — Question severity guidance (Mac oracle)
+## §6 — Operator unblock (post-Ralph)
 
-The Mac Ralph runs an oracle that can answer many questions
-autonomously. To get the most out of it:
+After Ralph signals "done":
 
-- **`oracle_can_answer`** (preferred default) — use this for
-  decisions that an LLM can reason about: "should I skip screen X
-  because it depends on Y", "this button looks ambiguous, is it
-  intentional", "the AVD didn't list as boot-completed within 120s,
-  should I extend the timeout or assume failure", "the OAuth Custom
-  Tab opened OUTSIDE the emulator window, should I use Playwright
-  instead of Marionette". The oracle will answer + you proceed.
-- **`user_blocking`** — reserve for genuinely human-only chains:
-  missing credential file at §2.2, emulator hardware-accel failure
-  that needs `flutter doctor`-level intervention, OAuth flow asks
-  for a 2FA code that the human has to provide.
+1. **Nothing — Ralph already deployed it.** §3 T-OH-S9 includes the rebuild + restart + smoke. Joseph only needs to verify the next emulator OAuth attempt (which will happen automatically when the E2E PRD resumes).
+2. **If something breaks:** rollback is `cd ~/openhands-app && sed -i 's/v19-oauth-hardening/v18-oauth-fix/' openhands-app.env && systemctl --user restart openhands-app`. v18 is the last known-good image (from the 2026-05-26 OAuth fix).
 
-When in doubt → use `oracle_can_answer`. Joseph would rather have the
-oracle take a reasonable best-guess + a screenshot of the outcome
-than have the loop halt waiting for him.
+---
+
+## §7 — Risks & mitigations
+
+| Risk | Likelihood | Mitigation |
+|---|---|---|
+| Friendly HTML page breaks in Chrome Custom Tab | Low | Test T-OH-S5 `test_no_javascript_in_template` + manual smoke in §3 T-OH-S9 + the page is plain HTML + inline SVG, no exotic features. |
+| Refresh-token rotation race causes double-revocation | Low | Atomic file writes via `tempfile + os.replace`; test T-OH-S6 `test_rotate_atomic_on_failure` simulates the failure mode. |
+| Disk-backed state store fills up if GC fails | Low | GC runs on every `/auth/github/login`; even unattended, each entry is <500 bytes; 100k stale entries = 50 MB. Monitor via existing host-diagnostics `df_h`. |
+| OPENHANDS_OAUTH_STATE_TTL_SECONDS misconfigured (e.g. set to 0) | Low | Clamped to [60, 7200] in `oauth_config.py`; test T-OH-S3 covers. |
+| Refresh-token leak from disk = forever-access | Medium | HMAC over jti means file content alone is not enough — need OPENHANDS_JWT_SECRET too. `revoke_all` via logout endpoint exists. Future: add a "revoke all" admin endpoint (out of scope here). |
+| Flutter background refresh hammers /refresh on flaky network | Low | Timer fires every 6h not every minute; on 401 the app gives up and prompts re-login (it does NOT loop). |
+| GitLab refresh fails silently and user wonders why repos disappeared | Medium | T-OH-S8 logs the failure at WARNING level; the GitLab call that fails downstream surfaces 401 to the Flutter app which can show a "re-link GitLab" toast (existing UX). |
+
+---
+
+## §8 — References
+
+- `~/.cursor/skills/ralph/prompts/loop_body.md` §13 — scope-fence override mechanism (this PRD ITSELF is what the prior E2E run would have needed an override for; documenting that path here means Ralph won't hit it again).
+- `docs/POCKETHANDS_GITLAB_OAUTH_PLAN.md` §2.4 — the existing state-cookie HMAC pattern Fix A also tweaks.
+- `docs/POCKETHANDS_E2E_QA_SWEEP_MAC.md` — the parent PRD this one unblocks.
+- `.ralph/questions/answered/Q-20260526T092824Z-iter15-T2d-github-device-verification.md` — the human-resolution note that motivated this PRD.
+- WSL live source: `/app/openhands/server/auth/github_oauth_user_auth.py` lines 82, 161–166 — the exact lines Fix A and Fix B modify.
+- AGENTS.md rules 1, 2, 3 — patch-overlay flow + secrets + isolation invariants.
+
+---
+
+**Ralph: when you finish this PRD, the E2E PRD (`POCKETHANDS_E2E_QA_SWEEP_MAC.md`) auto-resumes at T2.d. The hardened OAuth flow you just shipped is exactly what it needs to complete that task without a human-only 2FA halt.**
