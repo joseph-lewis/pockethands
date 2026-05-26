@@ -105,6 +105,24 @@ from openhands.server.mcp_opt_ins.router import admin_state_router, opt_ins_rout
 app.include_router(opt_ins_router)
 app.include_router(admin_state_router)
 
+# PocketHands §5.3 — GitHub OAuth login + callback routes (FIX v18 2026-05-26).
+# Mounts /auth/github/login and /auth/github/callback at app root.
+# Activated when OPENHANDS_AUTH_STRATEGY=github_oauth (server_config.py
+# also flips user_auth_class to GitHubOAuthUserAuth). /login 302s to
+# github.com/login/oauth/authorize; /callback exchanges code → token,
+# mints a 30-day JWT, and 302s back to <redirect>?token=<jwt>.
+#
+# IMPORTANT: this include was MISSING from patches/v0/, patches-part2/v0/,
+# and every shipped image v14–v17, despite the patches/v0/openhands/server/
+# auth/github_oauth_user_auth.py file being present (with both route handlers
+# defined on `auth_router`). The runbook §2.3c explicitly called for this
+# include but it was never added. Without it, every request to
+# /auth/github/login fell through to FastAPI's SPA catch-all and returned
+# HTTP 200 with the React app's "404 Not Found" page, breaking sign-in
+# entirely for OPENHANDS_AUTH_STRATEGY=github_oauth deploys.
+from openhands.server.auth.github_oauth_user_auth import auth_router as github_auth_router
+app.include_router(github_auth_router)
+
 # PocketHands Community MCP catalog — user submission + admin review surface
 # (community-catalog PRD §0–§13). `user_router` mounts
 # /api/users/me/mcp-community/submissions{,/{id}} (submit / list / detail /
