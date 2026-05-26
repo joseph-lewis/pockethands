@@ -86,3 +86,13 @@
 - Files changed: .ralph/tracker.md (T2.a.0 → [x]); folded in uncommitted triage state from iter-7/8 resolution (.ralph/guardrails.md, journal.md, loop.lock, queue.json); evidence saved to .ralph/iterations/iter-009/e2e-evidence/{env-prep.md,env-prep-state.png} (untracked dir).
 - Commit: <pending>
 - Notes: Cold-restarted flutter run per guardrail (pkill PID 55615, removed stale URI file with backslash-escaped slashes, nohup pockethands/scripts/run_flutter_debug.sh, polled 30s for URI capture). Sanitized `ws:\/\/…` → `ws://…` before marionette.connect (root cause: bash pattern-substitution bug in run_flutter_debug.sh plain-mode branch — out-of-scope follow-up). marionette.connect succeeded; get_interactive_elements returned 4 widgets matching Welcome screen (PRD §4 screen 1). marionette.take_screenshots didn't expose base64 — used adb screencap fallback for the saved PNG (visually identical evidence). T2.a.0 done in ~2m 12s vs 15-min self-imposed budget. Three runner-side bugs (capture-loss, blind-Enter retry, prose-match exit marker) all caught and fixed between iters 6-8; this is the first successful E2E iter post-fix.
+
+### iter-010 @ 2026-05-26 20:49
+- Task picked: T2.a — Onboarding steps 1-2 (Welcome + ServerUrlStep): each renders correctly, tap Next on each, screenshot both. Save `01-welcome.png` and `02-serverurl.png` to `.ralph/iterations/iter-NNN/e2e-evidence/screenshots/`.
+- Result: success
+- Tests: pass (echo placeholder, exit 0)
+- Lint: pass (echo placeholder, exit 0)
+- Sentinel: pass (verdict=pass, 0 findings, confidence=1.0, runId=h42doi2zzbvvh44m0v0fe1g1, ~1.0s)
+- Files changed: .ralph/tracker.md (T2.a → [x]); evidence saved to .ralph/iterations/iter-010/e2e-evidence/{T2a-evidence.md, screenshots/01-welcome.png, screenshots/02-serverurl.png} (untracked dir per PRD §9).
+- Commit: <pending>
+- Notes: Cold-restarted flutter run per guardrail (pkill PID, rm stale URI, nohup run_flutter_debug.sh, polled 10s for new URI ws://127.0.0.1:63154). Sanitized backslash-escaped URI in-memory before marionette.connect (run_flutter_debug.sh bug is out-of-scope follow-up — same as iter-009). Welcome 4 widgets match welcome_step.dart. ServerUrlStep: Next gated on canAdvanceFromBaseUrl, so tapped "Test connection" first → "Server is reachable." → Next enabled → tap Next advanced to GithubSignInStep ("Sign in with GitHub" headline visible). Both screenshots saved via adb screencap from emulator-5554. App left on step 3 for T2.b. No credentials read or referenced (T2.a is pre-OAuth per PRD §2). No source edits (T2.a is observation-only).
