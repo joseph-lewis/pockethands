@@ -2,8 +2,8 @@
 
 > **Status:** IN PROGRESS (built incrementally per §7). This pass walks the
 > §4 screen tree in batches (oracle Q-20260526T165239Z chunk). This file
-> covers **BATCH 1 (§4 screens 1–4)** and **BATCH 2 (§4 screens 5–7)**;
-> batches 3–4 append below in later iters.
+> covers **BATCH 1 (§4 screens 1–4)**, **BATCH 2 (§4 screens 5–7)**, and
+> **BATCH 3 (§4 screens 8–13)**; batch 4 appends below in a later iter.
 >
 > - **Host:** Mac, AVD `Medium_Phone_API_34` (emulator-5554), Flutter debug + Marionette MCP.
 > - **User:** `joseph-lewis` (GitHub OAuth, established iter-003).
@@ -17,8 +17,8 @@
 | Severity | Count (so far) |
 |----------|----------------|
 | 🔴 Critical | 1 |
-| 🟡 Warning | 3 |
-| 🔵 Info | 2 |
+| 🟡 Warning | 5 |
+| 🔵 Info | 3 |
 
 **Headline:** Home renders and OAuth identity (Joseph's avatar) is intact, but
 the **Project list cannot load repositories** — `/api/v1/git/repositories`
@@ -123,6 +123,57 @@ conversation, "repo appears in list").
   `lib/features/home/home_screen.dart` app-bar actions; iter-007 walk writeup
   `.ralph/iterations/iter-007/e2e-evidence/batch2-walk.md`.
 
+### W4 — System Prompt / Rules-Global / MCP-Global are orphaned routes (no Settings hub)
+- **Screens:** §4.10 System Prompt (`/settings/system-prompt`), §4.11 Rules-Global
+  (`/settings/rules`), §4.13 MCP-Global (`/settings/mcp`).
+- **Observed:** All three routes are registered in `lib/app.dart`
+  (`:188` SystemPromptScreen, `:198` RulesGlobalScreen, `:222` McpGlobalScreen) and
+  fully implemented, but **nothing in the app navigates to them.** A source sweep
+  (`grep` for each screen's `.routeName`/`.routePath` and literal path) finds only
+  the route *definitions* + the screens' own `static const` — **zero `goNamed/go/push`
+  callers.** Each screen's own header comment says it "mounts standalone … so deep
+  links work … until a full Settings drawer lands."
+- **Root cause — no Settings hub (§4.8):** PocketHands has **no unified Settings
+  screen/drawer.** Settings are exposed only as a fixed set of Home app-bar
+  IconButtons (Projects, LLM Profiles, Agent Config Sync, Knowledge Store Health,
+  MCP Catalog — `home_screen.dart` actions). System Prompt, Rules-Global, and
+  MCP-Global were never given a stop-gap entry, so they are unreachable — the same
+  root gap as **W3** (Active Runs).
+- **Misleading copy:** the first-sign-in banner says *"Tap Settings → Global MCPs to
+  opt in"*, but there is **no Settings menu and no path to MCP-Global** in the UI.
+- **Deep-link check:** not reachable via Android deep link either —
+  `AndroidManifest.xml` declares only MAIN/LAUNCHER, a SEND intent, and the `oh://`
+  OAuth-callback scheme; no generic VIEW/app-link filter maps URLs onto GoRouter.
+- **Impact:** §4.10/§4.11/§4.13 cannot be exercised through any supported path on
+  this build; their live element-walk is **skipped-with-logged-reason** (§9/§5).
+  Screen logic is intact; the gap is navigation surface.
+- **§6 eligibility:** **Report-only** — adding entry points / a Settings hub is a
+  navigation/feature addition, beyond the §6 "UI-only, single-screen, zero logic
+  risk" fence. Recommend landing the planned Settings drawer (or stop-gap entries),
+  and fixing the banner's "Settings → Global MCPs" copy.
+- **Evidence:** source grep (no callers), `lib/app.dart:188/198/222`,
+  `lib/features/settings/{system_prompt,rules,mcp}/…` header comments;
+  `.ralph/iterations/iter-008/e2e-evidence/batch3-walk.md`.
+
+### W5 — LLM Profiles "Edit profile" form does not pre-fill the Model field
+- **Screen:** §4.9 LLM Profiles → Edit profile (`/settings/profiles`, row onTap).
+- **Observed:** Opening **Edit** on the existing `opus` profile pre-fills **Name**
+  ("opus") and **Base URL** ("https://ai2.jeltechsolutions.com/v1"), but the
+  **Model field is blank** (`get_interactive_elements`: `llm-profile-edit-model`
+  carries no Text, while `-name` and `-base-url` do). The API Key field is
+  intentionally blank with helper *"A key is already saved. Leave blank to keep it."*
+  — the Model field has **no** equivalent "leave blank to keep" affordance, only an
+  example helper, so a blank Model on edit is inconsistent with the populated siblings.
+- **Impact (not verified by saving):** if the form submits the visible (empty) Model,
+  pressing **Save** on an otherwise-unchanged edit could blank/clear the profile's
+  model id. **Not tested** — saving is forbidden (§2.4 server-state change). Flagged
+  for code review of the Edit form's initial-value binding.
+- **§6 eligibility:** **Report-only** — pre-fill binding is form-state/logic, not a
+  pure layout/visual fix; exceeds the §6 fence. Recommend binding the Model field's
+  initial value from the loaded profile (mirroring Name/Base URL).
+- **Evidence:** `screenshots/2026-05-27-llm-profiles-2-edit.png` (Model field empty),
+  `…-3-new.png` (New form, expected empty); `batch3-walk.md`.
+
 ---
 
 ## 🔵 Info
@@ -141,6 +192,16 @@ conversation, "repo appears in list").
   (the error message changes between filters), and a **"Search your
   repositories"** `TextField` (`TextInputAction.search`). Filter chips behave;
   search could not be meaningfully exercised with zero repos loaded.
+
+### I3 — LLM Profiles renders cleanly and its element walk passes
+- §4.9 LLM Profiles lists three profiles (`opus`/`sonnet`/`haiku`) with model ids,
+  no overflow on the 1080×2400 viewport. Row **onTap** opens an Edit form; row
+  **long-press** opens a "Set as default / Edit / Delete" action sheet (the §4.9
+  select-default affordance); the **Create profile** FAB opens a New form. All
+  affordances respond; backed out of every form/sheet without saving, activating,
+  or deleting (§2.4 honored). One caveat — see **W5** (Edit form Model not pre-filled).
+- **Evidence:** `screenshots/2026-05-27-llm-profiles-1-list.png`,
+  `…-2-edit.png`, `…-3-new.png`, `…-4-actionsheet.png`.
 
 ---
 
@@ -195,6 +256,40 @@ conversation, "repo appears in list").
 
 ---
 
+## Screens Tested (BATCH 3 — §4 screens 8–13)
+
+| # | Screen | Result | Screenshot | Notes |
+|---|--------|--------|------------|-------|
+| 8 | Settings hub (§4.8) | ⚠️ Warning | `2026-05-27-home-01.png` | **No unified Settings hub/drawer.** Settings = Home app-bar IconButtons only (Projects, LLM Profiles, Agent Config Sync, Knowledge Health, MCP Catalog). Subset coverage; root of W4. |
+| 9 | LLM Profiles (§4.9) | ✅ Pass | `2026-05-27-llm-profiles-1-list.png`, `-2-edit.png`, `-3-new.png`, `-4-actionsheet.png` | Reached via Home `tune` icon. List + Edit + New + long-press action sheet all walked; backed out of all without saving (§2.4). Model-prefill caveat = W5. |
+| 10 | System Prompt (§4.10) | ⛔ Skipped (logged) | — | **Orphaned route (W4).** `/settings/system-prompt` registered (`app.dart:188`) but zero UI callers + no deep-link filter. Unreachable; skipped-with-reason (§9/§5). |
+| 11 | Rules — Global (§4.11) | ⛔ Skipped (logged) | — | **Orphaned route (W4).** `/settings/rules` registered (`app.dart:198`), zero callers, no deep-link. Skipped-with-reason. |
+| 12 | Rules — Project (§4.12) | ⛔ Skipped (logged) | — | **Server-blocked (C1).** Route `/conversations/:id/rules` reached only from the chat overflow; chat needs a conversation, blocked by the 422 (no repo). Skipped-with-reason. |
+| 13 | MCP — Global (§4.13) | ⛔ Skipped (logged) | — | **Orphaned route (W4).** `/settings/mcp` registered (`app.dart:222`), zero callers, no deep-link. The banner's "Tap Settings → Global MCPs" has no matching path. Skipped-with-reason. |
+
+### Element walk (§5) — BATCH 3
+- **LLM Profiles (§4.9) — walked:** `llm-profiles-row-opus|sonnet|haiku` (✅ onTap →
+  Edit form; ✅ long-press → Set-as-default/Edit/Delete sheet) · `llm-profiles-fab-create`
+  (✅ → New profile form) · Edit/New forms `llm-profile-edit-{name,model,base-url,api-key,save}`
+  (present; **not submitted** — §2.4). Select-default affordance verified visually,
+  **default not changed**; **nothing activated/edited/deleted**. Finding W5 (Model
+  not pre-filled on Edit).
+- **System Prompt (§4.10) / Rules-Global (§4.11) / MCP-Global (§4.13):** not reachable —
+  orphaned routes (W4), no UI affordance and no Android deep-link. No interactive
+  elements exercisable from any user-facing path; skipped with logged reason (§5).
+- **Rules-Project (§4.12):** not reachable — server-blocked (C1, needs a live
+  conversation). Skipped with logged reason.
+
+> **BATCH 3 outcome:** 1 of 6 screens reachable + fully walked (§4.9 LLM Profiles, ✅);
+> §4.8 documented (no Settings hub); 3 orphaned/deep-link-only (§4.10/§4.11/§4.13 → W4)
+> and 1 server-blocked (§4.12 → C1) skipped-with-reason. New findings: **W4** (orphaned
+> settings routes / missing Settings hub) and **W5** (Edit form Model not pre-filled).
+> §2.4 honored: no server setting saved/changed; no profile activated or deleted; no
+> password read or echoed. Env recovery (OAuth Custom Tab dismissal + one reconnect)
+> documented in `batch3-walk.md`; OAuth was **not** completed.
+
+---
+
 ## Recommendations (running)
 1. **[HUMAN-ONLY] Repair the server-side GitHub integration for `joseph-lewis`**
    on `oh.jeltechsolutions.com` (re-link / refresh this user's GitHub token).
@@ -209,7 +304,14 @@ conversation, "repo appears in list").
 4. **Add a navigation entry point for Active Runs (§4.7)** (W3) — the `/active`
    route is implemented but unreachable; add an app-bar/Settings affordance
    (mirroring the sibling stop-gap icons) or land the planned Settings drawer.
+5. **Land the Settings hub/drawer and wire System Prompt, Rules-Global, MCP-Global**
+   (W4) — these `/settings/*` routes are implemented but have no in-app entry point
+   (same root gap as W3). Also fix the first-sign-in banner's "Tap Settings → Global
+   MCPs" copy, which points at a path that doesn't exist.
+6. **Pre-fill the Model field on the LLM Profiles Edit form** (W5) — Name + Base URL
+   load from the profile, but Model is blank; bind its initial value so an unchanged
+   edit-save can't clear the model id.
 
 ---
 
-*BATCH 3–4 findings will be appended below as later iterations walk §4 screens 8–18.*
+*BATCH 4 findings (§4 screens 14–18) will be appended below in a later iteration.*
