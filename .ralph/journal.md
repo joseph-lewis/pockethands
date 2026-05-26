@@ -149,3 +149,13 @@ through iter-010/, plus the synthesized question in
 - Files changed: docs/test-reports/2026-05-27-pockethands-e2e-mac-report.md (+43/-1: new "§4 Coverage Matrix — all 18 screens" section + onboarding row screenshot ref); 3 new screenshots copied into docs/test-reports/screenshots/ (onboarding 1-welcome/2-oauth/3-signedin-home); .ralph/iterations/iter-012/e2e-evidence/all-18-screens-coverage.md
 - Commit: (see next line)
 - Notes: Aggregation/verification milestone — doc-only, no live emulator/source/server. 18/18 §4 screens accounted for (9 screenshots, 9 documented-skip per oracle Q-20260526T175925Z). Stale pending Q-20260526T190608Z (BATCH 4 hang) is now moot — BATCH 4 done iter-011.
+
+### iter-013 @ 2026-05-27 08:05
+- Task picked: - [ ] Every interactive element on each screen has been tapped (or explicitly skipped with a logged reason).
+- Result: success
+- Tests: skipped (no test cmd configured → exit 0)
+- Lint: skipped (no lint cmd configured → exit 0)
+- Sentinel: pass (runId w3f6ee7g2higc4peytpj2tk8, mode quick, verdict pass, 0 findings, confidence 1.0)
+- Files changed: docs/test-reports/2026-05-27-pockethands-e2e-mac-report.md (+45: new "§5 Element-Walk Coverage — all 18 screens" matrix); .ralph/tracker.md (box flip + inline note); .ralph/iterations/iter-013/e2e-evidence/element-walk-coverage.md (new)
+- Commit: (see next line)
+- Notes: Aggregation/verification milestone — doc-only, no live emulator/source/server (same shape as iter-012's "all 18 screens"). §5 element walks were already performed/documented per-batch across iters 003–011; this iter consolidated the four per-batch "Element walk (§5)" subsections into one 18-row audit matrix and verified every interactive element on each §4 screen is tapped or skipped-with-logged-reason. Tally 18/18: 8 tapped/exercised (§4.1,4.2,4.3,4.8,4.9,4.14,4.16,4.17); 9 unreachable→skip-with-reason (§4.4,4.5,4.6,4.7,4.10,4.11,4.12,4.13,4.15) tracing to C1 / orphaned-route W3/W4/W6; 1 doc-only (§4.18). Three deliberate per-PRD non-presses logged ("Reload catalog" §4.14; form Save §2.4; real write-sync §4.16/§2.4). Resolved per oracle Q-20260526T175925Z step 4. §2.4 honored; no password read. Stale pending Q-20260526T190608Z (BATCH 4 hang) remains moot — BATCH 4 done iter-011.

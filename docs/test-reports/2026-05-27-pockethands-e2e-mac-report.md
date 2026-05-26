@@ -76,6 +76,51 @@ criterion as resolved by oracle decision Q-20260526T175925Z.
 
 ---
 
+## §5 Element-Walk Coverage — all 18 screens (tapped / skipped-with-reason)
+
+> Consolidates the four per-batch **"Element walk (§5)"** subsections below into a
+> single audit view (iter-013, closing the PRD §8 criterion *"Every interactive
+> element on each screen has been tapped (or explicitly skipped with a logged
+> reason)"*). Per oracle decision Q-20260526T175925Z, elements on screens that are
+> unreachable on this build (server-blocked **C1** / orphaned-route family
+> **W3/W4/W6** / §4.18 OS-SEND-intent) count as **skipped-with-a-logged-reason**.
+> Three elements were **deliberately not pressed** per explicit PRD instruction —
+> "Reload catalog" (§4.14), form Save buttons (§2.4), and a real write-sync
+> (§4.16/§2.4) — each is a logged decision, not an untested element.
+
+| # | Screen (§4) | Element disposition | Status |
+|---|-------------|---------------------|--------|
+| 1 | Onboarding (§4.1) | Welcome/Server-URL/GitHub-sign-in/Default-model/banner all exercised via the live OAuth flow (iters 003/004); documented, not re-driven | ✅ Tapped/exercised |
+| 2 | Home (§4.2) | banner Dismiss ✅; all 5 app-bar icons ✅ (routed across batches); "J" avatar = `Semantics(button:false)` display-only (documented, W6) | ✅ Tapped |
+| 3 | Project list (§4.3) | `provider-filter-all` ✅ / `provider-filter-github` ✅ (error state changes); search field accepts focus, skip-with-reason (zero repos, C1); pull-to-retry documented | ✅ Tapped (+ logged skips) |
+| 4 | Project detail (§4.4) | whole screen unreachable — no repos to tap (C1) | ⛔ Skip-with-reason |
+| 5 | New chat (§4.5) | whole screen unreachable — no repo → route blocked (C1) | ⛔ Skip-with-reason |
+| 6 | Chat (§4.6) | whole screen unreachable — no conversation id (C1) | ⛔ Skip-with-reason |
+| 7 | Active runs (§4.7) | whole screen unreachable — orphaned route, no caller/deep-link (W3) | ⛔ Skip-with-reason |
+| 8 | Settings hub (§4.8) | no unified hub; its surface elements (Home app-bar icons) tapped on screen 2; absence documented (W4) | ✅ Tapped (via Home) |
+| 9 | LLM Profiles (§4.9) | row onTap ✅, long-press action sheet ✅, FAB create ✅; form Save deliberately not pressed (§2.4); backed out of all (caveat W5) | ✅ Tapped |
+| 10 | System Prompt (§4.10) | whole screen unreachable — orphaned route (W4) | ⛔ Skip-with-reason |
+| 11 | Rules — Global (§4.11) | whole screen unreachable — orphaned route (W4) | ⛔ Skip-with-reason |
+| 12 | Rules — Project (§4.12) | whole screen unreachable — needs live conversation (C1) | ⛔ Skip-with-reason |
+| 13 | MCP — Global (§4.13) | whole screen unreachable — orphaned route (W4) | ⛔ Skip-with-reason |
+| 14 | MCP Catalog (§4.14) | Community card ✅ (→ Community MCPs, Submit-New stub I5), server rows ✅ (→ detail); "Reload catalog" deliberately not pressed (§4.14, logged); Refresh present | ✅ Tapped |
+| 15 | Server / Appearance (§4.15) | whole screen unreachable — orphaned route; theme toggle (only theme UI) unreachable (W6) | ⛔ Skip-with-reason |
+| 16 | Agent Config Sync (§4.16) | repo-path blank; dry-run switch ✅ ON; "Sync now" ✅ (dry-run → HTTP 400, W7); real write-sync deliberately not run (§2.4) | ✅ Tapped |
+| 17 | Knowledge Health (§4.17) | obsidian/mempalace cards = status-display (no onTap); Refresh ✅ (re-checks, read-only, I6) | ✅ Tapped |
+| 18 | Share Intake (§4.18) | reachable only via OS SEND intent — document-only, not mocked (§4.18) | ⏭️ Skip-with-reason |
+
+**Tally:** 18 / 18 screens accounted for. **8** had their interactive elements
+tapped/exercised live or via the OAuth flow (§4.1, 4.2, 4.3, 4.8, 4.9, 4.14, 4.16,
+4.17); **9** are unreachable so every element is skipped-with-a-logged-reason
+(§4.4, 4.5, 4.6, 4.7, 4.10, 4.11, 4.12, 4.13, 4.15); **1** is document-only
+(§4.18). No interactive element on any §4 screen is undocumented. The skips trace
+to the same three root causes already filed (C1, the orphaned-route family
+W3/W4/W6, and the §4.18 OS-SEND boundary). This satisfies the §8 "every
+interactive element" criterion as resolved by oracle decision Q-20260526T175925Z.
+Audit detail: `.ralph/iterations/iter-013/e2e-evidence/element-walk-coverage.md`.
+
+---
+
 ## 🔴 Critical
 
 ### C1 — Project list cannot load repositories (server GitHub session expired)
