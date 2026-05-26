@@ -51,6 +51,7 @@ from pydantic import SecretStr
 
 from openhands.app_server.user_auth.default_user_auth import DefaultUserAuth
 from openhands.app_server.user_auth.user_auth import AuthType, UserAuth
+from openhands.server.auth import oauth_config
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,9 @@ ALLOWED_REDIRECT_SCHEMES: set[str] = {
 
 JWT_ALG = "HS256"
 JWT_TTL_SECONDS = 30 * 24 * 60 * 60  # 30 days
-STATE_TTL_SECONDS = 10 * 60  # 10 min — user has 10 min to complete GitHub login
+STATE_TTL_SECONDS = 10 * 60  # legacy default (Fix A: the live value now comes
+# from oauth_config.state_ttl_seconds(), read lazily per-request in github_login()
+# so OPENHANDS_OAUTH_STATE_TTL_SECONDS can change at restart — PRD §1.1).
 GITHUB_OAUTH_SCOPES = "repo,read:org"
 
 
@@ -136,7 +139,7 @@ async def github_login(redirect: str):
     _gc_states()
 
     state = csprng.token_urlsafe(32)
-    _state_store[state] = (redirect, time.time() + STATE_TTL_SECONDS)
+    _state_store[state] = (redirect, time.time() + oauth_config.state_ttl_seconds())
 
     callback_url = f"{PUBLIC_BASE}/auth/github/callback"
     params = {

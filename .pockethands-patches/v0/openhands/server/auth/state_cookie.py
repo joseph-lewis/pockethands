@@ -51,7 +51,15 @@ ENV_SECRET = 'OPENHANDS_JWT_SECRET'
 #: input, so a v2 cookie cannot replay as v1.
 PREFIX = 'state.v1.'
 
-#: Default cookie lifetime (PRD §2.4 part 3 — 10 minutes).
+#: Historical cookie lifetime literal (PRD §2.4 part 3 — 10 minutes).
+#: Retained as a named constant for callers that want the legacy value
+#: explicitly and as a documented floor reference. As of OAuth-hardening
+#: Fix A (PRD §1.1) the *effective* default when ``mint(user_id)`` is
+#: called with no ``ttl_seconds`` is no longer this constant — it
+#: delegates to ``oauth_config.state_ttl_seconds()`` (default 1800),
+#: read lazily so the env var can change at restart. This constant stays
+#: 600 so secret-rotation / replay-window contracts that pin it remain
+#: backward compatible.
 DEFAULT_TTL_SECONDS = 600
 
 
@@ -103,12 +111,19 @@ def _hmac(payload_b64: str, secret: bytes) -> str:
     return _b64encode(mac)
 
 
-def mint(user_id: str, ttl_seconds: int = DEFAULT_TTL_SECONDS) -> str:
+def mint(user_id: str, ttl_seconds: int | None = None) -> str:
     """Mint a signed state cookie binding ``user_id`` for ``ttl_seconds``.
 
     Returns a single ASCII string safe for ``Set-Cookie`` value and
     query-string transport (per PRD §2.4 part 4: carried as BOTH and
     compared exactly at the callback).
+
+    When ``ttl_seconds`` is ``None`` (the default) the lifetime delegates
+    lazily to ``oauth_config.state_ttl_seconds()`` — OAuth-hardening Fix A
+    (PRD §1.1), default 1800s, env-overridable at restart. An explicit
+    ``ttl_seconds`` (any positive int) bypasses the env entirely, so
+    callers that want a fixed window (and the existing tests) are
+    unaffected.
 
     Raises :class:`StateCookieMisconfigured` if ``OPENHANDS_JWT_SECRET``
     is unset and :class:`ValueError` for caller-side programming errors
@@ -116,6 +131,13 @@ def mint(user_id: str, ttl_seconds: int = DEFAULT_TTL_SECONDS) -> str:
     """
     if not isinstance(user_id, str) or not user_id:
         raise ValueError('user_id must be a non-empty string')
+    if ttl_seconds is None:
+        # Lazy import: keeps this module's import graph minimal and avoids
+        # any import-ordering coupling. oauth_config is pure os.environ +
+        # logging, mirroring this module's own purity contract.
+        from openhands.server.auth import oauth_config
+
+        ttl_seconds = oauth_config.state_ttl_seconds()
     if ttl_seconds <= 0:
         raise ValueError('ttl_seconds must be positive')
     secret = _secret()

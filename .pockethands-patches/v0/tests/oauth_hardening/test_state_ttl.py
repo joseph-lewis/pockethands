@@ -1,0 +1,138 @@
+"""Fix A — configurable OAuth state TTL (T-OH-S3).
+
+PRD POCKETHANDS_OAUTH_HARDENING §1.1 + §3 T-OH-S3. Six tests:
+
+1. ``test_default_ttl_is_1800``            — no env var → 1800.
+2. ``test_env_override``                   — env=300 → 300.
+3. ``test_clamp_low``                      — env below floor → 60.
+4. ``test_clamp_high``                     — env above cap → 7200.
+5. ``test_invalid_falls_back_to_default``  — env="banana" → 1800 + WARNING.
+6. ``test_github_login_uses_configured_ttl`` — login stores expiry at
+   ``now + configured_ttl``; callback within the window succeeds, past
+   the window hits the expired-state path.
+
+Tests 1-5 exercise :func:`openhands.server.auth.oauth_config.state_ttl_seconds`
+directly (a pure ``os.environ`` reader). Test 6 drives the real
+``github_login`` → ``github_callback`` round trip against the
+``frozen_time`` clock and the ``mock_github_token_endpoint`` HTTP mock
+from ``conftest.py`` to prove the login path delegates to the config.
+
+The GitLab side of Fix A (``state_cookie.mint`` delegating its default
+``ttl_seconds`` to the same accessor) is covered for backward
+compatibility by the existing ``tests/gitlab_oauth/test_state_cookie.py``
+suite, which must stay green (``DEFAULT_TTL_SECONDS == 600`` is pinned
+there; the symbol is unchanged — only ``mint``'s *default behavior* now
+delegates).
+"""
+from __future__ import annotations
+
+import asyncio
+import importlib
+import logging
+
+import pytest
+
+from openhands.server.auth import oauth_config
+
+
+# ─── Tests 1-5: the oauth_config accessor ─────────────────────────────────
+
+
+def test_default_ttl_is_1800(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No env var present → the 30-minute default."""
+    monkeypatch.delenv(oauth_config.ENV_STATE_TTL_SECONDS, raising=False)
+    assert oauth_config.state_ttl_seconds() == 1800
+
+
+def test_env_override(monkeypatch_env) -> None:
+    """A valid in-range override is honored verbatim."""
+    monkeypatch_env(OPENHANDS_OAUTH_STATE_TTL_SECONDS=300)
+    assert oauth_config.state_ttl_seconds() == 300
+
+
+def test_clamp_low(monkeypatch_env) -> None:
+    """A value below the 60s floor clamps up to 60 (NOT the default)."""
+    monkeypatch_env(OPENHANDS_OAUTH_STATE_TTL_SECONDS=5)
+    assert oauth_config.state_ttl_seconds() == 60
+
+
+def test_clamp_high(monkeypatch_env) -> None:
+    """A value above the 7200s cap clamps down to 7200 (NOT the default)."""
+    monkeypatch_env(OPENHANDS_OAUTH_STATE_TTL_SECONDS=99999)
+    assert oauth_config.state_ttl_seconds() == 7200
+
+
+def test_invalid_falls_back_to_default(
+    monkeypatch_env, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A non-integer value falls back to the default and logs a WARNING."""
+    monkeypatch_env(OPENHANDS_OAUTH_STATE_TTL_SECONDS='banana')
+    with caplog.at_level(logging.WARNING, logger=oauth_config.__name__):
+        assert oauth_config.state_ttl_seconds() == 1800
+    assert any(
+        record.levelno == logging.WARNING for record in caplog.records
+    ), 'expected a WARNING when the TTL env var is not an integer'
+
+
+# ─── Test 6: the github_login → github_callback round trip ────────────────
+
+
+def test_github_login_uses_configured_ttl(
+    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch_env,
+    frozen_time,
+    mock_github_token_endpoint,
+) -> None:
+    """``github_login`` stamps state expiry at ``now + configured_ttl``.
+
+    Uses a deliberately non-default TTL (300s) so the assertion proves
+    the login read the *configured* value rather than a hard-coded
+    constant. A callback one second inside the window completes the OAuth
+    flow (302 with ``token=``); a fresh login whose state has aged one
+    second past the window hits the expired-state path.
+    """
+    from fastapi import HTTPException
+    from fastapi.responses import RedirectResponse
+
+    # Env must be set BEFORE (re)importing the GitHub module, because it
+    # reads CLIENT_ID / PUBLIC_BASE / JWT_SECRET into module constants at
+    # import. The TTL itself is read lazily, so it tracks the env live.
+    configured_ttl = 300
+    monkeypatch_env(OPENHANDS_OAUTH_STATE_TTL_SECONDS=configured_ttl)
+
+    from openhands.server.auth import github_oauth_user_auth as gh
+
+    importlib.reload(gh)
+    mock_github_token_endpoint.install_into_httpx(monkeypatch)
+
+    redirect = 'oh://auth/callback'
+
+    # ── Phase A: login at t=0 stamps expiry at exactly now + configured_ttl.
+    frozen_time.set(0)
+    login_resp = asyncio.run(gh.github_login(redirect=redirect))
+    assert isinstance(login_resp, RedirectResponse)
+    assert len(gh._state_store) == 1
+    state_valid = next(iter(gh._state_store))
+    stored_redirect, expires_at = gh._state_store[state_valid]
+    assert stored_redirect == redirect
+    assert expires_at == float(configured_ttl)
+
+    # ── Phase B: a callback one second inside the window succeeds.
+    frozen_time.set(configured_ttl - 1)
+    ok_resp = asyncio.run(
+        gh.github_callback(code='fake-code', state=state_valid)
+    )
+    assert ok_resp.status_code == 302
+    assert 'token=' in ok_resp.headers['location']
+    # The state was consumed (popped) by the successful callback.
+    assert state_valid not in gh._state_store
+
+    # ── Phase C: a fresh login whose state ages past the window expires.
+    frozen_time.set(0)
+    asyncio.run(gh.github_login(redirect=redirect))
+    state_expired = next(iter(gh._state_store))
+    frozen_time.set(configured_ttl + 1)
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(gh.github_callback(code='fake-code', state=state_expired))
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == 'Expired state'
