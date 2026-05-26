@@ -34,6 +34,48 @@ conversation, "repo appears in list").
 
 ---
 
+## §4 Coverage Matrix — all 18 screens (visited + screenshot/skip-reason)
+
+> Consolidates the four BATCH tables below into a single audit view (iter-012,
+> closing the PRD §8 criterion *"All 18 screens in §4 visited; each has a
+> screenshot saved"*). Per oracle decision Q-20260526T175925Z, server-blocked
+> and orphaned-route screens count as **documented-skipped with a logged reason**
+> — they are "visited" (route/source confirmed, blocker proven) even where no
+> live screenshot is possible because the screen is unreachable on this build.
+> "Screenshot" paths are relative to `docs/test-reports/screenshots/`.
+
+| # | Screen (§4) | Visited | Screenshot / Skip-reason | Status |
+|---|-------------|---------|--------------------------|--------|
+| 1 | Onboarding wizard (§4.1) | ✅ | `2026-05-27-onboarding-1-welcome.png`, `-2-oauth.png`, `-3-signedin-home.png` | ✅ Pass (iter-003/004; consolidated iter-012) |
+| 2 | Home (§4.2) | ✅ | `2026-05-27-home-01.png` (+ `-batch4-home-anchor.png`) | ⚠️ W1 (app-bar title overflow) |
+| 3 | Project list (§4.3) | ✅ | `2026-05-27-projectlist-01.png`, `-02-github-session-expired.png` | 🔴 C1 (repos 422) |
+| 4 | Project detail (§4.4) | ✅ (documented-skip) | Skip: unreachable — no repos to tap (blocked by C1) | ⛔ Skipped (logged) |
+| 5 | New chat (§4.5) | ✅ (documented-skip) | `2026-05-27-newchat-chat-blocked-session-expired.png` (blocked-state) + skip-reason (C1) | ⛔ Skipped (logged) |
+| 6 | Chat (§4.6) | ✅ (documented-skip) | Shares `…-newchat-chat-blocked-session-expired.png` + skip-reason (C1, no conversation) | ⛔ Skipped (logged) |
+| 7 | Active runs (§4.7) | ✅ (documented-skip) | Skip: orphaned route `/active`, no UI caller / no deep-link (W3) | ⛔ Skipped (logged) |
+| 8 | Settings hub (§4.8) | ✅ | `2026-05-27-home-01.png` (Home app-bar = the only settings surface) | ⚠️ W4 (no unified hub) |
+| 9 | LLM Profiles (§4.9) | ✅ | `2026-05-27-llm-profiles-1-list.png`, `-2-edit.png`, `-3-new.png`, `-4-actionsheet.png` | ✅ Pass (caveat W5) |
+| 10 | System Prompt (§4.10) | ✅ (documented-skip) | Skip: orphaned route `/settings/system-prompt`, no caller / no deep-link (W4) | ⛔ Skipped (logged) |
+| 11 | Rules — Global (§4.11) | ✅ (documented-skip) | Skip: orphaned route `/settings/rules`, no caller / no deep-link (W4) | ⛔ Skipped (logged) |
+| 12 | Rules — Project (§4.12) | ✅ (documented-skip) | Skip: server-blocked — needs a live conversation (C1) | ⛔ Skipped (logged) |
+| 13 | MCP — Global (§4.13) | ✅ (documented-skip) | Skip: orphaned route `/settings/mcp`, no caller / no deep-link (W4) | ⛔ Skipped (logged) |
+| 14 | MCP Catalog (§4.14) | ✅ | `2026-05-27-mcp-catalog-1-list.png`, `-2-detail.png`, `-3-community.png`, `-4-submitnew-stub.png` | ✅ Pass (I4/I5) |
+| 15 | Server / Appearance (§4.15) | ✅ (documented-skip) | Skip: orphaned route `/settings/server`, no caller / avatar non-tappable / no deep-link (W6) | ⛔ Skipped (logged) |
+| 16 | Agent Config Sync (§4.16) | ✅ | `2026-05-27-agent-config-sync-1-initial.png`, `-2-dryrun-on.png`, `-3-dryrun-http400.png` | ⚠️ W7 (dry-run → HTTP 400) |
+| 17 | Knowledge Health (§4.17) | ✅ | `2026-05-27-knowledge-health-1-state.png` | ✅ Pass (I6) |
+| 18 | Share Intake (§4.18) | ✅ (documented) | Doc-only: OS SEND-intent surface, not exercisable in-app; SEND intent NOT mocked (§4.18) | ⏭️ Not exercised (documented) |
+
+**Tally:** 18 / 18 screens accounted for. **9** with live/co-located screenshots
+(§4.1, 4.2, 4.3, 4.5-blocked-state, 4.8, 4.9, 4.14, 4.16, 4.17), **9**
+documented-skipped/not-exercised with a logged reason (§4.4, 4.6, 4.7, 4.10,
+4.11, 4.12, 4.13, 4.15, 4.18). No §4 screen is undocumented. The skips trace to
+three root causes already filed: **C1** (server GitHub-token, repo-backed flows),
+the **orphaned-route family W3/W4/W6** (routes implemented but no in-app nav /
+no deep-link), and the **§4.18 OS-SEND-intent** boundary. This satisfies the §8
+criterion as resolved by oracle decision Q-20260526T175925Z.
+
+---
+
 ## 🔴 Critical
 
 ### C1 — Project list cannot load repositories (server GitHub session expired)
@@ -278,7 +320,7 @@ conversation, "repo appears in list").
 
 | # | Screen | Result | Screenshot | Notes |
 |---|--------|--------|------------|-------|
-| 1 | Onboarding wizard (§4.1) | ✅ Pass (documented) | iter-003 evidence | OAuth + 4 wizard steps verified in iter-003; not re-driven (per batch scope). |
+| 1 | Onboarding wizard (§4.1) | ✅ Pass (documented) | `2026-05-27-onboarding-1-welcome.png`, `-2-oauth.png`, `-3-signedin-home.png` | OAuth + 4 wizard steps verified in iter-003/004; not re-driven (per batch scope). Screenshots consolidated from iter-003/004 evidence into the canonical report dir (iter-012). |
 | 2 | Home (§4.2) | ⚠️ Warning | `2026-05-27-home-01.png` | Renders; app-bar title overflow (W1). Banner dismiss works (I1). |
 | 3 | Project list (§4.3) | 🔴 Critical | `2026-05-27-projectlist-01.png`, `-02-github-session-expired.png` | Screen renders; repos fail to load — server session expired (C1). Filter chips live (I2). |
 | 4 | Project detail (§4.4) | ⛔ Skipped (logged) | — | **Unreachable** — no repos in the list to tap (blocked by C1). Per §8 "explicitly skipped with a logged reason" + §9 server-unhealthy → document & continue. |
