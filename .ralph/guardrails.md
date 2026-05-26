@@ -27,4 +27,15 @@
 
 ## Project-specific rules
 
-(Loop appends here. Initially empty.)
+### [2026-05-27 04:15] Never run flutter in the foreground from an iter
+- **Trigger:** Launching the Flutter debug session for the §2.1 Preconditions task.
+- **Failure:** `bash scripts/run_flutter_debug.sh` in the foreground never returns (the script blocks by design to keep flutter alive) → iter killed at the 1800s total-timeout. (Prior run, iter-1.)
+- **Root cause:** Wrong-but-busy path; an attached `flutter run --debug` never exits.
+- **Rule going forward:** Launch detached — `nohup bash scripts/run_flutter_debug.sh > .ralph/iterations/<iter>/flutter-debug.log 2>&1 & disown` (macOS has NO `setsid`). Then poll `/tmp/marionette_vm_uri.txt` in bounded chunks; the detached build survives the iter, so a cold build straddling budget is fine — exit clean and let the next iter re-check.
+
+### [2026-05-27 04:15] Never call marionette.connect against an unverified VM service
+- **Trigger:** Attaching Marionette for the §2.1 Preconditions task.
+- **Failure:** `marionette.connect()` hung 30+ min with NO internal timeout (can't be cancelled from inside) → whole iter lost. (Prior run, iters 1–2, auto-skipped once.)
+- **Root cause:** Target was messy — orphaned DDS + port/token mismatch (`:50794` vs file's `:50800`), and the app was backgrounded behind the OAuth Chrome Custom Tab so its isolate didn't answer the handshake.
+- **Rule going forward:** BEFORE connect: `pkill -f run_flutter_debug.sh; pkill -f 'flutter run'; pkill -f 'dart development-service'` (NEVER the emulator — §2.4), clear the URI file, relaunch ONE detached flutter, then verify: (a) `/tmp/marionette_vm_uri.txt` holds ONE well-formed `ws://`; (b) `curl --max-time 10` of `.../getVM` shows a live non-paused Flutter isolate; (c) `dumpsys window | grep mCurrentFocus` is the `com.jeltechsolutions.pockethands` app, NOT Chrome. Then connect ONCE; if it doesn't return, STOP per §2.5 — do not retry-loop.
+- **Side note:** `run_flutter_debug.sh` writes a MALFORMED URI with literal backslashes (`ws:\/\/...`). Normalize with `tr -d '\\'` before curl/connect. (Optional later fix to the script's substitution; out of scope for QA tasks.)

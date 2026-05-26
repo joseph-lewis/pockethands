@@ -2,70 +2,10 @@
   "version": 1,
   "entries": [
     {
-      "id": "q-1779611333-POCKETHANDS_FCM_SERVER_PLAN",
-      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_FCM_SERVER_PLAN.md",
-      "added_at": "2026-05-24T08:28:53Z",
-      "status": "completed",
-      "init_args": [],
-      "completed_at": "2026-05-25T01:00:00Z",
-      "completed_by": "ralph/20260524-203610 (iter-026)"
-    },
-    {
-      "id": "q-1779674433-POCKETHANDS_COMMUNITY_MCP_CATALOG",
-      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_COMMUNITY_MCP_CATALOG.md",
-      "added_at": "2026-05-25T02:00:33Z",
-      "status": "completed",
-      "init_args": [],
-      "completed_at": "2026-05-25T06:54:00Z",
-      "completed_by": "ralph/20260525-182141 (iter-010, no-op redo \u2014 work was already shipped in 96638b2)"
-    },
-    {
-      "id": "q-1779679373-POCKETHANDS_COMMUNITY_MCP_CATALOG_FLUTTER_UI",
-      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_COMMUNITY_MCP_CATALOG_FLUTTER_UI.md",
-      "added_at": "2026-05-25T03:22:53Z",
-      "status": "completed",
-      "init_args": [],
-      "completed_at": "2026-05-25T06:18:00Z",
-      "completed_by": "ralph/20260525-170407 (iter-011, ios-build deferred by oracle)"
-    },
-    {
-      "id": "q-1779679444-POCKETHANDS_GITLAB_OAUTH_PLAN",
-      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_GITLAB_OAUTH_PLAN.md",
-      "added_at": "2026-05-25T03:24:04Z",
-      "status": "completed",
-      "init_args": []
-    },
-    {
-      "id": "q-1779686300-POCKETHANDS_COMMERCIAL_LAUNCH_SETUP",
-      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_COMMERCIAL_LAUNCH_SETUP.md",
-      "added_at": "2026-05-25T05:18:20Z",
-      "status": "completed",
-      "init_args": [],
-      "notes": " [DEFERRED - requires human credit-card / CAPTCHAs / ID uploads]"
-    },
-    {
-      "id": "q-1779687065-POCKETHANDS_E2E_QA_SWEEP_MAC",
-      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_E2E_QA_SWEEP_MAC.md",
-      "added_at": "2026-05-25T05:31:05Z",
-      "status": "completed",
-      "init_args": [],
-      "completed_at": "2026-05-26T10:17:00Z",
-      "completed_by": "human (deferred at iter-15/T2.d — GitHub OAuth `Expired state` bug; root cause is server-side, will be fixed by POCKETHANDS_OAUTH_HARDENING.md, then resumed in q-1779790630-RESUMED entry below)",
-      "notes": " [DEFERRED-FOR-DEPENDENCY - 5/12 tasks completed; blocked at T2.d on OAuth state TTL bug; new PRD POCKETHANDS_OAUTH_HARDENING shipped first to fix it, then this PRD resumes via the new RESUMED entry]"
-    },
-    {
-      "id": "q-1779790630-POCKETHANDS_OAUTH_HARDENING",
-      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_OAUTH_HARDENING.md",
-      "added_at": "2026-05-26T10:17:10Z",
-      "status": "pending",
-      "init_args": [],
-      "notes": " [BLOCKS E2E - fix OAuth state TTL (10min->30min), friendly retry page, refresh tokens, persisted state store. Then E2E auto-resumes at T2.d.]"
-    },
-    {
       "id": "q-1779790631-POCKETHANDS_E2E_QA_SWEEP_MAC_RESUMED",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_E2E_QA_SWEEP_MAC.md",
       "added_at": "2026-05-26T10:17:11Z",
-      "status": "pending",
+      "status": "active",
       "init_args": [],
       "notes": " [RESUME AFTER OAUTH_HARDENING - same PRD, fresh run. The hardened OAuth flow should let T2.d (GitHub login on emulator) complete without a human-only 2FA halt. Per AGENTS.md rule 6 this gets a new id+added_at to avoid the queue-repop bug.]"
     }

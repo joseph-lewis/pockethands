@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] Preconditions (§2.1) all ✓ at start — emulator booted, flutter debug running, Marionette MCP attached.
+- [x] Preconditions (§2.1) all ✓ at start — emulator booted, flutter debug running, Marionette MCP attached.
 - [ ] OAuth sign-in with `joseph.evan.lewis@gmail.com` succeeds; the app shows Joseph's GitHub avatar / username on Home.
 - [ ] All 18 screens in §4 visited; each has a screenshot saved.
 - [ ] Every interactive element on each screen has been tapped (or explicitly skipped with a logged reason).
