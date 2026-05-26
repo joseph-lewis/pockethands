@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import signal
 import socket
 import sqlite3
@@ -59,9 +60,9 @@ knowledge_health_router = APIRouter(
 DEFAULT_VAULT_PATH = '/mnt/c/Users/MVRAdmin/Documents/Obsidian/JoeDefault'
 DEFAULT_BACKUP_DIR = '/mnt/c/Users/MVRAdmin/Documents/Obsidian_Backups'
 DEFAULT_OBSIDIAN_HEALTH_URL = 'https://host.docker.internal:27124/health'
-DEFAULT_MEMPALACE_DB_PATH = (
-    '/home/claude/openhands-mcp/mempalace-data/knowledge_graph.sqlite3'
-)
+# (The legacy DEFAULT_MEMPALACE_DB_PATH absolute-path constant was removed in
+# T-KH-S6.5; `_resolve_mempalace_db()` now derives the DB path from the palace
+# dir + candidate filenames, falling back to `<palace>/knowledge_graph.sqlite3`.)
 DEFAULT_MEMPALACE_PALACE_PATH = '/home/claude/openhands-mcp/mempalace-data'
 
 # Obsidian probe mode (PRD §1.3, Fix #2). `local_only` (the new default) means
@@ -137,8 +138,10 @@ def _obsidian_health_url() -> str:
     return os.environ.get('OH_OBSIDIAN_HEALTH_URL', DEFAULT_OBSIDIAN_HEALTH_URL)
 
 
-def _mempalace_db_path() -> Path:
-    return Path(os.environ.get('OH_MEMPALACE_DB_PATH', DEFAULT_MEMPALACE_DB_PATH))
+# NOTE: the legacy `_mempalace_db_path()` getter was removed in T-KH-S6.5 — the
+# DB path is now resolved (with schema auto-detect + operator override) by
+# `_resolve_mempalace_db()`. `OH_MEMPALACE_DB_PATH` is still honored there as the
+# explicit operator override (PRD §1.1 step 1).
 
 
 def _mempalace_palace_path() -> Path:
@@ -508,80 +511,236 @@ def _classify_mining_warning(age_hours: float) -> str | None:
     )
 
 
-def _gather_mempalace(now: float | None = None) -> dict[str, Any]:
-    db = _mempalace_db_path()
-    palace = _mempalace_palace_path()
-    now = now if now is not None else time.time()
+# Per-wing snapshot dirs created by `mempalace mine` are named as a bare UUID
+# (optionally suffixed `.drift-*`). Used by the Chroma drawer-count + last_added
+# fallback ladder (PRD §1.1, §1.2).
+_WING_DIR_RE = re.compile(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
+    r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(\.drift-.*)?$'
+)
 
-    section: dict[str, Any] = {
-        'palace_path': str(palace),
-        'db_size_mb': 0.0,
-        'total_drawers': 0,
-        'last_drawer_added_iso': None,
-        'last_mine_age_hours': None,
-        'mining_warning': None,
-    }
 
-    if not db.is_file():
-        # No usable DB on disk == schema unknown. List the candidate filenames
-        # the auto-detect would look for so the operator knows what to mine
-        # (PRD §3.A.5 — "warning is populated with the candidate list when
-        # schema is 'unknown'"). Prefix stays `very stale:` for back-compat.
-        candidates = ', '.join(MEMPALACE_DB_CANDIDATES)
-        section['mining_warning'] = (
-            f'very stale: mempalace DB not found at {db} — '
-            f'tried {candidates} under {palace}; check Mac launchd job'
-        )
-        return section
-
+def _scan_wing_dirs(palace: Path) -> list[Path]:
+    """Immediate subdirectories of ``palace`` whose name is a MemPalace per-wing
+    snapshot dir (a bare UUID or ``<uuid>.drift-*``, PRD §1.1). Errors are
+    swallowed — the endpoint must never 500 (PRD §8.5)."""
+    wings: list[Path] = []
     try:
-        section['db_size_mb'] = round(db.stat().st_size / (1024 * 1024), 1)
-    except OSError as e:
-        logger.warning('knowledge_health: db stat failed: %s', e)
+        for child in palace.iterdir():
+            try:
+                if child.is_dir() and _WING_DIR_RE.match(child.name):
+                    wings.append(child)
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return wings
 
+
+def _probe_legacy(
+    db: Path, palace: Path, now: float
+) -> tuple[int, str | None, float | None, str | None]:
+    """Legacy-schema probe — unchanged from the original `_gather_mempalace()`
+    body: ``SELECT COUNT(*) FROM drawers`` + ``_parse_added_at()`` (PRD §1.2,
+    §3.A.4). Returns ``(drawer_count, last_added_iso, age_hours, warning)``."""
     try:
         conn = sqlite3.connect(f'file:{db}?mode=ro', uri=True, timeout=5.0)
         try:
             cur = conn.cursor()
             cur.execute('SELECT COUNT(*) FROM drawers')
             (total,) = cur.fetchone()
-            section['total_drawers'] = int(total or 0)
+            drawer_count = int(total or 0)
             cur.execute('SELECT MAX(added_at) FROM drawers')
             (max_added,) = cur.fetchone()
         finally:
             conn.close()
     except sqlite3.Error as e:
-        # DB exists but its schema isn't the legacy `drawers` shape (e.g. the
-        # April-26 empty stub, or a Chroma DB) == schema unknown for this code
-        # path. Surface the candidate list so the operator can point us at the
-        # right file (PRD §3.A.5). Prefix stays `very stale:` for back-compat.
+        # Schema said `legacy` but the read raced/failed (lock, mid-write).
+        # Surface the candidate list (PRD §3.A.5); keep the `very stale:` prefix.
         candidates = ', '.join(MEMPALACE_DB_CANDIDATES)
         logger.warning('knowledge_health: mempalace query failed: %s', e)
-        section['mining_warning'] = (
+        return 0, None, None, (
             f'very stale: mempalace DB unreadable ({e}) — '
             f'tried {candidates} under {palace}; check Mac launchd job'
         )
-        return section
 
     if max_added is None:
-        section['mining_warning'] = (
+        return drawer_count, None, None, (
             'very stale: mempalace has no drawers yet — check Mac launchd job'
         )
-        return section
-
     iso_str, epoch = _parse_added_at(max_added)
-    section['last_drawer_added_iso'] = iso_str
     if epoch is None:
-        section['mining_warning'] = (
+        return drawer_count, iso_str, None, (
             'very stale: mempalace last_added unparseable — '
             'check Mac launchd job'
         )
-        return section
+    age_hours = round(max(0.0, (now - epoch) / 3600.0), 1)
+    return drawer_count, iso_str, age_hours, _classify_mining_warning(age_hours)
 
-    age_hours = max(0.0, (now - epoch) / 3600.0)
-    section['last_mine_age_hours'] = round(age_hours, 1)
-    section['mining_warning'] = _classify_mining_warning(age_hours)
-    return section
+
+def _probe_chroma(
+    db: Path, wing_dirs: list[Path], now: float
+) -> tuple[int, str | None, float | None, str | None]:
+    """Chroma-schema probe (PRD §1.1, §1.2). Drawer count is the combined
+    ``SELECT COUNT(*) FROM embeddings`` plus the per-wing snapshot-dir count
+    (one drawer-equivalent per mined wing). ``last_added_iso`` uses the §1.2
+    fallback ladder: the ``embedding_metadata`` ``added_at`` value if present,
+    else the newest per-wing snapshot-dir mtime. Returns
+    ``(drawer_count, last_added_iso, age_hours, warning)``."""
+    embeddings_count = 0
+    last_added_iso: str | None = None
+    epoch: float | None = None
+    try:
+        conn = sqlite3.connect(f'file:{db}?mode=ro', uri=True, timeout=5.0)
+        try:
+            cur = conn.cursor()
+            try:
+                cur.execute('SELECT COUNT(*) FROM embeddings')
+                (cnt,) = cur.fetchone()
+                embeddings_count = int(cnt or 0)
+            except sqlite3.Error:
+                embeddings_count = 0
+            # Ladder step 1 (PRD §1.2): embedding_metadata added_at. The real
+            # column name varies across Chroma builds, so a column/table miss
+            # degrades cleanly to the mtime ladder below rather than erroring.
+            try:
+                cur.execute(
+                    "SELECT MAX(metadata_value) FROM embedding_metadata "
+                    "WHERE key='added_at'"
+                )
+                row = cur.fetchone()
+                if row is not None and row[0] is not None:
+                    last_added_iso, epoch = _parse_added_at(row[0])
+            except sqlite3.Error:
+                pass
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        logger.warning('knowledge_health: chroma query failed: %s', e)
+
+    # Combined drawer count (PRD §1.1): embeddings rows + per-wing snapshot dirs.
+    drawer_count = embeddings_count + len(wing_dirs)
+
+    # Ladder step 2 (PRD §1.2): newest per-wing snapshot-dir mtime.
+    if epoch is None and wing_dirs:
+        mtimes: list[float] = []
+        for w in wing_dirs:
+            try:
+                mtimes.append(w.stat().st_mtime)
+            except OSError:
+                continue
+        if mtimes:
+            epoch = max(mtimes)
+            last_added_iso = _iso(epoch)
+
+    if epoch is None:
+        return drawer_count, None, None, None
+    age_hours = round(max(0.0, (now - epoch) / 3600.0), 1)
+    return drawer_count, last_added_iso, age_hours, _classify_mining_warning(age_hours)
+
+
+def _mempalace_section(
+    *,
+    palace: Path,
+    db: Path,
+    schema: str,
+    db_size_mb: float,
+    drawer_count: int,
+    wing_count: int,
+    last_added_iso: str | None,
+    age_hours: float | None,
+    warning: str | None,
+) -> dict[str, Any]:
+    """Assemble the mempalace response dict carrying BOTH the v2 keys and the v1
+    aliases. PRD §1.4 ("all v1 keys remain present in v2") OUTRANKS the §3.A.4
+    rename guidance (contract §1 beats implementation §3 — oracle-approved for
+    Q-20260526T224527Z), so the ~50 existing v1 value-assertions and older
+    Flutter clients keep working while the v2 contract is satisfied."""
+    return {
+        # v2 keys (PRD §1.4, §3.A.4).
+        'schema_detected': schema,
+        'db_path': str(db),
+        'db_size_mb': db_size_mb,
+        'drawer_count': drawer_count,
+        'wing_count': wing_count,
+        'last_added_iso': last_added_iso,
+        'age_hours': age_hours,
+        'warning': warning,
+        # v1 keys retained as back-compat aliases (same values).
+        'palace_path': str(palace),
+        'total_drawers': drawer_count,
+        'last_drawer_added_iso': last_added_iso,
+        'last_mine_age_hours': age_hours,
+        'mining_warning': warning,
+    }
+
+
+def _gather_mempalace(now: float | None = None) -> dict[str, Any]:
+    """Probe the MemPalace DB and report drawer count + freshness (PRD §3.A.4).
+
+    Wires the auto-detect resolver (`_resolve_mempalace_db()`, PRD §1.1) into the
+    health response and branches on the detected schema:
+
+      - ``chroma``  → `SELECT COUNT(*) FROM embeddings` + per-wing snapshot-dir
+                      scan; `last_added_iso` via the §1.2 fallback ladder.
+      - ``legacy``  → the original `SELECT COUNT(*) FROM drawers` +
+                      `_parse_added_at()` path.
+      - ``unknown`` → drawer_count 0, db_size 0, a candidate-list warning.
+
+    The returned dict carries the v2 keys AND the v1 aliases (see
+    `_mempalace_section`)."""
+    palace = _mempalace_palace_path()
+    now = now if now is not None else time.time()
+    db, schema = _resolve_mempalace_db()
+    wing_dirs = _scan_wing_dirs(palace)
+    wing_count = len(wing_dirs)
+
+    if schema == 'unknown':
+        # No usable DB on disk. List the candidate filenames the auto-detect
+        # looks for (PRD §3.A.5). Keep the `very stale:` prefix for back-compat.
+        candidates = ', '.join(MEMPALACE_DB_CANDIDATES)
+        warning = (
+            f'very stale: mempalace DB not found at {db} — '
+            f'tried {candidates} under {palace}; check Mac launchd job'
+        )
+        return _mempalace_section(
+            palace=palace,
+            db=db,
+            schema=schema,
+            db_size_mb=0.0,
+            drawer_count=0,
+            wing_count=wing_count,
+            last_added_iso=None,
+            age_hours=None,
+            warning=warning,
+        )
+
+    db_size_mb = 0.0
+    try:
+        db_size_mb = round(db.stat().st_size / (1024 * 1024), 1)
+    except OSError as e:
+        logger.warning('knowledge_health: db stat failed: %s', e)
+
+    if schema == 'chroma':
+        drawer_count, last_added_iso, age_hours, warning = _probe_chroma(
+            db, wing_dirs, now
+        )
+    else:  # schema == 'legacy'
+        drawer_count, last_added_iso, age_hours, warning = _probe_legacy(
+            db, palace, now
+        )
+
+    return _mempalace_section(
+        palace=palace,
+        db=db,
+        schema=schema,
+        db_size_mb=db_size_mb,
+        drawer_count=drawer_count,
+        wing_count=wing_count,
+        last_added_iso=last_added_iso,
+        age_hours=age_hours,
+        warning=warning,
+    )
 
 
 # --------------------------------------------------------------------------- #

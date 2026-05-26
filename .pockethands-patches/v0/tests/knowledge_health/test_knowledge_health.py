@@ -94,6 +94,10 @@ def _patch_paths(
     monkeypatch.setenv('OH_OBSIDIAN_HEALTH_URL', obsidian_url)
     monkeypatch.setenv('OH_MEMPALACE_DB_PATH', str(db))
     monkeypatch.setenv('OH_MEMPALACE_PALACE_PATH', str(palace))
+    # T-KH-S6.5 wired `_gather_mempalace()` onto the lru_cached
+    # `_resolve_mempalace_db()`; clear it so each endpoint test resolves against
+    # the env vars it just set instead of a prior test's cached resolution.
+    router_module._resolve_mempalace_db.cache_clear()
     return vault, backup, db, palace
 
 
@@ -666,3 +670,61 @@ def test_missing_db_warning_lists_candidate_filenames(
     assert warning.startswith('very stale:')
     for name in router_module.MEMPALACE_DB_CANDIDATES:
         assert name in warning
+
+
+# --------------------------------------------------------------------------- #
+# T-KH-S6.5 — _gather_mempalace() wired onto _resolve_mempalace_db() (PRD       #
+# §3.A.4, §1.1, §1.2). Chroma branch emits the v2 keys + v1 aliases.           #
+# --------------------------------------------------------------------------- #
+
+
+def _seed_chroma_db_with_rows(path: Path, n_embeddings: int) -> None:
+    """A Chroma-shaped sqlite3 file with `n_embeddings` rows in `embeddings`."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.execute(
+            'CREATE TABLE embeddings (id INTEGER PRIMARY KEY, embedding BLOB)'
+        )
+        conn.execute('CREATE TABLE collections (id TEXT PRIMARY KEY, name TEXT)')
+        for _ in range(n_embeddings):
+            conn.execute('INSERT INTO embeddings (embedding) VALUES (?)', (b'x',))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_gather_mempalace_chroma_emits_v2_keys(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """T-KH-S6.5 — auto-detecting a chroma.sqlite3 makes `_gather_mempalace()`
+    emit `schema_detected="chroma"`, `drawer_count>0` (embeddings + per-wing
+    snapshot dirs), `wing_count`, and keep `total_drawers` as an alias of
+    `drawer_count` so the v1 contract (PRD §1.4) holds."""
+    palace = tmp_path / 'palace'
+    palace.mkdir()
+    _seed_chroma_db_with_rows(palace / 'chroma.sqlite3', n_embeddings=3)
+    # One per-wing snapshot dir (UUID-named) → wing_count == 1.
+    (palace / '11111111-1111-1111-1111-111111111111').mkdir()
+
+    monkeypatch.delenv('OH_MEMPALACE_DB_PATH', raising=False)
+    monkeypatch.setenv('OH_MEMPALACE_PALACE_PATH', str(palace))
+    _clear_resolve_cache()
+
+    mp = router_module._gather_mempalace()
+    assert mp['schema_detected'] == 'chroma'
+    assert mp['db_path'].endswith('chroma.sqlite3')
+    assert mp['wing_count'] == 1
+    # 3 embeddings + 1 wing dir = 4.
+    assert mp['drawer_count'] == 4
+    assert mp['drawer_count'] > 0
+    # v1 alias mirrors the canonical count (back-compat, PRD §1.4).
+    assert mp['total_drawers'] == mp['drawer_count']
+    # last_added falls to the wing-dir mtime ladder (no embedding_metadata),
+    # so it resolves and the freshly-created wing keeps the chip green.
+    assert mp['last_added_iso'] is not None
+    assert mp['last_drawer_added_iso'] == mp['last_added_iso']
+    assert mp['age_hours'] is not None
+    assert mp['last_mine_age_hours'] == mp['age_hours']
+    assert mp['warning'] is None
+    assert mp['mining_warning'] == mp['warning']
