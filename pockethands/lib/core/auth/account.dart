@@ -111,7 +111,7 @@ class Account {
 /// middle segment so we can key storage by user id.
 @immutable
 class JwtClaims {
-  const JwtClaims({required this.sub, this.login});
+  const JwtClaims({required this.sub, this.login, this.exp});
 
   /// `sub` claim — `github:<numeric_user_id>` per PRD §3.6.
   final String sub;
@@ -119,6 +119,13 @@ class JwtClaims {
   /// Optional `login` claim (the GitHub handle at the moment the token
   /// was minted). UI only.
   final String? login;
+
+  /// `exp` claim as a UTC [DateTime] (JWT `exp` is seconds-since-epoch per
+  /// RFC 7519), or `null` when the claim is absent / unparseable. The
+  /// background [RefreshService] reads this to decide when the access JWT
+  /// is inside its refresh window; code that only needs `sub`/`login`
+  /// ignores it.
+  final DateTime? exp;
 
   /// Returns `null` for any JWT we can't parse. Callers must handle
   /// `null` as "this token is unusable, treat the OAuth attempt as a
@@ -136,9 +143,16 @@ class JwtClaims {
       final sub = raw['sub'];
       if (sub is! String || sub.isEmpty) return null;
       final login = raw['login'];
+      final expRaw = raw['exp'];
       return JwtClaims(
         sub: sub,
         login: login is String && login.isNotEmpty ? login : null,
+        exp: expRaw is num
+            ? DateTime.fromMillisecondsSinceEpoch(
+                (expRaw * 1000).round(),
+                isUtc: true,
+              )
+            : null,
       );
     } catch (_) {
       return null;

@@ -106,3 +106,13 @@
 - Sentinel: pass (quick mode, runId xcv1mbdfb74o4hlmc2ftpw2w, 0 findings, verdict=pass, confidence 1.0)
 - Files changed: pockethands/lib/core/auth/github_oauth_service.dart, pockethands/lib/core/auth/account.dart, pockethands/lib/features/onboarding/onboarding_controller.dart, pockethands/test/features/auth/deep_link_handler_test.dart (NEW), .ralph/tracker.md
 - Notes: PRD's deep_link_handler.dart path is wrong (recon T-OH-S1 §3) — parse lives in GitHubOAuthService.parseCallback. Added nullable refreshToken to GitHubOAuthOutcome + Account (persisted in same secure-storage row via toJson/decode), wired through onboarding_controller. Fully BC: empty/absent refresh → null → legacy 30-day re-login. Test file keeps tracker-named path test/features/auth/deep_link_handler_test.dart; uses mocked flutter_secure_storage method channel against real SecureAccountStore. Next: T-OH-F2.
+
+### iter-011 @ 2026-05-26 23:55
+- Task picked: T-OH-F2 (Flutter background JWT refresh service)
+- Result: success
+- Tests: pass (flutter test test/features/auth/refresh_service_test.dart → +6 all passed; regression widget_test/home_screen/multi_account → +37 all passed)
+- Lint: pass (flutter analyze on touched files → No issues found)
+- Sentinel: pass (thorough mode, runId zji5jpon3dwjohd61tdqhp5n, 0 findings, verdict=pass)
+- Files changed: pockethands/lib/core/auth/refresh_service.dart (NEW), pockethands/lib/core/auth/account.dart, pockethands/lib/app.dart, pockethands/test/features/auth/refresh_service_test.dart (NEW)
+- Commit: (see below)
+- Notes: RefreshService.start() schedules Timer.periodic(6h) + an immediate non-awaited maybeRefresh(); refreshes when JWT exp is <7d away by POSTing the stored RT to /auth/github/refresh. 200→atomic single-row upsert of both tokens; 401→clearActive()+onAuthExpired stream event (mirrors AuthInterceptor 401, keeps row for re-auth per PRD §9); other/network→leave tokens, retry next tick. Added nullable `exp` to JwtClaims (additive). Wired in app.dart initState (NOT main.dart — recon T-OH-S1 §3 noted PRD Flutter paths are approximate and main.dart has no ref access; app.dart is where the other fire-and-forget launch hooks live), gated under FLUTTER_TEST (main.dart's Marionette precedent) so the 6h timer doesn't strand the 24 app-pumping widget tests. The "clears both tokens" wording interpreted as clearActive (neither token reused). Live wiring covered by manual emulator smoke, not an automated widget test.

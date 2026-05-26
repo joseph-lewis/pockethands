@@ -19,12 +19,14 @@
 //     no widget needs to know about it.
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/auth/auth_controller.dart';
+import 'core/auth/refresh_service.dart';
 import 'features/active_runs/active_runs_screen.dart';
 import 'features/conversations/chat_screen.dart';
 import 'features/conversations/new_chat/new_chat_screen.dart';
@@ -375,6 +377,7 @@ class PocketHandsApp extends ConsumerStatefulWidget {
 
 class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
   StreamSubscription<List<PickedAttachment>>? _shareIntakeSub;
+  StreamSubscription<void>? _authExpiredSub;
 
   @override
   void initState() {
@@ -419,6 +422,29 @@ class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
     // future iter swaps in the real plugin impl. Tests inject a
     // fake via `shareIntakeServiceProvider.overrideWithValue(...)`
     // and exercise both code paths today.
+    // T-OH-F2 — background access-token refresh (PRD §1.3 Fix C). Mirrors
+    // the fire-and-forget hooks above: start the refresh service so a
+    // near-expiry access JWT is silently renewed before the user hits a
+    // 401. When the refresh endpoint itself returns 401 the refresh token
+    // is dead — we listen for that and flush the auth controller so the
+    // router redirect sends the user back to sign-in. `start()` is
+    // synchronous and non-blocking (PRD F2 "MUST NOT block app startup").
+    //
+    // Skipped under `flutter test` (same guard `main.dart` uses for the
+    // Marionette binding): the 6h `Timer.periodic` would otherwise outlive
+    // the widget tree in the 24 widget tests that pump this app. The
+    // service's own unit tests in `test/features/auth/refresh_service_test.dart`
+    // exercise the logic directly; the live wiring is covered by the
+    // T-OH-F2 emulator smoke test.
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      final refreshService = ref.read(refreshServiceProvider);
+      _authExpiredSub = refreshService.onAuthExpired.listen((_) {
+        if (!mounted) return;
+        ref.read(authControllerProvider.notifier).markSignedOut();
+      });
+      refreshService.start();
+    }
+
     final share = ref.read(shareIntakeServiceProvider);
     _shareIntakeSub = share.incomingImages.listen((batch) {
       if (!mounted || batch.isEmpty) return;
@@ -452,6 +478,8 @@ class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
   void dispose() {
     _shareIntakeSub?.cancel();
     _shareIntakeSub = null;
+    _authExpiredSub?.cancel();
+    _authExpiredSub = null;
     super.dispose();
   }
 
