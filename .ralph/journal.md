@@ -62,3 +62,27 @@
 - Files changed: .ralph/questions/pending/Q-20260526T074321Z-iter6-T2a0-user-blocking-3x-hang.md, .ralph/journal.md
 - Commit: <pending>
 - Notes: Followed oracle binding instructions verbatim — did NOT call Marionette, did NOT touch flutter run, did NOT modify tracker/prd/guardrails/config/source. Wrote `severity: user_blocking` question listing 4 triage hypotheses (A: marionette.connect timeout, B: tmux pane-capture loss, C: hot-reload loop / stale VM URI, D: fall back to adb input tap per PRD §3.2 / §10). Default-guess: hybrid (A)+(C). Loop driver should HALT on this user_blocking question and wait for human triage.
+
+### oracle @ 2026-05-26 19:50
+- Answered: Q-20260526T074321Z-iter6-T2a0-user-blocking-3x-hang → HALT for human triage. Recommended: (B)-primary (inspect ralph_runner_claude.sh — iter-006/agent.log shows runner-only output + 3x "prompt still unsubmitted; re-sending Enter", consistent only with runner-side capture/submit issue, not with marionette/flutter); fallback to asker's hybrid (A)+(C) guardrail if (B) is ruled out; (D) only if both fail. Do NOT raise iter budgets, do NOT further chunk T2.a.0, do NOT re-pick T2.a.0 until the systemic harness issue is resolved. Pre-committed scope cap: any FUTURE oracle answer on this same T2.a thread after human-resume MUST emit RALPH_ORACLE_FAIL (the PRD itself becomes suspect at that point).
+- Confidence: medium  • Sentinel: not_consulted
+
+### iter-007 @ 2026-05-26 19:55 (RALPH_BLOCKED — runner observability fix triggered)
+- Task picked: none — iter exited fast on seeing the unresolved user_blocking question from iter-6.
+- Result: blocked (correctly halted)
+- Notes: Human applied (B)-primary fix to ralph_runner_claude.sh — added side-channel pane.log dump every 30s + smarter prompt-submit retry that only re-Enters when the pane is unchanged. Triage logged in Q-20260526T074812Z-iter7-blocked-resolved.md.
+
+### iter-008 @ 2026-05-26 20:32 (RALPH_BLOCKED — false positive from prose match)
+- Task picked: T2.a.0 (would have been the actual work, but exited prematurely)
+- Result: blocked (FALSE POSITIVE — runner regex matched the word "RALPH_BLOCKED" in Claude's planning prose)
+- Notes: Second runner bug discovered. Human fixed the exit-marker regex to anchor `^…$` on the last ~40 lines only, strip prompt help text. Triage logged in Q-20260526T083204Z-iter8-blocked-falsepositive.md.
+
+### iter-009 @ 2026-05-26 20:40
+- Task picked: T2.a.0 — Test-harness re-verify (no tap, no nav)
+- Result: success
+- Tests: pass (echo placeholder)
+- Lint: pass (echo placeholder)
+- Sentinel: pass (verdict=pass, 0 findings, confidence=1.0, runId=bxglcgvkvtx706ti41tgvsk3, 7.8s)
+- Files changed: .ralph/tracker.md (T2.a.0 → [x]); folded in uncommitted triage state from iter-7/8 resolution (.ralph/guardrails.md, journal.md, loop.lock, queue.json); evidence saved to .ralph/iterations/iter-009/e2e-evidence/{env-prep.md,env-prep-state.png} (untracked dir).
+- Commit: <pending>
+- Notes: Cold-restarted flutter run per guardrail (pkill PID 55615, removed stale URI file with backslash-escaped slashes, nohup pockethands/scripts/run_flutter_debug.sh, polled 30s for URI capture). Sanitized `ws:\/\/…` → `ws://…` before marionette.connect (root cause: bash pattern-substitution bug in run_flutter_debug.sh plain-mode branch — out-of-scope follow-up). marionette.connect succeeded; get_interactive_elements returned 4 widgets matching Welcome screen (PRD §4 screen 1). marionette.take_screenshots didn't expose base64 — used adb screencap fallback for the saved PNG (visually identical evidence). T2.a.0 done in ~2m 12s vs 15-min self-imposed budget. Three runner-side bugs (capture-loss, blind-Enter retry, prose-match exit marker) all caught and fixed between iters 6-8; this is the first successful E2E iter post-fix.
