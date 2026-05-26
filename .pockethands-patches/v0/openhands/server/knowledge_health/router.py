@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 
@@ -92,6 +93,12 @@ MEMPALACE_DB_CANDIDATES = (
 # table); `legacy` if it has the `drawers` table; otherwise `unknown`.
 MEMPALACE_SCHEMA_MARKERS_CHROMA = ('embeddings', 'collections')
 MEMPALACE_SCHEMA_MARKERS_LEGACY = ('drawers',)
+
+# Response contract version (PRD §1.4, §3.A.5). The endpoint stamps this on
+# every response (success AND the 503 degradation path) so Flutter can branch
+# on the shape. v2 adds the Obsidian `mode`/`reachable`/`summary` fields and the
+# candidate-list warning; older clients ignore unknown keys (PRD §8.1).
+KNOWLEDGE_HEALTH_RESPONSE_SCHEMA_VERSION = 2
 
 # Freshness thresholds — see PRD §10 T-AP-G7 implementation outline.
 STALE_HOURS = 36.0
@@ -516,9 +523,14 @@ def _gather_mempalace(now: float | None = None) -> dict[str, Any]:
     }
 
     if not db.is_file():
+        # No usable DB on disk == schema unknown. List the candidate filenames
+        # the auto-detect would look for so the operator knows what to mine
+        # (PRD §3.A.5 — "warning is populated with the candidate list when
+        # schema is 'unknown'"). Prefix stays `very stale:` for back-compat.
+        candidates = ', '.join(MEMPALACE_DB_CANDIDATES)
         section['mining_warning'] = (
             f'very stale: mempalace DB not found at {db} — '
-            f'check Mac launchd job'
+            f'tried {candidates} under {palace}; check Mac launchd job'
         )
         return section
 
@@ -539,10 +551,15 @@ def _gather_mempalace(now: float | None = None) -> dict[str, Any]:
         finally:
             conn.close()
     except sqlite3.Error as e:
+        # DB exists but its schema isn't the legacy `drawers` shape (e.g. the
+        # April-26 empty stub, or a Chroma DB) == schema unknown for this code
+        # path. Surface the candidate list so the operator can point us at the
+        # right file (PRD §3.A.5). Prefix stays `very stale:` for back-compat.
+        candidates = ', '.join(MEMPALACE_DB_CANDIDATES)
         logger.warning('knowledge_health: mempalace query failed: %s', e)
         section['mining_warning'] = (
             f'very stale: mempalace DB unreadable ({e}) — '
-            f'check Mac launchd job'
+            f'tried {candidates} under {palace}; check Mac launchd job'
         )
         return section
 
@@ -578,15 +595,34 @@ async def knowledge_health(request: Request) -> dict[str, Any]:
 
     Both `_gather_*` helpers do blocking filesystem + network + sqlite I/O;
     they run in a worker thread so the event loop stays responsive (same
-    pattern G4's reload uses for its blocking `reconcile()` call)."""
-    await _require_user_id(request)
-    now = time.time()
-    obsidian, mempalace = await asyncio.gather(
-        asyncio.to_thread(_gather_obsidian),
-        asyncio.to_thread(_gather_mempalace, now=now),
-    )
-    return {
-        'obsidian': obsidian,
-        'mempalace': mempalace,
-        'checked_iso': _iso(now),
-    }
+    pattern G4's reload uses for its blocking `reconcile()` call).
+
+    The response carries `schema_version` (PRD §1.4). Any UNEXPECTED error
+    degrades to a 503 with a stable payload rather than a 500 (PRD §3.A.5,
+    §8.9) — `HTTPException` (e.g. the 401 from `_require_user_id`) is re-raised
+    so auth/validation status codes are preserved."""
+    try:
+        await _require_user_id(request)
+        now = time.time()
+        obsidian, mempalace = await asyncio.gather(
+            asyncio.to_thread(_gather_obsidian),
+            asyncio.to_thread(_gather_mempalace, now=now),
+        )
+        return {
+            'schema_version': KNOWLEDGE_HEALTH_RESPONSE_SCHEMA_VERSION,
+            'obsidian': obsidian,
+            'mempalace': mempalace,
+            'checked_iso': _iso(now),
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - intentional graceful degradation
+        logger.warning('knowledge_health: degraded to 503: %s', exc)
+        return JSONResponse(
+            status_code=503,
+            content={
+                'schema_version': KNOWLEDGE_HEALTH_RESPONSE_SCHEMA_VERSION,
+                'error': 'knowledge_health_unavailable',
+                'detail': str(exc),
+            },
+        )

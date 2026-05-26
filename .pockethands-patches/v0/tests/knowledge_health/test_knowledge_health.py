@@ -137,7 +137,10 @@ def test_fresh_palace_returns_no_warning(
     assert resp.status_code == 200, resp.text
     body = resp.json()
 
-    assert set(body) == {'obsidian', 'mempalace', 'checked_iso'}
+    # T-KH-S3 adds the top-level `schema_version` contract key (PRD §1.4); the
+    # other three keys are unchanged.
+    assert set(body) == {'schema_version', 'obsidian', 'mempalace', 'checked_iso'}
+    assert body['schema_version'] == 2
     assert body['checked_iso'].endswith('Z')
 
     obs = body['obsidian']
@@ -568,3 +571,98 @@ def test_legacy_vault_path_implies_server_mounted(
     assert any(
         'server_mounted config detected' in rec.message for rec in caplog.records
     )
+
+
+# --------------------------------------------------------------------------- #
+# T-KH-S3 — schema_version + 503 graceful-degradation wrapper (PRD §1.4,       #
+# §3.A.5, §8.9)                                                                #
+# --------------------------------------------------------------------------- #
+
+
+def test_schema_version_present_on_success(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The happy-path response carries `schema_version: 2` at the top level
+    (PRD §1.4, §3.A.5)."""
+    _, _, db, _ = _patch_paths(monkeypatch, tmp_path)
+    _seed_mempalace_db(db, last_added=router_module._iso(time.time() - 3600))
+    monkeypatch.setattr(
+        router_module, '_check_obsidian_reachable', lambda *a, **kw: True
+    )
+
+    resp = client.get('/api/v1/admin/knowledge-health')
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body['schema_version'] == router_module.KNOWLEDGE_HEALTH_RESPONSE_SCHEMA_VERSION
+    assert body['schema_version'] == 2
+
+
+def test_route_handler_503_on_unexpected_exception(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """T-KH-T9 — an unexpected (non-HTTPException) error in a gather helper
+    degrades to a 503 with the documented payload, never a 500 (PRD §3.A.5,
+    §8.9)."""
+    _patch_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        router_module, '_check_obsidian_reachable', lambda *a, **kw: True
+    )
+
+    def _boom(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError('synthetic mempalace failure')
+
+    monkeypatch.setattr(router_module, '_gather_mempalace', _boom)
+
+    resp = client.get('/api/v1/admin/knowledge-health')
+    assert resp.status_code == 503, resp.text
+    body = resp.json()
+    assert body['schema_version'] == 2
+    assert body['error'] == 'knowledge_health_unavailable'
+    assert 'synthetic mempalace failure' in body['detail']
+
+
+def test_unexpected_exception_does_not_leak_as_401_or_500(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A NotImplementedError from the obsidian arm (e.g. mac_tailscale_probe)
+    is caught by the wrapper and returned as 503, not 500 (PRD §3.A.5)."""
+    _patch_paths(monkeypatch, tmp_path)
+
+    def _not_impl(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        raise NotImplementedError('mac_tailscale_probe reserved for a future PRD')
+
+    monkeypatch.setattr(router_module, '_gather_obsidian', _not_impl)
+
+    resp = client.get('/api/v1/admin/knowledge-health')
+    assert resp.status_code == 503, resp.text
+    body = resp.json()
+    assert body['error'] == 'knowledge_health_unavailable'
+    assert 'mac_tailscale_probe' in body['detail']
+
+
+def test_missing_db_warning_lists_candidate_filenames(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """When no MemPalace DB is on disk (schema 'unknown'), the warning lists
+    the candidate filenames the auto-detect looks for (PRD §3.A.5). Prefix
+    stays `very stale:` so the existing freshness contract holds."""
+    _patch_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        router_module, '_check_obsidian_reachable', lambda *a, **kw: True
+    )
+
+    resp = client.get('/api/v1/admin/knowledge-health')
+    assert resp.status_code == 200, resp.text
+    warning = resp.json()['mempalace']['mining_warning']
+    assert warning is not None
+    assert warning.startswith('very stale:')
+    for name in router_module.MEMPALACE_DB_CANDIDATES:
+        assert name in warning
