@@ -31,14 +31,14 @@ const double _staleHours = 36.0;
 const double _veryStaleHours = 168.0;
 
 HealthLevel _classifyObsidian(ObsidianHealth h) {
-  if (!h.obsidianAppReachable) return HealthLevel.red;
+  if (!(h.obsidianAppReachable ?? false)) return HealthLevel.red;
   final iso = h.lastWriteIso;
   if (iso == null) return HealthLevel.red;
   final age = _hoursSinceIso(iso);
   if (age == null) return HealthLevel.yellow;
   if (age > _veryStaleHours) return HealthLevel.red;
   if (age >= _staleHours) return HealthLevel.yellow;
-  if (h.backupCount == 0) return HealthLevel.yellow;
+  if ((h.backupCount ?? 0) == 0) return HealthLevel.yellow;
   return HealthLevel.green;
 }
 
@@ -110,7 +110,8 @@ class KnowledgeHealthController
     state = state.copyWith(isLoading: true, clearError: true);
     final service = _ref.read(knowledgeHealthServiceProvider);
     final baseUrl = _ref.read(serverConfigProvider).baseUrl;
-    final r = await service.fetch(baseUrl: baseUrl);
+    // PRD §5.A.3: refresh bypasses any intermediary cache.
+    final r = await service.fetch(baseUrl: baseUrl, forceRefresh: true);
     if (!mounted) return;
     switch (r) {
       case KnowledgeHealthOk(:final report):
@@ -259,7 +260,7 @@ class _ObsidianCard extends StatelessWidget {
     final scheme = theme.colorScheme;
     final level = _classifyObsidian(health);
     final reachLabel =
-        health.obsidianAppReachable ? 'reachable' : 'unreachable';
+        (health.obsidianAppReachable ?? false) ? 'reachable' : 'unreachable';
     final lastWrite = _formatRelative(health.lastWriteIso) ?? 'unknown';
     final newestBackup = _formatRelative(health.newestBackupIso);
 
@@ -290,15 +291,15 @@ class _ObsidianCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'vault: ${_formatSizeMb(health.vaultSizeMb)} '
+              'vault: ${_formatSizeMb(health.vaultSizeMb ?? 0)} '
               '· last write $lastWrite',
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: scheme.onSurfaceVariant),
             ),
             Text(
-              health.backupCount == 0
+              (health.backupCount ?? 0) == 0
                   ? 'backups: 0 (none on disk)'
-                  : 'backups: ${health.backupCount}'
+                  : 'backups: ${health.backupCount ?? 0}'
                       '${newestBackup == null ? '' : ' (newest $newestBackup)'}',
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: scheme.onSurfaceVariant),
@@ -349,9 +350,9 @@ class _MemPalaceCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              '${_formatCount(health.totalDrawers)} drawer'
-              '${health.totalDrawers == 1 ? '' : 's'}'
-              ' · db ${_formatSizeMb(health.dbSizeMb)}'
+              '${_formatCount(health.totalDrawers ?? 0)} drawer'
+              '${(health.totalDrawers ?? 0) == 1 ? '' : 's'}'
+              ' · db ${_formatSizeMb(health.dbSizeMb ?? 0)}'
               '${lastAdded == null ? '' : ' · last mine $lastAdded'}',
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: scheme.onSurfaceVariant),
