@@ -81,6 +81,7 @@ def test_github_login_uses_configured_ttl(
     monkeypatch: pytest.MonkeyPatch,
     monkeypatch_env,
     frozen_time,
+    state_store_dir,
     mock_github_token_endpoint,
 ) -> None:
     """``github_login`` stamps state expiry at ``now + configured_ttl``.
@@ -90,7 +91,15 @@ def test_github_login_uses_configured_ttl(
     constant. A callback one second inside the window completes the OAuth
     flow (302 with ``token=``); a fresh login whose state has aged one
     second past the window hits the expired-state path.
+
+    Post-Fix D (T-OH-S4) the state lives in the file-backed
+    ``oauth_state_store`` (under the ``state_store_dir`` tmp dir) rather
+    than an in-process dict, so we recover the minted ``state`` from the
+    GitHub authorize URL and assert the on-disk expiry.
     """
+    import json
+    from urllib.parse import parse_qs, urlparse
+
     from fastapi import HTTPException
     from fastapi.responses import RedirectResponse
 
@@ -107,15 +116,19 @@ def test_github_login_uses_configured_ttl(
 
     redirect = 'oh://auth/callback'
 
+    def _state_of(resp: RedirectResponse) -> str:
+        return parse_qs(urlparse(resp.headers['location']).query)['state'][0]
+
     # ── Phase A: login at t=0 stamps expiry at exactly now + configured_ttl.
     frozen_time.set(0)
     login_resp = asyncio.run(gh.github_login(redirect=redirect))
     assert isinstance(login_resp, RedirectResponse)
-    assert len(gh._state_store) == 1
-    state_valid = next(iter(gh._state_store))
-    stored_redirect, expires_at = gh._state_store[state_valid]
-    assert stored_redirect == redirect
-    assert expires_at == float(configured_ttl)
+    state_valid = _state_of(login_resp)
+    state_file = state_store_dir / f'{state_valid}.json'
+    assert state_file.exists()
+    payload = json.loads(state_file.read_text())
+    assert payload['redirect'] == redirect
+    assert payload['expires_at'] == float(configured_ttl)
 
     # ── Phase B: a callback one second inside the window succeeds.
     frozen_time.set(configured_ttl - 1)
@@ -125,12 +138,12 @@ def test_github_login_uses_configured_ttl(
     assert ok_resp.status_code == 302
     assert 'token=' in ok_resp.headers['location']
     # The state was consumed (popped) by the successful callback.
-    assert state_valid not in gh._state_store
+    assert not state_file.exists()
 
     # ── Phase C: a fresh login whose state ages past the window expires.
     frozen_time.set(0)
-    asyncio.run(gh.github_login(redirect=redirect))
-    state_expired = next(iter(gh._state_store))
+    login_resp2 = asyncio.run(gh.github_login(redirect=redirect))
+    state_expired = _state_of(login_resp2)
     frozen_time.set(configured_ttl + 1)
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(gh.github_callback(code='fake-code', state=state_expired))

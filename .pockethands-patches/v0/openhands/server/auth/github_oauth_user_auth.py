@@ -51,7 +51,7 @@ from pydantic import SecretStr
 
 from openhands.app_server.user_auth.default_user_auth import DefaultUserAuth
 from openhands.app_server.user_auth.user_auth import AuthType, UserAuth
-from openhands.server.auth import oauth_config
+from openhands.server.auth import oauth_config, oauth_state_store
 
 logger = logging.getLogger(__name__)
 
@@ -83,17 +83,19 @@ STATE_TTL_SECONDS = 10 * 60  # legacy default (Fix A: the live value now comes
 GITHUB_OAUTH_SCOPES = "repo,read:org"
 
 
-# ── In-process CSRF state store. Sufficient for single-instance deploy. ───────
-# Key: opaque token. Value: (redirect_url, expires_at_unix).
-_state_store: dict[str, tuple[str, float]] = {}
+# ── File-backed CSRF state store (Fix D, T-OH-S4). ───────────────────────────
+# The former in-process ``_state_store`` dict is replaced by
+# ``oauth_state_store`` — one 0600 file per state token under
+# OPENHANDS_OAUTH_STATE_DIR (default ~/.openhands/oauth_state/) with a
+# write-through LRU(256) on top. In-flight logins now survive a container
+# restart (PRD §1.5 / §0.1). ``github_login`` puts state via
+# ``oauth_state_store.put``; ``github_callback`` consumes it via
+# ``oauth_state_store.pop`` (destructive, exactly-once); GC stays lazy on login.
 
 
 def _gc_states() -> None:
     """Drop expired CSRF state entries. Called lazily on each login."""
-    now = time.time()
-    expired = [k for k, (_, exp) in _state_store.items() if exp < now]
-    for k in expired:
-        _state_store.pop(k, None)
+    oauth_state_store.gc()
 
 
 def _mint_jwt(numeric_id: int, login: str) -> str:
@@ -139,7 +141,9 @@ async def github_login(redirect: str):
     _gc_states()
 
     state = csprng.token_urlsafe(32)
-    _state_store[state] = (redirect, time.time() + oauth_config.state_ttl_seconds())
+    oauth_state_store.put(
+        state, redirect, time.time() + oauth_config.state_ttl_seconds()
+    )
 
     callback_url = f"{PUBLIC_BASE}/auth/github/callback"
     params = {
@@ -158,7 +162,7 @@ async def github_login(redirect: str):
 @auth_router.get("/auth/github/callback")
 async def github_callback(code: str, state: str):
     """Complete GitHub OAuth flow. Mints JWT on success; redirects with token."""
-    entry = _state_store.pop(state, None)
+    entry = oauth_state_store.pop(state)
     if entry is None:
         raise HTTPException(400, "Invalid or expired state")
     redirect, expires_at = entry
