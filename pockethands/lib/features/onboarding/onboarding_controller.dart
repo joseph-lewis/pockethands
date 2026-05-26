@@ -227,6 +227,11 @@ class OnboardingController extends Notifier<OnboardingState> {
         final account = Account(
           userId: claims.sub,
           jwt: jwt,
+          // Persist the refresh token (when the hardened server issued
+          // one) in the same secure-storage row as the JWT — PRD §1.3
+          // Fix C. Older servers omit it; `refreshToken` is then null and
+          // the app keeps the legacy 30-day re-login behavior.
+          refreshToken: outcome.refreshToken,
           login: login,
         );
         await ref.read(accountStoreProvider).upsert(account);
