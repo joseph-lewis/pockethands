@@ -101,12 +101,35 @@ def test_github_login_uses_configured_ttl(
     from urllib.parse import parse_qs, urlparse
 
     from fastapi.responses import RedirectResponse
+    from starlette.requests import Request
+
+    def _fake_request() -> Request:
+        """Minimal ASGI ``Request`` for the now-``request``-typed callback.
+
+        Fix C (T-OH-S6) added ``request: Request`` to ``github_callback`` to
+        record the caller's UA/IP on the minted refresh token; a direct
+        (non-TestClient) call must supply one. Only ``.headers`` / ``.client``
+        are read by the happy path.
+        """
+        return Request(
+            {
+                'type': 'http',
+                'method': 'GET',
+                'path': '/auth/github/callback',
+                'headers': [(b'user-agent', b'pytest')],
+                'query_string': b'',
+                'client': ('127.0.0.1', 12345),
+            }
+        )
 
     # Env must be set BEFORE (re)importing the GitHub module, because it
     # reads CLIENT_ID / PUBLIC_BASE / JWT_SECRET into module constants at
     # import. The TTL itself is read lazily, so it tracks the env live.
     configured_ttl = 300
     monkeypatch_env(OPENHANDS_OAUTH_STATE_TTL_SECONDS=configured_ttl)
+    # Isolate $HOME so the happy-path refresh-token write (Fix C) lands in the
+    # tmp tree, not the real home dir.
+    monkeypatch.setenv('HOME', str(state_store_dir.parent))
 
     from openhands.server.auth import github_oauth_user_auth as gh
 
@@ -132,7 +155,7 @@ def test_github_login_uses_configured_ttl(
     # ── Phase B: a callback one second inside the window succeeds.
     frozen_time.set(configured_ttl - 1)
     ok_resp = asyncio.run(
-        gh.github_callback(code='fake-code', state=state_valid)
+        gh.github_callback(_fake_request(), code='fake-code', state=state_valid)
     )
     assert ok_resp.status_code == 302
     assert 'token=' in ok_resp.headers['location']
@@ -149,7 +172,7 @@ def test_github_login_uses_configured_ttl(
     state_expired = _state_of(login_resp2)
     frozen_time.set(configured_ttl + 1)
     expired_resp = asyncio.run(
-        gh.github_callback(code='fake-code', state=state_expired)
+        gh.github_callback(_fake_request(), code='fake-code', state=state_expired)
     )
     assert expired_resp.status_code == 200
     assert 'text/html' in expired_resp.headers['content-type']

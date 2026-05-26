@@ -52,7 +52,7 @@ from pydantic import SecretStr
 
 from openhands.app_server.user_auth.default_user_auth import DefaultUserAuth
 from openhands.app_server.user_auth.user_auth import AuthType, UserAuth
-from openhands.server.auth import oauth_config, oauth_state_store
+from openhands.server.auth import oauth_config, oauth_state_store, refresh_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -218,7 +218,9 @@ async def github_login(redirect: str):
 
 
 @auth_router.get("/auth/github/callback")
-async def github_callback(code: str | None = None, state: str | None = None):
+async def github_callback(
+    request: Request, code: str | None = None, state: str | None = None
+):
     """Complete GitHub OAuth flow. Mints JWT on success; redirects with token.
 
     Fix B (T-OH-S5): every error path now renders the branded friendly-retry
@@ -227,6 +229,12 @@ async def github_callback(code: str | None = None, state: str | None = None):
     rather than the dead-end traced in PRD §0.1. ``code`` / ``state`` are
     optional so a *missing* query param renders the page too (FastAPI would
     otherwise 422 before this handler runs).
+
+    Fix C (T-OH-S6): on the happy path we ALSO mint a PocketHands refresh
+    token and append ``&refresh=<rt>`` to the redirect so the app can renew
+    its access JWT silently (PRD §1.3). ``request`` is injected (not a query
+    param) to record the caller's user-agent / IP on the stored token; older
+    app builds simply ignore the extra param (PRD §2.5 BC contract).
     """
     # Missing or unknown/already-consumed state: no redirect to recover into,
     # so the page asks the app to restart sign-in (no retry button).
@@ -336,9 +344,27 @@ async def github_callback(code: str | None = None, state: str | None = None):
     # after signing in.
 
     token = _mint_jwt(numeric_id, login)
+
+    # Fix C (T-OH-S6): pair the access JWT with a PocketHands refresh token so
+    # the Flutter app can renew silently before the 30-day JWT expires (PRD
+    # §1.3). Best-effort: a refresh-store failure must NOT block sign-in — the
+    # JWT alone is a fully working login (today's behavior), and the BC
+    # contract (PRD §2.5) lets old/degraded clients run without `refresh`.
+    user_id = f"github:{numeric_id}"
+    user_agent = request.headers.get("user-agent", "")
+    ip = request.client.host if request.client else ""
+    refresh_part = ""
+    try:
+        refresh_wire, _ = refresh_tokens.mint(user_id, user_agent, ip)
+        refresh_part = f"&refresh={refresh_wire}"
+    except Exception as e:  # noqa: BLE001 — degrade to JWT-only on any RT error.
+        logger.warning("refresh-token mint failed for %s: %s", user_id, e)
+
     sep = "&" if "?" in redirect else "?"
-    logger.info("OAuth ok: login=%s id=%s", login, numeric_id)
-    return RedirectResponse(f"{redirect}{sep}token={token}", status_code=302)
+    logger.info("OAuth ok: login=%s id=%s refresh=%s", login, numeric_id, bool(refresh_part))
+    return RedirectResponse(
+        f"{redirect}{sep}token={token}{refresh_part}", status_code=302
+    )
 
 
 @auth_router.post("/auth/github/restart")
