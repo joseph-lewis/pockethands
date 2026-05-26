@@ -46,7 +46,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 
-from . import provider_token_store
+from . import gitlab_refresher, provider_token_store
 
 logger = logging.getLogger(__name__)
 
@@ -218,6 +218,17 @@ async def list_linked_providers(request: Request) -> dict[str, Any]:
     T-GL-S21: listing must always work).
     """
     user_id = await _require_user_id(request)
+    # Lazy GitLab token refresh (T-OH-S8 / PRD §1.4): opening the Linked
+    # Providers screen refreshes a nearly-expired GitLab access token in the
+    # background, so the stored token is current before any downstream GitLab
+    # API call uses it. Strictly best-effort — a refresh failure (or any
+    # unexpected error) must NOT break the listing (PRD §1.5: GET always 200).
+    try:
+        await gitlab_refresher.maybe_refresh(user_id)
+    except Exception:  # noqa: BLE001 — best-effort; never 500 the listing.
+        logger.warning(
+            'linked-providers: gitlab refresh raised; serving stored token'
+        )
     tokens = _read_user_tokens(user_id)
     providers: list[dict[str, Any]] = [_build_github_entry(user_id, tokens)]
     gitlab_entry = _build_gitlab_entry(tokens)
