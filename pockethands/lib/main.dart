@@ -22,10 +22,14 @@
 // path is never hit in widget tests. The stub remains the default
 // for any code path that doesn't explicitly opt in to FCM.
 
+import 'dart:io' show Platform;
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+// ignore: depend_on_referenced_packages
+import 'package:marionette_flutter/marionette_flutter.dart';
 
 import 'app.dart';
 import 'firebase_options.dart';
@@ -35,7 +39,17 @@ import 'services/push_notification_service.dart';
 Future<void> main() async {
   // Required before any plugin call, including Firebase. Without
   // this, `Firebase.initializeApp` throws "binding not initialised".
-  WidgetsFlutterBinding.ensureInitialized();
+  // In debug builds (outside `flutter test`), use `MarionetteBinding`
+  // — a `WidgetsFlutterBinding` subclass that registers the VM-service
+  // extensions Marionette MCP uses to drive the app during the E2E
+  // QA sweep. The whole branch is `kDebugMode`-gated, so release
+  // builds tree-shake `marionette_flutter` away.
+  final bool isFlutterTest = Platform.environment.containsKey('FLUTTER_TEST');
+  if (kDebugMode && !isFlutterTest) {
+    MarionetteBinding.ensureInitialized();
+  } else {
+    WidgetsFlutterBinding.ensureInitialized();
+  }
 
   final List<Override> firebaseOverrides = await _initializeFirebase();
 
