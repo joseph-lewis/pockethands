@@ -2,12 +2,11 @@
   "version": 1,
   "entries": [
     {
-      "id": "q-1779790631-POCKETHANDS_E2E_QA_SWEEP_MAC_RESUMED",
-      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_E2E_QA_SWEEP_MAC.md",
-      "added_at": "2026-05-26T10:17:11Z",
+      "id": "q-1779830321-POCKETHANDS_KNOWLEDGE_HEALTH_FIX",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_KNOWLEDGE_HEALTH_FIX.md",
+      "added_at": "2026-05-26T21:18:41Z",
       "status": "active",
-      "init_args": [],
-      "notes": " [RESUME AFTER OAUTH_HARDENING - same PRD, fresh run. The hardened OAuth flow should let T2.d (GitHub login on emulator) complete without a human-only 2FA halt. Per AGENTS.md rule 6 this gets a new id+added_at to avoid the queue-repop bug.]"
+      "init_args": []
     }
   ]
 }
