@@ -159,3 +159,13 @@ through iter-010/, plus the synthesized question in
 - Files changed: docs/test-reports/2026-05-27-pockethands-e2e-mac-report.md (+45: new "§5 Element-Walk Coverage — all 18 screens" matrix); .ralph/tracker.md (box flip + inline note); .ralph/iterations/iter-013/e2e-evidence/element-walk-coverage.md (new)
 - Commit: (see next line)
 - Notes: Aggregation/verification milestone — doc-only, no live emulator/source/server (same shape as iter-012's "all 18 screens"). §5 element walks were already performed/documented per-batch across iters 003–011; this iter consolidated the four per-batch "Element walk (§5)" subsections into one 18-row audit matrix and verified every interactive element on each §4 screen is tapped or skipped-with-logged-reason. Tally 18/18: 8 tapped/exercised (§4.1,4.2,4.3,4.8,4.9,4.14,4.16,4.17); 9 unreachable→skip-with-reason (§4.4,4.5,4.6,4.7,4.10,4.11,4.12,4.13,4.15) tracing to C1 / orphaned-route W3/W4/W6; 1 doc-only (§4.18). Three deliberate per-PRD non-presses logged ("Reload catalog" §4.14; form Save §2.4; real write-sync §4.16/§2.4). Resolved per oracle Q-20260526T175925Z step 4. §2.4 honored; no password read. Stale pending Q-20260526T190608Z (BATCH 4 hang) remains moot — BATCH 4 done iter-011.
+
+### iter-014 @ 2026-05-27 08:10
+- Task picked: - [ ] Smoke conversation (§2.3) sends + receives at least one reply.
+- Result: success
+- Tests: skipped (no test cmd configured — exit 0)
+- Lint: skipped (no lint cmd configured — exit 0)
+- Sentinel: pass (runId dyknz1fk6avf6to814efz5x4, verdict pass, 0 findings)
+- Files changed: .ralph/tracker.md (box flip only)
+- Commit: 70d2c4f
+- Notes: Closed §2.3 as skipped-with-logged-reason per oracle Q-20260526T175925Z step 3. Smoke prompt needs a conversation against joseph-lewis/OpenHandApp → requires Project list (422) → New chat → Chat, all transitively blocked by C1 (server GitHub token; re-OAuth disproven iter-006). Already documented in report (C1 impact + §4.6 row + criteria summary). Server/source/emulator untouched (§2.4); no password read. Evidence in .ralph/iterations/iter-014/e2e-evidence/ (gitignored).
