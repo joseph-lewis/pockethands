@@ -1,10 +1,15 @@
 # PocketHands — E2E QA Sweep (Mac / Android Emulator) — 2026-05-27
 
-> **Status:** IN PROGRESS (built incrementally per §7). This pass walks the
+> **Status:** ✅ FINAL (built incrementally per §7; complete). This pass walked the
 > §4 screen tree in batches (oracle Q-20260526T165239Z chunk). This file
 > covers **BATCH 1 (§4 screens 1–4)**, **BATCH 2 (§4 screens 5–7)**,
 > **BATCH 3 (§4 screens 8–13)**, and **BATCH 4 (§4 screens 14–18)** — the
-> full §4 screen tree has now been walked/documented.
+> full §4 screen tree (screens 1–18) has been walked/documented, every
+> finding is filed below, the one §6 mobile-polish edit (W1) has been
+> applied + committed, and embedded screenshots are included (see the
+> **Screenshot Gallery** appendix). Remaining PRD §8 criteria are
+> server-blocked (C1 / the `User-blocking` tracker line) or theme-blocked
+> (W6); both are human-only and out of §2.4 loop scope.
 >
 > - **Host:** Mac, AVD `Medium_Phone_API_34` (emulator-5554), Flutter debug + Marionette MCP.
 > - **User:** `joseph-lewis` (GitHub OAuth, established iter-003).
@@ -183,16 +188,22 @@ Audit detail: `.ralph/iterations/iter-016/e2e-evidence/mcp-knowledge-render-veri
 
 ## 🟡 Warning
 
-### W1 — Home app-bar title overflows (RenderFlex "OVERFLOWED BY 1")
+### W1 — Home app-bar title overflows (RenderFlex "OVERFLOWED BY 1") — ✅ FIXED
 - **Screen:** §4.2 Home (`HomeScreen`).
-- **Observed:** The app-bar shows a debug RenderFlex overflow stripe over the
+- **Observed:** The app-bar showed a debug RenderFlex overflow stripe over the
   "PocketHands" title (overflow by ~1px). Cosmetic on this viewport but a real
   unbounded-Row/lack-of-`Flexible` layout smell; would worsen on narrower widths
   or larger text scale.
-- **§6 eligibility:** Likely a single-screen, UI-only `Flexible`/`Expanded` wrap
-  on the app-bar title Row — a candidate mobile-polish edit, deferred to the §6
-  polish task (one fix per commit, separate from this QA walk).
-- **Evidence:** `screenshots/2026-05-27-home-01.png` (top app-bar).
+- **§6 eligibility:** Single-screen, UI-only `Flexible`/`Expanded` wrap on the
+  app-bar title — qualified for a §6 mobile-polish edit.
+- **Resolution:** ✅ **Fixed** in iter-018 — the title `Text` was wrapped in
+  `Flexible` + `overflow: TextOverflow.ellipsis` in
+  `pockethands/lib/features/home/home_screen.dart` so it yields width to the pill
+  + 5 action icons + avatar. UI-only, single-screen, zero logic change. Committed
+  as `073dafa` with the §6 prefix (`ui(mobile-polish): home — wrap app-bar title
+  in Flexible+ellipsis (W1 overflow)`). `flutter analyze` clean; home-screen test
+  8/8 pass; Sentinel quick review verdict = pass (0 findings).
+- **Evidence:** `screenshots/2026-05-27-home-01.png` (top app-bar, pre-fix).
 
 ### W2 — "Your session expired" copy promises a redirect that never happens
 - **Screen:** §4.3 Project list (`Projects`), GitHub provider filter.
@@ -518,7 +529,11 @@ Audit detail: `.ralph/iterations/iter-016/e2e-evidence/mcp-knowledge-render-veri
    the server, which §2.4 forbids the loop from touching. Until this is done, all
    repo-backed QA stays blocked (Project detail, New chat, Chat smoke, "repo
    appears" criterion). Tracked as the `User-blocking` tracker line.
-2. **Fix the Home app-bar title overflow** (W1) under the §6 mobile-polish task.
+2. ✅ **DONE — Home app-bar title overflow fixed** (W1) under the §6 mobile-polish
+   task: title wrapped in `Flexible` + `TextOverflow.ellipsis` (commit `073dafa`,
+   iter-018). This was the only §6-eligible edit the sweep surfaced; all other
+   findings below exceed the §6 "UI-only, single-screen, zero logic risk" fence and
+   are report-only.
 3. **Fix the misleading "session expired" copy / missing redirect** (W2) — report-only,
    exceeds §6 (logic change); soften the copy or wire the `AuthInterceptor` redirect
    for the repositories endpoint.
@@ -544,8 +559,54 @@ Audit detail: `.ralph/iterations/iter-016/e2e-evidence/mcp-knowledge-render-veri
 
 ---
 
-*Full §4 screen tree (screens 1–18) walked/documented across BATCH 1–4. Remaining PRD §8
-criteria are server-blocked (C1 / User-blocking: smoke conversation, repo-in-list, Project
-detail/New chat/Chat) or theme-blocked (W6: theme on ≥4 screens) — see the tracker's
-User-blocking line and W6. The §6 mobile-polish edits (W1) and the final Obsidian AI-Capture
-remain as their own tracker tasks.*
+## Screenshot Gallery (embedded)
+
+> All evidence screenshots, embedded inline (relative paths under
+> `docs/test-reports/screenshots/`, per §7). Captured on AVD
+> `Medium_Phone_API_34` (1080×2400). The filename-referenced "Evidence:"
+> lines above point at these same files.
+
+### §4.1 Onboarding wizard
+![Onboarding — Welcome step](screenshots/2026-05-27-onboarding-1-welcome.png)
+![Onboarding — GitHub OAuth step](screenshots/2026-05-27-onboarding-2-oauth.png)
+![Onboarding — signed in, landed on Home (Joseph's avatar)](screenshots/2026-05-27-onboarding-3-signedin-home.png)
+
+### §4.2 Home
+![Home — app bar + first-sign-in banner + empty state (W1 title overflow, pre-fix)](screenshots/2026-05-27-home-01.png)
+![Home — BATCH 4 anchor state](screenshots/2026-05-27-batch4-home-anchor.png)
+
+### §4.3 Project list (🔴 C1)
+![Project list — "All" filter, HTTP 422 "Couldn't load repositories"](screenshots/2026-05-27-projectlist-01.png)
+![Project list — "GitHub" filter, "Your session expired" (401/403)](screenshots/2026-05-27-projectlist-02-github-session-expired.png)
+
+### §4.5/§4.6 New chat / Chat (⛔ server-blocked, C1)
+![New chat / Chat blocked — session expired (no repo → no conversation)](screenshots/2026-05-27-newchat-chat-blocked-session-expired.png)
+
+### §4.9 LLM Profiles
+![LLM Profiles — list (opus/sonnet/haiku)](screenshots/2026-05-27-llm-profiles-1-list.png)
+![LLM Profiles — Edit form (Model field blank → W5)](screenshots/2026-05-27-llm-profiles-2-edit.png)
+![LLM Profiles — New profile form](screenshots/2026-05-27-llm-profiles-3-new.png)
+![LLM Profiles — long-press action sheet (Set default / Edit / Delete)](screenshots/2026-05-27-llm-profiles-4-actionsheet.png)
+
+### §4.14 MCP Catalog
+![MCP Catalog — server-managed fleet (all "Up 4 days (healthy)") — I4](screenshots/2026-05-27-mcp-catalog-1-list.png)
+![MCP Catalog — server detail](screenshots/2026-05-27-mcp-catalog-2-detail.png)
+![MCP Catalog — Community MCPs](screenshots/2026-05-27-mcp-catalog-3-community.png)
+![MCP Catalog — Submit New disclosed stub — I5](screenshots/2026-05-27-mcp-catalog-4-submitnew-stub.png)
+
+### §4.16 Agent Config Sync (⚠️ W7)
+![Agent Config Sync — initial state](screenshots/2026-05-27-agent-config-sync-1-initial.png)
+![Agent Config Sync — dry-run toggled ON](screenshots/2026-05-27-agent-config-sync-2-dryrun-on.png)
+![Agent Config Sync — dry-run "Sync now" → HTTP 400 (downstream C1) — W7](screenshots/2026-05-27-agent-config-sync-3-dryrun-http400.png)
+
+### §4.17 Knowledge Store Health (✅ I6)
+![Knowledge Store Health — Obsidian unreachable + MemPalace DB-unreadable tiles](screenshots/2026-05-27-knowledge-health-1-state.png)
+
+---
+
+*Full §4 screen tree (screens 1–18) walked/documented across BATCH 1–4. The one §6
+mobile-polish edit surfaced (W1, Home app-bar title overflow) has been applied + committed
+(`073dafa`, iter-018). Remaining PRD §8 criteria are server-blocked (C1 / User-blocking:
+smoke conversation, repo-in-list, Project detail/New chat/Chat) or theme-blocked (W6: theme
+on ≥4 screens) — see the tracker's User-blocking line and W6. The final Obsidian AI-Capture
+and the closing Sentinel review remain as their own tracker tasks. This report is FINAL.*

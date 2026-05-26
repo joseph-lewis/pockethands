@@ -209,3 +209,13 @@ through iter-010/, plus the synthesized question in
 - Files changed: pockethands/lib/features/home/home_screen.dart, .ralph/tracker.md, .ralph/journal.md, .ralph/iterations/iter-018/e2e-evidence/mobile-polish-w1.md
 - Commit: ui(mobile-polish): home — wrap app-bar title in Flexible+ellipsis (W1 overflow)
 - Notes: Sweep had exactly ONE §6-eligible finding (W1 Home app-bar RenderFlex overflow); W2-W7 are report-only (nav/feature/logic/server, exceed §6 fence). UI-only single-screen fix. Used §6 commit prefix per PRD (not ralph(iter-NNN)) since the task is specifically "with the required commit-message prefix".
+
+### iter-019 @ 2026-05-27 08:35
+- Task picked: - [ ] Final report at `docs/test-reports/<DATE>-pockethands-e2e-mac-report.md` with embedded screenshots is committed.
+- Result: success
+- Tests: pass (configured no-op echo, exit 0)
+- Lint: pass (configured no-op echo, exit 0)
+- Sentinel: pass (runId rum8idarvx5aukcalfq949bm, mode quick, verdict pass, 0 findings, confidence 1.0)
+- Files changed: docs/test-reports/2026-05-27-pockethands-e2e-mac-report.md (+75/-14), .ralph/tracker.md (box flip + inline note), .ralph/iterations/iter-019/e2e-evidence/final-report-committed.md (new), .ralph/iterations/iter-019/report-finalize.diff (new)
+- Commit: (see iter commit)
+- Notes: Doc-only finalization of the QA report (already built incrementally + tracked across iters 003-016; last content commit edcc302/iter-016). This iter made it genuinely FINAL: (1) status header IN PROGRESS → ✅ FINAL; (2) updated the W1 finding + Recommendation #2 — they were STALE ("deferred to §6 task") when iter-018 had actually applied+committed the Home app-bar overflow fix (commit 073dafa); now cite the fix + gates; (3) added a "Screenshot Gallery (embedded)" appendix with 20 inline ![](screenshots/…png) embeds grouped by §4 screen, so the report literally has embedded screenshots per §8. Verified all 20 embed paths resolve to committed PNGs (no broken links) and that commit 073dafa touched home_screen.dart. No source/server/live-emulator touched (§2.4); no password read. Remaining unchecked: Obsidian AI-Capture, closing Sentinel review, + the human-only User-blocking server-token line.
