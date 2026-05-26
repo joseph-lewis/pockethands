@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import signal
 import socket
 import sqlite3
 import ssl
@@ -37,6 +38,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +62,20 @@ DEFAULT_MEMPALACE_DB_PATH = (
     '/home/claude/openhands-mcp/mempalace-data/knowledge_graph.sqlite3'
 )
 DEFAULT_MEMPALACE_PALACE_PATH = '/home/claude/openhands-mcp/mempalace-data'
+
+# MemPalace DB filename auto-detect (PRD §1.1, Fix #1). Ordered tuple — order is
+# significant: the current upstream Chroma schema is preferred over the legacy
+# single-file schema, which is preferred over the Phase F-era name. NOT a set.
+MEMPALACE_DB_CANDIDATES = (
+    'chroma.sqlite3',  # current upstream schema (Chroma-backed)
+    'knowledge_graph.sqlite3',  # legacy single-file schema with a `drawers` table
+    'mempalace.db',  # Phase F-era name (two known historical deployments)
+)
+# Tables that, if present, identify which schema a candidate DB is. A DB is
+# classified `chroma` if it has any chroma marker table (or a `chroma_`-prefixed
+# table); `legacy` if it has the `drawers` table; otherwise `unknown`.
+MEMPALACE_SCHEMA_MARKERS_CHROMA = ('embeddings', 'collections')
+MEMPALACE_SCHEMA_MARKERS_LEGACY = ('drawers',)
 
 # Freshness thresholds — see PRD §10 T-AP-G7 implementation outline.
 STALE_HOURS = 36.0
@@ -106,6 +122,139 @@ def _mempalace_palace_path() -> Path:
     return Path(
         os.environ.get('OH_MEMPALACE_PALACE_PATH', DEFAULT_MEMPALACE_PALACE_PATH)
     )
+
+
+# --------------------------------------------------------------------------- #
+# MemPalace DB auto-detect (PRD §1.1, Fix #1)                                  #
+# --------------------------------------------------------------------------- #
+
+
+def _detect_mempalace_schema(db_path: Path) -> tuple[str, set[str]]:
+    """Classify a candidate MemPalace SQLite file by its table set.
+
+    Opens read-only (`mode=ro`, `timeout=2`) so a concurrent `mempalace mine`
+    writer never blocks us and we never mutate the DB. Returns
+    ``(schema_kind, table_names)`` where ``schema_kind`` is one of
+    ``'chroma'`` / ``'legacy'`` / ``'unknown'``. Any open/read error (missing
+    file, corruption, lock) is swallowed and yields ``('unknown', set())`` so
+    the caller can fall through to the next candidate (PRD §8.2, §8.3, §8.5).
+    """
+    try:
+        conn = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True, timeout=2.0)
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            tables = {row[0] for row in cur.fetchall()}
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError):
+        return 'unknown', set()
+
+    is_chroma = any(t in tables for t in MEMPALACE_SCHEMA_MARKERS_CHROMA) or any(
+        t.startswith('chroma_') for t in tables
+    )
+    if is_chroma:
+        return 'chroma', tables
+    if any(t in tables for t in MEMPALACE_SCHEMA_MARKERS_LEGACY):
+        return 'legacy', tables
+    return 'unknown', tables
+
+
+@lru_cache(maxsize=1)
+def _resolve_mempalace_db() -> tuple[Path, str]:
+    """Resolve which on-disk file is the live MemPalace DB and its schema.
+
+    Resolution order (PRD §1.1):
+      1. ``OH_MEMPALACE_DB_PATH`` (operator override) — used verbatim ONLY if
+         the file exists AND passes a schema-marker check. If it is set but
+         missing or unrecognized, log a WARNING and fall through to auto-detect
+         (never silently trust a broken explicit setting — that was the
+         original bug).
+      2. Each name in ``MEMPALACE_DB_CANDIDATES`` under the palace dir, in
+         order; the first that exists and classifies as a known schema wins.
+      3. If nothing matches, return the legacy default filename inside the
+         palace dir paired with ``'unknown'`` (keeps the response shape stable;
+         the caller builds a `warning` listing the tried candidates).
+
+    Cached for the process lifetime (`@lru_cache`); invalidated on SIGHUP via
+    ``_invalidate_resolution_cache()``.
+    """
+    explicit = os.environ.get('OH_MEMPALACE_DB_PATH')
+    if explicit:
+        explicit_path = Path(explicit)
+        if explicit_path.is_file():
+            schema, _ = _detect_mempalace_schema(explicit_path)
+            if schema != 'unknown':
+                return explicit_path, schema
+            logger.warning(
+                'knowledge_health: OH_MEMPALACE_DB_PATH=%s exists but its schema '
+                'is unrecognized; falling back to auto-detect.',
+                explicit_path,
+            )
+        else:
+            logger.warning(
+                'knowledge_health: OH_MEMPALACE_DB_PATH=%s does not exist; '
+                'falling back to auto-detect.',
+                explicit_path,
+            )
+
+    palace = _mempalace_palace_path()
+    for name in MEMPALACE_DB_CANDIDATES:
+        candidate = palace / name
+        if not candidate.is_file():
+            continue
+        schema, _ = _detect_mempalace_schema(candidate)
+        if schema != 'unknown':
+            return candidate, schema
+
+    # Nothing matched — return the legacy default filename within the palace dir
+    # so the response shape stays stable; schema is 'unknown'.
+    return palace / 'knowledge_graph.sqlite3', 'unknown'
+
+
+def _invalidate_resolution_cache() -> None:
+    """Clear the cached `_resolve_mempalace_db()` result (SIGHUP hot-reload)."""
+    _resolve_mempalace_db.cache_clear()
+
+
+_sighup_handler_registered = False
+
+
+def _register_sighup_handler() -> None:
+    """Register a SIGHUP handler that invalidates the resolution cache.
+
+    Idempotent (guarded by a module-level flag so re-import under tests does not
+    double-register, per PRD §3.A). Chains to any pre-existing handler (PRD
+    §8.4). On platforms without SIGHUP, or when called off the main thread
+    (where `signal.signal` raises), it degrades to a no-op.
+    """
+    global _sighup_handler_registered
+    if _sighup_handler_registered:
+        return
+    if not hasattr(signal, 'SIGHUP'):
+        return
+    try:
+        previous = signal.getsignal(signal.SIGHUP)
+
+        def _handler(signum, frame):  # type: ignore[no-untyped-def]
+            _invalidate_resolution_cache()
+            if callable(previous) and previous not in (
+                signal.SIG_DFL,
+                signal.SIG_IGN,
+            ):
+                previous(signum, frame)
+
+        signal.signal(signal.SIGHUP, _handler)
+        _sighup_handler_registered = True
+    except (ValueError, OSError) as e:  # pragma: no cover - platform-dependent
+        logger.warning(
+            'knowledge_health: could not register SIGHUP handler (%s); '
+            'cache hot-reload disabled.',
+            e,
+        )
+
+
+_register_sighup_handler()
 
 
 # --------------------------------------------------------------------------- #

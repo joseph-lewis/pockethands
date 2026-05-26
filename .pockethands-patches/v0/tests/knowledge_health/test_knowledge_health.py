@@ -281,3 +281,201 @@ def test_parse_added_at_accepts_epoch_and_iso() -> None:
 
     iso_out4, epoch4 = router_module._parse_added_at('garbage')
     assert iso_out4 == 'garbage' and epoch4 is None
+
+
+# --------------------------------------------------------------------------- #
+# T-KH-S1 — MemPalace DB filename + schema auto-detect (PRD §1.1, §3.A)        #
+# --------------------------------------------------------------------------- #
+
+
+def _seed_chroma_db(path: Path) -> None:
+    """Create a Chroma-shaped sqlite3 file (has an `embeddings` table)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.execute(
+            'CREATE TABLE embeddings (id INTEGER PRIMARY KEY, embedding BLOB)'
+        )
+        conn.execute('CREATE TABLE collections (id TEXT PRIMARY KEY, name TEXT)')
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _clear_resolve_cache() -> None:
+    """`_resolve_mempalace_db` is module-level @lru_cache'd; clear it so each
+    test reads the env it just set (otherwise the first call's result bleeds)."""
+    router_module._resolve_mempalace_db.cache_clear()
+
+
+def test_mempalace_db_auto_detect_chroma(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """T-KH-T1 — a palace dir holding chroma.sqlite3 resolves to schema 'chroma'."""
+    palace = tmp_path / 'palace'
+    palace.mkdir()
+    _seed_chroma_db(palace / 'chroma.sqlite3')
+    monkeypatch.delenv('OH_MEMPALACE_DB_PATH', raising=False)
+    monkeypatch.setenv('OH_MEMPALACE_PALACE_PATH', str(palace))
+    _clear_resolve_cache()
+
+    db_path, schema = router_module._resolve_mempalace_db()
+    assert schema == 'chroma'
+    assert db_path == palace / 'chroma.sqlite3'
+
+    # _detect_mempalace_schema agrees directly.
+    kind, tables = router_module._detect_mempalace_schema(palace / 'chroma.sqlite3')
+    assert kind == 'chroma'
+    assert 'embeddings' in tables
+
+
+def test_mempalace_db_auto_detect_legacy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """T-KH-T2 — a palace dir holding only knowledge_graph.sqlite3 with a
+    `drawers` table resolves to schema 'legacy'."""
+    palace = tmp_path / 'palace'
+    palace.mkdir()
+    _seed_mempalace_db(palace / 'knowledge_graph.sqlite3')
+    monkeypatch.delenv('OH_MEMPALACE_DB_PATH', raising=False)
+    monkeypatch.setenv('OH_MEMPALACE_PALACE_PATH', str(palace))
+    _clear_resolve_cache()
+
+    db_path, schema = router_module._resolve_mempalace_db()
+    assert schema == 'legacy'
+    assert db_path == palace / 'knowledge_graph.sqlite3'
+
+    kind, tables = router_module._detect_mempalace_schema(
+        palace / 'knowledge_graph.sqlite3'
+    )
+    assert kind == 'legacy'
+    assert 'drawers' in tables
+
+
+def test_mempalace_db_auto_detect_none(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """T-KH-T3 — an empty palace dir resolves to the legacy default filename
+    inside the palace + schema 'unknown'. (The candidate-list warning string is
+    built by _gather_mempalace in a later task; here we assert the resolution.)"""
+    palace = tmp_path / 'palace'
+    palace.mkdir()
+    monkeypatch.delenv('OH_MEMPALACE_DB_PATH', raising=False)
+    monkeypatch.setenv('OH_MEMPALACE_PALACE_PATH', str(palace))
+    _clear_resolve_cache()
+
+    db_path, schema = router_module._resolve_mempalace_db()
+    assert schema == 'unknown'
+    assert db_path == palace / 'knowledge_graph.sqlite3'
+    # All three documented candidates are still the canonical list.
+    assert router_module.MEMPALACE_DB_CANDIDATES == (
+        'chroma.sqlite3',
+        'knowledge_graph.sqlite3',
+        'mempalace.db',
+    )
+
+
+def test_mempalace_db_explicit_override_takes_precedence(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """T-KH-T4 — a valid OH_MEMPALACE_DB_PATH bypasses auto-detect entirely."""
+    explicit = tmp_path / 'explicit.db'
+    _seed_chroma_db(explicit)
+    # A different, also-valid candidate sits in the palace dir; the explicit
+    # override must win over it.
+    palace = tmp_path / 'palace'
+    palace.mkdir()
+    _seed_mempalace_db(palace / 'knowledge_graph.sqlite3')
+
+    monkeypatch.setenv('OH_MEMPALACE_DB_PATH', str(explicit))
+    monkeypatch.setenv('OH_MEMPALACE_PALACE_PATH', str(palace))
+    _clear_resolve_cache()
+
+    db_path, schema = router_module._resolve_mempalace_db()
+    assert db_path == explicit
+    assert schema == 'chroma'
+
+
+def test_mempalace_db_explicit_override_falls_back_if_broken(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """T-KH-T5 — a missing OH_MEMPALACE_DB_PATH logs a WARNING and falls back to
+    auto-detect on the palace dir."""
+    import logging
+
+    missing = tmp_path / 'does-not-exist.db'
+    palace = tmp_path / 'palace'
+    palace.mkdir()
+    _seed_chroma_db(palace / 'chroma.sqlite3')
+
+    monkeypatch.setenv('OH_MEMPALACE_DB_PATH', str(missing))
+    monkeypatch.setenv('OH_MEMPALACE_PALACE_PATH', str(palace))
+    _clear_resolve_cache()
+
+    with caplog.at_level(logging.WARNING, logger=router_module.logger.name):
+        db_path, schema = router_module._resolve_mempalace_db()
+
+    assert db_path == palace / 'chroma.sqlite3'
+    assert schema == 'chroma'
+    assert any(
+        'OH_MEMPALACE_DB_PATH' in rec.message and 'does not exist' in rec.message
+        for rec in caplog.records
+    )
+
+
+def test_sighup_invalidates_resolution_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """T-KH-T8 — SIGHUP clears the resolution cache so a changed palace is
+    picked up on the next call (PRD §1.1 caching, §8.4)."""
+    import os
+    import signal as signal_mod
+    import time as time_mod
+
+    if not hasattr(signal_mod, 'SIGHUP'):
+        pytest.skip('SIGHUP not available on this platform')
+
+    # Make sure the handler is registered before we raise the signal — otherwise
+    # the default SIGHUP disposition would terminate the test process.
+    router_module._register_sighup_handler()
+    if signal_mod.getsignal(signal_mod.SIGHUP) in (
+        signal_mod.SIG_DFL,
+        signal_mod.SIG_IGN,
+    ):
+        pytest.skip('SIGHUP handler not registered (not main thread)')
+
+    palace1 = tmp_path / 'palace1'
+    palace1.mkdir()
+    _seed_chroma_db(palace1 / 'chroma.sqlite3')
+    monkeypatch.delenv('OH_MEMPALACE_DB_PATH', raising=False)
+    monkeypatch.setenv('OH_MEMPALACE_PALACE_PATH', str(palace1))
+    _clear_resolve_cache()
+
+    db1, schema1 = router_module._resolve_mempalace_db()
+    assert schema1 == 'chroma'
+    assert db1 == palace1 / 'chroma.sqlite3'
+
+    # Point at a different palace holding a legacy DB. Without invalidation the
+    # cache should still return the first result.
+    palace2 = tmp_path / 'palace2'
+    palace2.mkdir()
+    _seed_mempalace_db(palace2 / 'knowledge_graph.sqlite3')
+    monkeypatch.setenv('OH_MEMPALACE_PALACE_PATH', str(palace2))
+
+    db_cached, _ = router_module._resolve_mempalace_db()
+    assert db_cached == db1, 'cache should still hold the first resolution'
+
+    # SIGHUP → handler clears the cache.
+    os.kill(os.getpid(), signal_mod.SIGHUP)
+    # Python runs the handler between bytecodes on the main thread; give it a
+    # beat to be delivered.
+    for _ in range(20):
+        if router_module._resolve_mempalace_db.cache_info().currsize == 0:
+            break
+        time_mod.sleep(0.01)
+
+    db2, schema2 = router_module._resolve_mempalace_db()
+    assert schema2 == 'legacy'
+    assert db2 == palace2 / 'knowledge_graph.sqlite3'
