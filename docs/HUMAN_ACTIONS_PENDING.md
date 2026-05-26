@@ -162,6 +162,22 @@ redirect §15 to write notes into a separate file.
 
 ## ✅ Done (audit trail)
 
+- **2026-05-27 (ralph iter-013)** — OAuth hardening **v19 deploy**
+  (`pockethands-openhands:e3d9abf-patches-v19-oauth-hardening`). Ships
+  Fixes A (configurable 30-min state TTL), B (friendly retry HTML page —
+  no more raw `{"detail":"Expired state"}` dead-end), C (refresh-token
+  issuance + `/auth/github/refresh` + `/api/v1/auth/logout`), D
+  (file-backed CSRF state store that survives container restart). Wired
+  `OPENHANDS_OAUTH_STATE_DIR=/.openhands/oauth_state` (+ explicit TTL=1800)
+  through `~/openhands-app.env` and the systemd unit's `-e` pass-throughs;
+  backups at `*.bak-pre-v19-<ts>`. Live smoke 1/2/3 green; smoke 4
+  (`&refresh=` in the redirect) verified at code-path + the live refresh/
+  logout routes — full e2e is the next emulator login (auto-runs when the
+  E2E PRD resumes). Two follow-ups logged on the OAuth-hardening tracker
+  (in-container pytest CI; per-user dir `Path.home()`→`/root` ephemerality
+  for refresh-token persistence). No human action required. Details:
+  `.ralph/notes/T-OH-S9-deploy.md`. **Rollback:** see that note or §6 of
+  the PRD.
 - **2026-05-26 ~17:55 NZST** — OpenHands OAuth backend route fix (v18 deploy). See top section.
 
 ---
