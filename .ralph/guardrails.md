@@ -39,3 +39,9 @@
 - **Root cause:** Target was messy — orphaned DDS + port/token mismatch (`:50794` vs file's `:50800`), and the app was backgrounded behind the OAuth Chrome Custom Tab so its isolate didn't answer the handshake.
 - **Rule going forward:** BEFORE connect: `pkill -f run_flutter_debug.sh; pkill -f 'flutter run'; pkill -f 'dart development-service'` (NEVER the emulator — §2.4), clear the URI file, relaunch ONE detached flutter, then verify: (a) `/tmp/marionette_vm_uri.txt` holds ONE well-formed `ws://`; (b) `curl --max-time 10` of `.../getVM` shows a live non-paused Flutter isolate; (c) `dumpsys window | grep mCurrentFocus` is the `com.jeltechsolutions.pockethands` app, NOT Chrome. Then connect ONCE; if it doesn't return, STOP per §2.5 — do not retry-loop.
 - **Side note:** `run_flutter_debug.sh` writes a MALFORMED URI with literal backslashes (`ws:\/\/...`). Normalize with `tr -d '\\'` before curl/connect. (Optional later fix to the script's substitution; out of scope for QA tasks.)
+
+### [2026-05-27 05:30] Never attempt the whole §4 18-screen walk in one iter
+- **Trigger:** Picking up "All 18 screens in §4 visited; each has a screenshot saved."
+- **Failure:** Two total_timeouts (iters 3–4 prior run, both 1800s) — the model was actively working the whole time, not frozen; the work simply does not fit one budget.
+- **Root cause:** §5 demands a per-screen loop (snapshot → enumerate every interactive widget → tap each → re-snapshot → screenshot routes → dismiss dialogs) × 18 screens. Far too heavy for 1800s.
+- **Rule going forward:** Walk ≤4–5 screens per iter (fewer when a screen has a network round-trip, e.g. the chat smoke prompt). Build the report incrementally per §7. The monolithic line is split into 4 BATCH sub-rows (oracle Q-20260526T165239Z) — do ONE batch per iter; if a batch still total-timeouts, split THAT batch further (2–3 screens) rather than re-attempting it whole.

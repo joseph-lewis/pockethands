@@ -9,6 +9,11 @@
 <!-- TASKS_START -->
 - [x] Preconditions (§2.1) all ✓ at start — emulator booted, flutter debug running, Marionette MCP attached.
 - [x] OAuth sign-in with `joseph.evan.lewis@gmail.com` succeeds; the app shows Joseph's GitHub avatar / username on Home.
+- [x] Screen-walk BATCH 1 — §4 screens 1–4 (Onboarding [document from iter-003 evidence], Home, Project list, Project detail): visit + screenshot + enumerate-and-tap every interactive element (§5). Confirm joseph-lewis/OpenHandApp appears in the project list.
+- [ ] Screen-walk BATCH 2 — §4 screens 5–7 (New chat, Chat, Active runs): visit + screenshot + §5 element walk. Smaller batch — the chat screen has a server round-trip. (Smoke round-trip itself stays the later line.)
+- [ ] Screen-walk BATCH 3 — §4 screens 8–13 (Settings hub, LLM Profiles, System Prompt, Rules-Global, Rules-Project, MCP-Global): visit + screenshot + §5 element walk. Read-only renders + back-out — do NOT save/change any server setting (§2.4).
+- [ ] Screen-walk BATCH 4 — §4 screens 14–18 (MCP Catalog, Server/Appearance, Agent Config Sync, Knowledge Health, Share Intake): visit + screenshot + §5 element walk. Tap Import on Agent Config Sync (§4.16); do NOT press "Reload catalog" (§4.14). Share Intake = document-only (§4.18). Flip theme Light↔Dark here per §4.15.
+- [ ] FOLLOW-UP: GitHub session expired server-side (Project list → HTTP 422 / "Your session expired") — re-trigger OAuth sign-in to restore the per-user session before BATCH 2/4 repo-backed screens, Project detail (§4.4), and the smoke conversation (§2.3) can pass. Reachable autonomously via the iter-003 instant-OAuth path (saved Chrome Custom Tab session, no password). Do NOT modify the OpenHands server (§2.4). See docs/test-reports/2026-05-27-pockethands-e2e-mac-report.md C1.
 - [ ] All 18 screens in §4 visited; each has a screenshot saved.
 - [ ] Every interactive element on each screen has been tapped (or explicitly skipped with a logged reason).
 - [ ] Smoke conversation (§2.3) sends + receives at least one reply.
