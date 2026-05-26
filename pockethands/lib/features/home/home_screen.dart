@@ -140,7 +140,17 @@ class HomeScreen extends ConsumerWidget {
             const SizedBox(width: 16),
             const ServerStatusPill(),
             const SizedBox(width: 12),
-            Text('PocketHands', style: Theme.of(context).textTheme.titleLarge),
+            // Wrap the title so it yields width to the pill + actions on a
+            // tight app bar (RenderFlex "OVERFLOWED BY 1" on the
+            // Medium_Phone_API_34 viewport — E2E QA finding W1). Flexible
+            // lets the Text shrink and ellipsize instead of overflowing.
+            Flexible(
+              child: Text(
+                'PocketHands',
+                style: Theme.of(context).textTheme.titleLarge,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
         actions: [

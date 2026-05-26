@@ -199,3 +199,13 @@ through iter-010/, plus the synthesized question in
 - Files changed: .ralph/tracker.md (box flip + inline note), .ralph/iterations/iter-017/e2e-evidence/theme-toggle-blocked.md (new)
 - Commit: (see iter commit)
 - Notes: Criterion BLOCKED by W6 — closed as skip-with-logged-reason (§5/§9; same mechanism oracle blessed in Q-20260526T175925Z for permanently-blocked criteria). Re-verified in source THIS iter: the §4.15 theme toggle (System/Light/Dark) is the ONLY theme UI and lives on ServerSettingsScreen (/settings/server), an orphaned route — registered app.dart:287-289, ZERO go/goNamed/push callers in lib/; Home avatar Semantics(button:false) non-tappable; no Settings hub (W4); AndroidManifest declares only oh:// (OAuth callback), no app-link → unreachable by UI/deep-link/adb. Fix = nav entry-point/Settings-hub feature → out of §6 scope = report-only (report W6 lines 305-307 + Rec #7). Live re-attempt is the proven total-timeout antipattern (iters 9-10 both died on the BATCH-4 walk incl. this flip; loop auto-skipped — hang Qs Q-20260526T190608Z/Q-20260526T193835Z); env also cold. Decision is reversible (human lands W6 fix → re-run can exercise). Proceeded with reasonable+reversible default per prompt step 12 (no question). §2.4 honored (no source/server/live-emulator touched); no password read. Remaining unchecked: §6-polish-commit, report-commit, Obsidian AI-Capture, Sentinel-final, + the human-only User-blocking line.
+
+### iter-018 @ 2026-05-27 08:30
+- Task picked: - [ ] All mobile-polish edits (§6) committed individually with the required commit-message prefix.
+- Result: success
+- Tests: pass (flutter test test/home_screen_test.dart 8/8; configured no-op gate exit 0)
+- Lint: pass (flutter analyze lib/features/home/home_screen.dart clean; configured no-op gate exit 0)
+- Sentinel: pass (quick, verdict=pass, 0 findings, runId pddp53oz9mxynrzstca9yxnj)
+- Files changed: pockethands/lib/features/home/home_screen.dart, .ralph/tracker.md, .ralph/journal.md, .ralph/iterations/iter-018/e2e-evidence/mobile-polish-w1.md
+- Commit: ui(mobile-polish): home — wrap app-bar title in Flexible+ellipsis (W1 overflow)
+- Notes: Sweep had exactly ONE §6-eligible finding (W1 Home app-bar RenderFlex overflow); W2-W7 are report-only (nav/feature/logic/server, exceed §6 fence). UI-only single-screen fix. Used §6 commit prefix per PRD (not ralph(iter-NNN)) since the task is specifically "with the required commit-message prefix".
