@@ -47,9 +47,27 @@
       "id": "q-1779687065-POCKETHANDS_E2E_QA_SWEEP_MAC",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_E2E_QA_SWEEP_MAC.md",
       "added_at": "2026-05-25T05:31:05Z",
+      "status": "completed",
+      "init_args": [],
+      "completed_at": "2026-05-26T10:17:00Z",
+      "completed_by": "human (deferred at iter-15/T2.d — GitHub OAuth `Expired state` bug; root cause is server-side, will be fixed by POCKETHANDS_OAUTH_HARDENING.md, then resumed in q-1779790630-RESUMED entry below)",
+      "notes": " [DEFERRED-FOR-DEPENDENCY - 5/12 tasks completed; blocked at T2.d on OAuth state TTL bug; new PRD POCKETHANDS_OAUTH_HARDENING shipped first to fix it, then this PRD resumes via the new RESUMED entry]"
+    },
+    {
+      "id": "q-1779790630-POCKETHANDS_OAUTH_HARDENING",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_OAUTH_HARDENING.md",
+      "added_at": "2026-05-26T10:17:10Z",
       "status": "pending",
       "init_args": [],
-      "notes": " [RESUMED again 2026-05-26 - false-positive RALPH_BLOCKED bug fixed in runner regex]"
+      "notes": " [BLOCKS E2E - fix OAuth state TTL (10min->30min), friendly retry page, refresh tokens, persisted state store. Then E2E auto-resumes at T2.d.]"
+    },
+    {
+      "id": "q-1779790631-POCKETHANDS_E2E_QA_SWEEP_MAC_RESUMED",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_E2E_QA_SWEEP_MAC.md",
+      "added_at": "2026-05-26T10:17:11Z",
+      "status": "pending",
+      "init_args": [],
+      "notes": " [RESUME AFTER OAUTH_HARDENING - same PRD, fresh run. The hardened OAuth flow should let T2.d (GitHub login on emulator) complete without a human-only 2FA halt. Per AGENTS.md rule 6 this gets a new id+added_at to avoid the queue-repop bug.]"
     }
   ]
 }
