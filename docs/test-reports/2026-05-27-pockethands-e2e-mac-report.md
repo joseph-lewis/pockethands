@@ -2,8 +2,9 @@
 
 > **Status:** IN PROGRESS (built incrementally per §7). This pass walks the
 > §4 screen tree in batches (oracle Q-20260526T165239Z chunk). This file
-> covers **BATCH 1 (§4 screens 1–4)**, **BATCH 2 (§4 screens 5–7)**, and
-> **BATCH 3 (§4 screens 8–13)**; batch 4 appends below in a later iter.
+> covers **BATCH 1 (§4 screens 1–4)**, **BATCH 2 (§4 screens 5–7)**,
+> **BATCH 3 (§4 screens 8–13)**, and **BATCH 4 (§4 screens 14–18)** — the
+> full §4 screen tree has now been walked/documented.
 >
 > - **Host:** Mac, AVD `Medium_Phone_API_34` (emulator-5554), Flutter debug + Marionette MCP.
 > - **User:** `joseph-lewis` (GitHub OAuth, established iter-003).
@@ -17,8 +18,8 @@
 | Severity | Count (so far) |
 |----------|----------------|
 | 🔴 Critical | 1 |
-| 🟡 Warning | 5 |
-| 🔵 Info | 3 |
+| 🟡 Warning | 7 |
+| 🔵 Info | 6 |
 
 **Headline:** Home renders and OAuth identity (Joseph's avatar) is intact, but
 the **Project list cannot load repositories** — `/api/v1/git/repositories`
@@ -174,6 +175,49 @@ conversation, "repo appears in list").
 - **Evidence:** `screenshots/2026-05-27-llm-profiles-2-edit.png` (Model field empty),
   `…-3-new.png` (New form, expected empty); `batch3-walk.md`.
 
+### W6 — Server/Appearance (§4.15) is an orphaned route — theme toggle unreachable
+- **Screen:** §4.15 Server / Appearance (`ServerSettingsScreen`, route `/settings/server`).
+- **Observed:** The route is registered in `lib/app.dart:287–289` and the screen is fully
+  implemented (Appearance row: System / Light / Dark via `_ThemeModeTile` + `themeModeProvider`,
+  base-URL row, About), but **nothing in the app navigates to it.** A source sweep
+  (`grep ServerSettingsScreen.routeName|.routePath|'/settings/server'` across `lib/`) finds only
+  the `GoRoute` builder — **zero `go/goNamed/push` callers.** The Home "J" avatar is
+  `Semantics(button: false, …)` (`home_screen.dart:288`) — display-only, not tappable. No Settings
+  hub exists (§4.8 / W4) and no Android deep-link maps to it (same manifest check as W3/W4). This is
+  the **same orphaned-route family as W3 (Active Runs) and W4 (System Prompt / Rules-Global / MCP-Global)**.
+- **Impact on §4.15 + theme criterion:** the **theme toggle is the only theme UI in the app** —
+  `grep ThemeMode|themeMode` finds no alternate toggle outside `server_settings_screen.dart`. Because
+  its host screen is unreachable, the §4.15 **Light↔Dark flip cannot be performed via any user path**,
+  and the separate PRD criterion *"theme toggle exercised on ≥4 screens"* is **blocked** on this build.
+- **§6 eligibility:** **Report-only** — adding an entry point / Settings hub is a navigation/feature
+  addition, beyond the §6 "UI-only, single-screen, zero logic risk" fence. Recommend landing the
+  planned Settings drawer (or a stop-gap entry, mirroring the sibling app-bar icons).
+- **Evidence:** source grep (no callers), `lib/app.dart:287`, `server_settings_screen.dart:42,50,59–74`,
+  `home_screen.dart:288`; `.ralph/iterations/iter-011/e2e-evidence/batch4-walk.md`.
+
+### W7 — Agent Config Sync (§4.16): dry-run import returns HTTP 400; "read-only" claim contradicted
+- **Screen:** §4.16 Agent Config Sync (Home app-bar icon).
+- **Observed:** The screen renders cleanly (repo-path field, **dry-run** switch, "Sync now" button,
+  Rules/Skills/MCP-server counters all 0, "Last synced: unknown"). Running **"Sync now" with dry-run
+  ON** (the screen's own "Preview the import without writing anything." toggle) returns
+  **"Server replied HTTP 400."** — surfaced cleanly inline **and** in a SnackBar. This is **not** the
+  HTTP 200 §4.16 expected.
+- **Root cause:** the repo-path was left blank and there is **no active conversation / cloned-repo
+  root** for the server to import from (downstream of **C1** — no repos/conversations). The sync has
+  nothing to operate on → 400. The affordance is reachable and functional; the operation simply can't
+  succeed without a conversation.
+- **§2.4 ↔ §4.16 tension (documented):** §4.16 says the import "is read-only on disk", but the
+  on-screen description says it **writes** "rules/skills/MCP … into your OpenHands per-user namespace"
+  — a server-state mutation §2.4 forbids ("Read-only inspection only … do not change … rules, MCP
+  config"). Resolved by exercising the **dry-run** path only (verifies the endpoint without writing),
+  honoring both. A real (write) import was **not** performed.
+- **§6 eligibility:** **Report-only** — the 400 is a server/precondition behavior (no conversation),
+  not an app layout fix. Recommend the §4.16 step note that the import is **not** read-only (it writes
+  to the per-user namespace) and that it requires an active conversation/cloned-repo root; consider a
+  clearer empty-precondition message in the UI than a bare "HTTP 400".
+- **Evidence:** `screenshots/2026-05-27-agent-config-sync-1-initial.png`, `-2-dryrun-on.png`,
+  `-3-dryrun-http400.png`; `batch4-walk.md`.
+
 ---
 
 ## 🔵 Info
@@ -202,6 +246,31 @@ conversation, "repo appears in list").
   or deleting (§2.4 honored). One caveat — see **W5** (Edit form Model not pre-filled).
 - **Evidence:** `screenshots/2026-05-27-llm-profiles-1-list.png`,
   `…-2-edit.png`, `…-3-new.png`, `…-4-actionsheet.png`.
+
+### I4 — MCP Catalog renders the server-managed fleet correctly
+- §4.14 MCP Catalog (`/settings/mcp-catalog`) lists the server-managed MCP fleet — `dbmcp` (:5050),
+  `mempalace` (:8765), `obsidian` (:3010), `playwright` (:8931), `sentinel` (:7777), each with a green
+  status dot + "Up 4 days (healthy)" + description (+ more below the fold). A top **Community Catalog**
+  card routes to the Community MCPs screen. The **"Reload catalog"** button is present and was **NOT**
+  pressed (§4.14). Reachable via the Home app-bar "MCP Catalog" icon. Satisfies PRD §1.5 / §4.14
+  (fleet renders without error).
+- **Evidence:** `screenshots/2026-05-27-mcp-catalog-1-list.png`, `-2-detail.png`.
+
+### I5 — Community MCPs "Submit New" is a disclosed stub
+- Community Catalog → **Submit New** tab shows *"The form will be wired up in a subsequent iteration.
+  Below is a preview of the YAML body the server expects."* with a YAML preview. It is **honestly
+  labeled as not-yet-wired** (not a dead/misleading button). A **My Submissions** tab also exists.
+  Informational; revisit when the form lands.
+- **Evidence:** `screenshots/2026-05-27-mcp-catalog-3-community.png`, `-4-submitnew-stub.png`.
+
+### I6 — Knowledge Store Health correctly surfaces unreachable/stale states
+- §4.17 Knowledge Store Health renders both tiles with the documented warning copy: **Obsidian
+  "unreachable"** (vault < 0.1 MB, backups: 0) and **MemPalace "no data"** (0 drawers; red tip
+  *"very stale: mempalace DB unreadable (no such table: drawers) — check Mac launchd job"*). The
+  **Refresh** button re-checks (read-only) without crashing. The states reflect the **server's** view
+  of the stores (environmental), not an app bug — the screen does its job. Reachable via the Home
+  app-bar "Knowledge Store Health" icon.
+- **Evidence:** `screenshots/2026-05-27-knowledge-health-1-state.png`.
 
 ---
 
@@ -290,6 +359,45 @@ conversation, "repo appears in list").
 
 ---
 
+## Screens Tested (BATCH 4 — §4 screens 14–18)
+
+| # | Screen | Result | Screenshot | Notes |
+|---|--------|--------|------------|-------|
+| 14 | MCP Catalog (§4.14) | ✅ Pass | `2026-05-27-mcp-catalog-1-list.png` … `-4-submitnew-stub.png` | Server-managed fleet renders (dbmcp/mempalace/obsidian/playwright/sentinel, all "Up 4 days (healthy)") — **I4**. Community Catalog sub-screen; **Submit New = disclosed stub** (I5). "Reload catalog" present, **NOT pressed** (§4.14). |
+| 15 | Server / Appearance (§4.15) | ⛔ Skipped (logged) | — | **Orphaned route (W6).** `/settings/server` registered (`app.dart:287`) but zero callers; Home avatar non-tappable; no deep-link. The **theme toggle is the only theme UI** and lives here → **§4.15 Light↔Dark flip cannot be performed via any user path** (theme criterion blocked). |
+| 16 | Agent Config Sync (§4.16) | ⚠️ Warning | `2026-05-27-agent-config-sync-1-initial.png` … `-3-dryrun-http400.png` | Reached via Home icon. **Dry-run "Sync now" → HTTP 400** (no conversation/cloned-repo root, downstream C1); error surfaced cleanly (W7). §4.16's "read-only on disk" **contradicted** by on-screen "writes to per-user namespace" copy — exercised dry-run only to honor §2.4. |
+| 17 | Knowledge Store Health (§4.17) | ✅ Pass | `2026-05-27-knowledge-health-1-state.png` | Tiles render; **Obsidian "unreachable"** + **MemPalace "DB unreadable"** shown with correct warning copy (§4.17). Refresh re-checks (read-only), no crash. **I6**. |
+| 18 | Share Intake (§4.18) | ⏭️ Not exercised (documented) | — | Per §4.18 — reachable only via an OS SEND intent; not exercisable from inside the app, and a SEND intent was **not** mocked (PRD instruction). |
+
+### Element walk (§5) — BATCH 4
+- **MCP Catalog (§4.14) — walked (iters 009–010 evidence):** Community Catalog card (✅ → Community
+  MCPs: My Submissions / Submit New tabs; Submit New = stub I5) · server rows (✅ → detail) ·
+  "Reload catalog" button (present, **NOT pressed** §4.14) · app-bar Refresh (present).
+- **Server/Appearance (§4.15):** not reachable — orphaned route (W6). Theme toggle (System/Light/Dark),
+  base-URL row, and About exist in source but no nav path; skipped-with-logged-reason (§9/§5).
+- **Agent Config Sync (§4.16) — walked:** `agent-config-sync-repo-path` (present, left blank) ·
+  `agent-config-sync-dry-run` (✅ toggled ON) · `agent-config-sync-run` "Sync now" (✅ tapped, dry-run
+  → HTTP 400, W7) · app-bar Refresh (present). §2.4 honored — dry-run writes nothing.
+- **Knowledge Store Health (§4.17) — walked:** `knowledge-health-obsidian` / `knowledge-health-mempalace`
+  cards (status-display, no nav) · `knowledge-health-refresh` (✅ re-checks, read-only) · app-bar
+  Refresh (same handler).
+- **Share Intake (§4.18):** not exercised — OS SEND intent only (not mocked, per §4.18).
+
+> **BATCH 4 outcome:** 2 of 5 screens reachable + fully walked live (§4.16 Agent Config Sync ⚠️,
+> §4.17 Knowledge Store Health ✅); §4.14 MCP Catalog ✅ covered from the iters-009/010 screenshots
+> (fleet renders I4, Submit-New stub I5); §4.15 Server/Appearance ⛔ orphaned-route skip (W6); §4.18
+> Share Intake ⏭️ document-only. **New findings: W6** (Server/Appearance orphaned → theme toggle
+> unreachable; the §4.15 flip + the "theme on ≥4 screens" criterion are blocked on this build),
+> **W7** (Agent Config Sync dry-run → HTTP 400 + the §4.16 "read-only" contradiction), **I4/I5/I6**.
+> §2.4 honored throughout: server NOT modified, no settings saved, dry-run wrote nothing, no password
+> read/echoed. This iter avoided the iters-9/10 total-timeout by reusing the live env + prior partial
+> evidence and walking only the 2 reachable live screens (guardrail 2026-05-27 05:30 — split a
+> twice-hung batch). Evidence: `.ralph/iterations/iter-011/e2e-evidence/batch4-walk.md`.
+>
+> **§4 screen tree now fully walked/documented (screens 1–18 across BATCH 1–4).**
+
+---
+
 ## Recommendations (running)
 1. **[HUMAN-ONLY] Repair the server-side GitHub integration for `joseph-lewis`**
    on `oh.jeltechsolutions.com` (re-link / refresh this user's GitHub token).
@@ -311,7 +419,20 @@ conversation, "repo appears in list").
 6. **Pre-fill the Model field on the LLM Profiles Edit form** (W5) — Name + Base URL
    load from the profile, but Model is blank; bind its initial value so an unchanged
    edit-save can't clear the model id.
+7. **Add an entry point for Server/Appearance and surface the theme toggle** (W6) — the
+   `/settings/server` route (System/Light/Dark, base URL, About) is implemented but
+   unreachable, so the theme toggle can't be used at all (same root gap as W3/W4 — no
+   Settings hub). Land the planned Settings drawer or a stop-gap entry; this also unblocks
+   the PRD "theme on ≥4 screens" criterion.
+8. **Clarify the Agent Config Sync precondition + scope** (W7) — the import requires an
+   active conversation/cloned-repo root (it returns HTTP 400 otherwise) and it **writes**
+   to the per-user namespace (it is not "read-only on disk" as §4.16 states). Show a clearer
+   empty-precondition message than a bare "HTTP 400", and correct the §4.16 step wording.
 
 ---
 
-*BATCH 4 findings (§4 screens 14–18) will be appended below in a later iteration.*
+*Full §4 screen tree (screens 1–18) walked/documented across BATCH 1–4. Remaining PRD §8
+criteria are server-blocked (C1 / User-blocking: smoke conversation, repo-in-list, Project
+detail/New chat/Chat) or theme-blocked (W6: theme on ≥4 screens) — see the tracker's
+User-blocking line and W6. The §6 mobile-polish edits (W1) and the final Obsidian AI-Capture
+remain as their own tracker tasks.*
