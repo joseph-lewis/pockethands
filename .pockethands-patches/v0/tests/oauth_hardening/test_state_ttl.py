@@ -65,13 +65,37 @@ def test_clamp_high(monkeypatch_env) -> None:
 def test_invalid_falls_back_to_default(
     monkeypatch_env, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A non-integer value falls back to the default and logs a WARNING."""
+    """A non-integer value falls back to the default and logs a WARNING.
+
+    In-container, OpenHands configures the ``openhands`` ancestor logger
+    with ``propagate=False`` plus its own stderr handler, so the WARNING
+    never reaches the root handler ``caplog`` installs (it shows up in
+    captured stderr but ``caplog.records`` stays empty). Force propagation
+    across the ancestor chain for the duration of the assertion — and
+    restore it afterwards — so the record reaches ``caplog`` regardless of
+    the host logging configuration. The product behaviour under test (a
+    WARNING is emitted on invalid input) is unchanged; this only fixes the
+    capture mechanism so the suite is green in CI as well as standalone.
+    """
     monkeypatch_env(OPENHANDS_OAUTH_STATE_TTL_SECONDS='banana')
-    with caplog.at_level(logging.WARNING, logger=oauth_config.__name__):
-        assert oauth_config.state_ttl_seconds() == 1800
-    assert any(
-        record.levelno == logging.WARNING for record in caplog.records
-    ), 'expected a WARNING when the TTL env var is not an integer'
+    saved: list[tuple[logging.Logger, bool]] = []
+    name = oauth_config.__name__
+    while True:
+        ancestor = logging.getLogger(name)
+        saved.append((ancestor, ancestor.propagate))
+        ancestor.propagate = True
+        if '.' not in name:
+            break
+        name = name.rsplit('.', 1)[0]
+    try:
+        with caplog.at_level(logging.WARNING, logger=oauth_config.__name__):
+            assert oauth_config.state_ttl_seconds() == 1800
+        assert any(
+            record.levelno == logging.WARNING for record in caplog.records
+        ), 'expected a WARNING when the TTL env var is not an integer'
+    finally:
+        for ancestor, propagate in saved:
+            ancestor.propagate = propagate
 
 
 # ─── Test 6: the github_login → github_callback round trip ────────────────
