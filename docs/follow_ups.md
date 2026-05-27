@@ -326,3 +326,41 @@ path for three reasons:
   - **Why it didn't fit this PRD:** the build is a deploy-environment (WSL)
     runtime operation; the Ralph loop runs on a Mac and only does cheap in-loop
     smoke per PRD §9. The dry-run validation (T-MP-20) is the in-loop ceiling.
+
+---
+
+## POCKETHANDS_MCP_PRIVACY_AND_ISOLATION
+
+### T-MP-27 — verify `on_event` lifecycle hooks fire under the app's custom `lifespan`
+
+**Observed (2026-05-28, iter-033).** T-MP-27 wires
+`start_background_reconciler(app)` / `stop_background_reconciler(app)` into
+`.pockethands-patches/v0/openhands/app_server/app.py`, gated behind
+`OH_PER_USER_RECONCILER_ENABLED` (default `0`). Those two functions (T-MP-26)
+register their work via `@app.on_event("startup")` / `@app.on_event("shutdown")`.
+But `app.py` constructs the FastAPI app with an explicit
+`lifespan=combine_lifespans(...)` (line ~54). In Starlette, when a custom
+`lifespan` context is supplied, the `on_startup`/`on_shutdown` handler lists
+(which `on_event` appends to) are **only consulted by the default lifespan** —
+a custom lifespan can therefore bypass them, so the reconciler loop may never
+actually spawn at runtime even with the flag set to `1`.
+
+**Why it didn't fit this PRD.** T-MP-27 is a narrowly-scoped wiring task; the
+`on_event`-based design lives in T-MP-26, which is already merged + unit-tested
+(against a fake app that fires its registered handlers directly, so the test
+does not exercise the real custom-lifespan path). The feature is dark by
+default (`OH_PER_USER_RECONCILER_ENABLED=0`), so nothing ships active. Rewriting
+T-MP-26 to register the loop via a lifespan-context (so it composes with
+`combine_lifespans`) would exceed T-MP-27's scope.
+
+- [ ] **[medium] Confirm the reconciler loop actually starts under the custom
+  lifespan, or migrate `start_/stop_background_reconciler` to a lifespan-context
+  that `combine_lifespans` can stack.**
+  - **Where:** `.pockethands-patches/v0/openhands/server/mcp_catalog/background_reconciler.py`
+    (the `@app.on_event` hooks) + `app_server/app.py` (`combine_lifespans`).
+  - **Verify:** with `OH_PER_USER_RECONCILER_ENABLED=1`, boot the real app on
+    WSL and confirm the `background reconciler task spawned` log line appears
+    on startup and `background reconciler task cancelled` on shutdown. If it
+    does NOT, refactor the hooks into an `@asynccontextmanager` lifespan and add
+    it to the `lifespans` list before `FastAPI(lifespan=...)` is constructed.
+  - **When:** before Joseph flips the kill-switch to `1` during deploy.

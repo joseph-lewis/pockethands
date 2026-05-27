@@ -146,6 +146,23 @@ def attach_pockethands_routers(app: FastAPI) -> None:
 
 attach_pockethands_routers(app)
 
+# PocketHands MCP_PRIVACY_AND_ISOLATION Phase 4 — per-user background reconciler
+# (T-MP-27, PRD §7.1 / AC-PU-1). Registers a 60s loop that provisions/cleans up
+# per-user category-C MCP containers as users opt in/out. DARK BY DEFAULT:
+# gated behind the OH_PER_USER_RECONCILER_ENABLED kill-switch (default "0"),
+# which Joseph flips to "1" during deploy once the per-MCP cat-C action wiring
+# (T-MP-29..) has landed. start_/stop_ are registered together so the shutdown
+# hook cancels the loop cleanly. The reconciler module (and its asyncio/docker
+# deps) is only imported when the flag is on.
+if os.getenv('OH_PER_USER_RECONCILER_ENABLED', '0') == '1':
+    from openhands.server.mcp_catalog.background_reconciler import (
+        start_background_reconciler,
+        stop_background_reconciler,
+    )
+
+    start_background_reconciler(app)
+    stop_background_reconciler(app)
+
 # Middleware and static file setup (merged from listen.py)
 if os.getenv('SERVE_FRONTEND', 'true').lower() == 'true':
     if os.path.isdir('./frontend/build'):
