@@ -42,7 +42,7 @@
 - [x] T-MP-20 — Verify `pockethands/mcp-catalog/builds/marionette/Dockerfile` builds (dry-run only on Mac); note pub.dev/lock drift in `docs/follow_ups.md` without bumping versions.
 - [x] T-MP-21 — Write `docs/MARIONETTE_DEPLOY_RUNBOOK.md` (≤80 lines, 7 sections: deploy overview, Windows prereqs, AVD template build, bridge-as-service, WSL env, smoke test, opt-in flow).
 - [x] T-MP-22 — Optional WSL Marionette build smoke (only if no password prompt); capture log to `docs/test-reports/2026-05-27-marionette-build-log.txt`; else skip + FOLLOW-UP.
-- [ ] T-MP-23 — Verify Flutter catalog screen renders Marionette as an opt-in-able row (screenshot if emulator available, else screenshot-DEFERRED).
+- [x] T-MP-23 — Verify Flutter catalog screen renders Marionette as an opt-in-able row (screenshot if emulator available, else screenshot-DEFERRED).
 - [ ] T-MP-24 — UX audit (§3.UX) on the Marionette catalog row.
 
 ### Phase 4 — Per-user reconciler wiring

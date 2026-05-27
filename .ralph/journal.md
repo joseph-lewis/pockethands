@@ -295,3 +295,13 @@
 - Files changed: docs/MARIONETTE_DEPLOY_RUNBOOK.md
 - Commit: (this iter)
 - Notes: New runbook, 79 lines (≤80 cap), all 7 sections present. Cross-referenced real shipped artifacts (windows_bridge/README.md, main.py, setup_emulator_host.ps1, marionette.yml) for accurate commands. PRD T-MP-21 text had internal inconsistencies — it said bridge port 6100 / env WINDOWS_BRIDGE_PORT and system image google_apis_playstore, but every artifact agrees bridge=8765, image=google_apis (not _playstore), and 6100-6199 is the per-user emulator ADB console range (not the bridge port). PRD §6.3 says copy exact cmds from setup_emulator_host.ps1, so used real values + added a one-line port-map note. Proceeded on reasonable default (reversible doc, step 12) — no question raised. Deploy itself is DEFERRED to Joseph per standing E2E policy.
+
+### iter-029 @ 2026-05-28 00:13
+- Task picked: T-MP-23 — Verify Flutter catalog screen renders Marionette as an opt-in-able row (screenshot if emulator available, else screenshot-DEFERRED)
+- Result: success
+- Tests: pass (no-op echo exit 0; also ran widget test global_mcps_screen_test.dart "renders all six catalog entries with toggles" → All tests passed)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId ashxh1ltkfedvzn15sbrd1k8, verdict pass, 0 findings)
+- Files changed: docs/test-reports/2026-05-27-mcp-privacy-marionette-catalog-row.md
+- Commit: (this iter)
+- Notes: Verification-only ("it already does"). Marionette is fixed entry #6 in kGlobalMcpCatalog (global_mcps_screen.dart:120-127), renders via _McpToggleTile with Switch keyed global-mcp-toggle-marionette; admin view _EntryTile is generic too. No app code changed. Live screenshot DEFERRED to Joseph per guardrails E2E policy + PRD "else screenshot-DEFERRED". Flagged stale "(max 3 users concurrent)" copy (line 126) for T-MP-24 — not fixed here (scope).
