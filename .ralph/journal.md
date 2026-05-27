@@ -56,3 +56,13 @@
 - Files changed: pockethands/lib/features/settings/llm_profiles/model_discovery_service.dart
 - Commit: (this iter)
 - Notes: Uses a PLAIN Dio (modelDiscoveryServiceProvider builds fresh Dio, NOT authenticatedDioProvider) so the OpenHands JWT never leaks to third-party LLM hosts. Adapters: openai/openrouter/other → <base>/v1/models Bearer with double-/v1 guard (base ending in /v1 → append /models only); anthropic → fixed api.anthropic.com/v1/models x-api-key+anthropic-version (ignores user base URL, warn-log); google → generativelanguage.googleapis.com/v1beta/models?key= (URL never logged, strips models/ prefix). Status map: 401/403→Unauthorized (only result that keeps form), 404/4xx/malformed/empty→Unsupported, 5xx/DioException→Error. SECURITY: _humanizeNetwork uses canned strings only — never echoes DioException.message (could contain the key-bearing Google URL); fixed a const-map ..addAll bug pre-commit (would throw at runtime). Followed linked_providers_service.dart pattern (validateStatus:(_)=>true). T-LP-4 will mock-test all branches incl. key-never-in-error regression.
+
+### iter-005 @ 2026-05-28 05:05
+- Task picked: T-LP-4 — unit tests for model_discovery_service.dart
+- Result: success
+- Tests: pass (flutter test model_discovery_service_test.dart → 11/11; gate stub exit 0)
+- Lint: pass (flutter analyze on test + service → No issues found; gate stub exit 0)
+- Sentinel: pass (runId q0opjgbv734cn7i9i9jy5k25, verdict=pass, 0 findings)
+- Files changed: pockethands/test/features/settings/llm_profiles/model_discovery_service_test.dart
+- Commit: (this iter)
+- Notes: Test-only; no production code touched. Used codebase's custom `_FakeAdapter implements HttpClientAdapter` Dio-mock pattern (mirrors auth_interceptor_test.dart) — no http_mock_adapter dep exists. Covers all AC-10 cases incl. the key-never-leaks regression (Google key-in-URL + DioException.message carrying the key → humanizer never echoes it). Next iter picks T-LP-5.

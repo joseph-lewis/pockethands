@@ -17,7 +17,7 @@
 
 ### Phase B — Model discovery service
 - [x] T-LP-3: Create `pockethands/lib/features/settings/llm_profiles/model_discovery_service.dart` — single `discover({provider, baseUrl, apiKey, cancelToken})` entry, per-provider adapters (OpenAI/OpenRouter/Other = `<base>/v1/models` Bearer, double-`/v1` safe; Anthropic = `api.anthropic.com/v1/models` x-api-key+anthropic-version; Google = `generativelanguage.googleapis.com/v1beta/models?key=` never-logged), 5s/8s timeouts, sealed `ModelDiscoveryResult` (Ok/Unauthorized/Unsupported/Error) with human-readable messages. (AC-4, AC-5, §0.2; ≤140 lines)
-- [ ] T-LP-4: Unit tests `test/features/settings/llm_profiles/model_discovery_service_test.dart` — OpenAI/Anthropic/Google happy paths, double-`/v1`, 401→Unauthorized, 404/malformed→Unsupported, timeout→Error, and API-key-never-in-error-message regression. (AC-10; ≤140 lines)
+- [x] T-LP-4: Unit tests `test/features/settings/llm_profiles/model_discovery_service_test.dart` — OpenAI/Anthropic/Google happy paths, double-`/v1`, 401→Unauthorized, 404/malformed→Unsupported, timeout→Error, and API-key-never-in-error-message regression. (AC-10; ≤140 lines)
 
 ### Phase C — Provider picker screen
 - [ ] T-LP-5: Create `pockethands/lib/features/settings/llm_profiles/provider_picker_screen.dart` — route `/settings/profiles/new`, AppBar "Add LLM provider", 5 `ListTile`s (icon/title/subtitle/chevron) from `kBuiltInProviders`; tile tap pushes credentials form with typed provider arg. Widget tests for render + tap dispatch. (AC-1; ≤130 lines)
