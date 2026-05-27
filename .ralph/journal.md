@@ -66,3 +66,13 @@
 - Files changed: pockethands/lib/features/settings/server/server_settings_screen.dart, .ralph/tracker.md, .ralph/journal.md
 - Commit: ralph(iter-005) — see git log
 - Notes: Per T-NV-M1 audit, exactly 1 in-scope conversion. server_settings_screen.dart:110 `context.goNamed(LinkedProvidersScreen.routeName)` → `context.pushNamed(...)` so the Linked Providers drill-down pushes & shows a back arrow returning to Server Settings (was replace-stack → canPop false → no back button). Other features/ sites either keep `go` legitimately (share-intake entry flow) or are out of §5 whitelist (project_list_screen → already a FOLLOW-UP in the audit). Narrow 1-line edit, no scope drift.
+
+### iter-006 @ 2026-05-27 18:30 UTC
+- Task picked: T-NV-M3. For each screen reached via push, verify the AppBar has correct `automaticallyImplyLeading: true` (default) and no override forces it off. Add a `BackButton()` to `leading:` where helpful.
+- Result: success
+- Tests: pass (`flutter test --timeout=30s` on new linked_providers_screen_test.dart + settings_hub_screen_test.dart → 5/5 green)
+- Lint: pass (`flutter analyze` — 0 issues on touched file; 4 repo-wide issues all pre-existing in UNTOUCHED files: project_list_screen_provider_filter_test.dart, gitlab_link_service_test.dart)
+- Sentinel: pass (runId wn5w37aaor8r85hzlr9box73, verdict pass, 0 findings)
+- Files changed: docs/test-reports/2026-05-27-nav-m3-back-button-audit.md (new), pockethands/test/features/settings/linked_providers/linked_providers_screen_test.dart (new), .ralph/tracker.md (M3 flip), .ralph/journal.md
+- Commit: ralph(iter-006) — see git log
+- Notes: Verify-and-document. grep `automaticallyImplyLeading` lib/features = 0 hits; read every settings AppBar — none override leading or imply-leading → every push-reached screen already shows the platform back arrow (with built-in "Back" tooltip+semantics) via framework default. No production edits and NO explicit BackButton() added (redundant + would risk suppressing the implicit one) — correct M3 outcome per PRD §2 scope discipline. Added regression test for LinkedProvidersScreen (the M2-touched screen) using the F3 hang-free Navigator.push harness + fake-controller override (no network). Out-of-whitelist projects/* push targets grep-checked clean, left untouched.
