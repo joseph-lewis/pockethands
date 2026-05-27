@@ -36,3 +36,13 @@
 - Files changed: pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart, pockethands/test/llm_profiles_screen_test.dart
 - Commit: (this iter)
 - Notes: PRD's "verified dead via grep" was optimistic — grep found 2 live refs. Reworded the line-571 comment to drop the symbol name; inlined the literal 'https://ai2.jeltechsolutions.com/v1' in the widget-test assertion so it keeps its intent (old default URL not rendered) without the deleted symbol. No behavior change. NAV_OVERHAUL assumed landed per tracker note.
+
+### iter-003 @ 2026-05-28 04:58
+- Task picked: T-LP-2 — create LlmProvider enum + LlmProviderTemplate + kBuiltInProviders (5 templates) + unit test
+- Result: success
+- Tests: pass (flutter test test/features/settings/llm_profiles/llm_provider_test.dart → 8/8; gate stub exit 0)
+- Lint: pass (flutter analyze on the 2 new files → No issues found; gate stub exit 0)
+- Sentinel: pass (runId tmpafvsn98boyeg06jypplyz, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/llm_profiles/llm_provider.dart, pockethands/test/features/settings/llm_profiles/llm_provider_test.dart
+- Commit: (this iter)
+- Notes: PRD allowed iconAsset(String) OR IconData — picked IconData (Material icons, no asset registration). Base URLs per PRD §0.2/AC-2 table (Anthropic https://api.anthropic.com, OpenAI .../v1, Google generativelanguage..., OpenRouter .../api/v1, Other empty). Added routeId getter + fromRouteId factory (other_compatible snake-case) for the path-param round-trip later tasks T-LP-5/7 need. Test placed at PRD-specified nested path test/features/... even though repo's existing tests are flat. No UI/service/routes — strictly the type model.

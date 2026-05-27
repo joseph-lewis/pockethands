@@ -13,7 +13,7 @@
 
 ### Phase A — Foundations
 - [x] T-LP-1: Delete dead `kDefaultProfileBaseUrl` constant (lines 45-46) + stale comments in `pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart`; `flutter analyze` clean. (PRD §0.4, AC-11; ≤30 lines)
-- [ ] T-LP-2: Create `pockethands/lib/features/settings/llm_profiles/llm_provider.dart` — `LlmProvider` enum + `LlmProviderTemplate` + `kBuiltInProviders` (5 verified templates: Anthropic/OpenAI/Google/OpenRouter/Other-compatible). Unit test `test/features/settings/llm_profiles/llm_provider_test.dart` asserts each template's URL parses & fields non-empty. (AC-1, AC-2; ≤90 lines)
+- [x] T-LP-2: Create `pockethands/lib/features/settings/llm_profiles/llm_provider.dart` — `LlmProvider` enum + `LlmProviderTemplate` + `kBuiltInProviders` (5 verified templates: Anthropic/OpenAI/Google/OpenRouter/Other-compatible). Unit test `test/features/settings/llm_profiles/llm_provider_test.dart` asserts each template's URL parses & fields non-empty. (AC-1, AC-2; ≤90 lines)
 
 ### Phase B — Model discovery service
 - [ ] T-LP-3: Create `pockethands/lib/features/settings/llm_profiles/model_discovery_service.dart` — single `discover({provider, baseUrl, apiKey, cancelToken})` entry, per-provider adapters (OpenAI/OpenRouter/Other = `<base>/v1/models` Bearer, double-`/v1` safe; Anthropic = `api.anthropic.com/v1/models` x-api-key+anthropic-version; Google = `generativelanguage.googleapis.com/v1beta/models?key=` never-logged), 5s/8s timeouts, sealed `ModelDiscoveryResult` (Ok/Unauthorized/Unsupported/Error) with human-readable messages. (AC-4, AC-5, §0.2; ≤140 lines)
