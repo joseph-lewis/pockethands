@@ -208,7 +208,7 @@ def test_logout_revokes_all_user_tokens(monkeypatch_env, home_dir) -> None:
     """
     gh, client = _client(monkeypatch_env)
     rts = [refresh_tokens.mint(USER_A, 'ua', '1.2.3.4')[0] for _ in range(3)]
-    bearer = gh._mint_jwt(111, 'octocat')
+    bearer = gh._mint_jwt('github:111', 'octocat', 'github', 'github:111')
 
     logout = client.post(
         '/api/v1/auth/logout', headers={'Authorization': f'Bearer {bearer}'}
@@ -232,7 +232,7 @@ def test_logout_other_users_unaffected(monkeypatch_env, home_dir) -> None:
     gh, client = _client(monkeypatch_env)
     rt_a, _ = refresh_tokens.mint(USER_A, 'ua', '1.2.3.4')
     rt_b, _ = refresh_tokens.mint(USER_B, 'ua', '1.2.3.4')
-    bearer_a = gh._mint_jwt(111, 'usera')
+    bearer_a = gh._mint_jwt('github:111', 'usera', 'github', 'github:111')
 
     logout = client.post(
         '/api/v1/auth/logout', headers={'Authorization': f'Bearer {bearer_a}'}

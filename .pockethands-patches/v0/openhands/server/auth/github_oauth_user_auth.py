@@ -99,7 +99,23 @@ def _gc_states() -> None:
     oauth_state_store.gc()
 
 
-def _mint_jwt(numeric_id: int, login: str) -> str:
+def _mint_jwt(
+    canonical_user_id: str,
+    login: str,
+    auth_provider: str,
+    auth_provider_id: str,
+) -> str:
+    """Mint a PocketHands access JWT (PRD §2.2).
+
+    ``canonical_user_id`` is the canonical identity (``<provider>:<id>``) that
+    the alias lookup resolved to — it is written VERBATIM as the ``sub`` claim
+    and is the single value every downstream path-construction call consumes.
+    NEVER reconstruct ``sub`` as ``f"github:{...}"`` here; the caller already
+    resolved the canonical id (which may belong to a different provider after
+    aliasing). ``auth_provider`` / ``auth_provider_id`` record the provider used
+    THIS session — informational only (surfaced in ``/auth/whoami``), NEVER read
+    by ``get_user_id()`` or any per-user file-access code (PRD §1.1).
+    """
     if not JWT_SECRET:
         raise RuntimeError(
             "OPENHANDS_JWT_SECRET is empty — refusing to mint a JWT. "
@@ -107,7 +123,9 @@ def _mint_jwt(numeric_id: int, login: str) -> str:
         )
     now = int(time.time())
     payload = {
-        "sub": f"github:{numeric_id}",
+        "sub": canonical_user_id,
+        "auth_provider": auth_provider,
+        "auth_provider_id": auth_provider_id,
         "login": login,
         "iat": now,
         "exp": now + JWT_TTL_SECONDS,
@@ -361,7 +379,15 @@ async def github_callback(
     # the user set this up via Settings → Integrations in the OpenHands UI
     # after signing in.
 
-    token = _mint_jwt(numeric_id, login)
+    # T-LE-S8 plumbing: no behaviour change yet — canonical == github:<id>.
+    # T-LE-S9 will insert the alias resolution between numeric_id and here.
+    candidate_user_id = f"github:{numeric_id}"
+    token = _mint_jwt(
+        candidate_user_id,
+        login,
+        auth_provider="github",
+        auth_provider_id=candidate_user_id,
+    )
 
     # Fix C (T-OH-S6): pair the access JWT with a PocketHands refresh token so
     # the Flutter app can renew silently before the 30-day JWT expires (PRD
@@ -480,7 +506,15 @@ async def github_refresh(request: Request):
         return JSONResponse({"error": "invalid_refresh_token"}, status_code=401)
     new_wire, _new_entry = rotated
 
-    access_token = _mint_jwt(numeric_id, "")
+    # Refresh tokens only ever map to github:<id> users today (the
+    # _numeric_id_from_user_id guard above), so canonical == github:<id>.
+    canonical_user_id = f"github:{numeric_id}"
+    access_token = _mint_jwt(
+        canonical_user_id,
+        "",
+        auth_provider="github",
+        auth_provider_id=canonical_user_id,
+    )
     logger.info("refresh ok: user_id=%s", user_id)
     return JSONResponse(
         {
