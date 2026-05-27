@@ -53,3 +53,41 @@ whether a Notification History screen, an OAuth Logs / auth-diagnostics screen,
 and a Secret Metadata screen should exist. If yes, spec each as its own task
 (screen + route registration + Settings hub Diagnostics row + widget test).
 That is a feature addition, not navigation cleanup, so it belongs in a new PRD.
+
+### T-NV-U3 — §3.UX "expensive" bucket (items spotted in the UI/UX audit, deferred)
+
+**Source.** T-NV-U2 (iter-016) ran the PRD §3.UX cheap-fix checklist
+(categories 1–14) against all five NAV-touched screens — see
+`docs/test-reports/2026-05-27-nav-overhaul-ui-audit.md`. All five were already
+compliant (0 cheap fixes owed). The audit surfaced exactly one issue that is
+**bigger than a cheap inline fix** (per PRD §3.UX "Expensive" list + AC-UX4),
+recorded below as an unchecked task. (A second observation — the Home AppBar
+status-pill's `Colors.green`/`Colors.amber` — is **not** expensive deferred work:
+it is the explicit §3.UX item-4 *semantic-color exemption*, deliberately kept and
+documented in the audit, so it is intentionally NOT listed as a task here.)
+
+- [ ] **`server_settings_screen.dart` — migrate `RadioListTile` off the
+  deprecated `groupValue`/`onChanged` API to a `RadioGroup` ancestor.**
+  - **Screen:** `pockethands/lib/features/settings/server/server_settings_screen.dart`
+    (the three theme-mode radio rows built by `_ThemeModeTile`, ~lines 173–195).
+  - **Observed issue:** Three pre-existing `// ignore: deprecated_member_use`
+    line directives suppress info-level analyzer warnings: Flutter 3.41+ marks
+    `RadioListTile.groupValue` and `.onChanged` deprecated in favour of wrapping
+    the radio set in a `RadioGroup<ThemeMode>` ancestor that owns `groupValue` +
+    `onChanged`. The deprecated APIs still function; the warnings are suppressed,
+    not resolved.
+  - **Suggested fix:** Hoist the selected `ThemeMode` + the change handler into a
+    `RadioGroup<ThemeMode>` wrapping the three rows, drop the per-tile
+    `groupValue`/`onChanged` (and the three `// ignore:` comments), and keep
+    `_ThemeModeTile` as a thin `RadioListTile(value:, title:, subtitle:)`. Verify
+    the existing `theme_toggle` / `ServerSettingsScreen` widget tests still pass
+    and that `flutter analyze` is clean with no remaining ignores.
+  - **Why it didn't fit this PRD:** NAV_OVERHAUL's touch on this file was a single
+    `goNamed`→`pushNamed` line (T-NV-M2); the deprecation is pre-existing, not
+    NAV-introduced. The `RadioGroup` migration is a non-trivial refactor (the new
+    API is not a drop-in for one-row-per-tile layouts on this SDK), which the
+    §3.UX checklist routes to the "expensive" bucket rather than an inline cheap
+    fix. PRD §2 also forbids Riverpod/data-model refactors and theming changes
+    beyond the Settings hub, and AC-15 only requires *no NEW* ignores on touched
+    files (these three are pre-existing and documented in-code as "future
+    polish").

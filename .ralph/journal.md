@@ -176,3 +176,13 @@
 - Files changed: docs/test-reports/2026-05-27-nav-overhaul-ui-audit.md, .ralph/tracker.md, .ralph/journal.md
 - Commit: ralph(iter-016) — see git log
 - Notes: Audited all 5 NAV-touched screens (home, settings_hub, server_settings, my_submissions, submit_new) vs §3.UX categories 1–14; filled per-screen verdict notes + status column. **0 production changes** — all already compliant (the 2 NAV-authored surfaces built fresh w/ per-iter Sentinel; the 3 pre-existing screens touched minimally by NAV already follow Material conventions). 2 non-cheap items recorded, not fixed: (a) home status pill Colors.green/Colors.amber = SEMANTIC status colors (§3.UX item-4 exemption + §2 forbids new colors) → kept+documented; (b) server_settings 3 pre-existing line-level `// ignore: deprecated_member_use` on RadioListTile → flagged for T-NV-U3 expensive bucket. Screenshots: §3.UX/AC-UX5 scope them to screens with an applied fix; 0 fixes → 0 pairs owed (emulators 5554/5556 attached but no Flutter session needed; full capture = Phase 7 T-NV-T1). Verify-and-document outcome, consistent with M3/S1/S2/S4. Foreign concurrent edit `docs/POCKETHANDS_RALPH_MULTI_MODEL_RUNNER.md` (parallel session, not NAV whitelist) EXCLUDED from commit. T-NV-U3 next.
+
+### iter-017 @ 2026-05-27 19:35 UTC
+- Task picked: T-NV-U3. Append §3.UX "expensive" bucket items to `docs/follow_ups.md` as unchecked task items (screen / issue / suggested fix / why deferred).
+- Result: success
+- Tests: pass (scoped `flutter test test/features/settings/settings_hub/ --timeout=30s` 14/14 — regression smoke; no Dart changed)
+- Lint: pass (`flutter analyze` — 4 pre-existing issues in untouched test files, 0 on touched files)
+- Sentinel: pass (runId r6bfgslw6mwr1jy7t5j9zzjj, verdict pass, 0 findings)
+- Files changed: docs/follow_ups.md, .ralph/tracker.md (U3 flip), .ralph/journal.md
+- Commit: ralph(iter-017) — see git log
+- Notes: Docs-only. U2 audit flagged exactly ONE expensive item → `server_settings_screen.dart` RadioListTile→RadioGroup deprecation migration (3 pre-existing `// ignore: deprecated_member_use`); appended as one `- [ ]` follow-up with all 4 required fields. Documented why home status-pill semantic colors (`Colors.green`/`amber`) are NOT a task (§3.UX item-4 exemption). Foreign concurrent edit to `onboarding_screen.dart` (parallel §7.8 onboarding-wizard PRD, server-URL step removal) appeared mid-iter — NOT mine, EXCLUDED from commit, left untouched for its owner. T-NV-P1 next.
