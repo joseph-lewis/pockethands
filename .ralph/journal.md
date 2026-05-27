@@ -106,3 +106,13 @@
 - Files changed: pockethands/lib/features/settings/settings_hub/settings_hub_screen.dart, pockethands/test/features/settings/settings_hub/settings_hub_screen_test.dart, .ralph/tracker.md, .ralph/journal.md
 - Commit: ralph(iter-009) — see git log
 - Notes: Extracted inline ListView children into `const _kSections`; body is now a LayoutBuilder switching `_SingleColumnBody` (<768dp, keyed ListView) vs `_TwoColumnBody` (>=768dp, keyed SingleChildScrollView + Row of two row-balanced `_SectionColumn`s). Self-contained `_SectionBlock` per section. No behavior/package/theming/provider change. Default 800dp test surface now exercises two-column — pre-existing About tests stayed green. T-NV-H4 (goldens) next.
+
+### iter-010 @ 2026-05-27 18:47 UTC
+- Task picked: T-NV-H4. Golden test for SettingsHubScreen: light + dark × 360dp/412dp/768dp = 6 goldens.
+- Result: success
+- Tests: pass (`flutter test test/features/settings/settings_hub/ --timeout=90s` 14/14 — 6 new goldens + 8 pre-existing; also generate `--update-goldens` then compare-run both green)
+- Lint: pass (`flutter analyze` on the new test file — No issues found)
+- Sentinel: pass (runId elg049rs7lxk28wdl9f7rb7u, mode quick, verdict pass, 0 findings)
+- Files changed: pockethands/test/features/settings/settings_hub/settings_hub_golden_test.dart, pockethands/test/goldens/settings_hub/{light,dark}_{360,412,768}.png (6 PNGs), .ralph/tracker.md, .ralph/journal.md
+- Commit: ralph(iter-010) — see git log
+- Notes: golden_toolkit NOT a dependency (pubspec/lock grep) → tracker line's conditional directs to built-in matchesGoldenFile (also avoids a forbidden pubspec bump; §7 "yes add golden_toolkit" only authorizes IT as the sole allowed package, but the task itself resolves to built-in when absent — reversible default, no question raised). 6 goldens at light/dark × 360/412/768; theme mirrors app.dart (deepPurple, M3) so they reflect production incl. the 768dp two-column layout. Golden path `../../../goldens/settings_hub/` from the test dir → `test/goldens/settings_hub/` per tracker. Bare ProviderScope+MaterialApp harness (screen reads Theme.of only, pushes on tap). Text renders as boxes (built-in goldens lack loadAppFonts w/o golden_toolkit) — goldens still pin layout/color/theme/responsive regressions. Pure test addition, no production code touched, no foreign edits in worktree this iter. T-NV-S1 (Phase 4) next.
