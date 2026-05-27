@@ -16,7 +16,7 @@
 - [x] T-MP-5 — Wire `_strip_admin_fields` into `GET /api/v1/admin/mcp-catalog`; detect admin via `OPENHANDS_ADMIN_LOGINS`; regression test non-admin sees `status_label`.
 - [x] T-MP-6 — Add `String? statusLabel` to `McpCatalogEntry` (`mcp_catalog_service.dart`); parser prefers server `status_label`, derives client-side as back-compat fallback.
 - [x] T-MP-7 — Update `_EntryTile` (`mcp_catalog_screen.dart`): drop port from subtitle, replace raw status with `statusLabel` Material 3 Chip, drop last-health line; keep name + description.
-- [ ] T-MP-8 — Widget test `test/mcp_catalog_screen_privacy_test.dart`: stub entry `status='Up 4 hours (healthy)'`, `port=8901`; assert row shows `Active`, not `Up 4 hours` or `8901`.
+- [x] T-MP-8 — Widget test `test/mcp_catalog_screen_privacy_test.dart`: stub entry `status='Up 4 hours (healthy)'`, `port=8901`; assert row shows `Active`, not `Up 4 hours` or `8901`.
 - [ ] T-MP-9 — UX audit (NAV_OVERHAUL §3.UX) on `mcp_catalog_screen.dart` + `mcp_catalog_entry_detail_screen.dart`; fix cheap items inline, file expensive ones to `docs/follow_ups.md`.
 
 ### Phase 1.5 — Catalog YAML isolation hardening

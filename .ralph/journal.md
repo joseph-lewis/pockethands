@@ -96,3 +96,13 @@
 - Files changed: pockethands/lib/features/settings/mcp_catalog/mcp_catalog_screen.dart
 - Commit: bf2d99a
 - Notes: Added _StatusChip (Material 3 Chip, theme colorScheme colours: active=primaryContainer, restarting=tertiaryContainer, inactive=errorContainer, disabled=surfaceContainerHighest — mirrors SubmissionStatusBadge) + local _statusLabelFor() helper that prefers entry.statusLabel and derives client-side as fallback. Did NOT call McpCatalogService.deriveStatusLabel (it's @visibleForTesting → cross-library use would warn, failing AC-Q1). Dropped the "port N — <raw docker status>" and "last health-check:" subtitle lines (AC-CAT-4). Kept name/description/running-dot. Widget test asserting Active shows / Up 4 hours+8901 hidden is the next task T-MP-8.
+
+### iter-009 @ 2026-05-27 22:25
+- Task picked: T-MP-8 — Widget test test/mcp_catalog_screen_privacy_test.dart; assert row shows Active, not raw status/port
+- Result: success
+- Tests: pass (flutter test scoped: +2 passed; configured cmd no-op echo exit 0)
+- Lint: pass (flutter analyze: no issues; configured cmd no-op echo exit 0)
+- Sentinel: pass (runId bt33r25yks1nkstjhi66pr84, verdict pass, 0 findings)
+- Files changed: pockethands/test/mcp_catalog_screen_privacy_test.dart
+- Commit: (this iter)
+- Notes: Test-only addition. Fake Dio adapter scripts GET /api/v1/admin/mcp-catalog; mounts McpCatalogScreen in PocketHandsApp (harness mirrors mcp_global_screen_test.dart). Test 1 omits status_label → client fallback derives Active from 'Up 4 hours (healthy)'; asserts 'Up 4 hours'/'healthy'/'8901' absent. Test 2 confirms server-supplied status_label preference. No pending Qs; answered dir holds only unrelated prior-PRD Qs.
