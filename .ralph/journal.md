@@ -116,3 +116,13 @@
 - Files changed: pockethands/lib/features/settings/llm_profiles/anthropic_oauth_flag.dart, pockethands/lib/features/settings/llm_profiles/anthropic_oauth_service.dart, pockethands/test/features/settings/llm_profiles/anthropic_oauth_service_test.dart, pockethands/pubspec.yaml, pockethands/pubspec.lock
 - Commit: aa5f590
 - Notes: Modeled signIn() on github_oauth_service.dart (never-throws, enum outcomes); testable seam exchangeCodeForApiKey() mocked via _FakeAdapter Dio that routes /oauth/token vs /api_keys. PKCE S256 needed SHA-256 → promoted transitive crypto (3.0.7) to direct main dep (pubspec) so the import is lint-clean; lock version unchanged. Two reversible default-guesses (per prompt step 12, NOT questions): (1) Anthropic /v1/api_keys response field name isn't public → _extractKey probes raw_key/api_key/key/value, TODO flagged for T-LP-10 smoke; (2) token-endpoint body sent form-urlencoded (OAuth std). OAuth token only in a local var, discarded after mint; failure messages are canned (no secret leak, regression-tested). Scope held: did NOT wire the Anthropic tile (that's T-LP-10). Next iter picks T-LP-10.
+
+### iter-011 @ 2026-05-28 05:45
+- Task picked: T-LP-10 — wire Anthropic tile to two sub-options (Console OAuth flag-gated + Paste API key), OAuth-fail → paste w/ snackbar
+- Result: success
+- Tests: pass (flutter test provider_credentials_screen_test.dart → 6/6 incl. new flag-off test; gate stub exit 0)
+- Lint: pass (flutter analyze on 2 touched files → No issues found; gate stub exit 0)
+- Sentinel: pass (runId bdncat3iqpd4g9g6l7ktjz3q, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/llm_profiles/provider_credentials_screen.dart, pockethands/test/features/settings/llm_profiles/provider_credentials_screen_test.dart
+- Commit: 6558413
+- Notes: Contained to the credentials screen — Anthropic tile already routes here (T-LP-6/7), so no app.dart change. `_showOAuthOption` = anthropic && kAnthropicConsoleOauthEnabled (compile-time const, default false) && !manual. OAuth success writes minted key into the key field then reuses existing _connect() → discovery (OAuth→mint→discovery); any non-success → credential-free snackbar, paste form stays (§4.2). Flag is a const so only the flag-off path is widget-testable; test pins kAnthropicConsoleOauthEnabled==false so a future flip forces a revisit. 97 lines added (≤120 budget). Next unchecked: T-LP-11 (Phase F name-field hide).

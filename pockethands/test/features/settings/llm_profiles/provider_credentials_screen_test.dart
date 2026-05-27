@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:pockethands/features/settings/llm_profiles/anthropic_oauth_flag.dart';
 import 'package:pockethands/features/settings/llm_profiles/llm_provider.dart';
 import 'package:pockethands/features/settings/llm_profiles/model_discovery_service.dart';
 import 'package:pockethands/features/settings/llm_profiles/provider_credentials_screen.dart';
@@ -84,6 +85,33 @@ void main() {
       expect(find.byKey(const ValueKey('provider-credentials-base-url')),
           findsNothing);
       expect(find.byKey(const ValueKey('provider-credentials-api-key')),
+          findsOneWidget);
+    });
+
+    testWidgets(
+        'Anthropic flag-off: only "Paste API key", no Console OAuth button '
+        '(T-LP-10 / AC-9)', (tester) async {
+      // Pins the shipping default. If a maintainer enables the OAuth flow by
+      // flipping the flag, this test must be revisited (the button appears).
+      expect(kAnthropicConsoleOauthEnabled, isFalse,
+          reason: 'T-LP-10 asserts the flag-off default; update when enabling.');
+
+      await tester.pumpWidget(
+        harness(const ModelDiscoveryOk(<DiscoveredModel>[]),
+            provider: LlmProvider.anthropic),
+      );
+      await tester.pumpAndSettle();
+
+      // OAuth sub-option hidden …
+      expect(
+        find.byKey(const ValueKey('provider-credentials-anthropic-oauth')),
+        findsNothing,
+      );
+      expect(find.text('Sign in with Anthropic Console'), findsNothing);
+      // … and the "Paste API key" path is the only one offered.
+      expect(find.byKey(const ValueKey('provider-credentials-api-key')),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('provider-credentials-connect')),
           findsOneWidget);
     });
 

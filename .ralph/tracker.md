@@ -29,7 +29,7 @@
 
 ### Phase E — Anthropic Console OAuth (flag-gated)
 - [x] T-LP-9: Create `anthropic_oauth_flag.dart` (`const bool kAnthropicConsoleOauthEnabled = false`) + `anthropic_oauth_service.dart` (PKCE: authorize `platform.claude.com/oauth/authorize` scope `org:create_api_key`, exchange at `/v1/oauth/token`, mint key `POST api.anthropic.com/v1/api_keys`, discard OAuth token; `TODO_REGISTER_WITH_ANTHROPIC` client_id placeholder + §3.5 runbook comment block). Unit test mocks code-exchange + key-mint end-to-end (no live Anthropic). (AC-8, AC-9, §3.2-3.5; ≤140 lines)
-- [ ] T-LP-10: Wire the Anthropic tile to present two sub-options — "Sign in with Anthropic Console" (gated by `kAnthropicConsoleOauthEnabled`, OAuth→mint→save→discovery) and "Paste API key" (BYOK); on OAuth failure fall back to paste w/ snackbar. Widget test: flag-off shows only "Paste API key". (AC-3, AC-9, §4.2; ≤120 lines)
+- [x] T-LP-10: Wire the Anthropic tile to present two sub-options — "Sign in with Anthropic Console" (gated by `kAnthropicConsoleOauthEnabled`, OAuth→mint→save→discovery) and "Paste API key" (BYOK); on OAuth failure fall back to paste w/ snackbar. Widget test: flag-off shows only "Paste API key". (AC-3, AC-9, §4.2; ≤120 lines)
 
 ### Phase F — Name field hide / lock
 - [ ] T-LP-11: Hide the Name field from the create flow; auto-derive each profile name from its model id (`openai/cp/claude-opus-4-7` → `claude-opus-4-7`); drop the now-unreachable slash-rejection validator. (AC-6, §0.3; ≤90 lines)

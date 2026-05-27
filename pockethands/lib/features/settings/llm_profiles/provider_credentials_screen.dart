@@ -9,6 +9,12 @@
 //   - else    → auto-fall-back to a manual model-id field so the user is
 //               NEVER blocked (AC-5); "Create profile" saves one + pops.
 // Anthropic/Google hide the Base URL field — their hosts are fixed.
+//
+// The Anthropic tile additionally offers a "Sign in with Anthropic Console"
+// sub-option above the paste form (T-LP-10 / AC-3), gated behind
+// `kAnthropicConsoleOauthEnabled`. Flag-off (the shipping default) leaves
+// only the "Paste API key" form. On a successful OAuth mint the key flows
+// straight into discovery; any failure falls back to paste with a snackbar.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +22,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/server/server_config.dart';
 import '../../conversations/profiles_service.dart';
+import 'anthropic_oauth_flag.dart';
+import 'anthropic_oauth_service.dart';
 import 'llm_provider.dart';
 import 'model_discovery_service.dart';
 
@@ -74,6 +82,16 @@ class _ProviderCredentialsScreenState
 
   String get _effectiveBaseUrl =>
       _needsBaseUrl ? _baseUrlCtrl.text.trim() : _template.defaultBaseUrl;
+
+  /// AC-3 / AC-9: the Anthropic tile shows a "Sign in with Anthropic Console"
+  /// sub-option above the paste form — but ONLY once the human owner has
+  /// registered an OAuth client and flipped [kAnthropicConsoleOauthEnabled].
+  /// Flag-off (default) leaves just the "Paste API key" path. Hidden in the
+  /// manual-fallback view since there's nothing to OAuth into at that point.
+  bool get _showOAuthOption =>
+      widget.provider == LlmProvider.anthropic &&
+      kAnthropicConsoleOauthEnabled &&
+      !_manualMode;
 
   bool get _canConnect {
     if (_apiKeyCtrl.text.trim().isEmpty) return false;
@@ -145,6 +163,33 @@ class _ProviderCredentialsScreenState
     }
   }
 
+  /// Console OAuth sub-option (AC-3 / AC-8). Drives the PKCE flow; on success
+  /// the freshly minted key flows straight into discovery (OAuth → mint →
+  /// discovery, identical to a pasted key from there on). Any non-success
+  /// outcome falls back to the paste form with a credential-free snackbar —
+  /// the user is never stranded (PRD §4.2).
+  Future<void> _signInWithConsole() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final outcome = await ref.read(anthropicOAuthServiceProvider).signIn();
+    if (!mounted) return;
+    if (outcome.kind == AnthropicOAuthOutcomeKind.success &&
+        (outcome.apiKey?.isNotEmpty ?? false)) {
+      _apiKeyCtrl.text = outcome.apiKey!;
+      await _connect(); // _connect manages _busy from here.
+      return;
+    }
+    setState(() => _busy = false);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(outcome.message ??
+            'Anthropic sign-in did not complete. Paste an API key instead.'),
+      ),
+    );
+  }
+
   void _enterManual(String? message) {
     setState(() {
       _manualMode = true;
@@ -207,6 +252,30 @@ class _ProviderCredentialsScreenState
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (_showOAuthOption) ...[
+              FilledButton.icon(
+                key: const ValueKey('provider-credentials-anthropic-oauth'),
+                onPressed: _busy ? null : _signInWithConsole,
+                icon: const Icon(Icons.login),
+                label: const Text('Sign in with Anthropic Console'),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  const Expanded(child: Divider()),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Text(
+                      'or paste a key',
+                      style: text.bodySmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ),
+                  const Expanded(child: Divider()),
+                ],
+              ),
+              const SizedBox(height: 16),
+            ],
             if (_needsBaseUrl) ...[
               TextField(
                 key: const ValueKey('provider-credentials-base-url'),
