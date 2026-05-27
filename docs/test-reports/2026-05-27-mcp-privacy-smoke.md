@@ -68,7 +68,7 @@ and git-grep checks were executed here and are marked **PASS (run)**.
 |------|-------------|--------|-------|
 | T-MP-44 | curl `GET /api/v1/admin/mcp-catalog` non-admin vs admin; assert stripping | DEFERRED (live curl) / PASS (logic) | stripping LOGIC code-verified in-loop (see Appendix A + `test_router_admin_fields.py`); live two-token curl needs a running server → Joseph |
 | T-MP-45 | curl POST submission → 201, retrievable via GET | DEFERRED (live curl) / PASS (logic) | contract + valid payload code-verified in-loop (`routes_user.py` submit/list, `conftest.py` valid_yaml); authored: `test_routes_user.py` (`test_submit_happy_path_returns_201`, `test_list_my_submissions_returns_only_mine`, 401/403/413/422). Repro: `2026-05-27-mcp-privacy-submit-new-curl.md` |
-| T-MP-46 | `await reconciler_tick(...)` over synthetic 2-user fixture (DockerRunner stub); flag OFF → 0 ticks | DEFERRED-exec / PASS (authored) | runnable only in OpenHands venv; covered by `test_background_reconciler_two_users.py` |
+| T-MP-46 | `await reconciler_tick(...)` over synthetic 2-user fixture (DockerRunner stub); flag OFF → 0 ticks | DEFERRED-exec / PASS (authored) | dedicated `test_background_reconciler_smoke_flag.py`: flag=`1`→1 manual tick→4 containers; non-`1` (unset/`0`/`2`/…)→`app.py:162` gate unwired→0 docker calls. `py_compile` OK in-loop; run needs OpenHands venv (`pydantic`) |
 | T-MP-47 | STOP gate — multi-user concurrent E2E, real emulator/Docker, installed-APK flow | DEFERRED | Joseph runs; checklist in `2026-05-27-mcp-privacy-joseph-e2e-script.md` |
 
 ## Bottom line
