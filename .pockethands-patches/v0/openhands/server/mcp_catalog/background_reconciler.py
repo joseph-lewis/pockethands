@@ -37,6 +37,7 @@ import contextlib
 import logging
 import os
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -52,6 +53,7 @@ from .per_user_category_c_actions import (
     inspect_existing_state,
 )
 from .per_user_desired_state import PerUserContainerEntry, build_desired_state
+from .reconciler_metrics import reconciler_metrics
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids a hard FastAPI import
     from fastapi import FastAPI
@@ -242,6 +244,7 @@ async def reconciler_tick(
         report is returned rather than raised.
     """
     report = ReconcilerTickReport()
+    start = time.perf_counter()
     try:
         report = await asyncio.to_thread(
             _tick_body, settings_dir, catalog_dir, runtime, queue_path
@@ -249,6 +252,7 @@ async def reconciler_tick(
     except Exception as exc:  # noqa: BLE001 — 60s timer must never see a raise
         logger.exception('reconciler_tick failed: %s', exc)
         report.error = f'{type(exc).__name__}: {exc}'[:300]
+    elapsed = time.perf_counter() - start
 
     failed = report.failed()
     logger.info(
@@ -260,6 +264,11 @@ async def reconciler_tick(
         len(failed),
         report.error,
     )
+    # Feed the tick metrics (T-MP-39). record_tick honours its own no-raise
+    # contract; the extra suppress guards the singleton accessor itself so a
+    # metrics fault can never break the 60s loop.
+    with contextlib.suppress(Exception):
+        reconciler_metrics().record_tick(report, elapsed)
     return report
 
 

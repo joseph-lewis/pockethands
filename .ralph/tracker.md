@@ -60,7 +60,7 @@
 - [x] T-MP-36 — Audit `apply_category_b_actions._container_name` `_`-separator fix is in production; add regression test.
 - [x] T-MP-37 — Audit per-user secrets path perms: `${secrets_root}/${user_safe_id}/dbmcp/${project_safe_id}.env` is 0600, dir is 0700; add a test asserting perms after create.
 - [x] T-MP-38 — Add admin-only `GET /api/v1/admin/reconciler/status` returning last 10 tick reports (in-memory ring buffer).
-- [ ] T-MP-39 — Add metrics: `per_user_resources_provisioned_total{category}`, `reconciler_tick_errors_total`, `reconciler_tick_duration_seconds` (Prometheus if present, else structured JSON).
+- [x] T-MP-39 — Add metrics: `per_user_resources_provisioned_total{category}`, `reconciler_tick_errors_total`, `reconciler_tick_duration_seconds` (Prometheus if present, else structured JSON).
 
 ### Phase 5 — UX audit + release notes
 - [ ] T-MP-40 — Apply NAV_OVERHAUL §3.UX checklist to every Phase 1–3 screen not audited inline; save notes to `docs/test-reports/2026-05-27-mcp-privacy-ui-audit.md`.
