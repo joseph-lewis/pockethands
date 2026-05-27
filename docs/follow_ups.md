@@ -287,3 +287,42 @@ policy):** the *actual* `docker build` (pulls ~900 MB `dart:stable-sdk`, runs
 capture is its own tracker line, T-MP-22. If `dart pub get --enforce-lockfile`
 ever fails on WSL because pub.dev yanked/changed a transitive sha256, that is
 the drift this note would otherwise flag — re-run this check then.
+
+### T-MP-22 — optional WSL Marionette build smoke (skipped in-loop, deferred to Joseph)
+
+**Observed (2026-05-28, iter-028).** T-MP-22 is an *optional* smoke that runs
+`docker build pockethands/mcp-catalog/builds/marionette/` **on WSL** and captures
+the log to `docs/test-reports/2026-05-27-marionette-build-log.txt`, with an
+explicit `(1 commit if successful, else skip)` clause. iter-028 took the **skip**
+path for three reasons:
+
+1. **Wrong host/platform.** The Ralph loop runs on Joseph's Mac (`Darwin arm64`,
+   Docker Desktop reporting `aarch64`). The Marionette image's deploy target is
+   **WSL x86_64**. Building here would either fail on arch-specific base-image
+   layers or produce a log that does not represent the real WSL deploy build —
+   so the captured artifact would be misleading, not useful.
+2. **Outside Ralph's allowed runtime-check set.** Per the standing E2E guardrail
+   (2026-05-27) Ralph performs only code / curl smoke / unit tests /
+   `flutter build apk` (build-only) / golden / widget tests. A full image build
+   (~900 MB `dart:stable-sdk` pull + `apt-get` + `npm install -g supergateway` +
+   `dart pub get --enforce-lockfile`) is a heavy, multi-minute operation that
+   risks the iter auto-background/30-min-budget hazard and is not on that list.
+3. **Deploy is Joseph's job.** PRD §9 + §12 ("Can I rebuild + scp the docker
+   image as part of the PRD? → No") and the T-MP-20 note above all route the
+   real build to Joseph's WSL deploy. T-MP-20 already dry-run-verified the
+   Dockerfile (structural check clean, no pub.dev/lockfile drift), so the
+   build's *content* is already validated short of an actual run.
+
+- [ ] **[low] Run the Marionette image build on WSL during deploy and capture
+  the log.**
+  - **Where:** WSL (Ubuntu) host where `openhands-app` runs, NOT the Mac.
+  - **Command:** `docker build pockethands/mcp-catalog/builds/marionette/
+    2>&1 | tee docs/test-reports/2026-05-27-marionette-build-log.txt`
+  - **When:** as part of the `docs/MARIONETTE_DEPLOY_RUNBOOK.md` deploy (the
+    runbook's §6 smoke test assumes the image exists locally on WSL).
+  - **If it fails:** do NOT troubleshoot under this PRD — file a fresh
+    follow-up. The most likely failure is `dart pub get --enforce-lockfile`
+    rejecting a transitive sha256 that pub.dev changed (see the T-MP-20 note).
+  - **Why it didn't fit this PRD:** the build is a deploy-environment (WSL)
+    runtime operation; the Ralph loop runs on a Mac and only does cheap in-loop
+    smoke per PRD §9. The dry-run validation (T-MP-20) is the in-loop ceiling.

@@ -57,6 +57,16 @@
 - Commit: (this iter)
 - Notes: Co-located new test with existing test_catalog_files.py in pockethands/mcp-catalog/ (CATALOG_DIR=Path(__file__).parent — the only test_catalog_files.py in tree, and tracker's "tests/mcp_catalog/" maps there). Globs all 6 *.yml, checks top-level description field case-insensitively against deny-list (alerc8/MVR/Hub2One/MVRAssist/joseph-lewis/BIGSMS). Added non-empty-glob sanity test + positive-control test so the guard can't silently rot into a no-op. All descriptions currently clean (git grep zero hits since T-MP-1/2). Test-only, no production code touched.
 
+### iter-028 @ 2026-05-28 00:10
+- Task picked: T-MP-22 — Optional WSL Marionette build smoke; capture log else skip + FOLLOW-UP
+- Result: success (skip path)
+- Tests: pass (no-op echo, exit 0)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId zoeylw5h5jimm7pvfzej6tgn, verdict pass, 0 findings)
+- Files changed: docs/follow_ups.md
+- Commit: (this iter)
+- Notes: Took the task's explicit "else skip + FOLLOW-UP" path. The build is a WSL x86_64 deploy op but the Ralph loop runs on a Mac (Docker Desktop aarch64) — a build here would be non-representative; a full image build (~900MB dart:stable-sdk + apt-get + npm + pub get) is also outside Ralph's allowed in-loop runtime checks (heavy/multi-min, auto-background hazard) and PRD §9/§12 route the real build to Joseph's deploy. T-MP-20 already dry-run-verified the Dockerfile (no drift). Added a [low] FOLLOW-UP checkbox instructing Joseph to run `docker build ... | tee docs/test-reports/2026-05-27-marionette-build-log.txt` on WSL during deploy. Docs-only change; no code/YAML/tests touched. Answered-questions dir holds only prior-PRD Qs (T-C0/T-C3/T-D2) — none applicable.
+
 ### iter-005 @ 2026-05-27 22:05
 - Task picked: T-MP-4 — Add _strip_admin_fields(entry, *, is_admin) + pure _status_label(raw_status, disabled) to mcp_catalog/router.py; unit-test docker-string cases
 - Result: success
