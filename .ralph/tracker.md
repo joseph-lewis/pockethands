@@ -64,7 +64,7 @@
 
 ### Phase 5 — UX audit + release notes
 - [x] T-MP-40 — Apply NAV_OVERHAUL §3.UX checklist to every Phase 1–3 screen not audited inline; save notes to `docs/test-reports/2026-05-27-mcp-privacy-ui-audit.md`.
-- [ ] T-MP-41 — Append `## 2026-05-27 — MCP privacy + isolation + Marionette` section to `docs/CHANGELOG.md`.
+- [x] T-MP-41 — Append `## 2026-05-27 — MCP privacy + isolation + Marionette` section to `docs/CHANGELOG.md`.
 - [ ] T-MP-42 — Final pass on `docs/follow_ups.md`: every deferred/expensive item from this PRD has a triaged `[high]`/`[medium]`/`[low]` row.
 - [ ] T-MP-43 — Smoke summary doc `docs/test-reports/2026-05-27-mcp-privacy-smoke.md` (≤120 lines) — PASS/FAIL/DEFERRED per smoke test.
 
