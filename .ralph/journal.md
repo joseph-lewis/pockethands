@@ -146,3 +146,13 @@
 - Files changed: pockethands/lib/features/settings/settings_hub/settings_hub_screen.dart, pockethands/test/features/active_runs/active_runs_screen_test.dart (new), pockethands/test/features/settings/settings_hub/settings_hub_screen_test.dart, pockethands/test/goldens/settings_hub/settings_hub_{dark,light}_768.png, docs/follow_ups.md (new), .ralph/tracker.md, .ralph/journal.md
 - Commit: ralph(iter-013) — see git log
 - Notes: PRD DISCREPANCY — the 3 screen names in T-NV-S3/AC-7/AC-13 (notification_history/oauth_logs/secret_metadata) DO NOT EXIST in lib/ nor in the cited QA report. Real W3/W4/W6 = Active Runs(W3,/active,505 lines,not skeleton) / SystemPrompt+Rules+MCP(W4) / Server(W6). W4+W6 already wired by T-NV-H1 (iter-007); only W3 Active Runs still orphaned -> wired into Diagnostics. Proceeded with reversible default guess + documented in follow_ups.md (per loop step-12), no question raised. Foreign concurrent edits to agent_config_sync_screen.dart + test EXCLUDED from commit.
+
+### iter-014 @ 2026-05-27 19:15 UTC
+- Task picked: T-NV-S4. `KnowledgeHealthScreen` — add a widget test asserting the AppBar back-button exists when pushed.
+- Result: success
+- Tests: pass (`flutter test --timeout=30s test/features/settings/knowledge_health/knowledge_health_screen_test.dart` 5/5 — 4 pre-existing T-KH-F1..F4 + new T-NV-S4)
+- Lint: pass (`flutter analyze` on the touched test file — No issues found, ran in 1.1s)
+- Sentinel: pass (runId gyif51xymkkh20icss0hrj6b, verdict pass, 0 findings)
+- Files changed: pockethands/test/features/settings/knowledge_health/knowledge_health_screen_test.dart (test-only), .ralph/tracker.md, .ralph/journal.md
+- Commit: ralph(iter-014) — see git log
+- Notes: 0 production edits — pure test addition. Real screen lives under lib/features/settings/knowledge_health/ (whitelist's lib/features/knowledge_health/ = same screen, nested under settings/). Standalone routed ConsumerWidget (routeName 'knowledge-health', app.dart:332), Scaffold+AppBar('Knowledge Store Health'), no automaticallyImplyLeading override → implicit back arrow when pushed. New helpers _pumpPushedScreen (bare Navigator.push of MaterialPageRoute, no GoRouter → hang-free; reuses existing _FakeService so the auto-refresh controller never hits network) + _minimalReport (v2 report via parseReportForTest). Test: no BackButton at root → push → title renders + find.byType(BackButton) findsOneWidget → tapping pops back. Mirrors proven T-NV-F3/M3/S1 pattern. T-NV-U1 (Phase 5 UI-audit checklist) next.

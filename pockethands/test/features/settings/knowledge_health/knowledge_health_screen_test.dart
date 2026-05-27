@@ -10,6 +10,7 @@
 //   T-KH-F2  a v1-shape response            → renders without crashing
 //   T-KH-F3  mempalace schema 'unknown'     → yellow chip + how-to-fix tip
 //   T-KH-F4  tap the info icon              → 2-paragraph dialog opens
+//   T-NV-S4  pushed onto the nav stack      → AppBar back button appears + pops
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -54,6 +55,60 @@ Future<void> _pumpScreen(
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 50));
 }
+
+/// Pumps a tiny launcher screen with a button that `Navigator.push`es the
+/// [KnowledgeHealthScreen] onto the stack — so the pushed AppBar gets the
+/// framework's implicit back arrow (T-NV-S4). Bare `Navigator.push` (no
+/// GoRouter) keeps the harness hang-free; the fake service means the
+/// controller's auto-refresh never touches the network.
+Future<void> _pumpPushedScreen(
+  WidgetTester tester,
+  KnowledgeHealthReport report,
+) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        knowledgeHealthServiceProvider.overrideWithValue(
+          _FakeService(KnowledgeHealthOk(report)),
+        ),
+      ],
+      child: MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: ElevatedButton(
+                key: const ValueKey('open-knowledge-health'),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const KnowledgeHealthScreen(),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Minimal v2 report — enough for the screen to leave its loading state.
+KnowledgeHealthReport _minimalReport() =>
+    KnowledgeHealthService.parseReportForTest(<String, dynamic>{
+      'schema_version': 2,
+      'checked_iso': '2026-05-27T09:00:00Z',
+      'obsidian': {
+        'mode': 'local_only',
+        'reachable': true,
+        'summary': 'Obsidian vault lives on your Mac.',
+      },
+      'mempalace': {
+        'schema_detected': 'chroma',
+        'drawer_count': 5,
+        'age_hours': 2.0,
+      },
+    });
 
 BoxDecoration _chipDecoration(WidgetTester tester, Key chipKey) {
   final container = tester.widget<Container>(
@@ -201,5 +256,30 @@ void main() {
         findsOneWidget);
     expect(find.text(KnowledgeHealthStrings.obsidianInfoParagraph2),
         findsOneWidget);
+  });
+
+  testWidgets(
+      'T-NV-S4: pushed KnowledgeHealthScreen shows an AppBar back button '
+      'that pops back to the caller', (tester) async {
+    await _pumpPushedScreen(tester, _minimalReport());
+
+    // At the launcher root there is no AppBar and therefore no back button.
+    expect(find.byType(BackButton), findsNothing);
+    expect(find.text('Knowledge Store Health'), findsNothing);
+
+    // Push the screen onto the stack.
+    await tester.tap(find.byKey(const ValueKey('open-knowledge-health')));
+    await tester.pumpAndSettle();
+
+    // The pushed AppBar renders the framework's implicit back arrow
+    // (automaticallyImplyLeading defaults true; no override forces it off).
+    expect(find.text('Knowledge Store Health'), findsOneWidget);
+    expect(find.byType(BackButton), findsOneWidget);
+
+    // Tapping the back button pops back to the launcher.
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Knowledge Store Health'), findsNothing);
+    expect(find.byKey(const ValueKey('open-knowledge-health')), findsOneWidget);
   });
 }
