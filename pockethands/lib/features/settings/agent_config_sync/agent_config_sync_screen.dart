@@ -27,6 +27,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/server/server_config.dart';
+import '../../conversations/at_autocomplete_controller.dart'
+    show kDefaultSandboxRoot;
+import '../../projects/app_conversations_service.dart';
 import 'agent_config_sync_service.dart';
 
 // ─── Screen state + controller ────────────────────────────────────
@@ -132,6 +135,14 @@ class AgentConfigSyncController
     }
   }
 
+  /// Surface a client-side validation message via the same `lastError`
+  /// channel the server-side errors use, so the existing `_ErrorBanner`
+  /// renders it. Called by the screen's pre-flight check when the
+  /// `repo_path` field is blank — saves a guaranteed-400 round-trip.
+  void setLocalError(String message) {
+    state = state.copyWith(lastError: message);
+  }
+
   /// POST a sync. On success, replaces [state.lastResult] with the
   /// fresh response (no need for a follow-up GET — the POST returns
   /// the same shape).
@@ -196,16 +207,143 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
   late final TextEditingController _repoPath;
   bool _dryRun = false;
 
+  /// True once the user manually edits the repo-path field — after that
+  /// we stop auto-filling, even if the active-conversation lookup
+  /// finishes late.
+  bool _userTouchedRepoPath = false;
+
+  /// True while the background "look up active conversation and derive a
+  /// default repo_path" task is in flight. Drives the placeholder text
+  /// in the input field so the user knows we're trying to help.
+  bool _resolvingDefault = true;
+
+  /// Set once [_resolveDefaultRepoPath] returns. Used by the helper text
+  /// to switch between "Detecting…" and "Auto-filled from `conv-title`"
+  /// vs "No active conversation found — enter a path."
+  String? _resolvedRepoPath;
+  String? _resolvedFromConversationTitle;
+  bool _resolveFinished = false;
+
   @override
   void initState() {
     super.initState();
     _repoPath = TextEditingController();
+    _repoPath.addListener(_onRepoPathChanged);
+    // Kick off the active-conversation lookup. We deliberately do not
+    // block the build — the screen renders immediately with an empty
+    // field and a "Detecting…" helper, and fills the field in when (if)
+    // the lookup succeeds.
+    // ignore: discarded_futures
+    _resolveDefaultRepoPath();
   }
 
   @override
   void dispose() {
+    _repoPath.removeListener(_onRepoPathChanged);
     _repoPath.dispose();
     super.dispose();
+  }
+
+  void _onRepoPathChanged() {
+    // Any text in the field that doesn't equal our resolved suggestion
+    // means the user has typed — stop auto-filling forever.
+    if (_repoPath.text != (_resolvedRepoPath ?? '')) {
+      if (!_userTouchedRepoPath) {
+        setState(() => _userTouchedRepoPath = true);
+      }
+    }
+  }
+
+  /// Derive a sensible default `repo_path` from the user's most-recent
+  /// active conversation. The OpenHands server (see
+  /// `agent_config_import/router.py`) requires `repo_path` to be under
+  /// `/workspace/` or `/tmp/sandbox/`; leaving it blank produced a
+  /// "HTTP 400" with a jargony message. We compute the path the same
+  /// way the server's `get_project_dir()` does:
+  ///
+  /// `[kDefaultSandboxRoot]/[selected_repository-last-segment]`
+  ///
+  /// If no active conversation exists, or it lacks `selected_repository`,
+  /// we leave the field blank and update the helper text to explain why.
+  Future<void> _resolveDefaultRepoPath() async {
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final service = ref.read(appConversationsServiceProvider);
+    final result = await service.search(
+      baseUrl: baseUrl,
+      // Server vocabulary — see ActiveRunsScreen / app_conversations_service.dart.
+      // We include both running flavours so we still find a path even
+      // when the conversation is paused waiting on the user.
+      statusIn: const ['running', 'awaiting_input', 'awaiting_user_input'],
+      limit: 10,
+    );
+    if (!mounted) return;
+    String? resolvedPath;
+    String? resolvedTitle;
+    if (result is AppConversationsOk) {
+      // Pick the most-recently-updated one. `lastUpdatedAt` may be null
+      // when the server omits all timestamp fields — those rows go last.
+      final items = [...result.items]..sort((a, b) {
+        final ad = a.lastUpdatedAt;
+        final bd = b.lastUpdatedAt;
+        if (ad == null && bd == null) return 0;
+        if (ad == null) return 1;
+        if (bd == null) return -1;
+        return bd.compareTo(ad); // DESC
+      });
+      for (final conv in items) {
+        final repo = conv.selectedRepository;
+        if (repo != null && repo.trim().isNotEmpty) {
+          final repoName = repo.split('/').last.trim();
+          if (repoName.isNotEmpty) {
+            resolvedPath = '$kDefaultSandboxRoot/$repoName';
+            resolvedTitle = conv.title;
+            break;
+          }
+        }
+      }
+      // If we have an active conversation but none of them have a
+      // `selected_repository` (e.g. user started a freeform sandbox),
+      // fall back to the sandbox root itself — still under the server's
+      // allow-list, and `import_agent_config_from_repo` will simply
+      // report 0 imports rather than a 400.
+      if (resolvedPath == null && items.isNotEmpty) {
+        resolvedPath = kDefaultSandboxRoot;
+        resolvedTitle = items.first.title;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _resolvingDefault = false;
+      _resolveFinished = true;
+      _resolvedRepoPath = resolvedPath;
+      _resolvedFromConversationTitle = resolvedTitle;
+    });
+    // Only auto-fill when the user hasn't typed anything yet.
+    if (resolvedPath != null &&
+        !_userTouchedRepoPath &&
+        _repoPath.text.isEmpty) {
+      _repoPath.text = resolvedPath;
+      // Reset the touched flag — our own edit fired the listener.
+      _userTouchedRepoPath = false;
+    }
+  }
+
+  String _helperText() {
+    if (_resolvingDefault) {
+      return 'Detecting your active conversation…';
+    }
+    if (_resolvedRepoPath != null) {
+      final title = _resolvedFromConversationTitle;
+      if (title != null && title.isNotEmpty) {
+        return 'Auto-filled from "$title". Edit if you want a different path.';
+      }
+      return 'Auto-filled from your most recent active conversation.';
+    }
+    if (_resolveFinished) {
+      return 'No active conversation found — enter a path under '
+          '/workspace or /tmp/sandbox (e.g. /workspace/project/my-repo).';
+    }
+    return 'Path under /workspace or /tmp/sandbox on the server.';
   }
 
   @override
@@ -251,6 +389,7 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
             dryRun: _dryRun,
             onDryRunChanged: (v) => setState(() => _dryRun = v),
             isSyncing: state.isSyncing,
+            helperText: _helperText(),
             onSyncPressed: () => _onSync(ctrl, context),
           ),
           if (state.lastError != null && !state.unauthorized) ...[
@@ -285,8 +424,25 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
     BuildContext context,
   ) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final entered = _repoPath.text.trim();
+    if (entered.isEmpty) {
+      // Pre-flight: a blank repo_path is guaranteed to fail server-side
+      // (FastAPI rejects with HTTP 400 because Path('').resolve() isn't
+      // under the allowed sandbox roots). Skip the round-trip and tell
+      // the user what to do instead.
+      ctrl.setLocalError(_resolveFinished
+          ? 'Enter a repo path under /workspace or /tmp/sandbox '
+              '(e.g. /workspace/project/openhandapp). '
+              'No active conversation was found to auto-fill from.'
+          : 'Still detecting your active conversation — try again in a moment, '
+              'or enter a path under /workspace or /tmp/sandbox.');
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('Please enter a repo path.')),
+      );
+      return;
+    }
     final r = await ctrl.sync(
-      repoPath: _repoPath.text.trim(),
+      repoPath: entered,
       dryRun: _dryRun,
     );
     if (!context.mounted) return;
@@ -539,6 +695,7 @@ class _SyncForm extends StatelessWidget {
     required this.dryRun,
     required this.onDryRunChanged,
     required this.isSyncing,
+    required this.helperText,
     required this.onSyncPressed,
   });
 
@@ -546,6 +703,7 @@ class _SyncForm extends StatelessWidget {
   final bool dryRun;
   final ValueChanged<bool> onDryRunChanged;
   final bool isSyncing;
+  final String helperText;
   final VoidCallback onSyncPressed;
 
   @override
@@ -558,12 +716,14 @@ class _SyncForm extends StatelessWidget {
           key: const ValueKey('agent-config-sync-repo-path'),
           controller: repoPath,
           enabled: !isSyncing,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'Repo path on the server',
-            hintText: '/workspace/openhandapp',
-            helperText: 'Leave blank to use the active conversation\'s '
-                'cloned-repo root.',
-            border: OutlineInputBorder(),
+            hintText: '/workspace/project/openhandapp',
+            helperText: helperText,
+            // Allow long paths to wrap to two lines without truncating —
+            // the auto-fill message can be longer than the field.
+            helperMaxLines: 3,
+            border: const OutlineInputBorder(),
           ),
           style: const TextStyle(
             fontFamily: 'monospace',

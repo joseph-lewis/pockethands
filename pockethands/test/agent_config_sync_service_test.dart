@@ -147,6 +147,70 @@ void main() {
       expect((out as SyncAgentConfigError).message, contains('500'));
     });
 
+    test('400 with FastAPI {"detail": "..."} — surfaces server message', () async {
+      // Regression for the "Server replied HTTP 400" UX bug: the FastAPI
+      // route at /api/v1/admin/agent-config/sync raises HTTPException(400,
+      // "repo_path must be under one of [...]") when repo_path is blank.
+      // The service must extract `detail` so the user sees the real
+      // problem instead of a bare HTTP code.
+      final adapter = _CapturingAdapter((opts) async => _json(
+            <String, Object>{
+              'detail':
+                  "repo_path must be under one of [PosixPath('/workspace'), PosixPath('/tmp/sandbox')]",
+            },
+            status: 400,
+          ));
+      final svc = AgentConfigSyncService(dio: _buildDio(adapter));
+
+      final out = await svc.sync(baseUrl: 'http://example.test', repoPath: '');
+      expect(out, isA<SyncAgentConfigError>());
+      expect(
+        (out as SyncAgentConfigError).message,
+        contains('repo_path must be under'),
+      );
+    });
+
+    test('400 with Pydantic validation list — flattens detail entries', () async {
+      // 422-shaped detail (which FastAPI also uses for 400 in some
+      // configurations): a list of {loc, msg, type} dicts. We pull the
+      // `msg` fields so the user sees something readable rather than
+      // "Server replied HTTP 400."
+      final adapter = _CapturingAdapter((opts) async => _json(
+            <String, Object>{
+              'detail': <Object>[
+                {
+                  'loc': ['body', 'repo_path'],
+                  'msg': 'field required',
+                  'type': 'value_error.missing',
+                },
+                {
+                  'loc': ['body', 'dry_run'],
+                  'msg': 'must be bool',
+                  'type': 'type_error.bool',
+                },
+              ],
+            },
+            status: 400,
+          ));
+      final svc = AgentConfigSyncService(dio: _buildDio(adapter));
+
+      final out = await svc.sync(baseUrl: 'http://example.test', repoPath: '/r');
+      expect(out, isA<SyncAgentConfigError>());
+      final msg = (out as SyncAgentConfigError).message;
+      expect(msg, contains('field required'));
+      expect(msg, contains('must be bool'));
+    });
+
+    test('400 with empty/unknown body — falls back to HTTP code', () async {
+      final adapter = _CapturingAdapter(
+          (opts) async => _json(<String, Object>{}, status: 400));
+      final svc = AgentConfigSyncService(dio: _buildDio(adapter));
+
+      final out = await svc.sync(baseUrl: 'http://example.test', repoPath: '/r');
+      expect(out, isA<SyncAgentConfigError>());
+      expect((out as SyncAgentConfigError).message, contains('400'));
+    });
+
     test('non-Map 200 body — SyncAgentConfigError', () async {
       final adapter = _CapturingAdapter((opts) async => _text('OK'));
       final svc = AgentConfigSyncService(dio: _buildDio(adapter));

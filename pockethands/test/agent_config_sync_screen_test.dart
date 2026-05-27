@@ -1,0 +1,380 @@
+// Widget tests for AgentConfigSyncScreen — focused on the
+// "blank repo_path → HTTP 400 from the server" bug fix.
+//
+// What we cover:
+//   1. The screen auto-fills the repo-path field from the user's
+//      most-recently-updated active conversation
+//      (`/workspace/project/<repo-name>` per server `get_project_dir()`).
+//   2. When the user has zero active conversations, the field stays
+//      blank and the helper text explains why.
+//   3. Clicking "Sync now" with a blank field shows an actionable
+//      client-side error (NOT "Server replied HTTP 400") and never hits
+//      the wire — saves a guaranteed-400 round-trip.
+//   4. When the server returns 400 with a FastAPI `detail` field, the
+//      banner shows that message verbatim instead of a bare HTTP code.
+//
+// Service fakes are injected via Riverpod provider overrides — no
+// network, no Dio adapter plumbing beyond what's strictly needed.
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:dio/dio.dart';
+import 'package:pockethands/core/server/server_config.dart';
+import 'package:pockethands/features/projects/app_conversation.dart';
+import 'package:pockethands/features/projects/app_conversations_service.dart';
+import 'package:pockethands/features/settings/agent_config_sync/agent_config_sync_screen.dart';
+import 'package:pockethands/features/settings/agent_config_sync/agent_config_sync_service.dart';
+
+// ─── Fakes ────────────────────────────────────────────────────────
+
+class _FakeAppConversationsService implements AppConversationsService {
+  _FakeAppConversationsService(this._result);
+  final AppConversationsResult _result;
+  int searchCalls = 0;
+  List<String>? lastStatusIn;
+
+  @override
+  Future<AppConversationsResult> search({
+    required String baseUrl,
+    String? selectedRepository,
+    String? sandboxId,
+    String? titleContains,
+    List<String>? statusIn,
+    int? limit,
+    CancelToken? cancelToken,
+  }) async {
+    searchCalls++;
+    lastStatusIn = statusIn;
+    return _result;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeAgentConfigSyncService implements AgentConfigSyncService {
+  _FakeAgentConfigSyncService({this.syncResult});
+  SyncAgentConfigResult? syncResult;
+  // 404-equivalent — keeps the initial last-sync-status fetch out of the
+  // way so the screen renders in its "no prior sync" state.
+  final LastSyncStatusResult lastSyncResult = const LastSyncStatusNever();
+  int syncCalls = 0;
+  String? lastRepoPath;
+
+  @override
+  Future<SyncAgentConfigResult> sync({
+    required String baseUrl,
+    required String repoPath,
+    bool dryRun = false,
+    CancelToken? cancelToken,
+  }) async {
+    syncCalls++;
+    lastRepoPath = repoPath;
+    return syncResult ??
+        const SyncAgentConfigError('test default — set syncResult');
+  }
+
+  @override
+  Future<LastSyncStatusResult> getLastSyncStatus({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    return lastSyncResult;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+// ─── Test helpers ─────────────────────────────────────────────────
+
+AppConversation _conv({
+  required String id,
+  required String title,
+  String? selectedRepository,
+  DateTime? updatedAt,
+}) {
+  return AppConversation(
+    id: id,
+    title: title,
+    selectedRepository: selectedRepository,
+    lastUpdatedAt: updatedAt,
+  );
+}
+
+Widget _wrap({
+  required AppConversationsService convsService,
+  required AgentConfigSyncService syncService,
+}) {
+  return ProviderScope(
+    overrides: [
+      appConversationsServiceProvider.overrideWithValue(convsService),
+      agentConfigSyncServiceProvider.overrideWithValue(syncService),
+      serverConfigProvider.overrideWith(ServerConfigController.new),
+    ],
+    child: const MaterialApp(home: AgentConfigSyncScreen()),
+  );
+}
+
+void main() {
+  testWidgets(
+    'auto-fills repo path from most-recently-updated active conversation',
+    (tester) async {
+      // Two active conversations against different repos — we expect the
+      // screen to pick the most-recently-updated one and compute
+      // /workspace/project/<repo-name>.
+      final conversations = _FakeAppConversationsService(
+        AppConversationsOk(<AppConversation>[
+          _conv(
+            id: 'older',
+            title: 'Older chat',
+            selectedRepository: 'some-org/older-repo',
+            updatedAt: DateTime.utc(2026, 5, 20, 10),
+          ),
+          _conv(
+            id: 'newer',
+            title: 'My active chat',
+            selectedRepository: 'pockethands/OpenHandApp',
+            updatedAt: DateTime.utc(2026, 5, 27, 17),
+          ),
+        ]),
+      );
+      final syncSvc = _FakeAgentConfigSyncService();
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      // Let the async resolution complete + setState fire.
+      await tester.pumpAndSettle();
+
+      // The text field is identified by the existing ValueKey.
+      final field = tester.widget<TextField>(
+        find.byKey(const ValueKey('agent-config-sync-repo-path')),
+      );
+      expect(
+        field.controller!.text,
+        '/workspace/project/OpenHandApp',
+        reason:
+            'Should pick the most-recently-updated conversation (newer) and '
+            'derive /workspace/project/<repo-last-segment>.',
+      );
+
+      // Helper text should mention the conversation title.
+      expect(
+        find.textContaining('My active chat'),
+        findsOneWidget,
+        reason: 'Helper text should explain where the value came from.',
+      );
+
+      // We asked for active statuses, not all conversations.
+      expect(conversations.lastStatusIn, contains('running'));
+    },
+  );
+
+  testWidgets(
+    'no active conversations → field stays blank with explanatory helper',
+    (tester) async {
+      final conversations =
+          _FakeAppConversationsService(const AppConversationsOk(<AppConversation>[]));
+      final syncSvc = _FakeAgentConfigSyncService();
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      final field = tester.widget<TextField>(
+        find.byKey(const ValueKey('agent-config-sync-repo-path')),
+      );
+      expect(field.controller!.text, isEmpty);
+
+      // Helper text should tell the user what to do.
+      expect(
+        find.textContaining('No active conversation found'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'pressing Sync now with blank field shows local error — never hits the wire',
+    (tester) async {
+      final conversations =
+          _FakeAppConversationsService(const AppConversationsOk(<AppConversation>[]));
+      final syncSvc = _FakeAgentConfigSyncService();
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      // Make sure the run button is on-screen — long screen, RefreshIndicator
+      // sometimes hides the lower half on the default test viewport.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('agent-config-sync-run')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('agent-config-sync-run')));
+      await tester.pumpAndSettle();
+
+      // Never reached the sync service.
+      expect(syncSvc.syncCalls, 0);
+
+      // The error banner shows the actionable message OR the snack-bar
+      // does — both originate from the same pre-flight check.
+      final hasBanner =
+          find.textContaining('Enter a repo path').evaluate().isNotEmpty;
+      final hasSnack =
+          find.text('Please enter a repo path.').evaluate().isNotEmpty;
+      expect(
+        hasBanner || hasSnack,
+        isTrue,
+        reason:
+            'Clicking sync with blank repo path must surface an actionable '
+            'error — either via banner or snack-bar.',
+      );
+    },
+  );
+
+  testWidgets(
+    'active conversation without selected_repository falls back to /workspace/project',
+    (tester) async {
+      // Edge case: user started a freeform sandbox with no repo. We
+      // should still pre-fill SOMETHING valid (under the server's
+      // allow-list) rather than leave it blank.
+      final conversations = _FakeAppConversationsService(
+        AppConversationsOk(<AppConversation>[
+          _conv(
+            id: 'freeform',
+            title: 'Freeform sandbox',
+            selectedRepository: null,
+            updatedAt: DateTime.utc(2026, 5, 27, 18),
+          ),
+        ]),
+      );
+      final syncSvc = _FakeAgentConfigSyncService();
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      final field = tester.widget<TextField>(
+        find.byKey(const ValueKey('agent-config-sync-repo-path')),
+      );
+      expect(field.controller!.text, '/workspace/project');
+    },
+  );
+
+  testWidgets(
+    'manual edit suppresses the auto-fill even if resolution lands late',
+    (tester) async {
+      // Use an unresolved future so we can race the user against the
+      // background lookup. We'll complete it AFTER the user types.
+      final resolverCompleter = Completer<AppConversationsResult>();
+      final conversations = _LatentAppConversationsService(resolverCompleter.future);
+      final syncSvc = _FakeAgentConfigSyncService();
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pump(); // Let initState run.
+
+      // User types BEFORE resolution arrives.
+      await tester.enterText(
+        find.byKey(const ValueKey('agent-config-sync-repo-path')),
+        '/tmp/sandbox/my-custom-path',
+      );
+      await tester.pump();
+
+      // Now resolution lands with a different default.
+      resolverCompleter.complete(
+        AppConversationsOk(<AppConversation>[
+          _conv(
+            id: 'x',
+            title: 'Should not override',
+            selectedRepository: 'org/other-repo',
+            updatedAt: DateTime.utc(2026, 5, 27, 19),
+          ),
+        ]),
+      );
+      await tester.pumpAndSettle();
+
+      final field = tester.widget<TextField>(
+        find.byKey(const ValueKey('agent-config-sync-repo-path')),
+      );
+      expect(
+        field.controller!.text,
+        '/tmp/sandbox/my-custom-path',
+        reason: "Server's late-arriving default must NOT clobber user input.",
+      );
+    },
+  );
+
+  testWidgets(
+    'server 400 with FastAPI detail is shown verbatim, not a bare HTTP code',
+    (tester) async {
+      // Belt-and-suspenders: even if the auto-fill picks a bogus path,
+      // the server's actual message must reach the user.
+      final conversations = _FakeAppConversationsService(
+        AppConversationsOk(<AppConversation>[
+          _conv(
+            id: 'a',
+            title: 'My chat',
+            selectedRepository: 'org/repo',
+            updatedAt: DateTime.utc(2026, 5, 27, 17),
+          ),
+        ]),
+      );
+      final syncSvc = _FakeAgentConfigSyncService(
+        syncResult: const SyncAgentConfigError(
+          "repo_path must be under one of [PosixPath('/workspace'), PosixPath('/tmp/sandbox')]",
+        ),
+      );
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('agent-config-sync-run')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('repo_path must be under'),
+        findsWidgets,
+        reason: 'Server detail must reach the user — not a bare HTTP code.',
+      );
+    },
+  );
+}
+
+// ── A second fake that lets us delay resolution to test race conditions.
+
+class _LatentAppConversationsService implements AppConversationsService {
+  _LatentAppConversationsService(this._future);
+  final Future<AppConversationsResult> _future;
+
+  @override
+  Future<AppConversationsResult> search({
+    required String baseUrl,
+    String? selectedRepository,
+    String? sandboxId,
+    String? titleContains,
+    List<String>? statusIn,
+    int? limit,
+    CancelToken? cancelToken,
+  }) => _future;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

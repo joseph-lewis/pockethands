@@ -118,6 +118,15 @@ class AgentConfigSyncService {
       final code = response.statusCode ?? 0;
       if (code == 401 || code == 403) return const SyncAgentConfigUnauthorized();
       if (code < 200 || code >= 300) {
+        // FastAPI wraps every HTTPException as `{"detail": "..."}`. Pull
+        // the server's actual message out so the user sees something
+        // actionable (e.g. "repo_path must be under one of [...]") instead
+        // of a bare "HTTP 400". Falls back to the status-code message when
+        // the body has no detail string.
+        final detail = _extractDetail(response.data);
+        if (detail != null && detail.isNotEmpty) {
+          return SyncAgentConfigError(detail);
+        }
         return SyncAgentConfigError('Server replied HTTP $code.');
       }
       final body = response.data;
@@ -126,6 +135,31 @@ class AgentConfigSyncService {
     } on DioException catch (e) {
       return SyncAgentConfigError(e.message ?? 'Network error.');
     }
+  }
+
+  /// FastAPI's `HTTPException(status_code, detail)` serialises as
+  /// `{"detail": <string-or-list-or-dict>}`. Most PocketHands handlers
+  /// pass a plain string so we surface that verbatim; if the server
+  /// ever escalates to the dict shape (e.g. Pydantic 422 validation
+  /// errors with `[{loc:..., msg:...}]`), we render a best-effort
+  /// flattening so the user sees something useful.
+  static String? _extractDetail(Object? data) {
+    if (data is! Map) return null;
+    final detail = data['detail'];
+    if (detail is String) return detail;
+    if (detail is List) {
+      final parts = <String>[];
+      for (final item in detail) {
+        if (item is String) {
+          parts.add(item);
+        } else if (item is Map) {
+          final msg = item['msg'];
+          if (msg is String) parts.add(msg);
+        }
+      }
+      if (parts.isNotEmpty) return parts.join('; ');
+    }
+    return null;
   }
 
   /// Mirrors [McpService.getServers] — GET against the
