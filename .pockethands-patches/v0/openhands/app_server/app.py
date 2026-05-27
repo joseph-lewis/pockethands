@@ -151,6 +151,17 @@ def attach_pockethands_routers(app: FastAPI) -> None:
 
 attach_pockethands_routers(app)
 
+# PocketHands SENTINEL_MULTI_TENANT Phase 1 — Sentinel-sync admin routes + hooks
+# (P1.8, PRD §5.6/§5.7/§9.1). DARK BY DEFAULT: gated behind the server-side
+# feature flag kPocketHandsSentinelSyncEnabled (default off). When off, nothing
+# mounts and app.state.sentinel_sync_hooks is None so the settings-update path is
+# a no-op (PRD §9.2 rollback). When the operator flips the flag on, the
+# /api/v1/admin/sentinel-sync/{run-for/{user_id},status} admin routes mount; the
+# live SentinelSyncService/users-repo are bound via the dependency-override seam
+# at integration time (P1.9 / I1) just like routes/ralph.py's get_supervisor.
+from openhands.server.sentinel_sync.wiring import attach_sentinel_sync
+attach_sentinel_sync(app)
+
 # PocketHands MCP_PRIVACY_AND_ISOLATION Phase 4 — per-user background reconciler
 # (T-MP-27, PRD §7.1 / AC-PU-1). Registers a 60s loop that provisions/cleans up
 # per-user category-C MCP containers as users opt in/out. DARK BY DEFAULT:
