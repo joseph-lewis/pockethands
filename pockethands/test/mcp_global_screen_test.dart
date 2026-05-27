@@ -151,6 +151,7 @@ Future<void> _seedActiveAccount(InMemoryAccountStore store) async {
 ProviderScope _harness({
   required AccountStore store,
   required _FakeAdapter adapter,
+  bool recommendedEnabled = false,
 }) {
   return ProviderScope(
     overrides: [
@@ -166,7 +167,8 @@ ProviderScope _harness({
             GoRoute(
               path: McpGlobalScreen.routePath,
               name: McpGlobalScreen.routeName,
-              builder: (context, state) => const McpGlobalScreen(),
+              builder: (context, state) =>
+                  McpGlobalScreen(recommendedEnabled: recommendedEnabled),
             ),
           ],
         );
@@ -446,10 +448,30 @@ void main() {
       await tester.pumpWidget(_harness(store: store, adapter: adapter));
       await tester.pumpAndSettle();
 
-      expect(find.text('No MCP servers configured'), findsOneWidget);
+      expect(find.text('No MCP servers yet'), findsOneWidget);
+      // Primary "Add MCP server" CTA (T-RC-6 / AC-4) opens the same editor.
+      expect(find.byKey(const ValueKey('mcp-empty-add')), findsOneWidget);
+      expect(find.text('Add MCP server'), findsOneWidget);
       // FAB still present so the user can add their first server.
       expect(find.byKey(const ValueKey('mcp-global-create-fab')),
           findsOneWidget);
+    });
+
+    testWidgets('empty-state "Add MCP server" CTA opens the editor',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, const {});
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('mcp-empty-add')));
+      await tester.pumpAndSettle();
+
+      // The fullscreen editor page is now on top.
+      expect(find.byKey(const ValueKey('mcp-editor-name')), findsOneWidget);
+      expect(find.text('Add MCP server'), findsWidgets);
     });
 
     testWidgets('401 on load renders the Sign-in required state',
@@ -566,6 +588,52 @@ void main() {
       // No POST was issued (the initial GET is the only request).
       expect(adapter.requests.where((r) => r.method == 'POST'),
           isEmpty);
+    });
+
+    // ── "My MCP servers" promotion + Browse-recommended gating (T-RC-6) ──
+
+    testWidgets('AppBar title reads "My MCP servers"', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, const {});
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(AppBar, 'My MCP servers'), findsOneWidget);
+    });
+
+    testWidgets(
+        'hides the "Browse recommended" action when the flag is off',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, const {});
+      await tester.pumpWidget(
+        _harness(store: store, adapter: adapter, recommendedEnabled: false),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('mcp-browse-recommended')),
+          findsNothing);
+    });
+
+    testWidgets(
+        'shows the "Browse recommended" action when the flag is on',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, const {});
+      await tester.pumpWidget(
+        _harness(store: store, adapter: adapter, recommendedEnabled: true),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('mcp-browse-recommended')),
+          findsOneWidget);
+      expect(find.byIcon(Icons.star_outline), findsOneWidget);
     });
   });
 }

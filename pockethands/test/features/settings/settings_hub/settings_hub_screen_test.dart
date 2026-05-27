@@ -184,6 +184,31 @@ void main() {
       });
     });
 
+    // T-RC-6 — "My MCP servers" is the promoted, primary MCP entry point at
+    // the top of the AI & Agents section (renamed from "MCP — Global").
+    group('AI & Agents → My MCP servers (T-RC-6)', () {
+      testWidgets('renders the "My MCP servers" tile with the new label',
+          (tester) async {
+        // Wide viewport → two-column layout builds every row eagerly, so the
+        // tile is findable without scrolling.
+        tester.view.physicalSize = const Size(800, 2000);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          const ProviderScope(
+            child: MaterialApp(home: SettingsHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('My MCP servers'), findsOneWidget);
+        // The old label is gone.
+        expect(find.text('MCP — Global'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    });
+
     // T-NV-H3 — responsive layout: single column on phones, two columns on
     // tablet-width (>= 768dp) viewports. The two layouts carry distinct keys
     // so the test can assert which one is active at each width.

@@ -89,6 +89,15 @@ const List<_Section> _kSections = [
   _Section(
     label: 'AI & Agents',
     rows: [
+      // Promoted to the top of the section (T-RC-6): "My MCP servers" is now
+      // the primary MCP entry point — the user's own per-user, isolated MCP
+      // list (renamed from "MCP — Global").
+      _SettingsRow(
+        icon: Icons.extension_outlined,
+        title: 'My MCP servers',
+        subtitle: 'Your private MCP servers — each in an isolated container',
+        routeName: McpGlobalScreen.routeName,
+      ),
       _SettingsRow(
         icon: Icons.tune,
         title: 'LLM Profiles',
@@ -106,12 +115,6 @@ const List<_Section> _kSections = [
         title: 'Rules — Global',
         subtitle: 'Rules applied to every conversation',
         routeName: RulesGlobalScreen.routeName,
-      ),
-      _SettingsRow(
-        icon: Icons.extension_outlined,
-        title: 'MCP — Global',
-        subtitle: 'MCP servers available across every project',
-        routeName: McpGlobalScreen.routeName,
       ),
       // Repurposed as an admin-only operational view (T-RC-5): the row is
       // rendered only when the admin probe says so — see [_AdminCatalogRow].
