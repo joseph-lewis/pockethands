@@ -15,6 +15,7 @@
 //   - Long-press → row menu (activate / edit / delete).
 //   - Delete shows a confirmation dialog and refreshes the list.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -31,6 +32,8 @@ import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/features/conversations/profiles_service.dart';
 import 'package:pockethands/features/settings/llm_profiles/llm_profiles_screen.dart';
 import 'package:pockethands/features/settings/llm_profiles/provider_picker_screen.dart';
+import 'package:pockethands/features/settings/llm_profiles/widgets/sentinel_sync_chip.dart';
+import 'package:pockethands/features/settings/system_prompt/settings_service.dart';
 
 // ─── Fake HTTP adapter ──────────────────────────────────────────
 
@@ -285,6 +288,136 @@ const _twoProfiles = <String, Object>{
   ],
   'active_profile': 'opus',
 };
+
+// ─── Sentinel-review tile test fakes (P3.3 / PRD §7.3) ──────────────
+//
+// The "Default Sentinel Review Model" tile (P3.1) is a sibling of the
+// Ralph tile and shares the same picker, so these tests mirror the
+// Ralph-tile group (default_ralph_runner_profile_tile_test.dart): thin
+// fakes over the two services the screen's controllers read, plus a
+// feature-flag override so the (dark-by-default, PRD §9.1) tile shows.
+
+class _FakeSettingsService extends SettingsService {
+  _FakeSettingsService({this.initial}) : super(dio: Dio());
+
+  /// Value `GET /settings` reports for `default_sentinel_review_profile`.
+  final String? initial;
+
+  /// Records every updateField call so tests can assert the write.
+  final List<({String field, Object? value})> updates =
+      <({String field, Object? value})>[];
+
+  /// Result the next updateField returns (default: success).
+  SaveSettingsResult updateResult = const SaveSettingsOk();
+
+  @override
+  Future<GetSettingsResult> getSettings({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    return GetSettingsOk(
+      UserSettings(defaultSentinelReviewProfile: initial),
+    );
+  }
+
+  @override
+  Future<SaveSettingsResult> updateField(
+    String field,
+    Object? value, {
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    updates.add((field: field, value: value));
+    return updateResult;
+  }
+}
+
+class _FakeProfilesService extends ProfilesService {
+  _FakeProfilesService(this._profiles, {this.active}) : super(dio: Dio());
+
+  final List<LlmProfile> _profiles;
+  final String? active;
+
+  @override
+  Future<ListProfilesResult> list({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    return ListProfilesOk(profiles: _profiles, activeProfile: active);
+  }
+}
+
+/// Pumps [LlmProfilesScreen] with the Sentinel tile surfaced (its
+/// `feature.sentinel_review_profile_picker` flag is dark by default, PRD
+/// §9.1) and thin fakes for the two services the tile reads.
+Widget _sentinelHarness({
+  required SettingsService settings,
+  required ProfilesService profiles,
+}) {
+  return ProviderScope(
+    overrides: [
+      settingsServiceProvider.overrideWithValue(settings),
+      profilesServiceProvider.overrideWithValue(profiles),
+      featureSentinelReviewProfilePickerProvider.overrideWithValue(true),
+    ],
+    child: const MaterialApp(home: LlmProfilesScreen()),
+  );
+}
+
+const _sentinelTestProfiles = <LlmProfile>[
+  LlmProfile(name: 'opus', model: 'openai/cp/claude-opus-4-7'),
+  LlmProfile(name: 'haiku', model: 'anthropic/claude-haiku'),
+];
+
+/// Hosts a [SentinelSyncChip] and models the screen's retry wiring (PRD
+/// §7.2): the 🔴 chip's tap flips to 🟠 "pending", awaits the injected
+/// retry call, then settles on 🟢 "synced". Lets the widget test drive the
+/// 🔴 → 🟠 → 🟢 transition without the not-yet-wired admin API provider.
+class _SentinelRetryHost extends StatefulWidget {
+  const _SentinelRetryHost({required this.onRetry});
+  final Future<void> Function() onRetry;
+  @override
+  State<_SentinelRetryHost> createState() => _SentinelRetryHostState();
+}
+
+class _SentinelRetryHostState extends State<_SentinelRetryHost> {
+  // A fixed clock so the freshness window is deterministic.
+  static final DateTime _clock = DateTime.utc(2026, 5, 28, 12, 0, 30);
+
+  SentinelSyncStatus? _status = SentinelSyncStatus(
+    ok: false,
+    lastAt: DateTime.utc(2026, 5, 28, 12),
+    error: 'profile_not_found:gpt-4o',
+  );
+  bool _pending = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: SentinelSyncChip(
+            status: _status,
+            profileConfigured: _pending,
+            now: _clock,
+            onRetry: () async {
+              setState(() {
+                _status = null; // never-synced + profile set → 🟠 pending
+                _pending = true;
+              });
+              await widget.onRetry();
+              if (!mounted) return;
+              setState(() {
+                _status = SentinelSyncStatus(ok: true, lastAt: _clock);
+                _pending = false;
+              });
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 void main() {
   group('ProfilesService.getProfile', () {
@@ -961,6 +1094,244 @@ void main() {
                 '/api/v1/settings/profiles/haiku/activate',
       );
       expect(post, isNotEmpty);
+    });
+  });
+
+  // ─── P3.3 / PRD §7.3 — "Default Sentinel Review Model" tile + chip ──
+  //
+  // Mirrors the Ralph-tile group (T-D1..T-D4 in
+  // default_ralph_runner_profile_tile_test.dart). The tile shares the
+  // picker with the Ralph tile but writes the `default_sentinel_review_
+  // profile` field; the chip (P3.2) is a self-contained widget, so its
+  // states are exercised directly.
+
+  group('DefaultSentinelReviewProfileTile (P3.3 / PRD §7.3)', () {
+    testWidgets(
+        'renders the exact label + "Not configured" subtitle when unset, '
+        'and tapping it opens the shared picker', (tester) async {
+      await tester.pumpWidget(
+        _sentinelHarness(
+          settings: _FakeSettingsService(initial: null),
+          profiles: _FakeProfilesService(_sentinelTestProfiles),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Exact label string — the user named the feature (§7.1). Checked
+      // before opening the picker (the picker header reuses the label).
+      expect(find.text('Default Sentinel Review Model'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('default_sentinel_review_profile_tile')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Not configured — Sentinel will fall back to the operator '
+          'default.',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('default_sentinel_review_profile_tile')),
+      );
+      await tester.pumpAndSettle();
+
+      // The shared picker opens with the sentinel-namespaced rows + the
+      // "use my active profile" escape hatch, headed by the tile's helper.
+      expect(
+        find.byKey(const ValueKey('sentinel-profile-pick-active')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('sentinel-profile-pick-opus')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('sentinel-profile-pick-haiku')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Sentinel will use this model when reviewing your code. '
+          'Defaults to your active profile.',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'picking a profile calls updateField(default_sentinel_review_profile) '
+        'and re-renders the subtitle as "Currently: X"', (tester) async {
+      final settings = _FakeSettingsService(initial: null);
+      await tester.pumpWidget(
+        _sentinelHarness(
+          settings: settings,
+          profiles:
+              _FakeProfilesService(_sentinelTestProfiles, active: 'opus'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('default_sentinel_review_profile_tile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('sentinel-profile-pick-haiku')),
+      );
+      await tester.pumpAndSettle();
+
+      // The write went out under the sentinel field name. Underneath,
+      // SettingsService.updateField POSTs the deep-merge diff to
+      // /api/v1/settings (PRD §3.1 sketches a PUT; the real overlay route
+      // is the existing POST deep-merge path the Ralph tile also uses).
+      expect(settings.updates, hasLength(1));
+      expect(
+        settings.updates.single.field,
+        'default_sentinel_review_profile',
+      );
+      expect(settings.updates.single.value, 'haiku');
+
+      // Subtitle updated optimistically.
+      expect(find.text('Currently: haiku'), findsOneWidget);
+    });
+
+    testWidgets(
+        'picking "Use my active profile" writes null and the subtitle falls '
+        'back to the operator-default copy', (tester) async {
+      final settings = _FakeSettingsService(initial: 'opus');
+      await tester.pumpWidget(
+        _sentinelHarness(
+          settings: settings,
+          profiles:
+              _FakeProfilesService(_sentinelTestProfiles, active: 'opus'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Seeded value renders first.
+      expect(find.text('Currently: opus'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('default_sentinel_review_profile_tile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('sentinel-profile-pick-active')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(settings.updates, hasLength(1));
+      expect(
+        settings.updates.single.field,
+        'default_sentinel_review_profile',
+      );
+      expect(settings.updates.single.value, isNull);
+      expect(
+        find.text(
+          'Not configured — Sentinel will fall back to the operator '
+          'default.',
+        ),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('SentinelSyncChip (P3.3 / PRD §7.2 state table)', () {
+    testWidgets('shows the 🟢 synced state when the last sync is ok + recent',
+        (tester) async {
+      final now = DateTime.utc(2026, 5, 28, 12, 0, 0);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SentinelSyncChip(
+                status: SentinelSyncStatus(
+                  ok: true,
+                  lastAt: now.subtract(const Duration(minutes: 2)),
+                ),
+                now: now,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('sentinel_sync_chip')),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+      expect(find.textContaining('Synced'), findsOneWidget);
+      // Not the failure variant — the success chip is inert (no ActionChip).
+      expect(find.byIcon(Icons.error_outline), findsNothing);
+      expect(find.byType(ActionChip), findsNothing);
+    });
+
+    testWidgets('shows the 🔴 failed state with the error in the tooltip',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SentinelSyncChip(
+                status: SentinelSyncStatus(
+                  ok: false,
+                  lastAt: DateTime.utc(2026, 5, 28, 12),
+                  error: 'profile_not_found:gpt-4o',
+                ),
+                onRetry: () async {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('sentinel_sync_chip')),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.textContaining('Sync failed'), findsOneWidget);
+      expect(find.textContaining('Tap to retry'), findsOneWidget);
+      // The raw error rides along as the tooltip (PRD §7.2 row 4).
+      final chip = tester.widget<ActionChip>(find.byType(ActionChip));
+      expect(chip.tooltip, 'profile_not_found:gpt-4o');
+    });
+
+    testWidgets('tapping the 🔴 chip retries and transitions 🟠 → 🟢',
+        (tester) async {
+      final gate = Completer<void>();
+      var retryCalls = 0;
+      await tester.pumpWidget(
+        _SentinelRetryHost(
+          onRetry: () async {
+            retryCalls++;
+            await gate.future;
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Starts 🔴.
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+
+      // Tap to retry → onRetry fires and the chip flips to 🟠 pending.
+      await tester.tap(find.byKey(const ValueKey('sentinel_sync_chip')));
+      await tester.pump();
+      expect(retryCalls, 1);
+      expect(find.byIcon(Icons.sync), findsOneWidget);
+      expect(find.text('Sync pending'), findsOneWidget);
+
+      // Retry resolves → 🟢 synced.
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+      expect(find.textContaining('Synced'), findsOneWidget);
     });
   });
 }
