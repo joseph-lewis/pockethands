@@ -66,7 +66,7 @@ and git-grep checks were executed here and are marked **PASS (run)**.
 
 | Task | Smoke check | Status | Notes |
 |------|-------------|--------|-------|
-| T-MP-44 | curl `GET /api/v1/admin/mcp-catalog` non-admin vs admin; assert stripping | DEFERRED | needs running server; the stripping LOGIC is PASS (authored) via `test_router_admin_fields.py` |
+| T-MP-44 | curl `GET /api/v1/admin/mcp-catalog` non-admin vs admin; assert stripping | DEFERRED (live curl) / PASS (logic) | stripping LOGIC code-verified in-loop (see Appendix A + `test_router_admin_fields.py`); live two-token curl needs a running server → Joseph |
 | T-MP-45 | curl POST submission → 201, retrievable via GET | DEFERRED | needs running server; service contract covered by `mcp_community_service_test.dart` |
 | T-MP-46 | `await reconciler_tick(...)` over synthetic 2-user fixture (DockerRunner stub); flag OFF → 0 ticks | DEFERRED-exec / PASS (authored) | runnable only in OpenHands venv; covered by `test_background_reconciler_two_users.py` |
 | T-MP-47 | STOP gate — multi-user concurrent E2E, real emulator/Docker, installed-APK flow | DEFERRED | Joseph runs; checklist in `2026-05-27-mcp-privacy-joseph-e2e-script.md` |
@@ -81,3 +81,40 @@ and git-grep checks were executed here and are marked **PASS (run)**.
   2-user reconciler (AC-PU-4 real variant); WSL Marionette provisioning (AC-MAR-1);
   any emulator/installed-APK walkthrough. See the joseph-e2e-script doc.
 - **No FAILs observed in-loop.**
+
+## Appendix A — T-MP-44 catalog-row curl reproduction (DEFERRED to Joseph)
+
+**In-loop result (this Mac):** the field-stripping *logic* was verified by reading
+the production handler `.pockethands-patches/v0/openhands/server/mcp_catalog/router.py`
+(`list_catalog` → `_strip_admin_fields` → `_status_label`) and confirming it matches
+the authored unit tests in `test_router_admin_fields.py`. The **live two-token curl**
+needs a running OpenHands server + two real OAuth identities, neither reachable from
+the Ralph loop (`curl localhost:3000` → connection refused), so it is Joseph's E2E step.
+
+**Contract verified in the code (run this against a deployed server):**
+
+- Endpoint: `GET /api/v1/admin/mcp-catalog`. Despite the `/admin/` path, it serves
+  *every* authenticated user — admins get the full payload, non-admins get a stripped
+  one (it does **not** 403 a non-admin; it 401s only on a missing identity).
+- Admin = caller's sanitised `user_safe_id` ∈ `OH_ADMIN_USER_SAFE_IDS`
+  (comma-separated env, default `joseph-lewis`).
+- Non-admin entry keys are whitelisted to exactly `name`, `description`, `disabled`
+  plus a computed `status_label` ∈ {`active`,`inactive`,`restarting`,`disabled`}.
+- Stripped for non-admin: `status` (raw docker `{{.Status}}`), `image`, `port`,
+  `errors`, `last_health`. The `_catalog_errors` sentinel is admin-only.
+
+```bash
+# Joseph: $BASE = deployed server; $ADMIN_JWT = an OH_ADMIN_USER_SAFE_IDS identity;
+#         $USER_JWT = any other authenticated (non-admin) identity.
+curl -s -H "Authorization: Bearer $USER_JWT"  "$BASE/api/v1/admin/mcp-catalog" > /tmp/cat-nonadmin.json
+curl -s -H "Authorization: Bearer $ADMIN_JWT" "$BASE/api/v1/admin/mcp-catalog" > /tmp/cat-admin.json
+
+# PASS assertions:
+# 1) non-admin leaks no admin field, and every status_label is in the curated set:
+jq -e 'all(.[]; (keys - ["name","description","disabled","status_label"]) == []
+        and (.status_label | IN("active","inactive","restarting","disabled")))' /tmp/cat-nonadmin.json
+# 2) admin keeps the raw fields AND adds status_label:
+jq -e 'all(.[]; has("status_label") and (has("port") or has("image") or has("status")))' /tmp/cat-admin.json
+# 3) no auth → 401:
+curl -s -o /dev/null -w '%{http_code}\n' "$BASE/api/v1/admin/mcp-catalog"   # expect 401
+```

@@ -495,3 +495,13 @@
 - Files changed: docs/test-reports/2026-05-27-mcp-privacy-smoke.md
 - Commit: (this iter)
 - Notes: Docs-only. 83-line summary, tables per phase/AC with PASS(run)/PASS(authored)/DEFERRED + evidence pointers. Honest about pytest not installed on Mac + patch suites needing OpenHands venv (pydantic/openhands import) → PASS(authored); live-curl T-MP-44/45 + real-docker/WSL/emulator → DEFERRED to Joseph per standing E2E policy. T-MP-47 joseph-e2e-script doc not yet created (future task).
+
+### iter-049 @ 2026-05-28 02:41
+- Task picked: T-MP-44 — Catalog row smoke: curl GET /api/v1/admin/mcp-catalog non-admin vs admin; assert stripping; capture in smoke summary
+- Result: success (completed by deferral per standing E2E guardrail)
+- Tests: pass (no-op echo, exit 0)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId gvki4xkqv1eyykxpekz87pdx, verdict pass, 0 findings)
+- Files changed: docs/test-reports/2026-05-27-mcp-privacy-smoke.md, .ralph/tracker.md
+- Commit: de40d29
+- Notes: First-unchecked T-MP-44 is a live-server curl smoke. Feasibility sniff: no OpenHands server reachable (curl localhost:3000 → refused; backend is WSL-only), and the two JWTs need real OAuth sign-ins → blocked. Skip-forward scan: T-MP-45 also needs a live server; T-MP-46 needs the OpenHands venv (pytest collect → ModuleNotFoundError: pydantic). All of 44/45/46 are the "live-curl/real-docker deferred to Joseph" class. Per standing guardrail rule 2, completed T-MP-44 by DEFERRAL rather than skipping: verified the in-loop half (read production router.py — list_catalog/_strip_admin_fields/_status_label — confirming non-admin keys whitelisted to name/description/disabled+status_label; status/image/port/errors/last_health stripped; admin via OH_ADMIN_USER_SAFE_IDS default joseph-lewis; 401 not 403 for non-admin), then documented the deferred live curl with reproducible curl+jq assertions in smoke doc Appendix A (facts copied verbatim from code, not invented). Doc-only change, no production code; smoke doc stays at exactly 120 lines (≤120 budget). Did NOT skip to T-MP-47 because deferral IS the Ralph-side completion of T-MP-44 and respects tracker order + one-box-per-iter; 45/46/47 resolve in subsequent iters.
