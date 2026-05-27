@@ -35,6 +35,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
 import '../onboarding/first_sign_in_banner.dart';
@@ -310,8 +311,12 @@ final globalMcpsControllerProvider = StateNotifierProvider.autoDispose<
 class GlobalMcpsScreen extends ConsumerWidget {
   const GlobalMcpsScreen({super.key});
 
-  /// Route path — a future Settings entry point links here.
-  static const String routePath = '/settings/global-mcps';
+  /// Route path — the "Recommended MCPs" surface, reached from the
+  /// "Browse recommended" AppBar action on `My MCP servers`
+  /// (`McpGlobalScreen`) when `kRecommendedMcpsEnabled` is on, or by
+  /// admin deep-link otherwise. Renamed from `'/settings/global-mcps'`
+  /// in T-RC-8 (PRD §134 "Wire the Recommended screen").
+  static const String routePath = '/settings/mcp/recommended';
   static const String routeName = 'global-mcps';
 
   @override
@@ -364,8 +369,13 @@ class GlobalMcpsScreen extends ConsumerWidget {
               isOptedIn: state.optedIn.contains(entry.name),
               isBusy: state.toggling.contains(entry.name),
               status: state.statusFor(entry.name),
-              onToggle: (turnOn) =>
-                  _onToggle(context, ref, entry, turnOn),
+              // DBMCP is per-user-per-project (PRD §3.4): Install routes
+              // to the per-project setup screen instead of firing the
+              // opt-in toggle directly.
+              onInstall: () => entry.name == 'dbmcp'
+                  ? context.push('/settings/dbmcp-projects')
+                  : _onToggle(context, ref, entry, true),
+              onUninstall: () => _onToggle(context, ref, entry, false),
             ),
           const SizedBox(height: 24),
         ],
@@ -374,7 +384,7 @@ class GlobalMcpsScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Global MCPs'),
+        title: const Text('Recommended MCPs'),
         actions: [
           IconButton(
             tooltip: 'Refresh',
@@ -426,8 +436,9 @@ class GlobalMcpsScreen extends ConsumerWidget {
           SnackBar(
             content: Text(
               turnOn
-                  ? '${entry.displayName} turned on'
-                  : '${entry.displayName} turned off',
+                  ? 'Installing ${entry.displayName} — your isolated '
+                      'container will be ready in ~30s'
+                  : '${entry.displayName} uninstalled',
             ),
           ),
         );
@@ -454,9 +465,9 @@ class _Intro extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: Text(
-        'These are tools your AI agent can use. Each one is opt-in — '
-        'turning one on creates a private, separate instance just for '
-        'you. Your data is never shared with other users.',
+        'Curated MCP server presets for PocketHands. Tap Install to add '
+        'one to your private list — it runs in your isolated container. '
+        'Tap Uninstall to remove.',
         style: theme.textTheme.bodyMedium
             ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
       ),
@@ -472,7 +483,8 @@ class _McpToggleTile extends StatelessWidget {
     required this.isOptedIn,
     required this.isBusy,
     required this.status,
-    required this.onToggle,
+    required this.onInstall,
+    required this.onUninstall,
   });
 
   final GlobalMcpCatalogEntry entry;
@@ -483,16 +495,24 @@ class _McpToggleTile extends StatelessWidget {
   /// (T-AP2-FL5).
   final McpOptInStatus status;
 
-  final ValueChanged<bool> onToggle;
+  /// Fired by the "Install" CTA (shown when [isOptedIn] is false).
+  final VoidCallback onInstall;
+
+  /// Fired by the "Uninstall" CTA (shown when [isOptedIn] is true).
+  final VoidCallback onUninstall;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
 
+    // PRD T-RC-8 per-row CTA: a primary "Install" when the preset is not
+    // in the caller's opt-in set, an "Uninstall" outlined button once it
+    // is. The opt-out confirmation dialog (PRD §6.5) is fired by the
+    // parent's [onUninstall] callback before the DELETE lands.
     final Widget control = isBusy
         ? const SizedBox(
-            width: 40,
+            width: 88,
             height: 24,
             child: Center(
               child: SizedBox(
@@ -502,11 +522,17 @@ class _McpToggleTile extends StatelessWidget {
               ),
             ),
           )
-        : Switch(
-            key: ValueKey('global-mcp-toggle-${entry.name}'),
-            value: isOptedIn,
-            onChanged: onToggle,
-          );
+        : isOptedIn
+            ? OutlinedButton(
+                key: ValueKey('global-mcp-uninstall-${entry.name}'),
+                onPressed: onUninstall,
+                child: const Text('Uninstall'),
+              )
+            : FilledButton(
+                key: ValueKey('global-mcp-install-${entry.name}'),
+                onPressed: onInstall,
+                child: const Text('Install'),
+              );
 
     return Card(
       key: ValueKey('global-mcp-tile-${entry.name}'),
@@ -542,6 +568,16 @@ class _McpToggleTile extends StatelessWidget {
                     entry.description,
                     style: theme.textTheme.bodyMedium,
                   ),
+                  // PRD §3.4: DBMCP is per-user-per-project, so its
+                  // Install routes to the per-project setup screen.
+                  if (entry.name == 'dbmcp')
+                    Text(
+                      'Requires per-project setup',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
                   const SizedBox(height: 4),
                   Text(
                     'Stores: ${entry.stores}',

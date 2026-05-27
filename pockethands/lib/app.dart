@@ -36,6 +36,8 @@ import 'features/onboarding/onboarding_screen.dart';
 import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
 import 'features/settings/agent_config_sync/agent_config_sync_screen.dart';
+import 'features/settings/dbmcp_projects_screen.dart';
+import 'features/settings/global_mcps_screen.dart';
 import 'features/settings/knowledge_health/knowledge_health_screen.dart';
 import 'features/settings/linked_providers/linked_providers_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
@@ -225,6 +227,23 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: McpCatalogScreen.routePath,
         name: McpCatalogScreen.routeName,
         builder: (context, state) => const McpCatalogScreen(),
+      ),
+      GoRoute(
+        // T-RC-8 (POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED §134) —
+        // wires the previously-dark "Recommended MCPs" screen. Reached
+        // from the "Browse recommended" AppBar action on `My MCP servers`
+        // (gated by `kRecommendedMcpsEnabled`) or by admin deep-link.
+        path: GlobalMcpsScreen.routePath,
+        name: GlobalMcpsScreen.routeName,
+        builder: (context, state) => const GlobalMcpsScreen(),
+      ),
+      GoRoute(
+        // T-RC-8 — the DBMCP per-project setup screen. The DBMCP row on
+        // the Recommended screen routes its "Install" CTA here because
+        // DBMCP is per-user-per-project (PRD §3.4), not a one-tap opt-in.
+        path: DbmcpProjectsScreen.routePath,
+        name: DbmcpProjectsScreen.routeName,
+        builder: (context, state) => const DbmcpProjectsScreen(),
       ),
       GoRoute(
         // M8 tracker line: "Theme toggle (System / Light / Dark) in
