@@ -46,3 +46,13 @@
 - Files changed: 22 deleted (14 in lib/features/settings/mcp_community/, 8 in test/features/settings/mcp_community/); 3428 lines removed, 0 added
 - Commit: pending
 - Notes: Pure directory deletion. Kept as ONE commit (Ralph one-commit-per-iter rule) rather than the optional (a)/(b) split — deletion is trivially safe per PRD T-RC-2 ("rm -r sized"). Intentional broken intermediate state: 4 dangling import sites remain (app.dart imports+routes, mcp_catalog_screen.dart import+_CommunityTile, and top-level test/mcp_submit_new_reachability_test.dart + test/mcp_submit_new_form_test.dart) — all resolved by T-RC-3/T-RC-4. PRD does NOT require flutter analyze-clean until after T-RC-3, so this matches design. Deleted with plain rm (unstaged) so failure-path git checkout would restore. Stayed strictly scoped to the two directories; left the two top-level submit-new test files for T-RC-3's survivor sweep.
+
+### iter-004 @ 2026-05-28 03:55
+- Task picked: T-RC-3: Phase B — Remove Flutter route-table references in app.dart (5 mcp_community imports + 5 GoRoutes) + grep/delete survivors
+- Result: success
+- Tests: pass (no test cmd configured — exit 0; flutter analyze ran clean for this diff's scope, 4.7s)
+- Lint: pass (no lint cmd configured — exit 0)
+- Sentinel: pass (runId lhvhn7pzsow9a2fo88kq5p8y, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/app.dart, pockethands/test/mcp_submit_new_form_test.dart (deleted), pockethands/test/mcp_submit_new_reachability_test.dart (deleted)
+- Commit: pending
+- Notes: Removed 5 mcp_community imports + 5 GoRoute entries (McpCommunity/SubmitNew/SubmissionDetail/AdminReview/AdminSubmissionDetail) from app.dart. Grep of lib/+test/ for survivors found 2 orphaned top-level test files (mcp_submit_new_form_test.dart, mcp_submit_new_reachability_test.dart) that exclusively tested the deleted Submit New feature and imported deleted mcp_community/* code — deleted both (T-RC-2 only removed test/features/settings/mcp_community/, missing these root-level files). SCOPE DECISION: did NOT touch mcp_catalog_screen.dart's _CommunityTile import(L20)+ref(L612) — the PRD explicitly assigns it to T-RC-4 ("handled in T-RC-4"). After T-RC-3, flutter analyze's only 2 ERRORS are confined to that T-RC-4-owned file; this is the intended Phase-B phasing (T-RC-2 delete dir → T-RC-3 app.dart → T-RC-4 catalog screen → analyze fully clean). 4 remaining analyze warnings/info are pre-existing in untouched files. Pure deletions, 52 lines from app.dart + 271 from tests.
