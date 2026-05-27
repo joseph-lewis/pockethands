@@ -42,8 +42,10 @@ import 'features/settings/knowledge_health/knowledge_health_screen.dart';
 import 'features/settings/linked_providers/linked_providers_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
 import 'features/settings/llm_profiles/llm_provider.dart';
+import 'features/settings/llm_profiles/model_discovery_service.dart';
 import 'features/settings/llm_profiles/provider_credentials_screen.dart';
 import 'features/settings/llm_profiles/provider_picker_screen.dart';
+import 'features/settings/llm_profiles/provider_select_models_screen.dart';
 import 'features/settings/mcp/mcp_global_screen.dart';
 import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
@@ -199,6 +201,25 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           provider:
               LlmProvider.fromRouteId(state.pathParameters['providerId']!),
         ),
+      ),
+      GoRoute(
+        // T-LP-8 (POCKETHANDS LLM Profiles overhaul §2) — multi-select
+        // model list. The credentials screen pushes here by name on a
+        // successful discovery, passing the chosen provider + credentials +
+        // discovered models as a typed record in `extra`. "Create profiles"
+        // creates one profile per selected model (AC-4 / AC-6 / §4.1).
+        path: ProviderSelectModelsScreen.routePath,
+        name: ProviderCredentialsScreen.selectModelsRouteName,
+        builder: (context, state) {
+          final args = state.extra
+              as (LlmProvider, String, String, List<DiscoveredModel>);
+          return ProviderSelectModelsScreen(
+            provider: args.$1,
+            baseUrl: args.$2,
+            apiKey: args.$3,
+            models: args.$4,
+          );
+        },
       ),
       GoRoute(
         // M6 tracker line: "System prompt tab (after applying server
