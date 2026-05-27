@@ -9,7 +9,7 @@
 <!-- TASKS_START -->
 - [x] `flutter analyze` clean (zero new warnings; pre-existing warnings unchanged).
 - [x] `flutter test` green across all new tests.
-- [ ] Bash unit tests T-B1..T-B8 green.
+- [x] Bash unit tests T-B1..T-B8 green.
 - [ ] Bash integration test §10.2 green.
 - [ ] Server-side tests §10.5 green.
 - [ ] `ralph_run.sh --runner-kind openhands-conversation --prompt-file <tmp.md>` against a real PocketHands server with a real user JWT actually runs an iter and emits a `RALPH_*` marker.

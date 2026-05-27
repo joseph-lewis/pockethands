@@ -1,0 +1,318 @@
+#!/usr/bin/env bash
+# ralph_runner_openhands.sh — per-iteration runner that drives a Ralph iter as
+# a user-turn into a server-managed OpenHands conversation.
+#
+# Why this exists (PRD POCKETHANDS_RALPH_MULTI_MODEL_RUNNER §4.2): the
+# claude-tmux runner is Anthropic-only and the python runner has no MCPs/skills.
+# This third runner.kind ("openhands-conversation") drives each iter through the
+# user's existing per-user OpenHands conversation, using the user's active
+# LlmProfile (ANY model OpenHands supports) inside the user's JWT-isolated
+# sandbox. No `claude` binary, no tmux, no Anthropic credentials.
+#
+# Contract (identical to ralph_runner.py / ralph_runner_claude.sh so the
+# dispatch in _loop_inner.sh barely changes):
+#   Required:
+#     --prompt-file <PATH>        the per-iter prompt the agent must follow
+#     --workspace <DIR>           absolute path to project root
+#     --idle-timeout-sec <N>      watchdog — exit if no new event for this long
+#     --total-timeout-sec <N>     hard ceiling regardless of activity
+#   Optional:
+#     --config <PATH>             defaults to <workspace>/.ralph/config.json
+#     --verbose                   structured curl/state log to stderr
+#
+# Everything model-specific lives in .ralph/config.json → runner.openhands.
+#
+# Output contract:
+#   stdout      assistant message bodies (the driver captures into $ITER_LOG)
+#   last line   one of RALPH_ITER_OK | RALPH_ITER_FAIL | RALPH_QUESTION |
+#               RALPH_ALL_DONE | RALPH_WRONG_BRANCH | RALPH_BLOCKED |
+#               RALPH_ORACLE_OK | RALPH_ORACLE_DUPLICATE | RALPH_ORACLE_FAIL,
+#               or a RALPH_API_OFFLINE: ... transient marker the driver retries.
+#   exit code   0 on clean termination (marker emitted); the driver classifies.
+#
+# Test seams (used by tests/scripts/test_ralph_runner_openhands.sh):
+#   RALPH_OH_RUNNER_LIB=1   source this file for its functions WITHOUT running.
+#   RALPH_OH_CURL_BIN=...   override the curl binary with a test double.
+#
+# Bash 3.2 compatible (macOS /bin/bash): no `${!x:-}` indirection-with-default,
+# no associative arrays, no mapfile, no ${var^^}.
+
+set -uo pipefail
+
+# -------- Globals (init for `set -u`) --------
+OH_HTTP_STATUS=""
+OH_BODY=""
+OH_CONV_ID=""
+OH_JWT=""
+OH_VERBOSE=0
+OH_CURL_TIMEOUT="${OH_CURL_TIMEOUT:-60}"
+
+# Anchored marker regex. Markers must be on their OWN line, as the LAST
+# non-empty line of the assistant output. Includes the RALPH_ORACLE_* family
+# (the oracle reuses this same runner — PRD §9.1).
+OH_MARKER_RE='^(RALPH_(ITER_OK|ITER_FAIL|QUESTION|ALL_DONE|WRONG_BRANCH|BLOCKED)|RALPH_ORACLE_(OK|DUPLICATE|FAIL))$'
+
+# -------- Logging (JWT is NEVER logged — PRD §8.6) --------
+log() { [[ "${OH_VERBOSE:-0}" -eq 1 ]] && echo "[ralph_runner_openhands] $*" >&2; return 0; }
+err() { echo "[ralph_runner_openhands ERROR] $*" >&2; }
+log_curl() {
+  # $1=method $2=url $3=status $4=extra. URL carries no secret (JWT is a header).
+  log "curl $1 $2 -> $3${4:+ ($4)}"
+  return 0
+}
+
+# -------- Portable ISO-8601 UTC timestamp (GNU date µs; BSD date falls back) --------
+oh_now_iso() {
+  local t
+  t="$(date -u +%Y-%m-%dT%H:%M:%S.%6NZ 2>/dev/null)"
+  if [[ -n "$t" && "$t" != *N* && "$t" != *%* ]]; then
+    printf '%s\n' "$t"
+  else
+    printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)"
+  fi
+}
+
+# -------- Marker detection --------
+# oh_detect_marker <text>: echo the marker + return 0 iff the LAST non-empty
+# line (trailing whitespace stripped) is exactly a RALPH_* marker; else return 1.
+oh_detect_marker() {
+  local text="$1" last_line
+  last_line="$(printf '%s' "$text" | awk 'NF{ln=$0} END{print ln}')"
+  last_line="$(printf '%s' "$last_line" | sed 's/[[:space:]]*$//')"
+  if [[ "$last_line" =~ $OH_MARKER_RE ]]; then
+    printf '%s\n' "$last_line"
+    return 0
+  fi
+  return 1
+}
+
+# -------- The system-message suffix the runner ALWAYS appends (PRD §8.3) --------
+oh_build_system_suffix() {
+  local user_suffix="$1" contract
+  contract="$(cat <<'EOF'
+You are running inside a Ralph autonomous loop iter on behalf of the user. The
+user's task for this iter is in the user message below. When you have finished
+THIS iter (whether successful or not), your FINAL assistant message MUST end
+with exactly one of these tokens on its own last line:
+
+  RALPH_ITER_OK         — the iter completed its task successfully
+  RALPH_ITER_FAIL       — the iter could not complete its task
+  RALPH_QUESTION        — you need a human to answer something before you can
+                          proceed (write the question above the marker)
+  RALPH_ALL_DONE        — the entire PRD's tracker is complete; stop the loop
+  RALPH_WRONG_BRANCH    — the workspace is on an unexpected git branch; do not
+                          modify anything else
+  RALPH_BLOCKED         — you've hit something that needs human attention but
+                          isn't a question (e.g. an MCP outage)
+
+Do NOT emit any of these tokens until you are completely done with the iter. Do
+NOT explain the contract — just emit the right token when finished.
+EOF
+)"
+  if [[ -n "$user_suffix" && "$user_suffix" != "null" ]]; then
+    printf '%s\n\n%s\n' "$user_suffix" "$contract"
+  else
+    printf '%s\n' "$contract"
+  fi
+}
+
+# -------- curl wrapper: sets OH_HTTP_STATUS + OH_BODY (PRD §8.4/§8.6) --------
+# Usage: oh_curl METHOD URL [DATA_JSON]
+# Returns curl's exit code (0 even on HTTP error — body+status captured;
+# non-zero only on a network-layer failure).
+oh_curl() {
+  local method="$1" url="$2" data="${3:-}"
+  local bin="${RALPH_OH_CURL_BIN:-curl}"
+  local args raw rc
+  args=(-sS -m "$OH_CURL_TIMEOUT" -w $'\n%{http_code}' -X "$method" "$url"
+        -H "Authorization: Bearer $OH_JWT" -H "Content-Type: application/json")
+  [[ -n "$data" ]] && args+=(-d "$data")
+  raw="$("$bin" "${args[@]}" 2>/dev/null)"; rc=$?
+  if (( rc != 0 )); then
+    OH_HTTP_STATUS="000"; OH_BODY=""
+    log_curl "$method" "$url" "000" "curl-rc=$rc"
+    return "$rc"
+  fi
+  OH_HTTP_STATUS="${raw##*$'\n'}"
+  OH_BODY="${raw%$'\n'*}"
+  # raw with no embedded newline (no body) → guard against echoing status as body
+  [[ "$OH_BODY" == "$raw" ]] && OH_BODY=""
+  log_curl "$method" "$url" "$OH_HTTP_STATUS" ""
+  return 0
+}
+
+# Classify a captured HTTP status into a terminal marker (echo + return non-zero
+# to signal the caller to stop), or return 0 to continue. 401 is BLOCKED (retry
+# won't help — PRD §9.7); 5xx is API_OFFLINE (retry); other non-2xx is BLOCKED.
+oh_check_status() {
+  local what="$1"
+  if [[ "$OH_HTTP_STATUS" == "401" ]]; then echo "RALPH_BLOCKED: jwt expired"; return 1; fi
+  if [[ "$OH_HTTP_STATUS" =~ ^2 ]]; then return 0; fi
+  if [[ "$OH_HTTP_STATUS" =~ ^5 ]]; then echo "RALPH_API_OFFLINE: $what HTTP $OH_HTTP_STATUS"; return 1; fi
+  echo "RALPH_BLOCKED: $what HTTP $OH_HTTP_STATUS"
+  return 1
+}
+
+# -------- Create a fresh conversation; persist id into config + state --------
+oh_create_conversation() {
+  local base="$1" repo="$2" branch="$3" prof="$4" sys="$5" prompt="$6" ws="$7" cfg="$8" state="$9"
+  local payload id tmp
+  payload="$(jq -n \
+    --arg repo "$repo" --arg branch "$branch" --arg model "$prof" \
+    --arg sys "$sys" --arg title "Ralph loop: $(basename "$ws")" --arg text "$prompt" \
+    '{
+       selected_repository:   (if $repo   == "" then null else $repo   end),
+       selected_branch:       (if $branch == "" then null else $branch end),
+       git_provider:          "github",
+       llm_model:             (if $model  == "" then null else $model  end),
+       system_message_suffix: (if $sys    == "" then null else $sys    end),
+       title: $title,
+       initial_message: { role: "user", content: [{type:"text", text:$text}] },
+       trigger: "user"
+     }')"
+  if ! oh_curl POST "$base/api/v1/app-conversations" "$payload"; then
+    echo "RALPH_API_OFFLINE: create-conversation curl failed"; return 1
+  fi
+  oh_check_status "create-conversation" || return 1
+  id="$(printf '%s' "$OH_BODY" | jq -r '.id // .conversation_id // empty' 2>/dev/null)"
+  if [[ -z "$id" || "$id" == "null" ]]; then
+    echo "RALPH_BLOCKED: no conversation_id in create response"; return 1
+  fi
+  OH_CONV_ID="$id"
+  tmp="$(mktemp)"; jq --arg id "$id" '.runner.openhands.conversation_id = $id' "$cfg" >"$tmp" && mv "$tmp" "$cfg"
+  if [[ -f "$state" ]]; then
+    tmp="$(mktemp)"; jq --arg id "$id" '.runner_conversation_id = $id' "$state" >"$tmp" && mv "$tmp" "$state"
+  fi
+  log "created conversation $id"
+  return 0
+}
+
+# -------- Resume an existing conversation with a user-turn --------
+oh_send_message() {
+  local base="$1" conv_id="$2" prompt="$3"
+  local payload
+  payload="$(jq -n --arg text "$prompt" '{ role:"user", content:[{type:"text",text:$text}], run:true }')"
+  if ! oh_curl POST "$base/api/v1/app-conversations/$conv_id/send-message" "$payload"; then
+    echo "RALPH_API_OFFLINE: send-message curl failed"; return 1
+  fi
+  oh_check_status "send-message" || return 1
+  log "resumed conversation $conv_id"
+  return 0
+}
+
+# -------- Poll the event stream until a marker / error / timeout --------
+oh_poll_loop() {
+  local base="$1" conv_id="$2" poll="$3" idle_timeout="$4" total_timeout="$5"
+  local start_ts idle_at now events count new_text maxts marker assistant_buf=""
+  start_ts="$(date +%s)"; idle_at="$start_ts"
+  local last_iso; last_iso="$(oh_now_iso)"
+  while :; do
+    now="$(date +%s)"
+    if (( now - start_ts > total_timeout )); then echo "RALPH_BLOCKED: total timeout"; return 0; fi
+    if (( now - idle_at  > idle_timeout  )); then echo "RALPH_BLOCKED: idle timeout";  return 0; fi
+
+    if ! oh_curl GET "$base/api/v1/conversation/$conv_id/events/search?sort_order=TIMESTAMP&limit=100&timestamp__gte=$last_iso" ""; then
+      echo "RALPH_API_OFFLINE: events poll curl failed"; return 0
+    fi
+    if ! oh_check_status "events-poll"; then return 0; fi
+
+    events="$OH_BODY"
+    count="$(printf '%s' "$events" | jq '(.events // []) | length' 2>/dev/null || echo 0)"
+    [[ "$count" =~ ^[0-9]+$ ]] || count=0
+
+    if (( count > 0 )); then
+      idle_at="$(date +%s)"
+
+      # Sandbox / agent error events classify as transient → API offline.
+      if printf '%s' "$events" | jq -e '.events[] | select(.event_type=="sandbox" and .status=="error")' >/dev/null 2>&1; then
+        echo "RALPH_API_OFFLINE: sandbox=error"; return 0
+      fi
+      if printf '%s' "$events" | jq -e '.events[] | select(.event_type=="agent_state" and .state=="error")' >/dev/null 2>&1; then
+        echo "RALPH_API_OFFLINE: agent_state=error"; return 0
+      fi
+
+      # Stream assistant text bodies to stdout (driver captures for marker grep).
+      new_text="$(printf '%s' "$events" | jq -r '.events[] | select(.event_type=="message" and .role=="assistant") | .content[]? | select(.type=="text") | .text' 2>/dev/null)"
+      if [[ -n "$new_text" ]]; then
+        printf '%s\n' "$new_text"
+        assistant_buf="${assistant_buf}${new_text}"$'\n'
+      fi
+
+      # Advance the cursor to the server's max timestamp (server is authoritative).
+      maxts="$(printf '%s' "$events" | jq -r '[.events[].timestamp // empty] | max // empty' 2>/dev/null)"
+      [[ -n "$maxts" && "$maxts" != "null" ]] && last_iso="$maxts"
+
+      if marker="$(oh_detect_marker "$assistant_buf")"; then
+        echo "$marker"; return 0
+      fi
+    fi
+    sleep "$poll"
+  done
+}
+
+# -------- main --------
+oh_main() {
+  local PROMPT_FILE="" WORKSPACE="" CONFIG="" IDLE_TIMEOUT=300 TOTAL_TIMEOUT=1800
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --prompt-file)      PROMPT_FILE="$2"; shift 2 ;;
+      --workspace)        WORKSPACE="$2"; shift 2 ;;
+      --idle-timeout-sec) IDLE_TIMEOUT="$2"; shift 2 ;;
+      --total-timeout-sec) TOTAL_TIMEOUT="$2"; shift 2 ;;
+      --config)           CONFIG="$2"; shift 2 ;;
+      --verbose)          OH_VERBOSE=1; shift ;;
+      -h|--help)          sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; return 0 ;;
+      *) err "unknown flag: $1"; return 2 ;;
+    esac
+  done
+
+  [[ -n "$PROMPT_FILE" ]] || { err "--prompt-file is required"; return 2; }
+  [[ -f "$PROMPT_FILE" ]] || { err "prompt file not found: $PROMPT_FILE"; return 2; }
+  [[ -n "$WORKSPACE" ]]   || { err "--workspace is required"; return 2; }
+  [[ -d "$WORKSPACE" ]]   || { err "workspace dir not found: $WORKSPACE"; return 2; }
+  [[ -n "$CONFIG" ]]      || CONFIG="$WORKSPACE/.ralph/config.json"
+  [[ -f "$CONFIG" ]]      || { err "config not found: $CONFIG"; return 2; }
+  command -v jq >/dev/null || { err "jq required for openhands-conversation runner"; return 2; }
+
+  local base prof repo branch conv_id poll jwt_env sys_suffix state_file
+  base="$(jq -r '.runner.openhands.base_url // empty' "$CONFIG")"
+  prof="$(jq -r '.runner.openhands.profile_name // empty' "$CONFIG")"
+  repo="$(jq -r '.runner.openhands.selected_repository // empty' "$CONFIG")"
+  branch="$(jq -r '.runner.openhands.selected_branch // empty' "$CONFIG")"
+  conv_id="$(jq -r '.runner.openhands.conversation_id // empty' "$CONFIG")"
+  poll="$(jq -r '.runner.openhands.poll_interval_sec // 2' "$CONFIG")"
+  jwt_env="$(jq -r '.runner.openhands.jwt_env // "RALPH_OH_JWT"' "$CONFIG")"
+  sys_suffix="$(jq -r '.runner.openhands.system_message_suffix // empty' "$CONFIG")"
+  state_file="$WORKSPACE/.ralph/state.json"
+  [[ "$poll" =~ ^[0-9]+$ ]] || poll=2
+
+  # Resolve the JWT via the configured env var name (bash-3.2-safe indirection).
+  if [[ ! "$jwt_env" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    echo "RALPH_BLOCKED: invalid jwt_env name in config"; return 0
+  fi
+  eval "OH_JWT=\${$jwt_env:-}"
+  if [[ -z "$OH_JWT" ]]; then
+    echo "RALPH_BLOCKED: $jwt_env not set"; return 0
+  fi
+  [[ -n "$base" ]] || { echo "RALPH_BLOCKED: runner.openhands.base_url not set"; return 0; }
+
+  local prompt full_suffix
+  prompt="$(cat "$PROMPT_FILE")"
+  full_suffix="$(oh_build_system_suffix "$sys_suffix")"
+
+  if [[ -z "$conv_id" || "$conv_id" == "null" ]]; then
+    oh_create_conversation "$base" "$repo" "$branch" "$prof" "$full_suffix" "$prompt" "$WORKSPACE" "$CONFIG" "$state_file" || return 0
+    conv_id="$OH_CONV_ID"
+  else
+    oh_send_message "$base" "$conv_id" "$prompt" || return 0
+  fi
+
+  oh_poll_loop "$base" "$conv_id" "$poll" "$IDLE_TIMEOUT" "$TOTAL_TIMEOUT"
+  return 0
+}
+
+# Run unless sourced as a library for unit testing.
+if [[ "${RALPH_OH_RUNNER_LIB:-0}" != "1" ]]; then
+  oh_main "$@"
+  exit $?
+fi
