@@ -25,6 +25,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/server/server_config.dart';
+import '../mcp_community_service.dart';
 import '../widgets/yaml_form_builder.dart';
 import '../widgets/yaml_preview.dart';
 
@@ -52,6 +54,11 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
   /// (see `pockethands/mcp-catalog/SCHEMA.md`).
   String _category = 'C';
 
+  /// True while a `create(...)` POST is in flight (T-MP-13). Disables the
+  /// Submit button and swaps its label for a spinner so the user can't
+  /// double-submit.
+  bool _isSubmitting = false;
+
   @override
   void initState() {
     super.initState();
@@ -69,11 +76,11 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
   /// The four text-entry controllers, in form order. Used to attach the
   /// live-preview listener and to dispose them together.
   List<TextEditingController> get _textControllers => [
-        _nameController,
-        _descriptionController,
-        _imageController,
-        _portController,
-      ];
+    _nameController,
+    _descriptionController,
+    _imageController,
+    _portController,
+  ];
 
   /// Rebuilds so the YAML preview reflects the latest field values.
   void _onFieldChanged() {
@@ -167,6 +174,42 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
     return null;
   }
 
+  // ---- Submit wiring (T-MP-13) ---------------------------------------------
+
+  /// True when every field currently passes its validator. Drives the Submit
+  /// button's enabled state without forcing inline errors to appear: the
+  /// validators are pure functions of the field text, so we probe them
+  /// directly. Re-evaluated on every build — the controller listeners (live
+  /// preview) and the dropdown's `onChanged` already `setState` on each edit.
+  bool get _isFormValid =>
+      _validateName(_nameController.text) == null &&
+      _validateDescription(_descriptionController.text) == null &&
+      _validateImage(_imageController.text) == null &&
+      _validatePort(_portController.text) == null;
+
+  /// Submit handler (T-MP-13). Re-validates (surfacing inline errors if the
+  /// button was somehow pressed while invalid), flips the in-flight flag so
+  /// the button disables + shows a spinner, then POSTs the YAML body via
+  /// `mcpCommunityServiceProvider.create(...)`. Result handling — error
+  /// SnackBars per status code (T-MP-14) and success-clear + "View" SnackBar
+  /// (T-MP-15) — is wired in later tasks; this task only proves the button
+  /// calls `create(...)` and manages the in-flight state.
+  Future<void> _submit() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    setState(() => _isSubmitting = true);
+    final service = ref.read(mcpCommunityServiceProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final yamlBody = _builder.build(_formData);
+    try {
+      await service.create(baseUrl: baseUrl, yamlBody: yamlBody);
+      // TODO(T-MP-14/T-MP-15): branch on the CreateSubmissionResult to show
+      // error SnackBars / clear the form + success SnackBar with a "View"
+      // action.
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
   /// Help text shown for each isolation category (PRD §5 T-MP-11). Surfaced
   /// in the dropdown menu items and as `helperText` under the field.
   static const Map<String, String> _categoryHelp = {
@@ -185,10 +228,7 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text(
-            'Submit a community MCP',
-            style: theme.textTheme.titleMedium,
-          ),
+          Text('Submit a community MCP', style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
           Text(
             'Describe the MCP you want to add. A preview of the YAML body the '
@@ -263,12 +303,30 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
             },
           ),
           const SizedBox(height: 16),
-          Text(
-            'YAML preview',
-            style: theme.textTheme.titleSmall,
-          ),
+          Text('YAML preview', style: theme.textTheme.titleSmall),
           const SizedBox(height: 8),
           YamlPreview(yaml: _builder.build(_formData)),
+          const SizedBox(height: 16),
+          // Submit button (T-MP-13): the last item in the scrollable form,
+          // wrapped in SafeArea so it clears the bottom inset (and sits above
+          // the keyboard once the user scrolls to it). Disabled while the form
+          // is invalid OR a create() request is in flight.
+          SafeArea(
+            top: false,
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: (_isFormValid && !_isSubmitting) ? _submit : null,
+                child: _isSubmitting
+                    ? const SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Submit'),
+              ),
+            ),
+          ),
         ],
       ),
     );

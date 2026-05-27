@@ -196,3 +196,13 @@
 - Files changed: pockethands/lib/features/settings/mcp_community/screens/submit_new_screen.dart, pockethands/test/features/settings/mcp_community/screens/submit_new_live_preview_test.dart (new)
 - Commit: (this iter)
 - Notes: Added initState() attaching a `_onFieldChanged` (mounted-guarded setState) listener to the 4 text controllers (name/desc/image/port) so each keystroke rebuilds the preview — the build() already called YamlPreview(yaml: _builder.build(_formData)); only the dropdown previously triggered setState. Listeners released via existing controller dispose(). New widget test proves preview tracks the typed name + derived resource template. No state-mgmt refactor (PRD fence), no new deps.
+
+### iter-019 @ 2026-05-27 23:18
+- Task picked: T-MP-13 — Add Submit button (SafeArea-wrapped), disabled while invalid/in-flight; on press call mcpCommunityServiceProvider.create(...)
+- Result: success
+- Tests: pass (configured no-op echo exit 0; ran flutter test on submit_new_screen_test.dart + submit_new_live_preview_test.dart → 3/3 pass)
+- Lint: pass (configured no-op echo exit 0; flutter analyze on touched file → No issues found)
+- Sentinel: pass (runId dbblv155ys166atbdnir29ix, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp_community/screens/submit_new_screen.dart
+- Commit: (this iter)
+- Notes: Added `_isSubmitting` flag + `_isFormValid` getter (probes the 4 pure validators against controller text, no inline-error side effects) + `_submit()` (re-validates via _formKey, sets in-flight, reads mcpCommunityServiceProvider + serverConfigProvider.baseUrl, awaits service.create(baseUrl, yamlBody)). Result handling left for T-MP-14 (error SnackBars) / T-MP-15 (success-clear) per scope, marked with TODO. Button = SafeArea-wrapped full-width FilledButton appended as LAST ListView child; onPressed = (_isFormValid && !_isSubmitting) ? _submit : null, spinner label while in-flight. NOTE: first tried pinning via Column+Expanded but it shrank the lazy ListView viewport and pushed YamlPreview out of build range → broke iter-018's live-preview test; reverted to last-child-in-scroll-view (preview layout unchanged, PRD "at the bottom / SafeArea" still satisfied).
