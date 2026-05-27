@@ -258,3 +258,13 @@
 - Files changed: .ralph/tracker.md (X1 [x] flip), .ralph/guardrails.md (sentinel-real-diff lesson), .ralph/journal.md, docs/test-reports/2026-05-27-nav-overhaul-closing-review.md (new deliverable).
 - Commit: ralph(iter-023) — see git log
 - Notes: Did NOT whole-tree stash (step 6) — stashing would clobber the parallel claude-cursor session's uncommitted work and revert the legitimate stranded NAV deliverables. Followed established iter-021/022/023 practice instead: staged ONLY the 4 NAV-whitelisted files and EXCLUDED the two foreign files (.ralph/queue.json SENTINEL_MULTI_TENANT queue entry; docs/POCKETHANDS_SENTINEL_MULTI_TENANT.md — both claude-cursor, different PRD), leaving them untouched in the worktree. T-NV-X2 (DoD §6 verification doc) next; human-side T-NV-T1 emulator smoke remains deferred (OAuth gate).
+
+### iter-024 @ 2026-05-27 20:37 UTC
+- Task picked: T-NV-X2. Verify DoD items 1–8 from PRD §6 one-by-one; write `docs/POCKETHANDS_NAV_OVERHAUL_DONE.md` citing commit hashes. (Skipped-forward past blocked T-NV-T1 — GitHub-OAuth onboarding gate, human-only/out-of-scope, per task-skip policy.)
+- Result: success
+- Tests: pass (`flutter test test/features/settings/settings_hub/ --timeout=30s` 14/14 — 6 goldens + 8 widget incl. back-button push/pop)
+- Lint: pass (`flutter analyze lib/features/onboarding/onboarding_screen.dart` — No issues found!)
+- Sentinel: pass (runId sa5vtw4626cth0ttn4p2z7qk, mode thorough, verdict pass, confidence 1.0, 0 findings)
+- Files changed: docs/POCKETHANDS_NAV_OVERHAUL_DONE.md (new), pockethands/lib/features/onboarding/onboarding_screen.dart (AC-12 exempt comment, 0 logic), .ralph/tracker.md (X2 flip), .ralph/journal.md
+- Commit: ralph(iter-024) — see git log
+- Notes: DoD verification matrix — each §6 item 1–8 verified w/ real commit hashes (git log e024677^..HEAD); AC-17 emulator smoke = DEFERRED (PRD-optional). AC-12 gap (missing exemption comment in onboarding, rewritten by parallel §7.8 PRD) fixed with a whitelisted comment-only edit. PRD functionally complete 29/30; only T-NV-T1 (emulator smoke) left, deferred behind human-side OAuth gate. Foreign .ralph/queue.json (parallel loop) left untouched + excluded from commit.

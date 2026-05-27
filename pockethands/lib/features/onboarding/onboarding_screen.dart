@@ -69,6 +69,16 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     // Keep the PageView in lock-step with the controller state.
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncPage(state.currentStep));
 
+    // NAV_OVERHAUL AC-12 — back-button EXEMPTION (intentional).
+    // This Scaffold has NO AppBar and therefore NO back arrow by design:
+    // onboarding is the first-run AUTH LANDING (the router redirect in
+    // `app.dart` sends unauthenticated users here as the stack root via
+    // `goNamed`, NOT a `push`). There is no "previous screen" to pop to —
+    // the per-step "Next" gates + disabled swipe physics are the only
+    // forward path, and step 1 is GitHub OAuth. So the universal
+    // "every pushed screen needs a back arrow" rule (AC-1) does not apply
+    // here; this is the documented exception per PRD §3 AC-12. Do NOT add
+    // an AppBar/BackButton to "fix" the missing back arrow.
     return Scaffold(
       body: SafeArea(
         child: Column(
