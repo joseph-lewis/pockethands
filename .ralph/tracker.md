@@ -9,7 +9,7 @@
 <!-- TASKS_START -->
 
 ### Phase 1 — Catalog UI privacy
-- [ ] T-MP-1 — Rewrite `pockethands/mcp-catalog/dbmcp.yml` `description:` to `"SQL Server bridge — connect your own SQL Server databases."`; remove MVR/Hub2One/MVRAssist references.
+- [x] T-MP-1 — Rewrite `pockethands/mcp-catalog/dbmcp.yml` `description:` to `"SQL Server bridge — connect your own SQL Server databases."`; remove MVR/Hub2One/MVRAssist references.
 - [ ] T-MP-2 — Audit every other catalog YAML + `builds/**/Dockerfile` for `alerc8|MVR|Hub2One|MVRAssist|joseph-lewis|BIGSMS`; replace with generic equivalents.
 - [ ] T-MP-3 — Add regression test `tests/mcp_catalog/test_no_private_names.py` that fails if any catalog YAML `description:` contains a deny-list substring.
 - [ ] T-MP-4 — Add `_strip_admin_fields(entry, *, is_admin)` + pure `_status_label(raw_status, disabled)` to `.pockethands-patches/.../mcp_catalog/router.py`; unit-test the docker-string cases.
