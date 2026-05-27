@@ -36,3 +36,13 @@
 - Files changed: .pockethands-patches/v0/tests/auth_aliases/__init__.py, .pockethands-patches/v0/tests/auth_aliases/conftest.py
 - Commit: (this iter)
 - Notes: Pure test scaffolding, no production edits. fake_users_root seeds tmp ~/.openhands/users/{github:42229769,gitlab:7891011}/ (chats/,llm_profiles/,rules/,settings.json) per recon shape; sets HOME+OPENHANDS_USERS_DIR+OPENHANDS_JWT_SECRET. Also added fake_openhands_home, identity_aliases_path, jwt_secret + canonical github/gitlab JWT fixtures (PRD §2.2 claim shape), and GitLab+GitHub httpx MockTransport mocks on a shared _MockOAuthHTTP base. Verified fixtures via throwaway smoke test then removed it. Test secret is an obvious non-secret placeholder.
+
+### iter-003 @ 2026-05-28 09:55
+- Task picked: T-LE-S2. Add stub identity_aliases.py (public API surface + AliasRow dataclass, NotImplementedError bodies)
+- Result: success
+- Tests: pass (no test cmd configured — exit 0; import smoke-check: all 5 store methods + module resolve_canonical raise NotImplementedError; AliasRow frozen)
+- Lint: pass (no lint cmd configured — exit 0)
+- Sentinel: pass (runId krsvvgrofzj6dnpx7xzow2aa, verdict=pass, 0 findings)
+- Files changed: .pockethands-patches/v0/openhands/server/auth/identity_aliases.py
+- Commit: (this iter)
+- Notes: Stub-only. AliasRow = frozen dataclass(provider_id, canonical, linked_at, linked_via_jwt_iat) per §2.4 wire shape. All 5 ops (lookup/resolve_canonical/link/unlink/all_for_canonical) on IdentityAliasStore class (per T-LE-S3 "all five public methods") PLUS module-level resolve_canonical convenience (per T-LE-S2 flat listing + T-LE-S7 lazy-singleton). Constructor takes path: Path (T-LE-S3 req) and stores self.path. No fcntl/json logic yet, no callers wired. Docstrings encode invariants: no self-alias, hard-error-on-corruption (no silent fallthrough), internal-only lookup.
