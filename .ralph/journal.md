@@ -275,3 +275,13 @@
 - Files changed: docs/follow_ups.md
 - Commit: 7f691e0
 - Notes: Dry-run only per PRD (real ~900MB build deferred to Joseph/WSL). `docker build --check` → "Check complete, no warnings found" exit 0; dart:stable-sdk metadata resolves; all 3 COPY sources present. pub.dev marionette_mcp latest=0.5.0 == pin in pubspec.yaml + pubspec.lock → NO drift, no version bump owed. Recorded the verification as a follow_ups.md note (no remediation task filed since clean). Dockerfile comment line 8 "^0.5.0" refers to the HOST project's dev_dependency, not this container's exact 0.5.0 pin — not a discrepancy, left untouched.
+
+### iter-027 @ 2026-05-28 00:06
+- Task picked: T-MP-21 — Write `docs/MARIONETTE_DEPLOY_RUNBOOK.md` (≤80 lines, 7 sections)
+- Result: success
+- Tests: pass (no-op echo, exit 0)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId fwrgnriroa1kkz24zczjsf3g, verdict pass, 0 findings)
+- Files changed: docs/MARIONETTE_DEPLOY_RUNBOOK.md
+- Commit: (this iter)
+- Notes: New runbook, 79 lines (≤80 cap), all 7 sections present. Cross-referenced real shipped artifacts (windows_bridge/README.md, main.py, setup_emulator_host.ps1, marionette.yml) for accurate commands. PRD T-MP-21 text had internal inconsistencies — it said bridge port 6100 / env WINDOWS_BRIDGE_PORT and system image google_apis_playstore, but every artifact agrees bridge=8765, image=google_apis (not _playstore), and 6100-6199 is the per-user emulator ADB console range (not the bridge port). PRD §6.3 says copy exact cmds from setup_emulator_host.ps1, so used real values + added a one-line port-map note. Proceeded on reasonable default (reversible doc, step 12) — no question raised. Deploy itself is DEFERRED to Joseph per standing E2E policy.
