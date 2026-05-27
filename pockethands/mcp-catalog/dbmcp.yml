@@ -12,12 +12,25 @@ healthcheck:
   timeout: 3s
   retries: 3
 isolation:
-  category: B
+  # Promoted B → C (2026-05-27, per Joseph's full-isolation directive).
+  #
+  # Was: one container per user per project (Joseph could have 3 different
+  # DBMCPs running for 3 different SQL Server connection strings). DBMCP
+  # itself supports multiple targets via the comma-separated `DBMCP_TARGETS`
+  # env var, so one container per user can serve N target DBs simultaneously.
+  # Simpler topology, one less axis to reason about, lower container count
+  # for power users.
+  #
+  # Per-user .env at `${secrets_root}/${user_safe_id}/dbmcp.env` (0600,
+  # parent dir 0700) holds the user's DBMCP_TARGETS — the per-user category-C
+  # action module writes it on opt-in and threads it as env_passthrough.
+  category: C
   per_user_resource:
-    type: container_per_user_per_project
-    template: "oh-mcp-dbmcp-${user_safe_id}-${project_safe_id}"
+    type: container_per_user
+    template: "oh-mcp-dbmcp-${user_safe_id}"
   port_allocation:
-    range: [5000, 5999]
+    range: [5000, 5099]
     persistence: "file:/data/openhands/mcp-ports.json"
   cleanup_on_optout:
-    strategy: hard_delete_immediate
+    strategy: container_hard_then_secrets_archive
+    archive_days: 7
