@@ -46,3 +46,13 @@
 - Files changed: pockethands/test/features/settings/settings_hub/settings_hub_screen_test.dart (new), .ralph/tracker.md (F3 flip), .ralph/journal.md
 - Commit: ralph(iter-003) — see git log
 - Notes: First iter to write new Dart in this PRD. SettingsHubScreen build() only reads Theme.of(context) and tiles' context.pushNamed fires only on tap → bare ProviderScope+MaterialApp harness suffices (no GoRouter/provider overrides). 3 cases cover render, root=no-back, pushed=back-button-appears+pops (BackButton defaults to Navigator.maybePop, satisfies AC-14). Placed under test/features/settings/settings_hub/ to mirror source tree + existing test/features/settings/ convention.
+
+### iter-004 @ 2026-05-27 18:15 UTC
+- Task picked: T-NV-M1. Audit every `context.goNamed` and `context.go(` call site under `lib/features/`. List them in `docs/test-reports/2026-05-27-nav-call-sites.md`. Decide keep-go vs change-to-push per site.
+- Result: success
+- Tests: pass (`flutter test test/features/settings/settings_hub/settings_hub_screen_test.dart --timeout=30s` 3/3, after `flutter clean` cleared a stale .dart_tool kernel; no Dart changed this iter so full suite skipped per hazard rules)
+- Lint: pass (`flutter analyze` — 0 errors; 4 pre-existing warnings/info on UNtouched test files; 0 new on touched files; touched file is markdown)
+- Sentinel: pass (runId oipuxali7ngrf2do26qjewe4, verdict pass, 0 findings)
+- Files changed: docs/test-reports/2026-05-27-nav-call-sites.md (new), .ralph/tracker.md (M1 flip + note), .ralph/journal.md
+- Commit: ralph(iter-004) — see git log
+- Notes: Audit-only task; no Dart touched. Doc tabulates 5 go/goNamed sites under lib/features (+2 outside for DoD §6): only server_settings_screen.dart:110 (Linked Providers tile) is a settings drill-down AND in §5 whitelist → T-NV-M2 converts that ONE site; project_list_screen.dart:282 should be push but is out-of-whitelist → FOLLOW-UP; 3 share_intake sites legitimately KEEP go (entry-flow replace-stack); app.dart:487 + push_notification_service:413 KEEP go. TWO build hazards observed: (1) first `flutter test` reported a spurious "Method not found: _looksLikeAuthHtml/_previewBody" in linked_providers_service.dart — caught the file mid-write; `flutter clean`+pub get+re-test → 3/3 green; methods demonstrably exist (lines 301/322) & analyze was clean. (2) RECURRING foreign concurrent out-of-scope edit: linked_providers_service.dart (adds auth-HTML detection) appeared in the worktree mid-iter — NOT mine, NOT on NAV whitelist, a *_service.dart edit forbidden by PRD §2. Deliberately EXCLUDED from this commit and left untouched for its owner (same handling as iter-001's llm_profiles_screen.dart). Next iter will see a dirty tree and stash it per step 6 — recoverable.
