@@ -1,251 +1,333 @@
-# POCKETHANDS — Remove Community Catalog, add Recommended-list quick-install + first-class "My MCPs"
+# POCKETHANDS — LLM Profiles overhaul (BYOK + Anthropic Console OAuth + model auto-discovery)
 
-> **Status**: drafted 2026-05-27 by Claude/Cursor at the user's request.
+> **Status**: drafted 2026-05-27 by Claude/Cursor after live recon + web research.
 > **Predecessor PRDs**:
->   - `POCKETHANDS_NAV_OVERHAUL.md` (active on Ralph — Settings hub + back-button audit + orphaned-route wire-up)
->   - `POCKETHANDS_MCP_PRIVACY_AND_ISOLATION.md` (queued — privacy scrub of catalog UI + per-user reconciler wiring)
->   - `POCKETHANDS_FIRST_RUN_AND_DISCOVERY.md` (queued — boot-time JWT validation + Home empty-state CTA)
+>   - `POCKETHANDS_NAV_OVERHAUL.md` (active on Ralph) — moves the LLM Profiles entry point into the Settings hub. **HARD dependency** — this PRD edits `app.dart` route registrations and the LLM Profiles screen heavily; merging while NAV_OVERHAUL is active = conflict-tar pit.
+>   - `POCKETHANDS_MCP_PRIVACY_AND_ISOLATION.md` (queued) — orthogonal; no touch points.
+>   - `POCKETHANDS_FIRST_RUN_AND_DISCOVERY.md` (queued) — overlaps in onboarding: PRD §6 mentions the `DefaultModelStep` is currently a no-op card; this PRD optionally expands that step (see Phase G below). Coordinate ordering: this PRD should run AFTER FIRST_RUN_AND_DISCOVERY lands its boot-time JWT validation so we're not edit-warring over `auth_controller.dart`.
+>   - `POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md` (queued) — touches `app.dart` route registrations. Sequence after this PRD so the dust settles on LLM routes first; conflicts are mechanical.
 >
-> **This PRD must run AFTER `POCKETHANDS_MCP_PRIVACY_AND_ISOLATION.md` completes** because:
->   1. It depends on Phase 4 of that PRD (per-user reconciler wiring behind `OH_PER_USER_RECONCILER_ENABLED`) to be live — otherwise "Recommended → opt-in" still creates SHARED containers, which is the original problem we're trying to fix.
->   2. It explicitly DELETES the work area Phase 2 of that PRD operates on (the Community Catalog Submit New form). To avoid churn, Phase 2 of the isolation PRD is being deprecated in-place (see §0.2 below).
->
-> **Scope**: three interlocking changes that together replace the multi-tenant Community Catalog with per-user-isolated MCP management:
->
->   1. **REMOVE** the entire `Community Catalog` surface — UI screens, server routes, SQLite storage, validator, and approve/reject workflow. Once every user has their OWN docker session (per Phase 4 of the isolation PRD), there's no shared catalog for the public to submit to — they curate their OWN per-user MCP list.
->   2. **PROMOTE** `McpGlobalScreen` (`/settings/mcp`) into a first-class "**My MCP servers**" surface — re-labeled, lifted to the top of the Settings hub, with a fresh empty-state CTA and a "Test connection" affordance so users have full confidence adding their own MCPs.
->   3. **ADD a Recommended list** — a curated, version-controlled set of MCP server presets the user can tap to install into their per-user list with one tap. Implementation reuses the isolation PRD's already-built `GlobalMcpsScreen` + `kGlobalMcpCatalog` + `POST /api/users/me/mcp_opt_ins/{name}` plumbing (which is currently dark — built but not wired into `app.dart`). Wiring it in is small.
+> **Scope**: revamp the LLM Profiles experience around three user-direction asks:
+>   1. **First-class BYOK** — explicit, well-supported flows for Anthropic / Google Gemini / OpenAI / OpenAI-compatible (OpenRouter, Groq, DeepSeek, local LM Studio / Ollama). Today everything funnels through one generic `{name, model, base_url, api_key}` triple with no per-provider hinting; this PRD adds provider templates and provider-aware copy.
+>   2. **Anthropic Console OAuth** — a "Sign in with Anthropic" button that uses Anthropic's Console OAuth + PKCE flow (`https://platform.claude.com/oauth/authorize`, scope `org:create_api_key`) to programmatically mint a temporary API key on the user's Console account. **NOT the Claude subscription OAuth** — that's banned by Anthropic's ToS as of Feb 2026 and gets a 403 server-side already. Console OAuth is the legitimate equivalent UX.
+>   3. **Auto-detect models** — when the user enters a Base URL + API Key (or completes Console OAuth), the app probes the provider's models endpoint (OpenAI-compatible: `GET <baseUrl>/v1/models`; Anthropic native: `GET https://api.anthropic.com/v1/models`; Google: `GET https://generativelanguage.googleapis.com/v1beta/models`), parses the list, and lets the user multi-select from it. Each selected model creates a profile. Manual "Model ID" text field is preserved as a graceful fallback when discovery fails.
 >
 > **NOT in scope**:
->   - Multi-tenant marketplace, sharing MCPs between users, public MCP discovery — explicitly out. Each user curates their own.
->   - Server-side endpoints for the Recommended list — none needed; reuses isolation PRD machinery.
->   - Migration of EXISTING community submissions — there are zero in production (Submit New has never worked). We do not need to drain a queue.
->   - The `McpCatalogScreen` (`/settings/mcp-catalog`) admin "fleet status" view — that stays, with renaming + admin-only gating handled in this PRD (it's currently visible to all users which leaks operational state).
+>   - **Claude.ai subscription OAuth** — explicitly banned (see §0.1). Any attempt would also 403 server-side.
+>   - **Real-time chat with a profile-switcher mid-conversation** — already exists today (`ModelBadge` bottom sheet); this PRD doesn't touch it.
+>   - **Per-conversation profile assignment at chat-start time** — out of scope. The server still uses `active_profile` as the default; per-conversation override stays the `switch_profile` mid-conversation mechanism.
+>   - **Server-side LiteLLM dispatch changes** — none needed; provider routing is purely model-string-prefix-based in upstream OpenHands, which this PRD preserves.
+>   - **Multi-account-per-provider** (e.g. two Anthropic Console accounts on one PocketHands user) — out of scope. v1 supports one Console OAuth bond per user; second login replaces.
 >
-> **Test plan budget**: ≤10 small commits (≤150 lines each) so Ralph can fit the whole thing in one session without timeout.
+> **Test plan budget**: ≤12 small commits (~150 lines each) so Ralph fits the whole thing in one session.
 
 ---
 
-## §0 — Background & coordination with sibling PRDs
+## §0 — Background & critical context
 
-### §0.1 — Why we're removing the Community Catalog
+### §0.1 — Why we're NOT doing Claude subscription OAuth
 
-The Community Catalog was designed for a single-server, multi-tenant deployment where the maintainer (Joseph) would curate a fleet of MCP containers shared across all users. Submissions went to a SQLite queue → admin approve → YAML written to `pockethands/mcp-catalog/*.yml` → reconciler started a SHARED docker container that every user connected to.
+User's ask included *"add anthropic oauth thirdparty login so we can use the anthropic subscription with our pockethands too"*. Web research surfaced a hard wall:
 
-After the per-user isolation PRD ships (currently queued), EACH user gets their OWN docker session and curates their OWN MCP servers. The "shared catalog of public-submission MCPs" model becomes incoherent:
-  - There's no shared fleet to add to — every user runs their own containers.
-  - Users don't need to wait for an admin to approve their MCP — it's their own sandbox.
-  - The community workflow leaks operational state ("which MCPs are running on the shared server, for how many days") that doesn't make sense per-user.
+- **2026-01-09**: Anthropic deployed server-side enforcement on `api.anthropic.com` that rejects subscription-OAuth tokens from any client whose `User-Agent` / client metadata doesn't match the four official surfaces (Claude.ai web, Claude Desktop, Claude Code CLI, Claude Cowork). Third-party clients started getting `403 Forbidden` with body `{"error": "Subscription OAuth tokens are restricted to official Claude clients."}`.
+- **2026-02-19**: Consumer ToS updated: *"Use of OAuth tokens obtained via Claude Free, Pro, or Max accounts in any other product, tool, or service is not permitted."* The ban was triggered by tools like OpenClaw routing $5k/mo of inference through $200/mo Max subscriptions.
+- **2026-04-04**: Formal enforcement; the policy now states explicitly: *"Developers building products or services that call Claude on behalf of their users must use API key authentication from the Anthropic Console, or route through a supported cloud provider such as AWS Bedrock or Google Vertex AI."*
 
-The Submit New form has never actually worked (per Phase 2 of the isolation PRD: "renders a hardcoded `_placeholder`, body text says 'The form will be wired up in a subsequent iteration.'") — so there is zero production usage to migrate, only the dark scaffolding to delete.
+**Implication for PocketHands**: shipping subscription-OAuth would (a) fail at runtime (403), (b) be a ToS violation exposing PocketHands operators to legal risk, and (c) put end-user Claude accounts at risk of suspension. **We do NOT ship that path.**
 
-### §0.2 — Coordination: Phase 2 of the isolation PRD is deprecated
+**Legitimate alternative we DO ship**: Anthropic *Console* OAuth — same PKCE shape, different endpoints, scope `org:create_api_key`. The user clicks "Sign in with Anthropic", browser opens `https://platform.claude.com/oauth/authorize?...`, user logs into their *Console* account (pay-as-you-go billing, not subscription), PocketHands gets an OAuth token, **immediately exchanges it for a brand-new long-lived API key via `POST /v1/api_keys`**, stores the key (NOT the OAuth token) in the user's profile, and discards the OAuth token. From then on the profile behaves exactly like a paste-your-key flow — there's no ongoing OAuth refresh, just an API key.
 
-`POCKETHANDS_MCP_PRIVACY_AND_ISOLATION.md` includes a 10–14-iter "Phase 2: Submit New MCP form" task block (file §5, T-MP-10 through T-MP-18) that wires the Submit New form into the existing `/api/users/me/mcp-community/submissions` endpoint.
+This gives the user the "sign in with Anthropic" UX they wanted, uses their existing Anthropic identity, and respects the ToS. They still pay per-token like any Console user — but at least they don't have to manually go to console.anthropic.com → API Keys → "Create Key" and copy-paste.
 
-**That entire phase must be DELETED before this PRD runs**, because we're removing the endpoint it targets. This PRD's first commit (T-RC-1) edits `POCKETHANDS_MCP_PRIVACY_AND_ISOLATION.md` to mark Phase 2 as "REMOVED — superseded by POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md" with a brief explanation, in case Ralph picks up the isolation PRD mid-flight. If Ralph already started Phase 2 by the time this PRD runs, Ralph reverts those commits.
+### §0.2 — Why we ARE doing `/v1/models` auto-discovery (with provider-aware fallback)
 
-If the isolation PRD is still active when this PRD is queued (i.e. Ralph hasn't reached Phase 2 yet), the human owner (Joseph) may choose to halt the isolation PRD, swap its queue position with this PRD, and let this one ship first. That's also fine — the only hard ordering constraint is **Phase 4 of the isolation PRD (per-user reconciler) must be live before "Recommended → Install" is exposed to users** (see §1 AC-7 below). The recommended-list UI can be built in parallel but flag-gated until Phase 4 lands.
+Today the Model field is freeform text (`llm_profiles_screen.dart:723-737`). Users have to know the exact LiteLLM-style model id (e.g. `openai/cp/claude-opus-4-7`) — which they typically don't. The /v1/models pattern is industry-standard for OpenAI-compatible providers (Ollama, LM Studio, OpenRouter, vLLM, LocalAI, etc. all expose it) and major providers expose native equivalents.
 
-### §0.3 — Coordination: the catalog YAMLs (`pockethands/mcp-catalog/*.yml`) stay
+**Discovery matrix** (verified via web research 2026-05-27):
 
-The six YAMLs (`sentinel`, `obsidian`, `mempalace`, `dbmcp`, `playwright`, `marionette`) are NOT removed. They remain as:
-  1. The source of truth for the `kGlobalMcpCatalog` constant in `global_mcps_screen.dart` (currently hardcoded — this PRD optionally evolves that to read from the YAMLs server-side, but that's a stretch goal).
-  2. The seed of the "Recommended" list surfaced by the wired-in `GlobalMcpsScreen`.
+| Provider | Endpoint | Auth | Response shape |
+|---|---|---|---|
+| OpenAI | `GET https://api.openai.com/v1/models` | `Authorization: Bearer <key>` | `{ "data": [{"id": "gpt-5", ...}, ...] }` |
+| Anthropic (Console) | `GET https://api.anthropic.com/v1/models` | `x-api-key: <key>`, `anthropic-version: 2023-06-01` | `{ "data": [{"id": "claude-opus-4-7", ...}, ...] }` |
+| Google Gemini | `GET https://generativelanguage.googleapis.com/v1beta/models?key=<key>` | query param | `{ "models": [{"name": "models/gemini-3-pro", ...}, ...] }` |
+| OpenRouter | `GET https://openrouter.ai/api/v1/models` | `Authorization: Bearer <key>` | OpenAI-compatible |
+| Groq | `GET https://api.groq.com/openai/v1/models` | `Authorization: Bearer <key>` | OpenAI-compatible |
+| DeepSeek | `GET https://api.deepseek.com/v1/models` | `Authorization: Bearer <key>` | OpenAI-compatible |
+| LM Studio | `GET http://localhost:1234/v1/models` | none (or stub) | OpenAI-compatible |
+| Ollama | `GET http://localhost:11434/v1/models` | none | OpenAI-compatible |
+| Anything else | unknown | unknown | unknown |
 
-The isolation PRD's Phase 1 (privacy scrub of `dbmcp.yml` description, etc.) still applies — this PRD does NOT touch the YAMLs' contents.
+**Fallback strategy** (user direction 2026-05-27, option A — graceful degradation):
+
+1. App auto-detects the provider from the base URL (string match: `api.anthropic.com` → Anthropic adapter; `generativelanguage.googleapis.com` → Google adapter; `*` → OpenAI-compatible adapter trying `<baseUrl>/v1/models`).
+2. If discovery returns ≥1 model → multi-select UI; each selection creates one profile.
+3. If discovery returns 0 models OR fails (network error, 401, malformed body) → fall back to the existing manual "Model ID" text field with a helpful error explaining what we tried. **User is NEVER blocked.**
+
+### §0.3 — Why we're hiding (not removing) the Name field
+
+User direction 2026-05-27: *"remove the Model name option from the new profile page. Simply Base URL and API Key (Optional) is fine. so remove name too."*
+
+The server-side contract uses `name` as the URL path segment for `POST /api/v1/settings/profiles/{name}` and as the body param for `switch_profile` (`SwitchProfileRequest.profile_name`). The route handlers live in upstream OpenHands, NOT in our overlay (verified via grep across `.pockethands-patches/v0/`). Per `AGENTS.md` rule 1, we don't edit upstream Python on the Mac. So we cannot literally remove the name concept without an upstream-OpenHands patch.
+
+**Compromise that honors the user's intent**: hide the Name field from the create form. Auto-derive from selected model id (already implemented at `llm_profiles_screen.dart:608-613,669-677`). For multi-model selection (one profile per chosen model), the names are auto-derived from each model id individually, with `-2`, `-3` suffixes on collision. In edit mode, the name displays as a non-editable badge (it's the URL key, can't change without a rename endpoint, which PRD §4.1 explicitly defers).
+
+If a future PRD wants to actually remove name from the server, it can add a `POST /settings/profiles` endpoint (no `{name}` path) that auto-generates the identifier server-side. Out of scope for this PRD.
+
+### §0.4 — Why this PRD does NOT change the `kDefaultProfileBaseUrl` cleanup
+
+`kDefaultProfileBaseUrl` (`llm_profiles_screen.dart:45`) is dead code after the 2026-05-27 fix. It's also right in the file we're heavily editing here. Phase A T-LP-1 deletes it as a one-line cleanup commit at the start.
 
 ---
 
 ## §1 — Acceptance criteria
 
-- **AC-1**: After this PRD ships, `/settings/mcp-community` and all four of its sub-routes (`/submit`, `/submissions/:id`, `/admin`, `/admin/:id`) return 404 from the Flutter router and any `pushNamed(McpCommunityScreen.routeName)` call site is a compile error. (The route name constant itself is deleted, so any survivor is caught by `dart analyze`.)
-- **AC-2**: All Community Catalog Flutter code is deleted: `pockethands/lib/features/settings/mcp_community/` directory is gone; no `import 'package:.../mcp_community/...'` survives anywhere in `pockethands/lib/`. The CHANGELOG/README mention is also scrubbed.
-- **AC-3**: All Community Catalog server overlay code is deleted: `.pockethands-patches/v0/openhands/server/mcp_community/` directory is gone, the corresponding `.pockethands-patches/v0/tests/mcp_community/` directory is gone, and `app.py`'s patch removes the `app.include_router(user_router)` + `app.include_router(admin_router)` lines for the community routes. Note: the `app.py` change is a documentation-only TODO in this PRD because the live patching happens on WSL by the human owner per AGENTS.md rule 1 ("Never edit backend Python files on the Mac"). The PRD provides the exact diff for Joseph to apply.
-- **AC-4**: `/settings/mcp` is renamed in user-facing copy to **"My MCP servers"** — the Settings hub tile, the screen's `AppBar.title`, the in-screen empty-state. The route path stays `/settings/mcp` (so any external deep-link / future PRD that hardcodes it survives). The Dart class can stay `McpGlobalScreen` (internal naming).
-- **AC-5**: `My MCP servers` screen has a non-empty-state-only "**Browse recommended**" affordance (a tile or button in the AppBar actions, not just a FAB-adjacent thing — it should be visible even when the user already has 5 MCPs). Tapping it pushes `/settings/mcp/recommended` (new route registered).
-- **AC-6**: `/settings/mcp/recommended` is wired in `app.dart` and points at the existing-but-currently-dark `GlobalMcpsScreen` (`pockethands/lib/features/settings/global_mcps_screen.dart`), with its screen-name constant lifted from `'/settings/global-mcps'` to `'/settings/mcp/recommended'` and `AppBar.title` changed to **"Recommended MCPs"**. The screen's body keeps its existing 6-entry `kGlobalMcpCatalog` and per-row opt-in/out toggles (those already exist).
-- **AC-7**: "Browse Recommended" tile / button is gated behind a CLIENT-SIDE feature flag `kRecommendedMcpsEnabled` (default `false`) that flips to `true` ONLY after `POCKETHANDS_MCP_PRIVACY_AND_ISOLATION.md` Phase 4 has landed and `OH_PER_USER_RECONCILER_ENABLED=1` is verified live on the production WSL host. Until then, the Recommended screen exists in code but is unreachable in the UI, preventing premature exposure of "Install" that would still create shared containers.
-- **AC-8**: `/settings/mcp-catalog` is **kept** but:
-  - Renamed in user-facing copy to **"Server resources (admin)"**.
-  - Tile in Settings hub is conditionally rendered ONLY when `isAdminProbeProvider == true` (the same provider Community Admin Review used).
-  - The `_CommunityTile` (lines 568-584 in `mcp_catalog_screen.dart`) is deleted along with the rest of Community.
-  - Non-admin users tapping the (now-hidden) tile cannot reach it from the UI; the route stays so admin deep-links work.
-- **AC-9**: `GlobalMcpsScreen` (the "Recommended MCPs" screen) gets a small UX pass: empty-state copy "Install MCP server presets curated for PocketHands. Each install runs in your own isolated container — no other user can see it." + one-tap install with a confirmation snackbar.
-- **AC-10**: All tests stay green. New tests cover: (a) `/settings/mcp-community` no longer routes (b) Recommended screen renders the 6 catalog presets (c) tapping "Install" calls `POST /api/users/me/mcp_opt_ins/{name}` (d) `kRecommendedMcpsEnabled=false` hides the "Browse Recommended" tile (e) `kRecommendedMcpsEnabled=true` shows it (f) admin-only catalog tile shows/hides correctly per `isAdminProbeProvider`. `flutter analyze` clean. Sentinel review pass.
+- **AC-1**: The "Create new profile" entry point is replaced by a "**Add LLM provider**" flow with provider-aware templates. The user lands on a provider picker screen with first-class tiles for **Anthropic**, **Google Gemini**, **OpenAI**, **OpenRouter**, and an **"Other (OpenAI-compatible)"** generic option. Each tile has an icon and one-line description.
+- **AC-2**: Tapping any provider tile other than Anthropic opens a streamlined form: **Base URL** (pre-filled with that provider's canonical URL but editable — Anthropic `https://api.anthropic.com`, OpenAI `https://api.openai.com/v1`, Google `https://generativelanguage.googleapis.com`, OpenRouter `https://openrouter.ai/api/v1`, Other = empty) + **API Key** (paste field, obscured, helper text linking to that provider's key-management page).
+- **AC-3**: Tapping the **Anthropic** tile shows TWO sub-options: "**Sign in with Anthropic Console**" (OAuth PKCE → mints API key) and "**Paste API key**" (the regular BYOK path). User picks one.
+- **AC-4**: After credentials are entered (paste or OAuth-completion), tapping **"Connect"** runs model discovery. On success, the screen shows a multi-select list of available models with a checkbox per row. Tapping **"Create profiles"** creates one profile per selected model (POST per profile, atomically). User can also tap a "Switch to manual model entry" link to fall back to a single freeform Model ID input.
+- **AC-5**: When model discovery fails or returns 0 models, the UI surfaces an informative error ("Couldn't fetch models from this endpoint. The provider may not support /v1/models, or your credentials may be wrong. You can still type a model ID manually below.") and AUTOMATICALLY shows the manual Model ID text field. User never gets stuck on an unrecoverable error.
+- **AC-6**: The "**Name**" field is hidden from the create form. Each created profile's name is auto-derived from the model id (`openai/cp/claude-opus-4-7` → `claude-opus-4-7`; collisions resolved with `-2`, `-3` suffixes via pre-flight GET `/settings/profiles`). In edit mode the name is displayed as a non-editable `Chip` widget with a tooltip explaining "Name is auto-managed; create a new profile to change it." The existing slash-rejection validator is dropped because the user can no longer type a slash.
+- **AC-7**: Existing profiles (created before this PRD shipped) continue to render and edit correctly. The list screen (`LlmProfilesListScreen`) is unchanged in behavior; only the create flow is restructured. Edit form keeps the Model field editable (so users can fix a typo'd model id on an old profile) but locks the Name field.
+- **AC-8**: Anthropic Console OAuth flow:
+  - Opens `https://platform.claude.com/oauth/authorize?client_id=<OUR_REGISTERED_CLIENT_ID>&response_type=code&redirect_uri=oh://anthropic-oauth/callback&scope=org%3Acreate_api_key&code_challenge=<S256>&code_challenge_method=S256&state=<random>` inside `flutter_web_auth_2`.
+  - On callback, exchanges code at `https://platform.claude.com/v1/oauth/token` for an OAuth access token (one-shot use — we don't store this).
+  - Immediately calls `POST https://api.anthropic.com/v1/api_keys` with `Authorization: Bearer <oauth_token>` body `{"name": "PocketHands on <device-name>"}` to mint a fresh API key.
+  - Persists the minted key as the profile's `api_key` via the existing `POST /settings/profiles/{name}` flow. Discards the OAuth token.
+  - On any failure (user cancels, exchange fails, key minting fails), the form gracefully falls back to the paste-API-key path with an explanatory snackbar.
+- **AC-9**: The `kRecommendedMcpsEnabled`-style feature flag `kAnthropicConsoleOauthEnabled` (Dart `const bool`, default `false`) gates the "Sign in with Anthropic Console" button. We DO NOT enable it until the human owner registers a real Anthropic Console OAuth client (see §3.5). Until then, the Anthropic tile shows only the "Paste API key" sub-option.
+- **AC-10**: Tests:
+  - Provider picker screen renders all 5 tiles.
+  - Each provider's BYOK form pre-fills the correct base URL.
+  - Model discovery service correctly hits OpenAI / Anthropic / Google endpoints (mocked).
+  - Multi-select creates N profiles via N sequential POSTs.
+  - Discovery-failure path surfaces the manual fallback.
+  - Auto-name derivation produces unique names on collision.
+  - Anthropic OAuth code-exchange is mocked end-to-end (we don't actually hit Anthropic in tests).
+- **AC-11**: `flutter analyze` clean. All existing tests pass. Sentinel review pass.
 
 ---
 
 ## §2 — Tasks (numbered for Ralph's queue/journal)
 
-### Phase A — Deprecate isolation PRD's Phase 2 (1 commit)
+### Phase A — Foundations (2 commits)
 
-**T-RC-1**: Edit `docs/POCKETHANDS_MCP_PRIVACY_AND_ISOLATION.md` §5 (Phase 2: Submit New MCP form) — replace the entire task block (T-MP-10 through T-MP-18, plus the §3.5 / §3.UX subsections that reference Submit New) with a single paragraph: *"REMOVED 2026-05-27 — superseded by POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md. The Submit New form is being deleted, not fixed."* Keep the §4 acceptance criteria entries that referenced Phase 2 (`AC-SUB-1` … `AC-SUB-N`) — delete those too. Update the §0 "Phases" summary to remove Phase 2 from the count and renumber if needed. (1 commit, ≤80 lines diff)
+**T-LP-1**: Cleanup pass on `llm_profiles_screen.dart`:
+  - Delete the `kDefaultProfileBaseUrl` constant (lines 45–46) — verified dead via grep.
+  - Delete any stale comments referencing it.
+  - Run `flutter analyze` clean.
+  - (1 commit, ≤30 lines)
 
-### Phase B — Remove Flutter Community Catalog (3 commits)
-
-**T-RC-2**: Delete the entire `pockethands/lib/features/settings/mcp_community/` directory and all files inside it (controller, service, screen, state, models, sub-screens, widgets). Delete the `pockethands/test/features/settings/mcp_community/` directory and all test files inside it. (1 commit, "rm -r" sized — diff is large by line count but trivially safe; if Ralph estimates the diff exceeds 150 lines, split into 2 commits: (a) delete sub-screen + widget files, (b) delete top-level service/screen/controller/state files. Both commits keep the test directory deletion bundled with the source it tests.)
-
-**T-RC-3**: Remove all Flutter route table references:
-  - `pockethands/lib/app.dart` lines 44-48 (5 imports of mcp_community screens) — delete.
-  - `pockethands/lib/app.dart` lines 234-280 (5 GoRoute entries: `McpCommunityScreen.routeName`, `SubmitNewScreen.routeName`, `SubmissionDetailScreen.routeName`, `AdminReviewScreen.routeName`, `AdminSubmissionDetailScreen.routeName`) — delete.
-  - Grep for any remaining `McpCommunity` / `SubmitNew` / `SubmissionDetail` / `AdminReview` / `AdminSubmissionDetail` strings across `pockethands/lib/` and `pockethands/test/` — delete every survivor (most likely the `_CommunityTile` in catalog screen handled in T-RC-4).
-  - `flutter analyze` MUST be clean after this commit. (1 commit, ≤120 lines)
-
-**T-RC-4**: `pockethands/lib/features/settings/mcp_catalog/mcp_catalog_screen.dart` surgery:
-  - Line 20: remove `import 'package:.../mcp_community/screens/mcp_community_screen.dart';`
-  - Line 207 (or wherever it currently sits): remove `const _CommunityTile()` from the ListView children.
-  - Lines 568-584: delete the `_CommunityTile` class entirely.
-  - Adjacent tests: any test that mounts `McpCatalogScreen` and asserts the "Community Catalog" tile exists must be flipped to assert it does NOT exist. Grep `community` in `pockethands/test/features/settings/mcp_catalog/` and fix every survivor.
-  - (1 commit, ≤80 lines)
-
-### Phase C — Repurpose `McpCatalogScreen` as admin-only (1 commit)
-
-**T-RC-5**: `pockethands/lib/features/settings/mcp_catalog/mcp_catalog_screen.dart`:
-  - `AppBar.title` Text: `'MCP Catalog'` → `'Server resources (admin)'`.
-  - Empty / loading / error copy: replace any user-facing string mentioning "catalog" with "server resources".
-  - Add a single-line subtitle widget above the list explaining: *"Operational view of MCPs running on this OpenHands server. Visible to administrators only."*
-  - `pockethands/lib/features/settings/settings_hub/settings_hub_screen.dart`:
-    - Wrap the `MCP Catalog` tile in a `Consumer` that reads `isAdminProbeProvider`. Render the tile only when `data == true`. Non-admins do NOT see the tile (the route stays — admins can deep-link).
-    - Rename the tile label to "Server resources (admin)" with `Icons.dns_outlined` (or similar — pick something that signals "ops view, not for me").
-  - Tests: assert tile is hidden when `isAdminProbeProvider` returns `false`; visible when `true`. (1 commit, ≤100 lines)
-
-### Phase D — Promote `McpGlobalScreen` to "My MCP servers" (2 commits)
-
-**T-RC-6**: `pockethands/lib/features/settings/mcp/mcp_global_screen.dart`:
-  - `AppBar.title` Text: `'MCP servers'` → `'My MCP servers'`.
-  - Empty state copy: redesign to emphasise per-user privacy. New title: *"No MCP servers yet"*. New subtitle: *"Add a Model Context Protocol server to extend your agent's capabilities. Each MCP runs in your isolated container — no other user can see it."* New primary CTA button (was probably implicit-only): a `FilledButton.icon(Icons.add)` labelled "Add MCP server" wired to the existing `_McpEditorPage` dialog. The existing FAB stays for the non-empty state.
-  - Add a small `IconButton(Icons.star_outline)` to the AppBar `actions:` labelled "Browse recommended" (tooltip). Tapping it pushes `'/settings/mcp/recommended'` — but ONLY when `kRecommendedMcpsEnabled` is `true` (the action is omitted entirely when the flag is off, not just disabled). The flag lives in a new `pockethands/lib/features/settings/mcp/recommended_flag.dart` file: `const bool kRecommendedMcpsEnabled = false;` with a comment explaining when to flip it.
-  - `pockethands/lib/features/settings/settings_hub/settings_hub_screen.dart`:
-    - Rename the `MCP — Global` tile label to **"My MCP servers"**.
-    - Move it to the top of the hub (above `Agent Config Sync`) since it's now the primary MCP entry point.
-    - Update its icon to something user-facing (`Icons.extension_outlined`).
-  - Tests: assert title text + tile label + flag-gated action visibility. (1 commit, ≤120 lines)
-
-**T-RC-7**: Add a stub "Test connection" affordance to `_McpEditorPage` in `mcp_global_screen.dart` (lines 432-645):
-  - Below the env-vars textarea, add a `TextButton.icon(Icons.network_check, label: 'Test connection')` that, on tap:
-    - Validates the form (re-uses existing validator).
-    - Calls a new `McpService.testConnection(server)` method that LOOKS plausible to the user but currently just returns `Future.delayed(const Duration(seconds: 1), () => true)` — i.e. a polite no-op stub.
-    - Shows a `SnackBar('Test connection coming soon — placeholder result: OK')`.
-  - The stub exists to validate the UX shape; the real implementation (spawn the MCP, call `tools/list`) is explicitly deferred as a follow-up PRD because it requires server-side endpoint work that this PRD doesn't have budget for.
-  - Comment in code: `// TODO(prd: pockethands-mcp-test-connection): wire to /api/users/me/mcp/test once server endpoint lands.`
-  - (1 commit, ≤60 lines)
-
-### Phase E — Wire the Recommended screen (1 commit)
-
-**T-RC-8**: `pockethands/lib/features/settings/global_mcps_screen.dart`:
-  - Rename the screen-internal route constant from `'/settings/global-mcps'` to `'/settings/mcp/recommended'`. Update any references.
-  - `AppBar.title` Text: `'Global MCPs'` (or whatever it currently is) → `'Recommended MCPs'`.
-  - Empty / intro copy revamp: short blurb above the list reading *"Curated MCP server presets for PocketHands. Tap Install to add one to your private list — it runs in your isolated container. Tap Uninstall to remove."* Keep the existing 6-entry `kGlobalMcpCatalog` and per-row install/uninstall toggle untouched.
-  - Per-row CTA: when an MCP is NOT installed, render `FilledButton('Install')`. When installed, render `OutlinedButton('Uninstall')`. Tapping Install hits the existing `POST /api/users/me/mcp_opt_ins/{name}` flow (already wired); on success, show a snackbar *"Installing [name] — your isolated container will be ready in ~30s"*. Tapping Uninstall calls `DELETE /api/users/me/mcp_opt_ins/{name}` with a confirmation dialog.
-  - DBMCP edge case: this MCP is per-user-per-project (Category B in the isolation PRD's terminology), so its row gets a `subtitle: 'Requires per-project setup'` and the Install button pushes `/settings/dbmcp-projects` (also currently dark — wire it in here as well in the same commit since it's the same conceptual unit).
-  - Register the route in `pockethands/lib/app.dart`:
+**T-LP-2**: Create the new provider type model.
+  - New file `pockethands/lib/features/settings/llm_profiles/llm_provider.dart`:
     ```dart
-    GoRoute(
-      path: '/settings/mcp/recommended',
-      name: GlobalMcpsScreen.routeName, // updated constant
-      builder: (_, __) => const GlobalMcpsScreen(),
-    ),
-    GoRoute(
-      path: '/settings/dbmcp-projects',
-      name: DbmcpProjectsScreen.routeName,
-      builder: (_, __) => const DbmcpProjectsScreen(),
-    ),
+    enum LlmProvider {
+      anthropic, openai, google, openrouter, otherCompatible;
+      // ...
+    }
+    class LlmProviderTemplate {
+      final LlmProvider provider;
+      final String displayName;
+      final String defaultBaseUrl;  // may be ''
+      final String keyHelpUrl;
+      final String iconAsset;       // or IconData; pick one
+      final String description;
+      const LlmProviderTemplate({...});
+    }
+    const List<LlmProviderTemplate> kBuiltInProviders = [ ... ];
     ```
-  - Tests: mount the screen, expect 6 list entries with correct CTAs; tap Install on a sentinel row, expect `POST /api/users/me/mcp_opt_ins/sentinel`; tap Uninstall on an already-opted-in row, expect the confirmation dialog. (1 commit, ≤140 lines)
+  - Hardcoded list of 5 templates with verified base URLs (see AC-2 + §0.2 table).
+  - Unit-test file `test/features/settings/llm_profiles/llm_provider_test.dart` — verify each template's URL parses, has non-empty fields.
+  - (1 commit, ≤90 lines)
 
-### Phase F — Server-side cleanup (1 commit, plus documentation for human handoff)
+### Phase B — Model discovery service (2 commits)
 
-**T-RC-9**: Server-side deletion of the Community Catalog backend. PER `AGENTS.md` RULE 1, Ralph does NOT edit backend Python files directly on the Mac. Instead, Ralph writes:
-  - `docs/COMMUNITY_CATALOG_REMOVAL_WSL_PATCH.md` — a runbook for Joseph to apply on WSL. It contains:
-    - The exact `rm -rf` commands to delete the server overlay dir + tests dir.
-    - The exact `app.py` patch to remove `app.include_router(...)` lines for the community routers.
-    - The exact alembic-no-op explanation (no migrations needed; SQLite table can stay or be `DROP`ped manually).
-    - A `curl` smoke-test: `curl -sS -o /dev/null -w '%{http_code}' https://oh.jeltechsolutions.com/api/users/me/mcp-community/submissions` MUST return 404 after deploy.
-  - The runbook is the ONLY server-side deliverable from this PRD. Joseph applies it manually after Ralph completes Phases A-E and the Flutter PR merges.
-  - The community SQLite table (`community_mcp_submissions`) is left in place; it's an isolated file that will simply never be read again. Joseph can DROP it at leisure.
-  - (1 commit, ≤140 lines for the runbook markdown)
+**T-LP-3**: New service `pockethands/lib/features/settings/llm_profiles/model_discovery_service.dart`:
+  - Single entry point: `Future<ModelDiscoveryResult> discover({required LlmProvider provider, required String baseUrl, required String apiKey, CancelToken? cancelToken});`
+  - Per-provider adapter dispatch:
+    - `openai` / `openrouter` / `otherCompatible`: `GET <baseUrl trim trailing />/v1/models` with `Authorization: Bearer <key>`. Some endpoints already have `/v1` in the base URL — handle the double-`/v1` case by detecting trailing `/v1` and not appending. Tests cover both shapes.
+    - `anthropic`: `GET https://api.anthropic.com/v1/models` with headers `x-api-key: <key>`, `anthropic-version: 2023-06-01`. Override `baseUrl` to the canonical Anthropic host even if user typed something else (with a warn-log).
+    - `google`: `GET https://generativelanguage.googleapis.com/v1beta/models?key=<key>` — API key in query string (Google's convention). NEVER log this URL.
+  - Tight timeout: connect 5s, receive 8s (don't make the user wait forever).
+  - Result type:
+    ```dart
+    sealed class ModelDiscoveryResult { }
+    class ModelDiscoveryOk extends ModelDiscoveryResult {
+      final List<DiscoveredModel> models;   // [{id, displayName?, contextWindow?}, ...]
+    }
+    class ModelDiscoveryUnauthorized extends ModelDiscoveryResult { final String? message; }
+    class ModelDiscoveryUnsupported extends ModelDiscoveryResult { final String? message; }  // 404, malformed body, empty list
+    class ModelDiscoveryError extends ModelDiscoveryResult { final String message; }       // network, timeout, etc.
+    ```
+  - All error branches MUST include a human-readable message tailored to the failure mode. (See `linked_providers_service.dart` for the pattern.)
+  - (1 commit, ≤140 lines)
 
-### Phase G — Verification + Sentinel review (1 commit)
+**T-LP-4**: Unit tests for `model_discovery_service.dart` covering:
+  - OpenAI happy path: 200 + `{"data": [{"id": "gpt-5"}, ...]}` → ModelDiscoveryOk with 1+ entries.
+  - Anthropic happy path: 200 + `{"data": [{"id": "claude-opus-4-7"}, ...]}` parsed correctly via x-api-key adapter.
+  - Google happy path: 200 + `{"models": [{"name": "models/gemini-3-pro"}, ...]}` → strips `models/` prefix, returns plain ids.
+  - Double-/v1 base URL: `https://api.openai.com/v1` → still works, doesn't produce `/v1/v1/models`.
+  - 401: returns ModelDiscoveryUnauthorized.
+  - 404 / malformed body: returns ModelDiscoveryUnsupported.
+  - Timeout / network error: returns ModelDiscoveryError with a useful message.
+  - **API key NEVER appears in error messages** (regression test — we don't leak credentials in logs).
+  - File: `test/features/settings/llm_profiles/model_discovery_service_test.dart`.
+  - (1 commit, ≤140 lines)
 
-**T-RC-10**: Verification (per Joseph's standing E2E policy — Ralph: NO emulator install + walkthrough):
-  - `flutter analyze` clean (no warnings about dead imports, missing classes, etc.).
-  - `flutter test` — all tests pass; new tests for AC-1..AC-10 cover the changes.
+### Phase C — Provider picker screen (2 commits)
+
+**T-LP-5**: New screen `pockethands/lib/features/settings/llm_profiles/provider_picker_screen.dart`:
+  - Route `/settings/profiles/new` (replaces the old "tap FAB → editor" flow).
+  - `AppBar.title`: "Add LLM provider".
+  - Body: vertical list of 5 `ListTile` widgets, one per `kBuiltInProviders` entry, each with:
+    - Leading: provider icon.
+    - Title: provider display name (e.g. "Anthropic").
+    - Subtitle: one-line description (e.g. "Claude models — Console API key").
+    - Trailing: `Icons.chevron_right`.
+  - Tapping a tile pushes the credentials form screen (`/settings/profiles/new/{provider_id}`) with the provider passed as a typed argument.
+  - For the Anthropic tile, the form screen presents the two sub-options (OAuth or paste). For others, it goes straight to the BYOK form.
+  - Widget tests for the picker render + tap dispatch.
+  - (1 commit, ≤130 lines)
+
+**T-LP-6**: Update `llm_profiles_screen.dart` (the list screen) so that the **FAB** now pushes the provider picker instead of opening the editor dialog directly:
+  - `onPressed` of the FAB → `context.pushNamed(ProviderPickerScreen.routeName)`.
+  - The existing `_McpEditorPage`-style modal editor stays for EDIT mode only (tapping an existing row's edit button).
+  - Update the empty-state CTA to say "Connect your first LLM provider" instead of "Create profile", with a primary button that also pushes the picker.
+  - Register the new route in `app.dart`.
+  - Widget test: tap FAB → assert picker is pushed.
+  - (1 commit, ≤90 lines)
+
+### Phase D — BYOK credentials form + discovery + multi-select (2 commits)
+
+**T-LP-7**: New screen `pockethands/lib/features/settings/llm_profiles/provider_credentials_screen.dart`:
+  - Route `/settings/profiles/new/byok/{providerId}` (path param is the enum name, e.g. `anthropic` / `openai` / `google` / `openrouter` / `other_compatible`).
+  - `AppBar.title`: dynamic — "Add Anthropic key" / "Add OpenAI key" / etc.
+  - Form fields (in this exact order):
+    1. **Base URL** — `TextFormField` pre-filled from `template.defaultBaseUrl`, editable. Hidden entirely for Anthropic and Google because their endpoints are fixed (the discovery service hardcodes them anyway). Helper text per provider.
+    2. **API Key** — `TextFormField` obscured by default with a show/hide toggle. Helper text links to the provider's key-management page (`template.keyHelpUrl`).
+  - Primary action button: "**Connect**" — disabled until both fields valid (or only API key for Anthropic/Google). On tap:
+    1. Show loading spinner; disable form.
+    2. Call `modelDiscoveryServiceProvider.discover(...)`.
+    3. Branch:
+       - `Ok(models)`: push the multi-select model-list screen (T-LP-8), passing `(provider, baseUrl, apiKey, models)`.
+       - `Unauthorized`: snackbar "API key rejected. Check that you pasted it correctly." Keep the form, don't push anywhere.
+       - `Unsupported` / 0 models / `Error`: AUTO-fall-back: replace the form body with a manual entry field + a "We couldn't auto-detect models from this endpoint. Type the model id manually:" banner. The user types a model id, taps "Create profile", we save one profile and pop back to the list.
+  - The fall-back behavior is critical (AC-5): users with weird endpoints (LiteLLM proxies, vLLM with auth off, etc.) must NEVER be blocked.
+  - Widget tests for happy + fall-back paths.
+  - (1 commit, ≤150 lines)
+
+### Phase H — Verification + Sentinel review (1 commit)
+
+**T-LP-14**: Smoke + Sentinel review (per Joseph's standing E2E policy — Ralph: NO emulator install + walkthrough):
+  - `flutter analyze` clean (no warnings about dead constants, unused imports, etc.).
+  - `flutter test` — all existing tests pass + new ones added in T-LP-2, T-LP-4, T-LP-5, T-LP-7, T-LP-8, T-LP-9, T-LP-11, T-LP-12 cover their respective ACs.
   - `flutter build apk` succeeds (build-only — do NOT install on emulator).
-  - **Write `docs/test-reports/<date>-community-removal-joseph-e2e-script.md`** — a checklist Joseph will run after Ralph ships:
-    1. Settings hub → "My MCP servers" tile exists at top, "Server resources (admin)" tile is hidden for non-admin.
-    2. Tap "My MCP servers" → empty state with primary "Add MCP server" CTA + "Browse recommended" AppBar action HIDDEN (because `kRecommendedMcpsEnabled=false` by default).
-    3. Add an MCP via the existing CRUD flow → list shows it.
-    4. Open `/settings/mcp/recommended` via deep-link → screen exists with the 6 catalog entries (admins can use this even with the flag off, since the route is registered).
-    5. `/settings/mcp-community` deep-link → 404 (gone).
+  - **Write `docs/test-reports/<date>-llm-profiles-joseph-e2e-script.md`** — a checklist Joseph will run after Ralph ships, with the 6 steps below transcribed for him to execute manually on his emulator:
+    1. Settings → "My LLM profiles" (or whatever NAV_OVERHAUL renamed it to) → tap FAB → land on Provider Picker.
+    2. Tap OpenAI → form has Base URL pre-filled to `https://api.openai.com/v1` and an empty API Key field.
+    3. Paste a real (test) OpenAI key → tap Connect → model list appears → multi-select 2 models → tap Create profiles → list now shows 2 new entries.
+    4. Tap Anthropic → only "Paste API key" button visible (flag off by default per AC-9). Paste a real Anthropic key → discovery hits `api.anthropic.com/v1/models` with `x-api-key` header → list rendered → create profile.
+    5. Tap "Other (OpenAI-compatible)" → leave base URL empty → tap Connect → fall-back UX renders "We couldn't auto-detect…" + manual Model ID input.
+    6. Open an existing legacy profile → confirm Name field is locked Chip with tooltip; Model field editable.
   - Mark this checklist `[DEFERRED — Joseph runs E2E]` in the tracker. Ralph does NOT execute it.
-  - Sentinel review on the consolidated diff with `agentSummary` describing what was deleted vs added.
-  - Update `docs/POCKETHANDS_MCP_PRIVACY_AND_ISOLATION.md` with a forward-link: *"Note: Phase 2 of this PRD was superseded by POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md (shipped <date>, commit <hash>)."*
-  - (1 commit, ≤80 lines)
+  - Sentinel review on the consolidated diff with `agentSummary` describing what was added vs deferred.
+  - (1 commit, ≤100 lines)
 
 ---
 
 ## §3 — Design notes for Ralph
 
-### §3.1 — Why `GlobalMcpsScreen` instead of a new "Recommended" screen?
+### §3.1 — Why per-provider templates instead of one generic form?
 
-The isolation PRD already builds `GlobalMcpsScreen` with the exact UX we need (curated list, per-row install/uninstall, hits `mcp_opt_ins` endpoints). It just isn't wired into `app.dart` yet. Building a parallel "Recommended" screen would mean two screens doing the same job. The simplest move is to repurpose `GlobalMcpsScreen` — rename the constants and route, refresh copy. Phase E does exactly this in ≤140 lines.
+Today's form forces users to know LiteLLM-style model prefixes (`openai/cp/...`, `anthropic/...`) AND the right base URL AND the API key location. The user-direction asks fundamentally change that: "you don't need to put in the model name anymore". The cleanest way to deliver that UX is provider templates: the user picks their provider FIRST, which determines (a) the canonical base URL, (b) the discovery endpoint shape, (c) the model-id-to-LiteLLM-prefix mapping, and (d) where to send them to find their key.
 
-If Ralph reads this and the isolation PRD's Phase 4 has NOT yet shipped, the screen still works (it calls the opt-in endpoints), it just creates SHARED containers until Phase 4 flips the reconciler. That's exactly why AC-7 mandates `kRecommendedMcpsEnabled=false` by default — Joseph controls the rollout.
+This adds a typed `LlmProvider` enum to the codebase — explicitly noted in the recon as "no existing multi-provider scaffolding" — but it's a Flutter-only enum, NOT plumbed into the server. The server still receives the same `{model, base_url, api_key}` triple it always did; we just construct those values smarter on the client.
 
-### §3.2 — Why keep `McpCatalogScreen` (admin-only) instead of folding it into a hypothetical `McpAdminScreen`?
+### §3.2 — Why is `kAnthropicConsoleOauthEnabled` flag-gated?
 
-`McpCatalogScreen` shows live container status (green/red dot per MCP, "Reload catalog" button, log viewer) — these are operationally important for the maintainer. Folding it into `McpAdminScreen` is in scope for a future PRD, but doing it here doubles the diff size. AC-8 is the cheaper move: rename + admin-gate the existing screen so it stops confusing non-admin users without rebuilding it.
+Anthropic Console OAuth requires registering an OAuth client at `console.anthropic.com → Settings → OAuth Apps` (paid-tier feature). The human owner (Joseph) does that registration once and embeds the resulting `client_id` into `anthropic_oauth_service.dart`. Until that registration is done, the OAuth button is hidden. This is identical to the pattern we used for `kRecommendedMcpsEnabled` in the previous PRD.
 
-### §3.3 — Why isn't the Recommended list READING the YAMLs server-side?
+The flag also acts as a kill-switch: if Anthropic ever further restricts Console OAuth (similar to the subscription-OAuth ban), flip the flag to `false` and the affected feature disappears in the next release without removing code.
 
-The 6 catalog YAMLs live on the server filesystem (`pockethands/mcp-catalog/*.yml`). The most elegant design would be `GET /api/v1/mcp/recommended` returning a sanitized JSON view of the catalog. But:
-  1. This PRD's budget is ≤10 commits, all client-side except the runbook.
-  2. The isolation PRD's Phase 1 already adds privacy stripping to the existing `/api/v1/admin/mcp-catalog` endpoint — if we want a server-side recommended list, a future PRD can add `GET /api/v1/mcp/recommended` that returns the SAME data Phase 1 strips, minus admin-only fields. That's clean to add later.
-  3. For v1, hardcoding 6 entries in `kGlobalMcpCatalog` is fine. The list changes infrequently (Joseph adds an MCP maybe once a month). When it does change, both the YAML and the constant get updated in the same commit — minor maintenance cost, big simplification.
+### §3.3 — Why don't we cache the OAuth token / refresh it?
 
-### §3.4 — What about the `dbmcp_projects_screen.dart` route?
+The minted API key IS the long-lived credential — it doesn't expire on a refresh schedule (Anthropic Console keys are revocation-only). The OAuth token is one-shot, used immediately to mint the key, then discarded. This keeps PocketHands stateless w.r.t. Anthropic auth (no refresh-token storage, no token-expiry handling). Trade-off: if the user revokes the API key from console.anthropic.com, the profile breaks and they have to re-OAuth. That's acceptable for v1 — the alternative (storing refresh tokens) adds significant complexity.
 
-That screen ALSO exists in the codebase but is unwired (route not in `app.dart`). Phase E (T-RC-8) wires it as part of the DBMCP per-row CTA flow. The isolation PRD also touches DBMCP per-project setup — if Ralph finds a conflict (e.g. the isolation PRD added different copy on the same screen), prefer the isolation PRD's copy (it ran first; this PRD is downstream) and only modify the route registration.
+### §3.4 — Why does the "Other (OpenAI-compatible)" path skip provider-prefix canonicalization?
 
-### §3.5 — Migration concern: existing users with mcp_config.servers entries
+LiteLLM dispatch on the server uses the model string prefix. For `openai/...`, `anthropic/...`, `gemini/...` it knows what to do. For weird endpoints (LiteLLM proxies, vLLM, custom gateways), the user typically knows what prefix to use — we should not silently rewrite their model id. So for the "Other" path, we pass the raw discovered id through unchanged. This is documented in helper text on the form: *"Model ids are passed unchanged to your endpoint. If your endpoint needs a `provider/` prefix, include it."*
 
-NONE of this PRD modifies existing users' `mcp_config.servers` entries. CRUD on those continues to work in `McpGlobalScreen` (now "My MCP servers") with the same payload shape (`name/command/args/env`). The Recommended list ADDS entries via `mcp_opt_ins` (which writes `{url, headers}` shape entries), but never deletes or replaces existing stdio entries. The two coexist in the same `agent_settings.mcp_config.servers` list.
+### §3.5 — Anthropic Console OAuth client registration runbook (for the human owner)
 
-**Caveat for Ralph**: `McpService.fromJson` (lines 85-113 of `mcp_service.dart`) is STRICT about the schema — it requires `command` to be a non-empty string and returns `null` for entries missing it. URL-style entries written by `mcp_opt_ins` will FAIL this parse and be silently dropped from the list shown in "My MCP servers". This is actually fine for v1 (URL-style recommended-installs only show up in the Recommended screen, not the My MCPs screen), but Ralph MUST add a comment to `McpService.fromJson` explaining this and add a regression test asserting URL-style entries are tolerated (not dropped, not crashed) when the list is mixed. A proper unified view ("show me ALL my MCPs whether stdio or URL") is explicitly OUT of scope; it's a follow-up PRD that needs server-side opt-in endpoints to expose what's currently installed in a way the client can render uniformly.
+Out-of-band setup the human owner does ONCE before flipping the flag:
+
+1. Sign in at `https://console.anthropic.com` with the PocketHands operator's Console account.
+2. Navigate to Settings → OAuth Apps (path may shift; current as of 2026-05).
+3. Create a new OAuth app:
+   - Name: "PocketHands"
+   - Description: "Mobile client for self-hosted OpenHands"
+   - Redirect URI: `oh://anthropic-oauth/callback`
+   - Allowed scopes: `org:create_api_key`
+4. Copy the issued `client_id`.
+5. Paste it into `anthropic_oauth_service.dart` replacing the `TODO_REGISTER_WITH_ANTHROPIC` placeholder.
+6. Flip `kAnthropicConsoleOauthEnabled = true` in `anthropic_oauth_flag.dart`.
+7. Build + deploy a new Flutter release.
+8. Smoke-test: cold-start the app on emulator, add Anthropic profile → tap "Sign in with Anthropic Console" → complete OAuth → confirm profile is created with a valid key.
+
+The runbook is also embedded as a commented block at the top of `anthropic_oauth_service.dart` so a future maintainer doesn't have to dig through this PRD.
+
+### §3.6 — Coordination with NAV_OVERHAUL (HARD dependency)
+
+NAV_OVERHAUL touches:
+  - `app.dart` route registrations (moves orphaned routes into the Settings hub).
+  - The Home AppBar action row (which currently houses the LLM Profiles entry icon).
+  - `llm_profiles_screen.dart` tile in the Settings hub.
+
+This PRD touches:
+  - `app.dart` (adds 4 new routes: `/settings/profiles/new`, `/settings/profiles/new/byok/{providerId}`, `/settings/profiles/new/select-models`, plus reserved namespace for OAuth callback handler).
+  - `llm_profiles_screen.dart` (heavy edits — FAB behavior, edit dialog, name field lock).
+  - `default_model_step.dart` if Phase G runs.
+
+**Hard rule**: this PRD must NOT start until NAV_OVERHAUL completes. Ralph's queue ordering enforces this naturally — NAV_OVERHAUL is `active` and this PRD will be queued behind the 4 already-queued PRDs.
+
+### §3.7 — Compatibility with REMOVE_COMMUNITY_AND_RECOMMENDED
+
+That PRD adds `/settings/mcp/recommended` and renames `/settings/mcp` tile copy. **It does NOT touch any LLM-profile-related code or routes.** Zero overlap.
 
 ---
 
 ## §4 — Risks & rollback
 
-### §4.1 — "What if a user actually has a pending community submission?"
+### §4.1 — Risk: a provider's `/v1/models` returns thousands of entries (OpenRouter)
 
-`mcp_community/storage.py` shows zero submissions ever made it through the never-wired Submit New form in production. The SQLite table is empty in practice. Risk: zero.
+OpenRouter, for example, exposes ~200 models. UX risk: scrolling fatigue. Mitigation:
+  - Multi-select screen has an `AppBar` search field (debounced) that filters the list client-side.
+  - Initial scroll position is the top; user can quickly tap a few they recognize.
+  - The "Select all" toggle is removed for lists > 50 entries (otherwise users accidentally create 200 profiles).
 
-If a real submission exists (Ralph checks the live server before T-RC-9 ships — `sshpass ... wsl ... sqlite3 <db_path> 'SELECT COUNT(*) FROM community_mcp_submissions;'`), it pauses and surfaces the count. Joseph decides.
+### §4.2 — Risk: Anthropic Console OAuth flow is silently broken (Anthropic changes endpoint)
 
-### §4.2 — "What if the per-user reconciler isn't ready when this PRD ships?"
+Mitigation: the flag-gating means a broken OAuth flow is invisible to users (button hidden). If Anthropic announces breaking changes, flip the flag, ship a release, follow up at leisure. The paste-API-key path remains as the always-working alternative.
 
-AC-7's `kRecommendedMcpsEnabled` flag handles this. The Recommended screen renders for admins via direct deep-link only; non-admin users see no "Browse Recommended" affordance and have to type `/settings/mcp/recommended` themselves. So Recommended-install creates shared containers (the pre-isolation behaviour) until Phase 4 of the isolation PRD ships AND Joseph flips the flag — at which point new installs are per-user-isolated.
+### §4.3 — Risk: a user accidentally creates 50 duplicate profiles
 
-### §4.3 — Rollback
+The auto-name collision suffix (`-2`, `-3`, …) prevents true duplicates but doesn't prevent the user from creating, say, 50 profiles for the same provider over time. Mitigation: the list screen sorts alphabetically; duplicate-prefix profiles cluster together visually so the user can clean them up. Out of scope for this PRD to add bulk-delete (defer to a follow-up).
 
-Each phase is independent and reversible by `git revert`:
-  - Phase A → revert restores Phase 2 of the isolation PRD.
-  - Phase B → revert restores the entire `mcp_community/` directory.
-  - Phase C → revert restores the `MCP Catalog` tile for non-admins.
-  - Phase D → revert restores the old `MCP — Global` label and removes the Recommended button.
-  - Phase E → revert removes the wired routes (the screens revert to being dark scaffolding).
-  - Phase F → the runbook is documentation only — no rollback needed unless Joseph applied it on WSL, in which case the `git revert` on the WSL openhands repo restores the routers.
-  - Phase G → revert removes the test report + Sentinel commit; doesn't affect functional state.
+### §4.4 — Rollback
+
+Each phase is git-revert independent:
+  - Phase A → restores the `kDefaultProfileBaseUrl` constant.
+  - Phases B-D → reverts the new screens; existing edit dialog still works for create+edit (the FAB just points back at it).
+  - Phase E → reverts OAuth code; users fall back to paste-API-key.
+  - Phase F → restores the editable Name field (with the slash-rejection validator).
+  - Phase G → restores the no-op `DefaultModelStep`.
 
 ---
 
 ## §5 — Open questions Ralph should NOT block on
 
-1. **Should "Browse Recommended" be an AppBar action or a top-of-list banner?** Default: AppBar `IconButton(Icons.star_outline)` per AC-5. If Ralph thinks a banner is better, it can switch — but must keep the same flag gating and route push. UX-audit-style judgement OK.
-2. **Should the "My MCP servers" screen show installed-from-Recommended entries differently?** Default: NO for v1 — they show in the Recommended screen with "Installed" status, and don't show in "My MCP servers" at all because they're URL-style and `fromJson` drops them silently. See §3.5 caveat. The proper unified view is a follow-up PRD.
-3. **Should we leave `McpCatalogScreen`'s "Reload catalog" button alone or hide it behind a more explicit confirmation?** Default: leave alone; it's admin-only post-Phase-C, and admins know what reload means.
+1. **Should we surface the provider's display-name in the model list (e.g. "Claude Opus 4.7" instead of `claude-opus-4-7`)?** Default: just show the raw id for v1; pretty-naming is a follow-up that needs per-provider model→pretty-name maps.
+2. **Should the "Sign in with Anthropic Console" button also exist on the OpenAI tile (for OpenAI's recently-launched OAuth)?** Default: NO. OpenAI's OAuth equivalent isn't well-documented; defer to a follow-up PRD if/when there's clear precedent.
+3. **Should we add a "test connection" affordance on each profile row in the list?** Default: defer (already noted as a follow-up from the previous PRD `POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md`).
 
 If Ralph hits ambiguity not covered here, ask via the Mac oracle. Do not silently choose.
 
@@ -253,22 +335,28 @@ If Ralph hits ambiguity not covered here, ask via the Mac oracle. Do not silentl
 
 ## §6 — Non-goals (explicit)
 
-- Multi-tenant MCP marketplace, sharing MCPs between users, public discovery. Permanently out.
-- A "test connection" implementation that actually spawns the MCP and calls `tools/list`. Stubbed in T-RC-7; real implementation deferred to a follow-up PRD.
-- Reading the catalog YAMLs server-side as the source of the Recommended list. See §3.3 — possible follow-up.
-- Migrating existing `mcp_opt_ins`-installed URL-style entries to display in "My MCP servers". See §3.5 — possible follow-up.
-- Touching the catalog YAMLs' contents — that's the isolation PRD's Phase 1.
-- Touching the per-user reconciler — that's the isolation PRD's Phase 4.
+- **Claude.ai subscription OAuth** — banned by Anthropic ToS as of Feb 2026 (see §0.1). NEVER attempt.
+- Server-side LLM-profile schema changes — none.
+- Per-conversation profile selection at chat-start time — out of scope.
+- Multi-account-per-provider (e.g. two Anthropic Console accounts on one PocketHands user) — out of scope.
+- Pretty-naming of models (mapping `claude-opus-4-7` → "Claude Opus 4.7" for display) — follow-up.
+- Bulk delete / cleanup of profiles list — follow-up.
+- A "test connection" affordance on profile rows — follow-up.
+- OpenAI OAuth (analogous to Anthropic Console OAuth) — defer until well-documented.
+- Google Vertex AI auth (gcloud / service accounts) — Google is API-key only in this PRD.
 
 ---
 
 ## §7 — Definitions / glossary
 
-- **"My MCP servers"** — user-facing label for `McpGlobalScreen` at `/settings/mcp`. Lists the user's per-user `agent_settings.mcp_config.servers` entries. CRUD via `McpService.getServers` / `saveServers`. Each entry is `{name, command, args, env}` (stdio style).
-- **"Recommended MCPs"** — user-facing label for `GlobalMcpsScreen` at `/settings/mcp/recommended` (route renamed in T-RC-8). Curated list of 6 presets. Install via `POST /api/users/me/mcp_opt_ins/{name}` (writes `{url, headers}` style entries into `mcp_config.servers` via the isolation PRD's `_server_entry()` helper). Per-row Install/Uninstall toggles.
-- **"Server resources (admin)"** — admin-only label for `McpCatalogScreen` at `/settings/mcp-catalog`. Operational view of running containers + "Reload catalog" button. Hidden from non-admin users via the Settings hub `Consumer` wrapping.
-- **`kRecommendedMcpsEnabled`** — Dart `const bool` in `recommended_flag.dart`. Default `false`. Flipped to `true` after the isolation PRD's Phase 4 ships and the human owner verifies per-user containers work on WSL.
+- **BYOK** — Bring Your Own Key. The user has their own API key (from console.anthropic.com / platform.openai.com / aistudio.google.com / etc.) and pastes it into PocketHands. The key never leaves the user's OpenHands server.
+- **Anthropic Console OAuth** — OAuth-PKCE flow against `platform.claude.com` that mints a fresh API key for a Console account. Legitimate and ToS-safe.
+- **Anthropic subscription OAuth** — OAuth flow against `claude.ai` for a Pro/Max subscription. **Banned by Anthropic ToS for third-party tools.** NOT shipped.
+- **`/v1/models` discovery** — Industry-standard endpoint on OpenAI-compatible providers that lists available models. Used here as the primary "auto-detect models" mechanism.
+- **Manual fallback** — Plain text field for the model id, shown when `/v1/models` discovery fails or returns 0 results. Users on weird endpoints (LiteLLM proxies, vLLM with auth off, etc.) are never blocked.
+- **`kAnthropicConsoleOauthEnabled`** — Dart `const bool` feature flag (default `false`). Flipped to `true` after the human owner registers an Anthropic Console OAuth client and pastes the `client_id` into the codebase.
+- **`active_profile`** — Server-side per-user pointer naming the user's currently-active LLM profile. Set by `POST /settings/profiles/{name}/activate`. Read by upstream OpenHands at conversation-start time as the default model+key. Already exists; not changed by this PRD.
 
 ---
 
-End of PRD. ~10 commits, all client-side except a server runbook for Joseph in T-RC-9.
+End of PRD. ~14 commits, all client-side. No server overlay changes. No upstream OpenHands edits.
