@@ -82,8 +82,13 @@ app.include_router(auto_import_router)
 # PocketHands Phase G — MCP catalog admin endpoints (T-AP-G4).
 # Mounts /api/v1/admin/mcp-catalog/{reload,/,/{name}/logs,/{name}/build-status}.
 # All endpoints require a valid UserAuth identity; catalog itself is global.
-from openhands.server.mcp_catalog.router import catalog_router
+from openhands.server.mcp_catalog.router import catalog_router, reconciler_router
 app.include_router(catalog_router)
+# T-MP-38 (PRD §7.4) — admin-only GET /api/v1/admin/reconciler/status returning
+# the last 10 per-user reconciler tick summaries from an in-memory ring buffer.
+# Always mounted (independent of the OH_PER_USER_RECONCILER_ENABLED kill-switch
+# below); when the reconciler is dark the buffer is simply empty.
+app.include_router(reconciler_router)
 
 # PocketHands Phase G — knowledge-health admin endpoint (T-AP-G7).
 # Mounts GET /api/v1/admin/knowledge-health → reachability + freshness for

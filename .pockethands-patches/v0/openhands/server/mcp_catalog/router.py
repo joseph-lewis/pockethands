@@ -294,3 +294,41 @@ async def build_status(name: str, request: Request) -> dict[str, Any]:
         'last_build_log': last_log,
         'built_at_least_once': last_hash is not None,
     }
+
+
+# --------------------------------------------------------------------------- #
+# T-MP-38 — admin-only per-user reconciler status                             #
+# --------------------------------------------------------------------------- #
+
+reconciler_router = APIRouter(
+    prefix='/api/v1/admin/reconciler',
+    tags=['mcp-catalog'],
+)
+
+
+@reconciler_router.get('/status')
+async def reconciler_status(request: Request) -> dict[str, Any]:
+    """Return the last (up to 10) per-user reconciler tick summaries.
+
+    ADMIN-ONLY (PRD §7.4 / T-MP-38): unlike the catalog `GET /` — which serves
+    every authenticated user a field-stripped row — the reconciler internals
+    (per-tick action counts, errors) are operator detail, so a non-admin caller
+    gets 403. Anonymous callers still get 401 (via `_require_user_id`).
+
+    The buffer is an in-memory ring fed by the background loop (dark unless
+    `OH_PER_USER_RECONCILER_ENABLED=1`); it starts empty after a restart, so an
+    empty `ticks` list means "no ticks recorded since this process started"
+    (e.g. the reconciler is disabled), not an error. `ticks` is ordered oldest
+    first — `ticks[-1]` is the most recent pass.
+    """
+    user_id = await _require_user_id(request)
+    if not _is_admin(user_id):
+        raise HTTPException(403, 'admin only')
+    # Lazy import: keep this module's top-level import surface free of the
+    # `background_reconciler` → `per_user_desired_state` →
+    # `openhands.app_server.agent_settings_part2` chain (see the module
+    # docstring note on why `mcp_opt_ins.router` is NOT imported here either).
+    from .background_reconciler import reconciler_status_buffer
+
+    ticks = reconciler_status_buffer().snapshot()
+    return {'ticks': ticks, 'count': len(ticks)}

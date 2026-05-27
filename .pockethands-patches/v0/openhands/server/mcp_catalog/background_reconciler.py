@@ -36,7 +36,10 @@ import asyncio
 import contextlib
 import logging
 import os
+import threading
+from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -62,6 +65,11 @@ DEFAULT_RECONCILER_INTERVAL_SECONDS = 60.0
 # hook can find and cancel exactly the task the startup hook spawned.
 _RECONCILER_TASK_KEY = 'oh_per_user_reconciler_task'
 
+# How many recent tick summaries the in-memory status ring buffer keeps
+# (T-MP-38, PRD §7.4: "the last 10 tick reports"). The admin
+# `GET /api/v1/admin/reconciler/status` endpoint reads this buffer.
+_STATUS_RING_CAPACITY = 10
+
 # Env vars + defaults MIRROR the catalog router (`OH_MCP_CATALOG_REPO_PATH`) and
 # the opt-in router (`OH_USER_SETTINGS_DIR`) so the background loop reconciles
 # the SAME dirs the HTTP API reads/writes. Kept as local constants (not imported
@@ -74,7 +82,9 @@ _DEFAULT_CATALOG_DIR = Path('/workspace/pockethands/mcp-catalog')
 
 __all__ = [
     'DEFAULT_RECONCILER_INTERVAL_SECONDS',
+    'ReconcilerStatusBuffer',
     'ReconcilerTickReport',
+    'reconciler_status_buffer',
     'reconciler_tick',
     'start_background_reconciler',
     'stop_background_reconciler',
@@ -108,6 +118,72 @@ class ReconcilerTickReport:
 
     def failed(self) -> list[ActionRecord]:
         return [a for a in self.actions if not a.success]
+
+
+class ReconcilerStatusBuffer:
+    """Bounded in-memory ring buffer of the most recent reconciler ticks.
+
+    Backs the admin `GET /api/v1/admin/reconciler/status` endpoint (T-MP-38,
+    PRD §7.4) so Joseph can see what the background loop has been doing without
+    grepping logs. Holds at most `capacity` (default 10) **summaries** — not the
+    full `ReconcilerTickReport` (which carries unbounded `ActionRecord` lists);
+    only the counts + a UTC timestamp are kept, so the buffer is small, JSON-
+    serialisable, and free of any per-user secret/path detail.
+
+    In-memory only: a process restart starts it empty (the PRD calls this out —
+    it is a live-debugging aid, not durable history). Thread-safe because
+    `reconciler_tick` runs its body off the event loop via `asyncio.to_thread`;
+    the lock keeps `record` (called from the loop coroutine) and `snapshot`
+    (called from a request handler) from racing on the deque.
+    """
+
+    def __init__(self, capacity: int = _STATUS_RING_CAPACITY) -> None:
+        self._records: deque[dict] = deque(maxlen=capacity)
+        self._lock = threading.Lock()
+
+    def record(
+        self,
+        report: 'ReconcilerTickReport',
+        *,
+        recorded_at: datetime | None = None,
+    ) -> None:
+        """Append a compact summary of one tick. Never raises.
+
+        `recorded_at` is injectable for deterministic tests; production passes
+        nothing and the current UTC time is stamped.
+        """
+        ts = (recorded_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        entry = {
+            'recorded_at': ts.isoformat(),
+            'ok': report.ok,
+            'jobs_processed': report.jobs_processed,
+            'desired_containers': report.desired_containers,
+            'actions_total': len(report.actions),
+            'actions_succeeded': len(report.succeeded()),
+            'actions_failed': len(report.failed()),
+            'error': report.error,
+        }
+        with self._lock:
+            self._records.append(entry)
+
+    def snapshot(self) -> list[dict]:
+        """Recorded tick summaries, oldest first (so `[-1]` is the newest)."""
+        with self._lock:
+            return list(self._records)
+
+    def clear(self) -> None:
+        """Drop all recorded ticks (used by tests for isolation)."""
+        with self._lock:
+            self._records.clear()
+
+
+# Process-wide singleton the loop records into and the status endpoint reads.
+_STATUS_BUFFER = ReconcilerStatusBuffer()
+
+
+def reconciler_status_buffer() -> ReconcilerStatusBuffer:
+    """Return the process-wide reconciler status ring buffer (T-MP-38)."""
+    return _STATUS_BUFFER
 
 
 def _tick_body(
@@ -235,12 +311,17 @@ async def _reconciler_loop(
     )
     try:
         while True:
-            await reconciler_tick(
+            report = await reconciler_tick(
                 settings_dir=settings_dir,
                 catalog_dir=catalog_dir,
                 runtime=runtime,
                 queue_path=queue_path,
             )
+            # Feed the in-memory status ring buffer (T-MP-38). Recording must
+            # never break the loop, so any unexpected failure here is swallowed
+            # — the buffer is a debugging aid, not load-bearing.
+            with contextlib.suppress(Exception):
+                _STATUS_BUFFER.record(report)
             await asyncio.sleep(interval_seconds)
     except asyncio.CancelledError:
         logger.info('background reconciler loop cancelled — exiting')
