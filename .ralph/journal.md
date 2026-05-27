@@ -236,3 +236,12 @@
 - Files changed: pockethands/lib/features/settings/mcp_community/screens/my_submissions_screen.dart
 - Commit: (this iter)
 - Notes: MySubmissionsScreen is a Scaffold-less tab BODY (shell McpCommunityScreen owns the Scaffold/AppBar; header forbids a nested AppBar). To host a FAB, refactored build() so the 5 state branches assign a `body` local, then wrapped it in a transparent nested Scaffold (no AppBar — only nested AppBars double-stack, nested Scaffolds are fine and standard for FAB-in-tab-body) with floatingActionButton: FloatingActionButton.extended(Icons.add + "Request a new MCP" label + tooltip) → context.pushNamed(SubmitNewScreen.routeName). Route mcp-community-submit is a registered top-level GoRoute (app.dart:247-249), so pushNamed resolves and SubmitNewScreen.routePath is no longer orphaned (AC-SUB-4 satisfied). Existing nav test (asserts exactly one AppBar) still passes since the nested Scaffold adds none. Added imports go_router + submit_new_screen.dart (Dart tolerates the import cycle: submit_new→mcp_community_screen→my_submissions→submit_new).
+
+### iter-023 @ 2026-05-27 23:40
+- Task picked: T-MP-17 — Widget tests mcp_submit_new_form_test.dart + mcp_submit_new_reachability_test.dart
+- Result: success
+- Tests: pass (10/10 across the 2 new files + 3 existing mcp_community screen tests; flutter analyze clean on 3 touched files)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId zd8ma6hyrpg03gier1gn4icb, 0 findings, verdict pass)
+- Files changed: test/mcp_submit_new_form_test.dart (new), test/mcp_submit_new_reachability_test.dart (new), lib/features/settings/mcp_community/screens/submit_new_screen.dart, docs/follow_ups.md
+- Notes: Writing the "201 clears form" test surfaced a real bug — _clearForm() called controller.clear() BEFORE FormState.reset(); in Flutter 3.41.4 reset() restores the captured (typed) controller value, undoing the clear, so the form never reset on success (AC-SUB-3 broken). Verified via a minimal repro matrix and fixed with a 1-line reorder (reset() then clear()); fix is on the PRD §10 whitelist and required for AC-SUB-5. Also FILED (not fixed, per PRD §2 no-nav-work) a [medium] follow-up: the standalone SubmitNewScreen GoRoute (app.dart:249) renders the bare tab-body form with no Scaffold/Material ancestor → the new FAB push would throw at runtime; reachability test wraps the destination in a Scaffold (matching the dir's existing convention).

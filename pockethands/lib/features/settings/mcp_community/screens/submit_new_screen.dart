@@ -303,16 +303,21 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
   }
 
   /// Reset every field back to its pristine state after a successful submit
-  /// (T-MP-15). Clearing the controllers fires the live-preview listeners
-  /// (which `setState`), and `reset()` drops the displayed validation errors so
-  /// the freshly-blanked form doesn't immediately flag the empty required
-  /// fields. The category falls back to the recommended cat-C default and the
-  /// stored 409 conflict is forgotten.
+  /// (T-MP-15). Order matters: `FormState.reset()` restores each
+  /// `TextFormField` to the controller value captured when the field
+  /// registered — and once the user has typed, that captured value is their
+  /// entered text, not the empty string (a Flutter `reset()` quirk). So
+  /// `reset()` must run FIRST to drop the form's interaction/validation state,
+  /// then the controllers are cleared so the blank value wins; doing it the
+  /// other way round lets `reset()` re-populate the just-cleared fields.
+  /// Clearing the controllers fires the live-preview listeners (which
+  /// `setState`). The category falls back to the recommended cat-C default and
+  /// the stored 409 conflict is forgotten.
   void _clearForm() {
+    _formKey.currentState?.reset();
     for (final controller in _textControllers) {
       controller.clear();
     }
-    _formKey.currentState?.reset();
     setState(() {
       _category = 'C';
       _conflictingName = null;

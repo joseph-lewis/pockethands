@@ -198,3 +198,36 @@ inline fix and are deferred per the §3.UX "Expensive" list.
     re-opens the Phase-1 admin/non-admin field-stripping decision (T-MP-4/5),
     which is beyond a §3.UX cosmetic pass; recorded so the consistency question
     is not lost.
+
+### T-MP-17 — standalone Submit-New route renders the form without a Scaffold
+
+**Observed (2026-05-27, iter-023).** While writing the T-MP-17 reachability
+test I found that the standalone deep-link route for the Submit-New form is
+registered as `builder: (context, state) => const SubmitNewScreen()`
+(`pockethands/lib/app.dart:249`). `SubmitNewScreen` is a tab BODY — it returns a
+bare `Form`/`ListView` with **no `Scaffold`** (by design, since the
+`McpCommunityScreen` shell owns the Scaffold when it's hosted as a tab). So when
+the new "Request a new MCP" FAB on `MySubmissionsScreen` (T-MP-16) calls
+`context.pushNamed(SubmitNewScreen.routeName)`, GoRouter pushes the bare form
+with no `Material`/`Scaffold` ancestor → its `TextFormField`s would throw
+"No Material widget found" at runtime. The FAB de-orphans the route (the W-class
+finding T-MP-16 targeted) but the route's own builder is incomplete.
+
+**What iter-023 did.** Left the production route as-is (PRD §2 forbids
+PocketHands navigation work — "if you find a nav bug, file a follow-up, DON'T
+fix here"). The `mcp_submit_new_reachability_test.dart` harness therefore wraps
+the destination in `Scaffold(body: SubmitNewScreen())` — matching how every
+other test in `mcp_community/screens/` hosts this tab body — so it exercises the
+FAB→push→canPop contract without asserting on the (broken) production builder.
+
+- [ ] **[medium] Wrap the standalone `SubmitNewScreen` GoRoute builder in a
+  `Scaffold` (with an AppBar so the deep-link/FAB target has a back affordance).**
+  - **File:** `pockethands/lib/app.dart:247-250` (the `SubmitNewScreen.routePath`
+    `GoRoute`).
+  - **Suggested fix:** change the builder to
+    `(context, state) => Scaffold(appBar: AppBar(title: const Text('Submit New MCP')), body: const SubmitNewScreen())`
+    (or route the FAB to `McpCommunityScreen` on the Submit-New tab instead, so
+    the shell provides the Scaffold). Add a widget test that pumps the real
+    route and confirms the form renders without a Material assertion.
+  - **Why it didn't fit this PRD:** route registration / navigation wiring is
+    `POCKETHANDS_NAV_OVERHAUL` territory, explicitly out of scope here (PRD §2).
