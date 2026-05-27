@@ -46,3 +46,13 @@
 - Files changed: pockethands/lib/features/settings/llm_profiles/llm_provider.dart, pockethands/test/features/settings/llm_profiles/llm_provider_test.dart
 - Commit: (this iter)
 - Notes: PRD allowed iconAsset(String) OR IconData — picked IconData (Material icons, no asset registration). Base URLs per PRD §0.2/AC-2 table (Anthropic https://api.anthropic.com, OpenAI .../v1, Google generativelanguage..., OpenRouter .../api/v1, Other empty). Added routeId getter + fromRouteId factory (other_compatible snake-case) for the path-param round-trip later tasks T-LP-5/7 need. Test placed at PRD-specified nested path test/features/... even though repo's existing tests are flat. No UI/service/routes — strictly the type model.
+
+### iter-004 @ 2026-05-28 05:00
+- Task picked: T-LP-3 — create model_discovery_service.dart (per-provider /v1/models discovery)
+- Result: success
+- Tests: pass (no-op gate exit 0; service-level unit tests are next task T-LP-4 per PRD phase split)
+- Lint: pass (flutter analyze on the new file → No issues found, 0.6s; gate stub exit 0)
+- Sentinel: pass (runId dfuy4r2jto0sqx164ggqs966, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/llm_profiles/model_discovery_service.dart
+- Commit: (this iter)
+- Notes: Uses a PLAIN Dio (modelDiscoveryServiceProvider builds fresh Dio, NOT authenticatedDioProvider) so the OpenHands JWT never leaks to third-party LLM hosts. Adapters: openai/openrouter/other → <base>/v1/models Bearer with double-/v1 guard (base ending in /v1 → append /models only); anthropic → fixed api.anthropic.com/v1/models x-api-key+anthropic-version (ignores user base URL, warn-log); google → generativelanguage.googleapis.com/v1beta/models?key= (URL never logged, strips models/ prefix). Status map: 401/403→Unauthorized (only result that keeps form), 404/4xx/malformed/empty→Unsupported, 5xx/DioException→Error. SECURITY: _humanizeNetwork uses canned strings only — never echoes DioException.message (could contain the key-bearing Google URL); fixed a const-map ..addAll bug pre-commit (would throw at runtime). Followed linked_providers_service.dart pattern (validateStatus:(_)=>true). T-LP-4 will mock-test all branches incl. key-never-in-error regression.
