@@ -1,19 +1,74 @@
-# Ralph Tracker — Acceptance Checklist
+# Tracker — POCKETHANDS_NAV_OVERHAUL
 
-> The loop picks the FIRST unchecked box every iteration. Order matters.
-> Each item must be **independently verifiable** — passing tests + lint should be possible per task.
-> The loop only checks a box when ALL guardrails pass for that task.
+Transcribed verbatim from PRD §4. Phase 0 already shipped manually pre-Ralph
+(commit `e024677`, marked `[x]` per PRD's own annotation). All other tasks
+pending. Ralph picks the FIRST unchecked task each iter.
 
-## Tasks
+Read `.ralph/prd.md` §3 (Acceptance criteria), §5 (file whitelist), §6
+(Definition of done), and §7 (oracle guidance) **before** starting any task.
 
-<!-- TASKS_START -->
-- [ ] FIRST_TASK: Fill this in. The PRD had no checkboxes — edit .ralph/tracker.md and add real, independently-verifiable tasks before running the loop.
-<!-- TASKS_END -->
+---
 
-## When all boxes are checked
+## Phase 0 — Home AppBar emergency surgery (✅ DONE pre-Ralph; commit `e024677`)
 
-The loop will:
-1. Run a final full-suite test + lint pass.
-2. Commit a "ralph: all tasks complete" message.
-3. Write a summary to `.ralph/SUMMARY.md` with stats.
-4. Exit cleanly. The driver sees zero unchecked tasks and stops spawning iters.
+- [x] T-NV-A1. Open `home_screen.dart`. Document the current AppBar layout — Done. Comment block added.
+- [x] T-NV-A2. Reduce the AppBar `actions:` list to the MAX-4 set — Done. `leading: ServerStatusPill(compact)`, `title: 'PocketHands'`, `actions: [Projects, Settings, Avatar]`.
+- [x] T-NV-A3. Move the `ServerStatusPill` out of the title Row — Done. Compact dot-only variant in `leading:` slot, label survives in Tooltip + Semantics.
+- [x] T-NV-A4. Widget test on 360dp / 412dp / 768dp viewports — Done. `test/home_screen_test.dart` covers all three.
+- [x] T-NV-A5. Build, install on emulator, capture screenshot — Done. Evidence in `docs/test-reports/screenshots/2026-05-27-nav-overhaul-evidence/`.
+
+> **Ralph note:** PRD §4 explicitly says Phase 0 was completed manually. Ralph
+> should NOT redo any of A1–A5. The first real work is Phase 1 (T-NV-F1).
+> However, Ralph SHOULD as a first iter run `flutter test` to confirm Phase 0
+> tests still pass — if any of them fail, fix the regression before proceeding.
+
+## Phase 1 — Foundation
+
+- [x] T-NV-F1. Create `pockethands/lib/features/settings/settings_hub/settings_hub_screen.dart` with empty scaffold + AppBar + route registration in `app.dart` at `/settings` with name `settingsHub`. — Satisfied by Phase 0 (commit `e024677`): file exists with `Scaffold`+`AppBar(title: 'Settings')`, route registered in `app.dart:311-313` (`routePath='/settings'`, `routeName='settingsHub'`). Verified iter-001 (analyze clean, `home_screen_test.dart` 11/11 green). Real hub body lands in Phase 3 (T-NV-H1).
+- [ ] T-NV-F2. Add a gear-icon button to `home_screen.dart` AppBar `actions` that `pushNamed('settingsHub')`. Remove ad-hoc settings icons (Knowledge Health, MCP Catalog, Agent Sync, anything not in the "max 4" list per AC-6).
+- [ ] T-NV-F3. Widget test: `settings_hub_screen_test.dart` proves the screen renders, AppBar shows back button when pushed, back button pops.
+
+## Phase 2 — Migration
+
+- [ ] T-NV-M1. Audit every `context.goNamed` and `context.go(` call site under `lib/features/`. List them in `docs/test-reports/2026-05-27-nav-call-sites.md`. For each, decide: (a) keep `go` (legitimate replace-stack — only home, onboarding, sign-in), (b) change to `push`.
+- [ ] T-NV-M2. Convert all "should-be-push" call sites identified in T-NV-M1 from `go` to `push`. One screen at a time, one commit per screen, run `flutter test` after each.
+- [ ] T-NV-M3. For each screen reached via push, verify the AppBar has correct `automaticallyImplyLeading: true` (default) and no override forces it off. Add a `BackButton()` to `leading:` where helpful for accessibility tooltips.
+
+## Phase 3 — Settings hub content
+
+- [ ] T-NV-H1. Populate `SettingsHubScreen` with the grouped ListView sections from AC-7. Each row uses a shared `_SettingsRow` widget with leading icon, title, optional subtitle, trailing chevron. Tapping pushes the target route by name.
+- [ ] T-NV-H2. Add About section: build version (from `package_info_plus` if present; else hard-coded from `pubspec.yaml` version field — DO NOT add a new package just for this), tappable link to OpenHands docs.
+- [ ] T-NV-H3. Make Settings hub responsive: 360dp single-column, 768dp two-column. Use `LayoutBuilder`.
+- [ ] T-NV-H4. Golden test for SettingsHubScreen: light + dark × 360dp/412dp/768dp = 6 goldens. Use `golden_toolkit` if already a dependency; otherwise Flutter's built-in `matchesGoldenFile` and check PNGs into `test/goldens/settings_hub/`.
+
+## Phase 4 — Specific screen fixes
+
+- [ ] T-NV-S1. `mcp_community/my_submissions_screen.dart` — add `AppBar(title: ..., leading: BackButton())` if missing. Widget test for back navigation.
+- [ ] T-NV-S2. `mcp_community/submit_new_screen.dart` — same as T-NV-S1.
+- [ ] T-NV-S3. Probe the orphaned routes W3/W4/W6 (`notification_history_screen`, `oauth_logs_screen`, `secret_metadata_screen`): read each, confirm it compiles, confirm it doesn't crash if pushed with a dummy provider state. If skeleton (<~100 lines of real code), append a FOLLOW-UP entry to `docs/follow_ups.md`. Wire them into Settings hub → Diagnostics. **Do not fix skeletons here.** One commit per screen.
+- [ ] T-NV-S4. `KnowledgeHealthScreen` — add a widget test asserting the AppBar back-button exists when pushed.
+
+## Phase 5 — UI/UX audit pass (per §3.UX checklist)
+
+- [ ] T-NV-U1. Build a checklist of every screen file touched in Phases 0–4 (`git diff --name-only ralph/main..HEAD | grep '_screen.dart\|_page.dart'`). Save to `docs/test-reports/2026-05-27-nav-overhaul-ui-audit.md`.
+- [ ] T-NV-U2. For each screen in the checklist: run the §3.UX cheap-fix categories 1–14. Apply fixes inline. Capture before/after screenshots (if emulator available) and append a one-line summary to the audit doc.
+- [ ] T-NV-U3. Append everything that fell into the §3.UX "expensive" bucket to `docs/follow_ups.md` as unchecked task items. Each entry must include: screen name, observed issue, suggested fix, why it didn't fit this PRD.
+
+## Phase 6 — Polish
+
+- [ ] T-NV-P1. Run `flutter analyze` repo-wide. Zero new warnings on touched files. Fix any introduced.
+- [ ] T-NV-P2. Measure bundle-size delta with `flutter build apk --analyze-size` before/after. Record in `docs/test-reports/2026-05-27-nav-overhaul-size.md`.
+- [ ] T-NV-P3. Write a short user-facing release-notes entry in `docs/CHANGELOG.md` (create the file if it doesn't exist). Format: `## 2026-05-27 — Navigation & UX overhaul` with bullets describing the new Settings hub + back-button fixes + AppBar overflow fix.
+
+## Phase 7 — End-to-end smoke tests (deferrable)
+
+- [ ] T-NV-T1. If `adb devices` shows an emulator AND a Flutter session can be started: build a debug APK, install, navigate to every Settings hub destination, capture screenshots into `docs/test-reports/screenshots/2026-05-27-nav-overhaul/end-to-end/`.
+- [ ] T-NV-T2. If T-NV-T1 was deferred (no emulator), mark this entry `[DEFERRED — needs human-side emulator session]` with a one-line rationale.
+- [ ] T-NV-T3. Capture a "final state" screenshot of the new Home AppBar showing zero overflow + visible title + 4-icon row. Pair with original `2026-05-27-home-appbar-overflow.png` in a single `before-after.md`.
+
+---
+
+## §8 closing tasks (Definition of Done — Ralph runs these at the end)
+
+- [ ] T-NV-X1. Sentinel closing review of the full PRD-scoped diff (`git diff ralph/main..HEAD` for THIS branch). Address criticals; dismiss FPs with reason; record any `record_feedback`. Document the runId + verdict in the final commit.
+- [ ] T-NV-X2. Verify DoD items 1–8 from PRD §6 one-by-one; write a verification doc at `docs/POCKETHANDS_NAV_OVERHAUL_DONE.md` citing commit hashes. Final commit message includes `[POCKETHANDS_NAV_OVERHAUL] done — N tasks across Phase 0–7`.
