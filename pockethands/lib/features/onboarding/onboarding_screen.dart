@@ -1,12 +1,22 @@
-// 4-step onboarding wizard — PocketHands' first-run experience
+// 3-step onboarding wizard — PocketHands' first-run experience
 // (PRD §7.8 + tracker line "4-step first-run onboarding wizard
 // replacing bare ServerConfigScreen (see §7.8)").
 //
 // Step layout:
 //   0 — Welcome / pitch / "Get Started"
-//   1 — Server URL + reachability probe ("Test connection")
-//   2 — "Sign in with GitHub" OAuth flow
-//   3 — "Almost done — pick a default model" (post-sign-in confirmation)
+//   1 — "Sign in with GitHub" OAuth flow
+//   2 — "Almost done — pick a default model" (post-sign-in confirmation)
+//
+// 2026-05-27 — the "Server URL + Test connection" page (formerly
+// step 1) was removed from the visible flow per product call: while
+// PocketHands is a single-tenant hosted product, every user just
+// needs to log in with their GitHub/GitLab account and gets a
+// per-user docker sandbox on our server (kDefaultServerBaseUrl). The
+// underlying [ServerUrlStep] widget and `serverConfigProvider`
+// plumbing are intentionally kept in tree, dormant, so we can put
+// the page back if we ever ship self-hosting again — see
+// `steps/server_url_step.dart` for the dormant widget and
+// `OnboardingState.baseUrl` (always seeded with kDefaultServerBaseUrl).
 //
 // The screen itself is a thin shell — page-level logic lives in the
 // individual step widgets, all reading/writing through
@@ -20,7 +30,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'onboarding_controller.dart';
 import 'steps/default_model_step.dart';
 import 'steps/github_signin_step.dart';
-import 'steps/server_url_step.dart';
+// NOTE: `steps/server_url_step.dart` is intentionally NOT imported
+// here — it's dormant (see screen-file header). The file remains in
+// tree so we can re-import + drop ServerUrlStep() back into the
+// PageView below if self-hosting comes back.
 import 'steps/welcome_step.dart';
 
 class OnboardingScreen extends ConsumerStatefulWidget {
@@ -73,7 +86,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 physics: const NeverScrollableScrollPhysics(),
                 children: const [
                   WelcomeStep(),
-                  ServerUrlStep(),
+                  // ServerUrlStep() — dormant; see screen-file header
+                  // and `steps/server_url_step.dart` for the why.
                   GitHubSignInStep(),
                   DefaultModelStep(),
                 ],

@@ -59,11 +59,13 @@ Widget _harness({
           .overrideWithValue(_StubGitHubOAuthService(oauthOutcome)),
       accountStoreProvider
           .overrideWithValue(accountStore ?? InMemoryAccountStore()),
-      // PRD §7.8 4-step wizard — first-run path. Default is the
-      // in-memory completion store seeded `false` (the wizard hasn't
-      // been finished yet) so the freshly-signed-in user stays on
-      // `/onboarding` to render step 4. Tests that exercise the
-      // returning-user path override with `initial: true`.
+      // PRD §7.8 wizard — first-run path. Default is the in-memory
+      // completion store seeded `false` (the wizard hasn't been
+      // finished yet) so the freshly-signed-in user stays on
+      // `/onboarding` to render the final default-model step.
+      // Tests that exercise the returning-user path override with
+      // `initial: true`. (The wizard was a 4-step before 2026-05-27,
+      // now 3-step after the Server-URL page was dropped.)
       onboardingCompletionStoreProvider.overrideWithValue(
         completionStore ?? InMemoryOnboardingCompletionStore(),
       ),
