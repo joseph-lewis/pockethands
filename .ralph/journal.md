@@ -156,3 +156,13 @@
 - Files changed: pockethands/test/features/settings/knowledge_health/knowledge_health_screen_test.dart (test-only), .ralph/tracker.md, .ralph/journal.md
 - Commit: ralph(iter-014) — see git log
 - Notes: 0 production edits — pure test addition. Real screen lives under lib/features/settings/knowledge_health/ (whitelist's lib/features/knowledge_health/ = same screen, nested under settings/). Standalone routed ConsumerWidget (routeName 'knowledge-health', app.dart:332), Scaffold+AppBar('Knowledge Store Health'), no automaticallyImplyLeading override → implicit back arrow when pushed. New helpers _pumpPushedScreen (bare Navigator.push of MaterialPageRoute, no GoRouter → hang-free; reuses existing _FakeService so the auto-refresh controller never hits network) + _minimalReport (v2 report via parseReportForTest). Test: no BackButton at root → push → title renders + find.byType(BackButton) findsOneWidget → tapping pops back. Mirrors proven T-NV-F3/M3/S1 pattern. T-NV-U1 (Phase 5 UI-audit checklist) next.
+
+### iter-015 @ 2026-05-27 19:25 UTC
+- Task picked: T-NV-U1. Build a checklist of every screen file touched in Phases 0–4. Save to `docs/test-reports/2026-05-27-nav-overhaul-ui-audit.md`.
+- Result: success
+- Tests: pass (`flutter test test/features/settings/settings_hub/ --timeout=30s` 14/14 — regression smoke; doc-only iter touched no code)
+- Lint: pass (`flutter analyze` — 4 issues, all pre-existing in untouched test files; 0 new)
+- Sentinel: pass (runId h7jn0dh006ynxx9eokwmqt9v, verdict pass, 0 findings)
+- Files changed: docs/test-reports/2026-05-27-nav-overhaul-ui-audit.md (new), .ralph/tracker.md (U1 flip), .ralph/journal.md
+- Commit: ralph(iter-015) — see git log
+- Notes: Build-the-checklist-only task (audit/fixes = T-NV-U2). `ralph/main` ref doesn't exist → used `e024677^..HEAD` (parent of Phase 0 commit, verified HEAD ancestor) as the NAV base. 7 `_screen.dart` files surfaced (no `_page.dart`). git-log-traced each: 5 genuinely NAV-touched → U2 audit list; 2 foreign (agent_config_sync `992e47c`+sweep, llm_profiles sweep `85aa255`) from parallel PRDs documented w/ provenance + excluded (avoid scope drift / merge conflict). Doc reproduces §3.UX 1–14 + per-screen stubs. 0 production/test edits.
