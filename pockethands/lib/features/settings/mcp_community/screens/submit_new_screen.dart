@@ -2,6 +2,15 @@
 // renders a live YAML preview, and POSTs to the server. This
 // skeleton establishes the route + scaffold; subsequent iters
 // add the field-by-field form per PRD §3.4.
+//
+// Navigation (POCKETHANDS_NAV_OVERHAUL T-NV-S2): this is a tab BODY hosted
+// inside `McpCommunityScreen`, which owns the `Scaffold` + `AppBar` and the
+// platform back arrow. The shell is reached via `pushNamed` (from the MCP
+// Catalog screen), so its AppBar renders the back button automatically via
+// the default `automaticallyImplyLeading`. Do NOT add an `AppBar` here — a
+// nested AppBar inside the shell's `TabBarView` would double-stack and break
+// the layout. Back navigation for this surface is locked in by
+// `test/.../mcp_community/screens/submit_new_screen_test.dart`.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

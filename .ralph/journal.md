@@ -126,3 +126,13 @@
 - Files changed: pockethands/lib/features/settings/mcp_community/screens/my_submissions_screen.dart (doc-comment only), pockethands/test/features/settings/mcp_community/screens/my_submissions_screen_test.dart (new), .ralph/tracker.md, .ralph/journal.md
 - Commit: ralph(iter-011) — see git log
 - Notes: Verify-and-document (mirrors T-NV-M3). `MySubmissionsScreen` is a tab BODY inside `McpCommunityScreen`; the shell owns the AppBar+back arrow (shell `pushNamed` from mcp_catalog:581 → default automaticallyImplyLeading). AppBar NOT missing → added one to the tab body would nest a 2nd AppBar in TabBarView (regression). 0 logic change; header doc-comment + new 2-case test (exactly-one-AppBar guard + pushed-shell back-button-pops). Hang-free harness: bare Navigator.push, fake mySubmissionsController (no-op refresh) + isAdminProbe→false, no network. EXCLUDED foreign untracked `docs/POCKETHANDS_LLM_PROFILES_OVERHAUL.md` (different PRD, off-whitelist) from the commit — left for its owner.
+
+### iter-012 @ 2026-05-27 06:59 UTC
+- Task picked: T-NV-S2. `mcp_community/submit_new_screen.dart` — same as T-NV-S1.
+- Result: success
+- Tests: pass (`flutter test --timeout=30s submit_new_screen_test.dart my_submissions_screen_test.dart` 4/4)
+- Lint: pass (`flutter analyze` on submit_new_screen.dart + submit_new_screen_test.dart — No issues found)
+- Sentinel: pass (runId pgcue6yfp0t8hiumkaw2enp6, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp_community/screens/submit_new_screen.dart, pockethands/test/features/settings/mcp_community/screens/submit_new_screen_test.dart, .ralph/tracker.md, .ralph/journal.md
+- Commit: ralph(iter-012) — see git log
+- Notes: Verify-and-document (mirrors T-NV-S1). SubmitNewScreen is a tab BODY (bare ListView, no Scaffold/AppBar) at tab index 1 of McpCommunityScreen, which owns the only Scaffold+AppBar('Community MCPs')+TabBar (pushNamed-reached → back arrow via default automaticallyImplyLeading). AppBar NOT missing — nesting one in the tab body = double-stack regression. Prod change = header doc-comment only (0 logic). New 2-case test: (1) tab body renders no AppBar; (2) pushed shell on Submit New tab shows BackButton + tapping pops. Foreign concurrent edits to .ralph/queue.json + docs/POCKETHANDS_LLM_PROFILES_OVERHAUL.md (different PRD, parallel claude-cursor) EXCLUDED from commit.
