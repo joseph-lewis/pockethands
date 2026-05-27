@@ -664,9 +664,43 @@ class _McpEditorPageState extends State<_McpEditorPage> {
                 ],
               ),
             ),
+            const SizedBox(height: 8),
+            // Stub "Test connection" affordance (T-RC-7 / PRD §7.7). Enabled
+            // only when the form is valid (re-uses _canSave's validator); on
+            // tap it calls the no-op McpService.testConnection stub and shows a
+            // placeholder snackbar. Real probe is a deferred follow-up PRD.
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey('mcp-editor-test-connection'),
+                onPressed: _canSave ? _testConnection : null,
+                icon: const Icon(Icons.network_check),
+                label: const Text('Test connection'),
+              ),
+            ),
             const SizedBox(height: 24),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Validates the form (via [_canSave] gating on the button) and runs the
+  /// stub connection probe, then surfaces a placeholder result. The real
+  /// implementation lands once the server-side probe endpoint exists.
+  Future<void> _testConnection() async {
+    final server = McpServerConfig(
+      name: _name.text.trim(),
+      command: _command.text.trim(),
+      args: _parsedArgs(),
+      env: _parsedEnv(),
+    );
+    await McpService.testConnection(server);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content:
+            Text('Test connection coming soon — placeholder result: OK'),
       ),
     );
   }

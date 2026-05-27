@@ -406,6 +406,20 @@ void main() {
     });
   });
 
+  group('McpService.testConnection', () {
+    test('stub resolves true without any HTTP call', () async {
+      final adapter = _FakeAdapter();
+      // The stub ignores dio entirely, but call through a real service to
+      // mirror the production call site and confirm no request is issued.
+      McpService(dio: _fakeDio(adapter));
+      final ok = await McpService.testConnection(
+        const McpServerConfig(name: 'fs', command: 'npx'),
+      );
+      expect(ok, isTrue);
+      expect(adapter.requests, isEmpty);
+    });
+  });
+
   group('McpGlobalScreen', () {
     testWidgets('renders the list with name and argv',
         (tester) async {
@@ -634,6 +648,74 @@ void main() {
       expect(find.byKey(const ValueKey('mcp-browse-recommended')),
           findsOneWidget);
       expect(find.byIcon(Icons.star_outline), findsOneWidget);
+    });
+
+    // ── Stub "Test connection" affordance (T-RC-7) ──
+
+    testWidgets(
+        'Test connection button is disabled until the form is valid',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, const {});
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      await tester
+          .tap(find.byKey(const ValueKey('mcp-global-create-fab')));
+      await tester.pumpAndSettle();
+
+      // Disabled while required fields are empty.
+      final initial = tester.widget<TextButton>(
+        find.byKey(const ValueKey('mcp-editor-test-connection')),
+      );
+      expect(initial.onPressed, isNull);
+
+      await tester.enterText(
+          find.byKey(const ValueKey('mcp-editor-name')), 'fs');
+      await tester.enterText(
+          find.byKey(const ValueKey('mcp-editor-command')), 'npx');
+      await tester.pumpAndSettle();
+
+      final enabled = tester.widget<TextButton>(
+        find.byKey(const ValueKey('mcp-editor-test-connection')),
+      );
+      expect(enabled.onPressed, isNotNull);
+    });
+
+    testWidgets(
+        'tapping Test connection shows the placeholder-result snackbar',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, const {});
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      await tester
+          .tap(find.byKey(const ValueKey('mcp-global-create-fab')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+          find.byKey(const ValueKey('mcp-editor-name')), 'fs');
+      await tester.enterText(
+          find.byKey(const ValueKey('mcp-editor-command')), 'npx');
+      await tester.pumpAndSettle();
+
+      await tester
+          .tap(find.byKey(const ValueKey('mcp-editor-test-connection')));
+      // Drain the 1s stub delay, then let the snackbar animate in.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Test connection coming soon — placeholder result: OK'),
+        findsOneWidget,
+      );
+      // The stub issues no HTTP call — only the initial settings GET ran.
+      expect(adapter.requests.where((r) => r.method == 'POST'), isEmpty);
     });
   });
 }
