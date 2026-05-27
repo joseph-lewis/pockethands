@@ -94,6 +94,7 @@ no filesystem `rmtree` / no bridge call.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -192,6 +193,123 @@ class _NoopWindowsBridgeCaller:
 
     def delete_avd(self, user_safe_id: str) -> None:
         raise RuntimeError('WindowsBridgeCaller not configured (delete_avd)')
+
+
+# AVD-name + adb-port derivation, kept byte-identical to the windows-bridge so a
+# `user_safe_id` resolves to the SAME emulator identity on both sides:
+#   bridge `/avd/clone` computes `AVD_<user_safe_id>_<_DEFAULT_IMAGE_TAG>` and the
+#   `AVD_<token>_Pixel6API34` shape the fakes + T-AP2-TEST3 audit assert.
+_AVD_TEMPLATE_TAG = 'Pixel6API34'
+
+# Android emulator console ports: EVEN ints in [5554, 5680] — exactly 64 slots
+# (mirrors `windows_bridge._MIN_ADB_PORT`/`_MAX_ADB_PORT` + `_is_safe_adb_port`).
+# adb itself listens on console+1 (odd); the reconciler tracks the console port.
+_ADB_PORT_BASE = 5554
+_ADB_PORT_SLOTS = 64
+
+
+def _avd_name_for(user_safe_id: str) -> str:
+    """`AVD_<user_safe_id>_Pixel6API34` — the bridge's clone-target name."""
+    return f'AVD_{user_safe_id}_{_AVD_TEMPLATE_TAG}'
+
+
+def _derive_adb_port(user_safe_id: str) -> int:
+    """Deterministic even console port in [5554, 5680] from the user id.
+
+    The bridge's `/avd/clone` response does not (yet) carry an `adb_port`, and
+    there is no central allocator, so the caller must produce one. A stable hash
+    keeps the SAME user on the SAME port across reconciler restarts (idempotent
+    `docker run` env). Collision risk is the birthday bound over 64 slots — the
+    authoritative fix is for the bridge to own port allocation and return it
+    from `/avd/clone` (see docs/follow_ups.md); this client already prefers a
+    server-supplied `adb_port` whenever the bridge provides one.
+    """
+    digest = hashlib.sha256(user_safe_id.encode('utf-8')).digest()
+    slot = int.from_bytes(digest[:4], 'big') % _ADB_PORT_SLOTS
+    return _ADB_PORT_BASE + 2 * slot
+
+
+class HttpWindowsBridgeCaller:
+    """Real `WindowsBridgeCaller` over the windows-bridge REST API (T-MP-30).
+
+    POSTs to the FastAPI windows-bridge (`windows_bridge/main.py`, running on the
+    Windows host) and authenticates every call with
+    `Authorization: Bearer ${WINDOWS_BRIDGE_TOKEN}`. `base_url` / `token` default
+    to the `WINDOWS_BRIDGE_URL` / `WINDOWS_BRIDGE_TOKEN` env vars so prod needs no
+    wiring beyond `CategoryCRuntime(windows_bridge=HttpWindowsBridgeCaller())`;
+    both stay injectable so T-MP-32 can drive this with respx / httpx_mock.
+
+    Structurally satisfies the `WindowsBridgeCaller` protocol via `clone_avd` /
+    `delete_avd` — the two methods RC3c's create/remove paths actually call.
+    `start_emulator` / `snapshot` are provided per T-MP-30 for the hibernation
+    wake/sleep path; RC3c never invokes them.
+
+    Endpoint map (see windows_bridge/main.py + windows_bridge/README.md):
+        clone_avd      -> POST /avd/clone         {user_safe_id}        -> {avd_name, cloned[, adb_port]}
+        delete_avd     -> POST /avd/delete         {user_safe_id}        (bridge endpoint TODO — see follow_ups.md)
+        start_emulator -> POST /emulator/start     {avd_name, adb_port}
+        snapshot       -> POST /emulator/snapshot  {avd_name, adb_port}
+
+    `httpx` is imported lazily so importing this module never drags in an HTTP
+    stack on flag-off runtimes (the kill-switch keeps the reconciler dark by
+    default); construction only happens once a deployment opts in.
+    """
+
+    def __init__(
+        self,
+        base_url: str | None = None,
+        token: str | None = None,
+        *,
+        timeout: float = 30.0,
+    ) -> None:
+        url = base_url if base_url is not None else os.environ.get('WINDOWS_BRIDGE_URL', '')
+        self._base_url = url.rstrip('/')
+        self._token = token if token is not None else os.environ.get('WINDOWS_BRIDGE_TOKEN', '')
+        self._timeout = timeout
+
+    def _post(self, path: str, payload: dict) -> dict:
+        import httpx  # lazy — keep the HTTP stack out of flag-off module import
+
+        if not self._base_url:
+            raise RuntimeError(
+                'WINDOWS_BRIDGE_URL not set — HttpWindowsBridgeCaller cannot '
+                'reach the windows-bridge'
+            )
+        headers = {'Authorization': f'Bearer {self._token}'}
+        with httpx.Client(timeout=self._timeout) as client:
+            resp = client.post(f'{self._base_url}{path}', json=payload, headers=headers)
+        resp.raise_for_status()
+        return resp.json()
+
+    def clone_avd(self, user_safe_id: str) -> AvdInfo:
+        body = self._post('/avd/clone', {'user_safe_id': user_safe_id})
+        avd_name = body.get('avd_name') or _avd_name_for(user_safe_id)
+        adb_port = body.get('adb_port')
+        # Prefer a server-supplied port; bool is an int subclass — reject it.
+        if not isinstance(adb_port, int) or isinstance(adb_port, bool):
+            adb_port = _derive_adb_port(user_safe_id)
+        return AvdInfo(avd_name=avd_name, adb_port=adb_port)
+
+    def delete_avd(self, user_safe_id: str) -> None:
+        self._post('/avd/delete', {'user_safe_id': user_safe_id})
+
+    def start_emulator(self, user_safe_id: str) -> None:
+        self._post(
+            '/emulator/start',
+            {
+                'avd_name': _avd_name_for(user_safe_id),
+                'adb_port': _derive_adb_port(user_safe_id),
+            },
+        )
+
+    def snapshot(self, user_safe_id: str) -> None:
+        self._post(
+            '/emulator/snapshot',
+            {
+                'avd_name': _avd_name_for(user_safe_id),
+                'adb_port': _derive_adb_port(user_safe_id),
+            },
+        )
 
 
 # ─── Per-MCP configuration ───────────────────────────────────────────────────

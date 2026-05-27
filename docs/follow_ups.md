@@ -364,3 +364,34 @@ T-MP-26 to register the loop via a lifespan-context (so it composes with
     does NOT, refactor the hooks into an `@asynccontextmanager` lifespan and add
     it to the `lifespans` list before `FastAPI(lifespan=...)` is constructed.
   - **When:** before Joseph flips the kill-switch to `1` during deploy.
+
+---
+
+## T-MP-30 — `HttpWindowsBridgeCaller` (Marionette AVD lifecycle over REST)
+
+Adding the real `WindowsBridgeCaller` (`per_user_category_c_actions.py`) surfaced
+two gaps between the caller contract and the deployed windows-bridge
+(`windows_bridge/main.py`). Both are out of THIS PRD's whitelist (the bridge dir
+is not in §10) and are dark by default (`OH_PER_USER_RECONCILER_ENABLED=0`), so
+they ship inert; flagged here so opt-out cleanup + port allocation are sound
+before Joseph flips the kill-switch.
+
+- [ ] **[medium] Add a `POST /avd/delete {user_safe_id}` endpoint to the
+  windows-bridge.** `HttpWindowsBridgeCaller.delete_avd` POSTs to `/avd/delete`
+  (mirroring `/avd/clone`), but the bridge has no such route today — so opt-out
+  of Marionette removes the container yet leaves the per-user AVD + snapshots on
+  the Windows host (a storage leak; RC3c records the delete failure as
+  non-fatal). Add the route (rmtree the `AVD_<uid>_Pixel6API34.avd` dir + `.ini`,
+  idempotent — 200 if already absent).
+  - **Where:** `windows_bridge/main.py` (out of MCP_PRIVACY whitelist — separate PR).
+  - **When:** before relying on Marionette opt-out reclaiming Windows-host disk.
+
+- [ ] **[medium] Let the windows-bridge own adb console-port allocation and
+  return it from `/avd/clone`.** The clone response carries only
+  `{avd_name, cloned}`, so `HttpWindowsBridgeCaller.clone_avd` derives a
+  deterministic even port in [5554, 5680] from a sha256 of `user_safe_id`
+  (64 slots → birthday-bound collision risk). The client already prefers a
+  server-supplied `adb_port` field if present — add it to `AvdCloneResponse` and
+  allocate authoritatively (track in-use ports, pick the lowest free even slot).
+  - **Where:** `windows_bridge/main.py` `AvdCloneResponse` + clone handler.
+  - **When:** before >~16 concurrent Marionette users (collision odds climb).
