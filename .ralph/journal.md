@@ -186,3 +186,13 @@
 - Files changed: docs/follow_ups.md, .ralph/tracker.md (U3 flip), .ralph/journal.md
 - Commit: ralph(iter-017) — see git log
 - Notes: Docs-only. U2 audit flagged exactly ONE expensive item → `server_settings_screen.dart` RadioListTile→RadioGroup deprecation migration (3 pre-existing `// ignore: deprecated_member_use`); appended as one `- [ ]` follow-up with all 4 required fields. Documented why home status-pill semantic colors (`Colors.green`/`amber`) are NOT a task (§3.UX item-4 exemption). Foreign concurrent edit to `onboarding_screen.dart` (parallel §7.8 onboarding-wizard PRD, server-URL step removal) appeared mid-iter — NOT mine, EXCLUDED from commit, left untouched for its owner. T-NV-P1 next.
+
+### iter-018 @ 2026-05-27 19:34 UTC
+- Task picked: T-NV-P1. Run `flutter analyze` repo-wide. Zero new warnings on touched files. Fix any introduced.
+- Result: success
+- Tests: pass (`flutter test test/features/settings/settings_hub/ --timeout=30s` 14/14 — regression smoke; no Dart changed)
+- Lint: pass (scoped analyze on 5 NAV-touched prod files + app.dart → "No issues found!" exit 0; repo-wide → 4 pre-existing issues all on untouched out-of-scope files)
+- Sentinel: pass (runId ib98dexbuumgg1nbfxyo1b63, verdict pass, 0 findings)
+- Files changed: docs/test-reports/2026-05-27-nav-overhaul-analyze.md (new), .ralph/tracker.md (P1 flip), .ralph/journal.md
+- Commit: ralph(iter-018) — see git log
+- Notes: Verify-and-document. Repo-wide `flutter analyze` = 4 issues, ALL pre-existing on project_list_screen_provider_filter_test.dart + gitlab_link_service_test.dart (neither in `git diff e024677^..HEAD` → untouched, out-of-scope per DoD §6.3). Touched files (prod + tests) = zero analyzer issues, zero new ignores. Nothing introduced → no fixes owed. New report doc cites the evidence for the X2 DoD doc. 0 production/test/config edits. Stashed a pre-iter `pockethands/test/widget_test.dart` modification (ralph-iter-stash) per step 6 — foreign uncommitted work, left in stash for its owner. T-NV-P2 (bundle-size delta) next.
