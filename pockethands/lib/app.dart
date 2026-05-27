@@ -41,6 +41,8 @@ import 'features/settings/global_mcps_screen.dart';
 import 'features/settings/knowledge_health/knowledge_health_screen.dart';
 import 'features/settings/linked_providers/linked_providers_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
+import 'features/settings/llm_profiles/llm_provider.dart';
+import 'features/settings/llm_profiles/provider_credentials_screen.dart';
 import 'features/settings/llm_profiles/provider_picker_screen.dart';
 import 'features/settings/mcp/mcp_global_screen.dart';
 import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
@@ -184,6 +186,19 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: ProviderPickerScreen.routePath,
         name: ProviderPickerScreen.routeName,
         builder: (context, state) => const ProviderPickerScreen(),
+      ),
+      GoRoute(
+        // T-LP-7 (POCKETHANDS LLM Profiles overhaul §2) — per-provider
+        // BYOK credentials form. The picker pushes here by name with the
+        // chosen provider's `routeId` as `:providerId`. On a successful
+        // discovery this pushes the T-LP-8 multi-select route; otherwise
+        // it falls back to manual model entry (AC-5).
+        path: ProviderCredentialsScreen.routePath,
+        name: ProviderPickerScreen.credentialsRouteName,
+        builder: (context, state) => ProviderCredentialsScreen(
+          provider:
+              LlmProvider.fromRouteId(state.pathParameters['providerId']!),
+        ),
       ),
       GoRoute(
         // M6 tracker line: "System prompt tab (after applying server
