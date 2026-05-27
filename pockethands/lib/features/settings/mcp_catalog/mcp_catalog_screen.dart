@@ -483,6 +483,21 @@ class _ReportSummary extends StatelessWidget {
 
 // ─── Row tile ─────────────────────────────────────────────────────
 
+/// Display label for the status chip (T-MP-7). Prefers the server-curated
+/// `statusLabel`; falls back to a client-side derivation (mirrors the
+/// server's `_status_label`, T-MP-4) when an entry was constructed without
+/// the parser (e.g. in tests). Kept local so the screen doesn't reach into
+/// `McpCatalogService.deriveStatusLabel`, which is `@visibleForTesting`.
+String _statusLabelFor(McpCatalogEntry entry) {
+  final label = entry.statusLabel;
+  if (label != null) return label;
+  if (entry.disabled) return 'disabled';
+  final s = entry.status.trim().toLowerCase();
+  if (s.startsWith('up')) return 'active';
+  if (s.startsWith('restarting')) return 'restarting';
+  return 'inactive';
+}
+
 class _EntryTile extends StatelessWidget {
   const _EntryTile({required this.entry, required this.onTap});
 
@@ -497,12 +512,6 @@ class _EntryTile extends StatelessWidget {
     final dotColor = entry.disabled
         ? scheme.onSurfaceVariant
         : (running ? Colors.green.shade600 : Colors.red.shade600);
-    final statusLine = entry.disabled
-        ? 'disabled'
-        : entry.status;
-    final healthLine = entry.lastHealth == null
-        ? 'no health-check yet'
-        : 'last health-check: ${entry.lastHealth}';
 
     return ListTile(
       key: ValueKey('mcp-catalog-tile-${entry.name}'),
@@ -512,35 +521,57 @@ class _EntryTile extends StatelessWidget {
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'port ${entry.port} — $statusLine',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall
-                ?.copyWith(color: scheme.onSurfaceVariant),
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 2),
+            child: _StatusChip(label: _statusLabelFor(entry)),
           ),
           if (entry.description.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                entry.description,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              healthLine,
-              style: theme.textTheme.labelSmall
+            Text(
+              entry.description,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall
                   ?.copyWith(color: scheme.onSurfaceVariant),
             ),
-          ),
         ],
       ),
       trailing: const Icon(Icons.chevron_right),
+    );
+  }
+}
+
+/// Curated status pill for a catalog row (T-MP-7). Replaces the raw docker
+/// `{{.Status}}` string with one of `Active` / `Inactive` / `Restarting` /
+/// `Disabled`. Theme-aware so dark mode stays legible — colours come from
+/// `colorScheme`, mirroring `SubmissionStatusBadge`.
+class _StatusChip extends StatelessWidget {
+  const _StatusChip({required this.label});
+
+  /// One of `active` / `inactive` / `restarting` / `disabled`.
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final (Color bg, Color fg) = switch (label) {
+      'active' => (scheme.primaryContainer, scheme.onPrimaryContainer),
+      'restarting' => (scheme.tertiaryContainer, scheme.onTertiaryContainer),
+      'inactive' => (scheme.errorContainer, scheme.onErrorContainer),
+      _ => (scheme.surfaceContainerHighest, scheme.onSurfaceVariant),
+    };
+    final display = label.isEmpty
+        ? label
+        : '${label[0].toUpperCase()}${label.substring(1)}';
+    return Chip(
+      label: Text(display),
+      labelStyle: theme.textTheme.labelSmall
+          ?.copyWith(color: fg, fontWeight: FontWeight.w600),
+      backgroundColor: bg,
+      side: BorderSide.none,
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
     );
   }
 }

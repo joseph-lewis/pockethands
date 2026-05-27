@@ -86,3 +86,13 @@
 - Files changed: pockethands/lib/features/settings/mcp_catalog/mcp_catalog_service.dart
 - Commit: (this iter)
 - Notes: Added nullable `String? statusLabel` to McpCatalogEntry (optional const-ctor param, dartdoc). `_parseEntry` now reads server `status_label` first, falls back to new static `deriveStatusLabel(rawStatus, disabled)` — an exact mirror of the server `_status_label` table in router.py T-MP-4 (disabled→disabled; prefix 'up'→active; 'restarting'→restarting; else inactive). Helper marked @visibleForTesting (foundation.dart already imported). Narrow scope: no UI changes (T-MP-7 owns _EntryTile), no widget test (T-MP-8 owns it), no provider edits. Field stays nullable per task spec though the parser always populates it.
+
+### iter-008 @ 2026-05-27 22:20
+- Task picked: T-MP-7 — Update _EntryTile (mcp_catalog_screen.dart): drop port from subtitle, replace raw status with statusLabel Material 3 Chip, drop last-health line; keep name + description
+- Result: success
+- Tests: pass (no-op echo, exit 0)
+- Lint: pass (no-op echo, exit 0; flutter analyze on touched file: No issues found)
+- Sentinel: pass (runId p71ohbs4liwnut8zac6sat2y, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp_catalog/mcp_catalog_screen.dart
+- Commit: bf2d99a
+- Notes: Added _StatusChip (Material 3 Chip, theme colorScheme colours: active=primaryContainer, restarting=tertiaryContainer, inactive=errorContainer, disabled=surfaceContainerHighest — mirrors SubmissionStatusBadge) + local _statusLabelFor() helper that prefers entry.statusLabel and derives client-side as fallback. Did NOT call McpCatalogService.deriveStatusLabel (it's @visibleForTesting → cross-library use would warn, failing AC-Q1). Dropped the "port N — <raw docker status>" and "last health-check:" subtitle lines (AC-CAT-4). Kept name/description/running-dot. Widget test asserting Active shows / Up 4 hours+8901 hidden is the next task T-MP-8.
