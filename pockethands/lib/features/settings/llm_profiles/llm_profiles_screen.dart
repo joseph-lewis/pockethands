@@ -544,7 +544,6 @@ class LlmProfileEditScreen extends ConsumerStatefulWidget {
 class _LlmProfileEditScreenState
     extends ConsumerState<LlmProfileEditScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _nameCtrl = TextEditingController();
   final _modelCtrl = TextEditingController();
   // Per user direction (2026-05-27): do NOT pre-fill the Base URL. Many
   // OpenAI-compatible providers have very different endpoints — baking
@@ -565,8 +564,8 @@ class _LlmProfileEditScreenState
   void initState() {
     super.initState();
     if (_isEdit) {
-      _nameCtrl.text = widget.name!;
-      // Fetch the existing profile so the form is pre-filled.
+      // Fetch the existing profile so the form is pre-filled. The name
+      // itself is locked (see build → T-LP-12), so no controller is needed.
       // ignore: discarded_futures
       _loadExisting();
     }
@@ -574,7 +573,6 @@ class _LlmProfileEditScreenState
 
   @override
   void dispose() {
-    _nameCtrl.dispose();
     _modelCtrl.dispose();
     _baseUrlCtrl.dispose();
     _apiKeyCtrl.dispose();
@@ -719,25 +717,40 @@ class _LlmProfileEditScreenState
                       children: [
                         // T-LP-11 / AC-6 / §0.3: the Name field is HIDDEN
                         // from the create flow — every created profile's name
-                        // is auto-derived from its model id (see _save). It is
-                        // still shown (read-only) in edit mode so the user can
-                        // see which profile they're editing; the server has no
-                        // in-place rename on this endpoint (PRD §4.1). The old
-                        // slash-rejection validator is dropped: create mode has
-                        // no field to type into, and edit mode is read-only, so
-                        // a user can no longer enter a slash.
+                        // is auto-derived from its model id (see _save). The
+                        // old slash-rejection validator is dropped: create
+                        // mode has no field to type into.
+                        //
+                        // T-LP-12 / AC-6 / AC-7: in edit mode the name is the
+                        // server's URL key (POST /settings/profiles/{name}) and
+                        // there is no in-place rename endpoint (PRD §4.1), so we
+                        // render it as a locked, non-editable Chip rather than a
+                        // disabled text field. Legacy profiles (hand-typed names
+                        // not derivable from a model id) still render here via
+                        // widget.name. The Model field below stays editable so
+                        // users can fix a typo'd model id on an old profile.
                         if (_isEdit) ...[
-                          TextFormField(
-                            key: const ValueKey('llm-profile-edit-name'),
-                            controller: _nameCtrl,
-                            enabled: false,
-                            decoration: const InputDecoration(
-                              labelText: 'Name',
-                              helperText:
-                                  'Auto-managed. Create a new profile to use '
-                                  'a different name.',
-                              border: OutlineInputBorder(),
-                            ),
+                          Row(
+                            children: [
+                              Text('Name', style: text.labelLarge),
+                              const SizedBox(width: 12),
+                              Flexible(
+                                child: Tooltip(
+                                  message: 'Name is auto-managed; create a '
+                                      'new profile to change it.',
+                                  child: Chip(
+                                    key: const ValueKey(
+                                        'llm-profile-edit-name'),
+                                    avatar: const Icon(Icons.lock_outline,
+                                        size: 18),
+                                    label: Text(
+                                      widget.name!,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 16),
                         ],

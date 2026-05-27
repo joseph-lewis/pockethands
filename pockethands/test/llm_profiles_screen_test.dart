@@ -230,6 +230,44 @@ Future<void> _pumpCreateEditor(
   await tester.pumpAndSettle();
 }
 
+/// Pumps [LlmProfileEditScreen] in EDIT mode directly for [name]. The editor
+/// fetches the existing profile on init, so the caller must script a GET reply
+/// for `/settings/profiles/<name>` on [adapter]. A base route sits beneath so a
+/// successful save can `pop` back cleanly (T-LP-12).
+Future<void> _pumpEditEditor(
+  WidgetTester tester,
+  _FakeAdapter adapter, {
+  required String name,
+}) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+      ],
+      child: MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: ElevatedButton(
+                key: const ValueKey('open-editor'),
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => LlmProfileEditScreen(name: name),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('open-editor')));
+  await tester.pumpAndSettle();
+}
+
 const _twoProfiles = <String, Object>{
   'profiles': [
     {
@@ -730,6 +768,113 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+  });
+
+  group('LlmProfileEditScreen — edit mode locked name (T-LP-12)', () {
+    testWidgets(
+        'renders the Name as a non-editable Chip with the auto-managed tooltip',
+        (tester) async {
+      final adapter = _FakeAdapter();
+      adapter.on('/settings/profiles/opus', 200, {
+        'name': 'opus',
+        'model': 'openai/cp/claude-opus-4-7',
+        'base_url': 'https://api.example.com/v1',
+        'api_key_set': true,
+      });
+      await _pumpEditEditor(tester, adapter, name: 'opus');
+
+      // The name slot is a Chip, NOT an (even disabled) text field.
+      final nameFinder = find.byKey(const ValueKey('llm-profile-edit-name'));
+      expect(nameFinder, findsOneWidget);
+      expect(tester.widget(nameFinder), isA<Chip>());
+      expect(
+        find.descendant(of: nameFinder, matching: find.text('opus')),
+        findsOneWidget,
+      );
+
+      // The exact AC-6 tooltip wraps the Chip.
+      final tooltip = tester.widget<Tooltip>(
+        find.ancestor(of: nameFinder, matching: find.byType(Tooltip)),
+      );
+      expect(tooltip.message,
+          'Name is auto-managed; create a new profile to change it.');
+    });
+
+    testWidgets(
+        'Model stays editable; saving keeps the locked name as the POST path',
+        (tester) async {
+      final adapter = _FakeAdapter();
+      adapter.on('/settings/profiles/opus', 200, {
+        'name': 'opus',
+        'model': 'openai/cp/claude-opus-4-7',
+        'base_url': 'https://api.example.com/v1',
+        'api_key_set': true,
+      });
+      await _pumpEditEditor(tester, adapter, name: 'opus');
+
+      // The Model field is a real, enabled TextFormField.
+      final modelField = tester.widget<TextFormField>(
+        find.byKey(const ValueKey('llm-profile-edit-model')),
+      );
+      expect(modelField.enabled, isTrue);
+
+      // Fix a typo'd model id (AC-7) and save.
+      await tester.enterText(
+        find.byKey(const ValueKey('llm-profile-edit-model')),
+        'openai/cp/claude-opus-4-7-fixed',
+      );
+      await tester.tap(find.byKey(const ValueKey('llm-profile-edit-save')));
+      await tester.pumpAndSettle();
+
+      // The POST still targets the ORIGINAL name path (no re-derivation from
+      // the edited model id), and carries the new model.
+      final post = adapter.requests.firstWhere(
+        (r) =>
+            r.method == 'POST' &&
+            r.uri.path == '/api/v1/settings/profiles/opus',
+      );
+      final llm = (post.data as Map)['llm'] as Map;
+      expect(llm['model'], 'openai/cp/claude-opus-4-7-fixed');
+    });
+
+    testWidgets(
+        'legacy profile (hand-typed name) renders and edits via the same name',
+        (tester) async {
+      // A profile created before this PRD: its name is NOT derivable from the
+      // model id (AC-7). It must still render in the Chip and edit in place.
+      final adapter = _FakeAdapter();
+      adapter.on('/settings/profiles/my-favorite', 200, {
+        'name': 'my-favorite',
+        'model': 'gpt-4o',
+        'base_url': 'https://api.example.com/v1',
+        'api_key_set': false,
+      });
+      await _pumpEditEditor(tester, adapter, name: 'my-favorite');
+
+      // Legacy name shown verbatim in the locked Chip.
+      final nameFinder = find.byKey(const ValueKey('llm-profile-edit-name'));
+      expect(tester.widget(nameFinder), isA<Chip>());
+      expect(
+        find.descendant(of: nameFinder, matching: find.text('my-favorite')),
+        findsOneWidget,
+      );
+
+      // Saving (even after editing the model) keeps the legacy name path.
+      await tester.enterText(
+        find.byKey(const ValueKey('llm-profile-edit-model')),
+        'gpt-4o-mini',
+      );
+      await tester.tap(find.byKey(const ValueKey('llm-profile-edit-save')));
+      await tester.pumpAndSettle();
+
+      final post = adapter.requests.firstWhere(
+        (r) =>
+            r.method == 'POST' &&
+            r.uri.path == '/api/v1/settings/profiles/my-favorite',
+      );
+      final llm = (post.data as Map)['llm'] as Map;
+      expect(llm['model'], 'gpt-4o-mini');
     });
   });
 

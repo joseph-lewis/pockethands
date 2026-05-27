@@ -33,7 +33,7 @@
 
 ### Phase F — Name field hide / lock
 - [x] T-LP-11: Hide the Name field from the create flow; auto-derive each profile name from its model id (`openai/cp/claude-opus-4-7` → `claude-opus-4-7`); drop the now-unreachable slash-rejection validator. (AC-6, §0.3; ≤90 lines)
-- [ ] T-LP-12: Edit mode in `llm_profiles_screen.dart` renders Name as a non-editable `Chip` with tooltip "Name is auto-managed; create a new profile to change it.", keeps Model field editable, and legacy profiles still render/edit correctly. Widget tests for locked-name + editable-model + legacy render. (AC-6, AC-7; ≤120 lines)
+- [x] T-LP-12: Edit mode in `llm_profiles_screen.dart` renders Name as a non-editable `Chip` with tooltip "Name is auto-managed; create a new profile to change it.", keeps Model field editable, and legacy profiles still render/edit correctly. Widget tests for locked-name + editable-model + legacy render. (AC-6, AC-7; ≤120 lines)
 
 ### Phase G — DefaultModelStep onboarding (optional expansion)
 - [ ] T-LP-13: Expand the no-op `default_model_step.dart` onboarding card to route into the new Add-LLM-provider flow (provider picker); if FIRST_RUN_AND_DISCOVERY's boot-time JWT validation has not landed, keep it a documented thin entry point and do NOT edit `auth_controller.dart` (PRD §0 predecessor note). Widget test. (PRD §6 Phase G, §0; ≤120 lines)
