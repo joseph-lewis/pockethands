@@ -38,13 +38,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/server/server_config.dart';
 import '../../conversations/profiles_service.dart';
 
-/// Default Base URL pre-filled when the user opens the "create"
-/// form. PRD §7.7: "Default base URL pre-filled with
-/// `https://ai2.jeltechsolutions.com/v1` so adding our AI2
-/// profiles is one-tap."
-const String kDefaultProfileBaseUrl =
-    'https://ai2.jeltechsolutions.com/v1';
-
 // ─── List / state controller ──────────────────────────────────────
 
 @immutable
@@ -568,8 +561,8 @@ class _LlmProfileEditScreenState
       case GetProfileOk(:final profile):
         setState(() {
           _modelCtrl.text = profile.model ?? '';
-          // No longer fall back to kDefaultProfileBaseUrl — if the
-          // server returns a null/empty base URL we surface that
+          // No longer fall back to a hard-coded default base URL — if
+          // the server returns a null/empty base URL we surface that
           // faithfully so the user can fill it in. Hard-coding AI2
           // here would silently overwrite the user's intent on save.
           _baseUrlCtrl.text = profile.baseUrl ?? '';

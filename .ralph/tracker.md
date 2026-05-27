@@ -12,7 +12,7 @@
 > Tasks below are transcribed from `.ralph/prd.md` (POCKETHANDS LLM Profiles overhaul). §2 details T-LP-1..7 + T-LP-14; Phases E/F/G (T-LP-8..13) are decomposed from the PRD body (AC-3/6/7/8/9, §0.1, §3.2–3.5, §4.4, §6). ~14 client-side commits, ≤150 lines each. All ACs in PRD §1 are the binding contract; task rows set ordering. NAV_OVERHAUL is a hard predecessor (PRD §3.6) — assume it has landed.
 
 ### Phase A — Foundations
-- [ ] T-LP-1: Delete dead `kDefaultProfileBaseUrl` constant (lines 45-46) + stale comments in `pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart`; `flutter analyze` clean. (PRD §0.4, AC-11; ≤30 lines)
+- [x] T-LP-1: Delete dead `kDefaultProfileBaseUrl` constant (lines 45-46) + stale comments in `pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart`; `flutter analyze` clean. (PRD §0.4, AC-11; ≤30 lines)
 - [ ] T-LP-2: Create `pockethands/lib/features/settings/llm_profiles/llm_provider.dart` — `LlmProvider` enum + `LlmProviderTemplate` + `kBuiltInProviders` (5 verified templates: Anthropic/OpenAI/Google/OpenRouter/Other-compatible). Unit test `test/features/settings/llm_profiles/llm_provider_test.dart` asserts each template's URL parses & fields non-empty. (AC-1, AC-2; ≤90 lines)
 
 ### Phase B — Model discovery service

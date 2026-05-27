@@ -520,7 +520,10 @@ void main() {
         reason: 'Base URL must start empty — no AI2 hard-code.',
       );
       // And the previous hard-coded default URL is NOT in the rendered tree.
-      expect(find.text(kDefaultProfileBaseUrl), findsNothing);
+      expect(
+        find.text('https://ai2.jeltechsolutions.com/v1'),
+        findsNothing,
+      );
     });
 
     testWidgets('typing + tapping Save POSTs the PRD body and pops',
