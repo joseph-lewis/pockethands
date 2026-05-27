@@ -20,7 +20,7 @@
 - [x] T-MP-9 — UX audit (NAV_OVERHAUL §3.UX) on `mcp_catalog_screen.dart` + `mcp_catalog_entry_detail_screen.dart`; fix cheap items inline, file expensive ones to `docs/follow_ups.md`.
 
 ### Phase 1.5 — Catalog YAML isolation hardening
-- [ ] T-MP-9a — Run `pytest tests/mcp_catalog/test_catalog_files.py`; confirm all 6 YAMLs validate clean under cat-C; if validator is over-strict about old cat-A shape, fix the validator.
+- [x] T-MP-9a — Run `pytest tests/mcp_catalog/test_catalog_files.py`; confirm all 6 YAMLs validate clean under cat-C; if validator is over-strict about old cat-A shape, fix the validator.
 - [ ] T-MP-9b — Document the `isolation:` block in `pockethands/mcp-catalog/SCHEMA.md` (4 categories, `per_user_resource.type` enum, `port_allocation`, `cleanup_on_optout.strategy`, cat-C-by-default policy).
 - [ ] T-MP-9c — Mark `per_user_category_a_actions.py` + `per_user_category_b_actions.py` deprecated (top-of-file docstring); add `@pytest.mark.deprecated` to their tests, keep them passing.
 - [ ] T-MP-9d — Rewrite `tests/mcp_catalog/test_marionette_capacity.py` to assert NO software cap (field removed) instead of `max_concurrent_users: 3`; document Windows-host-RAM bound.

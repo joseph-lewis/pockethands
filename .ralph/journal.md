@@ -116,3 +116,13 @@
 - Files changed: pockethands/lib/features/settings/mcp_catalog/mcp_catalog_screen.dart, pockethands/lib/features/settings/mcp_catalog/mcp_catalog_entry_detail_screen.dart, docs/follow_ups.md
 - Commit: (this iter)
 - Notes: 2 cheap inline fixes — Retry button on _LoadFailed error state (§3.UX item 9), SelectableText.rich on detail _kv/_mono diagnostic rows (item 12). Filed 3 expensive items to follow_ups.md (status-dot semantic colors [low, item-4 exemption], Container-vs-M3-Card restyle [medium], detail-header raw-status consistency [low]). Stayed within PRD whitelist (only the two screens + append-only follow_ups).
+
+### iter-011 @ 2026-05-27 22:40
+- Task picked: T-MP-9a — Run pytest test_catalog_files.py; confirm all 6 YAMLs validate clean under cat-C; fix validator if over-strict
+- Result: success
+- Tests: pass (pytest test_catalog_files.py+test_catalog_schema.py+test_no_private_names.py = 27 passed via iter-011 venv; configured cmd is no-op echo)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId t33efvsptchbmm6fhbz5r9oz, verdict pass, 0 findings, confidence 1.0)
+- Files changed: pockethands/mcp-catalog/catalog_schema.py, pockethands/mcp-catalog/test_catalog_files.py
+- Commit: (this iter)
+- Notes: Validator rejected 3 cat-C YAMLs (extra='forbid' + missing enum values). Added 3 CleanupStrategy values (container_hard_then_{vault,volume,secrets}_archive), 3 PerUserResource fields (vault_dir_template/vault_seed_from/volume_template, each path-traversal-guarded), WINDOWS_HOST_USER to allowed template vars, and extended _check_archive_days to the new archive strategies. Updated test_catalog_files.py: added marionette.yml to the sweep (was missing → now all 6) and rewrote the 4 stale cat-A/B per-MCP tests to cat-C. Security unit tests (traversal-bait, unknown-${var}) still pass → guard not weakened. PRD §10 whitelist omits these .py files but T-MP-9a explicitly says "fix the validator"=catalog_schema.py and iter-004 created both files at pockethands/mcp-catalog/; no scope-fence halt warranted. No YAMLs edited. pytest run used an isolated venv under .ralph/iterations/iter-011/ (gitignored) since Homebrew python is PEP-668 externally-managed.
