@@ -146,3 +146,13 @@
 - Files changed: .pockethands-patches/v0/tests/auth_aliases/test_gitlab_login_aliased.py
 - Commit: (this iter)
 - Notes: AC-2 GitLab side / PRD §0 Scenario A step 5. Two tests drive gitlab_login_callback directly via the proven T-LE-S11 idiom (_ensure_upstream_user_auth_stubs, _configure_gitlab_env reloads github signer for fresh JWT_SECRET, _drive_login_callback monkeypatches gitlab_oauth._http_client; CSRF via oauth_state_store.put). Alias row gitlab:5550000 → github:42229769 seeded through the real IdentityAliasStore at the callback-resolved path (T-LE-S9 idiom). Chose GitLab id 5550000: unseeded + non-canonical, honouring the §2.4 invariant that alias keys are never canonicals; canonical github:42229769 IS pre-seeded so the dir-verify (§2.3 step 4) takes neither the create-folder nor the dangling-500 branch. T1: sub==github:42229769 + auth_provider=gitlab + auth_provider_id=gitlab:5550000 + login (§2.2 informational claims). T2 (T-LE-S12 headline + AC-11 isolation): users/gitlab:5550000/ NEVER created, alias table read-only (single seeded row unchanged, no self-alias written), canonical dir byte-for-byte unchanged, exactly the 2 seeded dirs exist. Test-only, single new file, no production edits (AGENTS rule 1).
+
+### iter-014 @ 2026-05-28 11:14
+- Task picked: T-LE-S13. Add `test_login_dangling_alias.py` — dangling alias gitlab:N → github:99999 (no dir) → 500 identity_alias_dangling, never falls through to creating gitlab:N
+- Result: success
+- Tests: pass (configured cmd is no-op exit 0; real verification: `pytest tests/auth_aliases/` → 18 passed, 4 skipped — the 4 skips are the fastapi-gated callback modules incl. this new file, fastapi container-only/absent on Mac per T-LE-S12 precedent; py_compile clean)
+- Lint: pass (no lint cmd configured — exit 0)
+- Sentinel: pass (runId lgg53twgq0f9abpd7qqmk1jd, mode=quick, verdict=pass, 0 findings, confidence 1.0)
+- Files changed: .pockethands-patches/v0/tests/auth_aliases/test_login_dangling_alias.py
+- Commit: (see below)
+- Notes: Test-only (the dangling-500 branch already exists at gitlab_oauth.py:807-820). 2 tests mirroring T-LE-S12 sibling MINUS the github signer reload (dangling branch returns BEFORE the lazy _mint_jwt import). T1: 500 + body {"error":"identity_alias_dangling"} + no location header. T2: AC-13/AGENTS rule 3 isolation — neither candidate gitlab:5550000 nor target github:99999 dir created, alias table read-only/unchanged, both seeded canonicals byte-for-byte untouched.
