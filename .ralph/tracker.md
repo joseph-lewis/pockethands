@@ -11,7 +11,7 @@
 
 ### Phase 0 — Pre-flight dependency checks (PRD §4)
 - [x] PF1: Verify the sibling Sentinel PRD has shipped — `GET <SENTINEL_BASE_URL>/v1/me/providers` with a test JWT returns `[]` (200), not 404 (PRD §4 PF1, §12). If unreachable/404, apply the skip-forward policy first (server-side code is unit-testable against a MOCKED Sentinel, so implementation tasks remain runnable); only `RALPH_QUESTION` if nothing else is runnable. Acceptance: a journal note recording the probe result.
-- [ ] PF3: Verify `pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart` hosts the "Default Ralph Wiggums Loop Model" tile and exports a reusable `LlmProfile` picker bottom-sheet (PRD §4 PF3, §13 Q5). If the Ralph tile/shared picker is absent, `RALPH_QUESTION` (the picker widget is shared; ordering matters). Acceptance: a journal note naming the picker symbol to reuse, or a raised question.
+- [x] PF3: Verify `pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart` hosts the "Default Ralph Wiggums Loop Model" tile and exports a reusable `LlmProfile` picker bottom-sheet (PRD §4 PF3, §13 Q5). If the Ralph tile/shared picker is absent, `RALPH_QUESTION` (the picker widget is shared; ordering matters). Acceptance: a journal note naming the picker symbol to reuse, or a raised question.
 - [ ] PF4: Verify `POCKETHANDS_MCP_PRIVACY_AND_ISOLATION.md` Phase 4 (per-user MCP env reconciler) has shipped — confirm the per-user sandbox env reconciler exists under `.pockethands-patches/v0/openhands/` (PRD §4 PF4, §6.1, §12). If absent, `RALPH_QUESTION`. Acceptance: a journal note naming the reconciler module the Sentinel env keys will join.
 
 ### Phase 1 — Server-side settings + sync service (PRD §5)
