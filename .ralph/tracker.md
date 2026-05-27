@@ -66,7 +66,7 @@
 - [x] T-MP-40 — Apply NAV_OVERHAUL §3.UX checklist to every Phase 1–3 screen not audited inline; save notes to `docs/test-reports/2026-05-27-mcp-privacy-ui-audit.md`.
 - [x] T-MP-41 — Append `## 2026-05-27 — MCP privacy + isolation + Marionette` section to `docs/CHANGELOG.md`.
 - [x] T-MP-42 — Final pass on `docs/follow_ups.md`: every deferred/expensive item from this PRD has a triaged `[high]`/`[medium]`/`[low]` row.
-- [ ] T-MP-43 — Smoke summary doc `docs/test-reports/2026-05-27-mcp-privacy-smoke.md` (≤120 lines) — PASS/FAIL/DEFERRED per smoke test.
+- [x] T-MP-43 — Smoke summary doc `docs/test-reports/2026-05-27-mcp-privacy-smoke.md` (≤120 lines) — PASS/FAIL/DEFERRED per smoke test.
 
 ### Phase 6 — Smoke tests (cheap, in-loop only)
 - [ ] T-MP-44 — Catalog row smoke: curl `GET /api/v1/admin/mcp-catalog` as non-admin + admin JWT; assert non-admin strips port/image/errors/last_health + uses `status_label`; capture in smoke summary.
