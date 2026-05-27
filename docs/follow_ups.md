@@ -395,3 +395,104 @@ before Joseph flips the kill-switch.
   allocate authoritatively (track in-use ports, pick the lowest free even slot).
   - **Where:** `windows_bridge/main.py` `AvdCloneResponse` + clone handler.
   - **When:** before >~16 concurrent Marionette users (collision odds climb).
+
+---
+
+## POCKETHANDS_MCP_PRIVACY_AND_ISOLATION — T-MP-42 final triage pass
+
+**Source.** T-MP-42 (2026-05-28, iter-047) is the PRD's closing pass over this
+file (PRD §8, Definition-of-Done #9). It does two things: (a) confirms every
+deferred/"expensive" item surfaced while executing the PRD already has a
+triaged `[high]`/`[medium]`/`[low]` row, and (b) adds rows for the items DoD #9
+names by hand that did not yet have one. No new engineering was done here — this
+is documentation triage only.
+
+### Triage index (every deferred item this PRD produced)
+
+| Urgency | Item | Filed under |
+| --- | --- | --- |
+| medium | Reconciler loop must start under the custom `combine_lifespans` (T-MP-27) | §…ISOLATION → "T-MP-27" above |
+| medium | Add `POST /avd/delete` to the windows-bridge (Marionette opt-out AVD reclaim) | §"T-MP-30" above |
+| medium | Windows-bridge owns adb console-port allocation, returns it from `/avd/clone` | §"T-MP-30" above |
+| medium | Standalone `SubmitNewScreen` GoRoute needs a `Scaffold` wrapper (T-MP-17) | §…ISOLATION → "T-MP-17" above |
+| medium | Container-styled cards → M3 `Card` on the two catalog screens (T-MP-9) | §…ISOLATION → "T-MP-9" above |
+| medium | **Real-emulator AVD clone smoke** (Joseph E2E) | NEW — below |
+| medium | **Multi-user concurrent E2E** (Joseph E2E) | NEW — below |
+| low | Status-dot semantic colors via a `ThemeExtension` (T-MP-9, §3.UX item-4 exemption) | §…ISOLATION → "T-MP-9" above |
+| low | Detail-header still shows raw docker status for admins (T-MP-9) | §…ISOLATION → "T-MP-9" above |
+| low | Community MCPs `TabBar` crowds at 360dp when admin (3 tabs) (T-MP-18) | §…ISOLATION → "T-MP-18" above |
+| low | Run the Marionette image build on WSL + capture the log (T-MP-22) | §…ISOLATION → "T-MP-22" above |
+| low | **Sentinel ensure-prefix endpoint shape uncertainty** (obsolete under cat-C) | NEW — below |
+| low | **Delete the now-orphaned `capacity.py`** (dead after the A→C promotion) | NEW — below |
+
+> Note: T-MP-20 (Marionette Dockerfile dry-run) recorded **no follow-up owed**
+> — the dry-run was clean and there was no drift, so it is intentionally not a
+> row above.
+
+### NEW rows added by this final pass
+
+- [ ] **[low] Sentinel `ensure_prefix` endpoint shape uncertainty — RESOLVED /
+  obsolete under cat-C (recorded for DoD #9 completeness, no action owed).**
+  - **Background:** the original MCP-isolation design routed Sentinel through a
+    shared cat-A container and an `HttpSentinelCaller.ensure_prefix(...)` call to
+    namespace each user's projects by a `github-<id>` prefix. The endpoint's
+    request/response shape was never finalised, so it was carried as an open
+    question. The 2026-05-27 Joseph directive promoted **all 6 MCPs to category
+    C** (one container per opt-in user — PRD Problem C / §7.2 note / T-MP-31).
+  - **Why no action is owed:** under cat-C every user gets their OWN Sentinel
+    container with its OWN SQLite DB, so there is nothing to "prefix" — isolation
+    is by construction. PRD AC-PU-2 and T-MP-31 both retire the caller
+    explicitly ("the Sentinel `ensure_prefix` caller is no longer needed"). No
+    `HttpSentinelCaller` was built; `per_user_category_c_actions._sentinel_config`
+    just runs a plain per-user container. This row exists only so DoD #9's named
+    item is traceable to its resolution.
+  - **If cat-A ever returns** (PRD §12 says it won't): re-spec the endpoint shape
+    on `sentinel_proxy/` before wiring a caller.
+
+- [ ] **[medium] Real-emulator AVD clone + boot smoke for Marionette (Joseph E2E,
+  post-deploy).**
+  - **Why deferred:** Ralph's standing E2E policy (guardrails 2026-05-27) bars it
+    from `flutter install`, ADB taps, live emulator boots, and real Windows-host
+    AVD clones. T-MP-23 verified the catalog row in code (screenshot-DEFERRED);
+    the AVD lifecycle itself can only be exercised against the deployed
+    windows-bridge with a built `AVD_TEMPLATE_Pixel6API34`.
+  - **Action (Joseph, after the `MARIONETTE_DEPLOY_RUNBOOK.md` deploy):** with the
+    bridge up and the template AVD built, opt one user into Marionette, confirm
+    the bridge clones `AVD_<uid>_Pixel6API34`, the emulator boots, and
+    `oh-mcp-marionette-<uid>` reaches `/health`; then opt out and confirm the AVD
+    + container are reclaimed (this is also gated by the `/avd/delete` gap filed
+    under "T-MP-30" above).
+  - **Where the checklist lives:** the step-by-step is written for Joseph in
+    `docs/test-reports/2026-05-27-mcp-privacy-joseph-e2e-script.md` (produced by
+    T-MP-47).
+
+- [ ] **[medium] Multi-user concurrent end-to-end run of the per-user reconciler
+  against real docker (Joseph E2E, post-deploy).**
+  - **Why deferred:** PRD §9 + standing E2E policy keep real-docker provisioning
+    and multi-user concurrency out of the Ralph loop. In-loop coverage is the
+    synthetic two-user `DockerRunner`-stub smoke (T-MP-33/34/35/46, AC-PU-4) plus
+    the `OH_PER_USER_RECONCILER_ENABLED=0`-by-default kill-switch — nothing ships
+    active until Joseph flips it.
+  - **Action (Joseph, after deploy):** flip `OH_PER_USER_RECONCILER_ENABLED=1`,
+    have ≥2 real users opt into overlapping MCP sets, and confirm per-user
+    containers + named volumes appear with no cross-talk, the tick is idempotent
+    across 3 cycles, and opt-out reclaims resources per each YAML's
+    `cleanup_on_optout.strategy`.
+  - **Where the checklist lives:** `docs/test-reports/2026-05-27-mcp-privacy-joseph-e2e-script.md`
+    (T-MP-47).
+
+- [ ] **[low] Delete the orphaned `capacity.py` (dead after the cat-A→cat-C
+  promotion).**
+  - **Where:** `.pockethands-patches/v0/openhands/server/mcp_catalog/capacity.py`
+    (`enforce_capacity` / `apply_capacity_statuses` / `load_capacity_ceilings`).
+  - **Observed (T-MP-9d, iter-021):** the `max_concurrent_users` ceiling was
+    removed from every YAML, and T-MP-9d rewrote `test_marionette_capacity.py` to
+    assert *no* software cap. `git grep` confirms `capacity.py` now has **zero
+    real importers** — the only remaining reference is a docstring mention in the
+    rewritten test. The module is dead code.
+  - **Why it didn't fit this PRD:** deleting a module (vs. the YAML/test edits
+    T-MP-9d was scoped to) is a separate cleanup, and leaving it in tree for one
+    cycle keeps git-blame archaeology intact. Low urgency — it ships inert.
+  - **Suggested fix:** delete `capacity.py` and the docstring reference in
+    `test_marionette_capacity.py`; confirm `pytest tests/mcp_catalog/` stays
+    green.
