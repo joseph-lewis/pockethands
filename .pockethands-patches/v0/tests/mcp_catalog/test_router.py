@@ -59,6 +59,14 @@ def anon_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return TestClient(_make_app())
 
 
+@pytest.fixture
+def non_admin_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    # `github-99999` sanitises to itself and is NOT in the default admin
+    # allowlist (`OH_ADMIN_USER_SAFE_IDS` default `joseph-lewis`).
+    _patch_user_auth(monkeypatch, 'github-99999')
+    return TestClient(_make_app())
+
+
 # --------------------------------------------------------------------------- #
 # Tests                                                                       #
 # --------------------------------------------------------------------------- #
@@ -252,6 +260,115 @@ def test_anonymous_requests_get_401(anon_client: TestClient) -> None:
     ]:
         resp = anon_client.request(method, path)
         assert resp.status_code == 401, f'{method} {path} expected 401 got {resp.status_code}: {resp.text}'
+
+
+# --------------------------------------------------------------------------- #
+# T-MP-5 — admin-vs-public response shaping wired into GET /                  #
+# --------------------------------------------------------------------------- #
+
+
+def _entry_with_admin_fields() -> dict[str, Any]:
+    return {
+        'name': 'dbmcp',
+        'image': 'built-locally',
+        'port': 8901,
+        'description': 'SQL Server bridge — connect your own SQL Server databases.',
+        'status': 'Up 4 hours (healthy)',
+        'last_health': '2026-05-27T00:00:00Z',
+        'errors': ['some internal error'],
+        'disabled': False,
+    }
+
+
+def _patch_status(monkeypatch: pytest.MonkeyPatch, entries: list[dict[str, Any]]) -> None:
+    def _fake_current_status(*, repo_catalog_dir: Path, **kw: Any) -> list[dict[str, Any]]:
+        return [dict(e) for e in entries]
+    monkeypatch.setattr(router_module, 'current_status', _fake_current_status)
+
+
+def test_non_admin_list_strips_admin_fields_and_uses_status_label(
+    non_admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-admin JWT sees the curated `status_label`, not the raw docker
+    string, and none of the infra-leaking admin fields (AC-CAT-3/4)."""
+    _patch_status(monkeypatch, [_entry_with_admin_fields()])
+    resp = non_admin_client.get('/api/v1/admin/mcp-catalog')
+    assert resp.status_code == 200, resp.text
+    row = resp.json()[0]
+    assert row['status_label'] == 'active'
+    assert row == {
+        'name': 'dbmcp',
+        'description': 'SQL Server bridge — connect your own SQL Server databases.',
+        'disabled': False,
+        'status_label': 'active',
+    }
+    for k in ('image', 'port', 'status', 'last_health', 'errors'):
+        assert k not in row
+
+
+def test_admin_list_keeps_full_payload_plus_label(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`joseph-lewis` is the default admin → full payload + `status_label`."""
+    _patch_status(monkeypatch, [_entry_with_admin_fields()])
+    resp = client.get('/api/v1/admin/mcp-catalog')
+    assert resp.status_code == 200, resp.text
+    row = resp.json()[0]
+    assert row['status'] == 'Up 4 hours (healthy)'
+    assert row['port'] == 8901
+    assert row['image'] == 'built-locally'
+    assert row['status_label'] == 'active'
+
+
+def test_admin_allowlist_env_promotes_caller(
+    non_admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Adding the caller to `OH_ADMIN_USER_SAFE_IDS` makes them an admin —
+    proving the catalog re-uses the same allowlist as the opt-in admin view."""
+    monkeypatch.setenv('OH_ADMIN_USER_SAFE_IDS', 'joseph-lewis,github-99999')
+    _patch_status(monkeypatch, [_entry_with_admin_fields()])
+    resp = non_admin_client.get('/api/v1/admin/mcp-catalog')
+    assert resp.status_code == 200, resp.text
+    row = resp.json()[0]
+    # Now sees the full payload despite being a different user.
+    assert row['status'] == 'Up 4 hours (healthy)'
+    assert row['port'] == 8901
+
+
+def test_non_admin_drops_catalog_errors_sentinel(
+    non_admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The `_catalog_errors` sentinel `current_status` may append leaks
+    validator output → dropped entirely for non-admins."""
+    _patch_status(
+        monkeypatch,
+        [
+            _entry_with_admin_fields(),
+            {'_catalog_errors': ['bad.yml: missing field', '/internal/path']},
+        ],
+    )
+    resp = non_admin_client.get('/api/v1/admin/mcp-catalog')
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert len(body) == 1  # sentinel dropped, only the real entry survives
+    assert body[0]['name'] == 'dbmcp'
+
+
+def test_admin_keeps_catalog_errors_sentinel(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_status(
+        monkeypatch,
+        [
+            _entry_with_admin_fields(),
+            {'_catalog_errors': ['bad.yml: missing field']},
+        ],
+    )
+    resp = client.get('/api/v1/admin/mcp-catalog')
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert len(body) == 2
+    assert body[1] == {'_catalog_errors': ['bad.yml: missing field']}
 
 
 def test_repo_catalog_dir_respects_env(monkeypatch: pytest.MonkeyPatch) -> None:

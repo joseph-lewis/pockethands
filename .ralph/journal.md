@@ -66,3 +66,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/mcp_catalog/router.py, .pockethands-patches/v0/tests/mcp_catalog/test_router_admin_fields.py
 - Commit: 0d7a260
 - Notes: Two pure helpers only — NOT wired into the GET handler (that is T-MP-5, kept out of scope). _status_label: disabled flag wins; `Up...`→active, `Restarting...`→restarting, else inactive (covers recon strings Up/Restarting/Exited/Created/stopped/empty). _strip_admin_fields: whitelist (name/description/disabled + status_label) for non-admin so future fields are private by default; admin gets full payload + label; never mutates input; {'_catalog_errors':...} sentinel treated admin-only (non-admin gets {}). New test at tests/mcp_catalog/ (overlay test root, alongside test_router.py) reusing conftest sys.path setup. py_compile clean.
+
+### iter-006 @ 2026-05-27 22:10
+- Task picked: T-MP-5 — Wire _strip_admin_fields into GET /api/v1/admin/mcp-catalog; detect admin; regression test non-admin sees status_label
+- Result: success
+- Tests: pass (no-op echo gate exit 0; full .pockethands-patches/v0/tests/mcp_catalog/ = 263 passed via .venv-ralph py3.14 — fastapi IS available there, contra iter-005's note)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId mo411r16o6gvwf8o2wdxefb3, verdict pass, 0 findings)
+- Files changed: .pockethands-patches/v0/openhands/server/mcp_catalog/router.py, .pockethands-patches/v0/tests/mcp_catalog/test_router.py
+- Commit: (this iter)
+- Notes: PRD/AC-CAT-3 names OPENHANDS_ADMIN_LOGINS/is_admin_probe but the REAL admin check in mcp_opt_ins/router.py is _admin_user_safe_ids() reading OH_ADMIN_USER_SAFE_IDS (default joseph-lewis); matched real semantics. REPLICATED the tiny admin helpers (_admin_user_safe_ids/_sanitize_user_safe_id/_is_admin) in mcp_catalog/router.py rather than import — mcp_opt_ins.router pulls in app_server.agent_settings_part2 which is absent in catalog unit-test isolation (conftest only stubs user_auth), so importing would break all existing catalog-router tests. Constants/regex identical to source of truth; comment documents the deliberate dup. list_catalog now maps each entry through _strip_admin_fields and drops the empty-dict (_catalog_errors) sentinel for non-admins. Admins always see full payload (chose "always" over ?include_admin=1). 5 new tests in test_router.py. Discovered .venv-ralph/.venv-ralph-py312 venvs have backend deps — future iters CAN run pytest on the Mac.

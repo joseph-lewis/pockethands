@@ -13,7 +13,7 @@
 - [x] T-MP-2 — Audit every other catalog YAML + `builds/**/Dockerfile` for `alerc8|MVR|Hub2One|MVRAssist|joseph-lewis|BIGSMS`; replace with generic equivalents.
 - [x] T-MP-3 — Add regression test `tests/mcp_catalog/test_no_private_names.py` that fails if any catalog YAML `description:` contains a deny-list substring.
 - [x] T-MP-4 — Add `_strip_admin_fields(entry, *, is_admin)` + pure `_status_label(raw_status, disabled)` to `.pockethands-patches/.../mcp_catalog/router.py`; unit-test the docker-string cases.
-- [ ] T-MP-5 — Wire `_strip_admin_fields` into `GET /api/v1/admin/mcp-catalog`; detect admin via `OPENHANDS_ADMIN_LOGINS`; regression test non-admin sees `status_label`.
+- [x] T-MP-5 — Wire `_strip_admin_fields` into `GET /api/v1/admin/mcp-catalog`; detect admin via `OPENHANDS_ADMIN_LOGINS`; regression test non-admin sees `status_label`.
 - [ ] T-MP-6 — Add `String? statusLabel` to `McpCatalogEntry` (`mcp_catalog_service.dart`); parser prefers server `status_label`, derives client-side as back-compat fallback.
 - [ ] T-MP-7 — Update `_EntryTile` (`mcp_catalog_screen.dart`): drop port from subtitle, replace raw status with `statusLabel` Material 3 Chip, drop last-health line; keep name + description.
 - [ ] T-MP-8 — Widget test `test/mcp_catalog_screen_privacy_test.dart`: stub entry `status='Up 4 hours (healthy)'`, `port=8901`; assert row shows `Active`, not `Up 4 hours` or `8901`.

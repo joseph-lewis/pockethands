@@ -56,6 +56,49 @@ NAME_RE = re.compile(r'^[a-z][a-z0-9_-]{0,30}$')
 # is private by default. (T-MP-4 / AC-CAT-3 / AC-CAT-4.)
 _PUBLIC_ENTRY_FIELDS = ('name', 'description', 'disabled')
 
+# Admin detection mirrors `mcp_opt_ins/router.py`'s admin allowlist so the
+# catalog endpoint and the opt-in admin view agree on who is an admin: the
+# caller's sanitised `user_safe_id` must be in `OH_ADMIN_USER_SAFE_IDS`
+# (comma-separated, default `joseph-lewis`). The constants + sanitiser are
+# REPLICATED here rather than imported because `mcp_opt_ins.router` pulls in
+# `openhands.app_server.agent_settings_part2`, which is absent in catalog
+# unit-test isolation (conftest only stubs `user_auth`). Keep these values in
+# sync with mcp_opt_ins/router.py by name. (T-MP-5 / AC-CAT-3.)
+_ADMIN_IDS_ENV = 'OH_ADMIN_USER_SAFE_IDS'
+_DEFAULT_ADMIN_IDS = 'joseph-lewis'
+_USER_SAFE_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9-]{0,31}$')
+
+
+def _admin_user_safe_ids() -> set[str]:
+    """Set of `user_safe_id`s allowed to see the full (admin) catalog payload.
+
+    Parsed from `OH_ADMIN_USER_SAFE_IDS` (comma-separated, default
+    `joseph-lewis`); blank fields are dropped so a trailing comma is harmless.
+    Mirrors `mcp_opt_ins.router._admin_user_safe_ids`.
+    """
+    raw = os.environ.get(_ADMIN_IDS_ENV, _DEFAULT_ADMIN_IDS)
+    return {part.strip() for part in raw.split(',') if part.strip()}
+
+
+def _sanitize_user_safe_id(user_id: str) -> str | None:
+    """Sanitise a raw identity (e.g. `github:12345`) to a `user_safe_id`.
+
+    `[^A-Za-z0-9-]` → `-`, truncated to 32 chars; returns None if the result
+    is not a valid `user_safe_id`. Mirrors `mcp_opt_ins.router`.
+    """
+    if not isinstance(user_id, str) or not user_id:
+        return None
+    safe = re.sub(r'[^A-Za-z0-9-]', '-', user_id)[:32]
+    if not _USER_SAFE_ID_RE.fullmatch(safe):
+        return None
+    return safe
+
+
+def _is_admin(user_id: str) -> bool:
+    """True iff the caller's sanitised id is in the admin allowlist."""
+    safe = _sanitize_user_safe_id(user_id)
+    return safe is not None and safe in _admin_user_safe_ids()
+
 
 def _status_label(raw_status: str, disabled: bool) -> str:
     """Map a raw docker ``{{.Status}}`` string to a curated, user-safe label.
@@ -154,13 +197,24 @@ async def reload_catalog(request: Request) -> dict[str, Any]:
 
 @catalog_router.get('')
 async def list_catalog(request: Request) -> list[dict[str, Any]]:
-    """Snapshot of catalog ∪ docker ps. List of per-entry dicts."""
-    await _require_user_id(request)
+    """Snapshot of catalog ∪ docker ps, shaped for the requesting user.
+
+    Admins (caller's id in `OH_ADMIN_USER_SAFE_IDS`) get the full per-entry
+    payload plus a curated `status_label`. Non-admins get only
+    name/description/disabled + `status_label`; the raw docker status string,
+    image, port, errors and last-health timestamp are stripped (AC-CAT-3 /
+    AC-CAT-4). The `_catalog_errors` sentinel `current_status` may append
+    becomes an empty dict for non-admins and is dropped. (T-MP-5.)
+    """
+    user_id = await _require_user_id(request)
+    is_admin = _is_admin(user_id)
     # current_status() shells out to `docker ps`; offload to a thread so the
     # event loop is not blocked while docker responds.
-    return await asyncio.to_thread(
+    entries = await asyncio.to_thread(
         current_status, repo_catalog_dir=_repo_catalog_dir()
     )
+    shaped = (_strip_admin_fields(e, is_admin=is_admin) for e in entries)
+    return [e for e in shaped if e]
 
 
 @catalog_router.get('/{name}/logs')
