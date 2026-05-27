@@ -364,10 +364,20 @@ class _HomeEmptyState extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'Pick a project to start your first conversation. '
-              "Active runs will appear here once you've kicked something off.",
+              'Tap below to pick a Git repo and start a conversation.',
               style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
               textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 24),
+            // T-FR-3 (PRD §2): the empty state used to be a dead end —
+            // the only way to a project was the small folder icon up in
+            // the AppBar, which new users had to guess at. This primary
+            // CTA makes "go pick a repo" a first-class affordance.
+            FilledButton.icon(
+              onPressed: () =>
+                  context.pushNamed(ProjectListScreen.routeName),
+              icon: const Icon(Icons.folder_open),
+              label: const Text('Browse projects'),
             ),
           ],
         ),
