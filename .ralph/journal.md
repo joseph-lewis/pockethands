@@ -146,3 +146,13 @@
 - Files changed: per_user_category_a_actions.py, per_user_category_b_actions.py, tests/mcp_catalog/conftest.py, tests/mcp_catalog/test_per_user_category_a_actions.py, tests/mcp_catalog/test_per_user_category_b_actions.py
 - Commit: (this iter)
 - Notes: Prepended DEPRECATED banner to both module docstrings (cat A/B legacy after A→C promotion; no active consumers; kept for archaeology). Both test files already had module-level pytestmark=pytest.mark.integration — converted to list [integration, deprecated] to preserve the existing marker. Registered the `deprecated` marker in tests/mcp_catalog/conftest.py pytest_configure to avoid PytestUnknownMarkWarning. No production behavior changed. Answered-questions dir holds only prior unrelated PRD Qs (T-C0/T-C3/T-D2) — none applicable.
+
+### iter-014 @ 2026-05-27 22:54
+- Task picked: T-MP-9d — Rewrite test_marionette_capacity.py to assert NO software cap (field removed) instead of max_concurrent_users: 3; document Windows-host-RAM bound
+- Result: success
+- Tests: pass (5/5 in .venv-ralph: pytest test_marionette_capacity.py → 5 passed; configured gate no-op exit 0)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId bbk9vdtk3zcvvnmywljtuc27, verdict pass, 0 findings, confidence 1.0)
+- Files changed: .pockethands-patches/v0/tests/mcp_catalog/test_marionette_capacity.py
+- Commit: (this iter)
+- Notes: Dropped the obsolete capacity-enforcement tests (3-user ceiling + queue/auto-grant from mcp_catalog.capacity). Verified via git grep that capacity.py is dormant — no production consumer (only itself + this test referenced it), so removing its test coverage is safe. New tests assert YAML+validator facts (no resource_limits, no max_concurrent_users, validator clean with resource_limits=None, optional-field tmp YAML, cat-C/emulator_avd/hard_delete shape). Rewrite uses only pydantic+pyyaml via catalog dir on sys.path (parents[4]), so it now runs on the Mac too — old version needed upstream openhands (WSL-only). capacity.py is now fully orphaned post-rewrite; not deleting it (out of this task's scope — leave for a follow-up/cleanup task). Answered-questions dir holds only prior unrelated PRD Qs — none applicable.
