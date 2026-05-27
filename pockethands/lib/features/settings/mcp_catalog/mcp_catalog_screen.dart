@@ -196,7 +196,7 @@ class McpCatalogScreen extends ConsumerWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
           const SizedBox(height: 96),
-          _LoadFailed(message: state.lastError!),
+          _LoadFailed(message: state.lastError!, onRetry: ctrl.refresh),
         ],
       );
     } else {
@@ -764,8 +764,9 @@ class _Unauthorized extends StatelessWidget {
 }
 
 class _LoadFailed extends StatelessWidget {
-  const _LoadFailed({required this.message});
+  const _LoadFailed({required this.message, required this.onRetry});
   final String message;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -786,6 +787,12 @@ class _LoadFailed extends StatelessWidget {
               style:
                   text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
               textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            FilledButton.tonalIcon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Retry'),
             ),
           ],
         ),

@@ -106,3 +106,13 @@
 - Files changed: pockethands/test/mcp_catalog_screen_privacy_test.dart
 - Commit: (this iter)
 - Notes: Test-only addition. Fake Dio adapter scripts GET /api/v1/admin/mcp-catalog; mounts McpCatalogScreen in PocketHandsApp (harness mirrors mcp_global_screen_test.dart). Test 1 omits status_label → client fallback derives Active from 'Up 4 hours (healthy)'; asserts 'Up 4 hours'/'healthy'/'8901' absent. Test 2 confirms server-supplied status_label preference. No pending Qs; answered dir holds only unrelated prior-PRD Qs.
+
+### iter-010 @ 2026-05-27 22:30
+- Task picked: T-MP-9 — UX audit (NAV_OVERHAUL §3.UX) on mcp_catalog_screen.dart + mcp_catalog_entry_detail_screen.dart; fix cheap items inline, file expensive ones to docs/follow_ups.md
+- Result: success
+- Tests: pass (configured no-op echo exit 0; also ran flutter test mcp_catalog_screen_privacy_test.dart → 2 pass)
+- Lint: pass (configured no-op echo exit 0; also ran flutter analyze on both touched files → No issues found)
+- Sentinel: pass (runId yj6yev33mvc18hqgvm9zz8x0, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp_catalog/mcp_catalog_screen.dart, pockethands/lib/features/settings/mcp_catalog/mcp_catalog_entry_detail_screen.dart, docs/follow_ups.md
+- Commit: (this iter)
+- Notes: 2 cheap inline fixes — Retry button on _LoadFailed error state (§3.UX item 9), SelectableText.rich on detail _kv/_mono diagnostic rows (item 12). Filed 3 expensive items to follow_ups.md (status-dot semantic colors [low, item-4 exemption], Container-vs-M3-Card restyle [medium], detail-header raw-status consistency [low]). Stayed within PRD whitelist (only the two screens + append-only follow_ups).

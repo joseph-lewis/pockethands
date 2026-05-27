@@ -126,3 +126,75 @@ the full citation list). The smoke run itself remains a nice-to-have:
     visual coverage unblocks the next queued PRD
     (POCKETHANDS_MCP_PRIVACY_AND_ISOLATION) without holding it on a
     deferrable.
+
+---
+
+## POCKETHANDS_MCP_PRIVACY_AND_ISOLATION
+
+### T-MP-9 — §3.UX audit of the MCP catalog screens ("expensive" bucket)
+
+**Source.** T-MP-9 (iter-010) ran the NAV_OVERHAUL §3.UX cheap-fix checklist
+(categories 1–14) against `mcp_catalog_screen.dart` and
+`mcp_catalog_entry_detail_screen.dart`. Two cheap fixes were applied inline in
+the same iter: (item 9) a **Retry** button added to the list screen's
+`_LoadFailed` error state — previously retry was only reachable via
+pull-to-refresh / the AppBar icon, with no explicit affordance; and (item 12)
+the detail screen's diagnostic key/value rows (`_kv` image/port, `_mono` build
+hash / log-file path) were switched from `RichText` to `SelectableText.rich`
+so admins can copy them. The three findings below are larger than a cheap
+inline fix and are deferred per the §3.UX "Expensive" list.
+
+- [ ] **[low] Status dot uses hard-coded `Colors.green.shade600` /
+  `Colors.red.shade600` (§3.UX item 4).**
+  - **Screens:** `mcp_catalog_screen.dart` `_EntryTile` (~line 514) and
+    `mcp_catalog_entry_detail_screen.dart` `_HeaderCard` (~line 216).
+  - **Observed issue:** the running/stopped dot is colored with raw `Colors.*`
+    shades rather than `colorScheme` tokens, so it doesn't adapt to the M3
+    theme. This is the §3.UX item-4 **semantic-color exemption** (green=running
+    / red=stopped is a traffic-light convention, and the default M3
+    `ColorScheme` has no `success`/green token), so it was deliberately NOT
+    swapped to `scheme.primary` — that would lose the green semantic and read
+    worse. Left as-is, mirroring the Home AppBar status-pill exemption recorded
+    under NAV_OVERHAUL T-NV-U3.
+  - **Suggested fix:** introduce a `ThemeExtension` carrying semantic
+    `success`/`warning` colors (light + dark) and source the dot from it, so the
+    green/red are theme-controlled instead of hard-coded. Cross-cutting (touches
+    sibling status indicators), hence deferred.
+  - **Why it didn't fit this PRD:** a theme-extension is a theming change beyond
+    the catalog screens' scope, and the current colors already render
+    acceptably in both light and dark mode.
+
+- [ ] **[medium] Container-styled cards instead of M3 `Card` (§3.UX item 14).**
+  - **Screens:** `mcp_catalog_screen.dart` (`_ReportSummary`) and
+    `mcp_catalog_entry_detail_screen.dart` (`_HeaderCard`, `_Section`).
+  - **Observed issue:** these neutral "cards" are built with
+    `Container(decoration: BoxDecoration(color: surfaceContainerHighest,
+    borderRadius: 8))` rather than the M3 `Card` widget. (The error/validation
+    banners deliberately keep `errorContainer` backgrounds — those have a
+    semantic reason and are out of this finding.)
+  - **Suggested fix:** migrate the three neutral container-cards to
+    `Card`/`Card.filled` for consistent elevation + shape tokens.
+  - **Why it didn't fit this PRD:** swapping container-cards across two screens
+    is a visual change with regression risk against any future golden tests; the
+    §3.UX checklist routes a multi-widget restyle to the "expensive" bucket
+    rather than an inline cheap fix.
+
+- [ ] **[low] Detail header shows the raw docker status + admin fields without
+  the curated chip.**
+  - **Screen:** `mcp_catalog_entry_detail_screen.dart` `_HeaderCard`
+    (status ~line 240; image/port/last-health ~lines 251–254).
+  - **Observed issue:** the catalog **list row** was changed in T-MP-7 to show
+    the curated `Active`/`Inactive`/`Restarting`/`Disabled` chip, but the
+    **detail header** still renders the raw `entry.status` docker string plus
+    `image` / `port` / `last health-check`. For the admin audience of this
+    diagnostics screen that is intentional and correct (AC-CAT-3 keeps the full
+    payload for admins). The visual inconsistency with the curated list chip is
+    cosmetic.
+  - **Suggested fix:** if a non-admin can ever reach this screen, render the
+    same `statusLabel` chip the list row uses and gate the raw status / admin
+    fields behind the admin check; otherwise add the chip alongside the raw
+    string purely for visual consistency.
+  - **Why it didn't fit this PRD:** changing what data the detail screen shows
+    re-opens the Phase-1 admin/non-admin field-stripping decision (T-MP-4/5),
+    which is beyond a §3.UX cosmetic pass; recorded so the consistency question
+    is not lost.

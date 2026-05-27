@@ -261,8 +261,10 @@ class _HeaderCard extends StatelessWidget {
     final scheme = theme.colorScheme;
     return Padding(
       padding: const EdgeInsets.only(top: 2),
-      child: RichText(
-        text: TextSpan(
+      // SelectableText so admins can copy the image ref / port to share in a
+      // bug report (§3.UX item 12 — long diagnostic strings are copyable).
+      child: SelectableText.rich(
+        TextSpan(
           style: theme.textTheme.bodySmall,
           children: [
             TextSpan(
@@ -353,8 +355,10 @@ class _BuildStatusCard extends StatelessWidget {
     final scheme = theme.colorScheme;
     return Padding(
       padding: const EdgeInsets.only(top: 2),
-      child: RichText(
-        text: TextSpan(
+      // SelectableText so the build hash / log-file path can be copied
+      // (§3.UX item 12 — long diagnostic strings are copyable).
+      child: SelectableText.rich(
+        TextSpan(
           style: theme.textTheme.bodySmall,
           children: [
             TextSpan(
