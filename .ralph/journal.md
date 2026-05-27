@@ -136,3 +136,13 @@
 - Files changed: pockethands/lib/features/settings/mcp_community/screens/submit_new_screen.dart, pockethands/test/features/settings/mcp_community/screens/submit_new_screen_test.dart, .ralph/tracker.md, .ralph/journal.md
 - Commit: ralph(iter-012) — see git log
 - Notes: Verify-and-document (mirrors T-NV-S1). SubmitNewScreen is a tab BODY (bare ListView, no Scaffold/AppBar) at tab index 1 of McpCommunityScreen, which owns the only Scaffold+AppBar('Community MCPs')+TabBar (pushNamed-reached → back arrow via default automaticallyImplyLeading). AppBar NOT missing — nesting one in the tab body = double-stack regression. Prod change = header doc-comment only (0 logic). New 2-case test: (1) tab body renders no AppBar; (2) pushed shell on Submit New tab shows BackButton + tapping pops. Foreign concurrent edits to .ralph/queue.json + docs/POCKETHANDS_LLM_PROFILES_OVERHAUL.md (different PRD, parallel claude-cursor) EXCLUDED from commit.
+
+### iter-013 @ 2026-05-27 07:09 UTC
+- Task picked: T-NV-S3. Probe orphaned routes W3/W4/W6 + wire into Settings hub Diagnostics.
+- Result: success
+- Tests: pass (scoped: settings_hub dir 6 goldens + 8 widget incl. new Diagnostics->Active Runs row; active_runs nav 2/2 — All tests passed)
+- Lint: pass (flutter analyze: 4 pre-existing issues in untouched test files; scoped analyze of touched files = No issues found)
+- Sentinel: pass (runId r69mx718jc30kx30gexcbh4d, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/settings_hub/settings_hub_screen.dart, pockethands/test/features/active_runs/active_runs_screen_test.dart (new), pockethands/test/features/settings/settings_hub/settings_hub_screen_test.dart, pockethands/test/goldens/settings_hub/settings_hub_{dark,light}_768.png, docs/follow_ups.md (new), .ralph/tracker.md, .ralph/journal.md
+- Commit: ralph(iter-013) — see git log
+- Notes: PRD DISCREPANCY — the 3 screen names in T-NV-S3/AC-7/AC-13 (notification_history/oauth_logs/secret_metadata) DO NOT EXIST in lib/ nor in the cited QA report. Real W3/W4/W6 = Active Runs(W3,/active,505 lines,not skeleton) / SystemPrompt+Rules+MCP(W4) / Server(W6). W4+W6 already wired by T-NV-H1 (iter-007); only W3 Active Runs still orphaned -> wired into Diagnostics. Proceeded with reversible default guess + documented in follow_ups.md (per loop step-12), no question raised. Foreign concurrent edits to agent_config_sync_screen.dart + test EXCLUDED from commit.

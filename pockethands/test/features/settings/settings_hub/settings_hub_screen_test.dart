@@ -158,6 +158,32 @@ void main() {
       });
     });
 
+    // T-NV-S3 — the orphaned Active Runs route (QA W3) is wired into the
+    // Diagnostics section so it is reachable from the hub.
+    group('Diagnostics → Active Runs (T-NV-S3)', () {
+      testWidgets('renders an Active Runs row in the Diagnostics section',
+          (tester) async {
+        await tester.pumpWidget(
+          const ProviderScope(
+            child: MaterialApp(home: SettingsHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Diagnostics sits below the fold on the default test viewport.
+        await tester.scrollUntilVisible(
+          find.text('Active Runs'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+
+        expect(find.text('DIAGNOSTICS'), findsOneWidget,
+            reason: 'section header is uppercased by _SectionHeader');
+        expect(find.text('Active Runs'), findsOneWidget);
+        expect(find.text('Conversations currently running'), findsOneWidget);
+      });
+    });
+
     // T-NV-H3 — responsive layout: single column on phones, two columns on
     // tablet-width (>= 768dp) viewports. The two layouts carry distinct keys
     // so the test can assert which one is active at each width.

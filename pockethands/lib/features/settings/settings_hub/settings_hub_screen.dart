@@ -12,7 +12,7 @@
 //   • AI & Agents       — LLM Profiles, System Prompt, Rules (Global),
 //                         MCP (Global), MCP Catalog, Agent Config Sync.
 //   • Knowledge         — Knowledge Store Health.
-//   • Diagnostics       — Server & Appearance.
+//   • Diagnostics       — Active Runs, Server & Appearance.
 //   • About             — app version (T-NV-H2) + OpenHands docs link.
 //
 // The **About** section (T-NV-H2) shows the build version and a tappable
@@ -23,10 +23,15 @@
 // declared), so importing it would raise depend_on_referenced_packages;
 // instead the docs row copies the URL to the clipboard (§3.UX item 12).
 //
+// Orphaned-route wiring (T-NV-S3): the only still-orphaned, real route from
+// the QA W3/W4/W6 family is **Active Runs** (`/active`, W3) — now wired into
+// Diagnostics below. W4 (System Prompt / Rules — Global / MCP — Global) and
+// W6 (Server & Appearance) were already wired above in T-NV-H1 (iter-007).
+// The three screen names the PRD lists for T-NV-S3 (notification_history /
+// oauth_logs / secret_metadata) do NOT exist anywhere in the codebase — see
+// docs/follow_ups.md for the documented discrepancy and rationale.
+//
 // Deliberately deferred to keep this task narrowly scoped:
-//   • The orphaned **Diagnostics** routes (notification history, OAuth logs,
-//     secret metadata — QA W3/W4/W6) are probed and wired in T-NV-S3; they
-//     have no registered route yet, so pushing them by name would throw.
 //   • **Rules — Project** is intentionally omitted: its route
 //     (`/conversations/:id/rules`) requires a conversation id, so it is
 //     conversation-scoped and reached from the chat overflow menu, not a
@@ -40,6 +45,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../active_runs/active_runs_screen.dart';
 import '../agent_config_sync/agent_config_sync_screen.dart';
 import '../knowledge_health/knowledge_health_screen.dart';
 import '../linked_providers/linked_providers_screen.dart';
@@ -134,6 +140,14 @@ const List<_Section> _kSections = [
   _Section(
     label: 'Diagnostics',
     rows: [
+      // Active Runs (QA W3): route `/active` was registered in app.dart but
+      // had no in-app caller — wired here by T-NV-S3 so it is reachable.
+      _SettingsRow(
+        icon: Icons.play_circle_outline,
+        title: 'Active Runs',
+        subtitle: 'Conversations currently running',
+        routeName: ActiveRunsScreen.routeName,
+      ),
       _SettingsRow(
         icon: Icons.dns_outlined,
         title: 'Server & Appearance',
