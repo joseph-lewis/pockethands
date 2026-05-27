@@ -41,7 +41,7 @@ isolation:
     # The vault dir on the Windows host is the user's persistent knowledge;
     # container reads it via the standard OBSIDIAN_BASE_URL env wired in the
     # per-user-category-c action module.
-    vault_dir_template: "C:/Users/MVRAdmin/Documents/Obsidian/${user_safe_id}Default"
+    vault_dir_template: "C:/Users/${WINDOWS_HOST_USER}/Documents/Obsidian/${user_safe_id}Default"
     vault_seed_from: "~/.pockethands/obsidian-empty-template"
   port_allocation:
     range: [3000, 3099]

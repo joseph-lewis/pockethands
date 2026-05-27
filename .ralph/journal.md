@@ -36,3 +36,13 @@
 - Files changed: pockethands/mcp-catalog/dbmcp.yml
 - Commit: (this iter)
 - Notes: Single-line YAML description scrub. grep confirms no MVR/Hub2One/MVRAssist remain in dbmcp.yml. Cross-file deny-list audit deferred to T-MP-2. Answered-questions dir holds only prior unrelated PRD Qs (T-C0/T-C3/T-D2) — none applicable.
+
+### iter-003 @ 2026-05-27 21:57
+- Task picked: T-MP-2 — Audit every other catalog YAML + builds/**/Dockerfile for deny-list; replace with generic equivalents
+- Result: success
+- Tests: pass (no-op echo, exit 0)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId wy1z3rpemdynmkhcgyb753z9, verdict pass, 0 findings)
+- Files changed: pockethands/mcp-catalog/obsidian.yml, pockethands/mcp-catalog/builds/dbmcp/Dockerfile, pockethands/mcp-catalog/builds/marionette/Dockerfile
+- Commit: (this iter)
+- Notes: 3 deny-list hits scrubbed. obsidian.yml vault_dir_template MVRAdmin -> ${WINDOWS_HOST_USER} (verified field is declarative-only, no code reads it; ${user_safe_id} token preserved). dbmcp Dockerfile comment alerc8/dbmcp-joelocal -> generic upstream repo. marionette Dockerfile comments Hub2One/ + joseph's-Mac -> generic host phrasing (comment-only, no build changes). Post-edit re-grep returns zero hits in both case-insensitive and DoD case-sensitive forms across *.yml and builds/**/Dockerfile.
