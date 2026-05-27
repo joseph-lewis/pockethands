@@ -8,7 +8,7 @@
 
 <!-- TASKS_START -->
 - [x] `flutter analyze` clean (zero new warnings; pre-existing warnings unchanged).
-- [ ] `flutter test` green across all new tests.
+- [x] `flutter test` green across all new tests.
 - [ ] Bash unit tests T-B1..T-B8 green.
 - [ ] Bash integration test §10.2 green.
 - [ ] Server-side tests §10.5 green.

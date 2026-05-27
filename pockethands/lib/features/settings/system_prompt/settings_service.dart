@@ -44,11 +44,21 @@ import '../../../core/api/api_client.dart';
 /// classes) as they land.
 @immutable
 class UserSettings {
-  const UserSettings({this.globalSystemPrompt});
+  const UserSettings({
+    this.globalSystemPrompt,
+    this.defaultRalphRunnerProfile,
+  });
 
   /// Server patch §5.1 — user-defined prompt prefix prepended to every
   /// new conversation. Null/empty means "no global prefix".
   final String? globalSystemPrompt;
+
+  /// MULTI_MODEL_RUNNER PRD §7.1 — name of the user's `LlmProfile` that
+  /// Ralph uses as the default model for new loops. Null means "use the
+  /// user's active profile" (the runner falls through to it). Surfaced
+  /// in the app as the "Default Ralph Wiggums Loop Model" tile (§7.6).
+  /// Old settings documents without the field load as null.
+  final String? defaultRalphRunnerProfile;
 
   /// Parse the body of `GET /api/v1/settings`. The PRD describes the
   /// response as `GETSettingsModel` and §5.1 adds `global_system_prompt`
@@ -56,14 +66,19 @@ class UserSettings {
   /// missing field for forwards-compatibility (older OpenHands builds
   /// that don't have the §5.1 patch applied yet — they just return
   /// nothing for the field, and the screen renders as if the user
-  /// hasn't typed anything).
+  /// hasn't typed anything). The MULTI_MODEL_RUNNER PRD §7.1 field
+  /// `default_ralph_runner_profile` is parsed the same forgiving way:
+  /// a non-empty string wins, anything else (missing, null, blank)
+  /// reads as null = "use the active profile".
   static UserSettings fromJson(Object? raw) {
     if (raw is! Map) return const UserSettings();
-    final v = raw['global_system_prompt'];
-    if (v is String) {
-      return UserSettings(globalSystemPrompt: v);
-    }
-    return const UserSettings();
+    final prompt = raw['global_system_prompt'];
+    final ralph = raw['default_ralph_runner_profile'];
+    return UserSettings(
+      globalSystemPrompt: prompt is String ? prompt : null,
+      defaultRalphRunnerProfile:
+          ralph is String && ralph.trim().isNotEmpty ? ralph.trim() : null,
+    );
   }
 }
 
@@ -177,6 +192,74 @@ class SettingsService {
           'agent_settings_diff': <String, Object>{
             'global_system_prompt': value,
           },
+        },
+        cancelToken: cancelToken,
+        options: Options(
+          contentType: 'application/json',
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) {
+        return const SaveSettingsUnauthorized();
+      }
+      if (code < 200 || code >= 300) {
+        return SaveSettingsError(
+          _extractServerMessage(response.data) ??
+              'Server replied with HTTP $code.',
+        );
+      }
+      return const SaveSettingsOk();
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        return const SaveSettingsError('Request cancelled.');
+      }
+      return SaveSettingsError(_humanize(e));
+    } catch (e) {
+      return SaveSettingsError(e.toString());
+    }
+  }
+
+  /// Generic partial-update helper for `POST /api/v1/settings`
+  /// (MULTI_MODEL_RUNNER PRD §7.6). Sends
+  ///   `{ "agent_settings_diff": { "<field>": <value> } }`
+  /// — the same deep-merge mechanism [saveGlobalSystemPrompt] relies on
+  /// (PRD §4.1). The server merges the single field onto the user's
+  /// settings document; every other field is left untouched, and the
+  /// auth interceptor scopes the write to the signed-in user.
+  ///
+  /// [value] is sent verbatim, including `null`: a null clears the field
+  /// (e.g. `default_ralph_runner_profile = null` means "Ralph uses the
+  /// user's active profile", §7.6). We always include the key under the
+  /// diff so the server can tell "explicitly cleared" from "omitted /
+  /// leave intact".
+  ///
+  /// This is the write counterpart used by the "Default Ralph Wiggums
+  /// Loop Model" picker; it is deliberately generic so later settings
+  /// tabs can reuse it instead of growing one bespoke `save*` method per
+  /// field.
+  Future<SaveSettingsResult> updateField(
+    String field,
+    Object? value, {
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const SaveSettingsError('Server URL is not configured.');
+    }
+    final key = field.trim();
+    if (key.isEmpty) {
+      return const SaveSettingsError('Settings field name is empty.');
+    }
+    final url = '$normalized/api/v1/settings';
+    try {
+      final response = await _dio.post<dynamic>(
+        url,
+        data: <String, Object?>{
+          'agent_settings_diff': <String, Object?>{key: value},
         },
         cancelToken: cancelToken,
         options: Options(
