@@ -24,7 +24,7 @@
 - [x] T-MP-9b — Document the `isolation:` block in `pockethands/mcp-catalog/SCHEMA.md` (4 categories, `per_user_resource.type` enum, `port_allocation`, `cleanup_on_optout.strategy`, cat-C-by-default policy).
 - [x] T-MP-9c — Mark `per_user_category_a_actions.py` + `per_user_category_b_actions.py` deprecated (top-of-file docstring); add `@pytest.mark.deprecated` to their tests, keep them passing.
 - [x] T-MP-9d — Rewrite `tests/mcp_catalog/test_marionette_capacity.py` to assert NO software cap (field removed) instead of `max_concurrent_users: 3`; document Windows-host-RAM bound.
-- [ ] T-MP-9e — Add regression test `tests/mcp_catalog/test_all_mcps_are_category_c.py` asserting `isolation.category == 'C'` for all 6 YAMLs.
+- [x] T-MP-9e — Add regression test `tests/mcp_catalog/test_all_mcps_are_category_c.py` asserting `isolation.category == 'C'` for all 6 YAMLs.
 
 ### Phase 2 — Submit New MCP form
 - [ ] T-MP-10 — Replace `submit_new_screen.dart` body with a real `Form` (name/desc/image/port/category fields) backed by `CommunityMcpFormData`; StatefulWidget state mgmt.

@@ -156,3 +156,13 @@
 - Files changed: .pockethands-patches/v0/tests/mcp_catalog/test_marionette_capacity.py
 - Commit: (this iter)
 - Notes: Dropped the obsolete capacity-enforcement tests (3-user ceiling + queue/auto-grant from mcp_catalog.capacity). Verified via git grep that capacity.py is dormant — no production consumer (only itself + this test referenced it), so removing its test coverage is safe. New tests assert YAML+validator facts (no resource_limits, no max_concurrent_users, validator clean with resource_limits=None, optional-field tmp YAML, cat-C/emulator_avd/hard_delete shape). Rewrite uses only pydantic+pyyaml via catalog dir on sys.path (parents[4]), so it now runs on the Mac too — old version needed upstream openhands (WSL-only). capacity.py is now fully orphaned post-rewrite; not deleting it (out of this task's scope — leave for a follow-up/cleanup task). Answered-questions dir holds only prior unrelated PRD Qs — none applicable.
+
+### iter-015 @ 2026-05-27 22:55
+- Task picked: T-MP-9e — Add regression test tests/mcp_catalog/test_all_mcps_are_category_c.py asserting isolation.category == 'C' for all 6 YAMLs
+- Result: success
+- Tests: pass (new file 8 passed; +test_no_private_names = 16 passed)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId t58isvmesxjtfuarxff92fdi, verdict pass, 0 findings)
+- Files changed: pockethands/mcp-catalog/test_all_mcps_are_category_c.py
+- Commit: (this iter)
+- Notes: Placed test alongside siblings test_no_private_names.py / test_catalog_files.py in pockethands/mcp-catalog/ (where prior tracker "tests/mcp_catalog/" tests actually landed). Schema-independent: reads raw YAML via PyYAML, asserts category=='C', pins 6-file set + non-noop control. test_catalog_files.py un-collectable here (pydantic not installed) — pre-existing env limitation, unrelated; new test needs only PyYAML.
