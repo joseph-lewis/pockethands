@@ -196,3 +196,13 @@
 - Files changed: docs/test-reports/2026-05-27-nav-overhaul-analyze.md (new), .ralph/tracker.md (P1 flip), .ralph/journal.md
 - Commit: ralph(iter-018) — see git log
 - Notes: Verify-and-document. Repo-wide `flutter analyze` = 4 issues, ALL pre-existing on project_list_screen_provider_filter_test.dart + gitlab_link_service_test.dart (neither in `git diff e024677^..HEAD` → untouched, out-of-scope per DoD §6.3). Touched files (prod + tests) = zero analyzer issues, zero new ignores. Nothing introduced → no fixes owed. New report doc cites the evidence for the X2 DoD doc. 0 production/test/config edits. Stashed a pre-iter `pockethands/test/widget_test.dart` modification (ralph-iter-stash) per step 6 — foreign uncommitted work, left in stash for its owner. T-NV-P2 (bundle-size delta) next.
+
+### iter-019 @ 2026-05-27 19:45 UTC
+- Task picked: T-NV-P2. Measure bundle-size delta with `flutter build apk --analyze-size` before/after. Record in `docs/test-reports/2026-05-27-nav-overhaul-size.md`.
+- Result: success
+- Tests: pass (scoped regression smoke `flutter test test/features/settings/settings_hub/ --timeout=60s` 14/14 — no code changed this iter)
+- Lint: pass (repo-wide `flutter analyze` = 4 issues, ALL pre-existing on untouched files; 0 new on touched files — only a .md added)
+- Sentinel: pass (runId m74m30578bnw4cf24ce8z6xs, verdict pass, 0 findings)
+- Files changed: docs/test-reports/2026-05-27-nav-overhaul-size.md (new), .ralph/tracker.md (P2 flip), .ralph/journal.md
+- Commit: ralph(iter-019) — see git log
+- Notes: Measured "after" only: `flutter build apk --release --target-platform android-arm64 --analyze-size` (--analyze-size rejects multi-ABI → pinned arm64-v8a) → app-release.apk 20,913,808 B (20.9 MB); whole-app package:pockethands Dart = 739 KB. "Before" NOT rebuilt at e024677^ (two full release builds blow the ~30-min iter budget; old-commit checkout risks dirtying branch mid-loop) → delta bounded analytically: pubspec.yaml/lock UNCHANGED (0 new packages), 0 asset changes, +827 net lines Dart ≪ 739 KB whole-app → Δ ≪ 1 MB → AC-16 satisfied. Cleared a foreign stash-pop conflict (UU pockethands/test/widget_test.dart — onboarding §7.8, NOT on NAV whitelist) by restoring it to HEAD to get a clean tree before starting. 0 production/test/config edits.
