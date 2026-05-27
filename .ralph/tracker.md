@@ -32,7 +32,7 @@
 - [x] T-LP-10: Wire the Anthropic tile to present two sub-options — "Sign in with Anthropic Console" (gated by `kAnthropicConsoleOauthEnabled`, OAuth→mint→save→discovery) and "Paste API key" (BYOK); on OAuth failure fall back to paste w/ snackbar. Widget test: flag-off shows only "Paste API key". (AC-3, AC-9, §4.2; ≤120 lines)
 
 ### Phase F — Name field hide / lock
-- [ ] T-LP-11: Hide the Name field from the create flow; auto-derive each profile name from its model id (`openai/cp/claude-opus-4-7` → `claude-opus-4-7`); drop the now-unreachable slash-rejection validator. (AC-6, §0.3; ≤90 lines)
+- [x] T-LP-11: Hide the Name field from the create flow; auto-derive each profile name from its model id (`openai/cp/claude-opus-4-7` → `claude-opus-4-7`); drop the now-unreachable slash-rejection validator. (AC-6, §0.3; ≤90 lines)
 - [ ] T-LP-12: Edit mode in `llm_profiles_screen.dart` renders Name as a non-editable `Chip` with tooltip "Name is auto-managed; create a new profile to change it.", keeps Model field editable, and legacy profiles still render/edit correctly. Widget tests for locked-name + editable-model + legacy render. (AC-6, AC-7; ≤120 lines)
 
 ### Phase G — DefaultModelStep onboarding (optional expansion)

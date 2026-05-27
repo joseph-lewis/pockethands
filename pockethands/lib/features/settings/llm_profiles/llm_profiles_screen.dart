@@ -627,17 +627,13 @@ class _LlmProfileEditScreenState
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
     final typedKey = _apiKeyCtrl.text;
 
-    // Per user direction (2026-05-27): Name is optional. When blank in
-    // create mode, auto-generate one from the model id so the user
-    // doesn't have to think of a label. The server's URL path requires
-    // a non-empty name, so this is a UX shortcut, not a server change.
-    // In edit mode the existing widget.name is used (field is read-only).
-    final typedName = _nameCtrl.text.trim();
-    final effectiveName = _isEdit
-        ? widget.name!
-        : (typedName.isNotEmpty
-            ? typedName
-            : _autoGenerateNameFromModel(_modelCtrl.text));
+    // T-LP-11 / AC-6: the Name field is hidden from the create flow, so a
+    // created profile's name is ALWAYS auto-derived from its model id. The
+    // server's URL path requires a non-empty name, so this is a client-side
+    // UX shortcut, not a server change. In edit mode the existing widget.name
+    // is reused (the field is read-only — no in-place rename, PRD §4.1).
+    final effectiveName =
+        _isEdit ? widget.name! : _autoGenerateNameFromModel(_modelCtrl.text);
 
     final r = await service.saveProfile(
       baseUrl: baseUrl,
@@ -677,8 +673,8 @@ class _LlmProfileEditScreenState
     }
   }
 
-  /// Best-effort name derivation when the user leaves the Name field
-  /// blank in create mode. Examples:
+  /// Best-effort name derivation for the create flow (the Name field is
+  /// hidden, so this always runs in create mode — T-LP-11 / AC-6). Examples:
   ///   - `openai/cp/claude-opus-4-7`     → `claude-opus-4-7`
   ///   - `anthropic/claude-3-5-sonnet`   → `claude-3-5-sonnet`
   ///   - `gpt-4o`                        → `gpt-4o`
@@ -721,32 +717,30 @@ class _LlmProfileEditScreenState
                     child: ListView(
                       padding: const EdgeInsets.all(16),
                       children: [
-                        TextFormField(
-                          key: const ValueKey('llm-profile-edit-name'),
-                          controller: _nameCtrl,
-                          enabled: !_isEdit,
-                          decoration: const InputDecoration(
-                            labelText: 'Name (optional)',
-                            helperText:
-                                'Short label (e.g. "opus", "haiku-work"). '
-                                'Leave blank to auto-derive from the model.',
-                            border: OutlineInputBorder(),
+                        // T-LP-11 / AC-6 / §0.3: the Name field is HIDDEN
+                        // from the create flow — every created profile's name
+                        // is auto-derived from its model id (see _save). It is
+                        // still shown (read-only) in edit mode so the user can
+                        // see which profile they're editing; the server has no
+                        // in-place rename on this endpoint (PRD §4.1). The old
+                        // slash-rejection validator is dropped: create mode has
+                        // no field to type into, and edit mode is read-only, so
+                        // a user can no longer enter a slash.
+                        if (_isEdit) ...[
+                          TextFormField(
+                            key: const ValueKey('llm-profile-edit-name'),
+                            controller: _nameCtrl,
+                            enabled: false,
+                            decoration: const InputDecoration(
+                              labelText: 'Name',
+                              helperText:
+                                  'Auto-managed. Create a new profile to use '
+                                  'a different name.',
+                              border: OutlineInputBorder(),
+                            ),
                           ),
-                          validator: (v) {
-                            final t = v?.trim() ?? '';
-                            // Name is optional per user direction
-                            // 2026-05-27 — _save() will auto-generate
-                            // one from the model id when blank. We
-                            // still reject slashes because the name
-                            // travels in the URL path (PRD §4.1).
-                            if (t.isEmpty) return null;
-                            if (RegExp(r'[\\/]').hasMatch(t)) {
-                              return 'Name cannot contain slashes';
-                            }
-                            return null;
-                          },
-                        ),
-                        const SizedBox(height: 16),
+                          const SizedBox(height: 16),
+                        ],
                         TextFormField(
                           key: const ValueKey('llm-profile-edit-model'),
                           controller: _modelCtrl,

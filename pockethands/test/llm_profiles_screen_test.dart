@@ -602,15 +602,19 @@ void main() {
       expect(find.text('https://ai2.jeltechsolutions.com/v1'), findsNothing);
     });
 
-    testWidgets('typing + tapping Save POSTs the PRD body', (tester) async {
+    testWidgets(
+        'no Name field; Save POSTs the PRD body with the auto-derived name '
+        '(T-LP-11 / AC-6)', (tester) async {
       final adapter = _FakeAdapter();
-      adapter.on('/settings/profiles/newone', 200, const {});
+      adapter.on('/settings/profiles/gpt-4o', 200, const {});
       await _pumpCreateEditor(tester, adapter);
 
+      // T-LP-11 / AC-6: the Name field is hidden from the create flow.
+      expect(find.byKey(const ValueKey('llm-profile-edit-name')),
+          findsNothing);
+
       await tester.enterText(
-          find.byKey(const ValueKey('llm-profile-edit-name')), 'newone');
-      await tester.enterText(
-          find.byKey(const ValueKey('llm-profile-edit-model')), 'm');
+          find.byKey(const ValueKey('llm-profile-edit-model')), 'gpt-4o');
       await tester.enterText(
           find.byKey(const ValueKey('llm-profile-edit-base-url')),
           'https://api.example.com/v1');
@@ -621,14 +625,15 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('llm-profile-edit-save')));
       await tester.pumpAndSettle();
 
+      // Name auto-derived from the model id → POST path is the model id.
       final post = adapter.requests.firstWhere(
         (r) =>
             r.method == 'POST' &&
-            r.uri.path == '/api/v1/settings/profiles/newone',
+            r.uri.path == '/api/v1/settings/profiles/gpt-4o',
       );
       final llm = (post.data as Map)['llm'] as Map;
       expect(llm, {
-        'model': 'm',
+        'model': 'gpt-4o',
         'base_url': 'https://api.example.com/v1',
         'api_key': 'sk-secret',
       });
@@ -654,7 +659,8 @@ void main() {
       expect(find.text('API key is required'), findsNothing);
     });
 
-    testWidgets('blank Name auto-derives from Model on save', (tester) async {
+    testWidgets('name auto-derives from a slashed Model id on save',
+        (tester) async {
       final adapter = _FakeAdapter();
       adapter.on('/settings/profiles/claude-opus-4-7', 200, const {});
       await _pumpCreateEditor(tester, adapter);

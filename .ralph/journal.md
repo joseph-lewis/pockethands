@@ -126,3 +126,13 @@
 - Files changed: pockethands/lib/features/settings/llm_profiles/provider_credentials_screen.dart, pockethands/test/features/settings/llm_profiles/provider_credentials_screen_test.dart
 - Commit: 6558413
 - Notes: Contained to the credentials screen — Anthropic tile already routes here (T-LP-6/7), so no app.dart change. `_showOAuthOption` = anthropic && kAnthropicConsoleOauthEnabled (compile-time const, default false) && !manual. OAuth success writes minted key into the key field then reuses existing _connect() → discovery (OAuth→mint→discovery); any non-success → credential-free snackbar, paste form stays (§4.2). Flag is a const so only the flag-off path is widget-testable; test pins kAnthropicConsoleOauthEnabled==false so a future flip forces a revisit. 97 lines added (≤120 budget). Next unchecked: T-LP-11 (Phase F name-field hide).
+
+### iter-012 @ 2026-05-28 05:55
+- Task picked: T-LP-11 — Hide the Name field from the create flow; auto-derive each profile name from its model id; drop the now-unreachable slash-rejection validator
+- Result: success
+- Tests: pass (flutter test test/llm_profiles_screen_test.dart --timeout=60s → 29/29; gate stub exit 0)
+- Lint: pass (flutter analyze on 2 touched files → No issues found; gate stub exit 0)
+- Sentinel: pass (runId m840x6tf31ww0zf0ndlyo8ho, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart, pockethands/test/llm_profiles_screen_test.dart
+- Commit: (this iter)
+- Notes: Target was the legacy LlmProfileEditScreen create mode — the new T-LP-7/8 credentials+select-models flow already had no Name field. Wrapped the Name TextFormField in `if (_isEdit)` (hidden in create, kept read-only in edit for T-LP-12 to convert to a Chip); removed the slash-rejection validator (unreachable: create has no field, edit is read-only); _save() now always auto-derives in create mode. Collision suffixes (-2/-3) stay T-LP-8's job; this single-create path upserts on the same server path as before. Updated 2 create-mode tests (assert no Name field + POST path = derived name), edit-flow test unchanged.
