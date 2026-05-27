@@ -36,3 +36,13 @@
 - Files changed: pockethands/lib/core/auth/jwt_bootstrap_validator.dart, pockethands/test/core/auth/jwt_bootstrap_validator_test.dart
 - Commit: <this commit>
 - Notes: PRD/tracker name the param type "AuthenticatedDio" but no such type exists — the authenticated client is the `Dio` from authenticatedDioProvider, so param typed as concrete `Dio` (reversible default per prompt step 12; noted, did NOT raise a question). AC-5 core invariant: ONLY 401/403→expired; 2xx→valid; everything else (5xx, redirects, DioException, malformed URL, unexpected throw)→networkUnknown. Reused ApiClient.normalizeBaseUrl. 6 tests (200/401/403/503/timeout/malformed-url). Did NOT wire into app.dart (that's T-FR-2).
+
+### iter-003 @ 2026-05-28 03:30
+- Task picked: T-FR-2 — Wire bootstrap validator into auth controller (≤90 lines, 1 commit). ... (PRD §2 T-FR-2; AC-1, AC-5)
+- Result: success
+- Tests: pass (scoped: auth_controller_bootstrap_test +3, jwt_bootstrap_validator_test +6, background_polling_test all green, project_list_screen_test green except 1 PRE-EXISTING unrelated failure; configured no-op test cmd exit 0)
+- Lint: pass (flutter analyze on 4 touched files → No issues found; configured no-op lint cmd exit 0)
+- Sentinel: pass (runId mldcgvvj25tdc1nyq49l8oae, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/core/auth/auth_controller.dart, pockethands/test/core/auth/auth_controller_bootstrap_test.dart, pockethands/test/background_polling_test.dart, pockethands/test/project_list_screen_test.dart
+- Commit: <this commit>
+- Notes: build() now probes /api/v1/web-client/config via authenticatedDio when an active account exists. expired(401/403)→clearActive()+return null (signed out); networkUnknown→keep row (AC-5); valid→no-op. Gated by kEnableBootstrapJwtValidation (default true). DESIGN: PRD says "call markSignedOut()" but that mutates AsyncNotifier state mid-build (Riverpod overwrites with the return value), so build() returns null (identical end-state) + clearActive(), mirroring AuthInterceptor.onError's 401 path. refresh() intentionally skips re-validation (fresh JWT). REGRESSION FIX: build()'s new boot probe shares the fake Dio adapter with feature requests in 2 pre-existing tests — background_polling (2 "idle" tests now filter for the poll path /api/v1/app-conversations/search) and project_list (the _FakeAdapter now answers the boot probe 200 so a per-test 401 applies only to the feature endpoint, not the boot auth gate). PRE-EXISTING (not mine, left untouched per scope): project_list_screen_test "GitRepositoriesService.search provider=github" expects 'github' got null — pure service test, own adapter, red on clean baseline.
