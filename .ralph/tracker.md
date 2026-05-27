@@ -49,7 +49,7 @@
 - [x] T-MP-25 — Create `.pockethands-patches/.../mcp_catalog/background_reconciler.py` exporting `async reconciler_tick(...)` (drain queue → build_desired_state → apply actions → ReconcilerTickReport, wrapped in try/except); unit-test happy path.
 - [x] T-MP-26 — Add `start_background_reconciler(app)` (startup hook spawns `while True: tick; sleep(60)`) + `stop_background_reconciler(app)` (shutdown cancels task).
 - [x] T-MP-27 — Wire `start_background_reconciler(app)` into `.pockethands-patches/.../app_server/app.py` behind env kill-switch `OH_PER_USER_RECONCILER_ENABLED` (default `0`).
-- [ ] T-MP-28 — pytest-asyncio test: reconciler ticks 3× in <1s with empty queue + empty settings dir, no error.
+- [x] T-MP-28 — pytest-asyncio test: reconciler ticks 3× in <1s with empty queue + empty settings dir, no error.
 - [ ] T-MP-29 — Extend `per_user_category_c_actions.py` to handle sentinel/obsidian/mempalace/dbmcp (`_create_*`/`_remove_*` helpers: port alloc, host paths, `docker run -d`, env, cleanup-on-optout).
 - [ ] T-MP-30 — Add `HttpWindowsBridgeCaller` implementing `WindowsBridgeCaller` (clone/delete/start/snapshot AVD; reads `WINDOWS_BRIDGE_URL`/`WINDOWS_BRIDGE_TOKEN`).
 - [x] T-MP-31 — N/A under cat-C (Sentinel is now per-user-container; HttpSentinelCaller cat-A wiring removed per PRD).

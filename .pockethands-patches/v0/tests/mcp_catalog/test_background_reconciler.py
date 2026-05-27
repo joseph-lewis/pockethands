@@ -15,13 +15,19 @@ settings dir ticks cleanly with zero actions, and a CORRUPT queue file is
 captured as `report.error` rather than raised (the 60s-timer no-raise
 contract).
 
-The tick is `async`; we drive it with `asyncio.run(...)` so the suite needs no
-`pytest-asyncio` dependency (T-MP-28 introduces that for the 3-tick test).
+Most tick tests are driven with `asyncio.run(...)` so they need no
+`pytest-asyncio` dependency. T-MP-28 adds one `@pytest.mark.asyncio` test
+(`test_reconciler_ticks_three_times_under_one_second`) that uses pytest-asyncio
+proper, per the PRD §7.1 directive. A fallback shim at the bottom of this file
+rewires async tests through `asyncio.run` on hosts where `pytest-asyncio` is not
+installed (the Mac dev host), so the suite stays green everywhere while still
+honouring the marker on the container (where pytest-asyncio IS installed).
 """
 from __future__ import annotations
 
 import asyncio
 import json
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -226,6 +232,59 @@ def test_reconciler_tick_corrupt_queue_is_captured_not_raised(tmp_path: Path) ->
     assert queue_path.read_text() == '{ this is not valid json'
 
 
+# ─── T-MP-28: three back-to-back ticks complete cleanly under one second ─────
+
+
+@pytest.mark.asyncio
+async def test_reconciler_ticks_three_times_under_one_second(tmp_path: Path) -> None:
+    """Three back-to-back ticks over empty inputs finish clean in <1s (AC-PU-5).
+
+    The 60s background loop runs `reconciler_tick` repeatedly; this pins that a
+    burst of ticks against an empty queue + empty settings dir is fast and
+    side-effect-free — every tick is `ok`, processes zero jobs, finds zero
+    desired containers, takes zero actions, and launches zero `docker run`s.
+    The whole burst must complete well under a second (the empty-input path is
+    pure file-stat + an empty `docker ps` stub — no real I/O), guarding against
+    a regression that makes an idle tick block or do work it shouldn't.
+
+    This is the PRD's `pytest-asyncio` test (§7.1 / T-MP-28): it is an
+    `async def` driven by the `@pytest.mark.asyncio` marker on the container,
+    and by the asyncio-runner fallback shim (bottom of file) on the Mac.
+    """
+    catalog_dir = tmp_path / 'catalog'
+    catalog_dir.mkdir()
+    settings_dir = tmp_path / 'settings'  # created empty — no per-user JSON files
+    settings_dir.mkdir()
+    queue_path = tmp_path / 'reconciler-queue.json'  # missing == empty queue
+
+    docker = FakeDocker()
+    runtime = _runtime(tmp_path, docker)
+
+    start = time.perf_counter()
+    reports = []
+    for _ in range(3):
+        reports.append(await reconciler_tick(
+            settings_dir=settings_dir,
+            catalog_dir=catalog_dir,
+            runtime=runtime,
+            queue_path=queue_path,
+        ))
+    elapsed = time.perf_counter() - start
+
+    # Three clean, no-op ticks.
+    assert len(reports) == 3
+    for report in reports:
+        assert report.ok
+        assert report.error is None
+        assert report.jobs_processed == 0
+        assert report.desired_containers == 0
+        assert report.actions == []
+    # Nothing was ever launched across the whole burst.
+    assert docker.runs() == []
+    # The whole three-tick burst is fast.
+    assert elapsed < 1.0, f'three ticks took {elapsed:.3f}s, expected <1s'
+
+
 # ─── T-MP-26: start/stop lifecycle hooks ─────────────────────────────────────
 
 
@@ -308,3 +367,43 @@ def test_resolvers_honour_env(monkeypatch: Any) -> None:
     monkeypatch.delenv('OH_MCP_CATALOG_REPO_PATH')
     assert bgr._resolve_settings_dir() == bgr._DEFAULT_SETTINGS_DIR
     assert bgr._resolve_catalog_dir() == bgr._DEFAULT_CATALOG_DIR
+
+
+# ─── Asyncio runner fallback (T-MP-28) ───────────────────────────────────────
+#
+# The `@pytest.mark.asyncio` test above runs natively where `pytest-asyncio` is
+# installed (the container). On hosts WITHOUT it (the Mac dev host) the marker
+# is silently ignored and pytest would try to collect the coroutine as a sync
+# test, raising a `RuntimeWarning` and failing. The shim below detects that case
+# at collection time and rewires each async `test_*` to run via `asyncio.run`
+# inside a sync wrapper — so the suite passes everywhere while behaving
+# identically on the container (where the marker takes precedence). Mirrors the
+# established pattern in tests/gitlab_oauth/test_upstream_gitlab_service_reads_token.py.
+
+
+def _wrap_async_tests_if_needed() -> None:
+    try:
+        import pytest_asyncio  # noqa: F401
+    except ImportError:
+        pass
+    else:
+        return
+
+    import functools
+    import inspect
+
+    module = globals()
+    for name, fn in list(module.items()):
+        if not name.startswith('test_'):
+            continue
+        if not inspect.iscoroutinefunction(fn):
+            continue
+
+        @functools.wraps(fn)
+        def sync_wrapper(*args: Any, __orig=fn, **kwargs: Any) -> None:
+            asyncio.run(__orig(*args, **kwargs))
+
+        module[name] = sync_wrapper
+
+
+_wrap_async_tests_if_needed()

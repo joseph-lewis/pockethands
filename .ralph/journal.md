@@ -345,3 +345,13 @@
 - Files changed: .pockethands-patches/v0/openhands/app_server/app.py, docs/follow_ups.md, .ralph/tracker.md
 - Commit: (this iter)
 - Notes: Kill-switch block after attach_pockethands_routers(app); deferred import keeps asyncio/docker deps out unless flag on. Default "0" = dark. Filed [medium] follow-up: T-MP-26's @app.on_event hooks may be bypassed by the app's custom lifespan=combine_lifespans(...) — flagged for deploy-time verify rather than rewriting merged T-MP-26 (out of scope). Actual app.py path is openhands/app_server/app.py (tracker used "..." ellipsis).
+
+### iter-034 @ 2026-05-28 00:43
+- Task picked: T-MP-28 — pytest-asyncio test: reconciler ticks 3× in <1s with empty queue + empty settings dir, no error.
+- Result: success
+- Tests: pass (real: 7 passed in 0.19s via .venv-ralph; configured gate no-op exit 0)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId caq2sebd6x1zdec9ar5le72c, verdict pass, 0 findings)
+- Files changed: .pockethands-patches/v0/tests/mcp_catalog/test_background_reconciler.py
+- Commit: b8255c1
+- Notes: Added @pytest.mark.asyncio test_reconciler_ticks_three_times_under_one_second to the existing test file (its docstring already forward-referenced T-MP-28). 3 awaits over empty queue+settings; asserts each report ok/no-error/zero jobs/desired/actions, FakeDocker launched nothing, burst <1s. pytest-asyncio absent on Mac → added the asyncio.run fallback shim mirroring the established tests/gitlab_oauth precedent so the marker is honoured on the container but the suite stays green on the Mac. Test-only; no prod code touched.
