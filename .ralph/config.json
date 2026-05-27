@@ -7,7 +7,7 @@
   "guardrails_path": ".ralph/guardrails.md",
   "journal_path": ".ralph/journal.md",
   "state_path": ".ralph/state.json",
-  "branch": "ralph/20260528-030451",
+  "branch": "ralph/20260528-033956",
   "commands": {
     "test": "echo 'no test cmd configured' && true",
     "lint": "echo 'no lint cmd configured' && true",
@@ -69,6 +69,6 @@
     "claude_total_timeout_sec": 600,
     "_comment": "Only used when runner.kind=claude-tmux. Oracle is single-shot Q&A so it's timeboxed shorter than main iterations."
   },
-  "created_at": "2026-05-27T15:04:51Z",
+  "created_at": "2026-05-27T15:39:57Z",
   "version": 1
 }
