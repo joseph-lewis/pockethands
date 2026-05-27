@@ -56,3 +56,13 @@
 - Files changed: pockethands/lib/app.dart, pockethands/test/mcp_submit_new_form_test.dart (deleted), pockethands/test/mcp_submit_new_reachability_test.dart (deleted)
 - Commit: pending
 - Notes: Removed 5 mcp_community imports + 5 GoRoute entries (McpCommunity/SubmitNew/SubmissionDetail/AdminReview/AdminSubmissionDetail) from app.dart. Grep of lib/+test/ for survivors found 2 orphaned top-level test files (mcp_submit_new_form_test.dart, mcp_submit_new_reachability_test.dart) that exclusively tested the deleted Submit New feature and imported deleted mcp_community/* code — deleted both (T-RC-2 only removed test/features/settings/mcp_community/, missing these root-level files). SCOPE DECISION: did NOT touch mcp_catalog_screen.dart's _CommunityTile import(L20)+ref(L612) — the PRD explicitly assigns it to T-RC-4 ("handled in T-RC-4"). After T-RC-3, flutter analyze's only 2 ERRORS are confined to that T-RC-4-owned file; this is the intended Phase-B phasing (T-RC-2 delete dir → T-RC-3 app.dart → T-RC-4 catalog screen → analyze fully clean). 4 remaining analyze warnings/info are pre-existing in untouched files. Pure deletions, 52 lines from app.dart + 271 from tests.
+
+### iter-005 @ 2026-05-28 03:58
+- Task picked: T-RC-4: Phase B — mcp_catalog_screen.dart surgery (remove _CommunityTile + mcp_community import)
+- Result: success
+- Tests: pass (no test cmd configured — exit 0; flutter analyze on touched file: "No issues found!" 1.2s)
+- Lint: pass (no lint cmd configured — exit 0)
+- Sentinel: pass (runId n761x9iw5c0mgs1h24jw3uj7, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp_catalog/mcp_catalog_screen.dart
+- Commit: pending
+- Notes: 24-line pure deletion. Removed _CommunityTile class, its ListView instance, AND the trailing `const Divider(height:1)` that only separated it from _ReloadBanner (leaving it = stray leading divider). _CommunityTile was the sole user of both go_router (context.pushNamed) and the mcp_community import in this file, so removed both now-dangling imports to keep analyze clean — direct consequence of the deletion, in-scope. Verified via broad grep: no other go_router symbol used, no test references the community tile / 'mcp-catalog-community-tile' key / 'Community Catalog' string, so no tests needed flipping (test dir pockethands/test/features/settings/mcp_catalog/ does not exist; only sibling test mcp_catalog_screen_privacy_test.dart has zero community refs).

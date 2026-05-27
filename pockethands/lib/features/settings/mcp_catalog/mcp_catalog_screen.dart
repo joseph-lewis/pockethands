@@ -14,10 +14,8 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../../core/server/server_config.dart';
-import '../mcp_community/mcp_community_screen.dart';
 import 'mcp_catalog_entry_detail_screen.dart';
 import 'mcp_catalog_service.dart';
 
@@ -204,8 +202,6 @@ class McpCatalogScreen extends ConsumerWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
-          const _CommunityTile(),
-          const Divider(height: 1),
           _ReloadBanner(
             isReloading: state.isReloading,
             report: state.lastReport,
@@ -590,26 +586,6 @@ class _StatusDot extends StatelessWidget {
         color: color,
         shape: BoxShape.circle,
       ),
-    );
-  }
-}
-
-// ─── Community Catalog entry tile (PRD §2.5) ──────────────────────
-
-class _CommunityTile extends StatelessWidget {
-  const _CommunityTile();
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      key: const ValueKey('mcp-catalog-community-tile'),
-      leading: const Icon(Icons.public),
-      title: const Text('Community Catalog'),
-      subtitle: const Text(
-        'Browse, submit, and review user-contributed MCPs',
-      ),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => context.pushNamed(McpCommunityScreen.routeName),
     );
   }
 }
