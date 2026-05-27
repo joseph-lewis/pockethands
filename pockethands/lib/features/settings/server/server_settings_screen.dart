@@ -107,7 +107,7 @@ class _LinkedProvidersTile extends ConsumerWidget {
       title: const Text('Linked Providers'),
       subtitle: Text(_subtitle(asyncProviders, unsupported: unsupported)),
       trailing: const Icon(Icons.chevron_right),
-      onTap: () => context.goNamed(LinkedProvidersScreen.routeName),
+      onTap: () => context.pushNamed(LinkedProvidersScreen.routeName),
     );
   }
 
