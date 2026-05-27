@@ -156,3 +156,13 @@
 - Files changed: pockethands/lib/features/onboarding/steps/default_model_step.dart, pockethands/test/features/onboarding/steps/default_model_step_test.dart
 - Commit: (this iter)
 - Notes: Wrapped step-4 card in keyed InkWell ('add-llm-provider-card') → context.pushNamed(ProviderPickerScreen.routeName); added injectable onAddProvider test-seam (mirrors ProviderPickerScreen.onProviderSelected). Updated card copy (BYOK providers) + trailing chevron; "Finish setup" CTA unchanged. THIN per PRD §0: auth_controller.dart untouched — kEnableBootstrapJwtValidation already landed (FIRST_RUN_AND_DISCOVERY), so no gating/edit-war. Verified app.dart redirect allows pushing /settings/profiles/new for signed-in mid-wizard user (only /onboarding is special-cased). Next unchecked: T-LP-14 (Phase H verification + Sentinel).
+
+### iter-015 @ 2026-05-28 06:08
+- Task picked: T-LP-14 — Phase H verification (analyze/test/build) + Joseph E2E script + Sentinel review on consolidated diff
+- Result: success
+- Tests: pass (flutter test --timeout=60s on 8 touched files: llm_profiles_screen + features/settings/llm_profiles/ + onboarding/steps/default_model_step → 80/80; gate stub exit 0)
+- Lint: pass (flutter analyze llm_profiles feature + default_model_step.dart + app.dart → No issues found, 1.6s; gate stub exit 0)
+- Sentinel: pass (runId rc7qsrwsab1rmfroalokq2qm, mode=thorough, verdict=pass, 0 findings, confidence=1.0)
+- Files changed: docs/test-reports/2026-05-28-llm-profiles-joseph-e2e-script.md (+ tracker/journal + iter-015 scratch)
+- Commit: (this iter)
+- Notes: Final PRD task — ALL T-LP boxes now checked. Verification (Joseph's E2E policy: build-only, NO emulator install): `flutter build apk --debug` → "✓ Built app-debug.apk" (187M, exit 0), NOT installed. No production code touched this iter — only the markdown E2E script. Sentinel reviewed the CONSOLIDATED production diff (10 lib files, ~1786 ins, range 44b90f0..HEAD, saved at .ralph/iterations/iter-015/consolidated-llm-profiles.diff) for a holistic pass over cross-screen state + the key-never-leaks invariant + route wiring + edit/legacy compatibility; gitDiff carried app.dart head + a repo-path pointer to the full diff file + thorough added-vs-deferred agentSummary. Deferred (in the E2E script): the 6-step emulator walkthrough (Joseph) + Anthropic Console OAuth client registration / flag flip (PRD §3.5, code ships dormant behind kAnthropicConsoleOauthEnabled=false). Next iter: zero unchecked → RALPH_ALL_DONE.

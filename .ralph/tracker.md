@@ -39,7 +39,7 @@
 - [x] T-LP-13: Expand the no-op `default_model_step.dart` onboarding card to route into the new Add-LLM-provider flow (provider picker); if FIRST_RUN_AND_DISCOVERY's boot-time JWT validation has not landed, keep it a documented thin entry point and do NOT edit `auth_controller.dart` (PRD §0 predecessor note). Widget test. (PRD §6 Phase G, §0; ≤120 lines)
 
 ### Phase H — Verification + Sentinel review
-- [ ] T-LP-14: `flutter analyze` clean + `flutter test` (scoped to touched test files) all pass + `flutter build apk` build-only (NO emulator install per Joseph's E2E policy); write `docs/test-reports/<date>-llm-profiles-joseph-e2e-script.md` (6-step manual checklist from PRD T-LP-14) marked `[DEFERRED — Joseph runs E2E]`; Sentinel review on consolidated diff w/ added-vs-deferred summary. (AC-10, AC-11; ≤100 lines)
+- [x] T-LP-14: `flutter analyze` clean + `flutter test` (scoped to touched test files) all pass + `flutter build apk` build-only (NO emulator install per Joseph's E2E policy); write `docs/test-reports/<date>-llm-profiles-joseph-e2e-script.md` (6-step manual checklist from PRD T-LP-14) marked `[DEFERRED — Joseph runs E2E]`; Sentinel review on consolidated diff w/ added-vs-deferred summary. (AC-10, AC-11; ≤100 lines)
 <!-- TASKS_END -->
 
 ## When all boxes are checked
