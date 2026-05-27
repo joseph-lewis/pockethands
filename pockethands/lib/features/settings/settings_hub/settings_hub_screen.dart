@@ -1,18 +1,31 @@
-// Settings hub — temporary placeholder (Phase 0 of POCKETHANDS_NAV_OVERHAUL.md).
+// Settings hub — the grouped destination index for PocketHands settings.
 //
-// This screen exists ONLY to give the Home AppBar's gear icon a target so
-// the existing settings-style screens (LLM Profiles, Agent Config Sync,
-// Knowledge Store Health, MCP Catalog) can be removed from the cluttered
-// Home AppBar without losing reachability.
+// Built by POCKETHANDS_NAV_OVERHAUL.md Phase 3 (T-NV-H1), replacing the
+// Phase 0 flat placeholder. The Home AppBar's gear icon pushes here so the
+// previously-inline settings entries live in one uncluttered place with
+// working back navigation (AC-5, AC-6, AC-7, AC-8).
 //
-// The proper Settings hub (with grouped sections per
-// POCKETHANDS_NAV_OVERHAUL.md §AC-7) is built by Ralph in this PRD's Phase
-// 1–3. This placeholder is intentionally minimal: a flat ListView of every
-// settings destination the Home AppBar previously surfaced, with `pushNamed`
-// semantics so the back button works.
+// Structure (PRD §AC-7) — a grouped ListView of sections, each row a shared
+// [_SettingsRow] (leading icon, title, optional subtitle, trailing chevron)
+// that PUSHES its target route by name so the target gets a back arrow:
+//   • Profile & Account — Linked Providers.
+//   • AI & Agents       — LLM Profiles, System Prompt, Rules (Global),
+//                         MCP (Global), MCP Catalog, Agent Config Sync.
+//   • Knowledge         — Knowledge Store Health.
+//   • Diagnostics       — Server & Appearance.
 //
-// IMPORTANT: when Ralph builds the real hub, REPLACE this file's body —
-// keep the class name + route constants so callers don't need to change.
+// Deliberately deferred to keep this task narrowly scoped:
+//   • The **About** section (build version + support link) lands in T-NV-H2.
+//   • The orphaned **Diagnostics** routes (notification history, OAuth logs,
+//     secret metadata — QA W3/W4/W6) are probed and wired in T-NV-S3; they
+//     have no registered route yet, so pushing them by name would throw.
+//   • **Rules — Project** is intentionally omitted: its route
+//     (`/conversations/:id/rules`) requires a conversation id, so it is
+//     conversation-scoped and reached from the chat overflow menu, not a
+//     global settings destination.
+//
+// IMPORTANT: keep the class name + route constants stable so callers
+// (Home gear icon, app.dart route) don't need to change.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -36,83 +49,69 @@ class SettingsHubScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Settings'),
       ),
       body: ListView(
-        children: [
-          _SectionHeader(
-            label: 'Temporary placeholder',
-            // intentionally surfaced — Ralph: this banner goes away when
-            // you build the real hub in Phase 1–3.
-            subtle: theme.colorScheme.onSurfaceVariant,
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: Text(
-              'Settings hub coming soon. Until then these settings screens '
-              'are reachable here so the Home AppBar can stay uncluttered.',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-          _SectionHeader(label: 'AI & Agents'),
-          _SettingsTile(
-            icon: Icons.tune,
-            title: 'LLM Profiles',
-            subtitle: 'Default model and per-conversation overrides',
-            routeName: LlmProfilesScreen.routeName,
-          ),
-          _SettingsTile(
-            icon: Icons.description_outlined,
-            title: 'System Prompt',
-            subtitle: 'Global instructions sent to the agent',
-            routeName: SystemPromptScreen.routeName,
-          ),
-          _SettingsTile(
-            icon: Icons.rule_folder_outlined,
-            title: 'Rules — Global',
-            subtitle: 'Rules applied to every conversation',
-            routeName: RulesGlobalScreen.routeName,
-          ),
-          _SettingsTile(
-            icon: Icons.extension_outlined,
-            title: 'MCP — Global',
-            subtitle: 'MCP servers available across every project',
-            routeName: McpGlobalScreen.routeName,
-          ),
-          _SettingsTile(
-            icon: Icons.inventory_2_outlined,
-            title: 'MCP Catalog',
-            subtitle: 'Server-managed MCP fleet + community catalog',
-            routeName: McpCatalogScreen.routeName,
-          ),
-          _SettingsTile(
-            icon: Icons.sync,
-            title: 'Agent Config Sync',
-            subtitle: 'Import .cursor / .claude / microagents config',
-            routeName: AgentConfigSyncScreen.routeName,
-          ),
-          const Divider(),
-          _SectionHeader(label: 'Knowledge'),
-          _SettingsTile(
-            icon: Icons.health_and_safety_outlined,
-            title: 'Knowledge Store Health',
-            subtitle: 'Obsidian + MemPalace reachability & freshness',
-            routeName: KnowledgeHealthScreen.routeName,
-          ),
-          const Divider(),
+        padding: const EdgeInsets.only(bottom: 16),
+        children: const [
           _SectionHeader(label: 'Profile & Account'),
-          _SettingsTile(
+          _SettingsRow(
             icon: Icons.link,
             title: 'Linked Providers',
             subtitle: 'GitHub + GitLab account linking',
             routeName: LinkedProvidersScreen.routeName,
           ),
-          _SettingsTile(
+          Divider(),
+          _SectionHeader(label: 'AI & Agents'),
+          _SettingsRow(
+            icon: Icons.tune,
+            title: 'LLM Profiles',
+            subtitle: 'Default model and per-conversation overrides',
+            routeName: LlmProfilesScreen.routeName,
+          ),
+          _SettingsRow(
+            icon: Icons.description_outlined,
+            title: 'System Prompt',
+            subtitle: 'Global instructions sent to the agent',
+            routeName: SystemPromptScreen.routeName,
+          ),
+          _SettingsRow(
+            icon: Icons.rule_folder_outlined,
+            title: 'Rules — Global',
+            subtitle: 'Rules applied to every conversation',
+            routeName: RulesGlobalScreen.routeName,
+          ),
+          _SettingsRow(
+            icon: Icons.extension_outlined,
+            title: 'MCP — Global',
+            subtitle: 'MCP servers available across every project',
+            routeName: McpGlobalScreen.routeName,
+          ),
+          _SettingsRow(
+            icon: Icons.inventory_2_outlined,
+            title: 'MCP Catalog',
+            subtitle: 'Server-managed MCP fleet + community catalog',
+            routeName: McpCatalogScreen.routeName,
+          ),
+          _SettingsRow(
+            icon: Icons.sync,
+            title: 'Agent Config Sync',
+            subtitle: 'Import .cursor / .claude / microagents config',
+            routeName: AgentConfigSyncScreen.routeName,
+          ),
+          Divider(),
+          _SectionHeader(label: 'Knowledge'),
+          _SettingsRow(
+            icon: Icons.health_and_safety_outlined,
+            title: 'Knowledge Store Health',
+            subtitle: 'Obsidian + MemPalace reachability & freshness',
+            routeName: KnowledgeHealthScreen.routeName,
+          ),
+          Divider(),
+          _SectionHeader(label: 'Diagnostics'),
+          _SettingsRow(
             icon: Icons.dns_outlined,
             title: 'Server & Appearance',
             subtitle: 'Base URL, theme, about',
@@ -124,11 +123,12 @@ class SettingsHubScreen extends ConsumerWidget {
   }
 }
 
+/// Uppercase section label that opens each group in the hub. Uses the
+/// theme's primary color so it adapts to light/dark without hard-coded hues.
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({required this.label, this.subtle});
+  const _SectionHeader({required this.label});
 
   final String label;
-  final Color? subtle;
 
   @override
   Widget build(BuildContext context) {
@@ -138,7 +138,7 @@ class _SectionHeader extends StatelessWidget {
       child: Text(
         label.toUpperCase(),
         style: theme.textTheme.labelSmall?.copyWith(
-          color: subtle ?? theme.colorScheme.primary,
+          color: theme.colorScheme.primary,
           letterSpacing: 1.1,
         ),
       ),
@@ -146,17 +146,23 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
-class _SettingsTile extends StatelessWidget {
-  const _SettingsTile({
+/// Shared row widget for every settings destination (PRD §AC-7 /
+/// T-NV-H1: "leading icon, title, optional subtitle, trailing chevron.
+/// Tapping pushes the target route by name").
+///
+/// `context.pushNamed` (not `goNamed`) so the pushed screen lands on top of
+/// the hub and gets a back arrow that returns here, not to Home (AC-8).
+class _SettingsRow extends StatelessWidget {
+  const _SettingsRow({
     required this.icon,
     required this.title,
-    required this.subtitle,
     required this.routeName,
+    this.subtitle,
   });
 
   final IconData icon;
   final String title;
-  final String subtitle;
+  final String? subtitle;
   final String routeName;
 
   @override
@@ -164,7 +170,7 @@ class _SettingsTile extends StatelessWidget {
     return ListTile(
       leading: Icon(icon),
       title: Text(title),
-      subtitle: Text(subtitle),
+      subtitle: subtitle == null ? null : Text(subtitle!),
       trailing: const Icon(Icons.chevron_right),
       onTap: () => context.pushNamed(routeName),
     );

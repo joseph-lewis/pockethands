@@ -76,3 +76,13 @@
 - Files changed: docs/test-reports/2026-05-27-nav-m3-back-button-audit.md (new), pockethands/test/features/settings/linked_providers/linked_providers_screen_test.dart (new), .ralph/tracker.md (M3 flip), .ralph/journal.md
 - Commit: ralph(iter-006) — see git log
 - Notes: Verify-and-document. grep `automaticallyImplyLeading` lib/features = 0 hits; read every settings AppBar — none override leading or imply-leading → every push-reached screen already shows the platform back arrow (with built-in "Back" tooltip+semantics) via framework default. No production edits and NO explicit BackButton() added (redundant + would risk suppressing the implicit one) — correct M3 outcome per PRD §2 scope discipline. Added regression test for LinkedProvidersScreen (the M2-touched screen) using the F3 hang-free Navigator.push harness + fake-controller override (no network). Out-of-whitelist projects/* push targets grep-checked clean, left untouched.
+
+### iter-007 @ 2026-05-27 18:30 UTC
+- Task picked: T-NV-H1. Populate `SettingsHubScreen` with the grouped ListView sections from AC-7. Shared `_SettingsRow` widget; tapping pushes target route by name.
+- Result: success
+- Tests: pass (`flutter test test/features/settings/settings_hub/settings_hub_screen_test.dart --timeout=30s` 3/3 — render+no-overflow, root=no-back, pushed=back+pops; scoped per hazard rules, no full suite)
+- Lint: pass (`flutter analyze` scoped to settings_hub_screen.dart + its test — No issues found)
+- Sentinel: pass (runId qejdhnk7p1n4e6n103xq9h7m, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/settings_hub/settings_hub_screen.dart, .ralph/tracker.md (H1 flip), .ralph/journal.md
+- Commit: ralph(iter-007) — see git log
+- Notes: First Phase-3 iter — replaced placeholder body with the real AC-7 grouped index. Sections: Profile & Account / AI & Agents / Knowledge / Diagnostics. `_SettingsTile`→`_SettingsRow` (subtitle now nullable per "optional subtitle"); onTap=context.pushNamed for AC-8 back-arrow. Removed temp placeholder banner. Scope splits (documented in code header): About→H2, orphaned Diagnostics routes (notif history/OAuth logs/secret metadata)→S3 (unregistered → pushNamed would throw), Rules-Project omitted (needs `:id` conv param). No router/provider/package edits. RECURRING foreign concurrent out-of-scope edit AGAIN this iter: `docs/POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md` (+111 lines, a different PRD's doc, NOT on NAV §5 whitelist) appeared in worktree mid-iter — EXCLUDED from commit, left untouched for its owner (same handling as iter-001/004). Committed ONLY settings_hub_screen.dart + .ralph control files.
