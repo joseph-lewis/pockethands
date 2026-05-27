@@ -123,7 +123,7 @@ const List<GlobalMcpCatalogEntry> kGlobalMcpCatalog = <GlobalMcpCatalogEntry>[
     icon: Icons.phone_android_outlined,
     description: 'Flutter native app testing',
     stores: 'nothing — an Android emulator session',
-    serverResource: '~2 GB emulator (max 3 users concurrent)',
+    serverResource: '~2 GB emulator',
   ),
 ];
 

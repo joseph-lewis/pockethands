@@ -305,3 +305,13 @@
 - Files changed: docs/test-reports/2026-05-27-mcp-privacy-marionette-catalog-row.md
 - Commit: (this iter)
 - Notes: Verification-only ("it already does"). Marionette is fixed entry #6 in kGlobalMcpCatalog (global_mcps_screen.dart:120-127), renders via _McpToggleTile with Switch keyed global-mcp-toggle-marionette; admin view _EntryTile is generic too. No app code changed. Live screenshot DEFERRED to Joseph per guardrails E2E policy + PRD "else screenshot-DEFERRED". Flagged stale "(max 3 users concurrent)" copy (line 126) for T-MP-24 — not fixed here (scope).
+
+### iter-030 @ 2026-05-28 00:22
+- Task picked: T-MP-24 — UX audit (§3.UX) on the Marionette catalog row.
+- Result: success
+- Tests: pass (configured no-op echo exit 0; `flutter analyze lib/features/settings/global_mcps_screen.dart` → "No issues found! (ran in 1.3s)")
+- Lint: pass (configured no-op echo, exit 0)
+- Sentinel: pass (runId ufdfhvs39cvkxctu0xmomips, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/global_mcps_screen.dart, docs/test-reports/2026-05-27-mcp-privacy-marionette-catalog-row.md, .ralph/tracker.md (box flip), .ralph/journal.md
+- Commit: (this iter)
+- Notes: §3.UX audit of the user-facing opt-in Marionette row (the `marionette` entry in kGlobalMcpCatalog, rendered via the shared generic _McpToggleTile). One cheap inline fix: `serverResource` copy `'~2 GB emulator (max 3 users concurrent)'` → `'~2 GB emulator'` — the "(max 3 users concurrent)" claim was stale (the `max_concurrent_users: 3` cap was removed by this same PRD per Problem D / T-MP-9d; capacity now bounded by Windows-host RAM, see marionette.yml:31 + SCHEMA.md:153). iter-029 had pre-flagged this exact line. Trimmed string matches the footprint-only style of the other 5 rows (Playwright = '~250 MB'). No widget test asserted the old string (grep-confirmed) → zero test churn. All other §3.UX checklist categories already pass on the shared tile (overflow guarded by Expanded/Flexible, Switch tap target, status-dot Tooltip+Semantics, theme colors w/ documented semantic-status exception, 4px spacing tokens, M3 Card, opt-out confirm dialog) — documented as a checklist table in §6 of the report doc. No expensive items owed to follow_ups.md. Screenshot DEFERRED to Joseph (no emulator in loop; covered by T-MP-47 E2E script). Answered-questions dir holds only prior-PRD Qs (T-C0/T-C3/T-D2) — none applicable.

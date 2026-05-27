@@ -85,11 +85,61 @@ T-MP-23, the live emulator screenshot is deferred. Joseph's manual step:
 
 ## 5. Note for T-MP-24 (UX audit of the Marionette row)
 
-The opt-in row's `serverResource` copy still reads
+The opt-in row's `serverResource` copy used to read
 `'~2 GB emulator (max 3 users concurrent)'` (`global_mcps_screen.dart:126`).
 The `max_concurrent_users: 3` software cap was **removed** per the 2026-05-27
 Joseph directive (PRD §6, applied to the YAML test in T-MP-9d). The "(max 3
-users concurrent)" wording is now stale and contradicts the YAML. Left
-unchanged here to keep T-MP-23 narrowly scoped to verification — flagging it as
-a finding for **T-MP-24** (UX audit on the Marionette catalog row) to correct
-the copy.
+users concurrent)" wording was stale and contradicted the YAML. Left unchanged
+in T-MP-23 to keep that task narrowly scoped to verification — **now corrected
+in T-MP-24 (see §6 below).**
+
+---
+
+## 6. T-MP-24 — §3.UX UX audit of the Marionette catalog row
+
+**Task:** T-MP-24 — "UX audit on the catalog row for Marionette per §3.UX."
+**Scope:** the user-facing opt-in row (`marionette` entry rendered through the
+generic `_McpToggleTile` in `global_mcps_screen.dart`). The tile is shared by
+all 6 MCPs, so structural checks were already covered when the tile was built;
+this audit confirms they still hold for the Marionette row and fixes the one
+Marionette-specific copy defect.
+
+### 6.1 Fix applied inline (this iteration)
+
+- **Stale capacity copy (misleading content).**
+  `global_mcps_screen.dart:126` `serverResource` changed
+  `'~2 GB emulator (max 3 users concurrent)'` → `'~2 GB emulator'`. The "(max 3
+  users concurrent)" claim contradicted the PRD's removal of the
+  `max_concurrent_users: 3` cap (capacity is now bounded by Windows-host RAM,
+  not a software ceiling — `marionette.yml:31`, `SCHEMA.md:153`). The trimmed
+  string also matches the footprint-only style of the other rows
+  (e.g. Playwright = `'~250 MB'`). No widget test asserted the old string, so no
+  test churn.
+
+### 6.2 §3.UX checklist run-through (Marionette row)
+
+| # | Check | Verdict |
+|---|---|---|
+| 1 | RenderFlex overflow | ✅ Pass — Column is `Expanded`, `displayName` is `Flexible`, all text wraps. Trimming the longest string (6.1) further reduces narrow-viewport pressure. The shared tile is exercised at 360/412/768dp by `global_mcps_screen_test.dart`. |
+| 2 | Tap targets ≥ 48×48 | ✅ Pass — control is a Material `Switch` (`:505`). The 10×10 status dot is non-interactive (indicator only). |
+| 3 | Tooltip on icon buttons | ✅ Pass — no `IconButton` in the row; the status dot carries both `Tooltip` and `Semantics(label:)` (`:614-617`). Leading icon is decorative. |
+| 4 | Hard-coded colors → theme | ✅ Pass — icon uses `scheme.primary`; text uses theme styles. The dot's fixed green/orange/red/grey is the PRD's documented semantic status mapping (allowed exception, `:570-585`). |
+| 5 | Spacing tokens | ✅ Pass — paddings are 16/12/8/4/2 (multiples of 4); no magic numbers. |
+| 6 | AppBar title ellipsize | ✅ Pass — "Global MCPs" is short; not row-specific. |
+| 7–9 | Empty / loading / error states | ✅ Pass — friendly states present (`_Intro`, spinner+label, `_Unauthorized`, `_LoadFailed`); not row-specific. |
+| 10 | Form field labels | n/a — no form on the row. |
+| 11 | Destructive action confirm | ✅ Pass — Marionette opt-out (ON→OFF) is gated by `showMcpOptOutConfirmDialog` (`hard_delete_immediate` wording). |
+| 12 | Long text selectable | ✅ Pass — `serverResource`/`stores` are short descriptors, not paths/tokens/URLs. |
+| 13 | Body padding ≥ 16dp | ✅ Pass — `Card` margin 12 + inner left padding 16 → ≥16dp content inset. |
+| 14 | Card styling | ✅ Pass — uses M3 `Card`, not a hand-rolled `Container`. |
+
+### 6.3 Expensive items → follow_ups.md
+
+None. The only finding was the cheap copy fix in 6.1; nothing on the Marionette
+row warrants a whole-screen redesign, animation, or other deferred work.
+
+### 6.4 Screenshot
+
+📸 DEFERRED to Joseph (no emulator in the Ralph loop — standing E2E policy).
+The before/after is a one-line copy change; the Phase-6 Joseph E2E script
+(T-MP-47) already covers visually confirming the Marionette row.
