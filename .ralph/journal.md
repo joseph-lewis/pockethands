@@ -36,3 +36,13 @@
 - Files changed: .ralph/tracker.md (F2 flip + verification note), .ralph/journal.md
 - Commit: ralph(iter-002) — see git log
 - Notes: T-NV-F2 already satisfied by Phase 0 commit e024677 — `home_screen.dart:163-167` is the gear `IconButton(tooltip:'Settings')` → `context.pushNamed(SettingsHubScreen.routeName)` (routeName=='settingsHub'); the four ad-hoc icons were already removed in Phase 0 (only comments reference them). AppBar = [Projects, Settings, Avatar] + leading pill, within AC-6 max-4. No new Dart written — verify-only, mirrors iter-001's T-NV-F1 handling.
+
+### iter-003 @ 2026-05-27 18:10 UTC
+- Task picked: T-NV-F3. Widget test: `settings_hub_screen_test.dart` proves the screen renders, AppBar shows back button when pushed, back button pops.
+- Result: success
+- Tests: pass (`flutter test test/features/settings/settings_hub/settings_hub_screen_test.dart --timeout=30s` — 3/3 green)
+- Lint: pass (`flutter analyze` scoped to new test + settings_hub_screen — No issues found; full-repo analyze has 4 pre-existing issues in untouched files, out of scope per DoD#3)
+- Sentinel: pass (runId a2hexaij76rbrsgosmmj168r, verdict pass, 0 findings)
+- Files changed: pockethands/test/features/settings/settings_hub/settings_hub_screen_test.dart (new), .ralph/tracker.md (F3 flip), .ralph/journal.md
+- Commit: ralph(iter-003) — see git log
+- Notes: First iter to write new Dart in this PRD. SettingsHubScreen build() only reads Theme.of(context) and tiles' context.pushNamed fires only on tap → bare ProviderScope+MaterialApp harness suffices (no GoRouter/provider overrides). 3 cases cover render, root=no-back, pushed=back-button-appears+pops (BackButton defaults to Navigator.maybePop, satisfies AC-14). Placed under test/features/settings/settings_hub/ to mirror source tree + existing test/features/settings/ convention.
