@@ -207,9 +207,60 @@ void main() {
         caught = e;
       }
       expect(caught, isA<LinkedProvidersException>());
+      final ex = caught! as LinkedProvidersException;
+      expect(ex.reason, LinkedProvidersException.reasonMalformedResponse);
+      // New behaviour: the malformed message now includes a body
+      // preview so the error is diagnosable from a screenshot.
+      expect(ex.message, contains('OK'));
+    });
+
+    test('200 — HTML body re-classifies as unauthorized (stale-JWT path)',
+        () async {
+      // Simulates a reverse-proxy auth wall returning a 200 + HTML
+      // login page in lieu of FastAPI's 401. Without this branch the
+      // user would see "Server response was not a JSON object" — which
+      // tells them nothing actionable. With it, they see a
+      // "session has expired, sign in again" message that maps to the
+      // existing unauthorized UX path.
+      const html =
+          '<!DOCTYPE html><html><head><title>Sign in</title></head>'
+          '<body>Please sign in to continue.</body></html>';
+      final adapter = _CapturingAdapter((opts) async => _text(html));
+      final svc = LinkedProvidersService(dio: _buildDio(adapter));
+
+      Object? caught;
+      try {
+        await svc.list(baseUrl: _baseUrl);
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught, isA<LinkedProvidersException>());
+      final ex = caught! as LinkedProvidersException;
+      expect(ex.reason, LinkedProvidersException.reasonUnauthorized);
+      expect(ex.message, isNotNull);
+      expect(ex.message!.toLowerCase(), contains('sign in'));
+    });
+
+    test('200 — captive-portal text-plain re-classifies as unauthorized',
+        () async {
+      // Some captive portals / corporate firewalls return text/plain
+      // with phrases like "Authentication required". Same UX outcome
+      // as the HTML branch — surface as unauthorized.
+      final adapter = _CapturingAdapter(
+        (opts) async => _text('Authentication required for this resource.'),
+      );
+      final svc = LinkedProvidersService(dio: _buildDio(adapter));
+
+      Object? caught;
+      try {
+        await svc.list(baseUrl: _baseUrl);
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught, isA<LinkedProvidersException>());
       expect(
         (caught! as LinkedProvidersException).reason,
-        LinkedProvidersException.reasonMalformedResponse,
+        LinkedProvidersException.reasonUnauthorized,
       );
     });
 

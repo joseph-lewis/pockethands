@@ -223,11 +223,34 @@ class LinkedProvidersService {
   /// a [LinkedProvidersException] with `reason: malformed_response`
   /// rather than crashing on a cast, so version skew between client
   /// and server fails loud-but-recoverable.
+  ///
+  /// Special case: when the 2xx body looks like an HTML page (e.g. a
+  /// reverse-proxy auth wall or a captive portal sneaking in between
+  /// us and FastAPI, or a stale JWT being silently swallowed into a
+  /// login page), we re-classify as [reasonUnauthorized] so the
+  /// existing "Sign-in required" UI path renders rather than the
+  /// useless "Server response was not a JSON object" — this is what
+  /// users actually need to see when their session has expired.
   static List<LinkedProvider> _parseProvidersList(Object? body) {
     if (body is! Map) {
-      throw const LinkedProvidersException(
+      // The single most common cause of "2xx + non-Map body" in the
+      // wild is a stale account row + dead JWT: the request reaches
+      // some auth layer that returns its own HTML/text login page
+      // with status 200 instead of letting FastAPI's `auth_required`
+      // dependency throw a 401. Detect that shape and reroute to
+      // the unauthorized branch so the user is told to re-sign-in.
+      if (_looksLikeAuthHtml(body)) {
+        throw const LinkedProvidersException(
+          reason: LinkedProvidersException.reasonUnauthorized,
+          message: 'Your session has expired. Please sign in again.',
+        );
+      }
+      throw LinkedProvidersException(
         reason: LinkedProvidersException.reasonMalformedResponse,
-        message: 'Server response was not a JSON object.',
+        // Include a short preview of what we got so the error is
+        // diagnosable from a screenshot. Truncated to 80 chars.
+        message: 'Server returned an unexpected response shape. '
+            'Got: ${_previewBody(body)}',
       );
     }
     final raw = body['providers'];
@@ -268,6 +291,43 @@ class LinkedProvidersService {
     }
     if (body is String && body.trim().isNotEmpty) return body.trim();
     return null;
+  }
+
+  /// Heuristic: does this body look like an HTML page (login wall,
+  /// captive portal, Caddy 5xx page) rather than a JSON object?
+  /// Used to re-classify "2xx + non-Map body" as `unauthorized` so
+  /// the user sees a "sign in again" CTA instead of a useless
+  /// "Server response was not a JSON object." message.
+  static bool _looksLikeAuthHtml(Object? body) {
+    if (body is! String) return false;
+    final t = body.trimLeft().toLowerCase();
+    if (t.isEmpty) return false;
+    // Common signatures of an intercepted-by-auth-layer response.
+    if (t.startsWith('<!doctype html') || t.startsWith('<html')) return true;
+    if (t.startsWith('<') && t.contains('<title>') && t.contains('sign')) {
+      return true;
+    }
+    // Some captive portals return text/plain "Authentication required".
+    if (t.contains('authentication required') ||
+        t.contains('please sign in') ||
+        t.contains('login required')) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Short, diagnostically-useful preview of an unexpected body. Used
+  /// in the malformed-response message so the user (or our support
+  /// team via a screenshot) can see WHAT the server actually sent.
+  static String _previewBody(Object? body) {
+    if (body == null) return '(null)';
+    if (body is String) {
+      final t = body.trim();
+      if (t.isEmpty) return '(empty)';
+      return t.length > 80 ? '${t.substring(0, 80)}…' : t;
+    }
+    final t = body.toString();
+    return t.length > 80 ? '${t.substring(0, 80)}…' : t;
   }
 
   static String _humanize(DioException e) {
