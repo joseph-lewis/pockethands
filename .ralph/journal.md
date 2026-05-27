@@ -166,3 +166,13 @@
 - Files changed: pockethands/mcp-catalog/test_all_mcps_are_category_c.py
 - Commit: (this iter)
 - Notes: Placed test alongside siblings test_no_private_names.py / test_catalog_files.py in pockethands/mcp-catalog/ (where prior tracker "tests/mcp_catalog/" tests actually landed). Schema-independent: reads raw YAML via PyYAML, asserts category=='C', pins 6-file set + non-noop control. test_catalog_files.py un-collectable here (pydantic not installed) — pre-existing env limitation, unrelated; new test needs only PyYAML.
+
+### iter-016 @ 2026-05-27 23:02
+- Task picked: T-MP-10 — Replace submit_new_screen.dart body with a real Form (name/desc/image/port/category) backed by CommunityMcpFormData; StatefulWidget state mgmt
+- Result: success
+- Tests: pass (config no-op; also ran submit_new_screen_test.dart → 2/2 pass)
+- Lint: pass (config no-op; flutter analyze on touched file: No issues found)
+- Sentinel: pass (runId d9k9k2garnziza9zu2yqbrfr, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp_community/screens/submit_new_screen.dart
+- Commit: aadddb7
+- Notes: Scoped to form skeleton + state only. Left validators (T-MP-11), live preview re-render on keystroke (T-MP-12), and submit wiring (T-MP-13..15) for their own tasks — so text fields intentionally have no onChanged:setState yet (T-MP-12's seam). DropdownButtonFormField uses initialValue (matches dbmcp_projects_screen idiom, Flutter 3.41). Preserved no-AppBar + 'Submit a community MCP' title nav invariants.

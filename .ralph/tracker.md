@@ -27,7 +27,7 @@
 - [x] T-MP-9e — Add regression test `tests/mcp_catalog/test_all_mcps_are_category_c.py` asserting `isolation.category == 'C'` for all 6 YAMLs.
 
 ### Phase 2 — Submit New MCP form
-- [ ] T-MP-10 — Replace `submit_new_screen.dart` body with a real `Form` (name/desc/image/port/category fields) backed by `CommunityMcpFormData`; StatefulWidget state mgmt.
+- [x] T-MP-10 — Replace `submit_new_screen.dart` body with a real `Form` (name/desc/image/port/category fields) backed by `CommunityMcpFormData`; StatefulWidget state mgmt.
 - [ ] T-MP-11 — Add per-field validators: name regex `^[a-z][a-z0-9-]{1,30}$`, desc ≤200 chars, image regex OR `built-locally`, port int 1024–65535, category A/B/C/D dropdown with help text.
 - [ ] T-MP-12 — Live YAML preview: run `YamlFormBuilder.build(_formData)` on change and re-render the `YamlPreview` widget below the form.
 - [ ] T-MP-13 — Add Submit button (SafeArea-wrapped), disabled while invalid/in-flight; on press call `mcpCommunityServiceProvider.create(...)`.
