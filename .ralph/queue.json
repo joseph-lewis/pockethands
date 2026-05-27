@@ -36,6 +36,15 @@
       "note": "Delete the entire Community MCP Catalog (Flutter + server overlay + tests), promote McpGlobalScreen to first-class 'My MCP servers' with empty-state CTA + stub Test-connection, wire the dormant GlobalMcpsScreen as 'Recommended MCPs' at /settings/mcp/recommended (flag-gated kRecommendedMcpsEnabled=false until isolation PRD Phase 4 ships), rename McpCatalogScreen to 'Server resources (admin)' and hide its hub tile from non-admins, and produce a WSL runbook for Joseph to delete the server-side mcp_community routers. Also DELETES Phase 2 of POCKETHANDS_MCP_PRIVACY_AND_ISOLATION.md (Submit New form fix becomes moot). Depends on MCP_PRIVACY_AND_ISOLATION at minimum for Phase 4 to be live before the flag is flipped.",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md",
       "init_args": []
+    },
+    {
+      "id": "q-1779874260-POCKETHANDS_LLM_PROFILES_OVERHAUL",
+      "status": "pending",
+      "added_at": "2026-05-27T19:11:00+12:00",
+      "added_by": "claude-cursor",
+      "note": "First-class BYOK for Anthropic/OpenAI/Google/OpenRouter/Other-compatible via provider-template tiles + model auto-discovery via /v1/models (with native Anthropic + Google adapters) + multi-select 'one profile per chosen model' batch creation + manual fallback when discovery fails + hide Name field (auto-derive from model id) + Anthropic Console OAuth flag-gated (kAnthropicConsoleOauthEnabled=false until human owner registers OAuth client per PRD §3.5). CRITICALLY: subscription OAuth is BANNED by Anthropic ToS (Feb 2026, server-side block since Jan 2026) so we explicitly DO NOT ship that path. Console OAuth (org:create_api_key scope, one-shot key mint) is the legitimate alternative. HARD dependency on NAV_OVERHAUL completing first (touches app.dart + llm_profiles_screen.dart heavily). ~14 commits, all client-side, zero server overlay changes.",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_LLM_PROFILES_OVERHAUL.md",
+      "init_args": []
     }
   ]
 }

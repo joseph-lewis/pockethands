@@ -214,3 +214,149 @@ If a future PRD wants to actually remove name from the server, it can add a `POS
   - The fall-back behavior is critical (AC-5): users with weird endpoints (LiteLLM proxies, vLLM with auth off, etc.) must NEVER be blocked.
   - Widget tests for happy + fall-back paths.
   - (1 commit, ≤150 lines)
+
+### Phase H — Verification + Sentinel review (1 commit)
+
+**T-LP-14**: End-to-end smoke + Sentinel review:
+  - `flutter analyze` clean (no warnings about dead constants, unused imports, etc.).
+  - `flutter test` — all existing tests pass + new ones added in T-LP-2, T-LP-4, T-LP-5, T-LP-7, T-LP-8, T-LP-9, T-LP-11, T-LP-12 cover their respective ACs.
+  - `flutter build apk` succeeds.
+  - Install on `emulator-5554` and smoke-test:
+    1. Settings → "My LLM profiles" (or whatever NAV_OVERHAUL renamed it to) → tap FAB → land on Provider Picker.
+    2. Tap OpenAI → form has Base URL pre-filled to `https://api.openai.com/v1` and an empty API Key field.
+    3. Paste a real (test) OpenAI key → tap Connect → model list appears → multi-select 2 models → tap Create profiles → list now shows 2 new entries.
+    4. Tap Anthropic → only "Paste API key" button visible (flag off by default per AC-9). Paste a real Anthropic key → discovery hits `api.anthropic.com/v1/models` with `x-api-key` header → list rendered → create profile.
+    5. Tap "Other (OpenAI-compatible)" → leave base URL empty → tap Connect → fall-back UX renders "We couldn't auto-detect…" + manual Model ID input.
+    6. Open an existing legacy profile → confirm Name field is locked Chip with tooltip; Model field editable.
+  - Document the smoke test in `docs/test-reports/<date>-llm-profiles-overhaul-smoke.md`.
+  - Sentinel review on the consolidated diff with `agentSummary` describing what was added vs deferred.
+  - (1 commit, ≤100 lines)
+
+---
+
+## §3 — Design notes for Ralph
+
+### §3.1 — Why per-provider templates instead of one generic form?
+
+Today's form forces users to know LiteLLM-style model prefixes (`openai/cp/...`, `anthropic/...`) AND the right base URL AND the API key location. The user-direction asks fundamentally change that: "you don't need to put in the model name anymore". The cleanest way to deliver that UX is provider templates: the user picks their provider FIRST, which determines (a) the canonical base URL, (b) the discovery endpoint shape, (c) the model-id-to-LiteLLM-prefix mapping, and (d) where to send them to find their key.
+
+This adds a typed `LlmProvider` enum to the codebase — explicitly noted in the recon as "no existing multi-provider scaffolding" — but it's a Flutter-only enum, NOT plumbed into the server. The server still receives the same `{model, base_url, api_key}` triple it always did; we just construct those values smarter on the client.
+
+### §3.2 — Why is `kAnthropicConsoleOauthEnabled` flag-gated?
+
+Anthropic Console OAuth requires registering an OAuth client at `console.anthropic.com → Settings → OAuth Apps` (paid-tier feature). The human owner (Joseph) does that registration once and embeds the resulting `client_id` into `anthropic_oauth_service.dart`. Until that registration is done, the OAuth button is hidden. This is identical to the pattern we used for `kRecommendedMcpsEnabled` in the previous PRD.
+
+The flag also acts as a kill-switch: if Anthropic ever further restricts Console OAuth (similar to the subscription-OAuth ban), flip the flag to `false` and the affected feature disappears in the next release without removing code.
+
+### §3.3 — Why don't we cache the OAuth token / refresh it?
+
+The minted API key IS the long-lived credential — it doesn't expire on a refresh schedule (Anthropic Console keys are revocation-only). The OAuth token is one-shot, used immediately to mint the key, then discarded. This keeps PocketHands stateless w.r.t. Anthropic auth (no refresh-token storage, no token-expiry handling). Trade-off: if the user revokes the API key from console.anthropic.com, the profile breaks and they have to re-OAuth. That's acceptable for v1 — the alternative (storing refresh tokens) adds significant complexity.
+
+### §3.4 — Why does the "Other (OpenAI-compatible)" path skip provider-prefix canonicalization?
+
+LiteLLM dispatch on the server uses the model string prefix. For `openai/...`, `anthropic/...`, `gemini/...` it knows what to do. For weird endpoints (LiteLLM proxies, vLLM, custom gateways), the user typically knows what prefix to use — we should not silently rewrite their model id. So for the "Other" path, we pass the raw discovered id through unchanged. This is documented in helper text on the form: *"Model ids are passed unchanged to your endpoint. If your endpoint needs a `provider/` prefix, include it."*
+
+### §3.5 — Anthropic Console OAuth client registration runbook (for the human owner)
+
+Out-of-band setup the human owner does ONCE before flipping the flag:
+
+1. Sign in at `https://console.anthropic.com` with the PocketHands operator's Console account.
+2. Navigate to Settings → OAuth Apps (path may shift; current as of 2026-05).
+3. Create a new OAuth app:
+   - Name: "PocketHands"
+   - Description: "Mobile client for self-hosted OpenHands"
+   - Redirect URI: `oh://anthropic-oauth/callback`
+   - Allowed scopes: `org:create_api_key`
+4. Copy the issued `client_id`.
+5. Paste it into `anthropic_oauth_service.dart` replacing the `TODO_REGISTER_WITH_ANTHROPIC` placeholder.
+6. Flip `kAnthropicConsoleOauthEnabled = true` in `anthropic_oauth_flag.dart`.
+7. Build + deploy a new Flutter release.
+8. Smoke-test: cold-start the app on emulator, add Anthropic profile → tap "Sign in with Anthropic Console" → complete OAuth → confirm profile is created with a valid key.
+
+The runbook is also embedded as a commented block at the top of `anthropic_oauth_service.dart` so a future maintainer doesn't have to dig through this PRD.
+
+### §3.6 — Coordination with NAV_OVERHAUL (HARD dependency)
+
+NAV_OVERHAUL touches:
+  - `app.dart` route registrations (moves orphaned routes into the Settings hub).
+  - The Home AppBar action row (which currently houses the LLM Profiles entry icon).
+  - `llm_profiles_screen.dart` tile in the Settings hub.
+
+This PRD touches:
+  - `app.dart` (adds 4 new routes: `/settings/profiles/new`, `/settings/profiles/new/byok/{providerId}`, `/settings/profiles/new/select-models`, plus reserved namespace for OAuth callback handler).
+  - `llm_profiles_screen.dart` (heavy edits — FAB behavior, edit dialog, name field lock).
+  - `default_model_step.dart` if Phase G runs.
+
+**Hard rule**: this PRD must NOT start until NAV_OVERHAUL completes. Ralph's queue ordering enforces this naturally — NAV_OVERHAUL is `active` and this PRD will be queued behind the 4 already-queued PRDs.
+
+### §3.7 — Compatibility with REMOVE_COMMUNITY_AND_RECOMMENDED
+
+That PRD adds `/settings/mcp/recommended` and renames `/settings/mcp` tile copy. **It does NOT touch any LLM-profile-related code or routes.** Zero overlap.
+
+---
+
+## §4 — Risks & rollback
+
+### §4.1 — Risk: a provider's `/v1/models` returns thousands of entries (OpenRouter)
+
+OpenRouter, for example, exposes ~200 models. UX risk: scrolling fatigue. Mitigation:
+  - Multi-select screen has an `AppBar` search field (debounced) that filters the list client-side.
+  - Initial scroll position is the top; user can quickly tap a few they recognize.
+  - The "Select all" toggle is removed for lists > 50 entries (otherwise users accidentally create 200 profiles).
+
+### §4.2 — Risk: Anthropic Console OAuth flow is silently broken (Anthropic changes endpoint)
+
+Mitigation: the flag-gating means a broken OAuth flow is invisible to users (button hidden). If Anthropic announces breaking changes, flip the flag, ship a release, follow up at leisure. The paste-API-key path remains as the always-working alternative.
+
+### §4.3 — Risk: a user accidentally creates 50 duplicate profiles
+
+The auto-name collision suffix (`-2`, `-3`, …) prevents true duplicates but doesn't prevent the user from creating, say, 50 profiles for the same provider over time. Mitigation: the list screen sorts alphabetically; duplicate-prefix profiles cluster together visually so the user can clean them up. Out of scope for this PRD to add bulk-delete (defer to a follow-up).
+
+### §4.4 — Rollback
+
+Each phase is git-revert independent:
+  - Phase A → restores the `kDefaultProfileBaseUrl` constant.
+  - Phases B-D → reverts the new screens; existing edit dialog still works for create+edit (the FAB just points back at it).
+  - Phase E → reverts OAuth code; users fall back to paste-API-key.
+  - Phase F → restores the editable Name field (with the slash-rejection validator).
+  - Phase G → restores the no-op `DefaultModelStep`.
+
+---
+
+## §5 — Open questions Ralph should NOT block on
+
+1. **Should we surface the provider's display-name in the model list (e.g. "Claude Opus 4.7" instead of `claude-opus-4-7`)?** Default: just show the raw id for v1; pretty-naming is a follow-up that needs per-provider model→pretty-name maps.
+2. **Should the "Sign in with Anthropic Console" button also exist on the OpenAI tile (for OpenAI's recently-launched OAuth)?** Default: NO. OpenAI's OAuth equivalent isn't well-documented; defer to a follow-up PRD if/when there's clear precedent.
+3. **Should we add a "test connection" affordance on each profile row in the list?** Default: defer (already noted as a follow-up from the previous PRD `POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md`).
+
+If Ralph hits ambiguity not covered here, ask via the Mac oracle. Do not silently choose.
+
+---
+
+## §6 — Non-goals (explicit)
+
+- **Claude.ai subscription OAuth** — banned by Anthropic ToS as of Feb 2026 (see §0.1). NEVER attempt.
+- Server-side LLM-profile schema changes — none.
+- Per-conversation profile selection at chat-start time — out of scope.
+- Multi-account-per-provider (e.g. two Anthropic Console accounts on one PocketHands user) — out of scope.
+- Pretty-naming of models (mapping `claude-opus-4-7` → "Claude Opus 4.7" for display) — follow-up.
+- Bulk delete / cleanup of profiles list — follow-up.
+- A "test connection" affordance on profile rows — follow-up.
+- OpenAI OAuth (analogous to Anthropic Console OAuth) — defer until well-documented.
+- Google Vertex AI auth (gcloud / service accounts) — Google is API-key only in this PRD.
+
+---
+
+## §7 — Definitions / glossary
+
+- **BYOK** — Bring Your Own Key. The user has their own API key (from console.anthropic.com / platform.openai.com / aistudio.google.com / etc.) and pastes it into PocketHands. The key never leaves the user's OpenHands server.
+- **Anthropic Console OAuth** — OAuth-PKCE flow against `platform.claude.com` that mints a fresh API key for a Console account. Legitimate and ToS-safe.
+- **Anthropic subscription OAuth** — OAuth flow against `claude.ai` for a Pro/Max subscription. **Banned by Anthropic ToS for third-party tools.** NOT shipped.
+- **`/v1/models` discovery** — Industry-standard endpoint on OpenAI-compatible providers that lists available models. Used here as the primary "auto-detect models" mechanism.
+- **Manual fallback** — Plain text field for the model id, shown when `/v1/models` discovery fails or returns 0 results. Users on weird endpoints (LiteLLM proxies, vLLM with auth off, etc.) are never blocked.
+- **`kAnthropicConsoleOauthEnabled`** — Dart `const bool` feature flag (default `false`). Flipped to `true` after the human owner registers an Anthropic Console OAuth client and pastes the `client_id` into the codebase.
+- **`active_profile`** — Server-side per-user pointer naming the user's currently-active LLM profile. Set by `POST /settings/profiles/{name}/activate`. Read by upstream OpenHands at conversation-start time as the default model+key. Already exists; not changed by this PRD.
+
+---
+
+End of PRD. ~14 commits, all client-side. No server overlay changes. No upstream OpenHands edits.
