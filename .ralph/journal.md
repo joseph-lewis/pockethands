@@ -36,6 +36,16 @@
 - Commit: this commit
 - Notes: PROBE RESULT (the PF1 deliverable). SENTINEL_BASE_URL is UNSET in the loop env — no multi-tenant URL configured on this Mac dev install. Probed the reachable Mac-local Sentinel core at http://127.0.0.1:7777 (URL from ~/.cursor/mcp.json SENTINEL_CORE_URL): root "/" -> HTTP 200 (server UP), but `GET /v1/me/providers` -> HTTP 404 {"error":{"code":"NOT_FOUND","message":"Route GET /v1/me/providers not found"}}. Also probed PRD-documented WSL host https://sentinel.jeltechsolutions.com/v1/me/providers -> unreachable (HTTP 000, curl exit 35 SSL/connect fail). CONCLUSION: sibling SENTINEL_CORE_MULTI_TENANT.md has NOT shipped to any loop-reachable instance — Mac install still single-tenant (no /v1/me/* routes), WSL multi-tenant instance unreachable + SENTINEL_BASE_URL unset. Per PF1's tracker directive a 404/unreachable result does NOT trigger RALPH_QUESTION: P1.x sentinel_sync is unit-testable against a MOCKED Sentinel so implementation tasks remain runnable. Loop proceeds; next iter picks PF3 (verify Flutter Ralph-tile/shared picker — independent of Sentinel server, runnable offline). OPERATOR ACTION before prod: confirm /v1/me/providers returns [] 200 on live WSL Sentinel once SENTINEL_CORE_MULTI_TENANT.md ships there + SENTINEL_BASE_URL is exported to the OH overlay env.
 
+### iter-016 @ 2026-05-28 09:25
+- Task picked: P3.2 — Create sentinel_sync_chip.dart (SentinelSyncChip, key sentinel_sync_chip) rendering 🟢/🟠/🔴 states with tap-to-retry per PRD §7.2
+- Result: success
+- Tests: pass (no-op placeholder cmd, exit 0)
+- Lint: pass (flutter analyze on touched file → "No issues found!"; config lint no-op exit 0)
+- Sentinel: pass (runId s4ewnryvtc0kc8ogkfmp8c70, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/llm_profiles/widgets/sentinel_sync_chip.dart (new)
+- Commit: this commit
+- Notes: Self-contained widget. Defined a small client-side SentinelSyncStatus value type (mirror of server §5.1: ok/lastAt/error/sentinelProviderId + fromJson) in the same file so the chip is testable in isolation without touching the settings service — kept scope to one new file, no edits to llm_profiles_screen.dart (screen wiring is P3.3). Implemented the §7.2 four-state table: (1) null or ok-but-stale → SizedBox.shrink; (2) ok & within a 5-min freshness window → green "Synced <rel> ago"; (3) status null + profileConfigured → amber "Sync pending"; (4) ok==false → red "Sync failed: <error>. Tap to retry." Only the failure chip is interactive (ActionChip + injectable Future onRetry via unawaited). Added injectable `now` clock + `profileConfigured` bool (the §7.2 example only passed status+onRetry, but row-3 pending needs to know a profile is selected) and `freshness` Duration for deterministic future tests. Used colored Material icons (check_circle/sync/error_outline) for the 🟢/🟠/🔴 semantics, matching the agent_config_sync screen's house style rather than literal emoji glyphs.
+
 ### iter-003 @ 2026-05-28 07:58
 - Task picked: PF3 — Verify the screen hosts the "Default Ralph Wiggums Loop Model" tile and a reusable LlmProfile picker bottom-sheet
 - Result: success

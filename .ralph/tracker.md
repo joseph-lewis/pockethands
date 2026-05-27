@@ -30,7 +30,7 @@
 
 ### Phase 3 — Flutter UI tile (PRD §7)
 - [x] P3.1: Add the "Default Sentinel Review Model" tile (key `default_sentinel_review_profile_tile`) directly below the Ralph tile in `pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart`, reusing the shared picker (settingKey `default_sentinel_review_profile`) and the helper text from PRD §7.1, behind feature flag `feature.sentinel_review_profile_picker=false` (PRD §9.1). Acceptance: `flutter analyze` clean on the touched file.
-- [ ] P3.2: Create `pockethands/lib/features/settings/llm_profiles/widgets/sentinel_sync_chip.dart` — a `SentinelSyncChip` (key `sentinel_sync_chip`) rendering 🟢/🟠/🔴 states with tap-to-retry per PRD §7.2 state table. Acceptance: `flutter analyze` clean; widget compiles for all four states.
+- [x] P3.2: Create `pockethands/lib/features/settings/llm_profiles/widgets/sentinel_sync_chip.dart` — a `SentinelSyncChip` (key `sentinel_sync_chip`) rendering 🟢/🟠/🔴 states with tap-to-retry per PRD §7.2 state table. Acceptance: `flutter analyze` clean; widget compiles for all four states.
 - [ ] P3.3: Add the six widget tests to `pockethands/test/llm_profiles_screen_test.dart` mirroring the Ralph-tile group (tile opens picker, selection updates the field, picker calls `PUT /api/v1/settings`, chip shows 🟢 on ok / 🔴 on failure, 🔴 tap calls admin retry then 🟠→🟢) per PRD §7.3/§8.3. Acceptance: `flutter test` scoped to that file passes.
 
 ### Docs + deferred manual E2E (PRD §8.4, §9, §10)
