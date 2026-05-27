@@ -186,3 +186,13 @@
 - Files changed: pockethands/lib/features/settings/mcp_community/screens/submit_new_screen.dart
 - Commit: (this iter)
 - Notes: Added 4 static validators + AutovalidateMode.onUserInteraction; name regex `^[a-z][a-z0-9-]{1,30}$` (PRD §5 exact, no underscore — server schema is looser `[a-z0-9_-]`, followed explicit tracker order); image `built-locally` OR `^[a-z0-9./_-]+:[a-zA-Z0-9._-]+$`; port int 1024–65535; desc required+maxLength 200; category dropdown rebuilt from `_categoryHelp` map with helperText. Submit-time `validate()` call deferred to T-MP-13 per scope.
+
+### iter-018 @ 2026-05-27 23:12
+- Task picked: T-MP-12 — Live YAML preview: run YamlFormBuilder.build(_formData) on change and re-render YamlPreview below the form
+- Result: success
+- Tests: pass (configured no-op echo exit 0; ran flutter test on submit_new_live_preview_test.dart + submit_new_screen_test.dart → 3/3 pass)
+- Lint: pass (configured no-op echo exit 0; flutter analyze on 2 touched files → No issues found)
+- Sentinel: pass (runId h8p5v7szd70e1pw3vzmdsjs3, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp_community/screens/submit_new_screen.dart, pockethands/test/features/settings/mcp_community/screens/submit_new_live_preview_test.dart (new)
+- Commit: (this iter)
+- Notes: Added initState() attaching a `_onFieldChanged` (mounted-guarded setState) listener to the 4 text controllers (name/desc/image/port) so each keystroke rebuilds the preview — the build() already called YamlPreview(yaml: _builder.build(_formData)); only the dropdown previously triggered setState. Listeners released via existing controller dispose(). New widget test proves preview tracks the typed name + derived resource template. No state-mgmt refactor (PRD fence), no new deps.

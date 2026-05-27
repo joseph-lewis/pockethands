@@ -53,6 +53,34 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
   String _category = 'C';
 
   @override
+  void initState() {
+    super.initState();
+    // T-MP-12 — live YAML preview. Each keystroke in a text field has to
+    // rebuild so `YamlPreview(yaml: _builder.build(_formData))` re-renders.
+    // TextFormField updates its controller but does NOT call setState on this
+    // State, so without these listeners the preview would only refresh when
+    // the category dropdown changes. (The dropdown's onChanged already calls
+    // setState.) Listeners are cleared when the controllers are disposed.
+    for (final controller in _textControllers) {
+      controller.addListener(_onFieldChanged);
+    }
+  }
+
+  /// The four text-entry controllers, in form order. Used to attach the
+  /// live-preview listener and to dispose them together.
+  List<TextEditingController> get _textControllers => [
+        _nameController,
+        _descriptionController,
+        _imageController,
+        _portController,
+      ];
+
+  /// Rebuilds so the YAML preview reflects the latest field values.
+  void _onFieldChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
     _nameController.dispose();
     _descriptionController.dispose();
