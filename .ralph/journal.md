@@ -206,3 +206,13 @@
 - Files changed: docs/test-reports/2026-05-27-nav-overhaul-size.md (new), .ralph/tracker.md (P2 flip), .ralph/journal.md
 - Commit: ralph(iter-019) — see git log
 - Notes: Measured "after" only: `flutter build apk --release --target-platform android-arm64 --analyze-size` (--analyze-size rejects multi-ABI → pinned arm64-v8a) → app-release.apk 20,913,808 B (20.9 MB); whole-app package:pockethands Dart = 739 KB. "Before" NOT rebuilt at e024677^ (two full release builds blow the ~30-min iter budget; old-commit checkout risks dirtying branch mid-loop) → delta bounded analytically: pubspec.yaml/lock UNCHANGED (0 new packages), 0 asset changes, +827 net lines Dart ≪ 739 KB whole-app → Δ ≪ 1 MB → AC-16 satisfied. Cleared a foreign stash-pop conflict (UU pockethands/test/widget_test.dart — onboarding §7.8, NOT on NAV whitelist) by restoring it to HEAD to get a clean tree before starting. 0 production/test/config edits.
+
+### iter-020 @ 2026-05-27 19:48 UTC
+- Task picked: T-NV-P3. Write a short user-facing release-notes entry in `docs/CHANGELOG.md`.
+- Result: success
+- Tests: pass (scoped `flutter test test/features/settings/settings_hub/` 14/14 regression smoke; docs-only change, no Dart touched)
+- Lint: pass (`flutter analyze` 4 pre-existing issues on untouched files = iter-18/19 baseline; 0 new, 0 on touched files)
+- Sentinel: pass (runId u5ri8psz0ak4k9p8v3a805yu, verdict pass, 0 findings)
+- Files changed: docs/CHANGELOG.md (new), .ralph/tracker.md (P3 flip + note), .ralph/journal.md
+- Commit: ralph(iter-020) — see git log
+- Notes: Created docs/CHANGELOG.md (§5-whitelisted, did not exist) with `# Changelog` header + the `## 2026-05-27 — Navigation & UX overhaul` entry. 6 user-facing bullets — PRD-mandated trio (Settings hub, back-button fixes, AppBar overflow fix) + decluttered 4-icon top bar + reachable diagnostics + responsive hub; every claim cross-checked against tracker iter-001–019 notes. 0 production/test/config edits. T-NV-T1 (Phase 7 emulator smoke, deferrable) next.

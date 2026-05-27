@@ -1,0 +1,26 @@
+# Changelog
+
+User-facing release notes for PocketHands. Newest entries on top.
+
+## 2026-05-27 — Navigation & UX overhaul
+
+- **New Settings hub.** All settings now live in one place. Tap the gear icon in the
+  top bar to open a tidy, grouped Settings screen — **Profile & Account**, **AI &
+  Agents**, **Knowledge**, **Diagnostics**, and **About**. No more hunting for the
+  right icon.
+- **Decluttered Home top bar.** The Home app bar is trimmed to four clear actions
+  (server-status pill, Projects, Settings, and your avatar). The settings shortcuts
+  that used to crowd the bar moved into the new Settings hub.
+- **No more squished title.** Fixed the Home top bar overflow — the "PocketHands"
+  title now shows in full with no clipped text or red overflow stripe, on phones
+  and tablets alike (360dp / 412dp / 768dp).
+- **Back buttons that work everywhere.** Screens opened from the Settings hub and
+  elsewhere now show a proper back arrow and return you to where you came from
+  (Settings → Knowledge Store Health → back goes to Settings, not Home). Knowledge
+  Store Health, Linked Providers, the Community MCP screens, and the other settings
+  destinations all navigate correctly now.
+- **Reachable diagnostics.** Previously hidden screens (such as Active Runs) are now
+  reachable from the Settings hub → Diagnostics, so nothing is stranded without a
+  way in.
+- **Responsive Settings layout.** The Settings hub adapts to screen width — a single
+  column on phones and a two-column layout on wide tablets.
