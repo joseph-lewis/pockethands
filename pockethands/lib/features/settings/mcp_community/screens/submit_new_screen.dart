@@ -4,11 +4,14 @@
 // from that state, and renders a YAML preview of the submission body the
 // server expects.
 //
-// Scope note (PRD §5): T-MP-10 builds the form skeleton + state. Per-field
-// validation is T-MP-11; live preview re-render on every keystroke is
-// T-MP-12; the Submit button + service wiring is T-MP-13..T-MP-15. This
-// iteration deliberately stops at "form fields backed by state + a derived
-// preview" so those follow-up tasks have a clean seam to build on.
+// Scope note (PRD §5): T-MP-10 builds the form skeleton + state. T-MP-11
+// (this iteration) adds the per-field validators (name regex / description
+// length / image ref / port range) + category help text. Live preview
+// re-render on every keystroke is T-MP-12; the Submit button + service
+// wiring is T-MP-13..T-MP-15. Validation runs via
+// `AutovalidateMode.onUserInteraction` so inline errors appear as the user
+// edits; the actual `_formKey.currentState!.validate()` call on submit is
+// wired in T-MP-13.
 //
 // Navigation (POCKETHANDS_NAV_OVERHAUL T-NV-S2): this is a tab BODY hosted
 // inside `McpCommunityScreen`, which owns the `Scaffold` + `AppBar` and the
@@ -92,11 +95,65 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
     }
   }
 
+  // ---- Field validators (T-MP-11) -----------------------------------------
+
+  /// Catalog name rule — mirrors the server `catalog_schema.py` `_NAME_RE`
+  /// shape: a leading lowercase letter then 1–30 more lowercase / digit /
+  /// hyphen chars (2–31 total). PRD §5 T-MP-11 fixes the exact pattern.
+  static final RegExp _nameRe = RegExp(r'^[a-z][a-z0-9-]{1,30}$');
+
+  /// Docker image ref with an explicit tag (`registry/name:tag`). The literal
+  /// string `built-locally` is also accepted (handled separately).
+  static final RegExp _imageRe = RegExp(r'^[a-z0-9./_-]+:[a-zA-Z0-9._-]+$');
+
+  static String? _validateName(String? value) {
+    final v = (value ?? '').trim();
+    if (v.isEmpty) return 'Required';
+    if (!_nameRe.hasMatch(v)) return 'lowercase, hyphens, 2-31 chars';
+    return null;
+  }
+
+  static String? _validateDescription(String? value) {
+    final v = (value ?? '').trim();
+    if (v.isEmpty) return 'Required';
+    if (v.length > 200) return '≤200 characters';
+    return null;
+  }
+
+  static String? _validateImage(String? value) {
+    final v = (value ?? '').trim();
+    if (v.isEmpty) return 'Required';
+    if (v == 'built-locally') return null;
+    if (!_imageRe.hasMatch(v)) {
+      return "Docker image ref (name:tag) or 'built-locally'";
+    }
+    return null;
+  }
+
+  static String? _validatePort(String? value) {
+    final v = (value ?? '').trim();
+    if (v.isEmpty) return 'Required';
+    final port = int.tryParse(v);
+    if (port == null) return 'Enter a whole number';
+    if (port < 1024 || port > 65535) return 'Port must be 1024–65535';
+    return null;
+  }
+
+  /// Help text shown for each isolation category (PRD §5 T-MP-11). Surfaced
+  /// in the dropdown menu items and as `helperText` under the field.
+  static const Map<String, String> _categoryHelp = {
+    'A': 'shared container, per-user data dir',
+    'B': 'container per user per project (e.g. DB connection)',
+    'C': 'container per user (e.g. browser sessions)',
+    'D': 'reserved',
+  };
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Form(
       key: _formKey,
+      autovalidateMode: AutovalidateMode.onUserInteraction,
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -113,9 +170,11 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
           const SizedBox(height: 16),
           TextFormField(
             controller: _nameController,
+            validator: _validateName,
             decoration: const InputDecoration(
               labelText: 'Name',
               border: OutlineInputBorder(),
+              helperText: 'lowercase, hyphens, 2-31 chars',
             ),
           ),
           const SizedBox(height: 12),
@@ -123,6 +182,8 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
             controller: _descriptionController,
             minLines: 2,
             maxLines: 3,
+            maxLength: 200,
+            validator: _validateDescription,
             decoration: const InputDecoration(
               labelText: 'Description',
               border: OutlineInputBorder(),
@@ -131,32 +192,42 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
           const SizedBox(height: 12),
           TextFormField(
             controller: _imageController,
+            validator: _validateImage,
             decoration: const InputDecoration(
               labelText: 'Image',
               border: OutlineInputBorder(),
+              helperText: "Docker image ref (name:tag) or 'built-locally'",
             ),
           ),
           const SizedBox(height: 12),
           TextFormField(
             controller: _portController,
             keyboardType: TextInputType.number,
+            validator: _validatePort,
             decoration: const InputDecoration(
               labelText: 'Port',
               border: OutlineInputBorder(),
+              helperText: 'MCP server listen port inside the container',
             ),
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             initialValue: _category,
-            decoration: const InputDecoration(
+            isExpanded: true,
+            decoration: InputDecoration(
               labelText: 'Category',
-              border: OutlineInputBorder(),
+              border: const OutlineInputBorder(),
+              helperText: _categoryHelp[_category],
             ),
-            items: const [
-              DropdownMenuItem(value: 'A', child: Text('A')),
-              DropdownMenuItem(value: 'B', child: Text('B')),
-              DropdownMenuItem(value: 'C', child: Text('C')),
-              DropdownMenuItem(value: 'D', child: Text('D')),
+            items: [
+              for (final entry in _categoryHelp.entries)
+                DropdownMenuItem(
+                  value: entry.key,
+                  child: Text(
+                    '${entry.key} — ${entry.value}',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
             ],
             onChanged: (value) {
               if (value == null) return;

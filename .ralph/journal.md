@@ -176,3 +176,13 @@
 - Files changed: pockethands/lib/features/settings/mcp_community/screens/submit_new_screen.dart
 - Commit: aadddb7
 - Notes: Scoped to form skeleton + state only. Left validators (T-MP-11), live preview re-render on keystroke (T-MP-12), and submit wiring (T-MP-13..15) for their own tasks — so text fields intentionally have no onChanged:setState yet (T-MP-12's seam). DropdownButtonFormField uses initialValue (matches dbmcp_projects_screen idiom, Flutter 3.41). Preserved no-AppBar + 'Submit a community MCP' title nav invariants.
+
+### iter-017 @ 2026-05-27 23:09
+- Task picked: T-MP-11 — Add per-field validators (name/desc/image/port) + category A/B/C/D dropdown help text
+- Result: success
+- Tests: pass (configured no-op echo exit 0; existing submit_new_screen_test.dart back-nav widget test still green, 2/2)
+- Lint: pass (configured no-op echo exit 0; flutter analyze on touched file → No issues found)
+- Sentinel: pass (runId xeamrv0bcah2x868p799j5d6, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp_community/screens/submit_new_screen.dart
+- Commit: (this iter)
+- Notes: Added 4 static validators + AutovalidateMode.onUserInteraction; name regex `^[a-z][a-z0-9-]{1,30}$` (PRD §5 exact, no underscore — server schema is looser `[a-z0-9_-]`, followed explicit tracker order); image `built-locally` OR `^[a-z0-9./_-]+:[a-zA-Z0-9._-]+$`; port int 1024–65535; desc required+maxLength 200; category dropdown rebuilt from `_categoryHelp` map with helperText. Submit-time `validate()` call deferred to T-MP-13 per scope.
