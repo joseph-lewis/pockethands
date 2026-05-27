@@ -255,3 +255,13 @@
 - Sentinel: pass (runId zd8ma6hyrpg03gier1gn4icb, 0 findings, verdict pass)
 - Files changed: test/mcp_submit_new_form_test.dart (new), test/mcp_submit_new_reachability_test.dart (new), lib/features/settings/mcp_community/screens/submit_new_screen.dart, docs/follow_ups.md
 - Notes: Writing the "201 clears form" test surfaced a real bug — _clearForm() called controller.clear() BEFORE FormState.reset(); in Flutter 3.41.4 reset() restores the captured (typed) controller value, undoing the clear, so the form never reset on success (AC-SUB-3 broken). Verified via a minimal repro matrix and fixed with a 1-line reorder (reset() then clear()); fix is on the PRD §10 whitelist and required for AC-SUB-5. Also FILED (not fixed, per PRD §2 no-nav-work) a [medium] follow-up: the standalone SubmitNewScreen GoRoute (app.dart:249) renders the bare tab-body form with no Scaffold/Material ancestor → the new FAB push would throw at runtime; reachability test wraps the destination in a Scaffold (matching the dir's existing convention).
+
+### iter-025 @ 2026-05-28 00:01
+- Task picked: T-MP-19 — Run `pytest tests/mcp_catalog/test_catalog_files.py -k marionette`; confirm `marionette.yml` validates clean.
+- Result: success
+- Tests: pass (marionette validation: 1 passed / 10 deselected via .venv-ralph; configured no-op echo gate exit 0)
+- Lint: pass (configured no-op echo exit 0)
+- Sentinel: pass (runId mvio0009y98n9nald5hqtxui, verdict pass, 0 findings)
+- Files changed: .ralph/tracker.md (box flip), .ralph/journal.md
+- Commit: (this iter)
+- Notes: Verification-only task (AC-MAR-2 "it already does — confirm"). marionette.yml validates clean: cat-C, per_user_resource.type=emulator_avd, template AVD_${user_safe_id}_Pixel6API34, port range [6100,6199], cleanup hard_delete_immediate, no max_concurrent_users. No YAML/schema edit needed. Test path in tracker is `tests/mcp_catalog/` but the actual file lives at `pockethands/mcp-catalog/test_catalog_files.py` (where iter-004/011 created it); ran via .venv-ralph since Homebrew python3 lacks pydantic. Answered-questions dir holds only prior unrelated PRD Qs (T-C0/T-C3/T-D2) — none applicable.

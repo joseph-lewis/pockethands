@@ -38,7 +38,7 @@
 - [x] T-MP-18 — UX audit (§3.UX) on `submit_new_screen.dart` + `my_submissions_screen.dart` + `mcp_community_screen.dart`.
 
 ### Phase 3 — Marionette deploy
-- [ ] T-MP-19 — Run `pytest tests/mcp_catalog/test_catalog_files.py -k marionette`; confirm `marionette.yml` validates clean (fix YAML, not schema, if needed).
+- [x] T-MP-19 — Run `pytest tests/mcp_catalog/test_catalog_files.py -k marionette`; confirm `marionette.yml` validates clean (fix YAML, not schema, if needed).
 - [ ] T-MP-20 — Verify `pockethands/mcp-catalog/builds/marionette/Dockerfile` builds (dry-run only on Mac); note pub.dev/lock drift in `docs/follow_ups.md` without bumping versions.
 - [ ] T-MP-21 — Write `docs/MARIONETTE_DEPLOY_RUNBOOK.md` (≤80 lines, 7 sections: deploy overview, Windows prereqs, AVD template build, bridge-as-service, WSL env, smoke test, opt-in flow).
 - [ ] T-MP-22 — Optional WSL Marionette build smoke (only if no password prompt); capture log to `docs/test-reports/2026-05-27-marionette-build-log.txt`; else skip + FOLLOW-UP.
