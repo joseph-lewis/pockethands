@@ -179,7 +179,7 @@ class McpCatalogScreen extends ConsumerWidget {
           SizedBox(height: 120),
           Center(child: CircularProgressIndicator()),
           SizedBox(height: 16),
-          Center(child: Text('Loading MCP catalog…')),
+          Center(child: Text('Loading server resources…')),
         ],
       );
     } else if (state.unauthorized) {
@@ -202,6 +202,7 @@ class McpCatalogScreen extends ConsumerWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
+          const _AdminSubtitle(),
           _ReloadBanner(
             isReloading: state.isReloading,
             report: state.lastReport,
@@ -235,7 +236,7 @@ class McpCatalogScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('MCP catalog'),
+        title: const Text('Server resources (admin)'),
         actions: [
           IconButton(
             tooltip: 'Refresh',
@@ -676,6 +677,30 @@ class _ErrorBanner extends StatelessWidget {
   }
 }
 
+// ─── Admin subtitle ───────────────────────────────────────────────
+
+/// One-line caption above the list (T-RC-5): this screen is repurposed as
+/// an admin-only operational view, so it names that intent in-screen. The
+/// Settings hub already gates the tile behind the admin probe; the caption
+/// reinforces it for anyone who reaches the screen via a deep link.
+class _AdminSubtitle extends StatelessWidget {
+  const _AdminSubtitle();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Text(
+        'Operational view of MCPs running on this OpenHands server. '
+        'Visible to administrators only.',
+        style: theme.textTheme.bodySmall
+            ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+      ),
+    );
+  }
+}
+
 // ─── Empty / error / unauthorized states ──────────────────────────
 
 class _EmptyState extends StatelessWidget {
@@ -693,7 +718,7 @@ class _EmptyState extends StatelessWidget {
             Icon(Icons.inventory_2_outlined,
                 size: 64, color: scheme.onSurfaceVariant),
             const SizedBox(height: 12),
-            Text('Catalog is empty', style: text.titleMedium),
+            Text('No server resources', style: text.titleMedium),
             const SizedBox(height: 4),
             Text(
               'Add an `*.yml` entry under `pockethands/mcp-catalog/` '
@@ -756,7 +781,7 @@ class _LoadFailed extends StatelessWidget {
           children: [
             Icon(Icons.error_outline, size: 64, color: scheme.error),
             const SizedBox(height: 12),
-            Text("Couldn't load MCP catalog", style: text.titleMedium),
+            Text("Couldn't load server resources", style: text.titleMedium),
             const SizedBox(height: 4),
             Text(
               message,

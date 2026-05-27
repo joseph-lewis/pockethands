@@ -26,6 +26,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:pockethands/features/settings/mcp_admin_service.dart';
 import 'package:pockethands/features/settings/settings_hub/settings_hub_screen.dart';
 
 /// The app's light theme (mirrors app.dart so goldens reflect production).
@@ -57,6 +58,12 @@ Future<void> _pumpHub(
 
   await tester.pumpWidget(
     ProviderScope(
+      // The "Server resources (admin)" tile is admin-gated (T-RC-5). Pin the
+      // probe to the non-admin default so the goldens are deterministic and
+      // never touch the network; they depict the hub the typical user sees.
+      overrides: [
+        isAdminProbeProvider.overrideWith((ref) async => false),
+      ],
       child: MaterialApp(
         theme: theme,
         home: const SettingsHubScreen(),

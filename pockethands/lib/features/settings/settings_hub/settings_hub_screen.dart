@@ -51,6 +51,7 @@ import '../knowledge_health/knowledge_health_screen.dart';
 import '../linked_providers/linked_providers_screen.dart';
 import '../llm_profiles/llm_profiles_screen.dart';
 import '../mcp/mcp_global_screen.dart';
+import '../mcp_admin_service.dart';
 import '../mcp_catalog/mcp_catalog_screen.dart';
 import '../rules/rules_global_screen.dart';
 import '../server/server_settings_screen.dart';
@@ -112,12 +113,9 @@ const List<_Section> _kSections = [
         subtitle: 'MCP servers available across every project',
         routeName: McpGlobalScreen.routeName,
       ),
-      _SettingsRow(
-        icon: Icons.inventory_2_outlined,
-        title: 'MCP Catalog',
-        subtitle: 'Server-managed MCP fleet + community catalog',
-        routeName: McpCatalogScreen.routeName,
-      ),
+      // Repurposed as an admin-only operational view (T-RC-5): the row is
+      // rendered only when the admin probe says so — see [_AdminCatalogRow].
+      _AdminCatalogRow(),
       _SettingsRow(
         icon: Icons.sync,
         title: 'Agent Config Sync',
@@ -351,6 +349,34 @@ class _SettingsRow extends StatelessWidget {
       trailing: const Icon(Icons.chevron_right),
       onTap: () => context.pushNamed(routeName),
     );
+  }
+}
+
+/// The "Server resources (admin)" destination — the repurposed
+/// [McpCatalogScreen] (PRD §AC-8 / T-RC-5). It surfaces live container
+/// status and the reconciler, which is operational noise for ordinary
+/// users, so the hub row is rendered ONLY for the server admin.
+///
+/// [isAdminProbeProvider] probes the admin gate (HTTP 200 → admin). While it
+/// loads, or for a non-admin / signed-out caller, the row collapses to a
+/// zero-size widget. The route itself stays registered in `app.dart`, so an
+/// admin can still deep-link to the screen directly.
+class _AdminCatalogRow extends ConsumerWidget {
+  const _AdminCatalogRow();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ref.watch(isAdminProbeProvider).maybeWhen(
+          data: (isAdmin) => isAdmin
+              ? const _SettingsRow(
+                  icon: Icons.dns_outlined,
+                  title: 'Server resources (admin)',
+                  subtitle: 'Operational view of MCPs on this server',
+                  routeName: McpCatalogScreen.routeName,
+                )
+              : const SizedBox.shrink(),
+          orElse: () => const SizedBox.shrink(),
+        );
   }
 }
 

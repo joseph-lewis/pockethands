@@ -66,3 +66,13 @@
 - Files changed: pockethands/lib/features/settings/mcp_catalog/mcp_catalog_screen.dart
 - Commit: pending
 - Notes: 24-line pure deletion. Removed _CommunityTile class, its ListView instance, AND the trailing `const Divider(height:1)` that only separated it from _ReloadBanner (leaving it = stray leading divider). _CommunityTile was the sole user of both go_router (context.pushNamed) and the mcp_community import in this file, so removed both now-dangling imports to keep analyze clean — direct consequence of the deletion, in-scope. Verified via broad grep: no other go_router symbol used, no test references the community tile / 'mcp-catalog-community-tile' key / 'Community Catalog' string, so no tests needed flipping (test dir pockethands/test/features/settings/mcp_catalog/ does not exist; only sibling test mcp_catalog_screen_privacy_test.dart has zero community refs).
+
+### iter-006 @ 2026-05-28 04:01
+- Task picked: T-RC-5: Phase C — Repurpose `McpCatalogScreen` as admin-only "Server resources (admin)"
+- Result: success
+- Tests: pass (12 scoped widget tests + 6 goldens; configured no-op gate exit 0)
+- Lint: pass (flutter analyze 4 items: No issues found; configured no-op gate exit 0)
+- Sentinel: pass (runId pba1k6fq4lrp6dp6z6v9eg7n, verdict=pass, 0 findings)
+- Files changed: mcp_admin_service.dart, mcp_catalog_screen.dart, settings_hub_screen.dart, settings_hub_admin_tile_test.dart (new), settings_hub_golden_test.dart, 6 settings_hub goldens
+- Commit: pending
+- Notes: PRD said gate the tile on `isAdminProbeProvider`, but that provider was deleted WITH the mcp_community feature in T-RC-2 (it depended on the now-gone mcpCommunityServiceProvider). Reversible-internal-wiring choice → proceeded without raising a question (loop step 12): recreated `isAdminProbeProvider` with the SAME name + `bool` contract, rebuilt on the surviving `mcpAdminServiceProvider.getAdminState` (GET /api/admin/mcp_state.json → 200=admin/true, 401/403/error=false). Hub MCP-Catalog row replaced by `_AdminCatalogRow` ConsumerWidget (renders "Server resources (admin)" + Icons.dns_outlined only on data==true, else SizedBox.shrink; route stays for admin deep-link). Catalog screen: title + loading/empty/error copy de-"catalog"ed; added `_AdminSubtitle` caption; left "Reload catalog" button + mcp-catalog/ path per PRD §5 open-Q3. Default serverConfig baseUrl is a LIVE url, so pinned the probe override→false in the golden harness (deterministic, no network) and regenerated 6 goldens (admin row now hidden in default view). New test asserts visible-when-true / hidden-when-false via wide-viewport two-column eager build.

@@ -34,6 +34,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/server/server_config.dart';
 
 // ─── Model ───────────────────────────────────────────────────────────
 
@@ -288,4 +289,23 @@ class McpAdminService {
 /// reads.
 final mcpAdminServiceProvider = Provider<McpAdminService>((ref) {
   return McpAdminService(dio: ref.watch(authenticatedDioProvider));
+});
+
+/// Whether the signed-in caller is the server admin, as a plain `bool`.
+///
+/// Reuses [mcpAdminServiceProvider]'s `GET /api/admin/mcp_state.json` gate:
+/// HTTP 200 ([AdminStateOk]) → admin → `true`; 401 / 403 / any error → not
+/// admin → `false`. Consumers gate admin-only UI on `value == true`.
+///
+/// Replaces the like-named provider that used to live in the Community
+/// Catalog feature, removed by
+/// POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md (T-RC-2). The
+/// admin-gating concept survives the deletion; its old home — which leaned
+/// on the now-gone community service — did not. Anchoring it to the admin
+/// state endpoint keeps the same "200 means admin" contract.
+final isAdminProbeProvider = FutureProvider<bool>((ref) async {
+  final service = ref.watch(mcpAdminServiceProvider);
+  final baseUrl = ref.watch(serverConfigProvider).baseUrl;
+  final result = await service.getAdminState(baseUrl: baseUrl);
+  return result is AdminStateOk;
 });
