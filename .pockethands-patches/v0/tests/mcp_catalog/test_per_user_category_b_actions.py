@@ -52,7 +52,9 @@ from openhands.server.mcp_catalog.per_user_desired_state import (
 )
 from openhands.server.mcp_catalog.reconciler import CompletedRun
 
-pytestmark = pytest.mark.integration
+# Deprecated 2026-05-27 — category B is legacy after the MCP A→C promotion.
+# Kept passing so we know the code still works if a future MCP ever needs it.
+pytestmark = [pytest.mark.integration, pytest.mark.deprecated]
 
 
 # ─── Fakes ───────────────────────────────────────────────────────────────────

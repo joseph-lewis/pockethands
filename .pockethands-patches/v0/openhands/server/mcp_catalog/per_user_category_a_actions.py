@@ -1,4 +1,9 @@
-"""Category-A per-user resource actions (T-AP2-RC3a, PRD §4.1–4.3 + §8).
+"""DEPRECATED 2026-05-27 — all MCPs promoted to category C (one container per
+opt-in user) per the MCP_PRIVACY_AND_ISOLATION PRD. This module has NO active
+consumers. Kept in tree for git-blame archaeology + in case a future MCP
+genuinely needs the shared-container shape (unlikely). New MCPs MUST be cat-C.
+
+Category-A per-user resource actions (T-AP2-RC3a, PRD §4.1–4.3 + §8).
 
 RC1 (`per_user_desired_state.py`) builds the READ-ONLY desired-state list.
 This module is the next layer: it consumes the category-A `PerUserResourceEntry`

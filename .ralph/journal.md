@@ -136,3 +136,13 @@
 - Files changed: pockethands/mcp-catalog/SCHEMA.md
 - Commit: (this iter)
 - Notes: Docs-only (+138 lines). New "Isolation block (isolation:)" section documents all 5 required deliverables: (1) 4 categories A/B/C/D with C=DEFAULT, A/B=LEGACY; (2) per_user_resource.type enum (container_per_user/container_per_user_per_project/emulator_avd/sqlite_file/vault_dir/sentinel_project_prefix) + per_user_resource fields incl template/vault_dir_template/vault_seed_from/volume_template + template-var allowlist + path-traversal guard; (3) port_allocation (range+persistence) with each MCP's range; (4) cleanup_on_optout.strategy enum + archive_days rule; (5) cat-C-by-default policy banner. Every enum value/field cross-checked against catalog_schema.py; every "Used by" attribution against the 6 live YAMLs. Also: added `isolation` row to required-fields table, a note that the two abbreviated examples omit the now-required block, and a cat-C isolation block in the redis "adding a new MCP" example to model the default. Stayed in scope (only SCHEMA.md; no YAML/code touched, prd.md/config.json untouched). No pending Qs.
+
+### iter-013 @ 2026-05-27 22:50
+- Task picked: T-MP-9c — Mark per_user_category_a_actions.py + per_user_category_b_actions.py deprecated; add @pytest.mark.deprecated to their tests; keep passing
+- Result: success
+- Tests: pass (configured no-op echo exit 0; full tests/mcp_catalog/ = 263 passed via .venv-ralph; the 2 deprecated modules = 50 passed under -W error::PytestUnknownMarkWarning; -m deprecated selects exactly 50/263)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId mbmdvyr6u8yfjk5d2l62zhdt, verdict pass, 0 findings)
+- Files changed: per_user_category_a_actions.py, per_user_category_b_actions.py, tests/mcp_catalog/conftest.py, tests/mcp_catalog/test_per_user_category_a_actions.py, tests/mcp_catalog/test_per_user_category_b_actions.py
+- Commit: (this iter)
+- Notes: Prepended DEPRECATED banner to both module docstrings (cat A/B legacy after A→C promotion; no active consumers; kept for archaeology). Both test files already had module-level pytestmark=pytest.mark.integration — converted to list [integration, deprecated] to preserve the existing marker. Registered the `deprecated` marker in tests/mcp_catalog/conftest.py pytest_configure to avoid PytestUnknownMarkWarning. No production behavior changed. Answered-questions dir holds only prior unrelated PRD Qs (T-C0/T-C3/T-D2) — none applicable.
