@@ -28,6 +28,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../app.dart' show kSignInRoute;
 import '../../../../core/server/server_config.dart';
+import '../mcp_community_screen.dart';
 import '../mcp_community_service.dart';
 import '../widgets/yaml_form_builder.dart';
 import '../widgets/yaml_preview.dart';
@@ -239,9 +240,23 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     switch (result) {
       case CreateSubmissionOk():
-        // TODO(T-MP-15): clear the form + show a success SnackBar whose
-        // "View" action pushes MySubmissionsScreen.
-        break;
+        // T-MP-15 — success: reset the form to a blank slate so it can't be
+        // accidentally re-submitted, then surface a confirmation SnackBar
+        // (AC-SUB-3 copy) whose "View" action jumps to the user's submission
+        // list so they can watch the review status.
+        _clearForm();
+        messenger?.showSnackBar(
+          SnackBar(
+            content: const Text(
+              "Submission received — review pending. "
+              "View it in 'My Submissions'.",
+            ),
+            action: SnackBarAction(
+              label: 'View',
+              onPressed: _viewMySubmissions,
+            ),
+          ),
+        );
       case CreateSubmissionUnauthorized():
         messenger?.showSnackBar(
           SnackBar(
@@ -284,6 +299,39 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
             action: SnackBarAction(label: 'Try again', onPressed: _submit),
           ),
         );
+    }
+  }
+
+  /// Reset every field back to its pristine state after a successful submit
+  /// (T-MP-15). Clearing the controllers fires the live-preview listeners
+  /// (which `setState`), and `reset()` drops the displayed validation errors so
+  /// the freshly-blanked form doesn't immediately flag the empty required
+  /// fields. The category falls back to the recommended cat-C default and the
+  /// stored 409 conflict is forgotten.
+  void _clearForm() {
+    for (final controller in _textControllers) {
+      controller.clear();
+    }
+    _formKey.currentState?.reset();
+    setState(() {
+      _category = 'C';
+      _conflictingName = null;
+    });
+  }
+
+  /// Navigate to the user's submission list (T-MP-15 "View" action). When this
+  /// screen is hosted as the "Submit New" tab, the `McpCommunityScreen` shell's
+  /// `DefaultTabController` is an ancestor — switch to tab 0 ("My Submissions")
+  /// without growing the nav stack. When reached as a standalone route (the
+  /// T-MP-16 FAB / a deep link) there's no controller, so push the community
+  /// shell, which defaults to the My Submissions tab.
+  void _viewMySubmissions() {
+    if (!mounted) return;
+    final tabController = DefaultTabController.maybeOf(context);
+    if (tabController != null) {
+      tabController.animateTo(0);
+    } else {
+      context.pushNamed(McpCommunityScreen.routeName);
     }
   }
 

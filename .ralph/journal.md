@@ -216,3 +216,13 @@
 - Files changed: pockethands/lib/features/settings/mcp_community/screens/submit_new_screen.dart
 - Commit: (this iter)
 - Notes: _submit() now captures CreateSubmissionResult and routes to new sync _handleCreateResult() (after mounted re-check → no use_build_context_synchronously). 409 shown inline via new _conflictingName state + _validateNameField (clears when name edited away); other codes are SnackBars; 5xx/network has "Try again" action; 401 action uses go_router context.pushReplacement(kSignInRoute) (app is go_router-based). Success branch left as TODO(T-MP-15). app.dart imported via `show kSignInRoute` (legal compile-time-const circular import; analyze clean). NOTE: a parallel driver commit (7141b1e queue/PRD doc) landed mid-iter, moving HEAD; my working tree held only submit_new_screen.dart — committed scoped.
+
+### iter-021 @ 2026-05-27 23:30
+- Task picked: T-MP-15 — On 201 success: clear form, show SnackBar with "View" action that pushNamed(MySubmissionsScreen.routeName)
+- Result: success
+- Tests: pass (config no-op exit 0; flutter test submit_new_screen_test + submit_new_live_preview_test → 3/3 green)
+- Lint: pass (config no-op exit 0; flutter analyze on touched file → No issues found)
+- Sentinel: pass (runId r7poe36b8b8mpcq6ggxamlik, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp_community/screens/submit_new_screen.dart
+- Commit: (this iter)
+- Notes: Filled CreateSubmissionOk() branch of _handleCreateResult. New _clearForm() clears the 4 controllers + _formKey.reset() (drops validation errors) + resets _category='C'/_conflictingName=null. Success SnackBar uses AC-SUB-3 copy ("Submission received — review pending. View it in 'My Submissions'.") with a "View" SnackBarAction. NAV DECISION (guardrail step 12, reversible internal-nav → proceeded, no question): tracker says pushNamed(MySubmissionsScreen.routeName) but that screen has NO routeName and is a Scaffold-less tab BODY (doc forbids adding an AppBar), so it can't be a standalone route. It IS index 0 of the McpCommunityScreen shell. _viewMySubmissions() therefore: DefaultTabController.maybeOf(context)?.animateTo(0) when embedded as the Submit New tab; else context.pushNamed(McpCommunityScreen.routeName) (default tab = My Submissions) for the standalone-route case (T-MP-16 FAB / deep link). Honors AC-SUB-3 intent via closest viable mechanism. Imported ../mcp_community_screen.dart (compile-time-const circular import, analyze clean).
