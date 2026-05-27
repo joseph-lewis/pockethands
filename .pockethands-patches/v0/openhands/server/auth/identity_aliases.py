@@ -1,7 +1,7 @@
 """Identity-alias table — the "login with either GitHub or GitLab" core.
 
-T-LE-S2 / PRD §1.1 + §2.3 + §2.4 (``.ralph/prd.md`` — *Login With Either
-(GitHub OR GitLab, with Identity Aliasing)*).
+T-LE-S2 / T-LE-S3 / PRD §1.1 + §2.3 + §2.4 (``.ralph/prd.md`` — *Login
+With Either (GitHub OR GitLab, with Identity Aliasing)*).
 
 This module owns the GLOBAL ``~/.openhands/identity_aliases.json`` file
 (NOT under any per-user dir — PRD §2.4). It maps an
@@ -26,12 +26,25 @@ invariants (AC-11 / T-LE-S20) gate every change from Phase 4 onward:
 * The lookup helper is INTERNAL — never exposed as an HTTP surface
   (AC-11, fifth assertion).
 
-**This is the T-LE-S2 stub.** It pins the public API surface and the
-:class:`AliasRow` shape so the Phase 1 storage tasks (T-LE-S3 …) and the
-Phase 2 sign-in callbacks (T-LE-S8 …) can import against a stable
-contract. Every body raises :class:`NotImplementedError` until T-LE-S3
-implements :class:`IdentityAliasStore` and T-LE-S7 implements the
-module-level :func:`resolve_canonical` lazy-singleton helper.
+**T-LE-S3 implements :class:`IdentityAliasStore`** — the file-backed
+storage class wrapping ``identity_aliases.json``. The module-level
+:func:`resolve_canonical` lazy-singleton helper is still a stub (it
+raises until T-LE-S7 wires the singleton over the global path).
+
+Concurrency model (PRD §2.4 — "the lock is the file itself; no separate
+lockfile"). Reads take ``fcntl.LOCK_SH`` (so concurrent lookups don't
+block each other); writes take ``LOCK_EX`` and hold it across the ENTIRE
+read-mutate-write critical section. The durable write is the in-place
+``seek(0)+truncate+write+fsync`` pattern of the sibling
+``provider_token_store.py`` (which PRD §2.4 cites "for the pattern"),
+NOT ``tmp + rename``: an atomic rename replaces the inode and silently
+voids the ``flock`` held on the original fd, so two concurrent linkers
+would lose a row — exactly the failure the AC-14 / T-LE-S5 concurrent
+test forbids. Keeping the lock on the persistent inode and writing in
+place is what serialises racing writers cleanly (last-writer reads the
+prior writer's row, so no row is lost). Each write first snapshots the
+pre-write bytes to a ``.bak.<ts>`` file (PRD §2.4 step 4), keeping the
+most recent :data:`_BACKUP_KEEP` backups.
 
 Wire format (PRD §2.4 — keys are NEVER canonical identities themselves)::
 
@@ -49,9 +62,45 @@ Wire format (PRD §2.4 — keys are NEVER canonical identities themselves)::
 """
 from __future__ import annotations
 
+import fcntl
+import json
+import os
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Iterator, Optional
+
+#: Wire-format schema version stamped into a freshly created document
+#: (PRD §2.4 shape). Read back verbatim and preserved on write — never
+#: downgraded — so a future migration can branch on it.
+_SCHEMA_VERSION = 1
+
+#: How many ``.bak.<ts>`` snapshots to retain per file (PRD §2.4 step 4:
+#: "keep the last 10 backups; delete older").
+_BACKUP_KEEP = 10
+
+#: Owner-only permissions for the alias file and its backups (PRD §2.4
+#: step 4 chmods backups 0o600; the live file holds the same isolation
+#: data so it gets the same mode).
+_FILE_MODE = 0o600
+
+
+class IdentityAliasCorruptedError(RuntimeError):
+    """``identity_aliases.json`` exists but is not a usable alias document.
+
+    Raised when the file is syntactically invalid JSON, has a non-object
+    root, an ``aliases`` value that is not an object, or an individual
+    alias entry missing its ``canonical`` field. PRD §1.3 mandates a HARD
+    error here (the OAuth callbacks translate it to HTTP 503): silently
+    treating a corrupt table as empty would let a returning user fall
+    through to a fresh account under their auth-provider id — the
+    silent-merge landmine. Recovery is operator-side, from a
+    ``identity_aliases.json.bak.<ts>`` snapshot. The T-LE-S6 / AC-12 test
+    asserts :meth:`IdentityAliasStore.lookup` raises this, never returns
+    ``None`` silently, on a malformed file.
+    """
 
 
 @dataclass(frozen=True)
@@ -85,6 +134,16 @@ class AliasRow:
     linked_via_jwt_iat: int
 
 
+def _now_iso() -> str:
+    """Return the current UTC time as ``YYYY-MM-DDTHH:MM:SSZ`` (PRD §2.4 shape)."""
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _empty_doc() -> dict[str, Any]:
+    """Return a fresh empty alias document (PRD §2.4 "if missing" default)."""
+    return {'version': _SCHEMA_VERSION, 'aliases': {}, 'last_modified': None}
+
+
 class IdentityAliasStore:
     """File-backed identity-alias table (``identity_aliases.json``).
 
@@ -93,16 +152,15 @@ class IdentityAliasStore:
     via the :func:`resolve_canonical` lazy-singleton helper). All reads
     take ``fcntl.LOCK_SH`` and all writes take ``LOCK_EX`` on the file
     itself, with backup rotation on write (PRD §2.4 write protocol).
-
-    T-LE-S2 stub: constructor records the path; every operation raises
-    :class:`NotImplementedError` until T-LE-S3 implements the bodies.
     """
 
     def __init__(self, path: Path) -> None:
         #: Absolute path to the alias JSON file this store owns. Held as
-        #: a :class:`~pathlib.Path` so T-LE-S3's ``_load`` / ``_save``
-        #: can lock + atomically-rename against it.
+        #: a :class:`~pathlib.Path` so ``_load`` / ``_save`` can lock +
+        #: write against it.
         self.path = Path(path)
+
+    # ── public read surface (LOCK_SH) ────────────────────────────────
 
     def lookup(self, provider_id: str) -> Optional[AliasRow]:
         """Return the :class:`AliasRow` for ``provider_id``, or ``None``.
@@ -110,37 +168,27 @@ class IdentityAliasStore:
         ``None`` means ``provider_id`` is not aliased — i.e. it IS its
         own canonical (self-alias is implicit; the table stores only
         non-identity mappings — PRD §2.4). A corrupt/unparseable file
-        MUST raise (T-LE-S6's ``IdentityAliasCorruptedError``), NEVER
-        return ``None`` silently (PRD §1.3 silent-merge landmine).
+        MUST raise :class:`IdentityAliasCorruptedError` (T-LE-S6 / AC-12),
+        NEVER return ``None`` silently (PRD §1.3 silent-merge landmine).
         """
-        raise NotImplementedError
+        aliases = self._load()['aliases']
+        entry = aliases.get(provider_id)
+        if entry is None:
+            return None
+        return self._row(provider_id, entry)
 
     def resolve_canonical(self, candidate_id: str) -> str:
         """Resolve ``candidate_id`` to its canonical user id.
 
         Returns the aliased canonical if a row exists, else
         ``candidate_id`` itself (the implicit self-alias / first
-        sign-in case — PRD §2.3 SIGN-IN PATH step 3).
+        sign-in case — PRD §2.3 SIGN-IN PATH step 3). Propagates
+        :class:`IdentityAliasCorruptedError` so a corrupt table fails
+        the sign-in loudly (PRD §1.3) rather than minting a JWT under
+        the wrong ``sub``.
         """
-        raise NotImplementedError
-
-    def link(self, provider_id: str, canonical: str) -> None:
-        """Write the alias row ``provider_id → canonical`` (PRD §2.3 LINK).
-
-        Refuses to store a self-alias (``provider_id == canonical``) —
-        that invariant lives here so neither the link callback nor the
-        merge endpoint can corrupt the table (PRD §2.4 invariants).
-        Takes ``LOCK_EX`` and rotates a ``.bak.<ts>`` snapshot.
-        """
-        raise NotImplementedError
-
-    def unlink(self, provider_id: str) -> None:
-        """Remove the alias row for ``provider_id`` if present.
-
-        Idempotent (PRD §1.2 ``DELETE /linked-providers`` semantics):
-        unlinking an absent provider id is not an error.
-        """
-        raise NotImplementedError
+        row = self.lookup(candidate_id)
+        return row.canonical if row is not None else candidate_id
 
     def all_for_canonical(self, canonical: str) -> list[AliasRow]:
         """Return every alias row pointing at ``canonical``.
@@ -150,7 +198,245 @@ class IdentityAliasStore:
         secondary providers returns ``[]`` — that's valid, not an error
         (PRD §2.4 invariants).
         """
-        raise NotImplementedError
+        aliases = self._load()['aliases']
+        return [
+            self._row(provider_id, entry)
+            for provider_id, entry in aliases.items()
+            if isinstance(entry, dict) and entry.get('canonical') == canonical
+        ]
+
+    # ── public write surface (LOCK_EX, read-mutate-write atomic) ──────
+
+    def link(
+        self,
+        provider_id: str,
+        canonical: str,
+        *,
+        linked_via_jwt_iat: Optional[int] = None,
+    ) -> None:
+        """Write the alias row ``provider_id → canonical`` (PRD §2.3 LINK).
+
+        Refuses to store a self-alias (``provider_id == canonical``) —
+        that invariant lives here so neither the link callback nor the
+        merge endpoint can corrupt the table (PRD §2.4 invariants).
+        Setting a row whose key already exists overwrites it (re-link
+        after unlink is allowed — PRD §2.4 invariants).
+
+        ``linked_via_jwt_iat`` records the ``iat`` of the JWT in effect
+        when the link was performed (PRD §2.4 shape). It is keyword-only
+        and optional so the storage layer keeps the two-positional
+        ``link(provider_id, canonical)`` contract the T-LE-S16 callback
+        calls with; when omitted it falls back to the current epoch
+        second (the link time), which the callback can later override
+        with the real JWT ``iat``.
+
+        Holds ``LOCK_EX`` across read+mutate+backup+write and rotates a
+        ``.bak.<ts>`` snapshot of the pre-write state.
+        """
+        if provider_id == canonical:
+            raise ValueError(
+                'refusing to store a self-alias '
+                f'({provider_id!r} == {canonical!r}); self-aliases are '
+                'implicit (PRD §2.4 invariants)'
+            )
+        iat = int(time.time()) if linked_via_jwt_iat is None else int(
+            linked_via_jwt_iat
+        )
+        with self._locked_fd(exclusive=True, create=True) as fd:
+            doc = self._read_fd(fd)
+            doc['aliases'][provider_id] = {
+                'canonical': canonical,
+                'linked_at': _now_iso(),
+                'linked_via_jwt_iat': iat,
+            }
+            self._save(fd, doc)
+
+    def unlink(self, provider_id: str) -> None:
+        """Remove the alias row for ``provider_id`` if present.
+
+        Idempotent (PRD §1.2 ``DELETE /linked-providers`` semantics):
+        unlinking an absent provider id — or against a file that does
+        not exist yet — is not an error and writes nothing (so no
+        spurious backup is rotated for a no-op). Holds ``LOCK_EX``
+        across read+mutate+backup+write when a row is actually removed.
+        """
+        if not self.path.exists():
+            return
+        with self._locked_fd(exclusive=True, create=False) as fd:
+            doc = self._read_fd(fd)
+            if provider_id not in doc['aliases']:
+                return
+            del doc['aliases'][provider_id]
+            self._save(fd, doc)
+
+    # ── internal helpers ──────────────────────────────────────────────
+
+    @contextmanager
+    def _locked_fd(self, *, exclusive: bool, create: bool) -> Iterator[int]:
+        """Open :attr:`path` and hold an advisory ``flock`` for the with-block.
+
+        ``exclusive`` selects ``LOCK_EX`` (writers) vs ``LOCK_SH``
+        (readers). ``create`` adds ``O_CREAT`` so a first-time writer
+        need not pre-touch the file. The lock is acquired on a single
+        ``os.open`` file description (unique fd), so the kernel's
+        advisory ``flock`` queue serialises threads in this process AND
+        processes / containers sharing the volume (mirrors
+        ``provider_token_store._locked_fd``).
+        """
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_RDWR | (os.O_CREAT if create else 0)
+        fd = os.open(str(self.path), flags, _FILE_MODE)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+            try:
+                yield fd
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+    def _load(self) -> dict[str, Any]:
+        """Shared-lock (``LOCK_SH``) read of the whole document.
+
+        Returns the parsed document — with ``aliases`` guaranteed
+        present as a dict — or a fresh :func:`_empty_doc` when the file
+        is missing or empty. Raises :class:`IdentityAliasCorruptedError`
+        on malformed content (PRD §1.3).
+        """
+        if not self.path.exists():
+            return _empty_doc()
+        with self._locked_fd(exclusive=False, create=False) as fd:
+            return self._read_fd(fd)
+
+    def _read_fd(self, fd: int) -> dict[str, Any]:
+        """Decode the JSON document at the start of ``fd`` (caller holds the lock).
+
+        An empty file yields a fresh :func:`_empty_doc`. Any non-object
+        root, an ``aliases`` value that is not an object, or invalid JSON
+        raises :class:`IdentityAliasCorruptedError` (PRD §1.3 — never a
+        silent empty). The returned dict always has a dict ``aliases``
+        key so the public methods can index it unconditionally.
+        """
+        raw = self._read_raw(fd)
+        if not raw.strip():
+            return _empty_doc()
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise IdentityAliasCorruptedError(
+                f'identity_aliases.json is not valid JSON: {exc}'
+            ) from exc
+        if not isinstance(parsed, dict):
+            raise IdentityAliasCorruptedError(
+                'identity_aliases.json root must be a JSON object'
+            )
+        aliases = parsed.get('aliases', {})
+        if not isinstance(aliases, dict):
+            raise IdentityAliasCorruptedError(
+                'identity_aliases.json "aliases" must be a JSON object'
+            )
+        parsed['aliases'] = aliases
+        return parsed
+
+    @staticmethod
+    def _read_raw(fd: int) -> bytes:
+        """Read the entire file behind ``fd`` from offset 0."""
+        os.lseek(fd, 0, os.SEEK_SET)
+        chunks: list[bytes] = []
+        while True:
+            buf = os.read(fd, 65536)
+            if not buf:
+                break
+            chunks.append(buf)
+        return b''.join(chunks)
+
+    def _row(self, provider_id: str, entry: Any) -> AliasRow:
+        """Build an :class:`AliasRow` from a stored ``aliases`` entry.
+
+        Treats a non-object entry or a missing ``canonical`` field as
+        corruption (PRD §1.3) rather than fabricating a row.
+        """
+        if not isinstance(entry, dict) or 'canonical' not in entry:
+            raise IdentityAliasCorruptedError(
+                f'alias entry for {provider_id!r} is malformed: {entry!r}'
+            )
+        return AliasRow(
+            provider_id=provider_id,
+            canonical=entry['canonical'],
+            linked_at=entry.get('linked_at', ''),
+            linked_via_jwt_iat=int(entry.get('linked_via_jwt_iat', 0) or 0),
+        )
+
+    def _save(self, fd: int, doc: dict[str, Any]) -> None:
+        """Backup-rotate the pre-write bytes, then in-place write ``doc``.
+
+        The caller MUST already hold ``LOCK_EX`` on ``fd`` (PRD §2.4
+        step 1). Sequence: snapshot the current on-disk bytes to a
+        ``.bak.<ts>`` file and prune to :data:`_BACKUP_KEEP` (step 4),
+        then ``seek(0)+truncate+write+fsync`` the new document in place
+        (the durable, lock-preserving variant of step 5 — see the module
+        docstring on why ``tmp + rename`` is unsafe under ``flock``).
+        ``version`` is stamped and ``last_modified`` refreshed on the way
+        out.
+        """
+        self._backup(fd)
+        doc.setdefault('version', _SCHEMA_VERSION)
+        doc['last_modified'] = _now_iso()
+        serialised = json.dumps(
+            doc, indent=2, sort_keys=True, ensure_ascii=False
+        ).encode('utf-8')
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.ftruncate(fd, 0)
+        written = 0
+        while written < len(serialised):
+            written += os.write(fd, serialised[written:])
+        os.fsync(fd)
+
+    def _backup(self, fd: int) -> None:
+        """Snapshot the pre-write bytes to ``<path>.bak.<ts>`` (PRD §2.4 step 4).
+
+        Captures the bytes currently behind ``fd`` (the pre-write state;
+        a fresh empty file snapshots the empty-document default so every
+        write produces a backup — the T-LE-S4 / AC-15 contract). Writes
+        the snapshot owner-only (0o600) and prunes all but the newest
+        :data:`_BACKUP_KEEP` snapshots.
+        """
+        raw = self._read_raw(fd)
+        if not raw.strip():
+            raw = json.dumps(
+                _empty_doc(), indent=2, sort_keys=True, ensure_ascii=False
+            ).encode('utf-8')
+        bak_path = self.path.with_name(
+            f'{self.path.name}.bak.{time.time_ns()}'
+        )
+        bak_fd = os.open(
+            str(bak_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _FILE_MODE
+        )
+        try:
+            os.write(bak_fd, raw)
+            os.fsync(bak_fd)
+        finally:
+            os.close(bak_fd)
+        os.chmod(bak_path, _FILE_MODE)
+        self._prune_backups()
+
+    def _prune_backups(self) -> None:
+        """Delete all but the newest :data:`_BACKUP_KEEP` ``.bak.<ts>`` files."""
+        prefix = f'{self.path.name}.bak.'
+        backups: list[tuple[int, Path]] = []
+        for candidate in self.path.parent.glob(f'{self.path.name}.bak.*'):
+            suffix = candidate.name[len(prefix):]
+            try:
+                ts = int(suffix)
+            except ValueError:
+                continue
+            backups.append((ts, candidate))
+        backups.sort(key=lambda item: item[0], reverse=True)
+        for _, stale in backups[_BACKUP_KEEP:]:
+            try:
+                stale.unlink()
+            except FileNotFoundError:
+                pass
 
 
 def resolve_canonical(candidate_id: str) -> str:
