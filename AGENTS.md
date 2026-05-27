@@ -37,6 +37,14 @@ sshpass -p "$(cat ~/.config/openhandapp/wsl_password)" ssh MVRAdmin@100.74.102.1
 5. **Commit before you walk away.** Ralph's stash/pop cycle and queue-advance branch creation will silently discard uncommitted working-tree state — this is the same class of bug that rule 1 already documents, but it applies to ANY uncommitted file, not just backend Python. After a human session that touches PRDs, docs, configs, or generated files (e.g. `flutterfire configure` output): `git add` + `git commit` BEFORE the next ralph operation or branch switch. Anything in `.ralph/` (queue.json, journal, tracker) is especially fragile — treat it as ephemeral and persist canonical copies elsewhere. **Lost-work post-mortems:** 2026-05-22 firebase-fcm session (see `pockethands/docs/FCM_FIREBASE_SETUP.md` §"Why this work was lost"); 2026-05-25 queue-repop incident (see `docs/RALPH_QUEUE_REPOP_BUG_FIX.md`).
 6. **Ralph queue state machine is authoritative (post-2026-05-25 fix).** `.ralph/queue.json` entries cycle through `pending → active → completed/failed`. `ralph_init.sh` marks an entry `active` when it starts; `_loop_inner.sh` marks it `completed`/`failed` at loop end; `archive_and_advance.sh` self-heals + has a safety net that refuses to re-pop the same PRD. **Never** hand-edit `.ralph/queue.json` to set `status=pending` on a PRD that's already shipped — you'll re-trigger the very bug we fixed. If you need to retry a PRD, give it a new `id` and `added_at`. See `docs/RALPH_QUEUE_REPOP_BUG_FIX.md` for the full state machine.
 
+## How Ralph runs (runner kinds)
+
+A Ralph loop's `.ralph/config.json` → `runner.kind` selects how each iteration's agent is driven. Three kinds exist:
+
+- **`claude-tmux`** — drives Claude Code via tmux send-keys. Mac-only; needs the Anthropic CLI + a Claude subscription. Full MCP + skill access.
+- **`python`** — calls an OpenAI-compatible `/chat/completions` endpoint directly. No MCPs, no skills — a thin chat-completions wrapper.
+- **`openhands-conversation`** — drives each iter as a user-turn into a per-user, server-managed OpenHands conversation, using the user's active `LlmProfile` (any model OpenHands supports — OpenAI, Google, Groq, OpenRouter, Ollama, etc.). Runs inside the user's existing JWT-isolated docker sandbox with their per-user MCP set; no `claude` binary, no tmux, no Anthropic credentials required. Its default model is the per-user **"Default Ralph Wiggums Loop Model"** setting (LLM Profiles screen). See `.ralph/prd.md` (POCKETHANDS_RALPH_MULTI_MODEL_RUNNER).
+
 ## Where the agent-config conventions live
 
 - Project rules (auto-loaded per conversation): `pockethands/.openhands/microagents/*.md` (created in Phase B of the agent provisioning plan).

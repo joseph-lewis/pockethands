@@ -15,7 +15,7 @@
 - [ ] `ralph_run.sh --runner-kind openhands-conversation --prompt-file <tmp.md>` against a real PocketHands server with a real user JWT actually runs an iter and emits a `RALPH_*` marker.
 - [ ] Two test users (`alice`, `bob`) can each pick a different default model in the app, see it persist across app restarts, and start loops that don't interfere.
 - [x] The Flutter app's LLM Profiles screen shows the new "Default Ralph Wiggums Loop Model" tile with the exact label string (case + wording matters — the user specifically named it).
-- [ ] AGENTS.md mentions the third runner kind in the runner-list section.
+- [x] AGENTS.md mentions the third runner kind in the runner-list section.
 - [ ] No `claude` binary, no tmux, and no Anthropic credentials are needed to run a `openhands-conversation` loop end-to-end.
 - [ ] Sentinel review on the final diff: PASS (any findings addressed or recorded as `false_positive` / `wont_fix` with reasons).
 <!-- TASKS_END -->
