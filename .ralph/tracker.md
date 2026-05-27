@@ -35,7 +35,7 @@
 - [x] T-MP-15 — On 201 success: clear form, show SnackBar with "View" action that `pushNamed(MySubmissionsScreen.routeName)`.
 - [x] T-MP-16 — Add "+ Request a new MCP" FAB to `MySubmissionsScreen` that `pushNamed(SubmitNewScreen.routeName)` (de-orphans the route, resolves W-class finding).
 - [x] T-MP-17 — Widget tests `test/mcp_submit_new_form_test.dart` (validation, create() once, 409 inline, 201 clears) + `test/mcp_submit_new_reachability_test.dart` (FAB pushes, canPop).
-- [ ] T-MP-18 — UX audit (§3.UX) on `submit_new_screen.dart` + `my_submissions_screen.dart` + `mcp_community_screen.dart`.
+- [x] T-MP-18 — UX audit (§3.UX) on `submit_new_screen.dart` + `my_submissions_screen.dart` + `mcp_community_screen.dart`.
 
 ### Phase 3 — Marionette deploy
 - [ ] T-MP-19 — Run `pytest tests/mcp_catalog/test_catalog_files.py -k marionette`; confirm `marionette.yml` validates clean (fix YAML, not schema, if needed).

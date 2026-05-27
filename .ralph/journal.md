@@ -117,6 +117,16 @@
 - Commit: (this iter)
 - Notes: 2 cheap inline fixes — Retry button on _LoadFailed error state (§3.UX item 9), SelectableText.rich on detail _kv/_mono diagnostic rows (item 12). Filed 3 expensive items to follow_ups.md (status-dot semantic colors [low, item-4 exemption], Container-vs-M3-Card restyle [medium], detail-header raw-status consistency [low]). Stayed within PRD whitelist (only the two screens + append-only follow_ups).
 
+### iter-024 @ 2026-05-27 23:55
+- Task picked: T-MP-18 — UX audit (§3.UX) on submit_new_screen.dart + my_submissions_screen.dart + mcp_community_screen.dart
+- Result: success
+- Tests: pass (configured no-op echo exit 0; also ran flutter test my_submissions_screen_test.dart + mcp_submit_new_reachability_test.dart → 3 pass, --timeout=30s)
+- Lint: pass (configured no-op echo exit 0; also flutter analyze my_submissions_screen.dart → No issues found, 1.3s)
+- Sentinel: pass (runId xeaiklhzgxr0pxfalpbt9i6e, verdict pass, 0 findings, confidence 1.0)
+- Files changed: pockethands/lib/features/settings/mcp_community/screens/my_submissions_screen.dart, docs/follow_ups.md
+- Commit: (this iter)
+- Notes: Audited all 3 screens vs NAV_OVERHAUL §3.UX checklist. submit_new + mcp_community clean (labels+helper text, theme colors, SafeArea submit, spinner load, friendly SnackBar errors, SelectableText preview). 2 cheap inline fixes to my_submissions only: (1) 88dp bottom padding on populated ListView so the "Request a new MCP" extended FAB no longer obscures the last card; (2) empty-state copy now points to the on-screen FAB (added T-MP-16) instead of the 'Submit New' tab. Filed 1 expensive item to follow_ups.md: shell TabBar crowds on 360dp when admin sees a 3rd tab [low, admin-only]. Copy+padding only, no logic/state changes. Existing tests don't assert the changed copy/padding so none broke. Stayed in PRD §10 whitelist. Answered-Q dir holds only unrelated prior-PRD Qs.
+
 ### iter-011 @ 2026-05-27 22:40
 - Task picked: T-MP-9a — Run pytest test_catalog_files.py; confirm all 6 YAMLs validate clean under cat-C; fix validator if over-strict
 - Result: success

@@ -231,3 +231,26 @@ FAB→push→canPop contract without asserting on the (broken) production builde
     route and confirms the form renders without a Material assertion.
   - **Why it didn't fit this PRD:** route registration / navigation wiring is
     `POCKETHANDS_NAV_OVERHAUL` territory, explicitly out of scope here (PRD §2).
+
+### T-MP-18 — Community MCPs TabBar crowds on a 360dp viewport when admin
+
+**Observed (2026-05-27, iter-024).** During the T-MP-18 §3.UX audit of
+`mcp_community_screen.dart` I found the shell's `TabBar` is fixed-width
+(non-scrollable). With two tabs ("My Submissions", "Submit New") it fits a
+360dp phone fine. But for an admin session a third tab ("Admin Review") appears
+and the three labels — the longest being "My Submissions" — compress into a
+narrow third each, risking awkward truncation / two-line wrap on the smallest
+supported width. Non-admin (the common case) is unaffected.
+
+- [ ] **[low] Make the Community MCPs `TabBar` scrollable when ≥3 tabs are
+  shown (admin sessions).**
+  - **File:** `pockethands/lib/features/settings/mcp_community/mcp_community_screen.dart:42-43`
+    (the `TabBar(tabs: tabs)`).
+  - **Suggested fix:** when `tabs.length >= 3`, pass
+    `isScrollable: true` + `tabAlignment: TabAlignment.start`; keep the fixed
+    layout for the 2-tab case so the common non-admin view is unchanged. Add a
+    360dp viewport golden/widget test covering the admin 3-tab path.
+  - **Why it didn't fit this PRD:** a responsive TabBar switch needs
+    verification across the 2-tab and 3-tab cases at multiple viewports (more
+    than a one-line cheap fix), and it only affects the admin-only path, so it's
+    low priority. Filed per §3.UX "expensive" bucket.

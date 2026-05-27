@@ -59,7 +59,10 @@ class MySubmissionsScreen extends ConsumerWidget {
         onRefresh: ctrl.refresh,
         child: ListView.builder(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          // Bottom padding clears the "Request a new MCP" extended FAB
+          // (~56dp tall + 16dp margin) so the last card isn't obscured when
+          // the list is scrolled to its end (§3.UX polish, T-MP-18).
+          padding: const EdgeInsets.fromLTRB(0, 8, 0, 88),
           itemCount: state.submissions.length,
           itemBuilder: (context, i) {
             final s = state.submissions[i];
@@ -124,7 +127,8 @@ class _EmptyState extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: Text(
-              "Tap 'Submit New' to share your first MCP with the community.",
+              "Tap 'Request a new MCP' below to share your first MCP "
+              'with the community.',
               textAlign: TextAlign.center,
               style: text.bodyMedium?.copyWith(
                 color: scheme.onSurfaceVariant,
