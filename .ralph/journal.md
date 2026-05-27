@@ -76,3 +76,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/mcp_catalog/router.py, .pockethands-patches/v0/tests/mcp_catalog/test_router.py
 - Commit: (this iter)
 - Notes: PRD/AC-CAT-3 names OPENHANDS_ADMIN_LOGINS/is_admin_probe but the REAL admin check in mcp_opt_ins/router.py is _admin_user_safe_ids() reading OH_ADMIN_USER_SAFE_IDS (default joseph-lewis); matched real semantics. REPLICATED the tiny admin helpers (_admin_user_safe_ids/_sanitize_user_safe_id/_is_admin) in mcp_catalog/router.py rather than import — mcp_opt_ins.router pulls in app_server.agent_settings_part2 which is absent in catalog unit-test isolation (conftest only stubs user_auth), so importing would break all existing catalog-router tests. Constants/regex identical to source of truth; comment documents the deliberate dup. list_catalog now maps each entry through _strip_admin_fields and drops the empty-dict (_catalog_errors) sentinel for non-admins. Admins always see full payload (chose "always" over ?include_admin=1). 5 new tests in test_router.py. Discovered .venv-ralph/.venv-ralph-py312 venvs have backend deps — future iters CAN run pytest on the Mac.
+
+### iter-007 @ 2026-05-27 22:18
+- Task picked: T-MP-6 — Add `String? statusLabel` to `McpCatalogEntry` (`mcp_catalog_service.dart`); parser prefers server `status_label`, derives client-side as back-compat fallback
+- Result: success
+- Tests: pass (no-op echo gate exit 0; `flutter analyze` on touched file → "No issues found!" 1.2s)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId uad5fmhjgj6m92v0w50g1w8b, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp_catalog/mcp_catalog_service.dart
+- Commit: (this iter)
+- Notes: Added nullable `String? statusLabel` to McpCatalogEntry (optional const-ctor param, dartdoc). `_parseEntry` now reads server `status_label` first, falls back to new static `deriveStatusLabel(rawStatus, disabled)` — an exact mirror of the server `_status_label` table in router.py T-MP-4 (disabled→disabled; prefix 'up'→active; 'restarting'→restarting; else inactive). Helper marked @visibleForTesting (foundation.dart already imported). Narrow scope: no UI changes (T-MP-7 owns _EntryTile), no widget test (T-MP-8 owns it), no provider edits. Field stays nullable per task spec though the parser always populates it.
