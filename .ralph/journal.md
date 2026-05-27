@@ -136,3 +136,13 @@
 - Files changed: pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart, pockethands/test/llm_profiles_screen_test.dart
 - Commit: (this iter)
 - Notes: Target was the legacy LlmProfileEditScreen create mode — the new T-LP-7/8 credentials+select-models flow already had no Name field. Wrapped the Name TextFormField in `if (_isEdit)` (hidden in create, kept read-only in edit for T-LP-12 to convert to a Chip); removed the slash-rejection validator (unreachable: create has no field, edit is read-only); _save() now always auto-derives in create mode. Collision suffixes (-2/-3) stay T-LP-8's job; this single-create path upserts on the same server path as before. Updated 2 create-mode tests (assert no Name field + POST path = derived name), edit-flow test unchanged.
+
+### iter-013 @ 2026-05-28 05:56
+- Task picked: T-LP-12 — edit mode renders Name as non-editable Chip + tooltip; Model stays editable; legacy profiles render/edit
+- Result: success
+- Tests: pass (flutter test test/llm_profiles_screen_test.dart → 32/32, +3 new; gate stub exit 0)
+- Lint: pass (flutter analyze on touched files → No issues found; gate stub exit 0)
+- Sentinel: pass (runId rn27yxty0hfuydaexk1ib5ai, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart, pockethands/test/llm_profiles_screen_test.dart
+- Commit: cdb2db0
+- Notes: Replaced disabled Name TextFormField with locked Chip (lock_outline avatar + name label) wrapped in Tooltip carrying the exact AC-6 message. Kept ValueKey('llm-profile-edit-name') on the Chip so the pre-existing edit-row test still resolves it. Removed now-unused _nameCtrl (field/initState/dispose) to keep analyze unused_field-clean; Chip reads widget.name directly. _save() already reuses widget.name in edit mode → no name re-derivation on Model edits. Added _pumpEditEditor helper + 3 tests (locked-name tooltip, editable-model keeps POST path, legacy 'my-favorite' render+edit). Client-only; no route/server change.
