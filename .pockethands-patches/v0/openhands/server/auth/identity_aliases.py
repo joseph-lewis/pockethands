@@ -518,3 +518,49 @@ def resolve_canonical(candidate_id: str) -> str:
     the silent-merge landmine.
     """
     return _get_store().resolve_canonical(candidate_id)
+
+
+def lookup(provider_id: str) -> Optional[AliasRow]:
+    """Module-level convenience: return ``provider_id``'s alias row or ``None``.
+
+    Delegates to the process-singleton store (see :func:`resolve_canonical`).
+    ``None`` means ``provider_id`` is not aliased — it IS its own canonical
+    (implicit self-alias, PRD §2.4). Propagates
+    :class:`IdentityAliasCorruptedError` so a corrupt table fails the caller
+    loudly (PRD §1.3) rather than silently reporting "not linked". The GitLab
+    link callback uses this for the already-linked-elsewhere guard (PRD §2.3
+    LINK PATH step 3b) before it writes any row.
+    """
+    return _get_store().lookup(provider_id)
+
+
+def link(
+    provider_id: str,
+    canonical: str,
+    *,
+    linked_via_jwt_iat: Optional[int] = None,
+) -> None:
+    """Module-level convenience: write the alias row ``provider_id → canonical``.
+
+    Delegates to :meth:`IdentityAliasStore.link` on the process singleton
+    (PRD §2.3 LINK PATH step 3d). Refuses a self-alias (``provider_id ==
+    canonical``) with :class:`ValueError` — self-aliases are implicit (PRD
+    §2.4), so callers guard ``provider_id != canonical`` first. Holds
+    ``LOCK_EX`` across the read-mutate-backup-write; this is the single call
+    the link callbacks make to persist a link (tracker T-LE-S16).
+    """
+    _get_store().link(
+        provider_id, canonical, linked_via_jwt_iat=linked_via_jwt_iat
+    )
+
+
+def unlink(provider_id: str) -> None:
+    """Module-level convenience: remove ``provider_id``'s alias row.
+
+    Delegates to :meth:`IdentityAliasStore.unlink` on the process singleton
+    (PRD §1.2 ``DELETE /linked-providers`` semantics). Idempotent — unlinking
+    an absent row writes nothing. Also the compensating action when the link
+    callback rolls back an alias row it wrote moments before a failed token
+    write (tracker T-LE-S16 atomicity).
+    """
+    _get_store().unlink(provider_id)

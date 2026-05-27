@@ -450,6 +450,29 @@ def _write_pending_merge(
         os.close(fd)
 
 
+def _rollback_alias(provider_id: str) -> None:
+    """Best-effort removal of an alias row written moments ago.
+
+    The link callback's no-conflict path (PRD §2.3 LINK PATH step 3d) writes
+    the alias row BEFORE the provider tokens — the identity-critical artifact
+    first, so a later "Sign in with GitLab" can never resolve to a fresh
+    orphan (PRD §9 silent-orphan landmine). If the subsequent token write
+    fails we unwind the alias so the failed link is truly all-or-nothing
+    (tracker T-LE-S16 "atomically"). Rollback failures are swallowed: the
+    caller is already returning a failure redirect, and a leftover row is
+    self-healing — a retried link overwrites it idempotently and it still
+    resolves the user to the SAME canonical, never an orphan.
+    """
+    try:
+        identity_aliases.unlink(provider_id)
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.error(
+            'gitlab link callback: alias rollback failed for %s (%s)',
+            provider_id,
+            exc,
+        )
+
+
 @gitlab_oauth_router.get('/link/start')
 async def link_start(request: Request) -> Response:
     """Initiate the GitLab OAuth link flow.
@@ -701,17 +724,57 @@ async def link_callback(request: Request) -> Response:
             url=_failure_redirect(redirect, 'userinfo'), status_code=302
         )
 
-    # ─── Orphan-conflict check (PRD §2.3 LINK PATH step 3c) ────────────
-    # BEFORE persisting the alias row (T-LE-S16) / provider_tokens: if the
-    # GitLab id being linked ALREADY owns a real PocketHands account on disk
-    # (an "orphan" from a prior independent sign-up — PRD §0 Scenario C),
-    # do NOT write anything. Record the outstanding conflict in the caller's
-    # pending_merges.json and 302 back with ?link=conflict so the Flutter
-    # merge dialog (AC-F5) can offer abandon/migrate. The ``target_id !=
-    # user_id`` guard keeps a (degenerate) self-link from being misread as a
-    # conflict — the explicit cannot_link_to_self / already_linked_elsewhere
-    # branches (PRD §2.3 step 3a/3b) land with the alias-write task.
+    # The link callback runs PRD §2.3 LINK PATH step 3 in order on the
+    # GitLab-provided id, BEFORE persisting anything: 3b already-linked-
+    # elsewhere → refuse; 3c orphan-conflict → record pending merge + 302
+    # link=conflict; 3d no-conflict → write alias row + tokens (below).
     target_id = f'gitlab:{gitlab_id}'
+
+    # ─── Already-linked-elsewhere guard (PRD §2.3 LINK PATH step 3b) ────
+    # Before the orphan check / any write: if target_id already carries an
+    # alias row pointing at a DIFFERENT canonical, refuse. Re-pointing it
+    # here would silently steal another PocketHands user's linked provider
+    # (the account-takeover vector in PRD §9 "Attacker steals a JWT and
+    # tries to claim a victim's account"). A row already pointing at THIS
+    # caller is an idempotent re-link and falls through (the step-3d write
+    # below overwrites it harmlessly). A corrupt/unreadable alias table
+    # fails the link safely (302 link=failed) instead of proceeding blind —
+    # the same hard-fail stance as the sign-in path's 503 (PRD §1.3
+    # silent-merge landmine). lookup() builds no path from target_id (pure
+    # dict get), so there is no traversal surface here (AGENTS.md rule 3).
+    try:
+        existing_alias = identity_aliases.lookup(target_id)
+    except identity_aliases.IdentityAliasCorruptedError:
+        logger.error(
+            'gitlab link callback: identity alias table unreadable, '
+            'user_id=%s',
+            user_id,
+        )
+        return RedirectResponse(
+            url=_failure_redirect(redirect, 'identity_table_unavailable'),
+            status_code=302,
+        )
+    if existing_alias is not None and existing_alias.canonical != user_id:
+        logger.info(
+            'gitlab link callback: target already linked elsewhere '
+            'user_id=%s target=%s existing_canonical=%s',
+            user_id,
+            target_id,
+            existing_alias.canonical,
+        )
+        return RedirectResponse(
+            url=_failure_redirect(redirect, 'already_linked_elsewhere'),
+            status_code=302,
+        )
+
+    # ─── Orphan-conflict check (PRD §2.3 LINK PATH step 3c, T-LE-S15) ──
+    # If the GitLab id being linked ALREADY owns a real PocketHands account
+    # on disk (an "orphan" from a prior independent sign-up — PRD §0
+    # Scenario C), write NOTHING here: record the outstanding conflict in
+    # the caller's pending_merges.json and 302 back with ?link=conflict so
+    # the Flutter merge dialog (AC-F5) can offer abandon/migrate. The
+    # ``target_id != user_id`` guard keeps a (degenerate) self-link from
+    # being misread as a conflict.
     orphan_chats = _orphan_chat_count(target_id)
     if target_id != user_id and orphan_chats is not None:
         try:
@@ -744,7 +807,50 @@ async def link_callback(request: Request) -> Response:
         response.delete_cookie(REDIRECT_COOKIE_NAME, path=COOKIE_PATH)
         return response
 
-    # ─── Persist tokens ────────────────────────────────────────────────
+    # ─── Persist alias row + provider tokens (PRD §2.3 LINK PATH 3d) ────
+    # No-conflict path: link target_id → canonical AND store the GitLab
+    # tokens as one all-or-nothing unit (tracker T-LE-S16 "atomically").
+    # The alias row goes FIRST because it is the identity-critical artifact:
+    # without it a later "Sign in with GitLab" would resolve to a FRESH
+    # gitlab:<id> orphan instead of THIS account (the silent-orphan landmine
+    # PRD §9 "ends up with TWO orphan accounts"). If the token write below
+    # then fails we roll the alias back (best-effort _rollback_alias) so a
+    # user-visible "link failed" never leaves a half-linked identity.
+    #
+    # A self-link (target_id == user_id — a GitLab-primary user re-authorising
+    # their OWN gitlab account) writes NO alias row: self-aliases are implicit
+    # (PRD §2.4) and identity_aliases.link refuses them. The token refresh
+    # still runs, preserving today's link=ok outcome. (Surfacing the explicit
+    # cannot_link_to_self / already_linked_elsewhere codes of PRD §2.3 step 3a
+    # as 400/409 — vs the browser-redirect link=failed here — lands with the
+    # symmetric github_link work, T-LE-S17/S18.)
+    alias_written = False
+    if target_id != user_id:
+        try:
+            identity_aliases.link(target_id, user_id)
+        except identity_aliases.IdentityAliasCorruptedError:
+            logger.error(
+                'gitlab link callback: identity alias table unreadable on '
+                'write, user_id=%s target=%s',
+                user_id,
+                target_id,
+            )
+            return RedirectResponse(
+                url=_failure_redirect(redirect, 'identity_table_unavailable'),
+                status_code=302,
+            )
+        except OSError as exc:
+            logger.error(
+                'gitlab link callback: alias write failed (%s), user_id=%s',
+                exc,
+                user_id,
+            )
+            return RedirectResponse(
+                url=_failure_redirect(redirect, 'persistence'),
+                status_code=302,
+            )
+        alias_written = True
+
     base = cfg.base_url()
     host = urlparse(base).hostname or 'gitlab.com'
     payload: dict[str, object] = {
@@ -763,6 +869,8 @@ async def link_callback(request: Request) -> Response:
         provider_token_store.InvalidUserId,
         provider_token_store.InvalidProvider,
     ) as exc:
+        if alias_written:
+            _rollback_alias(target_id)
         logger.error(
             'gitlab link callback: refusing to persist — invalid id '
             '(%s) for user_id=%s',
@@ -774,6 +882,8 @@ async def link_callback(request: Request) -> Response:
             status_code=302,
         )
     except OSError as exc:
+        if alias_written:
+            _rollback_alias(target_id)
         logger.error(
             'gitlab link callback: persistence error (%s), user_id=%s',
             exc,
