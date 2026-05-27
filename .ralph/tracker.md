@@ -70,7 +70,7 @@
 
 ### Phase 6 — Smoke tests (cheap, in-loop only)
 - [x] T-MP-44 — Catalog row smoke: curl `GET /api/v1/admin/mcp-catalog` as non-admin + admin JWT; assert non-admin strips port/image/errors/last_health + uses `status_label`; capture in smoke summary. [DEFERRED — Joseph runs E2E (live curl, no server reachable); stripping logic verified in-loop via router.py + reproducible curl/jq in smoke doc Appendix A]
-- [ ] T-MP-45 — Submit-New smoke: curl POST a valid submission to `/api/users/me/mcp-community/submissions`; confirm 201 + retrievable via GET.
+- [x] T-MP-45 — Submit-New smoke: curl POST a valid submission to `/api/users/me/mcp-community/submissions`; confirm 201 + retrievable via GET. [DEFERRED — Joseph runs E2E (live curl, no server reachable: curl localhost → 000); POST/GET contract + valid payload verified in-loop via routes_user.py/schemas.py/conftest.py + authored test_routes_user.py; reproducible curl+jq in docs/test-reports/2026-05-27-mcp-privacy-submit-new-curl.md]
 - [ ] T-MP-46 — Reconciler smoke: with `OH_PER_USER_RECONCILER_ENABLED=1`, run one `await reconciler_tick(...)` over a synthetic 2-user fixture (DockerRunner stub); assert state transitions; flag OFF → zero ticks.
 - [ ] T-MP-47 — STOP gate: mark all further work `[DEFERRED — Joseph runs E2E]`; write `docs/test-reports/2026-05-27-mcp-privacy-joseph-e2e-script.md` checklist.
 <!-- TASKS_END -->
