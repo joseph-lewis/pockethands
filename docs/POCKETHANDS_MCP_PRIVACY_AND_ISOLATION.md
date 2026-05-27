@@ -139,6 +139,8 @@ If Ralph thinks a scope fence here genuinely prevents legitimate progress (e.g. 
 ## 5. Tasks — Phase 2: Submit New MCP form — REMOVED
 
 > **REMOVED 2026-05-27 — superseded by `POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md`. The Submit New form is being deleted, not fixed.** The entire Community Catalog surface — including the Submit New MCP form formerly specified here as T-MP-10 … T-MP-18 (form skeleton, validators, live YAML preview, submit wiring, reachability fix, widget tests, and the §3.UX audit pass) — is being removed rather than wired up. Under per-user MCP isolation each user curates their own MCP list, so there is no shared catalog to submit to. See `POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md` for the replacement work (deletion of the `mcp_community/` surface plus a curated "Recommended" list).
+>
+> **Forward-link (shipped):** `POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md` shipped **2026-05-28** (Phase 2 deprecation landed in commit `2ba4ede`, "ralph(iter-002): T-RC-1 deprecate isolation PRD Phase 2"; the full Community Catalog removal + Recommended-list wiring completed in the same `ralph/20260528-033956` branch through T-RC-10). The `mcp_community/` Flutter surface and its routes are gone; the server-side deletion runbook for the human owner lives at `docs/COMMUNITY_CATALOG_REMOVAL_WSL_PATCH.md`.
 
 ---
 
