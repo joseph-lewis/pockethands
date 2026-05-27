@@ -7,7 +7,13 @@ T-GL-S6 / T-LE-S10 / PRD §1.2 + §2.2 + §2.3. Four endpoints:
   signed state cookie that binds the calling ``user_id`` to the dance.
 * ``GET /auth/gitlab/link/callback`` — ``code`` + ``state`` from GitLab
   → exchanges the code for an access token, fetches the GitLab
-  identity, writes the per-provider entry into
+  identity, then (T-LE-S15 / PRD §2.3 LINK PATH step 3c) checks whether
+  the GitLab id being linked ALREADY owns a real PocketHands account on
+  disk. If it does (an "orphan" from a prior independent sign-up) it does
+  NOT persist anything — it records the outstanding conflict in the
+  caller's ``pending_merges.json`` and 302s back with
+  ``?link=conflict&conflict_id=<id>`` so the Flutter merge dialog can offer
+  abandon/migrate. Otherwise it writes the per-provider entry into
   ``~/.openhands/users/<user_id>/provider_tokens.json``, then 302s back
   to the Flutter app at the saved redirect URL.
 * ``GET /auth/gitlab/login`` — NONE (sign-in surface; T-LE-S10 / PRD
@@ -45,10 +51,13 @@ and the inbound ``?jwt=`` value are NEVER logged.
 from __future__ import annotations
 
 import datetime as _dt
+import fcntl
+import json
 import logging
 import os
 import secrets as csprng
 import time
+from pathlib import Path
 from typing import Optional
 from urllib.parse import quote, unquote, urlencode, urlparse
 
@@ -271,6 +280,176 @@ def _utcnow_iso() -> str:
     )
 
 
+#: Sub-dir holding a user's per-conversation dirs, and the per-user
+#: settings document (recon ``docs/test-reports/
+#: 2026-05-28-login-with-either-recon.md`` "WSL user-dir shape"). Their
+#: presence is what makes a ``~/.openhands/users/<id>/`` dir a REAL account
+#: rather than an empty placeholder (PRD §2.3 LINK PATH step 3c).
+CHATS_DIRNAME = 'chats'
+SETTINGS_FILENAME = 'settings.json'
+
+#: Transient file recording an outstanding link-conflict for the signed-in
+#: canonical user. Written under the canonical's own per-user dir by the
+#: link callback when it detects an orphan (PRD §2.3 LINK PATH step 3c);
+#: read by ``POST /api/v1/auth/linked-providers/merge`` (T-LE-S21 / PRD §2.3
+#: MERGE PATH step 2) to verify the caller has a real outstanding conflict
+#: for the requested ``orphan_provider_id``.
+PENDING_MERGES_FILENAME = 'pending_merges.json'
+
+#: Schema version stamped into ``pending_merges.json`` so the merge endpoint
+#: can branch on shape if it ever evolves.
+PENDING_MERGES_SCHEMA_VERSION = 1
+
+#: Owner-only perms for the per-user state dir / pending-merges file
+#: (mirrors ``provider_token_store`` 0o700 / 0o600).
+_USER_DIR_MODE = 0o700
+_PENDING_MERGES_FILE_MODE = 0o600
+
+
+def _user_dir(user_id: str) -> Path:
+    """Return ``~/.openhands/users/<user_id>/`` (PRD §0.2 / §2.3 root).
+
+    Resolved via :func:`provider_token_store._users_root` so the
+    ``$HOME`` / ``OPENHANDS_USERS_DIR`` override the rest of the auth
+    overlay honours applies here too (the alias + token stores must agree
+    on where ``<user_id>/`` lives).
+    """
+    return provider_token_store._users_root() / user_id
+
+
+def _orphan_chat_count(provider_id: str) -> Optional[int]:
+    """Return the orphan's conversation count, or ``None`` if not an orphan.
+
+    Implements the "exists AS A REAL ACCOUNT (i.e. has chats / settings)"
+    test of PRD §2.3 LINK PATH step 3c. ``provider_id`` (e.g.
+    ``gitlab:9001``) names a per-user dir; it counts as a REAL account when
+    the dir holds at least one conversation dir under ``chats/`` OR a
+    ``settings.json`` file. Returns the number of conversation dirs under
+    ``chats/`` (``0`` when the account is real only by virtue of
+    ``settings.json``) so the caller can surface ``orphan_chats=<n>`` (PRD
+    §1.2 row 6). Returns ``None`` — the "no conflict, proceed with the link"
+    sentinel — when the dir is absent or an empty placeholder.
+
+    AGENTS.md rule 3 guard: a malformed (non ``^[a-z]+:[0-9]+$``) provider
+    id can never name a real on-disk account dir, so it is rejected before
+    any path concatenation and treated as "no conflict".
+    """
+    try:
+        provider_token_store._validate_user_id(provider_id)
+    except provider_token_store.InvalidUserId:
+        return None
+    user_dir = _user_dir(provider_id)
+    if not user_dir.is_dir():
+        return None
+    chats_dir = user_dir / CHATS_DIRNAME
+    chat_count = 0
+    if chats_dir.is_dir():
+        chat_count = sum(1 for child in chats_dir.iterdir() if child.is_dir())
+    has_settings = (user_dir / SETTINGS_FILENAME).is_file()
+    if chat_count > 0 or has_settings:
+        return chat_count
+    return None
+
+
+def _conflict_redirect(
+    redirect: str, conflict_id: str, orphan_chats: int
+) -> str:
+    """Build the orphan-conflict 302 target (PRD §1.2 row 6 / §2.3 step 3c).
+
+    ``?provider=gitlab&link=conflict&conflict_id=<id>&orphan_chats=<n>`` — the
+    Flutter app parses these to show the merge dialog (AC-F5) and passes
+    ``conflict_id`` back verbatim as ``orphan_provider_id`` to
+    ``POST /api/v1/auth/linked-providers/merge``.
+    """
+    return _append_query(
+        redirect,
+        {
+            'provider': 'gitlab',
+            'link': 'conflict',
+            'conflict_id': conflict_id,
+            'orphan_chats': str(orphan_chats),
+        },
+    )
+
+
+def _write_pending_merge(
+    canonical_user_id: str,
+    orphan_provider_id: str,
+    orphan_chats: int,
+    *,
+    orphan_username: str,
+) -> None:
+    """Record an outstanding link-conflict under the canonical user's dir.
+
+    Writes / merges ``~/.openhands/users/<canonical>/pending_merges.json``
+    (PRD §2.3 LINK PATH step 3c) so the merge endpoint (T-LE-S21 / PRD §2.3
+    MERGE PATH step 2) can confirm the caller has a real outstanding
+    conflict for ``orphan_provider_id`` before touching any data. Keyed by
+    orphan provider id so a user mid-conflict on two providers keeps both
+    rows; re-detecting the same orphan overwrites its row (idempotent under
+    a racing pair of callbacks — no alias row is written on this path, so
+    the global identity-aliases lock is not needed here).
+
+    Held under ``fcntl.LOCK_EX`` on the file itself with the durable
+    seek+truncate+write+fsync pattern of the sibling stores; the dir and
+    file are created owner-only on first write. A pre-existing but corrupt
+    transient file is rebuilt rather than treated as a hard error — it
+    carries no authority on its own (the merge endpoint re-validates).
+    """
+    user_dir = _user_dir(canonical_user_id)
+    user_dir.mkdir(parents=True, exist_ok=True, mode=_USER_DIR_MODE)
+    path = user_dir / PENDING_MERGES_FILENAME
+    fd = os.open(str(path), os.O_RDWR | os.O_CREAT, _PENDING_MERGES_FILE_MODE)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            chunks: list[bytes] = []
+            while True:
+                buf = os.read(fd, 65536)
+                if not buf:
+                    break
+                chunks.append(buf)
+            raw = b''.join(chunks)
+            doc: dict[str, object] = {
+                'version': PENDING_MERGES_SCHEMA_VERSION,
+                'pending': {},
+            }
+            if raw.strip():
+                try:
+                    parsed = json.loads(raw)
+                except ValueError:
+                    parsed = None
+                if (
+                    isinstance(parsed, dict)
+                    and isinstance(parsed.get('pending'), dict)
+                ):
+                    doc = parsed
+                    doc.setdefault('version', PENDING_MERGES_SCHEMA_VERSION)
+            pending = doc['pending']
+            assert isinstance(pending, dict)  # narrowed above
+            pending[orphan_provider_id] = {
+                'orphan_provider_id': orphan_provider_id,
+                'orphan_chats': orphan_chats,
+                'orphan_username': orphan_username,
+                'detected_at': _utcnow_iso(),
+            }
+            doc['last_modified'] = _utcnow_iso()
+            serialised = json.dumps(
+                doc, indent=2, sort_keys=True, ensure_ascii=False
+            ).encode('utf-8')
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.ftruncate(fd, 0)
+            written = 0
+            while written < len(serialised):
+                written += os.write(fd, serialised[written:])
+            os.fsync(fd)
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 @gitlab_oauth_router.get('/link/start')
 async def link_start(request: Request) -> Response:
     """Initiate the GitLab OAuth link flow.
@@ -340,6 +519,15 @@ async def link_callback(request: Request) -> Response:
     a 302 back to the saved redirect URL with ``?provider=gitlab&link=failed
     &reason=<code>``; on success the redirect carries ``link=ok&username=<u>``
     and the link-flow cookies are cleared.
+
+    Orphan-conflict (T-LE-S15 / PRD §2.3 LINK PATH step 3c): if the GitLab
+    id being linked already owns a real PocketHands account on disk, the
+    callback persists NOTHING — it records the conflict in the caller's
+    ``pending_merges.json`` and 302s back with
+    ``?provider=gitlab&link=conflict&conflict_id=<id>&orphan_chats=<n>`` so
+    the Flutter merge dialog can resolve it. The link-flow cookies are
+    cleared on this path too (the dance is over; resolution happens via the
+    JWT-authed merge endpoint, not by re-running this callback).
     """
     if not cfg.is_configured():
         return _unconfigured_response()
@@ -512,6 +700,49 @@ async def link_callback(request: Request) -> Response:
         return RedirectResponse(
             url=_failure_redirect(redirect, 'userinfo'), status_code=302
         )
+
+    # ─── Orphan-conflict check (PRD §2.3 LINK PATH step 3c) ────────────
+    # BEFORE persisting the alias row (T-LE-S16) / provider_tokens: if the
+    # GitLab id being linked ALREADY owns a real PocketHands account on disk
+    # (an "orphan" from a prior independent sign-up — PRD §0 Scenario C),
+    # do NOT write anything. Record the outstanding conflict in the caller's
+    # pending_merges.json and 302 back with ?link=conflict so the Flutter
+    # merge dialog (AC-F5) can offer abandon/migrate. The ``target_id !=
+    # user_id`` guard keeps a (degenerate) self-link from being misread as a
+    # conflict — the explicit cannot_link_to_self / already_linked_elsewhere
+    # branches (PRD §2.3 step 3a/3b) land with the alias-write task.
+    target_id = f'gitlab:{gitlab_id}'
+    orphan_chats = _orphan_chat_count(target_id)
+    if target_id != user_id and orphan_chats is not None:
+        try:
+            _write_pending_merge(
+                user_id, target_id, orphan_chats, orphan_username=username
+            )
+        except OSError as exc:
+            logger.error(
+                'gitlab link callback: failed to record pending merge '
+                '(%s), user_id=%s',
+                exc,
+                user_id,
+            )
+            return RedirectResponse(
+                url=_failure_redirect(redirect, 'persistence'),
+                status_code=302,
+            )
+        logger.info(
+            'gitlab link callback: orphan conflict user_id=%s '
+            'conflict_id=%s orphan_chats=%d',
+            user_id,
+            target_id,
+            orphan_chats,
+        )
+        response = RedirectResponse(
+            url=_conflict_redirect(redirect, target_id, orphan_chats),
+            status_code=302,
+        )
+        response.delete_cookie(STATE_COOKIE_NAME, path=COOKIE_PATH)
+        response.delete_cookie(REDIRECT_COOKIE_NAME, path=COOKIE_PATH)
+        return response
 
     # ─── Persist tokens ────────────────────────────────────────────────
     base = cfg.base_url()
