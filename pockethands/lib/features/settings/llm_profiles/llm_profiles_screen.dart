@@ -38,6 +38,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/server/server_config.dart';
 import '../../conversations/profiles_service.dart';
+import '../system_prompt/settings_service.dart';
 import 'provider_picker_screen.dart';
 
 // ─── List / state controller ──────────────────────────────────────
@@ -159,6 +160,247 @@ final profilesListControllerProvider = StateNotifierProvider.autoDispose<
   return c;
 });
 
+// ─── "Default Ralph Wiggums Loop Model" tile (MULTI_MODEL_RUNNER §7.6)
+//
+// A single per-user setting that picks which LlmProfile new Ralph loops
+// default to. Reads/writes the `default_ralph_runner_profile` field via
+// [SettingsService] (the data layer landed in an earlier iter). Null =
+// "use the user's active profile" — the runner falls through to it.
+
+@immutable
+class RalphRunnerProfileState {
+  const RalphRunnerProfileState({
+    this.isLoading = false,
+    this.selectedProfile,
+    this.unauthorized = false,
+    this.lastError,
+  });
+
+  /// True while `GET /settings` is in flight.
+  final bool isLoading;
+
+  /// The user's chosen default Ralph profile name, or null = "use the
+  /// active profile" (§7.6).
+  final String? selectedProfile;
+
+  /// 401/403 observed on the last call.
+  final bool unauthorized;
+
+  /// Most recent error message (null after a successful read/write).
+  final String? lastError;
+
+  RalphRunnerProfileState copyWith({
+    bool? isLoading,
+    String? selectedProfile,
+    bool clearSelectedProfile = false,
+    bool? unauthorized,
+    String? lastError,
+    bool clearError = false,
+  }) {
+    return RalphRunnerProfileState(
+      isLoading: isLoading ?? this.isLoading,
+      selectedProfile: clearSelectedProfile
+          ? null
+          : (selectedProfile ?? this.selectedProfile),
+      unauthorized: unauthorized ?? this.unauthorized,
+      lastError: clearError ? null : (lastError ?? this.lastError),
+    );
+  }
+}
+
+class RalphRunnerProfileController
+    extends StateNotifier<RalphRunnerProfileState> {
+  RalphRunnerProfileController({required Ref ref})
+      : _ref = ref,
+        super(const RalphRunnerProfileState(isLoading: true));
+
+  final Ref _ref;
+
+  /// (Re)read `default_ralph_runner_profile` off `GET /settings`.
+  Future<void> refresh() async {
+    state = state.copyWith(isLoading: true, clearError: true);
+    final service = _ref.read(settingsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.getSettings(baseUrl: baseUrl);
+    if (!mounted) return;
+    switch (result) {
+      case GetSettingsOk(:final settings):
+        state = state.copyWith(
+          isLoading: false,
+          selectedProfile: settings.defaultRalphRunnerProfile,
+          clearSelectedProfile: settings.defaultRalphRunnerProfile == null,
+          unauthorized: false,
+        );
+      case GetSettingsUnauthorized():
+        state = state.copyWith(
+          isLoading: false,
+          unauthorized: true,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case GetSettingsError(:final message):
+        state = state.copyWith(isLoading: false, lastError: message);
+    }
+  }
+
+  /// Persist the picked profile (null = "use the active profile", §7.6).
+  /// Returns the typed result so the tile can drive its SnackBar.
+  Future<SaveSettingsResult> pick(String? profileName) async {
+    final service = _ref.read(settingsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.updateField(
+      'default_ralph_runner_profile',
+      profileName,
+      baseUrl: baseUrl,
+    );
+    if (!mounted) return result;
+    switch (result) {
+      case SaveSettingsOk():
+        // Optimistic local update — the server merged the single field.
+        state = state.copyWith(
+          selectedProfile: profileName,
+          clearSelectedProfile: profileName == null,
+          unauthorized: false,
+          clearError: true,
+        );
+      case SaveSettingsUnauthorized():
+        state = state.copyWith(unauthorized: true);
+      case SaveSettingsError(:final message):
+        state = state.copyWith(lastError: message);
+    }
+    return result;
+  }
+}
+
+final ralphRunnerProfileControllerProvider = StateNotifierProvider.autoDispose<
+    RalphRunnerProfileController, RalphRunnerProfileState>((ref) {
+  final c = RalphRunnerProfileController(ref: ref);
+  // ignore: discarded_futures
+  c.refresh();
+  return c;
+});
+
+/// What [_RalphProfilePicker] returns when the user taps a row.
+class _RalphPick {
+  const _RalphPick(this.name) : useActive = false;
+  const _RalphPick.active()
+      : name = null,
+        useActive = true;
+
+  /// Profile name to set, or null when [useActive] is true.
+  final String? name;
+
+  /// True for the "Use my active profile" row (sets the setting to null).
+  final bool useActive;
+}
+
+/// The "Default Ralph Wiggums Loop Model" tile (§7.6). The label string
+/// is exact — the user named the feature and case + wording matter.
+class DefaultRalphRunnerProfileTile extends ConsumerWidget {
+  const DefaultRalphRunnerProfileTile({super.key});
+
+  /// The exact, user-specified label (MULTI_MODEL_RUNNER §7.6, §12).
+  static const String label = 'Default Ralph Wiggums Loop Model';
+
+  /// Helper text shown under the picker header (PRD §7.6 / G2).
+  static const String helperText =
+      'Ralph and all future Ralph loop sessions for your account will use '
+      'this model';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(ralphRunnerProfileControllerProvider);
+    final selected = state.selectedProfile;
+    return ListTile(
+      key: const ValueKey('default-ralph-runner-profile'),
+      leading: const Icon(Icons.smart_toy_outlined),
+      title: const Text(label),
+      subtitle: Text(
+        selected == null
+            ? 'Not set — Ralph will use your active profile'
+            : 'Currently: $selected',
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _pickRalphProfile(context, ref),
+    );
+  }
+
+  Future<void> _pickRalphProfile(BuildContext context, WidgetRef ref) async {
+    final profiles = ref.read(profilesListControllerProvider).profiles;
+    final current = ref.read(ralphRunnerProfileControllerProvider).selectedProfile;
+    final pick = await showModalBottomSheet<_RalphPick>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) {
+        final text = Theme.of(sheetCtx).textTheme;
+        return SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              const SizedBox(height: 8),
+              ListTile(
+                title: Text(label, style: text.titleMedium),
+                subtitle: const Text(helperText),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                key: const ValueKey('ralph-profile-pick-active'),
+                leading: Icon(
+                  current == null
+                      ? Icons.check
+                      : Icons.radio_button_unchecked,
+                ),
+                title: const Text('Use my active profile'),
+                onTap: () =>
+                    Navigator.of(sheetCtx).pop(const _RalphPick.active()),
+              ),
+              for (final p in profiles)
+                ListTile(
+                  key: ValueKey('ralph-profile-pick-${p.name}'),
+                  leading: Icon(
+                    current == p.name
+                        ? Icons.check
+                        : Icons.radio_button_unchecked,
+                  ),
+                  title: Text(p.name),
+                  subtitle: p.model == null ? null : Text(p.model!),
+                  onTap: () => Navigator.of(sheetCtx).pop(_RalphPick(p.name)),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+    if (pick == null || !context.mounted) return;
+    final profileName = pick.useActive ? null : pick.name;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final r = await ref
+        .read(ralphRunnerProfileControllerProvider.notifier)
+        .pick(profileName);
+    if (!context.mounted) return;
+    switch (r) {
+      case SaveSettingsOk():
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              profileName == null
+                  ? 'Ralph will use your active profile'
+                  : 'Ralph will use $profileName',
+            ),
+          ),
+        );
+      case SaveSettingsUnauthorized():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Your session expired. Please sign in again.'),
+          ),
+        );
+      case SaveSettingsError(:final message):
+        messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+}
+
 // ─── List screen ──────────────────────────────────────────────────
 
 class LlmProfilesScreen extends ConsumerWidget {
@@ -203,9 +445,19 @@ class LlmProfilesScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('LLM Profiles'),
       ),
-      body: RefreshIndicator(
-        onRefresh: notifier.refresh,
-        child: body,
+      body: Column(
+        children: [
+          // §7.6 — the per-user Ralph default-model picker sits above the
+          // profile list, visible in every state (loading/empty/list).
+          const DefaultRalphRunnerProfileTile(),
+          const Divider(height: 1),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: notifier.refresh,
+              child: body,
+            ),
+          ),
+        ],
       ),
       floatingActionButton: state.unauthorized
           ? null
