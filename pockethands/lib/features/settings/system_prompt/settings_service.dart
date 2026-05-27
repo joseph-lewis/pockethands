@@ -47,6 +47,7 @@ class UserSettings {
   const UserSettings({
     this.globalSystemPrompt,
     this.defaultRalphRunnerProfile,
+    this.defaultSentinelReviewProfile,
   });
 
   /// Server patch §5.1 — user-defined prompt prefix prepended to every
@@ -59,6 +60,14 @@ class UserSettings {
   /// in the app as the "Default Ralph Wiggums Loop Model" tile (§7.6).
   /// Old settings documents without the field load as null.
   final String? defaultRalphRunnerProfile;
+
+  /// SENTINEL_MULTI_TENANT PRD §5.1/§7.1 — name of the user's `LlmProfile`
+  /// that Sentinel uses when reviewing their code. Null means "use the
+  /// user's active profile" (Sentinel falls back to the operator default
+  /// server-side, PRD §3.3). Surfaced in the app as the "Default Sentinel
+  /// Review Model" tile (§7.1). Old settings documents without the field
+  /// load as null.
+  final String? defaultSentinelReviewProfile;
 
   /// Parse the body of `GET /api/v1/settings`. The PRD describes the
   /// response as `GETSettingsModel` and §5.1 adds `global_system_prompt`
@@ -74,10 +83,15 @@ class UserSettings {
     if (raw is! Map) return const UserSettings();
     final prompt = raw['global_system_prompt'];
     final ralph = raw['default_ralph_runner_profile'];
+    final sentinel = raw['default_sentinel_review_profile'];
     return UserSettings(
       globalSystemPrompt: prompt is String ? prompt : null,
       defaultRalphRunnerProfile:
           ralph is String && ralph.trim().isNotEmpty ? ralph.trim() : null,
+      defaultSentinelReviewProfile: sentinel is String &&
+              sentinel.trim().isNotEmpty
+          ? sentinel.trim()
+          : null,
     );
   }
 }

@@ -279,10 +279,12 @@ final ralphRunnerProfileControllerProvider = StateNotifierProvider.autoDispose<
   return c;
 });
 
-/// What [_RalphProfilePicker] returns when the user taps a row.
-class _RalphPick {
-  const _RalphPick(this.name) : useActive = false;
-  const _RalphPick.active()
+/// What [_showLlmProfilePicker] returns when the user taps a row. Shared by
+/// the "Default Ralph Wiggums Loop Model" and "Default Sentinel Review Model"
+/// tiles — both converge on the same picker (SENTINEL_MULTI_TENANT §7.1).
+class _LlmProfilePick {
+  const _LlmProfilePick(this.name) : useActive = false;
+  const _LlmProfilePick.active()
       : name = null,
         useActive = true;
 
@@ -291,6 +293,67 @@ class _RalphPick {
 
   /// True for the "Use my active profile" row (sets the setting to null).
   final bool useActive;
+}
+
+/// Shared profile-picker bottom sheet. Both the Ralph-loop tile and the
+/// Sentinel-review tile open this (SENTINEL_MULTI_TENANT §7.1 — "both tiles
+/// converge on the same picker widget"). [keyPrefix] namespaces the row
+/// `ValueKey`s (e.g. `ralph-profile-pick-*` vs `sentinel-profile-pick-*`) so
+/// each tile's widget tests can target its own rows; [label]/[helperText]
+/// supply the per-tile header copy. Returns null if the sheet is dismissed.
+Future<_LlmProfilePick?> _showLlmProfilePicker(
+  BuildContext context, {
+  required List<LlmProfile> profiles,
+  required String? current,
+  required String label,
+  required String helperText,
+  required String keyPrefix,
+}) {
+  return showModalBottomSheet<_LlmProfilePick>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheetCtx) {
+      final text = Theme.of(sheetCtx).textTheme;
+      return SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const SizedBox(height: 8),
+            ListTile(
+              title: Text(label, style: text.titleMedium),
+              subtitle: Text(helperText),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              key: ValueKey('$keyPrefix-active'),
+              leading: Icon(
+                current == null
+                    ? Icons.check
+                    : Icons.radio_button_unchecked,
+              ),
+              title: const Text('Use my active profile'),
+              onTap: () =>
+                  Navigator.of(sheetCtx).pop(const _LlmProfilePick.active()),
+            ),
+            for (final p in profiles)
+              ListTile(
+                key: ValueKey('$keyPrefix-${p.name}'),
+                leading: Icon(
+                  current == p.name
+                      ? Icons.check
+                      : Icons.radio_button_unchecked,
+                ),
+                title: Text(p.name),
+                subtitle: p.model == null ? null : Text(p.model!),
+                onTap: () =>
+                    Navigator.of(sheetCtx).pop(_LlmProfilePick(p.name)),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 /// The "Default Ralph Wiggums Loop Model" tile (§7.6). The label string
@@ -327,49 +390,13 @@ class DefaultRalphRunnerProfileTile extends ConsumerWidget {
   Future<void> _pickRalphProfile(BuildContext context, WidgetRef ref) async {
     final profiles = ref.read(profilesListControllerProvider).profiles;
     final current = ref.read(ralphRunnerProfileControllerProvider).selectedProfile;
-    final pick = await showModalBottomSheet<_RalphPick>(
-      context: context,
-      isScrollControlled: true,
-      builder: (sheetCtx) {
-        final text = Theme.of(sheetCtx).textTheme;
-        return SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              const SizedBox(height: 8),
-              ListTile(
-                title: Text(label, style: text.titleMedium),
-                subtitle: const Text(helperText),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                key: const ValueKey('ralph-profile-pick-active'),
-                leading: Icon(
-                  current == null
-                      ? Icons.check
-                      : Icons.radio_button_unchecked,
-                ),
-                title: const Text('Use my active profile'),
-                onTap: () =>
-                    Navigator.of(sheetCtx).pop(const _RalphPick.active()),
-              ),
-              for (final p in profiles)
-                ListTile(
-                  key: ValueKey('ralph-profile-pick-${p.name}'),
-                  leading: Icon(
-                    current == p.name
-                        ? Icons.check
-                        : Icons.radio_button_unchecked,
-                  ),
-                  title: Text(p.name),
-                  subtitle: p.model == null ? null : Text(p.model!),
-                  onTap: () => Navigator.of(sheetCtx).pop(_RalphPick(p.name)),
-                ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        );
-      },
+    final pick = await _showLlmProfilePicker(
+      context,
+      profiles: profiles,
+      current: current,
+      label: label,
+      helperText: helperText,
+      keyPrefix: 'ralph-profile-pick',
     );
     if (pick == null || !context.mounted) return;
     final profileName = pick.useActive ? null : pick.name;
@@ -386,6 +413,214 @@ class DefaultRalphRunnerProfileTile extends ConsumerWidget {
               profileName == null
                   ? 'Ralph will use your active profile'
                   : 'Ralph will use $profileName',
+            ),
+          ),
+        );
+      case SaveSettingsUnauthorized():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Your session expired. Please sign in again.'),
+          ),
+        );
+      case SaveSettingsError(:final message):
+        messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+}
+
+// ─── "Default Sentinel Review Model" tile (SENTINEL_MULTI_TENANT §7.1) ──
+//
+// Sibling of the Ralph tile. Picks which `LlmProfile` Sentinel uses when it
+// reviews the signed-in user's code. Reads/writes the
+// `default_sentinel_review_profile` field via [SettingsService]. Null = "use
+// the user's active profile" — Sentinel falls back to the operator default
+// server-side (PRD §3.3). The tile is hidden behind the
+// `feature.sentinel_review_profile_picker` flag (PRD §9.1) until the
+// server-side sync + Sentinel core are verified.
+
+/// Feature flag for the "Default Sentinel Review Model" tile
+/// (`feature.sentinel_review_profile_picker`, PRD §9.1). Defaults to `false`
+/// (dark) so the tile stays hidden until everything is verified; flippable at
+/// runtime per §9.3 and overridable in widget tests. Override this provider
+/// (e.g. `featureSentinelReviewProfilePickerProvider.overrideWithValue(true)`)
+/// to surface the tile.
+final featureSentinelReviewProfilePickerProvider =
+    Provider<bool>((ref) => false);
+
+@immutable
+class SentinelReviewProfileState {
+  const SentinelReviewProfileState({
+    this.isLoading = false,
+    this.selectedProfile,
+    this.unauthorized = false,
+    this.lastError,
+  });
+
+  /// True while `GET /settings` is in flight.
+  final bool isLoading;
+
+  /// The user's chosen Sentinel-review profile name, or null = "use the
+  /// active profile" (§7.1).
+  final String? selectedProfile;
+
+  /// 401/403 observed on the last call.
+  final bool unauthorized;
+
+  /// Most recent error message (null after a successful read/write).
+  final String? lastError;
+
+  SentinelReviewProfileState copyWith({
+    bool? isLoading,
+    String? selectedProfile,
+    bool clearSelectedProfile = false,
+    bool? unauthorized,
+    String? lastError,
+    bool clearError = false,
+  }) {
+    return SentinelReviewProfileState(
+      isLoading: isLoading ?? this.isLoading,
+      selectedProfile: clearSelectedProfile
+          ? null
+          : (selectedProfile ?? this.selectedProfile),
+      unauthorized: unauthorized ?? this.unauthorized,
+      lastError: clearError ? null : (lastError ?? this.lastError),
+    );
+  }
+}
+
+class SentinelReviewProfileController
+    extends StateNotifier<SentinelReviewProfileState> {
+  SentinelReviewProfileController({required Ref ref})
+      : _ref = ref,
+        super(const SentinelReviewProfileState(isLoading: true));
+
+  final Ref _ref;
+
+  /// (Re)read `default_sentinel_review_profile` off `GET /settings`.
+  Future<void> refresh() async {
+    state = state.copyWith(isLoading: true, clearError: true);
+    final service = _ref.read(settingsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.getSettings(baseUrl: baseUrl);
+    if (!mounted) return;
+    switch (result) {
+      case GetSettingsOk(:final settings):
+        state = state.copyWith(
+          isLoading: false,
+          selectedProfile: settings.defaultSentinelReviewProfile,
+          clearSelectedProfile:
+              settings.defaultSentinelReviewProfile == null,
+          unauthorized: false,
+        );
+      case GetSettingsUnauthorized():
+        state = state.copyWith(
+          isLoading: false,
+          unauthorized: true,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case GetSettingsError(:final message):
+        state = state.copyWith(isLoading: false, lastError: message);
+    }
+  }
+
+  /// Persist the picked profile (null = "use the active profile", §7.1).
+  /// Returns the typed result so the tile can drive its SnackBar.
+  Future<SaveSettingsResult> pick(String? profileName) async {
+    final service = _ref.read(settingsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.updateField(
+      'default_sentinel_review_profile',
+      profileName,
+      baseUrl: baseUrl,
+    );
+    if (!mounted) return result;
+    switch (result) {
+      case SaveSettingsOk():
+        // Optimistic local update — the server merged the single field.
+        state = state.copyWith(
+          selectedProfile: profileName,
+          clearSelectedProfile: profileName == null,
+          unauthorized: false,
+          clearError: true,
+        );
+      case SaveSettingsUnauthorized():
+        state = state.copyWith(unauthorized: true);
+      case SaveSettingsError(:final message):
+        state = state.copyWith(lastError: message);
+    }
+    return result;
+  }
+}
+
+final sentinelReviewProfileControllerProvider = StateNotifierProvider
+    .autoDispose<SentinelReviewProfileController, SentinelReviewProfileState>(
+        (ref) {
+  final c = SentinelReviewProfileController(ref: ref);
+  // ignore: discarded_futures
+  c.refresh();
+  return c;
+});
+
+/// The "Default Sentinel Review Model" tile (§7.1). The label string is
+/// exact — the user named the feature and case + wording matter.
+class DefaultSentinelReviewProfileTile extends ConsumerWidget {
+  const DefaultSentinelReviewProfileTile({super.key});
+
+  /// The exact, user-specified label (SENTINEL_MULTI_TENANT §2.1, §7.1).
+  static const String label = 'Default Sentinel Review Model';
+
+  /// Helper text shown under the picker header (PRD §7.1).
+  static const String helperText =
+      'Sentinel will use this model when reviewing your code. '
+      'Defaults to your active profile.';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(sentinelReviewProfileControllerProvider);
+    final selected = state.selectedProfile;
+    return ListTile(
+      key: const ValueKey('default_sentinel_review_profile_tile'),
+      leading: const Icon(Icons.policy_outlined),
+      title: const Text(label),
+      subtitle: Text(
+        selected == null
+            ? 'Not configured — Sentinel will fall back to the operator '
+                'default.'
+            : 'Currently: $selected',
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _pickSentinelProfile(context, ref),
+    );
+  }
+
+  Future<void> _pickSentinelProfile(
+      BuildContext context, WidgetRef ref) async {
+    final profiles = ref.read(profilesListControllerProvider).profiles;
+    final current =
+        ref.read(sentinelReviewProfileControllerProvider).selectedProfile;
+    final pick = await _showLlmProfilePicker(
+      context,
+      profiles: profiles,
+      current: current,
+      label: label,
+      helperText: helperText,
+      keyPrefix: 'sentinel-profile-pick',
+    );
+    if (pick == null || !context.mounted) return;
+    final profileName = pick.useActive ? null : pick.name;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final r = await ref
+        .read(sentinelReviewProfileControllerProvider.notifier)
+        .pick(profileName);
+    if (!context.mounted) return;
+    switch (r) {
+      case SaveSettingsOk():
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              profileName == null
+                  ? 'Sentinel will use your active profile'
+                  : 'Sentinel will review with $profileName',
             ),
           ),
         );
@@ -451,6 +686,14 @@ class LlmProfilesScreen extends ConsumerWidget {
           // profile list, visible in every state (loading/empty/list).
           const DefaultRalphRunnerProfileTile(),
           const Divider(height: 1),
+          // SENTINEL_MULTI_TENANT §7.1 — the Sentinel review-model picker
+          // sits directly below the Ralph tile (sibling tile, shared
+          // picker). Hidden behind the feature.sentinel_review_profile_picker
+          // flag (PRD §9.1) until the server-side sync is verified.
+          if (ref.watch(featureSentinelReviewProfilePickerProvider)) ...[
+            const DefaultSentinelReviewProfileTile(),
+            const Divider(height: 1),
+          ],
           Expanded(
             child: RefreshIndicator(
               onRefresh: notifier.refresh,
