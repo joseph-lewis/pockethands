@@ -49,6 +49,7 @@ import 'features/settings/mcp_community/screens/submit_new_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
 import 'features/settings/rules/rules_project_screen.dart';
 import 'features/settings/server/server_settings_screen.dart';
+import 'features/settings/settings_hub/settings_hub_screen.dart';
 import 'features/settings/system_prompt/system_prompt_screen.dart';
 import 'features/settings/theme/theme_controller.dart';
 import 'features/share_intake/share_intake_screen.dart';
@@ -298,6 +299,18 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: LinkedProvidersScreen.routePath,
         name: LinkedProvidersScreen.routeName,
         builder: (context, state) => const LinkedProvidersScreen(),
+      ),
+      GoRoute(
+        // Phase 0 of POCKETHANDS_NAV_OVERHAUL.md — placeholder Settings
+        // hub. The Home AppBar's gear icon pushes here so the four
+        // previously-inline settings entries (LLM Profiles, Agent
+        // Config Sync, Knowledge Health, MCP Catalog) can be removed
+        // from the cramped AppBar without losing reachability. Ralph
+        // replaces the screen body with the real hub in this PRD's
+        // Phase 1–3 work.
+        path: SettingsHubScreen.routePath,
+        name: SettingsHubScreen.routeName,
+        builder: (context, state) => const SettingsHubScreen(),
       ),
       GoRoute(
         // T-AP-D3 (PRD §7) — wires the AgentConfigSyncScreen route so

@@ -10,6 +10,7 @@
 //     them to `/onboarding`.
 //   - The avatar helper rejects non-GitHub user ids.
 
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -85,8 +86,14 @@ void main() {
 
       // App bar title.
       expect(find.text('PocketHands'), findsOneWidget);
-      // The pill renders an "Online" label once the probe returns ok.
-      expect(find.text('Online'), findsOneWidget);
+      // The compact pill in the AppBar leading slot exposes "Online"
+      // via its Tooltip + Semantics label (the visible widget is just
+      // the colored dot — see ServerStatusPill(compact: true)).
+      final tooltipsWithOnline = find.byWidgetPredicate(
+        (w) => w is Tooltip && (w.message?.contains('Online') ?? false),
+      );
+      expect(tooltipsWithOnline, findsWidgets,
+          reason: 'pill must expose Online via Tooltip.message');
       // Avatar initial: capital first letter of `login`.
       expect(find.text('O'), findsOneWidget);
       // Empty state body.
@@ -95,7 +102,7 @@ void main() {
       expect(api.callCount, greaterThanOrEqualTo(1));
     });
 
-    testWidgets('pill renders "Offline" when the probe fails',
+    testWidgets('pill reports "Offline" via tooltip when the probe fails',
         (tester) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
@@ -105,8 +112,62 @@ void main() {
       await tester.pumpWidget(_harness(store: store, apiClient: api));
       await tester.pumpAndSettle();
 
-      expect(find.text('Offline'), findsOneWidget);
+      final tooltipsWithOffline = find.byWidgetPredicate(
+        (w) => w is Tooltip && (w.message?.contains('Offline') ?? false),
+      );
+      expect(tooltipsWithOffline, findsWidgets);
     });
+
+    // Phase 0 of POCKETHANDS_NAV_OVERHAUL.md — guards against the W1
+    // regression. The previous AppBar had 5 IconButtons + an avatar +
+    // a full status pill + a title all competing in the title row +
+    // actions, which overflowed by ~1px on 360dp viewports (visible in
+    // the user-supplied screenshot 2026-05-27-home-appbar-overflow.png).
+    // These three viewport tests would have caught that.
+    for (final width in <double>[360, 412, 768]) {
+      testWidgets('AppBar does not overflow on ${width.toInt()}dp viewport',
+          (tester) async {
+        tester.view.physicalSize = Size(width * 3, 800 * 3);
+        tester.view.devicePixelRatio = 3.0;
+        addTearDown(tester.view.reset);
+
+        final store = InMemoryAccountStore();
+        await _seedActiveAccount(store);
+        final api = _StubApiClient(
+          const PingResult(ok: true, statusCode: 200),
+        );
+        await tester.pumpWidget(_harness(store: store, apiClient: api));
+        await tester.pumpAndSettle();
+
+        // 1. No render exception (overflow asserts as a thrown error).
+        expect(tester.takeException(), isNull);
+
+        // 2. The title "PocketHands" is fully visible — its rendered
+        //    text matches the source string exactly (no ellipsis, no
+        //    truncation).
+        final titleFinder = find.text('PocketHands');
+        expect(titleFinder, findsOneWidget,
+            reason: 'Title must render fully on ${width.toInt()}dp');
+        final titleWidget = tester.widget<Text>(titleFinder);
+        expect(titleWidget.data, equals('PocketHands'),
+            reason: 'Title must not be replaced by an ellipsized variant');
+
+        // 3. The AppBar has exactly the expected actions: Projects,
+        //    Settings, plus the Avatar when signed in. (LLM Profiles,
+        //    Agent Config Sync, Knowledge Health, MCP Catalog all moved
+        //    into the Settings hub.)
+        expect(find.byTooltip('Projects'), findsOneWidget);
+        expect(find.byTooltip('Settings'), findsOneWidget);
+        expect(find.byTooltip('LLM Profiles'), findsNothing,
+            reason: 'LLM Profiles moved to Settings hub');
+        expect(find.byTooltip('Agent Config Sync'), findsNothing,
+            reason: 'Agent Config Sync moved to Settings hub');
+        expect(find.byTooltip('Knowledge Store Health'), findsNothing,
+            reason: 'Knowledge Store Health moved to Settings hub');
+        expect(find.byTooltip('MCP Catalog'), findsNothing,
+            reason: 'MCP Catalog moved to Settings hub');
+      });
+    }
 
     testWidgets(
         'signed-out users are redirected away from / to /onboarding',

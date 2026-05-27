@@ -33,10 +33,7 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/server/server_config.dart';
 import '../onboarding/first_sign_in_banner.dart';
 import '../projects/project_list_screen.dart';
-import '../settings/agent_config_sync/agent_config_sync_screen.dart';
-import '../settings/knowledge_health/knowledge_health_screen.dart';
-import '../settings/llm_profiles/llm_profiles_screen.dart';
-import '../settings/mcp_catalog/mcp_catalog_screen.dart';
+import '../settings/settings_hub/settings_hub_screen.dart';
 
 /// How often the status pill re-probes the server while the home
 /// screen is foregrounded. Lightweight (a single GET) — kept long
@@ -134,73 +131,43 @@ class HomeScreen extends ConsumerWidget {
     final account = auth.valueOrNull;
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 0,
-        title: Row(
-          children: [
-            const SizedBox(width: 16),
-            const ServerStatusPill(),
-            const SizedBox(width: 12),
-            // Wrap the title so it yields width to the pill + actions on a
-            // tight app bar (RenderFlex "OVERFLOWED BY 1" on the
-            // Medium_Phone_API_34 viewport — E2E QA finding W1). Flexible
-            // lets the Text shrink and ellipsize instead of overflowing.
-            Flexible(
-              child: Text(
-                'PocketHands',
-                style: Theme.of(context).textTheme.titleLarge,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
+        // Phase 0 of POCKETHANDS_NAV_OVERHAUL.md — reduced the AppBar to
+        // a max of 4 items so the title is no longer crushed into an
+        // ellipsis on 360dp viewports (QA finding W1 was technically
+        // "fixed" by adding Flexible+ellipsis, but the visible result
+        // was still "Pock…ands" with a debug overflow stripe painted
+        // across it because the actions row was still too wide).
+        //
+        // New layout:
+        //   leading: compact status pill (just the colored dot, ~24dp)
+        //   title: "PocketHands" — never ellipsized
+        //   actions: [Projects, Settings, Avatar]  (max 4 incl. account)
+        //
+        // The four removed icons (LLM Profiles, Agent Config Sync,
+        // Knowledge Store Health, MCP Catalog) now live one tap deeper
+        // behind the gear icon in `/settings` (SettingsHubScreen). Ralph
+        // builds the proper grouped Settings hub on top of that
+        // placeholder in this PRD's Phase 1–3.
+        leading: const Padding(
+          padding: EdgeInsets.only(left: 12),
+          child: Center(child: ServerStatusPill(compact: true)),
         ),
+        leadingWidth: 48,
+        title: const Text('PocketHands'),
         actions: [
-          // Minimal entry point into ProjectListScreen — the full
-          // "Pick a project" FAB / drawer surface described in
-          // PRD §7.1 lands in a later tracker task. Until then this
-          // icon keeps the new screen reachable from the home.
           IconButton(
             tooltip: 'Projects',
             icon: const Icon(Icons.folder_outlined),
-            onPressed: () => context.goNamed(ProjectListScreen.routeName),
+            onPressed: () => context.pushNamed(ProjectListScreen.routeName),
           ),
           IconButton(
-            tooltip: 'LLM Profiles',
-            icon: const Icon(Icons.tune),
-            onPressed: () => context.goNamed(LlmProfilesScreen.routeName),
-          ),
-          // T-AP-D3 (PRD §7) — Agent Config Sync entry. Until a full
-          // Settings drawer/sidebar lands, the screen is reached via
-          // a sibling icon in the app bar (same pattern as LLM
-          // Profiles above). The icon + tooltip mirror the PRD's
-          // ListTile spec (Icons.sync + "Agent Config Sync").
-          IconButton(
-            tooltip: 'Agent Config Sync',
-            icon: const Icon(Icons.sync),
-            onPressed: () => context.goNamed(AgentConfigSyncScreen.routeName),
-          ),
-          // T-AP-G8 (PRD §10) — Knowledge Store Health tile in
-          // Settings. Placed between Agent Config Sync and MCP Catalog
-          // per the PRD's "between MCP Catalog and Agent Config Sync"
-          // placement; same app-bar IconButton pattern as its siblings
-          // until a full Settings drawer lands.
-          IconButton(
-            tooltip: 'Knowledge Store Health',
-            icon: const Icon(Icons.health_and_safety_outlined),
-            onPressed: () =>
-                context.goNamed(KnowledgeHealthScreen.routeName),
-          ),
-          // T-AP-G5 (PRD §10) — server-managed MCP catalog. Sibling
-          // of the per-user "MCP Servers" entry; until the Settings
-          // drawer lands the screen is reached via an app-bar icon
-          // (same pattern as Agent Config Sync above).
-          IconButton(
-            tooltip: 'MCP Catalog',
-            icon: const Icon(Icons.inventory_2_outlined),
-            onPressed: () => context.goNamed(McpCatalogScreen.routeName),
+            tooltip: 'Settings',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () => context.pushNamed(SettingsHubScreen.routeName),
           ),
           if (account != null)
             Padding(
-              padding: const EdgeInsets.only(right: 12),
+              padding: const EdgeInsets.only(right: 12, left: 4),
               child: ActiveAccountAvatar(account: account),
             ),
         ],
@@ -220,7 +187,13 @@ class HomeScreen extends ConsumerWidget {
 }
 
 class ServerStatusPill extends ConsumerWidget {
-  const ServerStatusPill({super.key});
+  const ServerStatusPill({super.key, this.compact = false});
+
+  /// When true, render a dot-only ~20×20 variant (the "Online" label
+  /// stays in the Tooltip + Semantics for accessibility). Used in the
+  /// Home AppBar's title row where horizontal space is at a premium —
+  /// see Phase 0 of POCKETHANDS_NAV_OVERHAUL.md.
+  final bool compact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -231,11 +204,38 @@ class ServerStatusPill extends ConsumerWidget {
     final (Color dotColor, String label, Color labelColor) =
         _pillVisuals(state.status, Theme.of(context).colorScheme);
 
+    final tooltip = state.message != null ? '$label — ${state.message}' : label;
+    final semanticsLabel = 'Server status: $label ($host)';
+
+    if (compact) {
+      return Semantics(
+        label: semanticsLabel,
+        button: false,
+        child: Tooltip(
+          message: tooltip,
+          child: SizedBox(
+            width: 24,
+            height: 24,
+            child: Center(
+              child: Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  color: dotColor,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Semantics(
-      label: 'Server status: $label ($host)',
+      label: semanticsLabel,
       button: false,
       child: Tooltip(
-        message: state.message != null ? '$label — ${state.message}' : label,
+        message: tooltip,
         child: Container(
           padding:
               const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
