@@ -7,7 +7,72 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] FIRST_TASK: Fill this in. The PRD had no checkboxes — edit .ralph/tracker.md and add real, independently-verifiable tasks before running the loop.
+
+### Phase 1 — Catalog UI privacy
+- [ ] T-MP-1 — Rewrite `pockethands/mcp-catalog/dbmcp.yml` `description:` to `"SQL Server bridge — connect your own SQL Server databases."`; remove MVR/Hub2One/MVRAssist references.
+- [ ] T-MP-2 — Audit every other catalog YAML + `builds/**/Dockerfile` for `alerc8|MVR|Hub2One|MVRAssist|joseph-lewis|BIGSMS`; replace with generic equivalents.
+- [ ] T-MP-3 — Add regression test `tests/mcp_catalog/test_no_private_names.py` that fails if any catalog YAML `description:` contains a deny-list substring.
+- [ ] T-MP-4 — Add `_strip_admin_fields(entry, *, is_admin)` + pure `_status_label(raw_status, disabled)` to `.pockethands-patches/.../mcp_catalog/router.py`; unit-test the docker-string cases.
+- [ ] T-MP-5 — Wire `_strip_admin_fields` into `GET /api/v1/admin/mcp-catalog`; detect admin via `OPENHANDS_ADMIN_LOGINS`; regression test non-admin sees `status_label`.
+- [ ] T-MP-6 — Add `String? statusLabel` to `McpCatalogEntry` (`mcp_catalog_service.dart`); parser prefers server `status_label`, derives client-side as back-compat fallback.
+- [ ] T-MP-7 — Update `_EntryTile` (`mcp_catalog_screen.dart`): drop port from subtitle, replace raw status with `statusLabel` Material 3 Chip, drop last-health line; keep name + description.
+- [ ] T-MP-8 — Widget test `test/mcp_catalog_screen_privacy_test.dart`: stub entry `status='Up 4 hours (healthy)'`, `port=8901`; assert row shows `Active`, not `Up 4 hours` or `8901`.
+- [ ] T-MP-9 — UX audit (NAV_OVERHAUL §3.UX) on `mcp_catalog_screen.dart` + `mcp_catalog_entry_detail_screen.dart`; fix cheap items inline, file expensive ones to `docs/follow_ups.md`.
+
+### Phase 1.5 — Catalog YAML isolation hardening
+- [ ] T-MP-9a — Run `pytest tests/mcp_catalog/test_catalog_files.py`; confirm all 6 YAMLs validate clean under cat-C; if validator is over-strict about old cat-A shape, fix the validator.
+- [ ] T-MP-9b — Document the `isolation:` block in `pockethands/mcp-catalog/SCHEMA.md` (4 categories, `per_user_resource.type` enum, `port_allocation`, `cleanup_on_optout.strategy`, cat-C-by-default policy).
+- [ ] T-MP-9c — Mark `per_user_category_a_actions.py` + `per_user_category_b_actions.py` deprecated (top-of-file docstring); add `@pytest.mark.deprecated` to their tests, keep them passing.
+- [ ] T-MP-9d — Rewrite `tests/mcp_catalog/test_marionette_capacity.py` to assert NO software cap (field removed) instead of `max_concurrent_users: 3`; document Windows-host-RAM bound.
+- [ ] T-MP-9e — Add regression test `tests/mcp_catalog/test_all_mcps_are_category_c.py` asserting `isolation.category == 'C'` for all 6 YAMLs.
+
+### Phase 2 — Submit New MCP form
+- [ ] T-MP-10 — Replace `submit_new_screen.dart` body with a real `Form` (name/desc/image/port/category fields) backed by `CommunityMcpFormData`; StatefulWidget state mgmt.
+- [ ] T-MP-11 — Add per-field validators: name regex `^[a-z][a-z0-9-]{1,30}$`, desc ≤200 chars, image regex OR `built-locally`, port int 1024–65535, category A/B/C/D dropdown with help text.
+- [ ] T-MP-12 — Live YAML preview: run `YamlFormBuilder.build(_formData)` on change and re-render the `YamlPreview` widget below the form.
+- [ ] T-MP-13 — Add Submit button (SafeArea-wrapped), disabled while invalid/in-flight; on press call `mcpCommunityServiceProvider.create(...)`.
+- [ ] T-MP-14 — Error handling for 401/403/409/422/429/5xx per the service contract (SnackBars + inline name error on 409).
+- [ ] T-MP-15 — On 201 success: clear form, show SnackBar with "View" action that `pushNamed(MySubmissionsScreen.routeName)`.
+- [ ] T-MP-16 — Add "+ Request a new MCP" FAB to `MySubmissionsScreen` that `pushNamed(SubmitNewScreen.routeName)` (de-orphans the route, resolves W-class finding).
+- [ ] T-MP-17 — Widget tests `test/mcp_submit_new_form_test.dart` (validation, create() once, 409 inline, 201 clears) + `test/mcp_submit_new_reachability_test.dart` (FAB pushes, canPop).
+- [ ] T-MP-18 — UX audit (§3.UX) on `submit_new_screen.dart` + `my_submissions_screen.dart` + `mcp_community_screen.dart`.
+
+### Phase 3 — Marionette deploy
+- [ ] T-MP-19 — Run `pytest tests/mcp_catalog/test_catalog_files.py -k marionette`; confirm `marionette.yml` validates clean (fix YAML, not schema, if needed).
+- [ ] T-MP-20 — Verify `pockethands/mcp-catalog/builds/marionette/Dockerfile` builds (dry-run only on Mac); note pub.dev/lock drift in `docs/follow_ups.md` without bumping versions.
+- [ ] T-MP-21 — Write `docs/MARIONETTE_DEPLOY_RUNBOOK.md` (≤80 lines, 7 sections: deploy overview, Windows prereqs, AVD template build, bridge-as-service, WSL env, smoke test, opt-in flow).
+- [ ] T-MP-22 — Optional WSL Marionette build smoke (only if no password prompt); capture log to `docs/test-reports/2026-05-27-marionette-build-log.txt`; else skip + FOLLOW-UP.
+- [ ] T-MP-23 — Verify Flutter catalog screen renders Marionette as an opt-in-able row (screenshot if emulator available, else screenshot-DEFERRED).
+- [ ] T-MP-24 — UX audit (§3.UX) on the Marionette catalog row.
+
+### Phase 4 — Per-user reconciler wiring
+- [ ] T-MP-25 — Create `.pockethands-patches/.../mcp_catalog/background_reconciler.py` exporting `async reconciler_tick(...)` (drain queue → build_desired_state → apply actions → ReconcilerTickReport, wrapped in try/except); unit-test happy path.
+- [ ] T-MP-26 — Add `start_background_reconciler(app)` (startup hook spawns `while True: tick; sleep(60)`) + `stop_background_reconciler(app)` (shutdown cancels task).
+- [ ] T-MP-27 — Wire `start_background_reconciler(app)` into `.pockethands-patches/.../app_server/app.py` behind env kill-switch `OH_PER_USER_RECONCILER_ENABLED` (default `0`).
+- [ ] T-MP-28 — pytest-asyncio test: reconciler ticks 3× in <1s with empty queue + empty settings dir, no error.
+- [ ] T-MP-29 — Extend `per_user_category_c_actions.py` to handle sentinel/obsidian/mempalace/dbmcp (`_create_*`/`_remove_*` helpers: port alloc, host paths, `docker run -d`, env, cleanup-on-optout).
+- [ ] T-MP-30 — Add `HttpWindowsBridgeCaller` implementing `WindowsBridgeCaller` (clone/delete/start/snapshot AVD; reads `WINDOWS_BRIDGE_URL`/`WINDOWS_BRIDGE_TOKEN`).
+- [x] T-MP-31 — N/A under cat-C (Sentinel is now per-user-container; HttpSentinelCaller cat-A wiring removed per PRD).
+- [ ] T-MP-32 — Tests: WindowsBridge caller via httpx_mock/respx; per-MCP cat-C action tests extend the `DockerRunner` stub pattern for sentinel/obsidian/mempalace/dbmcp.
+- [ ] T-MP-33 — Integration test `test_background_reconciler_two_users.py`: 2-user opt-in (A: mempalace+sentinel, B: obsidian+playwright); assert per-user containers + volumes present + idempotent.
+- [ ] T-MP-34 — Integration test for opt-OUT: user B un-opts Obsidian (archive_then_delete) + Playwright (hard_delete_immediate); assert removal.
+- [ ] T-MP-35 — Integration test asserting cat-C action module is invoked for ALL 6 MCPs and each per-MCP helper is exercised at least once.
+- [ ] T-MP-36 — Audit `apply_category_b_actions._container_name` `_`-separator fix is in production; add regression test.
+- [ ] T-MP-37 — Audit per-user secrets path perms: `${secrets_root}/${user_safe_id}/dbmcp/${project_safe_id}.env` is 0600, dir is 0700; add a test asserting perms after create.
+- [ ] T-MP-38 — Add admin-only `GET /api/v1/admin/reconciler/status` returning last 10 tick reports (in-memory ring buffer).
+- [ ] T-MP-39 — Add metrics: `per_user_resources_provisioned_total{category}`, `reconciler_tick_errors_total`, `reconciler_tick_duration_seconds` (Prometheus if present, else structured JSON).
+
+### Phase 5 — UX audit + release notes
+- [ ] T-MP-40 — Apply NAV_OVERHAUL §3.UX checklist to every Phase 1–3 screen not audited inline; save notes to `docs/test-reports/2026-05-27-mcp-privacy-ui-audit.md`.
+- [ ] T-MP-41 — Append `## 2026-05-27 — MCP privacy + isolation + Marionette` section to `docs/CHANGELOG.md`.
+- [ ] T-MP-42 — Final pass on `docs/follow_ups.md`: every deferred/expensive item from this PRD has a triaged `[high]`/`[medium]`/`[low]` row.
+- [ ] T-MP-43 — Smoke summary doc `docs/test-reports/2026-05-27-mcp-privacy-smoke.md` (≤120 lines) — PASS/FAIL/DEFERRED per smoke test.
+
+### Phase 6 — Smoke tests (cheap, in-loop only)
+- [ ] T-MP-44 — Catalog row smoke: curl `GET /api/v1/admin/mcp-catalog` as non-admin + admin JWT; assert non-admin strips port/image/errors/last_health + uses `status_label`; capture in smoke summary.
+- [ ] T-MP-45 — Submit-New smoke: curl POST a valid submission to `/api/users/me/mcp-community/submissions`; confirm 201 + retrievable via GET.
+- [ ] T-MP-46 — Reconciler smoke: with `OH_PER_USER_RECONCILER_ENABLED=1`, run one `await reconciler_tick(...)` over a synthetic 2-user fixture (DockerRunner stub); assert state transitions; flag OFF → zero ticks.
+- [ ] T-MP-47 — STOP gate: mark all further work `[DEFERRED — Joseph runs E2E]`; write `docs/test-reports/2026-05-27-mcp-privacy-joseph-e2e-script.md` checklist.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
