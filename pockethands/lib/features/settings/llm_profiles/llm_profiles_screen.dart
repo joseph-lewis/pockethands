@@ -519,7 +519,11 @@ class _LlmProfileEditScreenState
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   final _modelCtrl = TextEditingController();
-  final _baseUrlCtrl = TextEditingController(text: kDefaultProfileBaseUrl);
+  // Per user direction (2026-05-27): do NOT pre-fill the Base URL. Many
+  // OpenAI-compatible providers have very different endpoints — baking
+  // one in nudged users toward AI2 and surprised the rest. The Base URL
+  // is still REQUIRED, just no longer hard-coded.
+  final _baseUrlCtrl = TextEditingController();
   final _apiKeyCtrl = TextEditingController();
 
   bool _saving = false;
@@ -564,7 +568,11 @@ class _LlmProfileEditScreenState
       case GetProfileOk(:final profile):
         setState(() {
           _modelCtrl.text = profile.model ?? '';
-          _baseUrlCtrl.text = profile.baseUrl ?? kDefaultProfileBaseUrl;
+          // No longer fall back to kDefaultProfileBaseUrl — if the
+          // server returns a null/empty base URL we surface that
+          // faithfully so the user can fill it in. Hard-coding AI2
+          // here would silently overwrite the user's intent on save.
+          _baseUrlCtrl.text = profile.baseUrl ?? '';
           _apiKeyAlreadySet = profile.apiKeySet;
           _loading = false;
         });
@@ -591,17 +599,32 @@ class _LlmProfileEditScreenState
     final service = ref.read(profilesServiceProvider);
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
     final typedKey = _apiKeyCtrl.text;
+
+    // Per user direction (2026-05-27): Name is optional. When blank in
+    // create mode, auto-generate one from the model id so the user
+    // doesn't have to think of a label. The server's URL path requires
+    // a non-empty name, so this is a UX shortcut, not a server change.
+    // In edit mode the existing widget.name is used (field is read-only).
+    final typedName = _nameCtrl.text.trim();
+    final effectiveName = _isEdit
+        ? widget.name!
+        : (typedName.isNotEmpty
+            ? typedName
+            : _autoGenerateNameFromModel(_modelCtrl.text));
+
     final r = await service.saveProfile(
       baseUrl: baseUrl,
-      name: _nameCtrl.text,
+      name: effectiveName,
       model: _modelCtrl.text,
       profileBaseUrl: _baseUrlCtrl.text,
-      // PRD §4.1: "Omit `api_key` to preserve existing." In edit
-      // mode we pass null when the user leaves the field blank so
-      // the existing key sticks. In create mode we always include
-      // the typed value (even if empty) so the API key state is
-      // explicit.
-      apiKey: _isEdit && typedKey.isEmpty ? null : typedKey,
+      // PRD §4.1: "Omit `api_key` to preserve existing."
+      //   - Edit mode  + blank key  → null  (keep existing).
+      //   - Edit mode  + typed key  → send  (overwrite).
+      //   - Create mode + blank key → null  (don't store anything —
+      //     not every OpenAI-compatible endpoint needs a key; per
+      //     user direction 2026-05-27).
+      //   - Create mode + typed key → send.
+      apiKey: typedKey.isEmpty ? null : typedKey,
     );
     if (!mounted) return;
     setState(() => _saving = false);
@@ -613,8 +636,8 @@ class _LlmProfileEditScreenState
           SnackBar(
             content: Text(
               _isEdit
-                  ? 'Updated ${_nameCtrl.text.trim()}'
-                  : 'Created ${_nameCtrl.text.trim()}',
+                  ? 'Updated $effectiveName'
+                  : 'Created $effectiveName',
             ),
           ),
         );
@@ -625,6 +648,32 @@ class _LlmProfileEditScreenState
       case SaveProfileError(:final message):
         setState(() => _saveError = message);
     }
+  }
+
+  /// Best-effort name derivation when the user leaves the Name field
+  /// blank in create mode. Examples:
+  ///   - `openai/cp/claude-opus-4-7`     → `claude-opus-4-7`
+  ///   - `anthropic/claude-3-5-sonnet`   → `claude-3-5-sonnet`
+  ///   - `gpt-4o`                        → `gpt-4o`
+  ///   - `gemini/gemini-2.5-pro`         → `gemini-2.5-pro`
+  ///   - bare/empty                      → `profile` (server will
+  ///     accept it and the user can rename via the existing flow).
+  ///
+  /// We deliberately keep this simple — slashes get stripped, the last
+  /// segment wins, leading/trailing whitespace is trimmed. Collisions
+  /// with an existing profile are NOT auto-resolved here; the server
+  /// upserts on the same path so the user effectively overwrites. If
+  /// that becomes painful we can wire a list pre-flight, but the user
+  /// explicitly asked for "not mandatory" — overwrite is their problem
+  /// to manage via the edit screen.
+  static String _autoGenerateNameFromModel(String model) {
+    final t = model.trim();
+    if (t.isEmpty) return 'profile';
+    final last = t.split('/').last.trim();
+    if (last.isEmpty) return 'profile';
+    // Keep it filesystem-safe — same rule the Name validator enforces
+    // for the manual path.
+    return last.replaceAll(RegExp(r'[\\/]'), '-');
   }
 
   @override
@@ -650,16 +699,20 @@ class _LlmProfileEditScreenState
                           controller: _nameCtrl,
                           enabled: !_isEdit,
                           decoration: const InputDecoration(
-                            labelText: 'Name',
+                            labelText: 'Name (optional)',
                             helperText:
-                                'Short label (e.g. "opus", "haiku-work")',
+                                'Short label (e.g. "opus", "haiku-work"). '
+                                'Leave blank to auto-derive from the model.',
                             border: OutlineInputBorder(),
                           ),
                           validator: (v) {
                             final t = v?.trim() ?? '';
-                            if (t.isEmpty) return 'Name is required';
-                            // PRD §4.1: name travels in the URL
-                            // path. Keep it filesystem-safe.
+                            // Name is optional per user direction
+                            // 2026-05-27 — _save() will auto-generate
+                            // one from the model id when blank. We
+                            // still reject slashes because the name
+                            // travels in the URL path (PRD §4.1).
+                            if (t.isEmpty) return null;
                             if (RegExp(r'[\\/]').hasMatch(t)) {
                               return 'Name cannot contain slashes';
                             }
@@ -688,8 +741,13 @@ class _LlmProfileEditScreenState
                           controller: _baseUrlCtrl,
                           decoration: const InputDecoration(
                             labelText: 'Base URL',
+                            // Per user direction 2026-05-27: the field
+                            // starts empty (no AI2 default). Helper
+                            // text gives an example shape so the user
+                            // knows what we want.
                             helperText:
-                                'OpenAI-compatible endpoint. Defaults to AI2.',
+                                'OpenAI-compatible endpoint, e.g. '
+                                'https://api.openai.com/v1',
                             border: OutlineInputBorder(),
                           ),
                           validator: (v) {
@@ -712,18 +770,20 @@ class _LlmProfileEditScreenState
                           controller: _apiKeyCtrl,
                           obscureText: true,
                           decoration: InputDecoration(
-                            labelText: 'API Key',
+                            labelText: 'API Key (optional)',
                             helperText: _isEdit && _apiKeyAlreadySet
                                 ? 'A key is already saved. Leave blank to keep it.'
-                                : 'Stored server-side, never echoed back.',
+                                : 'Stored server-side, never echoed back. '
+                                    'Not all OpenAI-compatible endpoints '
+                                    'require one — leave blank if yours '
+                                    'doesn\'t.',
                             border: const OutlineInputBorder(),
                           ),
-                          validator: (v) {
-                            if (_isEdit) return null; // optional in edit
-                            final t = v ?? '';
-                            if (t.isEmpty) return 'API key is required';
-                            return null;
-                          },
+                          // API key is optional per user direction
+                          // 2026-05-27 — many self-hosted /
+                          // OpenAI-compatible endpoints (Ollama, LM
+                          // Studio, AI2 internal) don't require one.
+                          validator: (_) => null,
                         ),
                         const SizedBox(height: 24),
                         if (_saveError != null)

@@ -490,8 +490,11 @@ void main() {
 
   group('LlmProfilesScreen — create flow', () {
     testWidgets(
-        'FAB opens the create form with the AI2 base URL pre-filled',
+        'FAB opens the create form with EMPTY Base URL (no AI2 hard-code)',
         (tester) async {
+      // Per user direction 2026-05-27: the Base URL field must NOT
+      // start pre-populated. Hard-coding AI2 nudged users toward our
+      // server and surprised everyone else.
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
@@ -507,14 +510,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('New profile'), findsOneWidget);
-      // The default base URL is pre-filled per PRD §7.7.
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('llm-profile-edit-base-url')),
-          matching: find.text(kDefaultProfileBaseUrl),
-        ),
-        findsOneWidget,
+      // The Base URL field starts EMPTY — no default, no AI2.
+      final baseUrlField = tester.widget<TextFormField>(
+        find.byKey(const ValueKey('llm-profile-edit-base-url')),
       );
+      expect(
+        baseUrlField.controller!.text,
+        isEmpty,
+        reason: 'Base URL must start empty — no AI2 hard-code.',
+      );
+      // And the previous hard-coded default URL is NOT in the rendered tree.
+      expect(find.text(kDefaultProfileBaseUrl), findsNothing);
     });
 
     testWidgets('typing + tapping Save POSTs the PRD body and pops',
@@ -546,7 +552,11 @@ void main() {
           find.byKey(const ValueKey('llm-profile-edit-name')), 'newone');
       await tester.enterText(
           find.byKey(const ValueKey('llm-profile-edit-model')), 'm');
-      // Base URL keeps its default.
+      // Base URL is now mandatory but no longer hard-coded; type one
+      // in explicitly per the new validation rules.
+      await tester.enterText(
+          find.byKey(const ValueKey('llm-profile-edit-base-url')),
+          'https://api.example.com/v1');
       await tester.enterText(
           find.byKey(const ValueKey('llm-profile-edit-api-key')),
           'sk-secret');
@@ -568,8 +578,15 @@ void main() {
           findsOneWidget);
     });
 
-    testWidgets('validation: blank name + blank model blocks submit',
+    testWidgets(
+        'validation: blank Model OR blank Base URL blocks submit '
+        '(Name + API Key are optional)',
         (tester) async {
+      // Per user direction 2026-05-27:
+      //   Name      → optional (auto-derived from Model when blank)
+      //   Model     → required
+      //   Base URL  → required (no longer hard-coded to AI2)
+      //   API Key   → optional (many endpoints don't need one)
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
@@ -584,15 +601,87 @@ void main() {
           .tap(find.byKey(const ValueKey('llm-profiles-fab-create')));
       await tester.pumpAndSettle();
 
+      // First pass: leave everything blank — Model + Base URL both
+      // missing → still blocked, POST never fires.
       await tester
           .tap(find.byKey(const ValueKey('llm-profile-edit-save')));
       await tester.pumpAndSettle();
-
-      // We're still on the New-profile screen.
       expect(find.text('New profile'), findsOneWidget);
-      // The POST never fired (only the initial list GETs are present).
-      final posts = adapter.requests.where((r) => r.method == 'POST');
-      expect(posts, isEmpty);
+      expect(adapter.requests.where((r) => r.method == 'POST'), isEmpty);
+      expect(find.text('Model is required'), findsOneWidget);
+      expect(find.text('Base URL is required'), findsOneWidget);
+      // Name is NOT in the required-errors list anymore.
+      expect(find.text('Name is required'), findsNothing);
+      // API key is NOT required either.
+      expect(find.text('API key is required'), findsNothing);
+    });
+
+    testWidgets(
+        'blank Name auto-derives from Model on save '
+        '(per 2026-05-27 user direction)',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      // Empty list, then the save POST, then a refresh that surfaces
+      // the auto-named row.
+      adapter.queueReply('/settings/profiles', 200, {
+        'profiles': <Object>[],
+        'active_profile': null,
+      });
+      adapter.queueReply(
+        '/settings/profiles/claude-opus-4-7',
+        200,
+        const <String, Object>{},
+      );
+      adapter.queueReply('/settings/profiles', 200, {
+        'profiles': [
+          {
+            'name': 'claude-opus-4-7',
+            'model': 'openai/cp/claude-opus-4-7',
+            'api_key_set': false,
+          },
+        ],
+        'active_profile': null,
+      });
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      await tester
+          .tap(find.byKey(const ValueKey('llm-profiles-fab-create')));
+      await tester.pumpAndSettle();
+
+      // Leave Name + API Key blank.
+      await tester.enterText(
+        find.byKey(const ValueKey('llm-profile-edit-model')),
+        'openai/cp/claude-opus-4-7',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('llm-profile-edit-base-url')),
+        'https://api.example.com/v1',
+      );
+      await tester.tap(find.byKey(const ValueKey('llm-profile-edit-save')));
+      await tester.pumpAndSettle();
+
+      // The POST landed at the auto-derived path — last URL segment of
+      // the model id, slashes stripped.
+      final post = adapter.requests.firstWhere(
+        (r) =>
+            r.method == 'POST' &&
+            r.uri.path == '/api/v1/settings/profiles/claude-opus-4-7',
+      );
+      expect(post, isNotNull);
+
+      // And the body did NOT include api_key (since the user left it
+      // blank — we send null which the service omits from the payload).
+      final body = post.data as Map;
+      final llm = body['llm'] as Map;
+      expect(llm.containsKey('api_key'), isFalse,
+          reason:
+              'Blank API key in create mode must be OMITTED from the '
+              'payload, not sent as empty string.');
+      expect(llm['model'], 'openai/cp/claude-opus-4-7');
+      expect(llm['base_url'], 'https://api.example.com/v1');
     });
   });
 
