@@ -58,6 +58,99 @@ const String _kAppBuildNumber = '1';
 /// Canonical OpenHands documentation site (All Hands AI).
 const String _kOpenHandsDocsUrl = 'https://docs.all-hands.dev/';
 
+/// Width (logical px) at/above which the hub switches to a two-column layout
+/// (T-NV-H3). 768dp is the PRD's tablet breakpoint; 360dp/412dp phones stay
+/// single-column. Read against the body's own constraints via [LayoutBuilder].
+const double _kTwoColumnBreakpoint = 768;
+
+/// The hub's grouped destinations, declared once so the single-column and
+/// two-column layouts render identical content (T-NV-H3). Order matches PRD
+/// §AC-7. The two-column layout balances these across columns by row count,
+/// so each section stays self-contained (never split across a column break).
+const List<_Section> _kSections = [
+  _Section(
+    label: 'Profile & Account',
+    rows: [
+      _SettingsRow(
+        icon: Icons.link,
+        title: 'Linked Providers',
+        subtitle: 'GitHub + GitLab account linking',
+        routeName: LinkedProvidersScreen.routeName,
+      ),
+    ],
+  ),
+  _Section(
+    label: 'AI & Agents',
+    rows: [
+      _SettingsRow(
+        icon: Icons.tune,
+        title: 'LLM Profiles',
+        subtitle: 'Default model and per-conversation overrides',
+        routeName: LlmProfilesScreen.routeName,
+      ),
+      _SettingsRow(
+        icon: Icons.description_outlined,
+        title: 'System Prompt',
+        subtitle: 'Global instructions sent to the agent',
+        routeName: SystemPromptScreen.routeName,
+      ),
+      _SettingsRow(
+        icon: Icons.rule_folder_outlined,
+        title: 'Rules — Global',
+        subtitle: 'Rules applied to every conversation',
+        routeName: RulesGlobalScreen.routeName,
+      ),
+      _SettingsRow(
+        icon: Icons.extension_outlined,
+        title: 'MCP — Global',
+        subtitle: 'MCP servers available across every project',
+        routeName: McpGlobalScreen.routeName,
+      ),
+      _SettingsRow(
+        icon: Icons.inventory_2_outlined,
+        title: 'MCP Catalog',
+        subtitle: 'Server-managed MCP fleet + community catalog',
+        routeName: McpCatalogScreen.routeName,
+      ),
+      _SettingsRow(
+        icon: Icons.sync,
+        title: 'Agent Config Sync',
+        subtitle: 'Import .cursor / .claude / microagents config',
+        routeName: AgentConfigSyncScreen.routeName,
+      ),
+    ],
+  ),
+  _Section(
+    label: 'Knowledge',
+    rows: [
+      _SettingsRow(
+        icon: Icons.health_and_safety_outlined,
+        title: 'Knowledge Store Health',
+        subtitle: 'Obsidian + MemPalace reachability & freshness',
+        routeName: KnowledgeHealthScreen.routeName,
+      ),
+    ],
+  ),
+  _Section(
+    label: 'Diagnostics',
+    rows: [
+      _SettingsRow(
+        icon: Icons.dns_outlined,
+        title: 'Server & Appearance',
+        subtitle: 'Base URL, theme, about',
+        routeName: ServerSettingsScreen.routeName,
+      ),
+    ],
+  ),
+  _Section(
+    label: 'About',
+    rows: [
+      _AboutVersionRow(),
+      _AboutDocsRow(),
+    ],
+  ),
+];
+
 class SettingsHubScreen extends ConsumerWidget {
   const SettingsHubScreen({super.key});
 
@@ -70,78 +163,127 @@ class SettingsHubScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('Settings'),
       ),
-      body: ListView(
-        padding: const EdgeInsets.only(bottom: 16),
-        children: const [
-          _SectionHeader(label: 'Profile & Account'),
-          _SettingsRow(
-            icon: Icons.link,
-            title: 'Linked Providers',
-            subtitle: 'GitHub + GitLab account linking',
-            routeName: LinkedProvidersScreen.routeName,
-          ),
-          Divider(),
-          _SectionHeader(label: 'AI & Agents'),
-          _SettingsRow(
-            icon: Icons.tune,
-            title: 'LLM Profiles',
-            subtitle: 'Default model and per-conversation overrides',
-            routeName: LlmProfilesScreen.routeName,
-          ),
-          _SettingsRow(
-            icon: Icons.description_outlined,
-            title: 'System Prompt',
-            subtitle: 'Global instructions sent to the agent',
-            routeName: SystemPromptScreen.routeName,
-          ),
-          _SettingsRow(
-            icon: Icons.rule_folder_outlined,
-            title: 'Rules — Global',
-            subtitle: 'Rules applied to every conversation',
-            routeName: RulesGlobalScreen.routeName,
-          ),
-          _SettingsRow(
-            icon: Icons.extension_outlined,
-            title: 'MCP — Global',
-            subtitle: 'MCP servers available across every project',
-            routeName: McpGlobalScreen.routeName,
-          ),
-          _SettingsRow(
-            icon: Icons.inventory_2_outlined,
-            title: 'MCP Catalog',
-            subtitle: 'Server-managed MCP fleet + community catalog',
-            routeName: McpCatalogScreen.routeName,
-          ),
-          _SettingsRow(
-            icon: Icons.sync,
-            title: 'Agent Config Sync',
-            subtitle: 'Import .cursor / .claude / microagents config',
-            routeName: AgentConfigSyncScreen.routeName,
-          ),
-          Divider(),
-          _SectionHeader(label: 'Knowledge'),
-          _SettingsRow(
-            icon: Icons.health_and_safety_outlined,
-            title: 'Knowledge Store Health',
-            subtitle: 'Obsidian + MemPalace reachability & freshness',
-            routeName: KnowledgeHealthScreen.routeName,
-          ),
-          Divider(),
-          _SectionHeader(label: 'Diagnostics'),
-          _SettingsRow(
-            icon: Icons.dns_outlined,
-            title: 'Server & Appearance',
-            subtitle: 'Base URL, theme, about',
-            routeName: ServerSettingsScreen.routeName,
-          ),
-          Divider(),
-          _SectionHeader(label: 'About'),
-          _AboutVersionRow(),
-          _AboutDocsRow(),
+      // Responsive (T-NV-H3): one scrolling column on phones, two balanced
+      // columns at tablet width (>= 768dp). LayoutBuilder reads the body's
+      // own constraints so it reacts to the available width, not just the
+      // physical device class. Golden coverage at 360/412/768 lands in
+      // T-NV-H4.
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= _kTwoColumnBreakpoint) {
+            return const _TwoColumnBody();
+          }
+          return const _SingleColumnBody();
+        },
+      ),
+    );
+  }
+}
+
+/// A single column of all sections — the phone layout (< 768dp). Scrolls as
+/// one list; dividers separate consecutive sections.
+class _SingleColumnBody extends StatelessWidget {
+  const _SingleColumnBody();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      key: const Key('settingsHubSingleColumn'),
+      padding: const EdgeInsets.only(bottom: 16),
+      children: [
+        for (var i = 0; i < _kSections.length; i++)
+          _SectionBlock(section: _kSections[i], showTopDivider: i > 0),
+      ],
+    );
+  }
+}
+
+/// Two side-by-side columns — the tablet layout (>= 768dp). Sections are
+/// greedily balanced by row count so neither column is lopsided, then the
+/// whole thing scrolls together inside one [SingleChildScrollView].
+class _TwoColumnBody extends StatelessWidget {
+  const _TwoColumnBody();
+
+  @override
+  Widget build(BuildContext context) {
+    final left = <_Section>[];
+    final right = <_Section>[];
+    var leftRows = 0;
+    var rightRows = 0;
+    for (final section in _kSections) {
+      if (leftRows <= rightRows) {
+        left.add(section);
+        leftRows += section.rows.length;
+      } else {
+        right.add(section);
+        rightRows += section.rows.length;
+      }
+    }
+    return SingleChildScrollView(
+      key: const Key('settingsHubTwoColumn'),
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: _SectionColumn(sections: left)),
+          Expanded(child: _SectionColumn(sections: right)),
         ],
       ),
     );
   }
+}
+
+/// Renders a vertical run of [_SectionBlock]s for one column of the
+/// two-column layout. [MainAxisSize.min] keeps it bounded inside the
+/// surrounding scroll view.
+class _SectionColumn extends StatelessWidget {
+  const _SectionColumn({required this.sections});
+
+  final List<_Section> sections;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < sections.length; i++)
+          _SectionBlock(section: sections[i], showTopDivider: i > 0),
+      ],
+    );
+  }
+}
+
+/// One section: an optional leading [Divider] (between consecutive sections),
+/// a [_SectionHeader], then the section's rows. Self-contained so it can be
+/// placed in either layout without splitting.
+class _SectionBlock extends StatelessWidget {
+  const _SectionBlock({required this.section, this.showTopDivider = false});
+
+  final _Section section;
+  final bool showTopDivider;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showTopDivider) const Divider(),
+        _SectionHeader(label: section.label),
+        ...section.rows,
+      ],
+    );
+  }
+}
+
+/// Immutable description of a hub section: its header label and the rows it
+/// contains. Declared as compile-time constants in [_kSections].
+class _Section {
+  const _Section({required this.label, required this.rows});
+
+  final String label;
+  final List<Widget> rows;
 }
 
 /// Uppercase section label that opens each group in the hub. Uses the

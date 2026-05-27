@@ -157,5 +157,52 @@ void main() {
         expect(find.text('Docs link copied to clipboard'), findsOneWidget);
       });
     });
+
+    // T-NV-H3 — responsive layout: single column on phones, two columns on
+    // tablet-width (>= 768dp) viewports. The two layouts carry distinct keys
+    // so the test can assert which one is active at each width.
+    group('responsive layout (T-NV-H3)', () {
+      testWidgets('uses a single column on a 360dp narrow viewport',
+          (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          const ProviderScope(
+            child: MaterialApp(home: SettingsHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+            find.byKey(const Key('settingsHubSingleColumn')), findsOneWidget);
+        expect(find.byKey(const Key('settingsHubTwoColumn')), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('uses two columns on a 768dp tablet viewport',
+          (tester) async {
+        tester.view.physicalSize = const Size(768, 1024);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          const ProviderScope(
+            child: MaterialApp(home: SettingsHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('settingsHubTwoColumn')), findsOneWidget);
+        expect(
+            find.byKey(const Key('settingsHubSingleColumn')), findsNothing);
+        expect(tester.takeException(), isNull);
+        // Both layouts render the same destinations — spot-check rows from
+        // sections that the balanced split places in different columns.
+        expect(find.text('Linked Providers'), findsOneWidget);
+        expect(find.text('LLM Profiles'), findsOneWidget);
+      });
+    });
   });
 }

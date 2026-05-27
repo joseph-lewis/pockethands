@@ -96,3 +96,13 @@
 - Files changed: settings_hub_screen.dart, settings_hub_screen_test.dart, .ralph/tracker.md, .ralph/journal.md
 - Commit: ralph(iter-008) — see git log
 - Notes: package_info_plus absent → version `1.0.0 (build 1)` hand-mirrored from pubspec `version: 1.0.0+1` (consts carry keep-in-sync comment). url_launcher is transitive-only (declaring it = forbidden pubspec bump + depend_on_referenced_packages warning) → docs row copies https://docs.all-hands.dev/ to clipboard + SnackBar (also satisfies §3.UX item 12). Messenger captured pre-await (no use_build_context_synchronously). Reversible default-guess choices, no question raised.
+
+### iter-009 @ 2026-05-27 18:43 UTC
+- Task picked: T-NV-H3. Make Settings hub responsive: 360dp single-column, 768dp two-column. Use `LayoutBuilder`.
+- Result: success
+- Tests: pass (`flutter test test/features/settings/settings_hub/settings_hub_screen_test.dart --timeout=60s` 7/7 — 5 pre-existing + 2 new responsive cases)
+- Lint: pass (`flutter analyze` scoped to the 2 touched files — No issues found; repo-wide shows only 4 pre-existing issues in untouched test files)
+- Sentinel: pass (runId kih8vkayzze0ow4p06qzakbr, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/settings_hub/settings_hub_screen.dart, pockethands/test/features/settings/settings_hub/settings_hub_screen_test.dart, .ralph/tracker.md, .ralph/journal.md
+- Commit: ralph(iter-009) — see git log
+- Notes: Extracted inline ListView children into `const _kSections`; body is now a LayoutBuilder switching `_SingleColumnBody` (<768dp, keyed ListView) vs `_TwoColumnBody` (>=768dp, keyed SingleChildScrollView + Row of two row-balanced `_SectionColumn`s). Self-contained `_SectionBlock` per section. No behavior/package/theming/provider change. Default 800dp test surface now exercises two-column — pre-existing About tests stayed green. T-NV-H4 (goldens) next.
