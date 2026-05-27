@@ -45,6 +45,15 @@
       "note": "First-class BYOK for Anthropic/OpenAI/Google/OpenRouter/Other-compatible via provider-template tiles + model auto-discovery via /v1/models (with native Anthropic + Google adapters) + multi-select 'one profile per chosen model' batch creation + manual fallback when discovery fails + hide Name field (auto-derive from model id) + Anthropic Console OAuth flag-gated (kAnthropicConsoleOauthEnabled=false until human owner registers OAuth client per PRD §3.5). CRITICALLY: subscription OAuth is BANNED by Anthropic ToS (Feb 2026, server-side block since Jan 2026) so we explicitly DO NOT ship that path. Console OAuth (org:create_api_key scope, one-shot key mint) is the legitimate alternative. HARD dependency on NAV_OVERHAUL completing first (touches app.dart + llm_profiles_screen.dart heavily). ~14 commits, all client-side, zero server overlay changes.",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_LLM_PROFILES_OVERHAUL.md",
       "init_args": []
+    },
+    {
+      "id": "q-1779866755-POCKETHANDS_RALPH_MULTI_MODEL_RUNNER",
+      "status": "pending",
+      "added_at": "2026-05-27T19:25:55+12:00",
+      "added_by": "claude-cursor",
+      "note": "New Ralph runner.kind='openhands-conversation' that drives each iter as a user-turn into a per-user OpenHands conversation using the user's LlmProfile. Works for ANY LLM (not just Claude). Adds 'Default Ralph Wiggums Loop Model' picker to llm_profiles_screen, server-side default_ralph_runner_profile setting, third case arm in _loop_inner.sh / ralph_answer_question.sh / ralph_run.sh + ralph_runner_openhands.sh (curl+jq, polls /api/v1/conversation/{id}/events/search, classifies sandbox-down + LLM 429 as RALPH_API_OFFLINE for the existing retry-forever logic). Inherits ALL per-user isolation from GitHubOAuthUserAuth + per-conversation sandbox_id (already shipped). One OH conversation reused per loop via runner_conversation_id in state.json. Does NOT replace claude-tmux or python runners. HARD dependency on POCKETHANDS_LLM_PROFILES_OVERHAUL.md completing first (uses its multi-provider LlmProfile model + active-profile selector). Per the user's explicit ask 2026-05-27: 'Make it usable for ANY AI model I choose ... Use the full terminology Default Ralph Wiggums Loop Model'. PRD is 1248 lines, written in 6 batches per 150-line-batch rule. Inherits ralph_supervisor.py model_override + init_args plumbing — no new endpoints required beyond the settings field.",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_RALPH_MULTI_MODEL_RUNNER.md",
+      "init_args": []
     }
   ]
 }
