@@ -41,14 +41,48 @@
 // integration is its own follow-up tracker line if we want it.
 // Today, finishing the wizard delivers the user to HomeScreen with
 // the LLM Profiles tab one tap away from the settings entry point.
+//
+// T-LP-13 (LLM Profiles overhaul, PRD §6 Phase G — "optional
+// expansion"): the "Manage your LLM profiles" card is now a live
+// entry point into the new Add-LLM-provider flow ([ProviderPickerScreen],
+// route `/settings/profiles/new`) rather than a static pointer at the
+// home-screen tune icon. Tapping the card pushes the provider picker so
+// the user can BYOK a profile mid-wizard, then return and finish setup.
+//
+// Deliberately scoped THIN per the PRD §0 predecessor note: this step
+// only navigates — it does NOT touch `auth_controller.dart`. The
+// FIRST_RUN_AND_DISCOVERY boot-time JWT validation
+// (`kEnableBootstrapJwtValidation`) has already landed there, so we
+// don't gate the entry point on it; we simply never edit-war over that
+// file. "Finish setup" remains the primary CTA — adding a provider here
+// is optional, and the wizard completes the same way whether the user
+// taps it or not.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../settings/llm_profiles/provider_picker_screen.dart';
 import '../onboarding_controller.dart';
 
 class DefaultModelStep extends ConsumerWidget {
-  const DefaultModelStep({super.key});
+  const DefaultModelStep({super.key, this.onAddProvider});
+
+  /// Tap handler override for the "Add an LLM provider" card. When null
+  /// (production default) tapping the card pushes [ProviderPickerScreen]
+  /// by name. Injected in widget tests to assert the navigation intent
+  /// without registering the whole router (mirrors
+  /// [ProviderPickerScreen.onProviderSelected]).
+  final void Function(BuildContext context)? onAddProvider;
+
+  void _handleAddProvider(BuildContext context) {
+    final override = onAddProvider;
+    if (override != null) {
+      override(context);
+      return;
+    }
+    context.pushNamed(ProviderPickerScreen.routeName);
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -81,42 +115,49 @@ class DefaultModelStep extends ConsumerWidget {
             ),
           const SizedBox(height: 24),
           Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.tune,
-                        color: theme.colorScheme.primary,
-                        size: 22,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Manage your LLM profiles',
-                        style: text.titleMedium,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Open the LLM Profiles tab from the home screen any '
-                    'time to add, edit, or switch between opus / sonnet / '
-                    'haiku profiles backed by your AI2 bridge.',
-                    style: text.bodySmall,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Tap the tune icon in the home screen app bar to get '
-                    'there — you can configure your defaults right after '
-                    'finishing setup.',
-                    style: text.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: const ValueKey('add-llm-provider-card'),
+              onTap: () => _handleAddProvider(context),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.tune,
+                          color: theme.colorScheme.primary,
+                          size: 22,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Add an LLM provider',
+                            style: text.titleMedium,
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right),
+                      ],
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 8),
+                    Text(
+                      'Connect Anthropic, OpenAI, Google Gemini, OpenRouter '
+                      'or any OpenAI-compatible endpoint. Paste your API key '
+                      'and PocketHands auto-detects the available models.',
+                      style: text.bodySmall,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Optional — you can do this now or any time later from '
+                      'the LLM Profiles tab. Tap to get started.',
+                      style: text.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

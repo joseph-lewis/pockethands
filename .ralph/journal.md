@@ -146,3 +146,13 @@
 - Files changed: pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart, pockethands/test/llm_profiles_screen_test.dart
 - Commit: cdb2db0
 - Notes: Replaced disabled Name TextFormField with locked Chip (lock_outline avatar + name label) wrapped in Tooltip carrying the exact AC-6 message. Kept ValueKey('llm-profile-edit-name') on the Chip so the pre-existing edit-row test still resolves it. Removed now-unused _nameCtrl (field/initState/dispose) to keep analyze unused_field-clean; Chip reads widget.name directly. _save() already reuses widget.name in edit mode → no name re-derivation on Model edits. Added _pumpEditEditor helper + 3 tests (locked-name tooltip, editable-model keeps POST path, legacy 'my-favorite' render+edit). Client-only; no route/server change.
+
+### iter-014 @ 2026-05-28 06:05
+- Task picked: T-LP-13 — expand no-op default_model_step.dart onboarding card to route into the Add-LLM-provider flow (provider picker)
+- Result: success
+- Tests: pass (flutter test test/features/onboarding/steps/default_model_step_test.dart → 3/3; gate stub exit 0)
+- Lint: pass (flutter analyze on touched files → No issues found; gate stub exit 0)
+- Sentinel: pass (runId oawwodetr3a0yrsc4d0wvcfq, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/features/onboarding/steps/default_model_step.dart, pockethands/test/features/onboarding/steps/default_model_step_test.dart
+- Commit: (this iter)
+- Notes: Wrapped step-4 card in keyed InkWell ('add-llm-provider-card') → context.pushNamed(ProviderPickerScreen.routeName); added injectable onAddProvider test-seam (mirrors ProviderPickerScreen.onProviderSelected). Updated card copy (BYOK providers) + trailing chevron; "Finish setup" CTA unchanged. THIN per PRD §0: auth_controller.dart untouched — kEnableBootstrapJwtValidation already landed (FIRST_RUN_AND_DISCOVERY), so no gating/edit-war. Verified app.dart redirect allows pushing /settings/profiles/new for signed-in mid-wizard user (only /onboarding is special-cased). Next unchecked: T-LP-14 (Phase H verification + Sentinel).
