@@ -71,6 +71,7 @@ RUNNER_KIND="$(json_get "$CONFIG" runner.kind)"
 
 RUNNER_PY="$SCRIPT_DIR/ralph_runner.py"
 RUNNER_CLAUDE="$SCRIPT_DIR/ralph_runner_claude.sh"
+RUNNER_OH="$SCRIPT_DIR/ralph_runner_openhands.sh"
 
 if [[ "$RUNNER_KIND" == "python" ]]; then
   [[ -f "$RUNNER_PY" ]] || die "Missing ralph_runner.py in skill"
@@ -90,6 +91,14 @@ elif [[ "$RUNNER_KIND" == "claude-tmux" ]]; then
   command -v claude >/dev/null 2>&1 || die "claude CLI not found on PATH (required for claude-tmux oracle)"
   command -v tmux >/dev/null 2>&1 || die "tmux not found on PATH (required for claude-tmux oracle)"
   # The claude-tmux oracle doesn't need an API key — it uses the user's subscription.
+elif [[ "$RUNNER_KIND" == "openhands-conversation" ]]; then
+  # OpenHands-conversation oracle: drives the SAME per-user OpenHands
+  # conversation as the main loop (PRD §9.1), reusing ralph_runner_openhands.sh.
+  # No claude CLI, no tmux, no API key — only curl + jq + the user's JWT. The
+  # runner already recognizes the RALPH_ORACLE_* marker family.
+  [[ -f "$RUNNER_OH" ]] || die "Missing ralph_runner_openhands.sh in skill"
+  command -v curl >/dev/null 2>&1 || die "curl not found on PATH (required for openhands-conversation oracle)"
+  command -v jq   >/dev/null 2>&1 || die "jq not found on PATH (required for openhands-conversation oracle)"
 else
   die "Unknown runner.kind: $RUNNER_KIND"
 fi
@@ -145,7 +154,7 @@ if [[ "$RUNNER_KIND" == "python" ]]; then
       --max-tokens "$RUNNER_MAX_TOKENS" \
       --verbose \
       > "$ORACLE_LOG" 2>&1 || true
-else
+elif [[ "$RUNNER_KIND" == "claude-tmux" ]]; then
   # claude-tmux path: spawn an interactive claude inside a dedicated oracle tmux
   # session so it gets full MCP access (Sentinel, Obsidian, MemPalace) just like
   # the main agent. We tell claude where the question lives via the prompt.
@@ -174,6 +183,24 @@ else
     --idle-timeout-sec "$ORACLE_IDLE_SEC" \
     --total-timeout-sec "$ORACLE_TOTAL_SEC" \
     "${ORACLE_CHROME_FLAG[@]}" \
+    > "$ORACLE_LOG" 2>&1 || true
+else
+  # openhands-conversation path: drive the oracle turn through the SAME
+  # per-user OpenHands conversation via ralph_runner_openhands.sh (PRD §9.1).
+  # No claude, no tmux, no API key — only curl + jq + the user's JWT. The
+  # runner reads runner.openhands (incl. the persisted conversation_id) from
+  # the project config and recognizes the RALPH_ORACLE_* marker family.
+  ORACLE_IDLE_SEC="$(json_get "$CONFIG" oracle.claude_idle_timeout_sec)"
+  [[ "$ORACLE_IDLE_SEC" =~ ^[0-9]+$ ]] || ORACLE_IDLE_SEC=90
+  ORACLE_TOTAL_SEC="$(json_get "$CONFIG" oracle.claude_total_timeout_sec)"
+  [[ "$ORACLE_TOTAL_SEC" =~ ^[0-9]+$ ]] || ORACLE_TOTAL_SEC=600
+  RALPH_QUESTION_FILE="$QUESTION_ABS" \
+  bash "$RUNNER_OH" \
+    --prompt-file "$ORACLE_PROMPT_FILE" \
+    --workspace "$PROJECT_ROOT" \
+    --idle-timeout-sec "$ORACLE_IDLE_SEC" \
+    --total-timeout-sec "$ORACLE_TOTAL_SEC" \
+    --verbose \
     > "$ORACLE_LOG" 2>&1 || true
 fi
 
