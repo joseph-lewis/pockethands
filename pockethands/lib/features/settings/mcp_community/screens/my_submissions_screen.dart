@@ -14,11 +14,13 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../mcp_community_state.dart';
 import '../models/community_submission.dart';
 import '../widgets/submission_card.dart';
 import 'submission_detail_screen.dart';
+import 'submit_new_screen.dart';
 
 class MySubmissionsScreen extends ConsumerWidget {
   const MySubmissionsScreen({super.key});
@@ -28,41 +30,56 @@ class MySubmissionsScreen extends ConsumerWidget {
     final state = ref.watch(mySubmissionsControllerProvider);
     final ctrl = ref.read(mySubmissionsControllerProvider.notifier);
 
+    // The body varies with the controller state; the FAB is hosted by a
+    // transparent nested Scaffold so it overlays every state. (Nested
+    // *Scaffolds* are fine; only nested AppBars break the shell — see the
+    // file header.) The "+ Request a new MCP" FAB de-orphans the standalone
+    // `SubmitNewScreen` route (T-MP-16 / AC-SUB-4): it's the one in-app
+    // surface that `pushNamed`s the form's deep-link route.
+    final Widget body;
     if (state.isLoading && state.submissions.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (state.unauthorized) {
-      return const _CenteredMessage(
+      body = const Center(child: CircularProgressIndicator());
+    } else if (state.unauthorized) {
+      body = const _CenteredMessage(
         icon: Icons.lock_person_outlined,
         title: 'Sign-in required',
         body: 'Your session expired. Please sign in again.',
       );
-    }
-    if (state.forbidden) {
-      return const _CenteredMessage(
+    } else if (state.forbidden) {
+      body = const _CenteredMessage(
         icon: Icons.lock_outline,
         title: 'Closed beta',
         body: "Community submissions aren't enabled for your account "
             'yet. Contact support to request access.',
       );
-    }
-    if (state.submissions.isEmpty) {
-      return _EmptyState(onRefresh: ctrl.refresh);
+    } else if (state.submissions.isEmpty) {
+      body = _EmptyState(onRefresh: ctrl.refresh);
+    } else {
+      body = RefreshIndicator(
+        onRefresh: ctrl.refresh,
+        child: ListView.builder(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          itemCount: state.submissions.length,
+          itemBuilder: (context, i) {
+            final s = state.submissions[i];
+            return SubmissionCard(
+              submission: s,
+              onTap: () => _openDetail(context, s),
+            );
+          },
+        ),
+      );
     }
 
-    return RefreshIndicator(
-      onRefresh: ctrl.refresh,
-      child: ListView.builder(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        itemCount: state.submissions.length,
-        itemBuilder: (context, i) {
-          final s = state.submissions[i];
-          return SubmissionCard(
-            submission: s,
-            onTap: () => _openDetail(context, s),
-          );
-        },
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: body,
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => context.pushNamed(SubmitNewScreen.routeName),
+        icon: const Icon(Icons.add),
+        label: const Text('Request a new MCP'),
+        tooltip: 'Request a new MCP',
       ),
     );
   }

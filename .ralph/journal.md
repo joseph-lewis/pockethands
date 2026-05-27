@@ -226,3 +226,13 @@
 - Files changed: pockethands/lib/features/settings/mcp_community/screens/submit_new_screen.dart
 - Commit: (this iter)
 - Notes: Filled CreateSubmissionOk() branch of _handleCreateResult. New _clearForm() clears the 4 controllers + _formKey.reset() (drops validation errors) + resets _category='C'/_conflictingName=null. Success SnackBar uses AC-SUB-3 copy ("Submission received — review pending. View it in 'My Submissions'.") with a "View" SnackBarAction. NAV DECISION (guardrail step 12, reversible internal-nav → proceeded, no question): tracker says pushNamed(MySubmissionsScreen.routeName) but that screen has NO routeName and is a Scaffold-less tab BODY (doc forbids adding an AppBar), so it can't be a standalone route. It IS index 0 of the McpCommunityScreen shell. _viewMySubmissions() therefore: DefaultTabController.maybeOf(context)?.animateTo(0) when embedded as the Submit New tab; else context.pushNamed(McpCommunityScreen.routeName) (default tab = My Submissions) for the standalone-route case (T-MP-16 FAB / deep link). Honors AC-SUB-3 intent via closest viable mechanism. Imported ../mcp_community_screen.dart (compile-time-const circular import, analyze clean).
+
+### iter-022 @ 2026-05-27 23:35
+- Task picked: T-MP-16 — Add "+ Request a new MCP" FAB to MySubmissionsScreen that pushNamed(SubmitNewScreen.routeName) (de-orphans the route, resolves W-class finding)
+- Result: success
+- Tests: pass (config no-op exit 0; flutter test my_submissions_screen_test → 2/2 green)
+- Lint: pass (config no-op exit 0; flutter analyze on touched file → No issues found)
+- Sentinel: pass (runId zxscf97v9egegs4tbgpp8j95, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp_community/screens/my_submissions_screen.dart
+- Commit: (this iter)
+- Notes: MySubmissionsScreen is a Scaffold-less tab BODY (shell McpCommunityScreen owns the Scaffold/AppBar; header forbids a nested AppBar). To host a FAB, refactored build() so the 5 state branches assign a `body` local, then wrapped it in a transparent nested Scaffold (no AppBar — only nested AppBars double-stack, nested Scaffolds are fine and standard for FAB-in-tab-body) with floatingActionButton: FloatingActionButton.extended(Icons.add + "Request a new MCP" label + tooltip) → context.pushNamed(SubmitNewScreen.routeName). Route mcp-community-submit is a registered top-level GoRoute (app.dart:247-249), so pushNamed resolves and SubmitNewScreen.routePath is no longer orphaned (AC-SUB-4 satisfied). Existing nav test (asserts exactly one AppBar) still passes since the nested Scaffold adds none. Added imports go_router + submit_new_screen.dart (Dart tolerates the import cycle: submit_new→mcp_community_screen→my_submissions→submit_new).
