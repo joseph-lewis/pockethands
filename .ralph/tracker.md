@@ -58,7 +58,7 @@
 - [x] T-MP-34 — Integration test for opt-OUT: user B un-opts Obsidian (archive_then_delete) + Playwright (hard_delete_immediate); assert removal.
 - [x] T-MP-35 — Integration test asserting cat-C action module is invoked for ALL 6 MCPs and each per-MCP helper is exercised at least once.
 - [x] T-MP-36 — Audit `apply_category_b_actions._container_name` `_`-separator fix is in production; add regression test.
-- [ ] T-MP-37 — Audit per-user secrets path perms: `${secrets_root}/${user_safe_id}/dbmcp/${project_safe_id}.env` is 0600, dir is 0700; add a test asserting perms after create.
+- [x] T-MP-37 — Audit per-user secrets path perms: `${secrets_root}/${user_safe_id}/dbmcp/${project_safe_id}.env` is 0600, dir is 0700; add a test asserting perms after create.
 - [ ] T-MP-38 — Add admin-only `GET /api/v1/admin/reconciler/status` returning last 10 tick reports (in-memory ring buffer).
 - [ ] T-MP-39 — Add metrics: `per_user_resources_provisioned_total{category}`, `reconciler_tick_errors_total`, `reconciler_tick_duration_seconds` (Prometheus if present, else structured JSON).
 
