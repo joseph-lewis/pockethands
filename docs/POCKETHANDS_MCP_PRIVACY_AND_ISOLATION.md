@@ -3,7 +3,7 @@
 > **Status:** Draft for Ralph
 > **Created:** 2026-05-27
 > **Author:** Joseph (drafted by Claude after a two-agent recon pass over the MCP catalog UI, the per-user isolation code, and the Marionette build artefacts)
-> **Estimated iters:** 60–85 (this is large — Ralph: it's intentionally split into 5 phases that can ship independently)
+> **Estimated iters:** 60–85 (this is large — Ralph: it's intentionally split into phases that can ship independently. **Phase 2 (Submit New MCP form, §5) was REMOVED 2026-05-27 — superseded by `POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md`.** The remaining phases (1, 3, 4, 5, 6 = 5 phases) keep their original numbers so the doc's cross-references stay valid.)
 > **Track:** Privacy / Multi-tenancy / Polish
 > **Pre-emptive smoke-test policy:** Joseph runs the full E2E afterwards. Ralph: just verify each phase builds + unit-tests pass + a short smoke test (curl / single-button-tap) per task. No exhaustive end-to-end testing inside the Ralph loop.
 
@@ -81,12 +81,8 @@ If Ralph thinks a scope fence here genuinely prevents legitimate progress (e.g. 
 - AC-CAT-3. Admin-only fields (`image`, `port`, raw `status`, `errors`, `last_health` timestamp) are hidden from non-admin users. Add a server-side response-filter that strips these fields based on the `isAdminProbeProvider` semantics (server check `admin_login in OPENHANDS_ADMIN_LOGINS`). Admin users still see the full payload via an `?include_admin=1` query param (or always — Ralph's choice).
 - AC-CAT-4. The catalog row shows ONLY: name, one-line user-friendly description, the Active/Inactive chip. No port number, no image hash, no raw docker string, no last-health-timestamp.
 
-### Submit New MCP form (Phase 2)
-- AC-SUB-1. `submit_new_screen.dart` renders a real form: name (TextField, regex validated against the catalog schema), description (TextField, max 200 chars), image (TextField — Docker image ref OR "build-locally"), port (TextField, integer validated 1024–65535), category (Dropdown: A/B/C/D with help text), and a "Generate YAML preview" button that runs the existing `YamlFormBuilder.build(...)` and shows the preview below.
-- AC-SUB-2. A "Submit" button at the bottom POSTs to `mcpCommunityServiceProvider.create(yamlBody: ...)`. Handles 401/403/409/422/429 with SnackBars per the existing service contract.
-- AC-SUB-3. On success, the form clears and a SnackBar shows "Submission received — review pending. View it in 'My Submissions'." Tapping the SnackBar action `pushNamed`s to `MySubmissionsScreen`.
-- AC-SUB-4. The standalone `SubmitNewScreen.routePath = '/settings/mcp-community/submit'` is no longer orphaned — at least one in-app surface `pushNamed`s it (Ralph's choice: add a "Request a new MCP" button to the catalog list screen, OR add a "+" FAB on the My Submissions tab).
-- AC-SUB-5. Widget test: form validation rejects bad input (empty name, port=80, port=99999, duplicate-name response with mocked 409); valid input calls the service `create()` exactly once.
+### Submit New MCP form (Phase 2) — REMOVED
+- REMOVED 2026-05-27 — superseded by `POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md`. The Submit New form is being deleted, not fixed; AC-SUB-1 … AC-SUB-5 no longer apply.
 
 
 ### Marionette deploy (Phase 3)
@@ -140,38 +136,9 @@ If Ralph thinks a scope fence here genuinely prevents legitimate progress (e.g. 
 
 ---
 
-## 5. Tasks — Phase 2: Submit New MCP form (~10–14 iters)
+## 5. Tasks — Phase 2: Submit New MCP form — REMOVED
 
-### Form skeleton
-- T-MP-10. Replace `submit_new_screen.dart` body. New layout: `Form(key: _formKey, child: Column([nameField, descField, imageField, portField, categoryDropdown, ...))`. Use existing `CommunityMcpFormData` dataclass (`widgets/yaml_form_builder.dart:11+`) — populate from form state on each change via a `StatefulWidget`. (2 commits — one for the widget skeleton, one for state mgmt)
-- T-MP-11. Validators per field:
-  - name: regex `^[a-z][a-z0-9-]{1,30}$` (match the existing `catalog_schema.py` rule). Show inline error "lowercase, hyphens, 2-31 chars".
-  - description: required, ≤200 chars.
-  - image: either `^[a-z0-9./_-]+:[a-zA-Z0-9._-]+$` (Docker image with explicit tag) OR the literal string `built-locally`.
-  - port: integer 1024–65535. Hint text under field: "MCP server listen port inside the container".
-  - category: dropdown of A/B/C/D with help-text under each: A="shared container, per-user data dir", B="container per user per project (e.g. DB connection)", C="container per user (e.g. browser sessions)", D="reserved".
-  (1 commit)
-- T-MP-12. Live YAML preview: as the user fills the form, `YamlFormBuilder.build(_formData)` runs and the `YamlPreview` widget below the form re-renders. (1 commit)
-
-### Submit wiring
-- T-MP-13. Submit button at the bottom of the form (wrapped in `SafeArea` so it's not under the keyboard). Disabled while form invalid OR while a request is in flight. On press: call `ref.read(mcpCommunityServiceProvider).create(baseUrl: ..., yamlBody: yaml)`. (1 commit)
-- T-MP-14. Error handling (`mcp_community_service.dart:202-240`):
-  - 401 → SnackBar "Please sign in again." with action `pushReplacementNamed(kSignInRoute)`.
-  - 403 → SnackBar "Submissions are temporarily disabled by an admin."
-  - 409 → inline error on the name field: "An MCP with this name already exists."
-  - 422 → SnackBar "Validation failed: {server message}". Server message comes from response body's `detail` field.
-  - 429 → SnackBar "Too many submissions. Try again in a few minutes."
-  - 5xx / network → SnackBar with "Try again" action that re-runs the submit.
-  (1 commit)
-- T-MP-15. On 201 (success): clear form, show SnackBar with action "View" that `pushNamed(MySubmissionsScreen.routeName)`. (1 commit)
-
-### Reachability fix
-- T-MP-16. Add a "+ Request a new MCP" `FloatingActionButton` to `MySubmissionsScreen` that `pushNamed(SubmitNewScreen.routeName)`. This makes `SubmitNewScreen.routePath = '/settings/mcp-community/submit'` no longer orphaned (resolves W-class finding). (1 commit)
-- T-MP-17. Widget tests:
-  - `test/mcp_submit_new_form_test.dart` — invalid input rejected, valid input calls `create()` once, 409 surfaces inline error, 201 clears form.
-  - `test/mcp_submit_new_reachability_test.dart` — FAB on `MySubmissionsScreen` pushes to `SubmitNewScreen`. Stack canPop returns true.
-  (1 commit)
-- T-MP-18. UX audit on `submit_new_screen.dart` + `my_submissions_screen.dart` + `mcp_community_screen.dart` per §3.UX. (1 commit)
+> **REMOVED 2026-05-27 — superseded by `POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md`. The Submit New form is being deleted, not fixed.** The entire Community Catalog surface — including the Submit New MCP form formerly specified here as T-MP-10 … T-MP-18 (form skeleton, validators, live YAML preview, submit wiring, reachability fix, widget tests, and the §3.UX audit pass) — is being removed rather than wired up. Under per-user MCP isolation each user curates their own MCP list, so there is no shared catalog to submit to. See `POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md` for the replacement work (deletion of the `mcp_community/` surface plus a curated "Recommended" list).
 
 ---
 

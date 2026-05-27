@@ -26,3 +26,13 @@
 - Files changed: .ralph/tracker.md, .ralph/journal.md
 - Commit: pending
 - Notes: Replaced bootstrap placeholder with 10 verifiable tasks T-RC-1..T-RC-10 transcribed faithfully from PRD §2. Did NOT stash live runner files (.ralph/loop.lock, .ralph/queue.json) — they are the loop driver's in-flight state; scoped commit to tracker+journal only instead. No code changed this iter; T-RC-* implemented one-per-iter next.
+
+### iter-002 @ 2026-05-28 03:44
+- Task picked: T-RC-1: Phase A — Deprecate isolation PRD Phase 2 (docs-only)
+- Result: success
+- Tests: skipped (no test cmd configured — exit 0)
+- Lint: skipped (no lint cmd configured — exit 0)
+- Sentinel: pass (runId dk23rs7vnf1oa8r22bwmueg1, verdict=pass, 0 findings)
+- Files changed: docs/POCKETHANDS_MCP_PRIVACY_AND_ISOLATION.md
+- Commit: pending
+- Notes: Replaced §5 Phase 2 task block (T-MP-10..T-MP-18) + §3 AC-SUB-1..5 subsection with REMOVED paragraphs pointing to POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md; updated header phases-summary note. Decision: did NOT full-renumber phases — removing Phase 2 leaves 5 phases (1,3,4,5,6) matching existing "5 phases" wording; renumbering would touch dozens of cross-refs and blow the 80-line budget. PRD said "renumber if needed" → not needed. Left §1/§2/§12 Submit-New background mentions untouched (outside T-RC-1 scope). Net diff: 6 ins, 39 del, single docs file. No §0/§3.5 subsection exists in the doc; §3.UX Submit-New ref lived inside T-MP-18, removed with the block.
