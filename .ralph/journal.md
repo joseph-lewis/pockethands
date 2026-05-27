@@ -206,3 +206,13 @@
 - Files changed: pockethands/lib/features/settings/mcp_community/screens/submit_new_screen.dart
 - Commit: (this iter)
 - Notes: Added `_isSubmitting` flag + `_isFormValid` getter (probes the 4 pure validators against controller text, no inline-error side effects) + `_submit()` (re-validates via _formKey, sets in-flight, reads mcpCommunityServiceProvider + serverConfigProvider.baseUrl, awaits service.create(baseUrl, yamlBody)). Result handling left for T-MP-14 (error SnackBars) / T-MP-15 (success-clear) per scope, marked with TODO. Button = SafeArea-wrapped full-width FilledButton appended as LAST ListView child; onPressed = (_isFormValid && !_isSubmitting) ? _submit : null, spinner label while in-flight. NOTE: first tried pinning via Column+Expanded but it shrank the lazy ListView viewport and pushed YamlPreview out of build range → broke iter-018's live-preview test; reverted to last-child-in-scroll-view (preview layout unchanged, PRD "at the bottom / SafeArea" still satisfied).
+
+### iter-020 @ 2026-05-27 23:25
+- Task picked: T-MP-14 — Error handling for 401/403/409/422/429/5xx per the service contract (SnackBars + inline name error on 409)
+- Result: success
+- Tests: pass (config no-op; scoped widget tests submit_new_screen_test + submit_new_live_preview_test all green)
+- Lint: pass (config no-op; flutter analyze on touched file: No issues found)
+- Sentinel: pass (runId vkskacd2bef43yyzkqtcxd5q, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp_community/screens/submit_new_screen.dart
+- Commit: (this iter)
+- Notes: _submit() now captures CreateSubmissionResult and routes to new sync _handleCreateResult() (after mounted re-check → no use_build_context_synchronously). 409 shown inline via new _conflictingName state + _validateNameField (clears when name edited away); other codes are SnackBars; 5xx/network has "Try again" action; 401 action uses go_router context.pushReplacement(kSignInRoute) (app is go_router-based). Success branch left as TODO(T-MP-15). app.dart imported via `show kSignInRoute` (legal compile-time-const circular import; analyze clean). NOTE: a parallel driver commit (7141b1e queue/PRD doc) landed mid-iter, moving HEAD; my working tree held only submit_new_screen.dart — committed scoped.

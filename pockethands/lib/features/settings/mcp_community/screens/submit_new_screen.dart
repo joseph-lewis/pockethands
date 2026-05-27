@@ -24,7 +24,9 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../../../app.dart' show kSignInRoute;
 import '../../../../core/server/server_config.dart';
 import '../mcp_community_service.dart';
 import '../widgets/yaml_form_builder.dart';
@@ -58,6 +60,13 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
   /// Submit button and swaps its label for a spinner so the user can't
   /// double-submit.
   bool _isSubmitting = false;
+
+  /// The exact name value the server last rejected with a 409 conflict
+  /// (T-MP-14). While this equals the current name field text, the name
+  /// validator surfaces an inline "already exists" error; editing the name to
+  /// anything else clears the error automatically (the validator compares
+  /// against this stored value, so no listener juggling is needed).
+  String? _conflictingName;
 
   @override
   void initState() {
@@ -174,6 +183,19 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
     return null;
   }
 
+  /// Name-field validator that layers the server's 409 conflict (T-MP-14) on
+  /// top of the static format rule. The format check runs first; only a
+  /// well-formed name that exactly matches the last-rejected value shows the
+  /// "already exists" error, so re-typing a different name clears it.
+  String? _validateNameField(String? value) {
+    final base = _validateName(value);
+    if (base != null) return base;
+    if (_conflictingName != null && (value ?? '').trim() == _conflictingName) {
+      return 'An MCP with this name already exists.';
+    }
+    return null;
+  }
+
   // ---- Submit wiring (T-MP-13) ---------------------------------------------
 
   /// True when every field currently passes its validator. Drives the Submit
@@ -182,7 +204,7 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
   /// directly. Re-evaluated on every build — the controller listeners (live
   /// preview) and the dropdown's `onChanged` already `setState` on each edit.
   bool get _isFormValid =>
-      _validateName(_nameController.text) == null &&
+      _validateNameField(_nameController.text) == null &&
       _validateDescription(_descriptionController.text) == null &&
       _validateImage(_imageController.text) == null &&
       _validatePort(_portController.text) == null;
@@ -190,23 +212,78 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
   /// Submit handler (T-MP-13). Re-validates (surfacing inline errors if the
   /// button was somehow pressed while invalid), flips the in-flight flag so
   /// the button disables + shows a spinner, then POSTs the YAML body via
-  /// `mcpCommunityServiceProvider.create(...)`. Result handling — error
-  /// SnackBars per status code (T-MP-14) and success-clear + "View" SnackBar
-  /// (T-MP-15) — is wired in later tasks; this task only proves the button
-  /// calls `create(...)` and manages the in-flight state.
+  /// `mcpCommunityServiceProvider.create(...)`. The returned result is routed
+  /// to [_handleCreateResult] for per-status feedback (T-MP-14); the success
+  /// branch's form-clear + "View" SnackBar is wired in T-MP-15.
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() => _isSubmitting = true);
     final service = ref.read(mcpCommunityServiceProvider);
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
     final yamlBody = _builder.build(_formData);
+    CreateSubmissionResult result;
     try {
-      await service.create(baseUrl: baseUrl, yamlBody: yamlBody);
-      // TODO(T-MP-14/T-MP-15): branch on the CreateSubmissionResult to show
-      // error SnackBars / clear the form + success SnackBar with a "View"
-      // action.
+      result = await service.create(baseUrl: baseUrl, yamlBody: yamlBody);
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
+    }
+    if (!mounted) return;
+    _handleCreateResult(result);
+  }
+
+  /// Map a [CreateSubmissionResult] to user feedback (T-MP-14). Errors surface
+  /// as SnackBars except 409, which shows an inline error on the name field.
+  /// Called synchronously after a `mounted` re-check, so it's safe to touch
+  /// `context` here.
+  void _handleCreateResult(CreateSubmissionResult result) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    switch (result) {
+      case CreateSubmissionOk():
+        // TODO(T-MP-15): clear the form + show a success SnackBar whose
+        // "View" action pushes MySubmissionsScreen.
+        break;
+      case CreateSubmissionUnauthorized():
+        messenger?.showSnackBar(
+          SnackBar(
+            content: const Text('Please sign in again.'),
+            action: SnackBarAction(
+              label: 'Sign in',
+              onPressed: () {
+                if (mounted) context.pushReplacement(kSignInRoute);
+              },
+            ),
+          ),
+        );
+      case CreateSubmissionForbidden():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Submissions are temporarily disabled by an admin.'),
+          ),
+        );
+      case CreateSubmissionNameConflict():
+        // Surface the duplicate-name error inline on the name field rather
+        // than as a SnackBar, then re-run validation to display it.
+        setState(() => _conflictingName = _nameController.text.trim());
+        _formKey.currentState?.validate();
+      case CreateSubmissionValidationFailed(:final errors):
+        final detail =
+            errors.isNotEmpty ? errors.join('; ') : 'check your input.';
+        messenger?.showSnackBar(
+          SnackBar(content: Text('Validation failed: $detail')),
+        );
+      case CreateSubmissionRateLimited():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Too many submissions. Try again in a few minutes.'),
+          ),
+        );
+      case CreateSubmissionError(:final message):
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(message),
+            action: SnackBarAction(label: 'Try again', onPressed: _submit),
+          ),
+        );
     }
   }
 
@@ -238,7 +315,7 @@ class _SubmitNewScreenState extends ConsumerState<SubmitNewScreen> {
           const SizedBox(height: 16),
           TextFormField(
             controller: _nameController,
-            validator: _validateName,
+            validator: _validateNameField,
             decoration: const InputDecoration(
               labelText: 'Name',
               border: OutlineInputBorder(),
