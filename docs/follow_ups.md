@@ -254,3 +254,36 @@ supported width. Non-admin (the common case) is unaffected.
     verification across the 2-tab and 3-tab cases at multiple viewports (more
     than a one-line cheap fix), and it only affects the admin-only path, so it's
     low priority. Filed per §3.UX "expensive" bucket.
+
+### T-MP-20 — Marionette Dockerfile dry-run verification (no drift detected)
+
+**Observed (2026-05-28, iter-026).** T-MP-20 asks to verify
+`pockethands/mcp-catalog/builds/marionette/Dockerfile` builds (dry-run only on
+Mac — the real build runs on WSL during Joseph's deploy) and to note any
+pub.dev / lockfile drift here without bumping versions.
+
+**What iter-026 ran (dry-run only, no full build):**
+- `DOCKER_BUILDKIT=1 docker build --check .` on the marionette build dir →
+  *"Check complete, no warnings found."* (exit 0). The Dockerfile is
+  structurally valid, the `dart:stable-sdk` base-image metadata resolves, and
+  all three `COPY` sources (`pubspec.yaml`, `pubspec.lock`, `entrypoint.sh`)
+  exist in the context.
+- `GET https://pub.dev/api/packages/marionette_mcp` → latest published version
+  is **`0.5.0`**, identical to the pin in both `pubspec.yaml`
+  (`marionette_mcp: 0.5.0`) and `pubspec.lock` (`version: "0.5.0"`, all
+  transitive deps pinned). The lockfile SDK constraint (`dart: >=3.6.0 <4.0.0`)
+  matches the latest package's published `environment.sdk`.
+
+**Drift status: NONE.** The pinned direct dependency equals pub.dev's current
+latest, the lockfile is internally consistent (one `direct main` + resolved
+transitives), and the dry-run linter is clean. **No version bump and no
+follow-up remediation task is owed.** This entry exists only to record that the
+T-MP-20 check ran and found nothing.
+
+**Deferred to Joseph (out of Ralph's loop scope per PRD §9 / standing E2E
+policy):** the *actual* `docker build` (pulls ~900 MB `dart:stable-sdk`, runs
+`apt-get`, `npm install -g supergateway@3.4.3`, and `dart pub get
+--enforce-lockfile`) happens on WSL during deploy. The optional WSL build-log
+capture is its own tracker line, T-MP-22. If `dart pub get --enforce-lockfile`
+ever fails on WSL because pub.dev yanked/changed a transitive sha256, that is
+the drift this note would otherwise flag — re-run this check then.

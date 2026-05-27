@@ -265,3 +265,13 @@
 - Files changed: .ralph/tracker.md (box flip), .ralph/journal.md
 - Commit: (this iter)
 - Notes: Verification-only task (AC-MAR-2 "it already does — confirm"). marionette.yml validates clean: cat-C, per_user_resource.type=emulator_avd, template AVD_${user_safe_id}_Pixel6API34, port range [6100,6199], cleanup hard_delete_immediate, no max_concurrent_users. No YAML/schema edit needed. Test path in tracker is `tests/mcp_catalog/` but the actual file lives at `pockethands/mcp-catalog/test_catalog_files.py` (where iter-004/011 created it); ran via .venv-ralph since Homebrew python3 lacks pydantic. Answered-questions dir holds only prior unrelated PRD Qs (T-C0/T-C3/T-D2) — none applicable.
+
+### iter-026 @ 2026-05-28 00:05
+- Task picked: T-MP-20 — Verify marionette Dockerfile builds (dry-run only on Mac); note pub.dev/lock drift
+- Result: success
+- Tests: pass (no-op echo, exit 0)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId mj4jr7xdzaisqtzk5ntcluvz, verdict pass, 0 findings)
+- Files changed: docs/follow_ups.md
+- Commit: 7f691e0
+- Notes: Dry-run only per PRD (real ~900MB build deferred to Joseph/WSL). `docker build --check` → "Check complete, no warnings found" exit 0; dart:stable-sdk metadata resolves; all 3 COPY sources present. pub.dev marionette_mcp latest=0.5.0 == pin in pubspec.yaml + pubspec.lock → NO drift, no version bump owed. Recorded the verification as a follow_ups.md note (no remediation task filed since clean). Dockerfile comment line 8 "^0.5.0" refers to the HOST project's dev_dependency, not this container's exact 0.5.0 pin — not a discrepancy, left untouched.
