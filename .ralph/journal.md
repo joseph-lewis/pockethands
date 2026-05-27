@@ -66,3 +66,13 @@
 - Files changed: .pockethands-patches/v0/tests/auth_aliases/test_identity_alias_store.py
 - Commit: (this iter)
 - Notes: Test-only, no production edits. 9 tests against the T-LE-S3 IdentityAliasStore using the conftest identity_aliases_path fixture (tmp-home file, never touches real ~/.openhands). Covers all 6 required points + 2 in-scope bonuses (link refuses self-alias -> ValueError; unlink no-op rotates no backup). pytest 9.0.3 via `python3 -m pytest`; import path resolves through conftest sys.path insert of v0 root. Verified earliest .bak snapshot is the empty-doc default (first write against missing file still backs up — AC-15).
+
+### iter-006 @ 2026-05-28 10:14
+- Task picked: T-LE-S5. Add test_identity_alias_concurrent.py — two threads writing the same store concurrently, assert no row lost / both rows present
+- Result: success
+- Tests: pass (configured test cmd is no-op echo exit 0; scoped `python3 -m pytest tests/auth_aliases/test_identity_alias_concurrent.py` = 2 passed; ran 10x consecutively, zero flakes; sibling test_identity_alias_store.py still 9 passed)
+- Lint: pass (no lint cmd configured — exit 0)
+- Sentinel: pass (runId xmoux5sw961fu2mtx9muf7os, mode=quick, verdict=pass, 0 findings, confidence 1.0)
+- Files changed: .pockethands-patches/v0/tests/auth_aliases/test_identity_alias_concurrent.py
+- Commit: (this iter)
+- Notes: Test-only, no production edits. Mirrors the sibling tests/gitlab_oauth/test_provider_token_store.py concurrent-write pattern. Two tests, each runs two threads behind a threading.Barrier doing 25 link() calls: (1) DISTINCT keys -> both rows land + a pre-seeded sentinel row (gitlab:111->github:999) is never clobbered + on-disk JSON parses + exactly the 3 expected keys exist (the tracker's "no row is lost, both rows present"); (2) SAME contended key to two different canonicals -> exactly ONE alias entry results, parseable JSON, surviving canonical is one of the two written (last-write-wins, never a half-applied merge — AC-14 / PRD §9 racing first-sign-up). This is the regression guarding the iter-004 design decision: the store writes in-place (seek0+truncate+fsync) under sustained LOCK_EX rather than tmp+rename, so flock isn't voided and racing writers don't lose rows. Scope strictly T-LE-S5, one file.
