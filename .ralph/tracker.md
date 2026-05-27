@@ -55,7 +55,7 @@
 - [x] T-MP-31 — N/A under cat-C (Sentinel is now per-user-container; HttpSentinelCaller cat-A wiring removed per PRD).
 - [x] T-MP-32 — Tests: WindowsBridge caller via httpx_mock/respx; per-MCP cat-C action tests extend the `DockerRunner` stub pattern for sentinel/obsidian/mempalace/dbmcp.
 - [x] T-MP-33 — Integration test `test_background_reconciler_two_users.py`: 2-user opt-in (A: mempalace+sentinel, B: obsidian+playwright); assert per-user containers + volumes present + idempotent.
-- [ ] T-MP-34 — Integration test for opt-OUT: user B un-opts Obsidian (archive_then_delete) + Playwright (hard_delete_immediate); assert removal.
+- [x] T-MP-34 — Integration test for opt-OUT: user B un-opts Obsidian (archive_then_delete) + Playwright (hard_delete_immediate); assert removal.
 - [ ] T-MP-35 — Integration test asserting cat-C action module is invoked for ALL 6 MCPs and each per-MCP helper is exercised at least once.
 - [ ] T-MP-36 — Audit `apply_category_b_actions._container_name` `_`-separator fix is in production; add regression test.
 - [ ] T-MP-37 — Audit per-user secrets path perms: `${secrets_root}/${user_safe_id}/dbmcp/${project_safe_id}.env` is 0600, dir is 0700; add a test asserting perms after create.

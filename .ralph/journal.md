@@ -395,3 +395,13 @@
 - Files changed: .pockethands-patches/v0/tests/mcp_catalog/test_background_reconciler_two_users.py (new, test-only)
 - Commit: (this iter)
 - Notes: StatefulFakeDocker replays created containers through `docker ps` so idempotency is asserted at the reconciler_tick boundary (each tick rebuilds state from docker ps), not just at apply_category_c_actions. A=alice(mempalace+sentinel), B=bob(obsidian+playwright); asserts 4 containers, no cross-talk, mempalace NAMED vol + sentinel/playwright BIND dirs + obsidian no vol, per-pool ports, ticks 2&3 zero actions.
+
+### iter-039 @ 2026-05-28 01:50
+- Task picked: T-MP-34 — Integration test for opt-OUT: user B un-opts Obsidian + Playwright; assert removal.
+- Result: success
+- Tests: pass (.venv-ralph pytest tests/mcp_catalog/ → 297 passed [294 prior + 3 new]; new file alone → 3 passed; configured no-op gate rc=0)
+- Lint: pass (configured no-op rc=0; ruff check new file → "All checks passed!"; py_compile OK)
+- Sentinel: pass (runId sgovefa1xunpxchrbr98c56v, verdict pass, 0 findings, confidence 1.0)
+- Files changed: .pockethands-patches/v0/tests/mcp_catalog/test_background_reconciler_opt_out.py (new, test-only), .ralph/tracker.md (box flip), .ralph/journal.md
+- Commit: (this iter)
+- Notes: TESTS-ONLY task; zero production code changed (+328 lines, 1 file). Opt-OUT mirror of T-MP-33's opt-IN test. Opt-out is LEVEL-TRIGGERED: rewrite user B's settings JSON with empty mcp_opt_ins, next tick's build_desired_state drops B's containers, apply_category_c_actions diffs vs live `docker ps` and removes them. StatefulFakeDocker stub replays created containers through `docker ps` (and pops on `rm`) so opt-out idempotency is asserted at the reconciler_tick boundary. 3 tests: (1) headline — B drops both → 2 REMOVE_C_CONTAINER, both success, no creates, `docker rm -f` only bob's, alice's 2 untouched; per-strategy: Playwright hard_delete_immediate BIND → volume_path==bind dir + dir actually rmtree'd (asserts not exists) + port 6000-6099; Obsidian container_hard_then_vault_archive NONE-vol → volume_path/name both None (Windows-host vault left be) + port 3000-3099; no cross-talk (alice sentinel BIND dir + mempalace named vol intact). (2) idempotency — ticks 3&4 post-opt-out take zero actions. (3) partial opt-out — B drops only Playwright, keeps Obsidian → only Playwright removed. DISCREPANCY documented in module docstring: tracker shorthand says obsidian "archive_then_delete" but implemented enum is VAULT_ARCHIVE/'container_hard_then_vault_archive'; test pins implemented behaviour per AC-PU-6 ("per the YAML's cleanup_on_optout.strategy"). Answered-questions dir holds only prior-PRD Qs (T-C0/T-C3/T-D2) — none applicable.
