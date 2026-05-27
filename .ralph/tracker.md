@@ -53,7 +53,7 @@
 - [x] T-MP-29 — Extend `per_user_category_c_actions.py` to handle sentinel/obsidian/mempalace/dbmcp (`_create_*`/`_remove_*` helpers: port alloc, host paths, `docker run -d`, env, cleanup-on-optout).
 - [x] T-MP-30 — Add `HttpWindowsBridgeCaller` implementing `WindowsBridgeCaller` (clone/delete/start/snapshot AVD; reads `WINDOWS_BRIDGE_URL`/`WINDOWS_BRIDGE_TOKEN`).
 - [x] T-MP-31 — N/A under cat-C (Sentinel is now per-user-container; HttpSentinelCaller cat-A wiring removed per PRD).
-- [ ] T-MP-32 — Tests: WindowsBridge caller via httpx_mock/respx; per-MCP cat-C action tests extend the `DockerRunner` stub pattern for sentinel/obsidian/mempalace/dbmcp.
+- [x] T-MP-32 — Tests: WindowsBridge caller via httpx_mock/respx; per-MCP cat-C action tests extend the `DockerRunner` stub pattern for sentinel/obsidian/mempalace/dbmcp.
 - [ ] T-MP-33 — Integration test `test_background_reconciler_two_users.py`: 2-user opt-in (A: mempalace+sentinel, B: obsidian+playwright); assert per-user containers + volumes present + idempotent.
 - [ ] T-MP-34 — Integration test for opt-OUT: user B un-opts Obsidian (archive_then_delete) + Playwright (hard_delete_immediate); assert removal.
 - [ ] T-MP-35 — Integration test asserting cat-C action module is invoked for ALL 6 MCPs and each per-MCP helper is exercised at least once.

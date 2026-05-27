@@ -49,6 +49,7 @@ from openhands.server.mcp_catalog.per_user_category_c_actions import (
     AvdInfo,
     CategoryCContainerInfo,
     CategoryCExistingState,
+    CategoryCMcpConfig,
     CategoryCRuntime,
     CleanupStrategy,
     VolumeKind,
@@ -972,3 +973,177 @@ def test_four_promoted_mcps_use_their_declared_volume_kinds() -> None:
     assert cfgs['obsidian'].cleanup_strategy == CleanupStrategy.VAULT_ARCHIVE
     assert cfgs['dbmcp'].cleanup_strategy == CleanupStrategy.SECRETS_ARCHIVE
     assert cfgs['sentinel'].cleanup_strategy == CleanupStrategy.HARD_DELETE_IMMEDIATE
+
+
+# ─── T-MP-32: comprehensive per-MCP error-path matrix ────────────────────────
+#
+# T-MP-29 proved each promoted MCP's distinguishing HAPPY-path quirk above.
+# T-MP-32 fills in the FAILURE matrix for the four cat-A/B → C promoted MCPs
+# (sentinel / obsidian / mempalace / dbmcp), reusing the same `FakeDocker` stub
+# pattern as the Playwright / Marionette cases: a non-zero `docker run`, a
+# throwing runner, and a failed opt-out `docker rm` must each become a
+# `success=False` ActionRecord — never a raised exception (the reconciler's 60s
+# timer contract) — leaving state consistent. (The WindowsBridge HTTP caller
+# half of T-MP-32 lives in `test_http_windows_bridge_caller.py`.)
+
+_PROMOTED_MCPS = ['sentinel', 'obsidian', 'mempalace', 'dbmcp']
+
+
+def _runtime_for_promoted(
+    mcp: str, tmp_path: Path, docker: FakeDocker,
+) -> CategoryCRuntime:
+    """A full six-MCP runtime; for DBMCP it also seeds the per-user secrets
+    `.env` (without it DBMCP would SKIP rather than reach the create path)."""
+    secrets_root: Path | None = None
+    if mcp == 'dbmcp':
+        secrets_root = tmp_path / 'secrets'
+        env_file = secrets_root / 'joseph-lewis' / 'dbmcp.env'
+        env_file.parent.mkdir(parents=True)
+        env_file.write_text('DBMCP_TARGETS=Server=db;...\n')
+    return _full_runtime(tmp_path, docker, secrets_root=secrets_root)
+
+
+@pytest.mark.parametrize('mcp', _PROMOTED_MCPS)
+def test_promoted_mcp_docker_run_failure_records_failure(
+    mcp: str, tmp_path: Path,
+) -> None:
+    """A non-zero `docker run` for any promoted MCP is a `success=False`
+    CREATE record, never raised; nothing is left in state."""
+    docker = FakeDocker(run_returncode=1, run_stderr='image pull failed')
+    runtime = _runtime_for_promoted(mcp, tmp_path, docker)
+    state = CategoryCExistingState()
+
+    actions = apply_category_c_actions(
+        [PerUserContainerEntry(mcp, 'joseph-lewis', 'container_per_user')],
+        state, runtime,
+    )
+    assert len(actions) == 1
+    assert actions[0].kind == ActionKind.CREATE_C_CONTAINER
+    assert actions[0].success is False
+    assert 'image pull failed' in (actions[0].error or '')
+    assert state.existing_containers == {}
+
+
+@pytest.mark.parametrize('mcp', _PROMOTED_MCPS)
+def test_promoted_mcp_runner_that_throws_is_captured(
+    mcp: str, tmp_path: Path,
+) -> None:
+    """An injected runner that THROWS on `docker run` is still converted to a
+    failure record — the no-raise contract holds for every promoted MCP."""
+    docker = FakeDocker(run_raises=RuntimeError('docker daemon unreachable'))
+    runtime = _runtime_for_promoted(mcp, tmp_path, docker)
+    state = CategoryCExistingState()
+
+    actions = apply_category_c_actions(
+        [PerUserContainerEntry(mcp, 'joseph-lewis', 'container_per_user')],
+        state, runtime,
+    )
+    assert len(actions) == 1
+    assert actions[0].success is False
+    assert 'docker daemon unreachable' in (actions[0].error or '')
+    assert state.existing_containers == {}
+
+
+@pytest.mark.parametrize('mcp', _PROMOTED_MCPS)
+def test_promoted_mcp_failed_opt_out_rm_keeps_state(
+    mcp: str, tmp_path: Path,
+) -> None:
+    """If opt-out `docker rm -f` fails the container may still be live, so its
+    state + port are KEPT for the next pass to retry — no phantom-free port,
+    no premature storage cleanup."""
+    docker = FakeDocker()
+    runtime = _runtime_for_promoted(mcp, tmp_path, docker)
+    state = CategoryCExistingState()
+
+    apply_category_c_actions(
+        [PerUserContainerEntry(mcp, 'joseph-lewis', 'container_per_user')],
+        state, runtime,
+    )
+    container = f'oh-mcp-{mcp}-joseph-lewis'
+    assert container in state.existing_containers
+    docker.calls.clear()
+    docker.rm_returncode = 1
+    docker.rm_stderr = 'container still running'
+
+    actions = apply_category_c_actions([], state, runtime)
+
+    assert len(actions) == 1
+    assert actions[0].kind == ActionKind.REMOVE_C_CONTAINER
+    assert actions[0].success is False
+    assert container in state.existing_containers
+
+
+def test_dbmcp_skip_when_secrets_root_unconfigured(tmp_path: Path) -> None:
+    """DBMCP with no `secrets_root` at all (not just a missing file) must SKIP
+    rather than launch a credential-less crash-looping container."""
+    docker = FakeDocker()
+    runtime = _full_runtime(tmp_path, docker, secrets_root=None)
+    state = CategoryCExistingState()
+
+    actions = apply_category_c_actions(
+        [PerUserContainerEntry('dbmcp', 'joseph-lewis', 'container_per_user')],
+        state, runtime,
+    )
+    assert len(actions) == 1
+    assert actions[0].kind == ActionKind.SKIP_MISSING_SECRETS_FILE
+    assert actions[0].success is False
+    assert 'secrets_root not configured' in (actions[0].error or '')
+    assert docker.runs() == []
+    assert state.existing_containers == {}
+
+
+def test_dbmcp_opt_out_without_secrets_root_records_archive_error(
+    tmp_path: Path,
+) -> None:
+    """A live DBMCP container recovered cold-boot, but `secrets_root` is now
+    unset: the container is still `docker rm`'d, but the `.env` archive step
+    records an error (success=False) rather than silently passing."""
+    docker = FakeDocker()
+    runtime = _full_runtime(tmp_path, docker, secrets_root=None)
+    state = CategoryCExistingState(existing_containers={
+        'oh-mcp-dbmcp-joseph-lewis': CategoryCContainerInfo('dbmcp', 'joseph-lewis', None),
+    })
+
+    actions = apply_category_c_actions([], state, runtime)
+
+    assert len(actions) == 1
+    a = actions[0]
+    assert a.kind == ActionKind.REMOVE_C_CONTAINER
+    assert a.success is False
+    assert 'secrets_root not configured' in (a.error or '')
+    # docker rm WAS issued (the container is gone); only the archive failed.
+    assert len(docker.rms()) == 1
+    assert state.existing_containers == {}
+
+
+def test_named_volume_hard_delete_issues_docker_volume_rm(tmp_path: Path) -> None:
+    """The NAMED-volume + hard-delete cleanup branch (no default MCP uses it —
+    mempalace is NAMED but volume-archive) issues a `docker volume rm -f` for
+    the per-user named volume. Exercised via a synthetic config so the branch
+    is regression-guarded for any future NAMED hard-delete MCP."""
+    docker = FakeDocker()
+    cfg = CategoryCMcpConfig(
+        mcp_name='mempalace',
+        image='pockethands-mcp-mempalace:from-catalog',
+        container_port=8765,
+        port_lo=8700,
+        port_hi=8799,
+        data_root=Path('/data/mempalace'),  # inert — NAMED kind
+        volume_kind=VolumeKind.NAMED,
+        cleanup_strategy=CleanupStrategy.HARD_DELETE_IMMEDIATE,
+    )
+    runtime = CategoryCRuntime(mcp_configs={'mempalace': cfg}, docker_runner=docker)
+    state = CategoryCExistingState()
+
+    apply_category_c_actions(
+        [PerUserContainerEntry('mempalace', 'joseph-lewis', 'container_per_user')],
+        state, runtime,
+    )
+    docker.calls.clear()
+
+    out = apply_category_c_actions([], state, runtime)
+
+    assert len(out) == 1 and out[0].success
+    assert out[0].volume_name == 'oh-mcp-mempalace-joseph-lewis-data'
+    assert ['docker', 'volume', 'rm', '-f', 'oh-mcp-mempalace-joseph-lewis-data'] in docker.calls
+    assert state.existing_containers == {}
