@@ -1,4 +1,13 @@
 {
   "version": 1,
-  "entries": []
+  "entries": [
+    {
+      "id": "q-1779863940-POCKETHANDS_NAV_OVERHAUL",
+      "prd": "docs/POCKETHANDS_NAV_OVERHAUL.md",
+      "status": "pending",
+      "added_at": "2026-05-27T16:46:00+12:00",
+      "added_by": "claude-cursor",
+      "note": "Settings hub + back-button audit + orphaned-route wire-up. Drafted after KH emulator audit confirmed widespread goNamed-misuse."
+    }
+  ]
 }
