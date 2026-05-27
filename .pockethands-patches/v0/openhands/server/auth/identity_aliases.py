@@ -27,9 +27,11 @@ invariants (AC-11 / T-LE-S20) gate every change from Phase 4 onward:
   (AC-11, fifth assertion).
 
 **T-LE-S3 implements :class:`IdentityAliasStore`** — the file-backed
-storage class wrapping ``identity_aliases.json``. The module-level
-:func:`resolve_canonical` lazy-singleton helper is still a stub (it
-raises until T-LE-S7 wires the singleton over the global path).
+storage class wrapping ``identity_aliases.json``. **T-LE-S7 wires the
+module-level :func:`resolve_canonical` lazy-singleton** over the global
+path (resolved beside the per-user ``users/`` tree — see
+:func:`_default_alias_path`); it is the single call the GitHub/GitLab
+login callbacks make before ``_mint_jwt`` (PRD §2.2).
 
 Concurrency model (PRD §2.4 — "the lock is the file itself; no separate
 lockfile"). Reads take ``fcntl.LOCK_SH`` (so concurrent lookups don't
@@ -65,12 +67,15 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Optional
+
+from . import provider_token_store
 
 #: Wire-format schema version stamped into a freshly created document
 #: (PRD §2.4 shape). Read back verbatim and preserved on write — never
@@ -85,6 +90,11 @@ _BACKUP_KEEP = 10
 #: step 4 chmods backups 0o600; the live file holds the same isolation
 #: data so it gets the same mode).
 _FILE_MODE = 0o600
+
+#: File name of the GLOBAL identity-alias document (PRD §2.4). It lives
+#: at ``<openhands-root>/identity_aliases.json`` — a SIBLING of the
+#: per-user ``users/`` tree, deliberately NOT inside any per-user dir.
+_ALIAS_FILENAME = 'identity_aliases.json'
 
 
 class IdentityAliasCorruptedError(RuntimeError):
@@ -439,14 +449,72 @@ class IdentityAliasStore:
                 pass
 
 
+#: Lazily-built process singleton + its construction lock (mirrors the
+#: ``oauth_state_store`` module-global idiom). Rebuilt only when the
+#: resolved path changes — in production the path is fixed so the store
+#: is constructed exactly once; the rebuild-on-change keeps the helper
+#: correct under the ``$HOME`` / ``OPENHANDS_USERS_DIR`` monkeypatching
+#: the Phase 1–5 test fixtures use between cases.
+_store_singleton: Optional[IdentityAliasStore] = None
+_store_lock = threading.Lock()
+
+
+def _default_alias_path() -> Path:
+    """Resolve the GLOBAL ``identity_aliases.json`` path (PRD §2.4).
+
+    The alias file is a SIBLING of the per-user ``users/`` tree, so it
+    rides the SAME ``OPENHANDS_USERS_DIR`` override
+    :func:`provider_token_store._users_root` honours: the deploy points
+    that env var at the persisted ``/.openhands/users`` volume, which
+    lands the alias file at the persisted ``/.openhands/identity_aliases.json``
+    rather than the ephemeral ``/root/.openhands`` (recon
+    ``docs/test-reports/2026-05-28-login-with-either-recon.md`` §"roots").
+    Resolved fresh on each call (the env may differ between processes /
+    tests); :func:`_get_store` caches the resulting store.
+    """
+    return provider_token_store._users_root().parent / _ALIAS_FILENAME
+
+
+def _get_store() -> IdentityAliasStore:
+    """Return the process-singleton :class:`IdentityAliasStore`.
+
+    Built once over :func:`_default_alias_path` and reused. The store is
+    rebuilt only when the resolved path changes — in production the path
+    is fixed so this constructs the store exactly once; the rebuild keeps
+    the singleton correct when the test fixtures monkeypatch ``$HOME`` /
+    ``OPENHANDS_USERS_DIR`` between cases. The lock serialises
+    construction so concurrent OAuth callbacks cannot race two stores
+    into existence (harmless — both point at the same file — but cheap to
+    avoid). The store holds no open handles between calls; the fcntl lock
+    on ``identity_aliases.json`` (PRD §2.4) is what actually serialises
+    cross-thread / cross-process reads and writes.
+    """
+    global _store_singleton
+    path = _default_alias_path()
+    store = _store_singleton
+    if store is not None and store.path == path:
+        return store
+    with _store_lock:
+        if _store_singleton is None or _store_singleton.path != path:
+            _store_singleton = IdentityAliasStore(path)
+        return _store_singleton
+
+
 def resolve_canonical(candidate_id: str) -> str:
     """Module-level lazy-singleton convenience for the OAuth callbacks.
 
-    Constructs (once) the :class:`IdentityAliasStore` over the global
-    ``~/.openhands/identity_aliases.json`` and delegates to its
-    :meth:`~IdentityAliasStore.lookup`, returning the canonical user id
-    (or ``candidate_id`` itself when not aliased). This is the single
-    call the GitHub/GitLab login callbacks make before ``_mint_jwt``
-    (PRD §2.2). T-LE-S7 implements the lazy-singleton body.
+    Resolves ``candidate_id`` to its canonical user id via the process
+    singleton :class:`IdentityAliasStore` over the global
+    ``~/.openhands/identity_aliases.json`` (see :func:`_default_alias_path`
+    for the exact location + override). Returns the aliased canonical
+    when a row exists, else ``candidate_id`` itself (the implicit
+    self-alias / first sign-in case — PRD §2.3 SIGN-IN PATH step 3). This
+    is the single call the GitHub/GitLab login callbacks make before
+    ``_mint_jwt`` (PRD §2.2).
+
+    Propagates :class:`IdentityAliasCorruptedError` so a corrupt table
+    fails the sign-in loudly (PRD §1.3 — the callbacks translate it to
+    HTTP 503) rather than silently minting a JWT under the wrong ``sub``,
+    the silent-merge landmine.
     """
-    raise NotImplementedError
+    return _get_store().resolve_canonical(candidate_id)
