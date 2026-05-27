@@ -88,3 +88,9 @@ Phase 0 (T-NV-A1…A5) was completed manually by Claude before this PRD was queu
 If the Phase 0 widget tests now FAIL on this branch (which would mean something downstream broke them), the first iter must restore green before proceeding.
 
 (Loop appends new lessons below this line.)
+
+### [2026-05-27 08:09] sentinel_review needs a REAL git diff, not a summary
+- **Trigger:** iter-023 T-NV-X1 closing review — passed an abbreviated/fabricated gitDiff (invented `@@ ... @@` hunk headers, summarized a 398-line new file as pseudo-code).
+- **Failure:** `sentinel_review` ran (e7dmub9a9upabr49oev3i0yg) then FAILED with `ANALYZER_NO_REPO_ACCESS: ... could not read any of them from disk` — a deliberate refusal, NOT an infra outage.
+- **Root cause:** Sentinel parses the gitDiff for changed-file paths then reads each file's FULL content from disk; a malformed/synthetic diff makes it unable to reconcile the diff with disk and it refuses rather than hallucinate.
+- **Rule going forward:** Always pass the VERBATIM output of `git diff <base>..HEAD` (real `index`/`@@ -n,m +n,m @@` headers) to `sentinel_review.gitDiff`. Never abbreviate, summarize, or invent hunks. The repo IS readable — a clean single-file probe confirms it in seconds.
