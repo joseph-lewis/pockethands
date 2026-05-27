@@ -35,7 +35,7 @@
 
 ### Docs + deferred manual E2E (PRD §8.4, §9, §10)
 - [x] D1: Create/update `pockethands/docs/POCKETHANDS_DEPLOY_RUNBOOK.md` documenting the `SENTINEL_BASE_URL` env var, the `SENTINEL_JWT_PUBLIC_KEY` distribution step, and the new admin endpoints (PRD §8, §9.3, AC8). Acceptance: runbook section exists and names both env vars + both admin routes.
-- [ ] D2: [DEFERRED — Joseph runs E2E] Write the operator manual-smoke runbook (M1–M4: two-account distinct-provider check, key-rotation chip transition, profile-delete 🔴 chip, `SENTINEL_BASE_URL`-unset no-op) to `docs/test-reports/2026-05-28-sentinel-multi-tenant-joseph-e2e-script.md` per the guardrails seed E2E rule (PRD §8.4, AC1–AC5). Acceptance: the script file exists with all four M-steps as a numbered checklist for Joseph; do NOT attempt the live multi-account run from the loop.
+- [x] D2: [DEFERRED — Joseph runs E2E] Write the operator manual-smoke runbook (M1–M4: two-account distinct-provider check, key-rotation chip transition, profile-delete 🔴 chip, `SENTINEL_BASE_URL`-unset no-op) to `docs/test-reports/2026-05-28-sentinel-multi-tenant-joseph-e2e-script.md` per the guardrails seed E2E rule (PRD §8.4, AC1–AC5). Acceptance: the script file exists with all four M-steps as a numbered checklist for Joseph; do NOT attempt the live multi-account run from the loop.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
