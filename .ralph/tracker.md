@@ -26,7 +26,7 @@
 - [x] P1.9: Integration test I1 — end-to-end: `PUT /api/v1/settings` setting `default_sentinel_review_profile` triggers the sync against a MOCKED Sentinel HTTP server that records `/v1/me/providers` + `/v1/me/settings`, and the user's `sentinel_sync` record reflects success (PRD §8.2 I1). Acceptance: the integration test passes via `pytest`.
 
 ### Phase 2 — Sandbox env plumbing (PRD §6)
-- [ ] P2.1: Extend the per-user sandbox env builder (`build_user_env`, location confirmed in PF4) to inject `SENTINEL_JWT` (minted via §5.3) + `SENTINEL_BASE_URL` when `SENTINEL_BASE_URL` is set, and no-op (with a warning log) when unset (PRD §6.2). Acceptance: I3/AC6 — env includes both keys when configured and the JWT decodes with the user identity; excludes them gracefully when unset (legacy `SENTINEL_API_TOKEN` fallback).
+- [x] P2.1: Extend the per-user sandbox env builder (`build_user_env`, location confirmed in PF4) to inject `SENTINEL_JWT` (minted via §5.3) + `SENTINEL_BASE_URL` when `SENTINEL_BASE_URL` is set, and no-op (with a warning log) when unset (PRD §6.2). Acceptance: I3/AC6 — env includes both keys when configured and the JWT decodes with the user identity; excludes them gracefully when unset (legacy `SENTINEL_API_TOKEN` fallback).
 
 ### Phase 3 — Flutter UI tile (PRD §7)
 - [ ] P3.1: Add the "Default Sentinel Review Model" tile (key `default_sentinel_review_profile_tile`) directly below the Ralph tile in `pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart`, reusing the shared picker (settingKey `default_sentinel_review_profile`) and the helper text from PRD §7.1, behind feature flag `feature.sentinel_review_profile_picker=false` (PRD §9.1). Acceptance: `flutter analyze` clean on the touched file.

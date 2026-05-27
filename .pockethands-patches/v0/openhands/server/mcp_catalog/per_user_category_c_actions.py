@@ -103,7 +103,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Protocol
+from typing import Callable, Protocol
 
 from .per_user_category_b_actions import PortAllocator, RangePortAllocator
 from .per_user_desired_state import PerUserContainerEntry
@@ -134,6 +134,23 @@ SAFE_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9-]{0,31}$')
 # `127.0.0.1:6042->8931/tcp`. RC3c publishes on loopback only, so the scan
 # only ever needs to match the `127.0.0.1:` form.
 _LOOPBACK_PORT_RE = re.compile(r'127\.0\.0\.1:(\d+)->')
+
+# ── Per-user Sentinel MCP credentials (POCKETHANDS_SENTINEL_MULTI_TENANT §6.2) ─
+
+#: Env var naming the multi-tenant Sentinel server the per-user MCP shim talks
+#: to. ONE global value, but its PRESENCE is the feature switch: unset means the
+#: dev / single-tenant install, where the legacy `SENTINEL_API_TOKEN` bearer is
+#: used instead (PRD §6.2 legacy fallback).
+SENTINEL_BASE_URL_ENV = 'SENTINEL_BASE_URL'
+#: Env var carrying the per-user, freshly-minted Sentinel-audience JWT.
+SENTINEL_JWT_ENV = 'SENTINEL_JWT'
+
+#: A per-user env contributor: given a validated `user_safe_id` it returns the
+#: extra `NAME=VALUE` env to inject into THAT user's container, computed at
+#: create time. Unlike `env_passthrough` (which copies ONE global host value to
+#: every user), this is keyed to the individual user — the seam Sentinel uses to
+#: mint a per-user JWT (PRD §6.2). `CategoryCMcpConfig.per_user_env` holds one.
+PerUserEnvBuilder = Callable[[str], 'dict[str, str]']
 
 
 def _validated_safe_id(raw: object) -> str | None:
@@ -360,7 +377,10 @@ class CategoryCMcpConfig:
     `publish_host=False` skips the `-p` publish AND port allocation entirely
     (DBMCP is reached over the bridge network by name). `run_user` sets
     `--user`. `needs_emulator` flags Marionette so the create path clones an AVD
-    and the remove path deletes it.
+    and the remove path deletes it. `per_user_env`, when set, is called with the
+    `user_safe_id` at create time and contributes PER-USER `-e NAME=VALUE` env
+    (e.g. Sentinel's freshly-minted JWT — PRD §6.2); `None` (the default) keeps
+    the original "global passthrough only" behaviour for every other MCP.
     """
 
     mcp_name: str
@@ -379,6 +399,7 @@ class CategoryCMcpConfig:
     run_user: str | None = None
     uses_secrets_env_file: bool = False
     cleanup_strategy: CleanupStrategy = CleanupStrategy.HARD_DELETE_IMMEDIATE
+    per_user_env: PerUserEnvBuilder | None = None
 
 
 def _named_volume(mcp_name: str, user_safe_id: str) -> str:
@@ -421,11 +442,63 @@ def _marionette_config(data_root: Path) -> CategoryCMcpConfig:
     )
 
 
+def build_sentinel_user_env(user_safe_id: str) -> dict[str, str]:
+    """Per-user Sentinel MCP credentials for one user's container (PRD §6.2).
+
+    Implements the PRD §6.2 `build_user_env` contract against the as-built
+    per-user reconciler: when `SENTINEL_BASE_URL` is set, inject it together
+    with a FRESH, per-user `SENTINEL_JWT` minted from the user's identity
+    (`sub == user_safe_id`) so the central multi-tenant Sentinel's
+    `pickProviderAndModel` tier-0 resolves THAT user's model + key. When
+    `SENTINEL_BASE_URL` is unset (the Mac / dev single-tenant install), inject
+    NOTHING and warn — the container's Sentinel MCP shim then falls through to
+    the legacy `SENTINEL_API_TOKEN` bearer (still threaded via the config's
+    `env_passthrough`). This is the I3 / AC6 acceptance: both keys present and
+    the JWT carries the user identity when configured; gracefully absent (with
+    the legacy fallback intact) otherwise.
+
+    NEVER raises (the reconciler's 60s-timer no-raise contract): a minting
+    failure — e.g. no RS256 signing key resolvable (`SentinelJwtKeyUnavailable`)
+    — degrades to the SAME no-injection / legacy-fallback path as an unset base
+    URL, with a warning, rather than aborting the container create.
+    `mint_sentinel_jwt` is imported LAZILY so this module stays importable on a
+    bare host without PyJWT (same discipline as the lazy `httpx` import in
+    `HttpWindowsBridgeCaller`). The reconciler layer holds only the
+    `user_safe_id` (no separate human login), so it is used for both the `sub`
+    and `login` claims.
+    """
+    sentinel_base = os.environ.get(SENTINEL_BASE_URL_ENV)
+    if not sentinel_base:
+        logger.warning(
+            '%s unset — skipping per-user Sentinel JWT env injection for '
+            'user=%s; container falls back to the legacy SENTINEL_API_TOKEN '
+            'bearer (single-tenant / operator-default path).',
+            SENTINEL_BASE_URL_ENV, user_safe_id,
+        )
+        return {}
+    try:
+        from openhands.server.sentinel_sync.jwt import mint_sentinel_jwt  # lazy
+        token = mint_sentinel_jwt(user_safe_id, user_safe_id)
+    except Exception as exc:  # noqa: BLE001 — no-raise; degrade to legacy bearer
+        logger.warning(
+            'Sentinel JWT mint failed for user=%s (%s: %s) — skipping JWT env '
+            'injection; container falls back to legacy SENTINEL_API_TOKEN.',
+            user_safe_id, type(exc).__name__, str(exc)[-160:],
+        )
+        return {}
+    return {SENTINEL_BASE_URL_ENV: sentinel_base, SENTINEL_JWT_ENV: token}
+
+
 def _sentinel_config(data_root: Path) -> CategoryCMcpConfig:
     """Per-user Sentinel: own container + private SQLite DB on a per-user BIND
-    dir; `SENTINEL_API_TOKEN` threaded from host env; hard delete on opt-out
-    (the user's review history lives only in their own volume — nothing shared
-    to preserve). Promoted A → C 2026-05-27 (sentinel.yml)."""
+    dir; hard delete on opt-out (the user's review history lives only in their
+    own volume — nothing shared to preserve). Promoted A → C 2026-05-27
+    (sentinel.yml).
+
+    Credentials (PRD §6.2): `SENTINEL_API_TOKEN` is threaded from host env as
+    the legacy single-tenant bearer; `per_user_env=build_sentinel_user_env`
+    additionally mints a PER-USER `SENTINEL_JWT` + threads `SENTINEL_BASE_URL`
+    whenever the multi-tenant base URL is configured (no-op otherwise)."""
     return CategoryCMcpConfig(
         mcp_name='sentinel',
         image='pockethands-mcp-sentinel:from-catalog',
@@ -434,6 +507,7 @@ def _sentinel_config(data_root: Path) -> CategoryCMcpConfig:
         port_hi=7799,
         data_root=data_root,
         env_passthrough=('SENTINEL_API_TOKEN',),
+        per_user_env=build_sentinel_user_env,
         cleanup_strategy=CleanupStrategy.HARD_DELETE_IMMEDIATE,
     )
 
@@ -823,10 +897,20 @@ def _create_c_container(
         except OSError as exc:
             return _fail(f'volume mkdir failed: {str(exc)[-160:]}', port=port)
 
+    # ── Per-user computed env (PRD §6.2) ────────────────────────────────────
+    # Distinct from cfg.env_passthrough (global host values copied to every
+    # user): this is keyed to THIS user — Sentinel mints a per-user JWT here.
+    # The builder is no-raise and returns {} when its feature is unconfigured.
+    computed_env: dict[str, str] = (
+        cfg.per_user_env(user_safe_id) if cfg.per_user_env is not None else {}
+    )
+
     # ── docker run ──────────────────────────────────────────────────────────
     try:
         result = runtime.docker_runner(
-            _build_run_argv(container, port, volume_mount, cfg, avd, env_file),
+            _build_run_argv(
+                container, port, volume_mount, cfg, avd, env_file, computed_env
+            ),
             timeout=120,
         )
     except Exception as exc:  # noqa: BLE001 — no-raise contract; runner may throw
@@ -867,6 +951,7 @@ def _build_run_argv(
     cfg: CategoryCMcpConfig,
     avd: AvdInfo | None,
     env_file: Path | None,
+    computed_env: dict[str, str] | None = None,
 ) -> list[str]:
     """Assemble the `docker run` argv for one per-user category-C container.
 
@@ -882,7 +967,8 @@ def _build_run_argv(
     left to a dedicated catalog-hardening pass.
 
     Order: identity/flags → `--user` → `-p` → `-v` → `--env-file` →
-    `-e NAME=VALUE` passthrough → MCP-specific `extra_run_args` → (Marionette)
+    `-e NAME=VALUE` global passthrough → `-e NAME=VALUE` per-user `computed_env`
+    (e.g. Sentinel's minted JWT) → MCP-specific `extra_run_args` → (Marionette)
     emulator env → image → command.
     """
     argv = [
@@ -903,6 +989,10 @@ def _build_run_argv(
         value = os.environ.get(name)
         if value is not None:
             argv += ['-e', f'{name}={value}']
+    # Per-user computed env (PRD §6.2): minted per-user, injected AFTER the
+    # global passthrough. Its keys are not in env_passthrough, so no dup `-e`.
+    for name, value in (computed_env or {}).items():
+        argv += ['-e', f'{name}={value}']
     argv += list(cfg.extra_run_args)
     if cfg.needs_emulator and avd is not None:
         argv += [
