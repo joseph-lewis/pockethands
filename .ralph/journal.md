@@ -66,3 +66,13 @@
 - Files changed: pockethands/test/features/settings/llm_profiles/model_discovery_service_test.dart
 - Commit: (this iter)
 - Notes: Test-only; no production code touched. Used codebase's custom `_FakeAdapter implements HttpClientAdapter` Dio-mock pattern (mirrors auth_interceptor_test.dart) — no http_mock_adapter dep exists. Covers all AC-10 cases incl. the key-never-leaks regression (Google key-in-URL + DioException.message carrying the key → humanizer never echoes it). Next iter picks T-LP-5.
+
+### iter-006 @ 2026-05-28 05:10
+- Task picked: T-LP-5 — create provider_picker_screen.dart (Add LLM provider picker, Phase C)
+- Result: success
+- Tests: pass (flutter test provider_picker_screen_test.dart → 4/4; gate stub exit 0)
+- Lint: pass (flutter analyze on the 2 new files → No issues found, 0.7s; gate stub exit 0)
+- Sentinel: pass (runId zfp4n6z1ejuw4ohefqcwqvuc, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/llm_profiles/provider_picker_screen.dart, pockethands/test/features/settings/llm_profiles/provider_picker_screen_test.dart
+- Commit: (this iter)
+- Notes: New StatelessWidget (reads no providers → not ConsumerWidget). routePath=/settings/profiles/new, routeName=add-llm-provider. 5 ListTiles from kBuiltInProviders (leading icon, title=displayName, subtitle=description, trailing chevron, keyed `provider-tile-<routeId>`). Tap dispatch: injectable `onProviderSelected` callback (used by tests to verify the typed LlmProviderTemplate without a registered router); production default pushes credentials route by name (`credentialsRouteName='add-llm-provider-credentials'`, declared here as single source of truth for T-LP-7) with `providerId` path param via go_router context.pushNamed (matches settings_hub _SettingsRow pattern). Strictly scoped: NO FAB rewiring / app.dart route reg (T-LP-6), NO credentials screen (T-LP-7). Transient gap between T-LP-6 and T-LP-7 commits where a real tile tap can't resolve the credentials route — acceptable for phased work, closed by T-LP-7. Next iter picks T-LP-6.

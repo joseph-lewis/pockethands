@@ -20,7 +20,7 @@
 - [x] T-LP-4: Unit tests `test/features/settings/llm_profiles/model_discovery_service_test.dart` — OpenAI/Anthropic/Google happy paths, double-`/v1`, 401→Unauthorized, 404/malformed→Unsupported, timeout→Error, and API-key-never-in-error-message regression. (AC-10; ≤140 lines)
 
 ### Phase C — Provider picker screen
-- [ ] T-LP-5: Create `pockethands/lib/features/settings/llm_profiles/provider_picker_screen.dart` — route `/settings/profiles/new`, AppBar "Add LLM provider", 5 `ListTile`s (icon/title/subtitle/chevron) from `kBuiltInProviders`; tile tap pushes credentials form with typed provider arg. Widget tests for render + tap dispatch. (AC-1; ≤130 lines)
+- [x] T-LP-5: Create `pockethands/lib/features/settings/llm_profiles/provider_picker_screen.dart` — route `/settings/profiles/new`, AppBar "Add LLM provider", 5 `ListTile`s (icon/title/subtitle/chevron) from `kBuiltInProviders`; tile tap pushes credentials form with typed provider arg. Widget tests for render + tap dispatch. (AC-1; ≤130 lines)
 - [ ] T-LP-6: Update `llm_profiles_screen.dart` so FAB pushes `ProviderPickerScreen` (edit dialog stays for EDIT only); empty-state CTA → "Connect your first LLM provider" pushing picker; register new route in `app.dart`. Widget test: tap FAB → picker pushed. (AC-1, AC-7; ≤90 lines)
 
 ### Phase D — BYOK credentials form + discovery + multi-select
