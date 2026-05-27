@@ -91,3 +91,38 @@ documented in the audit, so it is intentionally NOT listed as a task here.)
     beyond the Settings hub, and AC-15 only requires *no NEW* ignores on touched
     files (these three are pre-existing and documented in-code as "future
     polish").
+
+### T-NV-T1 — human-side emulator smoke (post-deploy follow-up)
+
+**Source.** T-NV-T1 (Phase 7, "deferrable") asks for end-to-end screenshots of
+every Settings hub destination from a live emulator. Closed satisfied-by-fallback
+on 2026-05-27 by human decision (see
+`.ralph/questions/answered/Q-20260527T084625Z-iter25-T-NV-T1-emulator-smoke-blocked.md`)
+under §AC-17's own "build-time visual review by-user post-deploy" clause. The
+visual coverage owed by AC-17 already exists via the goldens + widget tests +
+before/after doc + DoD doc + closing Sentinel pass (see tracker T-NV-T1 line for
+the full citation list). The smoke run itself remains a nice-to-have:
+
+- [ ] **Run the T-NV-T1 emulator smoke once NAV_OVERHAUL is deployed and at
+  least 2 GitHub test accounts are available.**
+  - **Setup:** boot an emulator (`adb devices` confirms attach), `flutter run`
+    pockethands against a server with at least 2 GitHub test logins available
+    (one to sign in with, one held in reserve for T-D2 multi-user gate).
+  - **Action:** sign in via GitHub OAuth, navigate to **every** row of the
+    Settings hub (Linked Providers, LLM Profiles, System Prompt, Rules-Global,
+    MCP-Global, MCP Catalog, Agent Config Sync, Knowledge Store Health, Server
+    & Appearance, Active Runs, About → docs link copies URL). For each
+    destination, capture a screenshot.
+  - **Artifact:** drop the screenshots into
+    `docs/test-reports/screenshots/2026-05-27-nav-overhaul/end-to-end/`,
+    append a one-line index `README.md` next to them.
+  - **Pair opportunity:** while the emulator is set up with 2 accounts, also
+    exercise the multi-user isolation gate (T-D2 — see AGENTS.md rule 3 / the
+    remaining-work plan) — natural pairing since both need 2 accounts + live
+    backend.
+  - **Why it didn't fit this PRD:** Phase 7 was labeled `(deferrable)` and
+    AC-17 pre-authorized the post-deploy fallback. The auth/GitHub-OAuth flow
+    is explicitly out of scope per guardrails. Closing the PRD on the existing
+    visual coverage unblocks the next queued PRD
+    (POCKETHANDS_MCP_PRIVACY_AND_ISOLATION) without holding it on a
+    deferrable.
