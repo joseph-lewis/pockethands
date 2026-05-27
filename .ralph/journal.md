@@ -166,3 +166,13 @@
 - Files changed: docs/test-reports/2026-05-27-nav-overhaul-ui-audit.md (new), .ralph/tracker.md (U1 flip), .ralph/journal.md
 - Commit: ralph(iter-015) — see git log
 - Notes: Build-the-checklist-only task (audit/fixes = T-NV-U2). `ralph/main` ref doesn't exist → used `e024677^..HEAD` (parent of Phase 0 commit, verified HEAD ancestor) as the NAV base. 7 `_screen.dart` files surfaced (no `_page.dart`). git-log-traced each: 5 genuinely NAV-touched → U2 audit list; 2 foreign (agent_config_sync `992e47c`+sweep, llm_profiles sweep `85aa255`) from parallel PRDs documented w/ provenance + excluded (avoid scope drift / merge conflict). Doc reproduces §3.UX 1–14 + per-screen stubs. 0 production/test edits.
+
+### iter-016 @ 2026-05-27 19:30 UTC
+- Task picked: T-NV-U2. For each screen in the checklist: run the §3.UX cheap-fix categories 1–14. Apply fixes inline. Capture before/after screenshots (if emulator available) and append a one-line summary to the audit doc.
+- Result: success
+- Tests: pass (`flutter test --timeout=60s test/features/settings/settings_hub/ test/home_screen_test.dart` 25/25 — regression smoke; no Dart changed this iter)
+- Lint: pass (`flutter analyze` scoped to all 5 audit-list screens — No issues found)
+- Sentinel: pass (runId uhzrx7jk1qmk0o1v8w72jjl6, verdict pass, 0 findings)
+- Files changed: docs/test-reports/2026-05-27-nav-overhaul-ui-audit.md, .ralph/tracker.md, .ralph/journal.md
+- Commit: ralph(iter-016) — see git log
+- Notes: Audited all 5 NAV-touched screens (home, settings_hub, server_settings, my_submissions, submit_new) vs §3.UX categories 1–14; filled per-screen verdict notes + status column. **0 production changes** — all already compliant (the 2 NAV-authored surfaces built fresh w/ per-iter Sentinel; the 3 pre-existing screens touched minimally by NAV already follow Material conventions). 2 non-cheap items recorded, not fixed: (a) home status pill Colors.green/Colors.amber = SEMANTIC status colors (§3.UX item-4 exemption + §2 forbids new colors) → kept+documented; (b) server_settings 3 pre-existing line-level `// ignore: deprecated_member_use` on RadioListTile → flagged for T-NV-U3 expensive bucket. Screenshots: §3.UX/AC-UX5 scope them to screens with an applied fix; 0 fixes → 0 pairs owed (emulators 5554/5556 attached but no Flutter session needed; full capture = Phase 7 T-NV-T1). Verify-and-document outcome, consistent with M3/S1/S2/S4. Foreign concurrent edit `docs/POCKETHANDS_RALPH_MULTI_MODEL_RUNNER.md` (parallel session, not NAV whitelist) EXCLUDED from commit. T-NV-U3 next.
