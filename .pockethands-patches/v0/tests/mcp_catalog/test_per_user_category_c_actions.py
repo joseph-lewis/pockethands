@@ -50,6 +50,8 @@ from openhands.server.mcp_catalog.per_user_category_c_actions import (
     CategoryCContainerInfo,
     CategoryCExistingState,
     CategoryCRuntime,
+    CleanupStrategy,
+    VolumeKind,
     apply_category_c_actions,
     default_category_c_configs,
     inspect_existing_state,
@@ -766,3 +768,207 @@ def test_remove_refuses_rmtree_for_unsafe_recovered_user_id(
     assert tmp_path.is_dir()        # the data root's parent survived
     assert pw_root.is_dir()
     assert state.existing_containers == {}
+
+
+# ─── T-MP-29: the four MCPs promoted from cat-A/B to cat-C ────────────────────
+#
+# These prove the create argv + opt-out cleanup for sentinel/obsidian/mempalace/
+# dbmcp. The comprehensive per-MCP matrix (every error path, the HttpWindowsBridge
+# caller) is T-MP-32 — here we assert each MCP's distinguishing quirk is wired.
+
+
+def _full_runtime(
+    tmp_path: Path,
+    docker: FakeDocker,
+    *,
+    bridge: FakeWindowsBridge | None = None,
+    secrets_root: Path | None = None,
+) -> CategoryCRuntime:
+    """A runtime with all six MCPs configured, BIND roots under `tmp_path`."""
+    return CategoryCRuntime(
+        mcp_configs=default_category_c_configs(
+            playwright_data_root=tmp_path / 'playwright',
+            marionette_data_root=tmp_path / 'marionette',
+            sentinel_data_root=tmp_path / 'sentinel',
+        ),
+        docker_runner=docker,
+        windows_bridge=bridge or FakeWindowsBridge(),
+        secrets_root=secrets_root,
+    )
+
+
+def test_all_six_mcps_are_category_c() -> None:
+    """The closed set + the default config map both cover all six catalog MCPs."""
+    from openhands.server.mcp_catalog.per_user_category_c_actions import (
+        CATEGORY_C_MCPS,
+    )
+    six = {'playwright', 'marionette', 'sentinel', 'obsidian', 'mempalace', 'dbmcp'}
+    assert CATEGORY_C_MCPS == six
+    assert set(default_category_c_configs()) == six
+
+
+def test_sentinel_bind_volume_env_passthrough_and_hard_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sentinel: per-user BIND dir + `SENTINEL_API_TOKEN` env + port in pool;
+    opt-out `rmtree`s the dir (hard_delete_immediate)."""
+    monkeypatch.setenv('SENTINEL_API_TOKEN', 'sek-ret')
+    docker = FakeDocker()
+    runtime = _full_runtime(tmp_path, docker)
+    state = CategoryCExistingState()
+
+    actions = apply_category_c_actions(
+        [PerUserContainerEntry('sentinel', 'joseph-lewis', 'container_per_user')],
+        state, runtime,
+    )
+    assert len(actions) == 1 and actions[0].success
+    a = actions[0]
+    assert a.container_name == 'oh-mcp-sentinel-joseph-lewis'
+    assert 7700 <= a.port <= 7799
+    bind = tmp_path / 'sentinel' / 'joseph-lewis'
+    assert bind.is_dir()
+
+    run = docker.runs()[0]
+    assert _argv_value(run, '-v') == f'{bind}:/data'
+    assert _argv_value(run, '-p') == f'127.0.0.1:{a.port}:7777'
+    assert 'SENTINEL_API_TOKEN=sek-ret' in _env_values(run)
+
+    # Opt out → container removed + bind dir gone + port released.
+    docker.calls.clear()
+    out = apply_category_c_actions([], state, runtime)
+    assert len(out) == 1 and out[0].success
+    assert out[0].kind == ActionKind.REMOVE_C_CONTAINER
+    assert not bind.exists()
+    assert state.existing_containers == {}
+
+
+def test_obsidian_no_volume_extra_hosts_and_vault_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Obsidian: NO `-v` (Windows-host vault), env passthrough + `--add-host`;
+    opt-out removes only the container (vault archived = untouched)."""
+    monkeypatch.setenv('OBSIDIAN_API_KEY', 'obs-key')
+    monkeypatch.setenv('OBSIDIAN_BASE_URL', 'https://host.docker.internal:27124')
+    docker = FakeDocker()
+    runtime = _full_runtime(tmp_path, docker)
+    state = CategoryCExistingState()
+
+    actions = apply_category_c_actions(
+        [PerUserContainerEntry('obsidian', 'brother', 'container_per_user')],
+        state, runtime,
+    )
+    assert len(actions) == 1 and actions[0].success
+    run = docker.runs()[0]
+    assert _argv_value(run, '-v') is None            # NONE volume kind
+    assert _argv_value(run, '--add-host') == 'host.docker.internal:host-gateway'
+    assert 3000 <= actions[0].port <= 3099
+    envs = _env_values(run)
+    assert 'OBSIDIAN_API_KEY=obs-key' in envs
+    assert 'OBSIDIAN_BASE_URL=https://host.docker.internal:27124' in envs
+
+    docker.calls.clear()
+    out = apply_category_c_actions([], state, runtime)
+    assert len(out) == 1 and out[0].success
+    assert len(docker.rms()) == 1
+    assert state.existing_containers == {}
+
+
+def test_mempalace_named_volume_run_user_and_volume_archive(
+    tmp_path: Path,
+) -> None:
+    """MemPalace: per-user NAMED volume + `--user 0:0` + bootstrap command;
+    opt-out KEEPS the named volume (volume_archive → no `docker volume rm`)."""
+    docker = FakeDocker()
+    runtime = _full_runtime(tmp_path, docker)
+    state = CategoryCExistingState()
+
+    actions = apply_category_c_actions(
+        [PerUserContainerEntry('mempalace', 'joseph-lewis', 'container_per_user')],
+        state, runtime,
+    )
+    assert len(actions) == 1 and actions[0].success
+    a = actions[0]
+    assert a.volume_name == 'oh-mcp-mempalace-joseph-lewis-data'
+    run = docker.runs()[0]
+    assert _argv_value(run, '-v') == 'oh-mcp-mempalace-joseph-lewis-data:/data'
+    assert _argv_value(run, '--user') == '0:0'
+    assert 8700 <= a.port <= 8799
+    # No per-user host dir is created for a NAMED volume.
+    assert not (tmp_path / 'mempalace' / 'joseph-lewis').exists()
+    # The bootstrap command survives to the end of the argv.
+    assert run[-1].startswith('export HOME=/data')
+
+    docker.calls.clear()
+    out = apply_category_c_actions([], state, runtime)
+    assert len(out) == 1 and out[0].success
+    # Container removed, but the named volume is NOT torn down (archived).
+    assert docker.rms() == [['docker', 'rm', '-f', 'oh-mcp-mempalace-joseph-lewis']]
+    assert all(c[:3] != ['docker', 'volume', 'rm'] for c in docker.calls)
+
+
+def test_dbmcp_env_file_no_publish_and_secrets_archive(
+    tmp_path: Path,
+) -> None:
+    """DBMCP: `--env-file` from secrets, NO `-p`/port (publish_host False);
+    opt-out archives the `.env` (renamed aside, not deleted)."""
+    secrets_root = tmp_path / 'secrets'
+    env_file = secrets_root / 'joseph-lewis' / 'dbmcp.env'
+    env_file.parent.mkdir(parents=True)
+    env_file.write_text('DBMCP_TARGETS=Server=db;...\n')
+    docker = FakeDocker()
+    runtime = _full_runtime(tmp_path, docker, secrets_root=secrets_root)
+    state = CategoryCExistingState()
+
+    actions = apply_category_c_actions(
+        [PerUserContainerEntry('dbmcp', 'joseph-lewis', 'container_per_user')],
+        state, runtime,
+    )
+    assert len(actions) == 1 and actions[0].success
+    a = actions[0]
+    assert a.port is None                       # publish_host False → no port
+    run = docker.runs()[0]
+    assert _argv_value(run, '-p') is None
+    assert _argv_value(run, '--env-file') == str(env_file)
+
+    docker.calls.clear()
+    out = apply_category_c_actions([], state, runtime)
+    assert len(out) == 1 and out[0].success
+    # .env archived (moved aside), original gone.
+    assert not env_file.exists()
+    archived = list(env_file.parent.glob('dbmcp.env.archived-*'))
+    assert len(archived) == 1
+
+
+def test_dbmcp_without_secrets_file_is_skipped_not_launched(
+    tmp_path: Path,
+) -> None:
+    """A DBMCP opt-in with no secrets `.env` must NOT launch a crash-looping
+    credential-less container — it lands a SKIP_MISSING_SECRETS_FILE."""
+    docker = FakeDocker()
+    runtime = _full_runtime(tmp_path, docker, secrets_root=tmp_path / 'secrets')
+    state = CategoryCExistingState()
+
+    actions = apply_category_c_actions(
+        [PerUserContainerEntry('dbmcp', 'nobody', 'container_per_user')],
+        state, runtime,
+    )
+    assert len(actions) == 1
+    assert actions[0].kind == ActionKind.SKIP_MISSING_SECRETS_FILE
+    assert actions[0].success is False
+    assert docker.runs() == []
+    assert state.existing_containers == {}
+
+
+def test_four_promoted_mcps_use_their_declared_volume_kinds() -> None:
+    """The cat-A/B → C promotion mapped each MCP to the right storage shape +
+    cleanup strategy (the per-MCP quirks T-MP-29 keeps isolated)."""
+    cfgs = default_category_c_configs()
+    assert cfgs['sentinel'].volume_kind == VolumeKind.BIND
+    assert cfgs['obsidian'].volume_kind == VolumeKind.NONE
+    assert cfgs['mempalace'].volume_kind == VolumeKind.NAMED
+    assert cfgs['dbmcp'].volume_kind == VolumeKind.NONE
+    assert cfgs['dbmcp'].publish_host is False
+    assert cfgs['mempalace'].cleanup_strategy == CleanupStrategy.VOLUME_ARCHIVE
+    assert cfgs['obsidian'].cleanup_strategy == CleanupStrategy.VAULT_ARCHIVE
+    assert cfgs['dbmcp'].cleanup_strategy == CleanupStrategy.SECRETS_ARCHIVE
+    assert cfgs['sentinel'].cleanup_strategy == CleanupStrategy.HARD_DELETE_IMMEDIATE

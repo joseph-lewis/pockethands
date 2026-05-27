@@ -1,41 +1,56 @@
-"""Category-C per-user container actions (T-AP2-RC3c, PRD §4.5 + §4.6 + §8).
+"""Category-C per-user container actions (T-AP2-RC3c + T-MP-29).
 
 RC1 (`per_user_desired_state.py`) builds the READ-ONLY desired-state list.
-RC3a (`per_user_category_a_actions.py`) wired the category-A (knowledge-state)
-actions; RC3b (`per_user_category_b_actions.py`) the category-B (DBMCP) layer.
-This module is the category-C layer: it consumes the `PerUserContainerEntry`
-items, diffs them against the containers that already exist, and applies
+RC3a (`per_user_category_a_actions.py`) wired the legacy category-A
+(knowledge-state) actions; RC3b (`per_user_category_b_actions.py`) the legacy
+category-B (DBMCP per-project) layer. Both are DEPRECATED after the 2026-05-27
+A/B → C promotion (every MCP is now one-container-per-opt-in-user). This module
+is the category-C layer and, after T-MP-29, the ONLY action layer the
+background reconciler calls: it consumes the `PerUserContainerEntry` items,
+diffs them against the containers that already exist, and applies
 create/remove actions in deterministic order.
 
-Scope is strictly category C — Playwright and Marionette, the two
-stateful-session-scoped tools. PRD §2:
-
-  Container model
-    ONE container PER OPT-IN USER. A browser tab / emulator screen is
-    single-tenant — concurrent commands from two users race. So every opt-in
-    user gets their own container: `oh-mcp-playwright-${user_safe_id}` /
-    `oh-mcp-marionette-${user_safe_id}`.
+Scope after T-MP-29 is ALL SIX catalog MCPs — Playwright + Marionette (the
+original stateful-session tools) plus Sentinel, Obsidian, MemPalace and DBMCP
+(promoted from cat-A/B). Each is one container per opt-in user:
+`oh-mcp-${mcp}-${user_safe_id}`.
 
   create
-    Allocate a host port from the MCP's port pool (Playwright 6000-6099,
-    Marionette 6100-6199 — PRD §4.5/§4.6 catalog `port_allocation.range`),
-    `mkdir` the per-user volume dir, then `docker run -d` the container
-    publishing the allocated port on loopback only. For Marionette the
-    per-user resource ALSO includes a dedicated Android AVD on the Windows
-    host (PRD §4.6 — one AVD per user prevents lock conflicts); RC3c clones
-    it via the `WindowsBridgeCaller` seam BEFORE launching the container, and
-    threads the emulator's adb device into the container env. If ANY step
-    after the AVD clone fails, the just-cloned AVD is rolled back (best-effort
-    `delete_avd`) so a failed create leaves no orphaned emulator state.
+    Allocate a host port from the MCP's pool (see `default_category_c_configs`
+    / each catalog YAML's `port_allocation.range`), provision the MCP's
+    per-user storage, then `docker run -d` publishing the allocated port on
+    loopback only. The storage differs per MCP and is declared on the config:
+      - BIND  (playwright/marionette/sentinel): a per-user host dir
+        `${data_root}/${user_safe_id}` bind-mounted at `/data` — `mkdir`'d here.
+      - NAMED (mempalace): a per-user docker named volume
+        `oh-mcp-mempalace-${user_safe_id}-data` mounted at `/data` —
+        auto-created by `docker run -v`, no host `mkdir` needed.
+      - NONE  (obsidian/dbmcp): no per-user data volume. Obsidian talks to the
+        user's Obsidian.app vault on the Windows host over the REST bridge;
+        DBMCP mounts a per-user `--env-file` holding its connection strings.
+    For Marionette the per-user resource ALSO includes a dedicated Android AVD
+    on the Windows host; RC3c clones it via the `WindowsBridgeCaller` seam
+    BEFORE launching the container, and rolls it back if a later step fails.
+    DBMCP is NEVER launched without its secrets `.env` (it would crash-loop) —
+    a missing file lands a `SKIP_MISSING_SECRETS_FILE` action instead.
 
-  remove
-    On opt-out: `docker rm -f` the container, then — only on success —
-    delete the per-user volume dir, delete the Marionette AVD via the bridge,
-    and release the port. PRD §4.5/§4.6 cleanup strategy is
-    `hard_delete_immediate` — browser/emulator state is ephemeral, there is
-    no 7-day archive. If `docker rm -f` does NOT succeed the container may
-    still be live on its port, so the port + volume + state are kept for the
-    next pass to retry.
+  remove (opt-out) — dispatched on the YAML's `cleanup_on_optout.strategy`:
+      - hard_delete_immediate (playwright/marionette/sentinel): `docker rm -f`
+        then delete the per-user bind dir, delete the Marionette AVD, release
+        the port. No archive — the state is ephemeral.
+      - container_hard_then_volume_archive (mempalace): `docker rm -f`, release
+        the port, but KEEP the named volume so a re-opt-in within the archive
+        window restores the palace. (A time-based GC sweep of stale archived
+        volumes is a follow-up — see docs/follow_ups.md.)
+      - container_hard_then_vault_archive (obsidian): `docker rm -f`, release
+        the port. The vault lives on the Windows host and is untouched (i.e.
+        archived by being left alone).
+      - container_hard_then_secrets_archive (dbmcp): `docker rm -f`, then move
+        the secrets `.env` aside to `${mcp}.env.archived-<UTC>` (kept for the
+        archive window rather than deleted immediately, unlike the old cat-B
+        path), release the port.
+    If `docker rm -f` does NOT succeed the container may still be live on its
+    port, so the port + storage + state are kept for the next pass to retry.
 
 Dynamic port allocation uses the `PortAllocator` seam shared with RC3b — RC3c
 holds one `RangePortAllocator` per MCP (each over that MCP's pool). On a cold
@@ -43,15 +58,20 @@ boot, `inspect_existing_state` recovers the published host port of every live
 container from `docker ps`, and `apply_category_c_actions` `reserve()`s those
 ports in the allocators BEFORE the create phase — so an allocation after a
 reconciler restart never collides with a container that is already bound to a
-port. The production flock-backed `/data/openhands/mcp-ports.json` registry is
-T-AP2-RC5 and will drop in via the same `PortAllocator` protocol unchanged.
+port. DBMCP publishes NO host port (`publish_host: false` in dbmcp.yml — it is
+reached over the `oh-mcp` bridge network by container name), so it neither
+allocates nor reserves a port.
 
-DELIBERATE SCOPE BOUNDARY: RC3c provisions the container + port + volume +
-(Marionette) AVD. It does NOT start/stop/hibernate the emulator — emulator
-lifecycle (idle hibernation, snapshot-on-idle, wake-on-call) is T-AP2-MAR4,
-and the 3-concurrent-emulator capacity ceiling is T-AP2-MAR5. RC3c stays the
-pure "ensure the container exists / ensure it is gone" reconciler layer, in
-line with the tracker exit criterion (per-user containers, unique ports).
+DELIBERATE DESIGN NOTE (T-MP-29): the per-MCP quirks the tracker asks to keep
+"isolated" live in dedicated config FACTORY functions (`_sentinel_config`,
+`_obsidian_config`, `_mempalace_config`, `_dbmcp_config`, …) rather than in N
+near-duplicate imperative `_create_<mcp>` helpers. Everything that genuinely
+varies between MCPs (image, ports, volume kind, env passthrough, env-file,
+run-user, publish toggle, cleanup strategy, emulator flag) is DECLARATIVE, so a
+single generic `_create_c_container` / `_remove_c_container` drives all six off
+the config. This is the same "one injective engine, deliberate documented
+shape" discipline RC3b used for its `_`-separator container names: fewer code
+paths = fewer places a per-user isolation bug can hide.
 
 The function NEVER raises out. Every failure — including an injected
 `DockerRunner` or `WindowsBridgeCaller` that itself throws — becomes an
@@ -75,8 +95,10 @@ no filesystem `rmtree` / no bridge call.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
+import time
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -92,8 +114,14 @@ logger = logging.getLogger(__name__)
 # ─── Constants ───────────────────────────────────────────────────────────────
 
 
-CATEGORY_C_MCPS: frozenset[str] = frozenset({'playwright', 'marionette'})
-"""The closed set of category-C MCPs RC3c knows how to provision."""
+CATEGORY_C_MCPS: frozenset[str] = frozenset(
+    {'playwright', 'marionette', 'sentinel', 'obsidian', 'mempalace', 'dbmcp'}
+)
+"""The closed set of category-C MCPs RC3c knows how to provision.
+
+All six catalog entries are category C after the 2026-05-27 A/B → C promotion
+(T-MP-29). Adding a 7th MCP means adding it here AND to
+`default_category_c_configs`."""
 
 # Validator (not a normaliser): first char alphanumeric (rejects leading `-`),
 # rest `[A-Za-z0-9-]`, total length 1..32. Rejects '', '.', '..', '/', '\\',
@@ -138,12 +166,12 @@ class AvdInfo:
 
 class WindowsBridgeCaller(Protocol):
     """Thin protocol so tests inject a recorder; prod wires the real
-    windows-bridge HTTP client (`windows_bridge`, T-AP2-MAR2).
+    windows-bridge HTTP client (`windows_bridge`, T-AP2-MAR2 / T-MP-30).
 
     `clone_avd` maps to the bridge's `POST /avd/clone` (idempotent — the
     bridge short-circuits if the AVD already exists). `delete_avd` removes the
     per-user AVD + snapshots from the Windows host on opt-out (and on create
-    rollback). Only Marionette uses this seam; Playwright never calls it.
+    rollback). Only Marionette uses this seam; the other MCPs never call it.
     """
 
     def clone_avd(self, user_safe_id: str) -> AvdInfo: ...
@@ -169,15 +197,52 @@ class _NoopWindowsBridgeCaller:
 # ─── Per-MCP configuration ───────────────────────────────────────────────────
 
 
+class VolumeKind(str, Enum):
+    """How an MCP's per-user storage is mounted into its container.
+
+    BIND  — a per-user host directory `${data_root}/${user_safe_id}` bind-mounted
+            at `container_data_path`. `mkdir`'d on create, `rmtree`'d on a
+            hard-delete opt-out (playwright / marionette / sentinel).
+    NAMED — a per-user docker named volume `oh-mcp-${mcp}-${user_safe_id}-data`.
+            Auto-created by `docker run -v`; never `mkdir`'d on the host. Kept
+            (archived) on opt-out for `volume_archive` strategies (mempalace).
+    NONE  — no per-user data volume. Obsidian reaches the Windows-host vault over
+            the REST bridge; DBMCP mounts an `--env-file` instead of a volume.
+    """
+
+    BIND = 'bind'
+    NAMED = 'named'
+    NONE = 'none'
+
+
+class CleanupStrategy(str, Enum):
+    """Opt-out cleanup, mirroring each YAML's `cleanup_on_optout.strategy`."""
+
+    HARD_DELETE_IMMEDIATE = 'hard_delete_immediate'
+    VOLUME_ARCHIVE = 'container_hard_then_volume_archive'
+    VAULT_ARCHIVE = 'container_hard_then_vault_archive'
+    SECRETS_ARCHIVE = 'container_hard_then_secrets_archive'
+
+
 @dataclass(frozen=True)
 class CategoryCMcpConfig:
     """Everything RC3c needs to launch one MCP's per-user container.
 
-    `data_root` is the host parent dir for per-user volumes — the volume for
-    user `u` is `${data_root}/${u}`, bind-mounted at `container_data_path`.
-    `command` is appended after the image (Playwright's MCP server needs
-    explicit `--port/--host`). `needs_emulator` flags Marionette so the create
-    path clones an AVD and the remove path deletes it.
+    The defaults reproduce the ORIGINAL playwright/marionette behaviour exactly
+    (BIND volume, loopback publish, no env passthrough, hard-delete cleanup), so
+    enriching this dataclass for the cat-A/B → C promotion (T-MP-29) does not
+    change how the two original MCPs are provisioned.
+
+    `data_root` is the host parent dir for BIND volumes — the volume for user
+    `u` is `${data_root}/${u}`, bind-mounted at `container_data_path`. It is
+    inert for NAMED / NONE volume kinds. `command` is appended after the image.
+    `env_passthrough` names host env vars threaded into the container as
+    `-e NAME=VALUE` (only when set in `os.environ`). `uses_secrets_env_file`
+    mounts `${secrets_root}/${user}/${mcp}.env` via `--env-file` (DBMCP).
+    `publish_host=False` skips the `-p` publish AND port allocation entirely
+    (DBMCP is reached over the bridge network by name). `run_user` sets
+    `--user`. `needs_emulator` flags Marionette so the create path clones an AVD
+    and the remove path deletes it.
     """
 
     mcp_name: str
@@ -185,46 +250,177 @@ class CategoryCMcpConfig:
     container_port: int           # MCP server's internal listen port
     port_lo: int                  # inclusive host-port pool bound
     port_hi: int                  # inclusive host-port pool bound
-    data_root: Path               # per-user volume parent on the host
+    data_root: Path               # per-user BIND volume parent on the host
     container_data_path: str = '/data'
     command: tuple[str, ...] = ()
     extra_run_args: tuple[str, ...] = ()
     needs_emulator: bool = False
+    volume_kind: VolumeKind = VolumeKind.BIND
+    env_passthrough: tuple[str, ...] = ()
+    publish_host: bool = True
+    run_user: str | None = None
+    uses_secrets_env_file: bool = False
+    cleanup_strategy: CleanupStrategy = CleanupStrategy.HARD_DELETE_IMMEDIATE
+
+
+def _named_volume(mcp_name: str, user_safe_id: str) -> str:
+    """`oh-mcp-${mcp}-${user_safe_id}-data` — the per-user named volume.
+
+    Matches `mempalace.yml`'s `volume_template: oh-mcp-mempalace-${user_safe_id}
+    -data`. INJECTIVE for the same reason `_container_name` is."""
+    return f'oh-mcp-{mcp_name}-{user_safe_id}-data'
+
+
+# ── Per-MCP config factories — each isolates ONE MCP's quirks (T-MP-29) ───────
+
+
+def _playwright_config(data_root: Path) -> CategoryCMcpConfig:
+    """Stateless headless-browser sessions; published MS image; hard delete."""
+    return CategoryCMcpConfig(
+        mcp_name='playwright',
+        image='mcr.microsoft.com/playwright/mcp:v0.0.75',
+        container_port=8931,
+        port_lo=6000,
+        port_hi=6099,
+        data_root=data_root,
+        command=('--port', '8931', '--host', '0.0.0.0'),
+    )
+
+
+def _marionette_config(data_root: Path) -> CategoryCMcpConfig:
+    """Per-user Android emulator AVD on the Windows host; built-locally image."""
+    return CategoryCMcpConfig(
+        mcp_name='marionette',
+        image='pockethands-mcp-marionette:from-catalog',
+        container_port=8930,
+        port_lo=6100,
+        port_hi=6199,
+        data_root=data_root,
+        # Reach the Windows host's adb server (5037) via WSL2 mirrored
+        # networking — same `extra_hosts` shape as catalog/marionette.yml.
+        extra_run_args=('--add-host', 'host.docker.internal:host-gateway'),
+        needs_emulator=True,
+    )
+
+
+def _sentinel_config(data_root: Path) -> CategoryCMcpConfig:
+    """Per-user Sentinel: own container + private SQLite DB on a per-user BIND
+    dir; `SENTINEL_API_TOKEN` threaded from host env; hard delete on opt-out
+    (the user's review history lives only in their own volume — nothing shared
+    to preserve). Promoted A → C 2026-05-27 (sentinel.yml)."""
+    return CategoryCMcpConfig(
+        mcp_name='sentinel',
+        image='pockethands-mcp-sentinel:from-catalog',
+        container_port=7777,
+        port_lo=7700,
+        port_hi=7799,
+        data_root=data_root,
+        env_passthrough=('SENTINEL_API_TOKEN',),
+        cleanup_strategy=CleanupStrategy.HARD_DELETE_IMMEDIATE,
+    )
+
+
+def _obsidian_config() -> CategoryCMcpConfig:
+    """Per-user Obsidian REST bridge. NO per-user data volume — the vault lives
+    on the Windows host and the container reaches it over `OBSIDIAN_BASE_URL`
+    (`host.docker.internal:27124`), so the only per-user state is the vault
+    itself, which the reconciler never touches. On opt-out the container is torn
+    down but the vault is left in place (archived). Promoted A → C 2026-05-27
+    (obsidian.yml)."""
+    return CategoryCMcpConfig(
+        mcp_name='obsidian',
+        image='ghcr.io/cyanheads/obsidian-mcp-server:3.1.4',
+        container_port=3010,
+        port_lo=3000,
+        port_hi=3099,
+        data_root=Path('/data/obsidian'),  # inert — NONE volume kind
+        volume_kind=VolumeKind.NONE,
+        env_passthrough=(
+            'OBSIDIAN_API_KEY',
+            'OBSIDIAN_BASE_URL',
+            'OBSIDIAN_WRITE_ALLOWED',
+            'LOGS_DIR',
+        ),
+        # Reach the Windows host's Obsidian Local REST API via WSL2 mirrored
+        # networking — same `extra_hosts` shape as obsidian.yml.
+        extra_run_args=('--add-host', 'host.docker.internal:host-gateway'),
+        cleanup_strategy=CleanupStrategy.VAULT_ARCHIVE,
+    )
+
+
+def _mempalace_config() -> CategoryCMcpConfig:
+    """Per-user MemPalace. Uses a per-user docker NAMED volume
+    `oh-mcp-mempalace-${user}-data` mounted at `/data` (auto-created by docker
+    run). Runs as root inside its isolated namespace so it can write the
+    root-owned named volume (mempalace.yml `user: 0:0`), with the bootstrap
+    `sh -c` that sets `HOME=/data` and execs the mcpo→mcp_server chain. On
+    opt-out the container is removed but the named volume is KEPT (archived) so
+    a re-opt-in restores the palace. Promoted A → C 2026-05-27 (mempalace.yml).
+    """
+    return CategoryCMcpConfig(
+        mcp_name='mempalace',
+        image='pockethands-mcp-mempalace:from-catalog',
+        container_port=8765,
+        port_lo=8700,
+        port_hi=8799,
+        data_root=Path('/data/mempalace'),  # inert — NAMED volume kind
+        volume_kind=VolumeKind.NAMED,
+        run_user='0:0',
+        command=(
+            'sh', '-c',
+            'export HOME=/data && mkdir -p /data && exec mcpo --host 0.0.0.0 '
+            '--port 8765 -- python -m mempalace.mcp_server --palace /data',
+        ),
+        cleanup_strategy=CleanupStrategy.VOLUME_ARCHIVE,
+    )
+
+
+def _dbmcp_config() -> CategoryCMcpConfig:
+    """Per-user DBMCP. NO data volume and NO host port — it is reached over the
+    `oh-mcp` bridge network by container name (dbmcp.yml `publish_host: false`),
+    and its only per-user state is the connection-string `.env` mounted via
+    `--env-file` from `${secrets_root}/${user}/dbmcp.env`. The reconciler never
+    writes credentials — it only mounts a file the API layer already created;
+    if that file is absent the container is NOT launched. On opt-out the `.env`
+    is archived (moved aside), not deleted immediately. Promoted B → C
+    2026-05-27 (dbmcp.yml)."""
+    return CategoryCMcpConfig(
+        mcp_name='dbmcp',
+        image='pockethands-mcp-dbmcp:from-catalog',
+        container_port=5050,
+        port_lo=5000,
+        port_hi=5099,
+        data_root=Path('/data/dbmcp'),  # inert — NONE volume kind
+        volume_kind=VolumeKind.NONE,
+        publish_host=False,
+        uses_secrets_env_file=True,
+        cleanup_strategy=CleanupStrategy.SECRETS_ARCHIVE,
+    )
 
 
 def default_category_c_configs(
     *,
     playwright_data_root: Path = Path('/data/playwright'),
     marionette_data_root: Path = Path('/data/marionette'),
+    sentinel_data_root: Path = Path('/data/sentinel'),
 ) -> dict[str, CategoryCMcpConfig]:
-    """Production defaults mirroring `catalog/playwright.yml` + `marionette.yml`.
+    """Production defaults mirroring the six catalog YAMLs.
 
-    Playwright runs the published Microsoft image; Marionette runs the
-    built-locally image whose tag `reconciler._build_image` produces
-    (`pockethands-mcp-marionette:from-catalog`).
+    Playwright runs the published Microsoft image; Marionette / Sentinel /
+    MemPalace / DBMCP run their built-locally images
+    (`pockethands-mcp-${mcp}:from-catalog`, the tag `reconciler._build_image`
+    produces); Obsidian runs the upstream `cyanheads` image. The BIND data
+    roots are injectable so tests can point them at a `tmp_path`; Obsidian /
+    MemPalace / DBMCP have no per-user host dir (Windows-host vault, named
+    volume, and env-file respectively).
     """
     return {
-        'playwright': CategoryCMcpConfig(
-            mcp_name='playwright',
-            image='mcr.microsoft.com/playwright/mcp:v0.0.75',
-            container_port=8931,
-            port_lo=6000,
-            port_hi=6099,
-            data_root=playwright_data_root,
-            command=('--port', '8931', '--host', '0.0.0.0'),
-        ),
-        'marionette': CategoryCMcpConfig(
-            mcp_name='marionette',
-            image='pockethands-mcp-marionette:from-catalog',
-            container_port=8930,
-            port_lo=6100,
-            port_hi=6199,
-            data_root=marionette_data_root,
-            # Reach the Windows host's adb server (5037) via WSL2 mirrored
-            # networking — same `extra_hosts` shape as catalog/marionette.yml.
-            extra_run_args=('--add-host', 'host.docker.internal:host-gateway'),
-            needs_emulator=True,
-        ),
+        'playwright': _playwright_config(playwright_data_root),
+        'marionette': _marionette_config(marionette_data_root),
+        'sentinel': _sentinel_config(sentinel_data_root),
+        'obsidian': _obsidian_config(),
+        'mempalace': _mempalace_config(),
+        'dbmcp': _dbmcp_config(),
     }
 
 
@@ -236,6 +432,7 @@ class ActionKind(str, Enum):
     REMOVE_C_CONTAINER = 'remove_c_container'
     SKIP_INVALID_USER_SAFE_ID = 'skip_invalid_user_safe_id'
     SKIP_UNKNOWN_MCP = 'skip_unknown_mcp'
+    SKIP_MISSING_SECRETS_FILE = 'skip_missing_secrets_file'
 
 
 @dataclass(frozen=True)
@@ -248,6 +445,8 @@ class ActionRecord:
     container_name: str | None = None
     port: int | None = None
     volume_path: str | None = None
+    volume_name: str | None = None
+    env_file: str | None = None
     avd_name: str | None = None
     success: bool = True
     error: str | None = None
@@ -265,7 +464,8 @@ class CategoryCContainerInfo:
     `docker ps` scan recovers `mcp_name` + `user_safe_id` directly — no
     secrets-tree cross-reference needed (unlike category B). `port` carries
     the recovered published host port when the scan could read it from the
-    `docker ps` Ports column, else `None`.
+    `docker ps` Ports column, else `None` (also `None` for DBMCP, which
+    publishes no host port).
     """
 
     mcp_name: str
@@ -296,14 +496,18 @@ class CategoryCRuntime:
     `port_allocators` is keyed by MCP name; `__post_init__` lazily fills in a
     `RangePortAllocator` over each configured MCP's pool for any MCP a caller
     did not pre-seed (tests can inject a recorder for any MCP). Each MCP has
-    its OWN allocator so Playwright (6000-6099) and Marionette (6100-6199)
-    never collide.
+    its OWN allocator so the pools (Playwright 6000-6099, Marionette
+    6100-6199, Sentinel 7700-7799, Obsidian 3000-3099, MemPalace 8700-8799)
+    never collide. `secrets_root` is the FileSecretsStore root the API layer
+    writes per-user `.env` files under (DBMCP only — `None` if unconfigured,
+    which makes a DBMCP create skip with `SKIP_MISSING_SECRETS_FILE`).
     """
 
     mcp_configs: dict[str, CategoryCMcpConfig]
     docker_runner: DockerRunner = real_docker_runner
     windows_bridge: WindowsBridgeCaller = field(default_factory=_NoopWindowsBridgeCaller)
     port_allocators: dict[str, PortAllocator] = field(default_factory=dict)
+    secrets_root: Path | None = None
 
     def __post_init__(self) -> None:
         for mcp_name, cfg in self.mcp_configs.items():
@@ -320,10 +524,11 @@ def _container_name(mcp_name: str, user_safe_id: str) -> str:
     """`oh-mcp-${mcp_name}-${user_safe_id}`.
 
     INJECTIVE for category C: there is only ONE per-user component, MCP names
-    (`playwright`, `marionette`) carry no `-`, and `user_safe_id` is validated
-    to `^[A-Za-z0-9][A-Za-z0-9-]{0,31}$`. So distinct (mcp, user) pairs always
-    get distinct names — no `_`-separator workaround needed (category B needs
-    one only because it joins TWO hyphen-bearing components).
+    (`playwright`, `marionette`, `sentinel`, `obsidian`, `mempalace`, `dbmcp`)
+    carry no `-`, and `user_safe_id` is validated to
+    `^[A-Za-z0-9][A-Za-z0-9-]{0,31}$`. So distinct (mcp, user) pairs always get
+    distinct names — no `_`-separator workaround needed (category B needs one
+    only because it joins TWO hyphen-bearing components).
     """
     return f'oh-mcp-{mcp_name}-{user_safe_id}'
 
@@ -335,7 +540,7 @@ def inspect_existing_state(
     *,
     docker_runner: DockerRunner = real_docker_runner,
 ) -> CategoryCExistingState:
-    """Cold-boot scan — list `oh-mcp-{playwright,marionette}-*` containers.
+    """Cold-boot scan — list `oh-mcp-{<category-c mcp>}-*` containers.
 
     `mcp_name` + `user_safe_id` are recovered directly from each container
     name (back-parseable — see `_container_name`). The published host port is
@@ -398,15 +603,26 @@ def _create_c_container(
 ) -> ActionRecord:
     """Provision one per-user category-C container.
 
-    Steps, each rolled back on the failure of a later one: clone the
-    Marionette AVD → allocate a host port → mkdir the per-user volume →
-    `docker run -d`. The nested `_fail` helper centralises rollback so no
-    failure branch can leak a port or a freshly-cloned AVD.
+    Steps, each rolled back on the failure of a later one: (DBMCP) resolve the
+    secrets `.env`; (Marionette) clone the AVD; allocate a host port (unless
+    `publish_host` is False); provision storage (BIND `mkdir`; NAMED/NONE are
+    no-ops here); `docker run -d`. The nested `_fail` helper centralises
+    rollback so no failure branch can leak a port or a freshly-cloned AVD. The
+    per-MCP quirks are all declarative on `cfg` (see the module DESIGN NOTE).
     """
     container = _container_name(mcp_name, user_safe_id)
-    volume = cfg.data_root / user_safe_id
     allocator = runtime.port_allocators[mcp_name]
     avd: AvdInfo | None = None
+
+    # Resolve the per-user storage identity up front so `_fail` records carry it.
+    bind_volume: Path | None = (
+        cfg.data_root / user_safe_id if cfg.volume_kind == VolumeKind.BIND else None
+    )
+    named_volume: str | None = (
+        _named_volume(mcp_name, user_safe_id)
+        if cfg.volume_kind == VolumeKind.NAMED else None
+    )
+    volume_mount: str | Path | None = bind_volume if bind_volume is not None else named_volume
 
     def _fail(error: str, *, port: int | None = None) -> ActionRecord:
         # Roll back every resource acquired so far, in reverse order.
@@ -424,7 +640,8 @@ def _create_c_container(
             user_safe_id=user_safe_id,
             container_name=container,
             port=port,
-            volume_path=str(volume),
+            volume_path=str(bind_volume) if bind_volume is not None else None,
+            volume_name=named_volume,
             avd_name=avd.avd_name if avd else None,
             success=False,
             # Clip from the END only as a final safety bound; the per-step
@@ -432,6 +649,32 @@ def _create_c_container(
             # the human-readable prefix survives.
             error=error[-300:],
         )
+
+    # ── DBMCP: resolve the per-user secrets .env BEFORE acquiring anything ───
+    # A DBMCP container with no creds crash-loops; the API layer writes the
+    # file before enqueue. A missing file is a SKIP, not a failed create.
+    env_file: Path | None = None
+    if cfg.uses_secrets_env_file:
+        if runtime.secrets_root is None:
+            return ActionRecord(
+                kind=ActionKind.SKIP_MISSING_SECRETS_FILE,
+                mcp_name=mcp_name,
+                user_safe_id=user_safe_id,
+                container_name=container,
+                success=False,
+                error='secrets_root not configured — container not launched',
+            )
+        env_file = runtime.secrets_root / user_safe_id / f'{mcp_name}.env'
+        if not env_file.is_file():
+            return ActionRecord(
+                kind=ActionKind.SKIP_MISSING_SECRETS_FILE,
+                mcp_name=mcp_name,
+                user_safe_id=user_safe_id,
+                container_name=container,
+                env_file=str(env_file),
+                success=False,
+                error=f'secrets file {env_file} not found — container not launched',
+            )
 
     # ── Marionette: clone the per-user AVD on the Windows host FIRST ─────────
     # A Marionette container is useless without its emulator AVD.
@@ -443,24 +686,30 @@ def _create_c_container(
                 f'avd clone failed: {type(exc).__name__}: {str(exc)[-160:]}'
             )
 
-    # ── Allocate a host port from THIS MCP's pool ───────────────────────────
-    try:
-        port = allocator.allocate(container)
-    except Exception as exc:  # noqa: BLE001 — allocator may raise on exhaustion
-        return _fail(
-            f'port allocation failed: {type(exc).__name__}: {str(exc)[-160:]}'
-        )
+    # ── Allocate a host port from THIS MCP's pool (unless not published) ─────
+    port: int | None = None
+    if cfg.publish_host:
+        try:
+            port = allocator.allocate(container)
+        except Exception as exc:  # noqa: BLE001 — allocator may raise on exhaustion
+            return _fail(
+                f'port allocation failed: {type(exc).__name__}: {str(exc)[-160:]}'
+            )
 
-    # ── mkdir the per-user volume dir ───────────────────────────────────────
-    try:
-        volume.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        return _fail(f'volume mkdir failed: {str(exc)[-160:]}', port=port)
+    # ── Provision per-user storage ──────────────────────────────────────────
+    # BIND: mkdir the host dir. NAMED: auto-created by `docker run -v`. NONE:
+    # nothing (Windows-host vault / env-file only).
+    if bind_volume is not None:
+        try:
+            bind_volume.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            return _fail(f'volume mkdir failed: {str(exc)[-160:]}', port=port)
 
     # ── docker run ──────────────────────────────────────────────────────────
     try:
         result = runtime.docker_runner(
-            _build_run_argv(container, port, volume, cfg, avd), timeout=120,
+            _build_run_argv(container, port, volume_mount, cfg, avd, env_file),
+            timeout=120,
         )
     except Exception as exc:  # noqa: BLE001 — no-raise contract; runner may throw
         return _fail(
@@ -486,38 +735,56 @@ def _create_c_container(
         user_safe_id=user_safe_id,
         container_name=container,
         port=port,
-        volume_path=str(volume),
+        volume_path=str(bind_volume) if bind_volume is not None else None,
+        volume_name=named_volume,
+        env_file=str(env_file) if env_file is not None else None,
         avd_name=avd.avd_name if avd else None,
     )
 
 
 def _build_run_argv(
     container: str,
-    port: int,
-    volume: Path,
+    port: int | None,
+    volume_mount: str | Path | None,
     cfg: CategoryCMcpConfig,
     avd: AvdInfo | None,
+    env_file: Path | None,
 ) -> list[str]:
     """Assemble the `docker run` argv for one per-user category-C container.
 
     The port is published on LOOPBACK ONLY — these containers are reached by
     the OpenHands runtime over localhost; binding 0.0.0.0 would expose a
-    user's browser / emulator session to anything that can reach the host.
+    user's browser / emulator / DB / knowledge session to anything that can
+    reach the host. (DBMCP sets `publish_host=False` and is reached over the
+    bridge network by name instead — no `-p` at all.)
     `--security-opt no-new-privileges:true` blocks in-container privilege
-    escalation (cheap, and neither image runs setuid helpers — Playwright runs
-    `--no-sandbox`, Marionette is a plain node client). `--cap-drop ALL` /
-    `--read-only` are intentionally NOT set: a headless browser / emulator
-    client needs writable scratch space and assorted runtime capabilities, so
-    tightening those is left to a dedicated catalog-hardening pass.
+    escalation. `--cap-drop ALL` / `--read-only` are intentionally NOT set: a
+    headless browser / emulator client / knowledge server needs writable
+    scratch space and assorted runtime capabilities, so tightening those is
+    left to a dedicated catalog-hardening pass.
+
+    Order: identity/flags → `--user` → `-p` → `-v` → `--env-file` →
+    `-e NAME=VALUE` passthrough → MCP-specific `extra_run_args` → (Marionette)
+    emulator env → image → command.
     """
     argv = [
         'docker', 'run', '-d',
         '--name', container,
         '--restart', 'unless-stopped',
         '--security-opt', 'no-new-privileges:true',
-        '-p', f'127.0.0.1:{port}:{cfg.container_port}',
-        '-v', f'{volume}:{cfg.container_data_path}',
     ]
+    if cfg.run_user:
+        argv += ['--user', cfg.run_user]
+    if cfg.publish_host and port is not None:
+        argv += ['-p', f'127.0.0.1:{port}:{cfg.container_port}']
+    if volume_mount is not None:
+        argv += ['-v', f'{volume_mount}:{cfg.container_data_path}']
+    if env_file is not None:
+        argv += ['--env-file', str(env_file)]
+    for name in cfg.env_passthrough:
+        value = os.environ.get(name)
+        if value is not None:
+            argv += ['-e', f'{name}={value}']
     argv += list(cfg.extra_run_args)
     if cfg.needs_emulator and avd is not None:
         argv += [
@@ -531,25 +798,104 @@ def _build_run_argv(
     return argv
 
 
+def _cleanup_storage(
+    cfg: CategoryCMcpConfig,
+    safe_user: str,
+    runtime: CategoryCRuntime,
+) -> tuple[str | None, str | None, list[str]]:
+    """Apply the opt-out cleanup for ONE container's per-user storage + AVD.
+
+    Returns `(volume_path, volume_name, errors)` for the audit record. Called
+    only AFTER `docker rm -f` has succeeded AND `safe_user` has passed the
+    path-traversal validator — so `rmtree` / archive / bridge calls can never
+    run on an unvalidated id. Dispatches on `cfg.cleanup_strategy`:
+
+      HARD_DELETE_IMMEDIATE — BIND dir `rmtree`'d / NAMED volume `docker volume
+        rm`'d / NONE no-op; Marionette AVD deleted.
+      VOLUME_ARCHIVE       — named volume KEPT (a re-opt-in restores it).
+      VAULT_ARCHIVE        — Windows-host vault left untouched.
+      SECRETS_ARCHIVE      — the `.env` is moved aside to `${mcp}.env.archived-<UTC>`.
+    """
+    errors: list[str] = []
+    volume_path: str | None = None
+    volume_name: str | None = None
+
+    if cfg.cleanup_strategy == CleanupStrategy.HARD_DELETE_IMMEDIATE:
+        if cfg.volume_kind == VolumeKind.BIND:
+            bind_dir = cfg.data_root / safe_user
+            volume_path = str(bind_dir)
+            try:
+                if bind_dir.exists():
+                    shutil.rmtree(bind_dir)
+            except OSError as exc:
+                errors.append(f'volume rmtree failed: {exc}'[-120:])
+        elif cfg.volume_kind == VolumeKind.NAMED:
+            volume_name = _named_volume(cfg.mcp_name, safe_user)
+            try:
+                rm = runtime.docker_runner(
+                    ['docker', 'volume', 'rm', '-f', volume_name], timeout=60,
+                )
+                if rm.returncode != 0:
+                    errors.append(
+                        f'volume rm failed rc={rm.returncode}: '
+                        f'{(rm.stderr or rm.stdout or "")[-100:]}'
+                    )
+            except Exception as exc:  # noqa: BLE001 — best-effort, no-raise
+                errors.append(f'volume rm raised: {type(exc).__name__}: {exc}'[-120:])
+
+    elif cfg.cleanup_strategy == CleanupStrategy.VOLUME_ARCHIVE:
+        # Keep the named volume so a re-opt-in within the archive window
+        # restores the user's palace. A time-based GC of stale archived volumes
+        # is a follow-up (docs/follow_ups.md).
+        volume_name = _named_volume(cfg.mcp_name, safe_user)
+
+    elif cfg.cleanup_strategy == CleanupStrategy.VAULT_ARCHIVE:
+        # The vault lives on the Windows host and is canonical there — the
+        # reconciler tears down the bridge container but never touches the vault.
+        pass
+
+    elif cfg.cleanup_strategy == CleanupStrategy.SECRETS_ARCHIVE:
+        if runtime.secrets_root is None:
+            errors.append('secrets_root not configured — .env not archived')
+        else:
+            env_file = runtime.secrets_root / safe_user / f'{cfg.mcp_name}.env'
+            volume_path = str(env_file)
+            try:
+                if env_file.is_file():
+                    ts = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
+                    env_file.rename(
+                        env_file.with_name(f'{cfg.mcp_name}.env.archived-{ts}')
+                    )
+            except OSError as exc:
+                errors.append(f'secrets archive failed: {exc}'[-120:])
+
+    if cfg.needs_emulator:
+        try:
+            runtime.windows_bridge.delete_avd(safe_user)
+        except Exception as exc:  # noqa: BLE001 — bridge may raise anything
+            errors.append(f'avd delete failed: {type(exc).__name__}: {exc}'[-120:])
+
+    return volume_path, volume_name, errors
+
+
 def _remove_c_container(
     container: str,
     info: CategoryCContainerInfo,
     runtime: CategoryCRuntime,
     state: CategoryCExistingState,
 ) -> ActionRecord:
-    """`docker rm -f` then — only on success — delete the per-user volume,
-    delete the Marionette AVD, and release the port.
+    """`docker rm -f` then — only on success — apply the per-MCP opt-out
+    cleanup (`_cleanup_storage`) and release the port.
 
-    PRD §4.5/§4.6 cleanup is `hard_delete_immediate` — no archive. If
-    `docker rm -f` does NOT succeed the container may still be live on its
-    port, so the port + volume + state are kept for the next pass to retry.
+    If `docker rm -f` does NOT succeed the container may still be live on its
+    port, so the port + storage + state are kept for the next pass to retry.
 
     `info.user_safe_id` is RE-VALIDATED before any filesystem / bridge call
     (defence-in-depth, T-AP-E5): `inspect_existing_state` accepts any non-empty
     tail of a container name, and a caller can hand-build `state`, so a
     `.`/`..`/`/`-bearing id could otherwise make `shutil.rmtree` escape the
     data root. An invalid id still gets the container `docker rm`'d (that is
-    safe — the name is opaque to docker) but the volume `rmtree` + `delete_avd`
+    safe — the name is opaque to docker) but the storage cleanup + `delete_avd`
     are REFUSED.
     """
     cfg = runtime.mcp_configs.get(info.mcp_name)
@@ -569,7 +915,7 @@ def _remove_c_container(
         )
 
     if rm.returncode != 0:
-        # Container may still be live — keep its port + volume + state.
+        # Container may still be live — keep its port + storage + state.
         return ActionRecord(
             kind=ActionKind.REMOVE_C_CONTAINER,
             mcp_name=info.mcp_name,
@@ -579,38 +925,27 @@ def _remove_c_container(
             success=False,
             error=f'docker rm -f failed rc={rm.returncode}: '
                   f'{(rm.stderr or rm.stdout or "")[-160:]} — '
-                  f'port + volume + state kept',
+                  f'port + storage + state kept',
         )
 
-    # Container is gone — now safe to delete the per-user volume + AVD + port.
+    # Container is gone — now safe to clean up storage + AVD + release the port.
     errors: list[str] = []
-    volume: Path | None = None
+    volume_path: str | None = None
+    volume_name: str | None = None
 
     if safe_user is None:
         # The container itself was removed, but an unvalidated id must NEVER
-        # reach `rmtree` / `delete_avd` — refuse the filesystem + bridge ops.
+        # reach `rmtree` / archive / `delete_avd` — refuse those ops.
         errors.append(
             f'unsafe user_safe_id {info.user_safe_id!r} recovered from '
             f'container name — volume + AVD cleanup REFUSED (container removed)'
         )
     elif cfg is None:
         errors.append(
-            f'no runtime config for mcp {info.mcp_name!r} — volume not deleted'
+            f'no runtime config for mcp {info.mcp_name!r} — storage not cleaned up'
         )
     else:
-        volume = cfg.data_root / safe_user
-        try:
-            if volume.exists():
-                shutil.rmtree(volume)
-        except OSError as exc:
-            errors.append(f'volume rmtree failed: {exc}'[-120:])
-        if cfg.needs_emulator:
-            try:
-                runtime.windows_bridge.delete_avd(safe_user)
-            except Exception as exc:  # noqa: BLE001 — bridge may raise anything
-                errors.append(
-                    f'avd delete failed: {type(exc).__name__}: {exc}'[-120:]
-                )
+        volume_path, volume_name, errors = _cleanup_storage(cfg, safe_user, runtime)
 
     if info.port is not None:
         allocator = runtime.port_allocators.get(info.mcp_name)
@@ -624,7 +959,8 @@ def _remove_c_container(
         user_safe_id=info.user_safe_id,
         container_name=container,
         port=info.port,
-        volume_path=str(volume) if volume is not None else None,
+        volume_path=volume_path,
+        volume_name=volume_name,
         success=not errors,
         error='; '.join(errors) if errors else None,
     )
@@ -646,8 +982,8 @@ def apply_category_c_actions(
                    never collides with a live container's port.
       1. CREATE — desired containers that do not yet exist, sorted by
                   (mcp_name, user_safe_id) for determinism.
-      2. REMOVE — existing `oh-mcp-{playwright,marionette}-*` containers no
-                  longer desired, sorted by container name.
+      2. REMOVE — existing `oh-mcp-{<category-c mcp>}-*` containers no longer
+                  desired, sorted by container name.
 
     `state` is mutated in place — tests can run the function twice on the same
     state to assert idempotency. NEVER raises: any unexpected exception from a
@@ -752,7 +1088,7 @@ def apply_category_c_actions(
             'category_c_action_failed kind=%s container=%s mcp=%s user=%s '
             'port=%s volume=%s avd=%s error=%s',
             a.kind.value, a.container_name, a.mcp_name, a.user_safe_id,
-            a.port, a.volume_path, a.avd_name, a.error,
+            a.port, a.volume_path or a.volume_name, a.avd_name, a.error,
         )
     by_kind: dict[str, int] = {}
     for a in actions:

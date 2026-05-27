@@ -355,3 +355,13 @@
 - Files changed: .pockethands-patches/v0/tests/mcp_catalog/test_background_reconciler.py
 - Commit: b8255c1
 - Notes: Added @pytest.mark.asyncio test_reconciler_ticks_three_times_under_one_second to the existing test file (its docstring already forward-referenced T-MP-28). 3 awaits over empty queue+settings; asserts each report ok/no-error/zero jobs/desired/actions, FakeDocker launched nothing, burst <1s. pytest-asyncio absent on Mac → added the asyncio.run fallback shim mirroring the established tests/gitlab_oauth precedent so the marker is honoured on the container but the suite stays green on the Mac. Test-only; no prod code touched.
+
+### iter-035 @ 2026-05-28 00:47
+- Task picked: T-MP-29 — Extend per_user_category_c_actions.py to handle sentinel/obsidian/mempalace/dbmcp (port alloc, host paths, docker run, env, cleanup-on-optout)
+- Result: success
+- Tests: pass (cat-C 34 passed incl. 7 new; full tests/mcp_catalog/ 261 passed via .venv-ralph; configured no-op gate rc=0)
+- Lint: pass (no-op echo rc=0; py_compile OK; ruff unavailable)
+- Sentinel: pass (runId ca7iwup7h44d9m6dharwdxos, verdict pass, 0 findings)
+- Files changed: .pockethands-patches/v0/openhands/server/mcp_catalog/per_user_category_c_actions.py, .pockethands-patches/v0/tests/mcp_catalog/test_per_user_category_c_actions.py
+- Commit: (this iter)
+- Notes: Extended the config-driven cat-C engine to all 6 MCPs. Added VolumeKind {BIND,NAMED,NONE} + CleanupStrategy enums + per-MCP config factories (_sentinel/_obsidian/_mempalace/_dbmcp_config). Defaults preserve playwright/marionette byte-identically (27 prior tests unchanged). Per YAMLs: sentinel BIND+SENTINEL_API_TOKEN hard-delete; obsidian NONE-vol (Windows vault) +--add-host vault_archive; mempalace NAMED vol +--user 0:0 volume_archive; dbmcp NONE-vol publish_host=false (no -p/no port) --env-file secrets_archive + SKIP_MISSING_SECRETS_FILE. T-AP-E5 path-traversal guard + no-raise contract preserved. HttpWindowsBridge caller (T-MP-30) + full per-MCP test matrix (T-MP-32) intentionally deferred.
