@@ -47,6 +47,11 @@ dependencies:
   # HTTP client for the OpenHands REST API.
   dio: ^5.7.0
 
+  # SHA-256 for the Anthropic Console OAuth PKCE S256 code_challenge
+  # (T-LP-9 / AC-8). Already resolved transitively (3.0.7); promoted to a
+  # direct dependency so `anthropic_oauth_service.dart` can import it.
+  crypto: ^3.0.0
+
   # GitHub OAuth flow via ASWebAuthenticationSession (iOS) / Custom Tabs
   # (Android). Deep-link return scheme is `oh://` — registered on both
   # platforms below (ios/Runner/Info.plist CFBundleURLTypes + android/app/

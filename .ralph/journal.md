@@ -106,3 +106,13 @@
 - Files changed: pockethands/lib/app.dart, pockethands/lib/features/settings/llm_profiles/provider_select_models_screen.dart, pockethands/test/features/settings/llm_profiles/provider_select_models_screen_test.dart
 - Commit: (this iter)
 - Notes: New ProviderSelectModelsScreen reads (provider,baseUrl,apiKey,List<DiscoveredModel>) from credentials screen's state.extra. Checkbox list + 250ms debounced search + select-all gated to <=50 (§4.1). Create runs pre-flight list() then sequential saveProfile POSTs; names via _deriveName (same rule as credentials screen) + _uniqueName -2/-3 suffixing (AC-6). Manual link swaps to freeform Model ID reusing _create([id]) (AC-4 fallback). Used Navigator.maybeOf (not go_router context.pop) so the screen pops cleanly under both plain MaterialApp (tests) and go_router pushes — credentials test had dodged this by never triggering its pop path. Model ids passed verbatim (no LiteLLM prefix rewrite) to match shipped T-LP-7 + tracker scope. First review call (frgi9bo57egvu0a2vlx5k4qv) sent a placeholder diff by mistake; re-ran with real diff.
+
+### iter-010 @ 2026-05-28 05:42
+- Task picked: T-LP-9 — create anthropic_oauth_flag.dart + anthropic_oauth_service.dart (flag-gated Anthropic Console OAuth PKCE) + unit test
+- Result: success
+- Tests: pass (flutter test test/features/settings/llm_profiles/anthropic_oauth_service_test.dart --timeout=30s → 11/11; gate stub exit 0)
+- Lint: pass (flutter analyze on 3 touched files → No issues found; gate stub exit 0)
+- Sentinel: pass (runId dxc4i584xhq43rrj0im0whch, verdict=pass, 0 findings, mode=thorough)
+- Files changed: pockethands/lib/features/settings/llm_profiles/anthropic_oauth_flag.dart, pockethands/lib/features/settings/llm_profiles/anthropic_oauth_service.dart, pockethands/test/features/settings/llm_profiles/anthropic_oauth_service_test.dart, pockethands/pubspec.yaml, pockethands/pubspec.lock
+- Commit: aa5f590
+- Notes: Modeled signIn() on github_oauth_service.dart (never-throws, enum outcomes); testable seam exchangeCodeForApiKey() mocked via _FakeAdapter Dio that routes /oauth/token vs /api_keys. PKCE S256 needed SHA-256 → promoted transitive crypto (3.0.7) to direct main dep (pubspec) so the import is lint-clean; lock version unchanged. Two reversible default-guesses (per prompt step 12, NOT questions): (1) Anthropic /v1/api_keys response field name isn't public → _extractKey probes raw_key/api_key/key/value, TODO flagged for T-LP-10 smoke; (2) token-endpoint body sent form-urlencoded (OAuth std). OAuth token only in a local var, discarded after mint; failure messages are canned (no secret leak, regression-tested). Scope held: did NOT wire the Anthropic tile (that's T-LP-10). Next iter picks T-LP-10.
