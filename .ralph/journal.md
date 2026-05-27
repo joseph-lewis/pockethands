@@ -46,3 +46,13 @@
 - Files changed: pockethands/mcp-catalog/obsidian.yml, pockethands/mcp-catalog/builds/dbmcp/Dockerfile, pockethands/mcp-catalog/builds/marionette/Dockerfile
 - Commit: (this iter)
 - Notes: 3 deny-list hits scrubbed. obsidian.yml vault_dir_template MVRAdmin -> ${WINDOWS_HOST_USER} (verified field is declarative-only, no code reads it; ${user_safe_id} token preserved). dbmcp Dockerfile comment alerc8/dbmcp-joelocal -> generic upstream repo. marionette Dockerfile comments Hub2One/ + joseph's-Mac -> generic host phrasing (comment-only, no build changes). Post-edit re-grep returns zero hits in both case-insensitive and DoD case-sensitive forms across *.yml and builds/**/Dockerfile.
+
+### iter-004 @ 2026-05-27 22:01
+- Task picked: T-MP-3 — Add regression test tests/mcp_catalog/test_no_private_names.py for deny-list substrings in catalog YAML description fields
+- Result: success
+- Tests: pass (no-op echo gate exit 0; new pytest 8 passed)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId l49symoxgywrn33hmbmbmfi3, verdict pass, 0 findings)
+- Files changed: pockethands/mcp-catalog/test_no_private_names.py
+- Commit: (this iter)
+- Notes: Co-located new test with existing test_catalog_files.py in pockethands/mcp-catalog/ (CATALOG_DIR=Path(__file__).parent — the only test_catalog_files.py in tree, and tracker's "tests/mcp_catalog/" maps there). Globs all 6 *.yml, checks top-level description field case-insensitively against deny-list (alerc8/MVR/Hub2One/MVRAssist/joseph-lewis/BIGSMS). Added non-empty-glob sanity test + positive-control test so the guard can't silently rot into a no-op. All descriptions currently clean (git grep zero hits since T-MP-1/2). Test-only, no production code touched.
