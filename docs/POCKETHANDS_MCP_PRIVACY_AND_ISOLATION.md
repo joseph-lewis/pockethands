@@ -28,16 +28,17 @@ PocketHands is about to be used by people who are not Joseph. A two-agent recon 
 - The architecture is correct: `pockethands/mcp-catalog/*.yml` each declare an `isolation:` block with category A/B/C/D + per-user-resource templates + cleanup strategies.
 - Server code for the per-user reconciler IS WRITTEN: `.pockethands-patches/v0/openhands/server/mcp_catalog/per_user_desired_state.py` + `per_user_category_{a,b,c,d}_actions.py` (~1200 LOC, fully unit-tested).
 - **None of it is invoked from production.** No background task in `app_server/app.py` calls `build_desired_state()` or `apply_category_*_actions()`. The `catalog_router.reload_catalog` endpoint only runs Phase-1 (the YAML→one-shared-container reconciler).
-- Today: ONE shared `oh-mcp-sentinel`, ONE shared `oh-mcp-obsidian`, ONE shared `oh-mcp-mempalace`, ONE shared `oh-mcp-dbmcp`, ONE shared `oh-mcp-playwright`. Per-user isolation depends entirely on the `X-User-Id` HTTP header in each request, which the third-party MCP servers may or may not honor.
-- **Two-user race scenarios confirmed possible today:**
-  - Two users running Playwright E2E tests → same Chromium tab → race + cross-talk.
-  - Two users mining MemPalace → same chroma.sqlite3 → exactly the "Cursor is open, skip" lock pattern we already saw (KNOWLEDGE_HEALTH_EMULATOR_VERIFICATION.md follow-up #2).
-  - User A's Sentinel project listing leaks to user B if user B knows / guesses the prefix.
-  - User A's DBMCP `.env` credentials are written per-user, but the running container has a shared `DBMCP_TARGETS` from server `.env`.
+- **2026-05-27 update — Joseph directive:** the cat-A "one shared container + per-user data dir + X-User-Id header" approach is **OUT**. Every MCP is being promoted to **category C (one container per opt-in user)**. The 6 YAMLs (sentinel/obsidian/mempalace/dbmcp/playwright/marionette) all now declare `category: C`. The cat-A action module (`per_user_category_a_actions.py`) becomes legacy/unused after this PRD — leave it in tree but mark deprecated. The cat-B action module similarly loses its only consumer (DBMCP) and is also deprecated. **Phase 4 wires `apply_category_c_actions` for every MCP**, not a-b-c-d.
+- **Two-user race scenarios that the A→C promotion eliminates:**
+  - Two users running Playwright → had been shared; already cat-C, fine.
+  - Two users mining MemPalace → was shared chroma.sqlite3 (KNOWLEDGE_HEALTH_EMULATOR_VERIFICATION.md follow-up #2). Under cat-C, each user has their OWN mempalace container with `--palace /data` resolving to their OWN named volume — the upstream "lookup ignores --palace" bug is irrelevant when there's one user per process.
+  - User A's Sentinel project listing leaking to user B → can't happen when there are two separate Sentinel processes with two separate SQLite DBs.
+  - User A's DBMCP `.env` had project_safe_id-scoped per-user (cat-B) but the running container's `DBMCP_TARGETS` was shared. Under cat-C, each user's container reads their own env file directly — no shared anything.
 
 ### Problem D — Marionette MCP is undeployed (REQUIREMENT, MISSING)
-- The PRD that introduced Marionette declared per-user Android emulator with cloned AVDs (`pockethands/mcp-catalog/marionette.yml:1-33`, category C).
-- Full implementation present: Dockerfile (Dart-SDK + supergateway, builds successfully), Windows-host bridge (`windows_bridge/main.py` — 333-line FastAPI service that clones AVDs + starts emulators), action module `per_user_category_c_actions.py` (handles both Playwright + Marionette with full cleanup + rollback), capacity ceiling enforcement (`marionette.yml:31-32 max_concurrent_users: 3`), and unit tests (`test_marionette_capacity.py` etc.).
+- The PRD that introduced Marionette declared per-user Android emulator with cloned AVDs (`pockethands/mcp-catalog/marionette.yml`, category C).
+- Full implementation present: Dockerfile (Dart-SDK + supergateway, builds successfully), Windows-host bridge (`windows_bridge/main.py` — 333-line FastAPI service that clones AVDs + starts emulators), action module `per_user_category_c_actions.py` (handles both Playwright + Marionette with full cleanup + rollback), and unit tests (`test_marionette_capacity.py` etc.).
+- **2026-05-27 update:** the prior `max_concurrent_users: 3` ceiling has been removed per Joseph's directive — capacity is now bounded only by Windows-host RAM (~4 GB per AVD), and Joseph scales hardware as user count grows. The `test_marionette_capacity.py` test that asserted the cap should be updated to assert "no software cap; bridge returns 503 when host RAM is exhausted" instead.
 - **`docker ps` on WSL today does not show `oh-mcp-marionette`.** It's never been launched in production. The Windows bridge has never been deployed. The AVD template `AVD_TEMPLATE_Pixel6API34` has never been built on the Windows host.
 - Net effect: every place the project documentation says "test with Marionette" (e.g. e2e-testing rule, several PRDs) is a no-op.
 
@@ -95,12 +96,12 @@ If Ralph thinks a scope fence here genuinely prevents legitimate progress (e.g. 
 - AC-MAR-4. The Marionette catalog row in the Flutter UI renders the same chips/cleanup as every other MCP (no special-casing). Verified via a widget test that pumps the catalog list with a stub entry for Marionette and asserts the row is present + tappable.
 
 ### Per-user reconciler wiring (Phase 4 — the big one)
-- AC-PU-1. A background async task in `.pockethands-patches/v0/openhands/server/app_server/app.py` (or a sibling module) runs every 60s and does: (a) drains `/data/openhands/reconciler-queue.json` jobs; (b) calls `per_user_desired_state.build_desired_state(settings_dir, catalog_dir)`; (c) calls `apply_category_{a,b,c,d}_actions(...)` with inspected state. Wrapped in a top-level try/except so an exception in one tick can't crash the server. Logs every action taken.
-- AC-PU-2. The `SentinelCaller` protocol gets a real implementation (`HttpSentinelCaller`) that POSTs to `oh-mcp-sentinel:8901/v1/projects/{prefix}/ensure` or similar — Ralph: pick the exact Sentinel ensure-prefix endpoint from `sentinel`'s actual API (check `https://github.com/...` or the running container). If Sentinel has no such endpoint, file a follow-up in `docs/follow_ups.md` and stub `HttpSentinelCaller` to no-op.
-- AC-PU-3. The `WindowsBridgeCaller` protocol gets a real implementation (`HttpWindowsBridgeCaller`) that POSTs to `${WINDOWS_BRIDGE_URL}/avd/clone` etc. Reads `WINDOWS_BRIDGE_URL` + `WINDOWS_BRIDGE_TOKEN` from env.
-- AC-PU-4. End-to-end smoke test: a synthetic 2-user scenario where user A opts into MemPalace and user B opts into Playwright (different categories). After one reconciler tick: (a) user A has a per-user palace dir under `/data/mempalace/${user_safe_id_a}/`; (b) user B has an `oh-mcp-playwright-${user_safe_id_b}` container in `docker ps`; (c) no cross-talk in either direction.
+- AC-PU-1. A background async task in `.pockethands-patches/v0/openhands/server/app_server/app.py` (or a sibling module) runs every 60s and does: (a) drains `/data/openhands/reconciler-queue.json` jobs; (b) calls `per_user_desired_state.build_desired_state(settings_dir, catalog_dir)`; (c) calls `apply_category_c_actions(...)` for every MCP in the desired state (all 6 are now cat-C). Wrapped in a top-level try/except so an exception in one tick can't crash the server. Logs every action taken. *(Note: `apply_category_a_actions` / `apply_category_b_actions` are NOT called — those modules are now legacy after the YAML A→C promotion.)*
+- AC-PU-2. The `WindowsBridgeCaller` protocol gets a real implementation (`HttpWindowsBridgeCaller`) that POSTs to `${WINDOWS_BRIDGE_URL}/avd/clone` etc. Reads `WINDOWS_BRIDGE_URL` + `WINDOWS_BRIDGE_TOKEN` from env. *(The Sentinel `ensure_prefix` caller is no longer needed — Sentinel is now cat-C with its own container per user, so there's nothing to "ensure" — the SQLite DB is private by construction.)*
+- AC-PU-3. The cat-C `apply_category_c_actions` module is extended to handle the new MCPs (sentinel/obsidian/mempalace/dbmcp) that didn't previously go through it. For each, the action is: (a) allocate a port from the YAML's `port_allocation.range`; (b) `mkdir` any per-user host paths (Obsidian vault dir, MemPalace named-volume dir if not auto-created); (c) `docker run -d` the per-user container with the right name + env + volume mounts + port publish; (d) on opt-out, `docker rm -f` + archive/cleanup per the YAML's `cleanup_on_optout.strategy`. *(Per-MCP wiring details in T-MP-29..T-MP-32 below.)*
+- AC-PU-4. **Smoke test (Ralph-runnable, in-loop): synthetic 2-user opt-in scenario** — settings dir with two user JSONs, user A opts into MemPalace + Sentinel, user B opts into Obsidian + Playwright. After one reconciler tick: (a) `docker ps` shows `oh-mcp-mempalace-${user_safe_id_a}`, `oh-mcp-sentinel-${user_safe_id_a}`, `oh-mcp-obsidian-${user_safe_id_b}`, `oh-mcp-playwright-${user_safe_id_b}` (use a `DockerRunner` stub for in-loop runs — real docker check is Joseph's E2E job); (b) each per-user named volume exists with the right name; (c) no cross-talk in either direction. *(Joseph runs the real-docker variant of this smoke himself — see Phase 6.)*
 - AC-PU-5. Idempotency: running the reconciler tick 3 times in a row with no opt-in changes results in exactly the same state. Verified by unit test (re-use `test_reconciler_idempotency.py` pattern).
-- AC-PU-6. Opt-OUT cleanup works: if a user un-opts a category-C MCP, the tick removes their container + volume. Verified by unit test.
+- AC-PU-6. Opt-OUT cleanup works: if a user un-opts a category-C MCP, the tick removes their container + volume (or archives, depending on the YAML's `cleanup_on_optout.strategy`). Verified by unit test for each of the 6 MCPs.
 
 ### Code quality (all phases)
 - AC-Q1. `flutter analyze` returns zero NEW warnings on touched files.
@@ -126,6 +127,16 @@ If Ralph thinks a scope fence here genuinely prevents legitimate progress (e.g. 
 - T-MP-7. Update `_EntryTile` (`mcp_catalog_screen.dart:486-546`) to: (a) drop the `port` from the subtitle line 1; (b) replace raw `status` with the `statusLabel` chip (Material 3 `Chip` widget, color from theme); (c) drop the `'last health-check'` subtitle line entirely (the user doesn't care). Keep name + description. (1 commit)
 - T-MP-8. Widget test `test/mcp_catalog_screen_privacy_test.dart`: pump the screen with a stub entry whose raw `status='Up 4 hours (healthy)'` and `port=8901`; assert the rendered row contains `'Active'` and does NOT contain `'Up 4 hours'` OR `'8901'`. (1 commit)
 - T-MP-9. UX audit pass (per `POCKETHANDS_NAV_OVERHAUL.md` §3.UX checklist) on `mcp_catalog_screen.dart` and `mcp_catalog_entry_detail_screen.dart`. Fix cheap items inline; file expensive items to `docs/follow_ups.md`. (1 commit)
+
+### Catalog YAML isolation hardening (Phase 1.5 — 2026-05-27 addition)
+
+> **Context:** the 6 MCP YAMLs were promoted from category A/B/C-mixed → uniform category C (one container per opt-in user) in commit `<chore/isolation-and-e2e-strip>`. This sub-phase exists to (a) re-validate the YAMLs end-to-end after the promotion, (b) update the validator/tests to accept the new shape, and (c) document the rationale in `SCHEMA.md` so future MCPs are added cat-C by default.
+
+- T-MP-9a. Run `pytest tests/mcp_catalog/test_catalog_files.py` — confirm all 6 YAMLs validate clean under the existing validator. If `obsidian.yml`/`mempalace.yml`/`sentinel.yml`/`dbmcp.yml` now fail validation (because the validator was strict about the cat-A shape they used to have), update the validator to accept their new cat-C shape — the schema already supports cat-C, so any failure here is a schema-strictness bug. (1 commit per validator fix)
+- T-MP-9b. Update `pockethands/mcp-catalog/SCHEMA.md` to formally document the `isolation:` block (it was previously undocumented per existing PRD §13 footnote): the 4 categories, the `per_user_resource.type` enum (`container_per_user` / `container_per_user_per_project` / `emulator_avd` / `sqlite_file` / `vault_dir` / `sentinel_project_prefix`), the `port_allocation` block, the `cleanup_on_optout.strategy` enum, and explicit guidance: **"Default for new MCPs: `category: C` (one container per opt-in user). Categories A and B are LEGACY — do not add new MCPs in them."** (1 commit)
+- T-MP-9c. Mark `per_user_category_a_actions.py` and `per_user_category_b_actions.py` as deprecated: add a top-of-file docstring stating "Deprecated 2026-05-27 — all MCPs promoted to category C. No active consumers. Kept in tree for git-blame archaeology + in case a future MCP genuinely needs the shared-container shape (unlikely)." Update the unit tests for these modules to add `@pytest.mark.deprecated` markers; keep them passing so we know the code still works if we ever need it. (1 commit)
+- T-MP-9d. Update `marionette.yml`'s capacity test: `tests/mcp_catalog/test_marionette_capacity.py` previously asserted `max_concurrent_users: 3`. Rewrite to assert there's NO software cap (the field is gone from the YAML) and that the validator does not require one. Document in the test docstring that real capacity is bounded by Windows-host RAM. (1 commit)
+- T-MP-9e. Regression test `tests/mcp_catalog/test_all_mcps_are_category_c.py` — load every YAML and assert `isolation.category == 'C'` for all 6. This is a guard rail: anyone adding a new MCP must declare cat-C or update the test (which forces them to think about why). (1 commit)
 
 ---
 
@@ -196,16 +207,19 @@ If Ralph thinks a scope fence here genuinely prevents legitimate progress (e.g. 
 - T-MP-27. Wire into `.pockethands-patches/v0/openhands/server/app_server/app.py` — call `start_background_reconciler(app)` after the existing startup hooks. Add an env-var kill-switch `OH_PER_USER_RECONCILER_ENABLED=1` (default `0` for safety; Joseph flips it to `1` during deploy). (1 commit)
 - T-MP-28. Test: spin the reconciler in a fixture with an empty queue + empty settings dir; assert it ticks 3 times in <1s without error. Use `pytest-asyncio`. (1 commit)
 
-### 7.2 Real Sentinel + Windows-bridge callers
-- T-MP-29. `HttpSentinelCaller` class implementing the `SentinelCaller` protocol in `per_user_category_a_actions.py`. Method `ensure_prefix(prefix: str)` POSTs to `http://oh-mcp-sentinel:8901/v1/projects/ensure-prefix` with body `{"prefix": prefix}`. Reads timeout from env, default 10s. (1 commit)
-- T-MP-30. **Sentinel endpoint check** — Ralph: before writing T-MP-29, curl `http://oh-mcp-sentinel:8901/openapi.json` (if running) or read the Sentinel source on its public repo to confirm the exact ensure-prefix endpoint path + body shape. If Sentinel has NO such endpoint, change T-MP-29 to a no-op stub + file a FOLLOW-UP. (Ralph: this is meta-fence-check territory; the right call here is "investigate, then decide"; don't speculate.) (1 commit per decision branch)
-- T-MP-31. `HttpWindowsBridgeCaller` class implementing the `WindowsBridgeCaller` protocol in `per_user_category_c_actions.py`. Methods `clone_avd(user_safe_id)`, `delete_avd(user_safe_id)`, `start_emulator(user_safe_id)`, `snapshot(user_safe_id)`. Reads `WINDOWS_BRIDGE_URL` + `WINDOWS_BRIDGE_TOKEN` from env. Each method POSTs to `${URL}/avd/clone` etc. with `Authorization: Bearer ${TOKEN}`. (1 commit)
-- T-MP-32. Tests for both new callers using `httpx_mock` or `respx` to fake the upstream HTTP. (1 commit per caller)
+### 7.2 Extending the cat-C action module to all 6 MCPs
+
+> **2026-05-27 note:** previously this sub-section described an `HttpSentinelCaller` for cat-A ensure-prefix. That's gone. Sentinel is now cat-C (its own container per user) — no prefix juggling, no caller needed. The remaining caller is the WindowsBridge for Marionette.
+
+- T-MP-29. Extend `per_user_category_c_actions.py` to handle 4 new MCPs that previously lived under cat-A/B: sentinel, obsidian, mempalace, dbmcp. For each, the action shape is: (a) `_create(yaml, user_safe_id) -> ActionRecord` that allocates port + creates per-user host paths + `docker run -d` the container with the right name + volume mounts + env (read from `${secrets_root}/${user_safe_id}/${mcp_name}.env` if present); (b) `_remove(yaml, user_safe_id) -> ActionRecord` that `docker rm -f` + archives or hard-deletes per the YAML's `cleanup_on_optout.strategy`. Each MCP gets its own thin `_create_obsidian` / `_create_mempalace` / etc. helper so per-MCP quirks (e.g. obsidian's Windows-host vault dir vs mempalace's WSL named volume) stay isolated. Re-use the existing port allocator + DockerRunner seams. (3-4 commits — one per MCP family)
+- T-MP-30. `HttpWindowsBridgeCaller` class implementing the `WindowsBridgeCaller` protocol in `per_user_category_c_actions.py`. Methods `clone_avd(user_safe_id)`, `delete_avd(user_safe_id)`, `start_emulator(user_safe_id)`, `snapshot(user_safe_id)`. Reads `WINDOWS_BRIDGE_URL` + `WINDOWS_BRIDGE_TOKEN` from env. Each method POSTs to `${URL}/avd/clone` etc. with `Authorization: Bearer ${TOKEN}`. (1 commit)
+- T-MP-31. **REMOVED** — was the `HttpSentinelCaller` cat-A wiring. Not needed under cat-C. Leave the tracker line as `[x] T-MP-31 — N/A under cat-C (Sentinel is now per-user-container)`.
+- T-MP-32. Tests for the WindowsBridge caller using `httpx_mock` or `respx`. Per-MCP cat-C action tests use the existing `DockerRunner` stub pattern (see `test_per_user_category_c_actions.py` Playwright/Marionette cases — extend for Sentinel/Obsidian/MemPalace/DBMCP). (1 commit per caller / per MCP family)
 
 ### 7.3 Idempotency + opt-out smoke tests
-- T-MP-33. Integration test `test_background_reconciler_two_users.py`. Synthetic settings dir with two user JSONs (user A opted into mempalace, user B opted into playwright). Run the tick. Assert: per-user palace dir created for A; per-user playwright container in `docker ps` for B (use a `DockerRunner` stub if real docker isn't available); both idempotent (re-run tick → no new actions). (1 commit)
-- T-MP-34. Integration test for opt-OUT: user B un-opts playwright. Tick. Assert: their playwright container is removed + their volume hard-deleted. (1 commit)
-- T-MP-35. Integration test for the Sentinel prefix flow: user opts into Sentinel → tick → `HttpSentinelCaller.ensure_prefix` called exactly once with the right user_safe_id. (1 commit)
+- T-MP-33. Integration test `test_background_reconciler_two_users.py`. Synthetic settings dir with two user JSONs (user A opts into MemPalace + Sentinel, user B opts into Obsidian + Playwright). Run the tick. Assert: `oh-mcp-mempalace-${a}`, `oh-mcp-sentinel-${a}`, `oh-mcp-obsidian-${b}`, `oh-mcp-playwright-${b}` all present in DockerRunner stub state; their per-user named volumes exist; both idempotent (re-run tick → no new actions). (1 commit)
+- T-MP-34. Integration test for opt-OUT: user B un-opts Obsidian. Tick. Assert: their obsidian container is removed; vault dir is archived under the YAML's `archive_then_delete` strategy. Same for Playwright (which uses `hard_delete_immediate`). (1 commit per MCP)
+- T-MP-35. **REPURPOSED** — was the Sentinel prefix flow test. Now: integration test that asserts the cat-C action module is invoked for ALL 6 MCPs (not just Playwright/Marionette) and that each per-MCP action helper is exercised at least once across the test matrix. (1 commit)
 
 ### 7.4 Production-readiness hardening
 - T-MP-36. Audit `apply_category_b_actions._container_name` — confirm the `_`-separator fix is in production (recon found the comment about hyphen-aliasing). Add a regression test. (1 commit)
@@ -226,10 +240,12 @@ If Ralph thinks a scope fence here genuinely prevents legitimate progress (e.g. 
 
 ## 9. Tasks — Phase 6: Smoke tests (per Joseph's policy — Ralph only does what's cheap inside the loop)
 
+> **Reaffirmed 2026-05-27:** Ralph runs ONLY curl smoke / unit tests / `flutter build apk` smoke. **No emulator install + walkthrough.** No real-docker provisioning. No multi-user concurrent runs. Anything that requires `flutter install` on a device, ADB taps, or live MCP container provisioning → write the test script in `docs/test-reports/...-smoke-script.md` for Joseph and mark `[DEFERRED — Joseph runs E2E]`.
+
 - T-MP-44. Catalog row smoke: curl `GET /api/v1/admin/mcp-catalog` as a non-admin JWT and as an admin JWT. Compare bodies. Assert the non-admin response strips `port`, `image`, `errors`, `last_health`, replaces raw `status` with `status_label`. Capture both responses in the smoke summary doc. (1 commit)
 - T-MP-45. Submit-New smoke: from inside the agent (curl), POST a valid submission to `/api/users/me/mcp-community/submissions`. Confirm 201 + can be retrieved via `GET /api/users/me/mcp-community/submissions`. (1 commit)
-- T-MP-46. Reconciler smoke (with `OH_PER_USER_RECONCILER_ENABLED=1`): set up a synthetic two-user fixture in a test settings_dir, run a single tick manually via an `await reconciler_tick(...)` call from a pytest, assert state transitions happen. Then turn OFF the flag and confirm zero ticks happen. (1 commit)
-- T-MP-47. STOP here. Anything more (multi-user concurrent E2E, real emulator AVD clone, real Sentinel cross-user prefix check) is Joseph's job. Mark `[DEFERRED — Joseph runs E2E]` in the tracker.
+- T-MP-46. Reconciler smoke (with `OH_PER_USER_RECONCILER_ENABLED=1`): set up a synthetic two-user fixture in a test settings_dir, run a single tick manually via an `await reconciler_tick(...)` call from a pytest using the `DockerRunner` stub, assert state transitions happen. Then turn OFF the flag and confirm zero ticks happen. **Do NOT run the tick against real docker — that's Joseph's E2E.** (1 commit)
+- T-MP-47. STOP here. Anything more (multi-user concurrent E2E, real emulator AVD clone, real docker provisioning of per-user containers, end-to-end Submit-New from a real installed APK) is Joseph's job. Mark `[DEFERRED — Joseph runs E2E]` in the tracker and write the manual-script document at `docs/test-reports/2026-05-27-mcp-privacy-joseph-e2e-script.md` so Joseph has a checklist when he runs it.
 
 ---
 
@@ -237,7 +253,8 @@ If Ralph thinks a scope fence here genuinely prevents legitimate progress (e.g. 
 
 Allowed paths:
 
-- `pockethands/mcp-catalog/*.yml` (description scrubs only — DO NOT change `isolation:` blocks without meta-fence-check)
+- `pockethands/mcp-catalog/*.yml` (description scrubs AND `isolation:` blocks — the A→C promotion in Phase 1.5 explicitly edits these)
+- `pockethands/mcp-catalog/SCHEMA.md` (documenting the `isolation:` block per T-MP-9b)
 - `pockethands/lib/features/settings/mcp_catalog/**`
 - `pockethands/lib/features/settings/mcp_community/**`
 - `pockethands/test/mcp_*` + `pockethands/test/features/settings/mcp_*` (new tests)
@@ -281,8 +298,9 @@ If Ralph asks questions during this PRD, these are the answers Joseph wants:
 - **"Should I gate Phase 4 behind admin opt-in for now?"** → Yes — that's the `OH_PER_USER_RECONCILER_ENABLED=0` default in T-MP-27.
 - **"The submit-new form is large — should I split it into a wizard?"** → No, single scrollable form. Wizard is overengineering for v1.
 - **"Should I add Apple-style platform check for iOS-specific UX in Submit New?"** → No, Material everywhere.
-- **"Sentinel doesn't seem to expose an ensure-prefix endpoint."** → File a FOLLOW-UP in `docs/follow_ups.md`, stub `HttpSentinelCaller.ensure_prefix` as a no-op + log, move on. Don't block the rest of Phase 4.
-- **"What about MemPalace per-user — the chroma.sqlite3 lookup ignores `--palace` per request."** → Same answer: file a FOLLOW-UP describing the upstream MemPalace limitation, stub the per-user palace dir creation but accept that the running container still reads the shared `/data/chroma.sqlite3`. Don't block the rest of Phase 4.
+- **"Should I revert the cat-A → cat-C promotion if container count gets scary at 100 users?"** → No. Joseph's directive (2026-05-27): per-user containers everywhere, scale hardware as needed. Container count at full opt-in: ~6 per user × N users = 6N. For N=100 that's 600 containers, which is comfortable on a single beefy box. Hardware ceiling is Joseph's problem, not Ralph's. Don't optimize prematurely.
+- **"Sentinel/Obsidian/MemPalace had a cat-A shared model with per-user data dirs — do I need to migrate live state from the shared container to per-user containers?"** → No. The shared containers in prod today have ~1 power user (Joseph) actively using them; spinning up a fresh per-user container on the first opt-in tick is fine. Migration scripts are overkill. If Joseph needs his existing MemPalace knowledge graph in his per-user palace, he can copy `/data/chroma.sqlite3` → `/var/lib/docker/volumes/oh-mcp-mempalace-${joseph_safe_id}-data/_data/chroma.sqlite3` once, manually. Document this as a one-liner in `MCP_DEPLOY_RUNBOOK.md` if you're feeling generous.
+- **"What about MemPalace per-user — the chroma.sqlite3 lookup ignores `--palace` per request."** → No longer relevant. Under cat-C every user has their OWN mempalace container with `--palace /data` resolving to their OWN named volume — there's only one user per process, so the `--palace` flag is unambiguous. The upstream limitation only mattered when multiple users hit the SAME container with different `X-User-Id` headers; that path is gone.
 - **"Can I rebuild + scp the docker image as part of the PRD?"** → No. Per AGENTS.md rule 1 + Phase scope: Ralph commits + pushes the overlay patch; Joseph rebuilds + redeploys himself. Mark deploy DEFERRED.
 
 ---
@@ -292,7 +310,7 @@ If Ralph asks questions during this PRD, these are the answers Joseph wants:
 - `docs/POCKETHANDS_NAV_OVERHAUL.md` — sibling PRD; references its §3.UX UI/UX-audit checklist.
 - `docs/KNOWLEDGE_HEALTH_EMULATOR_VERIFICATION.md` — documents the MemPalace shared-DB / launchd-lock issue this PRD also touches (mempalace per-user palace dir).
 - `docs/RALPH_AP_PROVISIONING_COMPLETE.md` — empirical proof of `/.openhands/users/github:<id>/` per-user dirs (referenced by Q2).
-- `pockethands/mcp-catalog/SCHEMA.md` — schema doc (slightly out of date — doesn't document `isolation:` block; do NOT edit in this PRD, file as a FOLLOW-UP).
+- `pockethands/mcp-catalog/SCHEMA.md` — schema doc (was out of date; T-MP-9b updates it to document the `isolation:` block and the cat-C-by-default policy).
 - `.pockethands-patches/v0/openhands/server/mcp_catalog/per_user_*.py` — the dormant code this PRD wires.
 - `.pockethands-patches/v0/openhands/server/mcp_catalog/windows_bridge/main.py` — the Windows-host bridge.
 

@@ -168,18 +168,18 @@ The isolation PRD's Phase 1 (privacy scrub of `dbmcp.yml` description, etc.) sti
 
 ### Phase G — Verification + Sentinel review (1 commit)
 
-**T-RC-10**: Verification:
+**T-RC-10**: Verification (per Joseph's standing E2E policy — Ralph: NO emulator install + walkthrough):
   - `flutter analyze` clean (no warnings about dead imports, missing classes, etc.).
   - `flutter test` — all tests pass; new tests for AC-1..AC-10 cover the changes.
-  - `flutter build apk` succeeds.
-  - Install on `emulator-5554`, smoke test the user journeys:
+  - `flutter build apk` succeeds (build-only — do NOT install on emulator).
+  - **Write `docs/test-reports/<date>-community-removal-joseph-e2e-script.md`** — a checklist Joseph will run after Ralph ships:
     1. Settings hub → "My MCP servers" tile exists at top, "Server resources (admin)" tile is hidden for non-admin.
     2. Tap "My MCP servers" → empty state with primary "Add MCP server" CTA + "Browse recommended" AppBar action HIDDEN (because `kRecommendedMcpsEnabled=false` by default).
     3. Add an MCP via the existing CRUD flow → list shows it.
     4. Open `/settings/mcp/recommended` via deep-link → screen exists with the 6 catalog entries (admins can use this even with the flag off, since the route is registered).
     5. `/settings/mcp-community` deep-link → 404 (gone).
+  - Mark this checklist `[DEFERRED — Joseph runs E2E]` in the tracker. Ralph does NOT execute it.
   - Sentinel review on the consolidated diff with `agentSummary` describing what was deleted vs added.
-  - Document the smoke test in `docs/test-reports/<date>-community-removal-smoke.md`.
   - Update `docs/POCKETHANDS_MCP_PRIVACY_AND_ISOLATION.md` with a forward-link: *"Note: Phase 2 of this PRD was superseded by POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md (shipped <date>, commit <hash>)."*
   - (1 commit, ≤80 lines)
 

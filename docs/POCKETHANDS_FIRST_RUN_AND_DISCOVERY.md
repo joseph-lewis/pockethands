@@ -78,10 +78,11 @@ The empty-home dead-end is independent — it's a UX bug, not an identity bug �
 - All other reasons keep the existing generic error UI.
 - New widget test verifying the unauthorized branch renders the right CTA + tapping it triggers the sign-out.
 
-### T-FR-5 — Documentation + smoke-test report (≤50 lines, 1 commit)
+### T-FR-5 — Documentation + smoke-test SCRIPT (≤50 lines, 1 commit) — per Joseph's standing E2E policy
 
 - `docs/FIRST_RUN_AND_DISCOVERY.md` — short post-implementation note explaining (a) the stale-JWT root cause we found, (b) the validator's behaviour matrix, (c) the new home CTA's discoverability win.
-- `docs/test-reports/<date>-first-run-discovery-smoke.md` — emulator smoke-test result (manually clear app data → confirm `/onboarding` → sign in → confirm empty Home now has CTA → tap → land on Projects → simulate stale JWT by editing the secure-storage row to a 90-day-old fake → confirm boot-time validator catches it → confirm we land back on `/onboarding`).
+- `docs/test-reports/<date>-first-run-discovery-joseph-e2e-script.md` — checklist for Joseph to run on his emulator after Ralph ships: (1) manually clear app data → confirm `/onboarding`; (2) sign in → confirm empty Home now has CTA; (3) tap → land on Projects; (4) simulate stale JWT by editing the secure-storage row to a 90-day-old fake → confirm boot-time validator catches it → confirm we land back on `/onboarding`. Mark `[DEFERRED — Joseph runs E2E]` in the tracker. Ralph does NOT execute the script.
+- Ralph DOES run: `flutter analyze` clean + `flutter test` green + `flutter build apk` succeeds. That's the in-loop smoke.
 - Sentinel review pass.
 
 ---

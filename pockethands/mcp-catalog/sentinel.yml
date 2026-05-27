@@ -13,12 +13,19 @@ healthcheck:
   timeout: 3s
   retries: 3
 isolation:
-  category: A
+  # Promoted A → C (2026-05-27, per Joseph's full-isolation directive). Every opt-in
+  # user gets their OWN sentinel container with a private SQLite DB. No more shared
+  # `oh-mcp-sentinel` + cross-user prefix juggling — that was a workaround for the
+  # old shared-container model. Per-user container = bulletproof isolation +
+  # horizontal scaling (just add RAM as user count grows).
+  category: C
   per_user_resource:
-    type: sentinel_project_prefix
-    template: "${user_safe_id}/"
-  request_headers_template:
-    X-User-Id: "${user_safe_id}"
+    type: container_per_user
+    template: "oh-mcp-sentinel-${user_safe_id}"
+  port_allocation:
+    range: [7700, 7799]
+    persistence: "file:/data/openhands/mcp-ports.json"
   cleanup_on_optout:
-    strategy: sentinel_soft_delete
-    archive_days: 7
+    # Hard-delete on opt-out is fine because the user's review history is
+    # already mirrored in their own per-user volume; nothing shared.
+    strategy: hard_delete_immediate

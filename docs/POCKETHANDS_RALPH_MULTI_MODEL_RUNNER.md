@@ -1050,9 +1050,11 @@ round-trip the field through `GET → PUT → GET` for a user, verify
 isolation between two users (Alice sets X, Bob sets Y, Alice still
 reads X).
 
-### 10.6 End-to-end smoke (manual, documented in tracker)
+### 10.6 End-to-end smoke (manual — Joseph runs, NOT Ralph)
 
-A short script the user runs after Ralph ships this PRD:
+> Per Joseph's standing E2E policy (2026-05-27): Ralph does NOT install on emulator, does NOT execute multi-step user-journey walkthroughs, does NOT start real Ralph loops against real LLM APIs. Ralph's job is to ship the code + write THIS script for Joseph as a doc deliverable, then mark `[DEFERRED — Joseph runs E2E]` in the tracker.
+
+A short script Joseph runs after Ralph ships this PRD:
 
 1. In emulator, log in as test user A.
 2. Go to LLM Profiles, confirm "Default Ralph Wiggums Loop Model"
@@ -1084,8 +1086,9 @@ A short script the user runs after Ralph ships this PRD:
 4. **Phase 3**: Bash runner script + dispatch arms in all three
    sites + classifier extensions. Bash tests.
 5. **Phase 4**: Flutter UI. Dart tests.
-6. **Smoke**: §10.6 end-to-end on emulator + dual-user sanity
-   check.
+6. **Smoke (Ralph)**: `flutter analyze` + `flutter test` + `flutter
+   build apk` succeed. **Ralph does NOT run §10.6 on emulator** —
+   that's Joseph's job, marked `[DEFERRED — Joseph runs E2E]`.
 7. **Docs**: AGENTS.md runner-kind list, README mention,
    any cross-refs in `pockethands/docs/RALPH_*` and
    `POCKETHANDS_LLM_PROFILES_OVERHAUL.md`.

@@ -217,18 +217,18 @@ If a future PRD wants to actually remove name from the server, it can add a `POS
 
 ### Phase H — Verification + Sentinel review (1 commit)
 
-**T-LP-14**: End-to-end smoke + Sentinel review:
+**T-LP-14**: Smoke + Sentinel review (per Joseph's standing E2E policy — Ralph: NO emulator install + walkthrough):
   - `flutter analyze` clean (no warnings about dead constants, unused imports, etc.).
   - `flutter test` — all existing tests pass + new ones added in T-LP-2, T-LP-4, T-LP-5, T-LP-7, T-LP-8, T-LP-9, T-LP-11, T-LP-12 cover their respective ACs.
-  - `flutter build apk` succeeds.
-  - Install on `emulator-5554` and smoke-test:
+  - `flutter build apk` succeeds (build-only — do NOT install on emulator).
+  - **Write `docs/test-reports/<date>-llm-profiles-joseph-e2e-script.md`** — a checklist Joseph will run after Ralph ships, with the 6 steps below transcribed for him to execute manually on his emulator:
     1. Settings → "My LLM profiles" (or whatever NAV_OVERHAUL renamed it to) → tap FAB → land on Provider Picker.
     2. Tap OpenAI → form has Base URL pre-filled to `https://api.openai.com/v1` and an empty API Key field.
     3. Paste a real (test) OpenAI key → tap Connect → model list appears → multi-select 2 models → tap Create profiles → list now shows 2 new entries.
     4. Tap Anthropic → only "Paste API key" button visible (flag off by default per AC-9). Paste a real Anthropic key → discovery hits `api.anthropic.com/v1/models` with `x-api-key` header → list rendered → create profile.
     5. Tap "Other (OpenAI-compatible)" → leave base URL empty → tap Connect → fall-back UX renders "We couldn't auto-detect…" + manual Model ID input.
     6. Open an existing legacy profile → confirm Name field is locked Chip with tooltip; Model field editable.
-  - Document the smoke test in `docs/test-reports/<date>-llm-profiles-overhaul-smoke.md`.
+  - Mark this checklist `[DEFERRED — Joseph runs E2E]` in the tracker. Ralph does NOT execute it.
   - Sentinel review on the consolidated diff with `agentSummary` describing what was added vs deferred.
   - (1 commit, ≤100 lines)
 
