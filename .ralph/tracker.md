@@ -21,7 +21,7 @@
 - [x] T-LE-S11. Add `test_gitlab_login_first_signin.py`: with NO alias row and NO existing `~/.openhands/users/gitlab:N/`, callback creates the user dir and mints JWT `sub: "gitlab:N"`. ONE commit.
 - [x] T-LE-S12. Add `test_gitlab_login_aliased.py`: with alias `gitlab:N → github:M`, callback mints JWT `sub: "github:M"`, does NOT create `~/.openhands/users/gitlab:N/`. ONE commit.
 - [x] T-LE-S13. Add `test_login_dangling_alias.py`: with alias `gitlab:N → github:99999` but NO `~/.openhands/users/github:99999/`, callback returns 500 with `error: identity_alias_dangling`. NEVER falls through to creating a new user as `gitlab:N`. ONE commit.
-- [ ] T-LE-S14. Add `test_login_corrupted_aliases.py`: alias file is malformed, callback returns 503. ONE commit.
+- [x] T-LE-S14. Add `test_login_corrupted_aliases.py`: alias file is malformed, callback returns 503. ONE commit.
 - [ ] T-LE-S15. Modify `/auth/gitlab/link/callback` to perform the orphan-conflict check BEFORE writing the alias row + provider_tokens (§2.3 LINK PATH step 3c). If conflict → 302 with `?link=conflict&conflict_id=<id>` AND write `~/.openhands/users/<canonical>/pending_merges.json`. ONE commit.
 - [ ] T-LE-S16. Modify the same callback's no-conflict path: write the alias row via `identity_aliases.link(gitlab:<id>, canonical)` atomically with the provider_tokens write. ONE commit.
 - [ ] T-LE-S17. Add `github_link.py` (new file) mirroring `gitlab_oauth.py`'s link/start + link/callback for the symmetric "GitLab-primary user links GitHub" case. Same conflict-detection logic. Same `oauth_state_store` with `kind="github_link"`. ONE commit.

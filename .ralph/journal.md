@@ -156,3 +156,13 @@
 - Files changed: .pockethands-patches/v0/tests/auth_aliases/test_login_dangling_alias.py
 - Commit: (see below)
 - Notes: Test-only (the dangling-500 branch already exists at gitlab_oauth.py:807-820). 2 tests mirroring T-LE-S12 sibling MINUS the github signer reload (dangling branch returns BEFORE the lazy _mint_jwt import). T1: 500 + body {"error":"identity_alias_dangling"} + no location header. T2: AC-13/AGENTS rule 3 isolation — neither candidate gitlab:5550000 nor target github:99999 dir created, alias table read-only/unchanged, both seeded canonicals byte-for-byte untouched.
+
+### iter-015 @ 2026-05-28 11:25
+- Task picked: T-LE-S14. Add test_login_corrupted_aliases.py: alias file malformed, callback returns 503
+- Result: success
+- Tests: pass (no test cmd configured — exit 0; new file skips locally like all fastapi-gated login siblings — fastapi not installed; py_compile OK, collect-only clean)
+- Lint: pass (no lint cmd configured — exit 0)
+- Sentinel: pass (runId etim2yntkcexz8qbpfub5wbr, verdict=pass, 0 findings)
+- Files changed: .pockethands-patches/v0/tests/auth_aliases/test_login_corrupted_aliases.py
+- Commit: (this iter)
+- Notes: Test-only, NO production edits — pins AC-12 at the GitLab login-CALLBACK boundary (storage-layer AC-12 already covered by test_identity_alias_corruption.py / T-LE-S6). gitlab_login_callback catches identity_aliases.IdentityAliasCorruptedError → JSONResponse 503 {'error':'identity_table_unavailable'} (gitlab_oauth.py ~785-798), BEFORE user-dir check + BEFORE lazy github signer import (so no signer reload/stub needed, like the T-LE-S13 dangling sibling). Two tests: (1) returns_503 parametrised over 3 malformed shapes (broken JSON / non-object root / aliases-not-object — same payloads proven to raise at storage layer); asserts 503 + exact body + no location header (never a redirect-with-token). (2) no_side_effects_and_isolates: no candidate gitlab:5550000 dir created (silent-fall-through landmine closed), corrupt file left byte-for-byte (read-only sign-in path, no "repair"), seeded canonicals untouched, exactly 2 seeded dirs remain (AGENTS rule 3 / AC-11). Mirrors test_login_dangling_alias.py drive idiom exactly.
