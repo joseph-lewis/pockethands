@@ -116,3 +116,13 @@
 - Files changed: pockethands/test/features/settings/settings_hub/settings_hub_golden_test.dart, pockethands/test/goldens/settings_hub/{light,dark}_{360,412,768}.png (6 PNGs), .ralph/tracker.md, .ralph/journal.md
 - Commit: ralph(iter-010) — see git log
 - Notes: golden_toolkit NOT a dependency (pubspec/lock grep) → tracker line's conditional directs to built-in matchesGoldenFile (also avoids a forbidden pubspec bump; §7 "yes add golden_toolkit" only authorizes IT as the sole allowed package, but the task itself resolves to built-in when absent — reversible default, no question raised). 6 goldens at light/dark × 360/412/768; theme mirrors app.dart (deepPurple, M3) so they reflect production incl. the 768dp two-column layout. Golden path `../../../goldens/settings_hub/` from the test dir → `test/goldens/settings_hub/` per tracker. Bare ProviderScope+MaterialApp harness (screen reads Theme.of only, pushes on tap). Text renders as boxes (built-in goldens lack loadAppFonts w/o golden_toolkit) — goldens still pin layout/color/theme/responsive regressions. Pure test addition, no production code touched, no foreign edits in worktree this iter. T-NV-S1 (Phase 4) next.
+
+### iter-011 @ 2026-05-27 18:48 UTC
+- Task picked: T-NV-S1. `mcp_community/my_submissions_screen.dart` — add `AppBar(title:..., leading: BackButton())` if missing. Widget test for back navigation.
+- Result: success
+- Tests: pass (`flutter test .../mcp_community/screens/my_submissions_screen_test.dart --timeout=30s` 2/2)
+- Lint: pass (analyze on touched files = No issues; full-repo = 4 pre-existing issues in untouched files)
+- Sentinel: pass (runId h37h7g5g8fmcmjyjrc74jxd4, verdict pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp_community/screens/my_submissions_screen.dart (doc-comment only), pockethands/test/features/settings/mcp_community/screens/my_submissions_screen_test.dart (new), .ralph/tracker.md, .ralph/journal.md
+- Commit: ralph(iter-011) — see git log
+- Notes: Verify-and-document (mirrors T-NV-M3). `MySubmissionsScreen` is a tab BODY inside `McpCommunityScreen`; the shell owns the AppBar+back arrow (shell `pushNamed` from mcp_catalog:581 → default automaticallyImplyLeading). AppBar NOT missing → added one to the tab body would nest a 2nd AppBar in TabBarView (regression). 0 logic change; header doc-comment + new 2-case test (exactly-one-AppBar guard + pushed-shell back-button-pops). Hang-free harness: bare Navigator.push, fake mySubmissionsController (no-op refresh) + isAdminProbe→false, no network. EXCLUDED foreign untracked `docs/POCKETHANDS_LLM_PROFILES_OVERHAUL.md` (different PRD, off-whitelist) from the commit — left for its owner.
