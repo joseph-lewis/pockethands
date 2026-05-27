@@ -29,7 +29,10 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../../app.dart' show kSignInRoute;
+import '../../../core/auth/auth_controller.dart';
 import 'gitlab_link_service.dart';
 import 'linked_provider.dart';
 import 'linked_providers_controller.dart';
@@ -68,12 +71,28 @@ class LinkedProvidersScreen extends ConsumerWidget {
         child: asyncProviders.when(
           loading: () => const _CenteredScroller(child: _Spinner()),
           error: (err, _) => _CenteredScroller(
-            child: _ErrorBlock(
-              message: _humanizeError(err),
-              onRetry: () => ref
-                  .read(linkedProvidersControllerProvider.notifier)
-                  .refresh(),
-            ),
+            child: _isUnauthorized(err)
+                // T-FR-4 (PRD §2; AC-3): a stale JWT (PRD §0) bounces this
+                // request off the reverse-proxy auth wall. The generic
+                // "Retry" just re-throws the same 401 — offer an explicit
+                // path back to onboarding so the user can mint a fresh JWT.
+                ? _UnauthorizedErrorBlock(
+                    message: (err as LinkedProvidersException).message ??
+                        'Sign in again to load your linked providers.',
+                    onSignIn: () {
+                      ref.read(authControllerProvider.notifier).markSignedOut();
+                      context.go(kSignInRoute);
+                    },
+                    onRetry: () => ref
+                        .read(linkedProvidersControllerProvider.notifier)
+                        .refresh(),
+                  )
+                : _ErrorBlock(
+                    message: _humanizeError(err),
+                    onRetry: () => ref
+                        .read(linkedProvidersControllerProvider.notifier)
+                        .refresh(),
+                  ),
           ),
           data: (providers) => ListView(
             // Always scrollable so RefreshIndicator works even when
@@ -128,6 +147,13 @@ class LinkedProvidersScreen extends ConsumerWidget {
     }
     return null;
   }
+
+  /// True only for the `reasonUnauthorized` (401) failure — the one case
+  /// where retrying is futile because the JWT itself is dead. Every other
+  /// reason keeps the generic error UI (PRD §2 T-FR-4).
+  static bool _isUnauthorized(Object err) =>
+      err is LinkedProvidersException &&
+      err.reason == LinkedProvidersException.reasonUnauthorized;
 
   static String _humanizeError(Object err) {
     if (err is LinkedProvidersException) {
@@ -436,6 +462,56 @@ class _ErrorBlock extends StatelessWidget {
           Text(message, textAlign: TextAlign.center),
           const SizedBox(height: 16),
           FilledButton.tonal(
+            onPressed: onRetry,
+            child: const Text('Retry'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Dedicated error state for `reasonUnauthorized` (PRD §2 T-FR-4; AC-3).
+/// Unlike [_ErrorBlock] — whose only affordance is a "Retry" that
+/// re-throws the same 401 — this surfaces an explicit "Sign in again"
+/// CTA that signs the user out and routes back to onboarding. The
+/// "Retry" stays for parity but is de-emphasised (a [TextButton] below
+/// the primary [FilledButton]).
+class _UnauthorizedErrorBlock extends StatelessWidget {
+  const _UnauthorizedErrorBlock({
+    required this.message,
+    required this.onSignIn,
+    required this.onRetry,
+  });
+
+  final String message;
+  final VoidCallback onSignIn;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.lock_outline, size: 48),
+          const SizedBox(height: 12),
+          Text(
+            'Your session has expired.',
+            style: theme.textTheme.titleMedium,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 8),
+          Text(message, textAlign: TextAlign.center),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: onSignIn,
+            child: const Text('Sign in again'),
+          ),
+          const SizedBox(height: 4),
+          TextButton(
             onPressed: onRetry,
             child: const Text('Retry'),
           ),

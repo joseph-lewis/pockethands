@@ -56,3 +56,13 @@
 - Files changed: pockethands/lib/features/home/home_screen.dart, pockethands/test/home_screen_test.dart
 - Commit: <this commit>
 - Notes: Added primary CTA below the shortened single-sentence subtitle; AppBar folder icon left intact (still used by power users + non-empty state). go_router + ProjectListScreen were already imported. Test added to EXISTING test/home_screen_test.dart rather than tracker-suggested test/features/home/home_screen_test.dart — avoids duplicating the whole ProviderScope harness (reversible default per prompt step 12). Test overrides authenticatedDioProvider with a stub Dio (empty-JSON-array adapter) so the destination ProjectListScreen settles instead of hanging on a spinner / flutter_test's HTTP-400 default.
+
+### iter-005 @ 2026-05-28 03:35
+- Task picked: T-FR-4 — Linked Providers "Sign in again" CTA (≤80 lines, 1 commit). In linked_providers_screen.dart, when err is LinkedProvidersException && err.reason == reasonUnauthorized, render a dedicated error state ... (PRD §2 T-FR-4; AC-3)
+- Result: success
+- Tests: pass (scoped `flutter test test/features/settings/linked_providers/linked_providers_screen_test.dart --timeout=30s` → +5 all passed; configured no-op test cmd exit 0)
+- Lint: pass (scoped `flutter analyze` on both files → No issues found; configured no-op lint cmd exit 0)
+- Sentinel: pass (runId m2r5wwm8hhrcfs5vhk9vm47n, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/linked_providers/linked_providers_screen.dart, pockethands/test/features/settings/linked_providers/linked_providers_screen_test.dart
+- Commit: <this commit>
+- Notes: Branched AsyncValue.when error builder via `_isUnauthorized(err)` helper → new `_UnauthorizedErrorBlock` (Icons.lock_outline, "Your session has expired." titleMedium, err.message ?? default subtitle, primary FilledButton "Sign in again" → markSignedOut()+context.go(kSignInRoute), de-emphasised TextButton "Retry"). All other reasons keep existing `_ErrorBlock` (error_outline). 3 new widget tests using a GoRouter harness + throwing LinkedProvidersController + recording AuthController fake (asserts lock CTA renders not error_outline, default-subtitle fallback, tap triggers signedOutCalled + routes to sign-in). Lint fix: GoRoute builders use (context, state) to match app.dart style, clearing unnecessary_underscores info. Did NOT touch the service-side HTML→reasonUnauthorized reclassification (already shipped per PRD §0).
