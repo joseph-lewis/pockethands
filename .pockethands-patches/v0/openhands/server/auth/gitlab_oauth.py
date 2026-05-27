@@ -1,6 +1,6 @@
-"""FastAPI router for the GitLab OAuth link flow.
+"""FastAPI router for the GitLab OAuth link + primary-sign-in flows.
 
-T-GL-S6 / PRD §1.2 + §2.2. Two endpoints:
+T-GL-S6 / T-LE-S10 / PRD §1.2 + §2.2 + §2.3. Four endpoints:
 
 * ``GET /auth/gitlab/link/start`` — Bearer JWT (or ``?jwt=`` query
   fallback) → 302 to ``https://gitlab.com/oauth/authorize`` with a
@@ -10,6 +10,18 @@ T-GL-S6 / PRD §1.2 + §2.2. Two endpoints:
   identity, writes the per-provider entry into
   ``~/.openhands/users/<user_id>/provider_tokens.json``, then 302s back
   to the Flutter app at the saved redirect URL.
+* ``GET /auth/gitlab/login`` — NONE (sign-in surface; T-LE-S10 / PRD
+  §1.2 row 1) → 302 to ``https://gitlab.com/oauth/authorize`` with scope
+  ``read_user`` only and a CSRF ``state`` persisted in the file-backed
+  ``oauth_state_store`` (the SAME store ``/auth/github/login`` uses; no
+  ``kind`` discriminator — the callback URLs are already distinct, recon
+  T-LE-S0 §(b)).
+* ``GET /auth/gitlab/login/callback`` — ``code`` + ``state`` from GitLab
+  → exchanges the code, resolves the GitLab numeric id through the
+  identity-alias table (PRD §2.3 SIGN-IN PATH), then mints a
+  canonical-aware JWT (via the single ``github_oauth_user_auth._mint_jwt``
+  signer, so the token is byte-identical to the GitHub flow) and 302s to
+  ``oh://auth/callback?token=<jwt>``.
 
 Per-user isolation (AGENTS.md rule 3 / PRD §2.3): the ``user_id`` that
 the callback persists tokens against is read **only** from the signed
@@ -34,6 +46,9 @@ from __future__ import annotations
 
 import datetime as _dt
 import logging
+import os
+import secrets as csprng
+import time
 from typing import Optional
 from urllib.parse import quote, unquote, urlencode, urlparse
 
@@ -44,6 +59,9 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 
 from . import gitlab_oauth_config as cfg
+from . import identity_aliases
+from . import oauth_config
+from . import oauth_state_store
 from . import provider_token_store
 from .state_cookie import (
     DEFAULT_TTL_SECONDS,
@@ -80,14 +98,34 @@ DEFAULT_REDIRECT_URL = 'oh://auth/linked'
 #: targets. PRD §6 step 4 fixes the scheme to ``oh://``.
 ALLOWED_REDIRECT_PREFIX = 'oh://'
 
-#: GitLab OAuth scopes (PRD §2.2 step 3). ``read_user`` for identity,
-#: ``read_api`` for general queries, ``read_repository`` /
+#: GitLab OAuth scopes for the LINK flow (PRD §2.2 step 3). ``read_user``
+#: for identity, ``read_api`` for general queries, ``read_repository`` /
 #: ``write_repository`` for the agent's clone+push. Explicitly NOT
 #: ``api`` (full write) — the agent never needs to delete projects.
 GITLAB_OAUTH_SCOPES = 'read_user read_api read_repository write_repository'
 
+#: GitLab OAuth scope for the PRIMARY SIGN-IN flow (T-LE-S10 / PRD §1.2
+#: row 1 / AC-1). Identity ONLY — sign-in doesn't yet have a project, so
+#: it needs none of the repository scopes the LINK flow requests (the
+#: user opts into those later via ``/auth/gitlab/link/start``).
+GITLAB_LOGIN_SCOPES = 'read_user'
+
 #: Per-request timeout for outbound GitLab calls (T-GL-S6 — 10s).
 GITLAB_HTTP_TIMEOUT_SECONDS = 10.0
+
+#: Default Flutter callback the LOGIN flow returns the minted JWT to when
+#: the client omits ``?redirect=`` (AC-F2 — the app opens
+#: ``/auth/gitlab/login?redirect=oh://auth/callback``). Distinct from
+#: :data:`DEFAULT_REDIRECT_URL` (the LINK flow's ``oh://auth/linked``).
+DEFAULT_LOGIN_REDIRECT_URL = 'oh://auth/callback'
+
+#: Env var carrying the server's public origin (e.g.
+#: ``https://oh.jeltechsolutions.com``). The LOGIN flow needs it to build
+#: the absolute ``/auth/gitlab/login/callback`` ``redirect_uri`` GitLab
+#: requires on BOTH the authorize request AND the token exchange (RFC 6749
+#: — GitLab enforces the match). Mirrors
+#: ``github_oauth_user_auth.PUBLIC_BASE``.
+ENV_PUBLIC_BASE_URL = 'OPENHANDS_PUBLIC_BASE_URL'
 
 
 def _unconfigured_response() -> JSONResponse:
@@ -109,19 +147,46 @@ def _http_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=GITLAB_HTTP_TIMEOUT_SECONDS)
 
 
-def _safe_redirect(redirect: Optional[str]) -> str:
-    """Return ``redirect`` iff it parses to an ``oh://`` URL, else default.
+def _safe_redirect(
+    redirect: Optional[str], default: str = DEFAULT_REDIRECT_URL
+) -> str:
+    """Return ``redirect`` iff it parses to an ``oh://`` URL, else ``default``.
 
     Open-redirect guard — without this an attacker could craft
     ``/auth/gitlab/link/start?redirect=https://evil.example`` and pivot
-    the user there after a successful link. The client always wants
-    ``oh://auth/linked``; anything else is dropped silently.
+    the user there after a successful link. The LINK flow wants
+    ``oh://auth/linked`` (the default); the LOGIN flow passes
+    ``default=DEFAULT_LOGIN_REDIRECT_URL`` (``oh://auth/callback``).
+    Anything not starting with ``oh://`` is dropped silently.
     """
     if isinstance(redirect, str) and redirect.startswith(
         ALLOWED_REDIRECT_PREFIX
     ):
         return redirect
-    return DEFAULT_REDIRECT_URL
+    return default
+
+
+def _public_base() -> str:
+    """Return :data:`ENV_PUBLIC_BASE_URL` (trailing slash trimmed), or ``''``.
+
+    Read fresh per request (matches ``gitlab_oauth_config``'s "rotate via
+    env + restart, no rebuild" convention). Empty when unset — the LOGIN
+    start treats that as un-configured (it can't build a valid OAuth
+    callback URL).
+    """
+    return os.environ.get(ENV_PUBLIC_BASE_URL, '').rstrip('/')
+
+
+def _login_callback_url() -> str:
+    """Absolute URL GitLab redirects the LOGIN dance back to (PRD §1.2 row 1)."""
+    return f'{_public_base()}/auth/gitlab/login/callback'
+
+
+def _login_failure_redirect(redirect: str, reason: str) -> str:
+    """Build the LOGIN failure 302 target (``?provider=gitlab&error=<reason>``)."""
+    return _append_query(
+        redirect, {'provider': 'gitlab', 'error': reason}
+    )
 
 
 def _append_query(url: str, params: dict[str, str]) -> str:
@@ -499,3 +564,284 @@ async def link_callback(request: Request) -> Response:
     response.delete_cookie(STATE_COOKIE_NAME, path=COOKIE_PATH)
     response.delete_cookie(REDIRECT_COOKIE_NAME, path=COOKIE_PATH)
     return response
+
+
+@gitlab_oauth_router.get('/login')
+async def gitlab_login(request: Request) -> Response:
+    """Begin the GitLab PRIMARY SIGN-IN flow (T-LE-S10 / PRD §1.2 row 1 / AC-1).
+
+    Mirrors ``/auth/github/login``: returns 503 when GitLab OAuth is
+    unconfigured OR :data:`ENV_PUBLIC_BASE_URL` is unset (we can't build a
+    valid callback ``redirect_uri``), else a 302 to GitLab
+    ``/oauth/authorize`` carrying a high-entropy CSRF ``state`` persisted in
+    the file-backed :mod:`oauth_state_store` (restart-safe, the SAME store
+    ``github_login`` uses). Scope is ``read_user`` ONLY (PRD §1.2 row 1).
+
+    NO ``kind`` discriminator is written to :mod:`oauth_state_store`: the
+    login (``/auth/gitlab/login/callback``) and link
+    (``/auth/gitlab/link/callback``) callbacks are already distinct URLs, so
+    the endpoint IS the discriminator — keep the change minimal (recon
+    T-LE-S0 §(b), which defers the ``kind`` decision to this task).
+    """
+    if not cfg.is_configured() or not _public_base():
+        return _unconfigured_response()
+    redirect = _safe_redirect(
+        request.query_params.get('redirect'),
+        default=DEFAULT_LOGIN_REDIRECT_URL,
+    )
+    oauth_state_store.gc()
+    state = csprng.token_urlsafe(32)
+    oauth_state_store.put(
+        state, redirect, time.time() + oauth_config.state_ttl_seconds()
+    )
+    params = {
+        'client_id': cfg.client_id() or '',
+        'redirect_uri': _login_callback_url(),
+        'response_type': 'code',
+        'scope': GITLAB_LOGIN_SCOPES,
+        'state': state,
+    }
+    target = f'{cfg.authorize_url()}?{urlencode(params, quote_via=quote)}'
+    logger.info('gitlab login start')
+    return RedirectResponse(url=target, status_code=302)
+
+
+@gitlab_oauth_router.get('/login/callback')
+async def gitlab_login_callback(
+    code: Optional[str] = None, state: Optional[str] = None
+) -> Response:
+    """Complete the GitLab PRIMARY SIGN-IN flow (T-LE-S10 / PRD §1.2 row 2 / §2.3).
+
+    Exchanges the code for an access token, resolves the GitLab numeric id
+    via ``GET /api/v4/user``, then runs the canonical SIGN-IN PATH (PRD §2.3):
+
+    1. ``identity_aliases.resolve_canonical("gitlab:<id>")`` — alias lookup.
+       A corrupt/unparseable alias table is a HARD **503**
+       ``identity_table_unavailable``, NEVER a silent fall-through to
+       ``canonical = auth-provider-id`` (PRD §1.3 silent-merge landmine; the
+       same handling ``github_callback`` uses).
+    2. Verify ``~/.openhands/users/<canonical>/`` (PRD §2.3 step 4):
+       * ``canonical == candidate`` and the dir is absent → first sign-in:
+         create the user dir (AC-3 — symmetric to today's GitHub first
+         sign-in dir materialisation).
+       * ``canonical != candidate`` and the canonical dir is absent →
+         **dangling alias**: 500 ``identity_alias_dangling``, and NEVER fall
+         through to creating a fresh user under ``gitlab:<id>`` (PRD §1.3 —
+         the force-yourself-into-a-new-account attack).
+    3. Mint the JWT with ``sub = canonical`` (verbatim), ``auth_provider =
+       "gitlab"``, ``auth_provider_id = "gitlab:<id>"`` (informational only,
+       PRD §2.2) via the single ``github_oauth_user_auth._mint_jwt`` signer
+       so the token shape is byte-identical to the GitHub flow.
+
+    On success 302s to ``<redirect>?token=<jwt>`` (``oh://auth/callback``).
+    OAuth / state failures 302 back with ``?provider=gitlab&error=<reason>``.
+    Unlike the LINK callback this stores NO ``provider_tokens.json`` (a
+    primary sign-in has no second provider to link) and mints NO refresh
+    token (PRD §1.2 row 2 — only ``?token=`` is returned).
+    """
+    if not cfg.is_configured():
+        return _unconfigured_response()
+
+    if not state:
+        return RedirectResponse(
+            url=_login_failure_redirect(
+                DEFAULT_LOGIN_REDIRECT_URL, 'invalid_state'
+            ),
+            status_code=302,
+        )
+    entry = oauth_state_store.pop(state)
+    if entry is None:
+        return RedirectResponse(
+            url=_login_failure_redirect(
+                DEFAULT_LOGIN_REDIRECT_URL, 'invalid_state'
+            ),
+            status_code=302,
+        )
+    redirect_raw, expires_at = entry
+    redirect = _safe_redirect(
+        redirect_raw, default=DEFAULT_LOGIN_REDIRECT_URL
+    )
+    if expires_at < time.time():
+        logger.info('gitlab login callback: state expired')
+        return RedirectResponse(
+            url=_login_failure_redirect(redirect, 'expired_state'),
+            status_code=302,
+        )
+    if not code:
+        logger.info('gitlab login callback: missing code')
+        return RedirectResponse(
+            url=_login_failure_redirect(redirect, 'missing_code'),
+            status_code=302,
+        )
+
+    # ─── Token exchange ────────────────────────────────────────────────
+    try:
+        async with _http_client() as client:
+            token_resp = await client.post(
+                cfg.token_url(),
+                data={
+                    'client_id': cfg.client_id() or '',
+                    'client_secret': cfg.client_secret() or '',
+                    'code': code,
+                    'grant_type': 'authorization_code',
+                    'redirect_uri': _login_callback_url(),
+                },
+            )
+    except httpx.TimeoutException:
+        logger.info('gitlab login callback: token exchange timed out')
+        return RedirectResponse(
+            url=_login_failure_redirect(redirect, 'network'), status_code=302
+        )
+    except httpx.HTTPError as exc:
+        logger.info(
+            'gitlab login callback: token exchange network error (%s)',
+            type(exc).__name__,
+        )
+        return RedirectResponse(
+            url=_login_failure_redirect(redirect, 'network'), status_code=302
+        )
+
+    if token_resp.status_code != 200:
+        logger.info(
+            'gitlab login callback: token exchange failed (%d)',
+            token_resp.status_code,
+        )
+        return RedirectResponse(
+            url=_login_failure_redirect(redirect, 'token_exchange'),
+            status_code=302,
+        )
+    try:
+        token_payload = token_resp.json()
+    except ValueError:
+        logger.info('gitlab login callback: token exchange non-JSON')
+        return RedirectResponse(
+            url=_login_failure_redirect(redirect, 'token_exchange'),
+            status_code=302,
+        )
+    access_token = token_payload.get('access_token')
+    if not access_token or not isinstance(access_token, str):
+        logger.info('gitlab login callback: token payload missing access_token')
+        return RedirectResponse(
+            url=_login_failure_redirect(redirect, 'token_exchange'),
+            status_code=302,
+        )
+
+    # ─── /api/v4/user lookup ───────────────────────────────────────────
+    try:
+        async with _http_client() as client:
+            user_resp = await client.get(
+                cfg.userinfo_url(),
+                headers={'Authorization': f'Bearer {access_token}'},
+            )
+    except httpx.TimeoutException:
+        logger.info('gitlab login callback: /user request timed out')
+        return RedirectResponse(
+            url=_login_failure_redirect(redirect, 'network'), status_code=302
+        )
+    except httpx.HTTPError as exc:
+        logger.info(
+            'gitlab login callback: /user network error (%s)',
+            type(exc).__name__,
+        )
+        return RedirectResponse(
+            url=_login_failure_redirect(redirect, 'network'), status_code=302
+        )
+
+    if user_resp.status_code != 200:
+        logger.info(
+            'gitlab login callback: /user failed (%d)', user_resp.status_code
+        )
+        return RedirectResponse(
+            url=_login_failure_redirect(redirect, 'userinfo'), status_code=302
+        )
+    try:
+        user_payload = user_resp.json()
+    except ValueError:
+        logger.info('gitlab login callback: /user non-JSON')
+        return RedirectResponse(
+            url=_login_failure_redirect(redirect, 'userinfo'), status_code=302
+        )
+    gitlab_id = user_payload.get('id')
+    username = user_payload.get('username')
+    # GitLab /api/v4/user returns ``id`` as a JSON number → Python int. Reject
+    # bool (a subclass of int) and any non-int so ``gitlab:<id>`` is always a
+    # clean ``<provider>:<numeric>`` path component (AGENTS.md rule 3 guard).
+    if (
+        not isinstance(gitlab_id, int)
+        or isinstance(gitlab_id, bool)
+        or not isinstance(username, str)
+        or not username
+    ):
+        logger.info('gitlab login callback: /user payload missing id/username')
+        return RedirectResponse(
+            url=_login_failure_redirect(redirect, 'userinfo'), status_code=302
+        )
+
+    candidate_user_id = f'gitlab:{gitlab_id}'
+
+    # ─── SIGN-IN PATH alias resolution (PRD §2.3 step 3) ───────────────
+    # A corrupt alias table is a HARD 503 — never a silent fall-through to
+    # canonical = auth-provider-id (PRD §1.3 silent-merge landmine).
+    try:
+        canonical_user_id = identity_aliases.resolve_canonical(
+            candidate_user_id
+        )
+    except identity_aliases.IdentityAliasCorruptedError:
+        logger.error(
+            'identity alias table unreadable; refusing to mint JWT for %s '
+            '(restore from identity_aliases.json.bak.<ts>)',
+            candidate_user_id,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={'error': 'identity_table_unavailable'},
+        )
+
+    # ─── SIGN-IN PATH user-dir verification (PRD §2.3 step 4) ──────────
+    user_dir = provider_token_store._users_root() / canonical_user_id
+    if not user_dir.exists():
+        if canonical_user_id == candidate_user_id:
+            # First sign-in for this GitLab id — materialise the user dir
+            # (PRD §2.3 step 4 "create the folder"; AC-3).
+            user_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        else:
+            # Alias points at a canonical user whose folder is gone — a
+            # server-side data-integrity bug. 500, and NEVER fall through to
+            # creating a fresh user under the auth-provider id (PRD §1.3 /
+            # §2.3 step 4 — the force-yourself-into-a-new-account attack).
+            logger.error(
+                'identity alias dangling: %s → %s but no user dir on disk',
+                candidate_user_id,
+                canonical_user_id,
+            )
+            return JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content={'error': 'identity_alias_dangling'},
+            )
+
+    # ─── Mint the canonical-aware JWT (PRD §2.2) ───────────────────────
+    # Reuse the single JWT signer in ``github_oauth_user_auth`` so the token
+    # shape is byte-identical to the GitHub flow ("mint identically", PRD
+    # §2.2). LAZY import (call-time, not module-level): that module imports
+    # ``Jinja2Templates`` at load for its branded OAuth-error pages, so a
+    # module-level import here would make merely IMPORTING ``gitlab_oauth``
+    # (e.g. for the LINK-flow endpoints / their tests) require jinja2 — an
+    # unwanted coupling. Deferring it keeps the LINK path import-light; by
+    # the time a sign-in actually reaches here the dependency is loaded.
+    from . import github_oauth_user_auth
+
+    token = github_oauth_user_auth._mint_jwt(
+        canonical_user_id,
+        username,
+        auth_provider='gitlab',
+        auth_provider_id=candidate_user_id,
+    )
+    logger.info(
+        'gitlab login ok: gitlab_username=%s candidate=%s canonical=%s',
+        username,
+        candidate_user_id,
+        canonical_user_id,
+    )
+    return RedirectResponse(
+        url=_append_query(redirect, {'token': token}), status_code=302
+    )
