@@ -13,6 +13,7 @@
 // — no provider overrides and no GoRouter needed.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -94,6 +95,67 @@ void main() {
       expect(find.text('open settings'), findsOneWidget);
       expect(find.widgetWithText(AppBar, 'Settings'), findsNothing,
           reason: 'back button must pop the Settings hub off the stack');
+    });
+
+    // T-NV-H2 — About section (build version + tappable OpenHands docs link).
+    group('About section (T-NV-H2)', () {
+      testWidgets('shows the build version mirrored from pubspec',
+          (tester) async {
+        await tester.pumpWidget(
+          const ProviderScope(
+            child: MaterialApp(home: SettingsHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // About sits at the bottom of the scrollable hub — scroll to it.
+        await tester.scrollUntilVisible(
+          find.text('Version'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+
+        expect(find.text('ABOUT'), findsOneWidget,
+            reason: 'section header is uppercased by _SectionHeader');
+        expect(find.text('Version'), findsOneWidget);
+        // Mirrors pubspec.yaml `version: 1.0.0+1`.
+        expect(find.text('1.0.0 (build 1)'), findsOneWidget);
+      });
+
+      testWidgets('tapping the docs row copies the URL and shows a SnackBar',
+          (tester) async {
+        // Capture what gets written to the platform clipboard channel.
+        String? copied;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copied = (call.arguments as Map)['text'] as String?;
+            }
+            return null;
+          },
+        );
+        addTearDown(() => tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null));
+
+        await tester.pumpWidget(
+          const ProviderScope(
+            child: MaterialApp(home: SettingsHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.text('OpenHands Docs'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.text('OpenHands Docs'));
+        await tester.pumpAndSettle();
+
+        expect(copied, 'https://docs.all-hands.dev/');
+        expect(find.text('Docs link copied to clipboard'), findsOneWidget);
+      });
     });
   });
 }

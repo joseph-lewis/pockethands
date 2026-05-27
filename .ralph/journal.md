@@ -86,3 +86,13 @@
 - Files changed: pockethands/lib/features/settings/settings_hub/settings_hub_screen.dart, .ralph/tracker.md (H1 flip), .ralph/journal.md
 - Commit: ralph(iter-007) — see git log
 - Notes: First Phase-3 iter — replaced placeholder body with the real AC-7 grouped index. Sections: Profile & Account / AI & Agents / Knowledge / Diagnostics. `_SettingsTile`→`_SettingsRow` (subtitle now nullable per "optional subtitle"); onTap=context.pushNamed for AC-8 back-arrow. Removed temp placeholder banner. Scope splits (documented in code header): About→H2, orphaned Diagnostics routes (notif history/OAuth logs/secret metadata)→S3 (unregistered → pushNamed would throw), Rules-Project omitted (needs `:id` conv param). No router/provider/package edits. RECURRING foreign concurrent out-of-scope edit AGAIN this iter: `docs/POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED.md` (+111 lines, a different PRD's doc, NOT on NAV §5 whitelist) appeared in worktree mid-iter — EXCLUDED from commit, left untouched for its owner (same handling as iter-001/004). Committed ONLY settings_hub_screen.dart + .ralph control files.
+
+### iter-008 @ 2026-05-27 18:36 UTC
+- Task picked: T-NV-H2. Add About section: build version (hard-coded from pubspec — no new package) + tappable link to OpenHands docs.
+- Result: success
+- Tests: pass (`flutter test test/features/settings/settings_hub/settings_hub_screen_test.dart --timeout=60s` 5/5 — 3 pre-existing + 2 new About cases)
+- Lint: pass (`flutter analyze` on both touched files — No issues found)
+- Sentinel: pass (runId y8v75t69shg08wm7zj73hpp3, mode quick, verdict pass, 0 findings)
+- Files changed: settings_hub_screen.dart, settings_hub_screen_test.dart, .ralph/tracker.md, .ralph/journal.md
+- Commit: ralph(iter-008) — see git log
+- Notes: package_info_plus absent → version `1.0.0 (build 1)` hand-mirrored from pubspec `version: 1.0.0+1` (consts carry keep-in-sync comment). url_launcher is transitive-only (declaring it = forbidden pubspec bump + depend_on_referenced_packages warning) → docs row copies https://docs.all-hands.dev/ to clipboard + SnackBar (also satisfies §3.UX item 12). Messenger captured pre-await (no use_build_context_synchronously). Reversible default-guess choices, no question raised.
