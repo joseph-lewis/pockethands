@@ -52,7 +52,12 @@ from pydantic import SecretStr
 
 from openhands.app_server.user_auth.default_user_auth import DefaultUserAuth
 from openhands.app_server.user_auth.user_auth import AuthType, UserAuth
-from openhands.server.auth import oauth_config, oauth_state_store, refresh_tokens
+from openhands.server.auth import (
+    identity_aliases,
+    oauth_config,
+    oauth_state_store,
+    refresh_tokens,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -379,11 +384,29 @@ async def github_callback(
     # the user set this up via Settings → Integrations in the OpenHands UI
     # after signing in.
 
-    # T-LE-S8 plumbing: no behaviour change yet — canonical == github:<id>.
-    # T-LE-S9 will insert the alias resolution between numeric_id and here.
+    # T-LE-S9: resolve the canonical identity via the alias table BEFORE
+    # minting (PRD §2.2 / §2.3 SIGN-IN PATH step 3). For the ~all existing
+    # GitHub-primary users github:<id> is self-aliased (no row), so
+    # resolve_canonical returns it verbatim — no behaviour change. A user who
+    # linked GitHub as a SECONDARY provider resolves to their ORIGINAL
+    # canonical (e.g. gitlab:<id>), so the JWT `sub` lands them back in the
+    # same account ("login with either", §0 Scenario A/B). A corrupt alias
+    # table is a HARD 503 — NEVER a silent fall-through to canonical =
+    # auth-provider-id (PRD §1.3 silent-merge landmine; §7 oracle guidance).
     candidate_user_id = f"github:{numeric_id}"
+    try:
+        canonical_user_id = identity_aliases.resolve_canonical(candidate_user_id)
+    except identity_aliases.IdentityAliasCorruptedError:
+        logger.error(
+            "identity alias table unreadable; refusing to mint JWT for %s "
+            "(restore from identity_aliases.json.bak.<ts>)",
+            candidate_user_id,
+        )
+        return JSONResponse(
+            {"error": "identity_table_unavailable"}, status_code=503
+        )
     token = _mint_jwt(
-        candidate_user_id,
+        canonical_user_id,
         login,
         auth_provider="github",
         auth_provider_id=candidate_user_id,
