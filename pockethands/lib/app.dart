@@ -41,6 +41,7 @@ import 'features/settings/global_mcps_screen.dart';
 import 'features/settings/knowledge_health/knowledge_health_screen.dart';
 import 'features/settings/linked_providers/linked_providers_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
+import 'features/settings/llm_profiles/provider_picker_screen.dart';
 import 'features/settings/mcp/mcp_global_screen.dart';
 import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
@@ -172,6 +173,17 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: LlmProfilesScreen.routePath,
         name: LlmProfilesScreen.routeName,
         builder: (context, state) => const LlmProfilesScreen(),
+      ),
+      GoRoute(
+        // T-LP-6 (POCKETHANDS LLM Profiles overhaul §2) — the new
+        // "Add LLM provider" entry point. The LLM Profiles list FAB
+        // (and the empty-state CTA) push here instead of opening the
+        // old create-form dialog directly. Each provider tile pushes
+        // the per-provider BYOK credentials route registered by
+        // T-LP-7 under [ProviderPickerScreen.credentialsRouteName].
+        path: ProviderPickerScreen.routePath,
+        name: ProviderPickerScreen.routeName,
+        builder: (context, state) => const ProviderPickerScreen(),
       ),
       GoRoute(
         // M6 tracker line: "System prompt tab (after applying server

@@ -21,7 +21,7 @@
 
 ### Phase C — Provider picker screen
 - [x] T-LP-5: Create `pockethands/lib/features/settings/llm_profiles/provider_picker_screen.dart` — route `/settings/profiles/new`, AppBar "Add LLM provider", 5 `ListTile`s (icon/title/subtitle/chevron) from `kBuiltInProviders`; tile tap pushes credentials form with typed provider arg. Widget tests for render + tap dispatch. (AC-1; ≤130 lines)
-- [ ] T-LP-6: Update `llm_profiles_screen.dart` so FAB pushes `ProviderPickerScreen` (edit dialog stays for EDIT only); empty-state CTA → "Connect your first LLM provider" pushing picker; register new route in `app.dart`. Widget test: tap FAB → picker pushed. (AC-1, AC-7; ≤90 lines)
+- [x] T-LP-6: Update `llm_profiles_screen.dart` so FAB pushes `ProviderPickerScreen` (edit dialog stays for EDIT only); empty-state CTA → "Connect your first LLM provider" pushing picker; register new route in `app.dart`. Widget test: tap FAB → picker pushed. (AC-1, AC-7; ≤90 lines)
 
 ### Phase D — BYOK credentials form + discovery + multi-select
 - [ ] T-LP-7: Create `pockethands/lib/features/settings/llm_profiles/provider_credentials_screen.dart` — route `/settings/profiles/new/byok/{providerId}`, dynamic title, fields Base URL (pre-filled, hidden for Anthropic/Google) + obscured API Key w/ show-hide + key-help link; "Connect" runs discovery → Ok pushes multi-select (T-LP-8), Unauthorized snackbar, Unsupported/0/Error auto-falls-back to manual model-id entry + create-one-profile. Widget tests happy + fallback. (AC-2, AC-4, AC-5; ≤150 lines)

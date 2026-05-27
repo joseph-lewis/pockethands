@@ -34,9 +34,11 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/server/server_config.dart';
 import '../../conversations/profiles_service.dart';
+import 'provider_picker_screen.dart';
 
 // ─── List / state controller ──────────────────────────────────────
 
@@ -185,7 +187,10 @@ class LlmProfilesScreen extends ConsumerWidget {
     } else if (state.unauthorized) {
       body = const _ProfilesUnauthorized();
     } else if (state.profiles.isEmpty) {
-      body = _ProfilesEmpty(error: state.lastError);
+      body = _ProfilesEmpty(
+        error: state.lastError,
+        onConnect: () => _openPicker(context, ref),
+      );
     } else {
       body = _ProfilesList(
         state: state,
@@ -206,11 +211,24 @@ class LlmProfilesScreen extends ConsumerWidget {
           ? null
           : FloatingActionButton(
               key: const ValueKey('llm-profiles-fab-create'),
-              tooltip: 'Create profile',
-              onPressed: () => _openEdit(context, ref, name: null),
+              tooltip: 'Add LLM provider',
+              onPressed: () => _openPicker(context, ref),
               child: const Icon(Icons.add),
             ),
     );
+  }
+
+  /// T-LP-6 (PRD §2) — the FAB and the empty-state CTA both land here.
+  /// The create flow now starts on the provider picker
+  /// ([ProviderPickerScreen]) instead of dropping straight into the
+  /// editor dialog; the editor stays reachable for EDIT only (row tap /
+  /// row-menu "Edit"). Refresh on return so a profile created downstream
+  /// (picker → credentials → multi-select, T-LP-7+) shows up immediately.
+  Future<void> _openPicker(BuildContext context, WidgetRef ref) async {
+    await context.pushNamed(ProviderPickerScreen.routeName);
+    if (!context.mounted) return;
+    // ignore: discarded_futures
+    ref.read(profilesListControllerProvider.notifier).refresh();
   }
 
   Future<void> _openEdit(
@@ -421,8 +439,13 @@ class _ProfilesList extends StatelessWidget {
 }
 
 class _ProfilesEmpty extends StatelessWidget {
-  const _ProfilesEmpty({this.error});
+  const _ProfilesEmpty({this.error, this.onConnect});
   final String? error;
+
+  /// Pushes the provider picker. Null in the error state (we don't show
+  /// the connect CTA when the list failed to load — pull-to-refresh is
+  /// the recovery affordance there).
+  final VoidCallback? onConnect;
 
   @override
   Widget build(BuildContext context) {
@@ -451,11 +474,22 @@ class _ProfilesEmpty extends StatelessWidget {
           child: Text(
             isError
                 ? error!
-                : 'Tap + to create your first one. The AI2 base URL is pre-filled.',
+                : 'Add a provider to bring your own key and pick a model.',
             style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             textAlign: TextAlign.center,
           ),
         ),
+        if (!isError && onConnect != null) ...[
+          const SizedBox(height: 20),
+          Center(
+            child: FilledButton.icon(
+              key: const ValueKey('llm-profiles-empty-connect'),
+              onPressed: onConnect,
+              icon: const Icon(Icons.add),
+              label: const Text('Connect your first LLM provider'),
+            ),
+          ),
+        ],
       ],
     );
   }

@@ -30,6 +30,7 @@ import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/features/conversations/profiles_service.dart';
 import 'package:pockethands/features/settings/llm_profiles/llm_profiles_screen.dart';
+import 'package:pockethands/features/settings/llm_profiles/provider_picker_screen.dart';
 
 // ─── Fake HTTP adapter ──────────────────────────────────────────
 
@@ -177,12 +178,56 @@ ProviderScope _harness({
               name: LlmProfilesScreen.routeName,
               builder: (context, state) => const LlmProfilesScreen(),
             ),
+            // T-LP-6: the FAB + empty-state CTA push the provider
+            // picker by name, so the test router must know the route.
+            GoRoute(
+              path: ProviderPickerScreen.routePath,
+              name: ProviderPickerScreen.routeName,
+              builder: (context, state) => const ProviderPickerScreen(),
+            ),
           ],
         );
       }),
     ],
     child: const PocketHandsApp(),
   );
+}
+
+/// Pumps [LlmProfileEditScreen] in create mode directly. Since T-LP-6 the
+/// FAB no longer opens the editor (it pushes the provider picker), so the
+/// create-mode editor behaviour is exercised on its own. A base route sits
+/// beneath it so a successful save can `pop` back cleanly.
+Future<void> _pumpCreateEditor(
+  WidgetTester tester,
+  _FakeAdapter adapter,
+) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+      ],
+      child: MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: ElevatedButton(
+                key: const ValueKey('open-editor'),
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => const LlmProfileEditScreen(name: null),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('open-editor')));
+  await tester.pumpAndSettle();
 }
 
 const _twoProfiles = <String, Object>{
@@ -488,13 +533,10 @@ void main() {
     });
   });
 
-  group('LlmProfilesScreen — create flow', () {
-    testWidgets(
-        'FAB opens the create form with EMPTY Base URL (no AI2 hard-code)',
-        (tester) async {
-      // Per user direction 2026-05-27: the Base URL field must NOT
-      // start pre-populated. Hard-coding AI2 nudged users toward our
-      // server and surprised everyone else.
+  group('LlmProfilesScreen — create flow entry (T-LP-6)', () {
+    testWidgets('FAB pushes the provider picker', (tester) async {
+      // Since T-LP-6 the FAB starts the create flow on the provider
+      // picker instead of dropping straight into the editor dialog.
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
@@ -509,54 +551,66 @@ void main() {
           .tap(find.byKey(const ValueKey('llm-profiles-fab-create')));
       await tester.pumpAndSettle();
 
-      expect(find.text('New profile'), findsOneWidget);
-      // The Base URL field starts EMPTY — no default, no AI2.
-      final baseUrlField = tester.widget<TextFormField>(
-        find.byKey(const ValueKey('llm-profile-edit-base-url')),
-      );
+      // Landed on the provider picker — NOT the old create form.
       expect(
-        baseUrlField.controller!.text,
-        isEmpty,
-        reason: 'Base URL must start empty — no AI2 hard-code.',
-      );
-      // And the previous hard-coded default URL is NOT in the rendered tree.
+          find.widgetWithText(AppBar, 'Add LLM provider'), findsOneWidget);
+      expect(find.text('New profile'), findsNothing);
       expect(
-        find.text('https://ai2.jeltechsolutions.com/v1'),
-        findsNothing,
+        find.byKey(const ValueKey('provider-tile-openai')),
+        findsOneWidget,
       );
     });
 
-    testWidgets('typing + tapping Save POSTs the PRD body and pops',
-        (tester) async {
+    testWidgets('empty-state CTA pushes the provider picker', (tester) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
-      // Initial list fetch (empty), then save, then a refresh fetch
-      // with the new row in it.
-      adapter.queueReply('/settings/profiles', 200, {
+      adapter.on('/settings/profiles', 200, {
         'profiles': <Object>[],
         'active_profile': null,
-      });
-      adapter.queueReply('/settings/profiles/newone', 200, const {});
-      adapter.queueReply('/settings/profiles', 200, {
-        'profiles': [
-          {'name': 'newone', 'model': 'm', 'api_key_set': true},
-        ],
-        'active_profile': 'newone',
       });
       await tester.pumpWidget(_harness(store: store, adapter: adapter));
       await tester.pumpAndSettle();
 
+      expect(find.text('No profiles yet'), findsOneWidget);
       await tester
-          .tap(find.byKey(const ValueKey('llm-profiles-fab-create')));
+          .tap(find.byKey(const ValueKey('llm-profiles-empty-connect')));
       await tester.pumpAndSettle();
+
+      expect(
+          find.widgetWithText(AppBar, 'Add LLM provider'), findsOneWidget);
+    });
+  });
+
+  // The editor dialog stays reachable for create (via the T-LP-7 fallback)
+  // and edit. These exercise its create-mode behaviour directly now that
+  // the FAB no longer opens it.
+  group('LlmProfileEditScreen — create mode', () {
+    testWidgets('starts with an EMPTY Base URL (no AI2 hard-code)',
+        (tester) async {
+      // Per user direction 2026-05-27: the Base URL field must NOT start
+      // pre-populated. Hard-coding AI2 surprised non-AI2 users.
+      final adapter = _FakeAdapter();
+      await _pumpCreateEditor(tester, adapter);
+
+      expect(find.text('New profile'), findsOneWidget);
+      final baseUrlField = tester.widget<TextFormField>(
+        find.byKey(const ValueKey('llm-profile-edit-base-url')),
+      );
+      expect(baseUrlField.controller!.text, isEmpty,
+          reason: 'Base URL must start empty — no AI2 hard-code.');
+      expect(find.text('https://ai2.jeltechsolutions.com/v1'), findsNothing);
+    });
+
+    testWidgets('typing + tapping Save POSTs the PRD body', (tester) async {
+      final adapter = _FakeAdapter();
+      adapter.on('/settings/profiles/newone', 200, const {});
+      await _pumpCreateEditor(tester, adapter);
 
       await tester.enterText(
           find.byKey(const ValueKey('llm-profile-edit-name')), 'newone');
       await tester.enterText(
           find.byKey(const ValueKey('llm-profile-edit-model')), 'm');
-      // Base URL is now mandatory but no longer hard-coded; type one
-      // in explicitly per the new validation rules.
       await tester.enterText(
           find.byKey(const ValueKey('llm-profile-edit-base-url')),
           'https://api.example.com/v1');
@@ -564,97 +618,47 @@ void main() {
           find.byKey(const ValueKey('llm-profile-edit-api-key')),
           'sk-secret');
 
-      await tester
-          .tap(find.byKey(const ValueKey('llm-profile-edit-save')));
+      await tester.tap(find.byKey(const ValueKey('llm-profile-edit-save')));
       await tester.pumpAndSettle();
 
-      // The POST landed.
       final post = adapter.requests.firstWhere(
         (r) =>
             r.method == 'POST' &&
             r.uri.path == '/api/v1/settings/profiles/newone',
       );
-      expect(post, isNotNull);
-
-      // We popped back to the list and the new row is shown.
-      expect(find.byKey(const ValueKey('llm-profiles-row-newone')),
-          findsOneWidget);
+      final llm = (post.data as Map)['llm'] as Map;
+      expect(llm, {
+        'model': 'm',
+        'base_url': 'https://api.example.com/v1',
+        'api_key': 'sk-secret',
+      });
     });
 
     testWidgets(
         'validation: blank Model OR blank Base URL blocks submit '
         '(Name + API Key are optional)',
         (tester) async {
-      // Per user direction 2026-05-27:
-      //   Name      → optional (auto-derived from Model when blank)
-      //   Model     → required
-      //   Base URL  → required (no longer hard-coded to AI2)
-      //   API Key   → optional (many endpoints don't need one)
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
+      // Name → optional (auto-derived), Model → required,
+      // Base URL → required, API Key → optional.
       final adapter = _FakeAdapter();
-      adapter.on('/settings/profiles', 200, {
-        'profiles': <Object>[],
-        'active_profile': null,
-      });
-      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await _pumpCreateEditor(tester, adapter);
+
+      await tester.tap(find.byKey(const ValueKey('llm-profile-edit-save')));
       await tester.pumpAndSettle();
 
-      await tester
-          .tap(find.byKey(const ValueKey('llm-profiles-fab-create')));
-      await tester.pumpAndSettle();
-
-      // First pass: leave everything blank — Model + Base URL both
-      // missing → still blocked, POST never fires.
-      await tester
-          .tap(find.byKey(const ValueKey('llm-profile-edit-save')));
-      await tester.pumpAndSettle();
       expect(find.text('New profile'), findsOneWidget);
       expect(adapter.requests.where((r) => r.method == 'POST'), isEmpty);
       expect(find.text('Model is required'), findsOneWidget);
       expect(find.text('Base URL is required'), findsOneWidget);
-      // Name is NOT in the required-errors list anymore.
       expect(find.text('Name is required'), findsNothing);
-      // API key is NOT required either.
       expect(find.text('API key is required'), findsNothing);
     });
 
-    testWidgets(
-        'blank Name auto-derives from Model on save '
-        '(per 2026-05-27 user direction)',
-        (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
+    testWidgets('blank Name auto-derives from Model on save', (tester) async {
       final adapter = _FakeAdapter();
-      // Empty list, then the save POST, then a refresh that surfaces
-      // the auto-named row.
-      adapter.queueReply('/settings/profiles', 200, {
-        'profiles': <Object>[],
-        'active_profile': null,
-      });
-      adapter.queueReply(
-        '/settings/profiles/claude-opus-4-7',
-        200,
-        const <String, Object>{},
-      );
-      adapter.queueReply('/settings/profiles', 200, {
-        'profiles': [
-          {
-            'name': 'claude-opus-4-7',
-            'model': 'openai/cp/claude-opus-4-7',
-            'api_key_set': false,
-          },
-        ],
-        'active_profile': null,
-      });
-      await tester.pumpWidget(_harness(store: store, adapter: adapter));
-      await tester.pumpAndSettle();
+      adapter.on('/settings/profiles/claude-opus-4-7', 200, const {});
+      await _pumpCreateEditor(tester, adapter);
 
-      await tester
-          .tap(find.byKey(const ValueKey('llm-profiles-fab-create')));
-      await tester.pumpAndSettle();
-
-      // Leave Name + API Key blank.
       await tester.enterText(
         find.byKey(const ValueKey('llm-profile-edit-model')),
         'openai/cp/claude-opus-4-7',
@@ -666,23 +670,16 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('llm-profile-edit-save')));
       await tester.pumpAndSettle();
 
-      // The POST landed at the auto-derived path — last URL segment of
-      // the model id, slashes stripped.
+      // POST landed at the auto-derived path — last segment of the model
+      // id, slashes stripped.
       final post = adapter.requests.firstWhere(
         (r) =>
             r.method == 'POST' &&
             r.uri.path == '/api/v1/settings/profiles/claude-opus-4-7',
       );
-      expect(post, isNotNull);
-
-      // And the body did NOT include api_key (since the user left it
-      // blank — we send null which the service omits from the payload).
-      final body = post.data as Map;
-      final llm = body['llm'] as Map;
+      final llm = (post.data as Map)['llm'] as Map;
       expect(llm.containsKey('api_key'), isFalse,
-          reason:
-              'Blank API key in create mode must be OMITTED from the '
-              'payload, not sent as empty string.');
+          reason: 'Blank API key in create mode must be OMITTED.');
       expect(llm['model'], 'openai/cp/claude-opus-4-7');
       expect(llm['base_url'], 'https://api.example.com/v1');
     });
