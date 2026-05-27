@@ -2,17 +2,8 @@
   "version": 1,
   "entries": [
     {
-      "id": "q-1779868320-POCKETHANDS_MCP_PRIVACY_AND_ISOLATION",
-      "status": "active",
-      "added_at": "2026-05-27T17:32:00+12:00",
-      "added_by": "claude-cursor",
-      "note": "MCP catalog UI privacy (scrub MVR/Hub2One/raw docker strings), wire up working Submit New form, deploy Marionette MCP runbook, wire dormant per-user reconciler (apply_category_a/b/c/d_actions) into a background task in app.py behind OH_PER_USER_RECONCILER_ENABLED=0 kill-switch. Joseph runs full e2e himself afterward; Ralph does smoke tests only.",
-      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_MCP_PRIVACY_AND_ISOLATION.md",
-      "init_args": []
-    },
-    {
       "id": "q-1779871800-POCKETHANDS_FIRST_RUN_AND_DISCOVERY",
-      "status": "pending",
+      "status": "active",
       "added_at": "2026-05-27T18:30:00+12:00",
       "added_by": "claude-cursor",
       "note": "Bootstrap-time JWT validation against /api/v1/web-client/config to kick stale account rows back to /onboarding; Home empty-state CTA so new users have a visible 'Browse projects' button instead of just text; Linked Providers 'Sign in again' CTA on reasonUnauthorized. Service-level half of #3 (HTML-body re-classification) already shipped manually 2026-05-27. Depends on NAV_OVERHAUL completing the /active nav entry first.",
