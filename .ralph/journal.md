@@ -385,3 +385,13 @@
 - Files changed: .pockethands-patches/v0/tests/mcp_catalog/test_http_windows_bridge_caller.py (new), .pockethands-patches/v0/tests/mcp_catalog/test_per_user_category_c_actions.py, .ralph/tracker.md (box flip), .ralph/journal.md
 - Commit: (this iter)
 - Notes: TESTS-ONLY task; zero production code changed (+425 lines, 2 test files). Found both deliverables already present in a dirty working tree (left by iter-036's session) — verified rather than discarded: all referenced symbols (AvdInfo/HttpWindowsBridgeCaller/_avd_name_for/_derive_adb_port/CategoryCMcpConfig/SKIP_MISSING_SECRETS_FILE) exist in source, and tests green. WindowsBridge half drives the caller with httpx's built-in httpx.MockTransport (respx/pytest_httpx absent in .venv-ralph; PRD forbids dep bumps) via a monkeypatched httpx.Client factory — covers clone/delete/start/snapshot, Bearer auth, 3 server-omission fallbacks (derived port, bool-adb_port rejection as int-subclass, derived avd_name), non-2xx→HTTPStatusError, empty-base_url→RuntimeError-before-HTTP, env defaults, trailing-slash strip. cat-C half appends a per-MCP FAILURE matrix for the 4 promoted MCPs (sentinel/obsidian/mempalace/dbmcp) reusing FakeDocker: docker-run nonzero / throwing-runner / failed opt-out rm all → success=False ActionRecord (no raise, state consistent), plus dbmcp secrets-root-unset SKIP + opt-out archive-error + the NAMED+hard-delete docker-volume-rm branch via synthetic config. Answered-questions dir holds only prior-PRD Qs (T-C0/T-C3/T-D2) — none applicable.
+
+### iter-038 @ 2026-05-28 01:40
+- Task picked: T-MP-33 — Integration test test_background_reconciler_two_users.py (2-user opt-in; per-user containers + volumes; idempotent)
+- Result: success
+- Tests: pass (pytest tests/mcp_catalog/ → 294 passed; new file → 3 passed; .venv-ralph has pydantic)
+- Lint: pass (no-op echo gate exit 0; ruff clean on new file)
+- Sentinel: pass (runId imhhope1xh4fkdms05lgqgc3, verdict pass, 0 findings)
+- Files changed: .pockethands-patches/v0/tests/mcp_catalog/test_background_reconciler_two_users.py (new, test-only)
+- Commit: (this iter)
+- Notes: StatefulFakeDocker replays created containers through `docker ps` so idempotency is asserted at the reconciler_tick boundary (each tick rebuilds state from docker ps), not just at apply_category_c_actions. A=alice(mempalace+sentinel), B=bob(obsidian+playwright); asserts 4 containers, no cross-talk, mempalace NAMED vol + sentinel/playwright BIND dirs + obsidian no vol, per-pool ports, ticks 2&3 zero actions.
