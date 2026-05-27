@@ -223,6 +223,13 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
   String? _resolvedRepoPath;
   String? _resolvedFromConversationTitle;
   bool _resolveFinished = false;
+  // True when the search returned active conversations but none of
+  // them have a `selected_repository` (e.g. only freeform sandboxes
+  // are running). The auto-fill DELIBERATELY leaves the field blank
+  // in this case — see _resolveDefaultRepoPath for the why — and
+  // _helperText surfaces a tailored message so the user understands
+  // what to do next instead of staring at an unexplained empty field.
+  bool _activeConversationsHaveNoRepo = false;
 
   @override
   void initState() {
@@ -301,23 +308,39 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
           }
         }
       }
-      // If we have an active conversation but none of them have a
-      // `selected_repository` (e.g. user started a freeform sandbox),
-      // fall back to the sandbox root itself — still under the server's
-      // allow-list, and `import_agent_config_from_repo` will simply
-      // report 0 imports rather than a 400.
-      if (resolvedPath == null && items.isNotEmpty) {
-        resolvedPath = kDefaultSandboxRoot;
-        resolvedTitle = items.first.title;
-      }
+      // BUG FIX 2026-05-27: previously we fell back to
+      // `kDefaultSandboxRoot` (`/workspace/project`) when active
+      // conversations existed but none had a `selected_repository`.
+      // That path is NEVER cloned on the server for a freeform
+      // sandbox, so the sync immediately failed with
+      // `repo_path /workspace/project does not exist`.
+      //
+      // Right behaviour: leave the field blank and tell the user
+      // *why* in the helper text. The user can then either (a) start
+      // a chat with a real repo and re-open this screen, or
+      // (b) type a custom path manually pointing at a repo they
+      // know is cloned somewhere under /workspace or /tmp/sandbox.
+      final hadActiveConversations = items.isNotEmpty;
+      final hadActiveButNoRepo =
+          hadActiveConversations && resolvedPath == null;
+      if (!mounted) return;
+      setState(() {
+        _resolvingDefault = false;
+        _resolveFinished = true;
+        _resolvedRepoPath = resolvedPath;
+        _resolvedFromConversationTitle = resolvedTitle;
+        _activeConversationsHaveNoRepo = hadActiveButNoRepo;
+      });
+    } else {
+      if (!mounted) return;
+      setState(() {
+        _resolvingDefault = false;
+        _resolveFinished = true;
+        _resolvedRepoPath = resolvedPath;
+        _resolvedFromConversationTitle = resolvedTitle;
+        _activeConversationsHaveNoRepo = false;
+      });
     }
-    if (!mounted) return;
-    setState(() {
-      _resolvingDefault = false;
-      _resolveFinished = true;
-      _resolvedRepoPath = resolvedPath;
-      _resolvedFromConversationTitle = resolvedTitle;
-    });
     // Only auto-fill when the user hasn't typed anything yet.
     if (resolvedPath != null &&
         !_userTouchedRepoPath &&
@@ -340,6 +363,16 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
       return 'Auto-filled from your most recent active conversation.';
     }
     if (_resolveFinished) {
+      if (_activeConversationsHaveNoRepo) {
+        // We found active conversations but they're all freeform
+        // sandboxes — there's no repo cloned to sync from. Tell the
+        // user the actionable next step instead of pre-filling a
+        // path the server will reject.
+        return 'No repo to sync — your active chats are freeform '
+            'sandboxes with no Git project attached. Start a chat '
+            'with a project from the Projects screen, or enter a '
+            'path manually (e.g. /workspace/project/my-repo).';
+      }
       return 'No active conversation found — enter a path under '
           '/workspace or /tmp/sandbox (e.g. /workspace/project/my-repo).';
     }
@@ -431,9 +464,15 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
       // under the allowed sandbox roots). Skip the round-trip and tell
       // the user what to do instead.
       ctrl.setLocalError(_resolveFinished
-          ? 'Enter a repo path under /workspace or /tmp/sandbox '
-              '(e.g. /workspace/project/openhandapp). '
-              'No active conversation was found to auto-fill from.'
+          ? (_activeConversationsHaveNoRepo
+              ? 'No repo to sync — your active chats are freeform '
+                  'sandboxes with no Git project attached. Start a '
+                  'chat with a project from the Projects screen, or '
+                  'enter a path manually (e.g. /workspace/project/'
+                  'openhandapp).'
+              : 'Enter a repo path under /workspace or /tmp/sandbox '
+                  '(e.g. /workspace/project/openhandapp). '
+                  'No active conversation was found to auto-fill from.')
           : 'Still detecting your active conversation — try again in a moment, '
               'or enter a path under /workspace or /tmp/sandbox.');
       messenger?.showSnackBar(

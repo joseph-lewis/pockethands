@@ -243,11 +243,20 @@ void main() {
   );
 
   testWidgets(
-    'active conversation without selected_repository falls back to /workspace/project',
+    'active conversation without selected_repository leaves the '
+    'field blank and shows a "freeform sandbox" helper banner',
     (tester) async {
-      // Edge case: user started a freeform sandbox with no repo. We
-      // should still pre-fill SOMETHING valid (under the server's
-      // allow-list) rather than leave it blank.
+      // Regression guard for the 2026-05-27 fix.
+      //
+      // Previously, we auto-filled `/workspace/project` whenever
+      // active conversations existed but none had a selected repo.
+      // The server then rejected the sync with
+      // "repo_path /workspace/project does not exist" because a
+      // freeform sandbox never clones anything into that path.
+      //
+      // Right behaviour: leave the field blank and tell the user
+      // *why* in the helper text so they know to start a chat with
+      // a real repo (or type a path manually).
       final conversations = _FakeAppConversationsService(
         AppConversationsOk(<AppConversation>[
           _conv(
@@ -269,7 +278,57 @@ void main() {
       final field = tester.widget<TextField>(
         find.byKey(const ValueKey('agent-config-sync-repo-path')),
       );
-      expect(field.controller!.text, '/workspace/project');
+      expect(
+        field.controller!.text,
+        isEmpty,
+        reason: 'must NOT auto-fill /workspace/project for a '
+            'freeform-only sandbox set — server will reject it',
+      );
+      // Helper text mentions the freeform-sandbox case explicitly.
+      expect(
+        find.textContaining('freeform sandboxes'),
+        findsOneWidget,
+        reason: 'helper text must explain WHY the field is blank',
+      );
+    },
+  );
+
+  testWidgets(
+    'tapping Sync while the field is blank because all active '
+    'conversations are freeform shows the freeform-specific error',
+    (tester) async {
+      final conversations = _FakeAppConversationsService(
+        AppConversationsOk(<AppConversation>[
+          _conv(
+            id: 'freeform',
+            title: 'Freeform sandbox',
+            selectedRepository: null,
+            updatedAt: DateTime.utc(2026, 5, 27, 18),
+          ),
+        ]),
+      );
+      final syncSvc = _FakeAgentConfigSyncService();
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      // User taps Sync without typing anything.
+      await tester.tap(find.byKey(const ValueKey('agent-config-sync-run')));
+      await tester.pumpAndSettle();
+
+      // Pre-flight error mentions the freeform case (not the generic
+      // "no active conversation found" message).
+      expect(
+        find.textContaining('freeform sandboxes'),
+        findsWidgets,
+        reason: 'pre-flight error must distinguish freeform-no-repo '
+            'from no-active-conversation-at-all',
+      );
+      // And we never hit the server.
+      expect(syncSvc.syncCalls, 0);
     },
   );
 
