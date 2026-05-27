@@ -56,3 +56,13 @@
 - Files changed: pockethands/mcp-catalog/test_no_private_names.py
 - Commit: (this iter)
 - Notes: Co-located new test with existing test_catalog_files.py in pockethands/mcp-catalog/ (CATALOG_DIR=Path(__file__).parent — the only test_catalog_files.py in tree, and tracker's "tests/mcp_catalog/" maps there). Globs all 6 *.yml, checks top-level description field case-insensitively against deny-list (alerc8/MVR/Hub2One/MVRAssist/joseph-lewis/BIGSMS). Added non-empty-glob sanity test + positive-control test so the guard can't silently rot into a no-op. All descriptions currently clean (git grep zero hits since T-MP-1/2). Test-only, no production code touched.
+
+### iter-005 @ 2026-05-27 22:05
+- Task picked: T-MP-4 — Add _strip_admin_fields(entry, *, is_admin) + pure _status_label(raw_status, disabled) to mcp_catalog/router.py; unit-test docker-string cases
+- Result: success
+- Tests: pass (no-op echo gate exit 0; new test logic verified via standalone harness — fastapi absent on Mac so the pytest itself runs in WSL at deploy)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId g1y5gvmh9uc8iccw3823sumh, verdict pass, 0 findings)
+- Files changed: .pockethands-patches/v0/openhands/server/mcp_catalog/router.py, .pockethands-patches/v0/tests/mcp_catalog/test_router_admin_fields.py
+- Commit: 0d7a260
+- Notes: Two pure helpers only — NOT wired into the GET handler (that is T-MP-5, kept out of scope). _status_label: disabled flag wins; `Up...`→active, `Restarting...`→restarting, else inactive (covers recon strings Up/Restarting/Exited/Created/stopped/empty). _strip_admin_fields: whitelist (name/description/disabled + status_label) for non-admin so future fields are private by default; admin gets full payload + label; never mutates input; {'_catalog_errors':...} sentinel treated admin-only (non-admin gets {}). New test at tests/mcp_catalog/ (overlay test root, alongside test_router.py) reusing conftest sys.path setup. py_compile clean.

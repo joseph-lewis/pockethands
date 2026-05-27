@@ -49,6 +49,64 @@ logger = logging.getLogger(__name__)
 
 NAME_RE = re.compile(r'^[a-z][a-z0-9_-]{0,30}$')
 
+# Fields a non-admin catalog row is allowed to see. Everything else
+# (image ref, host port, raw docker `{{.Status}}` string, internal error
+# list, last-health timestamp) leaks infra internals and is admin-only.
+# Whitelist (not blacklist) so any field added to the entry dict in future
+# is private by default. (T-MP-4 / AC-CAT-3 / AC-CAT-4.)
+_PUBLIC_ENTRY_FIELDS = ('name', 'description', 'disabled')
+
+
+def _status_label(raw_status: str, disabled: bool) -> str:
+    """Map a raw docker ``{{.Status}}`` string to a curated, user-safe label.
+
+    Returns one of ``active`` / ``inactive`` / ``restarting`` / ``disabled``.
+    A disabled catalog entry always reports ``disabled`` regardless of what
+    docker says (the admin turned it off). Otherwise the docker status prefix
+    decides: ``Up ...`` → ``active`` ("Up 4 days (healthy)", "Up 5 minutes"),
+    ``Restarting ...`` → ``restarting`` ("Restarting (1) 30 seconds ago"),
+    everything else (Exited/Created/Paused/Dead/our synthetic "stopped"/empty)
+    → ``inactive``. Pure function — no I/O, safe to unit-test in isolation.
+    """
+    if disabled:
+        return 'disabled'
+    s = (raw_status or '').strip().lower()
+    if s.startswith('up'):
+        return 'active'
+    if s.startswith('restarting'):
+        return 'restarting'
+    return 'inactive'
+
+
+def _strip_admin_fields(entry: dict[str, Any], *, is_admin: bool) -> dict[str, Any]:
+    """Shape one ``current_status`` entry for the requesting user.
+
+    Admins get the full payload plus a computed ``status_label``. Non-admins
+    get only the public fields (name, description, disabled) plus
+    ``status_label`` — the raw ``status`` string, ``image``, ``port``,
+    ``errors`` and ``last_health`` are dropped (AC-CAT-3 / AC-CAT-4).
+
+    The ``{'_catalog_errors': [...]}`` sentinel that ``current_status`` may
+    append has no per-entry shape and leaks validator output, so it is
+    admin-only; non-admins receive an empty dict (callers drop empties).
+    Never mutates the input. (T-MP-4.)
+    """
+    if 'name' not in entry:
+        # _catalog_errors sentinel or any other non-entry dict.
+        return dict(entry) if is_admin else {}
+
+    label = _status_label(
+        entry.get('status', ''), bool(entry.get('disabled', False))
+    )
+    if is_admin:
+        out = dict(entry)
+        out['status_label'] = label
+        return out
+    public = {k: entry[k] for k in _PUBLIC_ENTRY_FIELDS if k in entry}
+    public['status_label'] = label
+    return public
+
+
 catalog_router = APIRouter(
     prefix='/api/v1/admin/mcp-catalog',
     tags=['mcp-catalog'],
