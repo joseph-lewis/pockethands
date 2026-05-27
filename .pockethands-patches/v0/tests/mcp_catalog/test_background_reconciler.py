@@ -24,11 +24,13 @@ import asyncio
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
 
+from openhands.server.mcp_catalog import background_reconciler as bgr
 from openhands.server.mcp_catalog.background_reconciler import (
     ReconcilerTickReport,
     reconciler_tick,
@@ -222,3 +224,87 @@ def test_reconciler_tick_corrupt_queue_is_captured_not_raised(tmp_path: Path) ->
     assert report.actions == []
     # Corrupt file is left intact, not wiped.
     assert queue_path.read_text() == '{ this is not valid json'
+
+
+# ─── T-MP-26: start/stop lifecycle hooks ─────────────────────────────────────
+
+
+class _FakeApp:
+    """Minimal FastAPI stand-in: collects `on_event` handlers + has `.state`.
+
+    `start_/stop_background_reconciler` only touch `app.on_event(...)` and
+    `app.state`, so this is enough to drive the lifecycle without importing or
+    standing up a real FastAPI app.
+    """
+
+    def __init__(self) -> None:
+        self.state = SimpleNamespace()
+        self._handlers: dict[str, list[Any]] = {'startup': [], 'shutdown': []}
+
+    def on_event(self, event: str) -> Any:
+        def _register(fn: Any) -> Any:
+            self._handlers[event].append(fn)
+            return fn
+
+        return _register
+
+    async def fire(self, event: str) -> None:
+        for fn in self._handlers[event]:
+            await fn()
+
+
+def test_start_then_stop_spawns_and_cancels_loop(tmp_path: Path, monkeypatch: Any) -> None:
+    """Startup hook spawns a ticking loop; shutdown hook cancels + clears it."""
+    ticks = 0
+
+    async def _counting_tick(**_kwargs: Any) -> ReconcilerTickReport:
+        nonlocal ticks
+        ticks += 1
+        return ReconcilerTickReport()
+
+    monkeypatch.setattr(bgr, 'reconciler_tick', _counting_tick)
+
+    app = _FakeApp()
+    bgr.start_background_reconciler(
+        app,
+        settings_dir=tmp_path,
+        catalog_dir=tmp_path,
+        runtime=_runtime(tmp_path, FakeDocker()),
+        queue_path=tmp_path / 'reconciler-queue.json',
+        interval_seconds=0.001,
+    )
+    bgr.stop_background_reconciler(app)
+
+    async def _drive() -> None:
+        await app.fire('startup')
+        task = getattr(app.state, bgr._RECONCILER_TASK_KEY)
+        assert task is not None and not task.done()
+        # Let the loop tick a few times at the tiny interval.
+        await asyncio.sleep(0.05)
+        await app.fire('shutdown')
+        # Shutdown awaited the cancellation → task finished + slot cleared.
+        assert task.done()
+        assert getattr(app.state, bgr._RECONCILER_TASK_KEY) is None
+
+    asyncio.run(_drive())
+    assert ticks >= 1
+
+
+def test_stop_is_noop_when_nothing_spawned() -> None:
+    """A shutdown hook with no spawned task must not raise."""
+    app = _FakeApp()
+    bgr.stop_background_reconciler(app)
+    asyncio.run(app.fire('shutdown'))  # no task on app.state → clean no-op
+
+
+def test_resolvers_honour_env(monkeypatch: Any) -> None:
+    """Dir resolvers read the same env vars the catalog + opt-in routers use."""
+    monkeypatch.setenv('OH_USER_SETTINGS_DIR', '/custom/settings')
+    monkeypatch.setenv('OH_MCP_CATALOG_REPO_PATH', '/custom/catalog')
+    assert bgr._resolve_settings_dir() == Path('/custom/settings')
+    assert bgr._resolve_catalog_dir() == Path('/custom/catalog')
+
+    monkeypatch.delenv('OH_USER_SETTINGS_DIR')
+    monkeypatch.delenv('OH_MCP_CATALOG_REPO_PATH')
+    assert bgr._resolve_settings_dir() == bgr._DEFAULT_SETTINGS_DIR
+    assert bgr._resolve_catalog_dir() == bgr._DEFAULT_CATALOG_DIR

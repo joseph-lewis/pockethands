@@ -325,3 +325,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/mcp_catalog/background_reconciler.py (new), .pockethands-patches/v0/openhands/server/mcp_catalog/opt_in_queue.py (+drain_queue), .pockethands-patches/v0/tests/mcp_catalog/test_background_reconciler.py (new), .ralph/tracker.md (box flip), .ralph/journal.md
 - Commit: (this iter)
 - Notes: Phase-4 keystone scaffold. `reconciler_tick` composes 3 already-tested pieces: opt_in_queue.drain_queue (NEW minimal helper — atomic read-and-clear under the existing flock, reuses crash-safe temp+fsync+os.replace writer), build_desired_state (RC1, read-only), apply_category_c_actions (RC3c, already no-raise). Async via asyncio.to_thread (blocking file/subprocess work off the loop) wrapped in try/except → 60s timer never sees an unhandled raise; failures land on report.error. Per AC-PU-1 + 2026-05-27 A→C promotion, ONLY cat-C actions applied (cat-A/B/D legacy, not called). Drain-before-reconcile is safe: reconcile is level-triggered off settings files, so drained jobs are advisory wake-hints (losing them is harmless). Used asyncio.run in tests to avoid pytest-asyncio dep the venv lacks (T-MP-28 adds it). 3 tests: happy-path (1 user→Playwright→1 docker-run create), empty-inputs guard, corrupt-queue no-raise guard. Scope kept narrow — periodic loop (T-MP-26) + app.py wiring (T-MP-27) are separate. Answered-questions dir holds only prior-PRD Qs (T-C0/T-C3/T-D2) — none applicable.
+
+### iter-032 @ 2026-05-28 00:35
+- Task picked: T-MP-26 — Add start_background_reconciler(app) (startup hook spawns while True: tick; sleep(60)) + stop_background_reconciler(app) (shutdown cancels task)
+- Result: success
+- Tests: pass (no-op echo gate exit 0; real pytest can't run on Mac — pydantic is WSL-only; both edited files py_compile OK)
+- Lint: pass (no-op echo, exit 0)
+- Sentinel: pass (runId vc2bpz0o5clnb5r5nbqvz5hb, verdict pass, 0 findings)
+- Files changed: .pockethands-patches/v0/openhands/server/mcp_catalog/background_reconciler.py, .pockethands-patches/v0/tests/mcp_catalog/test_background_reconciler.py
+- Commit: (this iter)
+- Notes: on_event startup/shutdown hooks per PRD §7.1 (PRD prescribes on_event, not lifespan). Loop task stashed on app.state.oh_per_user_reconciler_task; shutdown awaits cancellation under contextlib.suppress + clears slot (idempotent no-op if never spawned). Tick inputs default to env-resolved prod dirs (OH_USER_SETTINGS_DIR / OH_MCP_CATALOG_REPO_PATH, mirroring opt-in + catalog routers) but all injectable for tests. OH_PER_USER_RECONCILER_ENABLED kill-switch intentionally deferred to T-MP-27 (app.py caller). Added 3 tests: lifecycle (FakeApp + counting-tick monkeypatch), stop-noop, env-resolver.

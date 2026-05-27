@@ -24,31 +24,60 @@ wrapped in `try/except Exception`: any unexpected error is logged with
 propagating. This mirrors the no-raise contract of the underlying
 `apply_category_c_actions` (RC3c) and `build_desired_state` (RC1).
 
-T-MP-25 is the scaffold + happy-path unit test only. T-MP-26 spawns the
-`while True: tick; sleep(60)` task and T-MP-27 wires it into `app.py` behind
-the `OH_PER_USER_RECONCILER_ENABLED` kill-switch (default `0`).
+T-MP-25 was the scaffold + happy-path unit test for `reconciler_tick`. T-MP-26
+(this iter) adds `start_background_reconciler` / `stop_background_reconciler`:
+the startup hook spawns a `while True: tick; sleep(60)` asyncio task and the
+shutdown hook cancels it. T-MP-27 wires `start_background_reconciler(app)` into
+`app.py` behind the `OH_PER_USER_RECONCILER_ENABLED` kill-switch (default `0`).
 """
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .opt_in_queue import drain_queue
 from .per_user_category_c_actions import (
     ActionRecord,
     CategoryCRuntime,
     apply_category_c_actions,
+    default_category_c_configs,
     inspect_existing_state,
 )
 from .per_user_desired_state import PerUserContainerEntry, build_desired_state
 
+if TYPE_CHECKING:  # pragma: no cover - typing only, avoids a hard FastAPI import
+    from fastapi import FastAPI
+
 logger = logging.getLogger(__name__)
 
+# Default cadence of the background loop (PRD §7.1 / AC-PU-1: every 60s).
+DEFAULT_RECONCILER_INTERVAL_SECONDS = 60.0
+
+# `app.state` attribute the running loop task is stashed under, so the shutdown
+# hook can find and cancel exactly the task the startup hook spawned.
+_RECONCILER_TASK_KEY = 'oh_per_user_reconciler_task'
+
+# Env vars + defaults MIRROR the catalog router (`OH_MCP_CATALOG_REPO_PATH`) and
+# the opt-in router (`OH_USER_SETTINGS_DIR`) so the background loop reconciles
+# the SAME dirs the HTTP API reads/writes. Kept as local constants (not imported
+# from those routers) to avoid importing their heavy FastAPI deps into a module
+# that must stay unit-testable without a running app.
+_SETTINGS_DIR_ENV = 'OH_USER_SETTINGS_DIR'
+_DEFAULT_SETTINGS_DIR = Path('/data/openhands/settings')
+_CATALOG_DIR_ENV = 'OH_MCP_CATALOG_REPO_PATH'
+_DEFAULT_CATALOG_DIR = Path('/workspace/pockethands/mcp-catalog')
+
 __all__ = [
+    'DEFAULT_RECONCILER_INTERVAL_SECONDS',
     'ReconcilerTickReport',
     'reconciler_tick',
+    'start_background_reconciler',
+    'stop_background_reconciler',
 ]
 
 
@@ -156,3 +185,126 @@ async def reconciler_tick(
         report.error,
     )
     return report
+
+
+# ─── T-MP-26: the periodic loop + FastAPI lifecycle hooks ─────────────────────
+
+
+def _resolve_settings_dir() -> Path:
+    """Per-user settings dir, env-overridable via `OH_USER_SETTINGS_DIR`."""
+    return Path(os.environ.get(_SETTINGS_DIR_ENV, str(_DEFAULT_SETTINGS_DIR)))
+
+
+def _resolve_catalog_dir() -> Path:
+    """Catalog YAML dir, env-overridable via `OH_MCP_CATALOG_REPO_PATH`."""
+    return Path(os.environ.get(_CATALOG_DIR_ENV, str(_DEFAULT_CATALOG_DIR)))
+
+
+def _default_runtime() -> CategoryCRuntime:
+    """The production category-C runtime: real docker runner + default configs.
+
+    `CategoryCRuntime`/`default_category_c_configs` already carry production
+    defaults (the real `docker` shell-out runner, a no-op Windows bridge, the
+    `/data/{playwright,marionette}` data roots), so this is just the explicit
+    construction the startup hook uses when no runtime is injected by a test.
+    """
+    return CategoryCRuntime(mcp_configs=default_category_c_configs())
+
+
+async def _reconciler_loop(
+    *,
+    settings_dir: Path,
+    catalog_dir: Path,
+    runtime: CategoryCRuntime,
+    queue_path: Path | None,
+    interval_seconds: float,
+) -> None:
+    """Run `reconciler_tick` forever, sleeping `interval_seconds` between passes.
+
+    `reconciler_tick` honours its own no-raise contract, so the only way this
+    loop terminates is cancellation by `stop_background_reconciler` at shutdown.
+    We let `CancelledError` propagate (after logging) so the awaiting canceller
+    observes a clean finish.
+    """
+    logger.info(
+        'background reconciler loop starting interval=%ss settings_dir=%s '
+        'catalog_dir=%s',
+        interval_seconds,
+        settings_dir,
+        catalog_dir,
+    )
+    try:
+        while True:
+            await reconciler_tick(
+                settings_dir=settings_dir,
+                catalog_dir=catalog_dir,
+                runtime=runtime,
+                queue_path=queue_path,
+            )
+            await asyncio.sleep(interval_seconds)
+    except asyncio.CancelledError:
+        logger.info('background reconciler loop cancelled — exiting')
+        raise
+
+
+def start_background_reconciler(
+    app: 'FastAPI',
+    *,
+    settings_dir: Path | None = None,
+    catalog_dir: Path | None = None,
+    runtime: CategoryCRuntime | None = None,
+    queue_path: Path | None = None,
+    interval_seconds: float = DEFAULT_RECONCILER_INTERVAL_SECONDS,
+) -> None:
+    """Register a startup hook that spawns the periodic reconciler loop.
+
+    On `app.on_event("startup")` an asyncio task running
+    `while True: await reconciler_tick(...); await asyncio.sleep(interval)` is
+    created and stashed on `app.state.<_RECONCILER_TASK_KEY>` so
+    `stop_background_reconciler` can cancel exactly that task at shutdown.
+
+    Every tick input defaults to its production env-resolved value (the SAME
+    dirs the catalog + opt-in routers use) but is injectable so tests can drive
+    the loop against a synthetic fixture with a tiny `interval_seconds`. The
+    `OH_PER_USER_RECONCILER_ENABLED` kill-switch lives in the `app.py` caller
+    (T-MP-27), not here — this function unconditionally registers the hook.
+    """
+
+    @app.on_event('startup')
+    async def _spawn_reconciler() -> None:
+        resolved_settings = settings_dir if settings_dir is not None else _resolve_settings_dir()
+        resolved_catalog = catalog_dir if catalog_dir is not None else _resolve_catalog_dir()
+        resolved_runtime = runtime if runtime is not None else _default_runtime()
+        task = asyncio.create_task(
+            _reconciler_loop(
+                settings_dir=resolved_settings,
+                catalog_dir=resolved_catalog,
+                runtime=resolved_runtime,
+                queue_path=queue_path,
+                interval_seconds=interval_seconds,
+            ),
+            name='oh-per-user-reconciler',
+        )
+        setattr(app.state, _RECONCILER_TASK_KEY, task)
+        logger.info('background reconciler task spawned (name=%s)', task.get_name())
+
+
+def stop_background_reconciler(app: 'FastAPI') -> None:
+    """Register a shutdown hook that cancels the reconciler loop task.
+
+    Idempotent: if no task was ever spawned (or it already stopped) the hook is
+    a no-op. After cancelling it awaits the task — swallowing the expected
+    `CancelledError` — so shutdown blocks until the loop has actually unwound,
+    then clears the `app.state` slot.
+    """
+
+    @app.on_event('shutdown')
+    async def _cancel_reconciler() -> None:
+        task = getattr(app.state, _RECONCILER_TASK_KEY, None)
+        if task is None:
+            return
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        setattr(app.state, _RECONCILER_TASK_KEY, None)
+        logger.info('background reconciler task cancelled')
