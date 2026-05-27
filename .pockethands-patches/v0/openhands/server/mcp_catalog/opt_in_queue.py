@@ -71,6 +71,7 @@ __all__ = [
     'queue_path',
     'read_queue',
     'enqueue_job',
+    'drain_queue',
 ]
 
 
@@ -232,3 +233,31 @@ def enqueue_job(
             job, user_safe_id, mcp_name, new_job['id'], len(jobs),
         )
         return new_job
+
+
+def drain_queue(path: Path | None = None) -> list[dict[str, Any]]:
+    """Atomically read-and-clear every pending job; return them (oldest first).
+
+    The background reconciler drains the queue at the start of each tick. The
+    read and the clear happen under ONE exclusive flock so a job enqueued
+    concurrently with the drain is never silently dropped: it either lands
+    before the flock (and is returned + cleared) or after it is released (and
+    stays in the file for the next tick). Re-uses the same crash-safe
+    temp-file + `fsync` + `os.replace` writer as `enqueue_job`.
+
+    The reconcile that follows a drain is level-triggered off the per-user
+    settings files (`build_desired_state`), so the drained jobs are advisory
+    wake hints only — clearing them just prevents the queue file from growing
+    without bound; it never loses reconcile work.
+
+    Raises `OptInQueueCorruptError` (and leaves the file untouched) if the
+    queue exists but cannot be parsed — a corrupt queue must not be wiped.
+    A missing file is a genuine empty queue: returns `[]` and writes nothing.
+    """
+    path = path or queue_path()
+    with _flock(_lock_path_for(path)):
+        jobs = _read_jobs(path)
+        if jobs:
+            _atomic_write(path, {'version': QUEUE_VERSION, 'jobs': []})
+            logger.info('opt_in_queue: drained %d job(s) from %s', len(jobs), path)
+        return jobs

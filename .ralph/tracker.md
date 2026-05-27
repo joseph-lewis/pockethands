@@ -46,7 +46,7 @@
 - [x] T-MP-24 — UX audit (§3.UX) on the Marionette catalog row.
 
 ### Phase 4 — Per-user reconciler wiring
-- [ ] T-MP-25 — Create `.pockethands-patches/.../mcp_catalog/background_reconciler.py` exporting `async reconciler_tick(...)` (drain queue → build_desired_state → apply actions → ReconcilerTickReport, wrapped in try/except); unit-test happy path.
+- [x] T-MP-25 — Create `.pockethands-patches/.../mcp_catalog/background_reconciler.py` exporting `async reconciler_tick(...)` (drain queue → build_desired_state → apply actions → ReconcilerTickReport, wrapped in try/except); unit-test happy path.
 - [ ] T-MP-26 — Add `start_background_reconciler(app)` (startup hook spawns `while True: tick; sleep(60)`) + `stop_background_reconciler(app)` (shutdown cancels task).
 - [ ] T-MP-27 — Wire `start_background_reconciler(app)` into `.pockethands-patches/.../app_server/app.py` behind env kill-switch `OH_PER_USER_RECONCILER_ENABLED` (default `0`).
 - [ ] T-MP-28 — pytest-asyncio test: reconciler ticks 3× in <1s with empty queue + empty settings dir, no error.
