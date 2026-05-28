@@ -182,8 +182,17 @@ class _ProviderSelectModelsScreenState
       return;
     }
     final messenger = ScaffoldMessenger.maybeOf(context);
+    // Pop both this screen AND the credentials screen above it so the user
+    // lands back on the provider picker (or whichever screen pushed the
+    // picker — typically the onboarding wizard's step 4 or the LLM
+    // Profiles tab). Without this double-pop the user is stranded on the
+    // credentials form with no way forward except pressing back twice.
+    // See PRD POCKETHANDS LLM Profiles overhaul §4.1.
     final navigator = Navigator.maybeOf(context);
-    if (navigator?.canPop() ?? false) navigator!.pop();
+    if (navigator != null) {
+      if (navigator.canPop()) navigator.pop(); // select-models
+      if (navigator.canPop()) navigator.pop(); // credentials
+    }
     final label = created == 1 ? 'profile' : 'profiles';
     messenger?.showSnackBar(SnackBar(content: Text('Created $created $label')));
   }

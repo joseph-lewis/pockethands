@@ -168,8 +168,12 @@ void main() {
           findsNothing);
 
       // Default selection is "All". With only GitHub linked the screen
-      // takes the single-provider branch and omits `?provider=` so the
-      // server applies its default. Confirm the row + badge rendered.
+      // takes the single-provider branch and pins `?provider=github`
+      // explicitly — the OpenHands V1 `/git/repositories/search` endpoint
+      // declares `provider` as a REQUIRED query param and returns 422 if
+      // it's omitted (regression fix: production was returning HTTP 422
+      // here before we always-sent the provider). Confirm the row +
+      // badge rendered.
       expect(find.text('octocat/Hello-World'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('repo-provider-badge-github')),
@@ -181,13 +185,15 @@ void main() {
       );
 
       // Wire-level sanity: at least one request fired, and the
-      // single-provider "All" path leaves `?provider=` off.
+      // single-link "All" path pins `?provider=github` (was a bug — the
+      // server returns 422 for missing required query params).
       expect(adapter.requests, isNotEmpty);
       expect(
-        adapter.requests.last.uri.queryParameters.containsKey('provider'),
-        isFalse,
+        adapter.requests.last.uri.queryParameters['provider'],
+        'github',
         reason:
-            'Single-link "All" filter must NOT pin the search to a provider',
+            'Single-link "All" filter must always send provider=github so '
+            'the V1 endpoint does not 422 on a missing required param.',
       );
     });
 

@@ -63,14 +63,27 @@ class Repository {
     final fullName = raw['full_name'] ?? raw['fullName'];
     if (fullName is! String || fullName.isEmpty) return null;
     final provider = raw['git_provider'] ?? raw['gitProvider'];
-    final isPrivate = raw['is_private'] ?? raw['isPrivate'];
+    // OpenHands V1 returns `is_public` (Repository model in
+    // openhands/app_server/integrations/service_types.py). We also accept
+    // the legacy `is_private` / `isPrivate` shapes for backward compat —
+    // some older code paths and tests pre-date the V1 migration.
+    final isPrivateRaw = raw['is_private'] ?? raw['isPrivate'];
+    final isPublicRaw = raw['is_public'] ?? raw['isPublic'];
+    final bool isPrivate;
+    if (isPrivateRaw is bool) {
+      isPrivate = isPrivateRaw;
+    } else if (isPublicRaw is bool) {
+      isPrivate = !isPublicRaw;
+    } else {
+      isPrivate = false;
+    }
     final description = raw['description'];
     return Repository(
       fullName: fullName,
       gitProvider: provider is String && provider.isNotEmpty
           ? provider
           : 'github',
-      isPrivate: isPrivate is bool ? isPrivate : false,
+      isPrivate: isPrivate,
       description:
           description is String && description.isNotEmpty ? description : null,
     );

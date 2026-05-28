@@ -223,9 +223,17 @@ class _ProjectListScreenState extends ConsumerState<ProjectListScreen> {
           );
           return _RepoSearchTarget.all(q);
         }
-        // Only GitHub linked → leave the param off so the server
-        // applies its existing default (GitHub today).
-        final q = GitRepositoriesQuery(baseUrl: baseUrl, query: query);
+        // Only GitHub linked → pin the search to GitHub explicitly.
+        // The OpenHands V1 `/git/repositories/search` endpoint declares
+        // `provider: ProviderType` as a REQUIRED query param (no default),
+        // so omitting it returns 422 Unprocessable Entity. We must always
+        // send `provider=github` even when "All" is selected and only
+        // GitHub is linked. See PRD §4.6 + openhands `git_router.py`.
+        final q = GitRepositoriesQuery(
+          baseUrl: baseUrl,
+          query: query,
+          provider: 'github',
+        );
         return _RepoSearchTarget.single(q);
     }
   }
