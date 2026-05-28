@@ -2,6 +2,29 @@
 
 User-facing release notes for PocketHands. Newest entries on top.
 
+## 2026-05-28 — Login with either GitHub or GitLab
+
+- **Sign in with GitHub _or_ GitLab.** The welcome screen now offers both
+  providers. Pick whichever you used the first time and you land right back in
+  your account — same chats, sandbox, agents, and settings. (If a provider isn't
+  configured on your server, its button is simply hidden.)
+- **Link both, sign in with either.** Once you've signed in with one provider,
+  head to **Settings → Linked Providers** to link the other. After that, next
+  time you reinstall or your session expires, signing in with _either_ GitHub or
+  GitLab brings you back to the same account.
+- **Clear "primary" vs "linked" labelling.** The Linked Providers screen now
+  shows both providers side by side — your original sign-in is marked **Primary**,
+  the other is **Linked** with an Unlink button. You can't unlink your only
+  provider (we won't let you orphan your own account), and the button explains why.
+- **"Signed in via…" at a glance.** Your account screen shows which provider you
+  used for the current session (e.g. "Signed in via GitLab") so it's always clear
+  how you got in — without changing which account you're actually in.
+- **Two accounts by accident? We help you merge.** If you previously signed up
+  separately with both GitHub and GitLab, linking them now surfaces a clear choice:
+  keep your current account, migrate the other account's chats and settings in, or
+  cancel. Nothing is merged silently and your old data is always preserved, never
+  deleted.
+
 ## 2026-05-27 — MCP privacy + isolation + Marionette
 
 - **Cleaner, more private MCP catalog.** The MCP catalog list no longer shows
