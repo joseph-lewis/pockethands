@@ -23,7 +23,7 @@
 - [x] **T-DV-P4C** — Write systemd drop-in `~/.config/systemd/user/openhands-app.service.d/v22-env-passthrough.conf` per PRD §6 T-DV-P4C (loads GitLab env file + redefines ExecStart with all 24 `-e` flags); `systemctl --user daemon-reload`. (Phase 4)
 - [x] **T-DV-P4D** — Pre-restart sanity: env files parse via `bash -n`; image exists; Sentinel core on `oh-mcp` network. Output ends with `PRE-RESTART-OK`. (Phase 4)
 - [x] **T-DV-P5A** — `systemctl --user restart openhands-app`; wait 15s; verify `is-active=active`, `docker ps` shows v22, journal shows `Uvicorn running` + no Python tracebacks. (Phase 5, see PRD §7)
-- [ ] **T-DV-P5C** — `curl https://oh.jeltechsolutions.com/api/v1/web-client/config` returns 200 JSON listing both `github` AND `gitlab` providers. (Phase 5; T-DV-P5B is the rollback path, only used on failure.)
+- [x] **T-DV-P5C** — `curl https://oh.jeltechsolutions.com/api/v1/web-client/config` returns 200 JSON listing both `github` AND `gitlab` providers. (Phase 5; T-DV-P5B is the rollback path, only used on failure.)
 - [ ] **T-DV-P6A** — Dark-flag smoke: both `/auth/github/login` and `/auth/gitlab/login` return HTTP/2 302 with provider-specific `location:` headers. (Phase 6, see PRD §8)
 - [ ] **T-DV-P6B** — Dark-flag smoke: `/api/v1/admin/mcp-catalog` returns 401 without JWT (route exists, gating works). (Phase 6)
 - [ ] **T-DV-P6C** — Dark-flag smoke: `/api/v1/admin/sentinel-sync/status` returns 401 without JWT (route exists). (Phase 6)
