@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import secrets as csprng
 import time
 from dataclasses import dataclass, field
@@ -154,6 +155,22 @@ def _numeric_id_from_user_id(user_id: str) -> int | None:
     if not tail.isdigit():
         return None
     return int(tail)
+
+
+#: Canonical user-id shape the JWT ``sub`` (and the ``get_for_user`` user-id)
+#: may take. PRD §1.1 ships exactly two primary providers — GitHub and GitLab —
+#: so a canonical id is ``github:<digits>`` OR ``gitlab:<digits>``. T-LE-S20
+#: widens ``get_instance`` / ``get_for_user`` from the github-only prefix check
+#: to this set: without it a GitLab-primary user (canonical ``gitlab:<id>``)
+#: 401s on every authenticated request — their JWT carries ``sub=gitlab:<id>``
+#: after the alias-aware mint, so the login-with-either feature is unusable for
+#: them (recon ``docs/test-reports/2026-05-28-login-with-either-recon.md``
+#: §"get_instance"; AC-11). Anchored (``\A``/``\Z``) and digits-only so a forged
+#: or traversal ``sub`` (``github:../../etc``, ``gitlab:``) is STILL rejected —
+#: that rejection is the malformed-token isolation guard (AC-11 assertion 4).
+#: The set stays deliberately closed to two members; a future provider PRD
+#: extends this regex rather than opening it to arbitrary ``[a-z]+:`` prefixes.
+_CANONICAL_SUB_RE = re.compile(r"\A(?:github|gitlab):[0-9]+\Z")
 
 
 def _validate_redirect(redirect: str) -> str:
@@ -650,14 +667,15 @@ class GitHubOAuthUserAuth(DefaultUserAuth):
             raise HTTPException(401, f"Invalid token: {e}")
         sub = payload.get("sub")
         login = payload.get("login")
-        if not isinstance(sub, str) or not sub.startswith("github:"):
+        if not isinstance(sub, str) or not _CANONICAL_SUB_RE.match(sub):
             raise HTTPException(401, "Malformed token: bad sub")
         return cls(_user_id=sub, _login=login, _access_token=SecretStr(token))
 
     @classmethod
     async def get_for_user(cls, user_id: str) -> UserAuth:
         # Used for non-request-bound work (e.g. background hooks). user_id must
-        # already be in the canonical `github:<id>` form.
-        if not user_id.startswith("github:"):
+        # already be in the canonical `github:<id>` or `gitlab:<id>` form
+        # (PRD §1.1 — login-with-either canonical set; T-LE-S20).
+        if not isinstance(user_id, str) or not _CANONICAL_SUB_RE.match(user_id):
             raise ValueError(f"Bad user_id for GitHubOAuthUserAuth: {user_id!r}")
         return cls(_user_id=user_id, _login=None, _access_token=None)
