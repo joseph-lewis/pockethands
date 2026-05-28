@@ -128,6 +128,22 @@ app.include_router(admin_state_router)
 from openhands.server.auth.github_oauth_user_auth import auth_router as github_auth_router
 app.include_router(github_auth_router)
 
+# PocketHands AUTH_LOGIN_WITH_EITHER (PRD #7 / deploy §8 T-DV-P6A) — GitLab OAuth
+# login+link, cross-provider account linking, and GitHub account-link routes.
+# Same wiring-omission bug class as the GitHub FIX v18 above (L113-129): the
+# router modules ship in openhands/server/auth/ and import cleanly, but were
+# never include_router'd, so every /auth/gitlab/* path fell through to the SPA
+# catch-all and returned HTTP 200 instead of the intended 302/4xx. This mounts:
+#   gitlab_oauth_router    → /auth/gitlab/{login,login/callback,link/start,link/callback}
+#   linked_providers_router→ /api/v1/auth/providers{,/github,/gitlab,/merge}
+#   github_link_router     → /auth/github/{link/start,link/callback}
+from openhands.server.auth.gitlab_oauth import gitlab_oauth_router
+from openhands.server.auth.linked_providers import linked_providers_router
+from openhands.server.auth.github_link import github_link_router
+app.include_router(gitlab_oauth_router)
+app.include_router(linked_providers_router)
+app.include_router(github_link_router)
+
 # PocketHands Community MCP catalog — user submission + admin review surface
 # (community-catalog PRD §0–§13). `user_router` mounts
 # /api/users/me/mcp-community/submissions{,/{id}} (submit / list / detail /
