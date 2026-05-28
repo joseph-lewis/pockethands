@@ -1,8 +1,11 @@
 import contextlib
+import logging
 import os
 import warnings
 
 from fastapi.routing import Mount
+
+logger = logging.getLogger(__name__)
 
 with warnings.catch_warnings():
     warnings.simplefilter('ignore')
@@ -49,6 +52,54 @@ lifespans = [mcp_app.lifespan]
 app_lifespan_ = get_app_lifespan_service()
 if app_lifespan_:
     lifespans.append(app_lifespan_.lifespan)
+
+# PocketHands MCP_PRIVACY_AND_ISOLATION Phase 4 — per-user background reconciler
+# lifespan integration (FIX v24 2026-05-29, T-DV-P7A). The reconciler's
+# start_/stop_background_reconciler() helpers register their spawn/cancel logic
+# via the DEPRECATED @app.on_event('startup'|'shutdown') hooks. Starlette
+# silently NEVER invokes on_event handlers when a custom `lifespan=` is passed to
+# FastAPI(...) — as it is below (combine_lifespans). So the flag-gated calls at
+# the bottom of this module (start_/stop_background_reconciler) are a dead no-op
+# and the 60s loop never spawned. Mount the loop as a REAL lifespan instead,
+# gated on the SAME OH_PER_USER_RECONCILER_ENABLED kill-switch. We reuse the
+# reconciler module's internal loop + env resolvers verbatim (no logic
+# duplication, background_reconciler.py is untouched).
+if os.getenv('OH_PER_USER_RECONCILER_ENABLED', '0') == '1':
+    import asyncio
+
+    from openhands.server.mcp_catalog.background_reconciler import (
+        DEFAULT_RECONCILER_INTERVAL_SECONDS,
+        _RECONCILER_TASK_KEY,
+        _default_runtime,
+        _reconciler_loop,
+        _resolve_catalog_dir,
+        _resolve_settings_dir,
+    )
+
+    @contextlib.asynccontextmanager
+    async def _per_user_reconciler_lifespan(app):
+        task = asyncio.create_task(
+            _reconciler_loop(
+                settings_dir=_resolve_settings_dir(),
+                catalog_dir=_resolve_catalog_dir(),
+                runtime=_default_runtime(),
+                queue_path=None,
+                interval_seconds=DEFAULT_RECONCILER_INTERVAL_SECONDS,
+            ),
+            name='oh-per-user-reconciler',
+        )
+        setattr(app.state, _RECONCILER_TASK_KEY, task)
+        logger.info('background reconciler task spawned (name=%s)', task.get_name())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            setattr(app.state, _RECONCILER_TASK_KEY, None)
+            logger.info('background reconciler task cancelled')
+
+    lifespans.append(_per_user_reconciler_lifespan)
 
 
 app = FastAPI(
