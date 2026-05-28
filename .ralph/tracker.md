@@ -28,7 +28,7 @@
 - [x] T-LE-S18. Add `test_link_conflict_detection.py` covering the orphan-conflict 302 path for both GitLab→GitHub and GitHub→GitLab link directions. ONE commit.
 - [x] T-LE-S19. Add `test_link_no_conflict.py` covering the happy path: link succeeds, alias row written, tokens stored. ONE commit.
 - [x] T-LE-S20. **ISOLATION GATE (AGENTS.md rule 3).** Implement `test_isolation_aliases.py` (the full AC-11 suite, all five assertions). This test runs FIRST in the next 3 iters' test gates so any future change that breaks isolation is caught immediately. ONE commit.
-- [ ] T-LE-S21. Implement `POST /api/v1/auth/linked-providers/merge` with `strategy=abandon_orphan` (the simpler of the two strategies). §4.1 rules. ONE commit.
+- [x] T-LE-S21. Implement `POST /api/v1/auth/linked-providers/merge` with `strategy=abandon_orphan` (the simpler of the two strategies). §4.1 rules. ONE commit.
 - [ ] T-LE-S22. Add `test_merge_abandon.py`: orphan dir is renamed to `.orphan-<ts>/`, alias row is written, provider_tokens for the orphan's provider are stored on canonical. ONE commit.
 - [ ] T-LE-S23. Implement `strategy=migrate_into_current` per §4.1. Each migration step (chats, settings, profiles, rules, mcps, notifications) is a helper function so tests can hit them individually. ONE commit (or 2-3 if size demands).
 - [ ] T-LE-S24. Add `test_merge_migrate.py` covering chat copy + name collision + settings diff-merge + profile collision suffix + rules union. ONE commit.
