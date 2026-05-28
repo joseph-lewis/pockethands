@@ -50,3 +50,12 @@ deliverable, this rule is dormant and harmless — leave it in place.
 - **Failure:** `'rsync' is not recognized as an internal or external command` — remote OpenSSH default shell is Windows cmd.exe; rsync exists only inside WSL, not on the Windows PATH.
 - **Root cause:** PRD §0.3 + §3 rsync commands assume the SSH session lands in WSL bash, but it lands in cmd.exe (which is why every other task wraps in `wsl -d Ubuntu-24.04 --user claude -- bash -lc`).
 - **Rule going forward:** For ANY Mac→WSL rsync (T-DV-P3B etc.), add `--rsync-path="wsl -d Ubuntu-24.04 --user claude -- rsync"`. Destination stays the WSL-native path. Verified working (sent 16.4 MB, 236 .py files landed correctly).
+
+### [2026-05-28 13:40] sentinel-core bring-up: 4 deploy gotchas (T-DV-P3D)
+- **Trigger:** `docker compose -f sentinel-core/compose.yml up -d --build` for the mode-1 core.
+- **Failures & fixes (all REMOTE on WSL; Mac repo untouched):**
+  1. Build context: compose `context: ./sentinel-core` resolves vs the compose FILE dir → nonexistent `.../sentinel-core/sentinel-core`. Fix: edit WSL compose.yml `context: .` (Dockerfile+tgz sit beside compose.yml). Verify with `docker compose config | grep context` BEFORE building.
+  2. docker.io pulls fail: `docker-credential-desktop.exe: Invalid argument` over non-interactive SSH. Fix: `DOCKER_CONFIG=<tmpdir-with-{}>` for the build → anonymous pulls; real ~/.docker/config.json untouched. (Thin `FROM local-image` builds avoid this; first base-image pull triggers it.)
+  3. `/data` named volume is root-owned → uid-65534 container → `SQLITE_CANTOPEN` crash-loop. Fix: `docker run --rm -u 0:0 --entrypoint sh -v oh-mcp-sentinel-core-data:/data <local-image> -c "chown -R 65534:65534 /data"`.
+  4. `SENTINEL_SECRET_KEY` must base64-decode to 32 bytes. PRD §5 `openssl rand -hex 32` (64 hex chars) decodes to 48 → boot error. Fix: `openssl rand -base64 32`. **Future: if T-DV-P3C/P7 ever re-derive this key, use base64 not hex.** RSA JWT keys are separate.
+- **Rule going forward:** chown the volume + use a base64 SECRET_KEY + DOCKER_CONFIG={} + context `.` BEFORE expecting the core to be healthy.
