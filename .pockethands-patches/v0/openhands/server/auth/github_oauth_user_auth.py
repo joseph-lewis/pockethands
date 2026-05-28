@@ -36,6 +36,7 @@ out for free under /.openhands/users/github:<id>/.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -239,6 +240,72 @@ def _render_oauth_error(
         can_retry=bool(can_retry and redirect),
     )
     return HTMLResponse(content=html, status_code=200)
+
+
+def _render_oauth_success(deeplink_url: str) -> HTMLResponse:
+    """Render the branded "Signed in — return to PocketHands" interstitial.
+
+    Fix (2026-05-28 deploy-plan §"Sign-in couldn't complete"): the
+    OAuth/link callbacks used to ``302 → oh://auth/callback?token=…``
+    directly. On Android Chrome that 302 sometimes (a) fires the deeplink
+    AND (b) leaves the browser tab parked on the consumed callback URL.
+    When the user navigates back from the tab to recover, the second
+    request hits the now-already-popped ``oauth_state_store`` entry and
+    falls into ``_render_oauth_error(_ERR_INVALID_STATE)`` — the
+    "Sign-in couldn't complete" page the user reported in screenshot 1
+    of the bug write-up, **even though the sign-in actually succeeded**.
+
+    This helper replaces that 302 with a **200 OK HTML interstitial**
+    that:
+
+    1. Carries an immediate ``<meta http-equiv="refresh" content="0;url=…">``
+       to the same ``oh://`` deeplink the 302 used to send. This is the
+       authoritative deeplink trigger and works with JavaScript disabled.
+    2. ALSO fires the deeplink via ``window.location.replace(…)`` in an
+       inline ``<script>`` for the faster path on JS-enabled clients.
+       ``location.replace`` (not ``.href=``) is used so the consumed
+       callback URL is NOT pushed onto the browser's back stack — if the
+       user does end up back in the tab, ``back`` returns them to
+       whatever came BEFORE the OAuth dance, not into the consumed
+       callback URL that would render the misleading error page.
+    3. Shows a calm "Signed in — return to PocketHands" success card so
+       if the deeplink hand-off fails entirely (custom-scheme handler
+       not registered, app uninstalled, etc.) the user has a clear
+       graceful next step instead of a confused empty/error tab.
+
+    Security/cache notes:
+
+    * The interstitial body contains the JWT and refresh token (they're
+      in the ``deeplink_url`` query string, same as today's 302). We set
+      ``Cache-Control: no-store`` so no browser / proxy / CDN caches
+      this response — a regression-free improvement over the previous
+      302 which had no cache-control at all (status_code=302 carries
+      headers but FastAPI's default doesn't set no-store).
+    * Jinja autoescapes ``deeplink_url`` in the ``<meta refresh>`` URL
+      (HTML attribute context). The inline ``<script>`` receives the
+      JSON-encoded form (``deeplink_url_json``) via ``|safe`` because
+      JSON's escape rules are stricter than HTML's for JS-string
+      context, so passing it raw would be wrong — and double-escaping
+      via the Jinja autoescaper would corrupt the string. The JSON
+      escape is performed in Python (``json.dumps``) on a controlled
+      input we built ourselves (no untrusted user content reaches
+      this codepath; ``redirect`` was already validated against the
+      ``oh,https`` allow-list earlier in the callback).
+    """
+    # ``json.dumps`` is exactly the JS-string escape we need: it quotes the
+    # string, escapes embedded quotes, and (critically) escapes ``</`` so a
+    # token whose base64 happens to contain ``</script>`` cannot break out
+    # of the inline script context.
+    deeplink_url_json = json.dumps(deeplink_url)
+    html = _templates.env.get_template("oauth_success.html").render(
+        deeplink_url=deeplink_url,
+        deeplink_url_json=deeplink_url_json,
+    )
+    return HTMLResponse(
+        content=html,
+        status_code=200,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 # ── Auth router (mounted at app root by app.py overlay) ──────────────────────
@@ -446,9 +513,14 @@ async def github_callback(
 
     sep = "&" if "?" in redirect else "?"
     logger.info("OAuth ok: login=%s id=%s refresh=%s", login, numeric_id, bool(refresh_part))
-    return RedirectResponse(
-        f"{redirect}{sep}token={token}{refresh_part}", status_code=302
-    )
+    # 2026-05-28 fix: render the success interstitial (200 HTML + <meta refresh>
+    # + JS deeplink fire) instead of 302ing directly to ``oh://…``. The 302
+    # path can leave Chrome on Android parked on the consumed callback URL,
+    # which the user then accidentally re-requests on back-navigation and
+    # sees the "Sign-in couldn't complete" page. See _render_oauth_success
+    # docstring for the full reasoning.
+    deeplink_url = f"{redirect}{sep}token={token}{refresh_part}"
+    return _render_oauth_success(deeplink_url)
 
 
 @auth_router.post("/auth/github/restart")

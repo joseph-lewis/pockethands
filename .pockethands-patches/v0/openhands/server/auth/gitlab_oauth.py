@@ -1183,6 +1183,13 @@ async def gitlab_login_callback(
         candidate_user_id,
         canonical_user_id,
     )
-    return RedirectResponse(
-        url=_append_query(redirect, {'token': token}), status_code=302
-    )
+    # 2026-05-28 fix: render the success interstitial (200 HTML + <meta refresh>
+    # + JS deeplink fire) instead of 302ing directly to ``oh://…`` — same fix
+    # we applied to the GitHub callback, for the same reason. See
+    # ``github_oauth_user_auth._render_oauth_success`` for the full rationale.
+    # The helper lives in github_oauth_user_auth.py because that's where the
+    # shared ``Jinja2Templates`` instance lives; both callbacks render from
+    # the same ``templates/`` directory so the success page is byte-identical
+    # regardless of which provider you signed in with.
+    deeplink_url = _append_query(redirect, {'token': token})
+    return github_oauth_user_auth._render_oauth_success(deeplink_url)
