@@ -2,10 +2,27 @@ name: sentinel
 image: built-locally
 build_from: pockethands/mcp-catalog/builds/sentinel
 port: 7777
-description: Sentinel Core — second-opinion code review (DIFFERENT model from agent's)
+description: Sentinel — second-opinion code review (DIFFERENT model from agent's). Per-user stdio→HTTP shim that bridges to the shared multi-tenant Sentinel core.
 env_passthrough:
+  # Legacy bearer — kept for back-compat against mode-0 cores. Mode-1 cores
+  # prefer SENTINEL_JWT (minted per-user by the OpenHands server).
   - SENTINEL_API_TOKEN
+  # Per-user JWT issued by the OpenHands server. Mode-1 cores verify this
+  # with their `SENTINEL_JWT_PUBLIC_KEY` and use the `sub` claim as the
+  # tenant `user_id`. This is what makes per-user isolation enforceable
+  # inside the shared core. See pockethands/sentinel-core/compose.yml.
+  - SENTINEL_JWT
+  # URL the per-user shim talks to. In production this points at the shared
+  # mode-1 core on the `oh-mcp` docker network:
+  #   SENTINEL_CORE_URL=http://oh-mcp-sentinel-core:7777
+  # For an emergency fallback the operator can set it to a per-user core
+  # bundled inside the shim image, but the default deploy is the shared one.
+  - SENTINEL_CORE_URL
 volumes:
+  # Per-user data dir — used as scratch for the shim only (the shim is
+  # stateless; the canonical DB lives in the shared core). Kept as a named
+  # volume so future shim-local caches (e.g. tool-schema cache) have a place
+  # to land without leaking into the shared core's filesystem.
   - data:/data
 healthcheck:
   test: ["CMD", "curl", "-f", "http://localhost:7777/health"]
