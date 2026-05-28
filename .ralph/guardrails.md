@@ -59,3 +59,9 @@ deliverable, this rule is dormant and harmless — leave it in place.
   3. `/data` named volume is root-owned → uid-65534 container → `SQLITE_CANTOPEN` crash-loop. Fix: `docker run --rm -u 0:0 --entrypoint sh -v oh-mcp-sentinel-core-data:/data <local-image> -c "chown -R 65534:65534 /data"`.
   4. `SENTINEL_SECRET_KEY` must base64-decode to 32 bytes. PRD §5 `openssl rand -hex 32` (64 hex chars) decodes to 48 → boot error. Fix: `openssl rand -base64 32`. **Future: if T-DV-P3C/P7 ever re-derive this key, use base64 not hex.** RSA JWT keys are separate.
 - **Rule going forward:** chown the volume + use a base64 SECRET_KEY + DOCKER_CONFIG={} + context `.` BEFORE expecting the core to be healthy.
+
+### [2026-05-28 23:46] sentinel-core logs DON'T emit `Mode: 1` / `JWT public key loaded` (T-DV-P3E)
+- **Trigger:** T-DV-P3E acceptance wants those literal strings in `docker logs oh-mcp-sentinel-core`.
+- **Failure:** grep for `mode|jwt|public key|multi-tenant` in full logs = EMPTY. This build (v0.0.1, Fastify/pino JSON) only logs "Server listening" + per-request 200s. The strings were a PRD-author assumption about a log format this version doesn't use.
+- **Root cause:** acceptance written against an expected log line that the actual sentinel-core never prints.
+- **Rule going forward:** Verify mode-1 + pubkey via CONTAINER ENV not logs: `docker exec oh-mcp-sentinel-core env | grep -E 'SENTINEL_MULTI_TENANT_MODE|SENTINEL_JWT_PUBLIC_KEY|SENTINEL_JWT_AUDIENCE'` (expect MODE=1, PUBLIC_KEY=PEM, AUDIENCE=sentinel). Don't grep logs for `Mode: 1`/`JWT public key loaded` in P7-series tasks — they don't exist. Real end-to-end JWT verify is T-DV-P7D (mint JWT → /v1/me/whoami).
