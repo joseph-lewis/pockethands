@@ -5,7 +5,14 @@
       "id": "q-1779880928-POCKETHANDS_AUTH_LOGIN_WITH_EITHER",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_AUTH_LOGIN_WITH_EITHER.md",
       "added_at": "2026-05-27T11:22:08Z",
-      "status": "active",
+      "status": "completed",
+      "init_args": []
+    },
+    {
+      "id": "q-1779971500-POCKETHANDS_WSL_DEPLOY_2026-05-28",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_WSL_DEPLOY_2026-05-28.md",
+      "added_at": "2026-05-28T12:31:40Z",
+      "status": "pending",
       "init_args": []
     }
   ]
