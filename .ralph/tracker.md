@@ -27,7 +27,7 @@
 - [x] **T-DV-P6A** — Dark-flag smoke: both `/auth/github/login` and `/auth/gitlab/login` return HTTP/2 302 with provider-specific `location:` headers. (Phase 6, see PRD §8)
 - [x] **T-DV-P6B** — Dark-flag smoke: `/api/v1/admin/mcp-catalog` returns 401 without JWT (route exists, gating works). (Phase 6)
 - [x] **T-DV-P6C** — Dark-flag smoke: `/api/v1/admin/sentinel-sync/status` returns 401 without JWT (route exists). (Phase 6)
-- [ ] **T-DV-P6D** — Dark-flag smoke: after 60s idle, `journalctl --user -u openhands-app --since "5 minutes ago"` shows no new tracebacks/errors. (Phase 6)
+- [x] **T-DV-P6D** — Dark-flag smoke: after 60s idle, `journalctl --user -u openhands-app --since "5 minutes ago"` shows no new tracebacks/errors. (Phase 6)
 - [ ] **T-DV-P7A** — Flip `OH_PER_USER_RECONCILER_ENABLED=1`; restart; journal shows `Per-user reconciler: ENABLED (60s tick)`. (Phase 7, see PRD §9)
 - [ ] **T-DV-P7B** — Wait 90s; verify ≥2 `Reconciler tick` log lines, no errors. (Phase 7)
 - [ ] **T-DV-P7C** — Flip `KPOCKETHANDS_SENTINEL_SYNC_ENABLED=1`; restart; journal shows `Sentinel sync: ENABLED` + `Sentinel JWT signer loaded (RS256)` + correct base URL. (Phase 7)
