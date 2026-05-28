@@ -25,7 +25,7 @@
 - [x] **T-DV-P5A** — `systemctl --user restart openhands-app`; wait 15s; verify `is-active=active`, `docker ps` shows v22, journal shows `Uvicorn running` + no Python tracebacks. (Phase 5, see PRD §7)
 - [x] **T-DV-P5C** — `curl https://oh.jeltechsolutions.com/api/v1/web-client/config` returns 200 JSON listing both `github` AND `gitlab` providers. (Phase 5; T-DV-P5B is the rollback path, only used on failure.)
 - [x] **T-DV-P6A** — Dark-flag smoke: both `/auth/github/login` and `/auth/gitlab/login` return HTTP/2 302 with provider-specific `location:` headers. (Phase 6, see PRD §8)
-- [ ] **T-DV-P6B** — Dark-flag smoke: `/api/v1/admin/mcp-catalog` returns 401 without JWT (route exists, gating works). (Phase 6)
+- [x] **T-DV-P6B** — Dark-flag smoke: `/api/v1/admin/mcp-catalog` returns 401 without JWT (route exists, gating works). (Phase 6)
 - [ ] **T-DV-P6C** — Dark-flag smoke: `/api/v1/admin/sentinel-sync/status` returns 401 without JWT (route exists). (Phase 6)
 - [ ] **T-DV-P6D** — Dark-flag smoke: after 60s idle, `journalctl --user -u openhands-app --since "5 minutes ago"` shows no new tracebacks/errors. (Phase 6)
 - [ ] **T-DV-P7A** — Flip `OH_PER_USER_RECONCILER_ENABLED=1`; restart; journal shows `Per-user reconciler: ENABLED (60s tick)`. (Phase 7, see PRD §9)
