@@ -3,11 +3,14 @@
 // Renders the two well-known providers (GitHub + GitLab) SYMMETRICALLY:
 // either one can be the user's canonical primary (the provider they
 // first signed up with — "login with either", PRD §0). The primary is
-// derived from the active account's `userId` (the JWT `sub`, e.g.
-// `github:42229769` / `gitlab:7891011`); T-LE-F7 will switch this to
-// the `/api/v1/auth/whoami` `primary_provider` field. The remaining
-// well-known provider is the "secondary": linked iff the server's
-// linked-providers listing carries a token block for it.
+// read from `/api/v1/auth/whoami`'s `primary_provider` field (T-LE-F7 /
+// AC-F7) so the screen no longer parses the JWT client-side; while
+// whoami is loading or after a transient failure it falls back to the
+// active account's `userId` prefix (the JWT `sub`, e.g.
+// `github:42229769` / `gitlab:7891011`), which resolves to the same
+// canonical value. The remaining well-known provider is the
+// "secondary": linked iff the server's linked-providers listing carries
+// a token block for it.
 //
 // Layout (PRD §5.4 / AC-F4):
 //
@@ -37,6 +40,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app.dart' show kSignInRoute;
 import '../../../core/auth/auth_controller.dart';
+import '../../../services/auth/whoami_service.dart';
 import 'gitlab_link_service.dart';
 import 'linked_provider.dart';
 import 'linked_providers_controller.dart';
@@ -57,12 +61,16 @@ class LinkedProvidersScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final asyncProviders = ref.watch(linkedProvidersControllerProvider);
     final unsupported = ref.watch(gitlabLinkingUnsupportedProvider);
-    // Primary provider = the prefix of the active account's canonical
-    // user id (the JWT `sub`). Falls back to `github` when the account
-    // is still loading / absent so the screen never renders without a
-    // primary (backward-compatible with the GitHub-only history).
+    // Primary provider comes from `/api/v1/auth/whoami` (AC-F7) so the
+    // screen no longer parses the JWT client-side. While whoami is still
+    // loading or after a transient failure, fall back to the active
+    // account's canonical user id prefix (the JWT `sub`) — the canonical
+    // id never changes, so the fallback resolves to the same value and
+    // the screen never renders without a primary.
+    final whoami = ref.watch(whoamiProvider).valueOrNull;
     final account = ref.watch(authControllerProvider).valueOrNull;
-    final primaryKind = _primaryKindFromUserId(account?.userId);
+    final primaryKind =
+        whoami?.primaryProvider ?? _primaryKindFromUserId(account?.userId);
 
     return Scaffold(
       appBar: AppBar(

@@ -30,6 +30,7 @@ import 'package:pockethands/features/settings/linked_providers/linked_providers_
 import 'package:pockethands/features/settings/linked_providers/linked_providers_screen.dart';
 import 'package:pockethands/features/settings/linked_providers/linked_providers_service.dart';
 import 'package:pockethands/features/settings/linked_providers/widgets/merge_dialog.dart';
+import 'package:pockethands/services/auth/whoami_service.dart';
 
 /// Resolves `build()` to a fixed list immediately — no `serverConfigProvider`
 /// read, no `linkedProvidersServiceProvider` call, no network. Keeps the
@@ -122,6 +123,30 @@ const _gitlabAccount = Account(
 const _githubRow = LinkedProvider(kind: 'github', username: 'octocat');
 const _gitlabRow = LinkedProvider(kind: 'gitlab', username: 'jlewis-gl');
 
+/// Overrides [whoamiProvider] so widget tests never hit the network.
+///
+/// With no argument it errors, which drives the screen onto its JWT-`sub`
+/// fallback for the primary marker — the behaviour every harness below was
+/// originally written against (the account's `userId` prefix decides the
+/// primary). Pass a [WhoamiState] to exercise the whoami-drives-primary
+/// path (T-LE-F7 / AC-F7).
+Override _whoamiOverride([WhoamiState? state]) {
+  return whoamiProvider.overrideWith(
+    (ref) async =>
+        state ??
+        (throw const WhoamiException(reason: WhoamiException.reasonNetwork)),
+  );
+}
+
+/// Builds a [WhoamiState] whose [WhoamiState.primaryProvider] is
+/// [primaryProvider] — the only field the Linked-Providers screen reads.
+WhoamiState _whoami(String primaryProvider) => WhoamiState(
+      canonicalUserId: '$primaryProvider:999',
+      primaryProvider: primaryProvider,
+      authProvider: primaryProvider,
+      authProviderId: '$primaryProvider:999',
+    );
+
 void main() {
   group('LinkedProvidersScreen back navigation (T-NV-M3)', () {
     Widget harness() => ProviderScope(
@@ -130,6 +155,7 @@ void main() {
                 .overrideWith(_FakeLinkedProvidersController.new),
             authControllerProvider
                 .overrideWith(() => _StubAuthController(_githubAccount)),
+            _whoamiOverride(),
           ],
           child: MaterialApp(
             home: Builder(
@@ -158,6 +184,7 @@ void main() {
                 .overrideWith(_FakeLinkedProvidersController.new),
             authControllerProvider
                 .overrideWith(() => _StubAuthController(_githubAccount)),
+            _whoamiOverride(),
           ],
           child: const MaterialApp(home: LinkedProvidersScreen()),
         ),
@@ -227,6 +254,7 @@ void main() {
             authCtrl = _RecordingAuthController();
             return authCtrl;
           }),
+          _whoamiOverride(),
         ],
         child: MaterialApp.router(routerConfig: router),
       );
@@ -291,6 +319,10 @@ void main() {
               .overrideWith(() => _FixedListController(providers)),
           authControllerProvider
               .overrideWith(() => _StubAuthController(account)),
+          // Drive the primary off the JWT-`sub` fallback so these
+          // symmetric-row cases stay anchored to the account's `userId`
+          // prefix; the whoami-drives-primary path has its own group.
+          _whoamiOverride(),
         ],
         child: const MaterialApp(home: LinkedProvidersScreen()),
       );
@@ -448,6 +480,7 @@ void main() {
                 .overrideWith(_ConflictLinkController.new),
             authControllerProvider
                 .overrideWith(() => _StubAuthController(_githubAccount)),
+            _whoamiOverride(),
           ],
           child: const MaterialApp(home: LinkedProvidersScreen()),
         ),
@@ -464,6 +497,89 @@ void main() {
       expect(find.byKey(MergeDialog.migrateKey), findsOneWidget);
       expect(find.byKey(MergeDialog.cancelKey), findsOneWidget);
       expect(find.textContaining('3 chats'), findsOneWidget);
+    });
+  });
+
+  group('LinkedProvidersScreen primary from whoami (T-LE-F7; AC-F7)', () {
+    // Renders the screen with a fixed providers list, a fixed account
+    // (its userId prefix is the JWT-sub fallback), and a whoami override.
+    // Pass `whoami: null` to simulate a whoami failure (→ JWT fallback).
+    Widget harness({
+      required Account account,
+      WhoamiState? whoami,
+      required List<LinkedProvider> providers,
+    }) {
+      return ProviderScope(
+        overrides: [
+          linkedProvidersControllerProvider
+              .overrideWith(() => _FixedListController(providers)),
+          authControllerProvider
+              .overrideWith(() => _StubAuthController(account)),
+          _whoamiOverride(whoami),
+        ],
+        child: const MaterialApp(home: LinkedProvidersScreen()),
+      );
+    }
+
+    testWidgets(
+        "whoami's primary_provider wins over the JWT sub prefix",
+        (tester) async {
+      // The signed-in account's userId is github:111, but whoami reports
+      // the canonical primary is GitLab (the user first signed up via
+      // GitLab and is in this session via GitHub). The screen must mark
+      // GitLab Primary — proving it reads whoami, not the JWT `sub`.
+      await tester.pumpWidget(
+        harness(
+          account: _githubAccount,
+          whoami: _whoami('gitlab'),
+          providers: const [_githubRow, _gitlabRow],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'jlewis-gl'),
+          matching: find.text('Primary account'),
+        ),
+        findsOneWidget,
+        reason: 'whoami primary_provider=gitlab must mark the GitLab row '
+            'Primary even though the JWT sub prefix is github',
+      );
+      // The JWT-sub provider (GitHub / octocat) is the linked secondary,
+      // not the primary.
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'octocat'),
+          matching: find.text('Primary account'),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets(
+        'a whoami failure falls back to the JWT sub prefix for the primary',
+        (tester) async {
+      // whoami errors → the screen degrades to the account userId prefix.
+      // The account is gitlab:222, so GitLab must still be marked Primary.
+      await tester.pumpWidget(
+        harness(
+          account: _gitlabAccount,
+          whoami: null,
+          providers: const [_githubRow, _gitlabRow],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'jlewis-gl'),
+          matching: find.text('Primary account'),
+        ),
+        findsOneWidget,
+        reason: 'on a whoami failure the JWT sub prefix (gitlab) drives the '
+            'primary marker',
+      );
     });
   });
 }
