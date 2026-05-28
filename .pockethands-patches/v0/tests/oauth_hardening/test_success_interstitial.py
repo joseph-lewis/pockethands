@@ -33,6 +33,7 @@ which inspects the call site.
 """
 from __future__ import annotations
 
+import html
 import importlib
 import re
 import time
@@ -264,12 +265,15 @@ def test_callback_happy_path_deeplink_carries_token_and_refresh(
     )
 
     # Extract the deeplink from the meta-refresh; it's the source of truth.
+    # The attribute is HTML-attr-escaped (so ``&`` becomes ``&amp;``) — that's
+    # correct: browsers decode HTML entities before navigating to the URL.
+    # We HTML-decode before parsing.
     match = re.search(
         r'<meta\s+http-equiv="refresh"\s+content="0;url=([^"]+)"',
         resp.text,
     )
     assert match, f'meta-refresh missing in response body:\n{resp.text[:500]}'
-    deeplink = match.group(1)
+    deeplink = html.unescape(match.group(1))
 
     parsed = urlparse(deeplink)
     assert parsed.scheme == 'oh'
