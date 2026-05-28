@@ -45,6 +45,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/auth/auth_controller.dart';
+import '../../../core/auth/logout_service.dart';
 import '../../active_runs/active_runs_screen.dart';
 import '../agent_config_sync/agent_config_sync_screen.dart';
 import '../knowledge_health/knowledge_health_screen.dart';
@@ -84,6 +86,12 @@ const List<_Section> _kSections = [
         subtitle: 'GitHub + GitLab account linking',
         routeName: LinkedProvidersScreen.routeName,
       ),
+      // Sign out of the active account. Revokes the session server-side
+      // (best-effort) + clears local secure storage, then flips the
+      // in-memory auth state to null so the GoRouter redirect bounces the
+      // user back to /onboarding. Lets the user log out without
+      // uninstalling. See [_LogoutRow].
+      _LogoutRow(),
     ],
   ),
   _Section(
@@ -386,6 +394,86 @@ class _AdminCatalogRow extends ConsumerWidget {
               : const SizedBox.shrink(),
           orElse: () => const SizedBox.shrink(),
         );
+  }
+}
+
+/// "Log out" destination — signs the active account out so the user can
+/// switch accounts or leave without uninstalling the app.
+///
+/// Tapping shows a confirmation dialog, then:
+///   1. [LogoutService.logout] — best-effort `POST /api/v1/auth/logout`
+///      (revokes server-side refresh tokens) followed by an unconditional
+///      clear of the active account's secure-storage row.
+///   2. [AuthController.markSignedOut] — flips the in-memory auth state to
+///      `null`. The GoRouter `refreshListenable` in `app.dart` listens to
+///      [authControllerProvider], so the redirect re-runs and bounces the
+///      user to `/onboarding` automatically (no manual navigation here).
+///
+/// It is a [ConsumerWidget] (not a plain [_SettingsRow]) because it needs to
+/// read providers and run an async action, mirroring [_AdminCatalogRow]'s
+/// pattern of living inline in the `const` [_kSections] list.
+class _LogoutRow extends ConsumerWidget {
+  const _LogoutRow();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    return ListTile(
+      leading: Icon(Icons.logout, color: theme.colorScheme.error),
+      title: Text(
+        'Log out',
+        style: TextStyle(color: theme.colorScheme.error),
+      ),
+      subtitle: const Text('Sign out of this account on this device'),
+      onTap: () => _confirmAndLogout(context, ref),
+    );
+  }
+
+  Future<void> _confirmAndLogout(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Log out?'),
+        content: const Text(
+          'You will be signed out on this device and returned to the '
+          'sign-in screen. Your account and data on the server are not '
+          'deleted — you can sign back in any time.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Log out'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+    if (!context.mounted) return;
+
+    // Capture the messenger before the await — the widget tree is torn down
+    // by the post-logout redirect, so reading ScaffoldMessenger.of(context)
+    // afterwards would throw.
+    final messenger = ScaffoldMessenger.of(context);
+
+    try {
+      await ref.read(logoutServiceProvider).logout();
+      // Flip in-memory state → null → _AuthRouterListenable fires →
+      // GoRouter redirect sends the user to /onboarding. No explicit
+      // navigation needed here.
+      ref.read(authControllerProvider.notifier).markSignedOut();
+    } catch (e) {
+      // logout() already clears local storage even if the server call fails,
+      // so a thrown error here is unusual (e.g. secure-storage failure). Tell
+      // the user and leave them signed in rather than half-logged-out.
+      messenger.showSnackBar(
+        SnackBar(content: Text('Log out failed: $e')),
+      );
+    }
   }
 }
 
