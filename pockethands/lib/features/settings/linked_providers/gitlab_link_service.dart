@@ -67,6 +67,18 @@ sealed class LinkResult {
   /// passed through unchanged so the UI can surface them.
   const factory LinkResult.failed(String reason) = LinkResultFailed;
 
+  /// The GitLab id being linked ALREADY owns its own PocketHands
+  /// account (an "orphan" from a prior independent sign-up — PRD §0
+  /// Scenario C). The server wrote NOTHING and 302'd back with
+  /// `?link=conflict&conflict_id=<provider:id>&orphan_chats=<n>`. The
+  /// UI shows the merge dialog (AC-F5, T-LE-F6) which resolves the
+  /// conflict via `POST /merge`. [conflictId] is the orphan's
+  /// `<provider>:<numeric-id>` identity (sent verbatim as the merge
+  /// body's `orphan_provider_id`); [orphanChats] is the orphan's chat
+  /// count for the explanatory copy (null when the server omitted it).
+  const factory LinkResult.conflict(String conflictId, int? orphanChats) =
+      LinkResultConflict;
+
   // ─── Reason code constants (machine-readable strings) ───────────
   //
   // These mirror the server's emissions in PRD §2.2 / §1.5. Kept as
@@ -155,6 +167,35 @@ final class LinkResultFailed extends LinkResult {
   String toString() => 'LinkResult.failed(reason: $reason)';
 }
 
+@immutable
+final class LinkResultConflict extends LinkResult {
+  const LinkResultConflict(this.conflictId, this.orphanChats);
+
+  /// The orphan account's `<provider>:<numeric-id>` identity (e.g.
+  /// `gitlab:7891011`), parsed from the callback's `conflict_id`. Sent
+  /// verbatim as the merge body's `orphan_provider_id`.
+  final String conflictId;
+
+  /// Number of chats in the orphan account (callback `orphan_chats`),
+  /// or null when the server omitted / garbled it. Used only for the
+  /// merge dialog's explanatory copy.
+  final int? orphanChats;
+
+  @override
+  bool operator ==(Object other) {
+    return other is LinkResultConflict &&
+        other.conflictId == conflictId &&
+        other.orphanChats == orphanChats;
+  }
+
+  @override
+  int get hashCode => Object.hash(LinkResultConflict, conflictId, orphanChats);
+
+  @override
+  String toString() =>
+      'LinkResult.conflict(conflictId: $conflictId, orphanChats: $orphanChats)';
+}
+
 /// Wraps the GitLab account-link OAuth handoff. Mirrors the structure
 /// of [GitHubOAuthService] (see `core/auth/github_oauth_service.dart`)
 /// but targets the new server endpoint `/auth/gitlab/link/start` and
@@ -238,6 +279,21 @@ class GitlabLinkService {
       // empty string rather than failing.
       final username = uri.queryParameters['username'] ?? '';
       return LinkResult.ok(username);
+    }
+    if (link == 'conflict') {
+      // PRD §0 Scenario C / §1.2 row 6: the GitLab id already owns its
+      // own PocketHands account. `conflict_id` is the orphan's
+      // `<provider>:<numeric-id>` identity (passed verbatim into the
+      // merge body); `orphan_chats` is an optional chat count for the
+      // dialog copy. Without a `conflict_id` we can't drive the merge,
+      // so surface it as malformed rather than swallowing the signal.
+      final conflictId = uri.queryParameters['conflict_id'];
+      if (conflictId == null || conflictId.isEmpty) {
+        return const LinkResult.failed(LinkResult.reasonMalformedCallback);
+      }
+      final orphanChats =
+          int.tryParse(uri.queryParameters['orphan_chats'] ?? '');
+      return LinkResult.conflict(conflictId, orphanChats);
     }
     if (link == 'failed') {
       final reason = uri.queryParameters['reason'];

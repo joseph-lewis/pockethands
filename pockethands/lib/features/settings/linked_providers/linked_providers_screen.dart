@@ -41,6 +41,7 @@ import 'gitlab_link_service.dart';
 import 'linked_provider.dart';
 import 'linked_providers_controller.dart';
 import 'linked_providers_service.dart';
+import 'widgets/merge_dialog.dart';
 
 class LinkedProvidersScreen extends ConsumerWidget {
   const LinkedProvidersScreen({super.key});
@@ -329,6 +330,17 @@ class _ProviderRow extends ConsumerWidget {
                   : 'GitLab linked as $username.',
             ),
           ),
+        );
+      case LinkResultConflict(:final conflictId, :final orphanChats):
+        // The GitLab id already owns its own PocketHands account (PRD §0
+        // Scenario C). No alias row was written server-side; the merge
+        // dialog (AC-F5) offers Keep current / Migrate / Cancel and drives
+        // `/merge`, refreshing the list on success — so nothing extra is
+        // needed here beyond surfacing it.
+        await MergeDialog.show(
+          context,
+          orphanProviderId: conflictId,
+          orphanChats: orphanChats,
         );
       case LinkResultFailed(:final reason):
         messenger?.showSnackBar(

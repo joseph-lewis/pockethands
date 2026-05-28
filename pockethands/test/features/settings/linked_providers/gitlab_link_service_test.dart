@@ -167,6 +167,33 @@ void main() {
         LinkResult.reasonMalformedCallback,
       );
     });
+
+    test('conflict callback parses conflict_id + orphan_chats (T-LE-F6)', () {
+      const url = 'oh://auth/linked?provider=gitlab&link=conflict'
+          '&conflict_id=gitlab:7891011&orphan_chats=3';
+      final result = GitlabLinkService.parseCallback(url);
+      expect(result, isA<LinkResultConflict>());
+      final conflict = result as LinkResultConflict;
+      expect(conflict.conflictId, 'gitlab:7891011');
+      expect(conflict.orphanChats, 3);
+    });
+
+    test('conflict callback with missing orphan_chats → null chat count', () {
+      const url = 'oh://auth/linked?provider=gitlab&link=conflict'
+          '&conflict_id=gitlab:7891011';
+      final result = GitlabLinkService.parseCallback(url);
+      expect(result, isA<LinkResultConflict>());
+      expect((result as LinkResultConflict).orphanChats, isNull);
+    });
+
+    test('conflict callback without conflict_id → malformed_callback', () {
+      const url = 'oh://auth/linked?provider=gitlab&link=conflict';
+      final result = GitlabLinkService.parseCallback(url);
+      expect(
+        (result as LinkResultFailed).reason,
+        LinkResult.reasonMalformedCallback,
+      );
+    });
   });
 
   group('GitlabLinkService.buildLinkStartUrl (T-GL-F12 URL builder)', () {

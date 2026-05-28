@@ -24,10 +24,12 @@ import 'package:go_router/go_router.dart';
 import 'package:pockethands/app.dart' show kSignInRoute;
 import 'package:pockethands/core/auth/account.dart';
 import 'package:pockethands/core/auth/auth_controller.dart';
+import 'package:pockethands/features/settings/linked_providers/gitlab_link_service.dart';
 import 'package:pockethands/features/settings/linked_providers/linked_provider.dart';
 import 'package:pockethands/features/settings/linked_providers/linked_providers_controller.dart';
 import 'package:pockethands/features/settings/linked_providers/linked_providers_screen.dart';
 import 'package:pockethands/features/settings/linked_providers/linked_providers_service.dart';
+import 'package:pockethands/features/settings/linked_providers/widgets/merge_dialog.dart';
 
 /// Resolves `build()` to a fixed list immediately — no `serverConfigProvider`
 /// read, no `linkedProvidersServiceProvider` call, no network. Keeps the
@@ -91,6 +93,20 @@ class _FixedListController extends LinkedProvidersController {
 
   @override
   Future<List<LinkedProvider>> build() async => _list;
+}
+
+/// Drives the orphan-conflict link path (T-LE-F6): `build()` resolves to
+/// a GitHub-only list (so the GitLab "Link GitLab" affordance renders) and
+/// `linkGitlab()` returns a [LinkResultConflict] directly — no
+/// `flutter_web_auth_2`, no network — so the screen shows the merge dialog.
+class _ConflictLinkController extends LinkedProvidersController {
+  @override
+  Future<List<LinkedProvider>> build() async =>
+      const <LinkedProvider>[_githubRow];
+
+  @override
+  Future<LinkResult> linkGitlab() async =>
+      const LinkResult.conflict('gitlab:7891011', 3);
 }
 
 const _githubAccount = Account(
@@ -418,6 +434,36 @@ void main() {
       expect(unlink, findsOneWidget);
       expect(tester.widget<TextButton>(unlink).onPressed, isNull);
       expect(primaryUnlinkTooltip('GitLab'), findsOneWidget);
+    });
+  });
+
+  group('LinkedProvidersScreen orphan-conflict → merge dialog (T-LE-F6)', () {
+    testWidgets(
+        'a LinkResultConflict from linkGitlab() shows the merge dialog',
+        (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            linkedProvidersControllerProvider
+                .overrideWith(_ConflictLinkController.new),
+            authControllerProvider
+                .overrideWith(() => _StubAuthController(_githubAccount)),
+          ],
+          child: const MaterialApp(home: LinkedProvidersScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // GitHub-primary, GitLab not linked → the "Link GitLab" affordance.
+      await tester.tap(find.widgetWithText(FilledButton, 'Link GitLab'));
+      await tester.pumpAndSettle();
+
+      // The merge dialog (AC-F5) is shown with all three choices, and the
+      // orphan-chat count from the conflict result surfaces in the copy.
+      expect(find.byKey(MergeDialog.keepCurrentKey), findsOneWidget);
+      expect(find.byKey(MergeDialog.migrateKey), findsOneWidget);
+      expect(find.byKey(MergeDialog.cancelKey), findsOneWidget);
+      expect(find.textContaining('3 chats'), findsOneWidget);
     });
   });
 }
