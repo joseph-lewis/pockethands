@@ -38,7 +38,7 @@
 - [x] T-LE-S28. Add `test_delete_github_primary_only_refuses.py` + `test_delete_github_secondary_succeeds.py`. ONE commit.
 - [x] T-LE-S29. Implement `GET /api/v1/auth/whoami` returning canonical, primary_provider, auth_provider (this session), linked_providers list. Re-uses linked_providers.py's existing list machinery. ONE commit.
 - [x] T-LE-S30. Add `test_whoami.py` covering: GitHub-primary user with linked GitLab, GitLab-primary user with linked GitHub, primary-only user (no linked secondary). ONE commit.
-- [ ] T-LE-F1. Modify `welcome_step.dart` + `github_signin_step.dart` (or rename to `provider_signin_step.dart`) to render BOTH provider buttons. Read `available_providers` from `/api/v1/web-client/config`. Hide buttons for unconfigured providers. ONE commit.
+- [x] T-LE-F1. Modify `welcome_step.dart` + `github_signin_step.dart` (or rename to `provider_signin_step.dart`) to render BOTH provider buttons. Read `available_providers` from `/api/v1/web-client/config`. Hide buttons for unconfigured providers. ONE commit.
 - [ ] T-LE-F2. Add `onboarding_controller.signInWithGitLab()` mirroring `signInWithGitHub()`. Same `flutter_web_auth_2` invocation, different URL. ONE commit.
 - [ ] T-LE-F3. Update onboarding subtitle + hint copy per §5.4. Widget test asserts both buttons + hint paragraph present. ONE commit.
 - [ ] T-LE-F4. Modify `linked_providers_screen.dart` to render BOTH providers symmetrically. Primary marker. Unlink-disabled-with-tooltip when primary AND no other linked. Widget test for each case. ONE commit.
