@@ -74,3 +74,13 @@
 - Files changed: .ralph/tracker.md, .ralph/journal.md, .ralph/iterations/iter-006/*.log (deliverable is remote — in-container test on WSL; no local code diff)
 - Commit: (this iter)
 - Notes: PRD §4 literal cmd FAILED — production v22 image ships NO pytest in its venv ("No module named pytest"; entrypoint prelude "Starting OpenHands... Running OpenHands as root" passed args through fine). Probed container: py3.13.7, pip+PyPI reachable, fastapi/httpx/anyio/starlette present, baked `openhands.server.auth` imports OK from /app. Adapted (reversible — throwaway `--rm` container, deployed image UNCHANGED): `--entrypoint bash -w /app` then `pip install -q pytest` (+PyJWT if missing) and run with `PYTHONPATH=/app` so `import openhands` resolves to the BAKED v22 code (conftest `_V0_ROOT=parents[2]`→`/` under the `/tests` mount has no openhands). RESULT: **95 passed, 1 warning in 3.69s, exit 0** (warning = harmless read-only-fs pytest_cache write, mount is :ro). Acceptance MET (passed>0 + exit 0). LESSON for any future in-container pytest task (none remain in tracker, but note it): the runtime image has deps but not pytest — install pytest into the throwaway container + set PYTHONPATH=/app.
+
+### iter-007 @ 2026-05-28 23:15
+- Task picked: T-DV-P3A — On Mac: `./regen-src.sh` to refresh `sentinel-core-src.tgz` from `/Users/bigsms/src/Personal/Sentinal/`
+- Result: success
+- Tests: pass (configured gate trivial — echo no-op)
+- Lint: pass (configured gate trivial — echo no-op)
+- Sentinel: pass (runId ar32qd88g2xuanvjvopqm8qr, verdict=pass, 0 findings)
+- Files changed: .ralph/tracker.md, .ralph/journal.md (deliverable = regenerated tarball, .gitignored — no local code diff)
+- Commit: (this iter)
+- Notes: Pure Mac-side task, no SSH/WSL needed — ran the existing `pockethands/sentinel-core/regen-src.sh` verbatim. Sentinal monorepo HEAD = 94147cd (multi-tenant PRD, Ralph iters 1-40). Script rsync'd source (excl node_modules/dist/gui/docs/.git/secrets) → temp staging → tar. RESULT: sentinel-core-src.tgz = **579.7 KB, 300 files**, mtime refreshed 10:11→23:15 (within last minute ✓), size in 500KB-5MB range ✓ — acceptance MET. Byte size unchanged (593589 == prior) because Sentinal source hasn't moved since the 10:11 regen, but mtime + content freshly rebuilt. Tarball is `git check-ignore`-confirmed gitignored, so working tree stays clean and only tracker/journal are committed. No adaptation needed (unlike WSL tasks) — local script ran clean first try.
