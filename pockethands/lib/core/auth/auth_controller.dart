@@ -23,7 +23,7 @@
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../api/api_client.dart';
+import '../../services/auth/whoami_service.dart';
 import '../server/server_config.dart';
 import 'account.dart';
 import 'account_store.dart';
@@ -47,13 +47,19 @@ class AuthController extends AsyncNotifier<Account?> {
     // Rollback escape hatch — trust the stored row blindly (pre-T-FR-2).
     if (!kEnableBootstrapJwtValidation) return account;
 
-    // Ask the server whether the stored JWT is still good. The
-    // authenticated Dio attaches the active account's JWT via the
-    // AuthInterceptor; the validator sets `validateStatus: (_) => true`
-    // so a 401/403 does NOT throw — the interceptor's own onError path
-    // never fires here and the decision stays with this controller.
-    final result = await JwtBootstrapValidator.validate(
-      dio: ref.read(authenticatedDioProvider),
+    // Ask the server whether the stored JWT is still good, via the
+    // auth-gated identity endpoint `/api/v1/auth/whoami` (PRD "Login With
+    // Either" AC-F7 / T-LE-F8). `whoami` returns 401 both when the JWT is
+    // expired AND when the canonical user no longer exists on disk — the
+    // two conditions that must bounce a cold boot back to onboarding. It
+    // supersedes the FIRST_RUN config-endpoint probe ([validate]), which
+    // could 200 even for a dead JWT because that endpoint is
+    // unauthenticated-friendly. WhoamiService inspects the status itself
+    // (validateStatus: (_) => true) so a 401/403 maps to a typed
+    // `reasonUnauthorized` rather than throwing through the interceptor —
+    // the sign-out decision stays with this controller.
+    final result = await JwtBootstrapValidator.validateViaWhoami(
+      service: ref.read(whoamiServiceProvider),
       baseUrl: ref.read(serverConfigProvider).baseUrl,
     );
 

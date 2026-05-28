@@ -20,6 +20,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pockethands/core/auth/jwt_bootstrap_validator.dart';
+import 'package:pockethands/services/auth/whoami_service.dart';
 
 /// Fake adapter that runs [handler] for every request. The handler may
 /// return a [ResponseBody] (HTTP-level reply) or throw a [DioException]
@@ -150,6 +151,123 @@ void main() {
       final result = await JwtBootstrapValidator.validate(
         dio: _buildDio(adapter),
         baseUrl: 'not a url',
+      );
+
+      expect(result, JwtBootstrapResult.networkUnknown);
+      expect(adapter.lastOptions, isNull);
+    });
+  });
+
+  // T-LE-F8 / AC-F7: the boot probe now goes through `/api/v1/auth/whoami`.
+  // Same contract as [validate] — ONLY a 401/403 signs out; every other
+  // failure (5xx, network, malformed body, bad URL) is treated as a
+  // transient blip and keeps the user signed in.
+  group('JwtBootstrapValidator.validateViaWhoami', () {
+    WhoamiService svc(_StubAdapter adapter) =>
+        WhoamiService(dio: _buildDio(adapter));
+
+    test('200 (valid whoami) → valid; hits the canonical whoami path',
+        () async {
+      final adapter = _StubAdapter(
+        (opts) async =>
+            _json(<String, Object>{'canonical_user_id': 'github:42229769'}),
+      );
+
+      final result = await JwtBootstrapValidator.validateViaWhoami(
+        service: svc(adapter),
+        baseUrl: _baseUrl,
+      );
+
+      expect(result, JwtBootstrapResult.valid);
+      expect(adapter.lastOptions!.method, 'GET');
+      expect(
+        adapter.lastOptions!.uri.toString(),
+        '$_baseUrl/api/v1/auth/whoami',
+      );
+    });
+
+    test('401 → expired (JWT dead or canonical missing)', () async {
+      final adapter = _StubAdapter(
+        (opts) async =>
+            _json(<String, Object>{'detail': 'sign-in required'}, status: 401),
+      );
+
+      final result = await JwtBootstrapValidator.validateViaWhoami(
+        service: svc(adapter),
+        baseUrl: _baseUrl,
+      );
+
+      expect(result, JwtBootstrapResult.expired);
+    });
+
+    test('403 → expired', () async {
+      final adapter = _StubAdapter(
+        (opts) async => _json(<String, Object>{}, status: 403),
+      );
+
+      final result = await JwtBootstrapValidator.validateViaWhoami(
+        service: svc(adapter),
+        baseUrl: _baseUrl,
+      );
+
+      expect(result, JwtBootstrapResult.expired);
+    });
+
+    test('503 → networkUnknown (AC-5: never log out on 5xx)', () async {
+      final adapter = _StubAdapter(
+        (opts) async => _json(<String, Object>{}, status: 503),
+      );
+
+      final result = await JwtBootstrapValidator.validateViaWhoami(
+        service: svc(adapter),
+        baseUrl: _baseUrl,
+      );
+
+      expect(result, JwtBootstrapResult.networkUnknown);
+    });
+
+    test('network timeout → networkUnknown (AC-5)', () async {
+      final adapter = _StubAdapter(
+        (opts) async => throw DioException(
+          requestOptions: opts,
+          type: DioExceptionType.connectionTimeout,
+          error: 'simulated timeout',
+        ),
+      );
+
+      final result = await JwtBootstrapValidator.validateViaWhoami(
+        service: svc(adapter),
+        baseUrl: _baseUrl,
+      );
+
+      expect(result, JwtBootstrapResult.networkUnknown);
+    });
+
+    test('200 malformed body (version skew) → networkUnknown, NOT expired',
+        () async {
+      // A 2xx whose body lacks `canonical_user_id` is client/server skew,
+      // not an auth failure — it must never sign the user out.
+      final adapter = _StubAdapter(
+        (opts) async => _json(<String, Object>{'unexpected': 'shape'}),
+      );
+
+      final result = await JwtBootstrapValidator.validateViaWhoami(
+        service: svc(adapter),
+        baseUrl: _baseUrl,
+      );
+
+      expect(result, JwtBootstrapResult.networkUnknown);
+    });
+
+    test('empty base URL → networkUnknown; never reaches the wire', () async {
+      final adapter = _StubAdapter(
+        (opts) async =>
+            _json(<String, Object>{'canonical_user_id': 'github:42229769'}),
+      );
+
+      final result = await JwtBootstrapValidator.validateViaWhoami(
+        service: svc(adapter),
+        baseUrl: '',
       );
 
       expect(result, JwtBootstrapResult.networkUnknown);

@@ -24,6 +24,7 @@
 
 import 'package:dio/dio.dart';
 
+import '../../services/auth/whoami_service.dart';
 import '../api/api_client.dart' show ApiClient;
 
 /// Outcome of a bootstrap-time JWT validation probe.
@@ -99,6 +100,40 @@ class JwtBootstrapValidator {
       return JwtBootstrapResult.networkUnknown;
     } catch (_) {
       // Defensive: any unexpected error is still "unknown", never expired.
+      return JwtBootstrapResult.networkUnknown;
+    }
+  }
+
+  /// Bootstrap-time identity probe via `GET /api/v1/auth/whoami` (PRD
+  /// "Login With Either" AC-F7 / T-LE-F8). `whoami` is the auth-gated,
+  /// identity-bearing endpoint: it returns 401 both when the JWT is
+  /// expired AND when the canonical user no longer exists on disk — the
+  /// two "bounce to onboarding" conditions AC-F7 names. This makes it a
+  /// strictly stronger boot probe than [validate], which hits the
+  /// unauthenticated-friendly config endpoint that can 200 even for a
+  /// dead JWT.
+  ///
+  /// The SAME race-safety contract holds (AC-5): ONLY a definitive 401/403
+  /// (`WhoamiException.reasonUnauthorized`) maps to
+  /// [JwtBootstrapResult.expired]. Every other outcome — network blip,
+  /// 5xx, a malformed body (client/server version skew), or a missing
+  /// base URL — maps to [JwtBootstrapResult.networkUnknown] so a transient
+  /// failure NEVER signs the user out.
+  static Future<JwtBootstrapResult> validateViaWhoami({
+    required WhoamiService service,
+    required String baseUrl,
+  }) async {
+    try {
+      await service.fetch(baseUrl: baseUrl);
+      return JwtBootstrapResult.valid;
+    } on WhoamiException catch (e) {
+      // Only a clean auth rejection signs out; everything else is treated
+      // as transient (do NOT sign out on 5xx / network / malformed body).
+      return e.reason == WhoamiException.reasonUnauthorized
+          ? JwtBootstrapResult.expired
+          : JwtBootstrapResult.networkUnknown;
+    } catch (_) {
+      // Defensive: any unexpected error is "unknown", never expired.
       return JwtBootstrapResult.networkUnknown;
     }
   }

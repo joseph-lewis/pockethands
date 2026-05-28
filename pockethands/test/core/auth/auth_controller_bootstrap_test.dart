@@ -1,17 +1,21 @@
 // Tests for the bootstrap JWT validation wired into [AuthController]
-// (PRD §2 T-FR-2; AC-1, AC-5).
+// (PRD §2 T-FR-2; AC-1, AC-5 + "Login With Either" AC-F7 / T-LE-F8).
 //
-// Three branches, one per [JwtBootstrapResult]:
-//   - valid (200)             → active account stays signed in.
+// The boot probe now hits the auth-gated `/api/v1/auth/whoami` endpoint
+// (T-LE-F8) instead of the unauthenticated-friendly config endpoint, so
+// the "valid" branch returns a real whoami body. Three branches, one per
+// [JwtBootstrapResult]:
+//   - valid (200 whoami)      → active account stays signed in.
 //   - expired (401)           → signed out + active pointer cleared
-//                               (AC-1: bounce to /onboarding), row kept.
+//                               (AC-1/AC-F7: bounce to /onboarding), row kept.
 //   - networkUnknown (timeout)→ stays signed in (AC-5: never log out on
 //                               a transient blip).
 //
 // Strategy mirrors `jwt_bootstrap_validator_test.dart`: override the
 // `authenticatedDioProvider` with a Dio whose [HttpClientAdapter] is a
-// stub, and seed an `InMemoryAccountStore` with one active account so we
-// exercise the real `build()` → validator → store code path.
+// stub (the `whoamiServiceProvider` builds over it), and seed an
+// `InMemoryAccountStore` with one active account so we exercise the real
+// `build()` → validator → store code path.
 
 import 'dart:convert';
 
@@ -81,12 +85,15 @@ ProviderContainer _container({
 
 void main() {
   group('AuthController bootstrap JWT validation (T-FR-2)', () {
-    test('valid (200) → keeps the active account signed in', () async {
+    test('valid (200 whoami) → keeps the active account signed in', () async {
       final store = InMemoryAccountStore();
       await store.upsert(_account);
       final container = _container(
         dio: _dioReturning(
-          _StubAdapter((o) async => _json(<String, Object>{'feature_flags': <String>[]})),
+          _StubAdapter(
+            (o) async =>
+                _json(<String, Object>{'canonical_user_id': 'github:42'}),
+          ),
         ),
         store: store,
       );
