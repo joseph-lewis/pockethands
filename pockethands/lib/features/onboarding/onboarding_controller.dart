@@ -34,6 +34,7 @@ import '../../core/auth/account.dart';
 import '../../core/auth/account_store.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/github_oauth_service.dart';
+import '../../core/auth/gitlab_oauth_service.dart';
 import '../../core/server/server_config.dart'
     show kDefaultServerBaseUrl, serverConfigProvider;
 import 'onboarding_completion_store.dart';
@@ -288,6 +289,90 @@ class OnboardingController extends Notifier<OnboardingState> {
               "This server's owner hasn't added $who to the allow-list. "
               'Ask them to add it to OPENHANDS_ALLOWED_GITHUB_LOGINS and '
               'restart the server.',
+        );
+      case GitHubOAuthOutcomeKind.serverError:
+        state = state.copyWith(
+          signInStatus: SignInStatus.error,
+          signInMessage: outcome.message ?? 'Server rejected sign-in.',
+        );
+      case GitHubOAuthOutcomeKind.ioError:
+        state = state.copyWith(
+          signInStatus: SignInStatus.error,
+          signInMessage: outcome.message ?? 'Could not start OAuth flow.',
+        );
+    }
+  }
+
+  /// GitLab sign-in surface (PRD "Login With Either" §1.2 row 2 / AC-F2).
+  ///
+  /// Mirror of [signInWithGitHub]: same `flutter_web_auth_2` invocation,
+  /// only the server path differs (`/auth/gitlab/login` via
+  /// [gitlabOAuthServiceProvider]). The server's GitLab login callback
+  /// runs the alias-aware sign-in path, so the minted JWT's `sub` is the
+  /// CANONICAL user id — a returning user who originally signed up with
+  /// GitHub and later linked GitLab lands back in the SAME account. The
+  /// outcome shape is identical to the GitHub flow, so the success path
+  /// (decode JWT → upsert Account → advance the wizard) is shared
+  /// verbatim.
+  Future<void> signInWithGitLab() async {
+    state = state.copyWith(
+      signInStatus: SignInStatus.signingIn,
+      signInMessage: null,
+      signInGithubLogin: null,
+    );
+    final service = ref.read(gitlabOAuthServiceProvider);
+    final normalized = ApiClient.normalizeBaseUrl(state.baseUrl);
+    if (normalized == null) {
+      state = state.copyWith(
+        signInStatus: SignInStatus.error,
+        signInMessage: 'Server URL is invalid — go back and fix it.',
+      );
+      return;
+    }
+    final outcome = await service.signIn(serverBaseUrl: normalized);
+    switch (outcome.kind) {
+      case GitHubOAuthOutcomeKind.success:
+        final jwt = outcome.jwt;
+        final claims = jwt != null ? JwtClaims.tryDecode(jwt) : null;
+        if (jwt == null || claims == null) {
+          state = state.copyWith(
+            signInStatus: SignInStatus.error,
+            signInMessage: 'Server returned an unreadable token. Try again.',
+          );
+          return;
+        }
+        final login = claims.login ?? outcome.githubLogin;
+        final account = Account(
+          userId: claims.sub,
+          jwt: jwt,
+          refreshToken: outcome.refreshToken,
+          login: login,
+        );
+        await ref.read(accountStoreProvider).upsert(account);
+        ref.read(serverConfigProvider.notifier).setBaseUrl(normalized);
+        await ref.read(authControllerProvider.notifier).refresh();
+        state = state.copyWith(
+          currentStep: 2,
+          signInStatus: SignInStatus.success,
+          jwt: jwt,
+          signInGithubLogin: login,
+          signInMessage: null,
+        );
+      case GitHubOAuthOutcomeKind.cancelled:
+        state = state.copyWith(
+          signInStatus: SignInStatus.cancelled,
+          signInMessage: 'Sign-in cancelled. Try again when ready.',
+        );
+      case GitHubOAuthOutcomeKind.notAllowed:
+        // The GitLab login path carries no allow-list, so this branch is
+        // unreachable for GitLab today; kept for switch exhaustiveness and
+        // forward-compatibility if the server adds one.
+        final who = outcome.githubLogin ?? 'this GitLab account';
+        state = state.copyWith(
+          signInStatus: SignInStatus.notAllowed,
+          signInGithubLogin: outcome.githubLogin,
+          signInMessage:
+              "This server's owner hasn't added $who to the allow-list.",
         );
       case GitHubOAuthOutcomeKind.serverError:
         state = state.copyWith(
