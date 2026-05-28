@@ -27,6 +27,7 @@ import 'dart:io' show Platform;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LicenseEntryWithLineBreaks, LicenseRegistry;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:marionette_flutter/marionette_flutter.dart';
@@ -50,6 +51,15 @@ Future<void> main() async {
   } else {
     WidgetsFlutterBinding.ensureInitialized();
   }
+
+  // Register the OpenHands MIT notice so it shows in Flutter's built-in
+  // LicensePage (Settings → About → Open-source Licenses). The
+  // pubspec-resolved Dart packages auto-register themselves via
+  // `flutter_oss_licenses`-style discovery; we only need to add manual
+  // entries for software bundled OUTSIDE the pubspec graph — i.e. the
+  // OpenHands server overlay shipped under .pockethands-patches/v0/.
+  // See docs/THIRD_PARTY_LICENSES.md for the master attribution file.
+  _registerThirdPartyLicenses();
 
   final List<Override> firebaseOverrides = await _initializeFirebase();
 
