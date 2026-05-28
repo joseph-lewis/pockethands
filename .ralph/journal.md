@@ -55,3 +55,12 @@
 - Sentinel: pass (runId mp4urv187dlfg3sqfa0oux6q, verdict=pass, 0 findings)
 - Files changed: .ralph/tracker.md, .ralph/journal.md, .ralph/iterations/iter-004/Dockerfile.v22 (local scratch copy; canonical deliverable is remote on WSL)
 - Notes: Wrote Dockerfile.v22 verbatim from PRD §4 to WSL `/home/claude/openhands-build/current/Dockerfile.v22`. Pre-flight: SSH+WSL reachable, Dockerfile.v20/v21 present, no v22 yet. Used local-scratch-then-`cat >`-pipe pattern (wrote local copy to iter dir, piped via SSH) to dodge nested-SSH quoting hazards — direct `bash -lc "grep \"^COPY\"..."` verify failed with "unexpected EOF", so re-ran verify via heredoc-piped script (PRD §0.3 pattern). Acceptance MET: file written, `grep -c '^COPY'`=21 (≥14✓), FROM=pockethands-openhands:e3d9abf-patches-v21, 3 LABELs, 80 lines. Did NOT run docker build (that's next task T-DV-P2B) — COPY source-path validity is verified at build time, not here.
+
+### iter-005 @ 2026-05-28 23:06
+- Task picked: T-DV-P2B — `docker build -f Dockerfile.v22 -t pockethands-openhands:e3d9abf-patches-v22 .` + verify image ~2.2 GB
+- Result: success
+- Tests: pass (configured gate trivial — echo no-op)
+- Lint: pass (configured gate trivial — echo no-op)
+- Sentinel: pass (runId f8xnbuaqyzmp94dzshhgpd65, verdict=pass, 0 findings)
+- Files changed: .ralph/tracker.md, .ralph/journal.md, .ralph/iterations/iter-005/build.log (deliverable is remote — Docker image on WSL; no local code diff)
+- Notes: Pre-flight on WSL: Dockerfile.v22 present (21 COPY), patches/v0=236 .py files, base v21 PRESENT, v22 NOT_YET. Ran PRD §4 build cmd via run_in_background (harness auto-backgrounds >30s) + heredoc-piped-script SSH pattern. Build = thin layer (COPY + find-rm only, no apt/pip) → all 29 steps DONE in ~8s wall, exit 0. Image `pockethands-openhands:e3d9abf-patches-v22` = **2.14GB** (PRD ~2.2GB ✓), no `COPY failed`, no ImportError. Acceptance MET. NOTE for next iters: nested `bash -lc "...\"...\"..."` one-liners keep dying on "unexpected EOF" — always use the heredoc-piped-script pattern (PRD §0.3) for any WSL command with inner quotes.
