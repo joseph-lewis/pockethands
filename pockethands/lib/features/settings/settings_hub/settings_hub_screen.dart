@@ -162,6 +162,12 @@ const List<_Section> _kSections = [
     rows: [
       _AboutVersionRow(),
       _AboutDocsRow(),
+      // Open-source attribution surface (commercialization requirement —
+      // see docs/THIRD_PARTY_LICENSES.md). Tapping opens Flutter's built-in
+      // LicensePage, which walks the LicenseRegistry; the OpenHands MIT
+      // notice is registered at startup in `main()` so it appears alongside
+      // every pubspec-discovered Dart package's license.
+      _AboutLicensesRow(),
     ],
   ),
 ];
@@ -420,6 +426,45 @@ class _AboutDocsRow extends StatelessWidget {
         );
         messenger.showSnackBar(
           const SnackBar(content: Text('Docs link copied to clipboard')),
+        );
+      },
+    );
+  }
+}
+
+/// About → Open-source Licenses. Opens Flutter's built-in [LicensePage],
+/// which walks the [LicenseRegistry] and renders one section per
+/// registered package. Flutter auto-discovers every Dart package in
+/// `pubspec.lock`; PocketHands additionally registers the OpenHands MIT
+/// notice at startup in `main()` (server-side code shipped under
+/// `.pockethands-patches/v0/` is not a pubspec dependency, so it would
+/// otherwise be missing).
+///
+/// The full master attribution document lives in
+/// `docs/THIRD_PARTY_LICENSES.md` and the in-app surface here is the
+/// user-facing mirror of it.
+class _AboutLicensesRow extends StatelessWidget {
+  const _AboutLicensesRow();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: const Icon(Icons.gavel_outlined),
+      title: const Text('Open-source Licenses'),
+      subtitle: const Text(
+        'Attribution for OpenHands and bundled Dart packages',
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () {
+        showLicensePage(
+          context: context,
+          applicationName: 'PocketHands',
+          applicationVersion: '$_kAppVersionName (build $_kAppBuildNumber)',
+          applicationLegalese:
+              '© ${DateTime.now().year} JelTech Solutions. '
+              'PocketHands is built on top of OpenHands (MIT). '
+              'See "OpenHands (server runtime, MIT)" below for the '
+              'attribution notice and license text.',
         );
       },
     );
