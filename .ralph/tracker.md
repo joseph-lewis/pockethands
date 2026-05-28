@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] **T-DV-P0** — Mac pre-flight: verify Ralph done + clean tree + flutter analyze/test green; write `.ralph/DEPLOY-READY-v22.txt` marker. (Phase 0, see PRD §2)
+- [x] **T-DV-P0** — Mac pre-flight: verify Ralph done + clean tree + flutter analyze/test green; write `.ralph/DEPLOY-READY-v22.txt` marker. (Phase 0, see PRD §2)
 - [ ] **T-DV-P1A** — Snapshot WSL `patches/v0/` + `patches-part2/v0/` to `patches.bak-pre-v22-<TS>/` before any mutation. (Phase 1, see PRD §3)
 - [ ] **T-DV-P1B** — Rsync Mac `.pockethands-patches/v0/` → WSL `/home/claude/openhands-build/current/patches/v0/`. Verify file count ≥80 + 9 expected `openhands/server/*` subdirs present. (Phase 1)
 - [ ] **T-DV-P2A** — Write `/home/claude/openhands-build/current/Dockerfile.v22` per the template in PRD §4 (14+ COPY blocks across 8 subsystems). (Phase 2)
