@@ -31,7 +31,7 @@
 - [x] T-LE-S21. Implement `POST /api/v1/auth/linked-providers/merge` with `strategy=abandon_orphan` (the simpler of the two strategies). §4.1 rules. ONE commit.
 - [x] T-LE-S22. Add `test_merge_abandon.py`: orphan dir is renamed to `.orphan-<ts>/`, alias row is written, provider_tokens for the orphan's provider are stored on canonical. ONE commit.
 - [x] T-LE-S23. Implement `strategy=migrate_into_current` per §4.1. Each migration step (chats, settings, profiles, rules, mcps, notifications) is a helper function so tests can hit them individually. ONE commit (or 2-3 if size demands).
-- [ ] T-LE-S24. Add `test_merge_migrate.py` covering chat copy + name collision + settings diff-merge + profile collision suffix + rules union. ONE commit.
+- [x] T-LE-S24. Add `test_merge_migrate.py` covering chat copy + name collision + settings diff-merge + profile collision suffix + rules union. ONE commit.
 - [ ] T-LE-S25. Add `test_merge_orphan_recently_active.py`: simulate the orphan signing in within last 5 minutes, assert 409. ONE commit.
 - [ ] T-LE-S26. Add merge_audit.jsonl writer (§4.3). Append-only, file-locked, never read by running code. Unit test asserts the row is present and well-formed. ONE commit.
 - [ ] T-LE-S27. Implement `DELETE /api/v1/auth/linked-providers/github` symmetric to the existing `DELETE /gitlab`. Refuse (400) per §1.3 when GitHub is primary AND no other linked provider exists. ONE commit.
