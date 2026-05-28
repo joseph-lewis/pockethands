@@ -49,6 +49,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+import jwt
+
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 
@@ -129,6 +131,16 @@ _CHAT_COLLISION_SUFFIX = '.from-merged-orphan'
 #: Collision suffix for a migrated profile / rule / audit entry whose name
 #: clashes with the canonical's (§4.1 — none overwritten, both sets coexist).
 _ORPHAN_COLLISION_SUFFIX = '.from-orphan'
+
+#: GLOBAL append-only merge audit log (PRD §4.3). A SIBLING of
+#: ``identity_aliases.json`` (NOT under any per-user dir) so it rides the SAME
+#: ``OPENHANDS_USERS_DIR`` override and lands on the persisted ``/.openhands``
+#: volume. Every successful merge appends ONE JSON line; the running code NEVER
+#: reads it back — it is an audit trail only (§4.3).
+MERGE_AUDIT_FILENAME = 'merge_audit.jsonl'
+#: Owner-only mode for the audit log (it records identity ids + the initiating
+#: JWT iat — same privacy posture as the alias-table backups).
+_MERGE_AUDIT_FILE_MODE = 0o600
 
 
 async def _require_user_id(request: Request) -> str:
@@ -642,6 +654,9 @@ async def merge_linked_providers(request: Request) -> Any:
     orphan_block = _snapshot_orphan_provider_block(
         orphan_provider_id, orphan_provider
     )
+    # Informational §4.3 breadcrumb — the JWT is already verified by
+    # _require_user_id; this is an unverified claims read, never an auth gate.
+    initiated_iat = _jwt_iat_from_request(request)
 
     if strategy == _STRATEGY_MIGRATE:
         # Migrate the orphan's data INTO the canonical dir while the orphan dir
@@ -652,6 +667,14 @@ async def merge_linked_providers(request: Request) -> Any:
         archived = _archive_orphan_dir(orphan_dir, orphan_provider_id, 'merged')
         _finalise_merge_links(
             canonical_user_id, orphan_provider_id, orphan_provider, orphan_block
+        )
+        _write_merge_audit(
+            canonical_user_id=canonical_user_id,
+            orphan_provider_id=orphan_provider_id,
+            strategy=strategy,
+            orphan_archived_to=archived.name,
+            initiated_by_jwt_iat=initiated_iat,
+            migration_stats=migration,
         )
         logger.info(
             'merge migrate ok: canonical=%s orphan=%s archived=%s '
@@ -671,6 +694,13 @@ async def merge_linked_providers(request: Request) -> Any:
     archived = _archive_orphan_dir(orphan_dir, orphan_provider_id, 'orphan')
     _finalise_merge_links(
         canonical_user_id, orphan_provider_id, orphan_provider, orphan_block
+    )
+    _write_merge_audit(
+        canonical_user_id=canonical_user_id,
+        orphan_provider_id=orphan_provider_id,
+        strategy=strategy,
+        orphan_archived_to=archived.name,
+        initiated_by_jwt_iat=initiated_iat,
     )
     logger.info(
         'merge abandon ok: canonical=%s orphan=%s archived=%s tokens_copied=%s',
@@ -751,6 +781,103 @@ def _finalise_merge_links(
             canonical_user_id, orphan_provider, orphan_block
         )
     _clear_pending_entry(canonical_user_id, orphan_provider_id)
+
+
+# ─── Merge audit log (T-LE-S26 / PRD §4.3) ───────────────────────────────
+
+
+def _merge_audit_path() -> Path:
+    """Resolve the GLOBAL ``merge_audit.jsonl`` path (PRD §4.3).
+
+    A SIBLING of ``identity_aliases.json`` (``_users_root().parent`` — NOT under
+    any per-user dir), so it rides the SAME ``OPENHANDS_USERS_DIR`` override
+    :func:`provider_token_store._users_root` honours and lands on the persisted
+    ``/.openhands`` volume rather than the ephemeral container home. Mirrors
+    ``identity_aliases._default_alias_path``.
+    """
+    return provider_token_store._users_root().parent / MERGE_AUDIT_FILENAME
+
+
+def _jwt_iat_from_request(request: Request) -> Optional[int]:
+    """Best-effort read of the caller JWT's ``iat`` for the audit row (§4.3).
+
+    The token has ALREADY been cryptographically verified by
+    :func:`_require_user_id` before this runs, so an unverified claims read is
+    sufficient for the purely informational ``initiated_by_jwt_iat`` breadcrumb
+    (it is NEVER used for auth). Any failure — missing/malformed header, non-JWT
+    token, absent/ non-integer ``iat`` — yields ``None``: a missing audit field
+    must never fail an otherwise-successful merge.
+    """
+    auth = request.headers.get('authorization') or ''
+    if not auth.lower().startswith('bearer '):
+        return None
+    token = auth[len('bearer '):].strip()
+    try:
+        claims = jwt.decode(token, options={'verify_signature': False})
+    except jwt.PyJWTError:
+        return None
+    iat = claims.get('iat')
+    return iat if isinstance(iat, int) else None
+
+
+def _write_merge_audit(
+    *,
+    canonical_user_id: str,
+    orphan_provider_id: str,
+    strategy: str,
+    orphan_archived_to: str,
+    initiated_by_jwt_iat: Optional[int],
+    migration_stats: Optional[dict[str, Any]] = None,
+) -> None:
+    """Append one well-formed merge record to ``~/.openhands/merge_audit.jsonl`` (§4.3).
+
+    APPEND-ONLY, ``LOCK_EX``-serialised, fsync'd. The running code NEVER reads
+    this file back — it is an audit trail only (§4.3), so there is no parse path
+    to break and a corrupt prior line cannot wedge a future write.
+
+    A ``migrate_into_current`` merge passes ``migration_stats`` (the per-item
+    counts the §4.1 helpers returned — ``chats_migrated`` / ``chats_collided`` /
+    ``settings_keys_merged`` / ``settings_keys_kept_canonical`` /
+    ``profiles_collided`` …), which are folded into the row to match the §4.3
+    schema; an ``abandon_orphan`` merge migrates nothing, so the row is just the
+    core identity / strategy / archive fields. A write failure is swallowed (and
+    logged) — losing an audit breadcrumb must NOT fail a merge that already
+    mutated the user's data on disk.
+    """
+    record: dict[str, Any] = {
+        'ts': _now_iso(),
+        'canonical': canonical_user_id,
+        'orphan': orphan_provider_id,
+        'strategy': strategy,
+        'initiated_by_jwt_iat': initiated_by_jwt_iat,
+        'orphan_archived_to': orphan_archived_to,
+    }
+    if migration_stats:
+        record.update(migration_stats)
+    line = (json.dumps(record, sort_keys=True, ensure_ascii=False) + '\n').encode(
+        'utf-8'
+    )
+    path = _merge_audit_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(
+            str(path),
+            os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+            _MERGE_AUDIT_FILE_MODE,
+        )
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                written = 0
+                while written < len(line):
+                    written += os.write(fd, line[written:])
+                os.fsync(fd)
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+    except OSError as exc:  # pragma: no cover - audit write must never fail a merge
+        logger.error('merge: failed to append merge_audit.jsonl row: %s', exc)
 
 
 # ─── Migrate strategy (T-LE-S23 / PRD §4.1) ──────────────────────────────
