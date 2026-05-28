@@ -64,6 +64,14 @@ linked_providers_router = APIRouter(
     prefix='/api/v1/auth/linked-providers', tags=['linked-providers']
 )
 
+#: Sibling router for the identity-surface endpoint that lives DIRECTLY under
+#: ``/api/v1/auth`` (NOT the ``/linked-providers`` sub-prefix) — the whoami GET
+#: (T-LE-S29 / PRD §1.2 / AC-10). Kept in this module so it can reuse the GET
+#: listing's entry-builders (``_build_github_entry`` / ``_build_gitlab_entry``)
+#: rather than duplicating the provider-row machinery. Mounted alongside
+#: ``linked_providers_router`` wherever the auth overlay is wired.
+whoami_router = APIRouter(prefix='/api/v1/auth', tags=['whoami'])
+
 #: Provider key for the GitLab entry inside ``provider_tokens.json``
 #: (matches the upstream ``ProviderType.GITLAB.value`` — README §A.2).
 GITLAB_PROVIDER_KEY = 'gitlab'
@@ -313,6 +321,127 @@ async def list_linked_providers(request: Request) -> dict[str, Any]:
     if gitlab_entry is not None:
         providers.append(gitlab_entry)
     return {'providers': providers}
+
+
+# ─── Identity surface (T-LE-S29 / PRD §1.2 / §2.2 / AC-10) ───────────────
+
+
+def _jwt_claims_from_request(request: Request) -> dict[str, Any]:
+    """Best-effort read of the caller JWT's claims for the whoami surface.
+
+    The token has ALREADY been cryptographically verified by
+    :func:`_require_user_id` before this runs, so an unverified claims read is
+    sufficient for the purely informational ``auth_provider`` / ``auth_provider_id``
+    / ``login`` fields (PRD §1.1 — these claims are NEVER used for auth or
+    path-construction). Any failure (missing/malformed header, non-JWT token)
+    yields ``{}`` so whoami degrades to the canonical-only surface rather than
+    500-ing on a token the auth chain already accepted.
+    """
+    auth = request.headers.get('authorization') or ''
+    if not auth.lower().startswith('bearer '):
+        return {}
+    token = auth[len('bearer '):].strip()
+    try:
+        claims = jwt.decode(token, options={'verify_signature': False})
+    except jwt.PyJWTError:
+        return {}
+    return claims if isinstance(claims, dict) else {}
+
+
+def _whoami_provider_rows(
+    canonical_user_id: str, tokens: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Build the symmetric ``linked_providers`` list for the whoami surface.
+
+    Reuses the GET-listing entry-builders (:func:`_build_github_entry` /
+    :func:`_build_gitlab_entry`) but — unlike the github-always
+    :func:`list_linked_providers` — emits rows symmetrically for either primary:
+
+    * The PRIMARY provider (the prefix of the canonical ``sub``) is ALWAYS
+      present. When no token block exists for it yet (a fresh primary sign-in
+      mints a JWT without writing ``provider_tokens.json`` — recon §"login
+      callback"), the row is synthesised from the canonical id.
+    * The OTHER provider is present iff a token block for it exists (i.e. it has
+      been linked — PRD §0 Scenario A/B).
+
+    The primary row is listed FIRST so the Flutter Linked-Providers screen
+    (AC-F4) can render it as "Primary" without re-parsing the JWT.
+    """
+    primary_provider = canonical_user_id.split(':', 1)[0]
+    github_present = primary_provider == GITHUB_PROVIDER_KEY or isinstance(
+        tokens.get(GITHUB_PROVIDER_KEY), dict
+    )
+    gitlab_present = primary_provider == GITLAB_PROVIDER_KEY or isinstance(
+        tokens.get(GITLAB_PROVIDER_KEY), dict
+    )
+    rows_by_kind: dict[str, dict[str, Any]] = {}
+    if github_present:
+        rows_by_kind[GITHUB_PROVIDER_KEY] = _build_github_entry(
+            canonical_user_id, tokens
+        )
+    if gitlab_present:
+        gitlab_entry = _build_gitlab_entry(tokens)
+        if gitlab_entry is None:
+            # GitLab is the primary but no token block has been written yet —
+            # synthesise the row from the canonical id (mirrors the github-side
+            # fallback baked into _build_github_entry).
+            gitlab_entry = {
+                'kind': GITLAB_PROVIDER_KEY,
+                'username': _username_from_user_id(canonical_user_id),
+                'linked_at': None,
+            }
+        rows_by_kind[GITLAB_PROVIDER_KEY] = gitlab_entry
+    ordered_kinds = [primary_provider] + [
+        kind
+        for kind in (GITHUB_PROVIDER_KEY, GITLAB_PROVIDER_KEY)
+        if kind != primary_provider
+    ]
+    return [rows_by_kind[kind] for kind in ordered_kinds if kind in rows_by_kind]
+
+
+@whoami_router.get('/whoami')
+async def whoami(request: Request) -> dict[str, Any]:
+    """Return the calling user's full identity surface (PRD §1.2 / AC-10).
+
+    Wire shape::
+
+        {"canonical_user_id": "github:42229769",
+         "primary_provider":  "github",
+         "auth_provider":     "gitlab",
+         "auth_provider_id":  "gitlab:7891011",
+         "login":             "joseph-on-gitlab",
+         "linked_providers":  [{"kind": ..., "username": ..., "linked_at": ...}, ...]}
+
+    ``canonical_user_id`` is the JWT ``sub`` (the canonical identity — NEVER the
+    provider used this session, PRD §1.1) and ``primary_provider`` is its prefix.
+    ``auth_provider`` / ``auth_provider_id`` / ``login`` are the informational
+    this-session claims (PRD §2.2) read from the already-verified token; a JWT
+    minted before those claims existed (pre-T-LE-S8) degrades ``auth_provider`` to
+    the primary provider and ``auth_provider_id`` to the canonical id (the user
+    signed in directly as their canonical). The Flutter account UI (AC-F4/F6/F7)
+    uses ``primary_provider`` + ``auth_provider`` rather than parsing the JWT
+    client-side.
+    """
+    canonical_user_id = await _require_user_id(request)
+    claims = _jwt_claims_from_request(request)
+    primary_provider = canonical_user_id.split(':', 1)[0]
+    auth_provider = claims.get('auth_provider')
+    if not isinstance(auth_provider, str) or not auth_provider:
+        auth_provider = primary_provider
+    auth_provider_id = claims.get('auth_provider_id')
+    if not isinstance(auth_provider_id, str) or not auth_provider_id:
+        auth_provider_id = canonical_user_id
+    login_raw = claims.get('login')
+    login = login_raw if isinstance(login_raw, str) and login_raw else None
+    tokens = _read_user_tokens(canonical_user_id)
+    return {
+        'canonical_user_id': canonical_user_id,
+        'primary_provider': primary_provider,
+        'auth_provider': auth_provider,
+        'auth_provider_id': auth_provider_id,
+        'login': login,
+        'linked_providers': _whoami_provider_rows(canonical_user_id, tokens),
+    }
 
 
 @linked_providers_router.delete(
