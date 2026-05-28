@@ -43,6 +43,7 @@ import fcntl
 import json
 import logging
 import os
+import shutil
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -94,9 +95,9 @@ PENDING_MERGES_FILENAME = 'pending_merges.json'
 RECENTLY_ACTIVE_WINDOW_SECONDS = 300
 
 #: The two merge strategies the wire contract accepts (PRD §1.2 ``/merge`` body).
-#: ``abandon_orphan`` ships in T-LE-S21 (this file); ``migrate_into_current`` is
-#: the high-risk path isolated to T-LE-S23 (§7 oracle guidance — "abandon first,
-#: migrate second"), so it currently 501s here.
+#: ``abandon_orphan`` ships in T-LE-S21; ``migrate_into_current`` is the
+#: high-risk path isolated to T-LE-S23 (§7 oracle guidance — "abandon first,
+#: migrate second"). Both ship in this file.
 _STRATEGY_ABANDON = 'abandon_orphan'
 _STRATEGY_MIGRATE = 'migrate_into_current'
 _VALID_STRATEGIES = frozenset({_STRATEGY_ABANDON, _STRATEGY_MIGRATE})
@@ -105,6 +106,29 @@ _VALID_STRATEGIES = frozenset({_STRATEGY_ABANDON, _STRATEGY_MIGRATE})
 #: 0o700/0o600) for any dir/file this module touches on the merge path.
 _USER_DIR_MODE = 0o700
 _PENDING_MERGES_FILE_MODE = 0o600
+#: Owner-only mode for per-user files the migrate path writes/rewrites under the
+#: canonical dir (settings.json, mcp_opt_ins.json, notification token files).
+_USER_FILE_MODE = 0o600
+
+#: Per-user sub-trees + files the §4.1 migrate path touches. The orphan's
+#: sandbox container is deliberately NOT migrated (§4.1 last row / §7 oracle
+#: guidance) — see docs/follow_ups.md for the archival follow-up.
+_CHATS_DIRNAME = 'chats'
+_SETTINGS_FILENAME = 'settings.json'
+_LLM_PROFILES_DIRNAME = 'llm_profiles'
+_RULES_DIRNAME = 'rules'
+_MCP_OPT_INS_FILENAME = 'mcp_opt_ins.json'
+_NOTIFICATIONS_DIRNAME = 'notifications'
+#: Append-only audit-style trees copied (suffix-on-collision) by the migrate
+#: path (§4.1 "oauth_logs/, secret_metadata/, other audit-style trees").
+_AUDIT_DIRNAMES = ('oauth_logs', 'secret_metadata')
+
+#: Collision suffix for a migrated conversation dir whose name already exists
+#: under the canonical's ``chats/`` (§4.1 — "never overwrite a canonical chat").
+_CHAT_COLLISION_SUFFIX = '.from-merged-orphan'
+#: Collision suffix for a migrated profile / rule / audit entry whose name
+#: clashes with the canonical's (§4.1 — none overwritten, both sets coexist).
+_ORPHAN_COLLISION_SUFFIX = '.from-orphan'
 
 
 async def _require_user_id(request: Request) -> str:
@@ -484,7 +508,7 @@ async def merge_linked_providers(request: Request) -> Any:
     fold an orphan into THEIR OWN account, never claim a third party's canonical
     (AC-11 isolation gate / §9 footgun table).
 
-    This iter (T-LE-S21) implements ``strategy=abandon_orphan`` only (§4.1):
+    Both strategies share the same pre-flight guards (§2.3 MERGE PATH):
 
     1. Confirm the caller has an outstanding conflict for ``orphan_provider_id``
        (read ``pending_merges.json``). 404 ``no_pending_conflict`` if not.
@@ -494,14 +518,22 @@ async def merge_linked_providers(request: Request) -> Any:
        ``already_linked_elsewhere`` (defends the §9 account-takeover path).
     4. If the orphan has been active within the last 5 minutes, 409
        ``orphan_recently_active`` (PRD §1.3 — stops "stealing" a live account).
-    5. Abandon: snapshot the orphan's provider tokens, rename the orphan dir to
-       ``<orphan>.orphan-<ts>/`` (preserved, never deleted — §4.2), write the
-       alias row ``orphan → canonical``, copy the orphan provider's tokens onto
-       the canonical user, clear the pending row. 200 with
-       ``{canonical_user_id, orphan_archived_to}``.
 
-    ``strategy=migrate_into_current`` is the high-risk path; it is isolated to
-    T-LE-S23 (§7 oracle guidance) and returns 501 here.
+    Then the two strategies diverge on step 5:
+
+    * ``abandon_orphan`` (T-LE-S21): snapshot the orphan's provider tokens,
+      rename the orphan dir to ``<orphan>.orphan-<ts>/`` (preserved, never
+      deleted — §4.2), write the alias row ``orphan → canonical``, copy the
+      orphan provider's tokens onto the canonical user, clear the pending row.
+    * ``migrate_into_current`` (T-LE-S23): same snapshot, then migrate the
+      orphan's data (chats / settings / profiles / rules / MCP opt-ins /
+      notifications / audit trees — §4.1) INTO the canonical dir, rename the
+      orphan dir to ``<orphan>.merged-<ts>/`` (§4.2), then the same alias +
+      token + pending-row finalisation. The orphan's sandbox container is NOT
+      migrated (§4.1 last row / §7 oracle guidance).
+
+    Both return 200 with ``{canonical_user_id, orphan_archived_to}`` (PRD §1.2
+    row 7 — the documented body shape for either strategy).
     """
     canonical_user_id = await _require_user_id(request)
     try:
@@ -560,16 +592,6 @@ async def merge_linked_providers(request: Request) -> Any:
             content={'reason': 'no_pending_conflict'},
         )
 
-    if strategy == _STRATEGY_MIGRATE:
-        # High-risk path; isolated to T-LE-S23 (§7 oracle guidance).
-        return JSONResponse(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            content={
-                'reason': 'migrate_not_implemented',
-                'hint': 'strategy=migrate_into_current ships in T-LE-S23',
-            },
-        )
-
     # Step 2 — orphan dir gone ⇒ a concurrent merge already moved it (§1.2 409).
     orphan_dir = _user_dir(orphan_provider_id)
     if not orphan_dir.is_dir():
@@ -611,40 +633,45 @@ async def merge_linked_providers(request: Request) -> Any:
             },
         )
 
-    # Step 5 — abandon. Snapshot the orphan's provider tokens BEFORE the rename
-    # moves the file out from under us (§2.3 MERGE PATH step 4a / §4.1).
+    # Step 5 — snapshot the orphan's provider tokens BEFORE any rename moves the
+    # file out from under us (§2.3 MERGE PATH step 4a / §4.1), then apply the
+    # chosen strategy. The snapshot is best-effort: a missing/corrupt token file
+    # yields ``None`` — the alias row is the identity-critical artifact, tokens
+    # only make the orphan provider authenticated (re-OAuth recovers otherwise).
     orphan_provider = orphan_provider_id.split(':', 1)[0]
-    try:
-        orphan_tokens = provider_token_store.read(orphan_provider_id)
-    except (
-        provider_token_store.InvalidUserId,
-        provider_token_store.ProviderTokenStoreCorrupted,
-    ):
-        # No usable tokens to carry over — the alias row is the identity-critical
-        # artifact; tokens are best-effort (the orphan provider becomes linked
-        # but unauthenticated until the user re-OAuths).
-        orphan_tokens = {}
-    orphan_block = orphan_tokens.get(orphan_provider)
+    orphan_block = _snapshot_orphan_provider_block(
+        orphan_provider_id, orphan_provider
+    )
 
-    archived = orphan_dir.with_name(f'{orphan_provider_id}.orphan-{int(time.time())}')
-    if archived.exists():  # pragma: no cover - same-second collision is rare
-        archived = orphan_dir.with_name(
-            f'{orphan_provider_id}.orphan-{time.time_ns()}'
+    if strategy == _STRATEGY_MIGRATE:
+        # Migrate the orphan's data INTO the canonical dir while the orphan dir
+        # still lives at its original path (§4.1), THEN archive + finalise.
+        migration = _migrate_into_current(
+            orphan_dir, _user_dir(canonical_user_id)
         )
-    orphan_dir.rename(archived)
-
-    # Write the alias row BEFORE the tokens (PRD §2.3 step 4a order): the
-    # identity-critical artifact lands first, so any racing "Sign in with
-    # <orphan provider>" resolves to the canonical, never a fresh orphan dir.
-    identity_aliases.link(orphan_provider_id, canonical_user_id)
-
-    if isinstance(orphan_block, dict):
-        provider_token_store.set_provider_token(
-            canonical_user_id, orphan_provider, orphan_block
+        archived = _archive_orphan_dir(orphan_dir, orphan_provider_id, 'merged')
+        _finalise_merge_links(
+            canonical_user_id, orphan_provider_id, orphan_provider, orphan_block
         )
+        logger.info(
+            'merge migrate ok: canonical=%s orphan=%s archived=%s '
+            'tokens_copied=%s migration=%s',
+            canonical_user_id,
+            orphan_provider_id,
+            archived.name,
+            isinstance(orphan_block, dict),
+            migration,
+        )
+        return {
+            'canonical_user_id': canonical_user_id,
+            'orphan_archived_to': archived.name,
+        }
 
-    _clear_pending_entry(canonical_user_id, orphan_provider_id)
-
+    # abandon_orphan — rename the orphan dir out of the way, then finalise.
+    archived = _archive_orphan_dir(orphan_dir, orphan_provider_id, 'orphan')
+    _finalise_merge_links(
+        canonical_user_id, orphan_provider_id, orphan_provider, orphan_block
+    )
     logger.info(
         'merge abandon ok: canonical=%s orphan=%s archived=%s tokens_copied=%s',
         canonical_user_id,
@@ -656,3 +683,381 @@ async def merge_linked_providers(request: Request) -> Any:
         'canonical_user_id': canonical_user_id,
         'orphan_archived_to': archived.name,
     }
+
+
+# ─── Merge finalisation + archival (shared by both strategies) ───────────
+
+
+def _snapshot_orphan_provider_block(
+    orphan_provider_id: str, orphan_provider: str
+) -> Optional[dict[str, Any]]:
+    """Return the orphan's ``<provider>`` token block, or ``None`` if absent.
+
+    Best-effort read of ``users/<orphan>/provider_tokens.json`` BEFORE any
+    rename (§2.3 MERGE PATH step 4a). A missing/corrupt/invalid file yields
+    ``None`` — the tokens are non-critical (the alias row is what makes "login
+    with either" work; the orphan provider re-OAuths if its token is lost).
+    """
+    try:
+        orphan_tokens = provider_token_store.read(orphan_provider_id)
+    except (
+        provider_token_store.InvalidUserId,
+        provider_token_store.ProviderTokenStoreCorrupted,
+    ):
+        return None
+    block = orphan_tokens.get(orphan_provider)
+    return block if isinstance(block, dict) else None
+
+
+def _archive_orphan_dir(
+    orphan_dir: Path, orphan_provider_id: str, marker: str
+) -> Path:
+    """Rename ``orphan_dir`` to a preserved ``<orphan>.<marker>-<ts>/`` sibling.
+
+    ``marker`` is ``orphan`` (abandon, §4.2) or ``merged`` (migrate, §4.2). The
+    dir is MOVED, never deleted — preserved for support / accidental-loss
+    recovery (§4.2). Returns the archive :class:`~pathlib.Path`.
+    """
+    archived = orphan_dir.with_name(
+        f'{orphan_provider_id}.{marker}-{int(time.time())}'
+    )
+    if archived.exists():  # pragma: no cover - same-second collision is rare
+        archived = orphan_dir.with_name(
+            f'{orphan_provider_id}.{marker}-{time.time_ns()}'
+        )
+    orphan_dir.rename(archived)
+    return archived
+
+
+def _finalise_merge_links(
+    canonical_user_id: str,
+    orphan_provider_id: str,
+    orphan_provider: str,
+    orphan_block: Optional[dict[str, Any]],
+) -> None:
+    """Write the alias row, copy the orphan provider tokens, clear the pending row.
+
+    Shared finalisation for both strategies (§2.3 MERGE PATH steps 4-5). The
+    alias row ``orphan → canonical`` is written FIRST — it is the
+    identity-critical artifact (§9), so any racing "Sign in with <orphan
+    provider>" resolves to the canonical rather than materialising a fresh orphan
+    dir. The orphan provider's token block (when present) is then copied onto the
+    canonical's ``provider_tokens.json`` (§4.1), and the resolved pending row is
+    dropped (§2.3 step 5).
+    """
+    identity_aliases.link(orphan_provider_id, canonical_user_id)
+    if isinstance(orphan_block, dict):
+        provider_token_store.set_provider_token(
+            canonical_user_id, orphan_provider, orphan_block
+        )
+    _clear_pending_entry(canonical_user_id, orphan_provider_id)
+
+
+# ─── Migrate strategy (T-LE-S23 / PRD §4.1) ──────────────────────────────
+#
+# Each §4.1 migration item is its own helper so T-LE-S24 can exercise them
+# individually. Every helper reads FROM the orphan dir and writes INTO the
+# canonical dir, NEVER overwriting canonical data (collisions are suffixed),
+# and returns a small stats dict the merge audit log (§4.3, written by
+# T-LE-S26) will consume. ``provider_tokens.json`` is intentionally NOT one of
+# these helpers — the orphan provider's token block is carried over by
+# ``_finalise_merge_links`` (§4.1 "tokens for the orphan's provider get written
+# under canonical's namespace; other providers' tokens are NOT overwritten").
+
+
+def _migrate_into_current(orphan_dir: Path, canonical_dir: Path) -> dict[str, Any]:
+    """Run every §4.1 migration step orphan → canonical; return aggregated stats.
+
+    Called BEFORE the orphan dir is archived (it must still live at its original
+    path so the per-item copies can read it). The orphan's sandbox container is
+    deliberately NOT migrated (§4.1 last row / §7 oracle guidance) — see
+    docs/follow_ups.md for the archival follow-up. The aggregated stats feed the
+    merge audit log (§4.3, T-LE-S26).
+    """
+    canonical_dir.mkdir(parents=True, exist_ok=True, mode=_USER_DIR_MODE)
+    stats: dict[str, Any] = {}
+    stats.update(_migrate_chats(orphan_dir, canonical_dir))
+    stats.update(_migrate_settings(orphan_dir, canonical_dir))
+    stats.update(_migrate_llm_profiles(orphan_dir, canonical_dir))
+    stats.update(_migrate_rules(orphan_dir, canonical_dir))
+    stats.update(_migrate_mcp_opt_ins(orphan_dir, canonical_dir))
+    stats.update(_migrate_notifications(orphan_dir, canonical_dir))
+    stats.update(_migrate_audit_trees(orphan_dir, canonical_dir))
+    return stats
+
+
+def _migrate_chats(orphan_dir: Path, canonical_dir: Path) -> dict[str, Any]:
+    """Copy each orphan conversation dir into the canonical's ``chats/`` (§4.1).
+
+    Never overwrites a canonical chat — a name collision lands the orphan
+    conversation at ``<conv-id>.from-merged-orphan``. Returns
+    ``{chats_migrated, chats_collided}``.
+    """
+    src_root = orphan_dir / _CHATS_DIRNAME
+    if not src_root.is_dir():
+        return {'chats_migrated': 0, 'chats_collided': 0}
+    dst_root = canonical_dir / _CHATS_DIRNAME
+    migrated = 0
+    collided = 0
+    for entry in sorted(src_root.iterdir(), key=lambda p: p.name):
+        _, hit = _copy_entry_no_clobber(entry, dst_root, _CHAT_COLLISION_SUFFIX)
+        migrated += 1
+        collided += int(hit)
+    return {'chats_migrated': migrated, 'chats_collided': collided}
+
+
+def _migrate_settings(orphan_dir: Path, canonical_dir: Path) -> dict[str, Any]:
+    """Diff-merge the orphan's ``settings.json`` into the canonical's (§4.1).
+
+    For any top-level key NOT already present in the canonical settings, copy the
+    orphan's value; for keys present in BOTH, the canonical value wins (the user
+    chose "merge into current"). A missing/empty/corrupt orphan file is a no-op;
+    a missing canonical file is created from the orphan's keys. Returns
+    ``{settings_keys_merged, settings_keys_kept_canonical}`` (§4.3 audit fields).
+    """
+    orphan_raw = _read_json_value(orphan_dir / _SETTINGS_FILENAME)
+    orphan_settings = orphan_raw if isinstance(orphan_raw, dict) else {}
+    if not orphan_settings:
+        return {'settings_keys_merged': [], 'settings_keys_kept_canonical': []}
+    canonical_path = canonical_dir / _SETTINGS_FILENAME
+    canonical_raw = _read_json_value(canonical_path)
+    canonical_settings = canonical_raw if isinstance(canonical_raw, dict) else {}
+    merged_keys: list[str] = []
+    kept_keys: list[str] = []
+    for key, value in orphan_settings.items():
+        if key in canonical_settings:
+            kept_keys.append(key)
+        else:
+            canonical_settings[key] = value
+            merged_keys.append(key)
+    if merged_keys:
+        _write_json_value(canonical_path, canonical_settings)
+    return {
+        'settings_keys_merged': sorted(merged_keys),
+        'settings_keys_kept_canonical': sorted(kept_keys),
+    }
+
+
+def _migrate_llm_profiles(
+    orphan_dir: Path, canonical_dir: Path
+) -> dict[str, Any]:
+    """Copy orphan llm-profiles into the canonical, suffixing on collision (§4.1).
+
+    Any orphan profile whose name does not collide is copied as-is; a collision
+    lands at ``<name>.from-orphan`` so the user can reconcile in the Flutter UI.
+    Returns ``{profiles_migrated, profiles_collided}``.
+    """
+    return _migrate_collision_tree(
+        orphan_dir / _LLM_PROFILES_DIRNAME,
+        canonical_dir / _LLM_PROFILES_DIRNAME,
+        'profiles',
+    )
+
+
+def _migrate_rules(orphan_dir: Path, canonical_dir: Path) -> dict[str, Any]:
+    """Copy ALL orphan rules (microagents) into the canonical (§4.1).
+
+    None are overwritten — both sets coexist; a name collision lands the orphan
+    rule at ``<name>.from-orphan``. Returns ``{rules_migrated, rules_collided}``.
+    """
+    return _migrate_collision_tree(
+        orphan_dir / _RULES_DIRNAME,
+        canonical_dir / _RULES_DIRNAME,
+        'rules',
+    )
+
+
+def _migrate_mcp_opt_ins(
+    orphan_dir: Path, canonical_dir: Path
+) -> dict[str, Any]:
+    """Set-union the orphan's ``mcp_opt_ins.json`` into the canonical's (§4.1).
+
+    Per the per-user MCP isolation work, opt-ins are additive — a union, never an
+    overwrite. Returns ``{mcp_opt_ins_added}`` (count of opt-ins newly added).
+    """
+    added = _union_json_file(
+        orphan_dir / _MCP_OPT_INS_FILENAME,
+        canonical_dir / _MCP_OPT_INS_FILENAME,
+    )
+    return {'mcp_opt_ins_added': added}
+
+
+def _migrate_notifications(
+    orphan_dir: Path, canonical_dir: Path
+) -> dict[str, Any]:
+    """Set-union the orphan's ``notifications/`` (FCM tokens) into the canonical (§4.1).
+
+    Push tokens are additive across a user's devices (NAV_OVERHAUL §10 — "push
+    tokens shouldn't conflict"), so this is a union, never an overwrite. A
+    per-device entry the canonical lacks is copied verbatim; a JSON token
+    list/map the canonical ALSO has is unioned in place; any other same-named
+    entry is left as-is (set semantics — duplicates collapse). Returns
+    ``{notifications_added}`` (count of entries newly added).
+    """
+    src_root = orphan_dir / _NOTIFICATIONS_DIRNAME
+    if not src_root.is_dir():
+        return {'notifications_added': 0}
+    dst_root = canonical_dir / _NOTIFICATIONS_DIRNAME
+    dst_root.mkdir(parents=True, exist_ok=True, mode=_USER_DIR_MODE)
+    added = 0
+    for entry in sorted(src_root.iterdir(), key=lambda p: p.name):
+        target = dst_root / entry.name
+        if not target.exists():
+            if entry.is_dir():
+                shutil.copytree(entry, target)
+            else:
+                shutil.copy2(entry, target)
+            added += 1
+        elif entry.is_file() and target.is_file():
+            added += _union_json_file(entry, target)
+    return {'notifications_added': added}
+
+
+def _migrate_audit_trees(
+    orphan_dir: Path, canonical_dir: Path
+) -> dict[str, Any]:
+    """Copy the orphan's audit-style trees into the canonical (§4.1).
+
+    ``oauth_logs/`` + ``secret_metadata/`` (and any other audit tree named in
+    :data:`_AUDIT_DIRNAMES`) are append-only by nature, so entries are copied and
+    suffixed ``.from-orphan`` on a name collision — never overwritten. Returns
+    ``{audit_entries_migrated, audit_entries_collided}`` (collisions namespaced
+    ``<tree>/<name>`` so the audit log can locate them).
+    """
+    migrated = 0
+    collided: list[str] = []
+    for name in _AUDIT_DIRNAMES:
+        tree = _migrate_collision_tree(
+            orphan_dir / name, canonical_dir / name, name
+        )
+        migrated += tree[f'{name}_migrated']
+        collided.extend(f'{name}/{c}' for c in tree[f'{name}_collided'])
+    return {
+        'audit_entries_migrated': migrated,
+        'audit_entries_collided': collided,
+    }
+
+
+# ─── Migrate-path low-level helpers ──────────────────────────────────────
+
+
+def _migrate_collision_tree(
+    src_root: Path, dst_root: Path, label: str
+) -> dict[str, Any]:
+    """Copy every entry of ``src_root`` into ``dst_root``, suffixing on collision.
+
+    Shared by the llm-profiles + rules + audit-tree migrations (§4.1 — copy all,
+    never overwrite, ``.from-orphan`` on a name clash). Returns
+    ``{<label>_migrated, <label>_collided}`` where ``<label>_collided`` is the
+    list of source names that hit a clash (so the §4.3 audit log can name them).
+    """
+    if not src_root.is_dir():
+        return {f'{label}_migrated': 0, f'{label}_collided': []}
+    migrated = 0
+    collided: list[str] = []
+    for entry in sorted(src_root.iterdir(), key=lambda p: p.name):
+        _, hit = _copy_entry_no_clobber(
+            entry, dst_root, _ORPHAN_COLLISION_SUFFIX
+        )
+        migrated += 1
+        if hit:
+            collided.append(entry.name)
+    return {f'{label}_migrated': migrated, f'{label}_collided': collided}
+
+
+def _copy_entry_no_clobber(
+    src: Path, dst_dir: Path, collision_suffix: str
+) -> tuple[str, bool]:
+    """Copy ``src`` (file or dir) into ``dst_dir`` without overwriting (§4.1).
+
+    On a name collision, append ``collision_suffix`` (plus a numeric tie-breaker
+    if the suffixed name also exists) so a canonical entry is NEVER clobbered.
+    Returns ``(destination_name, collided)``.
+    """
+    dst_dir.mkdir(parents=True, exist_ok=True, mode=_USER_DIR_MODE)
+    target = dst_dir / src.name
+    collided = False
+    if target.exists():
+        collided = True
+        target = dst_dir / f'{src.name}{collision_suffix}'
+        counter = 1
+        while target.exists():
+            target = dst_dir / f'{src.name}{collision_suffix}.{counter}'
+            counter += 1
+    if src.is_dir():
+        shutil.copytree(src, target)
+    else:
+        shutil.copy2(src, target)
+    return target.name, collided
+
+
+def _union_json_file(src: Path, dst: Path) -> int:
+    """Set-union the JSON value at ``src`` into ``dst``; return entries added.
+
+    Used for ``mcp_opt_ins.json`` and ``notifications/`` token files (§4.1 — both
+    set-unions). When ``dst`` is missing, the whole ``src`` value is written (each
+    element counts as added). When both exist: lists are set-unioned (``dst``
+    order preserved, ``src``-only items appended), dicts are key-unioned (``dst``
+    wins on a key conflict). A missing/corrupt ``src`` or a mismatched/non-JSON
+    shape leaves ``dst`` untouched and returns 0.
+    """
+    src_data = _read_json_value(src)
+    if src_data is None:
+        return 0
+    if not dst.exists():
+        _write_json_value(dst, src_data)
+        if isinstance(src_data, (list, dict)):
+            return len(src_data)
+        return 1
+    dst_data = _read_json_value(dst)
+    if isinstance(src_data, list) and isinstance(dst_data, list):
+        seen = {json.dumps(item, sort_keys=True) for item in dst_data}
+        added = 0
+        for item in src_data:
+            key = json.dumps(item, sort_keys=True)
+            if key not in seen:
+                seen.add(key)
+                dst_data.append(item)
+                added += 1
+        if added:
+            _write_json_value(dst, dst_data)
+        return added
+    if isinstance(src_data, dict) and isinstance(dst_data, dict):
+        added = 0
+        for key, value in src_data.items():
+            if key not in dst_data:
+                dst_data[key] = value
+                added += 1
+        if added:
+            _write_json_value(dst, dst_data)
+        return added
+    return 0
+
+
+def _read_json_value(path: Path) -> Any:
+    """Return the parsed JSON value at ``path``, or ``None`` if missing/corrupt.
+
+    Migration reads are best-effort: a malformed source file must not abort the
+    whole merge (the orphan dir is preserved verbatim at ``.merged-<ts>/`` for
+    manual recovery — §4.2), so an unreadable file degrades to "nothing to
+    migrate from this source".
+    """
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except (ValueError, OSError):
+        return None
+
+
+def _write_json_value(path: Path, data: Any) -> None:
+    """Write ``data`` to ``path`` as owner-only pretty JSON, creating parents."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=_USER_DIR_MODE)
+    path.write_text(
+        json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False),
+        encoding='utf-8',
+    )
+    try:
+        path.chmod(_USER_FILE_MODE)
+    except OSError:  # pragma: no cover - chmod failures are non-fatal here
+        pass

@@ -496,3 +496,23 @@ is documentation triage only.
   - **Suggested fix:** delete `capacity.py` and the docstring reference in
     `test_marionette_capacity.py`; confirm `pytest tests/mcp_catalog/` stays
     green.
+
+- [ ] **[low] Orphan sandbox container archival + GC on account merge
+  (LOGIN_WITH_EITHER §4.1 / §10).**
+  - **Background:** `POST /api/v1/auth/linked-providers/merge` with
+    `strategy=migrate_into_current` (T-LE-S23) migrates the orphan account's
+    on-disk data (chats / settings / profiles / rules / MCP opt-ins /
+    notifications / audit trees) into the canonical user's dir and preserves the
+    orphan dir at `<orphan>.merged-<ts>/`. Per PRD §4.1 the orphan's **sandbox
+    container is deliberately NOT migrated** — the canonical user's sandbox
+    stays; the orphan's must be stopped + archived (`docker rename` to
+    `<name>.merged-<ts>` and left exited, never re-started).
+  - **Why deferred:** sandbox lifecycle touches a running container the orphan
+    device might still be connected to, so it is a separate PRD (PRD §4.1
+    explicit: "out of scope for this PRD — docs/follow_ups.md entry instead").
+    The migrate code touches only the per-user state dir, never docker.
+  - **Action (future PRD):** (a) on merge, `docker rename`/stop the orphan's
+    sandbox to `<name>.merged-<ts>`; (b) add a weekly admin command
+    `--gc-merged-orphans-older-than 90d` to reclaim archived dirs + containers
+    (PRD §4.2). Until then archived orphan dirs accumulate (preserved by
+    design — never auto-deleted).
