@@ -546,3 +546,23 @@ is documentation triage only.
     is the caller's own `sub` (never another user's). Add tests asserting the row
     is gone and a subsequent sign-in via that provider mints a fresh self-canonical
     JWT (PRD §0 Scenario D). Keep the primary-provider refusal (§1.2) intact.
+
+- [ ] **[low] Flutter "Link GitHub" affordance for a GitLab-primary user
+  (LOGIN_WITH_EITHER §5.4 / AC-F4).**
+  - **Background (T-LE-F4, iter-035).** The symmetric Linked-Providers screen now
+    renders either provider as the primary. For a GitLab-primary user whose GitHub
+    is NOT yet linked, the GitHub row shows "Not linked" but has **no Link button**:
+    the Flutter side only has a `GitlabLinkService` (`linkGitlab()`), there is no
+    `github_link_service.dart` / `linkGithub()` yet. The server side already ships
+    the symmetric `POST /auth/github/link/start` + `/auth/github/link/callback`
+    (T-LE-S17), so the gap is purely client-side.
+  - **Why it didn't fit this PRD task.** T-LE-F4 is scoped to the screen
+    (symmetric rows + primary marker + unlink rules). Building a full GitHub OAuth
+    link flow (a `flutter_web_auth_2` service mirroring `gitlab_link_service.dart`
+    plus a controller `linkGithub()`) is its own task with its own tests, not a
+    screen change.
+  - **Suggested fix (future task).** Add `github_link_service.dart` mirroring
+    `gitlab_link_service.dart` (point at `/auth/github/link/start`), a
+    `linkGithub()` on `LinkedProvidersController`, and wire a "Link GitHub" button
+    into the not-linked GitHub secondary row in `linked_providers_screen.dart`
+    (`_ProviderRow._buildTrailing`).

@@ -179,6 +179,50 @@ class LinkedProvidersService {
     _throwIfHttpError(response);
   }
 
+  /// `DELETE /api/v1/auth/linked-providers/github` — symmetric to
+  /// [unlinkGitlab] (PRD §1.2 / AC-9). Lets a GitLab-primary user
+  /// remove their linked GitHub provider.
+  ///
+  /// Returns normally on 2xx and on 404 (idempotent — "no link
+  /// existed" is the same outcome the caller asked for). The server
+  /// refuses with **400 `cannot_unlink_primary_provider`** when GitHub
+  /// is the caller's canonical primary AND no other provider is linked
+  /// (PRD §0 Scenario E); that surfaces here as a
+  /// [LinkedProvidersException] (`reason: http`, statusCode 400) the
+  /// caller can show in a SnackBar. The UI normally disables the
+  /// primary's unlink affordance before this can be hit (T-LE-F4), so
+  /// the 400 is a defensive backstop rather than an expected path.
+  Future<void> unlinkGithub({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      throw const LinkedProvidersException(
+        reason: LinkedProvidersException.reasonInvalidBaseUrl,
+        message: 'Server URL is not configured.',
+      );
+    }
+    final url = '$normalized/api/v1/auth/linked-providers/github';
+    final Response<dynamic> response;
+    try {
+      response = await _dio.delete<dynamic>(
+        url,
+        cancelToken: cancelToken,
+        options: Options(
+          validateStatus: (_) => true,
+          sendTimeout: _sendTimeout,
+          receiveTimeout: _receiveTimeout,
+        ),
+      );
+    } on DioException catch (e) {
+      throw _fromDioException(e);
+    }
+    final code = response.statusCode ?? 0;
+    if ((code >= 200 && code < 300) || code == 404) return;
+    _throwIfHttpError(response);
+  }
+
   // ─── Internals ─────────────────────────────────────────────────────
 
   /// Centralised HTTP-error → [LinkedProvidersException] mapping.

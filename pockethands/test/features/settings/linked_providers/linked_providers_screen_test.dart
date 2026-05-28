@@ -69,12 +69,51 @@ class _RecordingAuthController extends AuthController {
   }
 }
 
+/// Resolves `build()` to a fixed [Account] without touching
+/// `accountStoreProvider` / secure storage. The screen reads the
+/// account's `userId` (the JWT `sub`) to decide which provider is the
+/// canonical primary (T-LE-F4), so every harness must supply one.
+class _StubAuthController extends AuthController {
+  _StubAuthController(this._account);
+
+  final Account? _account;
+
+  @override
+  Future<Account?> build() async => _account;
+}
+
+/// Returns a fixed provider list immediately — no network, no
+/// serverConfig read. Used to drive the symmetric-row rendering cases.
+class _FixedListController extends LinkedProvidersController {
+  _FixedListController(this._list);
+
+  final List<LinkedProvider> _list;
+
+  @override
+  Future<List<LinkedProvider>> build() async => _list;
+}
+
+const _githubAccount = Account(
+  userId: 'github:111',
+  jwt: 'jwt.alpha.beta',
+  login: 'octocat',
+);
+const _gitlabAccount = Account(
+  userId: 'gitlab:222',
+  jwt: 'jwt.gamma.delta',
+  login: 'jlewis-gl',
+);
+const _githubRow = LinkedProvider(kind: 'github', username: 'octocat');
+const _gitlabRow = LinkedProvider(kind: 'gitlab', username: 'jlewis-gl');
+
 void main() {
   group('LinkedProvidersScreen back navigation (T-NV-M3)', () {
     Widget harness() => ProviderScope(
           overrides: [
             linkedProvidersControllerProvider
                 .overrideWith(_FakeLinkedProvidersController.new),
+            authControllerProvider
+                .overrideWith(() => _StubAuthController(_githubAccount)),
           ],
           child: MaterialApp(
             home: Builder(
@@ -101,6 +140,8 @@ void main() {
           overrides: [
             linkedProvidersControllerProvider
                 .overrideWith(_FakeLinkedProvidersController.new),
+            authControllerProvider
+                .overrideWith(() => _StubAuthController(_githubAccount)),
           ],
           child: const MaterialApp(home: LinkedProvidersScreen()),
         ),
@@ -217,6 +258,166 @@ void main() {
           reason: 'CTA must call markSignedOut() on the auth controller');
       expect(find.text('SIGN IN SCREEN'), findsOneWidget,
           reason: 'CTA must route to kSignInRoute');
+    });
+  });
+
+  group('LinkedProvidersScreen symmetric rows (T-LE-F4; AC-F4)', () {
+    // Renders the screen with a fixed providers list + a fixed account
+    // (the account's `userId` prefix decides the primary). No network,
+    // no serverConfig read on the pure-render path.
+    Widget harness({
+      required Account account,
+      required List<LinkedProvider> providers,
+    }) {
+      return ProviderScope(
+        overrides: [
+          linkedProvidersControllerProvider
+              .overrideWith(() => _FixedListController(providers)),
+          authControllerProvider
+              .overrideWith(() => _StubAuthController(account)),
+        ],
+        child: const MaterialApp(home: LinkedProvidersScreen()),
+      );
+    }
+
+    /// Matches the disabled-primary-unlink Tooltip regardless of which
+    /// provider name it names (the message is parameterised by kind).
+    Finder primaryUnlinkTooltip(String providerName) =>
+        find.byWidgetPredicate(
+          (w) =>
+              w is Tooltip &&
+              (w.message?.contains('unlinking $providerName') ?? false),
+          description: 'disabled-primary-unlink tooltip for $providerName',
+        );
+
+    testWidgets(
+        'GitHub-primary, GitLab not linked: GitHub is Primary with a disabled '
+        'Unlink + tooltip, GitLab offers Link', (tester) async {
+      await tester.pumpWidget(
+        harness(account: _githubAccount, providers: const [_githubRow]),
+      );
+      await tester.pumpAndSettle();
+
+      // GitHub row is the primary.
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'octocat'),
+          matching: find.text('Primary account'),
+        ),
+        findsOneWidget,
+      );
+      // GitLab is the not-linked secondary.
+      expect(find.text('Not linked'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Link GitLab'), findsOneWidget);
+
+      // The primary's Unlink is present but DISABLED (no other linked
+      // provider yet) and wrapped in the explanatory tooltip.
+      final unlink = find.widgetWithText(TextButton, 'Unlink');
+      expect(unlink, findsOneWidget);
+      expect(tester.widget<TextButton>(unlink).onPressed, isNull,
+          reason: 'primary Unlink must be disabled when no other provider '
+              'is linked (AC-9 / Scenario E)');
+      expect(primaryUnlinkTooltip('GitHub'), findsOneWidget);
+    });
+
+    testWidgets(
+        'GitHub-primary, GitLab linked: both rows show an enabled Unlink, no '
+        'Link button', (tester) async {
+      await tester.pumpWidget(
+        harness(
+          account: _githubAccount,
+          providers: const [_githubRow, _gitlabRow],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // GitHub is still the primary.
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'octocat'),
+          matching: find.text('Primary account'),
+        ),
+        findsOneWidget,
+      );
+      // GitLab is now a linked secondary (not "Not linked").
+      expect(find.text('Not linked'), findsNothing);
+      expect(find.widgetWithText(FilledButton, 'Link GitLab'), findsNothing);
+
+      // Two Unlink buttons (primary + secondary), both enabled now that a
+      // second provider is linked.
+      final unlinks = find.widgetWithText(TextButton, 'Unlink');
+      expect(unlinks, findsNWidgets(2));
+      for (final btn in tester.widgetList<TextButton>(unlinks)) {
+        expect(btn.onPressed, isNotNull,
+            reason: 'with a second provider linked the primary becomes '
+                'removable and the secondary is always removable');
+      }
+      expect(primaryUnlinkTooltip('GitHub'), findsNothing);
+    });
+
+    testWidgets(
+        'GitLab-primary, GitHub linked: GitLab is Primary, GitHub is the '
+        'removable secondary', (tester) async {
+      await tester.pumpWidget(
+        harness(
+          account: _gitlabAccount,
+          providers: const [_githubRow, _gitlabRow],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // GitLab (jlewis-gl) is the primary this time — symmetric.
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'jlewis-gl'),
+          matching: find.text('Primary account'),
+        ),
+        findsOneWidget,
+      );
+      // GitHub (octocat) is a linked secondary.
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'octocat'),
+          matching: find.textContaining('Linked'),
+        ),
+        findsOneWidget,
+      );
+
+      final unlinks = find.widgetWithText(TextButton, 'Unlink');
+      expect(unlinks, findsNWidgets(2));
+      for (final btn in tester.widgetList<TextButton>(unlinks)) {
+        expect(btn.onPressed, isNotNull);
+      }
+    });
+
+    testWidgets(
+        'GitLab-primary, GitHub not linked: GitLab Unlink disabled + tooltip, '
+        'GitHub has no Link affordance (deferred)', (tester) async {
+      await tester.pumpWidget(
+        harness(account: _gitlabAccount, providers: const [_gitlabRow]),
+      );
+      await tester.pumpAndSettle();
+
+      // GitLab is the primary.
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'jlewis-gl'),
+          matching: find.text('Primary account'),
+        ),
+        findsOneWidget,
+      );
+      // GitHub is the not-linked secondary; no Link button exists yet for
+      // GitHub (the GitHub-link Flutter flow is a documented follow-up).
+      expect(find.text('Not linked'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Link GitLab'), findsNothing);
+      expect(find.textContaining('Link GitHub'), findsNothing);
+
+      // The primary GitLab Unlink is disabled with the orphan-prevention
+      // tooltip (no other provider linked).
+      final unlink = find.widgetWithText(TextButton, 'Unlink');
+      expect(unlink, findsOneWidget);
+      expect(tester.widget<TextButton>(unlink).onPressed, isNull);
+      expect(primaryUnlinkTooltip('GitLab'), findsOneWidget);
     });
   });
 }

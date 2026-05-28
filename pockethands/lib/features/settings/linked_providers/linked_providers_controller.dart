@@ -131,6 +131,31 @@ class LinkedProvidersController
     await refresh();
   }
 
+  /// Calls `DELETE /api/v1/auth/linked-providers/github` and then
+  /// [refresh]es so the screen reflects the removal. Symmetric to
+  /// [unlinkGitlab] — used when GitHub is a *linked secondary* (the
+  /// canonical primary is GitLab) and the user removes it.
+  ///
+  /// The server refuses (400 `cannot_unlink_primary_provider`) when
+  /// GitHub is the caller's canonical primary AND no other provider is
+  /// linked (PRD §0 Scenario E). The Linked-Providers screen disables
+  /// the primary's unlink affordance in that state, so this method
+  /// normally only runs against a removable secondary; if a 400 does
+  /// arrive (race / out-of-date UI) the [LinkedProvidersException] is
+  /// rethrown for the caller to surface, after a [refresh] so the UI
+  /// recovers from a transient blip.
+  Future<void> unlinkGithub() async {
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final service = ref.read(linkedProvidersServiceProvider);
+    try {
+      await service.unlinkGithub(baseUrl: baseUrl);
+    } on LinkedProvidersException {
+      await refresh();
+      rethrow;
+    }
+    await refresh();
+  }
+
   Future<List<LinkedProvider>> _fetchList() {
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
     final service = ref.read(linkedProvidersServiceProvider);

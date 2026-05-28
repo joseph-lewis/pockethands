@@ -1,31 +1,35 @@
-// Settings → Linked Providers screen (PRD §1.2, §7.7, T-GL-F5).
+// Settings → Linked Providers screen (PRD §1.2, AC-F4, T-LE-F4).
 //
-// Renders the list returned by [linkedProvidersControllerProvider] as
-// two well-known rows — GitHub (always present, derived from the JWT)
-// and GitLab (present iff the user has completed the OAuth link
-// dance). Driven entirely by the controller; this file holds no
-// business logic — just presentation + the unlink confirmation dialog.
+// Renders the two well-known providers (GitHub + GitLab) SYMMETRICALLY:
+// either one can be the user's canonical primary (the provider they
+// first signed up with — "login with either", PRD §0). The primary is
+// derived from the active account's `userId` (the JWT `sub`, e.g.
+// `github:42229769` / `gitlab:7891011`); T-LE-F7 will switch this to
+// the `/api/v1/auth/whoami` `primary_provider` field. The remaining
+// well-known provider is the "secondary": linked iff the server's
+// linked-providers listing carries a token block for it.
 //
-// Layout (PRD T-GL-F5):
+// Layout (PRD §5.4 / AC-F4):
 //
 //   ┌────────────────────────────────────────────────────────────┐
 //   │  ⚠ GitLab linking is not enabled on this server.           │  ← banner
-//   │     (only shown when gitlabLinkingUnsupportedProvider==true)│
 //   ├────────────────────────────────────────────────────────────┤
-//   │  [GH]  octocat                                              │
-//   │        Primary account                                      │  ← github row, no action
+//   │  [GH]  octocat                       [Unlink (disabled)]    │  ← PRIMARY
+//   │        Primary account                                      │
 //   ├────────────────────────────────────────────────────────────┤
-//   │  [GL]  glab-user                       [Unlink]             │  ← gitlab linked
+//   │  [GL]  glab-user                     [Unlink]               │  ← linked secondary
 //   │        Linked 3 days ago                                    │
-//   ├────────────────────────────────────────────────────────────┤
-//   │  [GL]  Not linked                      [Link GitLab]        │  ← gitlab not linked
 //   └────────────────────────────────────────────────────────────┘
 //
-// Per PRD §5 rule 13 ("keep the existing GitHub-only flow 100%
-// backward compatible") the GitHub row is non-actionable — there is
-// deliberately no "Unlink GitHub" affordance, because the GitHub
-// account *is* the login. Removing it would orphan the user's
-// `~/.openhands/users/github:<id>/` namespace.
+// Unlink rules (PRD §0 Scenario E / §1.2 / AC-9; mirrored from the
+// server's `DELETE /linked-providers/github`): the PRIMARY provider is
+// the identity the user is signed in as — its Unlink is DISABLED with
+// an explanatory tooltip while no OTHER provider is linked (unlinking
+// it would orphan the account). Once a second provider is linked the
+// primary becomes removable (canonical id stays forever; the user can
+// sign in with the other provider next time). The non-primary secondary
+// is always removable when linked, or offers a "Link" affordance when
+// not.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -52,6 +56,12 @@ class LinkedProvidersScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final asyncProviders = ref.watch(linkedProvidersControllerProvider);
     final unsupported = ref.watch(gitlabLinkingUnsupportedProvider);
+    // Primary provider = the prefix of the active account's canonical
+    // user id (the JWT `sub`). Falls back to `github` when the account
+    // is still loading / absent so the screen never renders without a
+    // primary (backward-compatible with the GitHub-only history).
+    final account = ref.watch(authControllerProvider).valueOrNull;
+    final primaryKind = _primaryKindFromUserId(account?.userId);
 
     return Scaffold(
       appBar: AppBar(
@@ -100,7 +110,7 @@ class LinkedProvidersScreen extends ConsumerWidget {
             physics: const AlwaysScrollableScrollPhysics(),
             children: <Widget>[
               if (unsupported) const _UnsupportedBanner(),
-              ..._buildProviderRows(context, ref, providers),
+              ..._buildProviderRows(context, ref, providers, primaryKind),
             ],
           ),
         ),
@@ -108,34 +118,65 @@ class LinkedProvidersScreen extends ConsumerWidget {
     );
   }
 
-  /// Materialises the two well-known rows (GitHub, GitLab) in a
-  /// stable order regardless of the order the server returned them
-  /// in. Any unknown `kind` from a future server build is rendered
-  /// at the bottom with a generic icon so the UI never silently
-  /// drops a provider the user might care about.
+  /// Materialises the two well-known rows (primary first, then the
+  /// secondary) in a stable order regardless of the order the server
+  /// returned them in. Any unknown `kind` from a future server build is
+  /// rendered at the bottom with a generic icon so the UI never
+  /// silently drops a provider the user might care about.
   List<Widget> _buildProviderRows(
     BuildContext context,
     WidgetRef ref,
     List<LinkedProvider> providers,
+    String primaryKind,
   ) {
-    final github = _findByKind(providers, 'github');
-    final gitlab = _findByKind(providers, 'gitlab');
+    // Only github/gitlab are real primaries; an unknown prefix degrades
+    // to github-primary so the screen still renders sensibly.
+    final knownPrimary =
+        (primaryKind == 'github' || primaryKind == 'gitlab')
+            ? primaryKind
+            : 'github';
+    final secondaryKind = knownPrimary == 'github' ? 'gitlab' : 'github';
+
+    final primaryProvider = _findByKind(providers, knownPrimary);
+    final secondaryProvider = _findByKind(providers, secondaryKind);
+    // "Other linked" (from the primary's perspective) governs whether
+    // the primary's Unlink is enabled (PRD §1.2 / AC-9): the primary is
+    // only removable once a second provider is linked.
+    final hasOtherLinked = secondaryProvider != null;
+
     final extras = providers
         .where((p) => p.kind != 'github' && p.kind != 'gitlab')
         .toList(growable: false);
 
     return <Widget>[
-      // GitHub is the primary login per PRD §5 rule 13 — always
-      // render the row even if (somehow) the server omitted it, so
-      // the screen never looks like the user is signed out.
-      _GithubRow(provider: github),
+      _ProviderRow(
+        kind: knownPrimary,
+        provider: primaryProvider,
+        isPrimary: true,
+        hasOtherLinked: hasOtherLinked,
+      ),
       const Divider(height: 1),
-      _GitlabRow(provider: gitlab),
+      _ProviderRow(
+        kind: secondaryKind,
+        provider: secondaryProvider,
+        isPrimary: false,
+        hasOtherLinked: hasOtherLinked,
+      ),
       for (final extra in extras) ...[
         const Divider(height: 1),
         _UnknownRow(provider: extra),
       ],
     ];
+  }
+
+  /// Parses the canonical-id prefix (`github` / `gitlab`) out of the JWT
+  /// `sub` (e.g. `github:42229769`). Returns `github` for a null /
+  /// prefix-less id so the screen always has a primary to render.
+  static String _primaryKindFromUserId(String? userId) {
+    if (userId == null) return 'github';
+    final idx = userId.indexOf(':');
+    if (idx <= 0) return 'github';
+    return userId.substring(0, idx);
   }
 
   static LinkedProvider? _findByKind(
@@ -192,64 +233,84 @@ class _UnsupportedBanner extends StatelessWidget {
   }
 }
 
-// ─── GitHub row ─────────────────────────────────────────────────────
+// ─── Provider row (symmetric: works for either primary) ─────────────
 
-class _GithubRow extends StatelessWidget {
-  const _GithubRow({required this.provider});
+class _ProviderRow extends ConsumerWidget {
+  const _ProviderRow({
+    required this.kind,
+    required this.provider,
+    required this.isPrimary,
+    required this.hasOtherLinked,
+  });
 
+  /// `'github'` or `'gitlab'`.
+  final String kind;
+
+  /// The matching entry from the server listing, or `null` when this
+  /// provider has no token block (i.e. not linked).
   final LinkedProvider? provider;
 
-  @override
-  Widget build(BuildContext context) {
-    final username = provider?.username ?? '';
-    return ListTile(
-      leading: const _ProviderAvatar(
-        kind: 'github',
-        icon: Icons.code,
-      ),
-      title: Text(username.isEmpty ? 'GitHub' : username),
-      subtitle: const Text('Primary account'),
-      // PRD §5 rule 13: GitHub is the login — no unlink affordance.
-    );
-  }
-}
+  /// Whether this row is the user's canonical primary (the provider the
+  /// JWT `sub` names).
+  final bool isPrimary;
 
-// ─── GitLab row ─────────────────────────────────────────────────────
-
-class _GitlabRow extends ConsumerWidget {
-  const _GitlabRow({required this.provider});
-
-  final LinkedProvider? provider;
+  /// Whether a provider OTHER than the primary is linked — gates whether
+  /// the primary's Unlink is enabled (PRD §1.2 / AC-9).
+  final bool hasOtherLinked;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (provider == null) {
-      return ListTile(
-        leading: const _ProviderAvatar(
-          kind: 'gitlab',
-          icon: Icons.account_tree_outlined,
-        ),
-        title: const Text('GitLab'),
-        subtitle: const Text('Not linked'),
-        trailing: FilledButton.tonal(
-          onPressed: () => _onLink(context, ref),
-          child: const Text('Link GitLab'),
+    final linked = provider != null;
+    final username = provider?.username ?? '';
+    final title = username.isEmpty ? _displayName(kind) : username;
+    final subtitle = isPrimary
+        ? 'Primary account'
+        : (linked ? _linkedSubtitle(provider!.linkedAt) : 'Not linked');
+
+    return ListTile(
+      leading: _ProviderAvatar(kind: kind, icon: _iconFor(kind)),
+      title: Text(title),
+      subtitle: Text(subtitle),
+      trailing: _buildTrailing(context, ref, linked),
+    );
+  }
+
+  Widget? _buildTrailing(BuildContext context, WidgetRef ref, bool linked) {
+    if (isPrimary) {
+      // The primary is the identity the user is signed in as. It can
+      // only be unlinked once another provider is linked, otherwise the
+      // account would be left with no sign-in surface (PRD §0 Scenario
+      // E / §1.2 / AC-9 — mirrors the server's 400 refusal).
+      if (hasOtherLinked) {
+        return TextButton(
+          onPressed: () => _onUnlink(context, ref),
+          child: const Text('Unlink'),
+        );
+      }
+      return Tooltip(
+        message: _primaryUnlinkBlockedTooltip(kind),
+        child: const TextButton(
+          onPressed: null,
+          child: Text('Unlink'),
         ),
       );
     }
-    final subtitle = _linkedSubtitle(provider!.linkedAt);
-    return ListTile(
-      leading: const _ProviderAvatar(
-        kind: 'gitlab',
-        icon: Icons.account_tree_outlined,
-      ),
-      title: Text(provider!.username.isEmpty ? 'GitLab' : provider!.username),
-      subtitle: Text(subtitle),
-      trailing: TextButton(
+    if (linked) {
+      return TextButton(
         onPressed: () => _onUnlink(context, ref),
         child: const Text('Unlink'),
-      ),
-    );
+      );
+    }
+    // Secondary, not linked → offer to link it. Only GitLab has a
+    // Flutter link flow today; the GitHub-link affordance for a
+    // GitLab-primary user is a documented follow-up (docs/follow_ups.md).
+    if (kind == 'gitlab') {
+      return FilledButton.tonal(
+        onPressed: () => _onLink(context, ref),
+        child: const Text('Link GitLab'),
+      );
+    }
+    return null;
   }
 
   Future<void> _onLink(BuildContext context, WidgetRef ref) async {
@@ -277,14 +338,15 @@ class _GitlabRow extends ConsumerWidget {
   }
 
   Future<void> _onUnlink(BuildContext context, WidgetRef ref) async {
+    final name = _displayName(kind);
     final username = provider?.username ?? '';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogCtx) => AlertDialog(
-        title: const Text('Unlink GitLab?'),
+        title: Text('Unlink $name?'),
         content: Text(
           username.isEmpty
-              ? 'Your GitLab access token will be removed from this server. '
+              ? 'Your $name access token will be removed from this server. '
                   'You can re-link at any time.'
               : '"$username" will be unlinked from this account. The access '
                   'token will be removed from this server. You can re-link '
@@ -306,18 +368,53 @@ class _GitlabRow extends ConsumerWidget {
     if (!context.mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
-      await ref
-          .read(linkedProvidersControllerProvider.notifier)
-          .unlinkGitlab();
+      final notifier =
+          ref.read(linkedProvidersControllerProvider.notifier);
+      if (kind == 'github') {
+        await notifier.unlinkGithub();
+      } else {
+        await notifier.unlinkGitlab();
+      }
       if (!context.mounted) return;
       messenger?.showSnackBar(
-        const SnackBar(content: Text('GitLab unlinked.')),
+        SnackBar(content: Text('$name unlinked.')),
       );
     } on LinkedProvidersException catch (e) {
       if (!context.mounted) return;
       messenger?.showSnackBar(
-        SnackBar(content: Text(e.message ?? 'Could not unlink GitLab.')),
+        SnackBar(content: Text(e.message ?? 'Could not unlink $name.')),
       );
+    }
+  }
+
+  /// Tooltip shown on the disabled Unlink button of the primary row when
+  /// no other provider is linked (PRD §0 Scenario E / AC-9). Explains
+  /// the orphan-prevention rule so the affordance doesn't look broken.
+  static String _primaryUnlinkBlockedTooltip(String kind) {
+    final name = _displayName(kind);
+    return 'Link a second provider before unlinking $name — otherwise '
+        "you'd have no way to sign back in to this account.";
+  }
+
+  static String _displayName(String kind) {
+    switch (kind) {
+      case 'github':
+        return 'GitHub';
+      case 'gitlab':
+        return 'GitLab';
+      default:
+        return kind.isEmpty ? 'Provider' : kind;
+    }
+  }
+
+  static IconData _iconFor(String kind) {
+    switch (kind) {
+      case 'github':
+        return Icons.code;
+      case 'gitlab':
+        return Icons.account_tree_outlined;
+      default:
+        return Icons.help_outline;
     }
   }
 
