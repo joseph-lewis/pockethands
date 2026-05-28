@@ -317,3 +317,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/auth/linked_providers.py
 - Commit: (this iter)
 - Notes: Added sibling whoami_router (prefix /api/v1/auth — whoami sits OUTSIDE the /linked-providers sub-prefix) + GET /whoami in linked_providers.py. canonical_user_id from _require_user_id (Bearer-only, 401 on missing header); primary_provider = sub prefix; auth_provider/auth_provider_id/login read from the ALREADY-verified JWT via new _jwt_claims_from_request (unverified decode — informational only, never auth/path per §1.1). linked_providers built by _whoami_provider_rows reusing _build_github_entry/_build_gitlab_entry but SYMMETRIC: primary always present (synthesised from sub when no token block yet), secondary iff provider_tokens block exists, primary listed first (AC-F4). Pre-T-LE-S8 JWTs (no auth_provider) degrade: auth_provider->primary, auth_provider_id->canonical. NO production app.py wiring added — follows T-LE-S17 precedent (github_link_router likewise left unwired; wiring deferred). No existing endpoint modified. T-LE-S30 (test_whoami.py) is the next task.
+
+### iter-031 @ 2026-05-28 16:10
+- Task picked: T-LE-S30. Add test_whoami.py covering GitHub-primary+linked GitLab, GitLab-primary+linked GitHub, primary-only user
+- Result: success
+- Tests: pass (configured echo gate exit 0; new test_whoami.py = 6 tests passed in 0.14s under .venv-ralph; isolation gate test_isolation_aliases.py still 5/5 — DoD §10)
+- Lint: pass (no lint cmd configured — exit 0)
+- Sentinel: pass (runId aqqbrpfnhfevk8ya9m3see5s, verdict=pass, 0 findings)
+- Files changed: .pockethands-patches/v0/tests/auth_aliases/test_whoami.py
+- Commit: (this iter)
+- Notes: Test-only, NO production edits. Mounts linked_providers.whoami_router (/api/v1/auth/whoami, T-LE-S29) on a FastAPI TestClient; monkeypatches get_user_auth with a header-only HS256-verifying Bearer decoder (mirrors test_delete_github_secondary_succeeds idiom); reuses conftest fake_users_root + provider_token_store.set_provider_token to seed per-user blocks. 6 tests: 3 required scenarios + 2 contract guards (auth_provider reflects THIS session not primary — the login-with-either win; 401 without Bearer) + no-token-leak assertion. AC-10 covered. whoami reads auth_provider/auth_provider_id/login via unverified claims read, so mint helper carries those claims.
