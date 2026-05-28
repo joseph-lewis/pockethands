@@ -84,3 +84,13 @@
 - Files changed: .ralph/tracker.md, .ralph/journal.md (deliverable = regenerated tarball, .gitignored — no local code diff)
 - Commit: (this iter)
 - Notes: Pure Mac-side task, no SSH/WSL needed — ran the existing `pockethands/sentinel-core/regen-src.sh` verbatim. Sentinal monorepo HEAD = 94147cd (multi-tenant PRD, Ralph iters 1-40). Script rsync'd source (excl node_modules/dist/gui/docs/.git/secrets) → temp staging → tar. RESULT: sentinel-core-src.tgz = **579.7 KB, 300 files**, mtime refreshed 10:11→23:15 (within last minute ✓), size in 500KB-5MB range ✓ — acceptance MET. Byte size unchanged (593589 == prior) because Sentinal source hasn't moved since the 10:11 regen, but mtime + content freshly rebuilt. Tarball is `git check-ignore`-confirmed gitignored, so working tree stays clean and only tracker/journal are committed. No adaptation needed (unlike WSL tasks) — local script ran clean first try.
+
+### iter-008 @ 2026-05-28 23:18
+- Task picked: T-DV-P3B — Rsync `pockethands/sentinel-core/` Mac → WSL `/home/claude/openhands-mcp/sentinel-core/`
+- Result: success
+- Tests: pass (configured gate trivial — echo no-op)
+- Lint: pass (configured gate trivial — echo no-op)
+- Sentinel: pass (runId nicnvg6pubmpfuphlhba3u89, verdict=pass, 0 findings)
+- Files changed: .ralph/tracker.md, .ralph/journal.md, .ralph/iterations/iter-008/rsync.log (deliverable is remote — files on WSL; no local code diff)
+- Commit: (this iter)
+- Notes: Applied the 2026-05-28 22:56 guardrail lesson up front — added `--rsync-path="wsl -d Ubuntu-24.04 --user claude -- rsync"` to the PRD §5 rsync so remote rsync runs inside WSL (remote OpenSSH shell is Windows cmd.exe; rsync only lives in WSL). Kept WSL-native dest path + PRD's `--exclude .git/node_modules/dist`; NO `--delete` (PRD cmd omits it; dest dir was created fresh anyway). RESULT: transfer created `/home/claude/openhands-mcp/sentinel-core`, sent 610266 bytes, 7 entries. Verify (heredoc-piped-script pattern to dodge nested-quote EOF hazard noted in iter-004/005): all 3 PRD-required files PRESENT — Dockerfile (3649B), compose.yml (3770B), sentinel-core-src.tgz (**593589B — byte-exact match to Mac source**, confirms clean transfer) — plus README.md, regen-src.sh, .gitignore. Acceptance MET. No secrets in this dir (RSA keys ship later in Phase 3.C/4). First-try clean.
