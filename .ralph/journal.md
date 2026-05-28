@@ -64,3 +64,13 @@
 - Sentinel: pass (runId f8xnbuaqyzmp94dzshhgpd65, verdict=pass, 0 findings)
 - Files changed: .ralph/tracker.md, .ralph/journal.md, .ralph/iterations/iter-005/build.log (deliverable is remote — Docker image on WSL; no local code diff)
 - Notes: Pre-flight on WSL: Dockerfile.v22 present (21 COPY), patches/v0=236 .py files, base v21 PRESENT, v22 NOT_YET. Ran PRD §4 build cmd via run_in_background (harness auto-backgrounds >30s) + heredoc-piped-script SSH pattern. Build = thin layer (COPY + find-rm only, no apt/pip) → all 29 steps DONE in ~8s wall, exit 0. Image `pockethands-openhands:e3d9abf-patches-v22` = **2.14GB** (PRD ~2.2GB ✓), no `COPY failed`, no ImportError. Acceptance MET. NOTE for next iters: nested `bash -lc "...\"...\"..."` one-liners keep dying on "unexpected EOF" — always use the heredoc-piped-script pattern (PRD §0.3) for any WSL command with inner quotes.
+
+### iter-006 @ 2026-05-28 23:13
+- Task picked: T-DV-P2C — In-container pytest smoke on `auth_aliases/` off the v22 image
+- Result: success
+- Tests: pass (configured gate trivial — echo no-op; deliverable = 95 in-container pytest passed)
+- Lint: pass (configured gate trivial — echo no-op)
+- Sentinel: pass (runId dn3bzg1umsqsedubgsqtxvyw, verdict=pass, 0 findings)
+- Files changed: .ralph/tracker.md, .ralph/journal.md, .ralph/iterations/iter-006/*.log (deliverable is remote — in-container test on WSL; no local code diff)
+- Commit: (this iter)
+- Notes: PRD §4 literal cmd FAILED — production v22 image ships NO pytest in its venv ("No module named pytest"; entrypoint prelude "Starting OpenHands... Running OpenHands as root" passed args through fine). Probed container: py3.13.7, pip+PyPI reachable, fastapi/httpx/anyio/starlette present, baked `openhands.server.auth` imports OK from /app. Adapted (reversible — throwaway `--rm` container, deployed image UNCHANGED): `--entrypoint bash -w /app` then `pip install -q pytest` (+PyJWT if missing) and run with `PYTHONPATH=/app` so `import openhands` resolves to the BAKED v22 code (conftest `_V0_ROOT=parents[2]`→`/` under the `/tests` mount has no openhands). RESULT: **95 passed, 1 warning in 3.69s, exit 0** (warning = harmless read-only-fs pytest_cache write, mount is :ro). Acceptance MET (passed>0 + exit 0). LESSON for any future in-container pytest task (none remain in tracker, but note it): the runtime image has deps but not pytest — install pytest into the throwaway container + set PYTHONPATH=/app.

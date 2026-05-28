@@ -12,7 +12,7 @@
 - [x] **T-DV-P1B** — Rsync Mac `.pockethands-patches/v0/` → WSL `/home/claude/openhands-build/current/patches/v0/`. Verify file count ≥80 + 9 expected `openhands/server/*` subdirs present. (Phase 1)
 - [x] **T-DV-P2A** — Write `/home/claude/openhands-build/current/Dockerfile.v22` per the template in PRD §4 (14+ COPY blocks across 8 subsystems). (Phase 2)
 - [x] **T-DV-P2B** — `docker build -f Dockerfile.v22 -t pockethands-openhands:e3d9abf-patches-v22 .` — verify image present + ~2.2 GB. (Phase 2)
-- [ ] **T-DV-P2C** — Spin throwaway container off the new image; run `pytest /tests/auth_aliases/ -x --tb=short` in-container; require exit 0. (Phase 2)
+- [x] **T-DV-P2C** — Spin throwaway container off the new image; run `pytest /tests/auth_aliases/ -x --tb=short` in-container; require exit 0. (Phase 2)
 - [ ] **T-DV-P3A** — On Mac: `cd pockethands/sentinel-core && ./regen-src.sh` to refresh `sentinel-core-src.tgz` from `/Users/bigsms/src/Personal/Sentinal/`. (Phase 3, see PRD §5)
 - [ ] **T-DV-P3B** — Rsync `pockethands/sentinel-core/` Mac → WSL `/home/claude/openhands-mcp/sentinel-core/`. Verify Dockerfile, compose.yml, sentinel-core-src.tgz all present. (Phase 3)
 - [ ] **T-DV-P3C** — Push RSA public key from `~/.config/openhandapp/sentinel-jwt/public.pem` to WSL `/home/claude/.openhands/sentinel_jwt_public.pem` (chmod 644); append `SENTINEL_SECRET_KEY` + `SENTINEL_JWT_PUBLIC_KEY` (escaped multi-line) + `SENTINEL_JWT_AUDIENCE` to WSL `/home/claude/openhands-mcp/.env`. (Phase 3)
