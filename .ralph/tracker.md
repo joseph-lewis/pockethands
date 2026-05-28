@@ -34,7 +34,7 @@
 - [x] T-LE-S24. Add `test_merge_migrate.py` covering chat copy + name collision + settings diff-merge + profile collision suffix + rules union. ONE commit.
 - [x] T-LE-S25. Add `test_merge_orphan_recently_active.py`: simulate the orphan signing in within last 5 minutes, assert 409. ONE commit.
 - [x] T-LE-S26. Add merge_audit.jsonl writer (§4.3). Append-only, file-locked, never read by running code. Unit test asserts the row is present and well-formed. ONE commit.
-- [ ] T-LE-S27. Implement `DELETE /api/v1/auth/linked-providers/github` symmetric to the existing `DELETE /gitlab`. Refuse (400) per §1.3 when GitHub is primary AND no other linked provider exists. ONE commit.
+- [x] T-LE-S27. Implement `DELETE /api/v1/auth/linked-providers/github` symmetric to the existing `DELETE /gitlab`. Refuse (400) per §1.3 when GitHub is primary AND no other linked provider exists. ONE commit.
 - [ ] T-LE-S28. Add `test_delete_github_primary_only_refuses.py` + `test_delete_github_secondary_succeeds.py`. ONE commit.
 - [ ] T-LE-S29. Implement `GET /api/v1/auth/whoami` returning canonical, primary_provider, auth_provider (this session), linked_providers list. Re-uses linked_providers.py's existing list machinery. ONE commit.
 - [ ] T-LE-S30. Add `test_whoami.py` covering: GitHub-primary user with linked GitLab, GitLab-primary user with linked GitHub, primary-only user (no linked secondary). ONE commit.

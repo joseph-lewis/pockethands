@@ -516,3 +516,33 @@ is documentation triage only.
     `--gc-merged-orphans-older-than 90d` to reclaim archived dirs + containers
     (PRD §4.2). Until then archived orphan dirs accumulate (preserved by
     design — never auto-deleted).
+
+- [ ] **[low] Unlink endpoints should delete the identity-alias row, not just
+  the provider-token block (LOGIN_WITH_EITHER §0 Scenario D).**
+  - **Background (T-LE-S27, iter-028).** `DELETE /api/v1/auth/linked-providers/github`
+    was implemented "symmetric to the existing `DELETE /gitlab`" — both remove
+    only the provider's block from `provider_tokens.json` (via
+    `provider_token_store.delete_provider_token`). The pre-alias-era `DELETE
+    /gitlab` predates the identity-alias table and never touched it, so for
+    symmetry `DELETE /github` matches that behaviour and leaves any alias row in
+    place.
+  - **Observed gap.** PRD §0 Scenario D specifies that unlinking a secondary
+    provider should ALSO "delete the alias row" so a later sign-in with that
+    provider creates a fresh account instead of silently auto-relinking into the
+    canonical. Today, unlinking a secondary (e.g. a GitLab-primary user unlinks
+    their linked GitHub) removes the token block but keeps the alias row
+    `github:<id> → gitlab:<canonical>`, so re-signing-in via GitHub still
+    resolves back into the same canonical account. This is a per-account
+    UX/semantics gap, NOT a cross-user isolation bug — the stale alias only ever
+    points to the user's own canonical.
+  - **Why it didn't fit this PRD task.** T-LE-S27's directive is "symmetric to
+    the existing `DELETE /gitlab`", and adding alias-row removal to only
+    `/github` would make the two endpoints asymmetric. The correct fix touches
+    BOTH endpoints together (and is its own behavioural change with its own
+    tests), so it is deferred rather than bolted onto one side here.
+  - **Suggested fix (future task).** In BOTH `unlink_github` and `unlink_gitlab`,
+    after deleting the token block, call `identity_aliases.unlink(<provider>:<id>)`
+    for the alias row whose key matches the unlinked provider AND whose canonical
+    is the caller's own `sub` (never another user's). Add tests asserting the row
+    is gone and a subsequent sign-in via that provider mints a fresh self-canonical
+    JWT (PRD §0 Scenario D). Keep the primary-provider refusal (§1.2) intact.

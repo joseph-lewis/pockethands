@@ -366,6 +366,93 @@ async def unlink_gitlab(request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+def _has_other_linked_provider(user_id: str, primary_provider: str) -> bool:
+    """Return ``True`` iff a provider OTHER than ``primary_provider`` is linked.
+
+    A provider is "linked" iff a block for it exists in the caller's
+    ``provider_tokens.json`` — the SAME notion the GET listing uses
+    (:func:`_build_gitlab_entry`), so the server's unlink-refusal decision stays
+    consistent with what the Flutter Linked-Providers screen renders from the
+    listing. Used by :func:`unlink_github` to decide whether unlinking the
+    primary would leave the account with no linked provider surface (PRD §0
+    Scenario E / §1.2 — "refuses to leave the user account orphan'd").
+    """
+    tokens = _read_user_tokens(user_id)
+    return any(
+        isinstance(block, dict) and key != primary_provider
+        for key, block in tokens.items()
+    )
+
+
+@linked_providers_router.delete('/github')
+async def unlink_github(request: Request) -> Response:
+    """Remove the calling user's ``github`` provider entry (PRD §1.2).
+
+    Symmetric to :func:`unlink_gitlab` with ONE extra guard (PRD §1.2 row /
+    §0 Scenario E / §9): when GitHub is the caller's CURRENT canonical primary
+    (the JWT ``sub`` is a ``github:<id>``) AND no other provider is linked, the
+    unlink is REFUSED with 400 ``cannot_unlink_primary_provider`` — removing it
+    would leave the account with no linked provider surface. When GitHub is a
+    *secondary* (the canonical is ``gitlab:<id>`` and GitHub was linked later),
+    the unlink always proceeds.
+
+    Otherwise identical to the GitLab unlink: idempotent (204 whether or not a
+    ``github`` block existed), the path is built server-side from the
+    JWT-derived ``user_id`` (PRD §2.3 / AGENTS.md rule 3), and the other
+    provider keys (e.g. ``gitlab``) survive untouched — the store deletes only
+    the ``github`` key.
+
+    Scope note: like the existing ``DELETE /gitlab``, this removes only the
+    provider-token block; it does NOT delete the identity-alias row. Alias-row
+    removal on unlink (PRD §0 Scenario D) is a separate symmetric change owed by
+    BOTH endpoints — tracked in docs/follow_ups.md.
+    """
+    user_id = await _require_user_id(request)
+    primary_provider = user_id.split(':', 1)[0]
+    if primary_provider == GITHUB_PROVIDER_KEY and not _has_other_linked_provider(
+        user_id, GITHUB_PROVIDER_KEY
+    ):
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={
+                'reason': 'cannot_unlink_primary_provider',
+                'hint': (
+                    'Sign in with your other linked provider first, then '
+                    'unlink GitHub from there.'
+                ),
+            },
+        )
+    try:
+        removed = provider_token_store.delete_provider_token(
+            user_id, GITHUB_PROVIDER_KEY
+        )
+    except provider_token_store.InvalidUserId:
+        logger.error(
+            'linked-providers DELETE github: refusing malformed user_id'
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail='Invalid user_id',
+        )
+    except provider_token_store.InvalidProvider:  # pragma: no cover - constant
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail='Invalid provider',
+        )
+    except provider_token_store.ProviderTokenStoreCorrupted as exc:
+        logger.error(
+            'linked-providers DELETE github: token store corrupted: %s', exc
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail='Provider token store corrupted',
+        ) from exc
+    logger.info(
+        'linked-providers DELETE github: user_id=%s removed=%s', user_id, removed
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 # ─── Merge path (T-LE-S21 / PRD §2.3 MERGE PATH + §4.1) ──────────────────
 
 
