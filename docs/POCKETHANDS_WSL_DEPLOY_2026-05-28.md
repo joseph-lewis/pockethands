@@ -261,7 +261,9 @@ Write the following to `/home/claude/openhands-build/current/Dockerfile.v22` on 
 # PocketHands v22 — 2026-05-28 overnight batch (7 PRDs):
 #   1. POCKETHANDS_MCP_PRIVACY_AND_ISOLATION  (per-user reconciler + catalog admin stripping)
 #   2. POCKETHANDS_FIRST_RUN_AND_DISCOVERY    (JWT bootstrap validation)
-#   3. POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED (delete community router)
+#   3. POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED (drop public community router,
+#      keep admin/submission surface — app.py still imports admin_router + user_router
+#      from openhands.server.mcp_community, so the module is shipped, NOT deleted)
 #   4. POCKETHANDS_LLM_PROFILES_OVERHAUL      (BYOK templates + auto-discovery — Flutter-side)
 #   5. POCKETHANDS_RALPH_MULTI_MODEL_RUNNER   (openhands-conversation runner + setting field)
 #   6. POCKETHANDS_SENTINEL_MULTI_TENANT      (sentinel_sync overlay + per-user JWT injection)
@@ -288,6 +290,18 @@ RUN find /app/openhands/server/auth -name '__pycache__' -type d -prune -exec rm 
 COPY patches/v0/openhands/server/mcp_catalog/ /app/openhands/server/mcp_catalog/
 COPY patches/v0/openhands/server/mcp_catalog/ /app/.pockethands-patches/v0/openhands/server/mcp_catalog/
 RUN find /app/openhands/server/mcp_catalog -name '__pycache__' -type d -prune -exec rm -rf {} + || true
+
+# ============================================================================
+# B2. openhands/server/mcp_community/ — PRD #4 (admin/submission router retained)
+#     CRITICAL: PRD #4 did NOT delete this module. It only removed the PUBLIC
+#     community router. app.py still does `from openhands.server.mcp_community
+#     import admin_router as community_admin_router` (line ~138). Skipping this
+#     COPY block was the v22-attempt-1 crash bug — ModuleNotFoundError at boot.
+#     See .ralph/questions/answered/Q-20260528T142743Z-iter17-T-DV-P5A-v22-boot-crash-USER-BLOCKING.md
+# ============================================================================
+COPY patches/v0/openhands/server/mcp_community/ /app/openhands/server/mcp_community/
+COPY patches/v0/openhands/server/mcp_community/ /app/.pockethands-patches/v0/openhands/server/mcp_community/
+RUN find /app/openhands/server/mcp_community -name '__pycache__' -type d -prune -exec rm -rf {} + || true
 
 # ============================================================================
 # C. openhands/server/mcp_opt_ins/ — PRD #1 (opt-in router updates)
@@ -340,7 +354,7 @@ LABEL pockethands.deploy.date="2026-05-28"
 LABEL pockethands.deploy.batch="7-PRD overnight (MCP_PRIVACY + FIRST_RUN + REMOVE_COMMUNITY + LLM_PROFILES + RALPH_MULTI_MODEL_RUNNER + SENTINEL_MULTI_TENANT + AUTH_LOGIN_WITH_EITHER)"
 ```
 
-**Acceptance**: file written, `grep -c '^COPY' Dockerfile.v22` returns ≥14.
+**Acceptance**: file written, `grep -c '^COPY' Dockerfile.v22` returns ≥16 (was ≥14 in spec-v1; bumped to ≥16 in spec-v2 after the v22-attempt-1 crash added the `mcp_community/` COPY block — see B2 above).
 
 ### T-DV-P2B — docker build
 
