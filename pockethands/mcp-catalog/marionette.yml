@@ -2,7 +2,7 @@ name: marionette
 image: built-locally
 build_from: pockethands/mcp-catalog/builds/marionette
 port: 8930
-description: Marionette MCP — Flutter native app testing via per-user Android emulator on the Windows host. One container + dedicated AVD per opt-in user (max 3 concurrent per PRD §4.6).
+description: Marionette MCP — Flutter native app testing via per-user Android emulator on the Windows host. One container + dedicated AVD per opt-in user. Capacity scales with Windows-host RAM (~4 GB per AVD).
 extra_hosts:
   - "host.docker.internal:host-gateway"  # marionette container reaches the Windows host's adb server (port 5037) and the windows-bridge agent (port 8765) via WSL2 mirrored networking — same pattern as obsidian.yml
 healthcheck:
@@ -28,5 +28,10 @@ isolation:
     # PRD §4.6: container removed, AVD deleted from Windows host, snapshots removed.
     # No 7-day archive — emulator state is ephemeral.
     strategy: hard_delete_immediate
-  resource_limits:
-    max_concurrent_users: 3  # PRD §4.6 — emulators are RAM-heavy (~2 GB each)
+  # 2026-05-27: removed `max_concurrent_users: 3` per Joseph's full-isolation
+  # directive. Capacity is now bounded only by Windows-host RAM (~4 GB per
+  # AVD). The reconciler will provision an AVD + container for every opt-in
+  # user; if the host runs out of memory the windows_bridge will return 503
+  # and the per-user-category-c action will surface that as an opt-in failure
+  # in the user's MCP catalog UI — same UX as any other transient bridge error.
+  # Scale = add RAM. No software ceiling.

@@ -174,6 +174,21 @@ class McpService {
   /// True when [name] is a valid MCP server name.
   static bool isValidName(String name) => _validName.hasMatch(name);
 
+  /// Stub "Test connection" probe for the MCP editor's "Test
+  /// connection" button (PRD §7.7 "Test button"). It performs NO real
+  /// network call yet — it just resolves `true` after a short delay so
+  /// the UX shape (tap → brief pause → result snackbar) can be
+  /// validated. The real implementation (spawn the MCP server and call
+  /// its `tools/list`) is deferred to a follow-up PRD because it needs
+  /// a server-side probe endpoint that does not exist yet.
+  ///
+  /// Static because the stub ignores [server] and needs no [_dio]; the
+  /// follow-up will likely turn this into an instance method.
+  // TODO(prd: pockethands-mcp-test-connection): wire to /api/users/me/mcp/test once server endpoint lands.
+  static Future<bool> testConnection(McpServerConfig server) {
+    return Future.delayed(const Duration(seconds: 1), () => true);
+  }
+
   /// Hits `GET /api/v1/settings` and pulls the
   /// `agent_settings.mcp_config.servers` slice out of the response.
   Future<GetMcpServersResult> getServers({

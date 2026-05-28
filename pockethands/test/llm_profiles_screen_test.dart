@@ -15,6 +15,7 @@
 //   - Long-press → row menu (activate / edit / delete).
 //   - Delete shows a confirmation dialog and refreshes the list.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -30,6 +31,9 @@ import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/features/conversations/profiles_service.dart';
 import 'package:pockethands/features/settings/llm_profiles/llm_profiles_screen.dart';
+import 'package:pockethands/features/settings/llm_profiles/provider_picker_screen.dart';
+import 'package:pockethands/features/settings/llm_profiles/widgets/sentinel_sync_chip.dart';
+import 'package:pockethands/features/settings/system_prompt/settings_service.dart';
 
 // ─── Fake HTTP adapter ──────────────────────────────────────────
 
@@ -177,12 +181,94 @@ ProviderScope _harness({
               name: LlmProfilesScreen.routeName,
               builder: (context, state) => const LlmProfilesScreen(),
             ),
+            // T-LP-6: the FAB + empty-state CTA push the provider
+            // picker by name, so the test router must know the route.
+            GoRoute(
+              path: ProviderPickerScreen.routePath,
+              name: ProviderPickerScreen.routeName,
+              builder: (context, state) => const ProviderPickerScreen(),
+            ),
           ],
         );
       }),
     ],
     child: const PocketHandsApp(),
   );
+}
+
+/// Pumps [LlmProfileEditScreen] in create mode directly. Since T-LP-6 the
+/// FAB no longer opens the editor (it pushes the provider picker), so the
+/// create-mode editor behaviour is exercised on its own. A base route sits
+/// beneath it so a successful save can `pop` back cleanly.
+Future<void> _pumpCreateEditor(
+  WidgetTester tester,
+  _FakeAdapter adapter,
+) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+      ],
+      child: MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: ElevatedButton(
+                key: const ValueKey('open-editor'),
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => const LlmProfileEditScreen(name: null),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('open-editor')));
+  await tester.pumpAndSettle();
+}
+
+/// Pumps [LlmProfileEditScreen] in EDIT mode directly for [name]. The editor
+/// fetches the existing profile on init, so the caller must script a GET reply
+/// for `/settings/profiles/<name>` on [adapter]. A base route sits beneath so a
+/// successful save can `pop` back cleanly (T-LP-12).
+Future<void> _pumpEditEditor(
+  WidgetTester tester,
+  _FakeAdapter adapter, {
+  required String name,
+}) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+      ],
+      child: MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: ElevatedButton(
+                key: const ValueKey('open-editor'),
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => LlmProfileEditScreen(name: name),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('open-editor')));
+  await tester.pumpAndSettle();
 }
 
 const _twoProfiles = <String, Object>{
@@ -202,6 +288,136 @@ const _twoProfiles = <String, Object>{
   ],
   'active_profile': 'opus',
 };
+
+// ─── Sentinel-review tile test fakes (P3.3 / PRD §7.3) ──────────────
+//
+// The "Default Sentinel Review Model" tile (P3.1) is a sibling of the
+// Ralph tile and shares the same picker, so these tests mirror the
+// Ralph-tile group (default_ralph_runner_profile_tile_test.dart): thin
+// fakes over the two services the screen's controllers read, plus a
+// feature-flag override so the (dark-by-default, PRD §9.1) tile shows.
+
+class _FakeSettingsService extends SettingsService {
+  _FakeSettingsService({this.initial}) : super(dio: Dio());
+
+  /// Value `GET /settings` reports for `default_sentinel_review_profile`.
+  final String? initial;
+
+  /// Records every updateField call so tests can assert the write.
+  final List<({String field, Object? value})> updates =
+      <({String field, Object? value})>[];
+
+  /// Result the next updateField returns (default: success).
+  SaveSettingsResult updateResult = const SaveSettingsOk();
+
+  @override
+  Future<GetSettingsResult> getSettings({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    return GetSettingsOk(
+      UserSettings(defaultSentinelReviewProfile: initial),
+    );
+  }
+
+  @override
+  Future<SaveSettingsResult> updateField(
+    String field,
+    Object? value, {
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    updates.add((field: field, value: value));
+    return updateResult;
+  }
+}
+
+class _FakeProfilesService extends ProfilesService {
+  _FakeProfilesService(this._profiles, {this.active}) : super(dio: Dio());
+
+  final List<LlmProfile> _profiles;
+  final String? active;
+
+  @override
+  Future<ListProfilesResult> list({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    return ListProfilesOk(profiles: _profiles, activeProfile: active);
+  }
+}
+
+/// Pumps [LlmProfilesScreen] with the Sentinel tile surfaced (its
+/// `feature.sentinel_review_profile_picker` flag is dark by default, PRD
+/// §9.1) and thin fakes for the two services the tile reads.
+Widget _sentinelHarness({
+  required SettingsService settings,
+  required ProfilesService profiles,
+}) {
+  return ProviderScope(
+    overrides: [
+      settingsServiceProvider.overrideWithValue(settings),
+      profilesServiceProvider.overrideWithValue(profiles),
+      featureSentinelReviewProfilePickerProvider.overrideWithValue(true),
+    ],
+    child: const MaterialApp(home: LlmProfilesScreen()),
+  );
+}
+
+const _sentinelTestProfiles = <LlmProfile>[
+  LlmProfile(name: 'opus', model: 'openai/cp/claude-opus-4-7'),
+  LlmProfile(name: 'haiku', model: 'anthropic/claude-haiku'),
+];
+
+/// Hosts a [SentinelSyncChip] and models the screen's retry wiring (PRD
+/// §7.2): the 🔴 chip's tap flips to 🟠 "pending", awaits the injected
+/// retry call, then settles on 🟢 "synced". Lets the widget test drive the
+/// 🔴 → 🟠 → 🟢 transition without the not-yet-wired admin API provider.
+class _SentinelRetryHost extends StatefulWidget {
+  const _SentinelRetryHost({required this.onRetry});
+  final Future<void> Function() onRetry;
+  @override
+  State<_SentinelRetryHost> createState() => _SentinelRetryHostState();
+}
+
+class _SentinelRetryHostState extends State<_SentinelRetryHost> {
+  // A fixed clock so the freshness window is deterministic.
+  static final DateTime _clock = DateTime.utc(2026, 5, 28, 12, 0, 30);
+
+  SentinelSyncStatus? _status = SentinelSyncStatus(
+    ok: false,
+    lastAt: DateTime.utc(2026, 5, 28, 12),
+    error: 'profile_not_found:gpt-4o',
+  );
+  bool _pending = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: SentinelSyncChip(
+            status: _status,
+            profileConfigured: _pending,
+            now: _clock,
+            onRetry: () async {
+              setState(() {
+                _status = null; // never-synced + profile set → 🟠 pending
+                _pending = true;
+              });
+              await widget.onRetry();
+              if (!mounted) return;
+              setState(() {
+                _status = SentinelSyncStatus(ok: true, lastAt: _clock);
+                _pending = false;
+              });
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 void main() {
   group('ProfilesService.getProfile', () {
@@ -488,10 +704,10 @@ void main() {
     });
   });
 
-  group('LlmProfilesScreen — create flow', () {
-    testWidgets(
-        'FAB opens the create form with the AI2 base URL pre-filled',
-        (tester) async {
+  group('LlmProfilesScreen — create flow entry (T-LP-6)', () {
+    testWidgets('FAB pushes the provider picker', (tester) async {
+      // Since T-LP-6 the FAB starts the create flow on the provider
+      // picker instead of dropping straight into the editor dialog.
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
@@ -506,70 +722,17 @@ void main() {
           .tap(find.byKey(const ValueKey('llm-profiles-fab-create')));
       await tester.pumpAndSettle();
 
-      expect(find.text('New profile'), findsOneWidget);
-      // The default base URL is pre-filled per PRD §7.7.
+      // Landed on the provider picker — NOT the old create form.
       expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('llm-profile-edit-base-url')),
-          matching: find.text(kDefaultProfileBaseUrl),
-        ),
+          find.widgetWithText(AppBar, 'Add LLM provider'), findsOneWidget);
+      expect(find.text('New profile'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('provider-tile-openai')),
         findsOneWidget,
       );
     });
 
-    testWidgets('typing + tapping Save POSTs the PRD body and pops',
-        (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final adapter = _FakeAdapter();
-      // Initial list fetch (empty), then save, then a refresh fetch
-      // with the new row in it.
-      adapter.queueReply('/settings/profiles', 200, {
-        'profiles': <Object>[],
-        'active_profile': null,
-      });
-      adapter.queueReply('/settings/profiles/newone', 200, const {});
-      adapter.queueReply('/settings/profiles', 200, {
-        'profiles': [
-          {'name': 'newone', 'model': 'm', 'api_key_set': true},
-        ],
-        'active_profile': 'newone',
-      });
-      await tester.pumpWidget(_harness(store: store, adapter: adapter));
-      await tester.pumpAndSettle();
-
-      await tester
-          .tap(find.byKey(const ValueKey('llm-profiles-fab-create')));
-      await tester.pumpAndSettle();
-
-      await tester.enterText(
-          find.byKey(const ValueKey('llm-profile-edit-name')), 'newone');
-      await tester.enterText(
-          find.byKey(const ValueKey('llm-profile-edit-model')), 'm');
-      // Base URL keeps its default.
-      await tester.enterText(
-          find.byKey(const ValueKey('llm-profile-edit-api-key')),
-          'sk-secret');
-
-      await tester
-          .tap(find.byKey(const ValueKey('llm-profile-edit-save')));
-      await tester.pumpAndSettle();
-
-      // The POST landed.
-      final post = adapter.requests.firstWhere(
-        (r) =>
-            r.method == 'POST' &&
-            r.uri.path == '/api/v1/settings/profiles/newone',
-      );
-      expect(post, isNotNull);
-
-      // We popped back to the list and the new row is shown.
-      expect(find.byKey(const ValueKey('llm-profiles-row-newone')),
-          findsOneWidget);
-    });
-
-    testWidgets('validation: blank name + blank model blocks submit',
-        (tester) async {
+    testWidgets('empty-state CTA pushes the provider picker', (tester) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
@@ -580,19 +743,122 @@ void main() {
       await tester.pumpWidget(_harness(store: store, adapter: adapter));
       await tester.pumpAndSettle();
 
+      expect(find.text('No profiles yet'), findsOneWidget);
       await tester
-          .tap(find.byKey(const ValueKey('llm-profiles-fab-create')));
+          .tap(find.byKey(const ValueKey('llm-profiles-empty-connect')));
       await tester.pumpAndSettle();
 
-      await tester
-          .tap(find.byKey(const ValueKey('llm-profile-edit-save')));
-      await tester.pumpAndSettle();
+      expect(
+          find.widgetWithText(AppBar, 'Add LLM provider'), findsOneWidget);
+    });
+  });
 
-      // We're still on the New-profile screen.
+  // The editor dialog stays reachable for create (via the T-LP-7 fallback)
+  // and edit. These exercise its create-mode behaviour directly now that
+  // the FAB no longer opens it.
+  group('LlmProfileEditScreen — create mode', () {
+    testWidgets('starts with an EMPTY Base URL (no AI2 hard-code)',
+        (tester) async {
+      // Per user direction 2026-05-27: the Base URL field must NOT start
+      // pre-populated. Hard-coding AI2 surprised non-AI2 users.
+      final adapter = _FakeAdapter();
+      await _pumpCreateEditor(tester, adapter);
+
       expect(find.text('New profile'), findsOneWidget);
-      // The POST never fired (only the initial list GETs are present).
-      final posts = adapter.requests.where((r) => r.method == 'POST');
-      expect(posts, isEmpty);
+      final baseUrlField = tester.widget<TextFormField>(
+        find.byKey(const ValueKey('llm-profile-edit-base-url')),
+      );
+      expect(baseUrlField.controller!.text, isEmpty,
+          reason: 'Base URL must start empty — no AI2 hard-code.');
+      expect(find.text('https://ai2.jeltechsolutions.com/v1'), findsNothing);
+    });
+
+    testWidgets(
+        'no Name field; Save POSTs the PRD body with the auto-derived name '
+        '(T-LP-11 / AC-6)', (tester) async {
+      final adapter = _FakeAdapter();
+      adapter.on('/settings/profiles/gpt-4o', 200, const {});
+      await _pumpCreateEditor(tester, adapter);
+
+      // T-LP-11 / AC-6: the Name field is hidden from the create flow.
+      expect(find.byKey(const ValueKey('llm-profile-edit-name')),
+          findsNothing);
+
+      await tester.enterText(
+          find.byKey(const ValueKey('llm-profile-edit-model')), 'gpt-4o');
+      await tester.enterText(
+          find.byKey(const ValueKey('llm-profile-edit-base-url')),
+          'https://api.example.com/v1');
+      await tester.enterText(
+          find.byKey(const ValueKey('llm-profile-edit-api-key')),
+          'sk-secret');
+
+      await tester.tap(find.byKey(const ValueKey('llm-profile-edit-save')));
+      await tester.pumpAndSettle();
+
+      // Name auto-derived from the model id → POST path is the model id.
+      final post = adapter.requests.firstWhere(
+        (r) =>
+            r.method == 'POST' &&
+            r.uri.path == '/api/v1/settings/profiles/gpt-4o',
+      );
+      final llm = (post.data as Map)['llm'] as Map;
+      expect(llm, {
+        'model': 'gpt-4o',
+        'base_url': 'https://api.example.com/v1',
+        'api_key': 'sk-secret',
+      });
+    });
+
+    testWidgets(
+        'validation: blank Model OR blank Base URL blocks submit '
+        '(Name + API Key are optional)',
+        (tester) async {
+      // Name → optional (auto-derived), Model → required,
+      // Base URL → required, API Key → optional.
+      final adapter = _FakeAdapter();
+      await _pumpCreateEditor(tester, adapter);
+
+      await tester.tap(find.byKey(const ValueKey('llm-profile-edit-save')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('New profile'), findsOneWidget);
+      expect(adapter.requests.where((r) => r.method == 'POST'), isEmpty);
+      expect(find.text('Model is required'), findsOneWidget);
+      expect(find.text('Base URL is required'), findsOneWidget);
+      expect(find.text('Name is required'), findsNothing);
+      expect(find.text('API key is required'), findsNothing);
+    });
+
+    testWidgets('name auto-derives from a slashed Model id on save',
+        (tester) async {
+      final adapter = _FakeAdapter();
+      adapter.on('/settings/profiles/claude-opus-4-7', 200, const {});
+      await _pumpCreateEditor(tester, adapter);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('llm-profile-edit-model')),
+        'openai/cp/claude-opus-4-7',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('llm-profile-edit-base-url')),
+        'https://api.example.com/v1',
+      );
+      await tester.tap(find.byKey(const ValueKey('llm-profile-edit-save')));
+      await tester.pumpAndSettle();
+
+      // POST landed at the auto-derived path — last segment of the model
+      // id, slashes stripped.
+      final post = adapter.requests.firstWhere(
+        (r) =>
+            r.method == 'POST' &&
+            r.uri.path == '/api/v1/settings/profiles/claude-opus-4-7',
+      );
+      final llm = (post.data as Map)['llm'] as Map;
+      expect(llm.containsKey('api_key'), isFalse,
+          reason: 'Blank API key in create mode must be OMITTED.');
+      expect(llm['model'], 'openai/cp/claude-opus-4-7');
+      expect(llm['base_url'], 'https://api.example.com/v1');
     });
   });
 
@@ -635,6 +901,113 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+  });
+
+  group('LlmProfileEditScreen — edit mode locked name (T-LP-12)', () {
+    testWidgets(
+        'renders the Name as a non-editable Chip with the auto-managed tooltip',
+        (tester) async {
+      final adapter = _FakeAdapter();
+      adapter.on('/settings/profiles/opus', 200, {
+        'name': 'opus',
+        'model': 'openai/cp/claude-opus-4-7',
+        'base_url': 'https://api.example.com/v1',
+        'api_key_set': true,
+      });
+      await _pumpEditEditor(tester, adapter, name: 'opus');
+
+      // The name slot is a Chip, NOT an (even disabled) text field.
+      final nameFinder = find.byKey(const ValueKey('llm-profile-edit-name'));
+      expect(nameFinder, findsOneWidget);
+      expect(tester.widget(nameFinder), isA<Chip>());
+      expect(
+        find.descendant(of: nameFinder, matching: find.text('opus')),
+        findsOneWidget,
+      );
+
+      // The exact AC-6 tooltip wraps the Chip.
+      final tooltip = tester.widget<Tooltip>(
+        find.ancestor(of: nameFinder, matching: find.byType(Tooltip)),
+      );
+      expect(tooltip.message,
+          'Name is auto-managed; create a new profile to change it.');
+    });
+
+    testWidgets(
+        'Model stays editable; saving keeps the locked name as the POST path',
+        (tester) async {
+      final adapter = _FakeAdapter();
+      adapter.on('/settings/profiles/opus', 200, {
+        'name': 'opus',
+        'model': 'openai/cp/claude-opus-4-7',
+        'base_url': 'https://api.example.com/v1',
+        'api_key_set': true,
+      });
+      await _pumpEditEditor(tester, adapter, name: 'opus');
+
+      // The Model field is a real, enabled TextFormField.
+      final modelField = tester.widget<TextFormField>(
+        find.byKey(const ValueKey('llm-profile-edit-model')),
+      );
+      expect(modelField.enabled, isTrue);
+
+      // Fix a typo'd model id (AC-7) and save.
+      await tester.enterText(
+        find.byKey(const ValueKey('llm-profile-edit-model')),
+        'openai/cp/claude-opus-4-7-fixed',
+      );
+      await tester.tap(find.byKey(const ValueKey('llm-profile-edit-save')));
+      await tester.pumpAndSettle();
+
+      // The POST still targets the ORIGINAL name path (no re-derivation from
+      // the edited model id), and carries the new model.
+      final post = adapter.requests.firstWhere(
+        (r) =>
+            r.method == 'POST' &&
+            r.uri.path == '/api/v1/settings/profiles/opus',
+      );
+      final llm = (post.data as Map)['llm'] as Map;
+      expect(llm['model'], 'openai/cp/claude-opus-4-7-fixed');
+    });
+
+    testWidgets(
+        'legacy profile (hand-typed name) renders and edits via the same name',
+        (tester) async {
+      // A profile created before this PRD: its name is NOT derivable from the
+      // model id (AC-7). It must still render in the Chip and edit in place.
+      final adapter = _FakeAdapter();
+      adapter.on('/settings/profiles/my-favorite', 200, {
+        'name': 'my-favorite',
+        'model': 'gpt-4o',
+        'base_url': 'https://api.example.com/v1',
+        'api_key_set': false,
+      });
+      await _pumpEditEditor(tester, adapter, name: 'my-favorite');
+
+      // Legacy name shown verbatim in the locked Chip.
+      final nameFinder = find.byKey(const ValueKey('llm-profile-edit-name'));
+      expect(tester.widget(nameFinder), isA<Chip>());
+      expect(
+        find.descendant(of: nameFinder, matching: find.text('my-favorite')),
+        findsOneWidget,
+      );
+
+      // Saving (even after editing the model) keeps the legacy name path.
+      await tester.enterText(
+        find.byKey(const ValueKey('llm-profile-edit-model')),
+        'gpt-4o-mini',
+      );
+      await tester.tap(find.byKey(const ValueKey('llm-profile-edit-save')));
+      await tester.pumpAndSettle();
+
+      final post = adapter.requests.firstWhere(
+        (r) =>
+            r.method == 'POST' &&
+            r.uri.path == '/api/v1/settings/profiles/my-favorite',
+      );
+      final llm = (post.data as Map)['llm'] as Map;
+      expect(llm['model'], 'gpt-4o-mini');
     });
   });
 
@@ -721,6 +1094,244 @@ void main() {
                 '/api/v1/settings/profiles/haiku/activate',
       );
       expect(post, isNotEmpty);
+    });
+  });
+
+  // ─── P3.3 / PRD §7.3 — "Default Sentinel Review Model" tile + chip ──
+  //
+  // Mirrors the Ralph-tile group (T-D1..T-D4 in
+  // default_ralph_runner_profile_tile_test.dart). The tile shares the
+  // picker with the Ralph tile but writes the `default_sentinel_review_
+  // profile` field; the chip (P3.2) is a self-contained widget, so its
+  // states are exercised directly.
+
+  group('DefaultSentinelReviewProfileTile (P3.3 / PRD §7.3)', () {
+    testWidgets(
+        'renders the exact label + "Not configured" subtitle when unset, '
+        'and tapping it opens the shared picker', (tester) async {
+      await tester.pumpWidget(
+        _sentinelHarness(
+          settings: _FakeSettingsService(initial: null),
+          profiles: _FakeProfilesService(_sentinelTestProfiles),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Exact label string — the user named the feature (§7.1). Checked
+      // before opening the picker (the picker header reuses the label).
+      expect(find.text('Default Sentinel Review Model'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('default_sentinel_review_profile_tile')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Not configured — Sentinel will fall back to the operator '
+          'default.',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('default_sentinel_review_profile_tile')),
+      );
+      await tester.pumpAndSettle();
+
+      // The shared picker opens with the sentinel-namespaced rows + the
+      // "use my active profile" escape hatch, headed by the tile's helper.
+      expect(
+        find.byKey(const ValueKey('sentinel-profile-pick-active')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('sentinel-profile-pick-opus')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('sentinel-profile-pick-haiku')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Sentinel will use this model when reviewing your code. '
+          'Defaults to your active profile.',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'picking a profile calls updateField(default_sentinel_review_profile) '
+        'and re-renders the subtitle as "Currently: X"', (tester) async {
+      final settings = _FakeSettingsService(initial: null);
+      await tester.pumpWidget(
+        _sentinelHarness(
+          settings: settings,
+          profiles:
+              _FakeProfilesService(_sentinelTestProfiles, active: 'opus'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('default_sentinel_review_profile_tile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('sentinel-profile-pick-haiku')),
+      );
+      await tester.pumpAndSettle();
+
+      // The write went out under the sentinel field name. Underneath,
+      // SettingsService.updateField POSTs the deep-merge diff to
+      // /api/v1/settings (PRD §3.1 sketches a PUT; the real overlay route
+      // is the existing POST deep-merge path the Ralph tile also uses).
+      expect(settings.updates, hasLength(1));
+      expect(
+        settings.updates.single.field,
+        'default_sentinel_review_profile',
+      );
+      expect(settings.updates.single.value, 'haiku');
+
+      // Subtitle updated optimistically.
+      expect(find.text('Currently: haiku'), findsOneWidget);
+    });
+
+    testWidgets(
+        'picking "Use my active profile" writes null and the subtitle falls '
+        'back to the operator-default copy', (tester) async {
+      final settings = _FakeSettingsService(initial: 'opus');
+      await tester.pumpWidget(
+        _sentinelHarness(
+          settings: settings,
+          profiles:
+              _FakeProfilesService(_sentinelTestProfiles, active: 'opus'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Seeded value renders first.
+      expect(find.text('Currently: opus'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('default_sentinel_review_profile_tile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('sentinel-profile-pick-active')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(settings.updates, hasLength(1));
+      expect(
+        settings.updates.single.field,
+        'default_sentinel_review_profile',
+      );
+      expect(settings.updates.single.value, isNull);
+      expect(
+        find.text(
+          'Not configured — Sentinel will fall back to the operator '
+          'default.',
+        ),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('SentinelSyncChip (P3.3 / PRD §7.2 state table)', () {
+    testWidgets('shows the 🟢 synced state when the last sync is ok + recent',
+        (tester) async {
+      final now = DateTime.utc(2026, 5, 28, 12, 0, 0);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SentinelSyncChip(
+                status: SentinelSyncStatus(
+                  ok: true,
+                  lastAt: now.subtract(const Duration(minutes: 2)),
+                ),
+                now: now,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('sentinel_sync_chip')),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+      expect(find.textContaining('Synced'), findsOneWidget);
+      // Not the failure variant — the success chip is inert (no ActionChip).
+      expect(find.byIcon(Icons.error_outline), findsNothing);
+      expect(find.byType(ActionChip), findsNothing);
+    });
+
+    testWidgets('shows the 🔴 failed state with the error in the tooltip',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SentinelSyncChip(
+                status: SentinelSyncStatus(
+                  ok: false,
+                  lastAt: DateTime.utc(2026, 5, 28, 12),
+                  error: 'profile_not_found:gpt-4o',
+                ),
+                onRetry: () async {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('sentinel_sync_chip')),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.textContaining('Sync failed'), findsOneWidget);
+      expect(find.textContaining('Tap to retry'), findsOneWidget);
+      // The raw error rides along as the tooltip (PRD §7.2 row 4).
+      final chip = tester.widget<ActionChip>(find.byType(ActionChip));
+      expect(chip.tooltip, 'profile_not_found:gpt-4o');
+    });
+
+    testWidgets('tapping the 🔴 chip retries and transitions 🟠 → 🟢',
+        (tester) async {
+      final gate = Completer<void>();
+      var retryCalls = 0;
+      await tester.pumpWidget(
+        _SentinelRetryHost(
+          onRetry: () async {
+            retryCalls++;
+            await gate.future;
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Starts 🔴.
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+
+      // Tap to retry → onRetry fires and the chip flips to 🟠 pending.
+      await tester.tap(find.byKey(const ValueKey('sentinel_sync_chip')));
+      await tester.pump();
+      expect(retryCalls, 1);
+      expect(find.byIcon(Icons.sync), findsOneWidget);
+      expect(find.text('Sync pending'), findsOneWidget);
+
+      // Retry resolves → 🟢 synced.
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+      expect(find.textContaining('Synced'), findsOneWidget);
     });
   });
 }

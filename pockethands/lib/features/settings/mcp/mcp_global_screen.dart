@@ -30,9 +30,11 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/server/server_config.dart';
 import 'mcp_service.dart';
+import 'recommended_flag.dart';
 
 // ─── List state controller ────────────────────────────────────────
 
@@ -180,8 +182,20 @@ final mcpListControllerProvider = StateNotifierProvider.autoDispose<
 
 // ─── Screen ───────────────────────────────────────────────────────
 
+/// "My MCP servers" — the user's per-user MCP server list (PRD §7
+/// "My MCP servers" / POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED §AC-4).
+/// Re-labelled from the old "MCP servers" to emphasise that each entry runs
+/// in the signed-in user's own isolated container — no other user sees it.
 class McpGlobalScreen extends ConsumerWidget {
-  const McpGlobalScreen({super.key});
+  /// [recommendedEnabled] defaults to the production [kRecommendedMcpsEnabled]
+  /// flag so callers keep constructing `const McpGlobalScreen()`. It exists as
+  /// a parameter purely so widget tests can exercise both the flag-on and
+  /// flag-off "Browse recommended" visibility paths (AC-7 / AC-10).
+  const McpGlobalScreen({super.key, this.recommendedEnabled = kRecommendedMcpsEnabled});
+
+  /// Whether the "Browse recommended" AppBar action is shown. When `false`
+  /// the action is omitted entirely (not merely disabled).
+  final bool recommendedEnabled;
 
   /// Route path — registered in `app.dart`. Reserved for a future
   /// parent `McpScreen` that will host both Global and Project tabs.
@@ -220,7 +234,10 @@ class McpGlobalScreen extends ConsumerWidget {
     } else if (state.servers.isEmpty) {
       body = ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        children: const [SizedBox(height: 96), _EmptyState()],
+        children: [
+          const SizedBox(height: 96),
+          _EmptyState(onAdd: () => _openEditor(context, ref)),
+        ],
       );
     } else {
       body = ListView.separated(
@@ -242,8 +259,19 @@ class McpGlobalScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('MCP servers'),
+        title: const Text('My MCP servers'),
         actions: [
+          // Gated behind kRecommendedMcpsEnabled (AC-7): omitted entirely
+          // until the per-user reconciler is live, so users can't reach the
+          // Recommended "Install" flow while it would still create shared
+          // containers. Visible even when the list is non-empty (AC-5).
+          if (recommendedEnabled)
+            IconButton(
+              key: const ValueKey('mcp-browse-recommended'),
+              tooltip: 'Browse recommended',
+              onPressed: () => context.push('/settings/mcp/recommended'),
+              icon: const Icon(Icons.star_outline),
+            ),
           IconButton(
             tooltip: 'Refresh',
             onPressed: state.isLoading ? null : ctrl.refresh,
@@ -636,9 +664,43 @@ class _McpEditorPageState extends State<_McpEditorPage> {
                 ],
               ),
             ),
+            const SizedBox(height: 8),
+            // Stub "Test connection" affordance (T-RC-7 / PRD §7.7). Enabled
+            // only when the form is valid (re-uses _canSave's validator); on
+            // tap it calls the no-op McpService.testConnection stub and shows a
+            // placeholder snackbar. Real probe is a deferred follow-up PRD.
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey('mcp-editor-test-connection'),
+                onPressed: _canSave ? _testConnection : null,
+                icon: const Icon(Icons.network_check),
+                label: const Text('Test connection'),
+              ),
+            ),
             const SizedBox(height: 24),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Validates the form (via [_canSave] gating on the button) and runs the
+  /// stub connection probe, then surfaces a placeholder result. The real
+  /// implementation lands once the server-side probe endpoint exists.
+  Future<void> _testConnection() async {
+    final server = McpServerConfig(
+      name: _name.text.trim(),
+      command: _command.text.trim(),
+      args: _parsedArgs(),
+      env: _parsedEnv(),
+    );
+    await McpService.testConnection(server);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content:
+            Text('Test connection coming soon — placeholder result: OK'),
       ),
     );
   }
@@ -647,7 +709,12 @@ class _McpEditorPageState extends State<_McpEditorPage> {
 // ─── Empty / error / unauthorized states ──────────────────────────
 
 class _EmptyState extends StatelessWidget {
-  const _EmptyState();
+  const _EmptyState({required this.onAdd});
+
+  /// Opens the add-server editor — wired to the same `_McpEditorPage` flow as
+  /// the FAB so the empty state has a first-class primary CTA (AC-4).
+  final VoidCallback onAdd;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -661,14 +728,22 @@ class _EmptyState extends StatelessWidget {
             Icon(Icons.extension_outlined,
                 size: 64, color: scheme.onSurfaceVariant),
             const SizedBox(height: 12),
-            Text('No MCP servers configured', style: text.titleMedium),
+            Text('No MCP servers yet', style: text.titleMedium),
             const SizedBox(height: 4),
             Text(
-              'Tap "Add server" to attach an MCP tool provider that '
-              'the agent will load on every conversation.',
+              'Add a Model Context Protocol server to extend your '
+              "agent's capabilities. Each MCP runs in your isolated "
+              'container — no other user can see it.',
               style:
                   text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
               textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              key: const ValueKey('mcp-empty-add'),
+              onPressed: onAdd,
+              icon: const Icon(Icons.add),
+              label: const Text('Add MCP server'),
             ),
           ],
         ),

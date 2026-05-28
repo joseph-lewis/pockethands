@@ -30,12 +30,27 @@ healthcheck:
   timeout: 3s
   retries: 3
 isolation:
-  category: A
+  # Promoted A → C (2026-05-27, per Joseph's full-isolation directive).
+  #
+  # This also fixes the upstream MemPalace shared-DB limitation noted in
+  # KNOWLEDGE_HEALTH_EMULATOR_VERIFICATION.md follow-up #2: the bundled
+  # `mempalace.mcp_server` ignored `--palace` per request and always read
+  # `/data/chroma.sqlite3`. Under per-user containers, each user's container
+  # IS its own process, so `--palace /data` is unambiguous — no more shared
+  # chroma.sqlite3, no more "Cursor is open, skip" lock contention.
+  #
+  # The named volume is now per-user: `oh-mcp-mempalace-${user_safe_id}-data`.
+  # 3am cron `mempalace mine` runs inside each user's container against their
+  # own volume; Mac sshfs-mounts a specific user's named volume when they
+  # want to inspect their palace (one user at a time — same as today's UX).
+  category: C
   per_user_resource:
-    type: sqlite_file
-    template: "/data/mempalace/${user_safe_id}/palace.db"
-  request_headers_template:
-    X-User-Id: "${user_safe_id}"
+    type: container_per_user
+    template: "oh-mcp-mempalace-${user_safe_id}"
+    volume_template: "oh-mcp-mempalace-${user_safe_id}-data"
+  port_allocation:
+    range: [8700, 8799]
+    persistence: "file:/data/openhands/mcp-ports.json"
   cleanup_on_optout:
-    strategy: archive_then_delete
+    strategy: container_hard_then_volume_archive
     archive_days: 7

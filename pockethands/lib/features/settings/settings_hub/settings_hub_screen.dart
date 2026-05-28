@@ -1,0 +1,472 @@
+// Settings hub — the grouped destination index for PocketHands settings.
+//
+// Built by POCKETHANDS_NAV_OVERHAUL.md Phase 3 (T-NV-H1), replacing the
+// Phase 0 flat placeholder. The Home AppBar's gear icon pushes here so the
+// previously-inline settings entries live in one uncluttered place with
+// working back navigation (AC-5, AC-6, AC-7, AC-8).
+//
+// Structure (PRD §AC-7) — a grouped ListView of sections, each row a shared
+// [_SettingsRow] (leading icon, title, optional subtitle, trailing chevron)
+// that PUSHES its target route by name so the target gets a back arrow:
+//   • Profile & Account — Linked Providers.
+//   • AI & Agents       — LLM Profiles, System Prompt, Rules (Global),
+//                         MCP (Global), MCP Catalog, Agent Config Sync.
+//   • Knowledge         — Knowledge Store Health.
+//   • Diagnostics       — Active Runs, Server & Appearance.
+//   • About             — app version (T-NV-H2) + OpenHands docs link.
+//
+// The **About** section (T-NV-H2) shows the build version and a tappable
+// OpenHands-docs row. `package_info_plus` is NOT a dependency and the PRD
+// (§7 / file whitelist) forbids adding packages here, so the version string
+// is mirrored by hand from pubspec.yaml's `version:` field — keep them in
+// sync on every version bump. `url_launcher` is only a transitive dep (not
+// declared), so importing it would raise depend_on_referenced_packages;
+// instead the docs row copies the URL to the clipboard (§3.UX item 12).
+//
+// Orphaned-route wiring (T-NV-S3): the only still-orphaned, real route from
+// the QA W3/W4/W6 family is **Active Runs** (`/active`, W3) — now wired into
+// Diagnostics below. W4 (System Prompt / Rules — Global / MCP — Global) and
+// W6 (Server & Appearance) were already wired above in T-NV-H1 (iter-007).
+// The three screen names the PRD lists for T-NV-S3 (notification_history /
+// oauth_logs / secret_metadata) do NOT exist anywhere in the codebase — see
+// docs/follow_ups.md for the documented discrepancy and rationale.
+//
+// Deliberately deferred to keep this task narrowly scoped:
+//   • **Rules — Project** is intentionally omitted: its route
+//     (`/conversations/:id/rules`) requires a conversation id, so it is
+//     conversation-scoped and reached from the chat overflow menu, not a
+//     global settings destination.
+//
+// IMPORTANT: keep the class name + route constants stable so callers
+// (Home gear icon, app.dart route) don't need to change.
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../active_runs/active_runs_screen.dart';
+import '../agent_config_sync/agent_config_sync_screen.dart';
+import '../knowledge_health/knowledge_health_screen.dart';
+import '../linked_providers/linked_providers_screen.dart';
+import '../llm_profiles/llm_profiles_screen.dart';
+import '../mcp/mcp_global_screen.dart';
+import '../mcp_admin_service.dart';
+import '../mcp_catalog/mcp_catalog_screen.dart';
+import '../rules/rules_global_screen.dart';
+import '../server/server_settings_screen.dart';
+import '../system_prompt/system_prompt_screen.dart';
+
+/// App version mirrored from pubspec.yaml `version: 1.0.0+1`. See the file
+/// header for why this is hand-kept instead of read via package_info_plus.
+const String _kAppVersionName = '1.0.0';
+const String _kAppBuildNumber = '1';
+
+/// Canonical OpenHands documentation site (All Hands AI).
+const String _kOpenHandsDocsUrl = 'https://docs.all-hands.dev/';
+
+/// Width (logical px) at/above which the hub switches to a two-column layout
+/// (T-NV-H3). 768dp is the PRD's tablet breakpoint; 360dp/412dp phones stay
+/// single-column. Read against the body's own constraints via [LayoutBuilder].
+const double _kTwoColumnBreakpoint = 768;
+
+/// The hub's grouped destinations, declared once so the single-column and
+/// two-column layouts render identical content (T-NV-H3). Order matches PRD
+/// §AC-7. The two-column layout balances these across columns by row count,
+/// so each section stays self-contained (never split across a column break).
+const List<_Section> _kSections = [
+  _Section(
+    label: 'Profile & Account',
+    rows: [
+      _SettingsRow(
+        icon: Icons.link,
+        title: 'Linked Providers',
+        subtitle: 'GitHub + GitLab account linking',
+        routeName: LinkedProvidersScreen.routeName,
+      ),
+    ],
+  ),
+  _Section(
+    label: 'AI & Agents',
+    rows: [
+      // Promoted to the top of the section (T-RC-6): "My MCP servers" is now
+      // the primary MCP entry point — the user's own per-user, isolated MCP
+      // list (renamed from "MCP — Global").
+      _SettingsRow(
+        icon: Icons.extension_outlined,
+        title: 'My MCP servers',
+        subtitle: 'Your private MCP servers — each in an isolated container',
+        routeName: McpGlobalScreen.routeName,
+      ),
+      _SettingsRow(
+        icon: Icons.tune,
+        title: 'LLM Profiles',
+        subtitle: 'Default model and per-conversation overrides',
+        routeName: LlmProfilesScreen.routeName,
+      ),
+      _SettingsRow(
+        icon: Icons.description_outlined,
+        title: 'System Prompt',
+        subtitle: 'Global instructions sent to the agent',
+        routeName: SystemPromptScreen.routeName,
+      ),
+      _SettingsRow(
+        icon: Icons.rule_folder_outlined,
+        title: 'Rules — Global',
+        subtitle: 'Rules applied to every conversation',
+        routeName: RulesGlobalScreen.routeName,
+      ),
+      // Repurposed as an admin-only operational view (T-RC-5): the row is
+      // rendered only when the admin probe says so — see [_AdminCatalogRow].
+      _AdminCatalogRow(),
+      _SettingsRow(
+        icon: Icons.sync,
+        title: 'Agent Config Sync',
+        subtitle: 'Import .cursor / .claude / microagents config',
+        routeName: AgentConfigSyncScreen.routeName,
+      ),
+    ],
+  ),
+  _Section(
+    label: 'Knowledge',
+    rows: [
+      _SettingsRow(
+        icon: Icons.health_and_safety_outlined,
+        title: 'Knowledge Store Health',
+        subtitle: 'Obsidian + MemPalace reachability & freshness',
+        routeName: KnowledgeHealthScreen.routeName,
+      ),
+    ],
+  ),
+  _Section(
+    label: 'Diagnostics',
+    rows: [
+      // Active Runs (QA W3): route `/active` was registered in app.dart but
+      // had no in-app caller — wired here by T-NV-S3 so it is reachable.
+      _SettingsRow(
+        icon: Icons.play_circle_outline,
+        title: 'Active Runs',
+        subtitle: 'Conversations currently running',
+        routeName: ActiveRunsScreen.routeName,
+      ),
+      _SettingsRow(
+        icon: Icons.dns_outlined,
+        title: 'Server & Appearance',
+        subtitle: 'Base URL, theme, about',
+        routeName: ServerSettingsScreen.routeName,
+      ),
+    ],
+  ),
+  _Section(
+    label: 'About',
+    rows: [
+      _AboutVersionRow(),
+      _AboutDocsRow(),
+      // Open-source attribution surface (commercialization requirement —
+      // see docs/THIRD_PARTY_LICENSES.md). Tapping opens Flutter's built-in
+      // LicensePage, which walks the LicenseRegistry; the OpenHands MIT
+      // notice is registered at startup in `main()` so it appears alongside
+      // every pubspec-discovered Dart package's license.
+      _AboutLicensesRow(),
+    ],
+  ),
+];
+
+class SettingsHubScreen extends ConsumerWidget {
+  const SettingsHubScreen({super.key});
+
+  static const String routePath = '/settings';
+  static const String routeName = 'settingsHub';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Settings'),
+      ),
+      // Responsive (T-NV-H3): one scrolling column on phones, two balanced
+      // columns at tablet width (>= 768dp). LayoutBuilder reads the body's
+      // own constraints so it reacts to the available width, not just the
+      // physical device class. Golden coverage at 360/412/768 lands in
+      // T-NV-H4.
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= _kTwoColumnBreakpoint) {
+            return const _TwoColumnBody();
+          }
+          return const _SingleColumnBody();
+        },
+      ),
+    );
+  }
+}
+
+/// A single column of all sections — the phone layout (< 768dp). Scrolls as
+/// one list; dividers separate consecutive sections.
+class _SingleColumnBody extends StatelessWidget {
+  const _SingleColumnBody();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      key: const Key('settingsHubSingleColumn'),
+      padding: const EdgeInsets.only(bottom: 16),
+      children: [
+        for (var i = 0; i < _kSections.length; i++)
+          _SectionBlock(section: _kSections[i], showTopDivider: i > 0),
+      ],
+    );
+  }
+}
+
+/// Two side-by-side columns — the tablet layout (>= 768dp). Sections are
+/// greedily balanced by row count so neither column is lopsided, then the
+/// whole thing scrolls together inside one [SingleChildScrollView].
+class _TwoColumnBody extends StatelessWidget {
+  const _TwoColumnBody();
+
+  @override
+  Widget build(BuildContext context) {
+    final left = <_Section>[];
+    final right = <_Section>[];
+    var leftRows = 0;
+    var rightRows = 0;
+    for (final section in _kSections) {
+      if (leftRows <= rightRows) {
+        left.add(section);
+        leftRows += section.rows.length;
+      } else {
+        right.add(section);
+        rightRows += section.rows.length;
+      }
+    }
+    return SingleChildScrollView(
+      key: const Key('settingsHubTwoColumn'),
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: _SectionColumn(sections: left)),
+          Expanded(child: _SectionColumn(sections: right)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Renders a vertical run of [_SectionBlock]s for one column of the
+/// two-column layout. [MainAxisSize.min] keeps it bounded inside the
+/// surrounding scroll view.
+class _SectionColumn extends StatelessWidget {
+  const _SectionColumn({required this.sections});
+
+  final List<_Section> sections;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < sections.length; i++)
+          _SectionBlock(section: sections[i], showTopDivider: i > 0),
+      ],
+    );
+  }
+}
+
+/// One section: an optional leading [Divider] (between consecutive sections),
+/// a [_SectionHeader], then the section's rows. Self-contained so it can be
+/// placed in either layout without splitting.
+class _SectionBlock extends StatelessWidget {
+  const _SectionBlock({required this.section, this.showTopDivider = false});
+
+  final _Section section;
+  final bool showTopDivider;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showTopDivider) const Divider(),
+        _SectionHeader(label: section.label),
+        ...section.rows,
+      ],
+    );
+  }
+}
+
+/// Immutable description of a hub section: its header label and the rows it
+/// contains. Declared as compile-time constants in [_kSections].
+class _Section {
+  const _Section({required this.label, required this.rows});
+
+  final String label;
+  final List<Widget> rows;
+}
+
+/// Uppercase section label that opens each group in the hub. Uses the
+/// theme's primary color so it adapts to light/dark without hard-coded hues.
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      child: Text(
+        label.toUpperCase(),
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: theme.colorScheme.primary,
+          letterSpacing: 1.1,
+        ),
+      ),
+    );
+  }
+}
+
+/// Shared row widget for every settings destination (PRD §AC-7 /
+/// T-NV-H1: "leading icon, title, optional subtitle, trailing chevron.
+/// Tapping pushes the target route by name").
+///
+/// `context.pushNamed` (not `goNamed`) so the pushed screen lands on top of
+/// the hub and gets a back arrow that returns here, not to Home (AC-8).
+class _SettingsRow extends StatelessWidget {
+  const _SettingsRow({
+    required this.icon,
+    required this.title,
+    required this.routeName,
+    this.subtitle,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final String routeName;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(title),
+      subtitle: subtitle == null ? null : Text(subtitle!),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => context.pushNamed(routeName),
+    );
+  }
+}
+
+/// The "Server resources (admin)" destination — the repurposed
+/// [McpCatalogScreen] (PRD §AC-8 / T-RC-5). It surfaces live container
+/// status and the reconciler, which is operational noise for ordinary
+/// users, so the hub row is rendered ONLY for the server admin.
+///
+/// [isAdminProbeProvider] probes the admin gate (HTTP 200 → admin). While it
+/// loads, or for a non-admin / signed-out caller, the row collapses to a
+/// zero-size widget. The route itself stays registered in `app.dart`, so an
+/// admin can still deep-link to the screen directly.
+class _AdminCatalogRow extends ConsumerWidget {
+  const _AdminCatalogRow();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ref.watch(isAdminProbeProvider).maybeWhen(
+          data: (isAdmin) => isAdmin
+              ? const _SettingsRow(
+                  icon: Icons.dns_outlined,
+                  title: 'Server resources (admin)',
+                  subtitle: 'Operational view of MCPs on this server',
+                  routeName: McpCatalogScreen.routeName,
+                )
+              : const SizedBox.shrink(),
+          orElse: () => const SizedBox.shrink(),
+        );
+  }
+}
+
+/// About → build version. Non-interactive informational row. The string is
+/// mirrored from pubspec.yaml (see [_kAppVersionName] / [_kAppBuildNumber]).
+class _AboutVersionRow extends StatelessWidget {
+  const _AboutVersionRow();
+
+  @override
+  Widget build(BuildContext context) {
+    return const ListTile(
+      leading: Icon(Icons.info_outline),
+      title: Text('Version'),
+      subtitle: Text('$_kAppVersionName (build $_kAppBuildNumber)'),
+    );
+  }
+}
+
+/// About → OpenHands docs. Tapping copies the docs URL to the clipboard and
+/// confirms with a SnackBar (no url_launcher available — see file header).
+/// The URL is shown as the subtitle so it stays useful even offline.
+class _AboutDocsRow extends StatelessWidget {
+  const _AboutDocsRow();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: const Icon(Icons.menu_book_outlined),
+      title: const Text('OpenHands Docs'),
+      subtitle: const Text(_kOpenHandsDocsUrl),
+      trailing: const Icon(Icons.open_in_new),
+      onTap: () async {
+        // Capture the messenger before the await so we never touch a stale
+        // BuildContext after the async gap (avoids use_build_context_sync).
+        final messenger = ScaffoldMessenger.of(context);
+        await Clipboard.setData(
+          const ClipboardData(text: _kOpenHandsDocsUrl),
+        );
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Docs link copied to clipboard')),
+        );
+      },
+    );
+  }
+}
+
+/// About → Open-source Licenses. Opens Flutter's built-in [LicensePage],
+/// which walks the [LicenseRegistry] and renders one section per
+/// registered package. Flutter auto-discovers every Dart package in
+/// `pubspec.lock`; PocketHands additionally registers the OpenHands MIT
+/// notice at startup in `main()` (server-side code shipped under
+/// `.pockethands-patches/v0/` is not a pubspec dependency, so it would
+/// otherwise be missing).
+///
+/// The full master attribution document lives in
+/// `docs/THIRD_PARTY_LICENSES.md` and the in-app surface here is the
+/// user-facing mirror of it.
+class _AboutLicensesRow extends StatelessWidget {
+  const _AboutLicensesRow();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: const Icon(Icons.gavel_outlined),
+      title: const Text('Open-source Licenses'),
+      subtitle: const Text(
+        'Attribution for OpenHands and bundled Dart packages',
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () {
+        showLicensePage(
+          context: context,
+          applicationName: 'PocketHands',
+          applicationVersion: '$_kAppVersionName (build $_kAppBuildNumber)',
+          applicationLegalese:
+              '© ${DateTime.now().year} JelTech Solutions. '
+              'PocketHands is built on top of OpenHands (MIT). '
+              'See "OpenHands (server runtime, MIT)" below for the '
+              'attribution notice and license text.',
+        );
+      },
+    );
+  }
+}

@@ -10,6 +10,10 @@
 //     them to `/onboarding`.
 //   - The avatar helper rejects non-GitHub user ids.
 
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -19,6 +23,7 @@ import 'package:pockethands/core/auth/account.dart';
 import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/features/home/home_screen.dart';
+import 'package:pockethands/features/projects/project_list_screen.dart';
 
 class _StubApiClient extends ApiClient {
   _StubApiClient(this._result);
@@ -45,9 +50,37 @@ class _StubGitHubOAuthService implements GitHubOAuthService {
   }
 }
 
+/// Returns `[]` (an empty JSON array) for every request so that
+/// navigating to [ProjectListScreen] — which fans out to the repos /
+/// linked-providers REST surface via `authenticatedDioProvider` — settles
+/// to a benign empty list instead of hanging on a spinner or throwing
+/// flutter_test's default HTTP 400.
+class _EmptyJsonAdapter implements HttpClientAdapter {
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    return ResponseBody.fromBytes(
+      utf8.encode('[]'),
+      200,
+      headers: const {
+        Headers.contentTypeHeader: ['application/json'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+Dio _stubDio() => Dio()..httpClientAdapter = _EmptyJsonAdapter();
+
 ProviderScope _harness({
   required AccountStore store,
   required _StubApiClient apiClient,
+  Dio? dio,
 }) {
   return ProviderScope(
     overrides: [
@@ -55,6 +88,7 @@ ProviderScope _harness({
       apiClientProvider.overrideWithValue(apiClient),
       githubOAuthServiceProvider
           .overrideWithValue(_StubGitHubOAuthService()),
+      if (dio != null) authenticatedDioProvider.overrideWithValue(dio),
     ],
     child: const PocketHandsApp(),
   );
@@ -85,8 +119,14 @@ void main() {
 
       // App bar title.
       expect(find.text('PocketHands'), findsOneWidget);
-      // The pill renders an "Online" label once the probe returns ok.
-      expect(find.text('Online'), findsOneWidget);
+      // The compact pill in the AppBar leading slot exposes "Online"
+      // via its Tooltip + Semantics label (the visible widget is just
+      // the colored dot — see ServerStatusPill(compact: true)).
+      final tooltipsWithOnline = find.byWidgetPredicate(
+        (w) => w is Tooltip && (w.message?.contains('Online') ?? false),
+      );
+      expect(tooltipsWithOnline, findsWidgets,
+          reason: 'pill must expose Online via Tooltip.message');
       // Avatar initial: capital first letter of `login`.
       expect(find.text('O'), findsOneWidget);
       // Empty state body.
@@ -95,7 +135,36 @@ void main() {
       expect(api.callCount, greaterThanOrEqualTo(1));
     });
 
-    testWidgets('pill renders "Offline" when the probe fails',
+    // T-FR-3 (PRD §2; AC-2): the empty state must expose a primary
+    // "Browse projects" CTA — previously the only path to a project was
+    // the small folder icon in the AppBar, which new users couldn't find.
+    testWidgets(
+        'empty state "Browse projects" CTA exists, is tappable, and routes '
+        'to ProjectListScreen', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final api = _StubApiClient(
+        const PingResult(ok: true, statusCode: 200),
+      );
+      await tester.pumpWidget(
+        _harness(store: store, apiClient: api, dio: _stubDio()),
+      );
+      await tester.pumpAndSettle();
+
+      // The CTA renders on the empty home and we are NOT yet on Projects.
+      final cta = find.widgetWithText(FilledButton, 'Browse projects');
+      expect(cta, findsOneWidget);
+      expect(find.byType(ProjectListScreen), findsNothing);
+
+      // Tapping it pushes ProjectListScreen.routeName.
+      await tester.tap(cta);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ProjectListScreen), findsOneWidget,
+          reason: 'CTA must push ProjectListScreen via its routeName');
+    });
+
+    testWidgets('pill reports "Offline" via tooltip when the probe fails',
         (tester) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
@@ -105,8 +174,62 @@ void main() {
       await tester.pumpWidget(_harness(store: store, apiClient: api));
       await tester.pumpAndSettle();
 
-      expect(find.text('Offline'), findsOneWidget);
+      final tooltipsWithOffline = find.byWidgetPredicate(
+        (w) => w is Tooltip && (w.message?.contains('Offline') ?? false),
+      );
+      expect(tooltipsWithOffline, findsWidgets);
     });
+
+    // Phase 0 of POCKETHANDS_NAV_OVERHAUL.md — guards against the W1
+    // regression. The previous AppBar had 5 IconButtons + an avatar +
+    // a full status pill + a title all competing in the title row +
+    // actions, which overflowed by ~1px on 360dp viewports (visible in
+    // the user-supplied screenshot 2026-05-27-home-appbar-overflow.png).
+    // These three viewport tests would have caught that.
+    for (final width in <double>[360, 412, 768]) {
+      testWidgets('AppBar does not overflow on ${width.toInt()}dp viewport',
+          (tester) async {
+        tester.view.physicalSize = Size(width * 3, 800 * 3);
+        tester.view.devicePixelRatio = 3.0;
+        addTearDown(tester.view.reset);
+
+        final store = InMemoryAccountStore();
+        await _seedActiveAccount(store);
+        final api = _StubApiClient(
+          const PingResult(ok: true, statusCode: 200),
+        );
+        await tester.pumpWidget(_harness(store: store, apiClient: api));
+        await tester.pumpAndSettle();
+
+        // 1. No render exception (overflow asserts as a thrown error).
+        expect(tester.takeException(), isNull);
+
+        // 2. The title "PocketHands" is fully visible — its rendered
+        //    text matches the source string exactly (no ellipsis, no
+        //    truncation).
+        final titleFinder = find.text('PocketHands');
+        expect(titleFinder, findsOneWidget,
+            reason: 'Title must render fully on ${width.toInt()}dp');
+        final titleWidget = tester.widget<Text>(titleFinder);
+        expect(titleWidget.data, equals('PocketHands'),
+            reason: 'Title must not be replaced by an ellipsized variant');
+
+        // 3. The AppBar has exactly the expected actions: Projects,
+        //    Settings, plus the Avatar when signed in. (LLM Profiles,
+        //    Agent Config Sync, Knowledge Health, MCP Catalog all moved
+        //    into the Settings hub.)
+        expect(find.byTooltip('Projects'), findsOneWidget);
+        expect(find.byTooltip('Settings'), findsOneWidget);
+        expect(find.byTooltip('LLM Profiles'), findsNothing,
+            reason: 'LLM Profiles moved to Settings hub');
+        expect(find.byTooltip('Agent Config Sync'), findsNothing,
+            reason: 'Agent Config Sync moved to Settings hub');
+        expect(find.byTooltip('Knowledge Store Health'), findsNothing,
+            reason: 'Knowledge Store Health moved to Settings hub');
+        expect(find.byTooltip('MCP Catalog'), findsNothing,
+            reason: 'MCP Catalog moved to Settings hub');
+      });
+    }
 
     testWidgets(
         'signed-out users are redirected away from / to /onboarding',

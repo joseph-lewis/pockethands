@@ -9,6 +9,11 @@
 // `OPENHANDS_ALLOWED_GITHUB_LOGINS` allow-list). `flutter_web_auth_2`
 // captures the deep link and returns it to us as a `String`.
 //
+// Post OAuth-hardening (PRD §1.3 Fix C), the hardened server ALSO appends
+// `&refresh=<rt>` to the success redirect so the app can silently refresh
+// the access JWT in the background. We parse it here when present; older
+// servers omit it and the app degrades gracefully to 30-day re-login.
+//
 // We only parse the result here. Persistence (`flutter_secure_storage`
 // keyed by `account.<github_user_id>`) is the next tracker task — for
 // now we hand the parsed JWT back to the caller, which keeps it
@@ -49,6 +54,7 @@ class GitHubOAuthOutcome {
   const GitHubOAuthOutcome({
     required this.kind,
     this.jwt,
+    this.refreshToken,
     this.githubLogin,
     this.message,
   });
@@ -59,6 +65,13 @@ class GitHubOAuthOutcome {
   /// We do NOT decode / verify the signature here — the auth interceptor
   /// (later tracker task) will do that against the server.
   final String? jwt;
+
+  /// Server-minted refresh token from `?refresh=...` (PRD §1.3 Fix C).
+  /// `null` when the server is an older build that doesn't issue refresh
+  /// tokens — the app then degrades to the legacy 30-day re-login flow.
+  /// Only ever set when [kind] == success and a non-empty `refresh` query
+  /// param was present.
+  final String? refreshToken;
 
   /// GitHub handle parsed out of `?login=...` (only present on
   /// `notAllowed` outcomes, per the server's 403 error body).
@@ -124,12 +137,14 @@ class GitHubOAuthService {
       );
     }
     final token = uri.queryParameters['token'];
+    final refresh = uri.queryParameters['refresh'];
     final error = uri.queryParameters['error'];
     final login = uri.queryParameters['login'];
     if (token != null && token.isNotEmpty) {
       return GitHubOAuthOutcome(
         kind: GitHubOAuthOutcomeKind.success,
         jwt: token,
+        refreshToken: refresh != null && refresh.isNotEmpty ? refresh : null,
         githubLogin: login,
       );
     }

@@ -1,0 +1,78 @@
+"""Per-user settings schema additions for Sentinel multi-tenant review.
+
+POCKETHANDS_SENTINEL_MULTI_TENANT PRD §5.1. This overlay module adds two
+new optional fields to the per-user ``UserSettings`` schema plus the
+``SentinelSyncStatus`` model that backs the second of them:
+
+  * ``default_sentinel_review_profile`` — the NAME of the ``LlmProfile`` the
+    user wants Sentinel to use when reviewing their code. ``None`` (or blank)
+    means "fall back to the operator default" (PRD §3.3).
+  * ``sentinel_sync`` — the last PocketHands→Sentinel sync result, surfaced as
+    a 🟢/🟠/🔴 chip in the Flutter UI (PRD §7.2). Written by
+    ``sentinel_sync.service.SentinelSyncService`` after each sync attempt.
+
+Downstream tasks (PRD §5.5) import :class:`SentinelSyncStatus` from here via
+``from ..settings.schema import SentinelSyncStatus`` — keep the symbol name and
+this module path stable.
+
+Why pydantic here (vs. the dict-native ``app_server.ralph_runner_profile``
+accessor used for the sibling "Default Ralph Wiggums Loop Model" field):
+``sentinel_sync`` is a STRUCTURED nested record (ok / last_at / error /
+provider_id), not a single string, so the PRD §5.1 specifies a pydantic model
+and the sync service round-trips it through ``model_dump`` / ``model_validate``.
+This mirrors the other pydantic-backed settings models in this overlay (e.g.
+``app_server.agent_settings_part2``), which run in the OpenHands container where
+pydantic is installed — not on a bare host.
+
+``UserSettings`` here is the OVERLAY view of the per-user settings model: it
+declares only the fields this PRD touches and sets ``extra="allow"`` so the
+many real upstream fields (``model``, ``mcp_config``, ``global_system_prompt``,
+…) round-trip untouched. Never clobber sibling keys (matches the
+``ralph_runner_profile`` never-clobber invariant).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Optional
+
+from pydantic import BaseModel, ConfigDict
+
+
+class SentinelSyncStatus(BaseModel):
+    """Last PocketHands→Sentinel sync result, surfaced as a chip in the UI."""
+
+    ok: bool
+    last_at: datetime
+    error: Optional[str] = None
+    # Optional Sentinel-side provider id, useful for operator debugging via
+    # the admin diagnostics endpoint (PRD §5.7).
+    sentinel_provider_id: Optional[str] = None
+
+
+class UserSettings(BaseModel):
+    """Per-user settings — overlay view declaring this PRD's fields.
+
+    ``extra="allow"`` keeps every other upstream field (model, mcp_config,
+    prompt, …) intact through serialize/deserialize so an overlay round-trip
+    never drops sibling keys.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    # Sibling field from POCKETHANDS_RALPH_MULTI_MODEL_RUNNER (PRD §5.1 shows
+    # the Sentinel fields sitting directly beside it). Declared here so the
+    # schema mirrors the spec; the live read/write path for it remains the
+    # dict-native ``app_server.ralph_runner_profile`` accessor.
+    default_ralph_runner_profile: Optional[str] = None
+
+    # NEW (this PRD) — the user's chosen Sentinel-review LlmProfile name.
+    default_sentinel_review_profile: Optional[str] = None
+    # NEW (this PRD) — last sync result for the chip.
+    sentinel_sync: Optional[SentinelSyncStatus] = None
+
+
+__all__ = [
+    "SentinelSyncStatus",
+    "UserSettings",
+]

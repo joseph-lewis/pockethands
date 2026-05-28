@@ -32,6 +32,7 @@ class McpCatalogEntry {
     required this.description,
     required this.status,
     required this.disabled,
+    this.statusLabel,
     this.lastHealth,
     this.errors = const <String>[],
   });
@@ -47,6 +48,15 @@ class McpCatalogEntry {
   final String status;
 
   final bool disabled;
+
+  /// Curated, user-safe health label ∈
+  /// `{active, inactive, restarting, disabled}`. Preferred over [status]
+  /// for display (AC-CAT-1/CAT-4). The server now sends this as
+  /// `status_label`; for back-compat with an older server that omits it,
+  /// the parser derives it client-side from [status] + [disabled] using
+  /// the same table as the server's `_status_label` (T-MP-4). `null` only
+  /// when an entry is constructed directly without going through the parser.
+  final String? statusLabel;
 
   /// Last health-check timestamp from the server (ISO-8601, UTC).
   /// `null` when no health check has ever been recorded.
@@ -450,6 +460,10 @@ class McpCatalogService {
     final description = _str(raw['description']) ?? '';
     final status = _str(raw['status']) ?? 'stopped';
     final disabled = raw['disabled'] == true;
+    // Prefer the server-curated label (T-MP-4/T-MP-5); fall back to a
+    // client-side derivation for back-compat with an older server.
+    final statusLabel =
+        _str(raw['status_label']) ?? deriveStatusLabel(status, disabled);
     final lastHealth = _str(raw['last_health']);
     final errors = <String>[];
     final rawErrors = raw['errors'];
@@ -465,9 +479,23 @@ class McpCatalogService {
       description: description,
       status: status,
       disabled: disabled,
+      statusLabel: statusLabel,
       lastHealth: lastHealth,
       errors: List<String>.unmodifiable(errors),
     );
+  }
+
+  /// Mirror of the server's `_status_label` pure function (router.py,
+  /// T-MP-4). Maps a raw docker `{{.Status}}` string + the disabled flag to
+  /// one of `active` / `inactive` / `restarting` / `disabled`. Used only as
+  /// a back-compat fallback when the server omits `status_label`.
+  @visibleForTesting
+  static String deriveStatusLabel(String rawStatus, bool disabled) {
+    if (disabled) return 'disabled';
+    final s = rawStatus.trim().toLowerCase();
+    if (s.startsWith('up')) return 'active';
+    if (s.startsWith('restarting')) return 'restarting';
+    return 'inactive';
   }
 
   static ReconcileReport _parseReconcileReport(Map<dynamic, dynamic> body) {

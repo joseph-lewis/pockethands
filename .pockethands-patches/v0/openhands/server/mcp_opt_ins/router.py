@@ -983,9 +983,24 @@ def _atomic_write_secret(path: Path, text: str) -> None:
     """Persist a per-project `.env` via temp-file + `fsync` + atomic `os.replace`.
 
     Mode 0600 — the file holds a live SQL Server password (PRD §4.4 "Secrets
-    file mode 0600"). The parent tree is created mode 0700.
+    file mode 0600"). The whole per-user secrets sub-tree is forced to 0700.
+
+    `Path.mkdir(parents=True, mode=0o700)` only applies `mode` to the LEAF (it
+    mimics `mkdir -p`, so intermediate parents inherit the default umask —
+    typically 0755). Without the explicit chmod below, the per-user directory
+    `${secrets_root}/${user_safe_id}` would land at 0755, letting any local
+    user traverse it and enumerate which MCPs a user holds secrets for (T-MP-37
+    audit). Tighten every component from the leaf up to — but not including —
+    `secrets_root`; the `os.chmod` also repairs a component that pre-existed at
+    a looser mode (the `exist_ok=True` path). The docker daemon reads the
+    `--env-file` as root, so 0700 never breaks the per-user container mount.
     """
+    secrets_root = _secrets_dir()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for parent in (path.parent, *path.parent.parents):
+        if secrets_root not in parent.parents:
+            break  # reached secrets_root (or path is outside it) — stop
+        os.chmod(parent, 0o700)
     tmp = path.parent / f'.{path.name}.{os.getpid()}.{random.randint(0, 1_000_000)}.tmp'
     try:
         fd = os.open(str(tmp), os.O_CREAT | os.O_WRONLY | os.O_EXCL, _SETTINGS_FILE_MODE)

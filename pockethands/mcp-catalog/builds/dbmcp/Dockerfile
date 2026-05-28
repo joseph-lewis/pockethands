@@ -22,7 +22,7 @@ RUN apt-get update \
 
 COPY dbmcp-source /opt/dbmcp
 
-# The dbmcp source (mirror of alerc8/dbmcp-joelocal) ships with a flat layout —
+# The dbmcp source (mirror of the upstream dbmcp SQL Server MCP repo) ships with a flat layout —
 # `server.py` + four `fix_*.py` files at /opt/dbmcp top level, no packages.
 # `pip install /opt/dbmcp` triggers a setuptools wheel build that refuses
 # flat-layout-multiple-modules ("Multiple top-level modules discovered..."),

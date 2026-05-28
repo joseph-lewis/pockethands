@@ -3,9 +3,9 @@
 # PRD §9.8 specified npm `@marionette/mcp` on `node:20-slim`. That package
 # does NOT exist on the npm registry (verified iter-013: HTTP 404 for
 # `https://registry.npmjs.org/@marionette/mcp`). The deployed reality is
-# the Dart pub package `marionette_mcp` at ^0.5.0 (joseph's Mac config
+# the Dart pub package `marionette_mcp` at ^0.5.0 (a host
 # `claude_desktop_config.json` runs `dart run marionette_mcp` from a
-# Flutter project dir; pubspec.yaml in `Hub2One/` shows
+# Flutter project dir whose pubspec.yaml declares
 # `marionette_mcp: ^0.5.0` as a dev_dependency). This Dockerfile builds
 # on `dart:stable-sdk` instead and pins via `pubspec.lock` (the Dart
 # lockfile, equivalent to `package-lock.json` for npm). PRD §9.8
@@ -31,7 +31,7 @@ RUN dart pub get --enforce-lockfile
 # plus Node.js for supergateway. Using the SDK image as runtime is the
 # simplest path; if image size becomes a concern, switch to
 # `dart:stable-runtime` and copy snapshots in via AOT compile. For now
-# we run from source (interpreted) — matches the joseph-Mac pattern.
+# we run from source (interpreted) — matches the host config pattern.
 FROM dart:stable-sdk
 
 WORKDIR /app

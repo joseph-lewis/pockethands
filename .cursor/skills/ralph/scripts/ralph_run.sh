@@ -111,6 +111,29 @@ elif [[ "$RUNNER_KIND" == "claude-tmux" ]]; then
     die "MCP preflight failed. See above. Fix the required MCPs and re-run."
   fi
   say "MCP preflight passed."
+elif [[ "$RUNNER_KIND" == "openhands-conversation" ]]; then
+  # OpenHands-conversation runner needs only curl + jq + the user's JWT.
+  # Deliberately NO tmux check, NO claude-CLI check, NO Anthropic credentials —
+  # the runner drives the user's OpenHands conversation over REST and works
+  # with any LLM the user has an LlmProfile for (PRD §9.3). MCP preflight is
+  # skipped: the user's MCP set lives in their per-user OpenHands settings,
+  # managed server-side, not by this bash driver (PRD §9.4).
+  command -v curl >/dev/null || die "runner=openhands-conversation but curl not installed"
+  command -v jq   >/dev/null || die "runner=openhands-conversation but jq not installed"
+  OH_JWT_ENV="$(json_get "$CONFIG" runner.openhands.jwt_env)"
+  [[ -z "$OH_JWT_ENV" || "$OH_JWT_ENV" == "null" ]] && OH_JWT_ENV="RALPH_OH_JWT"
+  if [[ -z "${!OH_JWT_ENV:-}" ]]; then
+    die "runner=openhands-conversation but JWT env var '$OH_JWT_ENV' is empty. Export it (the user's OpenHands JWT) and re-run."
+  fi
+  # Liveness probe is advisory only — a down server is retried every 60s at
+  # iter time via the RALPH_API_OFFLINE path, so don't fail the loop here.
+  OH_BASE_URL="$(json_get "$CONFIG" runner.openhands.base_url)"
+  if [[ -n "$OH_BASE_URL" && "$OH_BASE_URL" != "null" ]]; then
+    if ! curl -sS -m 5 -o /dev/null -w '%{http_code}' "$OH_BASE_URL/api/health" 2>/dev/null | grep -q '^2'; then
+      warn "OpenHands at $OH_BASE_URL did not answer /api/health — loop will retry every 60s on RALPH_API_OFFLINE."
+    fi
+  fi
+  say "Runner is openhands-conversation — curl+jq present, $OH_JWT_ENV set."
 else
   warn "Unknown runner.kind '$RUNNER_KIND'; defaulting to python at iter time."
 fi

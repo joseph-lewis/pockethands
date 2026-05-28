@@ -9,10 +9,12 @@
 //     Unauthorized, 5xx → Error with the server `detail`.
 //   - GlobalMcpsService.optIn POSTs and optOut DELETEs the
 //     `/api/users/me/mcp_opt_ins/{name}` route.
-//   - The screen renders all six catalog rows, reflects the caller's
-//     current opt-ins on the switches, shows a Sign-in-required state
-//     on 401, and fires the correct toggle route (POST on → / DELETE
-//     off) when a switch is flipped.
+//   - The screen renders all six catalog rows with per-row Install /
+//     Uninstall CTAs (T-RC-8), reflects the caller's current opt-ins
+//     (Install when off, Uninstall when on), shows a Sign-in-required
+//     state on 401, and fires the correct route (POST on Install →,
+//     DELETE on Uninstall after the §6.5 confirm dialog). The DBMCP
+//     row's Install instead routes to `/settings/dbmcp-projects`.
 //   - T-AP2-FL5: the per-toggle status dot transitions across all
 //     four states (off → provisioning → active → failed → off) as
 //     `mcp.opt_in.status_change` events arrive on a stub stream.
@@ -169,6 +171,14 @@ ProviderScope _harness({
               name: GlobalMcpsScreen.routeName,
               builder: (context, state) => const GlobalMcpsScreen(),
             ),
+            // T-RC-8: the DBMCP row's "Install" CTA pushes here — a
+            // stub so the navigation can be asserted in a widget test.
+            GoRoute(
+              path: '/settings/dbmcp-projects',
+              name: 'dbmcp-projects-stub',
+              builder: (context, state) =>
+                  const Scaffold(body: Text('dbmcp-projects-stub')),
+            ),
           ],
         );
       }),
@@ -322,7 +332,7 @@ void main() {
   });
 
   group('GlobalMcpsScreen', () {
-    testWidgets('renders all six catalog entries with toggles',
+    testWidgets('renders all six catalog entries with Install CTAs',
         (tester) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
@@ -332,19 +342,24 @@ void main() {
       await tester.pumpWidget(_harness(store: store, adapter: adapter));
       await tester.pumpAndSettle();
 
+      // T-RC-8: title renamed, intro copy revamped.
+      expect(find.text('Recommended MCPs'), findsOneWidget);
       for (final entry in kGlobalMcpCatalog) {
         expect(find.text(entry.displayName), findsOneWidget,
             reason: entry.name);
+        // Nothing opted in → every row shows the primary Install CTA.
         expect(
-          find.byKey(ValueKey('global-mcp-toggle-${entry.name}')),
+          find.byKey(ValueKey('global-mcp-install-${entry.name}')),
           findsOneWidget,
           reason: entry.name,
         );
       }
-      expect(find.byType(Switch), findsNWidgets(6));
+      expect(find.widgetWithText(FilledButton, 'Install'), findsNWidgets(6));
+      // DBMCP carries its per-project-setup hint (PRD §3.4).
+      expect(find.text('Requires per-project setup'), findsOneWidget);
     });
 
-    testWidgets('reflects the caller current opt-ins on the switches',
+    testWidgets('reflects the caller opt-ins via Install / Uninstall CTAs',
         (tester) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
@@ -356,14 +371,19 @@ void main() {
       await tester.pumpWidget(_harness(store: store, adapter: adapter));
       await tester.pumpAndSettle();
 
-      final obsidian = tester.widget<Switch>(
-        find.byKey(const ValueKey('global-mcp-toggle-obsidian')),
+      // Opted-in row → Uninstall; off row → Install.
+      expect(
+        find.byKey(const ValueKey('global-mcp-uninstall-obsidian')),
+        findsOneWidget,
       );
-      expect(obsidian.value, isTrue);
-      final sentinel = tester.widget<Switch>(
-        find.byKey(const ValueKey('global-mcp-toggle-sentinel')),
+      expect(
+        find.byKey(const ValueKey('global-mcp-install-obsidian')),
+        findsNothing,
       );
-      expect(sentinel.value, isFalse);
+      expect(
+        find.byKey(const ValueKey('global-mcp-install-sentinel')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('401 on load renders the Sign-in required state',
@@ -377,11 +397,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Sign-in required'), findsOneWidget);
-      expect(find.byType(Switch), findsNothing);
+      expect(find.byType(FilledButton), findsNothing);
+      expect(find.byType(OutlinedButton), findsNothing);
     });
 
-    testWidgets('flipping a toggle ON POSTs the opt-in route',
-        (tester) async {
+    testWidgets('tapping Install POSTs the opt-in route', (tester) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
@@ -392,7 +412,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(
-        find.byKey(const ValueKey('global-mcp-toggle-sentinel')),
+        find.byKey(const ValueKey('global-mcp-install-sentinel')),
       );
       await tester.pumpAndSettle();
 
@@ -401,15 +421,34 @@ void main() {
       expect(post, hasLength(1));
       expect(post.single.uri.path, '/api/users/me/mcp_opt_ins/sentinel');
 
-      // The switch settles in the ON position after a successful toggle.
-      final sentinel = tester.widget<Switch>(
-        find.byKey(const ValueKey('global-mcp-toggle-sentinel')),
+      // After a successful install the row flips to the Uninstall CTA.
+      expect(
+        find.byKey(const ValueKey('global-mcp-uninstall-sentinel')),
+        findsOneWidget,
       );
-      expect(sentinel.value, isTrue);
     });
 
-    testWidgets(
-        'flipping a toggle OFF DELETEs the opt-in route after confirm',
+    testWidgets('tapping Install on the DBMCP row routes to per-project '
+        'setup (no opt-in POST)', (tester) async {
+      _setTallViewport(tester);
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, const {});
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('global-mcp-install-dbmcp')),
+      );
+      await tester.pumpAndSettle();
+
+      // Routed to the DBMCP setup stub; the opt-in endpoint is untouched.
+      expect(find.text('dbmcp-projects-stub'), findsOneWidget);
+      expect(adapter.requests.where((r) => r.method == 'POST'), isEmpty);
+    });
+
+    testWidgets('tapping Uninstall DELETEs the opt-in route after confirm',
         (tester) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
@@ -423,11 +462,11 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(
-        find.byKey(const ValueKey('global-mcp-toggle-playwright')),
+        find.byKey(const ValueKey('global-mcp-uninstall-playwright')),
       );
       await tester.pumpAndSettle();
 
-      // FL4: the opt-out is gated by the §6.5 confirmation dialog — no
+      // §6.5: the uninstall is gated by the confirmation dialog — no
       // DELETE fires until the destructive button is tapped.
       expect(
         find.byKey(const ValueKey('mcp-optout-dialog-playwright')),
@@ -447,14 +486,15 @@ void main() {
       expect(del, hasLength(1));
       expect(del.single.uri.path, '/api/users/me/mcp_opt_ins/playwright');
 
-      final playwright = tester.widget<Switch>(
-        find.byKey(const ValueKey('global-mcp-toggle-playwright')),
+      // After uninstall the row flips back to the Install CTA.
+      expect(
+        find.byKey(const ValueKey('global-mcp-install-playwright')),
+        findsOneWidget,
       );
-      expect(playwright.value, isFalse);
     });
 
-    testWidgets('cancelling the opt-out dialog fires no DELETE and '
-        'leaves the toggle ON', (tester) async {
+    testWidgets('cancelling the uninstall dialog fires no DELETE and '
+        'leaves the row Installed', (tester) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
@@ -467,7 +507,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(
-        find.byKey(const ValueKey('global-mcp-toggle-playwright')),
+        find.byKey(const ValueKey('global-mcp-uninstall-playwright')),
       );
       await tester.pumpAndSettle();
 
@@ -477,10 +517,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(adapter.requests.where((r) => r.method == 'DELETE'), isEmpty);
-      final playwright = tester.widget<Switch>(
-        find.byKey(const ValueKey('global-mcp-toggle-playwright')),
+      expect(
+        find.byKey(const ValueKey('global-mcp-uninstall-playwright')),
+        findsOneWidget,
       );
-      expect(playwright.value, isTrue);
     });
   });
 
@@ -593,25 +633,22 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // State 1 — off (gray): never opted in.
+      // State 1 — off (gray): never opted in → Install CTA showing.
       expect(dotColor(tester, 'sentinel'), Colors.grey);
-      final offSwitch = tester.widget<Switch>(
-        find.byKey(const ValueKey('global-mcp-toggle-sentinel')),
+      expect(
+        find.byKey(const ValueKey('global-mcp-install-sentinel')),
+        findsOneWidget,
       );
-      expect(offSwitch.value, isFalse);
 
-      // State 2 — provisioning (orange).
+      // State 2 — provisioning (orange): now opted in → Uninstall CTA.
       events.add(
         const McpOptInStatusEvent('sentinel', McpOptInStatus.provisioning),
       );
       await tester.pumpAndSettle();
       expect(dotColor(tester, 'sentinel'), Colors.orange);
       expect(
-        tester
-            .widget<Switch>(find.byKey(
-                const ValueKey('global-mcp-toggle-sentinel')))
-            .value,
-        isTrue,
+        find.byKey(const ValueKey('global-mcp-uninstall-sentinel')),
+        findsOneWidget,
       );
 
       // State 3 — active (green).
@@ -627,27 +664,21 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(dotColor(tester, 'sentinel'), Colors.red);
-      // A failed MCP is still opted in — the switch stays ON.
+      // A failed MCP is still opted in — the Uninstall CTA stays.
       expect(
-        tester
-            .widget<Switch>(find.byKey(
-                const ValueKey('global-mcp-toggle-sentinel')))
-            .value,
-        isTrue,
+        find.byKey(const ValueKey('global-mcp-uninstall-sentinel')),
+        findsOneWidget,
       );
 
-      // Back to off (gray) — leaving the opt-in set flips the switch.
+      // Back to off (gray) — leaving the opt-in set restores Install.
       events.add(
         const McpOptInStatusEvent('sentinel', McpOptInStatus.off),
       );
       await tester.pumpAndSettle();
       expect(dotColor(tester, 'sentinel'), Colors.grey);
       expect(
-        tester
-            .widget<Switch>(find.byKey(
-                const ValueKey('global-mcp-toggle-sentinel')))
-            .value,
-        isFalse,
+        find.byKey(const ValueKey('global-mcp-install-sentinel')),
+        findsOneWidget,
       );
     });
 

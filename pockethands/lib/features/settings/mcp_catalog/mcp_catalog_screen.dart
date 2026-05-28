@@ -179,7 +179,7 @@ class McpCatalogScreen extends ConsumerWidget {
           SizedBox(height: 120),
           Center(child: CircularProgressIndicator()),
           SizedBox(height: 16),
-          Center(child: Text('Loading MCP catalog…')),
+          Center(child: Text('Loading server resources…')),
         ],
       );
     } else if (state.unauthorized) {
@@ -194,7 +194,7 @@ class McpCatalogScreen extends ConsumerWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
           const SizedBox(height: 96),
-          _LoadFailed(message: state.lastError!),
+          _LoadFailed(message: state.lastError!, onRetry: ctrl.refresh),
         ],
       );
     } else {
@@ -202,6 +202,7 @@ class McpCatalogScreen extends ConsumerWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
+          const _AdminSubtitle(),
           _ReloadBanner(
             isReloading: state.isReloading,
             report: state.lastReport,
@@ -235,7 +236,7 @@ class McpCatalogScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('MCP catalog'),
+        title: const Text('Server resources (admin)'),
         actions: [
           IconButton(
             tooltip: 'Refresh',
@@ -479,6 +480,21 @@ class _ReportSummary extends StatelessWidget {
 
 // ─── Row tile ─────────────────────────────────────────────────────
 
+/// Display label for the status chip (T-MP-7). Prefers the server-curated
+/// `statusLabel`; falls back to a client-side derivation (mirrors the
+/// server's `_status_label`, T-MP-4) when an entry was constructed without
+/// the parser (e.g. in tests). Kept local so the screen doesn't reach into
+/// `McpCatalogService.deriveStatusLabel`, which is `@visibleForTesting`.
+String _statusLabelFor(McpCatalogEntry entry) {
+  final label = entry.statusLabel;
+  if (label != null) return label;
+  if (entry.disabled) return 'disabled';
+  final s = entry.status.trim().toLowerCase();
+  if (s.startsWith('up')) return 'active';
+  if (s.startsWith('restarting')) return 'restarting';
+  return 'inactive';
+}
+
 class _EntryTile extends StatelessWidget {
   const _EntryTile({required this.entry, required this.onTap});
 
@@ -493,12 +509,6 @@ class _EntryTile extends StatelessWidget {
     final dotColor = entry.disabled
         ? scheme.onSurfaceVariant
         : (running ? Colors.green.shade600 : Colors.red.shade600);
-    final statusLine = entry.disabled
-        ? 'disabled'
-        : entry.status;
-    final healthLine = entry.lastHealth == null
-        ? 'no health-check yet'
-        : 'last health-check: ${entry.lastHealth}';
 
     return ListTile(
       key: ValueKey('mcp-catalog-tile-${entry.name}'),
@@ -508,35 +518,57 @@ class _EntryTile extends StatelessWidget {
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'port ${entry.port} — $statusLine',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall
-                ?.copyWith(color: scheme.onSurfaceVariant),
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 2),
+            child: _StatusChip(label: _statusLabelFor(entry)),
           ),
           if (entry.description.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                entry.description,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              healthLine,
-              style: theme.textTheme.labelSmall
+            Text(
+              entry.description,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall
                   ?.copyWith(color: scheme.onSurfaceVariant),
             ),
-          ),
         ],
       ),
       trailing: const Icon(Icons.chevron_right),
+    );
+  }
+}
+
+/// Curated status pill for a catalog row (T-MP-7). Replaces the raw docker
+/// `{{.Status}}` string with one of `Active` / `Inactive` / `Restarting` /
+/// `Disabled`. Theme-aware so dark mode stays legible — colours come from
+/// `colorScheme`, mirroring `SubmissionStatusBadge`.
+class _StatusChip extends StatelessWidget {
+  const _StatusChip({required this.label});
+
+  /// One of `active` / `inactive` / `restarting` / `disabled`.
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final (Color bg, Color fg) = switch (label) {
+      'active' => (scheme.primaryContainer, scheme.onPrimaryContainer),
+      'restarting' => (scheme.tertiaryContainer, scheme.onTertiaryContainer),
+      'inactive' => (scheme.errorContainer, scheme.onErrorContainer),
+      _ => (scheme.surfaceContainerHighest, scheme.onSurfaceVariant),
+    };
+    final display = label.isEmpty
+        ? label
+        : '${label[0].toUpperCase()}${label.substring(1)}';
+    return Chip(
+      label: Text(display),
+      labelStyle: theme.textTheme.labelSmall
+          ?.copyWith(color: fg, fontWeight: FontWeight.w600),
+      backgroundColor: bg,
+      side: BorderSide.none,
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
     );
   }
 }
@@ -645,6 +677,30 @@ class _ErrorBanner extends StatelessWidget {
   }
 }
 
+// ─── Admin subtitle ───────────────────────────────────────────────
+
+/// One-line caption above the list (T-RC-5): this screen is repurposed as
+/// an admin-only operational view, so it names that intent in-screen. The
+/// Settings hub already gates the tile behind the admin probe; the caption
+/// reinforces it for anyone who reaches the screen via a deep link.
+class _AdminSubtitle extends StatelessWidget {
+  const _AdminSubtitle();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Text(
+        'Operational view of MCPs running on this OpenHands server. '
+        'Visible to administrators only.',
+        style: theme.textTheme.bodySmall
+            ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+      ),
+    );
+  }
+}
+
 // ─── Empty / error / unauthorized states ──────────────────────────
 
 class _EmptyState extends StatelessWidget {
@@ -662,7 +718,7 @@ class _EmptyState extends StatelessWidget {
             Icon(Icons.inventory_2_outlined,
                 size: 64, color: scheme.onSurfaceVariant),
             const SizedBox(height: 12),
-            Text('Catalog is empty', style: text.titleMedium),
+            Text('No server resources', style: text.titleMedium),
             const SizedBox(height: 4),
             Text(
               'Add an `*.yml` entry under `pockethands/mcp-catalog/` '
@@ -709,8 +765,9 @@ class _Unauthorized extends StatelessWidget {
 }
 
 class _LoadFailed extends StatelessWidget {
-  const _LoadFailed({required this.message});
+  const _LoadFailed({required this.message, required this.onRetry});
   final String message;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -724,13 +781,19 @@ class _LoadFailed extends StatelessWidget {
           children: [
             Icon(Icons.error_outline, size: 64, color: scheme.error),
             const SizedBox(height: 12),
-            Text("Couldn't load MCP catalog", style: text.titleMedium),
+            Text("Couldn't load server resources", style: text.titleMedium),
             const SizedBox(height: 4),
             Text(
               message,
               style:
                   text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
               textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            FilledButton.tonalIcon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Retry'),
             ),
           ],
         ),

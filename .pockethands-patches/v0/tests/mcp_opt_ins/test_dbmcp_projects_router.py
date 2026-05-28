@@ -385,8 +385,13 @@ def test_secrets_dir_tree_is_private(
     resp = client.post(_ADD_URL, json=_GOOD_BODY)
     assert resp.status_code == 200, resp.text
 
-    # The per-user dbmcp secrets directory is created mode 0700.
-    dbmcp_dir = env.secrets_dir / 'joseph-lewis' / 'dbmcp'
+    # The WHOLE per-user secrets sub-tree is created mode 0700 — not just the
+    # leaf `dbmcp` dir. `mkdir(parents=True, mode=0o700)` only sets the leaf, so
+    # without the explicit chmod the `${user_safe_id}` dir would land at 0755
+    # and a local user could enumerate which MCPs a user holds secrets for.
+    user_dir = env.secrets_dir / 'joseph-lewis'
+    dbmcp_dir = user_dir / 'dbmcp'
+    assert oct(user_dir.stat().st_mode & 0o777) == '0o700'
     assert oct(dbmcp_dir.stat().st_mode & 0o777) == '0o700'
 
 
@@ -403,3 +408,61 @@ def test_second_project_appends(
     projects = json.loads(settings_path.read_text())[
         'agent_settings']['mcp_resources']['dbmcp']['projects']
     assert [p['name'] for p in projects] == ['alerc8', 'mvrassist']
+
+
+# --------------------------------------------------------------------------- #
+# T-MP-37 — per-user secrets path perms audit (file 0600, dir tree 0700)      #
+# --------------------------------------------------------------------------- #
+
+
+def test_dbmcp_secrets_perms_after_create(
+    env: SimpleNamespace, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T-MP-37: after a create, the full secrets path is locked down.
+
+    `${secrets_root}/${user_safe_id}/dbmcp/${project_safe_id}.env` must be 0600
+    (live SQL Server password) and EVERY per-user directory component down to
+    the `dbmcp` leaf must be 0700, so no other local user can traverse the tree
+    or enumerate which MCPs a user holds secrets for.
+    """
+    env.seed('joseph-lewis')
+    _patch_probe(monkeypatch, ok=True)
+
+    resp = client.post(_ADD_URL, json=_GOOD_BODY)
+    assert resp.status_code == 200, resp.text
+
+    user_dir = env.secrets_dir / 'joseph-lewis'
+    dbmcp_dir = user_dir / 'dbmcp'
+    env_file = dbmcp_dir / 'alerc8.env'
+
+    assert env_file.is_file()
+    assert oct(env_file.stat().st_mode & 0o777) == '0o600'
+    assert oct(dbmcp_dir.stat().st_mode & 0o777) == '0o700'
+    # The intermediate per-user dir is the one `mkdir(parents=True, mode=...)`
+    # would have left at the default umask (0755) — this is the regression
+    # guard for that gap.
+    assert oct(user_dir.stat().st_mode & 0o777) == '0o700'
+
+
+def test_dbmcp_secrets_repairs_preexisting_loose_perms(
+    env: SimpleNamespace, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T-MP-37: a per-user dir that pre-existed at a loose mode gets tightened.
+
+    Simulates a tree created before the hardening (or by `mkdir -p`'s default
+    umask): the `${user_safe_id}` dir already exists at 0755. The create path
+    must `chmod` it back down to 0700 (the `exist_ok=True` repair branch).
+    """
+    user_dir = env.secrets_dir / 'joseph-lewis'
+    user_dir.mkdir(parents=True)
+    user_dir.chmod(0o755)  # pre-existing world-traversable dir
+    assert oct(user_dir.stat().st_mode & 0o777) == '0o755'
+
+    env.seed('joseph-lewis')
+    _patch_probe(monkeypatch, ok=True)
+
+    resp = client.post(_ADD_URL, json=_GOOD_BODY)
+    assert resp.status_code == 200, resp.text
+
+    assert oct(user_dir.stat().st_mode & 0o777) == '0o700'
+    assert oct((user_dir / 'dbmcp').stat().st_mode & 0o777) == '0o700'

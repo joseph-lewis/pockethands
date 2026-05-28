@@ -1,16 +1,26 @@
 // Thin Dio client for the knowledge-health admin endpoint —
-// PocketHands Phase G, T-AP-G8.
+// PocketHands Phase G, T-AP-G8; extended for schema_version 2 by the
+// Knowledge Store Health Fix PRD (T-KH-F1, 2026-05-27).
 //
 // Server-side router (`.pockethands-patches/v0/openhands/server/
-// knowledge_health/router.py`, T-AP-G7) exposes one endpoint, JWT-gated
-// by the auth interceptor:
+// knowledge_health/router.py`) exposes one endpoint, JWT-gated by the
+// auth interceptor:
 //
 //   GET  /api/v1/admin/knowledge-health
-//       → 200 OK {"obsidian": {...}, "mempalace": {...}, "checked_iso": "..."}
+//       → 200 OK {"schema_version": 2, "obsidian": {...},
+//                 "mempalace": {...}, "checked_iso": "..."}
 //
 // Both `obsidian` and `mempalace` sub-objects are tolerant of missing
 // fields (the server returns nulls when stats cannot be gathered) so
-// parsing accepts partially-populated shapes.
+// parsing accepts partially-populated shapes. The parser is also
+// forward/backward compatible across the schema bump:
+//   - v1 (image v20, no `schema_version`/`mode`/`schema_detected`) →
+//     parses without crashing; `schemaVersion` defaults to 1.
+//   - v2 (image v21+) → new keys are read; renamed mempalace keys
+//     (`drawer_count`, `last_added_iso`, `age_hours`, `warning`) are
+//     read alongside their v1 names (`total_drawers`,
+//     `last_drawer_added_iso`, `last_mine_age_hours`, `mining_warning`).
+// See PRD §1.4 (versioned response shape) and §5.A.
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -18,30 +28,85 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_client.dart';
 
+/// Obsidian backend mode reported by the server (PRD §1.3). Modeled as a
+/// typed enum so the screen (T-KH-F2) can branch without string compares;
+/// unrecognised wire values fall through to [unknown] so a future server
+/// mode never crashes an older client.
+enum KnowledgeHealthObsidianMode {
+  /// Vault lives only on the Mac; the server intentionally does not see it.
+  localOnly,
+
+  /// Vault is bind-mounted into the container (legacy behaviour).
+  serverMounted,
+
+  /// Reserved for a future Mac→server probe (not implemented server-side).
+  macTailscaleProbe,
+
+  /// Wire value was absent-but-present-as-string, empty, or unrecognised.
+  unknown;
+
+  /// Maps a raw `mode` wire value to an enum variant. Any non-string or
+  /// unrecognised string → [unknown].
+  static KnowledgeHealthObsidianMode fromWire(Object? raw) {
+    if (raw is! String) return KnowledgeHealthObsidianMode.unknown;
+    switch (raw) {
+      case 'local_only':
+        return KnowledgeHealthObsidianMode.localOnly;
+      case 'server_mounted':
+        return KnowledgeHealthObsidianMode.serverMounted;
+      case 'mac_tailscale_probe':
+        return KnowledgeHealthObsidianMode.macTailscaleProbe;
+      default:
+        return KnowledgeHealthObsidianMode.unknown;
+    }
+  }
+}
+
 /// Obsidian-side stats reported by the server.
+///
+/// All fields are nullable: a v2 `local_only` response omits the vault
+/// stats (they render as "—", not "0 MB"), and a v1 response omits the
+/// [mode]/[reachable]/[summary] keys entirely.
 @immutable
 class ObsidianHealth {
   const ObsidianHealth({
-    required this.vaultPath,
-    required this.vaultSizeMb,
-    required this.obsidianAppReachable,
+    this.mode,
+    this.reachable,
+    this.summary,
+    this.vaultPath,
+    this.vaultSizeMb,
+    this.obsidianAppReachable,
     this.lastWriteIso,
-    required this.backupCount,
+    this.backupCount,
     this.newestBackupIso,
   });
 
-  final String vaultPath;
-  final double vaultSizeMb;
+  /// Server-reported backend mode (v2). Null when the `mode` key is
+  /// absent (a v1 response); unrecognised strings →
+  /// [KnowledgeHealthObsidianMode.unknown].
+  final KnowledgeHealthObsidianMode? mode;
+
+  /// v2 "reachable" flag — the server's by-design answer (true for
+  /// `local_only`). Null on v1.
+  final bool? reachable;
+
+  /// v2 human-readable summary line (e.g. the local-only explanation).
+  /// Null on v1.
+  final String? summary;
+
+  final String? vaultPath;
+  final double? vaultSizeMb;
 
   /// True when the in-vault Obsidian.app local-REST plugin answered the
-  /// probe with a 2xx within the server's 2 s timeout.
-  final bool obsidianAppReachable;
+  /// probe with a 2xx within the server's 2 s timeout. Null in
+  /// `local_only` mode (no probe is made) and on v1 when omitted.
+  final bool? obsidianAppReachable;
 
   /// Newest file mtime under the vault dir tree (ISO-8601, UTC). Null
-  /// when the vault dir is not readable.
+  /// when the vault dir is not readable or in `local_only` mode.
   final String? lastWriteIso;
 
-  final int backupCount;
+  final int? backupCount;
 
   /// Newest entry mtime in the backups dir (ISO-8601, UTC). Null when
   /// there are no backups OR the backups dir is not readable.
@@ -52,28 +117,39 @@ class ObsidianHealth {
 @immutable
 class MemPalaceHealth {
   const MemPalaceHealth({
-    required this.palacePath,
-    required this.dbSizeMb,
-    required this.totalDrawers,
+    this.schemaDetected,
+    this.wingCount,
+    this.palacePath,
+    this.dbSizeMb,
+    this.totalDrawers,
     this.lastDrawerAddedIso,
     this.lastMineAgeHours,
     this.miningWarning,
   });
 
-  final String palacePath;
-  final double dbSizeMb;
-  final int totalDrawers;
+  /// v2 schema marker: `'chroma'` | `'legacy'` | `'unknown'`. Null on v1.
+  final String? schemaDetected;
 
-  /// `MAX(added_at)` from the drawers table (ISO-8601, UTC). Null when
-  /// the DB is missing OR has no drawers yet.
+  /// v2 count of per-wing snapshot directories. Null on v1.
+  final int? wingCount;
+
+  final String? palacePath;
+  final double? dbSizeMb;
+
+  /// Drawer/fragment count. Read from v2 `drawer_count` if present,
+  /// else v1 `total_drawers`.
+  final int? totalDrawers;
+
+  /// Newest drawer timestamp (ISO-8601, UTC). v2 `last_added_iso`, else
+  /// v1 `last_drawer_added_iso`. Null when the DB is missing/empty.
   final String? lastDrawerAddedIso;
 
-  /// Hours since the newest drawer was added. Null when
-  /// [lastDrawerAddedIso] is null OR the row's epoch couldn't be parsed.
+  /// Hours since the newest drawer was added. v2 `age_hours`, else v1
+  /// `last_mine_age_hours`. Null when unknown.
   final double? lastMineAgeHours;
 
-  /// Server-classified staleness message (`null` when the palace is
-  /// fresh; "stale: …" or "very stale: …" strings otherwise).
+  /// Server-classified message. v2 `warning`, else v1 `mining_warning`.
+  /// Null when the palace is fresh.
   final String? miningWarning;
 }
 
@@ -84,6 +160,7 @@ class KnowledgeHealthReport {
     required this.obsidian,
     required this.mempalace,
     required this.checkedIso,
+    this.schemaVersion = 1,
   });
 
   final ObsidianHealth obsidian;
@@ -91,6 +168,10 @@ class KnowledgeHealthReport {
 
   /// ISO-8601 UTC timestamp the server gathered the report.
   final String checkedIso;
+
+  /// Response-contract version. Defaults to 1 when the `schema_version`
+  /// key is absent (a pre-v21 / v20 server); v21+ servers send 2.
+  final int schemaVersion;
 }
 
 // ─── Sealed result types ─────────────────────────────────────────────
@@ -126,6 +207,7 @@ class KnowledgeHealthService {
   Future<KnowledgeHealthResult> fetch({
     required String baseUrl,
     CancelToken? cancelToken,
+    bool forceRefresh = false,
   }) async {
     final normalized = ApiClient.normalizeBaseUrl(baseUrl);
     if (normalized == null) {
@@ -140,6 +222,10 @@ class KnowledgeHealthService {
           validateStatus: (_) => true,
           sendTimeout: _sendTimeout,
           receiveTimeout: _receiveTimeout,
+          // PRD §5.A.3 / §1.5: a user-initiated Refresh bypasses any
+          // intermediary cache so the next probe is fresh.
+          headers:
+              forceRefresh ? const {'Cache-Control': 'no-store'} : null,
         ),
       );
       final code = response.statusCode ?? 0;
@@ -169,6 +255,14 @@ class KnowledgeHealthService {
 
   // ─── Parse helpers ────────────────────────────────────────────────
 
+  /// Test hook for the pure parser (T-KH-F2 — "v1 parses without
+  /// crash"). Production code reaches the parser through [fetch].
+  @visibleForTesting
+  static KnowledgeHealthReport parseReportForTest(
+    Map<dynamic, dynamic> body,
+  ) =>
+      _parseReport(body);
+
   static KnowledgeHealthReport _parseReport(Map<dynamic, dynamic> body) {
     final obsidianRaw = body['obsidian'];
     final mempalaceRaw = body['mempalace'];
@@ -180,28 +274,46 @@ class KnowledgeHealthService {
         mempalaceRaw is Map<dynamic, dynamic> ? mempalaceRaw : const {},
       ),
       checkedIso: _str(body['checked_iso']) ?? '',
+      // Absent on v20; v21 sends 2. Default 1 keeps old clients working.
+      schemaVersion: _intOrNull(body['schema_version']) ?? 1,
     );
   }
 
   static ObsidianHealth _parseObsidian(Map<dynamic, dynamic> raw) {
     return ObsidianHealth(
-      vaultPath: _str(raw['vault_path']) ?? '',
-      vaultSizeMb: _doubleOr(raw['vault_size_mb'], 0),
-      obsidianAppReachable: raw['obsidian_app_reachable'] == true,
+      // Distinguish "key absent" (v1 → null) from "present but
+      // unrecognised" (→ unknown variant).
+      mode: raw.containsKey('mode')
+          ? KnowledgeHealthObsidianMode.fromWire(raw['mode'])
+          : null,
+      reachable: _boolOrNull(raw['reachable']),
+      summary: _str(raw['summary']),
+      vaultPath: _str(raw['vault_path']),
+      vaultSizeMb: _doubleOrNull(raw['vault_size_mb']),
+      obsidianAppReachable: _boolOrNull(raw['obsidian_app_reachable']),
       lastWriteIso: _str(raw['last_write_iso']),
-      backupCount: _intOrNull(raw['backup_count']) ?? 0,
+      backupCount: _intOrNull(raw['backup_count']),
       newestBackupIso: _str(raw['newest_backup_iso']),
     );
   }
 
   static MemPalaceHealth _parseMempalace(Map<dynamic, dynamic> raw) {
     return MemPalaceHealth(
-      palacePath: _str(raw['palace_path']) ?? '',
-      dbSizeMb: _doubleOr(raw['db_size_mb'], 0),
-      totalDrawers: _intOrNull(raw['total_drawers']) ?? 0,
-      lastDrawerAddedIso: _str(raw['last_drawer_added_iso']),
-      lastMineAgeHours: _doubleOrNull(raw['last_mine_age_hours']),
-      miningWarning: _str(raw['mining_warning']),
+      schemaDetected: _str(raw['schema_detected']),
+      wingCount: _intOrNull(raw['wing_count']),
+      palacePath: _str(raw['palace_path']),
+      dbSizeMb: _doubleOrNull(raw['db_size_mb']),
+      // v2 renamed total_drawers→drawer_count; read either (tolerant).
+      totalDrawers:
+          _intOrNull(raw['drawer_count']) ?? _intOrNull(raw['total_drawers']),
+      // v2 renamed last_drawer_added_iso→last_added_iso.
+      lastDrawerAddedIso:
+          _str(raw['last_added_iso']) ?? _str(raw['last_drawer_added_iso']),
+      // v2 renamed last_mine_age_hours→age_hours.
+      lastMineAgeHours: _doubleOrNull(raw['age_hours']) ??
+          _doubleOrNull(raw['last_mine_age_hours']),
+      // v2 renamed mining_warning→warning.
+      miningWarning: _str(raw['warning']) ?? _str(raw['mining_warning']),
     );
   }
 
@@ -214,15 +326,12 @@ class KnowledgeHealthService {
     return null;
   }
 
-  static double _doubleOr(Object? v, double fallback) {
-    if (v is num) return v.toDouble();
-    return fallback;
-  }
-
   static double? _doubleOrNull(Object? v) {
     if (v is num) return v.toDouble();
     return null;
   }
+
+  static bool? _boolOrNull(Object? v) => v is bool ? v : null;
 
   static String? _extractServerMessage(Object? body) {
     if (body is Map) {

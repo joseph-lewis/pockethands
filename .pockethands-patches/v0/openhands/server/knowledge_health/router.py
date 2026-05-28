@@ -29,6 +29,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
+import signal
 import socket
 import sqlite3
 import ssl
@@ -37,10 +39,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 
@@ -56,10 +60,46 @@ knowledge_health_router = APIRouter(
 DEFAULT_VAULT_PATH = '/mnt/c/Users/MVRAdmin/Documents/Obsidian/JoeDefault'
 DEFAULT_BACKUP_DIR = '/mnt/c/Users/MVRAdmin/Documents/Obsidian_Backups'
 DEFAULT_OBSIDIAN_HEALTH_URL = 'https://host.docker.internal:27124/health'
-DEFAULT_MEMPALACE_DB_PATH = (
-    '/home/claude/openhands-mcp/mempalace-data/knowledge_graph.sqlite3'
-)
+# (The legacy DEFAULT_MEMPALACE_DB_PATH absolute-path constant was removed in
+# T-KH-S6.5; `_resolve_mempalace_db()` now derives the DB path from the palace
+# dir + candidate filenames, falling back to `<palace>/knowledge_graph.sqlite3`.)
 DEFAULT_MEMPALACE_PALACE_PATH = '/home/claude/openhands-mcp/mempalace-data'
+
+# Obsidian probe mode (PRD §1.3, Fix #2). `local_only` (the new default) means
+# the server does NOT see the Mac-local vault and skips the HTTP probe entirely;
+# `server_mounted` preserves today's stat-the-vault + reachability-probe behavior
+# for operators who bind-mounted their vault into the container;
+# `mac_tailscale_probe` is reserved for a future PRD and raises
+# NotImplementedError if explicitly selected (guards the contract). NOTE: we keep
+# DEFAULT_OBSIDIAN_HEALTH_URL above — the `server_mounted` arm is "exactly as
+# today" (PRD §1.3) and still probes, so the constant remains live.
+DEFAULT_OBSIDIAN_MODE = 'local_only'
+OBSIDIAN_MODES = ('local_only', 'server_mounted', 'mac_tailscale_probe')
+DEFAULT_OBSIDIAN_LOCAL_ONLY_SUMMARY = (
+    'Obsidian vault lives on your Mac (not on the OpenHands server). Use the '
+    'Mac launchd job + obsidian-sync to keep your local copy fresh; the server '
+    'intentionally does not mirror it.'
+)
+
+# MemPalace DB filename auto-detect (PRD §1.1, Fix #1). Ordered tuple — order is
+# significant: the current upstream Chroma schema is preferred over the legacy
+# single-file schema, which is preferred over the Phase F-era name. NOT a set.
+MEMPALACE_DB_CANDIDATES = (
+    'chroma.sqlite3',  # current upstream schema (Chroma-backed)
+    'knowledge_graph.sqlite3',  # legacy single-file schema with a `drawers` table
+    'mempalace.db',  # Phase F-era name (two known historical deployments)
+)
+# Tables that, if present, identify which schema a candidate DB is. A DB is
+# classified `chroma` if it has any chroma marker table (or a `chroma_`-prefixed
+# table); `legacy` if it has the `drawers` table; otherwise `unknown`.
+MEMPALACE_SCHEMA_MARKERS_CHROMA = ('embeddings', 'collections')
+MEMPALACE_SCHEMA_MARKERS_LEGACY = ('drawers',)
+
+# Response contract version (PRD §1.4, §3.A.5). The endpoint stamps this on
+# every response (success AND the 503 degradation path) so Flutter can branch
+# on the shape. v2 adds the Obsidian `mode`/`reachable`/`summary` fields and the
+# candidate-list warning; older clients ignore unknown keys (PRD §8.1).
+KNOWLEDGE_HEALTH_RESPONSE_SCHEMA_VERSION = 2
 
 # Freshness thresholds — see PRD §10 T-AP-G7 implementation outline.
 STALE_HOURS = 36.0
@@ -98,14 +138,149 @@ def _obsidian_health_url() -> str:
     return os.environ.get('OH_OBSIDIAN_HEALTH_URL', DEFAULT_OBSIDIAN_HEALTH_URL)
 
 
-def _mempalace_db_path() -> Path:
-    return Path(os.environ.get('OH_MEMPALACE_DB_PATH', DEFAULT_MEMPALACE_DB_PATH))
+# NOTE: the legacy `_mempalace_db_path()` getter was removed in T-KH-S6.5 — the
+# DB path is now resolved (with schema auto-detect + operator override) by
+# `_resolve_mempalace_db()`. `OH_MEMPALACE_DB_PATH` is still honored there as the
+# explicit operator override (PRD §1.1 step 1).
 
 
 def _mempalace_palace_path() -> Path:
     return Path(
         os.environ.get('OH_MEMPALACE_PALACE_PATH', DEFAULT_MEMPALACE_PALACE_PATH)
     )
+
+
+# --------------------------------------------------------------------------- #
+# MemPalace DB auto-detect (PRD §1.1, Fix #1)                                  #
+# --------------------------------------------------------------------------- #
+
+
+def _detect_mempalace_schema(db_path: Path) -> tuple[str, set[str]]:
+    """Classify a candidate MemPalace SQLite file by its table set.
+
+    Opens read-only (`mode=ro`, `timeout=2`) so a concurrent `mempalace mine`
+    writer never blocks us and we never mutate the DB. Returns
+    ``(schema_kind, table_names)`` where ``schema_kind`` is one of
+    ``'chroma'`` / ``'legacy'`` / ``'unknown'``. Any open/read error (missing
+    file, corruption, lock) is swallowed and yields ``('unknown', set())`` so
+    the caller can fall through to the next candidate (PRD §8.2, §8.3, §8.5).
+    """
+    try:
+        conn = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True, timeout=2.0)
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            tables = {row[0] for row in cur.fetchall()}
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError):
+        return 'unknown', set()
+
+    is_chroma = any(t in tables for t in MEMPALACE_SCHEMA_MARKERS_CHROMA) or any(
+        t.startswith('chroma_') for t in tables
+    )
+    if is_chroma:
+        return 'chroma', tables
+    if any(t in tables for t in MEMPALACE_SCHEMA_MARKERS_LEGACY):
+        return 'legacy', tables
+    return 'unknown', tables
+
+
+@lru_cache(maxsize=1)
+def _resolve_mempalace_db() -> tuple[Path, str]:
+    """Resolve which on-disk file is the live MemPalace DB and its schema.
+
+    Resolution order (PRD §1.1):
+      1. ``OH_MEMPALACE_DB_PATH`` (operator override) — used verbatim ONLY if
+         the file exists AND passes a schema-marker check. If it is set but
+         missing or unrecognized, log a WARNING and fall through to auto-detect
+         (never silently trust a broken explicit setting — that was the
+         original bug).
+      2. Each name in ``MEMPALACE_DB_CANDIDATES`` under the palace dir, in
+         order; the first that exists and classifies as a known schema wins.
+      3. If nothing matches, return the legacy default filename inside the
+         palace dir paired with ``'unknown'`` (keeps the response shape stable;
+         the caller builds a `warning` listing the tried candidates).
+
+    Cached for the process lifetime (`@lru_cache`); invalidated on SIGHUP via
+    ``_invalidate_resolution_cache()``.
+    """
+    explicit = os.environ.get('OH_MEMPALACE_DB_PATH')
+    if explicit:
+        explicit_path = Path(explicit)
+        if explicit_path.is_file():
+            schema, _ = _detect_mempalace_schema(explicit_path)
+            if schema != 'unknown':
+                return explicit_path, schema
+            logger.warning(
+                'knowledge_health: OH_MEMPALACE_DB_PATH=%s exists but its schema '
+                'is unrecognized; falling back to auto-detect.',
+                explicit_path,
+            )
+        else:
+            logger.warning(
+                'knowledge_health: OH_MEMPALACE_DB_PATH=%s does not exist; '
+                'falling back to auto-detect.',
+                explicit_path,
+            )
+
+    palace = _mempalace_palace_path()
+    for name in MEMPALACE_DB_CANDIDATES:
+        candidate = palace / name
+        if not candidate.is_file():
+            continue
+        schema, _ = _detect_mempalace_schema(candidate)
+        if schema != 'unknown':
+            return candidate, schema
+
+    # Nothing matched — return the legacy default filename within the palace dir
+    # so the response shape stays stable; schema is 'unknown'.
+    return palace / 'knowledge_graph.sqlite3', 'unknown'
+
+
+def _invalidate_resolution_cache() -> None:
+    """Clear the cached `_resolve_mempalace_db()` result (SIGHUP hot-reload)."""
+    _resolve_mempalace_db.cache_clear()
+
+
+_sighup_handler_registered = False
+
+
+def _register_sighup_handler() -> None:
+    """Register a SIGHUP handler that invalidates the resolution cache.
+
+    Idempotent (guarded by a module-level flag so re-import under tests does not
+    double-register, per PRD §3.A). Chains to any pre-existing handler (PRD
+    §8.4). On platforms without SIGHUP, or when called off the main thread
+    (where `signal.signal` raises), it degrades to a no-op.
+    """
+    global _sighup_handler_registered
+    if _sighup_handler_registered:
+        return
+    if not hasattr(signal, 'SIGHUP'):
+        return
+    try:
+        previous = signal.getsignal(signal.SIGHUP)
+
+        def _handler(signum, frame):  # type: ignore[no-untyped-def]
+            _invalidate_resolution_cache()
+            if callable(previous) and previous not in (
+                signal.SIG_DFL,
+                signal.SIG_IGN,
+            ):
+                previous(signum, frame)
+
+        signal.signal(signal.SIGHUP, _handler)
+        _sighup_handler_registered = True
+    except (ValueError, OSError) as e:  # pragma: no cover - platform-dependent
+        logger.warning(
+            'knowledge_health: could not register SIGHUP handler (%s); '
+            'cache hot-reload disabled.',
+            e,
+        )
+
+
+_register_sighup_handler()
 
 
 # --------------------------------------------------------------------------- #
@@ -185,12 +360,83 @@ def _check_obsidian_reachable(
 # --------------------------------------------------------------------------- #
 
 
+_legacy_vault_mode_warned = False
+
+
+def _obsidian_mode() -> str:
+    """Resolve the Obsidian probe mode (PRD §1.3, §8.6).
+
+    Reads ``OH_OBSIDIAN_MODE``:
+      - unset → ``local_only`` (the new default), UNLESS a legacy
+        ``OH_OBSIDIAN_VAULT_PATH`` is set with no explicit mode, in which case we
+        preserve today's behavior (``server_mounted``) and log a one-time WARNING
+        nudging the operator to set the mode explicitly (PRD §8.6 migration).
+      - a known value → returned verbatim.
+      - an unknown value → log WARNING, fall back to ``local_only``.
+    """
+    raw = os.environ.get('OH_OBSIDIAN_MODE')
+    if raw is None:
+        if os.environ.get('OH_OBSIDIAN_VAULT_PATH'):
+            global _legacy_vault_mode_warned
+            if not _legacy_vault_mode_warned:
+                logger.warning(
+                    'knowledge_health: legacy server_mounted config detected '
+                    '(OH_OBSIDIAN_VAULT_PATH set, OH_OBSIDIAN_MODE unset) — set '
+                    'OH_OBSIDIAN_MODE=server_mounted explicitly to silence this '
+                    'warning, or unset OH_OBSIDIAN_VAULT_PATH for the new '
+                    'local_only default.'
+                )
+                _legacy_vault_mode_warned = True
+            return 'server_mounted'
+        return DEFAULT_OBSIDIAN_MODE
+    if raw in OBSIDIAN_MODES:
+        return raw
+    logger.warning(
+        'knowledge_health: unknown OH_OBSIDIAN_MODE=%r; falling back to %r.',
+        raw,
+        DEFAULT_OBSIDIAN_MODE,
+    )
+    return DEFAULT_OBSIDIAN_MODE
+
+
 def _gather_obsidian() -> dict[str, Any]:
+    """Dispatch on the configured Obsidian mode (PRD §1.3, §3.A.3).
+
+    ``local_only`` (default) returns a static, privacy-preserving summary and
+    makes NO filesystem or HTTP probe. ``server_mounted`` delegates to the
+    legacy stat-the-vault path. ``mac_tailscale_probe`` is reserved for a future
+    PRD and raises NotImplementedError (caught by the route-handler wrapper in
+    T-KH-S3 and surfaced as a 503)."""
+    mode = _obsidian_mode()
+    if mode == 'local_only':
+        return {
+            'mode': 'local_only',
+            'reachable': True,
+            'summary': DEFAULT_OBSIDIAN_LOCAL_ONLY_SUMMARY,
+            'vault_path': None,
+            'vault_size_mb': None,
+            'last_write_iso': None,
+            'obsidian_app_reachable': None,
+            'backup_count': None,
+            'newest_backup_iso': None,
+        }
+    if mode == 'mac_tailscale_probe':
+        # Explicit "not implemented yet" — guards future-us from regressing the
+        # contract before the probe is actually built.
+        raise NotImplementedError(
+            'OH_OBSIDIAN_MODE=mac_tailscale_probe is reserved for a future PRD'
+        )
+    # mode == 'server_mounted' — today's existing logic, unchanged.
+    return _gather_obsidian_server_mounted()
+
+
+def _gather_obsidian_server_mounted() -> dict[str, Any]:
     vault = _vault_path()
     backup_dir = _backup_dir()
     url = _obsidian_health_url()
 
     section: dict[str, Any] = {
+        'mode': 'server_mounted',
         'vault_path': str(vault),
         'vault_size_mb': 0.0,
         'obsidian_app_reachable': False,
@@ -265,70 +511,236 @@ def _classify_mining_warning(age_hours: float) -> str | None:
     )
 
 
-def _gather_mempalace(now: float | None = None) -> dict[str, Any]:
-    db = _mempalace_db_path()
-    palace = _mempalace_palace_path()
-    now = now if now is not None else time.time()
+# Per-wing snapshot dirs created by `mempalace mine` are named as a bare UUID
+# (optionally suffixed `.drift-*`). Used by the Chroma drawer-count + last_added
+# fallback ladder (PRD §1.1, §1.2).
+_WING_DIR_RE = re.compile(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
+    r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(\.drift-.*)?$'
+)
 
-    section: dict[str, Any] = {
-        'palace_path': str(palace),
-        'db_size_mb': 0.0,
-        'total_drawers': 0,
-        'last_drawer_added_iso': None,
-        'last_mine_age_hours': None,
-        'mining_warning': None,
-    }
 
-    if not db.is_file():
-        section['mining_warning'] = (
-            f'very stale: mempalace DB not found at {db} — '
-            f'check Mac launchd job'
-        )
-        return section
-
+def _scan_wing_dirs(palace: Path) -> list[Path]:
+    """Immediate subdirectories of ``palace`` whose name is a MemPalace per-wing
+    snapshot dir (a bare UUID or ``<uuid>.drift-*``, PRD §1.1). Errors are
+    swallowed — the endpoint must never 500 (PRD §8.5)."""
+    wings: list[Path] = []
     try:
-        section['db_size_mb'] = round(db.stat().st_size / (1024 * 1024), 1)
-    except OSError as e:
-        logger.warning('knowledge_health: db stat failed: %s', e)
+        for child in palace.iterdir():
+            try:
+                if child.is_dir() and _WING_DIR_RE.match(child.name):
+                    wings.append(child)
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return wings
 
+
+def _probe_legacy(
+    db: Path, palace: Path, now: float
+) -> tuple[int, str | None, float | None, str | None]:
+    """Legacy-schema probe — unchanged from the original `_gather_mempalace()`
+    body: ``SELECT COUNT(*) FROM drawers`` + ``_parse_added_at()`` (PRD §1.2,
+    §3.A.4). Returns ``(drawer_count, last_added_iso, age_hours, warning)``."""
     try:
         conn = sqlite3.connect(f'file:{db}?mode=ro', uri=True, timeout=5.0)
         try:
             cur = conn.cursor()
             cur.execute('SELECT COUNT(*) FROM drawers')
             (total,) = cur.fetchone()
-            section['total_drawers'] = int(total or 0)
+            drawer_count = int(total or 0)
             cur.execute('SELECT MAX(added_at) FROM drawers')
             (max_added,) = cur.fetchone()
         finally:
             conn.close()
     except sqlite3.Error as e:
+        # Schema said `legacy` but the read raced/failed (lock, mid-write).
+        # Surface the candidate list (PRD §3.A.5); keep the `very stale:` prefix.
+        candidates = ', '.join(MEMPALACE_DB_CANDIDATES)
         logger.warning('knowledge_health: mempalace query failed: %s', e)
-        section['mining_warning'] = (
+        return 0, None, None, (
             f'very stale: mempalace DB unreadable ({e}) — '
-            f'check Mac launchd job'
+            f'tried {candidates} under {palace}; check Mac launchd job'
         )
-        return section
 
     if max_added is None:
-        section['mining_warning'] = (
+        return drawer_count, None, None, (
             'very stale: mempalace has no drawers yet — check Mac launchd job'
         )
-        return section
-
     iso_str, epoch = _parse_added_at(max_added)
-    section['last_drawer_added_iso'] = iso_str
     if epoch is None:
-        section['mining_warning'] = (
+        return drawer_count, iso_str, None, (
             'very stale: mempalace last_added unparseable — '
             'check Mac launchd job'
         )
-        return section
+    age_hours = round(max(0.0, (now - epoch) / 3600.0), 1)
+    return drawer_count, iso_str, age_hours, _classify_mining_warning(age_hours)
 
-    age_hours = max(0.0, (now - epoch) / 3600.0)
-    section['last_mine_age_hours'] = round(age_hours, 1)
-    section['mining_warning'] = _classify_mining_warning(age_hours)
-    return section
+
+def _probe_chroma(
+    db: Path, wing_dirs: list[Path], now: float
+) -> tuple[int, str | None, float | None, str | None]:
+    """Chroma-schema probe (PRD §1.1, §1.2). Drawer count is the combined
+    ``SELECT COUNT(*) FROM embeddings`` plus the per-wing snapshot-dir count
+    (one drawer-equivalent per mined wing). ``last_added_iso`` uses the §1.2
+    fallback ladder: the ``embedding_metadata`` ``added_at`` value if present,
+    else the newest per-wing snapshot-dir mtime. Returns
+    ``(drawer_count, last_added_iso, age_hours, warning)``."""
+    embeddings_count = 0
+    last_added_iso: str | None = None
+    epoch: float | None = None
+    try:
+        conn = sqlite3.connect(f'file:{db}?mode=ro', uri=True, timeout=5.0)
+        try:
+            cur = conn.cursor()
+            try:
+                cur.execute('SELECT COUNT(*) FROM embeddings')
+                (cnt,) = cur.fetchone()
+                embeddings_count = int(cnt or 0)
+            except sqlite3.Error:
+                embeddings_count = 0
+            # Ladder step 1 (PRD §1.2): embedding_metadata added_at. The real
+            # column name varies across Chroma builds, so a column/table miss
+            # degrades cleanly to the mtime ladder below rather than erroring.
+            try:
+                cur.execute(
+                    "SELECT MAX(metadata_value) FROM embedding_metadata "
+                    "WHERE key='added_at'"
+                )
+                row = cur.fetchone()
+                if row is not None and row[0] is not None:
+                    last_added_iso, epoch = _parse_added_at(row[0])
+            except sqlite3.Error:
+                pass
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        logger.warning('knowledge_health: chroma query failed: %s', e)
+
+    # Combined drawer count (PRD §1.1): embeddings rows + per-wing snapshot dirs.
+    drawer_count = embeddings_count + len(wing_dirs)
+
+    # Ladder step 2 (PRD §1.2): newest per-wing snapshot-dir mtime.
+    if epoch is None and wing_dirs:
+        mtimes: list[float] = []
+        for w in wing_dirs:
+            try:
+                mtimes.append(w.stat().st_mtime)
+            except OSError:
+                continue
+        if mtimes:
+            epoch = max(mtimes)
+            last_added_iso = _iso(epoch)
+
+    if epoch is None:
+        return drawer_count, None, None, None
+    age_hours = round(max(0.0, (now - epoch) / 3600.0), 1)
+    return drawer_count, last_added_iso, age_hours, _classify_mining_warning(age_hours)
+
+
+def _mempalace_section(
+    *,
+    palace: Path,
+    db: Path,
+    schema: str,
+    db_size_mb: float,
+    drawer_count: int,
+    wing_count: int,
+    last_added_iso: str | None,
+    age_hours: float | None,
+    warning: str | None,
+) -> dict[str, Any]:
+    """Assemble the mempalace response dict carrying BOTH the v2 keys and the v1
+    aliases. PRD §1.4 ("all v1 keys remain present in v2") OUTRANKS the §3.A.4
+    rename guidance (contract §1 beats implementation §3 — oracle-approved for
+    Q-20260526T224527Z), so the ~50 existing v1 value-assertions and older
+    Flutter clients keep working while the v2 contract is satisfied."""
+    return {
+        # v2 keys (PRD §1.4, §3.A.4).
+        'schema_detected': schema,
+        'db_path': str(db),
+        'db_size_mb': db_size_mb,
+        'drawer_count': drawer_count,
+        'wing_count': wing_count,
+        'last_added_iso': last_added_iso,
+        'age_hours': age_hours,
+        'warning': warning,
+        # v1 keys retained as back-compat aliases (same values).
+        'palace_path': str(palace),
+        'total_drawers': drawer_count,
+        'last_drawer_added_iso': last_added_iso,
+        'last_mine_age_hours': age_hours,
+        'mining_warning': warning,
+    }
+
+
+def _gather_mempalace(now: float | None = None) -> dict[str, Any]:
+    """Probe the MemPalace DB and report drawer count + freshness (PRD §3.A.4).
+
+    Wires the auto-detect resolver (`_resolve_mempalace_db()`, PRD §1.1) into the
+    health response and branches on the detected schema:
+
+      - ``chroma``  → `SELECT COUNT(*) FROM embeddings` + per-wing snapshot-dir
+                      scan; `last_added_iso` via the §1.2 fallback ladder.
+      - ``legacy``  → the original `SELECT COUNT(*) FROM drawers` +
+                      `_parse_added_at()` path.
+      - ``unknown`` → drawer_count 0, db_size 0, a candidate-list warning.
+
+    The returned dict carries the v2 keys AND the v1 aliases (see
+    `_mempalace_section`)."""
+    palace = _mempalace_palace_path()
+    now = now if now is not None else time.time()
+    db, schema = _resolve_mempalace_db()
+    wing_dirs = _scan_wing_dirs(palace)
+    wing_count = len(wing_dirs)
+
+    if schema == 'unknown':
+        # No usable DB on disk. List the candidate filenames the auto-detect
+        # looks for (PRD §3.A.5). Keep the `very stale:` prefix for back-compat.
+        candidates = ', '.join(MEMPALACE_DB_CANDIDATES)
+        warning = (
+            f'very stale: mempalace DB not found at {db} — '
+            f'tried {candidates} under {palace}; check Mac launchd job'
+        )
+        return _mempalace_section(
+            palace=palace,
+            db=db,
+            schema=schema,
+            db_size_mb=0.0,
+            drawer_count=0,
+            wing_count=wing_count,
+            last_added_iso=None,
+            age_hours=None,
+            warning=warning,
+        )
+
+    db_size_mb = 0.0
+    try:
+        db_size_mb = round(db.stat().st_size / (1024 * 1024), 1)
+    except OSError as e:
+        logger.warning('knowledge_health: db stat failed: %s', e)
+
+    if schema == 'chroma':
+        drawer_count, last_added_iso, age_hours, warning = _probe_chroma(
+            db, wing_dirs, now
+        )
+    else:  # schema == 'legacy'
+        drawer_count, last_added_iso, age_hours, warning = _probe_legacy(
+            db, palace, now
+        )
+
+    return _mempalace_section(
+        palace=palace,
+        db=db,
+        schema=schema,
+        db_size_mb=db_size_mb,
+        drawer_count=drawer_count,
+        wing_count=wing_count,
+        last_added_iso=last_added_iso,
+        age_hours=age_hours,
+        warning=warning,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -342,15 +754,34 @@ async def knowledge_health(request: Request) -> dict[str, Any]:
 
     Both `_gather_*` helpers do blocking filesystem + network + sqlite I/O;
     they run in a worker thread so the event loop stays responsive (same
-    pattern G4's reload uses for its blocking `reconcile()` call)."""
-    await _require_user_id(request)
-    now = time.time()
-    obsidian, mempalace = await asyncio.gather(
-        asyncio.to_thread(_gather_obsidian),
-        asyncio.to_thread(_gather_mempalace, now=now),
-    )
-    return {
-        'obsidian': obsidian,
-        'mempalace': mempalace,
-        'checked_iso': _iso(now),
-    }
+    pattern G4's reload uses for its blocking `reconcile()` call).
+
+    The response carries `schema_version` (PRD §1.4). Any UNEXPECTED error
+    degrades to a 503 with a stable payload rather than a 500 (PRD §3.A.5,
+    §8.9) — `HTTPException` (e.g. the 401 from `_require_user_id`) is re-raised
+    so auth/validation status codes are preserved."""
+    try:
+        await _require_user_id(request)
+        now = time.time()
+        obsidian, mempalace = await asyncio.gather(
+            asyncio.to_thread(_gather_obsidian),
+            asyncio.to_thread(_gather_mempalace, now=now),
+        )
+        return {
+            'schema_version': KNOWLEDGE_HEALTH_RESPONSE_SCHEMA_VERSION,
+            'obsidian': obsidian,
+            'mempalace': mempalace,
+            'checked_iso': _iso(now),
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - intentional graceful degradation
+        logger.warning('knowledge_health: degraded to 503: %s', exc)
+        return JSONResponse(
+            status_code=503,
+            content={
+                'schema_version': KNOWLEDGE_HEALTH_RESPONSE_SCHEMA_VERSION,
+                'error': 'knowledge_health_unavailable',
+                'detail': str(exc),
+            },
+        )

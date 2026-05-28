@@ -1,17 +1,26 @@
-// Step 3 of the onboarding wizard — "Sign in with GitHub".
-// Per PRD §7.8 step 3 + §3.6 / §5.3:
-// Tap the button → opens `<baseUrl>/auth/github/login?redirect=oh://auth/callback`
-// in a `flutter_web_auth_2` session (ASWebAuthenticationSession on iOS /
-// Custom Tab on Android). On success the server callback redirects to
-// `oh://auth/callback?token=<jwt>` and the controller captures the JWT
-// AND auto-advances the wizard to step 4 (the default-model
-// confirmation). Account persistence (`flutter_secure_storage` keyed
-// by `account.<sub>`) is done in
-// [OnboardingController.signInWithGitHub] before the step transition.
+// Step 2 of the onboarding wizard — the OAuth sign-in surface.
+//
+// PRD "Login With Either" §5.4 / AC-F1: this step now renders ONE
+// "Sign in with <provider>" button per provider the server advertises in
+// `available_providers` (read from `/api/v1/web-client/config` via
+// [webClientConfigProvider]). Buttons for unconfigured providers are
+// hidden; the safe fallback when the config can't be read is GitHub-only
+// (see [WebClientConfig.githubOnly]).
+//
+// The file keeps its legacy `github_signin_step.dart` / [GitHubSignInStep]
+// name (the lower-touch path §5.2 authorises) even though it now hosts both
+// providers — `onboarding_screen.dart`'s PageView import stays unchanged.
+//
+// Tap the GitHub button → opens `<baseUrl>/auth/github/login?redirect=
+// oh://auth/callback` in a `flutter_web_auth_2` session; on success the
+// controller captures the JWT and auto-advances to the default-model step.
+// The GitLab button is rendered here but its tap handler lands in T-LE-F2
+// (`OnboardingController.signInWithGitLab`); until then it is disabled.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../services/web_client_config_service.dart';
 import '../onboarding_controller.dart';
 
 class GitHubSignInStep extends ConsumerWidget {
@@ -22,6 +31,13 @@ class GitHubSignInStep extends ConsumerWidget {
     final state = ref.watch(onboardingControllerProvider);
     final controller = ref.read(onboardingControllerProvider.notifier);
     final text = Theme.of(context).textTheme;
+    // Which providers the server has configured. While the probe is in
+    // flight (or if it fails) we fall back to GitHub-only so the screen
+    // never renders with zero sign-in options.
+    final config = ref.watch(webClientConfigProvider).maybeWhen(
+          data: (c) => c,
+          orElse: () => WebClientConfig.githubOnly,
+        );
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
@@ -29,27 +45,40 @@ class GitHubSignInStep extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const SizedBox(height: 16),
-          Text('Sign in with GitHub', style: text.headlineSmall),
+          Text('Sign in', style: text.headlineSmall),
           const SizedBox(height: 8),
           Text(
-            "We'll redirect you to GitHub to authorize PocketHands against "
-            'your OpenHands server. Your data on the server stays isolated '
-            "per GitHub account — you only ever see your own chats, repos, "
-            'profiles, and rules.',
+            'Sign in with the provider you used originally — or link a '
+            'second provider later from Settings.',
             style: text.bodyMedium,
           ),
           const SizedBox(height: 32),
-          _SignInButton(
-            status: state.signInStatus,
-            onPressed: state.signInStatus == SignInStatus.signingIn
-                ? null
-                : controller.signInWithGitHub,
-          ),
-          const SizedBox(height: 16),
+          if (config.hasGitHub) ...[
+            _SignInButton(
+              provider: 'GitHub',
+              status: state.signInStatus,
+              onPressed: state.signInStatus == SignInStatus.signingIn
+                  ? null
+                  : controller.signInWithGitHub,
+            ),
+            const SizedBox(height: 16),
+          ],
+          if (config.hasGitLab) ...[
+            _SignInButton(
+              provider: 'GitLab',
+              // T-LE-F2 wires this to controller.signInWithGitLab(); until
+              // that handler lands the button renders disabled.
+              status: SignInStatus.idle,
+              onPressed: null,
+            ),
+            const SizedBox(height: 16),
+          ],
           _SignInStatusRow(state: state),
+          const SizedBox(height: 24),
+          const _SignInHint(),
           const Spacer(),
           // Single "Back" CTA: a successful sign-in auto-advances the
-          // wizard to step 4 (the default-model confirmation) via
+          // wizard to the default-model step via
           // [OnboardingController.signInWithGitHub], so there's no
           // "Done" affordance on this page. If the user wants to
           // change the server URL after a failure they can go back.
@@ -70,16 +99,22 @@ class GitHubSignInStep extends ConsumerWidget {
 }
 
 class _SignInButton extends StatelessWidget {
-  const _SignInButton({required this.status, required this.onPressed});
+  const _SignInButton({
+    required this.provider,
+    required this.status,
+    required this.onPressed,
+  });
 
+  /// Display name of the OAuth provider, e.g. `'GitHub'` or `'GitLab'`.
+  final String provider;
   final SignInStatus status;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
     final label = switch (status) {
-      SignInStatus.idle => 'Sign in with GitHub',
-      SignInStatus.signingIn => 'Opening GitHub…',
+      SignInStatus.idle => 'Sign in with $provider',
+      SignInStatus.signingIn => 'Opening $provider…',
       SignInStatus.success => 'Signed in ✓',
       SignInStatus.cancelled => 'Try again',
       SignInStatus.notAllowed => 'Try a different account',
@@ -99,6 +134,53 @@ class _SignInButton extends StatelessWidget {
       style: FilledButton.styleFrom(
         minimumSize: const Size.fromHeight(52),
       ),
+    );
+  }
+}
+
+/// The §5.4 "ⓘ" hint shown below the provider buttons. Reminds a returning
+/// user to sign in with the provider they first used: the alias table only
+/// links a second provider AFTER they sign in and link it from Settings, so
+/// picking the wrong provider here spins up a fresh orphan account (§9
+/// footgun). "the provider you used the first time" is bold per §5.4; the
+/// inline help link is deferred for v1 (§5.4: "link is a no-op").
+class _SignInHint extends StatelessWidget {
+  const _SignInHint();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final base =
+        theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant);
+    return Row(
+      key: const ValueKey('onboarding-signin-hint'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.info_outline, size: 18, color: scheme.onSurfaceVariant),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text.rich(
+            TextSpan(
+              style: base,
+              children: [
+                const TextSpan(
+                  text: 'Already a PocketHands user? Sign in with ',
+                ),
+                TextSpan(
+                  text: 'the provider you used the first time',
+                  style: base?.copyWith(fontWeight: FontWeight.bold),
+                ),
+                const TextSpan(
+                  text: '. You can link a second provider later from '
+                      'Settings → Linked Providers, so next time you can '
+                      'sign in with either one.',
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

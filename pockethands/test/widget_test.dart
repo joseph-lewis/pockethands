@@ -59,11 +59,13 @@ Widget _harness({
           .overrideWithValue(_StubGitHubOAuthService(oauthOutcome)),
       accountStoreProvider
           .overrideWithValue(accountStore ?? InMemoryAccountStore()),
-      // PRD §7.8 4-step wizard — first-run path. Default is the
-      // in-memory completion store seeded `false` (the wizard hasn't
-      // been finished yet) so the freshly-signed-in user stays on
-      // `/onboarding` to render step 4. Tests that exercise the
-      // returning-user path override with `initial: true`.
+      // PRD §7.8 wizard — first-run path. Default is the in-memory
+      // completion store seeded `false` (the wizard hasn't been
+      // finished yet) so the freshly-signed-in user stays on
+      // `/onboarding` to render the final default-model step.
+      // Tests that exercise the returning-user path override with
+      // `initial: true`. (The wizard was a 4-step before 2026-05-27,
+      // now 3-step after the Server-URL page was dropped.)
       onboardingCompletionStoreProvider.overrideWithValue(
         completionStore ?? InMemoryOnboardingCompletionStore(),
       ),
@@ -87,8 +89,17 @@ void main() {
       expect(find.text('Get Started'), findsOneWidget);
     });
 
-    testWidgets('tapping Get Started advances to the server URL step',
+    testWidgets(
+        'tapping Get Started jumps straight to the GitHub sign-in step '
+        '(Server-URL page is dormant since 2026-05-27)',
         (tester) async {
+      // Regression guard for the 2026-05-27 single-tenant simplification:
+      // PocketHands now hosts the OpenHands server for everyone, so
+      // asking the user "Where's your OpenHands server?" was useless
+      // friction. Welcome (step 0) → GitHub sign-in (step 1) directly;
+      // no Test-connection page in between. The dormant Server-URL
+      // page logic is kept in tree for re-add if we ever ship
+      // self-hosting (see onboarding_screen.dart header).
       await tester.pumpWidget(_harness(
         pingResult: const PingResult(ok: true, statusCode: 200),
         oauthOutcome: const GitHubOAuthOutcome(
@@ -98,39 +109,42 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Get Started'));
       await tester.pumpAndSettle();
-      expect(find.text("Where's your OpenHands server?"), findsOneWidget);
-      // Default URL pre-filled (PRD §7.8 step 2). Appears at least twice —
-      // once in the EditableText (controller) and once as the hint label.
-      expect(find.text(kDefaultServerBaseUrl), findsWidgets);
+
+      // GitHub sign-in step is visible …
+      expect(
+        find.text('Sign in with GitHub'),
+        findsWidgets,
+        reason: 'Get Started must lead straight to GitHub sign-in.',
+      );
+      // … and the old Server-URL page is NOT.
+      expect(
+        find.text("Where's your OpenHands server?"),
+        findsNothing,
+        reason:
+            'The Server-URL page is dormant — see onboarding_screen.dart '
+            'header. If you intentionally re-enabled it, also re-add the '
+            'Server-URL-flow test cases.',
+      );
+      expect(
+        find.text('Test connection'),
+        findsNothing,
+        reason: 'No Test-connection control should be visible.',
+      );
+      // Default URL still pre-seeded under the hood (the controller's
+      // initial state uses kDefaultServerBaseUrl — the GitHub OAuth
+      // round-trip reads it). It's just no longer surfaced as a step.
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(MaterialApp)),
+      );
+      expect(
+        container.read(onboardingControllerProvider).baseUrl,
+        kDefaultServerBaseUrl,
+      );
     });
 
     testWidgets(
-        'Test connection success enables Next; tapping reveals the GitHub step',
-        (tester) async {
-      await tester.pumpWidget(_harness(
-        pingResult: const PingResult(ok: true, statusCode: 200),
-        oauthOutcome: GitHubOAuthOutcome(
-          kind: GitHubOAuthOutcomeKind.success,
-          jwt: _fakeJwt({'sub': 'github:1234567', 'login': 'octocat'}),
-          githubLogin: 'octocat',
-        ),
-      ));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Get Started'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Test connection'));
-      await tester.pumpAndSettle();
-      // After successful probe Next should be enabled.
-      final nextFinder = find.widgetWithText(FilledButton, 'Next');
-      final nextButton = tester.widget<FilledButton>(nextFinder);
-      expect(nextButton.onPressed, isNotNull);
-      await tester.tap(nextFinder);
-      await tester.pumpAndSettle();
-      expect(find.text('Sign in with GitHub'), findsWidgets);
-    });
-
-    testWidgets(
-        'successful GitHub sign-in advances to step 4 (default-model confirmation)',
+        'successful GitHub sign-in advances to the final '
+        '"Almost done — pick a default model" step',
         (tester) async {
       final store = InMemoryAccountStore();
       await tester.pumpWidget(_harness(
@@ -145,17 +159,14 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Get Started'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Test connection'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, 'Next'));
-      await tester.pumpAndSettle();
+      // No Server-URL step anymore (dormant since 2026-05-27) — tap
+      // straight into Sign-in from Welcome.
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in with GitHub'));
       await tester.pumpAndSettle();
 
-      // PRD §7.8 4-step wizard: post-sign-in lands on step 4
-      // ("Almost done — pick a default model") because the
-      // completion flag has not been flipped yet. The user is
-      // greeted by GitHub handle.
+      // Post-sign-in lands on the final step ("Almost done — pick a
+      // default model") because the completion flag hasn't been
+      // flipped yet. The user is greeted by GitHub handle.
       expect(
         find.text('Almost done — pick a default model'),
         findsOneWidget,
@@ -173,7 +184,8 @@ void main() {
     });
 
     testWidgets(
-        'tapping Finish setup on step 4 flips the completion flag and routes to HomeScreen',
+        'tapping Finish setup on the final step flips the completion '
+        'flag and routes to HomeScreen',
         (tester) async {
       final store = InMemoryAccountStore();
       final completionStore = InMemoryOnboardingCompletionStore();
@@ -190,14 +202,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Get Started'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Test connection'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, 'Next'));
-      await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in with GitHub'));
       await tester.pumpAndSettle();
 
-      // Step 4 visible. Tap Finish setup → router redirects to /.
+      // Final step visible. Tap Finish setup → router redirects to /.
       expect(
         find.text('Almost done — pick a default model'),
         findsOneWidget,
@@ -252,10 +260,6 @@ void main() {
       ));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Get Started'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Test connection'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, 'Next'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in with GitHub'));
       await tester.pumpAndSettle();

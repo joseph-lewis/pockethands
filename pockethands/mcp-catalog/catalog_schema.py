@@ -25,7 +25,11 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 _TEMPLATE_VAR_RE = re.compile(r'\$\{([^}]*)\}')
-_ALLOWED_TEMPLATE_VARS = frozenset({'user_safe_id', 'project_safe_id'})
+# `WINDOWS_HOST_USER` is allowed for the category-C Windows-host path templates
+# (obsidian's `vault_dir_template` resolves it on the Windows host at provision
+# time). It is not a server-side per-user substitution like `user_safe_id`, but
+# it is a known catalog variable, so the unknown-variable guard must permit it.
+_ALLOWED_TEMPLATE_VARS = frozenset({'user_safe_id', 'project_safe_id', 'WINDOWS_HOST_USER'})
 
 
 class IsolationCategory(str, Enum):
@@ -48,6 +52,15 @@ class CleanupStrategy(str, Enum):
     ARCHIVE_THEN_DELETE = 'archive_then_delete'
     HARD_DELETE_IMMEDIATE = 'hard_delete_immediate'
     SENTINEL_SOFT_DELETE = 'sentinel_soft_delete'
+    # Category-C opt-out strategies (2026-05-27 A→C promotion). Each tears down
+    # the per-user container immediately, then archives the user's persistent
+    # state for `archive_days` so a re-opt-in within the window restores it:
+    #   - vault_archive   → obsidian's Windows-host vault dir
+    #   - volume_archive  → mempalace's per-user named volume
+    #   - secrets_archive → dbmcp's per-user `.env` secrets dir
+    CONTAINER_HARD_THEN_VAULT_ARCHIVE = 'container_hard_then_vault_archive'
+    CONTAINER_HARD_THEN_VOLUME_ARCHIVE = 'container_hard_then_volume_archive'
+    CONTAINER_HARD_THEN_SECRETS_ARCHIVE = 'container_hard_then_secrets_archive'
 
 
 def _reject_traversal(value: str, field_name: str) -> str:
@@ -85,6 +98,14 @@ class PerUserResource(BaseModel):
     type: PerUserResourceType
     template: str
     seed_from: str | None = None
+    # Category-C per-user path/volume templates (2026-05-27 A→C promotion).
+    # obsidian uses `vault_dir_template` (+ `vault_seed_from`) for its Windows-host
+    # vault; mempalace uses `volume_template` for its per-user Docker named volume.
+    # All three are interpolated into filesystem paths / volume names server-side,
+    # so they go through the same path-traversal guard as `template`.
+    vault_dir_template: str | None = None
+    vault_seed_from: str | None = None
+    volume_template: str | None = None
 
     @field_validator('template')
     @classmethod
@@ -97,6 +118,27 @@ class PerUserResource(BaseModel):
         if v is None:
             return v
         return _reject_traversal(v, 'per_user_resource.seed_from')
+
+    @field_validator('vault_dir_template')
+    @classmethod
+    def _validate_vault_dir_template(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        return _reject_traversal(v, 'per_user_resource.vault_dir_template')
+
+    @field_validator('vault_seed_from')
+    @classmethod
+    def _validate_vault_seed_from(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        return _reject_traversal(v, 'per_user_resource.vault_seed_from')
+
+    @field_validator('volume_template')
+    @classmethod
+    def _validate_volume_template(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        return _reject_traversal(v, 'per_user_resource.volume_template')
 
 
 class PortAllocation(BaseModel):
@@ -124,11 +166,17 @@ class CleanupOnOptout(BaseModel):
 
     @model_validator(mode='after')
     def _check_archive_days(self) -> 'CleanupOnOptout':
-        if self.strategy == CleanupStrategy.ARCHIVE_THEN_DELETE:
+        archive_strategies = {
+            CleanupStrategy.ARCHIVE_THEN_DELETE,
+            CleanupStrategy.CONTAINER_HARD_THEN_VAULT_ARCHIVE,
+            CleanupStrategy.CONTAINER_HARD_THEN_VOLUME_ARCHIVE,
+            CleanupStrategy.CONTAINER_HARD_THEN_SECRETS_ARCHIVE,
+        }
+        if self.strategy in archive_strategies:
             if self.archive_days is None or self.archive_days < 1:
                 raise ValueError(
                     'cleanup_on_optout.archive_days >= 1 required when '
-                    'strategy=archive_then_delete'
+                    f'strategy={self.strategy.value}'
                 )
         return self
 

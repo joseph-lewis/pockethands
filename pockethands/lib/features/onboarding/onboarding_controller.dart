@@ -1,4 +1,4 @@
-// Riverpod state for the 4-step onboarding wizard (PRD §7.8).
+// Riverpod state for the 3-step onboarding wizard (PRD §7.8).
 //
 // Holds the in-flight values the user is entering across pages — base URL,
 // reachability probe result, OAuth outcome, finish-in-flight flag — so
@@ -8,13 +8,20 @@
 // — PRD §3.6 + §7.8). Reachable-state and in-flight messages remain in
 // memory.
 //
-// Step layout (PRD §7.8):
+// Step layout (PRD §7.8, post-2026-05-27 single-tenant simplification):
 //   0 — Welcome / pitch / "Get Started"
-//   1 — Server URL + reachability probe ("Test connection")
-//   2 — "Sign in with GitHub" OAuth flow
-//   3 — "Almost done — pick a default model" (post-sign-in confirmation)
+//   1 — "Sign in with GitHub" OAuth flow
+//   2 — "Almost done — pick a default model" (post-sign-in confirmation)
 //
-// After step 3 the controller calls
+// The old step 1 ("Server URL + Test connection") was removed from the
+// visible flow because we now ship as a single-tenant hosted product —
+// every user just hits `kDefaultServerBaseUrl` (oh.jeltechsolutions.com)
+// and gets their own per-user docker sandbox after GitHub sign-in. The
+// `baseUrl` / `pingStatus` / `probeServer` fields below are KEPT (not
+// removed) so we can re-add the page if self-hosting comes back — see
+// `onboarding_screen.dart` header and `steps/server_url_step.dart`.
+//
+// After step 2 the controller calls
 // [OnboardingCompletionController.markCompleted], which flips the
 // persisted flag the router redirect reads — sending the just-finished
 // user from `/onboarding` to `/`.
@@ -27,6 +34,7 @@ import '../../core/auth/account.dart';
 import '../../core/auth/account_store.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/github_oauth_service.dart';
+import '../../core/auth/gitlab_oauth_service.dart';
 import '../../core/server/server_config.dart'
     show kDefaultServerBaseUrl, serverConfigProvider;
 import 'onboarding_completion_store.dart';
@@ -62,8 +70,13 @@ class OnboardingState {
         signInStatus: SignInStatus.idle,
       );
 
-  /// 0 = welcome, 1 = base URL, 2 = sign in with GitHub,
-  /// 3 = "Almost done — pick a default model" (PRD §7.8).
+  /// 0 = welcome, 1 = sign in with GitHub,
+  /// 2 = "Almost done — pick a default model" (PRD §7.8, post-2026-05-27).
+  ///
+  /// The `baseUrl` field below is still populated (always from
+  /// [kDefaultServerBaseUrl]) so the sign-in step's OAuth round-trip
+  /// has a server to point at, but it's no longer surfaced as a step
+  /// in the PageView — see file header.
   final int currentStep;
   final String baseUrl;
   final PingStatus pingStatus;
@@ -125,8 +138,10 @@ class OnboardingController extends Notifier<OnboardingState> {
 
   /// Total number of pages in the wizard. The PageView in
   /// [OnboardingScreen] and the step-indicator dots derive their
-  /// count from this constant (PRD §7.8 4-step wizard).
-  static const int totalSteps = 4;
+  /// count from this constant. Dropped from 4 → 3 on 2026-05-27 when
+  /// the Server-URL page was removed from the visible flow (PRD §7.8
+  /// + file header).
+  static const int totalSteps = 3;
 
   void goToStep(int step) {
     state = state.copyWith(currentStep: step.clamp(0, totalSteps - 1));
@@ -227,6 +242,11 @@ class OnboardingController extends Notifier<OnboardingState> {
         final account = Account(
           userId: claims.sub,
           jwt: jwt,
+          // Persist the refresh token (when the hardened server issued
+          // one) in the same secure-storage row as the JWT — PRD §1.3
+          // Fix C. Older servers omit it; `refreshToken` is then null and
+          // the app keeps the legacy 30-day re-login behavior.
+          refreshToken: outcome.refreshToken,
           login: login,
         );
         await ref.read(accountStoreProvider).upsert(account);
@@ -242,12 +262,14 @@ class OnboardingController extends Notifier<OnboardingState> {
         // controller reads the freshly-active row from storage.
         await ref.read(authControllerProvider.notifier).refresh();
         state = state.copyWith(
-          // Advance to step 4 (currentStep = 3) so the PageView
-          // animates onto the default-model confirmation as soon as
-          // the OAuth round-trip resolves — the user never has to
-          // tap a "Next" after the sign-in step, just like the M2
-          // tests expected when the wizard was a 3-step.
-          currentStep: 3,
+          // Advance to the final step (currentStep = 2 in the new
+          // 3-step wizard — "Almost done — pick a default model") so
+          // the PageView animates onto the default-model confirmation
+          // as soon as the OAuth round-trip resolves. The user never
+          // has to tap a "Next" after the sign-in step. (Was
+          // currentStep: 3 in the old 4-step wizard before the
+          // Server-URL page was dropped on 2026-05-27.)
+          currentStep: 2,
           signInStatus: SignInStatus.success,
           jwt: jwt,
           signInGithubLogin: login,
@@ -267,6 +289,90 @@ class OnboardingController extends Notifier<OnboardingState> {
               "This server's owner hasn't added $who to the allow-list. "
               'Ask them to add it to OPENHANDS_ALLOWED_GITHUB_LOGINS and '
               'restart the server.',
+        );
+      case GitHubOAuthOutcomeKind.serverError:
+        state = state.copyWith(
+          signInStatus: SignInStatus.error,
+          signInMessage: outcome.message ?? 'Server rejected sign-in.',
+        );
+      case GitHubOAuthOutcomeKind.ioError:
+        state = state.copyWith(
+          signInStatus: SignInStatus.error,
+          signInMessage: outcome.message ?? 'Could not start OAuth flow.',
+        );
+    }
+  }
+
+  /// GitLab sign-in surface (PRD "Login With Either" §1.2 row 2 / AC-F2).
+  ///
+  /// Mirror of [signInWithGitHub]: same `flutter_web_auth_2` invocation,
+  /// only the server path differs (`/auth/gitlab/login` via
+  /// [gitlabOAuthServiceProvider]). The server's GitLab login callback
+  /// runs the alias-aware sign-in path, so the minted JWT's `sub` is the
+  /// CANONICAL user id — a returning user who originally signed up with
+  /// GitHub and later linked GitLab lands back in the SAME account. The
+  /// outcome shape is identical to the GitHub flow, so the success path
+  /// (decode JWT → upsert Account → advance the wizard) is shared
+  /// verbatim.
+  Future<void> signInWithGitLab() async {
+    state = state.copyWith(
+      signInStatus: SignInStatus.signingIn,
+      signInMessage: null,
+      signInGithubLogin: null,
+    );
+    final service = ref.read(gitlabOAuthServiceProvider);
+    final normalized = ApiClient.normalizeBaseUrl(state.baseUrl);
+    if (normalized == null) {
+      state = state.copyWith(
+        signInStatus: SignInStatus.error,
+        signInMessage: 'Server URL is invalid — go back and fix it.',
+      );
+      return;
+    }
+    final outcome = await service.signIn(serverBaseUrl: normalized);
+    switch (outcome.kind) {
+      case GitHubOAuthOutcomeKind.success:
+        final jwt = outcome.jwt;
+        final claims = jwt != null ? JwtClaims.tryDecode(jwt) : null;
+        if (jwt == null || claims == null) {
+          state = state.copyWith(
+            signInStatus: SignInStatus.error,
+            signInMessage: 'Server returned an unreadable token. Try again.',
+          );
+          return;
+        }
+        final login = claims.login ?? outcome.githubLogin;
+        final account = Account(
+          userId: claims.sub,
+          jwt: jwt,
+          refreshToken: outcome.refreshToken,
+          login: login,
+        );
+        await ref.read(accountStoreProvider).upsert(account);
+        ref.read(serverConfigProvider.notifier).setBaseUrl(normalized);
+        await ref.read(authControllerProvider.notifier).refresh();
+        state = state.copyWith(
+          currentStep: 2,
+          signInStatus: SignInStatus.success,
+          jwt: jwt,
+          signInGithubLogin: login,
+          signInMessage: null,
+        );
+      case GitHubOAuthOutcomeKind.cancelled:
+        state = state.copyWith(
+          signInStatus: SignInStatus.cancelled,
+          signInMessage: 'Sign-in cancelled. Try again when ready.',
+        );
+      case GitHubOAuthOutcomeKind.notAllowed:
+        // The GitLab login path carries no allow-list, so this branch is
+        // unreachable for GitLab today; kept for switch exhaustiveness and
+        // forward-compatibility if the server adds one.
+        final who = outcome.githubLogin ?? 'this GitLab account';
+        state = state.copyWith(
+          signInStatus: SignInStatus.notAllowed,
+          signInGithubLogin: outcome.githubLogin,
+          signInMessage:
+              "This server's owner hasn't added $who to the allow-list.",
         );
       case GitHubOAuthOutcomeKind.serverError:
         state = state.copyWith(

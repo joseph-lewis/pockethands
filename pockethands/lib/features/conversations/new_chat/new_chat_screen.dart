@@ -45,19 +45,45 @@ import 'new_app_conversation_service.dart';
 /// streamed start task is cancelled if the user navigates away
 /// mid-boot.
 final newChatControllerProvider = AutoDisposeStateNotifierProvider.family<
-    NewChatController, NewChatState, String>((ref, fullName) {
-  final controller = NewChatController(ref: ref, fullName: fullName);
+    NewChatController, NewChatState, NewChatKey>((ref, key) {
+  final controller =
+      NewChatController(ref: ref, fullName: key.fullName, gitProvider: key.gitProvider);
   ref.onDispose(controller.disposeStream);
   return controller;
 });
 
+/// Composite key for [newChatControllerProvider]. The Riverpod family
+/// keys on (fullName, gitProvider) so a hypothetical same-name repo on
+/// different providers (`foo/bar` on GitHub vs. on GitLab) gets its own
+/// controller — though in practice the route only ever opens one at a
+/// time.
+@immutable
+class NewChatKey {
+  const NewChatKey({required this.fullName, required this.gitProvider});
+  final String fullName;
+  final String gitProvider;
+
+  @override
+  bool operator ==(Object other) =>
+      other is NewChatKey &&
+      other.fullName == fullName &&
+      other.gitProvider == gitProvider;
+
+  @override
+  int get hashCode => Object.hash(fullName, gitProvider);
+}
+
 class NewChatController extends StateNotifier<NewChatState> {
-  NewChatController({required Ref ref, required this.fullName})
-      : _ref = ref,
+  NewChatController({
+    required Ref ref,
+    required this.fullName,
+    required this.gitProvider,
+  })  : _ref = ref,
         super(const NewChatState.initial());
 
   final Ref _ref;
   final String fullName;
+  final String gitProvider;
 
   StreamSubscription<StartTaskUpdate>? _sub;
   void Function()? _cancelCurrent;
@@ -84,6 +110,7 @@ class NewChatController extends StateNotifier<NewChatState> {
     final baseUrl = _ref.read(serverConfigProvider).baseUrl;
     final request = StartConversationRequest(
       selectedRepository: fullName,
+      gitProvider: gitProvider,
       selectedBranch: branch.trim().isEmpty ? null : branch.trim(),
       initialMessage:
           initialMessage.trim().isEmpty ? null : initialMessage.trim(),
@@ -230,10 +257,20 @@ class NewChatState {
 }
 
 class NewChatScreen extends ConsumerStatefulWidget {
-  const NewChatScreen({super.key, required this.fullName});
+  const NewChatScreen({
+    super.key,
+    required this.fullName,
+    this.gitProvider = 'github',
+  });
 
   /// `owner/repo` — passed in via the route's `repo` query parameter.
   final String fullName;
+
+  /// Provider hosting [fullName] — passed in via the route's
+  /// `gitProvider` query parameter. Defaults to `'github'` so existing
+  /// deep links keep working; new navigations from a GitLab repo pass
+  /// `'gitlab'`.
+  final String gitProvider;
 
   /// Route path. Repo is passed as a query parameter (same as
   /// ProjectDetailScreen) because GitHub names contain `/`.
@@ -255,15 +292,20 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
     super.dispose();
   }
 
+  NewChatKey get _key => NewChatKey(
+        fullName: widget.fullName,
+        gitProvider: widget.gitProvider,
+      );
+
   @override
   Widget build(BuildContext context) {
-    final s = ref.watch(newChatControllerProvider(widget.fullName));
+    final s = ref.watch(newChatControllerProvider(_key));
 
     // Side-effect: once the controller has a conversation id, navigate
     // to the ChatScreen. `pushReplacementNamed` so back-from-chat
     // returns to the project detail screen, not this transient form.
     ref.listen<NewChatState>(
-      newChatControllerProvider(widget.fullName),
+      newChatControllerProvider(_key),
       (prev, next) {
         if (next.phase == NewChatPhase.ready &&
             next.conversationId != null &&
@@ -312,8 +354,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
   }
 
   void _onStart(NewChatState s) {
-    final notifier =
-        ref.read(newChatControllerProvider(widget.fullName).notifier);
+    final notifier = ref.read(newChatControllerProvider(_key).notifier);
     notifier.start(
       branch: _branchController.text,
       initialMessage: _messageController.text,
@@ -321,7 +362,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
   }
 
   void _onCancel() {
-    ref.read(newChatControllerProvider(widget.fullName).notifier).cancel();
+    ref.read(newChatControllerProvider(_key).notifier).cancel();
   }
 }
 

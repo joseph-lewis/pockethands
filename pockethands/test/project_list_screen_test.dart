@@ -55,6 +55,21 @@ class _FakeAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests.add(options);
+    // T-FR-2: the auth controller now probes /api/v1/web-client/config at
+    // boot to validate the stored JWT. These widget tests render the app
+    // as a signed-in user, so always answer that probe with 200 (valid).
+    // The per-test [statusCode] is meant for the *feature* endpoint under
+    // test, not the boot-time auth gate (a blanket 401 would otherwise
+    // sign the user out before they could reach ProjectListScreen).
+    if (options.uri.path == '/api/v1/web-client/config') {
+      return ResponseBody.fromBytes(
+        utf8.encode('{}'),
+        200,
+        headers: {
+          Headers.contentTypeHeader: ['application/json'],
+        },
+      );
+    }
     final bytes = utf8.encode(jsonEncode(body));
     return ResponseBody.fromBytes(
       bytes,

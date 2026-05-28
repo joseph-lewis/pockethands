@@ -21,6 +21,7 @@ class Account {
   const Account({
     required this.userId,
     required this.jwt,
+    this.refreshToken,
     this.login,
   });
 
@@ -33,15 +34,28 @@ class Account {
   /// attach this verbatim to outgoing requests as `Authorization: Bearer`.
   final String jwt;
 
+  /// Server-minted refresh token (PRD §1.3 Fix C). Persisted in the same
+  /// secure-storage row as [jwt] so the background refresh service can
+  /// silently mint a fresh JWT before expiry. Optional/nullable: older
+  /// server builds don't issue one, and older on-disk payloads won't have
+  /// the field — both degrade to the legacy 30-day re-login flow.
+  final String? refreshToken;
+
   /// GitHub handle for the account (e.g. `octocat`). Optional because
   /// older payloads may not include it; used for UI labels only — never
   /// for routing or scoping (the immutable [userId] does that job).
   final String? login;
 
-  Account copyWith({String? userId, String? jwt, String? login}) {
+  Account copyWith({
+    String? userId,
+    String? jwt,
+    String? refreshToken,
+    String? login,
+  }) {
     return Account(
       userId: userId ?? this.userId,
       jwt: jwt ?? this.jwt,
+      refreshToken: refreshToken ?? this.refreshToken,
       login: login ?? this.login,
     );
   }
@@ -49,6 +63,7 @@ class Account {
   Map<String, Object?> toJson() => {
         'userId': userId,
         'jwt': jwt,
+        if (refreshToken != null) 'refreshToken': refreshToken,
         if (login != null) 'login': login,
       };
 
@@ -62,10 +77,13 @@ class Account {
       final jwt = raw['jwt'];
       if (userId is! String || userId.isEmpty) return null;
       if (jwt is! String || jwt.isEmpty) return null;
+      final refreshToken = raw['refreshToken'];
       final login = raw['login'];
       return Account(
         userId: userId,
         jwt: jwt,
+        refreshToken:
+            refreshToken is String && refreshToken.isNotEmpty ? refreshToken : null,
         login: login is String ? login : null,
       );
     } catch (_) {
@@ -78,10 +96,11 @@ class Account {
       other is Account &&
       other.userId == userId &&
       other.jwt == jwt &&
+      other.refreshToken == refreshToken &&
       other.login == login;
 
   @override
-  int get hashCode => Object.hash(userId, jwt, login);
+  int get hashCode => Object.hash(userId, jwt, refreshToken, login);
 }
 
 /// Decoder for the relevant claims of a JWT minted by the OpenHands
@@ -92,7 +111,7 @@ class Account {
 /// middle segment so we can key storage by user id.
 @immutable
 class JwtClaims {
-  const JwtClaims({required this.sub, this.login});
+  const JwtClaims({required this.sub, this.login, this.exp});
 
   /// `sub` claim — `github:<numeric_user_id>` per PRD §3.6.
   final String sub;
@@ -100,6 +119,13 @@ class JwtClaims {
   /// Optional `login` claim (the GitHub handle at the moment the token
   /// was minted). UI only.
   final String? login;
+
+  /// `exp` claim as a UTC [DateTime] (JWT `exp` is seconds-since-epoch per
+  /// RFC 7519), or `null` when the claim is absent / unparseable. The
+  /// background [RefreshService] reads this to decide when the access JWT
+  /// is inside its refresh window; code that only needs `sub`/`login`
+  /// ignores it.
+  final DateTime? exp;
 
   /// Returns `null` for any JWT we can't parse. Callers must handle
   /// `null` as "this token is unusable, treat the OAuth attempt as a
@@ -117,9 +143,16 @@ class JwtClaims {
       final sub = raw['sub'];
       if (sub is! String || sub.isEmpty) return null;
       final login = raw['login'];
+      final expRaw = raw['exp'];
       return JwtClaims(
         sub: sub,
         login: login is String && login.isNotEmpty ? login : null,
+        exp: expRaw is num
+            ? DateTime.fromMillisecondsSinceEpoch(
+                (expRaw * 1000).round(),
+                isUtc: true,
+              )
+            : null,
       );
     } catch (_) {
       return null;

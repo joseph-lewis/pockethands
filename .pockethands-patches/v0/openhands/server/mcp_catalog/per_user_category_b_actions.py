@@ -1,4 +1,10 @@
-"""Category-B per-user-per-project container actions (T-AP2-RC3b, PRD §4.4 + §8).
+"""DEPRECATED 2026-05-27 — all MCPs promoted to category C (one container per
+opt-in user) per the MCP_PRIVACY_AND_ISOLATION PRD. DBMCP was this module's only
+consumer and is now cat-C, so this module has NO active consumers. Kept in tree
+for git-blame archaeology + in case a future MCP genuinely needs the
+container-per-user-per-project shape (unlikely). New MCPs MUST be cat-C.
+
+Category-B per-user-per-project container actions (T-AP2-RC3b, PRD §4.4 + §8).
 
 RC1 (`per_user_desired_state.py`) builds the READ-ONLY desired-state list.
 RC3a (`per_user_category_a_actions.py`) wired the category-A (knowledge-state)

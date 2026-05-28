@@ -34,16 +34,12 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/server/server_config.dart';
 import '../../conversations/profiles_service.dart';
-
-/// Default Base URL pre-filled when the user opens the "create"
-/// form. PRD §7.7: "Default base URL pre-filled with
-/// `https://ai2.jeltechsolutions.com/v1` so adding our AI2
-/// profiles is one-tap."
-const String kDefaultProfileBaseUrl =
-    'https://ai2.jeltechsolutions.com/v1';
+import '../system_prompt/settings_service.dart';
+import 'provider_picker_screen.dart';
 
 // ─── List / state controller ──────────────────────────────────────
 
@@ -164,6 +160,482 @@ final profilesListControllerProvider = StateNotifierProvider.autoDispose<
   return c;
 });
 
+// ─── "Default Ralph Wiggums Loop Model" tile (MULTI_MODEL_RUNNER §7.6)
+//
+// A single per-user setting that picks which LlmProfile new Ralph loops
+// default to. Reads/writes the `default_ralph_runner_profile` field via
+// [SettingsService] (the data layer landed in an earlier iter). Null =
+// "use the user's active profile" — the runner falls through to it.
+
+@immutable
+class RalphRunnerProfileState {
+  const RalphRunnerProfileState({
+    this.isLoading = false,
+    this.selectedProfile,
+    this.unauthorized = false,
+    this.lastError,
+  });
+
+  /// True while `GET /settings` is in flight.
+  final bool isLoading;
+
+  /// The user's chosen default Ralph profile name, or null = "use the
+  /// active profile" (§7.6).
+  final String? selectedProfile;
+
+  /// 401/403 observed on the last call.
+  final bool unauthorized;
+
+  /// Most recent error message (null after a successful read/write).
+  final String? lastError;
+
+  RalphRunnerProfileState copyWith({
+    bool? isLoading,
+    String? selectedProfile,
+    bool clearSelectedProfile = false,
+    bool? unauthorized,
+    String? lastError,
+    bool clearError = false,
+  }) {
+    return RalphRunnerProfileState(
+      isLoading: isLoading ?? this.isLoading,
+      selectedProfile: clearSelectedProfile
+          ? null
+          : (selectedProfile ?? this.selectedProfile),
+      unauthorized: unauthorized ?? this.unauthorized,
+      lastError: clearError ? null : (lastError ?? this.lastError),
+    );
+  }
+}
+
+class RalphRunnerProfileController
+    extends StateNotifier<RalphRunnerProfileState> {
+  RalphRunnerProfileController({required Ref ref})
+      : _ref = ref,
+        super(const RalphRunnerProfileState(isLoading: true));
+
+  final Ref _ref;
+
+  /// (Re)read `default_ralph_runner_profile` off `GET /settings`.
+  Future<void> refresh() async {
+    state = state.copyWith(isLoading: true, clearError: true);
+    final service = _ref.read(settingsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.getSettings(baseUrl: baseUrl);
+    if (!mounted) return;
+    switch (result) {
+      case GetSettingsOk(:final settings):
+        state = state.copyWith(
+          isLoading: false,
+          selectedProfile: settings.defaultRalphRunnerProfile,
+          clearSelectedProfile: settings.defaultRalphRunnerProfile == null,
+          unauthorized: false,
+        );
+      case GetSettingsUnauthorized():
+        state = state.copyWith(
+          isLoading: false,
+          unauthorized: true,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case GetSettingsError(:final message):
+        state = state.copyWith(isLoading: false, lastError: message);
+    }
+  }
+
+  /// Persist the picked profile (null = "use the active profile", §7.6).
+  /// Returns the typed result so the tile can drive its SnackBar.
+  Future<SaveSettingsResult> pick(String? profileName) async {
+    final service = _ref.read(settingsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.updateField(
+      'default_ralph_runner_profile',
+      profileName,
+      baseUrl: baseUrl,
+    );
+    if (!mounted) return result;
+    switch (result) {
+      case SaveSettingsOk():
+        // Optimistic local update — the server merged the single field.
+        state = state.copyWith(
+          selectedProfile: profileName,
+          clearSelectedProfile: profileName == null,
+          unauthorized: false,
+          clearError: true,
+        );
+      case SaveSettingsUnauthorized():
+        state = state.copyWith(unauthorized: true);
+      case SaveSettingsError(:final message):
+        state = state.copyWith(lastError: message);
+    }
+    return result;
+  }
+}
+
+final ralphRunnerProfileControllerProvider = StateNotifierProvider.autoDispose<
+    RalphRunnerProfileController, RalphRunnerProfileState>((ref) {
+  final c = RalphRunnerProfileController(ref: ref);
+  // ignore: discarded_futures
+  c.refresh();
+  return c;
+});
+
+/// What [_showLlmProfilePicker] returns when the user taps a row. Shared by
+/// the "Default Ralph Wiggums Loop Model" and "Default Sentinel Review Model"
+/// tiles — both converge on the same picker (SENTINEL_MULTI_TENANT §7.1).
+class _LlmProfilePick {
+  const _LlmProfilePick(this.name) : useActive = false;
+  const _LlmProfilePick.active()
+      : name = null,
+        useActive = true;
+
+  /// Profile name to set, or null when [useActive] is true.
+  final String? name;
+
+  /// True for the "Use my active profile" row (sets the setting to null).
+  final bool useActive;
+}
+
+/// Shared profile-picker bottom sheet. Both the Ralph-loop tile and the
+/// Sentinel-review tile open this (SENTINEL_MULTI_TENANT §7.1 — "both tiles
+/// converge on the same picker widget"). [keyPrefix] namespaces the row
+/// `ValueKey`s (e.g. `ralph-profile-pick-*` vs `sentinel-profile-pick-*`) so
+/// each tile's widget tests can target its own rows; [label]/[helperText]
+/// supply the per-tile header copy. Returns null if the sheet is dismissed.
+Future<_LlmProfilePick?> _showLlmProfilePicker(
+  BuildContext context, {
+  required List<LlmProfile> profiles,
+  required String? current,
+  required String label,
+  required String helperText,
+  required String keyPrefix,
+}) {
+  return showModalBottomSheet<_LlmProfilePick>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheetCtx) {
+      final text = Theme.of(sheetCtx).textTheme;
+      return SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const SizedBox(height: 8),
+            ListTile(
+              title: Text(label, style: text.titleMedium),
+              subtitle: Text(helperText),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              key: ValueKey('$keyPrefix-active'),
+              leading: Icon(
+                current == null
+                    ? Icons.check
+                    : Icons.radio_button_unchecked,
+              ),
+              title: const Text('Use my active profile'),
+              onTap: () =>
+                  Navigator.of(sheetCtx).pop(const _LlmProfilePick.active()),
+            ),
+            for (final p in profiles)
+              ListTile(
+                key: ValueKey('$keyPrefix-${p.name}'),
+                leading: Icon(
+                  current == p.name
+                      ? Icons.check
+                      : Icons.radio_button_unchecked,
+                ),
+                title: Text(p.name),
+                subtitle: p.model == null ? null : Text(p.model!),
+                onTap: () =>
+                    Navigator.of(sheetCtx).pop(_LlmProfilePick(p.name)),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// The "Default Ralph Wiggums Loop Model" tile (§7.6). The label string
+/// is exact — the user named the feature and case + wording matter.
+class DefaultRalphRunnerProfileTile extends ConsumerWidget {
+  const DefaultRalphRunnerProfileTile({super.key});
+
+  /// The exact, user-specified label (MULTI_MODEL_RUNNER §7.6, §12).
+  static const String label = 'Default Ralph Wiggums Loop Model';
+
+  /// Helper text shown under the picker header (PRD §7.6 / G2).
+  static const String helperText =
+      'Ralph and all future Ralph loop sessions for your account will use '
+      'this model';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(ralphRunnerProfileControllerProvider);
+    final selected = state.selectedProfile;
+    return ListTile(
+      key: const ValueKey('default-ralph-runner-profile'),
+      leading: const Icon(Icons.smart_toy_outlined),
+      title: const Text(label),
+      subtitle: Text(
+        selected == null
+            ? 'Not set — Ralph will use your active profile'
+            : 'Currently: $selected',
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _pickRalphProfile(context, ref),
+    );
+  }
+
+  Future<void> _pickRalphProfile(BuildContext context, WidgetRef ref) async {
+    final profiles = ref.read(profilesListControllerProvider).profiles;
+    final current = ref.read(ralphRunnerProfileControllerProvider).selectedProfile;
+    final pick = await _showLlmProfilePicker(
+      context,
+      profiles: profiles,
+      current: current,
+      label: label,
+      helperText: helperText,
+      keyPrefix: 'ralph-profile-pick',
+    );
+    if (pick == null || !context.mounted) return;
+    final profileName = pick.useActive ? null : pick.name;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final r = await ref
+        .read(ralphRunnerProfileControllerProvider.notifier)
+        .pick(profileName);
+    if (!context.mounted) return;
+    switch (r) {
+      case SaveSettingsOk():
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              profileName == null
+                  ? 'Ralph will use your active profile'
+                  : 'Ralph will use $profileName',
+            ),
+          ),
+        );
+      case SaveSettingsUnauthorized():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Your session expired. Please sign in again.'),
+          ),
+        );
+      case SaveSettingsError(:final message):
+        messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+}
+
+// ─── "Default Sentinel Review Model" tile (SENTINEL_MULTI_TENANT §7.1) ──
+//
+// Sibling of the Ralph tile. Picks which `LlmProfile` Sentinel uses when it
+// reviews the signed-in user's code. Reads/writes the
+// `default_sentinel_review_profile` field via [SettingsService]. Null = "use
+// the user's active profile" — Sentinel falls back to the operator default
+// server-side (PRD §3.3). The tile is hidden behind the
+// `feature.sentinel_review_profile_picker` flag (PRD §9.1) until the
+// server-side sync + Sentinel core are verified.
+
+/// Feature flag for the "Default Sentinel Review Model" tile
+/// (`feature.sentinel_review_profile_picker`, PRD §9.1). Defaults to `false`
+/// (dark) so the tile stays hidden until everything is verified; flippable at
+/// runtime per §9.3 and overridable in widget tests. Override this provider
+/// (e.g. `featureSentinelReviewProfilePickerProvider.overrideWithValue(true)`)
+/// to surface the tile.
+final featureSentinelReviewProfilePickerProvider =
+    Provider<bool>((ref) => false);
+
+@immutable
+class SentinelReviewProfileState {
+  const SentinelReviewProfileState({
+    this.isLoading = false,
+    this.selectedProfile,
+    this.unauthorized = false,
+    this.lastError,
+  });
+
+  /// True while `GET /settings` is in flight.
+  final bool isLoading;
+
+  /// The user's chosen Sentinel-review profile name, or null = "use the
+  /// active profile" (§7.1).
+  final String? selectedProfile;
+
+  /// 401/403 observed on the last call.
+  final bool unauthorized;
+
+  /// Most recent error message (null after a successful read/write).
+  final String? lastError;
+
+  SentinelReviewProfileState copyWith({
+    bool? isLoading,
+    String? selectedProfile,
+    bool clearSelectedProfile = false,
+    bool? unauthorized,
+    String? lastError,
+    bool clearError = false,
+  }) {
+    return SentinelReviewProfileState(
+      isLoading: isLoading ?? this.isLoading,
+      selectedProfile: clearSelectedProfile
+          ? null
+          : (selectedProfile ?? this.selectedProfile),
+      unauthorized: unauthorized ?? this.unauthorized,
+      lastError: clearError ? null : (lastError ?? this.lastError),
+    );
+  }
+}
+
+class SentinelReviewProfileController
+    extends StateNotifier<SentinelReviewProfileState> {
+  SentinelReviewProfileController({required Ref ref})
+      : _ref = ref,
+        super(const SentinelReviewProfileState(isLoading: true));
+
+  final Ref _ref;
+
+  /// (Re)read `default_sentinel_review_profile` off `GET /settings`.
+  Future<void> refresh() async {
+    state = state.copyWith(isLoading: true, clearError: true);
+    final service = _ref.read(settingsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.getSettings(baseUrl: baseUrl);
+    if (!mounted) return;
+    switch (result) {
+      case GetSettingsOk(:final settings):
+        state = state.copyWith(
+          isLoading: false,
+          selectedProfile: settings.defaultSentinelReviewProfile,
+          clearSelectedProfile:
+              settings.defaultSentinelReviewProfile == null,
+          unauthorized: false,
+        );
+      case GetSettingsUnauthorized():
+        state = state.copyWith(
+          isLoading: false,
+          unauthorized: true,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case GetSettingsError(:final message):
+        state = state.copyWith(isLoading: false, lastError: message);
+    }
+  }
+
+  /// Persist the picked profile (null = "use the active profile", §7.1).
+  /// Returns the typed result so the tile can drive its SnackBar.
+  Future<SaveSettingsResult> pick(String? profileName) async {
+    final service = _ref.read(settingsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.updateField(
+      'default_sentinel_review_profile',
+      profileName,
+      baseUrl: baseUrl,
+    );
+    if (!mounted) return result;
+    switch (result) {
+      case SaveSettingsOk():
+        // Optimistic local update — the server merged the single field.
+        state = state.copyWith(
+          selectedProfile: profileName,
+          clearSelectedProfile: profileName == null,
+          unauthorized: false,
+          clearError: true,
+        );
+      case SaveSettingsUnauthorized():
+        state = state.copyWith(unauthorized: true);
+      case SaveSettingsError(:final message):
+        state = state.copyWith(lastError: message);
+    }
+    return result;
+  }
+}
+
+final sentinelReviewProfileControllerProvider = StateNotifierProvider
+    .autoDispose<SentinelReviewProfileController, SentinelReviewProfileState>(
+        (ref) {
+  final c = SentinelReviewProfileController(ref: ref);
+  // ignore: discarded_futures
+  c.refresh();
+  return c;
+});
+
+/// The "Default Sentinel Review Model" tile (§7.1). The label string is
+/// exact — the user named the feature and case + wording matter.
+class DefaultSentinelReviewProfileTile extends ConsumerWidget {
+  const DefaultSentinelReviewProfileTile({super.key});
+
+  /// The exact, user-specified label (SENTINEL_MULTI_TENANT §2.1, §7.1).
+  static const String label = 'Default Sentinel Review Model';
+
+  /// Helper text shown under the picker header (PRD §7.1).
+  static const String helperText =
+      'Sentinel will use this model when reviewing your code. '
+      'Defaults to your active profile.';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(sentinelReviewProfileControllerProvider);
+    final selected = state.selectedProfile;
+    return ListTile(
+      key: const ValueKey('default_sentinel_review_profile_tile'),
+      leading: const Icon(Icons.policy_outlined),
+      title: const Text(label),
+      subtitle: Text(
+        selected == null
+            ? 'Not configured — Sentinel will fall back to the operator '
+                'default.'
+            : 'Currently: $selected',
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _pickSentinelProfile(context, ref),
+    );
+  }
+
+  Future<void> _pickSentinelProfile(
+      BuildContext context, WidgetRef ref) async {
+    final profiles = ref.read(profilesListControllerProvider).profiles;
+    final current =
+        ref.read(sentinelReviewProfileControllerProvider).selectedProfile;
+    final pick = await _showLlmProfilePicker(
+      context,
+      profiles: profiles,
+      current: current,
+      label: label,
+      helperText: helperText,
+      keyPrefix: 'sentinel-profile-pick',
+    );
+    if (pick == null || !context.mounted) return;
+    final profileName = pick.useActive ? null : pick.name;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final r = await ref
+        .read(sentinelReviewProfileControllerProvider.notifier)
+        .pick(profileName);
+    if (!context.mounted) return;
+    switch (r) {
+      case SaveSettingsOk():
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              profileName == null
+                  ? 'Sentinel will use your active profile'
+                  : 'Sentinel will review with $profileName',
+            ),
+          ),
+        );
+      case SaveSettingsUnauthorized():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Your session expired. Please sign in again.'),
+          ),
+        );
+      case SaveSettingsError(:final message):
+        messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+}
+
 // ─── List screen ──────────────────────────────────────────────────
 
 class LlmProfilesScreen extends ConsumerWidget {
@@ -192,7 +664,10 @@ class LlmProfilesScreen extends ConsumerWidget {
     } else if (state.unauthorized) {
       body = const _ProfilesUnauthorized();
     } else if (state.profiles.isEmpty) {
-      body = _ProfilesEmpty(error: state.lastError);
+      body = _ProfilesEmpty(
+        error: state.lastError,
+        onConnect: () => _openPicker(context, ref),
+      );
     } else {
       body = _ProfilesList(
         state: state,
@@ -205,19 +680,50 @@ class LlmProfilesScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('LLM Profiles'),
       ),
-      body: RefreshIndicator(
-        onRefresh: notifier.refresh,
-        child: body,
+      body: Column(
+        children: [
+          // §7.6 — the per-user Ralph default-model picker sits above the
+          // profile list, visible in every state (loading/empty/list).
+          const DefaultRalphRunnerProfileTile(),
+          const Divider(height: 1),
+          // SENTINEL_MULTI_TENANT §7.1 — the Sentinel review-model picker
+          // sits directly below the Ralph tile (sibling tile, shared
+          // picker). Hidden behind the feature.sentinel_review_profile_picker
+          // flag (PRD §9.1) until the server-side sync is verified.
+          if (ref.watch(featureSentinelReviewProfilePickerProvider)) ...[
+            const DefaultSentinelReviewProfileTile(),
+            const Divider(height: 1),
+          ],
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: notifier.refresh,
+              child: body,
+            ),
+          ),
+        ],
       ),
       floatingActionButton: state.unauthorized
           ? null
           : FloatingActionButton(
               key: const ValueKey('llm-profiles-fab-create'),
-              tooltip: 'Create profile',
-              onPressed: () => _openEdit(context, ref, name: null),
+              tooltip: 'Add LLM provider',
+              onPressed: () => _openPicker(context, ref),
               child: const Icon(Icons.add),
             ),
     );
+  }
+
+  /// T-LP-6 (PRD §2) — the FAB and the empty-state CTA both land here.
+  /// The create flow now starts on the provider picker
+  /// ([ProviderPickerScreen]) instead of dropping straight into the
+  /// editor dialog; the editor stays reachable for EDIT only (row tap /
+  /// row-menu "Edit"). Refresh on return so a profile created downstream
+  /// (picker → credentials → multi-select, T-LP-7+) shows up immediately.
+  Future<void> _openPicker(BuildContext context, WidgetRef ref) async {
+    await context.pushNamed(ProviderPickerScreen.routeName);
+    if (!context.mounted) return;
+    // ignore: discarded_futures
+    ref.read(profilesListControllerProvider.notifier).refresh();
   }
 
   Future<void> _openEdit(
@@ -428,8 +934,13 @@ class _ProfilesList extends StatelessWidget {
 }
 
 class _ProfilesEmpty extends StatelessWidget {
-  const _ProfilesEmpty({this.error});
+  const _ProfilesEmpty({this.error, this.onConnect});
   final String? error;
+
+  /// Pushes the provider picker. Null in the error state (we don't show
+  /// the connect CTA when the list failed to load — pull-to-refresh is
+  /// the recovery affordance there).
+  final VoidCallback? onConnect;
 
   @override
   Widget build(BuildContext context) {
@@ -458,11 +969,22 @@ class _ProfilesEmpty extends StatelessWidget {
           child: Text(
             isError
                 ? error!
-                : 'Tap + to create your first one. The AI2 base URL is pre-filled.',
+                : 'Add a provider to bring your own key and pick a model.',
             style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             textAlign: TextAlign.center,
           ),
         ),
+        if (!isError && onConnect != null) ...[
+          const SizedBox(height: 20),
+          Center(
+            child: FilledButton.icon(
+              key: const ValueKey('llm-profiles-empty-connect'),
+              onPressed: onConnect,
+              icon: const Icon(Icons.add),
+              label: const Text('Connect your first LLM provider'),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -517,9 +1039,12 @@ class LlmProfileEditScreen extends ConsumerStatefulWidget {
 class _LlmProfileEditScreenState
     extends ConsumerState<LlmProfileEditScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _nameCtrl = TextEditingController();
   final _modelCtrl = TextEditingController();
-  final _baseUrlCtrl = TextEditingController(text: kDefaultProfileBaseUrl);
+  // Per user direction (2026-05-27): do NOT pre-fill the Base URL. Many
+  // OpenAI-compatible providers have very different endpoints — baking
+  // one in nudged users toward AI2 and surprised the rest. The Base URL
+  // is still REQUIRED, just no longer hard-coded.
+  final _baseUrlCtrl = TextEditingController();
   final _apiKeyCtrl = TextEditingController();
 
   bool _saving = false;
@@ -534,8 +1059,8 @@ class _LlmProfileEditScreenState
   void initState() {
     super.initState();
     if (_isEdit) {
-      _nameCtrl.text = widget.name!;
-      // Fetch the existing profile so the form is pre-filled.
+      // Fetch the existing profile so the form is pre-filled. The name
+      // itself is locked (see build → T-LP-12), so no controller is needed.
       // ignore: discarded_futures
       _loadExisting();
     }
@@ -543,7 +1068,6 @@ class _LlmProfileEditScreenState
 
   @override
   void dispose() {
-    _nameCtrl.dispose();
     _modelCtrl.dispose();
     _baseUrlCtrl.dispose();
     _apiKeyCtrl.dispose();
@@ -564,7 +1088,11 @@ class _LlmProfileEditScreenState
       case GetProfileOk(:final profile):
         setState(() {
           _modelCtrl.text = profile.model ?? '';
-          _baseUrlCtrl.text = profile.baseUrl ?? kDefaultProfileBaseUrl;
+          // No longer fall back to a hard-coded default base URL — if
+          // the server returns a null/empty base URL we surface that
+          // faithfully so the user can fill it in. Hard-coding AI2
+          // here would silently overwrite the user's intent on save.
+          _baseUrlCtrl.text = profile.baseUrl ?? '';
           _apiKeyAlreadySet = profile.apiKeySet;
           _loading = false;
         });
@@ -591,17 +1119,28 @@ class _LlmProfileEditScreenState
     final service = ref.read(profilesServiceProvider);
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
     final typedKey = _apiKeyCtrl.text;
+
+    // T-LP-11 / AC-6: the Name field is hidden from the create flow, so a
+    // created profile's name is ALWAYS auto-derived from its model id. The
+    // server's URL path requires a non-empty name, so this is a client-side
+    // UX shortcut, not a server change. In edit mode the existing widget.name
+    // is reused (the field is read-only — no in-place rename, PRD §4.1).
+    final effectiveName =
+        _isEdit ? widget.name! : _autoGenerateNameFromModel(_modelCtrl.text);
+
     final r = await service.saveProfile(
       baseUrl: baseUrl,
-      name: _nameCtrl.text,
+      name: effectiveName,
       model: _modelCtrl.text,
       profileBaseUrl: _baseUrlCtrl.text,
-      // PRD §4.1: "Omit `api_key` to preserve existing." In edit
-      // mode we pass null when the user leaves the field blank so
-      // the existing key sticks. In create mode we always include
-      // the typed value (even if empty) so the API key state is
-      // explicit.
-      apiKey: _isEdit && typedKey.isEmpty ? null : typedKey,
+      // PRD §4.1: "Omit `api_key` to preserve existing."
+      //   - Edit mode  + blank key  → null  (keep existing).
+      //   - Edit mode  + typed key  → send  (overwrite).
+      //   - Create mode + blank key → null  (don't store anything —
+      //     not every OpenAI-compatible endpoint needs a key; per
+      //     user direction 2026-05-27).
+      //   - Create mode + typed key → send.
+      apiKey: typedKey.isEmpty ? null : typedKey,
     );
     if (!mounted) return;
     setState(() => _saving = false);
@@ -613,8 +1152,8 @@ class _LlmProfileEditScreenState
           SnackBar(
             content: Text(
               _isEdit
-                  ? 'Updated ${_nameCtrl.text.trim()}'
-                  : 'Created ${_nameCtrl.text.trim()}',
+                  ? 'Updated $effectiveName'
+                  : 'Created $effectiveName',
             ),
           ),
         );
@@ -625,6 +1164,32 @@ class _LlmProfileEditScreenState
       case SaveProfileError(:final message):
         setState(() => _saveError = message);
     }
+  }
+
+  /// Best-effort name derivation for the create flow (the Name field is
+  /// hidden, so this always runs in create mode — T-LP-11 / AC-6). Examples:
+  ///   - `openai/cp/claude-opus-4-7`     → `claude-opus-4-7`
+  ///   - `anthropic/claude-3-5-sonnet`   → `claude-3-5-sonnet`
+  ///   - `gpt-4o`                        → `gpt-4o`
+  ///   - `gemini/gemini-2.5-pro`         → `gemini-2.5-pro`
+  ///   - bare/empty                      → `profile` (server will
+  ///     accept it and the user can rename via the existing flow).
+  ///
+  /// We deliberately keep this simple — slashes get stripped, the last
+  /// segment wins, leading/trailing whitespace is trimmed. Collisions
+  /// with an existing profile are NOT auto-resolved here; the server
+  /// upserts on the same path so the user effectively overwrites. If
+  /// that becomes painful we can wire a list pre-flight, but the user
+  /// explicitly asked for "not mandatory" — overwrite is their problem
+  /// to manage via the edit screen.
+  static String _autoGenerateNameFromModel(String model) {
+    final t = model.trim();
+    if (t.isEmpty) return 'profile';
+    final last = t.split('/').last.trim();
+    if (last.isEmpty) return 'profile';
+    // Keep it filesystem-safe — same rule the Name validator enforces
+    // for the manual path.
+    return last.replaceAll(RegExp(r'[\\/]'), '-');
   }
 
   @override
@@ -645,28 +1210,45 @@ class _LlmProfileEditScreenState
                     child: ListView(
                       padding: const EdgeInsets.all(16),
                       children: [
-                        TextFormField(
-                          key: const ValueKey('llm-profile-edit-name'),
-                          controller: _nameCtrl,
-                          enabled: !_isEdit,
-                          decoration: const InputDecoration(
-                            labelText: 'Name',
-                            helperText:
-                                'Short label (e.g. "opus", "haiku-work")',
-                            border: OutlineInputBorder(),
+                        // T-LP-11 / AC-6 / §0.3: the Name field is HIDDEN
+                        // from the create flow — every created profile's name
+                        // is auto-derived from its model id (see _save). The
+                        // old slash-rejection validator is dropped: create
+                        // mode has no field to type into.
+                        //
+                        // T-LP-12 / AC-6 / AC-7: in edit mode the name is the
+                        // server's URL key (POST /settings/profiles/{name}) and
+                        // there is no in-place rename endpoint (PRD §4.1), so we
+                        // render it as a locked, non-editable Chip rather than a
+                        // disabled text field. Legacy profiles (hand-typed names
+                        // not derivable from a model id) still render here via
+                        // widget.name. The Model field below stays editable so
+                        // users can fix a typo'd model id on an old profile.
+                        if (_isEdit) ...[
+                          Row(
+                            children: [
+                              Text('Name', style: text.labelLarge),
+                              const SizedBox(width: 12),
+                              Flexible(
+                                child: Tooltip(
+                                  message: 'Name is auto-managed; create a '
+                                      'new profile to change it.',
+                                  child: Chip(
+                                    key: const ValueKey(
+                                        'llm-profile-edit-name'),
+                                    avatar: const Icon(Icons.lock_outline,
+                                        size: 18),
+                                    label: Text(
+                                      widget.name!,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                          validator: (v) {
-                            final t = v?.trim() ?? '';
-                            if (t.isEmpty) return 'Name is required';
-                            // PRD §4.1: name travels in the URL
-                            // path. Keep it filesystem-safe.
-                            if (RegExp(r'[\\/]').hasMatch(t)) {
-                              return 'Name cannot contain slashes';
-                            }
-                            return null;
-                          },
-                        ),
-                        const SizedBox(height: 16),
+                          const SizedBox(height: 16),
+                        ],
                         TextFormField(
                           key: const ValueKey('llm-profile-edit-model'),
                           controller: _modelCtrl,
@@ -688,8 +1270,13 @@ class _LlmProfileEditScreenState
                           controller: _baseUrlCtrl,
                           decoration: const InputDecoration(
                             labelText: 'Base URL',
+                            // Per user direction 2026-05-27: the field
+                            // starts empty (no AI2 default). Helper
+                            // text gives an example shape so the user
+                            // knows what we want.
                             helperText:
-                                'OpenAI-compatible endpoint. Defaults to AI2.',
+                                'OpenAI-compatible endpoint, e.g. '
+                                'https://api.openai.com/v1',
                             border: OutlineInputBorder(),
                           ),
                           validator: (v) {
@@ -712,18 +1299,20 @@ class _LlmProfileEditScreenState
                           controller: _apiKeyCtrl,
                           obscureText: true,
                           decoration: InputDecoration(
-                            labelText: 'API Key',
+                            labelText: 'API Key (optional)',
                             helperText: _isEdit && _apiKeyAlreadySet
                                 ? 'A key is already saved. Leave blank to keep it.'
-                                : 'Stored server-side, never echoed back.',
+                                : 'Stored server-side, never echoed back. '
+                                    'Not all OpenAI-compatible endpoints '
+                                    'require one — leave blank if yours '
+                                    'doesn\'t.',
                             border: const OutlineInputBorder(),
                           ),
-                          validator: (v) {
-                            if (_isEdit) return null; // optional in edit
-                            final t = v ?? '';
-                            if (t.isEmpty) return 'API key is required';
-                            return null;
-                          },
+                          // API key is optional per user direction
+                          // 2026-05-27 — many self-hosted /
+                          // OpenAI-compatible endpoints (Ollama, LM
+                          // Studio, AI2 internal) don't require one.
+                          validator: (_) => null,
                         ),
                         const SizedBox(height: 24),
                         if (_saveError != null)

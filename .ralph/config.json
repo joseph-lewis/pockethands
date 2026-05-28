@@ -7,7 +7,7 @@
   "guardrails_path": ".ralph/guardrails.md",
   "journal_path": ".ralph/journal.md",
   "state_path": ".ralph/state.json",
-  "branch": "ralph/20260525-125447",
+  "branch": "ralph/20260528-093905",
   "commands": {
     "test": "echo 'no test cmd configured' && true",
     "lint": "echo 'no lint cmd configured' && true",
@@ -52,6 +52,8 @@
     "iter_log_lines_kept": 500,
     "min_seconds_between_iters": 2,
     "max_consecutive_failures": 5,
+    "same_task_hang_limit": 2,
+    "_same_task_hang_limit_comment": "Added 2026-05-26 after the genesisind 7-iter same-task hang incident. When the FIRST unchecked tracker line is identical to the prior failed iter's first unchecked line AND the new iter ALSO hung, that's same_task_hang_count++. At this threshold (default 2), the loop auto-skips the task (flips it to [x] with a journal note), adds a FOLLOW-UP tracker line so the work isn't lost, and moves on. Saves up to (max_consecutive_failures - same_task_hang_limit) × hang_timeout_seconds of wasted budget per stuck task (~30-90 min). Set to 0 to disable auto-skip; set to 3+ to give more retries before auto-skip kicks in.",
     "hang_timeout_seconds": 1800,
     "hang_stall_seconds": 300,
     "_hang_comment": "hang_timeout_seconds should be >= runner.claude_total_timeout_sec so the runner's own watchdog fires FIRST. If hang_timeout < runner.claude_total_timeout, heavy-IO iters (Docker rebuilds, large test suites, big SCP/SSH transfers) get spurious hang-questions even though they're actively working. hang_stall_seconds=300 lets long-silence operations (apt-get install inside a Docker RUN, slow tar/gzip, model warmup) breathe without triggering a hang verdict. For trivial edit-then-test loops you can lower both — but 300/1800 is a safer default.",
@@ -67,6 +69,6 @@
     "claude_total_timeout_sec": 600,
     "_comment": "Only used when runner.kind=claude-tmux. Oracle is single-shot Q&A so it's timeboxed shorter than main iterations."
   },
-  "created_at": "2026-05-25T00:54:47Z",
+  "created_at": "2026-05-27T21:39:05Z",
   "version": 1
 }

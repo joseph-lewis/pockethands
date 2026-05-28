@@ -1,0 +1,119 @@
+// Widget tests for ProviderPickerScreen (PRD POCKETHANDS LLM Profiles
+// overhaul, T-LP-5 / AC-1).
+//
+// Covers the two things the tracker line requires:
+//   1. Render — all five built-in provider tiles show with their icon,
+//      title, subtitle and a trailing chevron under an "Add LLM provider"
+//      AppBar.
+//   2. Tap dispatch — tapping a tile invokes the handler with the matching
+//      typed LlmProviderTemplate. The default handler pushes a GoRoute that
+//      doesn't exist until T-LP-7, so the tests inject `onProviderSelected`
+//      to assert dispatch without a router (mirrors settings_hub's note that
+//      the per-tile navigation fires only on tap).
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:pockethands/features/settings/llm_profiles/llm_provider.dart';
+import 'package:pockethands/features/settings/llm_profiles/provider_picker_screen.dart';
+
+void main() {
+  group('ProviderPickerScreen', () {
+    testWidgets('renders an AppBar titled "Add LLM provider"',
+        (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(home: ProviderPickerScreen()),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Scaffold), findsOneWidget);
+      expect(find.widgetWithText(AppBar, 'Add LLM provider'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('renders one tile per built-in provider with icon, '
+        'title, subtitle and chevron', (tester) async {
+      // Tall viewport so every tile builds eagerly and is findable.
+      tester.view.physicalSize = const Size(400, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        const MaterialApp(home: ProviderPickerScreen()),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ListTile), findsNWidgets(kBuiltInProviders.length));
+      // Trailing chevrons: one per tile.
+      expect(
+        find.byIcon(Icons.chevron_right),
+        findsNWidgets(kBuiltInProviders.length),
+      );
+
+      for (final template in kBuiltInProviders) {
+        expect(find.text(template.displayName), findsOneWidget,
+            reason: 'missing title for ${template.provider}');
+        expect(find.text(template.description), findsOneWidget,
+            reason: 'missing subtitle for ${template.provider}');
+        expect(find.byIcon(template.icon), findsWidgets,
+            reason: 'missing leading icon for ${template.provider}');
+        expect(
+          find.byKey(ValueKey('provider-tile-${template.provider.routeId}')),
+          findsOneWidget,
+          reason: 'missing keyed tile for ${template.provider}',
+        );
+      }
+    });
+
+    testWidgets('tapping a tile dispatches the matching typed template',
+        (tester) async {
+      tester.view.physicalSize = const Size(400, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final selected = <LlmProviderTemplate>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProviderPickerScreen(onProviderSelected: selected.add),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tap the OpenAI tile specifically and assert the typed arg.
+      await tester.tap(
+        find.byKey(const ValueKey('provider-tile-openai')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(selected, hasLength(1));
+      expect(selected.single.provider, LlmProvider.openai);
+      expect(selected.single.displayName, 'OpenAI');
+    });
+
+    testWidgets('every tile dispatches its own provider', (tester) async {
+      tester.view.physicalSize = const Size(400, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final selected = <LlmProviderTemplate>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProviderPickerScreen(onProviderSelected: selected.add),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      for (final template in kBuiltInProviders) {
+        await tester.tap(
+          find.byKey(ValueKey('provider-tile-${template.provider.routeId}')),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      expect(
+        selected.map((t) => t.provider).toList(),
+        kBuiltInProviders.map((t) => t.provider).toList(),
+      );
+    });
+  });
+}

@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PocketHands — Signed in</title>
+<!--
+  CRITICAL: the <meta http-equiv="refresh"> below is the PRIMARY mechanism
+  that hands control back to the Flutter app. It fires the `oh://auth/callback`
+  custom-scheme deeplink at delay=0, which Android Chrome routes to the
+  PocketHands app's intent filter (and iOS Safari routes through Universal
+  Links once we configure that — for now custom-scheme is enough). It works
+  even with JavaScript disabled.
+
+  We DO NOT 302 to `oh://...` directly anymore because Chrome on Android
+  (a) sometimes follows the 302, (b) sometimes hands off to the app, and
+  (c) sometimes does both and leaves the browser tab parked on the consumed
+  callback URL — at which point the user navigates back, hits the
+  now-single-use-token-already-consumed branch, and sees the
+  "Sign-in couldn't complete" error page. This 200-OK interstitial avoids
+  that entire class of bug. See POCKETHANDS_DEPLOY_PLAN_2026-05-28.md for
+  the full incident write-up.
+
+  Inline CSS only — no external requests so the page paints instantly
+  inside an in-app Chrome Custom Tab on a slow link. No JavaScript is
+  required for correctness; the inline <script> at the bottom is a faster
+  belt-and-braces redundancy, never the source of truth.
+-->
+<meta http-equiv="refresh" content="0;url={{ deeplink_url }}">
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+                 Helvetica, Arial, sans-serif;
+    background: #0f172a;
+    color: #e2e8f0;
+  }
+  .card {
+    width: 100%;
+    max-width: 420px;
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 16px;
+    padding: 32px 28px;
+    text-align: center;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  }
+  .logo {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    margin-bottom: 20px;
+    color: #38bdf8;
+  }
+  .logo span { color: #e2e8f0; }
+  .check {
+    display: inline-flex;
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: #10b981;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 16px;
+    font-size: 28px;
+    color: #0f172a;
+    font-weight: 900;
+  }
+  h1 {
+    font-size: 20px;
+    line-height: 1.3;
+    margin: 0 0 12px;
+  }
+  p {
+    font-size: 15px;
+    line-height: 1.55;
+    color: #cbd5e1;
+    margin: 0 0 12px;
+  }
+  .hint {
+    font-size: 14px;
+    color: #94a3b8;
+    margin: 16px 0 0;
+  }
+</style>
+</head>
+<body>
+  <main class="card">
+    <div class="logo">Pocket<span>Hands</span></div>
+    <div class="check" aria-hidden="true">&check;</div>
+    <h1>Signed in</h1>
+    <p>Return to the PocketHands app to continue.</p>
+    <p class="hint">If the app didn&rsquo;t open automatically, you can close this tab and switch back to PocketHands.</p>
+  </main>
+  <script>
+    // Belt-and-braces second mechanism: also fire the deeplink via
+    // window.location.replace(). The <meta refresh> in <head> is the source
+    // of truth — this just gets us there a tick faster on browsers that
+    // honour JS. If JS is disabled, the page still works.
+    //
+    // We use location.replace() (not .href=) so the consumed callback URL
+    // doesn't sit on top of the browser's back-stack. Wrapped in try/catch
+    // so a hostile browser extension throwing here can't break the user.
+    try {
+      window.location.replace({{ deeplink_url_json|safe }});
+    } catch (_) { /* fall through to <meta refresh> */ }
+  </script>
+</body>
+</html>

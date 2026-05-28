@@ -25,6 +25,7 @@ RUNNER_KIND="$(json_get "$CONFIG" runner.kind)"
 
 RUNNER_PY="$SCRIPT_DIR/ralph_runner.py"
 RUNNER_CLAUDE="$SCRIPT_DIR/ralph_runner_claude.sh"
+RUNNER_OH="$SCRIPT_DIR/ralph_runner_openhands.sh"
 
 # Python-runner config (only relevant when RUNNER_KIND=python)
 ENDPOINT="$(json_get "$CONFIG" runner.endpoint)"
@@ -60,6 +61,17 @@ case "$CLAUDE_USE_CHROME_RAW" in
   false|False|FALSE|0) CLAUDE_USE_CHROME=0 ;;
   *)                   CLAUDE_USE_CHROME=1 ;;   # default ON (includes null/missing/true)
 esac
+
+# OpenHands-conversation runner config (only relevant when
+# RUNNER_KIND=openhands-conversation). Timeouts mirror the CLAUDE_* reads but
+# come from the runner.openhands sub-block. This runner needs only curl + jq;
+# it uses NO claude binary, NO tmux, and NO Anthropic credentials — it
+# authenticates to the user's OpenHands server with the JWT named by
+# runner.openhands.jwt_env.
+OH_IDLE_TIMEOUT="$(json_get "$CONFIG" runner.openhands.idle_timeout_sec)"
+[[ "$OH_IDLE_TIMEOUT" =~ ^[0-9]+$ ]] || OH_IDLE_TIMEOUT=300
+OH_TOTAL_TIMEOUT="$(json_get "$CONFIG" runner.openhands.total_timeout_sec)"
+[[ "$OH_TOTAL_TIMEOUT" =~ ^[0-9]+$ ]] || OH_TOTAL_TIMEOUT=1800
 
 # Hang detection tunables (overridable via config).
 # NOTE: these are initial defaults — the actual values used per-iter are
@@ -154,6 +166,22 @@ run_one_iter() {
         --total-timeout-sec "$CLAUDE_TOTAL_TIMEOUT" \
         --pane-size "$CLAUDE_PANE_SIZE" \
         "${chrome_flag[@]}" \
+        --verbose \
+        > "$ITER_LOG" 2>&1 &
+      agent_pid=$!
+      ;;
+    openhands-conversation)
+      # OpenHands-conversation runner: drives the iter through the user's
+      # per-user OpenHands conversation over curl + jq. No claude binary, no
+      # tmux, no Anthropic credentials (the runner authenticates with the
+      # JWT named by runner.openhands.jwt_env). Same prompt-file/marker/exit
+      # contract as the other runners, so the watchdog below is unchanged.
+      [[ -x "$RUNNER_OH" ]] || { warn "openhands-conversation runner missing/non-exec: $RUNNER_OH"; ITER_HUNG=1; return; }
+      "$RUNNER_OH" \
+        --prompt-file "$prompt_file" \
+        --workspace "$PROJECT_ROOT" \
+        --idle-timeout-sec "$OH_IDLE_TIMEOUT" \
+        --total-timeout-sec "$OH_TOTAL_TIMEOUT" \
         --verbose \
         > "$ITER_LOG" 2>&1 &
       agent_pid=$!

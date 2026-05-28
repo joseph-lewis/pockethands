@@ -1,0 +1,229 @@
+// Widget tests for the "Default Ralph Wiggums Loop Model" tile —
+// MULTI_MODEL_RUNNER PRD §7.6 / §10.3 (T-D1..T-D4) and §12 acceptance:
+// "The Flutter app's LLM Profiles screen shows the new 'Default Ralph
+// Wiggums Loop Model' tile with the exact label string (case + wording
+// matters)."
+//
+//   - T-D1: the tile renders on LlmProfilesScreen with the exact label
+//     "Default Ralph Wiggums Loop Model" and the "Not set" subtitle when
+//     the server has no default yet.
+//   - T-D2: tapping it opens a bottom-sheet listing every profile + a
+//     "Use my active profile" row, with the current selection check-marked.
+//   - T-D3: picking a profile calls
+//     settingsService.updateField('default_ralph_runner_profile', X) and
+//     re-renders the subtitle as 'Currently: X'.
+//   - T-D4: picking "Use my active profile" writes null and the subtitle
+//     reads 'Not set — Ralph will use your active profile'.
+//
+// Strategy: override the two service providers the screen's controllers
+// read ([settingsServiceProvider], [profilesServiceProvider]) with thin
+// fakes so no real Dio / auth interceptor / network is touched. The fakes
+// subclass the concrete services (a cheap throwaway Dio) and override only
+// the two methods the tile exercises. The default ServerConfig base URL is
+// fine — the fakes ignore it.
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:pockethands/features/conversations/profiles_service.dart';
+import 'package:pockethands/features/settings/llm_profiles/llm_profiles_screen.dart';
+import 'package:pockethands/features/settings/system_prompt/settings_service.dart';
+
+class _FakeSettingsService extends SettingsService {
+  _FakeSettingsService({this.initial}) : super(dio: Dio());
+
+  /// Value `GET /settings` reports for `default_ralph_runner_profile`.
+  final String? initial;
+
+  /// Records every updateField call so tests can assert the write.
+  final List<({String field, Object? value})> updates =
+      <({String field, Object? value})>[];
+
+  /// Result the next updateField returns (default: success).
+  SaveSettingsResult updateResult = const SaveSettingsOk();
+
+  @override
+  Future<GetSettingsResult> getSettings({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    return GetSettingsOk(
+      UserSettings(defaultRalphRunnerProfile: initial),
+    );
+  }
+
+  @override
+  Future<SaveSettingsResult> updateField(
+    String field,
+    Object? value, {
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    updates.add((field: field, value: value));
+    return updateResult;
+  }
+}
+
+class _FakeProfilesService extends ProfilesService {
+  _FakeProfilesService(this._profiles, {this.active}) : super(dio: Dio());
+
+  final List<LlmProfile> _profiles;
+  final String? active;
+
+  @override
+  Future<ListProfilesResult> list({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    return ListProfilesOk(profiles: _profiles, activeProfile: active);
+  }
+}
+
+Widget _harness({
+  required SettingsService settings,
+  required ProfilesService profiles,
+}) {
+  return ProviderScope(
+    overrides: [
+      settingsServiceProvider.overrideWithValue(settings),
+      profilesServiceProvider.overrideWithValue(profiles),
+    ],
+    child: const MaterialApp(home: LlmProfilesScreen()),
+  );
+}
+
+const _twoProfiles = <LlmProfile>[
+  LlmProfile(name: 'opus', model: 'openai/cp/claude-opus-4-7'),
+  LlmProfile(name: 'haiku', model: 'anthropic/claude-haiku'),
+];
+
+void main() {
+  group('DefaultRalphRunnerProfileTile', () {
+    testWidgets('T-D1: renders on the LLM Profiles screen with the exact '
+        'label and the "Not set" subtitle when unset', (tester) async {
+      await tester.pumpWidget(
+        _harness(
+          settings: _FakeSettingsService(initial: null),
+          profiles: _FakeProfilesService(_twoProfiles),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Exact label string — case + wording matter (§12).
+      expect(find.text('Default Ralph Wiggums Loop Model'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('default-ralph-runner-profile')),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Not set — Ralph will use your active profile'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('T-D2: tapping opens a sheet with every profile, a '
+        '"Use my active profile" row, and the current selection marked',
+        (tester) async {
+      await tester.pumpWidget(
+        _harness(
+          settings: _FakeSettingsService(initial: 'opus'),
+          profiles: _FakeProfilesService(_twoProfiles, active: 'opus'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Subtitle reflects the current server value.
+      expect(find.text('Currently: opus'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-runner-profile')),
+      );
+      await tester.pumpAndSettle();
+
+      // The sheet lists both profiles + the "use active" escape hatch.
+      expect(
+        find.byKey(const ValueKey('ralph-profile-pick-active')),
+        findsOneWidget,
+      );
+      expect(find.text('Use my active profile'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('ralph-profile-pick-opus')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ralph-profile-pick-haiku')),
+        findsOneWidget,
+      );
+
+      // The currently-selected profile ('opus') is the only checked row.
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      final checkedTile = find.ancestor(
+        of: find.byIcon(Icons.check),
+        matching: find.byKey(const ValueKey('ralph-profile-pick-opus')),
+      );
+      expect(checkedTile, findsOneWidget);
+    });
+
+    testWidgets('T-D3: picking a profile writes it and re-renders the '
+        'subtitle as "Currently: X"', (tester) async {
+      final settings = _FakeSettingsService(initial: 'opus');
+      await tester.pumpWidget(
+        _harness(
+          settings: settings,
+          profiles: _FakeProfilesService(_twoProfiles, active: 'opus'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-runner-profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('ralph-profile-pick-haiku')),
+      );
+      await tester.pumpAndSettle();
+
+      // The write went out with the picked profile name.
+      expect(settings.updates, hasLength(1));
+      expect(settings.updates.single.field, 'default_ralph_runner_profile');
+      expect(settings.updates.single.value, 'haiku');
+
+      // Subtitle updated optimistically.
+      expect(find.text('Currently: haiku'), findsOneWidget);
+    });
+
+    testWidgets('T-D4: picking "Use my active profile" writes null and the '
+        'subtitle reads the unset copy', (tester) async {
+      final settings = _FakeSettingsService(initial: 'opus');
+      await tester.pumpWidget(
+        _harness(
+          settings: settings,
+          profiles: _FakeProfilesService(_twoProfiles, active: 'opus'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-runner-profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('ralph-profile-pick-active')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(settings.updates, hasLength(1));
+      expect(settings.updates.single.field, 'default_ralph_runner_profile');
+      expect(settings.updates.single.value, isNull);
+
+      expect(
+        find.text('Not set — Ralph will use your active profile'),
+        findsOneWidget,
+      );
+    });
+  });
+}

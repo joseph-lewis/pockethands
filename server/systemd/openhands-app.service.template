@@ -1,0 +1,56 @@
+# openhands-app.service.template — COMMITTED REFERENCE TEMPLATE (not the live unit)
+#
+# The authoritative systemd unit lives ONLY on the WSL host at:
+#     /home/claude/.config/systemd/user/openhands-app.service
+# and is NEVER committed (it carries secret env values). This template is the
+# committed counterpart — it documents the unit's shape and, in particular, how
+# environment variables are threaded into the `docker run` block as explicit
+# `-e VAR=${VAR}` pass-throughs (the live unit uses `-e VAR=${VAR}`, NOT
+# `--env-file`; the values are sourced from EnvironmentFile= below).
+#
+# DEPLOY NOTE (PRD POCKETHANDS_KNOWLEDGE_HEALTH_FIX §4.C): on the WSL host, thread
+# the four `-e OH_*=${OH_*}` lines below into the LIVE unit's ExecStart block (add
+# them in place — do NOT blindly overwrite the live unit with this template, which
+# omits deployment-specific secret env vars such as OAuth client credentials and
+# FCM keys that are threaded the same way). Then:
+#     systemctl --user daemon-reload && systemctl --user restart openhands-app
+#
+# The four knowledge-health env vars are documented in
+# server/secrets/openhands-app.env.example. All four are OPTIONAL (sensible
+# defaults in code), so an empty env file renders a valid unit.
+
+[Unit]
+Description=OpenHands self-hosted app server (PocketHands)
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=5
+# Tolerant load (leading '-'): an absent env file is not a startup error, and
+# unset ${VAR} substitutions render as empty strings.
+EnvironmentFile=-/home/claude/openhands-app.env
+ExecStartPre=-/usr/bin/docker rm -f openhands-app
+ExecStart=/usr/bin/docker run --rm --name openhands-app \
+    -e LOG_ALL_EVENTS=true \
+    -e OH_MEMPALACE_DB_PATH=${OH_MEMPALACE_DB_PATH} \
+    -e OH_MEMPALACE_PALACE_PATH=${OH_MEMPALACE_PALACE_PATH} \
+    -e OH_OBSIDIAN_MODE=${OH_OBSIDIAN_MODE} \
+    -e OH_OBSIDIAN_VAULT_PATH=${OH_OBSIDIAN_VAULT_PATH} \
+    -e OPENHANDS_AUTH_STRATEGY=${OPENHANDS_AUTH_STRATEGY} \
+    -e OPENHANDS_JWT_SECRET=${OPENHANDS_JWT_SECRET} \
+    -e OPENHANDS_OAUTH_STATE_DIR=${OPENHANDS_OAUTH_STATE_DIR} \
+    -e OPENHANDS_OAUTH_STATE_TTL_SECONDS=${OPENHANDS_OAUTH_STATE_TTL_SECONDS} \
+    -e SANDBOX_RUNTIME_CONTAINER_IMAGE=docker.all-hands.dev/all-hands-ai/runtime:latest \
+    -e SERVE_FRONTEND=true \
+    -v /var/run/docker.sock:/var/run/docker.sock \
+    -v /home/claude/openhands-state:/.openhands-state \
+    -v /home/claude/openhands-mcp:/home/claude/openhands-mcp \
+    -p 0.0.0.0:3000:3000 \
+    --add-host host.docker.internal:host-gateway \
+    ${POCKETHANDS_IMAGE}
+ExecStop=/usr/bin/docker stop openhands-app
+
+[Install]
+WantedBy=default.target

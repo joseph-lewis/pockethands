@@ -1,9 +1,24 @@
-// Step 2 of the onboarding wizard — "Where's your OpenHands server?"
-// Per PRD §7.8: base URL input pre-filled with the default deployment,
-// a reachability probe that fires on focus loss (or via an explicit
-// "Test connection" button) and shows inline green-check / red-error
-// feedback, plus a "How do I get one?" inline accordion pointing at
-// §3 of the build plan.
+// "Where's your OpenHands server?" — formerly step 1 of the 4-step
+// onboarding wizard (PRD §7.8). DORMANT as of 2026-05-27.
+//
+// PocketHands is now a single-tenant hosted product: every user logs
+// in with GitHub/GitLab against `kDefaultServerBaseUrl` and gets
+// their own per-user docker sandbox on our server. Asking them
+// "where's your OpenHands server?" was confusing and unnecessary.
+//
+// The widget is kept in tree (not deleted) because if we ever ship a
+// "host-your-own" tier, this is exactly the page we want — base URL
+// input pre-filled with the default deployment, a reachability probe
+// that fires on focus loss (or via an explicit "Test connection"
+// button) with inline green-check / red-error feedback, plus a "How
+// do I get one?" inline accordion pointing at §3 of the build plan.
+//
+// To re-enable: add `import 'steps/server_url_step.dart';` back to
+// `onboarding_screen.dart`, drop `ServerUrlStep()` between
+// `WelcomeStep()` and `GitHubSignInStep()` in the PageView's
+// `children`, and bump `OnboardingController.totalSteps` back to 4
+// (plus update the post-sign-in `currentStep: 2` → `currentStep: 3`
+// in `signInWithGitHub()`).
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

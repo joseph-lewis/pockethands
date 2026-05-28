@@ -33,7 +33,13 @@ USER 65534:65534
 # the bundled deps regardless of cwd. Node already falls back to walking
 # up from the script path; this is belt-and-braces.
 ENV NODE_PATH=/app/node_modules
-ENV SENTINEL_DB_PATH=/data/sentinel.db
+# This shim is STATELESS — the canonical SQLite DB lives in the shared
+# Sentinel core (oh-mcp-sentinel-core). The /data volume is kept as a
+# scratch dir for future shim-local caches (e.g. tool-schema cache);
+# the shim does NOT write SQLite there. The reconciler injects
+# SENTINEL_CORE_URL=http://oh-mcp-sentinel-core:7777 + SENTINEL_JWT
+# (per-user, minted by the OpenHands server) so each user authenticates
+# as themselves against the shared mode-1 core.
 ENV PORT=7777
 EXPOSE 7777
 

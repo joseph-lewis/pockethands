@@ -136,7 +136,14 @@ void main() {
       // Lifecycle stays at `resumed` (the default). The poller must
       // not have scheduled a timer.
       expect(container.read(backgroundChatPollingProvider).isPolling, isFalse);
-      expect(adapter.requests, isEmpty);
+      // The poller fired no poll requests. (The boot-time JWT validation
+      // probe from T-FR-2 hits /api/v1/web-client/config — a different
+      // path — so we filter for the poll endpoint specifically.)
+      expect(
+        adapter.requests
+            .where((r) => r.uri.path == '/api/v1/app-conversations/search'),
+        isEmpty,
+      );
     }));
 
     test('stays idle while backgrounded but with no running chat',
@@ -152,7 +159,13 @@ void main() {
       // Pump the microtask queue so the lifecycle listener runs.
       await Future<void>.value();
       expect(container.read(backgroundChatPollingProvider).isPolling, isFalse);
-      expect(adapter.requests, isEmpty);
+      // No poll requests fired (see note above re: the T-FR-2 boot probe
+      // on /api/v1/web-client/config, which we filter out here).
+      expect(
+        adapter.requests
+            .where((r) => r.uri.path == '/api/v1/app-conversations/search'),
+        isEmpty,
+      );
     }));
 
     test('starts polling when both conditions hold and stops when either flips',

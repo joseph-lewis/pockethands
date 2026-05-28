@@ -19,12 +19,14 @@
 //     no widget needs to know about it.
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/auth/auth_controller.dart';
+import 'core/auth/refresh_service.dart';
 import 'features/active_runs/active_runs_screen.dart';
 import 'features/conversations/chat_screen.dart';
 import 'features/conversations/new_chat/new_chat_screen.dart';
@@ -34,13 +36,22 @@ import 'features/onboarding/onboarding_screen.dart';
 import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
 import 'features/settings/agent_config_sync/agent_config_sync_screen.dart';
+import 'features/settings/dbmcp_projects_screen.dart';
+import 'features/settings/global_mcps_screen.dart';
 import 'features/settings/knowledge_health/knowledge_health_screen.dart';
+import 'features/settings/linked_providers/linked_providers_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
+import 'features/settings/llm_profiles/llm_provider.dart';
+import 'features/settings/llm_profiles/model_discovery_service.dart';
+import 'features/settings/llm_profiles/provider_credentials_screen.dart';
+import 'features/settings/llm_profiles/provider_picker_screen.dart';
+import 'features/settings/llm_profiles/provider_select_models_screen.dart';
 import 'features/settings/mcp/mcp_global_screen.dart';
 import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
 import 'features/settings/rules/rules_project_screen.dart';
 import 'features/settings/server/server_settings_screen.dart';
+import 'features/settings/settings_hub/settings_hub_screen.dart';
 import 'features/settings/system_prompt/system_prompt_screen.dart';
 import 'features/settings/theme/theme_controller.dart';
 import 'features/share_intake/share_intake_screen.dart';
@@ -122,7 +133,9 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         name: ProjectDetailScreen.routeName,
         builder: (context, state) {
           final repo = state.uri.queryParameters['repo'] ?? '';
-          return ProjectDetailScreen(fullName: repo);
+          final provider =
+              state.uri.queryParameters['gitProvider'] ?? 'github';
+          return ProjectDetailScreen(fullName: repo, gitProvider: provider);
         },
       ),
       GoRoute(
@@ -143,7 +156,9 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         name: NewChatScreen.routeName,
         builder: (context, state) {
           final repo = state.uri.queryParameters['repo'] ?? '';
-          return NewChatScreen(fullName: repo);
+          final provider =
+              state.uri.queryParameters['gitProvider'] ?? 'github';
+          return NewChatScreen(fullName: repo, gitProvider: provider);
         },
       ),
       GoRoute(
@@ -162,6 +177,49 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: LlmProfilesScreen.routePath,
         name: LlmProfilesScreen.routeName,
         builder: (context, state) => const LlmProfilesScreen(),
+      ),
+      GoRoute(
+        // T-LP-6 (POCKETHANDS LLM Profiles overhaul §2) — the new
+        // "Add LLM provider" entry point. The LLM Profiles list FAB
+        // (and the empty-state CTA) push here instead of opening the
+        // old create-form dialog directly. Each provider tile pushes
+        // the per-provider BYOK credentials route registered by
+        // T-LP-7 under [ProviderPickerScreen.credentialsRouteName].
+        path: ProviderPickerScreen.routePath,
+        name: ProviderPickerScreen.routeName,
+        builder: (context, state) => const ProviderPickerScreen(),
+      ),
+      GoRoute(
+        // T-LP-7 (POCKETHANDS LLM Profiles overhaul §2) — per-provider
+        // BYOK credentials form. The picker pushes here by name with the
+        // chosen provider's `routeId` as `:providerId`. On a successful
+        // discovery this pushes the T-LP-8 multi-select route; otherwise
+        // it falls back to manual model entry (AC-5).
+        path: ProviderCredentialsScreen.routePath,
+        name: ProviderPickerScreen.credentialsRouteName,
+        builder: (context, state) => ProviderCredentialsScreen(
+          provider:
+              LlmProvider.fromRouteId(state.pathParameters['providerId']!),
+        ),
+      ),
+      GoRoute(
+        // T-LP-8 (POCKETHANDS LLM Profiles overhaul §2) — multi-select
+        // model list. The credentials screen pushes here by name on a
+        // successful discovery, passing the chosen provider + credentials +
+        // discovered models as a typed record in `extra`. "Create profiles"
+        // creates one profile per selected model (AC-4 / AC-6 / §4.1).
+        path: ProviderSelectModelsScreen.routePath,
+        name: ProviderCredentialsScreen.selectModelsRouteName,
+        builder: (context, state) {
+          final args = state.extra
+              as (LlmProvider, String, String, List<DiscoveredModel>);
+          return ProviderSelectModelsScreen(
+            provider: args.$1,
+            baseUrl: args.$2,
+            apiKey: args.$3,
+            models: args.$4,
+          );
+        },
       ),
       GoRoute(
         // M6 tracker line: "System prompt tab (after applying server
@@ -219,6 +277,23 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const McpCatalogScreen(),
       ),
       GoRoute(
+        // T-RC-8 (POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED §134) —
+        // wires the previously-dark "Recommended MCPs" screen. Reached
+        // from the "Browse recommended" AppBar action on `My MCP servers`
+        // (gated by `kRecommendedMcpsEnabled`) or by admin deep-link.
+        path: GlobalMcpsScreen.routePath,
+        name: GlobalMcpsScreen.routeName,
+        builder: (context, state) => const GlobalMcpsScreen(),
+      ),
+      GoRoute(
+        // T-RC-8 — the DBMCP per-project setup screen. The DBMCP row on
+        // the Recommended screen routes its "Install" CTA here because
+        // DBMCP is per-user-per-project (PRD §3.4), not a one-tap opt-in.
+        path: DbmcpProjectsScreen.routePath,
+        name: DbmcpProjectsScreen.routeName,
+        builder: (context, state) => const DbmcpProjectsScreen(),
+      ),
+      GoRoute(
         // M8 tracker line: "Theme toggle (System / Light / Dark) in
         // Settings → Server (see §7.8)" — PRD §7.7 navigation map
         // line `/settings/server → ServerConfigScreen`. This is the
@@ -228,6 +303,29 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: ServerSettingsScreen.routePath,
         name: ServerSettingsScreen.routeName,
         builder: (context, state) => const ServerSettingsScreen(),
+      ),
+      GoRoute(
+        // T-GL-F6 (GitLab linking PRD §1.2 / §7.7) — Settings →
+        // Linked Providers. Reached from the "Linked Providers" tile
+        // on `/settings/server`. Standalone path so deep links from
+        // a future SnackBar (e.g. "GitLab link expired — tap to
+        // re-link") can jump straight to the screen without going
+        // through the Settings index.
+        path: LinkedProvidersScreen.routePath,
+        name: LinkedProvidersScreen.routeName,
+        builder: (context, state) => const LinkedProvidersScreen(),
+      ),
+      GoRoute(
+        // Phase 0 of POCKETHANDS_NAV_OVERHAUL.md — placeholder Settings
+        // hub. The Home AppBar's gear icon pushes here so the four
+        // previously-inline settings entries (LLM Profiles, Agent
+        // Config Sync, Knowledge Health, MCP Catalog) can be removed
+        // from the cramped AppBar without losing reachability. Ralph
+        // replaces the screen body with the real hub in this PRD's
+        // Phase 1–3 work.
+        path: SettingsHubScreen.routePath,
+        name: SettingsHubScreen.routeName,
+        builder: (context, state) => const SettingsHubScreen(),
       ),
       GoRoute(
         // T-AP-D3 (PRD §7) — wires the AgentConfigSyncScreen route so
@@ -307,6 +405,7 @@ class PocketHandsApp extends ConsumerStatefulWidget {
 
 class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
   StreamSubscription<List<PickedAttachment>>? _shareIntakeSub;
+  StreamSubscription<void>? _authExpiredSub;
 
   @override
   void initState() {
@@ -351,6 +450,29 @@ class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
     // future iter swaps in the real plugin impl. Tests inject a
     // fake via `shareIntakeServiceProvider.overrideWithValue(...)`
     // and exercise both code paths today.
+    // T-OH-F2 — background access-token refresh (PRD §1.3 Fix C). Mirrors
+    // the fire-and-forget hooks above: start the refresh service so a
+    // near-expiry access JWT is silently renewed before the user hits a
+    // 401. When the refresh endpoint itself returns 401 the refresh token
+    // is dead — we listen for that and flush the auth controller so the
+    // router redirect sends the user back to sign-in. `start()` is
+    // synchronous and non-blocking (PRD F2 "MUST NOT block app startup").
+    //
+    // Skipped under `flutter test` (same guard `main.dart` uses for the
+    // Marionette binding): the 6h `Timer.periodic` would otherwise outlive
+    // the widget tree in the 24 widget tests that pump this app. The
+    // service's own unit tests in `test/features/auth/refresh_service_test.dart`
+    // exercise the logic directly; the live wiring is covered by the
+    // T-OH-F2 emulator smoke test.
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      final refreshService = ref.read(refreshServiceProvider);
+      _authExpiredSub = refreshService.onAuthExpired.listen((_) {
+        if (!mounted) return;
+        ref.read(authControllerProvider.notifier).markSignedOut();
+      });
+      refreshService.start();
+    }
+
     final share = ref.read(shareIntakeServiceProvider);
     _shareIntakeSub = share.incomingImages.listen((batch) {
       if (!mounted || batch.isEmpty) return;
@@ -384,6 +506,8 @@ class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
   void dispose() {
     _shareIntakeSub?.cancel();
     _shareIntakeSub = null;
+    _authExpiredSub?.cancel();
+    _authExpiredSub = null;
     super.dispose();
   }
 

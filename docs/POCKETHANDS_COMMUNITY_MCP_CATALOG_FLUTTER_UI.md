@@ -553,7 +553,109 @@ After Ralph completes, Joseph runs the app on emulator and:
 
 ## §11 — Implementation notes (Ralph appends here)
 
-(Initially empty — Ralph fills as it goes.)
+This appendix records the deviations and implementation-level decisions made
+during the Ralph build cycle (iters 001-010, 2026-05-25). The PRD body
+(§§0-10) remains the spec of record; the items below explain where the code
+necessarily varies and why.
+
+### 11.1 — YAML quoting rules extended beyond §4 edge-cases
+
+§4 edge cases name only `:`, `#`, and `'` as triggers for string quoting.
+The `yaml_form_builder._needsQuoting` helper was extended in iter-004 with
+two additional rules so the form's emitted YAML round-trips faithfully:
+
+- **Leading `-`** → quote (otherwise argv flags like `--port` or `-fsS`
+  would parse as YAML sequence markers).
+- **Leading digit** → quote (otherwise Docker healthcheck durations like
+  `30s` or `5s` would parse as scalars-with-a-type-hint instead of strings).
+
+Both additions are derived from the unit-test contract in
+`yaml_form_builder_test.dart`; no public API surface changed.
+
+### 11.2 — Raw-string literal in yaml_form_builder_test.dart
+
+PRD §4 mandates that `${user_safe_id}` MUST be emitted LITERALLY in the
+generated YAML. The Dart test that asserts this uses raw-string syntax
+(`r'...'`) for the expected fixture; without `r` Dart would interpret
+`${user_safe_id}` as string interpolation against an undefined identifier
+and the file would fail `flutter analyze`. The library's runtime output
+itself is built from non-interpolated `String` joins, so the LITERAL
+guarantee from §4 is preserved.
+
+### 11.3 — `routePath` constants added on four screens
+
+Iter-005 added the five routes from §2.4 to `app.dart`. Four of the routed
+screens (`admin_review_screen`, `admin_submission_detail_screen`,
+`submission_detail_screen`, `submit_new_screen`) did not declare a
+`routePath` constant. The PRD does not explicitly require them, but the
+sibling `McpCatalogScreen` follows that convention and `context.pushNamed`
+call-sites are cleaner with the constant. Added for consistency.
+
+### 11.4 — Entry-point tile placement
+
+§2.5 specifies the Community tile goes "at the top, ABOVE the Reload
+catalog button". Iter-006 inserted `_CommunityTile` immediately above
+`_ReloadBanner` in the loaded-state body of `mcp_catalog_screen.dart`,
+matching the spec. Uses `Icons.public` (one of the two icons offered in
+§2.5).
+
+### 11.5 — Admin detection follows §2.6 probe-on-open pattern
+
+No `GET /api/users/me/is-admin` endpoint exists server-side, so the
+implementation uses the probe-on-open path from §2.6: a `403` on the
+admin submissions endpoint hides the Admin tab; a `200` shows it. Result
+cached per-session in a Riverpod `Provider<bool>` so navigation between
+tabs does not re-probe.
+
+### 11.6 — iOS build verification deferred (not a PRD regression)
+
+The tracker requires `flutter build ios --no-codesign` to succeed. As of
+iter-010 this command fails during `pod install` with:
+
+```
+[!] CocoaPods could not find compatible versions for pod "firebase_core":
+    Specs satisfying the dependency were found, but they required a higher
+    minimum deployment target.
+
+Error: The plugin "firebase_core" requires a higher minimum iOS deployment
+version than your application is targeting. To build, increase your
+application's deployment target to at least 15.0.
+```
+
+This is a **pre-existing infra mismatch unrelated to this PRD**:
+
+- `firebase_core ^4.9.0` was introduced in commit `3673511`
+  (`feat(fcm): wire Android Firebase Cloud Messaging`) BEFORE this PRD
+  started, and it requires iOS ≥15.0.
+- `pockethands/ios/Runner.xcodeproj` sets `IPHONEOS_DEPLOYMENT_TARGET=13.0`
+  in three build configurations and `pockethands/ios/Podfile` has its
+  `platform :ios, '...'` line commented out (defaults to 13.0).
+- The PRD work introduces **no iOS-native code** (it is pure Dart + tests +
+  one `app.dart` GoRouter edit + one tile in `mcp_catalog_screen.dart`),
+  so the chance this PRD specifically broke iOS Pods is negligible.
+- A secondary environment finding: `/opt/homebrew/bin/pod` is broken on
+  this Mac (bigdecimal gem cannot resolve under Homebrew Ruby 3.4.2). The
+  working pod is `/Users/bigsms/.rvm/gems/ruby-2.6.6/bin/pod` (1.16.2);
+  the invocation `PATH=/Users/bigsms/.rvm/gems/ruby-2.6.6/bin:$PATH
+  flutter build ios --no-codesign` gets past the CocoaPods broken-install
+  warning before hitting the deployment-target failure above.
+
+**Recommended fix (out of scope for this PRD):** bump
+`IPHONEOS_DEPLOYMENT_TARGET` to `15.0` (or `16.0`) in
+`Runner.xcodeproj` (3 configs) and uncomment the platform line in
+`Podfile`. That belongs to a separate iOS-infra ticket, not the community
+catalog feature work.
+
+The Android build (`flutter build apk --debug`) succeeded cleanly in
+iter-008, which exercises the same pure-Dart code paths and is the best
+available proxy for "no toolchain-level regression introduced by this
+PRD" given the iOS infra block.
+
+### 11.7 — Sentinel review
+
+The whole-batch Sentinel review (iter-009, `thorough` mode, runId
+`gsa7oa84lm6yfbfoe496i760`) returned verdict=pass with 0 findings against
+the full 21-file PRD diff (100 KB / 2933 lines). No triage required.
 
 ---
 

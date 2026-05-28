@@ -44,6 +44,7 @@ from openhands.server.mcp_catalog.per_user_category_b_actions import (
     CategoryBRuntime,
     DbmcpContainerInfo,
     RangePortAllocator,
+    _container_name,
     apply_category_b_actions,
     inspect_existing_state,
 )
@@ -52,7 +53,9 @@ from openhands.server.mcp_catalog.per_user_desired_state import (
 )
 from openhands.server.mcp_catalog.reconciler import CompletedRun
 
-pytestmark = pytest.mark.integration
+# Deprecated 2026-05-27 — category B is legacy after the MCP A→C promotion.
+# Kept passing so we know the code still works if a future MCP ever needs it.
+pytestmark = [pytest.mark.integration, pytest.mark.deprecated]
 
 
 # ─── Fakes ───────────────────────────────────────────────────────────────────
@@ -270,6 +273,66 @@ def test_hyphenated_ids_do_not_alias_onto_one_container(
         secrets_root / 'a-b' / 'dbmcp' / 'c.env')
     assert env_by_name['oh-mcp-dbmcp-a_b-c'] == str(
         secrets_root / 'a' / 'dbmcp' / 'b-c.env')
+
+
+# ─── _container_name injectivity (T-MP-36 regression) ────────────────────────
+#
+# The PRD's literal template `oh-mcp-dbmcp-${user}-${project}` joins every
+# component with `-`, but both ids legitimately contain `-`, so an all-hyphen
+# join is NOT injective: `(user='a-b', project='c')` and `(user='a',
+# project='b-c')` both collapse onto `oh-mcp-dbmcp-a-b-c`. `_container_name`
+# therefore separates the user/project boundary with `_` — a character the
+# safe-id regex `^[A-Za-z0-9][A-Za-z0-9-]{0,31}$` can never produce. These
+# tests pin that deviation at the helper level so a future "tidy-up back to the
+# literal PRD hyphen template" can't silently re-introduce the cross-user
+# aliasing it guards against. (`test_hyphenated_ids_do_not_alias_onto_one_container`
+# above covers the same property end-to-end through `apply_category_b_actions`.)
+
+
+def test_container_name_uses_underscore_boundary_between_user_and_project() -> None:
+    """The user/project boundary is `_`, the mcp prefix stays `-`-joined."""
+    assert _container_name('dbmcp', 'joseph-lewis', 'alerc8') == (
+        'oh-mcp-dbmcp-joseph-lewis_alerc8'
+    )
+    # Exactly one `_` (the boundary) — the safe-id regex can never emit one.
+    assert _container_name('dbmcp', 'joseph-lewis', 'alerc8').count('_') == 1
+    # The `oh-mcp-${mcp}-` prefix is hyphen-joined and unambiguous.
+    assert _container_name('dbmcp', 'a', 'b').startswith('oh-mcp-dbmcp-')
+
+
+@pytest.mark.parametrize(
+    ('left', 'right'),
+    [
+        (('dbmcp', 'a-b', 'c'), ('dbmcp', 'a', 'b-c')),
+        (('dbmcp', 'github-123', 'x'), ('dbmcp', 'github', '123-x')),
+        (('dbmcp', 'u', 'p-q-r'), ('dbmcp', 'u-p', 'q-r')),
+    ],
+)
+def test_container_name_is_injective_for_hyphen_collision_pairs(
+    left: tuple[str, str, str], right: tuple[str, str, str],
+) -> None:
+    """Distinct (user, project) pairs that would collide under an all-hyphen
+    join must produce DISTINCT container names. Each pair below collapses to
+    one name under the naive PRD template; `_container_name` keeps them apart."""
+    assert _container_name(*left) != _container_name(*right)
+    # Sanity-check the premise: the all-hyphen template DOES collide on these,
+    # which is exactly the bug the `_` separator prevents.
+    naive = lambda t: '-'.join(('oh-mcp', *t))  # noqa: E731 — local, test-only
+    assert naive(left) == naive(right)
+
+
+def test_container_name_is_injective_over_a_realistic_id_matrix() -> None:
+    """No two distinct (user, project) pairs in a representative set share a
+    name — the structural guarantee `apply_category_b_actions` relies on to
+    avoid reusing one user's DB container for another's intent."""
+    users = ['github-1', 'github-12', 'a-b', 'a', 'joseph-lewis']
+    projects = ['c', 'b-c', 'alerc8', 'mvrassist', '1-x']
+    pairs = [(u, p) for u in users for p in projects]
+    names = [_container_name('dbmcp', u, p) for (u, p) in pairs]
+    assert len(set(names)) == len(pairs), (
+        'collision: distinct (user, project) pairs mapped to the same '
+        'container name'
+    )
 
 
 # ─── Remove phase ────────────────────────────────────────────────────────────

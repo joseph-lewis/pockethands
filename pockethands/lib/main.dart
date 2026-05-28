@@ -22,10 +22,15 @@
 // path is never hit in widget tests. The stub remains the default
 // for any code path that doesn't explicitly opt in to FCM.
 
+import 'dart:io' show Platform;
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LicenseEntryWithLineBreaks, LicenseRegistry;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+// ignore: depend_on_referenced_packages
+import 'package:marionette_flutter/marionette_flutter.dart';
 
 import 'app.dart';
 import 'firebase_options.dart';
@@ -35,7 +40,26 @@ import 'services/push_notification_service.dart';
 Future<void> main() async {
   // Required before any plugin call, including Firebase. Without
   // this, `Firebase.initializeApp` throws "binding not initialised".
-  WidgetsFlutterBinding.ensureInitialized();
+  // In debug builds (outside `flutter test`), use `MarionetteBinding`
+  // — a `WidgetsFlutterBinding` subclass that registers the VM-service
+  // extensions Marionette MCP uses to drive the app during the E2E
+  // QA sweep. The whole branch is `kDebugMode`-gated, so release
+  // builds tree-shake `marionette_flutter` away.
+  final bool isFlutterTest = Platform.environment.containsKey('FLUTTER_TEST');
+  if (kDebugMode && !isFlutterTest) {
+    MarionetteBinding.ensureInitialized();
+  } else {
+    WidgetsFlutterBinding.ensureInitialized();
+  }
+
+  // Register the OpenHands MIT notice so it shows in Flutter's built-in
+  // LicensePage (Settings → About → Open-source Licenses). The
+  // pubspec-resolved Dart packages auto-register themselves via
+  // `flutter_oss_licenses`-style discovery; we only need to add manual
+  // entries for software bundled OUTSIDE the pubspec graph — i.e. the
+  // OpenHands server overlay shipped under .pockethands-patches/v0/.
+  // See docs/THIRD_PARTY_LICENSES.md for the master attribution file.
+  _registerThirdPartyLicenses();
 
   final List<Override> firebaseOverrides = await _initializeFirebase();
 
@@ -80,4 +104,61 @@ Future<List<Override>> _initializeFirebase() async {
     }
     return const [];
   }
+}
+
+/// Register attribution / license entries for software bundled with
+/// PocketHands that does NOT come from the pubspec.lock graph (which is
+/// auto-discovered by Flutter's LicenseRegistry).
+///
+/// Today this is exactly one entry: the OpenHands MIT notice for the
+/// server-side agent runtime shipped under `.pockethands-patches/v0/`.
+/// The text mirrors `docs/THIRD_PARTY_LICENSES.md` §1.2 verbatim so the
+/// in-app surface and the repository source stay in lockstep — see that
+/// file for the wider attribution context (and especially §1.1 for why
+/// none of OpenHands' `enterprise/` directory is bundled).
+///
+/// This is called once from `main()` before `runApp(...)`. Flutter's
+/// `LicensePage` will pick the entries up the next time it is built.
+void _registerThirdPartyLicenses() {
+  LicenseRegistry.addLicense(() async* {
+    yield const LicenseEntryWithLineBreaks(
+      <String>['OpenHands (server runtime, MIT)'],
+      // Keep this string EXACTLY in sync with docs/THIRD_PARTY_LICENSES.md
+      // §1.2 — both are the same license text and the user-visible surface
+      // depends on us not paraphrasing it.
+      'PocketHands embeds the OpenHands AI software-development agent\n'
+      '(formerly OpenDevin) as its server-side conversation runtime. The\n'
+      'OpenHands project is maintained at https://github.com/OpenHands/OpenHands\n'
+      'under the MIT License. Only MIT-licensed portions of OpenHands are\n'
+      'redistributed with PocketHands; none of the upstream `enterprise/`\n'
+      'directory (PolyForm Free Trial 1.0.0) is included. See\n'
+      'docs/THIRD_PARTY_LICENSES.md in the PocketHands repository for the\n'
+      'full attribution and audit details.\n'
+      '\n'
+      'The MIT License (MIT)\n'
+      '\n'
+      'Copyright © 2025 OpenHands contributors (formerly All Hands AI)\n'
+      '\n'
+      'Permission is hereby granted, free of charge, to any person\n'
+      'obtaining a copy of this software and associated documentation\n'
+      'files (the "Software"), to deal in the Software without\n'
+      'restriction, including without limitation the rights to use,\n'
+      'copy, modify, merge, publish, distribute, sublicense, and/or sell\n'
+      'copies of the Software, and to permit persons to whom the\n'
+      'Software is furnished to do so, subject to the following\n'
+      'conditions:\n'
+      '\n'
+      'The above copyright notice and this permission notice shall be\n'
+      'included in all copies or substantial portions of the Software.\n'
+      '\n'
+      'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,\n'
+      'EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES\n'
+      'OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND\n'
+      'NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT\n'
+      'HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,\n'
+      'WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING\n'
+      'FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR\n'
+      'OTHER DEALINGS IN THE SOFTWARE.\n',
+    );
+  });
 }

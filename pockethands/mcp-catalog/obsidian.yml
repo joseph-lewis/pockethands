@@ -26,13 +26,29 @@ healthcheck:
   timeout: 3s
   retries: 2
 isolation:
-  category: A
+  # Promoted A → C (2026-05-27, per Joseph's full-isolation directive). Every
+  # opt-in user gets their OWN obsidian-mcp-server container talking to their
+  # OWN vault dir on the Windows host. The bridge container is per-user so
+  # there is no `X-Vault-Path` header juggling and no cross-user request path —
+  # one container, one vault, one OAuth identity, full stop.
+  #
+  # Trade-off vs. the old shared model: each container is ~150 MB resident +
+  # one extra TCP listener. For 100 users that's ~15 GB RAM. Hardware-scaled.
+  category: C
   per_user_resource:
-    type: vault_dir
-    template: "C:/Users/MVRAdmin/Documents/Obsidian/${user_safe_id}Default"
-    seed_from: "~/.pockethands/obsidian-empty-template"
-  request_headers_template:
-    X-Vault-Path: "/vaults/${user_safe_id}Default"
+    type: container_per_user
+    template: "oh-mcp-obsidian-${user_safe_id}"
+    # The vault dir on the Windows host is the user's persistent knowledge;
+    # container reads it via the standard OBSIDIAN_BASE_URL env wired in the
+    # per-user-category-c action module.
+    vault_dir_template: "C:/Users/${WINDOWS_HOST_USER}/Documents/Obsidian/${user_safe_id}Default"
+    vault_seed_from: "~/.pockethands/obsidian-empty-template"
+  port_allocation:
+    range: [3000, 3099]
+    persistence: "file:/data/openhands/mcp-ports.json"
   cleanup_on_optout:
-    strategy: archive_then_delete
+    # Container is torn down immediately on opt-out; the vault dir is
+    # archived for 7 days so a re-opt-in within that window restores
+    # the user's notes exactly. Same UX guarantee as the legacy A path.
+    strategy: container_hard_then_vault_archive
     archive_days: 7

@@ -1,0 +1,90 @@
+# Shared Sentinel Core — Option A topology (2026-05-27).
+#
+# This is NOT a per-user MCP catalog entry. The MCP catalog still ships
+# per-user `oh-mcp-sentinel-<user_safe_id>` shim containers (category C);
+# every shim points HERE via `SENTINEL_CORE_URL=http://oh-mcp-sentinel-core:7777`
+# on the shared `oh-mcp` docker network. Tenant isolation is enforced inside
+# the core by JWT auth + `user_id`-scoped repos (Sentinel multi-tenant mode 1).
+#
+# DEPLOY on WSL:
+#   cd /home/claude/openhands-mcp
+#   docker compose -f sentinel-core.compose.yml up -d --build
+#
+# REBUILD after Sentinel changes:
+#   1. (Mac) regenerate sentinel-core-src.tgz: see pockethands/sentinel-core/README.md
+#   2. rsync this dir to /home/claude/openhands-mcp/sentinel-core/
+#   3. docker compose -f sentinel-core.compose.yml up -d --build --no-deps sentinel-core
+
+services:
+  sentinel-core:
+    build:
+      context: ./sentinel-core
+      dockerfile: Dockerfile
+    image: pockethands-sentinel-core:local
+    container_name: oh-mcp-sentinel-core
+    # IMPORTANT: do NOT publish ports to host. The shared core is reachable
+    # only over the `oh-mcp` docker network from per-user shims that have
+    # opted in. The operator can attach a debug shim with `docker exec`
+    # if direct access is needed.
+    environment:
+      # Required vault encryption key. Set in /home/claude/openhands-mcp/.env
+      SENTINEL_SECRET_KEY: ${SENTINEL_SECRET_KEY}
+      # Legacy bearer (mode-0 fallback only — mode 1 ignores it for /v1/me/*
+      # but the engine still reads it for outgoing webhooks etc.).
+      SENTINEL_API_TOKEN: ${SENTINEL_API_TOKEN:-}
+      # Multi-tenant mode 1 — JWT auth + per-user data scoping.
+      SENTINEL_MULTI_TENANT_MODE: "1"
+      # RS256 PUBLIC key (PEM). Private key lives in the OpenHands server's
+      # env (OPENHANDS_SENTINEL_JWT_PRIVATE_KEY) — the server mints JWTs
+      # signed with the private half; the core verifies with the public half.
+      SENTINEL_JWT_PUBLIC_KEY: ${SENTINEL_JWT_PUBLIC_KEY}
+      SENTINEL_JWT_AUDIENCE: ${SENTINEL_JWT_AUDIENCE:-sentinel}
+      # Network bind — must be 0.0.0.0 so other containers on `oh-mcp` can
+      # reach us at oh-mcp-sentinel-core:7777.
+      SENTINEL_HOST: "0.0.0.0"
+      SENTINEL_PORT: "7777"
+      SENTINEL_DB_PATH: /data/sentinel.db
+      SENTINEL_LOG_LEVEL: ${SENTINEL_LOG_LEVEL:-info}
+      SENTINEL_LOCAL_ONLY: "false"
+      # Container marker for upstream baseUrl rewriting (Ollama/LM Studio).
+      SENTINEL_IN_CONTAINER: "1"
+    volumes:
+      # Persistent SQLite + WAL. The host dir must be chowned 65534:65534
+      # before the container starts (deploy runbook does this).
+      - sentinel-core-data:/data
+      # Read-only mount for project source access — same convention as the
+      # upstream docker-compose.yml. /home is the WSL user home; that's
+      # where every OpenHands sandbox keeps its checked-out repos.
+      - /home:/home:ro
+      - /tmp:/tmp
+    networks:
+      - oh-mcp
+    # Hardening — match the per-user catalog defaults from compose_generator.py
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "65534:65534"
+    mem_limit: 1g
+    cpus: 1.0
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7777/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+volumes:
+  sentinel-core-data:
+    name: oh-mcp-sentinel-core-data
+
+networks:
+  # Join the SAME external network the per-user MCP catalog uses. The
+  # reconciler creates this network on first reconcile; if you bring this
+  # compose up before the reconciler has run, do:
+  #   docker network create --driver bridge oh-mcp
+  oh-mcp:
+    external: true
+    name: oh-mcp

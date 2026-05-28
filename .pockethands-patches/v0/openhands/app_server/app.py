@@ -82,8 +82,13 @@ app.include_router(auto_import_router)
 # PocketHands Phase G — MCP catalog admin endpoints (T-AP-G4).
 # Mounts /api/v1/admin/mcp-catalog/{reload,/,/{name}/logs,/{name}/build-status}.
 # All endpoints require a valid UserAuth identity; catalog itself is global.
-from openhands.server.mcp_catalog.router import catalog_router
+from openhands.server.mcp_catalog.router import catalog_router, reconciler_router
 app.include_router(catalog_router)
+# T-MP-38 (PRD §7.4) — admin-only GET /api/v1/admin/reconciler/status returning
+# the last 10 per-user reconciler tick summaries from an in-memory ring buffer.
+# Always mounted (independent of the OH_PER_USER_RECONCILER_ENABLED kill-switch
+# below); when the reconciler is dark the buffer is simply empty.
+app.include_router(reconciler_router)
 
 # PocketHands Phase G — knowledge-health admin endpoint (T-AP-G7).
 # Mounts GET /api/v1/admin/knowledge-health → reachability + freshness for
@@ -104,6 +109,75 @@ app.include_router(diagnostics_router)
 from openhands.server.mcp_opt_ins.router import admin_state_router, opt_ins_router
 app.include_router(opt_ins_router)
 app.include_router(admin_state_router)
+
+# PocketHands §5.3 — GitHub OAuth login + callback routes (FIX v18 2026-05-26).
+# Mounts /auth/github/login and /auth/github/callback at app root.
+# Activated when OPENHANDS_AUTH_STRATEGY=github_oauth (server_config.py
+# also flips user_auth_class to GitHubOAuthUserAuth). /login 302s to
+# github.com/login/oauth/authorize; /callback exchanges code → token,
+# mints a 30-day JWT, and 302s back to <redirect>?token=<jwt>.
+#
+# IMPORTANT: this include was MISSING from patches/v0/, patches-part2/v0/,
+# and every shipped image v14–v17, despite the patches/v0/openhands/server/
+# auth/github_oauth_user_auth.py file being present (with both route handlers
+# defined on `auth_router`). The runbook §2.3c explicitly called for this
+# include but it was never added. Without it, every request to
+# /auth/github/login fell through to FastAPI's SPA catch-all and returned
+# HTTP 200 with the React app's "404 Not Found" page, breaking sign-in
+# entirely for OPENHANDS_AUTH_STRATEGY=github_oauth deploys.
+from openhands.server.auth.github_oauth_user_auth import auth_router as github_auth_router
+app.include_router(github_auth_router)
+
+# PocketHands Community MCP catalog — user submission + admin review surface
+# (community-catalog PRD §0–§13). `user_router` mounts
+# /api/users/me/mcp-community/submissions{,/{id}} (submit / list / detail /
+# withdraw, strictly per-user-scoped). `admin_router` mounts
+# /api/v1/admin/mcp-community/submissions{,/{id}/{approve,reject}} (gated by
+# OH_ADMIN_USER_SAFE_IDS). Submitter tier gate uses OH_MCP_COMMUNITY_SUBMITTERS
+# (empty=closed beta, "*"=open beta, otherwise=comma-separated allowlist).
+from openhands.server.mcp_community import admin_router as community_admin_router
+from openhands.server.mcp_community import user_router as community_user_router
+
+
+def attach_pockethands_routers(app: FastAPI) -> None:
+    """Mount the PocketHands community MCP catalog routers on `app`.
+
+    Kept as a single named entry point so the patches-side wiring is easy to
+    grep for and so tests can attach the routers onto a fresh FastAPI() without
+    importing the full app module (see community-catalog PRD §3)."""
+    app.include_router(community_user_router)
+    app.include_router(community_admin_router)
+
+
+attach_pockethands_routers(app)
+
+# PocketHands SENTINEL_MULTI_TENANT Phase 1 — Sentinel-sync admin routes + hooks
+# (P1.8, PRD §5.6/§5.7/§9.1). DARK BY DEFAULT: gated behind the server-side
+# feature flag kPocketHandsSentinelSyncEnabled (default off). When off, nothing
+# mounts and app.state.sentinel_sync_hooks is None so the settings-update path is
+# a no-op (PRD §9.2 rollback). When the operator flips the flag on, the
+# /api/v1/admin/sentinel-sync/{run-for/{user_id},status} admin routes mount; the
+# live SentinelSyncService/users-repo are bound via the dependency-override seam
+# at integration time (P1.9 / I1) just like routes/ralph.py's get_supervisor.
+from openhands.server.sentinel_sync.wiring import attach_sentinel_sync
+attach_sentinel_sync(app)
+
+# PocketHands MCP_PRIVACY_AND_ISOLATION Phase 4 — per-user background reconciler
+# (T-MP-27, PRD §7.1 / AC-PU-1). Registers a 60s loop that provisions/cleans up
+# per-user category-C MCP containers as users opt in/out. DARK BY DEFAULT:
+# gated behind the OH_PER_USER_RECONCILER_ENABLED kill-switch (default "0"),
+# which Joseph flips to "1" during deploy once the per-MCP cat-C action wiring
+# (T-MP-29..) has landed. start_/stop_ are registered together so the shutdown
+# hook cancels the loop cleanly. The reconciler module (and its asyncio/docker
+# deps) is only imported when the flag is on.
+if os.getenv('OH_PER_USER_RECONCILER_ENABLED', '0') == '1':
+    from openhands.server.mcp_catalog.background_reconciler import (
+        start_background_reconciler,
+        stop_background_reconciler,
+    )
+
+    start_background_reconciler(app)
+    stop_background_reconciler(app)
 
 # Middleware and static file setup (merged from listen.py)
 if os.getenv('SERVE_FRONTEND', 'true').lower() == 'true':

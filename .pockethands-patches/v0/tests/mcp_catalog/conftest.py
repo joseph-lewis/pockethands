@@ -67,3 +67,9 @@ def pytest_configure(config):
         'markers',
         'integration: tests that exercise the reconciler with a fake or real docker runner',
     )
+    config.addinivalue_line(
+        'markers',
+        'deprecated: tests for legacy modules with no active consumers (e.g. '
+        'category-A/B per-user actions after the 2026-05-27 A→C promotion); kept '
+        'passing so the code is known-good if a future MCP ever needs it',
+    )
