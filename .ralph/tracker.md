@@ -25,7 +25,7 @@
 - [x] T-LE-S15. Modify `/auth/gitlab/link/callback` to perform the orphan-conflict check BEFORE writing the alias row + provider_tokens (§2.3 LINK PATH step 3c). If conflict → 302 with `?link=conflict&conflict_id=<id>` AND write `~/.openhands/users/<canonical>/pending_merges.json`. ONE commit.
 - [x] T-LE-S16. Modify the same callback's no-conflict path: write the alias row via `identity_aliases.link(gitlab:<id>, canonical)` atomically with the provider_tokens write. ONE commit.
 - [x] T-LE-S17. Add `github_link.py` (new file) mirroring `gitlab_oauth.py`'s link/start + link/callback for the symmetric "GitLab-primary user links GitHub" case. Same conflict-detection logic. Same `oauth_state_store` with `kind="github_link"`. ONE commit.
-- [ ] T-LE-S18. Add `test_link_conflict_detection.py` covering the orphan-conflict 302 path for both GitLab→GitHub and GitHub→GitLab link directions. ONE commit.
+- [x] T-LE-S18. Add `test_link_conflict_detection.py` covering the orphan-conflict 302 path for both GitLab→GitHub and GitHub→GitLab link directions. ONE commit.
 - [ ] T-LE-S19. Add `test_link_no_conflict.py` covering the happy path: link succeeds, alias row written, tokens stored. ONE commit.
 - [ ] T-LE-S20. **ISOLATION GATE (AGENTS.md rule 3).** Implement `test_isolation_aliases.py` (the full AC-11 suite, all five assertions). This test runs FIRST in the next 3 iters' test gates so any future change that breaks isolation is caught immediately. ONE commit.
 - [ ] T-LE-S21. Implement `POST /api/v1/auth/linked-providers/merge` with `strategy=abandon_orphan` (the simpler of the two strategies). §4.1 rules. ONE commit.
