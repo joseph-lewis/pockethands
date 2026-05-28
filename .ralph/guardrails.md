@@ -44,3 +44,9 @@ deliverable, this rule is dormant and harmless — leave it in place.
   3. **If a PRD acceptance criterion explicitly allows a "build-time visual review by-user post-deploy" / "screenshot-DEFERRED" / "if no emulator available" fallback** → take that fallback path automatically. The PRD author already pre-authorized it.
   4. **Only raise `user_blocking` for genuinely human-only NON-test blockers** — e.g. Joseph must paste a secret, register an OAuth client app, approve a destructive migration on the live server. NEVER for "I cannot complete this test myself."
   5. **Skip-forward policy stands:** if the first unchecked task is emulator/E2E-blocked but later tasks are independent + runnable, skip forward past the blocked task with `[DEFERRED — Joseph runs E2E]` and pick up the next runnable one.
+
+### [2026-05-28 22:56] WSL rsync needs `--rsync-path` (remote shell is Windows cmd.exe)
+- **Trigger:** T-DV-P1B ran the PRD's literal `rsync ... MVRAdmin@100.74.102.102:/home/claude/...`.
+- **Failure:** `'rsync' is not recognized as an internal or external command` — remote OpenSSH default shell is Windows cmd.exe; rsync exists only inside WSL, not on the Windows PATH.
+- **Root cause:** PRD §0.3 + §3 rsync commands assume the SSH session lands in WSL bash, but it lands in cmd.exe (which is why every other task wraps in `wsl -d Ubuntu-24.04 --user claude -- bash -lc`).
+- **Rule going forward:** For ANY Mac→WSL rsync (T-DV-P3B etc.), add `--rsync-path="wsl -d Ubuntu-24.04 --user claude -- rsync"`. Destination stays the WSL-native path. Verified working (sent 16.4 MB, 236 .py files landed correctly).

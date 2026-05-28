@@ -9,7 +9,7 @@
 <!-- TASKS_START -->
 - [x] **T-DV-P0** — Mac pre-flight: verify Ralph done + clean tree + flutter analyze/test green; write `.ralph/DEPLOY-READY-v22.txt` marker. (Phase 0, see PRD §2)
 - [x] **T-DV-P1A** — Snapshot WSL `patches/v0/` + `patches-part2/v0/` to `patches.bak-pre-v22-<TS>/` before any mutation. (Phase 1, see PRD §3)
-- [ ] **T-DV-P1B** — Rsync Mac `.pockethands-patches/v0/` → WSL `/home/claude/openhands-build/current/patches/v0/`. Verify file count ≥80 + 9 expected `openhands/server/*` subdirs present. (Phase 1)
+- [x] **T-DV-P1B** — Rsync Mac `.pockethands-patches/v0/` → WSL `/home/claude/openhands-build/current/patches/v0/`. Verify file count ≥80 + 9 expected `openhands/server/*` subdirs present. (Phase 1)
 - [ ] **T-DV-P2A** — Write `/home/claude/openhands-build/current/Dockerfile.v22` per the template in PRD §4 (14+ COPY blocks across 8 subsystems). (Phase 2)
 - [ ] **T-DV-P2B** — `docker build -f Dockerfile.v22 -t pockethands-openhands:e3d9abf-patches-v22 .` — verify image present + ~2.2 GB. (Phase 2)
 - [ ] **T-DV-P2C** — Spin throwaway container off the new image; run `pytest /tests/auth_aliases/ -x --tb=short` in-container; require exit 0. (Phase 2)

@@ -36,3 +36,13 @@
 - Files changed: .ralph/tracker.md, .ralph/journal.md (deliverable is remote — no local code diff)
 - Commit: (this iter)
 - Notes: SSH+WSL reachable (claude@WS2022, ConnectTimeout=12). `cp -a` snapshot on WSL: patches→patches.bak-pre-v22-20260528T125348Z (59 files, matches orig 59), patches-part2→patches-part2.bak-pre-v22-20260528T125348Z (29 files, matches orig 29). No prior v22 backups existed. Used heredoc-piped-script pattern (PRD §0.3) after nested-quote attempt failed with "unexpected EOF". TS generated inside the remote script for atomicity.
+
+### iter-003 @ 2026-05-28 22:56
+- Task picked: T-DV-P1B — Rsync Mac `.pockethands-patches/v0/` → WSL `patches/v0/`
+- Result: success
+- Tests: pass (configured gate trivial — echo no-op)
+- Lint: pass (configured gate trivial — echo no-op)
+- Sentinel: pass (runId veph15rrkbhlmsxd0ddx014w, verdict=pass, 0 findings)
+- Files changed: .ralph/tracker.md, .ralph/journal.md (deliverable is remote — no local code diff)
+- Commit: (this iter)
+- Notes: PRD's literal rsync target `MVRAdmin@host:/home/claude/...` FAILED — remote OpenSSH default shell is Windows cmd.exe ("'rsync' is not recognized..."); rsync lives only inside WSL. Fixed by adding `--rsync-path="wsl -d Ubuntu-24.04 --user claude -- rsync"` so remote rsync runs inside WSL against the WSL-native path. Same end state, no `--delete` (task cmd omits it). Synced OK: sent 16.4MB. Verify: 236 .py files (≥80✓), all 9 openhands/server/* subdirs present (+billing/push/routes/services extras), app_server has app.py+ralph_runner_profile.py, all 14 tests/* subdirs present. LESSON for future WSL rsync tasks (P3B etc.): plain rsync to MVRAdmin@host needs `--rsync-path="wsl ... rsync"`.
