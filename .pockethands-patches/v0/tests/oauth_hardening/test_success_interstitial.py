@@ -136,9 +136,14 @@ def test_render_oauth_success_emits_meta_refresh_with_deeplink(
 
     # ``;`` between delay and url and ``http-equiv="refresh"`` are both
     # mandated by the HTML spec — assert both so a future template tweak
-    # can't accidentally drop one.
+    # can't accidentally drop one. The URL appears HTML-attr-escaped
+    # (``&`` → ``&amp;``) inside the ``content="…"`` value because
+    # Jinja autoescapes by default; that's the correct + browser-safe
+    # form (browsers decode it before navigating). We compare against
+    # the escaped form so this test stays stable.
+    escaped = deeplink.replace('&', '&amp;')
     assert re.search(
-        r'<meta\s+http-equiv="refresh"\s+content="0;url=' + re.escape(deeplink) + r'"',
+        r'<meta\s+http-equiv="refresh"\s+content="0;url=' + re.escape(escaped) + r'"',
         body,
     ), f'meta-refresh missing or malformed:\n{body[:500]}'
 
