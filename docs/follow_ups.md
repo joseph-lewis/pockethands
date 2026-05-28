@@ -591,3 +591,57 @@ is documentation triage only.
     controller.signInWithGitLab` (mirroring the GitHub button at lines 56-64).
     Add a widget test asserting the GitLab button is enabled when the provider
     is configured and that tapping it invokes `signInWithGitLab`.
+
+- [ ] **[medium] `oauth_hardening` suite has 4 reds caused by the
+  out-of-band OAuth-success-interstitial fix + a missing test dep
+  (discovered during LOGIN_WITH_EITHER T-LE-X2 DoD verification, iter-046).**
+  - **Observed (iter-046).** Running
+    `pytest .pockethands-patches/v0/tests/oauth_hardening/` under `.venv-ralph`
+    gives `4 failed, 55 passed`. These are NOT in the LOGIN_WITH_EITHER §5 file
+    whitelist (they belong to the separate OAuth-hardening / T-OH effort), and
+    they are NOT caused by login-with-either code — they reproduce independently
+    of the auth_aliases changes. Two distinct root causes:
+    - **Stale `302`→`200` assertions (×2):**
+      `test_refresh_tokens.py::test_callback_returns_refresh_in_redirect` and
+      `test_state_ttl.py::test_github_login_uses_configured_ttl` both still
+      `assert resp.status_code == 302` on the GitHub *login callback*. Commit
+      `6f7a275` ("fix(auth): OAuth callback success interstitial") deliberately
+      changed that callback to a **200 HTML interstitial** (deeplink moved from
+      the `Location` header into the `<meta http-equiv="refresh">` body) to fix
+      an Android-Chrome orphaned-tab bug. That commit added the new
+      `test_success_interstitial.py` but did not update these two sibling
+      oauth_hardening tests. (The same staleness in this PRD's *own*
+      `tests/auth_aliases/` login-callback tests WAS fixed in T-LE-X2 / iter-046
+      — 6 tests updated to parse the deeplink from the interstitial body.)
+    - **Missing `python-multipart` dep (×2):**
+      `test_friendly_retry.py::test_restart_good_redirect_302s_to_login` and
+      `::test_restart_validates_redirect` fail with
+      `AssertionError: The python-multipart library must be installed to use
+      form parsing` from Starlette — an environment gap in `.venv-ralph`, not a
+      code defect.
+  - **Why it didn't fit this PRD task.** T-LE-X2 is the LOGIN_WITH_EITHER
+    closing task; its DoD-binding suite is `tests/auth_aliases/` (now 95/95
+    green). Editing the T-OH suite's tests or installing test deps from a
+    closing task is cross-PRD scope creep — the T-LE-X1 closing review likewise
+    scoped strictly to the §5 whitelist and excluded cross-PRD drift.
+  - **Suggested fix (future task).** Mirror the T-LE-X2 fix on the two stale
+    oauth_hardening callback tests (assert `200` + parse the deeplink from the
+    `<meta refresh>`, HTML-unescaped). Separately, add `python-multipart` to the
+    test/dev dependency set used by `.venv-ralph` (Starlette `TestClient` form
+    parsing needs it).
+
+- [ ] **[low] Pre-existing `gitlab_oauth` isolation test failure
+  (T-GL effort, not LOGIN_WITH_EITHER).**
+  - **Observed (iter-046, also logged in `.ralph/guardrails.md` 2026-05-28
+    11:52).** `tests/gitlab_oauth/test_linked_providers_isolation.py::
+    test_full_audit_link_a_link_b_get_each_delete_a_get_b` fails with a
+    `FileNotFoundError` on `users/github:222/provider_tokens.json`
+    (`1 failed, 291 passed, 1 skipped`). It reproduces identically with all
+    login-with-either files removed, so it is a pre-existing T-GL router test
+    un-skipped only because `fastapi` is present in `.venv-ralph`.
+  - **Why it didn't fit this PRD task.** Out of the LOGIN_WITH_EITHER §5
+    whitelist and not caused by this PRD; flagged as a separate follow-up per
+    the standing guardrail rather than blocking the close.
+  - **Suggested fix (future task).** Investigate the fixture/seed gap in the
+    T-GL `linked_providers` audit test (the test expects a
+    `provider_tokens.json` that its own setup does not create).

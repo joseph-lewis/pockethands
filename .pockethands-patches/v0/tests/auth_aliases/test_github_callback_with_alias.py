@@ -35,6 +35,8 @@ transport so the code→token→numeric-id path runs without a live GitHub.
 from __future__ import annotations
 
 import asyncio
+import html
+import re
 import time
 from urllib.parse import parse_qs, urlparse
 
@@ -135,7 +137,7 @@ def _fake_request() -> Request:
 
 
 def _drive_callback(gh):
-    """Seed a fresh CSRF state, run the callback, return the 302 response."""
+    """Seed a fresh CSRF state, run the callback, return the response."""
     state = 'state-le-s9-fixture'
     oauth_state_store.put(state, REDIRECT, time.time() + 600)
     return asyncio.run(
@@ -143,11 +145,29 @@ def _drive_callback(gh):
     )
 
 
+#: Match the ``<meta http-equiv="refresh" content="0;url=…">`` deeplink in the
+#: OAuth-success interstitial body (the source-of-truth deeplink trigger).
+_META_REFRESH_RE = re.compile(
+    r'<meta\s+http-equiv="refresh"\s+content="0;url=([^"]+)"'
+)
+
+
 def _decode_minted_jwt(resp):
-    """Extract + decode the ``token=`` JWT from a 302 callback redirect."""
-    assert resp.status_code == 302, getattr(resp, 'body', resp)
-    location = resp.headers['location']
-    token = parse_qs(urlparse(location).query)['token'][0]
+    """Extract + decode the ``token=`` JWT from the 200 OAuth-success interstitial.
+
+    The login callbacks render a **200 HTML interstitial** (the 2026-05-28
+    orphaned-tab fix, commit 6f7a275) instead of the old ``302 → oh://…`` — the
+    deeplink that used to be the ``Location`` header now lives in the page's
+    ``<meta http-equiv="refresh">`` (HTML-attr-escaped, so ``&`` → ``&amp;``; a
+    browser decodes it before navigating). Parse it exactly as the shipped
+    ``oauth_hardening/test_success_interstitial`` suite does.
+    """
+    assert resp.status_code == 200, getattr(resp, 'body', resp)
+    body = bytes(resp.body).decode()
+    match = _META_REFRESH_RE.search(body)
+    assert match, f'meta-refresh deeplink missing in interstitial:\n{body[:500]}'
+    deeplink = html.unescape(match.group(1))
+    token = parse_qs(urlparse(deeplink).query)['token'][0]
     return jwt_lib.decode(token, TEST_JWT_SECRET, algorithms=['HS256'])
 
 

@@ -48,7 +48,9 @@ runs without a live GitLab. The alias row is seeded through the real
 from __future__ import annotations
 
 import asyncio
+import html
 import importlib
+import re
 import sys
 import time
 import types
@@ -180,7 +182,7 @@ def _configure_gitlab_env(monkeypatch, oauth_state_dir):
 
 
 def _drive_login_callback(monkeypatch, mock_gitlab_http):
-    """Seed a fresh CSRF state, run the login callback, return the 302 response.
+    """Seed a fresh CSRF state, run the login callback, return the response.
 
     ``gitlab_oauth._http_client`` is the documented monkeypatch seam; binding it
     to the conftest mock's ``.client`` factory injects the ``httpx.MockTransport``
@@ -195,11 +197,29 @@ def _drive_login_callback(monkeypatch, mock_gitlab_http):
     )
 
 
+#: Match the ``<meta http-equiv="refresh" content="0;url=…">`` deeplink in the
+#: OAuth-success interstitial body (the source-of-truth deeplink trigger).
+_META_REFRESH_RE = re.compile(
+    r'<meta\s+http-equiv="refresh"\s+content="0;url=([^"]+)"'
+)
+
+
 def _decode_minted_jwt(resp):
-    """Extract + decode the ``token=`` JWT from a 302 callback redirect."""
-    assert resp.status_code == 302, getattr(resp, 'body', resp)
-    location = resp.headers['location']
-    token = parse_qs(urlparse(location).query)['token'][0]
+    """Extract + decode the ``token=`` JWT from the 200 OAuth-success interstitial.
+
+    The login callbacks render a **200 HTML interstitial** (the 2026-05-28
+    orphaned-tab fix, commit 6f7a275) instead of the old ``302 → oh://…`` — the
+    deeplink that used to be the ``Location`` header now lives in the page's
+    ``<meta http-equiv="refresh">`` (HTML-attr-escaped, so ``&`` → ``&amp;``; a
+    browser decodes it before navigating). Parse it exactly as the shipped
+    ``oauth_hardening/test_success_interstitial`` suite does.
+    """
+    assert resp.status_code == 200, getattr(resp, 'body', resp)
+    body = bytes(resp.body).decode()
+    match = _META_REFRESH_RE.search(body)
+    assert match, f'meta-refresh deeplink missing in interstitial:\n{body[:500]}'
+    deeplink = html.unescape(match.group(1))
+    token = parse_qs(urlparse(deeplink).query)['token'][0]
     return jwt_lib.decode(token, TEST_JWT_SECRET, algorithms=['HS256'])
 
 
@@ -264,7 +284,7 @@ def test_gitlab_aliased_signin_creates_no_candidate_dir_and_isolates(
     _configure_gitlab_env(monkeypatch, tmp_path / 'oauth_state')
 
     resp = _drive_login_callback(monkeypatch, mock_gitlab_http)
-    assert resp.status_code == 302
+    assert resp.status_code == 200  # 200 OAuth-success interstitial (commit 6f7a275)
 
     # T-LE-S12 headline: the candidate id never gets its own user dir — the
     # aliased user lives entirely under the canonical (PRD §2.3 step 4: the

@@ -52,7 +52,7 @@
 - [x] T-LE-P4. Write `docs/test-reports/<date>-login-with-either-joseph-smoke-script.md` — Joseph's manual smoke checklist (curl whoami, sign-in via each provider, link the other, merge orphan, unlink secondary). Mark `[DEFERRED — Joseph runs E2E]`. Ralph does NOT execute. ONE commit.
 - [x] T-LE-P5. UX audit pass per §3.UX of `POCKETHANDS_NAV_OVERHAUL.md` on all touched Flutter screens. Cheap fixes inline. Expensive → `docs/follow_ups.md`. ONE commit.
 - [x] T-LE-X1. Closing Sentinel review of the full PRD-scoped diff (`git diff <base>..HEAD` for the NAV-style file whitelist in §5). Address criticals; dismiss FPs with reason; record any record_feedback. Document runId + verdict in the final commit. ONE commit.
-- [ ] T-LE-X2. Verify §8 DoD items one-by-one; write `docs/POCKETHANDS_AUTH_LOGIN_WITH_EITHER_DONE.md` citing commit hashes. Final commit message includes `[POCKETHANDS_AUTH_LOGIN_WITH_EITHER] done — N tasks across Phase 0–8`.
+- [x] T-LE-X2. Verify §8 DoD items one-by-one; write `docs/POCKETHANDS_AUTH_LOGIN_WITH_EITHER_DONE.md` citing commit hashes. Final commit message includes `[POCKETHANDS_AUTH_LOGIN_WITH_EITHER] done — N tasks across Phase 0–8`.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
