@@ -566,3 +566,28 @@ is documentation triage only.
     `linkGithub()` on `LinkedProvidersController`, and wire a "Link GitHub" button
     into the not-linked GitHub secondary row in `linked_providers_screen.dart`
     (`_ProviderRow._buildTrailing`).
+
+- [ ] **[high] Onboarding "Sign in with GitLab" button is rendered but
+  permanently disabled (LOGIN_WITH_EITHER §0 / AC-F1 / AC-F2).**
+  - **Observed (T-LE-P5 UI audit, iter-044).** In
+    `pockethands/lib/features/onboarding/steps/github_signin_step.dart` the
+    GitLab `_SignInButton` is built with `status: SignInStatus.idle` and
+    `onPressed: null` (a hard-coded stub from T-LE-F1), so the button shows but
+    can never be tapped. Meanwhile `OnboardingController.signInWithGitLab()`
+    **already exists** (`onboarding_controller.dart:317`, added by T-LE-F2). The
+    two halves were never connected, so the headline "sign up / sign in with
+    GitLab from onboarding" path is unreachable from the UI even though both the
+    server endpoint (`/auth/gitlab/login`, T-LE-S10) and the client handler
+    exist.
+  - **Why it didn't fit this PRD task.** T-LE-P5 is a §3.UX *visual* audit pass
+    whose charter is explicitly "small/contained changes only — no logic
+    changes"; wiring a button's `onPressed` to a controller method is a logic
+    change. T-LE-F1 (render buttons) and T-LE-F2 (add the controller method)
+    are both already checked, so neither can be reopened here. The gap falls
+    between them.
+  - **Suggested fix (future task / one-line wiring + test).** In
+    `github_signin_step.dart`, pass the GitLab button `status: state.signInStatus`
+    and `onPressed: state.signInStatus == SignInStatus.signingIn ? null :
+    controller.signInWithGitLab` (mirroring the GitHub button at lines 56-64).
+    Add a widget test asserting the GitLab button is enabled when the provider
+    is configured and that tapping it invokes `signInWithGitLab`.

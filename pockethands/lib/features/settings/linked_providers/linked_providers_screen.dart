@@ -377,7 +377,14 @@ class _ProviderRow extends ConsumerWidget {
             onPressed: () => Navigator.of(dialogCtx).pop(false),
             child: const Text('Cancel'),
           ),
-          FilledButton.tonal(
+          FilledButton(
+            // Unlink is destructive (removes the access token). §3.UX
+            // item 11 + the codebase convention (mcp_optout_confirm_dialog)
+            // style the destructive confirm with the error color.
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogCtx).colorScheme.error,
+              foregroundColor: Theme.of(dialogCtx).colorScheme.onError,
+            ),
             onPressed: () => Navigator.of(dialogCtx).pop(true),
             child: const Text('Unlink'),
           ),
