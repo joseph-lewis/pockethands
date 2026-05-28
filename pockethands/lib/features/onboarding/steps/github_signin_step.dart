@@ -45,13 +45,11 @@ class GitHubSignInStep extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const SizedBox(height: 16),
-          Text('Sign in with GitHub', style: text.headlineSmall),
+          Text('Sign in', style: text.headlineSmall),
           const SizedBox(height: 8),
           Text(
-            "We'll redirect you to GitHub to authorize PocketHands against "
-            'your OpenHands server. Your data on the server stays isolated '
-            "per GitHub account — you only ever see your own chats, repos, "
-            'profiles, and rules.',
+            'Sign in with the provider you used originally — or link a '
+            'second provider later from Settings.',
             style: text.bodyMedium,
           ),
           const SizedBox(height: 32),
@@ -76,6 +74,8 @@ class GitHubSignInStep extends ConsumerWidget {
             const SizedBox(height: 16),
           ],
           _SignInStatusRow(state: state),
+          const SizedBox(height: 24),
+          const _SignInHint(),
           const Spacer(),
           // Single "Back" CTA: a successful sign-in auto-advances the
           // wizard to the default-model step via
@@ -134,6 +134,53 @@ class _SignInButton extends StatelessWidget {
       style: FilledButton.styleFrom(
         minimumSize: const Size.fromHeight(52),
       ),
+    );
+  }
+}
+
+/// The §5.4 "ⓘ" hint shown below the provider buttons. Reminds a returning
+/// user to sign in with the provider they first used: the alias table only
+/// links a second provider AFTER they sign in and link it from Settings, so
+/// picking the wrong provider here spins up a fresh orphan account (§9
+/// footgun). "the provider you used the first time" is bold per §5.4; the
+/// inline help link is deferred for v1 (§5.4: "link is a no-op").
+class _SignInHint extends StatelessWidget {
+  const _SignInHint();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final base =
+        theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant);
+    return Row(
+      key: const ValueKey('onboarding-signin-hint'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.info_outline, size: 18, color: scheme.onSurfaceVariant),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text.rich(
+            TextSpan(
+              style: base,
+              children: [
+                const TextSpan(
+                  text: 'Already a PocketHands user? Sign in with ',
+                ),
+                TextSpan(
+                  text: 'the provider you used the first time',
+                  style: base?.copyWith(fontWeight: FontWeight.bold),
+                ),
+                const TextSpan(
+                  text: '. You can link a second provider later from '
+                      'Settings → Linked Providers, so next time you can '
+                      'sign in with either one.',
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

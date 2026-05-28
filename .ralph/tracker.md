@@ -40,7 +40,7 @@
 - [x] T-LE-S30. Add `test_whoami.py` covering: GitHub-primary user with linked GitLab, GitLab-primary user with linked GitHub, primary-only user (no linked secondary). ONE commit.
 - [x] T-LE-F1. Modify `welcome_step.dart` + `github_signin_step.dart` (or rename to `provider_signin_step.dart`) to render BOTH provider buttons. Read `available_providers` from `/api/v1/web-client/config`. Hide buttons for unconfigured providers. ONE commit.
 - [x] T-LE-F2. Add `onboarding_controller.signInWithGitLab()` mirroring `signInWithGitHub()`. Same `flutter_web_auth_2` invocation, different URL. ONE commit.
-- [ ] T-LE-F3. Update onboarding subtitle + hint copy per §5.4. Widget test asserts both buttons + hint paragraph present. ONE commit.
+- [x] T-LE-F3. Update onboarding subtitle + hint copy per §5.4. Widget test asserts both buttons + hint paragraph present. ONE commit.
 - [ ] T-LE-F4. Modify `linked_providers_screen.dart` to render BOTH providers symmetrically. Primary marker. Unlink-disabled-with-tooltip when primary AND no other linked. Widget test for each case. ONE commit.
 - [ ] T-LE-F5. Add `merge_dialog.dart` widget rendering the three-button conflict UI (Keep current / Migrate / Cancel). Routes each choice to `/merge` with the right strategy. Widget test asserts the API call. ONE commit.
 - [ ] T-LE-F6. Wire merge dialog into the post-link-callback flow: after `flutter_web_auth_2` returns the redirect with `link=conflict`, parse `conflict_id` from the URL, show the dialog. ONE commit.
