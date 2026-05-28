@@ -156,6 +156,38 @@ class LinkedProvidersController
     await refresh();
   }
 
+  /// Resolves an outstanding orphan-account link-conflict (PRD §0
+  /// Scenario C) by calling `POST /api/v1/auth/linked-providers/merge`
+  /// with [strategy] against [orphanProviderId]. Drives the merge
+  /// dialog (T-LE-F5): "Keep current account" → [MergeStrategy.abandonOrphan],
+  /// "Migrate data" → [MergeStrategy.migrateIntoCurrent].
+  ///
+  /// On success [refresh]es so the newly-linked provider appears in the
+  /// list, then returns the [MergeResult]. On failure the
+  /// [LinkedProvidersException] is rethrown (after a [refresh] so the UI
+  /// recovers from a transient blip) for the dialog to surface in a
+  /// SnackBar.
+  Future<MergeResult> merge({
+    required String orphanProviderId,
+    required MergeStrategy strategy,
+  }) async {
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final service = ref.read(linkedProvidersServiceProvider);
+    final MergeResult result;
+    try {
+      result = await service.merge(
+        baseUrl: baseUrl,
+        orphanProviderId: orphanProviderId,
+        strategy: strategy,
+      );
+    } on LinkedProvidersException {
+      await refresh();
+      rethrow;
+    }
+    await refresh();
+    return result;
+  }
+
   Future<List<LinkedProvider>> _fetchList() {
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
     final service = ref.read(linkedProvidersServiceProvider);

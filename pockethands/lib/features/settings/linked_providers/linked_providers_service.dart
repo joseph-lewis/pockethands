@@ -75,6 +75,15 @@ class LinkedProvidersException implements Exception {
   /// the OpenHands server.
   static const String reasonMalformedResponse = 'malformed_response';
 
+  /// `POST /merge` returned 404 — there's no outstanding link-conflict
+  /// for the supplied orphan id (PRD §1.2). The merge dialog closes and
+  /// the providers list refreshes; nothing was changed server-side.
+  static const String reasonNoConflict = 'no_conflict';
+
+  /// `POST /merge` returned 409 — another merge is already in flight for
+  /// this caller (PRD §1.2). The UI asks the user to retry shortly.
+  static const String reasonMergeInFlight = 'merge_in_flight';
+
   final String reason;
   final String? message;
   final int? statusCode;
@@ -87,6 +96,38 @@ class LinkedProvidersException implements Exception {
     buf.write(')');
     return buf.toString();
   }
+}
+
+/// How to resolve an outstanding orphan-account link-conflict (PRD §0
+/// Scenario C, §4). The [wireValue] is sent verbatim as the `strategy`
+/// field of the `POST /api/v1/auth/linked-providers/merge` body.
+enum MergeStrategy {
+  /// Keep the account the user is currently signed in as; the orphan
+  /// provider's account dir is archived (never deleted) and the alias
+  /// row is written so the user can sign in with either provider next
+  /// time. PRD §4.1 — the lower-risk default.
+  abandonOrphan('abandon_orphan'),
+
+  /// Copy the orphan account's data (chats, settings, profiles, rules,
+  /// …) into the current canonical account, then archive the orphan
+  /// dir and write the alias row. PRD §4 — the higher-risk path.
+  migrateIntoCurrent('migrate_into_current');
+
+  const MergeStrategy(this.wireValue);
+
+  /// The string the server expects in the `strategy` field.
+  final String wireValue;
+}
+
+/// Successful `POST /merge` outcome (PRD §1.2). [canonicalUserId] is the
+/// account the orphan was merged INTO; [orphanArchivedTo] is the
+/// timestamped dir the orphan account was preserved at (null if the
+/// server omitted it).
+class MergeResult {
+  const MergeResult({required this.canonicalUserId, this.orphanArchivedTo});
+
+  final String canonicalUserId;
+  final String? orphanArchivedTo;
 }
 
 class LinkedProvidersService {
@@ -223,6 +264,72 @@ class LinkedProvidersService {
     _throwIfHttpError(response);
   }
 
+  /// `POST /api/v1/auth/linked-providers/merge` — resolves an
+  /// outstanding orphan-account link-conflict (PRD §0 Scenario C, §1.2,
+  /// §4) using [strategy] against the orphan identified by
+  /// [orphanProviderId] (e.g. `gitlab:7891011`).
+  ///
+  /// On 200 returns the parsed [MergeResult]. The two contract-specific
+  /// non-2xx codes get their own typed reasons so the UI can react
+  /// precisely: **404** → [LinkedProvidersException.reasonNoConflict]
+  /// (no pending conflict — close the dialog), **409** →
+  /// [LinkedProvidersException.reasonMergeInFlight] (another merge is
+  /// running — retry shortly). Everything else routes through
+  /// [_throwIfHttpError]; a malformed 2xx body surfaces as
+  /// `reason: malformed_response` rather than crashing on a cast.
+  Future<MergeResult> merge({
+    required String baseUrl,
+    required String orphanProviderId,
+    required MergeStrategy strategy,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      throw const LinkedProvidersException(
+        reason: LinkedProvidersException.reasonInvalidBaseUrl,
+        message: 'Server URL is not configured.',
+      );
+    }
+    final url = '$normalized/api/v1/auth/linked-providers/merge';
+    final Response<dynamic> response;
+    try {
+      response = await _dio.post<dynamic>(
+        url,
+        data: <String, dynamic>{
+          'orphan_provider_id': orphanProviderId,
+          'strategy': strategy.wireValue,
+        },
+        cancelToken: cancelToken,
+        options: Options(
+          validateStatus: (_) => true,
+          sendTimeout: _sendTimeout,
+          receiveTimeout: _receiveTimeout,
+        ),
+      );
+    } on DioException catch (e) {
+      throw _fromDioException(e);
+    }
+    final code = response.statusCode ?? 0;
+    if (code == 404) {
+      throw LinkedProvidersException(
+        reason: LinkedProvidersException.reasonNoConflict,
+        statusCode: code,
+        message: _extractServerMessage(response.data) ??
+            'There is no pending account-merge to resolve.',
+      );
+    }
+    if (code == 409) {
+      throw LinkedProvidersException(
+        reason: LinkedProvidersException.reasonMergeInFlight,
+        statusCode: code,
+        message: _extractServerMessage(response.data) ??
+            'Another merge is already in progress. Try again shortly.',
+      );
+    }
+    _throwIfHttpError(response);
+    return _parseMergeResult(response.data);
+  }
+
   // ─── Internals ─────────────────────────────────────────────────────
 
   /// Centralised HTTP-error → [LinkedProvidersException] mapping.
@@ -311,6 +418,33 @@ class LinkedProvidersService {
       }
     }
     return List<LinkedProvider>.unmodifiable(out);
+  }
+
+  /// Maps a 200 `POST /merge` body into a [MergeResult]. Tolerant: a
+  /// body that isn't a JSON object, or one missing `canonical_user_id`,
+  /// surfaces as `reason: malformed_response` rather than crashing on a
+  /// cast (version-skew safety, mirroring [_parseProvidersList]).
+  static MergeResult _parseMergeResult(Object? body) {
+    if (body is! Map) {
+      throw const LinkedProvidersException(
+        reason: LinkedProvidersException.reasonMalformedResponse,
+        message: 'Merge response was not a JSON object.',
+      );
+    }
+    final canonical = body['canonical_user_id'];
+    if (canonical is! String || canonical.isEmpty) {
+      throw const LinkedProvidersException(
+        reason: LinkedProvidersException.reasonMalformedResponse,
+        message: 'Merge response missing `canonical_user_id`.',
+      );
+    }
+    final archived = body['orphan_archived_to'];
+    return MergeResult(
+      canonicalUserId: canonical,
+      orphanArchivedTo: archived is String && archived.isNotEmpty
+          ? archived
+          : null,
+    );
   }
 
   static LinkedProvidersException _fromDioException(DioException e) {
