@@ -46,7 +46,7 @@
 - [x] T-LE-F6. Wire merge dialog into the post-link-callback flow: after `flutter_web_auth_2` returns the redirect with `link=conflict`, parse `conflict_id` from the URL, show the dialog. ONE commit.
 - [x] T-LE-F7. Add `whoami_service.dart` + provider. Wire `/api/v1/auth/whoami` into a `WhoamiState`. Use it in linked_providers screen to determine primary_provider rather than parsing the JWT client-side. ONE commit.
 - [x] T-LE-F8. Boot-time `whoami` check (combines with `POCKETHANDS_FIRST_RUN_AND_DISCOVERY.md`'s logic if that PRD has shipped — Ralph checks during T-LE-S0 recon; if it has, this task is a no-op verification, otherwise it implements the check). ONE commit.
-- [ ] T-LE-P1. Run `flutter analyze` repo-wide. Zero new warnings on touched files. ONE commit.
+- [x] T-LE-P1. Run `flutter analyze` repo-wide. Zero new warnings on touched files. ONE commit.
 - [ ] T-LE-P2. Update `.pockethands-patches/v0/openhands/server/auth/README.md` documenting: identity_aliases.json shape, the canonical+auth_provider model, the merge audit log, the isolation invariants. ONE commit.
 - [ ] T-LE-P3. Add `## 2026-XX-XX — Login with either GitHub or GitLab` entry to `docs/CHANGELOG.md` with user-facing bullets. ONE commit.
 - [ ] T-LE-P4. Write `docs/test-reports/<date>-login-with-either-joseph-smoke-script.md` — Joseph's manual smoke checklist (curl whoami, sign-in via each provider, link the other, merge orphan, unlink secondary). Mark `[DEFERRED — Joseph runs E2E]`. Ralph does NOT execute. ONE commit.

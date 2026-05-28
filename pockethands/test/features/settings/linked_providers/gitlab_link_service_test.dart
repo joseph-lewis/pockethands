@@ -28,7 +28,9 @@
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+// ignore: depend_on_referenced_packages
 import 'package:flutter_web_auth_2_platform_interface/flutter_web_auth_2_platform_interface.dart';
+// ignore: depend_on_referenced_packages
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
 import 'package:pockethands/features/settings/linked_providers/gitlab_link_service.dart';
@@ -88,13 +90,13 @@ void main() {
 
   // Each test installs its own fake platform; reset between tests to
   // avoid bleed-through.
-  FlutterWebAuth2Platform? _saved;
+  FlutterWebAuth2Platform? saved;
   setUp(() {
-    _saved = FlutterWebAuth2Platform.instance;
+    saved = FlutterWebAuth2Platform.instance;
   });
   tearDown(() {
-    if (_saved != null) {
-      FlutterWebAuth2Platform.instance = _saved!;
+    if (saved != null) {
+      FlutterWebAuth2Platform.instance = saved!;
     }
   });
 
