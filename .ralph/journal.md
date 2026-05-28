@@ -46,3 +46,12 @@
 - Files changed: .ralph/tracker.md, .ralph/journal.md (deliverable is remote — no local code diff)
 - Commit: (this iter)
 - Notes: PRD's literal rsync target `MVRAdmin@host:/home/claude/...` FAILED — remote OpenSSH default shell is Windows cmd.exe ("'rsync' is not recognized..."); rsync lives only inside WSL. Fixed by adding `--rsync-path="wsl -d Ubuntu-24.04 --user claude -- rsync"` so remote rsync runs inside WSL against the WSL-native path. Same end state, no `--delete` (task cmd omits it). Synced OK: sent 16.4MB. Verify: 236 .py files (≥80✓), all 9 openhands/server/* subdirs present (+billing/push/routes/services extras), app_server has app.py+ralph_runner_profile.py, all 14 tests/* subdirs present. LESSON for future WSL rsync tasks (P3B etc.): plain rsync to MVRAdmin@host needs `--rsync-path="wsl ... rsync"`.
+
+### iter-004 @ 2026-05-28 23:05
+- Task picked: T-DV-P2A — Write `/home/claude/openhands-build/current/Dockerfile.v22` per PRD §4 template
+- Result: success
+- Tests: pass (configured gate trivial — echo no-op)
+- Lint: pass (configured gate trivial — echo no-op)
+- Sentinel: pass (runId mp4urv187dlfg3sqfa0oux6q, verdict=pass, 0 findings)
+- Files changed: .ralph/tracker.md, .ralph/journal.md, .ralph/iterations/iter-004/Dockerfile.v22 (local scratch copy; canonical deliverable is remote on WSL)
+- Notes: Wrote Dockerfile.v22 verbatim from PRD §4 to WSL `/home/claude/openhands-build/current/Dockerfile.v22`. Pre-flight: SSH+WSL reachable, Dockerfile.v20/v21 present, no v22 yet. Used local-scratch-then-`cat >`-pipe pattern (wrote local copy to iter dir, piped via SSH) to dodge nested-SSH quoting hazards — direct `bash -lc "grep \"^COPY\"..."` verify failed with "unexpected EOF", so re-ran verify via heredoc-piped script (PRD §0.3 pattern). Acceptance MET: file written, `grep -c '^COPY'`=21 (≥14✓), FROM=pockethands-openhands:e3d9abf-patches-v21, 3 LABELs, 80 lines. Did NOT run docker build (that's next task T-DV-P2B) — COPY source-path validity is verified at build time, not here.
