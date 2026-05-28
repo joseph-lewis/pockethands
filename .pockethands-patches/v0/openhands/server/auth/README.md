@@ -183,3 +183,127 @@ DELETE removes only the `gitlab` key from the caller's `~/.openhands/users/<user
 2. **gitlab.com only.** Self-hosted GitLab is explicitly out of scope (PRD §0); `POCKETHANDS_GITLAB_BASE_URL` is a stub plumbed through the URL helpers but not exercised in v1.
 3. **No GitLab-as-primary login.** GitLab is an *attachment* on the existing `github:<id>` primary identity; there is no `gitlab:<id>` user namespace (PRD §5 rule 3). A user must first sign in via GitHub OAuth before they can link GitLab.
 4. **Tokens are server-side only.** The link surface never returns the access or refresh tokens to clients — `GET /api/v1/auth/linked-providers` returns metadata only (kind/username/linked_at; PRD §1.2).
+
+> **Superseded by the Login-With-Either PRD (§C below).** Limitation 3 (no GitLab-as-primary login) is REMOVED by `identity_aliases.py` + `/auth/gitlab/login`: GitLab is now a first-class primary login surface and a user may sign up with EITHER provider, then link the other and sign in with either next time. The other three limitations still hold.
+
+---
+
+## §C — Login-With-Either identity aliasing (PRD `POCKETHANDS_AUTH_LOGIN_WITH_EITHER`)
+
+This section documents the identity-alias subsystem added by the *Login With Either (GitHub OR GitLab, with Identity Aliasing)* PRD. Modules added/modified:
+
+- `identity_aliases.py` — **NEW.** Owns the global `identity_aliases.json` table (§C.1) and the `resolve_canonical()` mint-time lookup (§C.2).
+- `gitlab_oauth.py` — adds `/auth/gitlab/login` + `/auth/gitlab/login/callback` (GitLab as a primary sign-in surface, not just a link attachment).
+- `github_oauth_user_auth.py` — `_mint_jwt` now takes the resolved `canonical_user_id` + `auth_provider*` claims (§C.2).
+- `github_link.py` — **NEW.** Symmetric `/auth/github/link/start` + `/auth/github/link/callback` so a GitLab-primary user can link GitHub.
+- `linked_providers.py` — adds `GET /api/v1/auth/whoami`, `POST /api/v1/auth/linked-providers/merge`, `DELETE /api/v1/auth/linked-providers/github`, and the `merge_audit.jsonl` writer (§C.3).
+
+### C.1 — `identity_aliases.json` shape + write protocol
+
+**Path:** `<openhands-root>/identity_aliases.json` — a GLOBAL, single-file table that is a **sibling** of the per-user `users/` tree, deliberately NOT under any per-user dir (PRD §2.4). It rides the same `OPENHANDS_USERS_DIR` override that `provider_token_store._users_root()` honours (resolved as `_users_root().parent / "identity_aliases.json"`), so it lands on the persisted `/.openhands` volume rather than an ephemeral container home.
+
+**Wire format:**
+
+```json
+{
+  "version": 1,
+  "aliases": {
+    "gitlab:7891011": {
+      "canonical": "github:42229769",
+      "linked_at": "2026-05-27T22:30:00Z",
+      "linked_via_jwt_iat": 1779876543
+    }
+  },
+  "last_modified": "2026-05-27T22:30:00Z"
+}
+```
+
+Each `aliases` entry maps an **authenticated (non-canonical)** `<provider>:<numeric-id>` (the dict KEY) to the `canonical` user id the JWT `sub` carries. `linked_at` is the ISO-8601 UTC link time; `linked_via_jwt_iat` is the `iat` of the JWT in effect when the link was written (audit breadcrumb).
+
+**Invariants (enforced in `IdentityAliasStore`):**
+- **Keys are NEVER canonical identities themselves.** Self-aliases are implicit — `link()` raises `ValueError` if `provider_id == canonical`. Storing `github:1 → github:1` would invite the circular-alias bug.
+- **A given key maps to EXACTLY ONE canonical.** Re-linking after unlink is allowed: `unlink()` deletes the row, a later `link()` writes a fresh one.
+- **A canonical with zero alias rows is valid** — that user simply hasn't linked a second provider yet (`all_for_canonical()` returns `[]`, not an error).
+
+**Write protocol** (`IdentityAliasStore._save`, PRD §2.4):
+1. Open the file and hold `fcntl.flock(LOCK_EX)` across the ENTIRE read → mutate → backup → write critical section.
+2. Snapshot the pre-write bytes to `identity_aliases.json.bak.<unix-ns>` (chmod `0o600`), then prune to the newest **10** backups.
+3. Write the new document **in place** (`seek(0) + ftruncate(0) + write + fsync`). It deliberately does **NOT** use `tmp + rename`: an atomic rename replaces the inode and silently voids the `flock` held on the original fd, so two concurrent linkers would lose a row (the AC-14 / `test_identity_alias_concurrent.py` failure). Keeping the lock on the persistent inode + writing in place is what serialises racing writers cleanly.
+
+**Reads** take `fcntl.flock(LOCK_SH)` (concurrent lookups don't block each other). The file is read on every sign-in callback (cheap; <100 KB even at 10K users; non-cached in v1).
+
+**Corruption is a HARD error, never a silent empty.** Invalid JSON, a non-object root, a non-object `aliases`, or an entry missing its `canonical` field raises `IdentityAliasCorruptedError` → the OAuth callbacks translate it to **HTTP 503** `{"error": "identity_table_unavailable"}`. NEVER fall through to "treat the auth-provider id as canonical" — that is the silent-merge landmine (PRD §1.3). Recovery is operator-side from a `identity_aliases.json.bak.<ts>` snapshot.
+
+### C.2 — The canonical + `auth_provider` JWT model
+
+The single rule that makes "sign in with either provider, land in the same account" work without touching any downstream path-construction code:
+
+> **The JWT `sub` claim ALWAYS carries the CANONICAL user id**, never the provider the user authenticated with for this session.
+
+Both OAuth login callbacks (`/auth/github/login/callback` and `/auth/gitlab/login/callback`) resolve the canonical id **before** minting:
+
+```python
+candidate_user_id = f"{provider}:{numeric_id}"          # e.g. "gitlab:7891011"
+canonical_user_id = identity_aliases.resolve_canonical(candidate_user_id)
+# → returns the aliased canonical if a row exists, else candidate itself
+jwt = _mint_jwt(
+    canonical_user_id,                                   # → "sub" (verbatim)
+    login=login,
+    auth_provider=provider,                              # informational only
+    auth_provider_id=candidate_user_id,                  # informational only
+)
+```
+
+The minted payload:
+
+```json
+{
+  "sub":              "github:42229769",        // CANONICAL — never changes after first sign-up
+  "auth_provider":    "gitlab",                 // provider used THIS session (informational)
+  "auth_provider_id": "gitlab:7891011",         // (provider:id) used THIS session (informational)
+  "login":            "joseph-lewis-on-gitlab", // login handle from this session's provider
+  "iat":              1779876543,
+  "exp":              1782468543
+}
+```
+
+- **`sub` (canonical)** is the ONLY value used for path construction (`~/.openhands/users/<get_user_id()>/...`). `get_user_id()` returns `sub` verbatim — no per-path code changed. A canonical id is always `github:<digits>` OR `gitlab:<digits>` (the two primary providers this PRD ships).
+- **`auth_provider` / `auth_provider_id`** record the provider used this session. They are surfaced in `GET /api/v1/auth/whoami` so the Flutter app can show "Signed in via GitLab", but are **NEVER** read by `get_user_id()`, never used for authorization, and never used to construct a per-user path. Adding any path that reads `auth_provider*` is a P0 isolation bug (caught by the §C.4 isolation gate).
+- **Canonical is forever.** Even after a merge, or after the user unlinks the provider their canonical id names, `sub` stays the original canonical. The alias table makes the *other* provider resolve to that same canonical.
+
+**Failure modes** (PRD §1.3):
+- Corrupt/unparseable alias table → **503** (`identity_table_unavailable`).
+- Alias points to a canonical whose `~/.openhands/users/<canonical>/` folder no longer exists (dangling) → **500** (`identity_alias_dangling`). Does NOT auto-recover by signing the user up fresh under the auth-provider id (that would let an attacker who knows the alias shape force into a new account).
+
+### C.3 — The merge audit log (`merge_audit.jsonl`)
+
+**Path:** `<openhands-root>/merge_audit.jsonl` — global, a sibling of `identity_aliases.json` (same `OPENHANDS_USERS_DIR` override).
+
+Every account merge (`POST /api/v1/auth/linked-providers/merge`, either strategy) appends ONE JSON line. The writer (`linked_providers._write_merge_audit`):
+- is **append-only**, `fcntl.flock(LOCK_EX)`-serialised, `fsync`'d, file mode `0o600`;
+- is **never read back by the running code** — pure audit trail, so there is no parse path to break and a corrupt prior line cannot wedge a future write;
+- **swallows + logs write failures** — losing an audit breadcrumb must NOT fail a merge that has already mutated the user's data on disk.
+
+Record schema (a `migrate_into_current` merge folds the per-item migration counts in; an `abandon_orphan` merge has only the core fields):
+
+```json
+{"ts":"2026-05-27T22:45:00Z","canonical":"github:42229769","orphan":"gitlab:7891011","strategy":"migrate_into_current","initiated_by_jwt_iat":1779876543,"orphan_archived_to":"gitlab:7891011.merged-1779876600/","chats_migrated":3,"chats_collided":0,"profiles_collided":["openai-gpt-5"],"settings_keys_merged":["agent_settings.model"],"settings_keys_kept_canonical":["llm_api_keys"]}
+```
+
+`initiated_by_jwt_iat` is a best-effort read of the (already cryptographically verified) caller JWT's `iat` — informational only, `null` if unreadable. The orphan user dir is renamed (never deleted) to `<orphan>.orphan-<ts>/` (abandon) or `<orphan>.merged-<ts>/` (migrate) and recorded in `orphan_archived_to`.
+
+### C.4 — Isolation invariants (AGENTS.md rule 3 / AC-11 / `test_isolation_aliases.py`)
+
+The alias table is the highest-risk module in the auth overlay: a bug here is a cross-user data leak. The `test_isolation_aliases.py` gate (T-LE-S20) asserts all five of the following, with two users A (canonical `github:1`) and B (canonical `gitlab:2`) and alias row `github:3 → gitlab:2` (B has GitHub linked):
+
+1. User A's JWT MUST NEVER resolve to canonical `gitlab:2`.
+2. User A's JWT MUST NEVER be able to read/write `~/.openhands/users/gitlab:2/`.
+3. User A's JWT MUST NEVER be able to write/delete an alias row that maps anything to `gitlab:2`.
+4. A crafted state cookie / mutated alias row MUST NOT let user A "claim" `gitlab:2` as their canonical.
+5. The alias-table read path (`resolve_canonical` / `lookup`) MUST NOT be reachable without a valid JWT — the lookup helper is **internal**, never exposed as an HTTP surface.
+
+Supporting invariants baked into the implementation:
+- **Path construction uses `sub` (canonical) only** — never `auth_provider*` (§C.2).
+- **Identity matching is by numeric provider id only** — NEVER by OAuth `email` (email is not a stable identity and is a known account-takeover vector).
+- **Corrupt → 503, dangling → 500** — both hard errors, never a silent fallback to canonical = auth-provider-id (§C.1, §C.2).
+- The isolation gate runs FIRST in the test gate from Phase 4 onward; a red here is an auto-halt (PRD §8 DoD item 10).
