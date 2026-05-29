@@ -16,6 +16,7 @@ from openhands.app_server.agent_settings_part2 import (
     McpOptInEntry,
     McpOptInHistoryEntry,
     PART2_FIELDS,
+    add_remote_mcp_server,
     normalize_agent_settings,
     opt_ins_as_entries,
     opt_ins_as_strings,
@@ -252,3 +253,162 @@ def test_dbmcp_project_entry_allows_extra_fields():
 def test_part2_fields_constant():
     """Pinned: the three field names that gate Part 2 from Part 1."""
     assert PART2_FIELDS == ("mcp_opt_ins", "mcp_resources", "mcp_opt_in_history")
+
+
+# ─── 7. Mode-A remote MCP add (PRD §4.3/§4.4, tracker T5) ────────────────────
+
+
+def test_add_remote_keeps_sibling_servers_intact():
+    """THE T5 round-trip: adding a remote keeps sibling `servers` keys intact.
+
+    A catalog-written sibling (`{url, headers}` map entry) must survive a
+    user-added Mode-A remote add untouched — the whole-list re-POST persists
+    the merged map with no schema migration (PRD §4.4).
+    """
+    settings = {
+        "agent_settings": {
+            "model": "claude-opus-4-7",
+            "mcp_config": {
+                "servers": {
+                    # A catalog opt-in entry (server-written, has X-User-Id).
+                    "sentinel": {
+                        "url": "http://oh-mcp-sentinel:9100",
+                        "headers": {"X-User-Id": "joseph-lewis"},
+                    },
+                }
+            },
+        }
+    }
+    out = add_remote_mcp_server(
+        settings,
+        "my-self-hosted",
+        "https://mcp.example.com/shttp",
+        api_key="secret-token",
+    )
+
+    # Identity preserved (in-place mutation) + Part 1 sibling field untouched.
+    assert out is settings
+    assert out["agent_settings"]["model"] == "claude-opus-4-7"
+
+    servers = out["agent_settings"]["mcp_config"]["servers"]
+    # The sibling catalog entry is byte-for-byte intact.
+    assert servers["sentinel"] == {
+        "url": "http://oh-mcp-sentinel:9100",
+        "headers": {"X-User-Id": "joseph-lewis"},
+    }
+    # The new remote landed in the §4.3 shape.
+    assert servers["my-self-hosted"] == {
+        "url": "https://mcp.example.com/shttp",
+        "headers": {"Authorization": "Bearer secret-token"},
+    }
+
+
+def test_add_remote_no_api_key_yields_empty_headers():
+    settings = {"agent_settings": {"mcp_config": {"servers": {}}}}
+    add_remote_mcp_server(settings, "plain", "https://mcp.example.com/sse")
+    assert settings["agent_settings"]["mcp_config"]["servers"]["plain"] == {
+        "url": "https://mcp.example.com/sse",
+        "headers": {},
+    }
+
+
+def test_add_remote_no_x_user_id_injected():
+    """PRD §4.3: a user-added remote gets NO X-User-Id header."""
+    settings = {"agent_settings": {"mcp_config": {"servers": {}}}}
+    add_remote_mcp_server(
+        settings, "mine", "https://mcp.example.com", api_key="k"
+    )
+    headers = settings["agent_settings"]["mcp_config"]["servers"]["mine"]["headers"]
+    assert "X-User-Id" not in headers
+
+
+def test_add_remote_explicit_headers_merge_and_win():
+    settings = {"agent_settings": {"mcp_config": {"servers": {}}}}
+    add_remote_mcp_server(
+        settings,
+        "mine",
+        "https://mcp.example.com",
+        api_key="from-key",
+        headers={"Authorization": "Bearer explicit", "X-Trace": "1"},
+    )
+    entry = settings["agent_settings"]["mcp_config"]["servers"]["mine"]
+    # Explicit header wins over the api_key-derived one; extra header kept.
+    assert entry["headers"] == {"Authorization": "Bearer explicit", "X-Trace": "1"}
+
+
+def test_add_remote_creates_mcp_config_when_absent():
+    settings = {"agent_settings": {"model": "m"}}
+    add_remote_mcp_server(settings, "mine", "https://mcp.example.com")
+    assert settings["agent_settings"]["mcp_config"]["servers"]["mine"]["url"] == (
+        "https://mcp.example.com"
+    )
+
+
+def test_add_remote_creates_agent_settings_when_absent():
+    settings: dict = {}
+    add_remote_mcp_server(settings, "mine", "https://mcp.example.com")
+    assert (
+        settings["agent_settings"]["mcp_config"]["servers"]["mine"]["url"]
+        == "https://mcp.example.com"
+    )
+
+
+def test_add_remote_re_add_overwrites_only_that_key():
+    settings = {
+        "agent_settings": {
+            "mcp_config": {
+                "servers": {
+                    "keep": {"url": "https://keep.example.com", "headers": {}},
+                    "mine": {"url": "https://old.example.com", "headers": {}},
+                }
+            }
+        }
+    }
+    add_remote_mcp_server(settings, "mine", "https://new.example.com", api_key="k")
+    servers = settings["agent_settings"]["mcp_config"]["servers"]
+    assert servers["keep"] == {"url": "https://keep.example.com", "headers": {}}
+    assert servers["mine"] == {
+        "url": "https://new.example.com",
+        "headers": {"Authorization": "Bearer k"},
+    }
+
+
+def test_add_remote_folds_legacy_list_servers_preserving_siblings():
+    """A legacy list-shaped `servers` folds to a name-keyed map without loss."""
+    settings = {
+        "agent_settings": {
+            "mcp_config": {
+                "servers": [
+                    {"name": "fetch", "command": "uvx", "args": ["mcp-server-fetch"], "env": {}},
+                ]
+            }
+        }
+    }
+    add_remote_mcp_server(settings, "mine", "https://mcp.example.com")
+    servers = settings["agent_settings"]["mcp_config"]["servers"]
+    assert isinstance(servers, dict)
+    # Pre-existing stdio sibling folded in (name became the key, dropped from value).
+    assert servers["fetch"] == {"command": "uvx", "args": ["mcp-server-fetch"], "env": {}}
+    assert servers["mine"]["url"] == "https://mcp.example.com"
+
+
+def test_add_remote_round_trips_through_json():
+    settings = {"agent_settings": {"mcp_config": {"servers": {}}}}
+    add_remote_mcp_server(settings, "mine", "https://mcp.example.com", api_key="k")
+    reloaded = json.loads(json.dumps(settings))
+    assert reloaded["agent_settings"]["mcp_config"]["servers"]["mine"] == {
+        "url": "https://mcp.example.com",
+        "headers": {"Authorization": "Bearer k"},
+    }
+
+
+def test_add_remote_rejects_bad_name():
+    with pytest.raises(ValueError):
+        add_remote_mcp_server({}, "bad name!", "https://mcp.example.com")
+
+
+def test_add_remote_rejects_non_https_url():
+    with pytest.raises(ValueError):
+        add_remote_mcp_server({}, "mine", "http://insecure.example.com")
+    with pytest.raises(ValueError):
+        add_remote_mcp_server({}, "mine", "")

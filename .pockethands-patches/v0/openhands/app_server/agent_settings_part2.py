@@ -30,6 +30,7 @@ existing Part 1 read/write pattern.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -264,3 +265,101 @@ def set_opt_in_status(
             entry["status"] = status
             return True
     return False
+
+
+# ─── Mode-A remote MCP add (PRD §4.3/§4.4, tracker T5) ───────────────────────
+
+# Mirrors the §4.1 Mode A field regex and the server-side validate gate
+# (`mcp_add/router.py` NAME_RE) so a name accepted here can never be rejected
+# at persist time.
+MCP_NAME_RE = re.compile(r"^[A-Za-z0-9_\-]+$")
+
+
+def _coerce_servers_to_dict(mcp_config: dict[str, Any]) -> dict[str, Any]:
+    """Return `mcp_config['servers']` as a name-keyed dict, folding a legacy list.
+
+    PRD §3.1/§4.3: `mcp_config.servers` is a name-keyed map (`{name: entry}`) —
+    the catalog opt-in engine (`mcp_opt_ins/router.py`) already reads/writes it
+    that way. A legacy list form (`[{name, command, ...}, ...]`) is folded into
+    that map keyed by each entry's `name`, so no sibling entry is lost. This is
+    an in-memory shape coercion, NOT a stored-schema migration — the merged
+    dict is exactly what the existing whole-list re-POST then persists (PRD
+    §4.4: "servers already supports url").
+    """
+    servers = mcp_config.get("servers")
+    if isinstance(servers, dict):
+        return servers
+    folded: dict[str, Any] = {}
+    if isinstance(servers, list):
+        for entry in servers:
+            if isinstance(entry, dict):
+                n = entry.get("name")
+                if isinstance(n, str) and n:
+                    # The redundant `name` field becomes the map key.
+                    folded[n] = {k: v for k, v in entry.items() if k != "name"}
+    mcp_config["servers"] = folded
+    return folded
+
+
+def add_remote_mcp_server(
+    settings: dict[str, Any],
+    name: str,
+    url: str,
+    *,
+    api_key: str | None = None,
+    headers: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    r"""Merge a Mode-A remote MCP entry into `agent_settings.mcp_config.servers`.
+
+    PRD §4.1 Mode A / §4.3: a user-added remote MCP joins the SAME name-keyed
+    servers map the catalog uses, shaped as `{"url": ..., "headers": {...}}`.
+    This builds that entry and merges it in, preserving every sibling server
+    key. The caller persists the result through the EXISTING whole-list
+    re-POST (`POST /api/v1/settings`); there is no schema migration (PRD §4.4:
+    "servers already supports url"). Validation of portability stays with the
+    server-authoritative gate (`mcp_add/router.py`, tracker T3) — this helper
+    owns only the structural guards below.
+
+    - `name` must match `^[A-Za-z0-9_\-]+$` (mirrors §4.1 Mode A + the validate
+      gate). `ValueError` otherwise.
+    - `url` must be a non-empty `https://` URL (PRD §4.1 Mode A "https
+      required"). `ValueError` otherwise.
+    - `api_key`, when given and no explicit `Authorization` header is supplied,
+      becomes `{"Authorization": "Bearer <api_key>"}` (PRD §4.1 Mode A: the API
+      key is "stored as a header"). Explicit `headers` are merged and win.
+    - Re-adding the same `name` overwrites only that one key (idempotent shape).
+    - NO `X-User-Id` header is injected (PRD §4.3 — that is a catalog-isolation
+      concern; a user's own self-hosted server owns its isolation). The entry
+      still lands only in THIS user's settings file, so cross-user leakage is
+      impossible.
+
+    In-place mutation AND returns `settings` (mirrors `normalize_agent_settings`
+    ergonomics).
+    """
+    if not isinstance(name, str) or not MCP_NAME_RE.match(name):
+        raise ValueError(
+            "MCP name may only contain letters, digits, underscores and hyphens."
+        )
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError("Remote MCP requires a non-empty server URL.")
+    if not url.strip().lower().startswith("https://"):
+        raise ValueError("Remote MCP server URL must use https://.")
+    if not isinstance(settings, dict):
+        raise ValueError("settings must be a dict")
+
+    agent = settings.setdefault("agent_settings", {})
+    if not isinstance(agent, dict):
+        raise ValueError("agent_settings must be a dict")
+    mcp_config = agent.setdefault("mcp_config", {})
+    if not isinstance(mcp_config, dict):
+        mcp_config = agent["mcp_config"] = {}
+    servers = _coerce_servers_to_dict(mcp_config)
+
+    merged_headers: dict[str, Any] = {}
+    if api_key is not None and str(api_key).strip():
+        merged_headers["Authorization"] = f"Bearer {str(api_key).strip()}"
+    if isinstance(headers, dict):
+        merged_headers.update(headers)
+
+    servers[name] = {"url": url.strip(), "headers": merged_headers}
+    return settings
