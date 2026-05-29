@@ -333,6 +333,24 @@ class RalphSupervisor:
             raise ProjectNotFoundError(project_id)
         return ws
 
+    def _run_command(
+        self,
+        argv: Sequence[str],
+        cwd: Path,
+        timeout: int,
+        env: Optional[dict[str, str]] = None,
+    ) -> CommandResult:
+        """Invoke the (possibly injected) `command_runner`, passing `env` only
+        when there is one to pass.
+
+        Test fixtures may inject simple 3-arg runners; calling them with a 4th
+        arg would break them. So when `env` is falsy we call the legacy form;
+        only the JWT-carrying openhands-conversation path passes `env=`.
+        """
+        if env:
+            return self._command_runner(argv, cwd, timeout, env=env)
+        return self._command_runner(argv, cwd, timeout)
+
     # -- halt-status logic -------------------------------------------------
 
     def is_terminal(self, status: Optional[str]) -> bool:

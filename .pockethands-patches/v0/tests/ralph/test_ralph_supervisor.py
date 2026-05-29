@@ -547,7 +547,7 @@ def test_start_loop_init_failure_raises(tmp_path):
     runner.script('ralph_init.sh', CommandResult(1, '', 'no checkboxes'))
     sup = RalphSupervisor(root, command_runner=runner)
     with pytest.raises(SupervisorError, match='ralph_init.sh exited 1'):
-        sup.start_loop('p', prd_markdown='no tasks here')
+        sup.start_loop('p', prd_markdown='no tasks here', oh_jwt='jwt-abc')
     # ralph_run.sh must not run after a failed init.
     assert [os.path.basename(c[0]) for c in runner.calls] == ['ralph_init.sh']
 
@@ -560,7 +560,7 @@ def test_start_loop_sanitises_traversal_filename(tmp_path):
     runner.script('ralph_run.sh', CommandResult(0))
     sup = RalphSupervisor(root, command_runner=runner)
 
-    sup.start_loop('p', prd_markdown='- [ ] x',
+    sup.start_loop('p', prd_markdown='- [ ] x', oh_jwt='jwt-abc',
                    prd_filename='../../../etc/evil.md')
     ws = root / 'p' / 'workspace'
     # PRD landed at the leaf basename inside the workspace, not outside it.
