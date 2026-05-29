@@ -35,6 +35,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/server/server_config.dart';
 import 'mcp_block_dialog.dart';
 import 'mcp_classify.dart';
+import 'mcp_request_form_screen.dart';
 import 'mcp_service.dart';
 import 'recommended_flag.dart';
 
@@ -607,7 +608,7 @@ class _McpEditorPageState extends State<_McpEditorPage> {
   /// before persisting: a non-portable stdio command (host path, localhost, a
   /// known local-only launcher) is BLOCKED — instead of popping the entry we
   /// show the §4.2 block dialog (PRD §4.1 Mode B). If the user taps "Request
-  /// this MCP" we surface a placeholder until the request form (T14) lands.
+  /// this MCP" we route to the pre-filled request form (T14, PRD §6.1).
   /// Portable entries pop the [McpServerConfig] to the list as before.
   Future<void> _onSavePressed() async {
     final server = McpServerConfig(
@@ -631,15 +632,9 @@ class _McpEditorPageState extends State<_McpEditorPage> {
       );
       if (!mounted) return;
       if (prefill != null) {
-        // Request form (T14) is not built yet; acknowledge the intent so the
-        // CTA is never a dead tap. Wiring the pre-filled form is a later task.
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Request flow for "${prefill.mcpName}" is coming soon.',
-            ),
-          ),
-        );
+        // T14 (PRD §6.1): open the request form pre-filled from the rejected
+        // entry, handing the prefill across via the route's `extra`.
+        context.push(McpRequestFormScreen.routePath, extra: prefill);
       }
       return;
     }

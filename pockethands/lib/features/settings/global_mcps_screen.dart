@@ -40,6 +40,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/server/server_config.dart';
 import '../onboarding/first_sign_in_banner.dart';
 import 'global_mcps_service.dart';
+import 'mcp/mcp_request_form_screen.dart';
 import 'mcp_optout_confirm_dialog.dart';
 
 // ─── Catalog metadata (PRD §6.2 mockup) ──────────────────────────────
@@ -377,6 +378,9 @@ class GlobalMcpsScreen extends ConsumerWidget {
                   : _onToggle(context, ref, entry, true),
               onUninstall: () => _onToggle(context, ref, entry, false),
             ),
+          // PRD §6.1 (T14): a "Request an MCP" entry point for tools that
+          // aren't in the catalog. Opens the request form cold (no prefill).
+          const _RequestMcpButton(),
           const SizedBox(height: 24),
         ],
       );
@@ -470,6 +474,37 @@ class _Intro extends StatelessWidget {
         'Tap Uninstall to remove.',
         style: theme.textTheme.bodyMedium
             ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+      ),
+    );
+  }
+}
+
+// ─── Request-an-MCP entry point (PRD §6.1 / T14) ─────────────────────
+
+class _RequestMcpButton extends StatelessWidget {
+  const _RequestMcpButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            "Don't see what you need?",
+            style: theme.textTheme.bodyMedium
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            key: const ValueKey('global-mcp-request-cta'),
+            onPressed: () => context.push(McpRequestFormScreen.routePath),
+            icon: const Icon(Icons.add_circle_outline),
+            label: const Text('Request an MCP'),
+          ),
+        ],
       ),
     );
   }

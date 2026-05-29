@@ -46,8 +46,10 @@ import 'features/settings/llm_profiles/model_discovery_service.dart';
 import 'features/settings/llm_profiles/provider_credentials_screen.dart';
 import 'features/settings/llm_profiles/provider_picker_screen.dart';
 import 'features/settings/llm_profiles/provider_select_models_screen.dart';
+import 'features/settings/mcp/mcp_block_dialog.dart';
 import 'features/settings/mcp/mcp_global_screen.dart';
 import 'features/settings/mcp/mcp_paste_import_screen.dart';
+import 'features/settings/mcp/mcp_request_form_screen.dart';
 import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
 import 'features/settings/memory/memory_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
@@ -288,6 +290,20 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: McpPasteImportScreen.routePath,
         name: McpPasteImportScreen.routeName,
         builder: (context, state) => const McpPasteImportScreen(),
+      ),
+      GoRoute(
+        // T14 (PRD §6.1) — "Request a global MCP" form. Reached from the
+        // §4.2 non-portable block dialog's "Request this MCP" CTA (which
+        // passes a `McpRequestPrefill` via `state.extra` so the form opens
+        // pre-filled) and from the "Request an MCP" button on the Recommended
+        // MCPs screen (no extra → an empty form).
+        path: McpRequestFormScreen.routePath,
+        name: McpRequestFormScreen.routeName,
+        builder: (context, state) => McpRequestFormScreen(
+          prefill: state.extra is McpRequestPrefill
+              ? state.extra! as McpRequestPrefill
+              : null,
+        ),
       ),
       GoRoute(
         // T-AP-G5 (PRD §10) — server-managed MCP catalog. Sibling of

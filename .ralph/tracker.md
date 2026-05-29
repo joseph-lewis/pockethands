@@ -27,7 +27,7 @@
 - [x] T11 (§6.2): `POST /api/users/me/mcp_requests` — authenticated submit, rate-limited (≤10/day/user), validates + inserts a `new` row scoped to the caller. Backend test: insert + rate-limit rejection.
 - [x] T12 (§6.2/§8): `GET /api/admin/mcp_requests` — admin-gated (reuse `OH_ADMIN_USER_SAFE_IDS`) list with status filter + redaction of Bearer/api_key/token-looking values in `raw_entry_json`. Backend test: 401 anon, 403 non-admin, 200 admin, secret redacted.
 - [x] T13 (§6.2): `PATCH /api/admin/mcp_requests/{id}` — admin sets `status` + `admin_note` (+ `reviewed_at`). Backend test: admin patch updates row; non-admin 403.
-- [ ] T14 (§6.1): Flutter "Request a global MCP" form reachable from the T6 block dialog (pre-filled) and a button on `global_mcps_screen.dart`. Widget test: form submits required fields.
+- [x] T14 (§6.1): Flutter "Request a global MCP" form reachable from the T6 block dialog (pre-filled) and a button on `global_mcps_screen.dart`. Widget test: form submits required fields.
 
 ### Phase 4 — §5 default-ON + bundled rules
 - [ ] T15 (§5.3): Create one bundled rule per default MCP at `pockethands/mcp-catalog/rules/<name>.md` (sentinel, obsidian, mempalace, playwright, marionette) and add the optional `bundled_rules:` field to each catalog `<name>.yml`. Test: each default MCP's YAML resolves a readable rule file.

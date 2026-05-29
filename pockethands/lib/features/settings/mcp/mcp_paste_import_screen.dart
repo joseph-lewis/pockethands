@@ -23,12 +23,14 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/server/server_config.dart';
 import 'mcp_block_dialog.dart';
 import 'mcp_classify.dart';
 import 'mcp_paste_import_service.dart';
 import 'mcp_paste_parser.dart';
+import 'mcp_request_form_screen.dart';
 
 // ─── Preview model ────────────────────────────────────────────────
 
@@ -298,9 +300,8 @@ class _McpPasteImportScreenState extends ConsumerState<McpPasteImportScreen> {
   }
 
   /// Open the §4.2 block dialog for a blocked entry's "Request this MCP" CTA.
-  /// The request form (T14) is not built yet, so a confirmed prefill surfaces a
-  /// placeholder snackbar — matching the Add-MCP editor's behaviour so the CTA
-  /// is never a dead tap.
+  /// A confirmed prefill routes to the pre-filled request form (T14, PRD §6.1),
+  /// matching the Add-MCP editor's behaviour so the CTA is never a dead tap.
   Future<void> _onRequest(
     BuildContext context,
     McpImportPreviewEntry e,
@@ -312,11 +313,7 @@ class _McpPasteImportScreenState extends ConsumerState<McpPasteImportScreen> {
       classification: e.classification,
     );
     if (!context.mounted || prefill == null) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Request flow for "${prefill.mcpName}" is coming soon.'),
-      ),
-    );
+    context.push(McpRequestFormScreen.routePath, extra: prefill);
   }
 
   Future<void> _onImport(
