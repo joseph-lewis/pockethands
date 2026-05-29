@@ -40,6 +40,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app.dart' show kSignInRoute;
 import '../../../core/auth/auth_controller.dart';
+import '../../../core/widgets/provider_logo.dart';
 import '../../../services/auth/whoami_service.dart';
 import 'gitlab_link_service.dart';
 import 'linked_provider.dart';
@@ -283,7 +284,7 @@ class _ProviderRow extends ConsumerWidget {
         : (linked ? _linkedSubtitle(provider!.linkedAt) : 'Not linked');
 
     return ListTile(
-      leading: _ProviderAvatar(kind: kind, icon: _iconFor(kind)),
+      leading: _ProviderAvatar(kind: kind),
       title: Text(title),
       subtitle: Text(subtitle),
       trailing: _buildTrailing(context, ref, linked),
@@ -449,17 +450,6 @@ class _ProviderRow extends ConsumerWidget {
     }
   }
 
-  static IconData _iconFor(String kind) {
-    switch (kind) {
-      case 'github':
-        return Icons.code;
-      case 'gitlab':
-        return Icons.account_tree_outlined;
-      default:
-        return Icons.help_outline;
-    }
-  }
-
   static String _linkFailureMessage(String reason) {
     switch (reason) {
       case LinkResult.reasonCancelled:
@@ -535,10 +525,7 @@ class _UnknownRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: const _ProviderAvatar(
-        kind: 'unknown',
-        icon: Icons.help_outline,
-      ),
+      leading: const _ProviderAvatar(kind: 'unknown'),
       title: Text(provider.username.isEmpty ? provider.kind : provider.username),
       subtitle: Text('Linked (${provider.kind})'),
     );
@@ -548,25 +535,27 @@ class _UnknownRow extends StatelessWidget {
 // ─── Shared widgets ─────────────────────────────────────────────────
 
 class _ProviderAvatar extends StatelessWidget {
-  const _ProviderAvatar({required this.kind, required this.icon});
+  const _ProviderAvatar({required this.kind});
 
   final String kind;
-  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final bg = switch (kind) {
-      // GitLab brand orange, dialed back so it sits comfortably next
-      // to Material 3 surface colors at both light and dark themes.
-      'gitlab' => const Color(0xFFFC6D26),
-      'github' => scheme.onSurface,
-      _ => scheme.outline,
+    // Background + logo tint per provider (T-3b):
+    //  - GitHub: dark circle with the monochrome Octocat tinted to the
+    //    surface color so it reads on the dark fill in both themes.
+    //  - GitLab: a light circle so the multi-color tanuki shows its own
+    //    brand colors (no tint).
+    //  - unknown: neutral outline circle + a surface-tinted fallback glyph.
+    final (Color bg, Color? logoColor) = switch (kind) {
+      'github' => (scheme.onSurface, scheme.surface),
+      'gitlab' => (Colors.white, null),
+      _ => (scheme.outline, scheme.surface),
     };
     return CircleAvatar(
       backgroundColor: bg,
-      foregroundColor: scheme.surface,
-      child: Icon(icon, size: 20),
+      child: ProviderLogo(kind: kind, size: 20, color: logoColor),
     );
   }
 }
