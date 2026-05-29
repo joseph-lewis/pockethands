@@ -16,6 +16,7 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -159,6 +160,31 @@ void main() {
         adapter.requests.single.uri.queryParameters['status__in'],
         'running,awaiting_user_input',
       );
+    });
+
+    test('delete fires a DELETE to /app-conversations/{id}', () async {
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      final service = AppConversationsService(dio: _fakeDio(adapter));
+      final result = await service.delete(
+        baseUrl: 'https://example.com',
+        id: 'conv-1',
+      );
+      expect(result, isA<AppConversationDeleteOk>());
+      expect(adapter.requests.single.method, 'DELETE');
+      expect(
+        adapter.requests.single.uri.path,
+        '/api/v1/app-conversations/conv-1',
+      );
+    });
+
+    test('delete maps a 403 to Unauthorized', () async {
+      final adapter = _FakeAdapter(statusCode: 403, body: const {});
+      final service = AppConversationsService(dio: _fakeDio(adapter));
+      final result = await service.delete(
+        baseUrl: 'https://example.com',
+        id: 'conv-1',
+      );
+      expect(result, isA<AppConversationDeleteUnauthorized>());
     });
 
     test('omits status__in when the list is empty', () async {
@@ -331,6 +357,69 @@ void main() {
           .where((r) => r.uri.path == '/api/v1/app-conversations/search')
           .length;
       expect(afterCount, greaterThan(initialCount));
+    });
+
+    testWidgets('overflow menu → Delete chat → confirm fires a DELETE',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          {
+            'id': 'conv-1',
+            'title': 'Refactor login',
+            'status': 'running',
+          },
+        ],
+      );
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      // Open the per-row overflow menu.
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete chat'), findsOneWidget);
+
+      // Select "Delete chat" → the confirmation dialog appears.
+      await tester.tap(find.text('Delete chat'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete chat?'), findsOneWidget);
+
+      // Confirm.
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      final deletes = adapter.requests
+          .where((r) =>
+              r.method == 'DELETE' &&
+              r.uri.path == '/api/v1/app-conversations/conv-1')
+          .toList();
+      expect(deletes, isNotEmpty);
+    });
+
+    testWidgets('Delete chat dialog Cancel fires no DELETE', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          {'id': 'conv-1', 'title': 'Refactor login', 'status': 'running'},
+        ],
+      );
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete chat'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      final deletes =
+          adapter.requests.where((r) => r.method == 'DELETE').toList();
+      expect(deletes, isEmpty);
     });
 
     testWidgets('tapping a row navigates to the ChatScreen',

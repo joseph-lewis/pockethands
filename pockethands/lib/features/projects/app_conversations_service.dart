@@ -40,6 +40,27 @@ class AppConversationsError extends AppConversationsResult {
   final String message;
 }
 
+/// Outcome of an [AppConversationsService.delete] call. A separate type
+/// family from the search results so the "Delete chat" UI (Active Runs,
+/// T-2) can react to a 401/403 (session expired) distinctly from a
+/// generic failure without inspecting `DioException`.
+sealed class AppConversationDeleteResult {
+  const AppConversationDeleteResult();
+}
+
+class AppConversationDeleteOk extends AppConversationDeleteResult {
+  const AppConversationDeleteOk();
+}
+
+class AppConversationDeleteUnauthorized extends AppConversationDeleteResult {
+  const AppConversationDeleteUnauthorized();
+}
+
+class AppConversationDeleteError extends AppConversationDeleteResult {
+  const AppConversationDeleteError(this.message);
+  final String message;
+}
+
 class AppConversationsService {
   AppConversationsService({required Dio dio}) : _dio = dio;
 
@@ -136,6 +157,53 @@ class AppConversationsService {
       return AppConversationsError(_humanize(e));
     } catch (e) {
       return AppConversationsError(e.toString());
+    }
+  }
+
+  /// Deletes a single conversation via
+  /// `DELETE /api/v1/app-conversations/{id}`. The endpoint is auth-gated
+  /// and user-scoped server-side (same JWT scoping as [search]), so a
+  /// user can only ever delete their own conversations — there is no
+  /// cross-user delete surface (T-2 isolation verdict).
+  ///
+  /// [id] is the opaque conversation UUID — url-encoded defensively even
+  /// though server ids carry no `/`.
+  Future<AppConversationDeleteResult> delete({
+    required String baseUrl,
+    required String id,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const AppConversationDeleteError('Server URL is not configured.');
+    }
+    final url =
+        '$normalized/api/v1/app-conversations/${Uri.encodeComponent(id)}';
+    try {
+      final response = await _dio.delete<dynamic>(
+        url,
+        cancelToken: cancelToken,
+        options: Options(
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) {
+        return const AppConversationDeleteUnauthorized();
+      }
+      if (code < 200 || code >= 300) {
+        return AppConversationDeleteError('Server replied with HTTP $code.');
+      }
+      return const AppConversationDeleteOk();
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        return const AppConversationDeleteError('Request cancelled.');
+      }
+      return AppConversationDeleteError(_humanize(e));
+    } catch (e) {
+      return AppConversationDeleteError(e.toString());
     }
   }
 

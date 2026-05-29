@@ -153,6 +153,25 @@ class ActiveRunsController extends Notifier<ActiveRunsState> {
   /// call it and `await` the result.
   Future<void> refresh() => _poll();
 
+  /// Deletes the conversation [id] (the user's own — T-2 isolation
+  /// verdict), then re-polls so the list reflects server truth.
+  /// Returns `null` on success, or a human-readable error message the
+  /// caller can surface in a SnackBar.
+  Future<String?> delete(String id) async {
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final service = ref.read(appConversationsServiceProvider);
+    final result = await service.delete(baseUrl: baseUrl, id: id);
+    // Re-poll regardless of outcome so the row disappears on success and
+    // a transient failure still re-syncs the visible list.
+    await _poll();
+    return switch (result) {
+      AppConversationDeleteOk() => null,
+      AppConversationDeleteUnauthorized() =>
+        'Your session expired. Sign in again.',
+      AppConversationDeleteError(:final message) => message,
+    };
+  }
+
   Future<void> _poll() async {
     // Already loading? Flip to `isRefreshing` so the UI keeps the
     // existing rows and shows a thin progress bar instead.
@@ -262,7 +281,7 @@ class _ActiveRunsList extends ConsumerWidget {
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
           subtitle: _ActiveRunSubtitle(conv: conv, now: now),
-          trailing: const Icon(Icons.chevron_right),
+          trailing: _ActiveRunRowMenu(conv: conv),
           onTap: () {
             // ChatScreen ids are opaque uuids — safe as a path
             // parameter (no embedded `/`).
@@ -275,6 +294,72 @@ class _ActiveRunsList extends ConsumerWidget {
       },
       separatorBuilder: (_, _) => const Divider(height: 1),
       itemCount: items.length,
+    );
+  }
+}
+
+/// Overflow menu on each Active Runs row. Offers a user-scoped
+/// "Delete chat" action (T-2) so the user can clean up their own
+/// conversations (e.g. leftover deploy smoke-tests). Deletes are
+/// confirmed via a dialog and routed through the controller, which
+/// re-polls afterward.
+class _ActiveRunRowMenu extends ConsumerWidget {
+  const _ActiveRunRowMenu({required this.conv});
+  final AppConversation conv;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return PopupMenuButton<String>(
+      key: ValueKey('active-run-menu-${conv.id}'),
+      icon: const Icon(Icons.more_vert),
+      tooltip: 'Chat actions',
+      onSelected: (value) {
+        if (value == 'delete') {
+          unawaited(_confirmAndDelete(context, ref));
+        }
+      },
+      itemBuilder: (context) => const [
+        PopupMenuItem<String>(
+          value: 'delete',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.delete_outline),
+            title: Text('Delete chat'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _confirmAndDelete(BuildContext context, WidgetRef ref) async {
+    // Capture the messenger before any await so we never touch
+    // `context` across an async gap (use_build_context_synchronously).
+    final messenger = ScaffoldMessenger.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete chat?'),
+        content: Text(
+          '"${conv.title}" will be permanently removed. '
+          'This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final error =
+        await ref.read(activeRunsControllerProvider.notifier).delete(conv.id);
+    messenger.showSnackBar(
+      SnackBar(content: Text(error ?? 'Chat deleted.')),
     );
   }
 }
