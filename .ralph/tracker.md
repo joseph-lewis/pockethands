@@ -10,7 +10,7 @@
 - [ ] Holding the mic on a real phone records audio and returns real transcribed text (not the stub).
 - [ ] A spoken `handleUserAuthCallback` / `git diff` / `pubspec.yaml` transcribes accurately (context injection working).
 - [x] Dictating with the cursor mid-prompt inserts AT the cursor, caret lands after the insert, keep typing — NOT appended to the end.
-- [ ] **Two users NEVER see each other's dictionary or conversation context (per-user isolation test green — rule 3).**
+- [x] **Two users NEVER see each other's dictionary or conversation context (per-user isolation test green — rule 3).**
 - [ ] `GROQ_API_KEY` is NOT in git; backend is swappable via env with zero code change.
 - [ ] Moving to a new server = same overlay + env vars; transcription works with no extra code (self-deploy verified).
 - [ ] On permission-denied / empty / network failure, the user's typed text is NEVER discarded; a non-blocking SnackBar shows instead.

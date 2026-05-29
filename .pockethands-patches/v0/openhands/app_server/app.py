@@ -153,6 +153,14 @@ app.include_router(knowledge_health_router)
 from openhands.server.host_diagnostics.router import diagnostics_router
 app.include_router(diagnostics_router)
 
+# PocketHands voice-input — server-side Whisper transcription endpoint
+# (voice-input PRD §2.1/§2.2). Mounts POST /api/v1/transcription{,/dictionary}.
+# Backend is env-selected (POCKETHANDS_TRANSCRIPTION_BACKEND, default groq) so the
+# same overlay self-deploys on any host (§9). Per-user dictionary + conversation
+# context are scoped to the JWT sub — never aggregated across users (rule 3).
+from openhands.server.transcription.router import transcription_router
+app.include_router(transcription_router)
+
 # PocketHands Part 2 Phase API — per-user MCP opt-in endpoints (T-AP2-API1..6).
 # `opt_ins_router` mounts the /api/users/me/mcp_opt_ins/{...} toggle / DBMCP /
 # restore surface (PRD §6.3–§6.5); `admin_state_router` mounts the read-only
