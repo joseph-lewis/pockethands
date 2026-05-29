@@ -25,3 +25,13 @@
 - Sentinel: pass (runId wnv861axjxuxkmqh9slduwad, verdict=pass, 0 findings)
 - Files changed: .ralph/tracker.md
 - Notes: Bootstrap iter. Tracker had only the placeholder FIRST_TASK. Decomposed PRD (MCP Add Redesign) into 22 tasks T1–T22 across the 5 build-order phases (§10.1), each mapped to a §10.2 test. Flipped FIRST_TASK to [x]; added new [ ] boxes (sanctioned by FIRST_TASK itself). questions/answered/ holds only stale entries from a prior unrelated PRD run — none consulted. Driver files (loop.lock, queue.json) left uncommitted on purpose.
+
+### iter-002 @ 2026-05-30 02:30
+- Task picked: T1 (§4.2) — implement shared pure `classifyMcpEntry(entry) -> {transport, portable, reason}` (Dart) + unit truth table
+- Result: success
+- Tests: pass (flutter test test/mcp_classify_test.dart --timeout=30s → 15/15; config no-op test cmd exit 0)
+- Lint: pass (flutter analyze on both files → No issues; config no-op lint cmd exit 0)
+- Sentinel: pass (runId y2g1yj8t8ju17pmtqw09q6zy, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp/mcp_classify.dart, pockethands/test/mcp_classify_test.dart
+- Commit: (this iter)
+- Notes: New stand-alone pure module (no Flutter/Riverpod deps) so T2/T4/T7 can reuse it. Remote url=portable; stdio non-portable on host-path//home//C:\\/C:/, localhost/127.0.0.1 in cmd/args/env, denylist launchers (node/python/dart/flutter/marionette_mcp, @playwright/mcp); portable only for allowlist runners (uvx/npx/bunx/pipx); conservative non-portable default. No existing code modified.
