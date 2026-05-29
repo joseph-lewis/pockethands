@@ -233,14 +233,24 @@ void main() {
           isFalse);
     });
 
-    test('maps 401 / 403 to Unauthorized', () async {
-      for (final code in [401, 403]) {
-        final adapter = _FakeAdapter(statusCode: code, body: const {});
-        final service = GitRepositoriesService(dio: _fakeDio(adapter));
-        final r = await service.search(baseUrl: 'https://example.com');
-        expect(r, isA<GitRepositoriesUnauthorized>(),
-            reason: 'status $code should be Unauthorized');
-      }
+    test('maps 401 to Unauthorized (T-6: session expired)', () async {
+      final adapter = _FakeAdapter(statusCode: 401, body: const {});
+      final service = GitRepositoriesService(dio: _fakeDio(adapter));
+      final r = await service.search(baseUrl: 'https://example.com');
+      expect(r, isA<GitRepositoriesUnauthorized>());
+    });
+
+    test(
+        'maps 403 to ProviderNotConnected carrying the provider '
+        '(T-6: reconnect, not session-expired)', () async {
+      final adapter = _FakeAdapter(statusCode: 403, body: const {});
+      final service = GitRepositoriesService(dio: _fakeDio(adapter));
+      final r = await service.search(
+        baseUrl: 'https://example.com',
+        provider: 'github',
+      );
+      expect(r, isA<GitRepositoriesProviderNotConnected>());
+      expect((r as GitRepositoriesProviderNotConnected).provider, 'github');
     });
 
     test('maps non-2xx to an Error result', () async {

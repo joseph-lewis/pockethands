@@ -227,6 +227,35 @@ void main() {
       );
     });
 
+    test('one provider 403 (not connected) → other provider still returned',
+        () async {
+      // T-6: a 403 maps to GitRepositoriesProviderNotConnected for the
+      // single-provider path, but in the fan-out it must behave like the
+      // 401 case — drop that provider's slot, never abort the others.
+      final adapter = _CapturingAdapter((opts) async {
+        final p = opts.uri.queryParameters['provider'];
+        if (p == 'github') {
+          return _json(<String, Object>{'detail': 'provider not connected'},
+              status: 403);
+        }
+        if (p == 'gitlab') {
+          return _json(_repoRows('gitlab', ['group/proj']));
+        }
+        fail('Unexpected provider: $p');
+      });
+      final svc = GitRepositoriesService(dio: _buildDio(adapter));
+
+      final merged = await svc.searchAllLinkedProviders(
+        baseUrl: _baseUrl,
+        providers: const ['github', 'gitlab'],
+        query: '',
+      );
+
+      expect(merged, hasLength(1));
+      expect(merged.single.gitProvider, 'gitlab');
+      expect(adapter.allOptions, hasLength(2));
+    });
+
     test('one provider 5xx error → other provider still returned', () async {
       final adapter = _CapturingAdapter((opts) async {
         final p = opts.uri.queryParameters['provider'];

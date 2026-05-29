@@ -27,6 +27,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
 import '../settings/linked_providers/linked_providers_controller.dart';
+import '../settings/linked_providers/linked_providers_screen.dart';
 import 'git_repositories_service.dart';
 import 'project_detail_screen.dart';
 import 'repository.dart';
@@ -241,6 +242,8 @@ class _ProjectListScreenState extends ConsumerState<ProjectListScreen> {
   Widget _renderResult(BuildContext context, GitRepositoriesResult result) {
     return switch (result) {
       GitRepositoriesUnauthorized() => const _ProjectsUnauthorized(),
+      GitRepositoriesProviderNotConnected(:final provider) =>
+        _ProjectsProviderNotConnected(provider: provider),
       GitRepositoriesError(:final message) =>
         _ProjectsError(message: message),
       GitRepositoriesOk(:final items) when items.isEmpty =>
@@ -492,6 +495,71 @@ class _ProjectsUnauthorized extends StatelessWidget {
             "Your session expired. We'll send you back to sign in.",
             style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             textAlign: TextAlign.center,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Shown on a **403** from the repo-search endpoint (T-6): the user is
+/// signed in (JWT valid) but the server couldn't read this provider's
+/// repositories because the provider OAuth token is missing / not
+/// connected. Non-alarming copy + a "Reconnect" action that takes the
+/// user to Linked Providers to re-run the provider OAuth link — NOT the
+/// misleading "session expired" of [_ProjectsUnauthorized].
+class _ProjectsProviderNotConnected extends StatelessWidget {
+  const _ProjectsProviderNotConnected({required this.provider});
+
+  /// The provider kind the search was scoped to (`github` / `gitlab`),
+  /// or `null` when the request omitted the param.
+  final String? provider;
+
+  /// Human-readable provider name for the copy/button. Falls back to a
+  /// generic phrasing when the kind is unknown/null.
+  String get _label {
+    switch (provider?.toLowerCase()) {
+      case 'github':
+        return 'GitHub';
+      case 'gitlab':
+        return 'GitLab';
+      default:
+        return 'your provider';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        const SizedBox(height: 96),
+        Icon(Icons.link_off, size: 64, color: scheme.onSurfaceVariant),
+        const SizedBox(height: 12),
+        Center(
+          child: Text("Couldn't read your repositories",
+              style: text.titleMedium),
+        ),
+        const SizedBox(height: 4),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Text(
+            "We couldn't read your $_label repositories. "
+            'Reconnect $_label to see your projects.',
+            style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            textAlign: TextAlign.center,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Center(
+          child: FilledButton.tonalIcon(
+            key: const ValueKey('projects-reconnect-provider'),
+            icon: const Icon(Icons.link),
+            label: Text('Reconnect $_label'),
+            onPressed: () =>
+                context.goNamed(LinkedProvidersScreen.routeName),
           ),
         ),
       ],

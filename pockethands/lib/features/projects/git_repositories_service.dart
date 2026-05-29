@@ -29,6 +29,19 @@ class GitRepositoriesUnauthorized extends GitRepositoriesResult {
   const GitRepositoriesUnauthorized();
 }
 
+/// The app JWT is valid (so the user is signed in) but the server
+/// returned **403** — it could not read this provider's repositories
+/// because the user's provider OAuth token is missing / not connected
+/// server-side (T-6, PRD §T-6). This is distinct from
+/// [GitRepositoriesUnauthorized] (401 = expired session): here the fix
+/// is to reconnect the provider, NOT to sign in again. [provider] is the
+/// linked-provider kind the search was scoped to (e.g. `'github'`,
+/// `'gitlab'`), or `null` when the request omitted the param.
+class GitRepositoriesProviderNotConnected extends GitRepositoriesResult {
+  const GitRepositoriesProviderNotConnected(this.provider);
+  final String? provider;
+}
+
 class GitRepositoriesError extends GitRepositoriesResult {
   const GitRepositoriesError(this.message);
   final String message;
@@ -77,8 +90,15 @@ class GitRepositoriesService {
         ),
       );
       final code = response.statusCode ?? 0;
-      if (code == 401 || code == 403) {
+      // Split 401 from 403 (T-6): 401 = the app JWT expired → sign in
+      // again; 403 = JWT fine but the provider OAuth token is missing /
+      // can't read repos → reconnect the provider. Conflating them shows
+      // a misleading "session expired" right after a valid login.
+      if (code == 401) {
         return const GitRepositoriesUnauthorized();
+      }
+      if (code == 403) {
+        return GitRepositoriesProviderNotConnected(provider);
       }
       if (code < 200 || code >= 300) {
         return GitRepositoriesError('Server replied with HTTP $code.');
@@ -130,6 +150,12 @@ class GitRepositoriesService {
         case GitRepositoriesUnauthorized():
           debugPrint(
             'searchAllLinkedProviders: ${providers[i]} unauthorized',
+          );
+        case GitRepositoriesProviderNotConnected():
+          // One provider not being connected never aborts the others
+          // (T-6) — its slot just contributes zero rows, same as a 401.
+          debugPrint(
+            'searchAllLinkedProviders: ${providers[i]} provider not connected',
           );
         case GitRepositoriesError(:final message):
           debugPrint(

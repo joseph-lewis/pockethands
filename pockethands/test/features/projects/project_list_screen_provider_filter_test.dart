@@ -271,6 +271,30 @@ void main() {
     });
 
     testWidgets(
+        'a 403 from the repo search renders the non-alarming Reconnect '
+        'state (T-6), not "session expired"', (tester) async {
+      // Only GitHub linked + "All" filter → single-provider path pins
+      // provider=github; a 403 there means the provider OAuth token is
+      // missing → GitRepositoriesProviderNotConnected('github'). The
+      // screen must show "Reconnect GitHub", NOT the misleading
+      // "Sign-in required" of the 401/expired-session path.
+      final adapter = _ProviderAwareAdapter(statusCode: 403);
+      await tester.pumpWidget(
+        _harness(linked: const [_githubProvider], adapter: adapter),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text("Couldn't read your repositories"), findsOneWidget);
+      expect(find.text('Reconnect GitHub'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('projects-reconnect-provider')),
+        findsOneWidget,
+      );
+      // The misleading session-expired copy must NOT appear on a 403.
+      expect(find.text('Sign-in required'), findsNothing);
+    });
+
+    testWidgets(
         'GitLab chip falls back to "All" once GitLab is unlinked '
         '(no permanently-empty list)',
         (tester) async {
