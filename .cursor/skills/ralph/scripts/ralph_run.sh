@@ -60,6 +60,12 @@ TRACKER=".ralph/tracker.md"
 STOP_FILE=".ralph/STOP"
 LOG_DIR=".ralph/iterations"
 
+# For the openhands-conversation runner: a "VARNAME='<jwt>'" fragment injected
+# into the backgrounded loop's env whitelist so _loop_inner.sh / the OH runner
+# can authenticate. Empty for every other runner kind. Populated in the
+# openhands-conversation preflight branch below (the JWT is never logged).
+OH_JWT_PASSTHROUGH=""
+
 [[ -z "$MAX_ITER" ]] && MAX_ITER="$(json_get "$CONFIG" loop.default_max_iterations)"
 [[ -z "$MODEL" ]] && MODEL="$(json_get "$CONFIG" loop.default_model)"
 MAX_CONSECUTIVE_FAILURES="$(json_get "$CONFIG" loop.max_consecutive_failures)"
@@ -125,6 +131,13 @@ elif [[ "$RUNNER_KIND" == "openhands-conversation" ]]; then
   if [[ -z "${!OH_JWT_ENV:-}" ]]; then
     die "runner=openhands-conversation but JWT env var '$OH_JWT_ENV' is empty. Export it (the user's OpenHands JWT) and re-run."
   fi
+  # Build the env-passthrough fragment for the backgrounded loop (the nohup
+  # whitelist does NOT inherit arbitrary env). Single-quote the value so a JWT
+  # containing shell metacharacters is passed verbatim; escape any embedded
+  # single quote. The JWT is NEVER echoed to the runner log.
+  _oh_jwt_val="${!OH_JWT_ENV}"
+  _oh_jwt_esc="${_oh_jwt_val//\'/\'\\\'\'}"
+  OH_JWT_PASSTHROUGH="$OH_JWT_ENV='$_oh_jwt_esc'"
   # Liveness probe is advisory only — a down server is retried every 60s at
   # iter time via the RALPH_API_OFFLINE path, so don't fail the loop here.
   OH_BASE_URL="$(json_get "$CONFIG" runner.openhands.base_url)"
@@ -244,6 +257,7 @@ else
     STOP_FILE='$STOP_FILE' \
     ATTENDED=0 \
     RALPH_PROMPTS='$RALPH_PROMPTS' \
+    $OH_JWT_PASSTHROUGH \
     bash '$SCRIPT_DIR/_loop_inner.sh'
   " > "$RUNNER_LOG" 2>&1 &
   BG_PID=$!

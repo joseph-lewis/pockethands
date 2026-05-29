@@ -12,6 +12,21 @@
 # - Creates .ralph/ with config.json, prd.md (copied), tracker.md, guardrails.md, journal.md, state.json.
 # - Extracts checkboxes from PRD into tracker.md. If PRD has none, writes a stub for the user to fill.
 # - Creates and switches to branch ralph/<timestamp> (only if --branch not given AND current branch is main/master).
+#
+# Supervisor-compat flags (used by WSL ralph-supervisor systemd service):
+#   --prd <path>            alias for the positional <prd-path>
+#   --branch-suffix <s>     appends `-<s>` to the auto-generated ralph/<timestamp> branch
+#   --model-override <m>    advisory; recorded in config.json.loop.model_override AND, when
+#                           runner-kind is openhands-conversation, written to
+#                           runner.openhands.profile_name (the user's LlmProfile name).
+#   --max-iter <N>          folds into config.json.loop.max_iter (caps the loop)
+#   --runner-kind <kind>    one of: claude-tmux | python | openhands-conversation.
+#                           Rewrites runner.kind in the generated config.json. When
+#                           "openhands-conversation", the runner.openhands sub-block is
+#                           activated (drives the loop through the user's per-user
+#                           OpenHands conversation — any model, the user's MCP set,
+#                           full JWT/sandbox isolation). See
+#                           POCKETHANDS_RALPH_MULTI_MODEL_RUNNER.
 
 set -euo pipefail
 
@@ -26,9 +41,13 @@ TEST_CMD=""
 LINT_CMD=""
 BUILD_CMD=""
 BRANCH=""
+BRANCH_SUFFIX=""
+MODEL_OVERRIDE=""
+MAX_ITER=""
+RUNNER_KIND=""
 
 usage() {
-  sed -n '2,15p' "${BASH_SOURCE[0]}"
+  sed -n '2,30p' "${BASH_SOURCE[0]}"
   exit 1
 }
 
@@ -40,11 +59,27 @@ while [[ $# -gt 0 ]]; do
     --lint-cmd) LINT_CMD="$2"; shift 2 ;;
     --build-cmd) BUILD_CMD="$2"; shift 2 ;;
     --branch) BRANCH="$2"; shift 2 ;;
+    # Supervisor-compat aliases (see header comment) — accepted on both Mac
+    # and WSL so the same script can serve the WSL ralph-supervisor and the
+    # human-driven Mac CLI without divergence.
+    --prd) PRD_PATH="$2"; shift 2 ;;
+    --branch-suffix) BRANCH_SUFFIX="$2"; shift 2 ;;
+    --model-override) MODEL_OVERRIDE="$2"; shift 2 ;;
+    --max-iter) MAX_ITER="$2"; shift 2 ;;
+    --runner-kind) RUNNER_KIND="$2"; shift 2 ;;
     -h|--help) usage ;;
     -*) die "Unknown flag: $1" ;;
     *) if [[ -z "$PRD_PATH" ]]; then PRD_PATH="$1"; shift; else die "Unexpected arg: $1"; fi ;;
   esac
 done
+
+# Validate --runner-kind early (before any filesystem mutation) so a typo fails fast.
+if [[ -n "$RUNNER_KIND" ]]; then
+  case "$RUNNER_KIND" in
+    claude-tmux|python|openhands-conversation) : ;;
+    *) die "Unknown --runner-kind '$RUNNER_KIND' (want: claude-tmux | python | openhands-conversation)" ;;
+  esac
+fi
 
 [[ -n "$PRD_PATH" ]] || die "PRD path is required. See --help."
 [[ -f "$PRD_PATH" ]] || die "PRD not found: $PRD_PATH"
@@ -124,6 +159,13 @@ CURRENT_BRANCH="$(git branch --show-current 2>/dev/null || echo "")"
 if [[ -z "$BRANCH" ]]; then
   # Auto-create a ralph branch.
   BRANCH="ralph/$(date +%Y%m%d-%H%M%S)"
+  # Supervisor-compat: append --branch-suffix if provided (sanitised).
+  if [[ -n "$BRANCH_SUFFIX" ]]; then
+    SAFE_SUFFIX="$(printf '%s' "$BRANCH_SUFFIX" | sed 's|[^A-Za-z0-9._-]|-|g' | sed 's/--*/-/g' | sed 's/^-//;s/-$//')"
+    if [[ -n "$SAFE_SUFFIX" ]]; then
+      BRANCH="${BRANCH}-${SAFE_SUFFIX}"
+    fi
+  fi
 fi
 
 if [[ "$CURRENT_BRANCH" != "$BRANCH" ]]; then
@@ -147,7 +189,63 @@ mkdir -p .ralph/iterations
 cp "$PRD_TEMP" .ralph/prd.md
 
 # --- Extract checkboxes for tracker ---
-TRACKER_TASKS="$(grep -nE '^\s*-\s*\[\s*\]' .ralph/prd.md | sed 's/^[0-9]*://' || true)"
+# IMPORTANT (2026-05-22 fix): markdown checkboxes can span multiple lines, e.g.
+#
+#   - [ ] Phase 1 edge function deployed to dev. Both old and new payload
+#         shapes return 200 OK in smoke tests.
+#
+# A naive `grep '^- \[ \]'` would only capture the first line and silently
+# truncate the continuation, which corrupts the tracker (the loop sees a
+# misleading task description and can't satisfy the acceptance criteria).
+#
+# Python-based extractor: walks the PRD, captures each `- [ ]` block including
+# subsequent indented continuation lines (4+ spaces or tabs) until the next
+# blank line, header, or new list item. Output is one line per checkbox with
+# continuation lines joined by space.
+TRACKER_TASKS="$(python3 - .ralph/prd.md <<'PY'
+import re, sys
+path = sys.argv[1]
+with open(path) as f:
+    lines = f.read().splitlines()
+
+# Match: leading whitespace, "- [ ]" or "- [x]", capture rest.
+CHECKBOX_RE = re.compile(r'^(\s*)-\s*\[\s*\]\s*(.*)$')
+CONT_INDENT_RE = re.compile(r'^(\s+)\S')  # indented continuation line
+TASK_END_RE   = re.compile(r'^\s*-\s*\[|^\s*\#|^\s*$|^[A-Za-z]')
+
+out = []
+i = 0
+while i < len(lines):
+    m = CHECKBOX_RE.match(lines[i])
+    if not m:
+        i += 1
+        continue
+    base_indent = len(m.group(1))
+    parts = [m.group(2).rstrip()]
+    j = i + 1
+    while j < len(lines):
+        ln = lines[j]
+        if not ln.strip():
+            break  # blank line ends the item
+        cm = re.match(r'^(\s+)(\S.*)$', ln)
+        if not cm:
+            break  # not indented = new top-level content
+        cont_indent = len(cm.group(1))
+        # Continuation must be MORE indented than the "- " marker
+        if cont_indent <= base_indent + 1:
+            break
+        # Stop if this line starts a new checkbox or heading
+        if re.match(r'^\s*-\s*\[|^\s*\#', ln):
+            break
+        parts.append(cm.group(2).rstrip())
+        j += 1
+    text = ' '.join(parts).strip()
+    out.append(f"- [ ] {text}")
+    i = j
+
+print('\n'.join(out))
+PY
+)"
 if [[ -z "$TRACKER_TASKS" ]]; then
   TRACKER_TASKS="- [ ] FIRST_TASK: Fill this in. The PRD had no checkboxes — edit .ralph/tracker.md and add real, independently-verifiable tasks before running the loop."
   warn "PRD has no '- [ ]' checkboxes. Wrote a stub tracker. EDIT .ralph/tracker.md BEFORE running."
@@ -190,6 +288,57 @@ total=$((unchecked + checked))
 json_set .ralph/state.json "total_tasks" "$total"
 json_set .ralph/state.json "completed_tasks" "$checked"
 
+# Record the PRD this loop is running. Used by _loop_inner.sh's
+# end-of-loop hook to mark the matching queue.json entry as
+# `completed` BEFORE archive_and_advance.sh inspects the queue.
+# This fixes the 2026-05-25 bug where archive_and_advance kept
+# re-popping a just-completed PRD because nothing marked it done
+# in queue.json. See AGENTS.md hard rule #5 lineage / the
+# POCKETHANDS_FCM_SERVER_PLAN re-pop incident.
+PRD_ABS_ESC="$(printf '%s' "$PRD_ABS" | sed 's/"/\\"/g')"
+json_set .ralph/state.json "running_prd_path" "\"$PRD_ABS_ESC\""
+
+# Supervisor-compat: fold --max-iter / --model-override / --runner-kind into config.json.
+# Used by the WSL ralph-supervisor's start_loop; ignored if not supplied.
+#
+# --runner-kind rewrites runner.kind. When openhands-conversation, --model-override
+# (the user's LlmProfile name) is ALSO written to runner.openhands.profile_name so the
+# per-iter runner targets the right model. The template already carries the
+# runner.openhands sub-block defaults (base_url / jwt_env / timeouts); we only need to
+# flip the kind and (optionally) stamp the profile name here.
+if [[ -n "$MAX_ITER" || -n "$MODEL_OVERRIDE" || -n "$RUNNER_KIND" ]]; then
+  python3 - .ralph/config.json "$MAX_ITER" "$MODEL_OVERRIDE" "$RUNNER_KIND" <<'PYEOF'
+import json, sys
+cfg_path, max_iter_s, model_override, runner_kind = sys.argv[1:]
+with open(cfg_path) as f:
+    cfg = json.load(f)
+
+loop_cfg = cfg.setdefault('loop', {})
+if max_iter_s:
+    try:
+        loop_cfg['max_iter'] = int(max_iter_s)
+    except ValueError:
+        # silently skip a malformed value rather than fail init
+        pass
+if model_override:
+    loop_cfg['model_override'] = model_override
+
+if runner_kind:
+    runner_cfg = cfg.setdefault('runner', {})
+    runner_cfg['kind'] = runner_kind
+    if runner_kind == 'openhands-conversation':
+        oh = runner_cfg.setdefault('openhands', {})
+        # The user's LlmProfile name (passed as --model-override). Empty/blank ⇒
+        # leave whatever the template defaulted, and the server falls back to the
+        # user's active profile (handled server-side).
+        if model_override and model_override.strip():
+            oh['profile_name'] = model_override.strip()
+
+with open(cfg_path, 'w') as f:
+    json.dump(cfg, f, indent=2)
+PYEOF
+fi
+
 # --- gitignore additions ---
 GIT_IGNORE_ENTRIES=(
   ".ralph/iterations/"
@@ -213,6 +362,7 @@ say "  Stack:      $STACK"
 say "  Branch:     $BRANCH"
 say "  Tests:      $TEST_CMD"
 say "  Lint:       $LINT_CMD"
+[[ -n "$RUNNER_KIND" ]] && say "  Runner:     $RUNNER_KIND"
 say "  Tasks:      $unchecked unchecked / $total total"
 say ""
 say "Next: review .ralph/tracker.md, then run:"
