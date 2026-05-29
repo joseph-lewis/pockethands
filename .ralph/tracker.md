@@ -7,13 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [x] Holding the mic on a real phone records audio and returns real transcribed text (not the stub).
-- [x] A spoken `handleUserAuthCallback` / `git diff` / `pubspec.yaml` transcribes accurately (context injection working).
-- [x] Dictating with the cursor mid-prompt inserts AT the cursor, caret lands after the insert, keep typing — NOT appended to the end.
-- [x] **Two users NEVER see each other's dictionary or conversation context (per-user isolation test green — rule 3).**
-- [x] `GROQ_API_KEY` is NOT in git; backend is swappable via env with zero code change.
-- [x] Moving to a new server = same overlay + env vars; transcription works with no extra code (self-deploy verified).
-- [x] On permission-denied / empty / network failure, the user's typed text is NEVER discarded; a non-blocking SnackBar shows instead.
+- [ ] FIRST_TASK: Fill this in. The PRD had no checkboxes — edit .ralph/tracker.md and add real, independently-verifiable tasks before running the loop.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
