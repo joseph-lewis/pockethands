@@ -172,3 +172,13 @@
 - Sentinel: pass (runId t7ow5r8398uqsv54udujhccf, verdict=pass, 0 findings)
 - Files changed: catalog_schema.py, {sentinel,obsidian,mempalace,playwright,marionette}.yml, rules/{5}.md, test_bundled_rules.py
 - Notes: Added optional `bundled_rules: list[str]|None` to CatalogEntrySchema (extra='forbid' meant YAMLs needed the field declared) with traversal/under-rules/.md validation reusing _reject_traversal. Created 5 microagent rules modelled on .openhands/microagents format. dbmcp left WITHOUT a rule (default-OFF §5.1.1). No consumer code yet — attach/detach lifecycle is T16/T17.
+
+### iter-017 @ 2026-05-30 04:05
+- Task picked: T16 (§5.2) — server-side default MCP opt-in seeding on first settings-file creation via OH_DEFAULT_MCP_OPT_INS, routed through _do_opt_in
+- Result: success
+- Tests: pass (venv fastapi/pyyaml: tests/mcp_opt_ins/test_default_seed.py + test_opt_ins_router.py → 14 passed; config no-op test cmd exit 0)
+- Lint: skipped (no lint cmd configured — config.json no-op, exit 0)
+- Sentinel: pass (runId yifabxp63p2fhambo95q353z, verdict=pass, 0 findings)
+- Files changed: .pockethands-patches/v0/openhands/server/mcp_opt_ins/default_seed.py, .pockethands-patches/v0/tests/mcp_opt_ins/test_default_seed.py
+- Commit: (this iter)
+- Notes: New module seed_default_opt_ins(user_safe_id) iterates default_opt_in_names() (env OH_DEFAULT_MCP_OPT_INS; unset→built-in five, blank→disabled, NAME_RE-validated, dedup) and calls existing idempotent _do_opt_in per name (loads catalog entry; missing entry or raise → skipped/errored, best-effort so seeding never breaks sign-in). dbmcp excluded by absence from the list (§5.1.1). Re-sign-in is a no-op via _do_opt_in idempotency → no duplicate opt-in/history/jobs. Scope kept narrow: did NOT wire into Part 1 first-sign-in creation (Part 1 is outside the v0 overlay); the function is the documented post-creation hook. fastapi/yaml absent from base python → ran via /tmp venv.
