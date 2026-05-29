@@ -20,6 +20,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/widgets/provider_logo.dart';
 import '../../../services/web_client_config_service.dart';
 import '../onboarding_controller.dart';
 
@@ -56,6 +57,7 @@ class GitHubSignInStep extends ConsumerWidget {
           if (config.hasGitHub) ...[
             _SignInButton(
               provider: 'GitHub',
+              kind: 'github',
               status: state.signInStatus,
               onPressed: state.signInStatus == SignInStatus.signingIn
                   ? null
@@ -66,10 +68,15 @@ class GitHubSignInStep extends ConsumerWidget {
           if (config.hasGitLab) ...[
             _SignInButton(
               provider: 'GitLab',
-              // T-LE-F2 wires this to controller.signInWithGitLab(); until
-              // that handler lands the button renders disabled.
-              status: SignInStatus.idle,
-              onPressed: null,
+              kind: 'gitlab',
+              // T-5 wires the GitLab button live to
+              // [OnboardingController.signInWithGitLab] (the handler was
+              // already implemented mirroring the GitHub flow). Disabled
+              // only while a sign-in is in flight, matching GitHub.
+              status: state.signInStatus,
+              onPressed: state.signInStatus == SignInStatus.signingIn
+                  ? null
+                  : controller.signInWithGitLab,
             ),
             const SizedBox(height: 16),
           ],
@@ -101,12 +108,16 @@ class GitHubSignInStep extends ConsumerWidget {
 class _SignInButton extends StatelessWidget {
   const _SignInButton({
     required this.provider,
+    required this.kind,
     required this.status,
     required this.onPressed,
   });
 
   /// Display name of the OAuth provider, e.g. `'GitHub'` or `'GitLab'`.
   final String provider;
+
+  /// Canonical provider key (`'github'`/`'gitlab'`) driving [ProviderLogo].
+  final String kind;
   final SignInStatus status;
   final VoidCallback? onPressed;
 
@@ -120,13 +131,22 @@ class _SignInButton extends StatelessWidget {
       SignInStatus.notAllowed => 'Try a different account',
       SignInStatus.error => 'Retry sign-in',
     };
+    // GitHub's mark is monochrome, so tint it to the button's foreground;
+    // GitLab's tanuki carries its own brand colors, so leave it untinted
+    // (mirrors the ProviderLogo convention used on Linked Providers, T-3b).
     final icon = status == SignInStatus.signingIn
         ? const SizedBox(
             width: 18,
             height: 18,
             child: CircularProgressIndicator(strokeWidth: 2),
           )
-        : const Icon(Icons.code);
+        : ProviderLogo(
+            kind: kind,
+            size: 18,
+            color: kind == 'gitlab'
+                ? null
+                : Theme.of(context).colorScheme.onPrimary,
+          );
     return FilledButton.icon(
       onPressed: onPressed,
       icon: icon,

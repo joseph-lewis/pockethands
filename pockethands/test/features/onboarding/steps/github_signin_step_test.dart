@@ -55,6 +55,20 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('GitLab button is live (enabled), not the old disabled stub '
+        '(T-5)', (tester) async {
+      await tester.pumpWidget(_host());
+      await tester.pumpAndSettle();
+
+      final gitlabButton = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Sign in with GitLab'),
+      );
+      expect(gitlabButton.onPressed, isNotNull,
+          reason: 'GitLab sign-in is now wired to signInWithGitLab');
+
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('shows the AC-F3 sign-in subtitle copy', (tester) async {
       await tester.pumpWidget(_host());
       await tester.pumpAndSettle();
