@@ -1,16 +1,16 @@
 {
   "project_name": "OpenHandApp",
   "project_root": "/Users/bigsms/src/Projects/OpenHandApp",
-  "stack": "flutter",
+  "stack": "generic",
   "prd_path": ".ralph/prd.md",
   "tracker_path": ".ralph/tracker.md",
   "guardrails_path": ".ralph/guardrails.md",
   "journal_path": ".ralph/journal.md",
   "state_path": ".ralph/state.json",
-  "branch": "ralph/20260529-213942",
+  "branch": "ralph/20260530-012506",
   "commands": {
-    "test": "cd pockethands && flutter test",
-    "lint": "cd pockethands && flutter analyze",
+    "test": "echo 'no test cmd configured' && true",
+    "lint": "echo 'no lint cmd configured' && true",
     "build": ":"
   },
   "sentinel": {
@@ -20,8 +20,8 @@
   },
   "runner": {
     "kind": "claude-tmux",
-    "_kind_options": ["claude-tmux", "python"],
-    "_kind_comment": "claude-tmux = interactive Claude Code driven via tmux send-keys (full MCP access, uses Claude Max sub, no API credit billing). python = legacy Python runner against an OpenAI-compatible endpoint (no MCPs, no skills).",
+    "_kind_options": ["claude-tmux", "python", "openhands-conversation"],
+    "_kind_comment": "claude-tmux = interactive Claude Code driven via tmux send-keys (full MCP access, uses Claude Max sub, no API credit billing). python = legacy Python runner against an OpenAI-compatible endpoint (no MCPs, no skills). openhands-conversation = drives each iter as a user-turn into a per-user server-managed OpenHands conversation over curl+jq+JWT, using the user's active LlmProfile (any model OpenHands supports) inside their JWT-isolated sandbox with their per-user MCP set; no claude binary, no tmux, no Anthropic credentials. See runner.openhands below.",
     "mcps": {
       "required": ["sentinel"],
       "optional": ["obsidian", "mempalace"],
@@ -43,7 +43,20 @@
       "9router-local":    { "endpoint": "https://localhost:20128/v1",            "model": "cc/claude-opus-4-8", "note": "Mac-local 9router, only works while Mac is awake" },
       "9router-tunnel":   { "endpoint": "https://ai.jeltechsolutions.com/v1",    "model": "cc/claude-opus-4-8", "note": "9router via Cloudflare tunnel; requires tunnel-specific API key" }
     },
-    "_endpoint_comment": "endpoint/model/api_key_env/_presets are only used when kind=python. The claude-tmux runner uses the claude CLI which auths via your Claude Max subscription automatically."
+    "_endpoint_comment": "endpoint/model/api_key_env/_presets are only used when kind=python. The claude-tmux runner uses the claude CLI which auths via your Claude Max subscription automatically.",
+    "_openhands_comment": "The block below is ONLY read when kind=openhands-conversation. Leave it as-is for claude-tmux/python loops. jwt_env names the env var holding the user's OpenHands JWT (default RALPH_OH_JWT). base_url is the OpenHands server root (used for the advisory /api/health probe + REST calls). profile_name selects the user's LlmProfile (any model OpenHands supports); empty = the user's default profile (e.g. 'Default Ralph Wiggums Loop Model'). conversation_id is persisted by the runner after the first iter so subsequent iters + the oracle reuse the SAME conversation. selected_repository/selected_branch scope the sandbox's git context. poll_interval_sec is how often the runner polls the conversation for new events. system_message_suffix is appended to the per-iter system message.",
+    "openhands": {
+      "jwt_env": "RALPH_OH_JWT",
+      "base_url": "https://oh.jeltechsolutions.com",
+      "profile_name": "",
+      "selected_repository": "",
+      "selected_branch": "",
+      "conversation_id": "",
+      "poll_interval_sec": 3,
+      "idle_timeout_sec": 300,
+      "total_timeout_sec": 1800,
+      "system_message_suffix": ""
+    }
   },
   "loop": {
     "default_model": "cc/claude-opus-4-8",
@@ -69,6 +82,6 @@
     "claude_total_timeout_sec": 600,
     "_comment": "Only used when runner.kind=claude-tmux. Oracle is single-shot Q&A so it's timeboxed shorter than main iterations."
   },
-  "created_at": "2026-05-29T11:39:42Z",
+  "created_at": "2026-05-29T15:25:07Z",
   "version": 1
 }
