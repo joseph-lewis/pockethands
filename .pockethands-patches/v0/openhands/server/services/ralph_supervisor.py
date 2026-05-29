@@ -581,14 +581,38 @@ class RalphSupervisor:
         max_iter: Optional[int] = None,
         hang_overrides: Optional[dict[str, int]] = None,
         init_args: Optional[Sequence[str]] = None,
+        runner_kind: Optional[str] = None,
+        oh_jwt: Optional[str] = None,
     ) -> dict:
         """Initialise and spawn a new Ralph loop for `project_id`.
 
         Steps: refuse if a loop is already live → write the PRD → run
         `ralph_init.sh` → fold any `hang_*` overrides into `.ralph/config.json`
         → spawn a detached `ralph_run.sh --unlimited`.
+
+        `runner_kind` (POCKETHANDS_RALPH_MULTI_MODEL_RUNNER) selects the
+        per-iter agent. Server/phone-launched loops DEFAULT to
+        ``openhands-conversation`` — each iter is a user-turn into the user's
+        own per-user OpenHands conversation, so the loop uses the user's model
+        (their ``LlmProfile`` / "Default Ralph Wiggums Loop Model") and their
+        per-user MCP set, fully JWT + docker-sandbox isolated. The caller passes
+        ``runner_kind=None`` to accept that default, or an explicit kind to
+        override (e.g. the operator's own ``claude-tmux`` dev loops).
+
+        `oh_jwt` is the user's OpenHands JWT (v1 reuses the inbound 30-day
+        token). It is injected into the spawned loop's environment as
+        ``RALPH_OH_JWT`` so the openhands-conversation runner can authenticate.
+        It is NEVER written to disk and NEVER logged. Required when the
+        effective runner kind is ``openhands-conversation``.
         """
         workspace = self._require_workspace(project_id)
+
+        effective_kind = runner_kind or 'openhands-conversation'
+        if effective_kind == 'openhands-conversation' and not oh_jwt:
+            raise SupervisorError(
+                'runner_kind=openhands-conversation requires a user JWT '
+                '(oh_jwt) to authenticate to OpenHands; none was supplied'
+            )
 
         existing = _read_json(workspace / '.ralph' / 'state.json') or {}
         existing_status = existing.get('status')
@@ -602,9 +626,15 @@ class RalphSupervisor:
         prd_path.write_text(prd_markdown, encoding='utf-8')
 
         init_argv = self._build_init_argv(
-            workspace, prd_path, branch_suffix, model_override, max_iter, init_args
+            workspace,
+            prd_path,
+            branch_suffix,
+            model_override,
+            max_iter,
+            init_args,
+            effective_kind,
         )
-        init_result = self._command_runner(init_argv, workspace, _INIT_TIMEOUT_SEC)
+        init_result = self._run_command(init_argv, workspace, _INIT_TIMEOUT_SEC)
         if init_result.returncode != 0:
             raise SupervisorError(
                 f'ralph_init.sh exited {init_result.returncode}: '
@@ -616,9 +646,17 @@ class RalphSupervisor:
                 workspace / '.ralph' / 'config.json', hang_overrides
             )
 
+        # The JWT travels to the spawned loop via the environment only — never a
+        # file, never a log line. ralph_run.sh reads runner.openhands.jwt_env
+        # (default RALPH_OH_JWT) and folds it into the backgrounded loop's
+        # env whitelist for the openhands-conversation runner.
+        run_env: Optional[dict[str, str]] = None
+        if effective_kind == 'openhands-conversation' and oh_jwt:
+            run_env = {'RALPH_OH_JWT': oh_jwt}
+
         run_argv = self._build_run_argv(workspace)
-        run_result = self._command_runner(
-            run_argv, workspace, _RUN_SPAWN_TIMEOUT_SEC
+        run_result = self._run_command(
+            run_argv, workspace, _RUN_SPAWN_TIMEOUT_SEC, env=run_env
         )
         if run_result.returncode != 0:
             raise SupervisorError(
@@ -637,6 +675,7 @@ class RalphSupervisor:
         model_override: Optional[str],
         max_iter: Optional[int],
         init_args: Optional[Sequence[str]],
+        runner_kind: Optional[str] = None,
     ) -> list[str]:
         argv = [
             str(self.scripts_dir / 'ralph_init.sh'),
@@ -651,6 +690,8 @@ class RalphSupervisor:
             argv += ['--model-override', model_override]
         if max_iter is not None:
             argv += ['--max-iter', str(int(max_iter))]
+        if runner_kind:
+            argv += ['--runner-kind', runner_kind]
         if init_args:
             argv += list(init_args)
         return argv
@@ -746,6 +787,8 @@ class RalphSupervisor:
                         max_iter=request.get('max_iter'),
                         hang_overrides=request.get('hang_overrides'),
                         init_args=request.get('init_args'),
+                        runner_kind=request.get('runner_kind'),
+                        oh_jwt=request.get('oh_jwt'),
                     )
                 )
             if op == 'stop':

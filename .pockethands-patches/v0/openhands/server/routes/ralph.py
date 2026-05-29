@@ -128,6 +128,49 @@ async def _require_permission(request: Request, permission: str) -> str:
     return user_id
 
 
+def _inbound_bearer_jwt(request: Request) -> Optional[str]:
+    """Extract the raw bearer JWT from the inbound `Authorization` header.
+
+    POCKETHANDS_RALPH_MULTI_MODEL_RUNNER §7.3 / Q2: v1 reuses the user's inbound
+    30-day JWT as the openhands-conversation runner's credential (`RALPH_OH_JWT`)
+    rather than minting a scoped token. The token is passed straight through to
+    the supervisor's `start_loop(oh_jwt=...)` and from there into the spawned
+    loop's environment — never persisted, never logged.
+    """
+    auth = request.headers.get('authorization') or request.headers.get(
+        'Authorization'
+    )
+    if not auth:
+        return None
+    parts = auth.split(None, 1)
+    if len(parts) == 2 and parts[0].lower() == 'bearer' and parts[1].strip():
+        return parts[1].strip()
+    return None
+
+
+def _default_ralph_runner_profile(user_id: str) -> Optional[str]:
+    """Read the user's "Default Ralph Wiggums Loop Model" (their LlmProfile name).
+
+    Delegates to the per-user settings accessor
+    (`openhands.app_server.ralph_runner_profile`). Returns `None` (→ the runner
+    falls back to the user's active profile) on any read error, so a missing or
+    corrupt settings file never blocks loop start.
+    """
+    try:
+        from openhands.app_server.ralph_runner_profile import (
+            read_user_default_profile,
+        )
+
+        return read_user_default_profile(user_id)
+    except Exception as exc:  # pragma: no cover - defensive; never block start
+        logger.warning(
+            'could not read default_ralph_runner_profile for %s: %s',
+            user_id,
+            exc,
+        )
+        return None
+
+
 # --------------------------------------------------------------------------
 # Request models
 # --------------------------------------------------------------------------
@@ -142,6 +185,10 @@ class StartRequest(BaseModel):
     max_iter: Optional[int] = None
     init_args: Optional[list[str]] = None
     hang_overrides: Optional[dict[str, int]] = None
+    # POCKETHANDS_RALPH_MULTI_MODEL_RUNNER: per-iter agent kind. None ⇒ the
+    # server default (openhands-conversation). Explicit values: claude-tmux |
+    # python | openhands-conversation.
+    runner_kind: Optional[str] = None
 
 
 class StopRequest(BaseModel):
@@ -308,10 +355,36 @@ async def ralph_start(
     body: StartRequest,
     supervisor: RalphSupervisor = Depends(get_supervisor),
 ) -> dict:
-    """Initialise + spawn a Ralph loop for `project_id` (PRD §5.2 `/start`)."""
-    await _require_permission(request, 'ralph:start')
+    """Initialise + spawn a Ralph loop for `project_id` (PRD §5.2 `/start`).
+
+    Defaults the loop to the ``openhands-conversation`` runner: each iter runs
+    as a user-turn into the caller's own per-user OpenHands conversation, so the
+    loop uses the caller's model (their "Default Ralph Wiggums Loop Model" /
+    active ``LlmProfile``) and the caller's per-user MCP set, fully isolated in
+    the caller's JWT-scoped docker sandbox (POCKETHANDS_RALPH_MULTI_MODEL_RUNNER).
+    A caller MAY override the kind via ``body.runner_kind``.
+    """
+    user_id = await _require_permission(request, 'ralph:start')
     prd = _decode_prd(body.prd_markdown)
     _require_checkboxes(prd)
+
+    # Resolve the effective runner kind (default openhands-conversation) and, for
+    # that kind, the model (caller's explicit override → their "Default Ralph
+    # Wiggums Loop Model" → None=active profile) plus the inbound JWT credential.
+    effective_kind = body.runner_kind or 'openhands-conversation'
+    effective_model = body.model_override
+    oh_jwt: Optional[str] = None
+    if effective_kind == 'openhands-conversation':
+        if not effective_model:
+            effective_model = _default_ralph_runner_profile(user_id)
+        oh_jwt = _inbound_bearer_jwt(request)
+        if not oh_jwt:
+            raise HTTPException(
+                401,
+                'Could not read your OpenHands token from the request; '
+                'cannot start an openhands-conversation Ralph loop',
+            )
+
     try:
         return await asyncio.to_thread(
             supervisor.start_loop,
@@ -319,10 +392,12 @@ async def ralph_start(
             prd_markdown=prd,
             prd_filename=body.prd_filename or 'ralph-prd.md',
             branch_suffix=body.branch_suffix,
-            model_override=body.model_override,
+            model_override=effective_model,
             max_iter=body.max_iter,
             hang_overrides=body.hang_overrides,
             init_args=body.init_args,
+            runner_kind=effective_kind,
+            oh_jwt=oh_jwt,
         )
     except ProjectNotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc

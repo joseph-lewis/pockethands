@@ -23,6 +23,7 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
+from typing import Optional
 
 import pytest
 
@@ -60,10 +61,17 @@ def _write_json(path: Path, data: dict) -> None:
 
 
 class FakeRunner:
-    """Records `command_runner` calls and replays scripted results."""
+    """Records `command_runner` calls and replays scripted results.
+
+    Accepts the optional `env=` kwarg the supervisor passes for the
+    openhands-conversation runner's JWT (`RALPH_OH_JWT`); the most recent env
+    per script is recorded in `self.envs` so tests can assert the JWT was
+    injected into the spawned loop (and NOT into the init step).
+    """
 
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
+        self.envs: list[Optional[dict]] = []  # parallel to self.calls
         self._results: dict[str, CommandResult] = {}
         self._side_effects: dict[str, callable] = {}
 
@@ -72,9 +80,10 @@ class FakeRunner:
         if side_effect is not None:
             self._side_effects[name] = side_effect
 
-    def __call__(self, argv, cwd, timeout) -> CommandResult:
+    def __call__(self, argv, cwd, timeout, env=None) -> CommandResult:
         argv = list(argv)
         self.calls.append(argv)
+        self.envs.append(env)
         name = os.path.basename(argv[0])
         if name in self._side_effects:
             self._side_effects[name](argv, Path(cwd))
@@ -446,14 +455,22 @@ def test_start_loop_runs_init_then_run_and_returns_status(tmp_path):
     sup = RalphSupervisor(root, command_runner=runner)
 
     status = sup.start_loop('p', prd_markdown='# PRD\n- [ ] task one\n',
-                            branch_suffix='auth')
+                            branch_suffix='auth', oh_jwt='jwt-abc')
 
     scripts_run = [os.path.basename(c[0]) for c in runner.calls]
     assert scripts_run == ['ralph_init.sh', 'ralph_run.sh']
     init_argv = runner.calls[0]
     assert '--branch-suffix' in init_argv and 'auth' in init_argv
     assert '--prd' in init_argv
+    # The server defaults loops to the openhands-conversation runner.
+    assert '--runner-kind' in init_argv
+    assert init_argv[init_argv.index('--runner-kind') + 1] == 'openhands-conversation'
     assert '--unlimited' in runner.calls[1]
+    # The JWT is injected into the spawned loop's env (RALPH_OH_JWT), NOT into
+    # the init step, and never appears in any argv.
+    assert runner.envs[0] is None  # ralph_init.sh got no env
+    assert runner.envs[1] == {'RALPH_OH_JWT': 'jwt-abc'}  # ralph_run.sh did
+    assert all('jwt-abc' not in ' '.join(c) for c in runner.calls)
     assert status['status'] == 'running'
     # PRD was written into the workspace.
     assert (root / 'p' / 'workspace' / 'ralph-prd.md').read_text().startswith('# PRD')
@@ -467,7 +484,7 @@ def test_start_loop_applies_hang_overrides_to_config(tmp_path):
     runner.script('ralph_run.sh', CommandResult(0))
     sup = RalphSupervisor(root, command_runner=runner)
 
-    sup.start_loop('p', prd_markdown='- [ ] x',
+    sup.start_loop('p', prd_markdown='- [ ] x', oh_jwt='jwt-abc',
                    hang_overrides={'hang_max_extensions': 5,
                                    'hang_max_total_seconds': 7200})
 
@@ -488,7 +505,7 @@ def test_start_loop_rejects_unknown_hang_override(tmp_path):
     sup = RalphSupervisor(root, command_runner=runner)
 
     with pytest.raises(ValueError, match='unknown hang override'):
-        sup.start_loop('p', prd_markdown='- [ ] x',
+        sup.start_loop('p', prd_markdown='- [ ] x', oh_jwt='jwt-abc',
                        hang_overrides={'hang_max_typo': 1})
 
 
@@ -503,7 +520,7 @@ def test_start_loop_conflict_when_live_loop_exists(tmp_path):
     sup = RalphSupervisor(root, command_runner=runner)
 
     with pytest.raises(LoopConflictError) as excinfo:
-        sup.start_loop('p', prd_markdown='- [ ] x')
+        sup.start_loop('p', prd_markdown='- [ ] x', oh_jwt='jwt-abc')
     assert excinfo.value.loop_id == 'p-existing'
     # No scripts were run.
     assert runner.calls == []
@@ -519,7 +536,7 @@ def test_start_loop_allows_restart_after_terminal_status(tmp_path):
     runner.script('ralph_run.sh', CommandResult(0))
     sup = RalphSupervisor(root, command_runner=runner)
 
-    status = sup.start_loop('p', prd_markdown='- [ ] x')
+    status = sup.start_loop('p', prd_markdown='- [ ] x', oh_jwt='jwt-abc')
     assert status['status'] == 'running'
 
 
