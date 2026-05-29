@@ -399,3 +399,12 @@ through iter-038/, plus the synthesized question in
 - Files changed: docs/follow_ups.md, .ralph/tracker.md
 - Commit: (this iter)
 - Notes: Docs-only. Appended verbatim PRD §10 T-DV-P8C template block (6 checklist items) under dated header "### 2026-05-28 — WSL deploy v22 follow-ups (post-deploy)". No prior v22 block existed (no dup). Rotation lines reference var NAMES only — no secret values. Only T-DV-P9 (DoD wrap doc) remains unchecked.
+
+### iter-047 @ 2026-05-29 15:31 UTC
+- Task picked: T-DV-P9 — Write `docs/POCKETHANDS_WSL_DEPLOY_2026-05-28_DONE.md` per PRD §11 template, referencing actual commit SHAs from each phase. (Phase 9 — FINAL task)
+- Result: success (file created; AC-10 met; this is the last unchecked box)
+- Tests: pass (configured gate no-op echo, exit 0)
+- Lint: pass (configured gate no-op echo, exit 0)
+- Sentinel: PASS (runId peoj2vyuugnru9nngehjt3bv, verdict=pass, 0 findings, quick mode)
+- Files changed: docs/POCKETHANDS_WSL_DEPLOY_2026-05-28_DONE.md (new), .ralph/tracker.md, .ralph/journal.md
+- Notes: DOC-ONLY (no code, no deploy mutation). Built the task->commit map by reading `git log --grep=T-DV-P` and verified every SHA exists. Followed the PRD §11 template but enriched it into a full DoD doc (per-phase commit map + §12 AC-1..AC-12 verification table, matching the POCKETHANDS_NAV_OVERHAUL_DONE.md house style which the PRD §11 references). Reconciled the optimistic template against deploy reality from .ralph/guardrails.md: live image is :v24 not :v22 (two oracle-authorized forward-fixes — GitLab link routers badf1ac→v23, reconciler-under-lifespan d413590→v24); core container is `oh-sentinel-core` not `oh-mcp-sentinel-core`; several PRD-assumed config keys/log strings never existed (verified intent via container env); GitLab is a link provider not login initiator; T-DV-P7D resolved via human-answer A-20260529T0500Z + reconciler-reaping fix 962bacb. T-DV-P5B is the unused rollback path (forward-fixed instead). ALL 30 T-DV-P* boxes now checked — next iter should find zero unchecked → RALPH_ALL_DONE.
