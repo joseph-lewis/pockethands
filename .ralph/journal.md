@@ -75,3 +75,13 @@
 - Files changed: .pockethands-patches/v0/openhands/app_server/agent_settings_part2.py, .pockethands-patches/v0/tests/settings/test_agent_settings_part2.py
 - Commit: (this iter)
 - Notes: Added pure helper add_remote_mcp_server(settings,name,url,*,api_key,headers) + _coerce_servers_to_dict in agent_settings_part2.py — the persistence-shape primitive for the validated add path; persistence itself stays the existing whole-list re-POST (POST /api/v1/settings), no schema migration (§4.4 "servers already supports url"). Targets the name-keyed MAP shape (§4.3 + production mcp_opt_ins/router.py both use {name:{url,headers}}; test wording "keeps sibling KEYS intact" confirms map). Decisions (not raised as Q — reversible, PRD-explicit): (1) https-required + name regex guards owned here, portability validation stays with T3 gate; (2) api_key→Authorization Bearer header unless explicit Authorization given (explicit wins); (3) NO X-User-Id injected per §4.3 (user's own server owns isolation); (4) legacy list-shaped servers folded to map preserving siblings (in-memory coercion, not a stored-schema migration). NOTE: Flutter mcp_service.dart still serializes servers as a LIST while catalog/runtime use a MAP — pre-existing shape divergence, NOT in T5 scope (Flutter remote-save wiring is a later task; T4 noted "Remote save arrives in the next update"). 11 new tests incl. required round-trip sibling-preservation. No existing code modified.
+
+### iter-007 @ 2026-05-30 03:05
+- Task picked: T6 (§4.2) — non-portable block dialog (§4.2 copy + "Request this MCP" CTA pre-filled from rejected entry)
+- Result: success
+- Tests: pass (flutter test test/mcp_block_dialog_test.dart test/mcp_global_screen_test.dart --timeout=60s → 36/36; config no-op test cmd exit 0)
+- Lint: pass (flutter analyze on 4 changed files → No issues; config no-op lint cmd exit 0)
+- Sentinel: pass (runId s7jz7z1f9pumudtf6t6ux83u, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp/mcp_block_dialog.dart, pockethands/lib/features/settings/mcp/mcp_global_screen.dart, pockethands/test/mcp_block_dialog_test.dart, pockethands/test/mcp_global_screen_test.dart
+- Commit: (this iter)
+- Notes: New reusable McpNonPortableBlockDialog + McpRequestPrefill (fields map to §6.2 mcp_requests columns: mcp_name/transport_hint/raw_entry_json) + mcpRequestPrefillFor/mcpTransportHint helpers. Wired into Command (Mode B/stdio) Save: classifyMcpEntry runs on save; non-portable → dialog (CTA returns prefill, placeholder snackbar since T14 form not built); portable → pops + POSTs unchanged. Dialog owns no navigation so it stays reusable for paste-import (§7.2/T7). Scope kept to T6.

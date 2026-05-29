@@ -811,5 +811,42 @@ void main() {
       expect(find.byKey(const ValueKey('mcp-editor-url')), findsNothing);
       expect(find.byKey(const ValueKey('mcp-editor-command')), findsNothing);
     });
+
+    // T6 / PRD §4.1 Mode B + §4.2: saving a non-portable stdio command is
+    // BLOCKED — the §4.2 dialog is shown (with the "Request this MCP" CTA)
+    // instead of popping the entry / issuing a POST.
+    testWidgets('Command Save on a non-portable command shows the block dialog',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, const {});
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      await tester
+          .tap(find.byKey(const ValueKey('mcp-global-create-fab')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Command'));
+      await tester.pumpAndSettle();
+
+      // marionette_mcp is on the §4.2 local-only denylist → non-portable.
+      await tester.enterText(
+          find.byKey(const ValueKey('mcp-editor-name')), 'marionette');
+      await tester.enterText(
+          find.byKey(const ValueKey('mcp-editor-command')),
+          'marionette_mcp');
+      await tester.pumpAndSettle();
+
+      // Save is enabled (form is valid) but tapping it blocks rather than saves.
+      await tester.tap(find.byKey(const ValueKey('mcp-editor-save')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('mcp-block-dialog')), findsOneWidget);
+      expect(find.text('Request this MCP'), findsOneWidget);
+      // No POST was issued — only the initial settings GET ran.
+      expect(adapter.requests.where((r) => r.method == 'POST'), isEmpty);
+    });
   });
 }

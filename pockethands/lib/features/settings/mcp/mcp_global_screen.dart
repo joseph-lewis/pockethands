@@ -33,6 +33,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/server/server_config.dart';
+import 'mcp_block_dialog.dart';
+import 'mcp_classify.dart';
 import 'mcp_service.dart';
 import 'recommended_flag.dart';
 
@@ -601,6 +603,49 @@ class _McpEditorPageState extends State<_McpEditorPage> {
     return out;
   }
 
+  /// Handle the Command (Mode B / stdio) Save. Runs the §4.2 portability gate
+  /// before persisting: a non-portable stdio command (host path, localhost, a
+  /// known local-only launcher) is BLOCKED — instead of popping the entry we
+  /// show the §4.2 block dialog (PRD §4.1 Mode B). If the user taps "Request
+  /// this MCP" we surface a placeholder until the request form (T14) lands.
+  /// Portable entries pop the [McpServerConfig] to the list as before.
+  Future<void> _onSavePressed() async {
+    final server = McpServerConfig(
+      name: _name.text.trim(),
+      command: _command.text.trim(),
+      args: _parsedArgs(),
+      env: _parsedEnv(),
+    );
+    final entry = <String, Object?>{
+      'command': server.command,
+      'args': server.args,
+      'env': server.env,
+    };
+    final classification = classifyMcpEntry(entry);
+    if (!classification.portable) {
+      final prefill = await showMcpNonPortableBlockDialog(
+        context,
+        name: server.name,
+        entry: entry,
+        classification: classification,
+      );
+      if (!mounted) return;
+      if (prefill != null) {
+        // Request form (T14) is not built yet; acknowledge the intent so the
+        // CTA is never a dead tap. Wiring the pre-filled form is a later task.
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Request flow for "${prefill.mcpName}" is coming soon.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    Navigator.of(context).pop(server);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -611,17 +656,7 @@ class _McpEditorPageState extends State<_McpEditorPage> {
         actions: [
           TextButton(
             key: const ValueKey('mcp-editor-save'),
-            onPressed: _canSave
-                ? () {
-                    final server = McpServerConfig(
-                      name: _name.text.trim(),
-                      command: _command.text.trim(),
-                      args: _parsedArgs(),
-                      env: _parsedEnv(),
-                    );
-                    Navigator.of(context).pop(server);
-                  }
-                : null,
+            onPressed: _canSave ? _onSavePressed : null,
             child: const Text('Save'),
           ),
         ],

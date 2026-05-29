@@ -15,7 +15,7 @@
 - [x] T3 (§4.2/§4.4): Mirror `classifyMcpEntry` server-side in Python (extend `agent_config_import.core._is_non_portable_mcp`) and add validate-on-add that returns 422 + reason for blocked entries (never trust the client). Backend test covering the §4.2 truth table + the 422 path.
 - [x] T4 (§4.1): Redesign `_McpEditorPage` in `mcp_global_screen.dart` with a transport picker — Mode A Remote (URL) default, Mode B Command (stdio) behind an Advanced expander, Mode C Paste JSON. Widget test: switching transport switches the visible field set.
 - [x] T5 (§4.3/§4.4): Persist a Mode-A remote entry as `{"url":..., "headers":{...}}` into `agent_settings.mcp_config.servers` via the validated add path (whole-list re-POST, no migration). Backend round-trip test: adding a remote keeps sibling `servers` keys intact (extend `test_agent_settings_part2.py`).
-- [ ] T6 (§4.2): Non-portable block dialog in Flutter showing the §4.2 copy + a "Request this MCP" CTA that pre-fills from the rejected entry. Widget test: blocked entry renders the dialog with the CTA.
+- [x] T6 (§4.2): Non-portable block dialog in Flutter showing the §4.2 copy + a "Request this MCP" CTA that pre-fills from the rejected entry. Widget test: blocked entry renders the dialog with the CTA.
 
 ### Phase 2 — §7.2 phone-side paste/upload import
 - [ ] T7 (§7.2): Phone-side "Paste MCP JSON" import flow reusing the T2 parser, with a per-entry preview (✅ portable will-import / ⛔ blocked + reason). Portable entries POST to the T3 validated add path. Widget test: mixed list renders both states.
