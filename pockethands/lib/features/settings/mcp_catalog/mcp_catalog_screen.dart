@@ -692,7 +692,7 @@ class _AdminSubtitle extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: Text(
-        'Operational view of MCPs running on this OpenHands server. '
+        'Operational view of MCPs running on your PocketHands server. '
         'Visible to administrators only.',
         style: theme.textTheme.bodySmall
             ?.copyWith(color: theme.colorScheme.onSurfaceVariant),

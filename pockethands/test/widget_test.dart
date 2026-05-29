@@ -118,7 +118,7 @@ void main() {
       );
       // … and the old Server-URL page is NOT.
       expect(
-        find.text("Where's your OpenHands server?"),
+        find.text("Where's your PocketHands server?"),
         findsNothing,
         reason:
             'The Server-URL page is dormant — see onboarding_screen.dart '
@@ -267,9 +267,16 @@ void main() {
         find.textContaining('random-stranger'),
         findsOneWidget,
       );
+      // Reworded (T-1) to drop the leaked env-var name; the message now
+      // frames access as a workspace grant without exposing internals.
+      expect(
+        find.textContaining('grant you access'),
+        findsOneWidget,
+      );
       expect(
         find.textContaining('OPENHANDS_ALLOWED_GITHUB_LOGINS'),
-        findsOneWidget,
+        findsNothing,
+        reason: 'The allow-list error must not leak the env-var name.',
       );
     });
   });

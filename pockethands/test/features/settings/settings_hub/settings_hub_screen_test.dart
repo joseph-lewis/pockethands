@@ -146,11 +146,11 @@ void main() {
         await tester.pumpAndSettle();
 
         await tester.scrollUntilVisible(
-          find.text('OpenHands Docs'),
+          find.text('PocketHands Docs'),
           300,
           scrollable: find.byType(Scrollable).first,
         );
-        await tester.tap(find.text('OpenHands Docs'));
+        await tester.tap(find.text('PocketHands Docs'));
         await tester.pumpAndSettle();
 
         expect(copied, 'https://docs.all-hands.dev/');

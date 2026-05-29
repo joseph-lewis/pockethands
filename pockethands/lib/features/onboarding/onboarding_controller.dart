@@ -286,9 +286,8 @@ class OnboardingController extends Notifier<OnboardingState> {
           signInStatus: SignInStatus.notAllowed,
           signInGithubLogin: outcome.githubLogin,
           signInMessage:
-              "This server's owner hasn't added $who to the allow-list. "
-              'Ask them to add it to OPENHANDS_ALLOWED_GITHUB_LOGINS and '
-              'restart the server.',
+              "This PocketHands workspace hasn't been opened to $who yet. "
+              'Ask the workspace owner to grant you access.',
         );
       case GitHubOAuthOutcomeKind.serverError:
         state = state.copyWith(

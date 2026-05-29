@@ -77,12 +77,12 @@ class _ServerUrlStepState extends ConsumerState<ServerUrlStep> {
         children: [
           const SizedBox(height: 16),
           Text(
-            "Where's your OpenHands server?",
+            "Where's your PocketHands server?",
             style: text.headlineSmall,
           ),
           const SizedBox(height: 8),
           Text(
-            'Enter the base URL of your OpenHands deployment. '
+            'Enter your PocketHands server URL. '
             "We'll ping it to make sure it's reachable.",
             style: text.bodyMedium,
           ),
@@ -215,11 +215,9 @@ class _HowDoIGetOneAccordion extends StatelessWidget {
         title: const Text('How do I get one?'),
         children: const [
           Text(
-            'OpenHands is open source. The PocketHands build plan walks '
-            'through provisioning a server on a Linux/WSL host (Docker, '
-            'systemd, nginx, TLS) and pointing it at your preferred LLM '
-            'provider. See §3 of AI2_OPENHANDS_FLUTTER_APP_BUILD_PLAN.md '
-            'in the project repo for the full recipe.',
+            'PocketHands is hosted for you. Just sign in — there is no '
+            'server to set up. If you reached this screen, your workspace '
+            'URL is already filled in for you.',
           ),
         ],
       ),

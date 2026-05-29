@@ -61,3 +61,13 @@
 **Gate interpretation for T-0 (doc-only recon):** T-0 edits only .ralph/journal.md + .ralph/tracker.md — zero pockethands code. analyze/test outputs are byte-identical to the recorded baseline (same 4 warnings, same 2 failures), so T-0 introduces no regression. Per PRD §0.3 ("if red at baseline, note it but don't make it worse") the gates PASS on a no-regression basis.
 
 **Per-task already-correct protocol (PRD §0.3):** EACH subsequent iter (T-1..T-12) must, before editing, verify whether current code already does the right thing and, if so, mark the task already-correct with evidence instead of editing. T-0 establishes the baseline only; it does NOT pre-audit all 12 tasks (that would violate one-task-per-iter + the ≤30-commit budget). Recommended order (PRD §2): T-1 → T-7 → T-12 → T-4 → T-10 → T-3b → T-5, then backend T-3a/T-6/T-11/T-2/T-8/T-9.
+
+### iter-049 @ 2026-05-29 21:55
+- Task picked: T-1 — remove "self-hosted"/"OpenHands" from rendered user-facing strings → PocketHands (PRD T-1)
+- Result: success
+- Tests: pass (scoped: test/widget_test.dart + settings_hub_screen_test.dart → 33 passed)
+- Lint: pass (flutter analyze — 4 pre-existing baseline warnings, 0 new)
+- Sentinel: pass (runId cxgornk34rwp1ez32iu6kc75, verdict=pass, 0 findings)
+- Files changed: welcome_step.dart, server_url_step.dart, onboarding_controller.dart, agent_config_sync_screen.dart, mcp_catalog_screen.dart, settings_hub_screen.dart, file_upload_service.dart + 2 test files
+- Verdict: **fixed-flutter**. Reworded 7 rendered strings: welcome body, server-url heading/blurb/accordion, sync header blurb (OpenHands per-user namespace→PocketHands workspace), settings-hub docs row title (URL subtitle kept), mcp-catalog admin subtitle, file-upload 404 fallback, allow-list rejection (dropped leaked OPENHANDS_ALLOWED_GITHUB_LOGINS env-var name → workspace-grant framing). main.dart license attribution + technical .openhands/ paths intentionally untouched (PRD §0.2). No subscription/billing wording. No logic changes.
+- Notes: knowledge_health_strings.dart Mac/OpenHands copy is DEFERRED to T-7 (explicit in PRD T-1 item 4) — its strings remain and that's expected; T-1's rg=0 acceptance for "self-hosted" in rendered strings IS met (remaining hits are code comments only). server_url_step widget (`class n`) is dormant/not in active onboarding flow per its tests; reworded for hygiene anyway. Stray pre-existing edit to docs/POCKETHANDS_VOICE_INPUT_WHISPER_PLAN.md (not mine) was stashed (stash@{0}) then re-appeared via external editor; restored from HEAD so it's excluded from this commit — NOT a Ralph code change.

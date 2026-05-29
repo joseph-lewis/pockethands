@@ -502,7 +502,7 @@ class _AboutDocsRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListTile(
       leading: const Icon(Icons.menu_book_outlined),
-      title: const Text('OpenHands Docs'),
+      title: const Text('PocketHands Docs'),
       subtitle: const Text(_kOpenHandsDocsUrl),
       trailing: const Icon(Icons.open_in_new),
       onTap: () async {

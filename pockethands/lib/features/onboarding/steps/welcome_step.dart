@@ -32,9 +32,9 @@ class WelcomeStep extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            'A native mobile client for your self-hosted OpenHands server. '
+            'A native mobile client for PocketHands. '
             'Pick a project, pick a model, talk to an agent that is actually '
-            'editing real cloned repos in Docker sandboxes — and walk away '
+            'editing real cloned repos in isolated sandboxes — and walk away '
             'with your screen locked while it works.',
             style: text.bodyMedium,
             textAlign: TextAlign.center,
