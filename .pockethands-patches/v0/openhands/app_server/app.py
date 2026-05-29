@@ -130,6 +130,13 @@ app.include_router(health_router)
 from openhands.server.agent_config_import.router import auto_import_router
 app.include_router(auto_import_router)
 
+# PocketHands §4.4 — user-added MCP validate-on-add (tracker T3).
+# Mounts POST /api/users/me/mcp_servers/validate — the server-authoritative
+# §4.2 portability gate (mirrors the Dart classifyMcpEntry; rejects
+# non-portable entries with 422 + reason before they can reach mcp_config).
+from openhands.server.mcp_add.router import mcp_add_router
+app.include_router(mcp_add_router)
+
 # PocketHands Phase G — MCP catalog admin endpoints (T-AP-G4).
 # Mounts /api/v1/admin/mcp-catalog/{reload,/,/{name}/logs,/{name}/build-status}.
 # All endpoints require a valid UserAuth identity; catalog itself is global.

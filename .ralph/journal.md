@@ -45,3 +45,13 @@
 - Files changed: pockethands/lib/features/settings/mcp/mcp_paste_parser.dart, pockethands/test/mcp_paste_parser_test.dart
 - Commit: (this iter)
 - Notes: New pure module (dart:convert only, no Flutter/Riverpod) exposing parseMcpPasteJson(String) + parseMcpConfigMap(Map) → McpPasteResult{entries,error,ok}. Each ParsedMcpEntry.entry is shaped for T1 classifyMcpEntry ({url,headers} | {command,args,env}). Total/never-throws: blank, malformed JSON (FormatException caught), non-Map top level, wrong mcpServers type, unrecognised object → failure+reason; bad nested items skipped. OpenHands api_key → Authorization Bearer header; nameless entries get host-derived or sse/shttp/stdio-N names. Shared path for §4.1 Mode C + §7.2 paste import. No existing code modified.
+
+### iter-004 @ 2026-05-30 02:42
+- Task picked: T3 (§4.2/§4.4) — mirror `classifyMcpEntry` server-side in Python + validate-on-add 422 gate
+- Result: success
+- Tests: pass (python3 -m pytest tests/mcp_add/ tests/unit/server/agent_config_import/test_core.py → 25 passed, 1 skipped; config no-op test cmd exit 0)
+- Lint: pass (py_compile OK on all changed .py; config no-op lint cmd exit 0; ruff not installed locally)
+- Sentinel: pass (runId ngoblo1mwutj8efcnyddi0tr, verdict=pass, 0 findings; first 2 runs failed on a malformed/summarised diff → re-ran with the real verbatim git diff so Sentinel could read the files)
+- Files changed: .pockethands-patches/v0/openhands/server/agent_config_import/core.py, .pockethands-patches/v0/openhands/server/mcp_add/{__init__.py,router.py}, .pockethands-patches/v0/openhands/app_server/app.py, .pockethands-patches/v0/tests/mcp_add/{conftest.py,test_classify_mcp_entry.py,test_validate_router.py}
+- Commit: (this iter)
+- Notes: Added pure `classify_mcp_entry(entry)->{transport,portable,reason}` in core.py, a faithful mirror of the Dart classifyMcpEntry (T1). Refactored `_is_non_portable_mcp` to delegate to it — repo-import warn-and-import behaviour UNCHANGED (BLOCK semantics are T19); all 8 prior core tests still green. New router POST /api/users/me/mcp_servers/validate (mcp_add/router.py, mounted in app.py): 401 anon, 422+reason for non-portable / bad-name, 200 {transport,portable} for portable. Persistence intentionally left to the existing whole-list settings POST (T5). Router endpoint test guarded with pytest.importorskip('fastapi') since FastAPI isn't in the bare unit-test env (same situation as the existing mcp_opt_ins router tests). Scope held to T3.

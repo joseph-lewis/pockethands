@@ -67,27 +67,175 @@ class ImportResult:
         }
 
 
+# ─── §4.2 portability classifier (server-authoritative) ───────────────────────
+#
+# `classify_mcp_entry` is the Python mirror of the Flutter/Dart
+# `classifyMcpEntry` (pockethands/lib/features/settings/mcp/mcp_classify.dart,
+# tracker T1). It is the SINGLE source of truth the server uses to decide
+# whether a user-supplied MCP entry may be added (PRD §4.2 / §4.4 — "never
+# trust the client"). Both this and the Dart version MUST agree on the §10.2
+# truth table: remote ok, stdio host-path blocked, uvx-package allowed,
+# localhost blocked, Windows path blocked, conservative-default blocked.
+#
+# It is pure + total: any shape it can't read becomes a non-portable
+# `transport='unknown'` result rather than an exception.
+
+# Self-contained package runners: download + run a package in the sandbox with
+# no pre-installed host dependency. Conservative allowlist — anything not here
+# is treated as non-portable (mirrors Dart `_selfContainedRunners`).
+_SELF_CONTAINED_RUNNERS: frozenset[str] = frozenset(
+    {"uvx", "npx", "bunx", "pipx"}
+)
+
+# Bare interpreters / launchers that run a LOCAL script or a tool whose system
+# dependencies are absent in the user's sandbox container — non-portable even
+# though they aren't host paths (mirrors Dart `_localOnlyCommands`).
+_LOCAL_ONLY_COMMANDS: frozenset[str] = frozenset(
+    {"node", "python", "python3", "deno", "ruby", "go", "dart", "flutter",
+     "marionette_mcp"}
+)
+
+# Substrings that, anywhere in command/args, flag a known local-only tool whose
+# deps are absent in the sandbox (mirrors Dart `_localOnlyPackagePatterns`).
+_LOCAL_ONLY_PACKAGE_PATTERNS: tuple[str, ...] = ("@playwright/mcp", "marionette")
+
+
+def _looks_like_host_path(s: str) -> bool:
+    return (
+        s.startswith("/Users/")
+        or s.startswith("/home/")
+        or s.startswith("C:\\")
+        or s.startswith("C:/")
+    )
+
+
+def _looks_like_local_network_ref(s: str) -> bool:
+    lower = s.lower()
+    return "localhost" in lower or "127.0.0.1" in lower
+
+
+def _command_basename(command: str) -> str:
+    """Last path segment of [command], tolerant of `/` and `\\`, lower-cased."""
+    base = command
+    fwd = base.rfind("/")
+    if fwd >= 0:
+        base = base[fwd + 1:]
+    back = base.rfind("\\")
+    if back >= 0:
+        base = base[back + 1:]
+    return base.lower()
+
+
+def classify_mcp_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """Classify a single MCP entry for portability (PRD §4.2).
+
+    Returns `{"transport": "remote"|"stdio"|"unknown", "portable": bool,
+    "reason": str | None}`. `reason` is None iff `portable` is True. Pure +
+    total — never raises. Mirror of the Dart `classifyMcpEntry`.
+    """
+    if not isinstance(entry, dict):
+        return {
+            "transport": "unknown",
+            "portable": False,
+            "reason": "Entry is not an object, so its transport could not be "
+            "determined.",
+        }
+
+    # --- Remote (url-based) → always portable (§4.2 / §4.3). --------------
+    url = entry.get("url")
+    if isinstance(url, str) and url.strip():
+        return {"transport": "remote", "portable": True, "reason": None}
+
+    # --- stdio path -------------------------------------------------------
+    command = entry.get("command")
+    if not isinstance(command, str) or not command.strip():
+        return {
+            "transport": "unknown",
+            "portable": False,
+            "reason": "Entry has neither a URL nor a command, so its transport "
+            "could not be determined.",
+        }
+    cmd = command.strip()
+
+    args: list[str] = [a for a in entry.get("args", []) if isinstance(a, str)] \
+        if isinstance(entry.get("args"), list) else []
+    env_values: list[str] = []
+    raw_env = entry.get("env")
+    if isinstance(raw_env, dict):
+        env_values = [v for v in raw_env.values() if isinstance(v, str)]
+
+    # (1) command is an absolute host path.
+    if _looks_like_host_path(cmd):
+        shown = cmd if len(cmd) <= 60 else f"{cmd[:60]}…"
+        return {
+            "transport": "stdio",
+            "portable": False,
+            "reason": f'The command is an absolute path on your own machine '
+            f'("{shown}"), which does not exist in the server sandbox.',
+        }
+
+    # (2) host-path / localhost references anywhere in command / args / env.
+    for s in (cmd, *args, *env_values):
+        if _looks_like_host_path(s):
+            return {
+                "transport": "stdio",
+                "portable": False,
+                "reason": "This entry references a path on your own machine, "
+                "which does not exist in the server sandbox.",
+            }
+        if _looks_like_local_network_ref(s):
+            return {
+                "transport": "stdio",
+                "portable": False,
+                "reason": "This entry points at localhost / 127.0.0.1, which on "
+                "the server refers to the sandbox, not your machine.",
+            }
+
+    # (3) known local-only launcher / package.
+    base = _command_basename(cmd)
+    if base in _LOCAL_ONLY_COMMANDS:
+        return {
+            "transport": "stdio",
+            "portable": False,
+            "reason": f'"{base}" runs a local tool whose dependencies are not '
+            "installed in the server sandbox.",
+        }
+    for s in (cmd, *args):
+        lower = s.lower()
+        for pat in _LOCAL_ONLY_PACKAGE_PATTERNS:
+            if pat in lower:
+                return {
+                    "transport": "stdio",
+                    "portable": False,
+                    "reason": "This looks like a tool that runs on your own "
+                    f'machine ("{pat}"); a server-side version may be available '
+                    "under Recommended MCPs.",
+                }
+
+    # (4) recognised self-contained package runner → portable.
+    if base in _SELF_CONTAINED_RUNNERS:
+        return {"transport": "stdio", "portable": True, "reason": None}
+
+    # (5) conservative default — unrecognised stdio command is non-portable.
+    return {
+        "transport": "stdio",
+        "portable": False,
+        "reason": "This stdio command is not a recognised self-contained "
+        "package runner, so it may not work in the server sandbox. Request it "
+        "and we'll look at adding a server-side version.",
+    }
+
+
 def _is_non_portable_mcp(server: dict[str, Any]) -> str | None:
-    """Returns reason string if non-portable, else None."""
-    cmd = server.get("command", "")
-    if isinstance(cmd, str) and (
-        cmd.startswith("/Users/") or cmd.startswith("/home/")
-        or cmd.startswith("C:\\") or cmd.startswith("C:/")
-    ):
-        return f"mac-path command: {cmd[:60]}"
-    args = server.get("args", [])
-    if isinstance(args, list):
-        for a in args:
-            if isinstance(a, str) and ("/Users/" in a or "/home/" in a):
-                return f"mac-path arg: {a[:60]}"
-            if isinstance(a, str) and ("127.0.0.1" in a or "localhost" in a):
-                return f"mac-localhost arg: {a[:60]}"
-    env = server.get("env", {})
-    if isinstance(env, dict):
-        for k, v in env.items():
-            if isinstance(v, str) and ("127.0.0.1" in v or "localhost" in v):
-                return f"mac-localhost env {k}: {v[:60]}"
-    return None
+    """Returns reason string if non-portable, else None.
+
+    Thin wrapper over `classify_mcp_entry` (T3) so the repo-import path and the
+    validate-on-add endpoint share ONE classification. NOTE: the repo importer
+    still warn-and-imports non-portable entries (a non-None reason is logged as
+    a portability_warning, not a skip) — tightening that to BLOCK is T19's job.
+    """
+    classification = classify_mcp_entry(server)
+    return None if classification["portable"] else classification["reason"]
 
 
 def _load_repo_mcp(repo_path: Path) -> list[dict[str, Any]]:
