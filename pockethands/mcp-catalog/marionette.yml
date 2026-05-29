@@ -3,6 +3,9 @@ image: built-locally
 build_from: pockethands/mcp-catalog/builds/marionette
 port: 8930
 description: Marionette MCP — Flutter native app testing via per-user Android emulator on the Windows host. One container + dedicated AVD per opt-in user. Capacity scales with Windows-host RAM (~4 GB per AVD).
+# PRD §5.3: bundled usage rule attached/detached with the opt-in toggle.
+bundled_rules:
+  - rules/marionette.md
 extra_hosts:
   - "host.docker.internal:host-gateway"  # marionette container reaches the Windows host's adb server (port 5037) and the windows-bridge agent (port 8765) via WSL2 mirrored networking — same pattern as obsidian.yml
 healthcheck:

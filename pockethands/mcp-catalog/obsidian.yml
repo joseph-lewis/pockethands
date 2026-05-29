@@ -2,6 +2,9 @@ name: obsidian
 image: ghcr.io/cyanheads/obsidian-mcp-server:3.1.4
 port: 3010
 description: Obsidian Local REST API bridge — talks to Obsidian.app running on the Windows host (server-canonical vault, see §15 decision 1+5)
+# PRD §5.3: bundled usage rule attached/detached with the opt-in toggle.
+bundled_rules:
+  - rules/obsidian.md
 env_passthrough:
   - OBSIDIAN_API_KEY
   - OBSIDIAN_BASE_URL       # constant: https://host.docker.internal:27124 (Obsidian.app runs on Windows host, reached via WSL2 → host.docker.internal)

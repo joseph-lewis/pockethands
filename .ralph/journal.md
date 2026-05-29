@@ -163,3 +163,12 @@
 - Files changed: pockethands/lib/features/settings/mcp/mcp_request_service.dart (new), pockethands/lib/features/settings/mcp/mcp_request_form_screen.dart (new), pockethands/test/mcp_request_form_screen_test.dart (new), pockethands/lib/app.dart, pockethands/lib/features/settings/global_mcps_screen.dart, pockethands/lib/features/settings/mcp/mcp_global_screen.dart, pockethands/lib/features/settings/mcp/mcp_paste_import_screen.dart
 - Commit: (this iter)
 - Notes: McpRequestService POSTs T11 endpoint (mcp_name+source_info required, transport_hint/reason/raw_entry_json optional; 429→RateLimited). Form pre-fills from McpRequestPrefill (block dialog) via route state.extra. Replaced the two prior "coming soon" snackbar stubs (mcp_global Mode-B Save, paste-import Request CTA) with context.push to the pre-filled form. Mirrored RadioGroup deprecation-suppression idiom from server_settings_screen.dart.
+
+### iter-016 @ 2026-05-30 03:56
+- Task picked: T15 (§5.3) — bundled rule per default MCP + optional `bundled_rules:` catalog field
+- Result: success
+- Tests: pass (48 catalog tests via .venv-ralph pytest: 12 new test_bundled_rules.py + 36 existing regression; config test cmd is no-op exit 0)
+- Lint: skipped (no lint cmd configured — config.json no-op, exit 0)
+- Sentinel: pass (runId t7ow5r8398uqsv54udujhccf, verdict=pass, 0 findings)
+- Files changed: catalog_schema.py, {sentinel,obsidian,mempalace,playwright,marionette}.yml, rules/{5}.md, test_bundled_rules.py
+- Notes: Added optional `bundled_rules: list[str]|None` to CatalogEntrySchema (extra='forbid' meant YAMLs needed the field declared) with traversal/under-rules/.md validation reusing _reject_traversal. Created 5 microagent rules modelled on .openhands/microagents format. dbmcp left WITHOUT a rule (default-OFF §5.1.1). No consumer code yet — attach/detach lifecycle is T16/T17.

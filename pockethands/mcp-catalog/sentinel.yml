@@ -3,6 +3,9 @@ image: built-locally
 build_from: pockethands/mcp-catalog/builds/sentinel
 port: 7777
 description: Sentinel — second-opinion code review (DIFFERENT model from agent's). Per-user stdio→HTTP shim that bridges to the shared multi-tenant Sentinel core.
+# PRD §5.3: bundled usage rule attached/detached with the opt-in toggle.
+bundled_rules:
+  - rules/sentinel.md
 env_passthrough:
   # Legacy bearer — kept for back-compat against mode-0 cores. Mode-1 cores
   # prefer SENTINEL_JWT (minted per-user by the OpenHands server).

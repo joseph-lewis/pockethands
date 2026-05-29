@@ -239,6 +239,14 @@ class CatalogEntrySchema(BaseModel):
     publish_host: bool = True
     disabled: bool = False
     user: str | None = None
+    # PRD §5.3: optional bundled microagent rule(s) describing how to use this
+    # MCP. Each entry is a catalog-relative path under `rules/` (e.g.
+    # `rules/sentinel.md`). The opt-in engine (§5.3.1, T17) attaches each as
+    # `mcp-<name>-<stem>.md` into the user's microagents when the MCP is opted
+    # into, and detaches it on opt-out. Absent/empty = no bundled rule (e.g.
+    # dbmcp, §5.1.1). Path-traversal-bait entries are rejected so a catalog typo
+    # can never reference a file outside the catalog tree.
+    bundled_rules: list[str] | None = None
     isolation: IsolationBlock
 
     @field_validator('name')
@@ -264,6 +272,23 @@ class CatalogEntrySchema(BaseModel):
     def _validate_port(cls, v: int) -> int:
         if isinstance(v, bool) or not 1024 <= v <= 65535:
             raise ValueError('port must be integer 1024..65535')
+        return v
+
+    @field_validator('bundled_rules')
+    @classmethod
+    def _validate_bundled_rules(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return v
+        for item in v:
+            _reject_traversal(item, 'bundled_rules[]')
+            if not item.startswith('rules/'):
+                raise ValueError(
+                    f'bundled_rules entry {item!r} must be under rules/'
+                )
+            if not item.endswith('.md'):
+                raise ValueError(
+                    f'bundled_rules entry {item!r} must be a .md file'
+                )
         return v
 
     @model_validator(mode='after')
