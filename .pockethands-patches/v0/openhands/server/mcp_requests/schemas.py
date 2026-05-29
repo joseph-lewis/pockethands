@@ -37,6 +37,20 @@ class CreateMcpRequest(BaseModel):
     raw_entry_json: str | None = Field(default=None, max_length=MAX_RAW_ENTRY_LEN)
 
 
+class UpdateMcpRequest(BaseModel):
+    """PATCH /api/admin/mcp_requests/{id} body (PRD §6.2 admin triage).
+
+    Both fields optional, but at least one must be set — the route rejects an
+    empty patch with 400. `status`, when present, must be a valid
+    `RequestStatus`; setting it stamps `reviewed_at` server-side.
+    """
+
+    model_config = ConfigDict(extra='forbid')
+
+    status: RequestStatus | None = None
+    admin_note: str | None = Field(default=None, max_length=MAX_REASON_LEN)
+
+
 class McpRequestResponse(BaseModel):
     """One stored request row (PRD §6.2 columns)."""
 
@@ -61,3 +75,13 @@ class McpRequestList(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
     requests: list[McpRequestResponse]
+
+
+__all__ = [
+    'CreateMcpRequest',
+    'McpRequestList',
+    'McpRequestResponse',
+    'RequestStatus',
+    'TransportHint',
+    'UpdateMcpRequest',
+]

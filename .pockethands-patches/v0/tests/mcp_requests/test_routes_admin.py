@@ -168,6 +168,112 @@ def test_admin_list_redacts_secret_in_raw_entry(
     assert 'acme.example' in raw_out
 
 
+# ─── PATCH triage (T13) ──────────────────────────────────────────────────────
+
+
+def test_patch_requires_auth(
+    monkeypatch: pytest.MonkeyPatch, tmp_db_path: Path,
+) -> None:
+    monkeypatch.setenv(ADMIN_IDS_ENV, 'joseph-lewis')
+    row = _seed_row('alice')
+    _patch_auth(monkeypatch, None)
+    resp = TestClient(_make_app()).patch(
+        f'/api/admin/mcp_requests/{row["id"]}', json={'status': 'reviewing'},
+    )
+    assert resp.status_code == 401
+
+
+def test_patch_rejects_non_admin(
+    monkeypatch: pytest.MonkeyPatch, tmp_db_path: Path,
+) -> None:
+    monkeypatch.setenv(ADMIN_IDS_ENV, 'joseph-lewis')
+    row = _seed_row('alice')
+    _patch_auth(monkeypatch, 'bob')
+    resp = TestClient(_make_app()).patch(
+        f'/api/admin/mcp_requests/{row["id"]}', json={'status': 'accepted'},
+    )
+    assert resp.status_code == 403
+
+
+def test_patch_updates_status_and_note(
+    monkeypatch: pytest.MonkeyPatch, tmp_db_path: Path,
+) -> None:
+    monkeypatch.setenv(ADMIN_IDS_ENV, 'joseph-lewis')
+    row = _seed_row('alice')
+    assert row['status'] == 'new'
+    assert row['reviewed_at'] is None
+    _patch_auth(monkeypatch, 'joseph-lewis')
+    resp = TestClient(_make_app()).patch(
+        f'/api/admin/mcp_requests/{row["id"]}',
+        json={'status': 'accepted', 'admin_note': 'added to catalog'},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body['id'] == str(row['id'])
+    assert body['status'] == 'accepted'
+    assert body['admin_note'] == 'added to catalog'
+    # Setting status stamps reviewed_at (PRD §6.2).
+    assert body['reviewed_at'] is not None
+
+    # Persisted — a fresh list reflects the new status.
+    listed = TestClient(_make_app()).get(
+        '/api/admin/mcp_requests', params={'status': 'accepted'},
+    )
+    assert {r['id'] for r in listed.json()['requests']} == {str(row['id'])}
+
+
+def test_patch_note_only_leaves_status(
+    monkeypatch: pytest.MonkeyPatch, tmp_db_path: Path,
+) -> None:
+    monkeypatch.setenv(ADMIN_IDS_ENV, 'joseph-lewis')
+    row = _seed_row('alice')
+    _patch_auth(monkeypatch, 'joseph-lewis')
+    resp = TestClient(_make_app()).patch(
+        f'/api/admin/mcp_requests/{row["id"]}', json={'admin_note': 'pinged user'},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body['admin_note'] == 'pinged user'
+    # No status set → unchanged, and reviewed_at NOT stamped.
+    assert body['status'] == 'new'
+    assert body['reviewed_at'] is None
+
+
+def test_patch_empty_body_is_400(
+    monkeypatch: pytest.MonkeyPatch, tmp_db_path: Path,
+) -> None:
+    monkeypatch.setenv(ADMIN_IDS_ENV, 'joseph-lewis')
+    row = _seed_row('alice')
+    _patch_auth(monkeypatch, 'joseph-lewis')
+    resp = TestClient(_make_app()).patch(
+        f'/api/admin/mcp_requests/{row["id"]}', json={},
+    )
+    assert resp.status_code == 400
+
+
+def test_patch_bad_status_is_422(
+    monkeypatch: pytest.MonkeyPatch, tmp_db_path: Path,
+) -> None:
+    monkeypatch.setenv(ADMIN_IDS_ENV, 'joseph-lewis')
+    row = _seed_row('alice')
+    _patch_auth(monkeypatch, 'joseph-lewis')
+    resp = TestClient(_make_app()).patch(
+        f'/api/admin/mcp_requests/{row["id"]}', json={'status': 'bogus'},
+    )
+    assert resp.status_code == 422
+
+
+def test_patch_unknown_id_is_404(
+    monkeypatch: pytest.MonkeyPatch, tmp_db_path: Path,
+) -> None:
+    monkeypatch.setenv(ADMIN_IDS_ENV, 'joseph-lewis')
+    _patch_auth(monkeypatch, 'joseph-lewis')
+    resp = TestClient(_make_app()).patch(
+        '/api/admin/mcp_requests/does-not-exist', json={'status': 'reviewing'},
+    )
+    assert resp.status_code == 404
+
+
 # ─── redact_raw_entry unit coverage ──────────────────────────────────────────
 
 

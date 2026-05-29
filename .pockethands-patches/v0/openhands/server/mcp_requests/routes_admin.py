@@ -12,7 +12,8 @@ run through `redact_raw_entry`, which masks secret-looking values so the admin
 queue never echoes live credentials back over the wire (PRD §8 — "raw_entry_json
 may carry secrets; redact before display").
 
-T12 ships the `GET` list endpoint; the `PATCH` triage endpoint lands in T13.
+T12 ships the `GET` list endpoint; T13 adds the `PATCH /{id}` triage endpoint
+(admin sets `status` + `admin_note`; setting `status` stamps `reviewed_at`).
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ import json
 import logging
 import re
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Path, Query, Request
 
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 from openhands.server.mcp_requests import storage
@@ -30,6 +31,7 @@ from openhands.server.mcp_requests.schemas import (
     McpRequestList,
     McpRequestResponse,
     RequestStatus,
+    UpdateMcpRequest,
 )
 
 logger = logging.getLogger(__name__)
@@ -141,6 +143,19 @@ def _do_list(*, status: str | None) -> list[dict[str, object]]:
         return storage.list_requests(session, status=status)
 
 
+def _do_update(
+    *, request_id: str, status: str | None, admin_note: str | None,
+) -> dict[str, object] | None:
+    factory = storage.get_session_factory()
+    with factory() as session:
+        return storage.update_request(
+            session,
+            request_id=request_id,
+            status=status,
+            admin_note=admin_note,
+        )
+
+
 @admin_router.get('')
 async def list_requests(
     request: Request,
@@ -156,3 +171,35 @@ async def list_requests(
         admin_safe_id, len(rows), status or 'all',
     )
     return McpRequestList(requests=[_to_response(r) for r in rows])
+
+
+@admin_router.patch('/{request_id}')
+async def update_request(
+    request: Request,
+    body: UpdateMcpRequest,
+    request_id: str = Path(description='The mcp_request id to triage.'),
+) -> McpRequestResponse:
+    """Admin triage: set `status` and/or `admin_note` on one request.
+
+    Setting `status` stamps `reviewed_at` server-side (PRD §6.2). An empty
+    patch (neither field provided) is rejected 400. 404 if the id is unknown.
+    """
+    admin_safe_id = await _require_admin_safe_id(request)
+    if body.status is None and body.admin_note is None:
+        raise HTTPException(400, 'patch must set status and/or admin_note')
+    row = await asyncio.to_thread(
+        _do_update,
+        request_id=request_id,
+        status=body.status,
+        admin_note=body.admin_note,
+    )
+    if row is None:
+        raise HTTPException(404, 'mcp_request not found')
+    logger.info(
+        'mcp_requests.admin: admin=%s patched request=%s status=%s note=%s',
+        admin_safe_id,
+        request_id,
+        body.status or '(unchanged)',
+        'set' if body.admin_note is not None else '(unchanged)',
+    )
+    return _to_response(row)
