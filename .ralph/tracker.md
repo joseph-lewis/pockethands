@@ -23,7 +23,7 @@
 - [x] T9 (§7.4): Import results summary UI rendering the `ImportResult` counts (synced rules/skills/mcp, skipped duplicate, skipped non-portable, warnings). Widget test: counts render.
 
 ### Phase 3 — §6 Request-an-MCP
-- [ ] T10 (§6.2): Add the `mcp_requests` store/model matching the billing/sentinel_sync storage pattern under `.pockethands-patches/v0/openhands/server/` (columns per §6.2 table). Unit test: insert + select round-trip.
+- [x] T10 (§6.2): Add the `mcp_requests` store/model matching the billing/sentinel_sync storage pattern under `.pockethands-patches/v0/openhands/server/` (columns per §6.2 table). Unit test: insert + select round-trip.
 - [ ] T11 (§6.2): `POST /api/users/me/mcp_requests` — authenticated submit, rate-limited (≤10/day/user), validates + inserts a `new` row scoped to the caller. Backend test: insert + rate-limit rejection.
 - [ ] T12 (§6.2/§8): `GET /api/admin/mcp_requests` — admin-gated (reuse `OH_ADMIN_USER_SAFE_IDS`) list with status filter + redaction of Bearer/api_key/token-looking values in `raw_entry_json`. Backend test: 401 anon, 403 non-admin, 200 admin, secret redacted.
 - [ ] T13 (§6.2): `PATCH /api/admin/mcp_requests/{id}` — admin sets `status` + `admin_note` (+ `reviewed_at`). Backend test: admin patch updates row; non-admin 403.
