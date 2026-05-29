@@ -534,4 +534,94 @@ void main() {
           findsNothing);
     });
   });
+
+  // PRD §4 — mid-prompt dictation. Transcribed text must splice in AT
+  // the cursor (or over the selected range), with the caret landing
+  // immediately after the insert — NOT appended to the end.
+  group('insertTranscriptionAtSelection (mid-prompt dictation)', () {
+    late ProviderContainer container;
+
+    ComposerController controllerFor() => container
+        .read(composerControllerProvider('conv-insert').notifier);
+
+    setUp(() => container = ProviderContainer());
+    tearDown(() => container.dispose());
+
+    test('inserts at the cursor in the middle of existing text', () {
+      final c = controllerFor()..updateText('hello world');
+      // Cursor sits right after "hello " (offset 6).
+      final r = c.insertTranscriptionAtSelection(
+        'there',
+        const TextSelection.collapsed(offset: 6),
+      );
+      expect(r.text, 'hello there world');
+      // Caret lands right after the inserted fragment.
+      expect(r.caret, 'hello there'.length);
+      expect(container.read(composerControllerProvider('conv-insert')).text,
+          'hello there world');
+    });
+
+    test('inserts at the start when the cursor is at offset 0', () {
+      final c = controllerFor()..updateText('world');
+      final r = c.insertTranscriptionAtSelection(
+        'hello',
+        const TextSelection.collapsed(offset: 0),
+      );
+      expect(r.text, 'hello world');
+      expect(r.caret, 'hello'.length);
+    });
+
+    test('inserts at the end when the cursor is at the tail', () {
+      final c = controllerFor()..updateText('hello');
+      final r = c.insertTranscriptionAtSelection(
+        'there',
+        const TextSelection.collapsed(offset: 5),
+      );
+      expect(r.text, 'hello there');
+      expect(r.caret, 'hello there'.length);
+    });
+
+    test('replaces the selected range with the transcription', () {
+      final c = controllerFor()..updateText('hello world');
+      // Select "world" (offsets 6..11).
+      final r = c.insertTranscriptionAtSelection(
+        'there',
+        const TextSelection(baseOffset: 6, extentOffset: 11),
+      );
+      expect(r.text, 'hello there');
+      expect(r.caret, 'hello there'.length);
+    });
+
+    test('appends at the end when there is no valid selection', () {
+      final c = controllerFor()..updateText('hello');
+      // A field that has never been focused has an invalid selection.
+      final r = c.insertTranscriptionAtSelection(
+        'there',
+        const TextSelection.collapsed(offset: -1),
+      );
+      expect(r.text, 'hello there');
+      expect(r.caret, 'hello there'.length);
+    });
+
+    test('inserts into an empty composer with no extra spaces', () {
+      final c = controllerFor();
+      final r = c.insertTranscriptionAtSelection(
+        'hi',
+        const TextSelection.collapsed(offset: 0),
+      );
+      expect(r.text, 'hi');
+      expect(r.caret, 2);
+    });
+
+    test('empty / whitespace transcription leaves the text untouched', () {
+      final c = controllerFor()..updateText('hello');
+      final r = c.insertTranscriptionAtSelection(
+        '   ',
+        const TextSelection.collapsed(offset: 2),
+      );
+      expect(r.text, 'hello');
+      // Caret stays where the cursor was.
+      expect(r.caret, 2);
+    });
+  });
 }

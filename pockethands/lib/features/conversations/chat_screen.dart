@@ -657,28 +657,47 @@ class ComposerController extends StateNotifier<ComposerState> {
     state = state.copyWith(text: text);
   }
 
-  /// Append [transcribed] to the existing composer text without
-  /// replacing it (PRD §7.8 "Voice input — cancel-on-swipe (M7)":
-  /// "Release in the original spot → recording ends, speech_to_text
-  /// transcribes, text is **appended** to the existing composer
-  /// text (not replaced) so you can dictate additions"). Inserts a
-  /// single space between the existing tail and the new fragment
-  /// when both sides are non-empty so consecutive dictations don't
-  /// collide. Caller is responsible for syncing the [TextEditingController]
-  /// (the composer widget reads the returned text via Riverpod and
-  /// rewrites the field's value with the cursor placed at the
-  /// end). Returns the new composed text so widget code can mirror
-  /// it into the [TextEditingController] in one shot.
-  String appendTranscription(String transcribed) {
-    if (_disposed) return state.text;
-    final fragment = transcribed.trim();
-    if (fragment.isEmpty) return state.text;
+  /// Splice [transcribed] into the composer text at the current
+  /// [selection] (PRD §4 — mid-prompt dictation). The fragment is
+  /// inserted AT the cursor (or over the selected range), NOT appended
+  /// to the end, and the returned `caret` lands immediately after the
+  /// inserted text so the user can keep typing in place. A single
+  /// space is added on either side only when needed so a dictation
+  /// doesn't collide with the surrounding words.
+  ///
+  /// When [selection] is not valid (e.g. the field has never been
+  /// focused so there is no cursor) the fragment is appended at the
+  /// end — preserving the original dictate-additions behaviour.
+  ///
+  /// Returns the new composed text plus the caret offset so the
+  /// composer widget can mirror both into the [TextEditingController]
+  /// in one shot.
+  ({String text, int caret}) insertTranscriptionAtSelection(
+    String transcribed,
+    TextSelection selection,
+  ) {
     final existing = state.text;
-    final composed = existing.isEmpty
-        ? fragment
-        : (existing.endsWith(' ') ? '$existing$fragment' : '$existing $fragment');
-    state = state.copyWith(text: composed);
-    return composed;
+    if (_disposed) return (text: existing, caret: existing.length);
+    // No active cursor → append at end (original behaviour).
+    final hasCursor = selection.isValid && selection.start >= 0;
+    final fragment = transcribed.trim();
+    if (fragment.isEmpty) {
+      final caret =
+          hasCursor ? selection.baseOffset.clamp(0, existing.length) : existing.length;
+      return (text: existing, caret: caret);
+    }
+    final start = hasCursor ? selection.start.clamp(0, existing.length) : existing.length;
+    final end = hasCursor ? selection.end.clamp(0, existing.length) : existing.length;
+    final before = existing.substring(0, start);
+    final after = existing.substring(end);
+    final needLeading = before.isNotEmpty && !before.endsWith(' ');
+    final needTrailing = after.isNotEmpty && !after.startsWith(' ');
+    final glued =
+        '${needLeading ? '$before ' : before}$fragment${needTrailing ? ' $after' : after}';
+    final caret =
+        (needLeading ? before.length + 1 : before.length) + fragment.length;
+    state = state.copyWith(text: glued);
+    return (text: glued, caret: caret);
   }
 
   /// Add a picked image to the composer's attachment list. Wired
@@ -2756,10 +2775,16 @@ class _ComposerMicButtonState extends ConsumerState<_ComposerMicButton> {
     if (!mounted) return;
     switch (effect) {
       case MicEffectAppendTranscription(:final text):
-        final composed = widget.composerNotifier.appendTranscription(text);
+        // Insert at the current cursor / selection (PRD §4 —
+        // mid-prompt dictation) and drop the caret right after the
+        // inserted text so the user can keep typing in place.
+        final result = widget.composerNotifier.insertTranscriptionAtSelection(
+          text,
+          widget.textController.selection,
+        );
         widget.textController.value = TextEditingValue(
-          text: composed,
-          selection: TextSelection.collapsed(offset: composed.length),
+          text: result.text,
+          selection: TextSelection.collapsed(offset: result.caret),
         );
       case MicEffectEmptyTranscription():
         final messenger = ScaffoldMessenger.maybeOf(context);
