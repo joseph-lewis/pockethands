@@ -192,3 +192,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/mcp_opt_ins/router.py, .pockethands-patches/v0/tests/mcp_opt_ins/test_bundled_rule_lifecycle.py (new)
 - Commit: (this iter)
 - Notes: New helpers _microagents_dir (`${OPENHANDS_STATE_DIR}/users/<id>/microagents`, mirrors agent_config_import), _bundled_rule_sources (catalog `bundled_rules` relative paths, is_relative_to traversal guard + is_file), _attached_filename (`mcp-<name>-<stem>.md`, stem sanitised), _attach_bundled_rules (never-overwrite to preserve user edits, best-effort never-raises), _detach_bundled_rules (surgical — only recorded filenames; best-effort), _entry_bundled_rules. Wired into all three transitions under the existing per-user flock. bundled_rules recorded on the opt-in entry ONLY when non-empty → rule-less MCPs (dbmcp) keep legacy {name,status} shape, so existing exact-shape opt-in tests stayed green. detach captures the entry's recorded files BEFORE removal. Failure isolation verified by tests (attach raise → opt-in still persists; detach raise → opt-out still persists).
+
+### iter-019 @ 2026-05-30 04:30
+- Task picked: T18 (§5.4) — global_mcps_screen.dart UI: bundled-rule affordance + on-by-default header copy; widget test affordance + dbmcp OFF
+- Result: success
+- Tests: pass (flutter test test/global_mcps_screen_test.dart --timeout=60s → 28/28; config no-op test cmd exit 0)
+- Lint: pass (flutter analyze on both files → No issues; config no-op lint cmd exit 0)
+- Sentinel: pass (runId sgvi85l2ztuclrns2ryg9a6m, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/global_mcps_screen.dart, pockethands/test/global_mcps_screen_test.dart
+- Commit: 31ab44c
+- Notes: Added `bundledRule` bool to GlobalMcpCatalogEntry (default false); true on the five general-purpose MCPs (sentinel/obsidian/mempalace/playwright/marionette matching the T15 rule files), false on dbmcp. Row renders keyed "Includes usage rules" affordance only when bundledRule. _Intro copy flipped to "on by default — turn off any you don't need" (§5.4). ON/OFF defaults are server-driven (§5.2 seeding, T16) — screen reflects optedIn state, so the new-user widget test mirrors a seeded settings response (five Uninstall/ON, dbmcp Install/OFF). +4 tests.

@@ -57,6 +57,7 @@ class GlobalMcpCatalogEntry {
     required this.description,
     required this.stores,
     required this.serverResource,
+    this.bundledRule = false,
   });
 
   final String name;
@@ -71,6 +72,13 @@ class GlobalMcpCatalogEntry {
 
   /// Rough server footprint (mockup "Server resource:" line).
   final String serverResource;
+
+  /// True when this MCP ships a bundled usage rule (PRD §5.3) — a
+  /// microagent attached on opt-in and detached on opt-out (§5.3.1).
+  /// The five general-purpose MCPs carry one; dbmcp does not (its rule
+  /// only ever exists once a user opts in per-project — §5.1.1). Drives
+  /// the row's "Includes usage rules" affordance (T18 / §5.4).
+  final bool bundledRule;
 }
 
 /// The fixed Part-2 catalog — five Part-1 entries + marionette, in the
@@ -86,6 +94,7 @@ const List<GlobalMcpCatalogEntry> kGlobalMcpCatalog = <GlobalMcpCatalogEntry>[
     description: 'AI code review on every change',
     stores: 'your review history',
     serverResource: '~10 MB / project',
+    bundledRule: true,
   ),
   GlobalMcpCatalogEntry(
     name: 'obsidian',
@@ -94,6 +103,7 @@ const List<GlobalMcpCatalogEntry> kGlobalMcpCatalog = <GlobalMcpCatalogEntry>[
     description: 'Searchable notes vault',
     stores: 'your notes (private)',
     serverResource: '~50 MB starter',
+    bundledRule: true,
   ),
   GlobalMcpCatalogEntry(
     name: 'mempalace',
@@ -102,6 +112,7 @@ const List<GlobalMcpCatalogEntry> kGlobalMcpCatalog = <GlobalMcpCatalogEntry>[
     description: 'Semantic memory across sessions',
     stores: 'your mined chats + code',
     serverResource: 'grows over time',
+    bundledRule: true,
   ),
   GlobalMcpCatalogEntry(
     name: 'dbmcp',
@@ -118,6 +129,7 @@ const List<GlobalMcpCatalogEntry> kGlobalMcpCatalog = <GlobalMcpCatalogEntry>[
     description: 'Browser automation / E2E tests',
     stores: 'nothing — a stateless browser instance',
     serverResource: '~250 MB',
+    bundledRule: true,
   ),
   GlobalMcpCatalogEntry(
     name: 'marionette',
@@ -126,6 +138,7 @@ const List<GlobalMcpCatalogEntry> kGlobalMcpCatalog = <GlobalMcpCatalogEntry>[
     description: 'Flutter native app testing',
     stores: 'nothing — an Android emulator session',
     serverResource: '~2 GB emulator',
+    bundledRule: true,
   ),
 ];
 
@@ -469,9 +482,14 @@ class _Intro extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: Text(
-        'Curated MCP server presets for PocketHands. Tap Install to add '
-        'one to your private list — it runs in your isolated container. '
-        'Tap Uninstall to remove.',
+        // PRD §5.4 (T18): the framing flips from "Default to OFF" to
+        // "on by default — turn off any you don't need", reflecting the
+        // §5.2 seeded opt-ins. Each runs in your isolated container, and
+        // the ones marked "Includes usage rules" attach a how-to-use
+        // microagent that comes and goes with the toggle (§5.3.1).
+        'These are on by default — turn off any you don\'t need. Each runs '
+        'in your isolated container, and the ones marked "Includes usage '
+        'rules" attach a how-to-use rule that turns on and off with them.',
         style: theme.textTheme.bodyMedium
             ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
       ),
@@ -611,6 +629,35 @@ class _McpToggleTile extends StatelessWidget {
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.primary,
                         fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  // PRD §5.4 (T18): a small affordance telling the user
+                  // that enabling/disabling also attaches/detaches the
+                  // bundled usage rule (§5.3.1). Shown only on MCPs that
+                  // ship a rule (the five general-purpose ones) — dbmcp
+                  // has no bundled rule, so this never renders for it.
+                  if (entry.bundledRule)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Row(
+                        key: ValueKey('global-mcp-rules-${entry.name}'),
+                        children: [
+                          Icon(
+                            Icons.auto_stories_outlined,
+                            size: 14,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              'Includes usage rules',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   const SizedBox(height: 4),

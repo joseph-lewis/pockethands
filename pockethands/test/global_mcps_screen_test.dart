@@ -329,6 +329,26 @@ void main() {
             'marionette'],
       );
     });
+
+    // T18 (PRD §5.3): the five general-purpose MCPs ship a bundled usage
+    // rule; dbmcp does not (its rule only exists once a user opts in
+    // per-project — §5.1.1).
+    test('only the five general-purpose MCPs flag a bundled rule', () {
+      final withRule = kGlobalMcpCatalog
+          .where((e) => e.bundledRule)
+          .map((e) => e.name)
+          .toSet();
+      expect(
+        withRule,
+        {'sentinel', 'obsidian', 'mempalace', 'playwright', 'marionette'},
+      );
+      expect(
+        kGlobalMcpCatalog
+            .firstWhere((e) => e.name == 'dbmcp')
+            .bundledRule,
+        isFalse,
+      );
+    });
   });
 
   group('GlobalMcpsScreen', () {
@@ -357,6 +377,101 @@ void main() {
       expect(find.widgetWithText(FilledButton, 'Install'), findsNWidgets(6));
       // DBMCP carries its per-project-setup hint (PRD §3.4).
       expect(find.text('Requires per-project setup'), findsOneWidget);
+    });
+
+    // ─── T18 (PRD §5.4) — bundled-rule affordance + new-user defaults ──
+
+    testWidgets('renders the "Includes usage rules" affordance only on '
+        'bundled-rule MCPs (not dbmcp)', (tester) async {
+      _setTallViewport(tester);
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, const {});
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      // The affordance text appears once per bundled-rule MCP (5 of 6).
+      expect(find.text('Includes usage rules'), findsNWidgets(5));
+      for (final name in [
+        'sentinel',
+        'obsidian',
+        'mempalace',
+        'playwright',
+        'marionette',
+      ]) {
+        expect(
+          find.byKey(ValueKey('global-mcp-rules-$name')),
+          findsOneWidget,
+          reason: name,
+        );
+      }
+      // dbmcp ships no bundled rule → no affordance.
+      expect(
+        find.byKey(const ValueKey('global-mcp-rules-dbmcp')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('header copy uses the "on by default" framing (§5.4)',
+        (tester) async {
+      _setTallViewport(tester);
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, const {});
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('on by default — turn off any you don\'t need'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('new-user seeded state shows the five ON and dbmcp OFF',
+        (tester) async {
+      _setTallViewport(tester);
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      // Mirror the §5.2 server-side seeding (T16): the five general-purpose
+      // MCPs are opted in on first sign-in; dbmcp is not.
+      adapter.on('/api/v1/settings', 200, {
+        'mcp_opt_ins': [
+          'sentinel',
+          'obsidian',
+          'mempalace',
+          'playwright',
+          'marionette',
+        ],
+      });
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      // The five seeded MCPs render the Uninstall CTA (ON)…
+      for (final name in [
+        'sentinel',
+        'obsidian',
+        'mempalace',
+        'playwright',
+        'marionette',
+      ]) {
+        expect(
+          find.byKey(ValueKey('global-mcp-uninstall-$name')),
+          findsOneWidget,
+          reason: name,
+        );
+      }
+      // …and dbmcp defaults OFF → Install CTA.
+      expect(
+        find.byKey(const ValueKey('global-mcp-install-dbmcp')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('global-mcp-uninstall-dbmcp')),
+        findsNothing,
+      );
     });
 
     testWidgets('reflects the caller opt-ins via Install / Uninstall CTAs',
