@@ -44,3 +44,14 @@ deliverable, this rule is dormant and harmless — leave it in place.
   3. **If a PRD acceptance criterion explicitly allows a "build-time visual review by-user post-deploy" / "screenshot-DEFERRED" / "if no emulator available" fallback** → take that fallback path automatically. The PRD author already pre-authorized it.
   4. **Only raise `user_blocking` for genuinely human-only NON-test blockers** — e.g. Joseph must paste a secret, register an OAuth client app, approve a destructive migration on the live server. NEVER for "I cannot complete this test myself."
   5. **Skip-forward policy stands:** if the first unchecked task is emulator/E2E-blocked but later tasks are independent + runnable, skip forward past the blocked task with `[DEFERRED — Joseph runs E2E]` and pick up the next runnable one.
+
+### [SEED — owner: Joseph] PROJECT RULES for POCKETHANDS_UX_BUGFIX_BATCH_2026-05-29 PRD
+
+- **Never edit backend Python on the Mac live tree.** ALL backend changes go ONLY into `.pockethands-patches/v0/openhands/...` overlay files (and overlay tests under `.pockethands-patches/v0/tests/...`). The overlay IS the source of truth. Tasks T-2, T-3a, T-6, T-8, T-9, T-11 touch the backend — overlay only.
+- **Per-user isolation is non-negotiable (AGENTS.md rule 3).** T-2, T-7v, T-8, T-9 are isolation-sensitive. Any cross-user leak is a CRITICAL security bug — fix it + add an isolation pytest + flag loudly in journal. Do NOT widen `OPENHANDS_ALLOWED_GITHUB_LOGINS` past `joseph-lewis`.
+- **Flutter commands run from `pockethands/`** — test=`cd pockethands && flutter test`, lint=`cd pockethands && flutter analyze`. Overlay Python tasks ALSO run the relevant `pytest` under the touched overlay dir before checking the box.
+- **8h-stale caveat:** the fresh-install test predates the v22 deploy. For every task, FIRST verify whether current code already does the right thing; if so, mark `already-correct (verified <date>)` with evidence and skip — do NOT "fix" working code.
+- **Branding:** product is "PocketHands", hosted by us. Never say "self-hosted" / "OpenHands" in rendered UX copy (main.dart license attribution is the ONE exception). Never introduce subscription/billing wording.
+- **Do flutter-only/low-risk tasks first** (T-1, T-7, T-12, T-4, T-10, T-3b, T-5) so the morning test has wins even if backend tasks stall. Backend+overlay tasks (T-3a, T-6, T-11, T-2, T-8, T-9) after.
+- **Live deploy is OPTIONAL & by-judgment:** overlay edits + tests are the deliverable. If a change must be LIVE for Joseph's morning test, follow the v22 deploy mechanism (runbook §2.5 / `docs/POCKETHANDS_WSL_DEPLOY_2026-05-28.md`), snapshot env files first. If a live deploy is risky/uncertain, ship overlay+tests and leave a clear "deploy me" journal note — do NOT half-apply a live change.
+- **Journal a verdict per task** (already-correct / fixed-flutter / fixed-flutter+overlay / partial-followup / isolation-verdict) so the morning `/ralph-progress` is precise.

@@ -1,7 +1,7 @@
 {
   "project_name": "OpenHandApp",
   "project_root": "/Users/bigsms/src/Projects/OpenHandApp",
-  "stack": "generic",
+  "stack": "flutter",
   "prd_path": ".ralph/prd.md",
   "tracker_path": ".ralph/tracker.md",
   "guardrails_path": ".ralph/guardrails.md",
@@ -9,8 +9,8 @@
   "state_path": ".ralph/state.json",
   "branch": "ralph/20260529-213942",
   "commands": {
-    "test": "echo 'no test cmd configured' && true",
-    "lint": "echo 'no lint cmd configured' && true",
+    "test": "cd pockethands && flutter test",
+    "lint": "cd pockethands && flutter analyze",
     "build": ":"
   },
   "sentinel": {
