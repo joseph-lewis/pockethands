@@ -149,8 +149,24 @@ NAME_RE = re.compile(r'^[a-z][a-z0-9_-]{0,30}$')
 # `_USER_SAFE_ID_RE` (T-AP-E5 lesson).
 _USER_SAFE_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9-]{0,31}$')
 
-# PRD §6.3 step 1 — concurrent-opt-in rate limit.
-MAX_OPT_INS = 10
+# PRD §6.3 step 1 — concurrent-opt-in rate limit. Env-overridable via
+# OH_MAX_OPT_INS so the cap can grow with the catalog without a code change:
+# default-ON seeding now derives from the catalog (default_seed.py), so a
+# catalog larger than this cap would otherwise make late default-seeds 429.
+# Keep the default at 10; raise the env var if the catalog grows past ~8 globals
+# (open question §11.3). A malformed/<=0 value falls back to the 10 default.
+def _max_opt_ins_default() -> int:
+    raw = os.environ.get('OH_MAX_OPT_INS')
+    if raw is None:
+        return 10
+    try:
+        val = int(raw.strip())
+    except (ValueError, AttributeError):
+        return 10
+    return val if val > 0 else 10
+
+
+MAX_OPT_INS = _max_opt_ins_default()
 
 # Status a freshly-toggled MCP carries until the reconciler provisions it
 # (T-AP2-RC2 `OptInStatus`). The reconciler flips it to `active` on success.

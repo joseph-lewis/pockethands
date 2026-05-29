@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 
 from openhands.app_server.file_store.files import FileStore
 from openhands.app_server.settings.settings_models import Settings
 from openhands.app_server.settings.settings_store import SettingsStore
 from openhands.app_server.utils.async_utils import call_sync_from_async
+
+logger = logging.getLogger(__name__)
 
 
 # PocketHands §5.3b — sanitize user_id before using it as a path segment so a
@@ -22,6 +25,13 @@ def _sanitize_user_id(user_id: str | None) -> str | None:
 class FileSettingsStore(SettingsStore):
     file_store: FileStore
     path: str = 'settings.json'
+    # PocketHands §5.2 — the RAW canonical user id (e.g. ``github:42229769``),
+    # or None for anonymous/single-user (default-auth) deploys. Set by
+    # ``get_instance``. Passed verbatim to the opt-in subsystem's seeder, which
+    # applies its OWN sanitiser (`github:<id>` → `github-<id>`) so the seeded
+    # opt-ins land in the SAME per-user opt-in store the toggle API writes —
+    # NOT this settings.json (the two subsystems use separate files by design).
+    raw_user_id: str | None = None
 
     async def load(self) -> Settings | None:
         try:
@@ -51,7 +61,47 @@ class FileSettingsStore(SettingsStore):
         json_str = settings.model_dump_json(
             context={'expose_secrets': True, 'persist_settings': True}
         )
+
+        # PocketHands §5.2 — detect whether this is the FIRST write of this
+        # user's settings file (i.e. first sign-in). We probe existence BEFORE
+        # writing; `load()` returns None only on FileNotFoundError, so a None
+        # here means "no settings file yet → first creation". Anonymous /
+        # single-user deploys (user_safe_id is None) are never seeded.
+        is_first_creation = False
+        if self.raw_user_id:
+            try:
+                await call_sync_from_async(self.file_store.read, self.path)
+            except FileNotFoundError:
+                is_first_creation = True
+            except Exception:  # noqa: BLE001 — probe must never block the write
+                is_first_creation = False
+
         await call_sync_from_async(self.file_store.write, self.path, json_str)
+
+        # PocketHands §5.2 — seed default MCP opt-ins once, on first sign-in.
+        # The seeder applies the opt-in subsystem's own sanitiser to raw_user_id
+        # and writes into that subsystem's per-user store (the toggle-API file),
+        # which is intentionally separate from this settings.json. Best-effort:
+        # a seeding hiccup must NEVER break sign-in / settings save.
+        if is_first_creation and self.raw_user_id:
+            try:
+                from openhands.server.mcp_opt_ins.default_seed import (
+                    seed_default_opt_ins_for_user,
+                )
+
+                summary = await call_sync_from_async(
+                    seed_default_opt_ins_for_user, self.raw_user_id
+                )
+                logger.info(
+                    'first-signin MCP seeding: user=%s summary=%s',
+                    self.raw_user_id, summary,
+                )
+            except Exception as exc:  # noqa: BLE001 — never break sign-in
+                logger.warning(
+                    'first-signin MCP seeding failed for user=%s (%s: %s) — '
+                    'continuing; user can opt in manually',
+                    self.raw_user_id, type(exc).__name__, exc,
+                )
 
     @classmethod
     async def get_instance(cls, user_id: str | None) -> FileSettingsStore:
@@ -70,4 +120,5 @@ class FileSettingsStore(SettingsStore):
         file_store = get_global_config().file_store
         safe_id = _sanitize_user_id(user_id)
         path = f"users/{safe_id}/settings.json" if safe_id else "settings.json"
-        return FileSettingsStore(file_store, path=path)
+        # raw_user_id (NOT safe_id): the opt-in seeder applies its own sanitiser.
+        return FileSettingsStore(file_store, path=path, raw_user_id=user_id)

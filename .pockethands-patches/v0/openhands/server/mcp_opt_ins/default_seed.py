@@ -37,17 +37,38 @@ from openhands.server.mcp_opt_ins.router import (
     NAME_RE,
     _catalog_dir,
     _do_opt_in,
+    _load_catalog_entries,
     _load_catalog_entry,
+    _sanitize_user_safe_id,
 )
 
 logger = logging.getLogger(__name__)
 
-# Comma-separated default set, env-overridable (PRD §5.2). Unset → the built-in
-# five below; set-but-empty → no seeding (an operator off-switch).
+# Comma-separated EXPLICIT default set (env-overridable). When SET, this is the
+# authoritative default-ON list and the catalog is NOT consulted — set it to
+# pin an exact set (or to an empty/all-blank string to disable seeding entirely,
+# an operator off-switch). When UNSET (the normal production case) the default
+# set is DERIVED from the live catalog minus the exclusion set below.
 DEFAULT_OPT_INS_ENV = 'OH_DEFAULT_MCP_OPT_INS'
 
-# PRD §5.1/§5.2 — the five general-purpose catalog MCPs default-ON for every new
-# user. dbmcp is deliberately absent (PRD §5.1.1 — opt-in only).
+# Comma-separated catalog names to EXCLUDE from the catalog-derived default set.
+# Unset → the built-in exclusion (`dbmcp`): it is inert without a connected SQL
+# Server DB, so default-opting users into it would attach a usage rule for a
+# tool with nothing behind it (PRD §5.1.1 — dbmcp is opt-in only). Set it to a
+# different comma list to change which MCPs are opt-in-only; set it to an
+# empty/all-blank string to make EVERY catalog MCP default-ON (including dbmcp).
+DEFAULT_OPT_IN_EXCLUDE_ENV = 'OH_DEFAULT_MCP_EXCLUDE'
+
+# Built-in exclusion when OH_DEFAULT_MCP_EXCLUDE is unset.
+DEFAULT_EXCLUDE_NAMES: tuple[str, ...] = ('dbmcp',)
+
+# Legacy/back-compat reference set — the five general-purpose catalog MCPs that
+# were hardcoded before the default became catalog-derived. Retained ONLY so
+# older tests / callers that import this symbol keep working; production no
+# longer uses it (the default now derives from the catalog minus dbmcp, which
+# yields exactly these five for the current 6-entry catalog). Do NOT add new
+# MCPs here — add their YAML to the catalog and they become default-ON
+# automatically.
 DEFAULT_OPT_IN_NAMES: tuple[str, ...] = (
     'sentinel',
     'obsidian',
@@ -57,19 +78,18 @@ DEFAULT_OPT_IN_NAMES: tuple[str, ...] = (
 )
 
 
-def default_opt_in_names() -> list[str]:
-    """The default-ON MCP names, from `OH_DEFAULT_MCP_OPT_INS` or the built-in set.
+def _parse_env_name_list(env_var: str) -> list[str] | None:
+    """Parse a comma-separated, NAME_RE-validated env list.
 
-    The env var is a comma-separated list (PRD §5.2). Whitespace around each
-    name is stripped, empties dropped, duplicates collapsed (first wins), and
-    each name validated against the catalog `NAME_RE` — a malformed entry is
-    skipped with a warning rather than poisoning the whole list. An unset env
-    var yields `DEFAULT_OPT_IN_NAMES`; an env var set to an empty / all-blank
-    string yields an empty list, which disables default seeding entirely.
+    Returns ``None`` when the env var is UNSET (caller falls back to a default);
+    returns a possibly-empty list when it is set. Whitespace is stripped,
+    empties dropped, duplicates collapsed (first wins), and each name validated
+    against the catalog ``NAME_RE`` — a malformed entry is skipped with a
+    warning rather than poisoning the whole list.
     """
-    raw = os.environ.get(DEFAULT_OPT_INS_ENV)
+    raw = os.environ.get(env_var)
     if raw is None:
-        return list(DEFAULT_OPT_IN_NAMES)
+        return None
     names: list[str] = []
     for part in raw.split(','):
         name = part.strip()
@@ -77,13 +97,66 @@ def default_opt_in_names() -> list[str]:
             continue
         if not NAME_RE.match(name):
             logger.warning(
-                'default_seed: skipping invalid MCP name %r in %s',
-                name, DEFAULT_OPT_INS_ENV,
+                'default_seed: skipping invalid MCP name %r in %s', name, env_var,
             )
             continue
         if name not in names:
             names.append(name)
     return names
+
+
+def _exclude_names() -> set[str]:
+    """The set of catalog names excluded from the catalog-derived default.
+
+    From ``OH_DEFAULT_MCP_EXCLUDE`` when set (an explicit empty string ⇒ exclude
+    nothing ⇒ every catalog MCP default-ON, including dbmcp), else the built-in
+    ``DEFAULT_EXCLUDE_NAMES`` (``dbmcp``).
+    """
+    parsed = _parse_env_name_list(DEFAULT_OPT_IN_EXCLUDE_ENV)
+    if parsed is None:
+        return set(DEFAULT_EXCLUDE_NAMES)
+    return set(parsed)
+
+
+def _catalog_default_names() -> list[str]:
+    """Every catalog MCP name (sorted, deduped) minus the exclusion set.
+
+    This is the production default: a brand-new MCP added to the catalog becomes
+    default-ON for new users with NO code change (just commit its YAML + reload),
+    which is the admin requirement — all global catalog MCPs ON by default,
+    dbmcp the sole built-in exception. Reads the same catalog the opt-in router
+    serves, so the default set can never drift from what the UI shows.
+    """
+    exclude = _exclude_names()
+    names: list[str] = []
+    for entry in _load_catalog_entries(_catalog_dir()):
+        name = entry.get('name')
+        if not isinstance(name, str) or not NAME_RE.match(name):
+            continue
+        if name in exclude or name in names:
+            continue
+        names.append(name)
+    return sorted(names)
+
+
+def default_opt_in_names() -> list[str]:
+    """The default-ON MCP names for a brand-new user.
+
+    Resolution order:
+      1. ``OH_DEFAULT_MCP_OPT_INS`` SET → use that explicit, validated list
+         verbatim (the catalog is not consulted). An empty/all-blank value
+         yields ``[]`` which disables seeding (operator off-switch).
+      2. ``OH_DEFAULT_MCP_OPT_INS`` UNSET (normal production) → DERIVE from the
+         live catalog minus ``OH_DEFAULT_MCP_EXCLUDE`` (default: ``dbmcp``).
+
+    Deriving from the catalog (rather than a hardcoded list) means every global
+    catalog MCP is default-ON for new + existing users, dbmcp excepted, and a
+    future catalog addition auto-enrolls with no code change.
+    """
+    explicit = _parse_env_name_list(DEFAULT_OPT_INS_ENV)
+    if explicit is not None:
+        return explicit
+    return _catalog_default_names()
 
 
 def seed_default_opt_ins(user_safe_id: str) -> dict[str, Any]:
@@ -137,3 +210,32 @@ def seed_default_opt_ins(user_safe_id: str) -> dict[str, Any]:
         'skipped_unknown': skipped,
         'errored': errored,
     }
+
+
+def seed_default_opt_ins_for_user(raw_user_id: str) -> dict[str, Any]:
+    """Seed defaults from a RAW identity (e.g. ``github:42229769``).
+
+    The first-sign-in settings hook (``FileSettingsStore.store``) only knows the
+    raw canonical user id; the opt-in subsystem keys its per-user store on a
+    *sanitised* id (``github:42229769`` → ``github-42229769``). This wrapper
+    applies the opt-in router's OWN ``_sanitize_user_safe_id`` — the single
+    source of truth for that transform — then delegates to
+    :func:`seed_default_opt_ins`, so seeded opt-ins land in exactly the file the
+    toggle API reads. A raw id that sanitises to ``None`` (anonymous, malformed)
+    is a no-op (returns an empty summary with ``skipped_unknown=['<bad-id>']``)
+    rather than touching disk.
+    """
+    safe_id = _sanitize_user_safe_id(raw_user_id)
+    if not safe_id:
+        logger.info(
+            'default_seed: raw user id %r did not sanitise to a user_safe_id — '
+            'skipping seeding (anonymous / malformed)',
+            raw_user_id,
+        )
+        return {
+            'seeded': [],
+            'already_opted_in': [],
+            'skipped_unknown': [raw_user_id],
+            'errored': [],
+        }
+    return seed_default_opt_ins(safe_id)

@@ -180,3 +180,83 @@ def test_seed_empty_env_disables_seeding(
     }
     assert _opt_in_names(settings_path) == []
     assert read_queue(env.queue_path) == []
+
+
+# --------------------------------------------------------------------------- #
+# Catalog-derived default (admin requirement: all catalog MCPs ON except dbmcp) #
+# --------------------------------------------------------------------------- #
+
+
+def test_default_is_catalog_minus_dbmcp_when_env_unset(
+    env: SimpleNamespace,
+) -> None:
+    # OH_DEFAULT_MCP_OPT_INS unset (the env fixture deletes it) → derive from the
+    # six-entry catalog minus the built-in dbmcp exclusion → the five generals.
+    names = default_seed.default_opt_in_names()
+    assert sorted(names) == ['marionette', 'mempalace', 'obsidian', 'playwright', 'sentinel']
+    assert 'dbmcp' not in names
+
+
+def test_new_catalog_mcp_auto_enrolls_in_default(
+    env: SimpleNamespace,
+) -> None:
+    # Drop a brand-new catalog YAML; with no code change it must become default-ON.
+    (env.catalog_dir / 'firecrawl.yml').write_text(
+        'name: firecrawl\nimage: built-locally\nport: 7300\nisolation:\n  category: C\n'
+    )
+    names = default_seed.default_opt_in_names()
+    assert 'firecrawl' in names
+    assert 'dbmcp' not in names  # exclusion still holds
+
+
+def test_exclude_env_overrides_which_mcps_are_opt_in_only(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Exclude playwright instead of dbmcp → dbmcp becomes default-ON, playwright not.
+    monkeypatch.setenv('OH_DEFAULT_MCP_EXCLUDE', 'playwright')
+    names = default_seed.default_opt_in_names()
+    assert 'dbmcp' in names
+    assert 'playwright' not in names
+
+
+def test_empty_exclude_env_makes_every_catalog_mcp_default_on(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Empty exclusion → ALL six catalog MCPs default-ON (dbmcp included).
+    monkeypatch.setenv('OH_DEFAULT_MCP_EXCLUDE', '')
+    names = default_seed.default_opt_in_names()
+    assert sorted(names) == ['dbmcp', 'marionette', 'mempalace', 'obsidian', 'playwright', 'sentinel']
+
+
+def test_explicit_opt_ins_env_wins_over_catalog(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # When OH_DEFAULT_MCP_OPT_INS is set it is authoritative; catalog not consulted.
+    monkeypatch.setenv('OH_DEFAULT_MCP_OPT_INS', 'sentinel')
+    monkeypatch.setenv('OH_DEFAULT_MCP_EXCLUDE', '')  # ignored when explicit list set
+    assert default_seed.default_opt_in_names() == ['sentinel']
+
+
+# --------------------------------------------------------------------------- #
+# Raw-id wrapper used by the first-sign-in settings hook                       #
+# --------------------------------------------------------------------------- #
+
+
+def test_seed_for_user_sanitises_raw_github_id(
+    env: SimpleNamespace,
+) -> None:
+    # github:42229769 → github-42229769 (the opt-in subsystem's id); the seeded
+    # file is written at <settings_dir>/github-42229769.json.
+    env.seed_settings('github-42229769')
+    result = default_seed.seed_default_opt_ins_for_user('github:42229769')
+    assert sorted(result['seeded']) == ['marionette', 'mempalace', 'obsidian', 'playwright', 'sentinel']
+    assert (env.settings_dir / 'github-42229769.json').exists()
+
+
+def test_seed_for_user_noop_on_anonymous(
+    env: SimpleNamespace,
+) -> None:
+    # An empty / unsanitisable raw id never touches disk.
+    result = default_seed.seed_default_opt_ins_for_user('')
+    assert result['seeded'] == []
+    assert result['skipped_unknown'] == ['']
