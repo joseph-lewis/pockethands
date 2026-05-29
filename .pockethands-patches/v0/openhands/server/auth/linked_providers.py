@@ -226,15 +226,31 @@ def _username_from_user_id(user_id: str) -> str:
 
 
 def _build_github_entry(
-    user_id: str, tokens: dict[str, Any]
+    user_id: str,
+    tokens: dict[str, Any],
+    jwt_login: Optional[str] = None,
 ) -> dict[str, Any]:
     """Build the GitHub row of the linked-providers response.
 
-    Prefers PocketHands metadata (``username`` / ``linked_at``) baked
-    into ``provider_tokens.json[github]`` when present (future-proofs
-    against the existing GitHub-OAuth callback gaining those fields),
-    falling back to the JWT-derived user_id tail. Never includes the
-    access token (PRD §1.2 — "NEVER returns the actual tokens").
+    Username resolution precedence (T-3a — fixes the "Linked Providers
+    shows a number, not the handle" bug for a GitHub-primary user):
+
+    1. ``provider_tokens.json[github].username`` — the GitHub ``login``
+       persisted by the GitHub LINK callback (``github_link.py``) for a
+       GitLab-primary user who linked GitHub.
+    2. ``jwt_login`` — the GitHub handle carried in the sign-in JWT's
+       ``login`` claim. The primary-login callback
+       (``github_oauth_user_auth.github_callback``) mints a JWT with
+       ``login=<handle>`` but writes NO ``provider_tokens.json[github]``
+       block, so for a GitHub-primary user this is the ONLY place the
+       real login lives. The caller passes it ONLY when the canonical
+       primary is GitHub (so another provider's handle never populates
+       the GitHub row — see :func:`list_linked_providers`).
+    3. The JWT-``sub`` tail — last-resort fallback (the numeric id). This
+       is what the screen used to render verbatim (the reported bug).
+
+    Never includes the access token (PRD §1.2 — "NEVER returns the
+    actual tokens").
     """
     github_block = tokens.get(GITHUB_PROVIDER_KEY)
     username: Optional[str] = None
@@ -246,6 +262,8 @@ def _build_github_entry(
         candidate_at = github_block.get('linked_at')
         if isinstance(candidate_at, str) and candidate_at:
             linked_at = candidate_at
+    if username is None and isinstance(jwt_login, str) and jwt_login:
+        username = jwt_login
     if username is None:
         username = _username_from_user_id(user_id)
     return {
@@ -316,7 +334,21 @@ async def list_linked_providers(request: Request) -> dict[str, Any]:
             'linked-providers: gitlab refresh raised; serving stored token'
         )
     tokens = _read_user_tokens(user_id)
-    providers: list[dict[str, Any]] = [_build_github_entry(user_id, tokens)]
+    # T-3a: resolve the GitHub login handle (not the numeric JWT-`sub` id) for
+    # the github row. The sign-in JWT carries the handle in its ``login`` claim
+    # — read it (the token is already verified by ``_require_user_id``; this is
+    # a claims-only read, never an auth gate). Honoured ONLY when the caller's
+    # canonical primary IS github: for a gitlab-primary caller the ``login``
+    # claim is the GitLab handle and must not leak into the GitHub row (the
+    # github block in ``tokens`` already carries the right login in that case).
+    jwt_login: Optional[str] = None
+    if user_id.startswith(f'{GITHUB_PROVIDER_KEY}:'):
+        login_claim = _jwt_claims_from_request(request).get('login')
+        if isinstance(login_claim, str) and login_claim and not login_claim.isdigit():
+            jwt_login = login_claim
+    providers: list[dict[str, Any]] = [
+        _build_github_entry(user_id, tokens, jwt_login=jwt_login)
+    ]
     gitlab_entry = _build_gitlab_entry(tokens)
     if gitlab_entry is not None:
         providers.append(gitlab_entry)

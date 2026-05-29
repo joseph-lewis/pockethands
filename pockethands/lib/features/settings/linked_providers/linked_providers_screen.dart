@@ -271,7 +271,13 @@ class _ProviderRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final linked = provider != null;
     final username = provider?.username ?? '';
-    final title = username.isEmpty ? _displayName(kind) : username;
+    // T-3a defensive fallback: if the server hands back an all-digits
+    // "username" (the JWT-`sub` numeric id leaking through when the backend
+    // login resolution lags), show the provider display name ("GitHub")
+    // instead of rendering a bare number. Keeps the UI resilient even before
+    // the server-side handle fix is deployed.
+    final hasRealName = username.isNotEmpty && !_isAllDigits(username);
+    final title = hasRealName ? username : _displayName(kind);
     final subtitle = isPrimary
         ? 'Primary account'
         : (linked ? _linkedSubtitle(provider!.linkedAt) : 'Not linked');
@@ -421,6 +427,15 @@ class _ProviderRow extends ConsumerWidget {
     final name = _displayName(kind);
     return 'Link a second provider before unlinking $name — otherwise '
         "you'd have no way to sign back in to this account.";
+  }
+
+  /// True iff [value] is non-empty and consists solely of ASCII digits — the
+  /// shape of a leaked numeric provider id (T-3a). A GitHub/GitLab login may
+  /// contain digits but never be all-digits, so this only ever suppresses the
+  /// bare-id case, not a real handle like `octocat2`.
+  static bool _isAllDigits(String value) {
+    if (value.isEmpty) return false;
+    return RegExp(r'^[0-9]+$').hasMatch(value);
   }
 
   static String _displayName(String kind) {

@@ -450,6 +450,127 @@ def test_get_two_users_see_their_own_gitlab(
 # ─── 6. PRD §1.5 / T-GL-S21 preview: GET works while OAuth is unconfigured ─
 
 
+# ─── 7. T-3a: GitHub row resolves the login handle, not the numeric id ────
+
+
+def _mint_jwt_with_login(
+    sub: str, login: str, secret: str, ttl_seconds: int = 3600
+) -> str:
+    """Mint an HS256 JWT carrying BOTH ``sub`` and a ``login`` claim.
+
+    The conftest ``jwt_user_a`` fixture omits ``login`` (it predates T-3a), so
+    the T-3a tests mint their own token with the GitHub handle the sign-in
+    callback (``github_oauth_user_auth._mint_jwt``) writes into the real JWT.
+    """
+    import time
+
+    payload = {
+        'sub': sub,
+        'login': login,
+        'iat': int(time.time()),
+        'exp': int(time.time()) + ttl_seconds,
+    }
+    encoded = pyjwt.encode(payload, secret, algorithm='HS256')
+    if isinstance(encoded, bytes):
+        encoded = encoded.decode('ascii')
+    return encoded
+
+
+def test_get_github_username_uses_jwt_login_not_numeric_id(
+    monkeypatch: pytest.MonkeyPatch,
+    temp_openhands_home,
+    jwt_secret: str,
+) -> None:
+    """GitHub-primary user, no on-disk github block → username is the LOGIN.
+
+    The reported bug: the Linked-Providers screen showed the numeric JWT-``sub``
+    id ("111") instead of the GitHub handle. A GitHub-primary login mints a JWT
+    with ``login=<handle>`` but writes no ``provider_tokens.json[github]`` block,
+    so the username must come from the JWT ``login`` claim — never the numeric
+    ``sub`` tail. Asserts the row carries the handle AND the digits do not leak.
+    """
+    token = _mint_jwt_with_login('github:111', 'joseph-lewis', jwt_secret)
+    client = _build_client(monkeypatch, jwt_secret)
+
+    resp = client.get(
+        '/api/v1/auth/linked-providers',
+        headers={'Authorization': f'Bearer {token}'},
+    )
+
+    assert resp.status_code == 200
+    providers = resp.json()['providers']
+    assert len(providers) == 1
+    github_entry = providers[0]
+    assert github_entry['kind'] == 'github'
+    assert github_entry['username'] == 'joseph-lewis'
+    assert not github_entry['username'].isdigit()
+
+
+def test_get_github_username_falls_back_to_id_when_no_login_claim(
+    monkeypatch: pytest.MonkeyPatch,
+    temp_openhands_home,
+    jwt_secret: str,
+    jwt_user_a: str,
+) -> None:
+    """No ``login`` claim (legacy JWT) → the numeric-tail fallback still holds.
+
+    Pins backward-compatibility: a token minted before the ``login`` claim
+    existed must keep resolving to the ``sub`` tail rather than raising or
+    dropping the github row. Guards the T-3a change from regressing the
+    no-claim path the older GET tests exercise.
+    """
+    client = _build_client(monkeypatch, jwt_secret)
+
+    resp = client.get(
+        '/api/v1/auth/linked-providers',
+        headers={'Authorization': f'Bearer {jwt_user_a}'},
+    )
+
+    assert resp.status_code == 200
+    providers = resp.json()['providers']
+    assert len(providers) == 1
+    assert providers[0]['kind'] == 'github'
+    assert providers[0]['username'] == USER_A_FALLBACK_USERNAME
+
+
+def test_get_stored_github_username_beats_jwt_login(
+    monkeypatch: pytest.MonkeyPatch,
+    temp_openhands_home,
+    jwt_secret: str,
+) -> None:
+    """A stored ``provider_tokens.json[github].username`` wins over the claim.
+
+    The LINK callback persists the GitHub login into the github token block;
+    that explicit metadata takes precedence over the (also-correct) JWT claim,
+    matching the documented resolution order. Both are the same handle in
+    practice — this pins the precedence so the source of truth is unambiguous.
+    """
+    provider_token_store.set_provider_token(
+        USER_ID_A,
+        'github',
+        {
+            'token': 'gh-token',
+            'user_id': '111',
+            'host': 'github.com',
+            'username': 'stored-handle',
+            'linked_at': '2026-05-26T00:00:00Z',
+        },
+    )
+    token = _mint_jwt_with_login('github:111', 'claim-handle', jwt_secret)
+    client = _build_client(monkeypatch, jwt_secret)
+
+    resp = client.get(
+        '/api/v1/auth/linked-providers',
+        headers={'Authorization': f'Bearer {token}'},
+    )
+
+    assert resp.status_code == 200
+    github_entry = resp.json()['providers'][0]
+    assert github_entry['kind'] == 'github'
+    assert github_entry['username'] == 'stored-handle'
+    assert github_entry['linked_at'] == '2026-05-26T00:00:00Z'
+
+
 def test_get_returns_200_even_without_gitlab_oauth_env(
     monkeypatch: pytest.MonkeyPatch,
     temp_openhands_home,

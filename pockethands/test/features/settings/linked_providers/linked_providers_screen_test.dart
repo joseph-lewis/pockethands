@@ -469,6 +469,70 @@ void main() {
     });
   });
 
+  group('LinkedProvidersScreen all-digits username fallback (T-3a)', () {
+    Widget harness({
+      required Account account,
+      required List<LinkedProvider> providers,
+    }) {
+      return ProviderScope(
+        overrides: [
+          linkedProvidersControllerProvider
+              .overrideWith(() => _FixedListController(providers)),
+          authControllerProvider
+              .overrideWith(() => _StubAuthController(account)),
+          _whoamiOverride(),
+        ],
+        child: const MaterialApp(home: LinkedProvidersScreen()),
+      );
+    }
+
+    testWidgets(
+        'an all-digits username renders the provider name, not the number',
+        (tester) async {
+      // Simulate a backend that still leaks the numeric JWT-`sub` id as the
+      // GitHub "username" (the reported bug before the server fix deploys).
+      // The row must show "GitHub", never the bare "42229769".
+      await tester.pumpWidget(
+        harness(
+          account: _githubAccount,
+          providers: const [
+            LinkedProvider(kind: 'github', username: '42229769'),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('42229769'), findsNothing,
+          reason: 'a bare numeric id must never be rendered as the title');
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'GitHub'),
+          matching: find.text('Primary account'),
+        ),
+        findsOneWidget,
+        reason: 'the all-digits username falls back to the provider name',
+      );
+    });
+
+    testWidgets(
+        'a real handle that contains digits is still rendered verbatim',
+        (tester) async {
+      // Guard the fallback from over-firing: a login like "octocat2" is a real
+      // handle (not all-digits) and must render as-is.
+      await tester.pumpWidget(
+        harness(
+          account: _githubAccount,
+          providers: const [
+            LinkedProvider(kind: 'github', username: 'octocat2'),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('octocat2'), findsOneWidget);
+    });
+  });
+
   group('LinkedProvidersScreen orphan-conflict → merge dialog (T-LE-F6)', () {
     testWidgets(
         'a LinkResultConflict from linkGitlab() shows the merge dialog',
