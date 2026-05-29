@@ -22,6 +22,8 @@
 //     item. Until it lands, tapping a row pops a SnackBar with the
 //     conversation id so the wiring is testable today.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -120,14 +122,20 @@ class ProjectDetailScreen extends ConsumerWidget {
       AppConversationsError(:final message) => _ChatsError(message: message),
       AppConversationsOk(:final items) when items.isEmpty =>
         const _ChatsEmpty(),
-      AppConversationsOk(:final items) => _ChatsList(items: items),
+      AppConversationsOk(:final items) =>
+        _ChatsList(items: items, fullName: fullName),
     };
   }
 }
 
 class _ChatsList extends ConsumerWidget {
-  const _ChatsList({required this.items});
+  const _ChatsList({required this.items, required this.fullName});
   final List<AppConversation> items;
+
+  /// `owner/repo` — threaded through so the per-row "Delete chat" menu
+  /// can rebuild the exact [AppConversationsQuery] this screen watches
+  /// and invalidate it after a successful delete.
+  final String fullName;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -147,7 +155,7 @@ class _ChatsList extends ConsumerWidget {
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
           subtitle: _ChatRowSubtitle(conv: conv, now: now),
-          trailing: const Icon(Icons.chevron_right),
+          trailing: _ProjectChatRowMenu(conv: conv, fullName: fullName),
           onTap: () {
             // Navigate to the ChatScreen — the conversation id is
             // opaque so we can use it directly as the path parameter
@@ -162,6 +170,90 @@ class _ChatsList extends ConsumerWidget {
       separatorBuilder: (_, _) => const Divider(height: 1),
       itemCount: items.length,
     );
+  }
+}
+
+/// Overflow menu on each project-detail chat row. Offers the same
+/// user-scoped "Delete chat" action as the Active Runs screen (T-2) so
+/// the user can clean up their own conversations from the project home.
+/// Deletes are confirmed via a dialog, routed through the auth-gated
+/// `DELETE /api/v1/app-conversations/{id}` endpoint (user-scoped
+/// server-side — no cross-user delete surface), then the project's
+/// conversation query is invalidated so the list reflects server truth.
+class _ProjectChatRowMenu extends ConsumerWidget {
+  const _ProjectChatRowMenu({required this.conv, required this.fullName});
+  final AppConversation conv;
+  final String fullName;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return PopupMenuButton<String>(
+      key: ValueKey('chat-row-menu-${conv.id}'),
+      icon: const Icon(Icons.more_vert),
+      tooltip: 'Chat actions',
+      onSelected: (value) {
+        if (value == 'delete') {
+          unawaited(_confirmAndDelete(context, ref));
+        }
+      },
+      itemBuilder: (context) => const [
+        PopupMenuItem<String>(
+          value: 'delete',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.delete_outline),
+            title: Text('Delete chat'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _confirmAndDelete(BuildContext context, WidgetRef ref) async {
+    // Capture the messenger before any await so we never touch
+    // `context` across an async gap (use_build_context_synchronously).
+    final messenger = ScaffoldMessenger.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete chat?'),
+        content: Text(
+          '"${conv.title}" will be permanently removed. '
+          'This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final service = ref.read(appConversationsServiceProvider);
+    final result = await service.delete(baseUrl: baseUrl, id: conv.id);
+    // Re-fetch the project's chat list regardless of outcome so the row
+    // disappears on success and a transient failure still re-syncs the
+    // visible list. The query MUST match the one ProjectDetailScreen
+    // watches so the invalidate hits the same provider instance.
+    ref.invalidate(
+      appConversationsSearchProvider(
+        AppConversationsQuery(baseUrl: baseUrl, selectedRepository: fullName),
+      ),
+    );
+    final message = switch (result) {
+      AppConversationDeleteOk() => 'Chat deleted.',
+      AppConversationDeleteUnauthorized() =>
+        'Your session expired. Sign in again.',
+      AppConversationDeleteError(:final message) => message,
+    };
+    messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 }
 
