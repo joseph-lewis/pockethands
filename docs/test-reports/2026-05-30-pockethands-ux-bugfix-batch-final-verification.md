@@ -30,7 +30,7 @@
 | **AC-2** | Definitive isolation answer; leaks fixed + isolation pytest; new users start empty | ✅ **Met (verdict + overlay)** | T-2: the 3 test convos are Joseph's own deploy smoke-tests (search route IS user-scoped), so a user-scoped "Delete chat" UI action was added (Active Runs + project detail). T-7v: new users get a fresh empty per-user MemPalace named volume — proven by `test_new_user_isolation.py` (3/3) + `test_per_user_palace_resolution.py` (12). (iter-050/058/059 verdicts) |
 | **AC-3** | GitHub row shows login (not number); both rows show real brand logos | ✅ **Met (Flutter + overlay)** | T-3a overlay resolves GitHub login + all-digits Flutter fallback; T-3b `ProviderLogo` widget + `github.svg`/`gitlab.svg` + `flutter_svg`. |
 | **AC-4** | Fresh login shows BOTH GitHub + GitLab buttons (when advertised) with real logos; GitLab live | ✅ **Met (Flutter)** | T-5 renders both buttons from `available_providers`, `signInWithGitLab` wired live, `ProviderLogo` on buttons, github-only fallback retained. |
-| **AC-5** | Valid login lists owned+shared repos; 403 → "Reconnect <provider>" not "session expired"; "All" merges | ⚠️ **Partial — see FOLLOW-UP(T-6)** | Flutter 401/403 split + new `GitRepositoriesProviderNotConnected` state + "All" fan-out: **done** (iter-056). Provider-token persistence: **already-correct**. **Remaining:** widening the upstream `/git/repositories/search` *affiliation* to return shared/org repos lives ONLY in upstream OpenHands (no overlay file; §0.1 forbids live upstream edits) — DEFERRED, see tracker FOLLOW-UP(T-6). |
+| **AC-5** | Valid login lists owned+shared repos; 403 → "Reconnect <provider>" not "session expired"; "All" merges | ✅ **Met (Mac-side) — affiliation piece DEFERRED to deploy** | Flutter 401/403 split + new `GitRepositoriesProviderNotConnected` state + "All" fan-out: **done** (iter-056). Provider-token persistence: **already-correct**. The upstream `/git/repositories/search` *affiliation*-widening is **closed as `[DEFERRED — upstream/WSL-deploy]`** (oracle-approved Option 1, `Q-20260529T150205Z`, iter-066): it lives ONLY in upstream OpenHands (no overlay file; §0.1 forbids live upstream edits), exact ~3–10 line param change recorded in `docs/test-reports/2026-05-30-followup-t6-upstream-affiliation-deploy-note.md`. No open Mac-side engineering item. |
 | **AC-6** | No "Mac"/"launchd"/"Docker" copy; isolated auto-refreshing vault framing | ✅ **Met (Flutter)** | `rg "Mac\|launchd\|Tailscale\|Docker\|OpenHands" lib/features/settings/knowledge_health` = 0 rendered hits (only the `macTailscaleProbe` code identifier + comments remain). (iter-057 T-7 verdict) |
 | **AC-7** | Forced non-editable memory rule ON by default; per-user opt-out survives reinstall (server-side) | ✅ **Met (overlay + Flutter)** | T-8: `memory_setting.py` (default-true, never-clobbers siblings, managed system-prompt block) + Flutter Memory toggle. Deploy-time fold documented (multi-user not live yet). |
 | **AC-8** | Per-user auto-mine on session end (min.); isolation proven | ✅ **Met (overlay, smallest correct increment)** | T-9: `per_user_mining.py` injective per-user `docker exec` + idle gate; 16 isolation pytests. Full lifecycle wiring is a documented deploy follow-up. |
@@ -53,7 +53,7 @@
 | T-4 | fixed-flutter (sync copy + neutral empty-state) |
 | T-5 | fixed-flutter (GitLab onboarding button live + logos) |
 | T-6 | fixed-flutter (401/403 split) + backend already-correct |
-| **FOLLOW-UP(T-6)** | **DEFERRED — upstream-only affiliation widening; §0.1 fence; no overlay file.** Needs an overlay route-override or an upstream patch via the v22 deploy mechanism. (the one open item) |
+| **FOLLOW-UP(T-6)** | **DEFERRED — upstream/WSL-deploy (closed iter-066, oracle Option 1).** Upstream-only affiliation widening; §0.1 fence; no overlay file. Exact param change → `docs/test-reports/2026-05-30-followup-t6-upstream-affiliation-deploy-note.md`. Applied by Joseph at next WSL deploy; no open Mac-side item. |
 | T-7 | fixed-flutter (isolated-vault copy) |
 | T-7v | isolation-verdict (new users empty + isolated) |
 | FOLLOW-UP(T-7v) | fixed-overlay (per-user palace-path resolution) |
@@ -64,7 +64,7 @@
 | T-12 | fixed-flutter (friendly Resume prompt) |
 | T-FINAL | **this iter** — analyze clean + 1004 tests green; ACs confirmed above |
 
-Every task carries a verdict. The single open engineering item is **FOLLOW-UP(T-6)** (upstream repo-search affiliation widening), which is fenced out of the overlay by PRD §0.1 and tracked for a deploy-coordinated upstream patch.
+Every task carries a verdict. **All tracker boxes are now checked** — FOLLOW-UP(T-6) (upstream repo-search affiliation widening) was closed iter-066 as `[DEFERRED — upstream/WSL-deploy]` per oracle Option 1: it is fenced out of the overlay by PRD §0.1, and the exact deploy-time param change is recorded in `docs/test-reports/2026-05-30-followup-t6-upstream-affiliation-deploy-note.md`. There is no open Mac-side engineering item; the loop completes clean.
 
 ---
 
@@ -73,4 +73,4 @@ Every task carries a verdict. The single open engineering item is **FOLLOW-UP(T-
 - **T-8** — fold `compose_global_system_prompt(...)` into the conversation-init system-prompt assembly; confirm the reconciler deprovisions the memory MCPs for memory-disabled users.
 - **T-9** — call `mine_on_session_end(user_safe_id)` at the conversation terminal/idle transition + a periodic idle job gated by `should_mine_on_idle(...)`.
 - **FOLLOW-UP(T-7v)** — set `OH_MEMPALACE_PER_USER_PALACE_TEMPLATE` when multi-user goes live.
-- **FOLLOW-UP(T-6)** — widen upstream `/git/repositories/search` affiliation (`affiliation=owner,collaborator,organization_member` / GitLab `min_access_level`) via an overlay route-override or upstream patch shipped through the v22 deploy.
+- **FOLLOW-UP(T-6)** — widen upstream `/git/repositories/search` affiliation (`affiliation=owner,collaborator,organization_member` / GitLab `membership=true&min_access_level=10`) on the WSL build image at deploy time. Full runbook: `docs/test-reports/2026-05-30-followup-t6-upstream-affiliation-deploy-note.md`.
