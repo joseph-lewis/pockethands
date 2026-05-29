@@ -65,6 +65,25 @@ DEFAULT_OBSIDIAN_HEALTH_URL = 'https://host.docker.internal:27124/health'
 # dir + candidate filenames, falling back to `<palace>/knowledge_graph.sqlite3`.)
 DEFAULT_MEMPALACE_PALACE_PATH = '/home/claude/openhands-mcp/mempalace-data'
 
+# Per-user palace path template (T-7v follow-up). When set, the knowledge-health
+# endpoint resolves the AUTHENTICATED caller's OWN per-user MemPalace store
+# instead of the single process-level OH_MEMPALACE_PALACE_PATH — closing the
+# diagnostic-reporting gap where every caller saw whatever path the deploy
+# configured rather than their own per-user named volume. The template MUST
+# contain the `{user_safe_id}` placeholder, substituted with the caller's
+# sanitized id (mirroring the per-user docker named volume
+# `oh-mcp-mempalace-${user_safe_id}-data`, see
+# per_user_category_c_actions._named_volume). Unset ⇒ single-tenant behavior
+# (today, with OPENHANDS_ALLOWED_GITHUB_LOGINS=joseph-lewis only) is preserved
+# byte-for-byte.
+PER_USER_PALACE_TEMPLATE_ENV = 'OH_MEMPALACE_PER_USER_PALACE_TEMPLATE'
+USER_SAFE_ID_PLACEHOLDER = '{user_safe_id}'
+# Mirrors per_user_category_c_actions.SAFE_ID_RE charset ([A-Za-z0-9-]); any
+# other char in the JWT user id (notably the `:` in `github:42229769`) collapses
+# to a single dash so the derived segment is path-traversal-safe and matches the
+# named-volume id convention.
+_UNSAFE_ID_CHARS_RE = re.compile(r'[^A-Za-z0-9-]+')
+
 # Obsidian probe mode (PRD §1.3, Fix #2). `local_only` (the new default) means
 # the server does NOT see the Mac-local vault and skips the HTTP probe entirely;
 # `server_mounted` preserves today's stat-the-vault + reachability-probe behavior
@@ -150,6 +169,41 @@ def _mempalace_palace_path() -> Path:
     )
 
 
+def _mempalace_user_safe_id(user_id: str) -> str | None:
+    """Derive a filesystem/volume-safe segment from a JWT user id (T-7v).
+
+    `github:42229769` → `github-42229769`. Collapses every run of characters
+    outside `[A-Za-z0-9-]` to a single dash, strips leading/trailing dashes, and
+    caps length at 64. Returns None for an empty/degenerate id (e.g. `'::'`) so
+    the caller falls back to the single-path probe rather than statting a
+    bare-dash directory.
+    """
+    safe = _UNSAFE_ID_CHARS_RE.sub('-', user_id).strip('-')[:64]
+    return safe or None
+
+
+def _per_user_palace_path(user_id: str | None) -> Path | None:
+    """Resolve the caller's OWN per-user MemPalace palace dir (T-7v follow-up).
+
+    Returns a Path ONLY when (a) `PER_USER_PALACE_TEMPLATE_ENV` is set to a
+    template containing the `{user_safe_id}` placeholder AND (b) the caller has a
+    non-empty, sanitizable id. Otherwise returns None — the signal to use the
+    legacy single-path probe. This keeps single-tenant deploys (no template set,
+    the default today) on exactly the prior code path. The substitution is the
+    only place the caller's identity enters the path, and the sanitized segment
+    can never contain `/` or `..`, so a hostile id cannot escape the template
+    root."""
+    template = os.environ.get(PER_USER_PALACE_TEMPLATE_ENV)
+    if not template or USER_SAFE_ID_PLACEHOLDER not in template:
+        return None
+    if not user_id:
+        return None
+    safe = _mempalace_user_safe_id(user_id)
+    if not safe:
+        return None
+    return Path(template.replace(USER_SAFE_ID_PLACEHOLDER, safe))
+
+
 # --------------------------------------------------------------------------- #
 # MemPalace DB auto-detect (PRD §1.1, Fix #1)                                  #
 # --------------------------------------------------------------------------- #
@@ -186,8 +240,8 @@ def _detect_mempalace_schema(db_path: Path) -> tuple[str, set[str]]:
     return 'unknown', tables
 
 
-@lru_cache(maxsize=1)
-def _resolve_mempalace_db() -> tuple[Path, str]:
+@lru_cache(maxsize=16)
+def _resolve_mempalace_db(palace: Path | None = None) -> tuple[Path, str]:
     """Resolve which on-disk file is the live MemPalace DB and its schema.
 
     Resolution order (PRD §1.1):
@@ -205,26 +259,31 @@ def _resolve_mempalace_db() -> tuple[Path, str]:
     Cached for the process lifetime (`@lru_cache`); invalidated on SIGHUP via
     ``_invalidate_resolution_cache()``.
     """
-    explicit = os.environ.get('OH_MEMPALACE_DB_PATH')
-    if explicit:
-        explicit_path = Path(explicit)
-        if explicit_path.is_file():
-            schema, _ = _detect_mempalace_schema(explicit_path)
-            if schema != 'unknown':
-                return explicit_path, schema
-            logger.warning(
-                'knowledge_health: OH_MEMPALACE_DB_PATH=%s exists but its schema '
-                'is unrecognized; falling back to auto-detect.',
-                explicit_path,
-            )
-        else:
-            logger.warning(
-                'knowledge_health: OH_MEMPALACE_DB_PATH=%s does not exist; '
-                'falling back to auto-detect.',
-                explicit_path,
-            )
+    if palace is None:
+        # Legacy single-path mode: honor the operator's explicit DB override and
+        # read the palace dir from the environment. Per-user mode (T-7v) passes
+        # an explicit `palace` and SKIPS the global override so one user's DB can
+        # never shadow another's — resolution stays inside that user's own dir.
+        explicit = os.environ.get('OH_MEMPALACE_DB_PATH')
+        if explicit:
+            explicit_path = Path(explicit)
+            if explicit_path.is_file():
+                schema, _ = _detect_mempalace_schema(explicit_path)
+                if schema != 'unknown':
+                    return explicit_path, schema
+                logger.warning(
+                    'knowledge_health: OH_MEMPALACE_DB_PATH=%s exists but its '
+                    'schema is unrecognized; falling back to auto-detect.',
+                    explicit_path,
+                )
+            else:
+                logger.warning(
+                    'knowledge_health: OH_MEMPALACE_DB_PATH=%s does not exist; '
+                    'falling back to auto-detect.',
+                    explicit_path,
+                )
+        palace = _mempalace_palace_path()
 
-    palace = _mempalace_palace_path()
     for name in MEMPALACE_DB_CANDIDATES:
         candidate = palace / name
         if not candidate.is_file():
@@ -675,7 +734,9 @@ def _mempalace_section(
     }
 
 
-def _gather_mempalace(now: float | None = None) -> dict[str, Any]:
+def _gather_mempalace(
+    now: float | None = None, user_id: str | None = None
+) -> dict[str, Any]:
     """Probe the MemPalace DB and report drawer count + freshness (PRD §3.A.4).
 
     Wires the auto-detect resolver (`_resolve_mempalace_db()`, PRD §1.1) into the
@@ -688,10 +749,22 @@ def _gather_mempalace(now: float | None = None) -> dict[str, Any]:
       - ``unknown`` → drawer_count 0, db_size 0, a candidate-list warning.
 
     The returned dict carries the v2 keys AND the v1 aliases (see
-    `_mempalace_section`)."""
-    palace = _mempalace_palace_path()
+    `_mempalace_section`).
+
+    T-7v follow-up: when a per-user palace template is configured AND the caller
+    is authenticated, the probe resolves THAT user's own per-user MemPalace
+    volume (`_per_user_palace_path`) instead of the single process-level
+    `OH_MEMPALACE_PALACE_PATH`. With no template set (single-tenant, today)
+    `_per_user_palace_path` returns None and behavior is byte-for-byte
+    unchanged."""
     now = now if now is not None else time.time()
-    db, schema = _resolve_mempalace_db()
+    per_user_palace = _per_user_palace_path(user_id)
+    if per_user_palace is not None:
+        palace = per_user_palace
+        db, schema = _resolve_mempalace_db(palace)
+    else:
+        palace = _mempalace_palace_path()
+        db, schema = _resolve_mempalace_db()
     wing_dirs = _scan_wing_dirs(palace)
     wing_count = len(wing_dirs)
 
@@ -761,11 +834,11 @@ async def knowledge_health(request: Request) -> dict[str, Any]:
     §8.9) — `HTTPException` (e.g. the 401 from `_require_user_id`) is re-raised
     so auth/validation status codes are preserved."""
     try:
-        await _require_user_id(request)
+        user_id = await _require_user_id(request)
         now = time.time()
         obsidian, mempalace = await asyncio.gather(
             asyncio.to_thread(_gather_obsidian),
-            asyncio.to_thread(_gather_mempalace, now=now),
+            asyncio.to_thread(_gather_mempalace, now=now, user_id=user_id),
         )
         return {
             'schema_version': KNOWLEDGE_HEALTH_RESPONSE_SCHEMA_VERSION,
