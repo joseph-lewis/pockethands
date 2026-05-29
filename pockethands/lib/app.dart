@@ -51,6 +51,7 @@ import 'features/settings/mcp/mcp_paste_import_screen.dart';
 import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
 import 'features/settings/memory/memory_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
+import 'features/settings/rules/rules_paste_import_screen.dart';
 import 'features/settings/rules/rules_project_screen.dart';
 import 'features/settings/server/server_settings_screen.dart';
 import 'features/settings/settings_hub/settings_hub_screen.dart';
@@ -258,6 +259,16 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           final id = state.pathParameters['id'] ?? '';
           return RulesProjectScreen(conversationId: id);
         },
+      ),
+      GoRoute(
+        // T8 (PRD §7.2) — phone-side "Paste a rule" import flow (the rules half
+        // of §7.2; the MCP half is `McpPasteImportScreen`). Mounted standalone
+        // at `/settings/rules/import` for deep links; a Settings entry-point
+        // tile is a separate follow-up (same precedent as the sibling import
+        // screens).
+        path: RulesPasteImportScreen.routePath,
+        name: RulesPasteImportScreen.routeName,
+        builder: (context, state) => const RulesPasteImportScreen(),
       ),
       GoRoute(
         // M6 tracker line: "MCP tab — Global side" — see PRD §7.7.
