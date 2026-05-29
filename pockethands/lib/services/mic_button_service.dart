@@ -60,6 +60,10 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/api/api_client.dart';
+import '../core/server/server_config.dart';
+import 'server_transcription_service.dart';
+
 /// Value type for one finished recording. The controller passes
 /// this verbatim to [TranscriptionService.transcribe] and only
 /// reads the duration for the UI overlay's "ack — recorded N s"
@@ -247,8 +251,20 @@ final micButtonServiceProvider = Provider<MicButtonService>((ref) {
   return const SystemMicButtonService();
 });
 
+/// Defaults to the real [ServerTranscriptionService] (POSTs the clip
+/// to the server-side Whisper endpoint), built on
+/// [authenticatedDioProvider] so the JWT is attached, and the active
+/// account's base URL ([serverConfigProvider]) — same wiring as
+/// [mcpCatalogServiceProvider]. Widget tests inject a deterministic
+/// fake via override (the recording / permission seams gate the path,
+/// so a test that never grants the mic never reaches this). The
+/// [SystemTranscriptionService] stub above is kept as a fallback for
+/// tests that want an always-empty transcriber without a real Dio.
 final transcriptionServiceProvider = Provider<TranscriptionService>((ref) {
-  return const SystemTranscriptionService();
+  return ServerTranscriptionService(
+    dio: ref.watch(authenticatedDioProvider),
+    baseUrl: ref.watch(serverConfigProvider).baseUrl,
+  );
 });
 
 final micPermissionGateProvider = Provider<MicPermissionGate>((ref) {

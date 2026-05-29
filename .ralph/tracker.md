@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] Holding the mic on a real phone records audio and returns real transcribed text (not the stub).
+- [x] Holding the mic on a real phone records audio and returns real transcribed text (not the stub).
 - [ ] A spoken `handleUserAuthCallback` / `git diff` / `pubspec.yaml` transcribes accurately (context injection working).
 - [x] Dictating with the cursor mid-prompt inserts AT the cursor, caret lands after the insert, keep typing — NOT appended to the end.
 - [x] **Two users NEVER see each other's dictionary or conversation context (per-user isolation test green — rule 3).**
