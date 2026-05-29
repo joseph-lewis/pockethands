@@ -24,6 +24,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_client.dart';
+import '../import/import_result_summary.dart';
 
 @immutable
 class AgentConfigSyncResult {
@@ -88,9 +89,80 @@ class LastSyncStatusError extends LastSyncStatusResult {
   final String message;
 }
 
+// ─── Repo-import (§7.3 / tracker T21) result types ────────────────
+//
+// The "Sync from repo" picker flow (`RepoSyncImportScreen`) renders the
+// shared T9 [ImportResultSummary], which consumes the §7.4/§7.5
+// [ImportResult] shape (it carries `portability_warnings`, which the
+// older [AgentConfigSyncResult] above drops). [syncImport] therefore
+// returns [ImportResult] rather than [AgentConfigSyncResult], reusing the
+// SAME endpoint + auth + detail-extraction as [sync].
+
+sealed class RepoImportResult {
+  const RepoImportResult();
+}
+
+class RepoImportOk extends RepoImportResult {
+  const RepoImportOk(this.result);
+  final ImportResult result;
+}
+
+class RepoImportUnauthorized extends RepoImportResult {
+  const RepoImportUnauthorized();
+}
+
+class RepoImportError extends RepoImportResult {
+  const RepoImportError(this.message);
+  final String message;
+}
+
 class AgentConfigSyncService {
   AgentConfigSyncService({required Dio dio}) : _dio = dio;
   final Dio _dio;
+
+  /// POST the same `/sync` endpoint as [sync], but parse the response into
+  /// the §7.4/§7.5 [ImportResult] shape so the repo-picker flow (tracker
+  /// T21) can render the shared T9 [ImportResultSummary] — including the
+  /// `portability_warnings` the legacy [AgentConfigSyncResult] omits.
+  Future<RepoImportResult> syncImport({
+    required String baseUrl,
+    required String repoPath,
+    bool dryRun = false,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const RepoImportError('Server URL is not configured.');
+    }
+    final url = '$normalized/api/v1/admin/agent-config/sync';
+    try {
+      final response = await _dio.post<dynamic>(
+        url,
+        data: <String, Object>{'repo_path': repoPath, 'dry_run': dryRun},
+        cancelToken: cancelToken,
+        options: Options(
+          contentType: 'application/json',
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 30),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) return const RepoImportUnauthorized();
+      if (code < 200 || code >= 300) {
+        final detail = _extractDetail(response.data);
+        if (detail != null && detail.isNotEmpty) {
+          return RepoImportError(detail);
+        }
+        return RepoImportError('Server replied HTTP $code.');
+      }
+      final body = response.data;
+      if (body is! Map) return const RepoImportError('Bad response shape.');
+      return RepoImportOk(ImportResult.fromJson(body));
+    } on DioException catch (e) {
+      return RepoImportError(e.message ?? 'Network error.');
+    }
+  }
 
   Future<SyncAgentConfigResult> sync({
     required String baseUrl,

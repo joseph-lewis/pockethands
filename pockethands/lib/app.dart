@@ -38,6 +38,7 @@ import 'features/projects/project_list_screen.dart';
 import 'features/settings/agent_config_sync/agent_config_sync_screen.dart';
 import 'features/settings/dbmcp_projects_screen.dart';
 import 'features/settings/global_mcps_screen.dart';
+import 'features/settings/import/repo_sync_import_screen.dart';
 import 'features/settings/knowledge_health/knowledge_health_screen.dart';
 import 'features/settings/linked_providers/linked_providers_screen.dart';
 import 'features/settings/llm_profiles/llm_profiles_screen.dart';
@@ -375,6 +376,15 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: AgentConfigSyncScreen.routePath,
         name: AgentConfigSyncScreen.routeName,
         builder: (context, state) => const AgentConfigSyncScreen(),
+      ),
+      GoRoute(
+        // T21 (PRD §7.3) — "Sync from repo": pick a connected repo and
+        // import its portable rules/skills/MCP via the same
+        // `/api/v1/admin/agent-config/sync` endpoint, rendering the shared
+        // T9 import-results summary (§7.4).
+        path: RepoSyncImportScreen.routePath,
+        name: RepoSyncImportScreen.routeName,
+        builder: (context, state) => const RepoSyncImportScreen(),
       ),
       GoRoute(
         // T-AP-G8 (PRD §10) — Knowledge Store Health tile in Settings.
