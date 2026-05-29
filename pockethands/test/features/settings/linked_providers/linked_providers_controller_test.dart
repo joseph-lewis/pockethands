@@ -111,6 +111,9 @@ class _FakeGitlabLinkService implements GitlabLinkService {
   String? lastJwt;
 
   @override
+  Duration get authTimeout => kGitlabLinkAuthTimeout;
+
+  @override
   Future<LinkResult> link({
     required String serverBaseUrl,
     required String jwt,

@@ -28,6 +28,8 @@
 // and the value is consumed once before the 302 to GitLab. We do
 // NOT log the JWT.
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
@@ -40,6 +42,15 @@ import '../../../core/auth/github_oauth_service.dart' show kOAuthCallbackScheme;
 /// `FlutterWebAuth2` callback dispatcher. Matches the URL recorded in
 /// the server's `gitlab_oauth.py` happy-path test (T-GL-S16).
 const kGitlabLinkCallbackUrl = 'oh://auth/linked';
+
+/// Ceiling on how long [GitlabLinkService.link] waits for the OAuth
+/// dance to redirect back to [kGitlabLinkCallbackUrl] before giving up
+/// (PRD T-11). Without this, a server that authorises on gitlab.com but
+/// never 302s the deeplink leaves `FlutterWebAuth2.authenticate` spinning
+/// forever — the exact "hangs after Authorize" symptom. The timeout turns
+/// that infinite hang into a retryable [LinkResult.failed] the UI can
+/// surface and let the user try again.
+const Duration kGitlabLinkAuthTimeout = Duration(seconds: 120);
 
 /// Outcome of a GitLab link attempt. Discriminated union: callers
 /// match on the runtime type (or use `switch` patterns under Dart 3)
@@ -124,6 +135,12 @@ sealed class LinkResult {
   /// `failed`. Distinct from [reasonMalformedCallback] so the UI can
   /// log it for a future PRD revision.
   static const String reasonUnknownLinkState = 'unknown_link_state';
+
+  /// The OAuth dance never redirected back to [kGitlabLinkCallbackUrl]
+  /// within [kGitlabLinkAuthTimeout] (PRD T-11). Synthesised client-side
+  /// when the in-app browser would otherwise spin forever after Authorize
+  /// — surfaced as a retryable error rather than a frozen session.
+  static const String reasonTimeout = 'timeout';
 }
 
 @immutable
@@ -202,14 +219,21 @@ final class LinkResultConflict extends LinkResult {
 /// returns a [LinkResult] rather than a sign-in outcome — GitLab is
 /// an *attached* identity in v1, never a primary login (PRD §1.1).
 class GitlabLinkService {
-  const GitlabLinkService();
+  const GitlabLinkService({this.authTimeout = kGitlabLinkAuthTimeout});
+
+  /// Maximum time to wait for the OAuth dance to redirect back before
+  /// converting the hang into [LinkResult.failed(reasonTimeout)]
+  /// (PRD T-11). Defaults to [kGitlabLinkAuthTimeout]; overridable so
+  /// tests can pin a tiny value without a real wall-clock wait.
+  final Duration authTimeout;
 
   /// Kicks off the link flow against [serverBaseUrl] (e.g.
   /// `https://oh.jeltechsolutions.com`) using the active session's
   /// [jwt] as proof of identity, and resolves to the parsed
   /// [LinkResult]. Never throws — every failure mode (user
-  /// cancellation, io error, malformed callback, server `failed`
-  /// reasons) is mapped onto a [LinkResult.failed] for the UI layer.
+  /// cancellation, io error, malformed callback, timeout, server
+  /// `failed` reasons) is mapped onto a [LinkResult.failed] for the UI
+  /// layer.
   Future<LinkResult> link({
     required String serverBaseUrl,
     required String jwt,
@@ -220,7 +244,14 @@ class GitlabLinkService {
       resultUrl = await FlutterWebAuth2.authenticate(
         url: loginUrl,
         callbackUrlScheme: kOAuthCallbackScheme,
-      );
+      ).timeout(authTimeout);
+    } on TimeoutException {
+      // PRD T-11: the GitLab callback authorised on gitlab.com but never
+      // 302'd back to oh://auth/linked, so the in-app browser would spin
+      // forever. Surface it as a retryable failure instead of hanging.
+      // (Listed before `on Exception` because TimeoutException implements
+      // Exception — the more specific clause must win.)
+      return const LinkResult.failed(LinkResult.reasonTimeout);
     } on Exception catch (e) {
       // `flutter_web_auth_2` throws `PlatformException(CANCELED, ...)`
       // when the user dismisses the session. Mirror the GitHub-flow

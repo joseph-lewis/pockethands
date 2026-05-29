@@ -26,6 +26,8 @@
 //     used elsewhere in the Flutter plugin ecosystem (see
 //     `plugin_platform_interface` docs).
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
@@ -44,10 +46,10 @@ import 'package:pockethands/features/settings/linked_providers/gitlab_link_servi
 /// token check is bypassed in tests (the production token is private).
 class _FakeFlutterWebAuth2Platform extends FlutterWebAuth2Platform
     with MockPlatformInterfaceMixin {
-  _FakeFlutterWebAuth2Platform({this.result, this.error})
+  _FakeFlutterWebAuth2Platform({this.result, this.error, this.hang = false})
       : assert(
-          (result == null) != (error == null),
-          'Provide exactly one of result/error',
+          hang || ((result == null) != (error == null)),
+          'Provide exactly one of result/error (or set hang: true)',
         );
 
   /// Canned callback URL to return from `authenticate(...)`.
@@ -56,6 +58,13 @@ class _FakeFlutterWebAuth2Platform extends FlutterWebAuth2Platform
   /// Exception to throw from `authenticate(...)`. Most commonly a
   /// [PlatformException] mimicking the real plugin's CANCELED throw.
   final Object? error;
+
+  /// When true, `authenticate(...)` returns a future that never
+  /// completes — simulating a server that authorises on gitlab.com but
+  /// never 302s the deeplink back (PRD T-11). Lets the `.timeout(...)`
+  /// path fire deterministically. Uses a bare [Completer] (no Timer) so
+  /// no pending-timer leaks survive the test.
+  final bool hang;
 
   String? lastUrl;
   String? lastCallbackUrlScheme;
@@ -70,6 +79,9 @@ class _FakeFlutterWebAuth2Platform extends FlutterWebAuth2Platform
     authenticateCalls++;
     lastUrl = url;
     lastCallbackUrlScheme = callbackUrlScheme;
+    if (hang) {
+      return Completer<String>().future; // never completes
+    }
     if (error != null) {
       throw error!;
     }
@@ -321,6 +333,29 @@ void main() {
       );
 
       expect((result as LinkResultFailed).reason, LinkResult.reasonIoError);
+    });
+
+    test('server never redirects back → LinkResult.failed(timeout) (T-11)',
+        () async {
+      // PRD T-11: GitLab authorises on gitlab.com but the server never
+      // 302s back to oh://auth/linked. Without the timeout the in-app
+      // browser spins forever; with it, the hang becomes a retryable
+      // failure. A bare Completer (no Timer) hangs the authenticate call
+      // and a tiny injected authTimeout fires the `.timeout(...)` path.
+      final fake = _FakeFlutterWebAuth2Platform(hang: true);
+      FlutterWebAuth2Platform.instance = fake;
+
+      const svc = GitlabLinkService(
+        authTimeout: Duration(milliseconds: 20),
+      );
+      final result = await svc.link(
+        serverBaseUrl: 'https://oh.jeltechsolutions.com',
+        jwt: 'jwt.alpha.beta',
+      );
+
+      expect(result, isA<LinkResultFailed>());
+      expect((result as LinkResultFailed).reason, LinkResult.reasonTimeout);
+      expect(fake.authenticateCalls, 1);
     });
   });
 }

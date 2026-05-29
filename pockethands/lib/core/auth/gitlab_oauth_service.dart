@@ -27,13 +27,29 @@
 // allow-list, so the `notAllowed` outcome never fires for GitLab; the
 // controller's switch still handles it for exhaustiveness.)
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 
 import 'github_oauth_service.dart';
 
+/// Ceiling on how long [GitLabOAuthService.signIn] waits for the OAuth
+/// dance to redirect back to `oh://auth/callback` before giving up
+/// (PRD T-11). A server that authorises on gitlab.com but never 302s the
+/// deeplink would otherwise leave `FlutterWebAuth2.authenticate` spinning
+/// forever; the timeout converts that into a retryable, user-visible
+/// error instead of a frozen browser.
+const Duration kGitlabSignInAuthTimeout = Duration(seconds: 120);
+
 class GitLabOAuthService {
-  const GitLabOAuthService();
+  const GitLabOAuthService({this.authTimeout = kGitlabSignInAuthTimeout});
+
+  /// Maximum time to wait for the OAuth dance to redirect back before
+  /// converting the hang into an [GitHubOAuthOutcomeKind.ioError] outcome
+  /// (PRD T-11). Defaults to [kGitlabSignInAuthTimeout]; overridable so
+  /// tests can pin a tiny value without a real wall-clock wait.
+  final Duration authTimeout;
 
   /// Kicks off the GitLab sign-in flow against [serverBaseUrl] (e.g.
   /// `https://oh.jeltechsolutions.com`) and resolves to the parsed
@@ -47,6 +63,15 @@ class GitLabOAuthService {
       resultUrl = await FlutterWebAuth2.authenticate(
         url: loginUrl,
         callbackUrlScheme: kOAuthCallbackScheme,
+      ).timeout(authTimeout);
+    } on TimeoutException {
+      // PRD T-11: the GitLab callback never redirected back to
+      // oh://auth/callback, so the in-app browser would hang forever.
+      // Surface a retryable error instead. (Listed before `on Exception`
+      // because TimeoutException implements Exception.)
+      return const GitHubOAuthOutcome(
+        kind: GitHubOAuthOutcomeKind.ioError,
+        message: 'GitLab sign-in timed out — please try again.',
       );
     } on Exception catch (e) {
       // `flutter_web_auth_2` throws `PlatformException` with `CANCELED`
