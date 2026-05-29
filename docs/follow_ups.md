@@ -645,3 +645,12 @@ is documentation triage only.
   - **Suggested fix (future task).** Investigate the fixture/seed gap in the
     T-GL `linked_providers` audit test (the test expects a
     `provider_tokens.json` that its own setup does not create).
+
+### 2026-05-28 — WSL deploy v22 follow-ups (post-deploy)
+
+- [ ] **Rotate `GITHUB_OAUTH_CLIENT_SECRET`** — leaked during a Cursor session inventory probe (Claude's mistake — should have filtered `cut -d= -f1`). Regenerate at https://github.com/settings/applications → paste into `/home/claude/openhands-app.env` → `systemctl --user restart openhands-app`.
+- [ ] **Rotate `OPENHANDS_JWT_SECRET`** — leaked same incident. `openssl rand -hex 64` → paste → restart. All users re-sign-in.
+- [ ] **Run T-DV-P8B checklist** at `docs/test-reports/2026-05-28-wsl-deploy-v22-joseph-smoke-script.md`.
+- [ ] **Build + install Flutter release-APK** — `cd pockethands && flutter build apk --release --split-per-abi`. Bump `version: 0.x.y+(N+1)` in `pubspec.yaml` first.
+- [ ] **Multi-user gate T-D2** (per `POCKETHANDS_REMAINING_WORK_PLAN.md`) — requires 2 accounts; pair with the §5 multi-user step in T-DV-P8B.
+- [ ] **Anthropic Console OAuth client registration** — when ready, register at https://console.anthropic.com, set `kAnthropicConsoleOauthEnabled=true` in the Flutter source, rebuild APK.

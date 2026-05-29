@@ -36,7 +36,7 @@
 - [x] **T-DV-P7F** — Idle stability check: 300s sleep then verify no `ERROR|Traceback|Exception` in openhands-app journal + oh-mcp-sentinel-core docker logs. (Phase 7)
 - [x] **T-DV-P8A** — Verify Joseph's user dir shape: `/home/claude/.openhands/users/github:42229769/` has expected files; identity_aliases.json presence informational. (Phase 8, see PRD §10)
 - [x] **T-DV-P8B** — Write `docs/test-reports/2026-05-28-wsl-deploy-v22-joseph-smoke-script.md` with the 5-section manual smoke checklist per PRD §10 template. (Phase 8)
-- [ ] **T-DV-P8C** — Append v22 follow-ups (secret rotation, APK build, multi-user gate, Anthropic OAuth) to `docs/follow_ups.md`. (Phase 8)
+- [x] **T-DV-P8C** — Append v22 follow-ups (secret rotation, APK build, multi-user gate, Anthropic OAuth) to `docs/follow_ups.md`. (Phase 8)
 - [ ] **T-DV-P9** — Write `docs/POCKETHANDS_WSL_DEPLOY_2026-05-28_DONE.md` per PRD §11 template, referencing actual commit SHAs from each phase. (Phase 9)
 <!-- TASKS_END -->
 

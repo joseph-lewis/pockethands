@@ -389,3 +389,13 @@ through iter-038/, plus the synthesized question in
 - Sentinel: PASS (runId wgxxc2eh3hblqkb2v4ey168y, verdict=pass, 0 findings, quick mode)
 - Files changed: docs/test-reports/2026-05-28-wsl-deploy-v22-joseph-smoke-script.md (new), .ralph/tracker.md, .ralph/journal.md
 - Notes: DOC-ONLY task (no deploy mutation, no code change). Wrote the file faithful to the PRD §10 template — all 5 sections present and in order: (1) App-side sanity, (2) LLM Profiles, (3) Sentinel review end-to-end, (4) MCP per-user reconciler, (5) Multi-user gate. Added a `[DEFERRED — Joseph runs E2E]` status header (per AGENTS.md rule 3 / standing E2E policy — on-device sign-in + multi-account isolation are human-only) plus 3 annotation blockquotes that fold in deploy-verified corrections to PRD-assumed shapes so Joseph isn't tripped up: (a) GitLab is an account-LINK provider (`/auth/gitlab/link/start`), not a login initiator — GitHub is the login provider (per iter-019/020 guardrails); (b) the sentinel-review profile picker is a CLIENT-side Flutter concern keyed off per-user `default_sentinel_review_profile`, NOT a server config feature flag (per iter-042 P7E guardrail); (c) sentinel-sync admin route service-binding is out of scope until P1.9/I1, so anon `/status` may 500 by design (per iter-026 P7C guardrail). Acceptance per PRD §10 ("file exists and has all 5 sections") + AC-11 satisfied. Next box: T-DV-P8C (append v22 follow-ups to docs/follow_ups.md).
+
+### iter-046 @ 2026-05-29 15:28
+- Task picked: T-DV-P8C — Append v22 follow-ups (secret rotation, APK build, multi-user gate, Anthropic OAuth) to docs/follow_ups.md
+- Result: success
+- Tests: pass (configured gate no-op, exit 0)
+- Lint: pass (configured gate no-op, exit 0)
+- Sentinel: pass (runId vahf7pk44s48bolhrkd733mi, verdict=pass, 0 findings)
+- Files changed: docs/follow_ups.md, .ralph/tracker.md
+- Commit: (this iter)
+- Notes: Docs-only. Appended verbatim PRD §10 T-DV-P8C template block (6 checklist items) under dated header "### 2026-05-28 — WSL deploy v22 follow-ups (post-deploy)". No prior v22 block existed (no dup). Rotation lines reference var NAMES only — no secret values. Only T-DV-P9 (DoD wrap doc) remains unchecked.
