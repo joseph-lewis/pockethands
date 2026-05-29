@@ -166,7 +166,19 @@ CATALOG_DIR_ENV = 'OH_MCP_CATALOG_REPO_PATH'
 # literal to avoid importing the reconciler (and its docker-shelling deps) here.
 DEFAULT_CATALOG_DIR = Path('/workspace/pockethands/mcp-catalog')
 
+# Per-user microagents (rules) live under the OpenHands state dir, mirroring
+# `agent_config_import/router.py::_user_microagents_dir` so a bundled rule lands
+# in the SAME directory the agent loads its rules from. Env-overridable for tests
+# + deploy tuning (T17 / PRD §5.3.1).
+STATE_DIR_ENV = 'OPENHANDS_STATE_DIR'
+DEFAULT_STATE_DIR = Path('/.openhands')
+
 _SETTINGS_FILE_MODE = 0o600
+
+# A bundled-rule stem is sanitised to this charset before it becomes part of the
+# attached filename `mcp-<name>-<stem>.md`, so a catalog-controlled path can
+# never inject path separators or traversal into the user's microagents dir.
+_RULE_STEM_RE = re.compile(r'[^a-z0-9_-]+')
 
 opt_ins_router = APIRouter(
     prefix='/api/users/me/mcp_opt_ins',
@@ -338,6 +350,170 @@ def _cleanup_strategy(catalog_entry: dict[str, Any]) -> str | None:
     return None
 
 
+# ─── Bundled-rule lifecycle (T17, PRD §5.3.1 / §5.3.2) ────────────────────────
+
+
+def _microagents_dir(user_safe_id: str) -> Path:
+    """`${OPENHANDS_STATE_DIR}/users/<user_safe_id>/microagents` (PRD §5.3.2).
+
+    The same per-user microagents directory `agent_config_import` writes imported
+    rules into, so a bundled rule is loaded by the agent exactly like a user's
+    own hand-written rule. `user_safe_id` is already sanitised by the caller.
+    """
+    state_dir = Path(os.environ.get(STATE_DIR_ENV, str(DEFAULT_STATE_DIR)))
+    return state_dir / 'users' / user_safe_id / 'microagents'
+
+
+def _bundled_rule_sources(catalog_entry: dict[str, Any]) -> list[Path]:
+    """Resolve a catalog entry's `bundled_rules` list to readable source files.
+
+    Each `bundled_rules` value is a path relative to the catalog repo root
+    (e.g. `rules/sentinel.md`). Entries that escape the catalog dir (path
+    traversal) or don't resolve to a real file are dropped with a warning — a
+    bad catalog entry must never write outside the user's microagents dir or
+    crash the opt-in. Returns the existing source paths in catalog order.
+    """
+    rules = catalog_entry.get('bundled_rules')
+    if not isinstance(rules, list):
+        return []
+    catalog_dir = _catalog_dir().resolve()
+    sources: list[Path] = []
+    for rel in rules:
+        if not isinstance(rel, str) or not rel.strip():
+            continue
+        candidate = (catalog_dir / rel).resolve()
+        if not candidate.is_relative_to(catalog_dir):
+            logger.warning(
+                'mcp_opt_ins: bundled rule %r escapes catalog dir — skipping', rel
+            )
+            continue
+        if not candidate.is_file():
+            logger.warning(
+                'mcp_opt_ins: bundled rule %r not found at %s — skipping',
+                rel, candidate,
+            )
+            continue
+        sources.append(candidate)
+    return sources
+
+
+def _attached_filename(name: str, source: Path) -> str:
+    """Namespaced filename a bundled rule is attached as: `mcp-<name>-<stem>.md`.
+
+    The MCP `name` is `NAME_RE`-validated; the source stem is lower-cased and
+    stripped to `[a-z0-9_-]` so it can never inject a path separator. The
+    `mcp-` prefix keeps a bundled rule from ever clobbering a user's own
+    hand-written rule of the same stem (PRD §5.3.2 "namespace to avoid
+    clobbering").
+    """
+    stem = _RULE_STEM_RE.sub('-', source.stem.lower()).strip('-') or 'rule'
+    return f'mcp-{name}-{stem}.md'
+
+
+def _attach_bundled_rules(
+    user_safe_id: str, name: str, catalog_entry: dict[str, Any]
+) -> list[str]:
+    """Copy each bundled rule into the user's microagents dir; return filenames.
+
+    PRD §5.3.1 (Opt-IN / restore) + §5.3.2:
+      - Attach as `mcp-<name>-<stem>.md` (namespaced, never clobbers user rules).
+      - Never-overwrite: if the target already exists (e.g. a user edited an
+        attached rule, or this is a re-attach), keep the existing file — but
+        STILL record its filename so a later detach is precise.
+      - Best-effort: any per-rule failure is logged and skipped; the function
+        NEVER raises, so a rule-attach failure can never fail the opt-in.
+
+    Returns the list of attached filenames (to record on the opt-in entry).
+    """
+    attached: list[str] = []
+    try:
+        sources = _bundled_rule_sources(catalog_entry)
+        if not sources:
+            return attached
+        target_dir = _microagents_dir(user_safe_id)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for source in sources:
+            filename = _attached_filename(name, source)
+            target = target_dir / filename
+            try:
+                if target.exists():
+                    # Never-overwrite: preserve a user edit / prior attach.
+                    logger.info(
+                        'mcp_opt_ins: user=%s bundled rule %s already present '
+                        '— keeping existing (no overwrite)',
+                        user_safe_id, filename,
+                    )
+                else:
+                    target.write_text(source.read_text(encoding='utf-8'),
+                                      encoding='utf-8')
+                if filename not in attached:
+                    attached.append(filename)
+            except OSError as exc:
+                logger.warning(
+                    'mcp_opt_ins: user=%s could not attach bundled rule %s '
+                    '(%s) — skipping, opt-in continues',
+                    user_safe_id, filename, exc,
+                )
+    except Exception as exc:  # noqa: BLE001 — attach is best-effort, never fatal
+        logger.warning(
+            'mcp_opt_ins: user=%s bundled-rule attach for mcp=%s failed '
+            '(%s: %s) — opt-in continues',
+            user_safe_id, name, type(exc).__name__, exc,
+        )
+    return attached
+
+
+def _detach_bundled_rules(user_safe_id: str, filenames: list[Any]) -> list[str]:
+    """Delete ONLY the recorded bundled-rule files from the microagents dir.
+
+    PRD §5.3.2 ("detach is surgical"): removes exactly the files recorded on the
+    opt-in entry's `bundled_rules` list — never a user's own microagent, never
+    another MCP's bundled rule. A user-edited bundled rule is still removed (it
+    was ours to manage) but the removal is logged. Best-effort: a delete failure
+    is logged and never blocks the opt-out. Returns the filenames actually
+    removed.
+    """
+    removed: list[str] = []
+    if not filenames:
+        return removed
+    try:
+        target_dir = _microagents_dir(user_safe_id)
+        for filename in filenames:
+            if not isinstance(filename, str) or not filename:
+                continue
+            # Defence-in-depth: only ever touch a flat filename inside the dir.
+            target = target_dir / Path(filename).name
+            try:
+                target.unlink()
+                removed.append(target.name)
+            except FileNotFoundError:
+                # Already gone (user deleted it, or a prior detach) — fine.
+                removed.append(target.name)
+            except OSError as exc:
+                logger.warning(
+                    'mcp_opt_ins: user=%s could not detach bundled rule %s (%s) '
+                    '— skipping, opt-out continues',
+                    user_safe_id, target.name, exc,
+                )
+    except Exception as exc:  # noqa: BLE001 — detach is best-effort, never fatal
+        logger.warning(
+            'mcp_opt_ins: user=%s bundled-rule detach failed (%s: %s) '
+            '— opt-out continues',
+            user_safe_id, type(exc).__name__, exc,
+        )
+    return removed
+
+
+def _entry_bundled_rules(opt_ins: list[Any], name: str) -> list[str]:
+    """Return the `bundled_rules` filenames recorded on `name`'s opt-in entry."""
+    for entry in opt_ins:
+        if isinstance(entry, dict) and entry.get('name') == name:
+            rules = entry.get('bundled_rules')
+            if isinstance(rules, list):
+                return [r for r in rules if isinstance(r, str)]
+    return []
+
+
 # ─── Settings read ────────────────────────────────────────────────────────────
 
 
@@ -420,9 +596,22 @@ def _do_opt_in(
                 f'opt-in limit reached ({MAX_OPT_INS} concurrent MCPs)',
             )
 
+        # PRD §5.3.1 — attach the bundled usage rule(s) in lock-step with the
+        # opt-in toggle. Best-effort: a rule-attach failure never fails the
+        # opt-in (the MCP still provisions). The attached filenames are recorded
+        # on the opt-in entry so a later opt-out detaches exactly these files.
+        attached = _attach_bundled_rules(user_safe_id, name, catalog_entry)
+
         # PRD §6.3 step 2 — append to mcp_opt_ins (object form, T-AP2-RC2).
+        # `bundled_rules` is recorded ONLY when this MCP actually attached one
+        # (PRD §5.3.2 "track exactly what was attached") — an MCP with no bundled
+        # rule keeps the legacy `{name,status}` entry shape, and a missing key is
+        # treated as "nothing to detach" by `_entry_bundled_rules`.
         upgrade_opt_ins_in_place(opt_ins)
-        opt_ins.append({'name': name, 'status': PROVISIONING_STATUS})
+        entry: dict[str, Any] = {'name': name, 'status': PROVISIONING_STATUS}
+        if attached:
+            entry['bundled_rules'] = attached
+        opt_ins.append(entry)
 
         # PRD §6.3 step 3 — append the agent-facing server entry + history.
         mcp_config = agent.setdefault('mcp_config', {})
@@ -454,6 +643,7 @@ def _do_opt_in(
         'status': PROVISIONING_STATUS,
         'already_opted_in': False,
         'opt_ins': opt_ins_as_strings(opt_ins),
+        'bundled_rules': attached,
         'job_id': job['id'],
     }
 
@@ -541,10 +731,18 @@ def _do_opt_out(
         # PRD §6.5 step 2 — drop the entry from mcp_opt_ins (canonicalize the
         # surviving entries to object form first, mirroring opt-in's upgrade).
         upgrade_opt_ins_in_place(opt_ins)
+        # Capture the filenames THIS MCP attached BEFORE the entry is removed,
+        # so detach is surgical (PRD §5.3.2 — only this MCP's recorded files).
+        attached_to_detach = _entry_bundled_rules(opt_ins, name)
         opt_ins[:] = [
             entry for entry in opt_ins
             if not (isinstance(entry, dict) and entry.get('name') == name)
         ]
+
+        # PRD §5.3.1 — detach the bundled rule(s) in lock-step with opt-out so
+        # the agent stops being told to reach for a now-disabled tool. Surgical
+        # (only this MCP's recorded files) + best-effort (never blocks opt-out).
+        detached = _detach_bundled_rules(user_safe_id, attached_to_detach)
 
         # PRD §6.5 step 2 — drop the agent-facing server entry.
         mcp_config = agent.get('mcp_config')
@@ -570,6 +768,7 @@ def _do_opt_out(
         'status': 'off',
         'already_opted_out': False,
         'opt_ins': opt_ins_as_strings(opt_ins),
+        'detached_rules': detached,
         'job_id': job['id'],
         'cleanup_strategy': strategy,
     }
@@ -1378,11 +1577,20 @@ def _do_restore(
                 429, f'opt-in limit reached ({MAX_OPT_INS} concurrent MCPs)'
             )
 
+        # PRD §5.3.1 (restore) — re-attach the bundled rule(s) the matching
+        # opt-out detached, in lock-step with the restore. Never-overwrite, so a
+        # user edit made before the opt-out is preserved; best-effort.
+        attached = _attach_bundled_rules(user_safe_id, name, catalog_entry)
+
         # Re-add the opt-in entry (object form, T-AP2-RC2). Status is
         # `provisioning`: the reconciler must still un-archive the per-user
-        # resource before flipping it to `active`.
+        # resource before flipping it to `active`. `bundled_rules` is recorded
+        # only when something was re-attached (mirrors `_do_opt_in`).
         upgrade_opt_ins_in_place(opt_ins)
-        opt_ins.append({'name': name, 'status': PROVISIONING_STATUS})
+        entry_obj: dict[str, Any] = {'name': name, 'status': PROVISIONING_STATUS}
+        if attached:
+            entry_obj['bundled_rules'] = attached
+        opt_ins.append(entry_obj)
 
         # Re-add the agent-facing server entry — identical to what opt-in
         # builds, so the agent can call the MCP again the moment its settings
@@ -1416,6 +1624,7 @@ def _do_restore(
         'restored': True,
         'already_restored': False,
         'opt_ins': opt_ins_as_strings(opt_ins),
+        'bundled_rules': attached,
         'job_id': job['id'],
     }
 

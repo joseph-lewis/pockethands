@@ -182,3 +182,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/mcp_opt_ins/default_seed.py, .pockethands-patches/v0/tests/mcp_opt_ins/test_default_seed.py
 - Commit: (this iter)
 - Notes: New module seed_default_opt_ins(user_safe_id) iterates default_opt_in_names() (env OH_DEFAULT_MCP_OPT_INS; unset→built-in five, blank→disabled, NAME_RE-validated, dedup) and calls existing idempotent _do_opt_in per name (loads catalog entry; missing entry or raise → skipped/errored, best-effort so seeding never breaks sign-in). dbmcp excluded by absence from the list (§5.1.1). Re-sign-in is a no-op via _do_opt_in idempotency → no duplicate opt-in/history/jobs. Scope kept narrow: did NOT wire into Part 1 first-sign-in creation (Part 1 is outside the v0 overlay); the function is the documented post-creation hook. fastapi/yaml absent from base python → ran via /tmp venv.
+
+### iter-018 @ 2026-05-30 04:10
+- Task picked: T17 (§5.3.1) — bidirectional bundled-rule lifecycle in `_do_opt_in`/`_do_opt_out`/`_do_restore` (mcp_opt_ins/router.py)
+- Result: success
+- Tests: pass (.venv-ralph fastapi/pyyaml: full tests/mcp_opt_ins/ suite → 105 passed incl new test_bundled_rule_lifecycle.py 11 tests; config no-op test cmd exit 0)
+- Lint: pass (ruff check router.py → All checks passed; config no-op lint cmd exit 0)
+- Sentinel: pass (runId czllylqlcx1kbii3m0g4ekv7, verdict=pass, 0 findings)
+- Files changed: .pockethands-patches/v0/openhands/server/mcp_opt_ins/router.py, .pockethands-patches/v0/tests/mcp_opt_ins/test_bundled_rule_lifecycle.py (new)
+- Commit: (this iter)
+- Notes: New helpers _microagents_dir (`${OPENHANDS_STATE_DIR}/users/<id>/microagents`, mirrors agent_config_import), _bundled_rule_sources (catalog `bundled_rules` relative paths, is_relative_to traversal guard + is_file), _attached_filename (`mcp-<name>-<stem>.md`, stem sanitised), _attach_bundled_rules (never-overwrite to preserve user edits, best-effort never-raises), _detach_bundled_rules (surgical — only recorded filenames; best-effort), _entry_bundled_rules. Wired into all three transitions under the existing per-user flock. bundled_rules recorded on the opt-in entry ONLY when non-empty → rule-less MCPs (dbmcp) keep legacy {name,status} shape, so existing exact-shape opt-in tests stayed green. detach captures the entry's recorded files BEFORE removal. Failure isolation verified by tests (attach raise → opt-in still persists; detach raise → opt-out still persists).
