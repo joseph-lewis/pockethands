@@ -349,11 +349,12 @@ class KnowledgeHealthService {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:
       case DioExceptionType.receiveTimeout:
-        return 'Connection timed out. Check Tailscale is up and try again.';
+        return 'Connection timed out. Check your connection and try again.';
       case DioExceptionType.badCertificate:
         return 'TLS certificate rejected.';
       case DioExceptionType.connectionError:
-        return 'Could not reach the server. Is Tailscale connected?';
+        return 'Could not reach the server. Check your connection and try '
+            'again.';
       case DioExceptionType.cancel:
         return 'Request cancelled.';
       case DioExceptionType.badResponse:

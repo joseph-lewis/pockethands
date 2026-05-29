@@ -121,7 +121,7 @@ void main() {
   const obsidianChipKey = ValueKey('knowledge-health-obsidian-chip');
   const mempalaceChipKey = ValueKey('knowledge-health-mempalace-chip');
 
-  testWidgets('T-KH-F1: obsidian local_only renders a green "local-only" chip',
+  testWidgets('T-KH-F1: obsidian local_only renders a green "private" chip',
       (tester) async {
     final report = KnowledgeHealthService.parseReportForTest(<String, dynamic>{
       'schema_version': 2,
@@ -129,8 +129,7 @@ void main() {
       'obsidian': {
         'mode': 'local_only',
         'reachable': true,
-        'summary':
-            'Obsidian vault lives on your Mac (not on the OpenHands server).',
+        'summary': 'Your private knowledge vault is isolated to your account.',
         'vault_path': null,
         'vault_size_mb': null,
         'last_write_iso': null,
@@ -151,11 +150,11 @@ void main() {
 
     await _pumpScreen(tester, report);
 
-    expect(find.text('local-only'), findsOneWidget);
+    expect(find.text('private'), findsOneWidget);
     expect(_chipDecoration(tester, obsidianChipKey).color,
         Colors.green.shade100);
     // The server-provided summary is the card's primary line.
-    expect(find.textContaining('lives on your Mac'), findsOneWidget);
+    expect(find.textContaining('private knowledge vault'), findsOneWidget);
   });
 
   testWidgets('T-KH-F2: a v1-shape response renders the screen without crashing',

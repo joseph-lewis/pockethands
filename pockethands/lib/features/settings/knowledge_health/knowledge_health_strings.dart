@@ -11,30 +11,30 @@ class KnowledgeHealthStrings {
   const KnowledgeHealthStrings._();
 
   // ── Chip labels (PRD §1.5, §5.B) ────────────────────────────────────
-  /// Obsidian `local_only` chip text — the by-design, non-alarming state.
-  static const String obsidianLocalOnlyChip = 'local-only';
+  /// Obsidian private-vault chip text — the by-design, non-alarming state.
+  static const String obsidianLocalOnlyChip = 'private';
 
   /// Shared chip text for an unknown Obsidian mode OR an undetected
   /// MemPalace schema — yellow, "the data may exist; look closer".
   static const String needsAttentionChip = 'needs attention';
 
-  // ── Obsidian local-only body copy (PRD §1.5) ────────────────────────
-  /// Secondary line under the server-provided `summary` in local-only mode.
+  // ── Obsidian private-vault body copy (PRD §1.5, T-7) ─────────────────
+  /// Secondary line under the server-provided `summary`.
   static const String obsidianLocalOnlySecondary =
-      'This is intentional — your vault never leaves your Mac.';
+      'This is intentional — your private vault stays isolated to your '
+      'account.';
 
-  /// Fallback primary line when the server omitted `summary` (defensive;
-  /// a real v2 `local_only` response always sends one).
+  /// Fallback primary line when the server omitted `summary` (defensive).
   static const String obsidianLocalOnlyFallback =
-      'Obsidian vault lives on your Mac (not on the OpenHands server).';
+      'Your private knowledge vault. The PocketHands agent can search it '
+      'and add notes any time.';
 
-  // ── MemPalace "how to fix" tooltip (PRD §1.5 — verbatim) ─────────────
+  // ── MemPalace "how to fix" tooltip (PRD §1.5, T-7) ───────────────────
   /// Shown as a tooltip when the server could not detect a MemPalace
-  /// schema. Copy is verbatim per PRD §1.5.
+  /// schema. Mining is automatic (T-9), so the fix needs no user action.
   static const String mempalaceHowToFix =
-      'On the Mac, run: mempalace mine <project> --wing '
-      '<project-name-lowercased>. The server will pick up the new DB on '
-      'its next health-check.';
+      'It refreshes automatically after your next session — no action '
+      'needed.';
 
   /// The visible affordance the [mempalaceHowToFix] tooltip hangs off.
   static const String howToFixLabel = 'How to fix';
@@ -44,25 +44,25 @@ class KnowledgeHealthStrings {
 
   static const String obsidianInfoTitle = 'About the Obsidian check';
   static const String obsidianInfoParagraph1 =
-      'Your Obsidian vault lives on your Mac, not on the OpenHands server. '
-      'In "local-only" mode the server never reads or copies your notes, so '
-      'this card is informational — not a health alarm.';
+      'Your private knowledge vault is isolated to your account — only you '
+      'and the PocketHands agent can read or add to it. This card is '
+      'informational, not a health alarm.';
   static const String obsidianInfoParagraph2 =
-      'This is by design: it keeps personal notes private and leaves nothing '
-      'for an attacker to exfiltrate if the server is ever compromised. Keep '
-      'your local copy fresh with the Mac sync job; the server intentionally '
-      'does not mirror it.';
+      'It stays private to you, so there is nothing shared for anyone else '
+      'to see. It refreshes automatically in the background — you do not '
+      'need to do anything to keep it fresh.';
 
   static const String mempalaceInfoTitle = 'About the MemPalace check';
   static const String mempalaceInfoParagraph1 =
-      'MemPalace is the shared semantic memory mined from your projects. The '
-      'server opens its SQLite database read-only and reports how many '
-      'drawers it holds and how recently it was updated.';
+      'MemPalace is the semantic memory of your past sessions and code, '
+      'private to your account. The PocketHands agent recalls it '
+      'automatically and reports how many drawers it holds and how recently '
+      'it was updated.';
   static const String mempalaceInfoParagraph2 =
-      'Green means it was refreshed within the last 36 hours. Yellow means it '
-      'is getting stale, or the server could not identify the database. Red '
-      'means it has not been mined in over a week — run a mining pass on the '
-      'Mac to refresh it.';
+      'Green means it was refreshed within the last 36 hours. Yellow means '
+      'it is getting stale, or the database could not be identified. Red '
+      'means it has not refreshed in over a week — it catches up '
+      'automatically after your next session.';
 
   /// Button that dismisses an info dialog.
   static const String infoDialogDismiss = 'Got it';
