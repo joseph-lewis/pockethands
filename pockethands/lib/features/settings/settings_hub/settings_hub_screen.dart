@@ -55,6 +55,7 @@ import '../llm_profiles/llm_profiles_screen.dart';
 import '../mcp/mcp_global_screen.dart';
 import '../mcp_admin_service.dart';
 import '../mcp_catalog/mcp_catalog_screen.dart';
+import '../memory/memory_screen.dart';
 import '../rules/rules_global_screen.dart';
 import '../server/server_settings_screen.dart';
 import '../system_prompt/system_prompt_screen.dart';
@@ -143,6 +144,15 @@ const List<_Section> _kSections = [
         title: 'Knowledge Store Health',
         subtitle: 'Obsidian + MemPalace reachability & freshness',
         routeName: KnowledgeHealthScreen.routeName,
+      ),
+      // T-8 (Issue #9b) — the single Memory toggle (server-side per-user,
+      // survives reinstall). Drives both the managed memory rule and the
+      // obsidian/mempalace MCP provisioning.
+      _SettingsRow(
+        icon: Icons.psychology_outlined,
+        title: 'Memory',
+        subtitle: 'Let the agent recall past work & save notes',
+        routeName: MemoryScreen.routeName,
       ),
     ],
   ),

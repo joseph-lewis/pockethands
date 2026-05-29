@@ -48,6 +48,7 @@ import 'features/settings/llm_profiles/provider_picker_screen.dart';
 import 'features/settings/llm_profiles/provider_select_models_screen.dart';
 import 'features/settings/mcp/mcp_global_screen.dart';
 import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
+import 'features/settings/memory/memory_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
 import 'features/settings/rules/rules_project_screen.dart';
 import 'features/settings/server/server_settings_screen.dart';
@@ -347,6 +348,15 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: KnowledgeHealthScreen.routePath,
         name: KnowledgeHealthScreen.routeName,
         builder: (context, state) => const KnowledgeHealthScreen(),
+      ),
+      GoRoute(
+        // T-8 (Issue #9b) — the single "Memory" toggle. Reads/writes the
+        // server-side per-user `memory_enabled` preference so the choice
+        // survives reinstall. Reached from the Knowledge section of the
+        // settings hub.
+        path: MemoryScreen.routePath,
+        name: MemoryScreen.routeName,
+        builder: (context, state) => const MemoryScreen(),
       ),
       GoRoute(
         // M7 tracker line: "Share-sheet target for images (see §7.8)".

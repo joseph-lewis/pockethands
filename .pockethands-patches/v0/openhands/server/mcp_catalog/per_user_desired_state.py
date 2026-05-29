@@ -42,6 +42,10 @@ from openhands.app_server.agent_settings_part2 import (
     normalize_agent_settings,
     opt_ins_as_strings,
 )
+from openhands.app_server.memory_setting import (
+    MEMORY_MCP_NAMES,
+    get_memory_enabled_from_settings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -262,6 +266,23 @@ def build_desired_state(
         if not isinstance(agent, dict):
             continue
         opt_ins = opt_ins_as_strings(agent.get('mcp_opt_ins'))
+
+        # T-8 (Issue #9b): the per-user "Memory" toggle governs the memory MCPs
+        # (mempalace + obsidian). When the user has memory DISABLED, drop them
+        # from the desired state so the reconciler deprovisions their per-user
+        # resources — keeping the toggle, the managed memory rule, and the MCP
+        # provisioning consistent. ZERO-REGRESSION: the default (key absent) is
+        # memory-ON, so any existing settings doc leaves desired state byte-for
+        # -byte identical. Per-user isolated — read from THIS user's settings.
+        if not get_memory_enabled_from_settings(settings):
+            dropped = [m for m in opt_ins if m in MEMORY_MCP_NAMES]
+            if dropped:
+                opt_ins = [m for m in opt_ins if m not in MEMORY_MCP_NAMES]
+                logger.info(
+                    "memory_disabled_skip user=%s mcps=%s",
+                    user_safe_id, ",".join(sorted(dropped)),
+                )
+
         resources = agent.get('mcp_resources') if isinstance(agent.get('mcp_resources'), dict) else {}
 
         for mcp_name in opt_ins:

@@ -48,6 +48,7 @@ class UserSettings {
     this.globalSystemPrompt,
     this.defaultRalphRunnerProfile,
     this.defaultSentinelReviewProfile,
+    this.memoryEnabled = true,
   });
 
   /// Server patch §5.1 — user-defined prompt prefix prepended to every
@@ -68,6 +69,14 @@ class UserSettings {
   /// Review Model" tile (§7.1). Old settings documents without the field
   /// load as null.
   final String? defaultSentinelReviewProfile;
+
+  /// T-8 (Issue #9b) — whether the PocketHands agent may use this user's
+  /// private memory (the obsidian + mempalace MCPs + a managed, non-editable
+  /// system-prompt rule). Server-side per-user (`agent_settings.memory_enabled`)
+  /// so it survives uninstall/reinstall. DEFAULT **true**: a missing/null key
+  /// (new users + legacy docs) reads as ON — only an explicit `false` disables
+  /// it. Mirrors the server-side `normalize_memory_enabled` rule.
+  final bool memoryEnabled;
 
   /// Parse the body of `GET /api/v1/settings`. The PRD describes the
   /// response as `GETSettingsModel` and §5.1 adds `global_system_prompt`
@@ -92,7 +101,28 @@ class UserSettings {
               sentinel.trim().isNotEmpty
           ? sentinel.trim()
           : null,
+      memoryEnabled: _parseMemoryEnabled(raw['memory_enabled']),
     );
+  }
+
+  /// Forgiving parse mirroring the server-side `normalize_memory_enabled`:
+  /// DEFAULT **true**; only an explicit false-y value disables. A missing/null
+  /// key (new users + legacy docs) reads as ON.
+  static bool _parseMemoryEnabled(Object? value) {
+    if (value is bool) return value;
+    if (value is num) return value != 0;
+    if (value is String) {
+      switch (value.trim().toLowerCase()) {
+        case 'false':
+        case '0':
+        case 'no':
+        case 'off':
+          return false;
+        default:
+          return true;
+      }
+    }
+    return true;
   }
 }
 
