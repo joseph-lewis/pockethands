@@ -19,7 +19,10 @@ from typing import Any
 
 from openhands.server.agent_config_import.core import (
     ImportResult,
+    classify,
     import_agent_config_from_repo,
+    import_into_user_namespace,
+    parse_mcp_json,
 )
 
 
@@ -414,3 +417,156 @@ def test_system_prompt_fragments_warned_but_not_folded(tmp_path: Path) -> None:
     ]
     assert len(fragment_warnings) == 1
     assert "(2)" in fragment_warnings[0]
+
+
+# ─── T20 (§7.5): shared importer contract ──────────────────────────────────────
+
+
+def test_parse_mcp_json_cursor_shape_str() -> None:
+    """parse_mcp_json accepts the Cursor/Claude `{"mcpServers": {...}}` shape
+    from a raw string and normalises to classifier-shaped entries with names."""
+    text = json.dumps(
+        {
+            "mcpServers": {
+                "alpha": {"command": "npx", "args": ["-y", "@a/mcp"], "env": {}},
+                "remote": {"url": "https://mcp.example.com/sse"},
+            }
+        }
+    )
+    entries = parse_mcp_json(text)
+    assert [e["name"] for e in entries] == ["alpha", "remote"]
+    assert entries[0]["command"] == "npx"
+    assert entries[0]["args"] == ["-y", "@a/mcp"]
+    assert entries[1]["url"] == "https://mcp.example.com/sse"
+    # Each normalised entry runs cleanly through classify.
+    assert classify(entries[0])["portable"] is True   # npx self-contained
+    assert classify(entries[1])["portable"] is True   # url-remote
+
+
+def test_parse_mcp_json_openhands_native_shape_dict() -> None:
+    """parse_mcp_json accepts an already-decoded dict in the OpenHands native
+    `*_servers` shape and normalises sse/shttp/stdio entries."""
+    data = {
+        "sse_servers": ["https://sse.example.com/mcp"],
+        "shttp_servers": [
+            {"url": "https://shttp.example.com", "api_key": "secret-key"}
+        ],
+        "stdio_servers": [
+            {"name": "tool", "command": "uvx", "args": ["tool-mcp"], "env": {}}
+        ],
+    }
+    entries = parse_mcp_json(data)
+    names = [e["name"] for e in entries]
+    # sse first, then shttp, then stdio (source order).
+    assert names[0] == "sse.example.com"
+    assert names[1] == "shttp.example.com"
+    assert names[2] == "tool"
+    # api_key folded into a Bearer header on the remote entry.
+    assert entries[1]["headers"] == {"Authorization": "Bearer secret-key"}
+    assert entries[2]["command"] == "uvx"
+
+
+def test_parse_mcp_json_malformed_and_unrecognised_return_empty() -> None:
+    """Total parser: blank, malformed JSON, wrong top-level type, and an
+    unrecognised shape all return [] (no exception)."""
+    assert parse_mcp_json("") == []
+    assert parse_mcp_json("   ") == []
+    assert parse_mcp_json("{not valid json") == []
+    assert parse_mcp_json("[1, 2, 3]") == []          # not an object
+    assert parse_mcp_json(123) == []                   # type: ignore[arg-type]
+    assert parse_mcp_json({"unrelated": "value"}) == []
+    assert parse_mcp_json({"mcpServers": "not-a-map"}) == []
+
+
+def test_import_into_user_namespace_writes_to_caller(tmp_path: Path) -> None:
+    """The shared core writes MCP + microagents + counts prompts directly from
+    already-parsed inputs, without any repo on disk."""
+    entries = parse_mcp_json(
+        {
+            "mcpServers": {
+                "alpha": {"command": "npx", "args": ["-y", "@a/mcp"], "env": {}},
+                "local": {"command": "/Users/joseph/bin/x", "args": [], "env": {}},
+            }
+        }
+    )
+    microagents = [("sentinel", "# sentinel\n"), ("e2e", "# e2e\n")]
+    prompts = [("AGENTS.md", "# agents\n")]
+
+    store = FakeSettingsStore()
+    user_microagents = tmp_path / "user_microagents"
+
+    result = import_into_user_namespace(
+        user_id="joseph-lewis",
+        entries=entries,
+        microagents=microagents,
+        prompts=prompts,
+        settings_store=store,
+        user_microagents_dir=user_microagents,
+        dry_run=False,
+    )
+
+    assert result.synced_mcp_servers == 1        # alpha imported, local blocked
+    assert result.skipped_non_portable == 1
+    assert result.synced_rules == 2
+    assert any("system-prompt fragments seen (1)" in w
+               for w in result.portability_warnings)
+    saved_names = [
+        s["name"]
+        for s in store.saved_with["agent_settings"]["mcp_config"]["servers"]
+    ]
+    assert saved_names == ["alpha"]
+
+
+def test_both_callers_produce_same_import_result_shape(tmp_path: Path) -> None:
+    """Both callers (repo importer + direct shared core) return the SAME
+    `ImportResult.to_dict()` structure (PRD §7.5 acceptance criterion)."""
+    servers = {
+        "alpha": {"command": "npx", "args": ["-y", "@a/mcp"], "env": {}},
+        "local": {"command": "/Users/joseph/bin/x", "args": [], "env": {}},
+    }
+
+    # --- Caller A: repo importer (reads .cursor/mcp.json + microagents) ---
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_mcp_json(repo, servers)
+    _seed_microagents(repo, ["one.md", "two.md"])
+    repo_store = FakeSettingsStore()
+    repo_result = import_agent_config_from_repo(
+        repo_path=repo,
+        user_id="joseph-lewis",
+        settings_store=repo_store,
+        user_microagents_dir=tmp_path / "repo_microagents",
+        dry_run=False,
+    )
+
+    # --- Caller B: shared core directly (paste-style parsed inputs) ---
+    entries = parse_mcp_json({"mcpServers": servers})
+    microagents = [("one", "# one\nBody for one.md\n"), ("two", "# two\nBody for two.md\n")]
+    paste_store = FakeSettingsStore()
+    paste_result = import_into_user_namespace(
+        user_id="joseph-lewis",
+        entries=entries,
+        microagents=microagents,
+        prompts=[],
+        settings_store=paste_store,
+        user_microagents_dir=tmp_path / "paste_microagents",
+        dry_run=False,
+    )
+
+    # Same dict KEYS (shape), regardless of the timestamp value.
+    repo_d = repo_result.to_dict()
+    paste_d = paste_result.to_dict()
+    assert set(repo_d.keys()) == set(paste_d.keys())
+    assert set(repo_d["synced"].keys()) == set(paste_d["synced"].keys())
+    assert set(repo_d["skipped"].keys()) == set(paste_d["skipped"].keys())
+
+    # And the SAME counts: 1 imported MCP, 1 blocked, 2 rules.
+    assert repo_d["synced"] == paste_d["synced"] == {
+        "rules": 2,
+        "skills": 0,
+        "mcp_servers": 1,
+    }
+    assert repo_d["skipped"] == paste_d["skipped"] == {
+        "duplicate": 0,
+        "non_portable": 1,
+    }
