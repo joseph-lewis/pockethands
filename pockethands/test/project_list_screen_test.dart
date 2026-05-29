@@ -55,15 +55,30 @@ class _FakeAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests.add(options);
-    // T-FR-2: the auth controller now probes /api/v1/web-client/config at
-    // boot to validate the stored JWT. These widget tests render the app
-    // as a signed-in user, so always answer that probe with 200 (valid).
+    // The auth controller probes two boot-time gates to validate the stored
+    // JWT: the original FIRST_RUN config endpoint (/api/v1/web-client/config,
+    // T-FR-2) and the stronger identity probe added by the "Login With Either"
+    // PRD (/api/v1/auth/whoami, T-LE-F8). These widget tests render the app as
+    // a signed-in user, so always answer BOTH boot gates with 200 (valid).
     // The per-test [statusCode] is meant for the *feature* endpoint under
-    // test, not the boot-time auth gate (a blanket 401 would otherwise
-    // sign the user out before they could reach ProjectListScreen).
+    // test, not the boot-time auth gate (a blanket 401 would otherwise sign
+    // the user out — via whoami → JwtBootstrapResult.expired — before the
+    // user could ever reach ProjectListScreen).
     if (options.uri.path == '/api/v1/web-client/config') {
       return ResponseBody.fromBytes(
         utf8.encode('{}'),
+        200,
+        headers: {
+          Headers.contentTypeHeader: ['application/json'],
+        },
+      );
+    }
+    if (options.uri.path == '/api/v1/auth/whoami') {
+      // Minimal valid whoami body — `canonical_user_id` is the only
+      // load-bearing field (WhoamiState.fromJson); matches the seeded
+      // active account so the boot probe resolves to a valid session.
+      return ResponseBody.fromBytes(
+        utf8.encode('{"canonical_user_id":"github:42","login":"octocat"}'),
         200,
         headers: {
           Headers.contentTypeHeader: ['application/json'],
@@ -202,8 +217,9 @@ void main() {
   });
 
   group('GitRepositoriesService.search', () {
-    test('hits /api/v1/git/repositories/search with provider=github',
-        () async {
+    test(
+        'hits /api/v1/git/repositories/search and omits provider when '
+        'unspecified (server defaults to GitHub)', () async {
       final adapter = _FakeAdapter(
         statusCode: 200,
         body: <Map<String, Object?>>[
@@ -221,8 +237,22 @@ void main() {
       expect(adapter.requests, hasLength(1));
       final req = adapter.requests.single;
       expect(req.uri.path, '/api/v1/git/repositories/search');
-      expect(req.uri.queryParameters['provider'], 'github');
+      // `provider` is `String?` with no default: when the caller omits it the
+      // param is dropped (`'provider': ?provider`) and the server applies its
+      // own default (GitHub today) — see GitRepositoriesService.search doc.
+      expect(req.uri.queryParameters.containsKey('provider'), isFalse);
       expect(req.uri.queryParameters['query'], 'hello');
+    });
+
+    test('forwards an explicit provider as the provider query param',
+        () async {
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      final service = GitRepositoriesService(dio: _fakeDio(adapter));
+      await service.search(
+        baseUrl: 'https://example.com',
+        provider: 'gitlab',
+      );
+      expect(adapter.requests.single.uri.queryParameters['provider'], 'gitlab');
     });
 
     test('omits the query param when the search string is empty', () async {

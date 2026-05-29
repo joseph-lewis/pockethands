@@ -27,7 +27,9 @@ import 'dart:io' show Platform;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show LicenseEntryWithLineBreaks, LicenseRegistry;
+// LicenseRegistry + LicenseEntryWithLineBreaks come from flutter/foundation.dart
+// (imported above). They are NOT exported by flutter/services.dart — a stray
+// `show` here produced 3 standing analyzer warnings; removed in T-FINAL.
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:marionette_flutter/marionette_flutter.dart';
