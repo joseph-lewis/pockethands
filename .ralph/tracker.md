@@ -36,7 +36,7 @@
 - [x] T18 (§5.4): `global_mcps_screen.dart` UI — new users see the five ON and dbmcp OFF, each row gets an "Includes usage rules" affordance, header copy changes from "Default to OFF" to "on by default — turn off any you don't need". Widget test: affordance renders; dbmcp row defaults OFF.
 
 ### Phase 5 — §7.3 repo-import tightening + isolation
-- [ ] T19 (§7.3): Tighten `agent_config_import/core.py` MCP import from warn-and-import to BLOCK (skip + report non-portable via T3 classify). Backend test: dedup-never-overwrite preserved; non-portable entries skipped + reported (not imported).
+- [x] T19 (§7.3): Tighten `agent_config_import/core.py` MCP import from warn-and-import to BLOCK (skip + report non-portable via T3 classify). Backend test: dedup-never-overwrite preserved; non-portable entries skipped + reported (not imported).
 - [ ] T20 (§7.5): Factor the shared importer contract — `parse_mcp_json(text|dict)`, `classify(entry)`, `import_into_user_namespace(...)` returning `ImportResult` — so paste (§7.2) and repo (§7.3) share one path; `import_agent_config_from_repo` becomes a thin caller. Backend test: both callers produce the same `ImportResult` shape.
 - [ ] T21 (§7.3): Flutter "Sync from repo" button on the import screen letting the user pick a connected repo, calling `POST /api/v1/admin/agent-config/sync`. Widget test: button triggers sync + renders the T9 summary.
 - [ ] T22 (§8): Two-user isolation regression test mirroring `test_background_reconciler_two_users.py`: two users each import + opt into all six MCPs + add a self-hosted remote; assert neither user's settings/microagents/mcp_request rows ever contain the other's data.

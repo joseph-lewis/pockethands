@@ -19,12 +19,16 @@ Dedup rule: NEVER overwrite an existing entry. If `<name>` already exists
 in mcp_config.servers, skip with reason="duplicate". If `<filename>.md`
 already exists in user's microagents/, skip with reason="duplicate".
 
-Portability filter for MCP (per user instruction "copy ALL verbatim",
-this filter is logging-only — it DOES NOT skip non-portable servers,
-just tags them in the result so the UI can warn the user):
-  - command starts with /Users/, /home/<user>/, or C:\\ → "mac-path"
-  - args contain "127.0.0.1" or "localhost" → "mac-localhost"
-  - env values contain "127.0.0.1" or "localhost" → "mac-localhost"
+Portability filter for MCP (PRD §7.3 / §4.2 BLOCK semantics, tracker T19):
+non-portable servers are SKIPPED + reported (counted in
+`skipped_non_portable` with a `portability_warnings` entry), never imported,
+so dead entries that can't run in the server sandbox never land in the
+user's settings. The §4.2 classification (mirrored from the Dart side) drives
+the decision via `classify_mcp_entry`:
+  - command starts with /Users/, /home/<user>/, or C:\\ → host-path → blocked
+  - args/env contain "127.0.0.1" or "localhost" → local-network ref → blocked
+  - known local-only launcher / package → blocked
+  - recognised self-contained runner (uvx/npx/bunx/pipx) or url-remote → import
 """
 
 from __future__ import annotations
@@ -230,9 +234,9 @@ def _is_non_portable_mcp(server: dict[str, Any]) -> str | None:
     """Returns reason string if non-portable, else None.
 
     Thin wrapper over `classify_mcp_entry` (T3) so the repo-import path and the
-    validate-on-add endpoint share ONE classification. NOTE: the repo importer
-    still warn-and-imports non-portable entries (a non-None reason is logged as
-    a portability_warning, not a skip) — tightening that to BLOCK is T19's job.
+    validate-on-add endpoint share ONE classification. The repo importer now
+    BLOCKS non-portable entries (skip + report; PRD §7.3 / §4.2, tracker T19) —
+    a non-None reason means the entry is not imported.
     """
     classification = classify_mcp_entry(server)
     return None if classification["portable"] else classification["reason"]
@@ -336,12 +340,16 @@ def import_agent_config_from_repo(
             if name in existing_names:
                 result.skipped_duplicate += 1
                 continue
-            warn = _is_non_portable_mcp(server)
-            if warn:
-                result.portability_warnings.append(f"{name}: {warn}")
-                # NOTE: per user instruction, we IMPORT ANYWAY. The warning
-                # is informational so the Flutter UI can render "this won't
-                # work until Phase F installs the docker-compose host".
+            reason = _is_non_portable_mcp(server)
+            if reason:
+                # §7.3 / §4.2 BLOCK semantics (T19): non-portable entries are
+                # SKIPPED + reported, never imported. A dead entry that can't
+                # run in the server sandbox must not land in the user's
+                # settings. The reason is surfaced so the UI can offer
+                # "enable Recommended MCPs" / "Request them".
+                result.skipped_non_portable += 1
+                result.portability_warnings.append(f"{name}: {reason}")
+                continue
             if not dry_run:
                 existing_servers.append(server)
             result.synced_mcp_servers += 1

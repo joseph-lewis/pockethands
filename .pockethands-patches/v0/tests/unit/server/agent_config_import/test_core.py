@@ -178,9 +178,16 @@ def test_dedup_by_filename_for_microagents(tmp_path: Path) -> None:
     assert (user_microagents / "e2e-testing.md").exists()
 
 
-# ─── Test 4 ───────────────────────────────────────────────────────────────────
+# ─── Test 4 (T19: §7.3/§4.2 BLOCK semantics) ───────────────────────────────────
 
-def test_non_portable_mcp_imported_with_warning(tmp_path: Path) -> None:
+def test_non_portable_mcp_skipped_and_reported(tmp_path: Path) -> None:
+    """Non-portable entries are SKIPPED + reported, never imported (T19).
+
+    Per PRD §7.3 the repo importer now BLOCKS non-portable MCPs instead of the
+    legacy warn-and-import. The localhost-referencing `obsidian` entry must be
+    skipped (counted in `skipped_non_portable`, reason recorded) and must NOT
+    appear in the saved settings; the portable `shadcn` entry still imports.
+    """
     repo = tmp_path / "repo"
     repo.mkdir()
     _seed_mcp_json(
@@ -210,7 +217,9 @@ def test_non_portable_mcp_imported_with_warning(tmp_path: Path) -> None:
         dry_run=False,
     )
 
-    assert result.synced_mcp_servers == 2
+    # Only the portable entry imported; the non-portable one was skipped.
+    assert result.synced_mcp_servers == 1
+    assert result.skipped_non_portable == 1
     obsidian_warnings = [
         w for w in result.portability_warnings if w.startswith("obsidian:")
     ]
@@ -219,6 +228,73 @@ def test_non_portable_mcp_imported_with_warning(tmp_path: Path) -> None:
     ]
     assert len(obsidian_warnings) == 1
     assert shadcn_warnings == []
+
+    # The blocked entry must NOT have landed in the user's saved settings.
+    assert store.saved_with is not None
+    saved_names = [
+        s["name"]
+        for s in store.saved_with["agent_settings"]["mcp_config"]["servers"]
+    ]
+    assert saved_names == ["shadcn"]
+
+
+# ─── Test 4b (T19: dedup-never-overwrite preserved alongside BLOCK) ─────────────
+
+def test_dedup_preserved_with_non_portable_block(tmp_path: Path) -> None:
+    """A duplicate, a blocked non-portable, and a fresh portable entry are
+    each handled by the correct branch (T19 must not regress dedup)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_mcp_json(
+        repo,
+        {
+            "mempalace": {"command": "npx", "args": ["-y", "@mp/mcp"], "env": {}},
+            "local-tool": {
+                "command": "/Users/joseph/bin/local-mcp",
+                "args": [],
+                "env": {},
+            },
+            "fresh": {"command": "uvx", "args": ["fresh-mcp"], "env": {}},
+        },
+    )
+
+    store = FakeSettingsStore(
+        initial={
+            "agent_settings": {
+                "mcp_config": {
+                    "servers": [
+                        {
+                            "name": "mempalace",
+                            "command": "npx",
+                            "args": [],
+                            "env": {},
+                        }
+                    ]
+                }
+            }
+        }
+    )
+    user_microagents = tmp_path / "user_microagents"
+
+    result = import_agent_config_from_repo(
+        repo_path=repo,
+        user_id="joseph-lewis",
+        settings_store=store,
+        user_microagents_dir=user_microagents,
+        dry_run=False,
+    )
+
+    assert result.synced_mcp_servers == 1  # only "fresh"
+    assert result.skipped_duplicate == 1   # "mempalace" already present
+    assert result.skipped_non_portable == 1  # "local-tool" host path
+    assert result.errors == []
+    assert store.saved_with is not None
+    saved_names = sorted(
+        s["name"]
+        for s in store.saved_with["agent_settings"]["mcp_config"]["servers"]
+    )
+    # Pre-existing mempalace untouched; fresh added; local-tool never landed.
+    assert saved_names == ["fresh", "mempalace"]
 
 
 # ─── Test 5 ───────────────────────────────────────────────────────────────────
