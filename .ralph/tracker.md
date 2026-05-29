@@ -18,7 +18,7 @@
 - [x] T6 (§4.2): Non-portable block dialog in Flutter showing the §4.2 copy + a "Request this MCP" CTA that pre-fills from the rejected entry. Widget test: blocked entry renders the dialog with the CTA.
 
 ### Phase 2 — §7.2 phone-side paste/upload import
-- [ ] T7 (§7.2): Phone-side "Paste MCP JSON" import flow reusing the T2 parser, with a per-entry preview (✅ portable will-import / ⛔ blocked + reason). Portable entries POST to the T3 validated add path. Widget test: mixed list renders both states.
+- [x] T7 (§7.2): Phone-side "Paste MCP JSON" import flow reusing the T2 parser, with a per-entry preview (✅ portable will-import / ⛔ blocked + reason). Portable entries POST to the T3 validated add path. Widget test: mixed list renders both states.
 - [ ] T8 (§7.2): Phone-side paste/upload of rules → create user microagents via `PUT /api/v1/user-skills/{name}` (dedup by filename, never overwrite). Backend/integration test: paste creates a microagent, duplicate is skipped.
 - [ ] T9 (§7.4): Import results summary UI rendering the `ImportResult` counts (synced rules/skills/mcp, skipped duplicate, skipped non-portable, warnings). Widget test: counts render.
 

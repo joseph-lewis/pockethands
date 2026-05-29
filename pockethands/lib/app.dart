@@ -47,6 +47,7 @@ import 'features/settings/llm_profiles/provider_credentials_screen.dart';
 import 'features/settings/llm_profiles/provider_picker_screen.dart';
 import 'features/settings/llm_profiles/provider_select_models_screen.dart';
 import 'features/settings/mcp/mcp_global_screen.dart';
+import 'features/settings/mcp/mcp_paste_import_screen.dart';
 import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
 import 'features/settings/memory/memory_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
@@ -267,6 +268,15 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: McpGlobalScreen.routePath,
         name: McpGlobalScreen.routeName,
         builder: (context, state) => const McpGlobalScreen(),
+      ),
+      GoRoute(
+        // T7 (PRD §7.2) — phone-side "Paste MCP JSON" import flow. Mounted
+        // standalone at `/settings/mcp/import` for deep links; a Settings
+        // entry-point tile is a separate follow-up (matching how the sibling
+        // `agent_config_sync` import screen was mounted standalone).
+        path: McpPasteImportScreen.routePath,
+        name: McpPasteImportScreen.routeName,
+        builder: (context, state) => const McpPasteImportScreen(),
       ),
       GoRoute(
         // T-AP-G5 (PRD §10) — server-managed MCP catalog. Sibling of
