@@ -81,6 +81,7 @@ EXPECTED_BIN_SCRIPTS=(
   ralph_init.sh
   ralph_run.sh
   ralph_runner_claude.sh
+  ralph_runner_openhands.sh
   ralph_mcp_preflight.sh
   ralph_answer_question.sh
   ralph_status.sh
@@ -130,6 +131,7 @@ cp "$MAC_RALPH_SRC/scripts/_loop_inner.sh"            "$STAGE_DIR/bin/"
 cp "$MAC_RALPH_SRC/scripts/ralph_init.sh"             "$STAGE_DIR/bin/"
 cp "$MAC_RALPH_SRC/scripts/ralph_run.sh"              "$STAGE_DIR/bin/"
 cp "$MAC_RALPH_SRC/scripts/ralph_runner_claude.sh"    "$STAGE_DIR/bin/"
+cp "$MAC_RALPH_SRC/scripts/ralph_runner_openhands.sh" "$STAGE_DIR/bin/"
 cp "$MAC_RALPH_SRC/scripts/ralph_mcp_preflight.sh"    "$STAGE_DIR/bin/"
 cp "$MAC_RALPH_SRC/scripts/ralph_answer_question.sh"  "$STAGE_DIR/bin/"
 cp "$MAC_RALPH_SRC/scripts/ralph_status.sh"           "$STAGE_DIR/bin/"
