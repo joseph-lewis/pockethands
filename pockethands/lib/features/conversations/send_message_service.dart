@@ -176,6 +176,21 @@ class SendMessageService {
     return null;
   }
 
+  /// True when a server send/error message is the raw "sandbox is
+  /// paused" detail (PRD T-12). The server surfaces it verbatim as
+  /// e.g. "Sandbox is PAUSED. Use POST /api/v1/sandboxes/{id}/resume
+  /// to resume it first." — a developer-facing string that leaks an
+  /// API path (the `{id}` segment is the sandbox id). Centralized
+  /// here so the composer can detect it and swap in a friendly Resume
+  /// prompt without re-implementing the match. Requires BOTH "paused"
+  /// and "resume" so we don't misfire on unrelated errors that merely
+  /// mention one word.
+  static bool isPausedSandboxError(String? detail) {
+    if (detail == null) return false;
+    final d = detail.toLowerCase();
+    return d.contains('paused') && d.contains('resume');
+  }
+
   static String _humanize(DioException e) {
     switch (e.type) {
       case DioExceptionType.connectionTimeout:

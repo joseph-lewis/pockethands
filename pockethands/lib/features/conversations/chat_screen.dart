@@ -619,6 +619,13 @@ class _SendOutcomeQueueFull extends SendOutcome {
   bool get cleared => false;
 }
 
+/// User-facing copy shown when a send fails because the conversation's
+/// sandbox is paused (PRD T-12). Deliberately omits the API path / the
+/// `POST .../resume` verb that the raw server `detail` leaks — the
+/// "Resume" SnackBar action does the work instead.
+const String kPausedSandboxMessage =
+    'This sandbox is paused. Resume it to keep chatting.';
+
 /// Family-keyed controller for the composer. Holds the text field's
 /// current value, the in-flight `isSending` flag, and any transient
 /// error. Family-keyed by conversation id so two open chats don't
@@ -917,12 +924,54 @@ class ComposerController extends StateNotifier<ComposerState> {
         );
       case SendMessageBusy(:final message):
         chatNotifier.removeOptimistic(optimisticId);
-        state = state.copyWith(isSending: false, lastError: message);
+        state = _errorState(message);
       case SendMessageError(:final message):
         chatNotifier.removeOptimistic(optimisticId);
-        state = state.copyWith(isSending: false, lastError: message);
+        state = _errorState(message);
     }
     return SendOutcome.fromImmediate(result);
+  }
+
+  /// Map a raw server send-error message to composer error state.
+  /// A paused-sandbox detail (PRD T-12) is swapped for the friendly
+  /// [kPausedSandboxMessage] + `isPaused` flag so the SnackBar offers
+  /// a "Resume" action instead of leaking the raw `POST .../resume`
+  /// string; every other error passes through verbatim.
+  ComposerState _errorState(String message) {
+    if (SendMessageService.isPausedSandboxError(message)) {
+      return state.copyWith(
+        isSending: false,
+        lastError: kPausedSandboxMessage,
+        isPaused: true,
+      );
+    }
+    return state.copyWith(
+      isSending: false,
+      lastError: message,
+      clearPaused: true,
+    );
+  }
+
+  /// Resume the paused sandbox behind this conversation, then clear
+  /// the paused-error state so the user can send again (PRD T-12).
+  /// Delegates to the existing [ChatOverflowController.resume] so the
+  /// send path and the overflow menu share one resume implementation.
+  /// On failure the error surfaces via [lastError] (a fresh SnackBar).
+  Future<void> resumeSandbox() async {
+    if (_disposed) return;
+    final outcome = await _ref
+        .read(chatOverflowControllerProvider(conversationId).notifier)
+        .resume();
+    if (_disposed) return;
+    if (outcome != null && outcome.success) {
+      state = state.copyWith(clearError: true, clearPaused: true);
+    } else {
+      state = state.copyWith(
+        lastError:
+            outcome?.message ?? 'Could not resume the sandbox. Try again.',
+        clearPaused: true,
+      );
+    }
   }
 
   /// Pending-queue path. POST `/conversations/{id}/pending-messages`
@@ -1000,8 +1049,8 @@ class ComposerController extends StateNotifier<ComposerState> {
   /// Clear the last error after the UI has surfaced it. Lets us hide
   /// the SnackBar without re-shaping the state on the next keystroke.
   void clearError() {
-    if (state.lastError == null) return;
-    state = state.copyWith(clearError: true);
+    if (state.lastError == null && !state.isPaused) return;
+    state = state.copyWith(clearError: true, clearPaused: true);
   }
 
   @override
@@ -1077,6 +1126,7 @@ class ComposerState {
     this.text = '',
     this.isSending = false,
     this.lastError,
+    this.isPaused = false,
     this.attachments = const <PickedAttachment>[],
     this.files = const <UploadedFile>[],
     this.isUploadingFile = false,
@@ -1093,6 +1143,12 @@ class ComposerState {
   /// Most recent error message (from a 4xx / 5xx / network failure).
   /// Surfaced once via SnackBar, then cleared by [ComposerController.clearError].
   final String? lastError;
+
+  /// True when [lastError] is the friendly "sandbox is paused" prompt
+  /// (PRD T-12). Drives the SnackBar's "Resume" action button so the
+  /// user can resume the sandbox inline instead of seeing the raw
+  /// server `POST .../resume` string.
+  final bool isPaused;
 
   /// Image attachments staged by the + button (PRD §6.1 / §7.4 +
   /// tracker line "+ button → image picker → image inline in
@@ -1131,6 +1187,8 @@ class ComposerState {
     bool? isSending,
     String? lastError,
     bool clearError = false,
+    bool? isPaused,
+    bool clearPaused = false,
     List<PickedAttachment>? attachments,
     List<UploadedFile>? files,
     bool? isUploadingFile,
@@ -1139,6 +1197,7 @@ class ComposerState {
       text: text ?? this.text,
       isSending: isSending ?? this.isSending,
       lastError: clearError ? null : (lastError ?? this.lastError),
+      isPaused: clearPaused ? false : (isPaused ?? this.isPaused),
       attachments: attachments ?? this.attachments,
       files: files ?? this.files,
       isUploadingFile: isUploadingFile ?? this.isUploadingFile,
@@ -1431,15 +1490,29 @@ class _ComposerState extends ConsumerState<Composer> {
     // Surface a transient error once. Hide it from state after we've
     // shown it so the next keystroke doesn't re-trigger the SnackBar.
     final err = state.lastError;
+    final paused = state.isPaused;
     if (err != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final messenger = ScaffoldMessenger.maybeOf(context);
+        final notifier = ref
+            .read(composerControllerProvider(widget.conversationId).notifier);
         messenger?.hideCurrentSnackBar();
-        messenger?.showSnackBar(SnackBar(content: Text(err)));
-        ref
-            .read(composerControllerProvider(widget.conversationId).notifier)
-            .clearError();
+        messenger?.showSnackBar(SnackBar(
+          content: Text(err),
+          // Paused-sandbox sends get an actionable "Resume" button
+          // (PRD T-12) and a longer dwell so the user has time to tap.
+          duration: paused
+              ? const Duration(seconds: 8)
+              : const Duration(seconds: 4),
+          action: paused
+              ? SnackBarAction(
+                  label: 'Resume',
+                  onPressed: notifier.resumeSandbox,
+                )
+              : null,
+        ));
+        notifier.clearError();
       });
     }
 

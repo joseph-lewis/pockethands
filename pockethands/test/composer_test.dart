@@ -296,6 +296,39 @@ void main() {
     });
   });
 
+  group('SendMessageService.isPausedSandboxError (T-12)', () {
+    test('matches the raw paused-sandbox server detail', () {
+      expect(
+        SendMessageService.isPausedSandboxError(
+          'Sandbox is PAUSED. Use POST /api/v1/sandboxes/'
+          'oh-agent-server-abc123/resume to resume it first.',
+        ),
+        isTrue,
+      );
+    });
+
+    test('is case-insensitive and tolerates wording variants', () {
+      expect(
+        SendMessageService.isPausedSandboxError(
+          'the sandbox has been paused — resume it to continue',
+        ),
+        isTrue,
+      );
+    });
+
+    test('does not misfire on unrelated errors or null', () {
+      expect(SendMessageService.isPausedSandboxError(null), isFalse);
+      expect(SendMessageService.isPausedSandboxError('Server error 500'),
+          isFalse);
+      // Mentions only one of the two required words.
+      expect(SendMessageService.isPausedSandboxError('Agent is paused'),
+          isFalse);
+      expect(
+          SendMessageService.isPausedSandboxError('Tap resume to continue'),
+          isFalse);
+    });
+  });
+
   group('Composer widget', () {
     testWidgets('renders inside ChatScreen with send button disabled when empty',
         (tester) async {
@@ -425,6 +458,62 @@ void main() {
         find.byKey(const ValueKey('composer-text-field')),
       );
       expect(tf.controller!.text, 'oops');
+    });
+
+    testWidgets(
+        'a paused-sandbox send shows a friendly Resume prompt, not the raw '
+        'API string, and tapping Resume hits the resume endpoint (T-12)',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+      // The server surfaces the paused state as a raw developer string.
+      adapter.on('/send-message', 409, {
+        'detail': 'Sandbox is PAUSED. Use POST '
+            '/api/v1/sandboxes/oh-agent-server-xyz/resume to resume it first.',
+      });
+      // Resume path: lookup conversation -> sandbox_id, then POST resume.
+      adapter.on('/app-conversations', 200, [
+        {'id': 'conv-1', 'sandbox_id': 'sb-1'},
+      ]);
+      adapter.on('/resume', 200, {'ok': true});
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'are you there?',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+
+      // Friendly copy is shown; no raw API path / POST verb leaks.
+      expect(find.text(kPausedSandboxMessage), findsOneWidget);
+      expect(find.textContaining('POST'), findsNothing);
+      expect(find.textContaining('/api/v1/sandboxes'), findsNothing);
+      // An actionable Resume button is offered.
+      expect(find.widgetWithText(SnackBarAction, 'Resume'), findsOneWidget);
+
+      // Tapping Resume resolves the sandbox and POSTs the resume action.
+      await tester.tap(find.widgetWithText(SnackBarAction, 'Resume'));
+      await tester.pumpAndSettle();
+
+      final resumeReqs = adapter.requests
+          .where((r) => r.uri.path.endsWith('/resume') && r.method == 'POST')
+          .toList();
+      expect(resumeReqs, hasLength(1),
+          reason: 'tapping Resume must call the existing resume endpoint');
+      // The typed text was preserved so the user can resend after resume.
+      final tf = tester.widget<TextField>(
+        find.byKey(const ValueKey('composer-text-field')),
+      );
+      expect(tf.controller!.text, 'are you there?');
     });
 
     testWidgets('composer is hidden when the session is unauthorized',
