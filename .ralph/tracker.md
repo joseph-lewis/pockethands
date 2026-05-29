@@ -32,7 +32,7 @@
 - [x] **T-DV-P7B** — Wait 90s; verify ≥2 `Reconciler tick` log lines, no errors. (Phase 7)
 - [x] **T-DV-P7C** — Flip `KPOCKETHANDS_SENTINEL_SYNC_ENABLED=1`; restart; journal shows `Sentinel sync: ENABLED` + `Sentinel JWT signer loaded (RS256)` + correct base URL. (Phase 7)
 - [x] **T-DV-P7D** — Sentinel wire-test: `docker exec openhands-app python -c "..."` to mint a JWT for `github:42229769` and call `oh-mcp-sentinel-core:7777/v1/me/whoami`; expect `status=200` + correct user_id in body. (Phase 7)
-- [ ] **T-DV-P7E** — Flip `POCKETHANDS_SENTINEL_REVIEW_PROFILE_PICKER=1`; restart; `curl .../api/v1/web-client/config | jq '.features.sentinel_review_profile_picker'` returns `true`. (Phase 7)
+- [x] **T-DV-P7E** — Flip `POCKETHANDS_SENTINEL_REVIEW_PROFILE_PICKER=1`; restart; `curl .../api/v1/web-client/config | jq '.features.sentinel_review_profile_picker'` returns `true`. (Phase 7)
 - [ ] **T-DV-P7F** — Idle stability check: 300s sleep then verify no `ERROR|Traceback|Exception` in openhands-app journal + oh-mcp-sentinel-core docker logs. (Phase 7)
 - [ ] **T-DV-P8A** — Verify Joseph's user dir shape: `/home/claude/.openhands/users/github:42229769/` has expected files; identity_aliases.json presence informational. (Phase 8, see PRD §10)
 - [ ] **T-DV-P8B** — Write `docs/test-reports/2026-05-28-wsl-deploy-v22-joseph-smoke-script.md` with the 5-section manual smoke checklist per PRD §10 template. (Phase 8)
