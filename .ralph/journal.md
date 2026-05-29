@@ -55,3 +55,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/agent_config_import/core.py, .pockethands-patches/v0/openhands/server/mcp_add/{__init__.py,router.py}, .pockethands-patches/v0/openhands/app_server/app.py, .pockethands-patches/v0/tests/mcp_add/{conftest.py,test_classify_mcp_entry.py,test_validate_router.py}
 - Commit: (this iter)
 - Notes: Added pure `classify_mcp_entry(entry)->{transport,portable,reason}` in core.py, a faithful mirror of the Dart classifyMcpEntry (T1). Refactored `_is_non_portable_mcp` to delegate to it — repo-import warn-and-import behaviour UNCHANGED (BLOCK semantics are T19); all 8 prior core tests still green. New router POST /api/users/me/mcp_servers/validate (mcp_add/router.py, mounted in app.py): 401 anon, 422+reason for non-portable / bad-name, 200 {transport,portable} for portable. Persistence intentionally left to the existing whole-list settings POST (T5). Router endpoint test guarded with pytest.importorskip('fastapi') since FastAPI isn't in the bare unit-test env (same situation as the existing mcp_opt_ins router tests). Scope held to T3.
+
+### iter-005 @ 2026-05-30 02:43
+- Task picked: T4 (§4.1) — redesign `_McpEditorPage` with a transport picker (Mode A Remote default / Mode B Command stdio / Mode C Paste JSON)
+- Result: success
+- Tests: pass (flutter test test/mcp_global_screen_test.dart --timeout=60s → 30/30; config no-op test cmd exit 0)
+- Lint: pass (flutter analyze on both files → No issues; config no-op lint cmd exit 0)
+- Sentinel: pass (runId hxeja06h1dt59spz5lrkcpg1, verdict=pass, 0 findings)
+- Files changed: pockethands/lib/features/settings/mcp/mcp_global_screen.dart, pockethands/test/mcp_global_screen_test.dart
+- Commit: (this iter)
+- Notes: SegmentedButton transport picker; exactly one mode's field set mounts at a time (_buildModeFields) so per-field keys never collide. Remote=Name/URL/API-key+SHTTP/SSE sub-toggle; Command=existing stdio form+Test-connection; Paste=monospace textarea. Deliberate PRD build-order split: only Command (stdio) persists this iter (unchanged McpServerConfig pop); Remote persistence=T5, Paste parse/preview=T6/T7 — those show an _InfoBanner and Save is gated (_canSave requires command mode). Editing opens in Command mode + picker disabled (transport fixed). Updated 4 existing editor tests to tap Command segment first; 2 Test-connection tests got a taller viewport (picker pushed button below lazy ListView fold). Decision (not raised as Q — reversible/low-stakes): "Advanced expander" rendered as a labelled section under the Command segment rather than a literal ExpansionTile, for widget-test robustness.

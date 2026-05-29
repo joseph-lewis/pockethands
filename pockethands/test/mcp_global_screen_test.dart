@@ -518,6 +518,11 @@ void main() {
           .tap(find.byKey(const ValueKey('mcp-global-create-fab')));
       await tester.pumpAndSettle();
 
+      // Default mode is Remote (URL); the deep-merge save path this test
+      // exercises is the Command (stdio) transport, so switch to it first.
+      await tester.tap(find.text('Command'));
+      await tester.pumpAndSettle();
+
       // Save is disabled while required fields are empty.
       final initialSave = tester.widget<TextButton>(
         find.byKey(const ValueKey('mcp-editor-save')),
@@ -578,6 +583,11 @@ void main() {
 
       await tester
           .tap(find.byKey(const ValueKey('mcp-global-create-fab')));
+      await tester.pumpAndSettle();
+
+      // Switch to the Command (stdio) tab whose name+command fields this
+      // test exercises (Remote is the default tab).
+      await tester.tap(find.text('Command'));
       await tester.pumpAndSettle();
 
       await tester.enterText(
@@ -655,6 +665,11 @@ void main() {
     testWidgets(
         'Test connection button is disabled until the form is valid',
         (tester) async {
+      // Tall viewport so the Command-mode field set (now below the
+      // transport picker) is fully built by the lazy ListView.
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
@@ -664,6 +679,10 @@ void main() {
 
       await tester
           .tap(find.byKey(const ValueKey('mcp-global-create-fab')));
+      await tester.pumpAndSettle();
+
+      // Test connection lives on the Command (stdio) tab; Remote is default.
+      await tester.tap(find.text('Command'));
       await tester.pumpAndSettle();
 
       // Disabled while required fields are empty.
@@ -687,6 +706,11 @@ void main() {
     testWidgets(
         'tapping Test connection shows the placeholder-result snackbar',
         (tester) async {
+      // Tall viewport so the Command-mode field set (now below the
+      // transport picker) is fully built by the lazy ListView.
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
@@ -696,6 +720,10 @@ void main() {
 
       await tester
           .tap(find.byKey(const ValueKey('mcp-global-create-fab')));
+      await tester.pumpAndSettle();
+
+      // Test connection lives on the Command (stdio) tab; Remote is default.
+      await tester.tap(find.text('Command'));
       await tester.pumpAndSettle();
 
       await tester.enterText(
@@ -716,6 +744,72 @@ void main() {
       );
       // The stub issues no HTTP call — only the initial settings GET ran.
       expect(adapter.requests.where((r) => r.method == 'POST'), isEmpty);
+    });
+  });
+
+  // ── Add-MCP transport picker (T4 / PRD §4.1) ──
+  //
+  // The redesigned editor opens on a transport picker with three modes —
+  // Remote (URL, default), Command (stdio), Paste JSON — and switching the
+  // picker swaps the visible field set. These tests pin that contract.
+
+  group('Add-MCP transport picker', () {
+    Future<void> openEditor(WidgetTester tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, const {});
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+      await tester
+          .tap(find.byKey(const ValueKey('mcp-global-create-fab')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('defaults to the Remote (URL) field set', (tester) async {
+      await openEditor(tester);
+
+      // Remote fields are visible…
+      expect(find.byKey(const ValueKey('mcp-editor-name')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mcp-editor-url')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mcp-editor-apikey')), findsOneWidget);
+      // …and neither the stdio nor the paste field sets are mounted.
+      expect(find.byKey(const ValueKey('mcp-editor-command')), findsNothing);
+      expect(find.byKey(const ValueKey('mcp-editor-paste')), findsNothing);
+      // Remote save is gated in this iteration (persistence lands in T5).
+      final save = tester.widget<TextButton>(
+        find.byKey(const ValueKey('mcp-editor-save')),
+      );
+      expect(save.onPressed, isNull);
+    });
+
+    testWidgets('switching to Command swaps in the stdio field set',
+        (tester) async {
+      await openEditor(tester);
+
+      await tester.tap(find.text('Command'));
+      await tester.pumpAndSettle();
+
+      // stdio fields appear…
+      expect(find.byKey(const ValueKey('mcp-editor-command')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mcp-editor-args')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mcp-editor-env')), findsOneWidget);
+      // …and the Remote-only fields are gone.
+      expect(find.byKey(const ValueKey('mcp-editor-url')), findsNothing);
+      expect(find.byKey(const ValueKey('mcp-editor-apikey')), findsNothing);
+    });
+
+    testWidgets('switching to Paste JSON swaps in the paste textarea',
+        (tester) async {
+      await openEditor(tester);
+
+      await tester.tap(find.text('Paste JSON'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('mcp-editor-paste')), findsOneWidget);
+      // The other modes' fields are not mounted.
+      expect(find.byKey(const ValueKey('mcp-editor-url')), findsNothing);
+      expect(find.byKey(const ValueKey('mcp-editor-command')), findsNothing);
     });
   });
 }

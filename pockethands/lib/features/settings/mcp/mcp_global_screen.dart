@@ -457,6 +457,26 @@ class _ServerTile extends StatelessWidget {
 
 // ─── Editor page ──────────────────────────────────────────────────
 
+/// The three add-MCP transports the editor can express (PRD §4.1).
+///
+/// - [remote] (Mode A): the Claude-style simple case — Name + Server URL +
+///   optional API key. The DEFAULT mode, and the only one a typical user
+///   needs (PRD §4.1 Mode A). Persisting a remote entry is wired in the next
+///   task (T5: `{url, headers}` round-trip via the validated add path), so in
+///   this iteration the Remote field set is presented but Save is gated.
+/// - [command] (Mode B): the existing stdio Command / Args / Env form, kept
+///   under an "Advanced" framing because most users should add remotes. This
+///   is the only mode that persists today (unchanged `McpServerConfig` flow).
+/// - [pasteJson] (Mode C): a single textarea for the Cursor/Claude
+///   `{"mcpServers": …}` (or OpenHands `*_servers`) shape. Parsing + the
+///   per-entry portable/blocked preview is wired in a later task (T6/T7); this
+///   iteration presents the field set only.
+enum _McpEditorMode { remote, command, pasteJson }
+
+/// Remote sub-transport (PRD §4.1 Mode A sub-toggle). Irrelevant to
+/// portability; defaults to the modern [shttp].
+enum _RemoteTransport { shttp, sse }
+
 class _McpEditorPage extends StatefulWidget {
   const _McpEditorPage({this.existing});
   final McpServerConfig? existing;
@@ -466,13 +486,25 @@ class _McpEditorPage extends StatefulWidget {
 }
 
 class _McpEditorPageState extends State<_McpEditorPage> {
+  /// Currently-selected transport. Defaults to [_McpEditorMode.remote] for a
+  /// new server (PRD §4.1 — Remote is the default tab); when editing an
+  /// existing stdio entry we open straight into [_McpEditorMode.command].
+  late _McpEditorMode _mode;
+
   late final TextEditingController _name;
+  // Remote (Mode A) fields.
+  late final TextEditingController _url;
+  late final TextEditingController _apiKey;
+  _RemoteTransport _remoteTransport = _RemoteTransport.shttp;
+  // Command (Mode B / stdio) fields.
   late final TextEditingController _command;
   late final TextEditingController _args;
   // Env vars are edited as KEY=VALUE lines, one per line. We chose
   // a textarea over a structured key/value form to keep this iter
   // tractable; the parser tolerates blank lines and trims whitespace.
   late final TextEditingController _env;
+  // Paste JSON (Mode C) field.
+  late final TextEditingController _paste;
   String? _nameError;
 
   bool get _isEditing => widget.existing != null;
@@ -481,7 +513,12 @@ class _McpEditorPageState extends State<_McpEditorPage> {
   void initState() {
     super.initState();
     final e = widget.existing;
+    // Existing entries are stdio (the model carries only command/args/env),
+    // so editing always opens the Command mode; new adds default to Remote.
+    _mode = e == null ? _McpEditorMode.remote : _McpEditorMode.command;
     _name = TextEditingController(text: e?.name ?? '');
+    _url = TextEditingController();
+    _apiKey = TextEditingController();
     _command = TextEditingController(text: e?.command ?? '');
     _args = TextEditingController(
       text: e == null ? '' : e.args.join(' '),
@@ -493,16 +530,21 @@ class _McpEditorPageState extends State<_McpEditorPage> {
               .map((kv) => '${kv.key}=${kv.value}')
               .join('\n'),
     );
+    _paste = TextEditingController();
     _name.addListener(_validate);
     _command.addListener(() => setState(() {}));
+    _url.addListener(() => setState(() {}));
   }
 
   @override
   void dispose() {
     _name.dispose();
+    _url.dispose();
+    _apiKey.dispose();
     _command.dispose();
     _args.dispose();
     _env.dispose();
+    _paste.dispose();
     super.dispose();
   }
 
@@ -518,7 +560,12 @@ class _McpEditorPageState extends State<_McpEditorPage> {
     }
   }
 
+  /// Save is enabled only for the [_McpEditorMode.command] (stdio) path, which
+  /// is the only transport that persists in this iteration. Remote (T5) and
+  /// Paste JSON (T6/T7) wire their own commit paths in later tasks, so their
+  /// Save stays gated here while their field sets are exercised.
   bool get _canSave =>
+      _mode == _McpEditorMode.command &&
       _nameError == null &&
       _name.text.trim().isNotEmpty &&
       _command.text.trim().isNotEmpty;
@@ -592,97 +639,242 @@ class _McpEditorPageState extends State<_McpEditorPage> {
                   ?.copyWith(color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 16),
-            TextField(
-              key: const ValueKey('mcp-editor-name'),
-              controller: _name,
-              readOnly: _isEditing,
-              decoration: InputDecoration(
-                labelText: 'Name',
-                helperText: _isEditing
-                    ? 'Name is fixed (remove + re-add to rename).'
-                    : 'Letters, numbers, _ and - only.',
-                errorText: _isEditing ? null : _nameError,
-                border: const OutlineInputBorder(),
-              ),
+            // Transport picker (PRD §4.1) — switching segments swaps the
+            // visible field set below. Disabled while editing because an
+            // existing entry's transport is fixed (remove + re-add to change).
+            SegmentedButton<_McpEditorMode>(
+              key: const ValueKey('mcp-editor-transport'),
+              segments: const [
+                ButtonSegment<_McpEditorMode>(
+                  value: _McpEditorMode.remote,
+                  label: Text('Remote'),
+                ),
+                ButtonSegment<_McpEditorMode>(
+                  value: _McpEditorMode.command,
+                  label: Text('Command'),
+                ),
+                ButtonSegment<_McpEditorMode>(
+                  value: _McpEditorMode.pasteJson,
+                  label: Text('Paste JSON'),
+                ),
+              ],
+              selected: <_McpEditorMode>{_mode},
+              showSelectedIcon: false,
+              onSelectionChanged: _isEditing
+                  ? null
+                  : (selection) =>
+                      setState(() => _mode = selection.first),
             ),
             const SizedBox(height: 16),
-            TextField(
-              key: const ValueKey('mcp-editor-command'),
-              controller: _command,
-              decoration: const InputDecoration(
-                labelText: 'Command',
-                hintText: 'e.g. npx',
-                border: OutlineInputBorder(),
-              ),
-              style: const TextStyle(
-                fontFamily: 'monospace',
-                fontFamilyFallback: <String>[
-                  'Menlo',
-                  'Consolas',
-                  'Courier',
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              key: const ValueKey('mcp-editor-args'),
-              controller: _args,
-              decoration: const InputDecoration(
-                labelText: 'Args (whitespace-separated)',
-                hintText: '-y @modelcontextprotocol/server-filesystem /tmp',
-                border: OutlineInputBorder(),
-              ),
-              style: const TextStyle(
-                fontFamily: 'monospace',
-                fontFamilyFallback: <String>[
-                  'Menlo',
-                  'Consolas',
-                  'Courier',
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              key: const ValueKey('mcp-editor-env'),
-              controller: _env,
-              minLines: 3,
-              maxLines: 8,
-              keyboardType: TextInputType.multiline,
-              textInputAction: TextInputAction.newline,
-              decoration: const InputDecoration(
-                labelText: 'Env vars (one KEY=VALUE per line)',
-                hintText: 'GITHUB_TOKEN=ghp_…\nLOG_LEVEL=info',
-                border: OutlineInputBorder(),
-                alignLabelWithHint: true,
-              ),
-              style: const TextStyle(
-                fontFamily: 'monospace',
-                fontFamilyFallback: <String>[
-                  'Menlo',
-                  'Consolas',
-                  'Courier',
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            // Stub "Test connection" affordance (T-RC-7 / PRD §7.7). Enabled
-            // only when the form is valid (re-uses _canSave's validator); on
-            // tap it calls the no-op McpService.testConnection stub and shows a
-            // placeholder snackbar. Real probe is a deferred follow-up PRD.
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                key: const ValueKey('mcp-editor-test-connection'),
-                onPressed: _canSave ? _testConnection : null,
-                icon: const Icon(Icons.network_check),
-                label: const Text('Test connection'),
-              ),
-            ),
+            ..._buildModeFields(theme, scheme),
             const SizedBox(height: 24),
           ],
         ),
       ),
     );
+  }
+
+  /// The transport-specific field set for the current [_mode]. Exactly one
+  /// mode's fields are mounted at a time, so the per-field [ValueKey]s never
+  /// collide across modes.
+  List<Widget> _buildModeFields(ThemeData theme, ColorScheme scheme) {
+    switch (_mode) {
+      case _McpEditorMode.remote:
+        return _remoteFields(theme, scheme);
+      case _McpEditorMode.command:
+        return _commandFields(theme, scheme);
+      case _McpEditorMode.pasteJson:
+        return _pasteFields(theme, scheme);
+    }
+  }
+
+  /// Shared Name field used by the Remote and Command modes.
+  Widget _nameField() {
+    return TextField(
+      key: const ValueKey('mcp-editor-name'),
+      controller: _name,
+      readOnly: _isEditing,
+      decoration: InputDecoration(
+        labelText: 'Name',
+        helperText: _isEditing
+            ? 'Name is fixed (remove + re-add to rename).'
+            : 'Letters, numbers, _ and - only.',
+        errorText: _isEditing ? null : _nameError,
+        border: const OutlineInputBorder(),
+      ),
+    );
+  }
+
+  // ── Mode A — Remote (URL) ──────────────────────────────────────
+  List<Widget> _remoteFields(ThemeData theme, ColorScheme scheme) {
+    const mono = TextStyle(
+      fontFamily: 'monospace',
+      fontFamilyFallback: <String>['Menlo', 'Consolas', 'Courier'],
+    );
+    return [
+      _nameField(),
+      const SizedBox(height: 16),
+      TextField(
+        key: const ValueKey('mcp-editor-url'),
+        controller: _url,
+        keyboardType: TextInputType.url,
+        decoration: const InputDecoration(
+          labelText: 'Server URL',
+          hintText: 'https://mcp.example.com/shttp',
+          helperText: 'An https URL to a remote MCP server.',
+          border: OutlineInputBorder(),
+        ),
+        style: mono,
+      ),
+      const SizedBox(height: 16),
+      TextField(
+        key: const ValueKey('mcp-editor-apikey'),
+        controller: _apiKey,
+        decoration: const InputDecoration(
+          labelText: 'API key (optional)',
+          hintText: 'Sent as an Authorization header.',
+          border: OutlineInputBorder(),
+        ),
+        style: mono,
+      ),
+      const SizedBox(height: 16),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: SegmentedButton<_RemoteTransport>(
+          key: const ValueKey('mcp-editor-remote-transport'),
+          segments: const [
+            ButtonSegment<_RemoteTransport>(
+              value: _RemoteTransport.shttp,
+              label: Text('SHTTP'),
+            ),
+            ButtonSegment<_RemoteTransport>(
+              value: _RemoteTransport.sse,
+              label: Text('SSE'),
+            ),
+          ],
+          selected: <_RemoteTransport>{_remoteTransport},
+          showSelectedIcon: false,
+          onSelectionChanged: (s) =>
+              setState(() => _remoteTransport = s.first),
+        ),
+      ),
+      const SizedBox(height: 12),
+      _InfoBanner(
+        key: const ValueKey('mcp-editor-remote-pending'),
+        scheme: scheme,
+        text: 'Saving Remote (URL) servers arrives in the next update. '
+            'For now, use Command (stdio) or browse Recommended MCPs.',
+      ),
+    ];
+  }
+
+  // ── Mode B — Command (stdio), advanced ─────────────────────────
+  List<Widget> _commandFields(ThemeData theme, ColorScheme scheme) {
+    const mono = TextStyle(
+      fontFamily: 'monospace',
+      fontFamilyFallback: <String>['Menlo', 'Consolas', 'Courier'],
+    );
+    return [
+      Text(
+        'Advanced — runs a command inside your isolated container. '
+        'Most users should use Remote (URL).',
+        style:
+            theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+      ),
+      const SizedBox(height: 12),
+      _nameField(),
+      const SizedBox(height: 16),
+      TextField(
+        key: const ValueKey('mcp-editor-command'),
+        controller: _command,
+        decoration: const InputDecoration(
+          labelText: 'Command',
+          hintText: 'e.g. npx',
+          border: OutlineInputBorder(),
+        ),
+        style: mono,
+      ),
+      const SizedBox(height: 16),
+      TextField(
+        key: const ValueKey('mcp-editor-args'),
+        controller: _args,
+        decoration: const InputDecoration(
+          labelText: 'Args (whitespace-separated)',
+          hintText: '-y @modelcontextprotocol/server-filesystem /tmp',
+          border: OutlineInputBorder(),
+        ),
+        style: mono,
+      ),
+      const SizedBox(height: 16),
+      TextField(
+        key: const ValueKey('mcp-editor-env'),
+        controller: _env,
+        minLines: 3,
+        maxLines: 8,
+        keyboardType: TextInputType.multiline,
+        textInputAction: TextInputAction.newline,
+        decoration: const InputDecoration(
+          labelText: 'Env vars (one KEY=VALUE per line)',
+          hintText: 'GITHUB_TOKEN=ghp_…\nLOG_LEVEL=info',
+          border: OutlineInputBorder(),
+          alignLabelWithHint: true,
+        ),
+        style: mono,
+      ),
+      const SizedBox(height: 8),
+      // Stub "Test connection" affordance (T-RC-7 / PRD §7.7). Enabled
+      // only when the form is valid (re-uses _canSave's validator); on
+      // tap it calls the no-op McpService.testConnection stub and shows a
+      // placeholder snackbar. Real probe is a deferred follow-up PRD.
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          key: const ValueKey('mcp-editor-test-connection'),
+          onPressed: _canSave ? _testConnection : null,
+          icon: const Icon(Icons.network_check),
+          label: const Text('Test connection'),
+        ),
+      ),
+    ];
+  }
+
+  // ── Mode C — Paste JSON ────────────────────────────────────────
+  List<Widget> _pasteFields(ThemeData theme, ColorScheme scheme) {
+    return [
+      Text(
+        'Paste a Cursor/Claude `{"mcpServers": …}` block or an OpenHands '
+        '`{"sse_servers": …}` config. Each entry is checked for '
+        'portability before import.',
+        style:
+            theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        key: const ValueKey('mcp-editor-paste'),
+        controller: _paste,
+        minLines: 6,
+        maxLines: 16,
+        keyboardType: TextInputType.multiline,
+        textInputAction: TextInputAction.newline,
+        decoration: const InputDecoration(
+          labelText: 'MCP JSON',
+          hintText: '{\n  "mcpServers": {\n    "fetch": { … }\n  }\n}',
+          border: OutlineInputBorder(),
+          alignLabelWithHint: true,
+        ),
+        style: const TextStyle(
+          fontFamily: 'monospace',
+          fontFamilyFallback: <String>['Menlo', 'Consolas', 'Courier'],
+        ),
+      ),
+      const SizedBox(height: 12),
+      _InfoBanner(
+        key: const ValueKey('mcp-editor-paste-pending'),
+        scheme: scheme,
+        text: 'Parsing the pasted JSON into an import preview arrives in '
+            'the next update.',
+      ),
+    ];
   }
 
   /// Validates the form (via [_canSave] gating on the button) and runs the
@@ -701,6 +893,42 @@ class _McpEditorPageState extends State<_McpEditorPage> {
       const SnackBar(
         content:
             Text('Test connection coming soon — placeholder result: OK'),
+      ),
+    );
+  }
+}
+
+/// Small inset banner used to flag a field set whose persistence lands in a
+/// follow-up task (Remote → T5, Paste JSON → T6/T7).
+class _InfoBanner extends StatelessWidget {
+  const _InfoBanner({super.key, required this.scheme, required this.text});
+
+  final ColorScheme scheme;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.info_outline, size: 18, color: scheme.onSurfaceVariant),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ),
+        ],
       ),
     );
   }
