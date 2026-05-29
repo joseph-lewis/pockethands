@@ -562,4 +562,110 @@ void main() {
       controller.dispose();
     });
   });
+
+  // Acceptance criterion (tracker §7): "On permission-denied / empty /
+  // network failure, the user's typed text is NEVER discarded; a
+  // non-blocking SnackBar shows instead."
+  //
+  // The composer mutates its text field ONLY when the controller emits
+  // [MicEffectAppendTranscription] (chat_screen.dart `_handleEffect`).
+  // Every other effect ([MicEffectEmptyTranscription],
+  // [MicEffectPermissionDenied], [MicEffectError]) is surfaced as a
+  // non-blocking SnackBar and leaves the existing composer text alone.
+  // So the load-bearing invariant for "typed text is never discarded"
+  // is: on EVERY failure mode the controller emits a SnackBar-class
+  // effect and NEVER an append effect. These tests pin that invariant
+  // so a future refactor can't sneak an empty/error string into the
+  // composer's insert path.
+  group('failure paths never discard typed text (acceptance §7)', () {
+    // SnackBar-class effects = everything the composer surfaces without
+    // touching the text field. An append is the ONLY text mutation.
+    bool isSnackBarEffect(MicEffect e) =>
+        e is MicEffectEmptyTranscription ||
+        e is MicEffectPermissionDenied ||
+        e is MicEffectError;
+
+    void expectNoAppendAndShowsSnackBar(MicButtonController c) {
+      // Never asks the composer to insert text → typed text intact.
+      expect(
+        c.emittedEffects.whereType<MicEffectAppendTranscription>(),
+        isEmpty,
+        reason: 'failure path must not append to / overwrite composer text',
+      );
+      // `lastTranscription` is the only state field that feeds text to
+      // the composer; it must stay empty on a failure path.
+      expect(c.state.lastTranscription, isEmpty);
+      // Something user-visible (a SnackBar) was emitted instead.
+      expect(
+        c.emittedEffects.any(isSnackBarEffect),
+        isTrue,
+        reason: 'failure path must surface a non-blocking SnackBar',
+      );
+    }
+
+    test('permission denied: SnackBar, no append', () async {
+      final h = _build(grantPermission: false);
+      await h.controller.onPressStart();
+      expect(
+        h.controller.emittedEffects.last,
+        isA<MicEffectPermissionDenied>(),
+      );
+      expectNoAppendAndShowsSnackBar(h.controller);
+    });
+
+    test('recorder start failure (plugin/network): SnackBar, no append',
+        () async {
+      final h = _build();
+      h.recorder.startError = MicButtonException('mic busy');
+      await h.controller.onPressStart();
+      expect(h.controller.emittedEffects.last, isA<MicEffectError>());
+      expectNoAppendAndShowsSnackBar(h.controller);
+    });
+
+    test('empty clip (nothing captured): SnackBar, no append', () async {
+      final h = _build(
+        stopClip: RecordedClip(
+          bytes: Uint8List(0),
+          mimeType: 'audio/aac',
+          durationMs: 0,
+        ),
+      );
+      await h.controller.onPressStart();
+      await h.controller.onPressRelease();
+      expect(
+        h.controller.emittedEffects.last,
+        isA<MicEffectEmptyTranscription>(),
+      );
+      expectNoAppendAndShowsSnackBar(h.controller);
+    });
+
+    test('empty transcription (silence): SnackBar, no append', () async {
+      final h = _build(transcript: '   ');
+      await h.controller.onPressStart();
+      await h.controller.onPressRelease();
+      expect(
+        h.controller.emittedEffects.last,
+        isA<MicEffectEmptyTranscription>(),
+      );
+      expectNoAppendAndShowsSnackBar(h.controller);
+    });
+
+    test('transcriber network failure: SnackBar, no append', () async {
+      final h = _build();
+      h.transcriber.error = MicButtonException('network unreachable');
+      await h.controller.onPressStart();
+      await h.controller.onPressRelease();
+      expect(h.controller.emittedEffects.last, isA<MicEffectError>());
+      expectNoAppendAndShowsSnackBar(h.controller);
+    });
+
+    test('recorder stop failure: SnackBar, no append', () async {
+      final h = _build();
+      h.recorder.stopError = MicButtonException('recorder died');
+      await h.controller.onPressStart();
+      await h.controller.onPressRelease();
+      expect(h.controller.emittedEffects.last, isA<MicEffectError>());
+      expectNoAppendAndShowsSnackBar(h.controller);
+    });
+  });
 }

@@ -13,7 +13,7 @@
 - [x] **Two users NEVER see each other's dictionary or conversation context (per-user isolation test green — rule 3).**
 - [x] `GROQ_API_KEY` is NOT in git; backend is swappable via env with zero code change.
 - [x] Moving to a new server = same overlay + env vars; transcription works with no extra code (self-deploy verified).
-- [ ] On permission-denied / empty / network failure, the user's typed text is NEVER discarded; a non-blocking SnackBar shows instead.
+- [x] On permission-denied / empty / network failure, the user's typed text is NEVER discarded; a non-blocking SnackBar shows instead.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
