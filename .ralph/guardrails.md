@@ -102,3 +102,9 @@ deliverable, this rule is dormant and harmless — leave it in place.
 - **Failure (apparent):** that name does not exist on the host. `docker ps` shows the deployed core as **`oh-sentinel-core`** (image `pockethands-sentinel-core:local`, healthy). A separate, unrelated 7-day-old catalog MCP is named `oh-mcp-sentinel` (no `-core`).
 - **Root cause:** the running container was (re)named `oh-sentinel-core`; rename traces to commit 962bacb (fix(sentinel-core): stop reconciler reaping the shared core). The PRD's `oh-mcp-sentinel-core` is a stale author assumption (same class as the P5C/P6C/P7C/P7E config/log-string mismatches).
 - **Rule going forward:** For ALL remaining sentinel-core checks (P8+), use container name **`oh-sentinel-core`**. Do NOT grep `oh-mcp-sentinel-core` (zero matches) and do NOT confuse it with `oh-mcp-sentinel` (different container).
+
+### [2026-05-29 15:22] T-DV-P8A: user dir credential file is `provider_tokens.json`+`refresh_tokens.json`, NOT `secrets.json`
+- **Trigger:** T-DV-P8A/§10 acceptance: "user dir exists with `settings.json` + `secrets.json` (legacy)".
+- **Failure (apparent, not real):** `/home/claude/.openhands/users/github:42229769/` has settings.json (9284 B) but NO `secrets.json`. Credentials live in `provider_tokens.json` (311 B) + `refresh_tokens.json` (1282 B).
+- **Root cause:** PRD-assumed legacy filename. This build stores per-user credentials in provider_tokens.json/refresh_tokens.json (modern names). Same PRD-stale-name class as P5C/P6C/P7C/P7E/P7F. Credential storage IS present, just renamed.
+- **Rule going forward:** For any future user-dir shape check, treat `provider_tokens.json` + `refresh_tokens.json` as the credential store; do NOT expect `secrets.json`. settings.json + provider_tokens.json + refresh_tokens.json = healthy populated dir. Also: the PRD's literal nested-`$(stat)` ls cmd hangs over cmd.exe→wsl — base64-pipe the remote script (per P7D/P7F guardrails).
