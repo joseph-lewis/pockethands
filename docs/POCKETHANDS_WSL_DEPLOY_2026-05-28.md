@@ -873,25 +873,55 @@ sshpass -p "$PASS" ssh -o StrictHostKeyChecking=no MVRAdmin@100.74.102.102 \
 
 ### T-DV-P7D — Sentinel sync wire-test (server → core auth)
 
-The OH server should be able to mint a JWT and the core should verify it. The cleanest way to prove this WITHOUT user interaction is a synthetic in-container call:
+The OH server should be able to mint a JWT and the core should verify it. The cleanest way to prove this WITHOUT user interaction is a synthetic in-container call.
+
+> **2026-05-29 correction (verified live).** The original sketch here had two
+> wrong assumptions: (1) the mint function is `mint_sentinel_jwt`, NOT
+> `mint_for_user` (which does not exist); and (2) the mode-1 core exposes NO
+> `/v1/me/whoami` route — the authenticated, tenant-scoped endpoints are
+> `GET /v1/me/providers` and `GET /v1/me/settings` (see
+> `apps/core/src/http/routes/me.ts` in the Sentinel repo). A `200` on either
+> (vs `401` unauthenticated) is the real proof of server→core JWT auth. Inject
+> the canonical PEM via base64 to dodge nested-quote breakage:
 
 ```bash
 PASS="$(cat ~/.config/openhandapp/wsl_password)"
+read -r -d '' PY <<'PYEOF'
+import urllib.request, urllib.error
+from openhands.server.sentinel_sync.jwt import mint_sentinel_jwt
+with open("/tmp/pk.pem") as f:
+    pem = f.read()
+tok = mint_sentinel_jwt("github:42229769", "joseph-lewis", private_key_pem=pem)
+print("MINT_OK length=%d" % len(tok))
+def call(path, tok=None):
+    h = {"Authorization": "Bearer " + tok} if tok else {}
+    req = urllib.request.Request("http://oh-mcp-sentinel-core:7777" + path, headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=6) as r:
+            return r.status, r.read().decode()[:200]
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode()[:200]
+print("AUTHED /v1/me/providers ->", call("/v1/me/providers", tok))
+print("NOAUTH /v1/me/providers ->", call("/v1/me/providers"))
+PYEOF
+PYB64="$(printf '%s' "$PY" | base64 | tr -d '\n')"
 sshpass -p "$PASS" ssh -o StrictHostKeyChecking=no MVRAdmin@100.74.102.102 \
-  'wsl -d Ubuntu-24.04 --user claude -- bash -lc "
-    docker exec openhands-app python -c \"
-from openhands.server.sentinel_sync.jwt import mint_for_user
-tok = mint_for_user(user_id=\\\"github:42229769\\\", login=\\\"joseph-lewis\\\")
-print(f\\\"JWT minted, length={len(tok)}\\\")
-import urllib.request
-req = urllib.request.Request(\\\"http://oh-mcp-sentinel-core:7777/v1/me/whoami\\\", headers={\\\"Authorization\\\": f\\\"Bearer {tok}\\\"})
-with urllib.request.urlopen(req, timeout=5) as r:
-    print(f\\\"core /whoami: status={r.status} body={r.read().decode()[:200]}\\\")
-\"
-  "' 2>&1 | grep -vE "WARNING.*post-quantum|store now|server may need|See https://openssh"
+  "wsl -d Ubuntu-24.04 --user claude -- bash -lc \"PEMB64=\\\$(base64 -w0 /home/claude/.openhands/sentinel_jwt_private.pem); docker exec -e PEMB64=\\\$PEMB64 -e PYB64=${PYB64} openhands-app sh -c 'echo \\\$PEMB64 | base64 -d > /tmp/pk.pem; echo \\\$PYB64 | base64 -d | python -; rm -f /tmp/pk.pem'\"" \
+  2>&1 | grep -vE "WARNING.*post-quantum|store now|server may need|See https://openssh"
 ```
 
-**Acceptance**: prints `JWT minted, length=...` followed by `core /whoami: status=200 body={"user_id":"github:42229769",...}`. If the core returns 401, the public key didn't match the private key — check `openssl rsa -in private.pem -pubout` matches the public key shipped in Phase 3.C.
+**Acceptance**: prints `MINT_OK length=...`, then `AUTHED /v1/me/providers -> (200, '[]')` and `NOAUTH /v1/me/providers -> (401, ...)`. A `200` on the authed call proves the key pairing + tenant scoping; the `401` proves auth is enforced. If the authed call returns 401, the public key didn't match the private key — check `openssl rsa -in private.pem -pubout` matches the public key shipped in Phase 3.C.
+
+> **2026-05-29 deploy blocker fixed (reconciler reaping).** The shared core
+> was being deleted on every per-user-reconciler tick: the reconciler's
+> cold-boot scan (`per_user_category_c_actions.inspect_existing_state`)
+> back-parses any `oh-mcp-sentinel-<x>` container as the per-user Sentinel shim
+> for `user_safe_id=<x>` and removes it when no such user is desired — so a
+> container literally named `oh-mcp-sentinel-core` was read as user `core` and
+> reaped. Fix: the shared core's `compose.yml` now names the container
+> `oh-sentinel-core` and exposes the canonical `oh-mcp-sentinel-core` DNS name
+> via an `oh-mcp` network alias, so nothing dialing the core changes. Verified:
+> container survives reconciler ticks (`no_actions`) and P7D passes.
 
 ### T-DV-P7E — Flip `POCKETHANDS_SENTINEL_REVIEW_PROFILE_PICKER=1`
 

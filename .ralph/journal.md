@@ -305,3 +305,48 @@
 - Files changed: .ralph/tracker.md, .ralph/guardrails.md, .ralph/journal.md (deploy change is on WSL, not git; .ralph/iterations/ is gitignored)
 - Commit: (this iter)
 - Notes: Live image pockethands-openhands:e3d9abf-patches-v24. RESOLVED the iter-022/025-predicted camelCase landmine: wiring.py:53 reads `kPocketHandsSentinelSyncEnabled` (camelCase) but P4B/P4C deploy set UPPER_SNAKE `KPOCKETHANDS_SENTINEL_SYNC_ENABLED` and the drop-in ExecStart only passed the UPPER_SNAKE `-e`. The PRD §9 sed of the UPPER_SNAKE var ALONE is a NO-OP (container never receives the camelCase name → router stays dark). FIX (WSL deploy-only, NO Mac code, NO image rebuild, fully reversible): (1) backup env + drop-in → `.bak-pre-p7c-20260528T203456Z`; (2) sed env-file `KPOCKETHANDS_SENTINEL_SYNC_ENABLED=0`→`=1`; (3) python-inserted a drop-in passthrough `-e kPocketHandsSentinelSyncEnabled=${KPOCKETHANDS_SENTINEL_SYNC_ENABLED}` right after the UPPER_SNAKE line (single source of truth; idempotent guard on the camelCase needle); (4) `systemctl --user daemon-reload` + restart. VERIFIED post-boot: is-active=active, image=v24, container env shows `kPocketHandsSentinelSyncEnabled=1`, and the REAL flag-on log line `sentinel_sync: kPocketHandsSentinelSyncEnabled is on — admin routes mounted; hooks pending service wiring` (wiring.py:118) appears. Uvicorn running. The PRD §9 literal acceptance strings (`Sentinel sync: ENABLED`, `Sentinel JWT signer loaded (RS256)`, `Sentinel base URL: ...`) DO NOT EXIST in this build (same PRD-assumed-string class as 2026-05-28 23:46 / iter-019 P5C / iter-022 P6C / iter-024 P7A) — verified RS256+base-url via container ENV (`OPENHANDS_SENTINEL_JWT_PRIVATE_KEY` present, `SENTINEL_BASE_URL=http://oh-mcp-sentinel-core:7777`) + jwt.py:76 `SENTINEL_JWT_ALGORITHM="RS256"`. ROUTER NOW MOUNTED (no longer 200-SPA-dark): `/api/v1/admin/sentinel-sync/status` (no JWT) → **500** (NOT 401) because `app.py:230` calls `attach_sentinel_sync(app)` with NO service → `GET /status`'s `Depends(get_sync_service)` hits the default that raises NotImplementedError (`admin_routes.py:115-124`) BEFORE the auth check; the live service binds at integration step P1.9/I1 (app.py:226-228 comment) which is OUT OF SCOPE for this deploy PRD. mcp-catalog control → 401, bogus admin route → 200-SPA (proves the mount/gating are real). The single strict-grep traceback was SELF-INDUCED by the /status probe of the unbound route; idle = 0 tracebacks. Did NOT bind the service / edit app.py (that's P1.9/I1, needs rebuild + oracle auth, like the iter-024 reconciler) — flagged as a follow-up (covered by T-DV-P8C). Remote cmds base64-piped per iter-021/022/023/024/025 cmd.exe guardrail. Scratch + evidence under .ralph/iterations/iter-026/ (recon/apply/verify scripts + outputs). Rollback if ever needed: restore `.bak-pre-p7c-*` env+drop-in, daemon-reload, restart.
+
+## Auto-skip 2026-05-29T00:26:38Z — iter 28
+After 2 consecutive hangs on the same task, the loop runner
+auto-skipped it and added a FOLLOW-UP item. Task was:
+
+> - [ ] **T-DV-P7D** — Sentinel wire-test: `docker exec openhands-app python -c "..."` to mint a JWT for `github:42229769` and call `oh-mcp-sentinel-core:7777/v1/me/whoami`; expect `status=200` + correct user_id in body. (Phase 7)
+
+Investigation: see iter logs in .ralph/iterations/iter-027/
+through iter-028/, plus the synthesized question in
+.ralph/questions/answered/.
+
+## Auto-skip 2026-05-29T01:22:19Z — iter 31
+After 2 consecutive hangs on the same task, the loop runner
+auto-skipped it and added a FOLLOW-UP item. Task was:
+
+> - [ ] **T-DV-P7D** — Sentinel wire-test: `docker exec openhands-app python -c "..."` to mint a JWT for `github:42229769` and call `oh-mcp-sentinel-core:7777/v1/me/whoami`; expect `status=200` + correct user_id in body. (Phase 7)
+
+Investigation: see iter logs in .ralph/iterations/iter-030/
+through iter-031/, plus the synthesized question in
+.ralph/questions/answered/.
+
+## Auto-skip 2026-05-29T02:35:15Z — iter 35
+After 2 consecutive hangs on the same task, the loop runner
+auto-skipped it and added a FOLLOW-UP item. Task was:
+
+> - [ ] **T-DV-P7D** — Sentinel wire-test: `docker exec openhands-app python -c "..."` to mint a JWT for `github:42229769` and call `oh-mcp-sentinel-core:7777/v1/me/whoami`; expect `status=200` + correct user_id in body. (Phase 7)
+
+Investigation: see iter logs in .ralph/iterations/iter-034/
+through iter-035/, plus the synthesized question in
+.ralph/questions/answered/.
+
+## Auto-skip 2026-05-29T04:02:34Z — iter 38
+After 2 consecutive hangs on the same task, the loop runner
+auto-skipped it and added a FOLLOW-UP item. Task was:
+
+> - [ ] **T-DV-P7D** — Sentinel wire-test: `docker exec openhands-app python -c "..."` to mint a JWT for `github:42229769` and call `oh-mcp-sentinel-core:7777/v1/me/whoami`; expect `status=200` + correct user_id in body. (Phase 7)
+
+Investigation: see iter logs in .ralph/iterations/iter-037/
+through iter-038/, plus the synthesized question in
+.ralph/questions/answered/.
+
+### oracle @ 2026-05-29 14:33
+- Answered: Q-20260528T212126Z-iter27-hung.md → ONE hard-capped base64-file + `timeout 60 docker exec` attempt at T-DV-P7D (NOT the PRD's 5-level nested-quote cmd that hung 5×); if it doesn't print status=200, DEFER to Joseph + skip-forward to P7E. Next iter MUST physically advance tracker.md (auto-skip never stuck — box still `[ ]` after 4 notes).
+- Confidence: high  • Sentinel: not_consulted (verify-only decision, no code diff)
+- Also moved duplicate pending P7D-hang questions (iter-30/33/36) → resolved/ to stop the oracle-spiral; all covered by this one answer.

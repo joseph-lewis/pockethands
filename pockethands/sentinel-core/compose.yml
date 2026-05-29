@@ -21,7 +21,17 @@ services:
       context: ./sentinel-core
       dockerfile: Dockerfile
     image: pockethands-sentinel-core:local
-    container_name: oh-mcp-sentinel-core
+    # NOTE (2026-05-29): the container is NAMED `oh-sentinel-core`, NOT
+    # `oh-mcp-sentinel-core`. The per-user MCP reconciler
+    # (per_user_category_c_actions.inspect_existing_state) back-parses ANY
+    # `oh-mcp-sentinel-<x>` container name as the per-user Sentinel shim for
+    # `user_safe_id=<x>` and removes it when no such user is in the desired
+    # set — so a container literally named `oh-mcp-sentinel-core` is reaped on
+    # every reconciler tick (it reads the `core` suffix as a user id). We keep
+    # the canonical on-network DNS name via the `oh-mcp` network alias below,
+    # so `SENTINEL_CORE_URL=http://oh-mcp-sentinel-core:7777` and every per-user
+    # shim keep resolving us unchanged.
+    container_name: oh-sentinel-core
     # IMPORTANT: do NOT publish ports to host. The shared core is reachable
     # only over the `oh-mcp` docker network from per-user shims that have
     # opted in. The operator can attach a debug shim with `docker exec`
@@ -58,7 +68,12 @@ services:
       - /home:/home:ro
       - /tmp:/tmp
     networks:
-      - oh-mcp
+      oh-mcp:
+        # Preserve the canonical `oh-mcp-sentinel-core` service DNS name despite
+        # the container rename above — this is the name every per-user shim and
+        # the OpenHands server (SENTINEL_BASE_URL) dial.
+        aliases:
+          - oh-mcp-sentinel-core
     # Hardening — match the per-user catalog defaults from compose_generator.py
     restart: unless-stopped
     cap_drop:
