@@ -2,16 +2,16 @@
   "version": 1,
   "entries": [
     {
-      "id": "q-1779971500-POCKETHANDS_WSL_DEPLOY_2026-05-28",
-      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_WSL_DEPLOY_2026-05-28.md",
-      "added_at": "2026-05-28T12:31:40Z",
-      "status": "failed",
-      "init_args": []
-    },
-    {
       "id": "q-1780056169-POCKETHANDS_VOICE_INPUT_WHISPER_PLAN",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_VOICE_INPUT_WHISPER_PLAN.md",
       "added_at": "2026-05-29T12:02:49Z",
+      "status": "pending",
+      "init_args": []
+    },
+    {
+      "id": "q-1780064826-POCKETHANDS_MCP_AND_GLOBAL_CONFIG_IMPORT_PRD_2026-05-29",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_MCP_AND_GLOBAL_CONFIG_IMPORT_PRD_2026-05-29.md",
+      "added_at": "2026-05-29T14:27:06Z",
       "status": "pending",
       "init_args": []
     }
