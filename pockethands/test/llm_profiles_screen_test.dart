@@ -347,9 +347,10 @@ class _FakeProfilesService extends ProfilesService {
   }
 }
 
-/// Pumps [LlmProfilesScreen] with the Sentinel tile surfaced (its
-/// `feature.sentinel_review_profile_picker` flag is dark by default, PRD
-/// §9.1) and thin fakes for the two services the tile reads.
+/// Pumps [LlmProfilesScreen] with the Sentinel tile surfaced. The
+/// `feature.sentinel_review_profile_picker` flag now defaults true (T-10);
+/// this harness still overrides it explicitly so the test is robust to the
+/// default, and supplies thin fakes for the two services the tile reads.
 Widget _sentinelHarness({
   required SettingsService settings,
   required ProfilesService profiles,
@@ -1106,6 +1107,32 @@ void main() {
   // states are exercised directly.
 
   group('DefaultSentinelReviewProfileTile (P3.3 / PRD §7.3)', () {
+    testWidgets(
+        'T-10: the tile is visible by default (flag defaults true) without any '
+        'override — the v22 deploy verified the Sentinel core', (tester) async {
+      // NO featureSentinelReviewProfilePickerProvider override here: this
+      // asserts the production default surfaces the tile.
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            settingsServiceProvider
+                .overrideWithValue(_FakeSettingsService(initial: null)),
+            profilesServiceProvider.overrideWithValue(
+              _FakeProfilesService(_sentinelTestProfiles),
+            ),
+          ],
+          child: const MaterialApp(home: LlmProfilesScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('default_sentinel_review_profile_tile')),
+        findsOneWidget,
+      );
+      expect(find.text('Default Sentinel Review Model'), findsOneWidget);
+    });
+
     testWidgets(
         'renders the exact label + "Not configured" subtitle when unset, '
         'and tapping it opens the shared picker', (tester) async {

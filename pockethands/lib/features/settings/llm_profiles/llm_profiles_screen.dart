@@ -439,13 +439,16 @@ class DefaultRalphRunnerProfileTile extends ConsumerWidget {
 // server-side sync + Sentinel core are verified.
 
 /// Feature flag for the "Default Sentinel Review Model" tile
-/// (`feature.sentinel_review_profile_picker`, PRD §9.1). Defaults to `false`
-/// (dark) so the tile stays hidden until everything is verified; flippable at
-/// runtime per §9.3 and overridable in widget tests. Override this provider
-/// (e.g. `featureSentinelReviewProfilePickerProvider.overrideWithValue(true)`)
-/// to surface the tile.
+/// (`feature.sentinel_review_profile_picker`, PRD §9.1). Now defaults to
+/// `true` (T-10): the v22 deploy shipped the Sentinel mode-1 core plus the
+/// `sentinel_sync` overlay, and `default_sentinel_review_profile` round-trips
+/// through `GET/PATCH /settings`, so the tile is verified and visible by
+/// default. The tile degrades gracefully if the server lacks the field (the
+/// `GET /settings` slice reads it as null → "Not configured"). Still
+/// overridable in widget tests (e.g.
+/// `featureSentinelReviewProfilePickerProvider.overrideWithValue(false)`).
 final featureSentinelReviewProfilePickerProvider =
-    Provider<bool>((ref) => false);
+    Provider<bool>((ref) => true);
 
 @immutable
 class SentinelReviewProfileState {
@@ -688,8 +691,9 @@ class LlmProfilesScreen extends ConsumerWidget {
           const Divider(height: 1),
           // SENTINEL_MULTI_TENANT §7.1 — the Sentinel review-model picker
           // sits directly below the Ralph tile (sibling tile, shared
-          // picker). Hidden behind the feature.sentinel_review_profile_picker
-          // flag (PRD §9.1) until the server-side sync is verified.
+          // picker). Gated on feature.sentinel_review_profile_picker
+          // (PRD §9.1), which now defaults true (T-10) since the v22 deploy
+          // verified the server-side sync + Sentinel core.
           if (ref.watch(featureSentinelReviewProfilePickerProvider)) ...[
             const DefaultSentinelReviewProfileTile(),
             const Divider(height: 1),
