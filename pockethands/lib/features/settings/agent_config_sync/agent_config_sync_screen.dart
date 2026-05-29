@@ -43,6 +43,7 @@ class AgentConfigSyncScreenState {
     this.lastResult,
     this.unauthorized = false,
     this.lastError,
+    this.localInfo,
   });
 
   /// True while the initial `GET .../last-sync-status` is in flight.
@@ -65,7 +66,15 @@ class AgentConfigSyncScreenState {
   final bool unauthorized;
 
   /// Most recent error message (null after a successful refresh).
+  /// Drives the RED [_ErrorBanner] — reserved for genuine failures
+  /// (real 4xx/5xx from the sync endpoint, status-load errors).
   final String? lastError;
+
+  /// Non-error, informational message for client-side preconditions
+  /// (e.g. "nothing to sync yet — start a chat from a project"). Drives
+  /// the neutral [_InfoBanner], NOT the red error banner, so a normal
+  /// empty state never reads as broken.
+  final String? localInfo;
 
   AgentConfigSyncScreenState copyWith({
     bool? isLoadingStatus,
@@ -76,6 +85,8 @@ class AgentConfigSyncScreenState {
     bool? unauthorized,
     String? lastError,
     bool clearLastError = false,
+    String? localInfo,
+    bool clearLocalInfo = false,
   }) {
     return AgentConfigSyncScreenState(
       isLoadingStatus: isLoadingStatus ?? this.isLoadingStatus,
@@ -84,6 +95,7 @@ class AgentConfigSyncScreenState {
       lastResult: clearLastResult ? null : (lastResult ?? this.lastResult),
       unauthorized: unauthorized ?? this.unauthorized,
       lastError: clearLastError ? null : (lastError ?? this.lastError),
+      localInfo: clearLocalInfo ? null : (localInfo ?? this.localInfo),
     );
   }
 }
@@ -101,7 +113,11 @@ class AgentConfigSyncController
   /// [AgentConfigSyncScreenState.hasNeverSynced] so the UI shows
   /// empty-state copy instead of zero-filled stat cards.
   Future<void> refreshStatus() async {
-    state = state.copyWith(isLoadingStatus: true, clearLastError: true);
+    state = state.copyWith(
+      isLoadingStatus: true,
+      clearLastError: true,
+      clearLocalInfo: true,
+    );
     final service = _ref.read(agentConfigSyncServiceProvider);
     final baseUrl = _ref.read(serverConfigProvider).baseUrl;
     final r = await service.getLastSyncStatus(baseUrl: baseUrl);
@@ -135,12 +151,15 @@ class AgentConfigSyncController
     }
   }
 
-  /// Surface a client-side validation message via the same `lastError`
-  /// channel the server-side errors use, so the existing `_ErrorBanner`
-  /// renders it. Called by the screen's pre-flight check when the
-  /// `repo_path` field is blank — saves a guaranteed-400 round-trip.
-  void setLocalError(String message) {
-    state = state.copyWith(lastError: message);
+  /// Surface a non-error, informational message (a client-side
+  /// precondition such as "nothing to sync yet") via the dedicated
+  /// `localInfo` channel so the screen renders it in the neutral
+  /// [_InfoBanner] rather than the red [_ErrorBanner]. Called by the
+  /// screen's pre-flight check when the `repo_path` field is blank —
+  /// saves a guaranteed-400 round-trip AND avoids making a normal
+  /// empty state look like a failure. Clears any stale error.
+  void setLocalInfo(String message) {
+    state = state.copyWith(localInfo: message, clearLastError: true);
   }
 
   /// POST a sync. On success, replaces [state.lastResult] with the
@@ -150,7 +169,11 @@ class AgentConfigSyncController
     required String repoPath,
     required bool dryRun,
   }) async {
-    state = state.copyWith(isSyncing: true, clearLastError: true);
+    state = state.copyWith(
+      isSyncing: true,
+      clearLastError: true,
+      clearLocalInfo: true,
+    );
     final service = _ref.read(agentConfigSyncServiceProvider);
     final baseUrl = _ref.read(serverConfigProvider).baseUrl;
     final r = await service.sync(
@@ -425,6 +448,10 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
             helperText: _helperText(),
             onSyncPressed: () => _onSync(ctrl, context),
           ),
+          if (state.localInfo != null && !state.unauthorized) ...[
+            const SizedBox(height: 16),
+            _InfoBanner(message: state.localInfo!),
+          ],
           if (state.lastError != null && !state.unauthorized) ...[
             const SizedBox(height: 16),
             _ErrorBanner(message: state.lastError!),
@@ -463,7 +490,7 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
       // (FastAPI rejects with HTTP 400 because Path('').resolve() isn't
       // under the allowed sandbox roots). Skip the round-trip and tell
       // the user what to do instead.
-      ctrl.setLocalError(_resolveFinished
+      ctrl.setLocalInfo(_resolveFinished
           ? (_activeConversationsHaveNoRepo
               ? 'No repo to sync — your active chats are freeform '
                   'sandboxes with no Git project attached. Start a '
@@ -825,6 +852,40 @@ class _Unauthorized extends StatelessWidget {
               style:
                   text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
               textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Neutral, non-alarming banner for client-side preconditions
+/// ("nothing to sync yet"). Uses the secondary container scheme + an
+/// info glyph so a normal empty state never reads like a failure —
+/// distinct from the red [_ErrorBanner], which is reserved for genuine
+/// sync failures.
+class _InfoBanner extends StatelessWidget {
+  const _InfoBanner({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.secondaryContainer,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          children: [
+            Icon(Icons.info_outline, color: scheme.onSecondaryContainer),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                message,
+                style: TextStyle(color: scheme.onSecondaryContainer),
+              ),
             ),
           ],
         ),

@@ -333,6 +333,56 @@ void main() {
   );
 
   testWidgets(
+    'nothing-to-sync precondition renders as a neutral info banner, '
+    'NOT the red error banner (T-4)',
+    (tester) async {
+      // A freeform-only active conversation set => blank field =>
+      // tapping Sync is a normal "nothing to sync yet" precondition,
+      // not a failure. It must surface via the info banner
+      // (Icons.info_outline) and must NOT trip the red error banner
+      // (Icons.error_outline).
+      final conversations = _FakeAppConversationsService(
+        AppConversationsOk(<AppConversation>[
+          _conv(
+            id: 'freeform',
+            title: 'Freeform sandbox',
+            selectedRepository: null,
+            updatedAt: DateTime.utc(2026, 5, 27, 18),
+          ),
+        ]),
+      );
+      final syncSvc = _FakeAgentConfigSyncService();
+
+      // Tall viewport so the banner (bottom of the lazy ListView) lays
+      // out and is findable.
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('agent-config-sync-run')));
+      await tester.pumpAndSettle();
+
+      // Neutral info glyph present; no error glyph (the red banner /
+      // the errors-collapsible both use Icons.error_outline).
+      expect(find.byIcon(Icons.info_outline), findsWidgets);
+      expect(
+        find.byIcon(Icons.error_outline),
+        findsNothing,
+        reason: 'a normal "nothing to sync" state must not render as a '
+            'red error',
+      );
+      expect(syncSvc.syncCalls, 0);
+    },
+  );
+
+  testWidgets(
     'manual edit suppresses the auto-fill even if resolution lands late',
     (tester) async {
       // Use an unresolved future so we can race the user against the
