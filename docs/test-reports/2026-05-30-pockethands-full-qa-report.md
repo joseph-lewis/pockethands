@@ -15,7 +15,7 @@
 > Counts are updated incrementally as sections complete (per §0.4). Initial scaffold below.
 
 - Screens tested: 0 (full sweep not yet started; TV-1 audited copy at the source level)
-- TV checks: 15 total (3 pass / 0 fail / 0 deploy-gated / 0 blocked recorded so far)  ← TV-1 PASS (static copy, live screenshot deferred); TV-2 PASS (Flutter-side static; live tap-to-delete + cross-user portions BLOCKED); TV-3 PASS (Flutter-side: real logos + all-digits fallback; live username resolution BLOCKED — backend-gated); TV-4…TV-15 pending. TV-1…TV-12 (UX batch) + TV-13…TV-15 (2026-05-30 deploy)
+- TV checks: 15 total (4 pass / 0 fail / 0 deploy-gated / 0 blocked recorded so far)  ← TV-1 PASS (static copy, live screenshot deferred); TV-2 PASS (Flutter-side static; live tap-to-delete + cross-user portions BLOCKED); TV-3 PASS (Flutter-side: real logos + all-digits fallback; live username resolution BLOCKED — backend-gated); TV-4 PASS (Flutter-side: "PocketHands workspace" copy + neutral info-banner empty state; live screenshot BLOCKED); TV-5…TV-15 pending. TV-1…TV-12 (UX batch) + TV-13…TV-15 (2026-05-30 deploy)
 - Issues found: 2 (🔴 0 crit / 🟡 1 warn / 🔵 1 info)
 - Screenshots: 0 (on-device capture BLOCKED — no Marionette/emulator this run)
 
@@ -113,6 +113,30 @@ _(One subsection per TV-1…TV-15 appended as each is run.)_
 **Screenshots:** _none captured this run_ — on-device capture of Settings → Linked Providers is **BLOCKED — needs Marionette + emulator** (see Environment).
 
 **One-line verdict:** TV-3 **PASS** on the Flutter-side claims — both rows render the **real brand logos** via the `ProviderLogo` widget (bundled `assets/brand/{github,gitlab}.svg`, no generic glyph), and the GitHub row title applies the **all-digits fallback** so a leaked numeric id (`42229769`) shows "GitHub" rather than a bare number. The live verification that the resolved handle reads `joseph-lewis` is **BLOCKED** (backend-gated username-resolution overlay + needs Marionette/emulator + HALT-1); no new issues found.
+
+---
+
+### TV-4 — Agent Config Sync copy + non-error empty state (Issues #5 & #7)
+
+**Verdict: ✅ PASS (Flutter-side, source-verified) · live on-device screenshot BLOCKED (no Marionette/emulator this run)**
+
+> **Method note.** Per §0.5, TV-4 is entirely **UI copy + empty-state rendering** — classified *Flutter-side, testable now*, with no backend gating. §0.3 permits reading source to confirm a finding. Marionette/emulator is not connected in this unattended Ralph runner (see Environment), so the live on-device screenshot pass is deferred; the substantive verification was done by auditing `agent_config_sync_screen.dart`. All three TV-4 claims are decided at the Flutter layer.
+
+**Step-by-step audit (TV-4 steps 1–2):**
+
+| TV-4 claim | Source evidence | Result |
+|---|---|---|
+| **Header says "PocketHands workspace"** — NO "OpenHands per-user namespace" | `_HeaderBlurb` (`agent_config_sync_screen.dart:547-554`) renders: *"Imports portable rules/skills/MCP from the cloned repo's .cursor/, .claude/, and .openhands/microagents/ into your **PocketHands workspace**. Dedup by filename — never overwrites."* The phrase "per-user namespace" appears only in the file's top `//` doc comment (`:6-8`), never as a rendered string. No "OpenHands per-user namespace" copy on screen (the only on-screen "OpenHands" substring is the technical path token `.openhands/microagents/`, allowed under §0.5 / TV-1's path-string carve-out). | ✅ PASS |
+| **"Nothing to sync" renders as neutral/info copy, NOT a red error banner** | Two distinct banner channels exist: `localInfo` → neutral `_InfoBanner` (`secondaryContainer` + `Icons.info_outline`, `:868-895`, mounted `:451-454`) for client-side preconditions, and `lastError` → red `_ErrorBanner` (`errorContainer` + `Icons.error_outline`, `:897-924`, mounted `:455-458`) reserved for genuine failures. A blank-path "Sync now" routes through `ctrl.setLocalInfo(...)` (`:493-504` → `:161-163`), which sets `localInfo` and **clears** `lastError` — so the empty state shows the neutral info banner with actionable copy ("No repo to sync — your active chats are freeform sandboxes…" / "Enter a repo path under /workspace or /tmp/sandbox…"), never the red banner. The helper text under the field is likewise neutral (`_helperText()` `:377-403`). | ✅ PASS |
+| **Red banner ONLY on a genuine sync failure (real 4xx/5xx)** | `lastError` is set in exactly three places, all genuine backend failures: `LastSyncStatusError(message)` (`:146-150`), `SyncAgentConfigUnauthorized` (401/403 → "Your session expired…", `:193-198` — also drives the dedicated `_Unauthorized` placeholder, `:421-425,829-861`), and `SyncAgentConfigError(message)` (real server 4xx/5xx, `:199-201`). Normal empty/precondition states never touch `lastError`. | ✅ PASS |
+| **No raw `repo_path /workspace/project does not exist` string in the normal flow** | The 2026-05-27 bug fix (`:334-345`) **removed** the old `kDefaultSandboxRoot` (`/workspace/project`) auto-fill fallback that produced that server error; the field is now left blank with explanatory helper text when no repo is resolvable. A blank "Sync now" is intercepted by the client-side pre-flight (`_onSync` `:487-509`) BEFORE any request — it shows a friendly SnackBar ("Please enter a repo path.") + the info banner, skipping the guaranteed-400 round-trip. The literal `repo_path … does not exist` string does not appear anywhere in the Flutter screen (grep clean — only the server's own error, which the normal flow no longer triggers). | ✅ PASS |
+
+**BLOCKED portion (requires an attended Marionette run):**
+- Live navigation to Settings → Agent Config Sync, reading the rendered header + tapping "Sync now" with no repo path to observe the neutral info banner on-device + screenshot — **BLOCKED — needs Marionette + emulator + HALT-1 GitHub sign-in** (the screen sits behind the auth wall; `_Unauthorized` renders when signed out, `:421-425`).
+
+**Screenshots:** _none captured this run_ — on-device capture of Settings → Agent Config Sync (header + empty-state info banner) is **BLOCKED — needs Marionette + emulator** (see Environment).
+
+**One-line verdict:** TV-4 **PASS** on the Flutter-side claims — the header reads "PocketHands workspace" (no "OpenHands per-user namespace"), the nothing-to-sync state renders via the neutral `_InfoBanner` (the red `_ErrorBanner` is reserved exclusively for genuine 4xx/5xx sync failures + 401/403), and the raw `repo_path /workspace/project does not exist` string was removed by the 2026-05-27 fix and can no longer surface in the normal flow (blank path caught client-side). Live on-device confirmation deferred to an attended/Marionette re-run; no new issues found.
 
 ---
 

@@ -56,3 +56,13 @@
 - Files changed: docs/test-reports/2026-05-30-pockethands-full-qa-report.md, .ralph/tracker.md
 - Commit: (see below)
 - Notes: Marionette/emulator still BLOCKED this unattended run. Per §0.5 TV-3 splits: real brand logos + all-digits→display-name fallback are Flutter-side testable now (source audit per §0.3); the live GitHub-handle resolution (joseph-lewis vs numeric 42229769) is backend-gated (Issue #3a overlay) + needs HALT-1 sign-in → BLOCKED. Verdict TV-3 PASS (Flutter-side): both rows use ProviderLogo -> SvgPicture.asset(assets/brand/{github,gitlab}.svg) (provider_logo.dart:42-66; _ProviderAvatar linked_providers_screen.dart:537-561), assets exist + registered (pubspec.yaml:163), NO Icons.code/tree glyph in screen (grep clean). All-digits fallback: hasRealName = username.isNotEmpty && !_isAllDigits(username) (:280-281), _isAllDigits regex ^[0-9]+$ (:437-440) → bare number shows "GitHub". username sourced from server linked-providers listing (linked_provider.dart:39-45), not JWT-parsed. No new issues. Report Summary bumped to 3 TV pass.
+
+### iter-028 @ 2026-05-30 11:22
+- Task picked: TV-4 — Agent Config Sync copy + non-error empty state
+- Result: success
+- Tests: pass (no-op `true`)
+- Lint: pass (no-op `true`)
+- Sentinel: pass (runId ikbr3iwge87kbrr7mmnvaqmr, verdict=pass, 0 findings)
+- Files changed: docs/test-reports/2026-05-30-pockethands-full-qa-report.md, .ralph/tracker.md
+- Commit: (see below)
+- Notes: Marionette/emulator still BLOCKED this unattended run (no driver), so the live-screenshot pass is deferred — same precedent as iter-025/026/027. TV-4 is entirely Flutter-side per §0.5 (UI copy + empty-state rendering, no backend gating), §0.3 permits source reads, so verified by source audit of agent_config_sync_screen.dart. Verdict TV-4 PASS: (a) header _HeaderBlurb(:547-554)="...into your PocketHands workspace..." — no "OpenHands per-user namespace" (that phrase only in :6-8 doc comment); (b) blank-path "Sync now" routes setLocalInfo(:493-504→:161-163) → neutral _InfoBanner(:868-895,451-454), NOT red _ErrorBanner; (c) lastError(red) set only on genuine failures :146-150/:193-198/:199-201; (d) raw "repo_path /workspace/project does not exist" removed by 2026-05-27 fix(:334-345), blank caught client-side pre-flight(:487-509). No new issues. Report Summary bumped 3→4 TV pass.
