@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="GoCode">
+  <title>GoCode</title>
+  <defs>
+    <!-- deep indigo-navy "night terminal" background -->
+    <linearGradient id="gocodeBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1020"/>
+      <stop offset="1" stop-color="#141B33"/>
+    </linearGradient>
+    <!-- mint "go" chevron with a cool-blue secondary highlight -->
+    <linearGradient id="gocodeChevron" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3DDC97"/>
+      <stop offset="1" stop-color="#5B8CFF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- rounded-square background tile -->
+  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="url(#gocodeBg)"/>
+
+  <!-- the ">" go-chevron (the "Go"), mint->blue accent, kept inside the adaptive safe zone -->
+  <path d="M360 332 L556 512 L360 692"
+        fill="none" stroke="url(#gocodeChevron)" stroke-width="84"
+        stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- the blinking-cursor block (the "Code"), cool off-white -->
+  <rect x="600" y="600" width="150" height="84" rx="20" fill="#E8EEF7"/>
+</svg>

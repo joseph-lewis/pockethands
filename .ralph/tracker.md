@@ -11,7 +11,7 @@
 - [x] `rg 'PocketHandsApp' pockethands/` → **zero** results.
 - [x] App-bar title, onboarding welcome, server-url step, settings about dialog, "GoCode Docs" tile, share-intake title all read **GoCode**.
 - [x] Android `android:label="GoCode"`; iOS `CFBundleDisplayName` = `GoCode`.
-- [ ] `assets/branding/gocode_logo.svg` exists, opens, renders a `>_`-style GoCode mark, and contains **no "PH"**.
+- [x] `assets/branding/gocode_logo.svg` exists, opens, renders a `>_`-style GoCode mark, and contains **no "PH"**.
 - [ ] `tool/generate_branding.py` produces the GoCode mark (no "PH" in the generated PNGs); the four source PNGs are regenerated + committed.
 - [ ] `pubspec.yaml` `adaptive_icon_background` updated to the new bg; branding comments no longer say "PH".
 - [ ] Identifiers in §7 are **unchanged** (package name, bundle id, applicationId, `oh://` scheme, `oh.jeltechsolutions.com`).
