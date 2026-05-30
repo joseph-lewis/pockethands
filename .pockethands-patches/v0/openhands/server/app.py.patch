@@ -133,34 +133,10 @@
 +app.include_router(_ph_gl_lp_router)
 +# POCKETHANDS_GITLAB_OAUTH_PATCH_V1 — end
 
-# T-AVP-S1 — Overlay patch APPEND for openhands/server/app.py
-#
-# Injects `available_providers` into the GET /api/v1/web-client/config JSON
-# so the Flutter onboarding screen renders BOTH the GitHub and GitLab
-# "Sign in with <provider>" buttons when both providers are configured
-# server-side. The upstream config endpoint does NOT emit this field (it
-# returns gitlab_enabled / providers_configured:[] instead), so without
-# this the Flutter app always fell back to GitHub-only and the GitLab
-# button never appeared on a fresh install — even though
-# GET /auth/gitlab/login is fully configured (302s to gitlab.com).
-#
-# Applied by the same applier convention as the FCM + GitLab blocks
-# (idempotency marker `# POCKETHANDS_AVAILABLE_PROVIDERS_PATCH_V1`). The
-# middleware is a pure pass-through for every path except the exact config
-# path, and never raises — a malformed body passes through unchanged.
-#
-# PRD: POCKETHANDS_AUTH_LOGIN_WITH_EITHER §1.3 / AC-F1 (the field the
-#      Flutter WebClientConfig.fromJson reads). Re-opened 2026-05-30 after
-#      a fresh-install test showed only the GitHub button.
-@@ -94,3 +103,8 @@
-+# POCKETHANDS_GITLAB_OAUTH_PATCH_V1 — end
-+
-+# ──────────────────────────────────────────────────────────────────────────────
-+# POCKETHANDS_AVAILABLE_PROVIDERS_PATCH_V1 — begin
-+# Added by T-AVP-S1. Idempotency marker: do NOT remove the begin/end fences.
-+# ──────────────────────────────────────────────────────────────────────────────
-+from openhands.server.auth.available_providers import (
-+    available_providers_middleware as _ph_avp_middleware,
-+)
-+app.middleware('http')(_ph_avp_middleware)
-+# POCKETHANDS_AVAILABLE_PROVIDERS_PATCH_V1 — end
+# NOTE (2026-05-30): openhands/server/app.py is a DEPRECATED shim that just
+# re-exports openhands.app_server.app — it does NOT register routers or
+# middleware at runtime. The real PocketHands router + middleware wiring
+# (GitHub/GitLab OAuth, linked providers, and the available_providers
+# middleware for issue #6) lives in patches/v0/openhands/app_server/app.py.
+# Do NOT add new runtime wiring to this patch file expecting it to take
+# effect — it won't. This file is retained only for historical context.

@@ -210,6 +210,27 @@ app.include_router(gitlab_oauth_router)
 app.include_router(linked_providers_router)
 app.include_router(github_link_router)
 
+# PocketHands AVAILABLE_PROVIDERS (re-opened issue #6, 2026-05-30) — advertise
+# the configured OAuth providers to the Flutter onboarding screen so it renders
+# BOTH the "Sign in with GitHub" AND "Sign in with GitLab" buttons on a fresh
+# install. The Flutter client (web_client_config_service.dart) reads an
+# `available_providers` array from GET /api/v1/web-client/config and falls back
+# to GitHub-only when it's absent. Upstream's config endpoint NEVER emits that
+# field (it returns gitlab_enabled / providers_configured:[]), so without this
+# middleware the GitLab button never appeared — even though the gitlab_oauth_router
+# mounted above makes /auth/gitlab/login fully functional (302, not 503).
+#
+# This is an http middleware (NOT a router) because the config endpoint lives
+# in upstream code we don't shadow; the middleware intercepts ONLY that exact
+# path on the way out, injects available_providers derived from the same
+# gitlab_oauth_config.is_configured() env readers the router above uses, and is
+# a pure pass-through (never raises) for every other request. See
+# openhands/server/auth/available_providers.py for the full contract.
+from openhands.server.auth.available_providers import (
+    available_providers_middleware as _ph_available_providers_middleware,
+)
+app.middleware('http')(_ph_available_providers_middleware)
+
 # PocketHands Community MCP catalog — user submission + admin review surface
 # (community-catalog PRD §0–§13). `user_router` mounts
 # /api/users/me/mcp-community/submissions{,/{id}} (submit / list / detail /
