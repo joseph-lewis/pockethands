@@ -7,7 +7,7 @@
 		<key>CFBundleDevelopmentRegion</key>
 		<string>$(DEVELOPMENT_LANGUAGE)</string>
 		<key>CFBundleDisplayName</key>
-		<string>Pockethands</string>
+		<string>GoCode</string>
 		<key>CFBundleExecutable</key>
 		<string>$(EXECUTABLE_NAME)</string>
 		<key>CFBundleIdentifier</key>
@@ -15,7 +15,7 @@
 		<key>CFBundleInfoDictionaryVersion</key>
 		<string>6.0</string>
 		<key>CFBundleName</key>
-		<string>pockethands</string>
+		<string>GoCode</string>
 		<key>CFBundlePackageType</key>
 		<string>APPL</string>
 		<key>CFBundleShortVersionString</key>
@@ -87,7 +87,7 @@
 		into the system permission sheet.
 	-->
 		<key>NSMicrophoneUsageDescription</key>
-		<string>PocketHands records short voice notes you dictate to your OpenHands agent.</string>
+		<string>GoCode records short voice notes you dictate to your OpenHands agent.</string>
 		<!--
 		PRD §7.4 names `speech_to_text` for on-device transcription.
 		Apple's Speech framework also requires a usage-description key
@@ -97,7 +97,7 @@
 		`speech_to_text` doesn't have to revisit Info.plist.
 	-->
 		<key>NSSpeechRecognitionUsageDescription</key>
-		<string>PocketHands transcribes your voice notes locally so you can dictate without typing.</string>
+		<string>GoCode transcribes your voice notes locally so you can dictate without typing.</string>
 		<key>UIApplicationSceneManifest</key>
 		<dict>
 			<key>UIApplicationSupportsMultipleScenes</key>
