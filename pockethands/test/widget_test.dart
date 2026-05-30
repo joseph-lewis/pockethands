@@ -168,7 +168,7 @@ void main() {
       // default model") because the completion flag hasn't been
       // flipped yet. The user is greeted by GitHub handle.
       expect(
-        find.text('Almost done — pick a default model'),
+        find.text('Almost done'),
         findsOneWidget,
       );
       expect(find.textContaining('@octocat'), findsOneWidget);
@@ -207,7 +207,7 @@ void main() {
 
       // Final step visible. Tap Finish setup → router redirects to /.
       expect(
-        find.text('Almost done — pick a default model'),
+        find.text('Almost done'),
         findsOneWidget,
       );
       await tester.tap(find.widgetWithText(FilledButton, 'Finish setup'));

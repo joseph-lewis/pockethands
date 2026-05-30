@@ -95,7 +95,11 @@ void main() {
       expect(parsed.scheme, 'https');
       expect(parsed.host, 'oh.jeltechsolutions.com');
       expect(parsed.path, '/auth/gitlab/login');
-      expect(parsed.queryParameters['redirect'], kOAuthCallbackUrl);
+      // buildLoginUrl sends the client=app marker variant so the server's
+      // OAuth-success callback 302s straight to oh://auth/callback for the
+      // in-app Custom Tab session (see github_oauth_service.dart, commit
+      // 63215e6). The redirect we *send* therefore carries ?client=app.
+      expect(parsed.queryParameters['redirect'], kOAuthCallbackUrlAppClient);
     });
 
     test('strips a trailing slash from the server base URL', () {

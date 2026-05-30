@@ -83,3 +83,13 @@
 - Files changed: pockethands/pubspec.yaml, .ralph/tracker.md
 - Commit: <pending>
 - Notes: Narrowly scoped to the single tracker checkbox. flutter_launcher_icons.adaptive_icon_background "#0F4C5C" (old teal) -> "#0B1020" (new GOCODE_BG per §5.1 palette), matching the SVG master (iter-054) + regenerated source PNGs (iter-055). Rewrote the adjacent inline comment: dropped the "PH" mark reference, now describes the GoCode ">_" mark on the indigo-navy GOCODE_BG tile. Only "PH"-as-word reference remaining in pubspec is gone; the `description:` field still reads "PocketHands" but that is §5.5's description-field change + not part of THIS checkbox text ("branding comments no longer say PH") — left for a later checkbox/T09 to stay one-checkbox-per-iter. splash color/color_dark left untouched (tracker line is adaptive_icon_background only; §5.5 says align only "if the new dark bg differs", current #0C1014 retained). Identifiers §7 untouched (no oh://, package name, bundle id, domain changes).
+
+### iter-057 @ 2026-05-31 01:50
+- Task picked: `flutter analyze` clean; `flutter test` **green** (all assertions updated) — tracker T09 (skipped-forward; see Notes)
+- Result: success
+- Tests: pass (1105 passed / 0 failed — was 1102 pass / 3 fail; net new failures = -3)
+- Lint: pass (flutter analyze: No issues found, ran in 3.2s)
+- Sentinel: pass (security mode, verdict pass, 0 findings, confidence 1, runId e4j9i9fxh53wkedammpnlu6k)
+- Files changed: pockethands/test/core/auth/gitlab_oauth_service_test.dart, pockethands/test/widget_test.dart, .ralph/tracker.md
+- Commit: <pending>
+- Notes: SKIP-FORWARD: first-unchecked was T08 (identifiers §7 unchanged) — verified COMPLETE in substance (all 7 do-not-touch identifiers confirmed present: name:pockethands, com.jeltechsolutions.pockethands applicationId/namespace/Kotlin pkg, iOS PRODUCT_BUNDLE_IDENTIFIER, oh:// scheme, oh.jeltechsolutions.com, CFBundleURLName .oauth) but its shared test gate was red on the 3 pre-existing failures that prior journals (iter-051) explicitly assigned to T09. Skipped to T09 (independent + the very task that fixes them). Fixed 3 stale assertions, no lib/app change: (1) gitlab_oauth_service_test:98 kOAuthCallbackUrl→kOAuthCallbackUrlAppClient (buildLoginUrl intentionally sends ?client=app marker, commit 63215e6); (2)+(3) widget_test:171,210 'Almost done — pick a default model'→'Almost done' (onboarding heading became profile-aware, commit cc4093d). T08 left unchecked — next iter re-evaluates from top and should flip it trivially now the suite is green.
