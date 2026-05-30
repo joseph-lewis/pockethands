@@ -67,6 +67,16 @@
 - Commit: (see below)
 - Notes: Marionette/emulator still BLOCKED + unattended (no human for §0.7 HALT-1) — same precedent as iter-025..028. TV-5 Flutter-side claims are §0.5 "testable now"; verified by source audit. Verdict TV-5 PASS (Flutter-side): (a) sign-in step renders one _SignInButton per server-advertised provider, gated on WebClientConfig.availableProviders w/ githubOnly fallback (github_signin_step.dart:57-82, web_client_config_service.dart:30-54); (b) both buttons use real brand SVGs via ProviderLogo (assets/brand/{github,gitlab}.svg, pubspec:163), GitLab untinted, no Material glyph; (c) GitLab button wired LIVE to full signInWithGitLab handler (onboarding_controller.dart:316-387, mirrors GitHub) — supersedes file-header "disabled" note; (d) copy PocketHands-branded, no self-hosted/OpenHands; (e) auth redirect lands completed-onboarding signed-in user on Home (app.dart:90-116). DEPLOY-GATED: GitLab button live-appearance = FAIL-deploy-gated (iter-024 probe → gitlab_enabled:false / no available_providers → renders github-only); recorded as §0.5 deploy-gated → Part C, NOT a net-new bug. BLOCKED: HALT-1 GitHub sign-in + post-login Home landing + on-device screenshots (unattended + no Marionette). Summary bumped: 5 TV pass-Flutter-side / 1 deploy-gated / 1 blocked. No new issues.
 
+### iter-030 @ 2026-05-30 11:29
+- Task picked: TV-6 — Projects repos show; 403 ≠ "session expired" (runs after HALT-1)
+- Result: success (partial-coverage: Flutter-side PASS; live enumeration BLOCKED)
+- Tests: pass (no-op `true`)
+- Lint: pass (no-op `true`)
+- Sentinel: pass (runId ich8u5mwhe0a3gigkxd7orv4, verdict=pass, 0 findings)
+- Files changed: docs/test-reports/2026-05-30-pockethands-full-qa-report.md, .ralph/tracker.md
+- Commit: 7585cd4
+- Notes: Marionette/emulator still BLOCKED + unattended (no human for §0.7 HALT-1) — same precedent as iter-025..029. TV-6 splits per §0.5: the 401/403 distinction is Flutter-side testable now (source audit per §0.3); live repo enumeration is backend-gated (provider-token persistence, Issue #8/#12) + needs HALT-1 sign-in → BLOCKED. Verdict TV-6 PASS (Flutter-side): git_repositories_service.dart maps 401→GitRepositoriesUnauthorized (:97-98) vs 403→GitRepositoriesProviderNotConnected (:100-101); project_list_screen.dart switch (:243-252) renders _ProjectsUnauthorized "session expired" (:477-503) vs _ProjectsProviderNotConnected "Couldn't read your repositories"/"Reconnect <provider>" + action button→LinkedProviders (:511-566) — no "session expired" in the 403 path, the two are no longer conflated. Distinct _ProjectsEmpty "No repositories found" (:249-251). "All" merges both providers via searchAllLinkedProviders Future.wait (:127-167), one provider's 401/403/error never aborts others; filter chips All/GitHub/GitLab with GitLab-chip-only-when-linked + stale-GitLab→All fallback (:55,110-122,218-238). BLOCKED: live repo list, repo→detail tap, live filter-merge (unattended + Marionette). Shared/org repos = deferred-upstream T-6 (Part C), not failed. No new issues. Summary bumped to 6 TV pass-Flutter-side.
+
 ### iter-028 @ 2026-05-30 11:22
 - Task picked: TV-4 — Agent Config Sync copy + non-error empty state
 - Result: success
