@@ -135,3 +135,23 @@ the versions the CORRECT way: the global `marionette_mcp` MCP server is now
   do NOT touch the app.
 - When you `flutter run`, run it AS-IS from the committed pubspec. Do not
   modify deps first.
+
+### [SEED — owner: Joseph] HARD RULE — write a FRESH live report; the baseline file is archived, do NOT touch it
+
+**Added 2026-05-30.** The first (broken) run wrote a report full of
+"PASS (source audit) / live BLOCKED" verdicts; it has been archived to
+`docs/test-reports/2026-05-30-pockethands-static-review-baseline.md` and is
+NOT a tested result.
+
+- The live QA report is `docs/test-reports/2026-05-30-pockethands-full-qa-report.md`.
+  SETUP CREATES it FRESH (header + empty Summary). If it does not exist, create it.
+- **Do NOT read, copy verdicts from, or append to the
+  `...-static-review-baseline.md` file.** Do not resurrect its "PASS" lines.
+  Every TV/SB verdict in the live report must come from a real Marionette
+  `getScreenDescription` + screenshot you captured THIS run — not from the
+  archived static audit.
+- Source review may still inform WHY a live result looks the way it does, but
+  the verdict + evidence must be the live screen + screenshot (per the
+  live-device HARD RULE above). A check is not done without a screenshot file.
+- Re-test the FULL original PRD scope: SETUP, TV-1…TV-15, SB-0…SB-9, Part C,
+  FINAL. Nothing is pre-credited from the baseline.

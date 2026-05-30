@@ -1,4 +1,14 @@
-# PocketHands Full QA Report — 2026-05-30
+> ⚠️ **ARCHIVED — STATIC-REVIEW BASELINE ONLY. NOT THE REAL QA RESULT.**
+> This file was produced by the FIRST Ralph run on 2026-05-30, which could
+> NOT drive the live app (the Marionette MCP was broken — pointed at a
+> Hub2One dir needing Dart 3.12). Every "PASS" below is a **source-code
+> audit**, NOT a live-device verification, and every live step is "BLOCKED".
+> It is kept only as a Flutter-side static-review baseline. **The real,
+> live, Marionette-driven QA report is
+> `docs/test-reports/2026-05-30-pockethands-full-qa-report.md`** (produced by
+> the hardened re-run). Do NOT treat any verdict here as a tested result.
+
+# PocketHands Full QA Report — 2026-05-30 (STATIC-REVIEW BASELINE — archived)
 
 - **Date**: 2026-05-30
 - **Target**: PocketHands Flutter app (`pockethands/`) on Android emulator — *bring-up BLOCKED, see Environment*
