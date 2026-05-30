@@ -25,11 +25,27 @@
         android:label="pockethands"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!--
+            OAUTH DEEPLINK FIX (2026-05-30): `android:taskAffinity=""` was
+            removed from this activity. With it set, the OAuth Custom/Auth Tab
+            received the `oh://` callback (the app DID get the token — which is
+            why tapping "close" logged the user in) but Android could not bring
+            PocketHands' task to the foreground over the tab, so the tab
+            "bounced" back to the provider's verify-code page instead of
+            returning to the app. This is the documented flutter_web_auth_2
+            #113 / #158 / #101 bug. Neither the HTML interstitial nor the
+            server 302->oh:// ever worked because the hand-off itself was
+            blocked here, not on the server.
+
+            StrandHogg risk note: removing taskAffinity reintroduces the
+            StrandHogg task-hijack vector ONLY on devices < Android 11.
+            PocketHands targets SDK 34+ (Flutter default), which is >= 30, so
+            Android's own task-reparenting mitigation applies and this is safe.
+        -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
