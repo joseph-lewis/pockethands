@@ -57,6 +57,16 @@
 - Commit: (see below)
 - Notes: Marionette/emulator still BLOCKED this unattended run. Per §0.5 TV-3 splits: real brand logos + all-digits→display-name fallback are Flutter-side testable now (source audit per §0.3); the live GitHub-handle resolution (joseph-lewis vs numeric 42229769) is backend-gated (Issue #3a overlay) + needs HALT-1 sign-in → BLOCKED. Verdict TV-3 PASS (Flutter-side): both rows use ProviderLogo -> SvgPicture.asset(assets/brand/{github,gitlab}.svg) (provider_logo.dart:42-66; _ProviderAvatar linked_providers_screen.dart:537-561), assets exist + registered (pubspec.yaml:163), NO Icons.code/tree glyph in screen (grep clean). All-digits fallback: hasRealName = username.isNotEmpty && !_isAllDigits(username) (:280-281), _isAllDigits regex ^[0-9]+$ (:437-440) → bare number shows "GitHub". username sourced from server linked-providers listing (linked_provider.dart:39-45), not JWT-parsed. No new issues. Report Summary bumped to 3 TV pass.
 
+### iter-029 @ 2026-05-30 11:25
+- Task picked: TV-5 — Onboarding GitHub+GitLab buttons + logos (pre-HALT-1 checks) + HALT-1 GitHub sign-in + post-login Home
+- Result: success (partial-coverage: Flutter-side PASS; live/OAuth BLOCKED)
+- Tests: pass (no-op `true`)
+- Lint: pass (no-op `true`)
+- Sentinel: pass (runId w1m8d1r8cnjrzdj3v5yjjhed, verdict=pass, 0 findings)
+- Files changed: docs/test-reports/2026-05-30-pockethands-full-qa-report.md, .ralph/tracker.md
+- Commit: (see below)
+- Notes: Marionette/emulator still BLOCKED + unattended (no human for §0.7 HALT-1) — same precedent as iter-025..028. TV-5 Flutter-side claims are §0.5 "testable now"; verified by source audit. Verdict TV-5 PASS (Flutter-side): (a) sign-in step renders one _SignInButton per server-advertised provider, gated on WebClientConfig.availableProviders w/ githubOnly fallback (github_signin_step.dart:57-82, web_client_config_service.dart:30-54); (b) both buttons use real brand SVGs via ProviderLogo (assets/brand/{github,gitlab}.svg, pubspec:163), GitLab untinted, no Material glyph; (c) GitLab button wired LIVE to full signInWithGitLab handler (onboarding_controller.dart:316-387, mirrors GitHub) — supersedes file-header "disabled" note; (d) copy PocketHands-branded, no self-hosted/OpenHands; (e) auth redirect lands completed-onboarding signed-in user on Home (app.dart:90-116). DEPLOY-GATED: GitLab button live-appearance = FAIL-deploy-gated (iter-024 probe → gitlab_enabled:false / no available_providers → renders github-only); recorded as §0.5 deploy-gated → Part C, NOT a net-new bug. BLOCKED: HALT-1 GitHub sign-in + post-login Home landing + on-device screenshots (unattended + no Marionette). Summary bumped: 5 TV pass-Flutter-side / 1 deploy-gated / 1 blocked. No new issues.
+
 ### iter-028 @ 2026-05-30 11:22
 - Task picked: TV-4 — Agent Config Sync copy + non-error empty state
 - Result: success
