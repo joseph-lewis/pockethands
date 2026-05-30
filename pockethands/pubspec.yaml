@@ -203,10 +203,10 @@ flutter_launcher_icons:
   ios: true
   remove_alpha_ios: true
   image_path: "assets/branding/icon.png"
-  # Android 8+ adaptive icons: a solid teal background tile + the centered
-  # "PH" mark in `icon_foreground.png` (already shrunk into the 66/108
-  # adaptive safe zone).
-  adaptive_icon_background: "#0F4C5C"
+  # Android 8+ adaptive icons: the deep indigo-navy GOCODE_BG background tile
+  # + the centered GoCode ">_" mark in `icon_foreground.png` (already shrunk
+  # into the 66/108 adaptive safe zone).
+  adaptive_icon_background: "#0B1020"
   adaptive_icon_foreground: "assets/branding/icon_foreground.png"
   min_sdk_android: 21
 
