@@ -117,12 +117,12 @@ class DefaultModelStep extends ConsumerWidget {
           const SizedBox(height: 8),
           if (who != null)
             Text(
-              "You're signed in as @$who. PocketHands is ready to use.",
+              "You're signed in as @$who. GoCode is ready to use.",
               style: text.bodyMedium,
             )
           else
             Text(
-              "You're signed in. PocketHands is ready to use.",
+              "You're signed in. GoCode is ready to use.",
               style: text.bodyMedium,
             ),
           const SizedBox(height: 24),
@@ -322,7 +322,7 @@ class _AddProviderCard extends StatelessWidget {
               Text(
                 'Connect Anthropic, OpenAI, Google Gemini, OpenRouter '
                 'or any OpenAI-compatible endpoint. Paste your API key '
-                'and PocketHands auto-detects the available models.',
+                'and GoCode auto-detects the available models.',
                 style: text.bodySmall,
               ),
               const SizedBox(height: 4),

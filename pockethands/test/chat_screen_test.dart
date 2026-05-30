@@ -144,7 +144,7 @@ ProviderScope _harness({
         );
       }),
     ],
-    child: const PocketHandsApp(),
+    child: const GoCodeApp(),
   );
 }
 

@@ -255,7 +255,7 @@ ProviderScope _shareIntakeHarness({
         );
       }),
     ],
-    child: const PocketHandsApp(),
+    child: const GoCodeApp(),
   );
 }
 
@@ -295,7 +295,7 @@ ProviderScope _chatDrainHarness({
         );
       }),
     ],
-    child: const PocketHandsApp(),
+    child: const GoCodeApp(),
   );
 }
 

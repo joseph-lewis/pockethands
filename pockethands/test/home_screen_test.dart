@@ -1,7 +1,7 @@
 // Tests for the post-onboarding HomeScreen (PRD §7.1).
 //
 // Covers:
-//   - The app bar renders the "PocketHands" title, server status pill,
+//   - The app bar renders the "GoCode" title, server status pill,
 //     and an avatar built from the active account's GitHub numeric id.
 //   - The body shows the "no chats yet" empty state.
 //   - The pill flips between Online / Offline based on the
@@ -90,7 +90,7 @@ ProviderScope _harness({
           .overrideWithValue(_StubGitHubOAuthService()),
       if (dio != null) authenticatedDioProvider.overrideWithValue(dio),
     ],
-    child: const PocketHandsApp(),
+    child: const GoCodeApp(),
   );
 }
 
@@ -118,7 +118,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // App bar title.
-      expect(find.text('PocketHands'), findsOneWidget);
+      expect(find.text('GoCode'), findsOneWidget);
       // The compact pill in the AppBar leading slot exposes "Online"
       // via its Tooltip + Semantics label (the visible widget is just
       // the colored dot — see ServerStatusPill(compact: true)).
@@ -204,14 +204,14 @@ void main() {
         // 1. No render exception (overflow asserts as a thrown error).
         expect(tester.takeException(), isNull);
 
-        // 2. The title "PocketHands" is fully visible — its rendered
+        // 2. The title "GoCode" is fully visible — its rendered
         //    text matches the source string exactly (no ellipsis, no
         //    truncation).
-        final titleFinder = find.text('PocketHands');
+        final titleFinder = find.text('GoCode');
         expect(titleFinder, findsOneWidget,
             reason: 'Title must render fully on ${width.toInt()}dp');
         final titleWidget = tester.widget<Text>(titleFinder);
-        expect(titleWidget.data, equals('PocketHands'),
+        expect(titleWidget.data, equals('GoCode'),
             reason: 'Title must not be replaced by an ellipsized variant');
 
         // 3. The AppBar has exactly the expected actions: Projects,
@@ -243,7 +243,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Wizard step 1 shows; HomeScreen does not.
-      expect(find.text('Welcome to PocketHands'), findsOneWidget);
+      expect(find.text('Welcome to GoCode'), findsOneWidget);
       expect(find.text('No chats yet'), findsNothing);
     });
   });

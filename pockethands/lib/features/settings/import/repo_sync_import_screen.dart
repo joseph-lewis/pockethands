@@ -217,7 +217,7 @@ class RepoSyncImportScreen extends ConsumerWidget {
           padding: const EdgeInsets.all(16),
           children: [
             Text(
-              'Pick one of your connected repos. PocketHands reads its '
+              'Pick one of your connected repos. GoCode reads its '
               '.cursor/, .claude/, .openhands/ and AGENTS.md and imports the '
               'portable rules, skills, and MCP servers into your account. '
               "Dedup by filename — never overwrites. Local-only tools can't "

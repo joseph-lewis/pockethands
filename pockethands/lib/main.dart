@@ -1,4 +1,4 @@
-// PocketHands — Flutter mobile client for self-hosted OpenHands.
+// GoCode — Flutter mobile client for self-hosted OpenHands.
 //
 // Entry point. Wraps the app in `ProviderScope` so Riverpod providers are
 // available everywhere, then renders the routed app shell from `app.dart`.
@@ -17,7 +17,7 @@
 // real solution here — fire them from a server-side `Stop` hook":
 // FCM is an enhancement, not a hard dependency.
 //
-// Tests do NOT call `main()` — they pump `PocketHandsApp` directly
+// Tests do NOT call `main()` — they pump `GoCodeApp` directly
 // with their own `ProviderScope` overrides, so the Firebase init
 // path is never hit in widget tests. The stub remains the default
 // for any code path that doesn't explicitly opt in to FCM.
@@ -68,7 +68,7 @@ Future<void> main() async {
   runApp(
     ProviderScope(
       overrides: firebaseOverrides,
-      child: const PocketHandsApp(),
+      child: const GoCodeApp(),
     ),
   );
 }
@@ -109,7 +109,7 @@ Future<List<Override>> _initializeFirebase() async {
 }
 
 /// Register attribution / license entries for software bundled with
-/// PocketHands that does NOT come from the pubspec.lock graph (which is
+/// GoCode that does NOT come from the pubspec.lock graph (which is
 /// auto-discovered by Flutter's LicenseRegistry).
 ///
 /// Today this is exactly one entry: the OpenHands MIT notice for the
@@ -128,13 +128,13 @@ void _registerThirdPartyLicenses() {
       // Keep this string EXACTLY in sync with docs/THIRD_PARTY_LICENSES.md
       // §1.2 — both are the same license text and the user-visible surface
       // depends on us not paraphrasing it.
-      'PocketHands embeds the OpenHands AI software-development agent\n'
+      'GoCode embeds the OpenHands AI software-development agent\n'
       '(formerly OpenDevin) as its server-side conversation runtime. The\n'
       'OpenHands project is maintained at https://github.com/OpenHands/OpenHands\n'
       'under the MIT License. Only MIT-licensed portions of OpenHands are\n'
-      'redistributed with PocketHands; none of the upstream `enterprise/`\n'
+      'redistributed with GoCode; none of the upstream `enterprise/`\n'
       'directory (PolyForm Free Trial 1.0.0) is included. See\n'
-      'docs/THIRD_PARTY_LICENSES.md in the PocketHands repository for the\n'
+      'docs/THIRD_PARTY_LICENSES.md in the GoCode repository for the\n'
       'full attribution and audit details.\n'
       '\n'
       'The MIT License (MIT)\n'

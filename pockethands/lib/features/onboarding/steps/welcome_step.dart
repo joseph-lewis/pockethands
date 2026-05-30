@@ -26,13 +26,13 @@ class WelcomeStep extends ConsumerWidget {
           ),
           const SizedBox(height: 24),
           Text(
-            'Welcome to PocketHands',
+            'Welcome to GoCode',
             style: text.headlineMedium,
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 16),
           Text(
-            'A native mobile client for PocketHands. '
+            'A native mobile client for GoCode. '
             'Pick a project, pick a model, talk to an agent that is actually '
             'editing real cloned repos in isolated sandboxes — and walk away '
             'with your screen locked while it works.',

@@ -6,7 +6,7 @@
 // Flow:
 //   1. Another app (Photos, screenshot toast, browser, etc.) calls
 //      the OS share sheet with an `image/*` MIME. The OS routes the
-//      intent to PocketHands (Android manifest intent-filter / iOS
+//      intent to GoCode (Android manifest intent-filter / iOS
 //      Share Extension — see `share_intake_service.dart` for the
 //      platform-side wiring story).
 //   2. [ShareIntakeService] surfaces the image bytes to Dart, the
@@ -157,7 +157,7 @@ class _ShareIntakeScreenState extends ConsumerState<ShareIntakeScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Share to PocketHands'),
+        title: const Text('Share to GoCode'),
         leading: IconButton(
           key: const ValueKey('share-intake-cancel'),
           tooltip: 'Discard share',
@@ -174,7 +174,7 @@ class _ShareIntakeScreenState extends ConsumerState<ShareIntakeScreen> {
               child: Center(
                 key: const ValueKey('share-intake-empty'),
                 child: Text(
-                  'No image to share. The share-sheet handed PocketHands an '
+                  'No image to share. The share-sheet handed GoCode an '
                   'empty payload — discard and try again from the source app.',
                   style: text.bodyMedium
                       ?.copyWith(color: scheme.onSurfaceVariant),

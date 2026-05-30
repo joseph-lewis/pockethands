@@ -26,7 +26,7 @@ class KnowledgeHealthStrings {
 
   /// Fallback primary line when the server omitted `summary` (defensive).
   static const String obsidianLocalOnlyFallback =
-      'Your private knowledge vault. The PocketHands agent can search it '
+      'Your private knowledge vault. The GoCode agent can search it '
       'and add notes any time.';
 
   // ── MemPalace "how to fix" tooltip (PRD §1.5, T-7) ───────────────────
@@ -45,7 +45,7 @@ class KnowledgeHealthStrings {
   static const String obsidianInfoTitle = 'About the Obsidian check';
   static const String obsidianInfoParagraph1 =
       'Your private knowledge vault is isolated to your account — only you '
-      'and the PocketHands agent can read or add to it. This card is '
+      'and the GoCode agent can read or add to it. This card is '
       'informational, not a health alarm.';
   static const String obsidianInfoParagraph2 =
       'It stays private to you, so there is nothing shared for anyone else '
@@ -55,7 +55,7 @@ class KnowledgeHealthStrings {
   static const String mempalaceInfoTitle = 'About the MemPalace check';
   static const String mempalaceInfoParagraph1 =
       'MemPalace is the semantic memory of your past sessions and code, '
-      'private to your account. The PocketHands agent recalls it '
+      'private to your account. The GoCode agent recalls it '
       'automatically and reports how many drawers it holds and how recently '
       'it was updated.';
   static const String mempalaceInfoParagraph2 =

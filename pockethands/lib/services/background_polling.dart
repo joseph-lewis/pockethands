@@ -57,7 +57,7 @@
 //
 //   * A `WidgetsBindingObserver` adapter (`BackgroundLifecycleNotifier`)
 //     so the controller can be hooked up to the real app shell with
-//     a single `ref.read(...).attach()` call in `PocketHandsApp`.
+//     a single `ref.read(...).attach()` call in `GoCodeApp`.
 //
 // What this file deliberately does NOT do
 // =======================================

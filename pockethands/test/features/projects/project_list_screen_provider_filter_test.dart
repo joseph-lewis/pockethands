@@ -28,7 +28,7 @@
 //     (the StateProvider is module-scoped).
 //
 // We render `ProjectListScreen` inside a bare `MaterialApp(home: …)`
-// (NOT the full `PocketHandsApp` + go_router) so the screen mounts
+// (NOT the full `GoCodeApp` + go_router) so the screen mounts
 // without the auth-redirect dance. Row taps inside the screen call
 // `context.goNamed(ProjectDetailScreen.routeName)`, which would throw
 // without a router — but this test never taps a row, only chips, so

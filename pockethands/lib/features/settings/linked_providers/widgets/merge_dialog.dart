@@ -2,7 +2,7 @@
 // Providers (PRD §0 Scenario C, §4, AC-F5, T-LE-F5).
 //
 // When the user links a second provider whose account already has its
-// own PocketHands data (an "orphan" account), the link callback 302s
+// own GoCode data (an "orphan" account), the link callback 302s
 // back with `?link=conflict&conflict_id=<id>`. T-LE-F6 parses that
 // redirect and shows this dialog. The three choices each map to the
 // `/merge` API (PRD §1.2) via [LinkedProvidersController.merge]:
@@ -140,9 +140,9 @@ class _MergeDialogState extends ConsumerState<MergeDialog> {
 
   static String _bodyText(String provider, int? chats) {
     final chatPhrase = (chats != null && chats > 0)
-        ? ' It already has its own PocketHands account with '
+        ? ' It already has its own GoCode account with '
             '${chats == 1 ? '1 chat' : '$chats chats'}.'
-        : ' It already has its own PocketHands account.';
+        : ' It already has its own GoCode account.';
     return 'This $provider account is not yet linked to the account '
         "you're signed in as.$chatPhrase\n\n"
         'Keep current account — link $provider but set its old account '

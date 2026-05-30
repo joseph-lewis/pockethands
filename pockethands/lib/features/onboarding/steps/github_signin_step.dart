@@ -185,7 +185,7 @@ class _SignInHint extends StatelessWidget {
               style: base,
               children: [
                 const TextSpan(
-                  text: 'Already a PocketHands user? Sign in with ',
+                  text: 'Already a GoCode user? Sign in with ',
                 ),
                 TextSpan(
                   text: 'the provider you used the first time',

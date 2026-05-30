@@ -70,7 +70,7 @@ class UserSettings {
   /// load as null.
   final String? defaultSentinelReviewProfile;
 
-  /// T-8 (Issue #9b) — whether the PocketHands agent may use this user's
+  /// T-8 (Issue #9b) — whether the GoCode agent may use this user's
   /// private memory (the obsidian + mempalace MCPs + a managed, non-editable
   /// system-prompt rule). Server-side per-user (`agent_settings.memory_enabled`)
   /// so it survives uninstall/reinstall. DEFAULT **true**: a missing/null key

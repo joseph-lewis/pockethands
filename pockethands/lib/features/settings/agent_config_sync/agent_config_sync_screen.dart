@@ -547,7 +547,7 @@ class _HeaderBlurb extends StatelessWidget {
     return Text(
       'Imports portable rules/skills/MCP from the cloned repo\'s '
       '.cursor/, .claude/, and .openhands/microagents/ into your '
-      'PocketHands workspace. Dedup by filename — never '
+      'GoCode workspace. Dedup by filename — never '
       'overwrites.',
       style: theme.textTheme.bodyMedium
           ?.copyWith(color: theme.colorScheme.onSurfaceVariant),

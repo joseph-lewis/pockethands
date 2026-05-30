@@ -24,7 +24,7 @@ import 'mcp_classify.dart';
 /// The §4.2 standard copy shown verbatim in the block dialog. Kept as a public
 /// const so a widget test can assert on it without hard-coding the prose twice.
 const String kMcpNonPortableBlockCopy =
-    'This looks like a tool that runs on your own machine. PocketHands runs '
+    'This looks like a tool that runs on your own machine. GoCode runs '
     "each user's tools in an isolated container on the server, so local tools "
     "can't be added directly. If there's a server-side version (e.g. Playwright "
     'and Marionette are available under Recommended MCPs), enable it there. '

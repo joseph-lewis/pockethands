@@ -144,7 +144,7 @@ ProviderScope _harness({
           .overrideWithValue(const Duration(days: 1)),
       if (now != null) projectDetailNowProvider.overrideWithValue(() => now),
     ],
-    child: const PocketHandsApp(),
+    child: const GoCodeApp(),
   );
 }
 

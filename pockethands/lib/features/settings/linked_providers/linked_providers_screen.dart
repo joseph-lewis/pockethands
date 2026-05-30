@@ -347,7 +347,7 @@ class _ProviderRow extends ConsumerWidget {
           ),
         );
       case LinkResultConflict(:final conflictId, :final orphanChats):
-        // The GitLab id already owns its own PocketHands account (PRD §0
+        // The GitLab id already owns its own GoCode account (PRD §0
         // Scenario C). No alias row was written server-side; the merge
         // dialog (AC-F5) offers Keep current / Migrate / Cancel and drives
         // `/merge`, refreshing the list on success — so nothing extra is

@@ -9,7 +9,7 @@
 //
 // Harness shape mirrors `mcp_global_screen_test.dart`: a fake Dio adapter
 // scripts `GET /api/v1/admin/mcp-catalog`, the screen is mounted inside
-// `PocketHandsApp` with a one-route GoRouter override, and we drive the
+// `GoCodeApp` with a one-route GoRouter override, and we drive the
 // real `McpCatalogController.refresh()` path so the parser + tile run exactly
 // as they do in production.
 
@@ -136,7 +136,7 @@ ProviderScope _harness({
         );
       }),
     ],
-    child: const PocketHandsApp(),
+    child: const GoCodeApp(),
   );
 }
 

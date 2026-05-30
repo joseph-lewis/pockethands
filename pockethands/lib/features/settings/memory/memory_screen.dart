@@ -12,7 +12,7 @@
 // those MCPs; turning it back on restores both. The app therefore exposes a
 // single switch here rather than two separate obsidian/mempalace MCP toggles.
 //
-// Copy is intentionally PocketHands-as-a-service framing (no "OpenHands" /
+// Copy is intentionally GoCode-as-a-service framing (no "OpenHands" /
 // "self-hosted" / billing wording — §0.2 branding rule).
 
 import 'package:flutter/material.dart';
@@ -165,7 +165,7 @@ class MemoryScreen extends ConsumerWidget {
                   secondary: const Icon(Icons.psychology_outlined),
                   title: const Text('Memory'),
                   subtitle: const Text(
-                    'Let the PocketHands agent use your private memory '
+                    'Let the GoCode agent use your private memory '
                     '(recommended). The agent will recall past work and save '
                     'important notes automatically.',
                   ),

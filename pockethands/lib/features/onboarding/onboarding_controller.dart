@@ -311,7 +311,7 @@ class OnboardingController extends Notifier<OnboardingState> {
           signInStatus: SignInStatus.notAllowed,
           signInGithubLogin: outcome.githubLogin,
           signInMessage:
-              "This PocketHands workspace hasn't been opened to $who yet. "
+              "This GoCode workspace hasn't been opened to $who yet. "
               'Ask the workspace owner to grant you access.',
         );
       case GitHubOAuthOutcomeKind.serverError:

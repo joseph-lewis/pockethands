@@ -210,7 +210,7 @@ class AgentConfigSyncService {
   }
 
   /// FastAPI's `HTTPException(status_code, detail)` serialises as
-  /// `{"detail": <string-or-list-or-dict>}`. Most PocketHands handlers
+  /// `{"detail": <string-or-list-or-dict>}`. Most GoCode handlers
   /// pass a plain string so we surface that verbatim; if the server
   /// ever escalates to the dict shape (e.g. Pydantic 422 validation
   /// errors with `[{loc:..., msg:...}]`), we render a best-effort

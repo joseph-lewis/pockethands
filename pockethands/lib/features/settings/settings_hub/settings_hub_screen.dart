@@ -1,4 +1,4 @@
-// Settings hub — the grouped destination index for PocketHands settings.
+// Settings hub — the grouped destination index for GoCode settings.
 //
 // Built by POCKETHANDS_NAV_OVERHAUL.md Phase 3 (T-NV-H1), replacing the
 // Phase 0 flat placeholder. The Home AppBar's gear icon pushes here so the
@@ -512,7 +512,7 @@ class _AboutDocsRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListTile(
       leading: const Icon(Icons.menu_book_outlined),
-      title: const Text('PocketHands Docs'),
+      title: const Text('GoCode Docs'),
       subtitle: const Text(_kOpenHandsDocsUrl),
       trailing: const Icon(Icons.open_in_new),
       onTap: () async {
@@ -533,7 +533,7 @@ class _AboutDocsRow extends StatelessWidget {
 /// About → Open-source Licenses. Opens Flutter's built-in [LicensePage],
 /// which walks the [LicenseRegistry] and renders one section per
 /// registered package. Flutter auto-discovers every Dart package in
-/// `pubspec.lock`; PocketHands additionally registers the OpenHands MIT
+/// `pubspec.lock`; GoCode additionally registers the OpenHands MIT
 /// notice at startup in `main()` (server-side code shipped under
 /// `.pockethands-patches/v0/` is not a pubspec dependency, so it would
 /// otherwise be missing).
@@ -556,11 +556,11 @@ class _AboutLicensesRow extends StatelessWidget {
       onTap: () {
         showLicensePage(
           context: context,
-          applicationName: 'PocketHands',
+          applicationName: 'GoCode',
           applicationVersion: '$_kAppVersionName (build $_kAppBuildNumber)',
           applicationLegalese:
               '© ${DateTime.now().year} JelTech Solutions. '
-              'PocketHands is built on top of OpenHands (MIT). '
+              'GoCode is built on top of OpenHands (MIT). '
               'See "OpenHands (server runtime, MIT)" below for the '
               'attribution notice and license text.',
         );

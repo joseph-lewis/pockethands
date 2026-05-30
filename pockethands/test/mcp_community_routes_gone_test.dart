@@ -62,7 +62,7 @@ void main() {
     addTearDown(container.dispose);
   });
 
-  // Pump a bare ProviderScope (NOT PocketHandsApp) so the test binding
+  // Pump a bare ProviderScope (NOT GoCodeApp) so the test binding
   // exists without running the app's `initState` side-effects (lifecycle
   // observer / refresh timer). Reading `goRouterProvider` only builds the
   // GoRouter + its route config and the redirect listenable's two

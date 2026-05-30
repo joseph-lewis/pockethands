@@ -1,7 +1,7 @@
 // HomeScreen — the post-onboarding landing surface (PRD §7.1).
 //
 // What this iteration ships:
-//   - App bar: "PocketHands" title, server status pill (a leading dot
+//   - App bar: "GoCode" title, server status pill (a leading dot
 //     that's green when the configured server replied 2xx/401/403 to
 //     the last reachability probe, red when unreachable, amber while
 //     probing), and a trailing avatar built from the active account's
@@ -139,7 +139,7 @@ class HomeScreen extends ConsumerWidget {
         //
         // New layout:
         //   leading: compact status pill (just the colored dot, ~24dp)
-        //   title: "PocketHands" — never ellipsized
+        //   title: "GoCode" — never ellipsized
         //   actions: [Projects, Settings, Avatar]  (max 4 incl. account)
         //
         // The four removed icons (LLM Profiles, Agent Config Sync,
@@ -152,7 +152,7 @@ class HomeScreen extends ConsumerWidget {
           child: Center(child: ServerStatusPill(compact: true)),
         ),
         leadingWidth: 48,
-        title: const Text('PocketHands'),
+        title: const Text('GoCode'),
         actions: [
           IconButton(
             tooltip: 'Projects',

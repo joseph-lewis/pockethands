@@ -114,7 +114,7 @@ final onboardingCompletionStoreProvider =
 ///
 /// Initial value is `false` — the safe default. On cold start with
 /// `shared_preferences` available, [bootstrapOnboardingCompletion]
-/// (mounted in `PocketHandsApp.initState`) reads the persisted value
+/// (mounted in `GoCodeApp.initState`) reads the persisted value
 /// and flips this provider on the next tick if it was already `true`
 /// from a prior session.
 final onboardingCompletedProvider = StateProvider<bool>((ref) => false);

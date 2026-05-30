@@ -1,6 +1,6 @@
 // Sync-status chip for the "Default Sentinel Review Model" tile
 // (SENTINEL_MULTI_TENANT PRD §7.2). Renders the outcome of the
-// PocketHands → Sentinel profile sync as a small 🟢 / 🟠 / 🔴 chip
+// GoCode → Sentinel profile sync as a small 🟢 / 🟠 / 🔴 chip
 // directly below the tile, with tap-to-retry on failure.
 //
 // The chip is self-contained: it owns its own [SentinelSyncStatus]

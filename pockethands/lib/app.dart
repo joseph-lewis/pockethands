@@ -453,14 +453,14 @@ class _AuthRouterListenable extends ChangeNotifier {
   }
 }
 
-class PocketHandsApp extends ConsumerStatefulWidget {
-  const PocketHandsApp({super.key});
+class GoCodeApp extends ConsumerStatefulWidget {
+  const GoCodeApp({super.key});
 
   @override
-  ConsumerState<PocketHandsApp> createState() => _PocketHandsAppState();
+  ConsumerState<GoCodeApp> createState() => _GoCodeAppState();
 }
 
-class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
+class _GoCodeAppState extends ConsumerState<GoCodeApp> {
   StreamSubscription<List<PickedAttachment>>? _shareIntakeSub;
   StreamSubscription<void>? _authExpiredSub;
 
@@ -472,7 +472,7 @@ class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
     // (paused/hidden/resumed). The notifier registers itself as a
     // `WidgetsBindingObserver` on `attach()`; the Provider's
     // `onDispose` calls `detach()` when the ProviderScope tears
-    // down. Tests that pump a fresh `PocketHandsApp` get a fresh
+    // down. Tests that pump a fresh `GoCodeApp` get a fresh
     // notifier; tests that override `appLifecycleStateProvider`
     // directly bypass this layer entirely.
     ref.read(backgroundLifecycleNotifierProvider).attach();
@@ -587,7 +587,7 @@ class _PocketHandsAppState extends ConsumerState<PocketHandsApp> {
     // the suppress-when-foregrounded contract.
     return PushNotificationListener(
       child: MaterialApp.router(
-      title: 'PocketHands',
+      title: 'GoCode',
       themeMode: themeMode,
       theme: ThemeData(
         useMaterial3: true,

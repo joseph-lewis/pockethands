@@ -70,7 +70,7 @@ Widget _harness({
         completionStore ?? InMemoryOnboardingCompletionStore(),
       ),
     ],
-    child: const PocketHandsApp(),
+    child: const GoCodeApp(),
   );
 }
 
@@ -85,7 +85,7 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
-      expect(find.text('Welcome to PocketHands'), findsOneWidget);
+      expect(find.text('Welcome to GoCode'), findsOneWidget);
       expect(find.text('Get Started'), findsOneWidget);
     });
 
@@ -94,7 +94,7 @@ void main() {
         '(Server-URL page is dormant since 2026-05-27)',
         (tester) async {
       // Regression guard for the 2026-05-27 single-tenant simplification:
-      // PocketHands now hosts the OpenHands server for everyone, so
+      // GoCode now hosts the OpenHands server for everyone, so
       // asking the user "Where's your OpenHands server?" was useless
       // friction. Welcome (step 0) → GitHub sign-in (step 1) directly;
       // no Test-connection page in between. The dormant Server-URL
@@ -118,7 +118,7 @@ void main() {
       );
       // … and the old Server-URL page is NOT.
       expect(
-        find.text("Where's your PocketHands server?"),
+        find.text("Where's your GoCode server?"),
         findsNothing,
         reason:
             'The Server-URL page is dormant — see onboarding_screen.dart '
@@ -215,7 +215,7 @@ void main() {
 
       // Persisted flag flipped + HomeScreen rendered.
       expect(completionStore.completedForTest, isTrue);
-      expect(find.text('PocketHands'), findsOneWidget);
+      expect(find.text('GoCode'), findsOneWidget);
       expect(find.text('No chats yet'), findsOneWidget);
     });
 
@@ -245,7 +245,7 @@ void main() {
 
       // HomeScreen, not the wizard.
       expect(find.text('No chats yet'), findsOneWidget);
-      expect(find.text('Welcome to PocketHands'), findsNothing);
+      expect(find.text('Welcome to GoCode'), findsNothing);
     });
 
     testWidgets(

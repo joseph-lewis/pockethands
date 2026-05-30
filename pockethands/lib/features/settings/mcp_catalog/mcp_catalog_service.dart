@@ -1,4 +1,4 @@
-// Thin client for the MCP catalog admin endpoints — PocketHands
+// Thin client for the MCP catalog admin endpoints — GoCode
 // Phase G, T-AP-G5.
 //
 // The server-side router (`.pockethands-patches/v0/openhands/server/

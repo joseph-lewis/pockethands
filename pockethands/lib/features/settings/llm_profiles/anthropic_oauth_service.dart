@@ -23,7 +23,7 @@
 //      account (pay-as-you-go billing — NOT a Pro/Max subscription).
 //   2. Go to Settings → OAuth Apps (path may shift; current as of 2026-05).
 //   3. Create an OAuth app:
-//        Name:         PocketHands
+//        Name:         GoCode
 //        Description:  Mobile client for self-hosted OpenHands
 //        Redirect URI: oh://anthropic-oauth/callback
 //        Scopes:       org:create_api_key
@@ -214,7 +214,7 @@ class AnthropicOAuthService {
     try {
       final res = await _dio.post<dynamic>(
         _mintKeyUrl,
-        data: {'name': 'PocketHands on ${deviceName ?? 'this device'}'},
+        data: {'name': 'GoCode on ${deviceName ?? 'this device'}'},
         options: Options(
           headers: {
             'Authorization': 'Bearer $token',

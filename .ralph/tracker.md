@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] `rg -i 'pockethands' pockethands/lib pockethands/test` returns **no user-visible string or symbol** still naming the old product. (Remaining hits, if any, are only in: comments the PRD marked low-priority, OR the `package:pockethands/` imports + `name: pockethands` which are intentionally kept.)
+- [x] `rg -i 'pockethands' pockethands/lib pockethands/test` returns **no user-visible string or symbol** still naming the old product. (Remaining hits, if any, are only in: comments the PRD marked low-priority, OR the `package:pockethands/` imports + `name: pockethands` which are intentionally kept.)
 - [ ] `rg 'PocketHandsApp' pockethands/` → **zero** results.
 - [ ] App-bar title, onboarding welcome, server-url step, settings about dialog, "GoCode Docs" tile, share-intake title all read **GoCode**.
 - [ ] Android `android:label="GoCode"`; iOS `CFBundleDisplayName` = `GoCode`.

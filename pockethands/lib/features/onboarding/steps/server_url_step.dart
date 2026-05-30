@@ -1,7 +1,7 @@
 // "Where's your OpenHands server?" — formerly step 1 of the 4-step
 // onboarding wizard (PRD §7.8). DORMANT as of 2026-05-27.
 //
-// PocketHands is now a single-tenant hosted product: every user logs
+// GoCode is now a single-tenant hosted product: every user logs
 // in with GitHub/GitLab against `kDefaultServerBaseUrl` and gets
 // their own per-user docker sandbox on our server. Asking them
 // "where's your OpenHands server?" was confusing and unnecessary.
@@ -77,12 +77,12 @@ class _ServerUrlStepState extends ConsumerState<ServerUrlStep> {
         children: [
           const SizedBox(height: 16),
           Text(
-            "Where's your PocketHands server?",
+            "Where's your GoCode server?",
             style: text.headlineSmall,
           ),
           const SizedBox(height: 8),
           Text(
-            'Enter your PocketHands server URL. '
+            'Enter your GoCode server URL. '
             "We'll ping it to make sure it's reachable.",
             style: text.bodyMedium,
           ),
@@ -215,7 +215,7 @@ class _HowDoIGetOneAccordion extends StatelessWidget {
         title: const Text('How do I get one?'),
         children: const [
           Text(
-            'PocketHands is hosted for you. Just sign in — there is no '
+            'GoCode is hosted for you. Just sign in — there is no '
             'server to set up. If you reached this screen, your workspace '
             'URL is already filled in for you.',
           ),

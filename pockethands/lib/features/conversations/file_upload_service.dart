@@ -154,7 +154,7 @@ class FileUploadService {
         return FileUploadNotSupported(
           _extractServerMessage(response.data) ??
               'This server does not expose the file-upload endpoint. '
-                  'Ask support to update PocketHands.',
+                  'Ask support to update GoCode.',
         );
       }
       if (code == 413) {

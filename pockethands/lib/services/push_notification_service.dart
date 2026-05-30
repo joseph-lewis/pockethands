@@ -170,7 +170,7 @@ class PushNotificationException implements Exception {
 }
 
 /// Public surface the app talks to. The [PushNotificationListener]
-/// mounted under [PocketHandsApp] is the only consumer of
+/// mounted under [GoCodeApp] is the only consumer of
 /// [incomingMessages]; the auth controller (future iter) calls
 /// [registerDeviceTokenWithServer] after each sign-in; the
 /// chat-events controller (future iter) calls
@@ -362,7 +362,7 @@ String? parseConversationIdFromDeepLink(String raw) {
 }
 
 /// App-root listener for incoming push payloads. Mounted under
-/// [PocketHandsApp] so it's alive for the whole session. On each
+/// [GoCodeApp] so it's alive for the whole session. On each
 /// emit:
 ///   1. If the payload's conversation matches
 ///      [foregroundedConversationIdProvider], suppress (PRD §9).

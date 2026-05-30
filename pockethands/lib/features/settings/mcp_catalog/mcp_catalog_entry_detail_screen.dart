@@ -1,4 +1,4 @@
-// MCP catalog — per-entry detail screen — PocketHands Phase G,
+// MCP catalog — per-entry detail screen — GoCode Phase G,
 // T-AP-G5 (third of three files).
 //
 // Pushed from `McpCatalogScreen` when the user taps a list row. Shows:

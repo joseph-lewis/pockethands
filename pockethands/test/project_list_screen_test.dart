@@ -149,7 +149,7 @@ ProviderScope _harness({
       // `tester.pump(kProjectSearchDebounce)`.
       projectSearchDebounceProvider.overrideWithValue(Duration.zero),
     ],
-    child: const PocketHandsApp(),
+    child: const GoCodeApp(),
   );
 }
 

@@ -1,4 +1,4 @@
-// Knowledge Store Health screen — PocketHands Phase G, T-AP-G8.
+// Knowledge Store Health screen — GoCode Phase G, T-AP-G8.
 //
 // Surfaces the G7 endpoint as a small tile in the Settings drawer so
 // the user notices at a glance if Obsidian or MemPalace go stale (Mac

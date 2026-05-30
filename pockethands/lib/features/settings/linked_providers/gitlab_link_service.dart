@@ -78,7 +78,7 @@ sealed class LinkResult {
   /// passed through unchanged so the UI can surface them.
   const factory LinkResult.failed(String reason) = LinkResultFailed;
 
-  /// The GitLab id being linked ALREADY owns its own PocketHands
+  /// The GitLab id being linked ALREADY owns its own GoCode
   /// account (an "orphan" from a prior independent sign-up — PRD §0
   /// Scenario C). The server wrote NOTHING and 302'd back with
   /// `?link=conflict&conflict_id=<provider:id>&orphan_chats=<n>`. The
@@ -313,7 +313,7 @@ class GitlabLinkService {
     }
     if (link == 'conflict') {
       // PRD §0 Scenario C / §1.2 row 6: the GitLab id already owns its
-      // own PocketHands account. `conflict_id` is the orphan's
+      // own GoCode account. `conflict_id` is the orphan's
       // `<provider>:<numeric-id>` identity (passed verbatim into the
       // merge body); `orphan_chats` is an optional chat count for the
       // dialog copy. Without a `conflict_id` we can't drive the merge,

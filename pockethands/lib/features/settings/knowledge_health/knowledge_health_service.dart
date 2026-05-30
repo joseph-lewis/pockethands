@@ -1,5 +1,5 @@
 // Thin Dio client for the knowledge-health admin endpoint —
-// PocketHands Phase G, T-AP-G8; extended for schema_version 2 by the
+// GoCode Phase G, T-AP-G8; extended for schema_version 2 by the
 // Knowledge Store Health Fix PRD (T-KH-F1, 2026-05-27).
 //
 // Server-side router (`.pockethands-patches/v0/openhands/server/

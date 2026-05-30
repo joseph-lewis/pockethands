@@ -1,4 +1,4 @@
-// MCP catalog screen — PocketHands Phase G, T-AP-G5.
+// MCP catalog screen — GoCode Phase G, T-AP-G5.
 //
 // Lists the global MCP catalog (managed by the server-side reconciler
 // from T-AP-G3) with a running/stopped dot per entry. A full-width
@@ -692,7 +692,7 @@ class _AdminSubtitle extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: Text(
-        'Operational view of MCPs running on your PocketHands server. '
+        'Operational view of MCPs running on your GoCode server. '
         'Visible to administrators only.',
         style: theme.textTheme.bodySmall
             ?.copyWith(color: theme.colorScheme.onSurfaceVariant),

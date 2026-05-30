@@ -1,4 +1,4 @@
-// 3-step onboarding wizard — PocketHands' first-run experience
+// 3-step onboarding wizard — GoCode's first-run experience
 // (PRD §7.8 + tracker line "4-step first-run onboarding wizard
 // replacing bare ServerConfigScreen (see §7.8)").
 //
@@ -9,7 +9,7 @@
 //
 // 2026-05-27 — the "Server URL + Test connection" page (formerly
 // step 1) was removed from the visible flow per product call: while
-// PocketHands is a single-tenant hosted product, every user just
+// GoCode is a single-tenant hosted product, every user just
 // needs to log in with their GitHub/GitLab account and gets a
 // per-user docker sandbox on our server (kDefaultServerBaseUrl). The
 // underlying [ServerUrlStep] widget and `serverConfigProvider`

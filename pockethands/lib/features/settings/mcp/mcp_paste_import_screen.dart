@@ -222,7 +222,7 @@ class _McpPasteImportScreenState extends ConsumerState<McpPasteImportScreen> {
             Text(
               'Paste your Cursor `~/.cursor/mcp.json`, the `mcpServers` block '
               'of your Claude `~/.claude.json`, or an OpenHands `*_servers` '
-              "config. We'll show which servers can run on PocketHands and "
+              "config. We'll show which servers can run on GoCode and "
               'import the portable ones into your account.',
               style: theme.textTheme.bodyMedium
                   ?.copyWith(color: scheme.onSurfaceVariant),

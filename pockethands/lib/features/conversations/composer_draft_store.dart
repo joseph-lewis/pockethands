@@ -1,6 +1,6 @@
 // Local, device-only persistence for unsent composer text ("drafts").
 //
-// Issue 4 (PocketHands UX overhaul): unsent text the user has typed into a
+// Issue 4 (GoCode UX overhaul): unsent text the user has typed into a
 // chat's composer — OR into the first-message box of a not-yet-created
 // "New chat" — must survive:
 //   - switching between chats,

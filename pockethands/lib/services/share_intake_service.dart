@@ -1,12 +1,12 @@
 // ShareIntakeService — abstraction over "another app shared an
-// image into PocketHands" (PRD §7.8 "share sheet target" + the
+// image into GoCode" (PRD §7.8 "share sheet target" + the
 // M7 tracker line "Share-sheet target for images (see §7.8)").
 //
 // What this service does:
 //   - Exposes a `Stream<List<PickedAttachment>> incomingImages` of
 //     image batches received from the OS share-sheet **while the
-//     app is running** (e.g. user is in PocketHands' chat list,
-//     switches to Photos, taps Share → PocketHands, returns).
+//     app is running** (e.g. user is in GoCode's chat list,
+//     switches to Photos, taps Share → GoCode, returns).
 //   - Exposes `initialImages()` — the image batch the app was
 //     **launched with** when the OS routed a cold-start share
 //     intent to us (Android `ACTION_SEND` with `image/*` + iOS
