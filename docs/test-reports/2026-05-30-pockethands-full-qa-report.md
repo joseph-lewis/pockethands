@@ -10,9 +10,9 @@
 
 ## Summary
 - Screens tested: 2 (onboarding Welcome + Sign-in)
-- TV checks: 15 (1 pass / 0 fail / 0 deploy-gated / 0 blocked) — _TV-1 ✅; TV-2…TV-15 pending_
+- TV checks: 15 (2 pass-on-reachable-surface / 0 fail / 0 deploy-gated / 0 blocked) — _TV-1 ✅; TV-2 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-3…TV-15 pending_
 - Issues found: 0 (🔴 0 crit / 🟡 0 warn / 🔵 0 info) — _pending sweep_
-- Screenshots: 4
+- Screenshots: 5
 
 ## Part A — 15-check verification results
 _(One subsection per TV-1…TV-15, appended as each check is driven live.)_
@@ -41,6 +41,27 @@ _(One subsection per TV-1…TV-15, appended as each check is driven live.)_
 
 **Verdict:** ✅ **PASS** for all live-reachable onboarding copy — no marketing/UX string says "self-hosted" or "OpenHands server". Post-login copy surfaces tracked under TV-4 / TV-7 / SB-6.
 
+### TV-2 — Test/sandbox chats in Active Runs + Delete action — ✅ PASS (auth-wall, live) / ⏸ DEFERRED (signed-in steps — needs human GitHub OAuth)
+
+**Driven live (iter-036):** re-attached Marionette to `ws://127.0.0.1:55636/AQAAqLLYNEU=/ws` (`adb devices` → `emulator-5554 device`; VM service HTTP 302 reachable) and read the ACTUAL rendered screen via `get_interactive_elements` + captured the screen via Marionette `take_screenshots` and an `adb exec-out screencap` PNG.
+
+**Isolation spot-check — Active Runs behind the auth wall (PRD TV-2 step 4) — ✅ PASS (live):**
+- The app is **signed out** and lands on `/onboarding` · Welcome. The live widget tree exposes exactly four elements: the wave logo `RichText`, the `"Welcome to PocketHands"` title, the body copy, and a single `FilledButton` ("Get Started"). There is **no** Settings / Active Runs / bottom-nav affordance — the only path forward is "Get Started" → the Sign-in step, which dead-ends at GitHub/GitLab OAuth (HALT-1).
+- Therefore `/active-runs` (and every signed-in Settings sub-screen) is **not reachable signed-out** — the auth wall holds. This is the read-only isolation portion of TV-2 that does NOT require sign-in, and it passes live.
+- Screenshot: `screenshots/2026-05-30-TV2-01-authwall-welcome.png` (1080×2400, adb full-device capture, DEBUG banner visible — same live URI Marionette is driving).
+
+**Signed-in steps (PRD TV-2 steps 1–3) — ⏸ DEFERRED — needs human GitHub OAuth (HALT-1):**
+This is an **unattended** Ralph iteration; per the standing E2E guardrail the real GitHub sign-in is the one human-only step and cannot be performed here. The following are deferred to Joseph (manual checklist written to `docs/test-reports/2026-05-30-pockethands-full-qa-joseph-e2e-script.md`):
+1. Settings → Active Runs lists chats (the old smoke-test convos "Ping Test Request" / "PONG Reply Test" / "Conversation eddfe" are Joseph's own deploy tests, confirmed not a leak in the fix run).
+2. A **Delete chat** affordance on each row; deleting one removes it and it stays gone after refresh.
+3. Opening a test convo and sending a message shows no raw API string (cross-ref TV-12).
+
+**Supporting source evidence (NOT the verdict — per the live-device HARD RULE):** the Delete-chat action is implemented in `pockethands/lib/features/active_runs/active_runs_screen.dart:302-341` (overflow menu → `Text('Delete chat')` → a `'Delete chat?'` confirm dialog) and is mirrored on project-detail per T-2 (`pockethands/lib/features/projects/project_detail_screen.dart:177`); the user-scoped delete plumbing is in `app_conversations_service.dart` (`AppConversationDeleteResult`). This grounds *why* the deferred steps are expected to pass, but the functional verdict awaits the human-cleared signed-in run.
+
+**Cross-user isolation (PRD TV-2 step 4, 2nd half):** ⏸ BLOCKED — needs 2nd allow-listed GitHub login (tracked under TV-15). The fix-run verdict was "Joseph's own convos, not a leak".
+
+**Verdict:** ✅ **PASS** (auth-wall isolation, live) + ⏸ **DEFERRED** (Delete-chat / test-convo / send-message — needs human GitHub OAuth at HALT-1) + ⏸ BLOCKED-2nd-account (cross-user). No regressions observed on the reachable surface.
+
 ## Part B — Full-app sweep findings
 ### 🔴 Critical issues
 _(none yet)_
@@ -57,6 +78,7 @@ _(Table appended at PART-C.)_
 | --- | --- | --- | --- |
 | `/onboarding` (welcome) | Onboarding · Welcome to PocketHands | ✅ | SETUP launch screen — live widget tree + screenshots captured (`screenshots/2026-05-30-SETUP-launch-welcome.png` iter-033, `…-iter034.png` iter-034 fresh re-attach). Marionette driving the live app confirmed on URI `…55636…/ws`. TV-1 re-verified copy (iter-035): `screenshots/2026-05-30-TV1-01-welcome.png`. |
 | `/onboarding` (sign-in) | Onboarding · Sign in | ✅ | TV-1 (iter-035) — live copy read via `get_interactive_elements`; PocketHands-branded, no "self-hosted"/"OpenHands". GitHub + GitLab buttons present. `screenshots/2026-05-30-TV1-02-signin.png`. |
+| `/active-runs` | Active Runs | ⏸ blocked-auth | TV-2 (iter-036) — auth-wall isolation verified LIVE: signed-out app exposes only Welcome → Get Started → Sign-in; `/active-runs` not reachable without GitHub OAuth (HALT-1). Delete-chat / test-convo / send-message steps DEFERRED to human OAuth (handover script). `screenshots/2026-05-30-TV2-01-authwall-welcome.png`. |
 
 ## Recommendations (prioritized)
 _(appended at FINAL.)_
