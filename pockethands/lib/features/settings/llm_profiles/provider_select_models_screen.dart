@@ -145,19 +145,40 @@ class _ProviderSelectModelsScreenState
     final key = widget.apiKey.trim();
 
     // Pre-flight: learn existing names so derived names don't collide
-    // (AC-6). Best-effort — on a list failure we still de-dup within the
-    // batch (the server upserts, so a stale collision merely overwrites).
+    // (AC-6) AND so we can SKIP re-creating a model the user already has
+    // (avoids the duplicate `claude-opus-…-2` variant a returning user
+    // reported when re-adding the same model). Best-effort — on a list
+    // failure we still de-dup within the batch (the server upserts, so a
+    // stale collision merely overwrites).
     final taken = <String>{};
+    // Existing model id (LiteLLM-style) for each profile, used to detect
+    // an exact-duplicate add (same model + same provider base URL).
+    final existingModels = <String>{};
     final listed = await service.list(baseUrl: serverBaseUrl);
     if (listed is ListProfilesOk) {
       taken.addAll(listed.profiles.map((p) => p.name));
+      for (final p in listed.profiles) {
+        final m = p.model;
+        if (m != null && m.trim().isNotEmpty) {
+          existingModels.add(_dedupeKey(m, p.baseUrl));
+        }
+      }
     }
 
     var created = 0;
+    var skipped = 0;
     String? failure;
     for (final id in ids) {
+      // Skip models the user already has a profile for (same model id +
+      // same provider base URL). Re-adding an identical model should be a
+      // no-op, not a new `-2` variant.
+      if (existingModels.contains(_dedupeKey(id, widget.baseUrl))) {
+        skipped++;
+        continue;
+      }
       final name = _uniqueName(_deriveName(id), taken);
       taken.add(name);
+      existingModels.add(_dedupeKey(id, widget.baseUrl));
       final r = await service.saveProfile(
         baseUrl: serverBaseUrl,
         name: name,
@@ -194,7 +215,27 @@ class _ProviderSelectModelsScreenState
       if (navigator.canPop()) navigator.pop(); // credentials
     }
     final label = created == 1 ? 'profile' : 'profiles';
-    messenger?.showSnackBar(SnackBar(content: Text('Created $created $label')));
+    final msg = skipped > 0
+        ? (created > 0
+            ? 'Created $created $label · $skipped already existed'
+            : skipped == 1
+                ? 'You already have that model'
+                : 'You already have those models')
+        : 'Created $created $label';
+    messenger?.showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  /// Normalised key for "same model + same provider endpoint" used to
+  /// detect an exact-duplicate add. Base URL is folded to lower-case and
+  /// trailing slashes trimmed so trivial formatting differences don't
+  /// defeat the check; a null/empty base URL collapses to ''.
+  static String _dedupeKey(String model, String? baseUrl) {
+    final m = model.trim();
+    final b = (baseUrl ?? '').trim().toLowerCase().replaceAll(
+          RegExp(r'/+$'),
+          '',
+        );
+    return '$m|$b';
   }
 
   @override

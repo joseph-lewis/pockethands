@@ -27,9 +27,19 @@ import 'package:pockethands/features/settings/llm_profiles/provider_select_model
 /// [existing] seeds the pre-flight `list` so collision tests can assert
 /// suffixing.
 class _FakeProfiles extends ProfilesService {
-  _FakeProfiles({this.existing = const <String>[]}) : super(dio: Dio());
+  _FakeProfiles({
+    this.existing = const <String>[],
+    this.existingProfiles = const <LlmProfile>[],
+  }) : super(dio: Dio());
 
+  /// Existing profile NAMES only (no model/base url) — used by the
+  /// name-collision suffix test.
   final List<String> existing;
+
+  /// Existing profiles WITH model + base url — used by the
+  /// exact-duplicate-skip test.
+  final List<LlmProfile> existingProfiles;
+
   final List<({String name, String? model})> saved =
       <({String name, String? model})>[];
 
@@ -39,7 +49,10 @@ class _FakeProfiles extends ProfilesService {
     CancelToken? cancelToken,
   }) async =>
       ListProfilesOk(
-        profiles: existing.map((n) => LlmProfile(name: n)).toList(),
+        profiles: [
+          ...existing.map((n) => LlmProfile(name: n)),
+          ...existingProfiles,
+        ],
       );
 
   @override
@@ -137,6 +150,47 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(fake.saved.map((s) => s.name), ['gpt-4o-2', 'gpt-4o-3']);
+    });
+
+    testWidgets(
+        'skips re-creating a model the user already has (same model + base url)',
+        (tester) async {
+      // The user already has a profile for openai/gpt-4o at this exact
+      // base URL. Re-selecting it must be a no-op (no `-2` duplicate),
+      // while a genuinely new model (o3) is still created.
+      final fake = _FakeProfiles(
+        existingProfiles: const [
+          LlmProfile(
+            name: 'gpt-4o',
+            model: 'openai/gpt-4o',
+            baseUrl: 'https://api.openai.com/v1',
+          ),
+        ],
+      );
+      await tester.pumpWidget(harness(
+        fake,
+        const [
+          DiscoveredModel(id: 'openai/gpt-4o'),
+          DiscoveredModel(id: 'o3'),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+          find.byKey(const ValueKey('select-models-tile-openai/gpt-4o')));
+      await tester.tap(find.byKey(const ValueKey('select-models-tile-o3')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('select-models-create')));
+      await tester.pumpAndSettle();
+
+      // Only the new model was saved; the duplicate was skipped.
+      expect(fake.saved.map((s) => s.model), ['o3']);
+      expect(
+        fake.saved.where((s) => s.model == 'openai/gpt-4o'),
+        isEmpty,
+        reason: 'an already-present model must not be re-created as a -2 '
+            'variant',
+      );
     });
 
     testWidgets('Select all is hidden for lists > 50 entries (§4.1)',

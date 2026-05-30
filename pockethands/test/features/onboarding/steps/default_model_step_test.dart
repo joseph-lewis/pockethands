@@ -1,27 +1,53 @@
 // Widget tests for DefaultModelStep (LLM Profiles overhaul, T-LP-13 /
-// PRD §6 Phase G).
+// PRD §6 Phase G) + the profile-aware onboarding fix.
 //
-// Covers what the tracker line requires of the "optional expansion":
-//   1. Render — the step shows the live "Add an LLM provider" card
-//      (with chevron) alongside the "Finish setup" primary CTA.
-//   2. Navigation intent — tapping the card invokes the entry point
-//      into the Add-LLM-provider flow. The default handler pushes a
-//      GoRoute, so the test injects `onAddProvider` to assert dispatch
-//      without standing up the full router (mirrors
-//      ProviderPickerScreen's `onProviderSelected` test seam).
-//   3. Thin-entry-point guarantee — the step never references
-//      auth_controller machinery; rendering it needs nothing more than
-//      a bare ProviderScope (the onboarding controller builds its own
-//      initial state).
+// Covers:
+//   1. New user (no profiles) → the "Add an LLM provider" card renders
+//      with chevron alongside the "Finish setup" primary CTA.
+//   2. Navigation intent — tapping the card invokes the entry point into
+//      the Add-LLM-provider flow (injected `onAddProvider` seam).
+//   3. Thin-entry-point guarantee — the step builds with nothing but a
+//      ProviderScope (+ a stubbed profiles service so it doesn't hit the
+//      network).
+//   4. RETURNING user (has profiles) → NO "Add an LLM provider" prompt;
+//      instead a confirmation card listing their existing models. This is
+//      the regression guard for the duplicate-profile bug: a returning
+//      user must not be nudged to re-add a model they already have.
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:pockethands/features/conversations/profiles_service.dart';
 import 'package:pockethands/features/onboarding/steps/default_model_step.dart';
 
-Widget _host({void Function(BuildContext context)? onAddProvider}) {
+/// Stub [ProfilesService] that returns a fixed list result without any
+/// network I/O. `dio` is unused but the base ctor requires one.
+class _StubProfilesService extends ProfilesService {
+  _StubProfilesService(this._result) : super(dio: Dio());
+  final ListProfilesResult _result;
+
+  @override
+  Future<ListProfilesResult> list({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async =>
+      _result;
+}
+
+Widget _host({
+  void Function(BuildContext context)? onAddProvider,
+  ListProfilesResult? profiles,
+}) {
   return ProviderScope(
+    overrides: [
+      profilesServiceProvider.overrideWithValue(
+        _StubProfilesService(
+          profiles ?? const ListProfilesOk(profiles: <LlmProfile>[]),
+        ),
+      ),
+    ],
     child: MaterialApp(
       home: Scaffold(
         body: DefaultModelStep(onAddProvider: onAddProvider),
@@ -31,7 +57,7 @@ Widget _host({void Function(BuildContext context)? onAddProvider}) {
 }
 
 void main() {
-  group('DefaultModelStep', () {
+  group('DefaultModelStep — new user (no profiles)', () {
     testWidgets('renders the Add-LLM-provider card and Finish setup CTA',
         (tester) async {
       await tester.pumpWidget(_host());
@@ -58,13 +84,59 @@ void main() {
     });
 
     testWidgets('renders without any router or auth overrides', (tester) async {
-      // The thin entry point must not depend on auth_controller wiring —
-      // a bare ProviderScope is enough to build it.
       await tester.pumpWidget(_host());
       await tester.pumpAndSettle();
 
       expect(find.byType(DefaultModelStep), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('DefaultModelStep — returning user (has profiles)', () {
+    testWidgets(
+        'shows the existing-profiles confirmation, NOT the add-provider prompt',
+        (tester) async {
+      await tester.pumpWidget(
+        _host(
+          profiles: const ListProfilesOk(
+            profiles: [
+              LlmProfile(name: 'claude-opus-4-8', model: 'anthropic/claude'),
+              LlmProfile(name: 'gpt-4o', model: 'openai/gpt-4o'),
+            ],
+            activeProfile: 'claude-opus-4-8',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // The duplicate-causing prompt must NOT be shown to a returning user.
+      expect(find.byKey(const ValueKey('add-llm-provider-card')), findsNothing);
+      expect(find.text('Add an LLM provider'), findsNothing);
+
+      // Instead, a confirmation card listing their models.
+      expect(
+          find.byKey(const ValueKey('existing-profiles-card')), findsOneWidget);
+      expect(find.text('Your 2 models are already set up'), findsOneWidget);
+      expect(find.widgetWithText(Chip, 'claude-opus-4-8'), findsOneWidget);
+      expect(find.widgetWithText(Chip, 'gpt-4o'), findsOneWidget);
+      // Finish CTA still present.
+      expect(find.widgetWithText(FilledButton, 'Finish setup'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('single profile uses the singular heading', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          profiles: const ListProfilesOk(
+            profiles: [LlmProfile(name: 'claude-opus-4-8')],
+            activeProfile: 'claude-opus-4-8',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Your model is already set up'), findsOneWidget);
+      expect(find.byKey(const ValueKey('add-llm-provider-card')), findsNothing);
     });
   });
 }

@@ -64,6 +64,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../settings/llm_profiles/provider_picker_screen.dart';
 import '../onboarding_controller.dart';
+import '../onboarding_profiles_provider.dart';
 
 class DefaultModelStep extends ConsumerWidget {
   const DefaultModelStep({super.key, this.onAddProvider});
@@ -92,6 +93,17 @@ class DefaultModelStep extends ConsumerWidget {
     final text = theme.textTheme;
     final who = state.signInGithubLogin;
 
+    // Profile-awareness: a returning user who already has LLM profiles
+    // configured server-side should NOT be prompted to add another (that
+    // led to accidental duplicate variants like `claude-opus-…-2`). We
+    // fetch their profiles and branch the card accordingly.
+    final profilesAsync = ref.watch(onboardingProfilesProvider);
+    final snapshot = profilesAsync.valueOrNull;
+    final hasProfiles = snapshot?.hasProfiles ?? false;
+    final stillChecking = profilesAsync.isLoading && snapshot == null;
+
+    final heading = hasProfiles ? "You're all set" : 'Almost done';
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
       child: Column(
@@ -99,7 +111,7 @@ class DefaultModelStep extends ConsumerWidget {
         children: [
           const SizedBox(height: 16),
           Text(
-            'Almost done — pick a default model',
+            heading,
             style: text.headlineSmall,
           ),
           const SizedBox(height: 8),
@@ -114,53 +126,17 @@ class DefaultModelStep extends ConsumerWidget {
               style: text.bodyMedium,
             ),
           const SizedBox(height: 24),
-          Card(
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              key: const ValueKey('add-llm-provider-card'),
-              onTap: () => _handleAddProvider(context),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.tune,
-                          color: theme.colorScheme.primary,
-                          size: 22,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Add an LLM provider',
-                            style: text.titleMedium,
-                          ),
-                        ),
-                        const Icon(Icons.chevron_right),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Connect Anthropic, OpenAI, Google Gemini, OpenRouter '
-                      'or any OpenAI-compatible endpoint. Paste your API key '
-                      'and PocketHands auto-detects the available models.',
-                      style: text.bodySmall,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Optional — you can do this now or any time later from '
-                      'the LLM Profiles tab. Tap to get started.',
-                      style: text.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+          // Three states:
+          //   - checking → a slim progress card (avoid flashing the wrong
+          //     prompt before we know whether they have models).
+          //   - has profiles → confirmation card, no setup nudge.
+          //   - no profiles → the original "Add an LLM provider" prompt.
+          if (stillChecking)
+            const _CheckingProfilesCard()
+          else if (hasProfiles)
+            _ExistingProfilesCard(snapshot: snapshot!)
+          else
+            _AddProviderCard(onTap: () => _handleAddProvider(context)),
           const Spacer(),
           FilledButton(
             // Tapping Finish setup persists the completion flag — the
@@ -183,6 +159,183 @@ class DefaultModelStep extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
         ],
+      ),
+    );
+  }
+}
+
+/// Slim placeholder shown while we fetch the user's existing profiles —
+/// avoids flashing the "Add a provider" prompt to a returning user for a
+/// frame before we know they already have models.
+class _CheckingProfilesCard extends StatelessWidget {
+  const _CheckingProfilesCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Card(
+      key: const ValueKey('checking-profiles-card'),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            const SizedBox(
+              height: 18,
+              width: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Checking your models…',
+                style: text.bodyMedium,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Shown to a RETURNING user who already has one or more LLM profiles —
+/// no nudge to add another (which previously created duplicates). Just a
+/// friendly confirmation; they can manage models later from the LLM
+/// Profiles tab. Tapping the card still lets them add another on purpose.
+class _ExistingProfilesCard extends StatelessWidget {
+  const _ExistingProfilesCard({required this.snapshot});
+
+  final OnboardingProfilesSnapshot snapshot;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final text = theme.textTheme;
+    final scheme = theme.colorScheme;
+    final count = snapshot.count;
+    final names = snapshot.profiles.map((p) => p.name).take(4).toList();
+    final extra = count - names.length;
+    final active = snapshot.activeProfile;
+
+    return Card(
+      key: const ValueKey('existing-profiles-card'),
+      color: scheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.check_circle, color: scheme.primary, size: 22),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    count == 1
+                        ? 'Your model is already set up'
+                        : 'Your $count models are already set up',
+                    style: text.titleMedium
+                        ?.copyWith(color: scheme.onSecondaryContainer),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              active != null
+                  ? 'Active model: $active. You can switch or add more '
+                      'anytime from the LLM Profiles tab.'
+                  : 'You can switch or add more anytime from the LLM '
+                      'Profiles tab.',
+              style: text.bodySmall
+                  ?.copyWith(color: scheme.onSecondaryContainer),
+            ),
+            if (names.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final n in names)
+                    Chip(
+                      label: Text(n),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize:
+                          MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  if (extra > 0)
+                    Chip(
+                      label: Text('+$extra more'),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize:
+                          MaterialTapTargetSize.shrinkWrap,
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The original "Add an LLM provider" prompt — shown only to a genuinely
+/// new user with no profiles yet. Tapping pushes the provider picker.
+class _AddProviderCard extends StatelessWidget {
+  const _AddProviderCard({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final text = theme.textTheme;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const ValueKey('add-llm-provider-card'),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.tune,
+                    color: theme.colorScheme.primary,
+                    size: 22,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Add an LLM provider',
+                      style: text.titleMedium,
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Connect Anthropic, OpenAI, Google Gemini, OpenRouter '
+                'or any OpenAI-compatible endpoint. Paste your API key '
+                'and PocketHands auto-detects the available models.',
+                style: text.bodySmall,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Optional — you can do this now or any time later from '
+                'the LLM Profiles tab. Tap to get started.',
+                style: text.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
