@@ -321,6 +321,7 @@ void main() {
             'title': 'Refactor login',
             'status': 'running',
             'model': 'opus',
+            'selected_repository': 'octocat/Hello-World',
             'updated_at': '2024-01-02T09:30:00Z',
           },
           {
@@ -328,6 +329,7 @@ void main() {
             'title': 'Add password reset',
             'status': 'awaiting_user_input',
             'model': 'sonnet',
+            'selected_repository': 'octocat/Hello-World',
             'updated_at': '2024-01-01T10:00:00Z',
           },
         ],
@@ -345,9 +347,11 @@ void main() {
       // Both chats appear.
       expect(find.text('Refactor login'), findsOneWidget);
       expect(find.text('Add password reset'), findsOneWidget);
-      // Status labels render.
-      expect(find.text('Running'), findsOneWidget);
-      expect(find.text('Awaiting input'), findsOneWidget);
+      // Status labels render. The subtitle is a single ellipsised Text
+      // (status · model · time) after the overflow fix, so match on a
+      // substring rather than an exact standalone label.
+      expect(find.textContaining('Running'), findsOneWidget);
+      expect(find.textContaining('Awaiting input'), findsOneWidget);
 
       // Verify the service was called with the right filter.
       final searchRequests = adapter.requests
@@ -422,6 +426,7 @@ void main() {
             'id': 'conv-1',
             'title': 'Refactor login',
             'status': 'running',
+            'selected_repository': 'octocat/Hello-World',
           },
         ],
       );
@@ -449,7 +454,12 @@ void main() {
       final adapter = _FakeAdapter(
         statusCode: 200,
         body: <Map<String, Object?>>[
-          {'id': 'conv-1', 'title': 'Refactor login', 'status': 'running'},
+          {
+            'id': 'conv-1',
+            'title': 'Refactor login',
+            'status': 'running',
+            'selected_repository': 'octocat/Hello-World',
+          },
         ],
       );
       await tester.pumpWidget(_harness(
@@ -488,7 +498,12 @@ void main() {
       final adapter = _FakeAdapter(
         statusCode: 200,
         body: <Map<String, Object?>>[
-          {'id': 'conv-1', 'title': 'Refactor login', 'status': 'running'},
+          {
+            'id': 'conv-1',
+            'title': 'Refactor login',
+            'status': 'running',
+            'selected_repository': 'octocat/Hello-World',
+          },
         ],
       );
       await tester.pumpWidget(_harness(

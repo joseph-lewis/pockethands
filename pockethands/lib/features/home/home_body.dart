@@ -451,7 +451,11 @@ class _ProjectRow extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
       trailing: _ProviderBadge(provider: repo.gitProvider),
-      onTap: () => context.goNamed(
+      // `pushNamed` (NOT `goNamed`): pushing keeps the Home screen on the
+      // navigation stack so the device back button returns here instead of
+      // exiting the app. `goNamed` replaced the whole stack, which is what
+      // made Android back close PocketHands when switching projects.
+      onTap: () => context.pushNamed(
         ProjectDetailScreen.routeName,
         queryParameters: {
           'repo': repo.fullName,

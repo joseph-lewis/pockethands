@@ -499,11 +499,47 @@ async def github_callback(
             numeric_id,
         )
 
-    # TODO(pockethands §5.3 follow-up): persist `access_token` into the user's
-    # SecretsStore as a GitHub ProviderToken so OpenHands' built-in git ops
-    # (clone / push / open-pr) can act as the GitHub user. For v1 we let
-    # the user set this up via Settings → Integrations in the OpenHands UI
-    # after signing in.
+    # T-PH-GH1 (PocketHands §5.3): persist `access_token` into the user's
+    # per-user provider_tokens.json as the `github` ProviderToken so
+    # OpenHands' built-in git ops (repo list / clone / push / open-pr) can
+    # act as the GitHub user.
+    #
+    # Why this is required: get_provider_tokens() (below) reads ONLY from
+    # provider_token_store (provider_tokens.json). For a GitHub-PRIMARY user
+    # the OAuth callback used to leave that file without a `github` key (the
+    # access token lived only in the short-lived OAuth exchange), so
+    # GET /api/v1/git/repositories/search?provider=github 403'd
+    # ("No github token connected") and NO GitHub repos ever loaded for the
+    # user — only a linked GitLab account showed up. Mirrors exactly what the
+    # GitLab link callback already does for the `gitlab` key.
+    #
+    # Best-effort: a store write failure must NOT block sign-in. The JWT is a
+    # fully working login on its own; a missing github token only degrades the
+    # repo list (recoverable on the next sign-in / token refresh), so we log
+    # and continue rather than 500 the OAuth callback.
+    #
+    # Wire shape matches provider_token_store's documented `github` block
+    # ({"token", "user_id", "host"}) so upstream's GitHubService reads it
+    # via the standard ProviderToken contract.
+    try:
+        provider_token_store.set_provider_token(
+            f"github:{numeric_id}",
+            # Literal "github" (the provider_tokens.json key) rather than
+            # importing linked_providers.GITHUB_PROVIDER_KEY — avoids an
+            # import cycle and the on-disk key is contractually "github".
+            "github",
+            {
+                "token": access_token,
+                "user_id": str(numeric_id),
+                "host": "github.com",
+            },
+        )
+    except Exception as e:  # noqa: BLE001 — never block sign-in on a store error.
+        logger.warning(
+            "github provider-token persist failed for github:%s: %s",
+            numeric_id,
+            e,
+        )
 
     # T-LE-S9: resolve the canonical identity via the alias table BEFORE
     # minting (PRD §2.2 / §2.3 SIGN-IN PATH step 3). For the ~all existing

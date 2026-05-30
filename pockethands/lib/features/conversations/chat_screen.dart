@@ -59,6 +59,7 @@ import 'mic_button_controller.dart';
 import '../settings/rules/rules_project_screen.dart';
 import '../share_intake/share_intake_screen.dart';
 import 'at_autocomplete_controller.dart';
+import 'composer_draft_store.dart';
 import 'event.dart';
 import 'events_service.dart';
 import 'file_upload_service.dart';
@@ -1245,6 +1246,11 @@ class _ComposerState extends ConsumerState<Composer> {
   late final TextEditingController _textController;
   late final FocusNode _focusNode;
 
+  /// Stable per-conversation draft key. Unsent text is persisted under this
+  /// key (Issue 4) so it survives chat-switching / app-close.
+  String get _draftKey =>
+      composerDraftKeyForConversation(widget.conversationId);
+
   @override
   void initState() {
     super.initState();
@@ -1252,6 +1258,23 @@ class _ComposerState extends ConsumerState<Composer> {
       text: ref.read(composerControllerProvider(widget.conversationId)).text,
     );
     _focusNode = FocusNode();
+    // Issue 4 — restore any locally-persisted draft for this conversation.
+    // Only seed it when the in-memory composer is still empty (the controller
+    // is `autoDispose`, so re-entering a chat starts blank). Pushed to a
+    // post-frame callback so we never mutate provider state during build.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final store = ref.read(composerDraftStoreProvider);
+      final draft = await store.load(_draftKey);
+      if (!mounted || draft == null || draft.isEmpty) return;
+      final current =
+          ref.read(composerControllerProvider(widget.conversationId)).text;
+      if (current.isNotEmpty) return; // user already typed something fresh
+      _textController.text = draft;
+      ref
+          .read(composerControllerProvider(widget.conversationId).notifier)
+          .updateText(draft);
+    });
     // M7 tracker line: "Share-sheet target for images (see §7.8)".
     // Drain any images staged by the share-intake flow into the
     // composer's attachment slot, then clear the staging area so a
@@ -1301,6 +1324,8 @@ class _ComposerState extends ConsumerState<Composer> {
     if (!mounted) return;
     if (result != null && result.cleared) {
       _textController.clear();
+      // Draft is now committed to the conversation — drop the local copy.
+      unawaited(ref.read(composerDraftStoreProvider).clear(_draftKey));
       // Keep focus so dictation / fast follow-up works naturally.
       _focusNode.requestFocus();
     }
@@ -1346,6 +1371,7 @@ class _ComposerState extends ConsumerState<Composer> {
       ref
           .read(composerControllerProvider(widget.conversationId).notifier)
           .updateText('');
+      unawaited(ref.read(composerDraftStoreProvider).clear(_draftKey));
       _focusNode.requestFocus();
     }
     messenger?.showSnackBar(SnackBar(content: Text(message)));
@@ -1674,6 +1700,13 @@ class _ComposerState extends ConsumerState<Composer> {
                                   widget.conversationId)
                               .notifier)
                           .updateText(v);
+                      // Issue 4 — persist the unsent draft locally so it
+                      // survives chat-switching / app-close. The store
+                      // deletes the key when `v` is empty, so clearing the
+                      // field tidies up after itself.
+                      unawaited(
+                        ref.read(composerDraftStoreProvider).save(_draftKey, v),
+                      );
                       // PRD §7.8 "@ autocomplete" — drive trigger
                       // detection off every keystroke; the controller
                       // will (re-)evaluate visibility + query and

@@ -290,7 +290,12 @@ class _ProjectsList extends StatelessWidget {
             // alongside so the New-chat FAB downstream can pass the
             // right `git_provider` to StartConversationRequest
             // (T-GL-F9, PRD §3.6 / §4.6).
-            context.goNamed(
+            //
+            // `pushNamed` (NOT `goNamed`): pushing keeps this project list
+            // on the navigation stack so the device back button returns
+            // here. `goNamed` replaced the stack, which is why Android back
+            // closed the app when drilling into a project.
+            context.pushNamed(
               ProjectDetailScreen.routeName,
               queryParameters: {
                 'repo': repo.fullName,

@@ -120,12 +120,45 @@ class ProjectDetailScreen extends ConsumerWidget {
     return switch (result) {
       AppConversationsUnauthorized() => const _ChatsUnauthorized(),
       AppConversationsError(:final message) => _ChatsError(message: message),
-      AppConversationsOk(:final items) when items.isEmpty =>
-        const _ChatsEmpty(),
       AppConversationsOk(:final items) =>
-        _ChatsList(items: items, fullName: fullName),
+        _renderOk(filterChatsForProject(items, fullName)),
     };
   }
+
+  Widget _renderOk(List<AppConversation> items) {
+    if (items.isEmpty) return const _ChatsEmpty();
+    return _ChatsList(items: items, fullName: fullName);
+  }
+}
+
+/// Client-side scoping of a project's chat list to ONLY the conversations
+/// that actually belong to [fullName].
+///
+/// Why this exists: the app asks the server for
+/// `app-conversations/search?selected_repository__eq=<owner/repo>`, but the
+/// OpenHands `search_app_conversation_info` service does NOT implement a
+/// `selected_repository__eq` filter (it only honours `title__contains`,
+/// `sandbox_id__eq`, and the date filters). So the server silently ignores
+/// the param and returns ALL of the user's conversations — which is why the
+/// same chats appeared under every project. We keep sending the param (it's
+/// the right contract and becomes a server-side optimization once the
+/// backend learns to honour it) but defensively re-apply the filter here so
+/// the list is correct regardless of server behaviour.
+///
+/// Rows whose `selectedRepository` is null/blank are EXCLUDED — a chat with
+/// no repo association does not belong to any project surface (those are the
+/// repo-less Homer/Ralph test conversations the user saw leaking everywhere).
+@visibleForTesting
+List<AppConversation> filterChatsForProject(
+  List<AppConversation> items,
+  String fullName,
+) {
+  final target = fullName.trim();
+  if (target.isEmpty) return items;
+  return [
+    for (final c in items)
+      if ((c.selectedRepository?.trim() ?? '') == target) c,
+  ];
 }
 
 class _ChatsList extends ConsumerWidget {
@@ -266,35 +299,37 @@ class _ChatRowSubtitle extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final parts = <Widget>[];
-    parts.add(Text(
-      _statusLabel(conv.status),
-      style: text.bodySmall?.copyWith(
-        color: _statusColor(conv.status, scheme),
-        fontWeight: FontWeight.w600,
-      ),
-    ));
-    if (conv.model != null) {
-      parts.add(Text(
-        ' · ${conv.model}',
-        style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-      ));
-    }
+    // Build the status + model + time as a single ellipsised text so a long
+    // model name (e.g. `openai/cp/claude-opus-4-7`) can never push the row
+    // past the right edge and trip Flutter's RenderFlex overflow stripe
+    // (the red/yellow diagonal bars seen on the project chat rows). The
+    // queued badge, when present, sits AFTER the flexible text and keeps its
+    // intrinsic width.
+    final buf = StringBuffer(_statusLabel(conv.status));
+    if (conv.model != null) buf.write(' · ${conv.model}');
     if (conv.lastUpdatedAt != null) {
-      parts.add(Text(
-        ' · ${_relativeTime(conv.lastUpdatedAt!, now)}',
-        style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-      ));
-    }
-    if (conv.pendingMessageCount > 0) {
-      parts.add(Padding(
-        padding: const EdgeInsets.only(left: 6),
-        child: _QueuedBadge(count: conv.pendingMessageCount),
-      ));
+      buf.write(' · ${_relativeTime(conv.lastUpdatedAt!, now)}');
     }
     return Row(
       mainAxisSize: MainAxisSize.min,
-      children: parts,
+      children: [
+        Flexible(
+          child: Text(
+            buf.toString(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: text.bodySmall?.copyWith(
+              color: _statusColor(conv.status, scheme),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        if (conv.pendingMessageCount > 0)
+          Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: _QueuedBadge(count: conv.pendingMessageCount),
+          ),
+      ],
     );
   }
 }
