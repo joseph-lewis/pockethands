@@ -69,6 +69,29 @@ later from Settings → Linked Providers"). Evidence:
 
 ---
 
+## TV-4 — Agent Config Sync: copy + non-error empty state (DEFERRED — needs HALT-1)
+
+After HALT-1, open Settings → **Agent Config Sync** (`/settings/agent-config-sync`):
+
+- [ ] **Header blurb** says "PocketHands workspace" — NOT "OpenHands per-user
+      namespace". *(Source: the rendered blurb is `'… PocketHands workspace. Dedup by
+      filename …'` at `agent_config_sync_screen.dart:550`; the "OpenHands per-user
+      namespace" phrase exists only in the file doc-comment `:5-6`, not on screen.)*
+- [ ] Tap **"Sync now"** with no repo path (the freeform-sandbox common case). The
+      "nothing to sync" state renders as **neutral/info copy** (the secondary-container
+      `_InfoBanner`, `:453`/`:864-895`) — NOT a red error banner. A red `_ErrorBanner`
+      (`:455-457`) appears ONLY on a genuine 4xx/5xx sync failure (`lastError` set at
+      `:144-149`/`:197-200`).
+- [ ] No raw `repo_path /workspace/project does not exist` string appears in the
+      normal flow (that text now survives only inside a code comment, `:339`).
+
+**Already verified LIVE by the agent (no human needed):** `/settings/agent-config-sync`
+is behind the auth wall — unreachable signed-out (the signed-out app exposes only the
+Sign-in step: two OAuth provider buttons + Back; no Settings affordance). Evidence:
+`screenshots/2026-05-30-TV4-01-authwall-signin.png`.
+
+---
+
 ## HALT-2 — GitLab account link (TV-11, from Settings → Linked Providers)
 
 Performed later, after sign-in. Agent verifies the Linked Providers screen + drives

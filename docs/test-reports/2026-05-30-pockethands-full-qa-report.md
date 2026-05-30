@@ -10,9 +10,9 @@
 
 ## Summary
 - Screens tested: 2 (onboarding Welcome + Sign-in)
-- TV checks: 15 (3 pass-on-reachable-surface / 0 fail / 0 deploy-gated / 0 blocked) — _TV-1 ✅; TV-2 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-3 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-4…TV-15 pending_
+- TV checks: 15 (4 pass-on-reachable-surface / 0 fail / 0 deploy-gated / 0 blocked) — _TV-1 ✅; TV-2 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-3 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-4 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-5…TV-15 pending_
 - Issues found: 0 (🔴 0 crit / 🟡 0 warn / 🔵 0 info) — _pending sweep_
-- Screenshots: 6
+- Screenshots: 7
 
 ## Part A — 15-check verification results
 _(One subsection per TV-1…TV-15, appended as each check is driven live.)_
@@ -81,6 +81,24 @@ This is an **unattended** Ralph iteration; the real GitHub sign-in is the one hu
 
 **Verdict:** ✅ **PASS** (auth-wall: Linked Providers correctly gated behind OAuth, live) + ⏸ **DEFERRED** (live logo render + GitHub username resolution — needs human GitHub OAuth at HALT-1). No regressions observed on the reachable surface.
 
+### TV-4 — Agent Config Sync copy + non-error empty state — ✅ PASS (auth-wall, live) / ⏸ DEFERRED (signed-in screen — needs human GitHub OAuth)
+
+**Driven live (iter-038):** re-attached Marionette to `ws://127.0.0.1:55636/AQAAqLLYNEU=/ws` (`adb devices` → `emulator-5554 device`; VM service HTTP 302 reachable; app pid 8260 live) and read the ACTUAL rendered signed-out screen via `get_interactive_elements`, then captured an `adb exec-out screencap` PNG.
+
+**Agent Config Sync behind the auth wall (live) — ✅ PASS:**
+- Settings → **Agent Config Sync** (`/settings/agent-config-sync`) is a signed-in Settings sub-screen. Signed out, the live widget tree is the onboarding **Sign-in step** only: a "Sign in" heading, the provider hint copy, exactly two provider `FilledButton`s (GitHub, GitLab — currently `enabled:false` in the loading frame), the `onboarding-signin-hint` `RichText`, and a Back `OutlinedButton`. There is **no Settings / Agent Config Sync affordance** anywhere in the signed-out tree — the only path forward is GitHub/GitLab OAuth (HALT-1).
+- Therefore `/settings/agent-config-sync` is **not reachable signed-out** — the auth wall holds. This is the portion of TV-4 that does NOT require sign-in, and it passes live.
+- Screenshot: `screenshots/2026-05-30-TV4-01-authwall-signin.png` (1080×2400, adb full-device capture, DEBUG banner visible — same live URI Marionette is driving).
+
+**Signed-in steps (PRD TV-4 steps 1–2) — ⏸ DEFERRED — needs human GitHub OAuth (HALT-1):**
+This is an **unattended** Ralph iteration; the real GitHub sign-in is the one human-only step and cannot be performed here. The following are deferred to Joseph (manual checklist appended to `docs/test-reports/2026-05-30-pockethands-full-qa-joseph-e2e-script.md`):
+1. Settings → Agent Config Sync renders; read the **header blurb** — should say "PocketHands workspace", NOT "OpenHands per-user namespace".
+2. Tap **"Sync now"** with no repo path → the "nothing to sync" state renders as **neutral/info copy** (not a red error banner), and no raw `repo_path /workspace/project does not exist` string appears in the normal flow. A red banner appears ONLY on a genuine 4xx/5xx sync failure.
+
+**Supporting source evidence (NOT the verdict — per the live-device HARD RULE):** the rendered header blurb is `'… PocketHands workspace. Dedup by filename — never …'` (`pockethands/lib/features/settings/agent_config_sync/agent_config_sync_screen.dart:550`); the only "OpenHands per-user namespace" string is in the non-rendered file doc-comment (`:5-6`). The neutral empty-state path uses the dedicated `_InfoBanner` (`:453`, `:864-895`), driven by `localInfo` — explicitly documented as "NOT the red error banner" (`:74-75`, `:155-157`). The red `_ErrorBanner` (`:455-457`, `:897-…`) is wired to `lastError`, which is set only on genuine failures (`:144-149`, `:197-200`). The raw `repo_path /workspace/project does not exist` text survives only inside a code comment (`:339`), not in any rendered string. This grounds *why* the deferred steps are expected to pass; the functional verdict awaits the human-cleared signed-in run.
+
+**Verdict:** ✅ **PASS** (auth-wall: Agent Config Sync correctly gated behind OAuth, live) + ⏸ **DEFERRED** (header-copy read + "Sync now" empty-state render — needs human GitHub OAuth at HALT-1). No regressions observed on the reachable surface.
+
 ## Part B — Full-app sweep findings
 ### 🔴 Critical issues
 _(none yet)_
@@ -98,6 +116,7 @@ _(Table appended at PART-C.)_
 | `/onboarding` (welcome) | Onboarding · Welcome to PocketHands | ✅ | SETUP launch screen — live widget tree + screenshots captured (`screenshots/2026-05-30-SETUP-launch-welcome.png` iter-033, `…-iter034.png` iter-034 fresh re-attach). Marionette driving the live app confirmed on URI `…55636…/ws`. TV-1 re-verified copy (iter-035): `screenshots/2026-05-30-TV1-01-welcome.png`. |
 | `/onboarding` (sign-in) | Onboarding · Sign in | ✅ | TV-1 (iter-035) — live copy read via `get_interactive_elements`; PocketHands-branded, no "self-hosted"/"OpenHands". GitHub + GitLab buttons present. `screenshots/2026-05-30-TV1-02-signin.png`. |
 | `/active-runs` | Active Runs | ⏸ blocked-auth | TV-2 (iter-036) — auth-wall isolation verified LIVE: signed-out app exposes only Welcome → Get Started → Sign-in; `/active-runs` not reachable without GitHub OAuth (HALT-1). Delete-chat / test-convo / send-message steps DEFERRED to human OAuth (handover script). `screenshots/2026-05-30-TV2-01-authwall-welcome.png`. |
+| `/settings/agent-config-sync` | Agent Config Sync | ⏸ blocked-auth | TV-4 (iter-038) — auth-wall verified LIVE: signed-out tree is the Sign-in step only (two provider buttons + Back); `/settings/agent-config-sync` not reachable without GitHub OAuth (HALT-1). Header-copy read + "Sync now" empty-state render DEFERRED to human OAuth (handover script). `screenshots/2026-05-30-TV4-01-authwall-signin.png`. |
 
 ## Recommendations (prioritized)
 _(appended at FINAL.)_
