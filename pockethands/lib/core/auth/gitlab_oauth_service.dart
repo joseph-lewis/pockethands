@@ -102,7 +102,8 @@ class GitLabOAuthService {
     final base = serverBaseUrl.endsWith('/')
         ? serverBaseUrl.substring(0, serverBaseUrl.length - 1)
         : serverBaseUrl;
-    final encodedRedirect = Uri.encodeQueryComponent(kOAuthCallbackUrl);
+    final encodedRedirect =
+        Uri.encodeQueryComponent(kOAuthCallbackUrlAppClient);
     return '$base/auth/gitlab/login?redirect=$encodedRedirect';
   }
 }

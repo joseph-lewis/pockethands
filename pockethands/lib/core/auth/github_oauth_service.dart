@@ -28,7 +28,19 @@ import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 /// (intent-filter on `com.linusu.flutter_web_auth_2.CallbackActivity`).
 /// Matches PRD §3.6 and §7.8.
 const kOAuthCallbackScheme = 'oh';
+// The bare deeplink the app listens for. flutter_web_auth_2 matches on the
+// SCHEME (oh) only, so query params on the redirect are preserved.
 const kOAuthCallbackUrl = 'oh://auth/callback';
+
+// The redirect we send to /auth/<provider>/login. The client=app marker
+// tells the server this is the in-app flutter_web_auth_2 Custom Tab session,
+// so its OAuth-success callback 302s straight to oh://auth/callback (which
+// the Custom Tab reliably intercepts + auto-closes) instead of rendering the
+// 200 HTML interstitial (whose JS-driven oh:// navigation the Custom Tab does
+// NOT reliably catch, parking the user on the success page -- re-opened
+// deeplink bug, 2026-05-30). Plain browsers omit it and still get the
+// interstitial.
+const kOAuthCallbackUrlAppClient = 'oh://auth/callback?client=app';
 
 /// Outcome categories surfaced by step 3 of the onboarding wizard.
 enum GitHubOAuthOutcomeKind {
@@ -123,7 +135,8 @@ class GitHubOAuthService {
     final base = serverBaseUrl.endsWith('/')
         ? serverBaseUrl.substring(0, serverBaseUrl.length - 1)
         : serverBaseUrl;
-    final encodedRedirect = Uri.encodeQueryComponent(kOAuthCallbackUrl);
+    final encodedRedirect =
+        Uri.encodeQueryComponent(kOAuthCallbackUrlAppClient);
     return '$base/auth/github/login?redirect=$encodedRedirect';
   }
 
