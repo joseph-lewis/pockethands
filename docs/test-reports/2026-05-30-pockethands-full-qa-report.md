@@ -9,10 +9,10 @@
 > this run.
 
 ## Summary
-- Screens tested: 2 (onboarding Welcome + Sign-in)
-- TV checks: 15 (7 pass-on-reachable-surface / 0 fail / 0 deploy-gated / 0 blocked) — _TV-1 ✅; TV-2 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-3 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-4 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-5 ✅ pre-HALT-1 buttons+logos + ⏸ DEFERRED GitHub sign-in/Home; TV-6 ✅ auth-wall (Projects gated → Sign-in, not "session expired"; source confirms 403≠401 split) + ⏸ DEFERRED signed-in repo-list/induction; TV-7 ✅ auth-wall (Knowledge Store Health gated → Sign-in) + ⏸ DEFERRED live copy/info-dialogs/freshness-dot (source-flagged "Mac"/macTailscaleProbe enum must be checked not-user-visible); TV-7v…TV-15 pending_
-- Issues found: 0 (🔴 0 crit / 🟡 0 warn / 🔵 0 info) — _pending sweep_
-- Screenshots: 10
+- Screens tested: 6 (onboarding Welcome + Sign-in; Home; Projects; + signed-in Settings hub → Memory, System Prompt)
+- TV checks: 15 (8 pass-on-reachable-surface / 0 fail-genuine / 1 fail-deploy-gated [TV-8 forced-rule injection] / 0 blocked) — _TV-1 ✅; TV-2 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-3 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-4 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-5 ✅ pre-HALT-1 buttons+logos + ⏸ DEFERRED GitHub sign-in/Home; TV-6 ✅ auth-wall (Projects gated → Sign-in, not "session expired"; source confirms 403≠401 split) + ⏸ DEFERRED signed-in repo-list/induction; TV-7 ✅ auth-wall (Knowledge Store Health gated → Sign-in) + ⏸ DEFERRED live copy/info-dialogs/freshness-dot (source-flagged "Mac"/macTailscaleProbe enum must be checked not-user-visible); TV-7v ⏸ BLOCKED-needs-2nd-account (skipped per Ralph skip-forward; human-only allow-list+OAuth); **TV-8 ✅ Memory screen exists + defaults ON + toggle opt-out/in works LIVE signed-in (iter-046) — 🟡 no opt-out confirm dialog; ⏸ DEFERRED reinstall-persistence (human); FAIL-deploy-gated forced-rule injection (managed block not in System Prompt client screen)**; TV-9…TV-15 pending_
+- Issues found: 1 (🔴 0 crit / 🟡 1 warn / 🔵 0 info) — _sweep in progress_
+- Screenshots: 14
 
 ## Part A — 15-check verification results
 _(One subsection per TV-1…TV-15, appended as each check is driven live.)_
@@ -164,11 +164,35 @@ This is an **unattended** Ralph iteration; the real GitHub credential entry / Au
 
 **Verdict:** ✅ **PASS** (auth-wall: Knowledge Store Health correctly gated behind OAuth, the gate is the Sign-in screen, live) + ⏸ **DEFERRED** (live copy / ⓘ info-dialogs / staleness-tip wording / freshness-dot render — needs human GitHub OAuth at HALT-1; source flag above for the "Mac"/enum identifiers that MUST be checked aren't user-visible). No regressions observed on the reachable surface.
 
+### TV-8 — Forced memory rule + Memory toggle that survives reinstall — ✅ PASS (Memory screen + toggle, live signed-in) / 🟡 minor (no opt-out confirm dialog) / ⏸ DEFERRED (reinstall-persistence = human) / FAIL-deploy-gated (forced-rule injection)
+
+**Driven live (iter-046) via `adb -s emulator-5554` taps + `exec-out screencap` + `uiautomator dump`:** unlike iters 036–043 (signed-out wall) and consistent with SB-0/iter-045, the app this iter **holds a session and boots to Home** (PocketHands app bar, Settings gear, profile avatar, green status dot, "No chats yet / Browse projects" empty state). So this is the **first TV check exercised on the signed-in surface live** — Settings → Memory was reachable directly. The committed VM-service port (55636) is stale/dead and no `flutter run` host is alive (`pgrep -fl "flutter run"` empty), so per the iter-040 guardrail the app was driven by adb (taps located via `uiautomator dump` element bounds), not Marionette. App pid 13726 alive throughout; session left intact.
+
+**Navigation:** Home → Settings gear (888,135) → Settings hub renders all rows (Linked Providers, Log out, My MCP servers, LLM Profiles, System Prompt, Rules — Global, Agent Config Sync, Knowledge Store Health, **Memory**) → tapped the Memory row (bounds `[0,2184][1080,2337]`).
+
+**Memory screen exists + defaults ON (PRD TV-8 step 1) — ✅ PASS (live):**
+- `/settings/memory` renders: title "Memory", brain icon, heading "Memory", body **"Let the PocketHands agent use your private memory (recommended). The agent will recall past work and save important notes automatically."**
+- The toggle is a real `android.widget.Switch` reported `checkable="true" checked="true"` (verified via `uiautomator dump`) and rendered purple/knob-right → **defaults ON**. ✅
+- Footer copy: "Your private memory stays isolated to your account. You can turn it off any time — the agent then stops recalling and saving notes."
+- ✅ Copy is PocketHands-branded; **no** "Mac"/"launchd"/"Tailscale"/"Docker"/"OpenHands"/"self-hosted" leak (cross-ref TV-1/TV-7).
+- Screenshots: `screenshots/2026-05-30-memory-default-on-tv8-1.png` (1080×2400, adb full-device, DEBUG banner — live app pid 13726).
+
+**Toggle opt-out/opt-in works (PRD TV-8 step 2) — ✅ PASS (live), 🟡 one minor finding:**
+- Tapped the switch → state flips to **OFF** (grey/knob-left); footer copy updates to **"Memory is off. The agent will not recall past work or save notes. Turn it back on to restore your private memory."** `screenshots/2026-05-30-memory-toggled-off-tv8-2.png`.
+- Tapped again → state restored to **ON** (`uiautomator dump` re-read `checked="true"`; footer copy reverts to the isolated-vault line). Original signed-in state left intact. `screenshots/2026-05-30-memory-restored-on-tv8-3.png`.
+- 🟡 **Minor (Warning):** PRD step 2 anticipated an **opt-out confirmation dialog** ("Toggle Memory OFF → confirm a confirmation"). None appeared — the toggle flips immediately. Functionally the opt-out/in works and the copy clearly communicates the off-state, but the prescribed confirm prompt is absent. Recommendation: add a confirm dialog on opt-out (since it deprovisions obsidian/mempalace MCPs) so users don't disable memory accidentally. *(The MCP deprovision/reprovision side-effect of step 2 was NOT separately observed live — I restored the toggle immediately to avoid disturbing the live user's MCP set; the toggle state + copy are the primary evidence.)*
+
+**Persistence-across-reinstall (PRD TV-8 step 3) — ⏸ DEFERRED — human-only:** requires uninstall + reinstall + re-login as the same user. Re-login needs GitHub OAuth (HALT-1, human-only in this unattended run) AND a reinstall would destroy the live session that later iters re-attach to (SEED guardrail: persist the session across iters). Deferred to Joseph (handover checklist). The `memory_enabled` preference is server-side per-user; the toggle persisting it is confirmed in-session, but the reinstall-round-trip is human-gated.
+
+**Forced memory rule injection (PRD TV-8 step 4) — FAIL-deploy-gated (consistent with Part C):** navigated Settings → **System Prompt** (`/settings/system-prompt`) to check for a managed/non-editable memory block (cross-ref SB-6's System Prompt row). The screen shows only the **user-editable** global system prompt — "Prepended to every new conversation. Empty by default — leave blank to skip", currently **empty (0/10000, "Empty — leave blank to skip")** with a placeholder example. **No managed/non-editable memory block is surfaced in the client.** This matches PRD §0.5 / Part C: the managed-block injection is a **deploy-time conversation-lifecycle wiring point**, not surfaced in the app's System Prompt screen — so the forced-rule injection is deploy-gated, not user-verifiable here. The `memory_enabled` setting + toggle exist and work; the injection call-site is the open deploy follow-up. `screenshots/2026-05-30-system-prompt-no-managed-block-tv8-4.png`.
+
+**Verdict:** ✅ **PASS** — Memory screen exists at `/settings/memory`, **defaults ON**, opt-out/opt-in toggle works live (signed-in), copy clean + PocketHands-branded. 🟡 **Minor:** no opt-out confirmation dialog (PRD anticipated one). ⏸ **DEFERRED:** reinstall-persistence (human-only uninstall+reinstall+re-login). **FAIL-deploy-gated:** forced memory-rule injection (managed block not surfaced in the System Prompt client screen — deploy-time lifecycle wiring per Part C). No regressions; no crashes.
+
 ## Part B — Full-app sweep findings
 ### 🔴 Critical issues
 _(none yet)_
 ### 🟡 Warnings
-_(none yet)_
+- **No opt-out confirmation dialog on the Memory toggle (TV-8, iter-046).** Location: Settings → Memory (`/settings/memory`). Expected: per PRD TV-8 step 2, toggling Memory OFF should "confirm a confirmation" (an opt-out confirm prompt), since opting out deprovisions the obsidian/mempalace MCPs. Actual: the toggle flips immediately with no dialog (only the footer copy changes to "Memory is off…"). Screenshot: `screenshots/2026-05-30-memory-toggled-off-tv8-2.png`. Recommendation: add a confirm dialog on opt-out so users don't disable private memory (and its MCPs) accidentally.
 ### 🔵 Info
 _(none yet)_
 
@@ -186,6 +210,9 @@ _(Table appended at PART-C.)_
 | `/settings/knowledge-health` | Knowledge Store Health | ⏸ blocked-auth | TV-7 (iter-043) — auth-wall verified LIVE via `adb screencap` (app pid 8260 alive; topResumedActivity=MainActivity; `flutter run` host exited so no VM service). Signed-out → only the onboarding Sign-in step; `/settings/knowledge-health` not reachable without GitHub OAuth (HALT-1). Source confirms the auth-gate (`app.dart:90-98` redirect). ⚠️ Source flag: a `macTailscaleProbe` enum + "Mac"/"launchd" doc-comments exist (`knowledge_health_screen.dart:4-5`, `knowledge_health_service.dart:36,:43`) — NOT confirmed user-visible; human must verify no rendered label/tip surfaces them. Live copy / ⓘ info-dialogs / staleness-tip wording / freshness-dot render DEFERRED to human OAuth (handover script). `screenshots/iter043-tv7-authwall-signin.png`. |
 | `/` (Home) | Home · No chats yet | ✅ | SB-0 (iter-045) — live via `adb screencap` (`flutter run` VM port 55636 stale/dead; app driven by adb per iter-040 lesson). Cold launch lands on Home (`/`), NOT the welcome wizard; "No chats yet / Browse projects" empty state renders cleanly (no error), plus the Global-MCPs opt-in banner. After `am force-stop` + cold relaunch (new task t23) the app returns straight to Home with no re-login/re-onboard → SB-0 items 2 & 4 PASS. `screenshots/iter045-sb0-01-current-signedout.png`, `screenshots/iter045-sb0-03-relaunch-session.png`. **State note:** unlike iters 036–043 (sign-in wall), the app now holds a session — see SB-0 §iter-045. |
 | `/projects` (re-test) | Projects (repo list) | ✅ | SB-0 (iter-045) — Home → "Browse projects" navigates to `/projects`, which renders its own screen with All/GitHub/GitLab filter chips, a "Search your repositories" field, and a clean empty state "No repositories found / Try a different search term, or pull down to refresh." NO sign-in wall, NO "session expired", NO error (consistent with deploy probe `providers_configured:[]`). Back-nav returns to Home. `screenshots/iter045-sb0-02-projects-gate.png`. |
+| `/settings` (hub) | Settings hub | ✅ | TV-8 (iter-046) — signed-in Settings hub renders all rows live (Linked Providers, Log out, My MCP servers, LLM Profiles, System Prompt, Rules — Global, Agent Config Sync, Knowledge Store Health, Memory); no crash, PocketHands-branded. Driven via adb taps (element bounds via `uiautomator dump`). `.ralph/iterations/iter-046/settings-hub.png`. |
+| `/settings/memory` | Memory | ✅ | TV-8 (iter-046) — Memory screen renders live signed-in; toggle is a real `Switch` `checked="true"` → **defaults ON**; opt-out flips to OFF ("Memory is off…") and back ON (restored), copy clean (no Mac/OpenHands). 🟡 no opt-out confirm dialog. `screenshots/2026-05-30-memory-default-on-tv8-1.png`, `…-toggled-off-tv8-2.png`, `…-restored-on-tv8-3.png`. |
+| `/settings/system-prompt` | System Prompt | ✅ | TV-8 (iter-046) cross-ref — user-editable global prompt, "Prepended to every new conversation. Empty by default — leave blank to skip"; currently empty (0/10000). **No managed/non-editable memory block surfaced** in the client (forced-rule injection is deploy-time lifecycle wiring per Part C). `screenshots/2026-05-30-system-prompt-no-managed-block-tv8-4.png`. |
 
 ## Recommendations (prioritized)
 _(appended at FINAL.)_
