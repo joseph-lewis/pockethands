@@ -1,0 +1,19 @@
+# Live emulator + app session — written by SETUP (iter-033), 2026-05-30
+# Later iters: read this FIRST and `marionette connect <VM_WS_URI>` to RE-ATTACH
+# to the SAME already-running app. Do NOT boot a new emulator / re-run `flutter run`
+# unless `adb devices` shows EMULATOR_SERIAL is gone.
+
+EMULATOR_SERIAL=emulator-5554
+AVD=sdk gphone64 arm64 (already running at SETUP)
+APP_PACKAGE=com.jeltechsolutions.pockethands
+BUILD_MODE=debug (flutter run -d emulator-5554)
+VM_SERVICE_HTTP=http://127.0.0.1:51599/zAbfaFldktY=/
+VM_WS_URI=ws://127.0.0.1:51599/zAbfaFldktY=/ws
+FLUTTER_RUN_LOG=.ralph/iterations/iter-033/flutter_run.log
+
+# Re-attach check:
+#   adb devices | grep emulator-5554          # must show 'device'
+#   marionette connect ws://127.0.0.1:51599/zAbfaFldktY=/ws
+# If the URI is stale (app hot-restarted / flutter run died), re-capture the
+# "A Dart VM Service ... is available at: http://127.0.0.1:PORT/TOKEN/" line from
+# a fresh `flutter run -d emulator-5554` and update VM_SERVICE_HTTP/VM_WS_URI here.
