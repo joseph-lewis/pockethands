@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] SETUP: Read the e2e-testing rule + PRD §0; run the §C deploy-state probe (`curl -s https://oh.jeltechsolutions.com/api/v1/web-client/config`); bring up the app per §0.2a.1 (boot emulator, `flutter run`, marionette connect, sanity screenshot); create the report file `docs/test-reports/2026-05-30-pockethands-full-qa-report.md` with the header + empty Summary. Gate = report file created + setup section written (deploy state + emulator/Marionette connected, or BLOCKED reason recorded).
+- [x] SETUP: Read the e2e-testing rule + PRD §0; run the §C deploy-state probe (`curl -s https://oh.jeltechsolutions.com/api/v1/web-client/config`); bring up the app per §0.2a.1 (boot emulator, `flutter run`, marionette connect, sanity screenshot); create the report file `docs/test-reports/2026-05-30-pockethands-full-qa-report.md` with the header + empty Summary. Gate = report file created + setup section written (deploy state + emulator/Marionette connected, or BLOCKED reason recorded).
 - [ ] TV-1: Verify no "self-hosted"/"OpenHands" in user-facing copy (PRD TV-1). Append result + screenshot to report.
 - [ ] TV-2: Test/sandbox chats in Active Runs + Delete action (TV-2). Append result + screenshot.
 - [ ] TV-3: Linked Providers real logos + GitHub username (TV-3). Append result + screenshot.
