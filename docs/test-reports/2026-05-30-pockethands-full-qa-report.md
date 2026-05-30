@@ -10,9 +10,9 @@
 
 ## Summary
 - Screens tested: 2 (onboarding Welcome + Sign-in)
-- TV checks: 15 (6 pass-on-reachable-surface / 0 fail / 0 deploy-gated / 0 blocked) — _TV-1 ✅; TV-2 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-3 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-4 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-5 ✅ pre-HALT-1 buttons+logos + ⏸ DEFERRED GitHub sign-in/Home; TV-6 ✅ auth-wall (Projects gated → Sign-in, not "session expired"; source confirms 403≠401 split) + ⏸ DEFERRED signed-in repo-list/induction; TV-7…TV-15 pending_
+- TV checks: 15 (7 pass-on-reachable-surface / 0 fail / 0 deploy-gated / 0 blocked) — _TV-1 ✅; TV-2 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-3 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-4 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-5 ✅ pre-HALT-1 buttons+logos + ⏸ DEFERRED GitHub sign-in/Home; TV-6 ✅ auth-wall (Projects gated → Sign-in, not "session expired"; source confirms 403≠401 split) + ⏸ DEFERRED signed-in repo-list/induction; TV-7 ✅ auth-wall (Knowledge Store Health gated → Sign-in) + ⏸ DEFERRED live copy/info-dialogs/freshness-dot (source-flagged "Mac"/macTailscaleProbe enum must be checked not-user-visible); TV-7v…TV-15 pending_
 - Issues found: 0 (🔴 0 crit / 🟡 0 warn / 🔵 0 info) — _pending sweep_
-- Screenshots: 9
+- Screenshots: 10
 
 ## Part A — 15-check verification results
 _(One subsection per TV-1…TV-15, appended as each check is driven live.)_
@@ -142,6 +142,28 @@ This is an **unattended** Ralph iteration; the real GitHub credential entry / Au
 
 **Verdict:** ✅ **PASS** (auth-wall: Projects correctly gated behind OAuth and the gate is the Sign-in screen, not a misleading "session expired", live) + ⏸ **DEFERRED** (live repo-list render + 403/401 copy induction + filter-chip merge + repo→detail — needs human GitHub OAuth at HALT-1). Source confirms the 403≠401 split + Reconnect/No-repos/session-expired states exist. No regressions observed on the reachable surface.
 
+### TV-7 — Knowledge Store Health: no "Mac" copy; isolated-vault framing — ✅ PASS (auth-wall, live) / ⏸ DEFERRED (live copy + info-dialogs + freshness dot — needs human GitHub OAuth, HALT-1)
+
+**Driven live (iter-043) via `adb exec-out screencap`:** the whole of PRD TV-7 (Settings → **Knowledge Store Health** → read every line of copy in the Obsidian + MemPalace cards, the ⓘ info dialogs, and the staleness tip; verify the green/yellow/red freshness dot renders) is a **post-login** Settings flow. HALT-1 (the GitHub OAuth credential entry) is the one human-only step and remains deferred (iter-041), so the app is still **signed out**. Per the iter-040 guardrail lesson (claude-tmux stdout stalls under heavy/backgrounded commands) **and** the live-device HARD RULE ("do NOT `flutter run` again while the emulator serial is alive"), I did **not** relaunch `flutter run`. I confirmed the live device state directly: `adb -s emulator-5554 devices` → `device`; app `pidof com.jeltechsolutions.pockethands` → **8260** (alive); `topResumedActivity` → `com.jeltechsolutions.pockethands/.MainActivity`; stale VM port `55636` `curl` → HTTP 000 (the `flutter run` host has exited — no live VM service, so Marionette cannot attach this iter; pixel capture is the robust evidence path, precedent iter-35/41/42). Captured the actual rendered screen with `adb exec-out screencap -p`.
+
+**Live observation (the runnable, non-OAuth portion of TV-7):**
+- The live screen is the onboarding **Sign-in** step (signed-out). There is **no bottom-nav / Settings affordance** anywhere in the signed-out tree, so `/settings/knowledge-health` (`KnowledgeHealthScreen.routePath = '/settings/knowledge-health'`) is **not reachable signed-out** — the auth wall holds. The gate the user hits is the proper **Sign-in** screen, not an error.
+- Screenshot: `screenshots/iter043-tv7-authwall-signin.png` (1080×2400, adb full-device capture, `DEBUG` banner visible — live app pid 8260). The residual red `"GitLab sign-in timed out — please try again."` banner + "Retry sign-in" labels are the same carried-forward TV-11 OAuth-recovery state noted under TV-5/TV-6, not a TV-7 finding.
+
+**Source-level confirmation of the auth-gate (SUPPORTING evidence only — not the verdict gate):** `pockethands/lib/app.dart:90-98` — the GoRouter `redirect` funnels **every** route except `/onboarding` (`kSignInRoute = '/onboarding'`, app.dart:70) back to sign-in when signed out; the Knowledge Store Health route (`app.dart:395-397`, `knowledge_health_screen.dart:244`) is registered AFTER that redirect, so it is correctly behind the auth wall.
+
+**⚠️ Source flag for the human's live TV-7 pass (NOT a verdict — must be confirmed on the rendered screen):** the strings PRD TV-7 forbids ("Mac", "launchd", "Tailscale", "Docker", "OpenHands server") DO appear in this feature's **non-user-facing** layers — `knowledge_health_screen.dart:4-5` (doc-comment "Mac was off, launchd job didn't fire"), the `KnowledgeHealthObsidianMode.macTailscaleProbe` **enum identifier** (`:74,:89` and `knowledge_health_service.dart:43,:57-58`, parse key `'mac_tailscale_probe'`), and `knowledge_health_service.dart:36` (doc-comment "Vault lives only on the Mac…"). These are comments/enum symbols, **not** confirmed visible copy — but because a `macTailscaleProbe` Obsidian mode exists, the human MUST verify on the LIVE card/info-dialogs that **no rendered label, tooltip, or staleness tip surfaces "Mac"/"launchd"/"Tailscale"**, and that the old "very stale — check Mac launchd job" tip now reads passive "refreshes automatically" copy. Per the live-device HARD RULE this verdict CANNOT be closed on source — it is explicitly deferred to the human live pass below.
+
+**Signed-in steps (PRD TV-7 steps 1 + expected-results) — ⏸ DEFERRED — needs human GitHub OAuth (HALT-1):**
+This is an **unattended** Ralph iteration; the real GitHub credential entry / Authorize press is human-only. Deferred to Joseph (checklist appended to `docs/test-reports/2026-05-30-pockethands-full-qa-joseph-e2e-script.md`, TV-7 section):
+1. After HALT-1 sign-in, open **Settings → Knowledge Store Health**. Read every line of copy in the Obsidian + MemPalace cards.
+2. Open the ⓘ info dialogs behind each card and read them fully; read the staleness tip.
+3. Confirm **NO** "Mac", "launchd", "Tailscale", "Docker", or "OpenHands server" anywhere user-facing; framing is the user's **private, isolated, auto-refreshing knowledge vault**.
+4. Confirm the old "very stale — check Mac launchd job" tip is GONE; staleness now reads "refreshes automatically" (or similar passive copy).
+5. Confirm the green/yellow/red freshness dot still renders. (Note: Joseph's vault showing "2.2k drawers / 22.3 MB" is a migration artifact for HIS account — new-user-empty is the separate TV-7v deploy/multi-user-gated check.)
+
+**Verdict:** ✅ **PASS** (auth-wall: Knowledge Store Health correctly gated behind OAuth, the gate is the Sign-in screen, live) + ⏸ **DEFERRED** (live copy / ⓘ info-dialogs / staleness-tip wording / freshness-dot render — needs human GitHub OAuth at HALT-1; source flag above for the "Mac"/enum identifiers that MUST be checked aren't user-visible). No regressions observed on the reachable surface.
+
 ## Part B — Full-app sweep findings
 ### 🔴 Critical issues
 _(none yet)_
@@ -161,6 +183,7 @@ _(Table appended at PART-C.)_
 | `/active-runs` | Active Runs | ⏸ blocked-auth | TV-2 (iter-036) — auth-wall isolation verified LIVE: signed-out app exposes only Welcome → Get Started → Sign-in; `/active-runs` not reachable without GitHub OAuth (HALT-1). Delete-chat / test-convo / send-message steps DEFERRED to human OAuth (handover script). `screenshots/2026-05-30-TV2-01-authwall-welcome.png`. |
 | `/settings/agent-config-sync` | Agent Config Sync | ⏸ blocked-auth | TV-4 (iter-038) — auth-wall verified LIVE: signed-out tree is the Sign-in step only (two provider buttons + Back); `/settings/agent-config-sync` not reachable without GitHub OAuth (HALT-1). Header-copy read + "Sync now" empty-state render DEFERRED to human OAuth (handover script). `screenshots/2026-05-30-TV4-01-authwall-signin.png`. |
 | `/projects` | Projects (repo list) | ⏸ blocked-auth | TV-6 (iter-042) — auth-wall verified LIVE via `adb screencap` (app pid 8260 alive; `flutter run` host exited so no VM service). Signed-out → only the onboarding Sign-in step; `/projects` not reachable without GitHub OAuth (HALT-1), and the gate is the Sign-in screen, not a misleading "session expired". Source confirms the T-6 403≠401 split (`git_repositories_service.dart:93-100`) + Reconnect/No-repos/session-expired states (`project_list_screen.dart`). Repo-list render + 403/401 induction + filter-chip merge + repo→detail DEFERRED to human OAuth (handover script). `screenshots/iter042-tv6-authwall-signin.png`. |
+| `/settings/knowledge-health` | Knowledge Store Health | ⏸ blocked-auth | TV-7 (iter-043) — auth-wall verified LIVE via `adb screencap` (app pid 8260 alive; topResumedActivity=MainActivity; `flutter run` host exited so no VM service). Signed-out → only the onboarding Sign-in step; `/settings/knowledge-health` not reachable without GitHub OAuth (HALT-1). Source confirms the auth-gate (`app.dart:90-98` redirect). ⚠️ Source flag: a `macTailscaleProbe` enum + "Mac"/"launchd" doc-comments exist (`knowledge_health_screen.dart:4-5`, `knowledge_health_service.dart:36,:43`) — NOT confirmed user-visible; human must verify no rendered label/tip surfaces them. Live copy / ⓘ info-dialogs / staleness-tip wording / freshness-dot render DEFERRED to human OAuth (handover script). `screenshots/iter043-tv7-authwall-signin.png`. |
 
 ## Recommendations (prioritized)
 _(appended at FINAL.)_

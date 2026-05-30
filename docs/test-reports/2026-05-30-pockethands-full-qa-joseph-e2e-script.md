@@ -137,6 +137,38 @@ expired". Source confirms the 403≠401 split + the three empty states exist. Ev
 
 ---
 
+## TV-7 — Knowledge Store Health: no "Mac" copy; isolated-vault framing (post-HALT-1)
+
+Performed right after HALT-1 sign-in (Settings is signed-in only). The agent already
+verified LIVE the auth-wall half: signed-out, `/settings/knowledge-health`
+(`KnowledgeHealthScreen.routePath`) is unreachable and the gate is the **Sign-in**
+screen (`screenshots/iter043-tv7-authwall-signin.png`). Source confirms the auth-gate
+(`app.dart:90-98` redirect funnels every non-`/onboarding` route to sign-in when signed
+out). Joseph verifies the signed-in render:
+
+- [ ] Open **Settings → Knowledge Store Health**. Read every line of copy in the
+      **Obsidian** and **MemPalace** cards.
+- [ ] Tap each ⓘ info icon → read the info dialog fully. Read the staleness tip.
+- [ ] Confirm **NO** "Mac", "launchd", "Tailscale", "Docker", or "OpenHands server"
+      appears anywhere user-facing. ⚠️ **Targeted check:** the code still has a
+      `KnowledgeHealthObsidianMode.macTailscaleProbe` mode + doc-comments mentioning
+      "Mac"/"launchd" (`knowledge_health_screen.dart:4-5`,
+      `knowledge_health_service.dart:36,:43`). These are internal identifiers/comments —
+      confirm NONE of them leak into a rendered label, tooltip, or tip.
+- [ ] Confirm the framing reads as the user's **private, isolated, auto-refreshing
+      knowledge vault** the agent can read + add to.
+- [ ] Confirm the old "very stale — check Mac launchd job" tip is **GONE**; staleness now
+      reads "refreshes automatically" (or similar passive copy).
+- [ ] Confirm the green/yellow/red **freshness dot** still renders. (Joseph's vault may
+      show "2.2k drawers / 22.3 MB" — that's a migration artifact for HIS account;
+      new-user-empty is the separate TV-7v check.)
+
+**Already verified LIVE by the agent (no human needed):** `/settings/knowledge-health`
+is behind the auth wall — unreachable signed-out; the gate is the Sign-in screen.
+Evidence: `screenshots/iter043-tv7-authwall-signin.png`.
+
+---
+
 ## HALT-2 — GitLab account link (TV-11, from Settings → Linked Providers)
 
 Performed later, after sign-in. Agent verifies the Linked Providers screen + drives
