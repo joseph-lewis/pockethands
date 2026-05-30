@@ -992,6 +992,19 @@ async def gitlab_login_callback(
         )
     entry = oauth_state_store.pop(state)
     if entry is None:
+        # Custom Tab double-request: the FIRST callback hit already consumed
+        # this state and signed the user in. Re-emit the SAME success deeplink
+        # instead of bouncing to ?error=invalid_state (2026-05-30 deeplink
+        # double-request fix; mirrors the GitHub callback). Only a state we
+        # just minted a token for is in this cache, so CSRF is unaffected.
+        replay = oauth_state_store.consume_success(state)
+        if replay is not None:
+            from . import github_oauth_user_auth
+            logger.info(
+                'gitlab login callback replay for already-consumed state — '
+                're-emitting success deeplink'
+            )
+            return github_oauth_user_auth._render_oauth_success(replay)
         return RedirectResponse(
             url=_login_failure_redirect(
                 DEFAULT_LOGIN_REDIRECT_URL, 'invalid_state'
@@ -1192,4 +1205,8 @@ async def gitlab_login_callback(
     # the same ``templates/`` directory so the success page is byte-identical
     # regardless of which provider you signed in with.
     deeplink_url = _append_query(redirect, {'token': token})
+    # Cache the success deeplink so a Custom Tab double-request (state already
+    # consumed) re-emits THIS deeplink instead of ?error=invalid_state
+    # (2026-05-30 deeplink double-request fix; mirrors the GitHub callback).
+    oauth_state_store.record_success(state, deeplink_url)
     return github_oauth_user_auth._render_oauth_success(deeplink_url)

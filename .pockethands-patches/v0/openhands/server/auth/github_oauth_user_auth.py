@@ -397,6 +397,15 @@ async def github_callback(
         )
     entry = oauth_state_store.pop(state)
     if entry is None:
+        # Custom Tab double-request: the FIRST callback hit already consumed
+        # this state and signed the user in. Re-emit the SAME success deeplink
+        # instead of the scary "Sign-in couldn't complete" page (2026-05-30
+        # deeplink double-request fix). Only a state we just minted a token
+        # for is in this cache, so this never weakens CSRF.
+        replay = oauth_state_store.consume_success(state)
+        if replay is not None:
+            logger.info("OAuth callback replay for already-consumed state — re-emitting success deeplink")
+            return _render_oauth_success(replay)
         return _render_oauth_error(
             error_summary=_ERR_INVALID_STATE, redirect="", can_retry=False
         )
@@ -548,6 +557,10 @@ async def github_callback(
     # sees the "Sign-in couldn't complete" page. See _render_oauth_success
     # docstring for the full reasoning.
     deeplink_url = f"{redirect}{sep}token={token}{refresh_part}"
+    # Cache the success deeplink so a Custom Tab double-request (which would
+    # find the state already consumed) re-emits THIS deeplink instead of the
+    # "Sign-in couldn't complete" page (2026-05-30 deeplink double-request fix).
+    oauth_state_store.record_success(state, deeplink_url)
     return _render_oauth_success(deeplink_url)
 
 

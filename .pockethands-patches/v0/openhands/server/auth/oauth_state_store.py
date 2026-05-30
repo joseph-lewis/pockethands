@@ -79,6 +79,73 @@ LRU_MAXSIZE = 256
 _lru: 'collections.OrderedDict[str, tuple[str, float]]' = collections.OrderedDict()
 _lru_lock = threading.Lock()
 
+#: ── Success-replay cache (PocketHands deeplink double-request fix, 2026-05-30)
+#: Chrome Custom Tabs on Android frequently request the OAuth callback URL
+#: TWICE for one sign-in (a prefetch / re-navigation of the same code+state).
+#: The FIRST hit succeeds and ``pop``s the single-use state; the SECOND hit
+#: then finds the state already consumed and would otherwise render the scary
+#: "Sign-in couldn't complete" page — EVEN THOUGH the user actually signed in.
+#: To absorb that benign replay we cache the success ``deeplink_url`` keyed by
+#: ``state`` for a short TTL; a callback whose ``pop`` misses can re-emit the
+#: SAME success deeplink instead of an error. In-process / memory-only is
+#: sufficient: the duplicate request always lands on the same worker within
+#: seconds (it's the same browser tab firing twice back-to-back). This never
+#: weakens CSRF: an attacker still cannot forge a NEW state — only a state we
+#: ourselves just minted a token for can be replayed, and only to the SAME
+#: deeplink we already produced, for at most ``SUCCESS_TTL_SECONDS``.
+SUCCESS_TTL_SECONDS = 120.0
+SUCCESS_MAXSIZE = 256
+#: state token → (deeplink_url, expires_at_epoch)
+_success: 'collections.OrderedDict[str, tuple[str, float]]' = (
+    collections.OrderedDict()
+)
+_success_lock = threading.Lock()
+
+
+def record_success(state: str, deeplink_url: str) -> None:
+    """Remember the success deeplink for ``state`` so a duplicate callback
+    request (Custom Tab double-fire) can re-emit it instead of erroring.
+
+    TTL-bounded and LRU-capped; purely in-process. Safe to call on every
+    successful sign-in. Never raises (a cache failure must not block login).
+    """
+    try:
+        now = time.time()
+        with _success_lock:
+            _success[state] = (deeplink_url, now + SUCCESS_TTL_SECONDS)
+            _success.move_to_end(state)
+            # Drop expired + cap size.
+            while len(_success) > SUCCESS_MAXSIZE:
+                _success.popitem(last=False)
+            for key in [k for k, (_, exp) in _success.items() if exp < now]:
+                _success.pop(key, None)
+    except Exception as e:  # noqa: BLE001 — cache is best-effort.
+        logger.warning('record_success: ignoring cache error: %s', e)
+
+
+def consume_success(state: str) -> str | None:
+    """Return the cached success deeplink for ``state`` if a sign-in for it
+    succeeded within the last :data:`SUCCESS_TTL_SECONDS`, else ``None``.
+
+    Does NOT remove the entry — a Custom Tab may fire a 3rd time; we keep
+    re-emitting the same deeplink until the TTL lapses. Expired entries are
+    treated as misses (and dropped).
+    """
+    try:
+        now = time.time()
+        with _success_lock:
+            hit = _success.get(state)
+            if hit is None:
+                return None
+            deeplink_url, expires_at = hit
+            if expires_at < now:
+                _success.pop(state, None)
+                return None
+            return deeplink_url
+    except Exception as e:  # noqa: BLE001 — cache is best-effort.
+        logger.warning('consume_success: ignoring cache error: %s', e)
+        return None
+
 
 def _state_dir() -> Path:
     """Return the state directory, creating it ``0700`` if absent.
