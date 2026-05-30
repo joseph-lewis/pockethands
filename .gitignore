@@ -68,3 +68,6 @@ __pycache__/
 .vscode/
 *.iml
 .venv-ralph
+
+# Claude Code harness transient (not project state)
+.claude/scheduled_tasks.lock

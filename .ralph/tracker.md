@@ -16,7 +16,7 @@
 - [x] `pubspec.yaml` `adaptive_icon_background` updated to the new bg; branding comments no longer say "PH".
 - [x] Identifiers in §7 are **unchanged** (package name, bundle id, applicationId, `oh://` scheme, `oh.jeltechsolutions.com`).
 - [x] `flutter analyze` clean; `flutter test` **green** (all assertions updated).
-- [ ] `docs/GOCODE_REBRAND_SUMMARY.md` written.
+- [x] `docs/GOCODE_REBRAND_SUMMARY.md` written.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
