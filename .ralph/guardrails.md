@@ -29,18 +29,56 @@
 
 (Loop appends here. Below is a seed rule that survives queue advances — DO NOT delete.)
 
-### [SEED — owner: Joseph] STANDING RULE — never halt on emulator/E2E/sign-in/manual-test gaps
+### [SEED — owner: Joseph] STANDING RULE — E2E is ALLOWED; only DEFER human-credential steps in UNATTENDED runs
 
-This rule was promoted to the seed template on 2026-05-27 after the
-NAV_OVERHAUL T-NV-T1 overnight halt (emulator boots into a GitHub OAuth
-wall the unattended loop cannot clear). If your project does NOT involve
-a Flutter mobile app or any other "human-only sign-in / real-device test"
-deliverable, this rule is dormant and harmless — leave it in place.
+**Revised 2026-05-30 by Joseph.** The original 2026-05-27 version (after the
+NAV_OVERHAUL overnight halt) was an absolute ban on emulator/Marionette/ADB.
+That was too broad — it blocked legitimate E2E testing. Ralph (and the AI
+inside it) is FULLY CAPABLE of booting emulators, running `flutter run`,
+driving Marionette, executing ADB taps, and taking screenshots, and is now
+EXPLICITLY ALLOWED to do all of that. The ONLY thing that is ever human-only
+is entering credentials / pressing "Authorize" on a real OAuth provider page.
 
-- **Trigger:** Ralph is about to write a `user_blocking` question because a task asks for live-emulator screenshots, a GitHub OAuth sign-in, ADB taps, multi-account isolation tests, or any other "human runs E2E" deliverable.
-- **Rule going forward (Joseph's standing E2E policy):**
-  1. **Ralph never runs `flutter install` on an emulator, never executes ADB taps, never drives Marionette against a live app, never signs into GitHub OAuth, never tests against multiple real user accounts.** Code + curl smoke + unit tests + `flutter build apk` (build-only) + golden tests + widget tests are the ONLY runtime checks Ralph performs.
-  2. **If a tracker task asks for emulator screenshots, an installed APK walkthrough, a live OAuth sign-in, or a multi-user concurrent run** → mark it `[DEFERRED — Joseph runs E2E]` with a one-line rationale, write the manual checklist to `docs/test-reports/<date>-<topic>-joseph-e2e-script.md` for Joseph, and move on. Do NOT raise a question. Do NOT halt the loop.
-  3. **If a PRD acceptance criterion explicitly allows a "build-time visual review by-user post-deploy" / "screenshot-DEFERRED" / "if no emulator available" fallback** → take that fallback path automatically. The PRD author already pre-authorized it.
-  4. **Only raise `user_blocking` for genuinely human-only NON-test blockers** — e.g. Joseph must paste a secret, register an OAuth client app, approve a destructive migration on the live server. NEVER for "I cannot complete this test myself."
-  5. **Skip-forward policy stands:** if the first unchecked task is emulator/E2E-blocked but later tasks are independent + runnable, skip forward past the blocked task with `[DEFERRED — Joseph runs E2E]` and pick up the next runnable one.
+#### What Ralph IS allowed to do (always)
+- Boot an Android emulator / AVD (`flutter emulators --launch`, `emulator @avd`).
+- `flutter run` the app, capture the VM service URI, and `marionette connect`.
+- Drive the live app via Marionette: `getScreenDescription`, `tap`, `enterText`,
+  `scroll`, `takeScreenshot`, `pressBack`. Execute ADB taps/commands.
+- Use Playwright to drive web surfaces (server web client, OAuth authorize pages —
+  up to the point of credential entry).
+- Take screenshots and write E2E test reports under `docs/test-reports/`.
+- `flutter build apk`, unit/widget/golden tests, curl smoke — still valid too.
+
+#### The ONLY human-only step: real OAuth credential entry
+- Ralph must NOT type a real GitHub/GitLab username/password and must NOT press
+  the provider's "Authorize" button. Everything BEFORE and AFTER that (verifying
+  the sign-in screen has both buttons + real logos, navigating to the authorize
+  page, verifying the post-redirect result) is Ralph's job.
+
+#### Attended vs unattended (how to handle the OAuth halt)
+- **Attended E2E run** (a human is present — e.g. a test-plan PRD with explicit
+  HALT points, or the user said "I'm testing with you now"): at the OAuth gate,
+  PAUSE and hand control to the human, wait for their "done", then RESUME and
+  verify the result. This is normal flow, NOT a halt-with-question. Do the full
+  E2E sweep around it.
+- **Unattended overnight run** (no human present to clear an OAuth wall): if a task
+  genuinely cannot proceed without a real OAuth sign-in, mark THAT step
+  `[DEFERRED — needs human OAuth sign-in]`, write the manual checklist to
+  `docs/test-reports/<date>-<topic>-joseph-e2e-script.md`, skip-forward to the
+  next independent runnable task, and keep going. Do NOT halt the loop. Still do
+  every emulator/Marionette/screenshot check that does NOT require the sign-in.
+
+#### How to tell which mode you're in
+- If the active PRD is a testing/E2E plan with HALT/handover points (e.g.
+  `*_FULL_TEST_PLAN_*.md` / a §0.7-style handover), or it explicitly authorizes the
+  agent to launch the emulator (e.g. a §0.2a-style "Bring up the app" section), you
+  are in ATTENDED mode — do the full E2E, pausing only at the OAuth handover.
+- Otherwise (a normal build PRD running overnight), treat real OAuth sign-in as the
+  only deferred step per the unattended rule above.
+
+#### Always
+- Only raise `user_blocking` for genuinely human-only NON-test blockers — paste a
+  secret, register an OAuth client app, approve a destructive live-server migration.
+  NEVER raise it for "I can't run an emulator/Marionette myself" — you CAN, so do it.
+- Skip-forward policy stands: if the first unchecked task is blocked ONLY on a real
+  OAuth sign-in in an unattended run, skip past it and pick up the next runnable one.

@@ -7,10 +7,10 @@
   "guardrails_path": ".ralph/guardrails.md",
   "journal_path": ".ralph/journal.md",
   "state_path": ".ralph/state.json",
-  "branch": "ralph/20260530-021934",
+  "branch": "ralph/20260530-110421",
   "commands": {
-    "test": "echo 'no test cmd configured' && true",
-    "lint": "echo 'no lint cmd configured' && true",
+    "test": "true",
+    "lint": "true",
     "build": ":"
   },
   "sentinel": {
@@ -20,18 +20,27 @@
   },
   "runner": {
     "kind": "claude-tmux",
-    "_kind_options": ["claude-tmux", "python", "openhands-conversation"],
+    "_kind_options": [
+      "claude-tmux",
+      "python",
+      "openhands-conversation"
+    ],
     "_kind_comment": "claude-tmux = interactive Claude Code driven via tmux send-keys (full MCP access, uses Claude Max sub, no API credit billing). python = legacy Python runner against an OpenAI-compatible endpoint (no MCPs, no skills). openhands-conversation = drives each iter as a user-turn into a per-user server-managed OpenHands conversation over curl+jq+JWT, using the user's active LlmProfile (any model OpenHands supports) inside their JWT-isolated sandbox with their per-user MCP set; no claude binary, no tmux, no Anthropic credentials. See runner.openhands below.",
     "mcps": {
-      "required": ["sentinel"],
-      "optional": ["obsidian", "mempalace"],
+      "required": [
+        "sentinel"
+      ],
+      "optional": [
+        "obsidian",
+        "mempalace"
+      ],
       "_comment": "Used only when kind=claude-tmux. Required MCPs block loop start if unreachable. Optional MCPs warn only."
     },
     "claude_idle_timeout_sec": 300,
     "claude_total_timeout_sec": 1800,
     "claude_pane_size": "220x60",
     "claude_use_chrome": true,
-    "_claude_use_chrome_comment": "ON by default. Passes --chrome to claude so Ralph can use the Claude for Chrome extension (real browser with your active logins/cookies/extensions). Requires extension v1.0.36+ installed & signed in (see https://claude.ai/Chrome). If the extension isn't installed/signed in, claude prints a warning and proceeds without browser access — no crash. Set false to opt out per project (e.g. CI environments without Chrome).",
+    "_claude_use_chrome_comment": "ON by default. Passes --chrome to claude so Ralph can use the Claude for Chrome extension (real browser with your active logins/cookies/extensions). Requires extension v1.0.36+ installed & signed in (see https://claude.ai/Chrome). If the extension isn't installed/signed in, claude prints a warning and proceeds without browser access \u2014 no crash. Set false to opt out per project (e.g. CI environments without Chrome).",
     "preset": "ai2",
     "endpoint": "https://ai2.jeltechsolutions.com/v1",
     "model": "cp/claude-opus-4-8",
@@ -39,9 +48,21 @@
     "max_rounds": 60,
     "max_tokens": 8192,
     "_presets": {
-      "ai2":              { "endpoint": "https://ai2.jeltechsolutions.com/v1",  "model": "cp/claude-opus-4-8", "note": "Linux PTY bridge, internet-accessible, Opus via Claude Max sub" },
-      "9router-local":    { "endpoint": "https://localhost:20128/v1",            "model": "cc/claude-opus-4-8", "note": "Mac-local 9router, only works while Mac is awake" },
-      "9router-tunnel":   { "endpoint": "https://ai.jeltechsolutions.com/v1",    "model": "cc/claude-opus-4-8", "note": "9router via Cloudflare tunnel; requires tunnel-specific API key" }
+      "ai2": {
+        "endpoint": "https://ai2.jeltechsolutions.com/v1",
+        "model": "cp/claude-opus-4-8",
+        "note": "Linux PTY bridge, internet-accessible, Opus via Claude Max sub"
+      },
+      "9router-local": {
+        "endpoint": "https://localhost:20128/v1",
+        "model": "cc/claude-opus-4-8",
+        "note": "Mac-local 9router, only works while Mac is awake"
+      },
+      "9router-tunnel": {
+        "endpoint": "https://ai.jeltechsolutions.com/v1",
+        "model": "cc/claude-opus-4-8",
+        "note": "9router via Cloudflare tunnel; requires tunnel-specific API key"
+      }
     },
     "_endpoint_comment": "endpoint/model/api_key_env/_presets are only used when kind=python. The claude-tmux runner uses the claude CLI which auths via your Claude Max subscription automatically.",
     "_openhands_comment": "The block below is ONLY read when kind=openhands-conversation. Leave it as-is for claude-tmux/python loops. jwt_env names the env var holding the user's OpenHands JWT (default RALPH_OH_JWT). base_url is the OpenHands server root (used for the advisory /api/health probe + REST calls). profile_name selects the user's LlmProfile (any model OpenHands supports); empty = the user's default profile (e.g. 'Default Ralph Wiggums Loop Model'). conversation_id is persisted by the runner after the first iter so subsequent iters + the oracle reuse the SAME conversation. selected_repository/selected_branch scope the sandbox's git context. poll_interval_sec is how often the runner polls the conversation for new events. system_message_suffix is appended to the per-iter system message.",
@@ -66,15 +87,15 @@
     "min_seconds_between_iters": 2,
     "max_consecutive_failures": 5,
     "same_task_hang_limit": 2,
-    "_same_task_hang_limit_comment": "Added 2026-05-26 after the genesisind 7-iter same-task hang incident. When the FIRST unchecked tracker line is identical to the prior failed iter's first unchecked line AND the new iter ALSO hung, that's same_task_hang_count++. At this threshold (default 2), the loop auto-skips the task (flips it to [x] with a journal note), adds a FOLLOW-UP tracker line so the work isn't lost, and moves on. Saves up to (max_consecutive_failures - same_task_hang_limit) × hang_timeout_seconds of wasted budget per stuck task (~30-90 min). Set to 0 to disable auto-skip; set to 3+ to give more retries before auto-skip kicks in.",
+    "_same_task_hang_limit_comment": "Added 2026-05-26 after the genesisind 7-iter same-task hang incident. When the FIRST unchecked tracker line is identical to the prior failed iter's first unchecked line AND the new iter ALSO hung, that's same_task_hang_count++. At this threshold (default 2), the loop auto-skips the task (flips it to [x] with a journal note), adds a FOLLOW-UP tracker line so the work isn't lost, and moves on. Saves up to (max_consecutive_failures - same_task_hang_limit) \u00d7 hang_timeout_seconds of wasted budget per stuck task (~30-90 min). Set to 0 to disable auto-skip; set to 3+ to give more retries before auto-skip kicks in.",
     "hang_timeout_seconds": 1800,
     "hang_stall_seconds": 300,
-    "_hang_comment": "hang_timeout_seconds should be >= runner.claude_total_timeout_sec so the runner's own watchdog fires FIRST. If hang_timeout < runner.claude_total_timeout, heavy-IO iters (Docker rebuilds, large test suites, big SCP/SSH transfers) get spurious hang-questions even though they're actively working. hang_stall_seconds=300 lets long-silence operations (apt-get install inside a Docker RUN, slow tar/gzip, model warmup) breathe without triggering a hang verdict. For trivial edit-then-test loops you can lower both — but 300/1800 is a safer default.",
+    "_hang_comment": "hang_timeout_seconds should be >= runner.claude_total_timeout_sec so the runner's own watchdog fires FIRST. If hang_timeout < runner.claude_total_timeout, heavy-IO iters (Docker rebuilds, large test suites, big SCP/SSH transfers) get spurious hang-questions even though they're actively working. hang_stall_seconds=300 lets long-silence operations (apt-get install inside a Docker RUN, slow tar/gzip, model warmup) breathe without triggering a hang verdict. For trivial edit-then-test loops you can lower both \u2014 but 300/1800 is a safer default.",
     "network": {
       "check_url": "https://api.anthropic.com/",
       "check_timeout_sec": 5,
       "retry_interval_sec": 60,
-      "_comment": "Network resilience. Before every iter the driver curls check_url with check_timeout_sec; if the curl fails with a network-layer error (DNS/connect-refused/timeout) the loop sleeps retry_interval_sec and probes again — INDEFINITELY. Only .ralph/STOP or kill-9 ends the wait. Also: if an iter's agent.log contains API-error fingerprints (FailedToOpenSocket, ConnectionRefused, etc.) the iter is reclassified RALPH_API_OFFLINE — does NOT count against consecutive_failures. This means overnight internet outages of arbitrary length never kill the loop. For an OpenAI/local endpoint, set check_url to that endpoint's root. To make the probe more aggressive set retry_interval_sec to 30; less aggressive set to 300 (5 min)."
+      "_comment": "Network resilience. Before every iter the driver curls check_url with check_timeout_sec; if the curl fails with a network-layer error (DNS/connect-refused/timeout) the loop sleeps retry_interval_sec and probes again \u2014 INDEFINITELY. Only .ralph/STOP or kill-9 ends the wait. Also: if an iter's agent.log contains API-error fingerprints (FailedToOpenSocket, ConnectionRefused, etc.) the iter is reclassified RALPH_API_OFFLINE \u2014 does NOT count against consecutive_failures. This means overnight internet outages of arbitrary length never kill the loop. For an OpenAI/local endpoint, set check_url to that endpoint's root. To make the probe more aggressive set retry_interval_sec to 30; less aggressive set to 300 (5 min)."
     }
   },
   "oracle": {
@@ -82,6 +103,6 @@
     "claude_total_timeout_sec": 600,
     "_comment": "Only used when runner.kind=claude-tmux. Oracle is single-shot Q&A so it's timeboxed shorter than main iterations."
   },
-  "created_at": "2026-05-29T16:19:35Z",
+  "created_at": "2026-05-30T01:04:21Z",
   "version": 1
 }

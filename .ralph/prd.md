@@ -1,535 +1,529 @@
+# PocketHands — Full Test Plan (post UX bug-fix batch, 2026-05-30)
+
+> **Status**: Drafted 2026-05-30 by Claude/Cursor for an AI testing agent (Ralph / Homer / a Marionette+Playwright driver).
+> **Purpose**: (A) Verify every one of the 12 UX issues from the 2026-05-29 testing pass is actually fixed and works end-to-end, AND (B) perform a full exploratory QA sweep of the ENTIRE app to catch any *other* broken, missing, dead, or non-functional behavior. Nothing should be assumed working — every screen, button, field, and flow must be exercised and confirmed to exist and function.
+> **This is a TEST-ONLY PRD.** The agent is a tester, NOT a developer. Read-only on all source/data (see §0.3). The deliverable is a detailed report, not code changes.
+
+> **Companion docs (read for context)**:
+> - The fix PRD this verifies: `docs/POCKETHANDS_UX_BUGFIX_BATCH_2026-05-29.md` (tasks T-1…T-12).
+> - Final verification report from the fix run: `docs/test-reports/2026-05-30-pockethands-ux-bugfix-batch-final-verification.md`.
+> - Deferred upstream item note: `docs/test-reports/2026-05-30-followup-t6-upstream-affiliation-deploy-note.md`.
+> - The e2e-testing rule/skill (authoritative tooling workflow): `pockethands/.openhands/microagents/e2e-testing.md` + `pockethands/skills/e2e-testing/SKILL.md`.
+
 ---
-tags: [project-doc, openhandapp, mcp, rules, skills, import, prd]
-date: 2026-05-29
-status: planned
+
+## §0 — How to run this test plan
+
+### §0.1 Two driver options (the agent picks based on what's available)
+
+| Target | Driver | Use when |
+|---|---|---|
+| **Flutter native app on Android emulator / device** | **Marionette MCP** (`server: marionette`) | The primary path — PocketHands is a native mobile app. Connect via the VM service URI from the debug console. |
+| **Any web surface** (OAuth pages, the server's web client at `https://oh.jeltechsolutions.com`, Caddy health) | **Playwright MCP** (`server: playwright`) | OAuth provider pages (GitHub/GitLab authorize), the deeplink redirect chain, and the server config endpoint. |
+
+The OAuth flows (Issues #5, #6, #11) cross from the native app INTO a browser and back via the `oh://` deeplink — those require BOTH drivers (Marionette to drive the app, Playwright/the in-app webview to observe the authorize page + redirect).
+
+> **If neither MCP driver is connected**: follow the MCP Tool Usage Protocol — try `user-marionette` / `user-playwright` identifiers; if still unreachable, STOP and tell the user to restart the MCP server in Cursor Settings → MCP. Do NOT try to launch the **MCP servers** via shell (they're managed by Cursor's process manager). NOTE: this is different from launching the **Android emulator + `flutter run`**, which the agent SHOULD do via shell per §0.2a — those are normal processes, not MCP servers.
+
+### §0.2 Prerequisites the human (Joseph) must provide before the agent starts
+
+These are **human-only** and the agent must NOT attempt them itself (per the standing E2E policy). At kickoff, confirm each is ready; if not, mark the dependent sections `BLOCKED — needs <X>` and continue with everything that IS runnable:
+
+1. **An emulator/AVD available on the machine** (so the agent can boot it per §0.2a). The agent launches the emulator + `flutter run` + connects Marionette ITSELF; Joseph only needs to step in for the fallback in §0.2a if auto-launch fails. (Not a blocking human prereq anymore — see §0.2a.)
+2. **Server deployed** — is the latest overlay image (v22+ with the UX-batch backend changes) actually deployed to `https://oh.jeltechsolutions.com`? Several Issue fixes are backend/overlay and only behave correctly once deployed (see §0.5). The agent should detect deploy state, not assume it.
+3. **A GitHub account** allow-listed (`joseph-lewis`) for sign-in, and a **GitLab account** (`jlewi142`) for the link/sign-in flows.
+4. **At least one repo** the account owns + ideally one **shared/org repo** (to verify Issue #8/#12 "shared with me").
+5. **(NEW — for TV-15 two-user isolation)** A **second, separate PocketHands user** = a *different GitHub login* (Joseph has several) that is **temporarily added to the allow-list**. Isolation is per-PocketHands-user (each GitHub login → its own `github:<id>` JWT → its own Docker sandbox); it is NOT the same as linking a 2nd GitLab account onto one user. **Prereq + AGENTS.md rule 3 caveat:** `OPENHANDS_ALLOWED_GITHUB_LOGINS` is currently gated to `joseph-lewis` only until the multi-user gate (T-D2) is green. To run TV-15 as a live check, that 2nd login must be added to `OPENHANDS_ALLOWED_GITHUB_LOGINS` on WSL first (a human/admin step). If it is NOT added, mark TV-15 `BLOCKED — needs 2nd allow-listed GitHub login`.
+
+### §0.2a — Bring up the app: the AGENT launches the emulator + app itself
+
+> **Guardrail exception (read first).** The standing E2E rule in `.ralph/guardrails.md` ("Ralph never boots an emulator / drives Marionette / signs into OAuth") was written for **unattended overnight** runs, where a booted emulator hits an OAuth wall the loop can't clear and hangs. **This test plan is ATTENDED** — Joseph is present and performs the two sign-in halts (§0.7). Therefore, for THIS plan, the agent IS explicitly authorized to boot the emulator, run the app, drive Marionette, and take screenshots. The only things still off-limits are the credential entry / Authorize presses (HALT-1/HALT-2) and any source/data writes (§0.3). The AI inside Ralph is fully capable of these shell steps — the prior restriction was policy for headless runs, not a capability limit.
+
+**Two emulator setups exist** — the agent picks based on the section it's running:
+
+- **Single emulator (default)** — used for Part A (except TV-15), Part B, and Part C. One AVD, one app instance, one Marionette connection.
+- **Dual emulator, side-by-side (for TV-15 two-user isolation)** — two AVDs running at once, each app instance signed in as a DIFFERENT PocketHands user (different GitHub login). Marionette holds both VM service URIs and **switches between them** to compare the two users live, with NO logout/login churn. This is the preferred way to run TV-15 because both sessions stay alive simultaneously, so any cross-user bleed is provable in real time rather than inferred across a sign-out boundary.
+
+#### §0.2a.1 — Single-emulator bring-up (default path)
+
+1. **List emulators**: `emulator -list-avds` (or `flutter emulators`). Pick an available AVD (ask Joseph which if more than one and it's ambiguous).
+2. **Boot it** (backgrounded, don't block): `flutter emulators --launch <avd>` OR `emulator @<avd> -no-snapshot-save &`. Poll `adb devices` until one shows `device` (not `offline`). If boot hangs >~3 min or no AVD/KVM is available → fall back to the human-assisted fallback below.
+3. **Run the app** from `pockethands/`: `flutter run -d <device-id>` (backgrounded via the Shell tool with `block_until_ms: 0`; watch the terminal file for readiness).
+4. **Capture the VM service URI** from the `flutter run` output — the line `A Dart VM Service ... is available at: http://127.0.0.1:<port>/<token>/`. This is what Marionette needs.
+5. **Connect Marionette** to that URI: `marionette connect` with the captured VM service URI. Confirm with `getScreenDescription` that the first screen renders.
+   - **Fallback (if the agent can't boot/run — no AVD, no KVM, headless CI, or `flutter run` fails):** ask Joseph to run `flutter run` from `pockethands/` and paste the VM service URI, then the agent does `marionette connect` to it. Mark the setup as "human-assisted" in the report but continue normally.
+6. **Sanity check**: take one screenshot of the launch screen and confirm Marionette is driving the right app before starting the sweep.
+
+#### §0.2a.2 — Dual-emulator bring-up (TV-15 side-by-side isolation)
+
+> Run this when you reach TV-15 (or up front, if you want both ready from the start). Requires **two AVDs** available (a 2nd AVD can be cloned if only one exists — ask Joseph). Needs the 2nd GitHub login allow-listed (§0.2 item 5) — if it isn't, skip dual-emulator and mark TV-15 `BLOCKED`.
+
+1. **Confirm two AVDs**: `emulator -list-avds`. If only one AVD exists, ask Joseph to create/clone a second (or accept the fallback: run TV-15 single-emulator via logout/login, noting it in the report).
+2. **Boot BOTH** (each backgrounded; pick distinct ports so they don't collide):
+   - `emulator @<avdA> -no-snapshot-save -port 5554 &`
+   - `emulator @<avdB> -no-snapshot-save -port 5556 &`
+   - Poll `adb devices` until **two** devices show `device` (e.g. `emulator-5554`, `emulator-5556`). Each emulator's `adb` serial = its name on the bus.
+3. **Run the app on EACH device** (two separate `flutter run` invocations, each backgrounded with `block_until_ms: 0`, from `pockethands/`):
+   - `flutter run -d emulator-5554`  → capture its VM service URI → call this **URI-A**
+   - `flutter run -d emulator-5556`  → capture its VM service URI → call this **URI-B**
+   - **Record both URIs in the report** (label clearly: URI-A ↔ User A ↔ emulator-5554; URI-B ↔ User B ↔ emulator-5556).
+4. **Sign each instance in as a DIFFERENT user** (human does the OAuth per §0.7, once per emulator): emulator A → User A's GitHub login; emulator B → User B's (different) GitHub login. After both halts, both apps are on Home, each as its own user, both alive.
+5. **Marionette connect + switch protocol**: Marionette drives ONE VM service URI at a time. To compare the two users, the agent **re-connects** Marionette to whichever URI it needs before each action and labels every screenshot with which user/emulator it came from:
+   - `marionette connect <URI-A>` → `getScreenDescription` / `takeScreenshot` → (this is User A)
+   - `marionette connect <URI-B>` → `getScreenDescription` / `takeScreenshot` → (this is User B)
+   - Switching is just a re-`connect` to the other URI — **both apps stay running**; only Marionette's active target changes. Keep both URIs on hand for the whole TV-15 run.
+   - If a `connect` to a stale URI fails (app hot-restarted → new token), re-read that instance's `flutter run` terminal for the refreshed VM service URI and reconnect. Do NOT kill the other emulator.
+6. **Sanity check**: connect to URI-A, screenshot Home (User A); connect to URI-B, screenshot Home (User B); confirm the two Home screens are clearly two different users before running TV-15's comparison steps.
+7. **Teardown after TV-15**: stop both `flutter run` processes and shut down both emulators (`adb -s emulator-5554 emu kill`, `adb -s emulator-5556 emu kill`), unless other dual-user checks remain.
+
+> **Why dual-emulator beats logout/login for isolation**: with both sessions live at once, if User B's app ever shows User A's MCPs/rules/chats/knowledge, that's an unambiguous real-time leak (🔴). Logout/login could mask a leak behind cache-clearing on sign-out; side-by-side can't. TV-15's steps assume this dual setup (User A on emulator A, User B on emulator B); the single-emulator logout/login flow is the documented fallback only.
+
+> Tool mechanics for the actual UI driving (connect → getScreenDescription → tap/enterText/scroll → takeScreenshot → pressBack) follow the **e2e-testing rule/skill** (`pockethands/.openhands/microagents/e2e-testing.md`) — this PRD says WHAT to test; that rule says HOW to call the Marionette/Playwright tools. Read it before starting.
+
+### §0.3 READ-ONLY — the tester never modifies code or backend data
+
+Per the e2e-testing rule: this is a strict read-only QA pass.
+- ✅ Allowed: drive the UI, read source/config to confirm a root cause, read DB/logs for verification, take screenshots, write the report + screenshots under `docs/test-reports/`.
+- ❌ Forbidden: edit any source file, change any DB record, call APIs/SPs directly to create/seed test data, run build/migrations, apply any fix. ALL testing goes through the app UI. If a fix is obvious, record it as a **recommendation** in the report — do not apply it.
+- The ONLY writes allowed are the report markdown + screenshots under `docs/test-reports/`.
+
+### §0.4 Speed + screenshots
+
+- No artificial delays between actions (only wait for genuine navigation/network). See the e2e-testing rule §Speed.
+- Screenshots are mandatory: every major screen + every issue. Save as real PNGs to `docs/test-reports/screenshots/2026-05-30-<screen>-<desc>-<n>.png` and reference them with relative paths in the report. Never embed raw base64 in the markdown.
+- Build the report **incrementally** — create the file first, append findings as you go, update the summary counts at the end.
+
+### §0.5 Deploy-gated vs already-shipped (CRITICAL — read before judging a "failure")
+
+The fix run shipped Flutter changes AND backend overlay changes. Flutter changes are live in the app build immediately; **backend/overlay changes are only live once the v22+ image is rebuilt + deployed to WSL.** Before failing any backend-dependent check, the agent MUST determine deploy state and classify the result accordingly:
+
+- **Flutter-side (testable on the device build right now)**: all UI copy, logos, the 401/403 split rendering, the paused-chat Resume UX, the GitLab onboarding button presence, the Memory toggle UI, the Sentinel model tile, the Delete-chat action, knowledge-health copy.
+- **Backend/overlay (needs deploy to behave)**: GitHub username resolution (Issue #3a), provider-token persistence + repo enumeration (Issue #8/#12), the GitLab callback 302 (Issue #11 server half), the forced memory rule injection + `memory_enabled` persistence (Issue #9b), per-user auto-mine + per-user knowledge-health keying (Issue #9c / T-7v), `/web-client/config` advertising GitLab (Issue #6 server half). **2026-05-30 deploy (v25):** new-user global-MCP seeding + DBMCP-off (TV-13), the Ralph `openhands-conversation` runner inheriting per-user MCPs/rules/skills (TV-14), two-user isolation (TV-15) — all live on v25; verify against the deployed server.
+- **Deferred (NOT expected to work yet — do not fail, just confirm the deferral)**: upstream `/git/repositories/search` *affiliation widening* for shared/org repos (FOLLOW-UP T-6), and the full lifecycle wiring of T-8/T-9 (the composable triggers ship in the overlay but the conversation-lifecycle call site lands at deploy time).
+
+For each backend-dependent check, the report must state: **deploy state observed**, then PASS / FAIL-but-deploy-gated / FAIL-genuine.
+
+### §0.6 Ground rules for the agent
+
+- This is NOT a Ralph code loop — there are no checkboxes to flip into commits. It's a single (or resumable) testing session that produces ONE report. If run under Ralph, the "task" per tracker line is "test section X and append findings to the report"; the gate is "report section written", not "tests green".
+- Do NOT halt on a single broken screen — log it and keep sweeping. The whole point is to find EVERYTHING in one pass.
+- Classify severity: 🔴 Critical (broken/blocking/security), 🟡 Warning (UX/cosmetic/confusing), 🔵 Info (minor/nice-to-have).
+- Cross-reference: if a bug is the same root cause as a known deferred item, link it rather than re-reporting.
+
+### §0.7 Human-in-the-loop HALT points (the agent NEVER signs in itself)
+
+There are exactly **two** points where the agent must STOP, hand control to Joseph, and wait for his confirmation before continuing. The agent does NOT type credentials, does NOT press "Authorize", does NOT complete any OAuth flow. (Per the standing E2E policy: the agent never signs into GitHub/GitLab itself.)
+
+> **CRITICAL distinction:** "halt for the human to sign in" does NOT mean "skip everything around sign-in". The agent MUST fully inspect and verify the sign-in / link UI **before** handing over, and verify the **result** after the human acts. Only the actual credential entry + Authorize tap are the human's job. Everything the agent CAN check without credentials, it MUST check.
+
+**HALT-1 — GitHub login (first auth gate, blocks the whole signed-in app).**
+1. **Before halting, the agent verifies on the fresh sign-in screen (no credentials needed):**
+   - BOTH "Sign in with GitHub" AND "Sign in with GitLab" buttons are present (so Joseph can choose either) — this is TV-5. *(If GitLab is missing, that's a finding — log it — but still proceed to halt so Joseph can use GitHub.)*
+   - Both buttons show the **real brand logos** (GitHub mark, GitLab tanuki), not generic Material icons — TV-5 / Issue #6.
+   - Hint/help copy is correct + PocketHands-branded (no "self-hosted"/"OpenHands") — TV-1.
+   - Screenshot the sign-in screen and record these checks.
+2. **Then HALT** with a clear message to Joseph: *"Sign-in screen verified (both provider buttons + logos present). Please sign in with GitHub now, then tell me when you're on the Home screen."*
+3. **Wait** for Joseph to confirm he's signed in (don't poll forever — wait for his explicit "done"/"signed in").
+4. **After he confirms, the agent resumes** and verifies the post-login result: lands on Home (not stuck on sign-in), session established, then continues the sweep (Projects, Settings, etc.).
+
+**HALT-2 — GitLab account link (later, from Settings → Linked Providers).**
+1. **Before halting, the agent verifies (no credentials needed):**
+   - Settings → Linked Providers renders; GitHub row shows the username (TV-3) + real logo; there's a **Link** affordance for GitLab.
+   - Starting the link opens the GitLab authorize page (the agent may navigate up to the authorize page but STOPS there — does not press Authorize).
+   - Screenshot the Linked Providers screen + the authorize page.
+2. **Then HALT**: *"Linked Providers verified. Please press Authorize on the GitLab page now, then tell me when it returns to the app."*
+3. **Wait** for Joseph.
+4. **After he confirms, the agent resumes** and verifies the result — this is the real test of TV-11: did the `oh://` deeplink redirect bring him back automatically (vs hang), and does GitLab now show as linked in Linked Providers? Record exactly what happened (auto-redirect vs manual-close-needed vs timeout).
+
+**Everything between and around the halts is the agent's job** — it keeps testing all non-auth screens, copy, logos, navigation, etc. The halts are surgical: only the credential entry + Authorize press are deferred to Joseph.
+
+**If run unattended (no human present):** mark HALT-1 and HALT-2 (and everything gated behind being signed in / having GitLab linked) as `BLOCKED — needs Joseph to sign in`, complete all pre-auth checks (sign-in screen logos/buttons/copy), and produce a partial report. Do NOT attempt to sign in.
+
 ---
 
-# PocketHands — MCP Add Redesign, Default Global MCPs, Request-an-MCP, and Global Config Import (PRD)
+# PART A — Targeted verification (TV-1…TV-12 UX fixes + TV-13…TV-15 the 2026-05-30 deploy)
 
-## 1. Summary
+> TV-1…TV-12 each map to an original screenshot issue from the 2026-05-29 pass. **TV-13…TV-15 verify the 2026-05-30 server deploy** (image `pockethands-openhands:e3d9abf-patches-v25`): new-user global-MCP default seeding, the Ralph `openhands-conversation` runner inheriting per-user MCPs/rules/skills, and two-user isolation. For each: do the EXACT steps, capture a screenshot, and record PASS / FAIL / FAIL-deploy-gated with evidence. The "Expected" is what the fix/deploy should have produced.
 
-This PRD covers four tightly-related pieces of work, all aimed at making
-PocketHands' agent-configuration story as frictionless as Claude/Cursor while
-preserving PocketHands' hard per-user isolation guarantee (AGENTS.md rule #3):
+## TV-1 — No "self-hosted" / "OpenHands" in user-facing copy (Issue #1)
 
-1. **Add-MCP redesign** — replace today's single 4-field stdio-only form with a
-   transport-first flow: a dead-simple **Remote (URL)** path (just name + URL +
-   optional API key, exactly like Claude), the existing **Command (stdio)** path
-   kept under an advanced affordance, and a **Paste JSON** path (Cursor-style)
-   that accepts the standard `{"mcpServers": {...}}` shape.
-2. **Default global MCPs ON** — flip five of the six curated catalog MCPs
-   (sentinel, obsidian, mempalace, playwright, marionette) from default-OFF to
-   **default-ON for every new user**, each with its bundled rules/microagents
-   auto-attached, while letting the user disable any they don't want. **dbmcp
-   stays default-OFF** (opt-in — it's a SQL Server/SSMS tool most users won't
-   need). Each MCP's usage rule is **coupled to its opt-in state** — disabling
-   an MCP detaches its rule so the agent is never told to use a disabled tool.
-3. **Request-an-MCP** — an in-app "Request a global MCP" form that writes a row
-   to a new DB table the admin (you) can review, so local-style tools users
-   can't self-host get triaged into the catalog over time.
-4. **Global config import** — let a user bring their existing Claude/Cursor
-   global rules, skills, and (portable) MCPs into their PocketHands namespace,
-   via BOTH a phone-side paste/upload flow AND the existing repo-clone flow
-   (`agent_config_import`), with non-portable MCPs blocked + redirected to the
-   catalog / request flow.
+**Steps**:
+1. Fresh launch → onboarding **Welcome** screen. Read the body copy.
+2. Walk every onboarding step (Welcome → Sign in → any server-URL step → default-model step).
+3. After login, open Settings and visit: Agent Config Sync, Knowledge Store Health, MCP Catalog, Settings hub "About/Docs" row, and trigger a file-upload error if feasible.
+4. On any "About / Licenses" page, confirm the legal attribution block ("OpenHands (server runtime, MIT)") IS still present (it must stay).
 
-The north star: a user should land in PocketHands with the same global MCPs and
-the same kind of rules they'd expect from Claude/Cursor — **without** manually
-re-adding everything, and **without** ever being able to break another user's
-isolation.
+**Expected**: NO rendered string says "self-hosted", "your OpenHands server", or "your OpenHands deployment". Welcome body reads PocketHands-as-a-service (e.g. "A native mobile client for PocketHands…", "isolated sandboxes" not "Docker sandboxes"). The ONLY "OpenHands" allowed is the licenses/attribution block + any technical `.openhands/` path strings. No subscription/billing wording.
 
-## 2. Why now / the problem
+**Fail if**: any marketing/UX string still says "self-hosted" or "OpenHands server".
 
-Today the app makes the user do too much manual work, and the one self-serve
-path it offers is misleading:
+## TV-2 — Test/sandbox chats in Active Runs + Delete action (Issues #2 & #4)
 
-- **The Add-MCP form only speaks stdio.** It asks for Name + Command + Args +
-  Env (`mcp_global_screen.dart` → `_McpEditorPage`). Claude only asks for a
-  name + URL because Claude users mostly add **remote** MCPs. OpenHands natively
-  supports three transports — `sse_servers`, `shttp_servers`, and
-  `stdio_servers` — but our form can only express stdio.
-- **stdio MCPs silently can't work in our deployment.** A user-typed stdio entry
-  (`command: npx, args: [@playwright/mcp]`) is launched *inside the user's
-  OpenHands sandbox container*. Local tools like marionette (needs a Flutter SDK
-  + a live VM service URI on the user's Mac) or playwright (needs browsers
-  installed) have none of their dependencies in that sandbox, so they fail. The
-  ONLY way those run isolated-per-user on our server is the **catalog** path
-  (a prebuilt docker image, provisioned per user, reached by URL) — which is
-  exactly why playwright/marionette already exist as catalog YAMLs.
-- **New users start with zero MCPs.** Catalog MCPs default to OFF
-  (`global_mcps_screen.dart` header: "PRD §3.1 Default to OFF"). A fresh user
-  has to discover and toggle each one. We want them productive immediately.
-- **No way to bring your dotfiles.** The user's Claude (`~/.claude.json`,
-  `~/.claude/CLAUDE.md`) and Cursor (`~/.cursor/mcp.json`, `~/.cursor/rules/`)
-  global config can't be imported from the phone. A half-built
-  `agent_config_import` exists but only reads a repo already cloned into the
-  sandbox; there's no paste/upload path.
+**Steps**:
+1. Settings → Active runs. Note what's listed (the old test convos "Ping Test Request", "PONG Reply Test", "Conversation eddfe" may still appear — they are Joseph's own deploy smoke-tests, confirmed not a leak).
+2. Verify there is a **Delete chat** affordance (swipe or overflow) on each row. Delete one of the test convos through the UI; confirm it disappears and stays gone after refresh.
+3. Open one of the test convos → confirm sending a message no longer dumps a raw API string (cross-ref TV-12 / the paused-sandbox handling).
+4. **Isolation spot-check (read-only)**: confirm Active Runs is behind the auth wall (not reachable signed-out). If a second user account is available, confirm user B does NOT see user A's convos. (If only one account, mark the cross-user check `BLOCKED — needs 2nd account` and note that the fix run's verdict was "Joseph's own convos, not a leak".)
 
-## 3. Current state (verified) — what already exists vs. what's new
+**Expected**: Delete-chat works (Flutter, user-scoped, shipped on Active Runs AND project-detail chat list). No raw API string on send. No cross-user leak.
 
-### 3.1 Two distinct MCP subsystems (do not merge them)
+## TV-3 — Linked Providers: real logos + GitHub username (Issue #3)
 
-| | **"My MCP servers"** (user-added) | **"Recommended MCPs"** (catalog) |
+**Steps**:
+1. Settings → Linked Providers.
+2. Inspect the GitHub row's TITLE.
+3. Inspect both rows' ICONS.
+
+**Expected**:
+- GitHub row shows a **login handle** (e.g. `joseph-lewis`), NOT the number `42229769`. *(Backend-gated: needs the username-resolution overlay deployed. If still a number → check deploy state; if deployed-and-still-number = FAIL; if not deployed = FAIL-deploy-gated. Also confirm the Flutter all-digits fallback: even un-deployed it should fall back to showing "GitHub", never a bare number.)*
+- Both rows show **real brand logos** (GitHub mark, GitLab tanuki) via the new `ProviderLogo` widget — NOT the generic `Icons.code` / tree glyph. *(Flutter-side; testable now.)*
+
+## TV-4 — Agent Config Sync copy + non-error empty state (Issues #5 & #7)
+
+**Steps**:
+1. Settings → Agent Config Sync. Read the header blurb and the body when no project is attached.
+2. Tap "Sync now" with no repo path (the common case for freeform-sandbox users).
+
+**Expected**:
+- Header says "PocketHands workspace" — NO "OpenHands per-user namespace".
+- The "nothing to sync" state renders as **neutral/info copy** (not a red error banner): something like "Nothing to sync yet — start a chat from a project…". A red banner appears ONLY on a genuine sync failure (real 4xx/5xx).
+- No raw `repo_path /workspace/project does not exist` string in the normal flow.
+
+## TV-5 — Onboarding shows GitHub AND GitLab + real logos + GitLab works (Issue #6)
+
+**Steps** (fresh install, signed out — this is the pre-HALT-1 verification, §0.7):
+1. Reach the **Sign in** step.
+2. Count the provider buttons and inspect their logos (real GitHub mark + GitLab tanuki, not Material icons).
+3. Confirm the GitLab button is **enabled/live** (not greyed-out/disabled) — you may verify it's tappable, but do NOT complete a GitLab sign-in here yourself; the actual sign-in is Joseph's job. (The redirect-back behavior is tested at HALT-2/TV-11 when Joseph links GitLab.)
+4. Then proceed to **HALT-1**: hand over for Joseph to sign in with GitHub.
+
+**Expected**:
+- TWO live buttons: "Sign in with GitHub" + "Sign in with GitLab", each with its **real brand logo**. *(GitLab button presence is server-gated on `/web-client/config` advertising `gitlab` — verify deploy/env. If the server only advertises GitHub, the safe fallback is GitHub-only; mark FAIL-deploy-gated and check that `GITLAB_OAUTH_*` env is wired + `curl https://oh.jeltechsolutions.com/api/v1/web-client/config` lists gitlab.)*
+- The GitLab button is **live** (Flutter `signInWithGitLab` wired) — tapping it opens the GitLab authorize page. The redirect-back is TV-11.
+
+## TV-6 — Projects: repos show; 403 ≠ "session expired" (Issues #8 & #12)
+
+**Steps** (runs AFTER HALT-1, once Joseph is signed in with GitHub):
+1. Open **Projects**.
+2. Observe: do the user's repos list? Or "Sign-in required / session expired"? Or "No repositories found"?
+3. If both providers are linked, tap the **All / GitHub / GitLab** filter chips and confirm "All" merges both providers' repos.
+4. Tap a repo → confirm it opens project-detail with a "Chats" list.
+
+**Expected**:
+- After a valid login WITH a persisted provider token, Projects lists the user's repos (owned; shared/org is the deferred T-6 affiliation piece — see §C). *(Backend-gated: provider-token persistence must be deployed. If repos are empty due to missing provider token, the screen should now show the new **"Reconnect <provider>"** state — NOT the misleading "session expired".)*
+- A genuine 401 (expired JWT) shows "session expired"; a 403 (provider not connected) shows "Reconnect <provider>" with an action. The two are no longer conflated. *(Flutter-side split is testable by inducing each; at minimum confirm the copy is no longer "session expired" when freshly logged in.)*
+- "All" with two providers merges results.
+
+## TV-7 — Knowledge Store Health: no "Mac" copy; isolated-vault framing (Issue #9a)
+
+**Steps**:
+1. Settings → Knowledge Store Health. Read every line of copy (both the Obsidian + MemPalace cards, the info dialogs behind the ⓘ icons, and the staleness tip).
+
+**Expected**: NO "Mac", "launchd", "Tailscale", "Docker", or "OpenHands server" anywhere. Framed as the user's **private, isolated, auto-refreshing knowledge vault** the agent can read + add to. The old "very stale — check Mac launchd job" tip is gone; staleness now reads "refreshes automatically" (or similar passive copy). The green/yellow/red freshness dot still renders.
+
+**Note for the report**: Joseph's vault showing "2.2k drawers / 22.3 MB" is a migration artifact for HIS account; new users must start empty (that's TV-7v, deploy/multi-user-gated).
+
+## TV-7v — New-user knowledge isolation (Issue #9 isolation, deploy-gated)
+
+**Steps** (only if a second/new account is available AND multi-user is enabled — otherwise mark BLOCKED):
+1. Sign in as a brand-new user. Open Knowledge Store Health.
+
+**Expected**: the new user's MemPalace reports **0 drawers** (empty) and cannot see another user's data. *(Per the fix run: per-user data isolation is structural via per-user docker volumes, BUT the health-report endpoint currently resolves a single process-level palace path and isn't per-user-keyed at request time — a documented diagnostic-reporting gap, not a data leak. So a new user MIGHT see the deploy's configured path stats until the endpoint is per-user-keyed. Record exactly what's observed; classify as the known reporting-gap follow-up, not a new bug, unless actual cross-user DATA is visible — that WOULD be 🔴 critical.)*
+
+## TV-8 — Forced memory rule + Memory toggle that survives reinstall (Issue #9b)
+
+**Steps**:
+1. Settings → look for the **Memory** screen/toggle (`/settings/memory`). Confirm it exists and defaults **ON** for a new user.
+2. Toggle Memory OFF → confirm a confirmation + that the obsidian/mempalace MCPs deprovision (cross-ref Global MCPs). Toggle back ON → restored.
+3. **Persistence-across-reinstall** (human step): uninstall + reinstall + re-login as the SAME user → confirm the Memory preference is whatever it was set to (server-side, keyed to canonical user id), NOT reset to default. (Mark BLOCKED if reinstall can't be done this session.)
+4. **Forced rule** (backend-gated, inspect-only): confirm via the agent's behavior or a system-prompt inspection that, with Memory ON, the agent is instructed to use obsidian + mempalace. *(The managed-block injection at the conversation lifecycle is a deploy-time wiring point — if not yet wired, mark FAIL-deploy-gated and confirm the `memory_enabled` setting + overlay tests exist.)*
+
+**Expected**: Memory toggle present, default ON, opt-out/in works, persists server-side. Managed memory rule injected when ON (post-deploy).
+
+## TV-9 — Auto-mine on session end / idle (Issue #9c, mostly deploy-gated)
+
+**Steps** (mostly observational/backend):
+1. After a real conversation ends (or a session goes idle), check Knowledge Store Health freshness over time — does it auto-refresh without manual action?
+2. Confirm there is NO user-facing instruction to "run mempalace mine on the Mac" anywhere (cross-ref TV-7).
+
+**Expected**: the per-user auto-mine triggers exist in the overlay (composable + tested); full lifecycle wiring (the call at conversation-end) lands at deploy time. So on a deployed server, freshness should trend green after sessions. *(If not deployed/wired → FAIL-deploy-gated; the report notes the lifecycle call site is the open follow-up. NO Mac dependency must remain.)*
+
+## TV-10 — Sentinel model selection visible (Issue #10)
+
+**Steps**:
+1. Settings → LLM Profiles.
+2. Look for a **"Default Sentinel Review Model"** tile (sibling to "Default Ralph Wiggums Loop Model").
+3. Tap it → pick a profile → confirm it persists (re-open the screen, selection sticks).
+
+**Expected**: the "Default Sentinel Review Model" tile is VISIBLE (the feature flag was flipped / self-enables) and selecting a profile persists `default_sentinel_review_profile`. Confirm it's a SEPARATE setting from the Ralph model (correcting Joseph's "did it move into the Ralph loop?" question — it did not).
+
+## TV-11 — GitLab OAuth redirect returns to the app (no hang) (Issue #11)
+
+**Steps** (this is **HALT-2**, §0.7 — needs Joseph + a GitLab account):
+1. Agent: from Settings → Linked Providers, verify the screen (TV-3) and start the GitLab link flow up to the authorize page; screenshot it. Do NOT press Authorize.
+2. **HALT** → Joseph presses **Authorize** on the GitLab page. (The agent never presses it.)
+3. After Joseph acts, the agent observes the RESULT: does the in-app browser **automatically redirect back into the app** via the `oh://` deeplink and complete the link? Or does it hang spinning (the original bug)?
+4. If it hangs, wait for the new **timeout** to fire (≈120s) — confirm it surfaces a retryable error ("GitLab sign-in timed out — try again"), NOT an infinite silent hang.
+5. After completion, confirm the GitLab account shows as linked in Linked Providers.
+
+**Expected**:
+- Authorize → automatic redirect back into the app → link/sign-in completes (no manual browser close). *(Server-half: the GitLab callback must 302 to `oh://auth/{linked,callback}`. Backend-gated — if still hanging, check deploy state of the GitLab-302 overlay fix. The Flutter timeout is testable regardless: even un-deployed, a hang must now time out to a retryable error instead of spinning forever.)*
+
+## TV-12 — Chat: friendly "Resume" instead of raw PAUSED string (Issue #2 send-error / #12)
+
+**Steps**:
+1. Open a conversation whose sandbox is **paused** (one of the old test convos likely is).
+2. Type a message and send.
+
+**Expected**: instead of the raw *"Sandbox is PAUSED. Use POST /api/v1/sandboxes/.../resume…"* SnackBar, the app shows a friendly message ("This sandbox is paused — Resume to keep chatting") with a working **Resume** action button. After tapping Resume, the sandbox resumes and the typed message can be sent (text was preserved). NO API paths/verbs in any copy. *(Flutter-side; testable now.)*
+
+---
+
+# PART A2 — 2026-05-30 server deploy verification (TV-13…TV-15)
+
+> These three verify what shipped in image `pockethands-openhands:e3d9abf-patches-v25` (deployed 2026-05-30): all-global-MCPs-ON-by-default seeding (DBMCP off), the Ralph `openhands-conversation` runner inheriting the user's MCPs/rules/skills, and two-user isolation. All are **backend/overlay-gated** — they only behave correctly on the deployed server, so the §0.5 deploy-state probe applies. The agent verifies through the **app UI** (read-only, §0.3); container-internal `docker exec` inspection is for the human/admin to confirm root cause if a UI check fails, NOT something the read-only test agent does.
+
+## TV-13 — New user gets all global/catalog MCPs ON by default, DBMCP OFF (2026-05-30 seeding)
+
+**What shipped**: on a user's **first sign-in** (first settings-file creation), the server seeds their MCP opt-ins from the live catalog — every catalog MCP **ON**, with **`dbmcp` excluded** (opt-in only). Preferences then persist per-user across logout/login.
+
+**Steps**:
+1. **Best signal = a brand-new user** (a GitHub login that has NEVER signed into this server before — reuse the TV-15 2nd account if available, or any fresh allow-listed login). Sign in as that fresh user (human does the OAuth per §0.7).
+2. Immediately open **Settings → Global MCPs** (`/settings/mcp`) — BEFORE toggling anything.
+3. Record the **default state** of every MCP row: which are ON, which are OFF.
+4. Specifically confirm **`dbmcp` is OFF** and every other catalog MCP that has a valid isolation block is **ON** (today the live set seeds as `mempalace`, `obsidian`, `playwright`, `sentinel` ON; `marionette` ON if its catalog file has an isolation block; `dbmcp` OFF).
+5. Toggle one MCP OFF → confirm the opt-out confirm dialog → sign out → sign back in as the SAME user → confirm that MCP is **still OFF** (preference persisted, not reset to the default-ON).
+6. Toggle `dbmcp` **ON** (opt-in) → sign out/in → confirm it **stays ON** for this user (the DBMCP-off default is only the *initial* seed, not a hard lock).
+
+**Expected**:
+- A first-time user sees **all isolation-valid catalog MCPs ON and `dbmcp` OFF** — no manual opt-in needed for the global set.
+- Opt-out and opt-in **persist server-side per user** across logout/login (keyed to the canonical `github:<id>`).
+- `dbmcp` is the only default-OFF MCP; it can be turned ON and stays ON.
+
+**Fail if**: a new user lands with global MCPs OFF (seeding didn't fire); OR `dbmcp` is ON by default (rule violated); OR a toggled preference resets after re-login. *(Backend-gated: if the user signed in BEFORE this deploy, their settings file already existed so seeding won't re-fire — that's expected; test with a genuinely fresh login. Classify a pre-existing user's non-seeded state as "expected — not a first sign-in", not a bug.)*
+
+## TV-14 — Ralph `openhands-conversation` runner inherits the user's MCPs, rules & skills (2026-05-30 runner)
+
+**What shipped**: phone-launched Ralph loops now default to the `openhands-conversation` runner. Each iteration runs as a **user-turn into a server-managed OpenHands conversation** inside the user's own JWT-isolated Docker sandbox, using the user's **active LLM profile** ("Default Ralph Wiggums Loop Model") and — because it's the same code path as a normal chat — automatically inheriting the user's **per-user MCP set, global rules/microagents, and skills**. The inbound JWT is reused (`RALPH_OH_JWT`); no Anthropic creds / tmux involved.
+
+**Steps** (runs AFTER HALT-1; needs a signed-in user with at least one LLM profile set as the Ralph loop model):
+1. **Pre-req check (UI, read-only)**: Settings → LLM Profiles → confirm a **"Default Ralph Wiggums Loop Model"** is set (TV-10 sibling). If unset, set it (this is a normal user action, allowed). Confirm Settings → Global MCPs has a known opt-in set (from TV-13) and Settings → Global Rules has at least one rule (add a tiny identifiable rule via `/settings/rules/import` if empty — e.g. a rule that says "always start replies with the token `RALPH-RULE-OK`").
+2. **Launch a Ralph loop from the app** (SB-7 Ralph Dashboard → start a loop on a small repo with a trivial PRD, e.g. "echo your available tools and active rules, then stop"). Pick the smallest/cheapest model profile to limit cost.
+3. **Allow exactly ONE real iteration** to run end-to-end (this consumes a little LLM credit — that is authorized for TV-14 only). Observe via Ralph Progress (`/ralph-progress`) and the chat the loop creates.
+4. **Inherited MCPs**: in the iteration's conversation, confirm the agent reports / can invoke the user's opted-in MCP tools (e.g. it lists mempalace/obsidian/etc. as available, matching TV-13's set — and does NOT have dbmcp if the user left it OFF).
+5. **Inherited rules**: confirm the rule from step 1 took effect (the agent's reply starts with `RALPH-RULE-OK`, proving global rules/microagents were injected into the Ralph conversation).
+6. **Inherited skills**: confirm any user skill is available (if a skill is installed, the agent can name/use it).
+7. **Right model**: confirm the iteration ran on the user's selected Ralph loop model profile (visible on the conversation / progress), NOT a hard-coded/Anthropic model.
+8. After one iteration, **stop the loop** from the UI (don't let it run unattended).
+
+**Expected**:
+- The loop runs via `openhands-conversation` (NOT claude-tmux, NOT the bare python runner) — a phone-launched loop needs no Anthropic creds and uses the user's own model.
+- The iteration's agent has exactly the user's **opted-in MCPs**, the user's **global rules** (the `RALPH-RULE-OK` marker fires), and the user's **skills** — identical to what a normal chat for that user would have.
+- The loop runs inside the user's isolated sandbox using the inbound JWT (`RALPH_OH_JWT`); no cross-user tool/rule bleed.
+
+**Fail if**: the loop falls back to claude-tmux / a hard-coded model; OR the agent lacks the user's MCPs/rules/skills; OR it errors with "RALPH_BLOCKED: jwt expired/not set" on a freshly-signed-in user (would indicate JWT passthrough broken). *(Backend-gated: requires v25 deployed + the Ralph bin on WSL. If the loop can't start at all, run the §0.5 probe + record deploy state before judging.)*
+
+> **Cost guard**: TV-14 is the ONLY check authorized to spend LLM credits, and only for ONE iteration on the cheapest profile. Do not loop. If the human prefers zero spend, downgrade TV-14 to observational: verify the runner is *selected* and that the conversation it would create carries the user's config (inspect the created conversation's settings via the app), and mark the live-iteration portion `BLOCKED — cost-deferred`.
+
+## TV-15 — Two-user isolation: MCPs, rules, skills & chats don't cross-talk (2026-05-30 isolation)
+
+**What shipped / what this guards**: each PocketHands user = a distinct GitHub login → distinct `github:<id>` JWT → distinct per-user settings store + per-user Docker sandbox. The 2026-05-30 work (MCP opt-in seeding keyed to the canonical user id + the reconciled isolation files) must NOT let user A's MCPs/rules/skills/chats appear for user B.
+
+**Prereq**: a **2nd separate PocketHands user** — a different allow-listed GitHub login (see §0.2 item 5; NOT a 2nd GitLab link on one account). **When you reach TV-15, HALT and hand control to Joseph** — he will (a) add the 2nd GitHub login to `OPENHANDS_ALLOWED_GITHUB_LOGINS` on WSL himself and (b) perform the 2nd sign-in. Do NOT auto-skip to `BLOCKED` and move on; pause and wait for Joseph's "ready" before continuing TV-15. (This is a HALT point like HALT-1/HALT-2, §0.7 — only the admin/credential steps are his; everything else in TV-15 is yours.)
+
+**Setup — dual emulator, side-by-side (preferred):** run §0.2a.2 first so User A is on **emulator A (URI-A)** and User B is on **emulator B (URI-B)**, both signed in and alive at once. Marionette switches between URI-A and URI-B (a re-`connect`) to compare the two users live — NO logout/login between checks. Label every screenshot with its user/emulator. *(Single-emulator fallback: if only one AVD is available, run the steps below via sign-out/sign-in between User A and User B instead, and note "single-emulator fallback" in the report — but dual-emulator is preferred per §0.2a.2's rationale.)*
+
+**Steps** (two accounts; the human performs both sign-ins per §0.7):
+1. **On emulator A (Marionette → URI-A), as User A**: set a distinctive config — opt a specific MCP OFF (e.g. turn `playwright` OFF), add a uniquely-named global rule (e.g. `USER-A-ONLY-RULE`), and create a chat with a unique title (e.g. "User A secret chat"). Screenshot each (label "User A / emul-A").
+2. **Switch Marionette to emulator B (`marionette connect <URI-B>`), as User B** — emulator A keeps running untouched in the background; you are NOT signing out of A. *(Single-emulator fallback only: sign out of A, sign in as B.)*
+3. **MCP isolation**: Settings → Global MCPs as User B → confirm User B sees the **default seeded set** (all-ON minus dbmcp, TV-13), NOT User A's `playwright`-OFF customization.
+4. **Rule isolation**: Settings → Global Rules as User B → confirm `USER-A-ONLY-RULE` is **absent**.
+5. **Chat isolation**: Active Runs (`/active-runs`) + Projects chat lists as User B → confirm "User A secret chat" is **absent** (the structural per-user-volume isolation regression, cross-ref TV-2).
+6. **Knowledge isolation**: Knowledge Store Health as User B → confirm User B's drawer count is independent of User A (cross-ref TV-7v's known reporting-gap caveat: independent *data* is required; a shared process-level *stat* is the documented deferred reporting gap, not a leak).
+7. **Ralph isolation** (if TV-14 was run for User A): confirm a Ralph loop launched by User B would use User B's profile/MCPs/rules, and that User B cannot see User A's Ralph runs/archives (`/ralph-archives`).
+8. **Round-trip back to User A**: switch Marionette back to **URI-A** (emulator A is still running, still signed in as User A — no re-login needed) → confirm A's customizations (playwright OFF, `USER-A-ONLY-RULE`, "User A secret chat") are all **still intact** (B's concurrent session didn't clobber A's store). *(Single-emulator fallback: sign back in as User A.)*
+
+**Expected**: User B sees **only their own** MCP defaults, rules, skills, chats, knowledge, and Ralph runs — zero bleed from User A; and User A's state survives B's session untouched.
+
+**Fail (severity 🔴 Critical)**: ANY of User A's MCPs/rules/skills/chats/knowledge/Ralph-runs visible to User B = a real cross-user data leak, the single most important thing this plan guards (AGENTS.md rule 3). Screenshot + escalate immediately. *(A shared knowledge-health *stat* number with NO shared content = the documented TV-7v reporting gap, 🟡 not 🔴.)*
+
+---
+
+# PART B — Full-app exploratory sweep (every screen, button, field, flow)
+
+> Goal: confirm the WHOLE app exists and works — not just the 12 fixes. Visit EVERY screen below, exercise EVERY interactive element, and confirm it does what it claims. Flag dead buttons, broken navigation, rendering issues, missing screens, empty states that look like errors, and any crash. This is the "make sure nothing else is broken" half.
+>
+> The route inventory below is the authoritative screen list (from `app.dart` + each screen's `routePath`). Tick each off in the report's "Screens Tested" table.
+
+## SB-0 — App boot, auth gating, deep links
+
+> **Sequencing**: items 1 + the sign-in-screen checks run BEFORE HALT-1 (§0.7). Items needing a signed-in session (2–5) run AFTER Joseph signs in at HALT-1. The agent verifies the signed-out gating + the sign-in UI first, then halts, then continues.
+
+1. Cold launch **signed out** → must land on `/onboarding` (sign-in funnel). Any other route while signed out must redirect to sign-in.
+2. Cold launch **signed in, onboarding completed** → must land on `/` (Home), NOT re-show the welcome wizard.
+3. Cold launch **signed in, onboarding NOT completed** → `/onboarding` allowed (so the default-model step can render).
+4. Kill + relaunch → session restored from secure storage (no re-login needed).
+5. Sign out (find the sign-out affordance) → returns to sign-in; protected routes inaccessible.
+6. **Deep links / share intake** (`/share-intake`): if testable, send a share intent → confirm it routes into a chat or project sensibly.
+7. **Push notification deep link** (`push_notification_service.dart` → `ChatScreen.routeName`): if FCM is wired, a notification tap should open the right chat. (Mark BLOCKED if FCM can't be exercised.)
+
+## SB-1 — Onboarding wizard (`/onboarding`)
+
+1. Welcome step: copy correct (TV-1), "Get Started" advances.
+2. Sign-in step: verify BOTH provider buttons + real logos + copy (TV-5) FIRST, then this is **HALT-1** (§0.7) — hand over to Joseph to sign in with GitHub; do NOT sign in yourself. Resume after he confirms.
+3. Server-URL step (if present): field validates a URL; bad URL shows an error; help text correct (TV-1). If the server URL is now fixed/hidden, confirm the step is gone or read-only.
+4. Default-model step: after Joseph's sign-in, the model-confirmation step renders and completing it lands on Home + marks onboarding complete.
+5. Progress indicator (the 3-segment bar) advances correctly across steps.
+6. Error states: cancel the OAuth → returns gracefully with a "Try again"; denied/not-allowed account → the reworded allow-list message (TV-1), no env-var leaked.
+
+## SB-2 — Home (`/`)
+
+1. All Home buttons/cards: "Projects", "Settings", any empty-state CTA — each navigates correctly (no dead buttons).
+2. Empty state (no active chats) shows a sensible CTA, not an error.
+3. Any home dashboard counts/quick-actions render real data.
+
+## SB-3 — Projects (`/projects`) + Project Detail (`/projects/repo`)
+
+1. Repo list loads (TV-6); search field filters; pull-to-refresh works.
+2. All / GitHub / GitLab filter chips switch correctly (GitLab chip only when linked).
+3. Each repo row's provider badge + name render; tapping opens detail.
+4. Project Detail "Chats" list: lists conversations for that repo; "New chat" button → New Chat screen; tapping a chat → Chat screen; Delete-chat action present (TV-2 follow-up).
+5. Empty states ("No repositories found" vs "Reconnect provider" vs "session expired") render the RIGHT one per condition (TV-6).
+
+## SB-4 — New Chat (`/projects/:repo/chat/new`)
+
+1. Repo context shown; "First message (optional)" field accepts input; model picker (if present) works.
+2. Start chat → creates a conversation and navigates to the Chat screen.
+3. Starting with empty first message is allowed (it's optional).
+
+## SB-5 — Chat (`/conversations/:id`)
+
+1. Message list renders events (user + agent); auto-scroll; "No messages yet" empty state is sensible.
+2. Composer: type, send, attachments/file-upload button (if present), @-autocomplete (`at_autocomplete_controller`).
+3. Sending: normal send works; paused-sandbox send shows friendly Resume (TV-12); 429/busy shows a sensible message.
+4. Overflow menu: Pause sandbox / Resume sandbox / View rules — each works; "Resume" actually resumes.
+5. Model picker chip (top bar "Model") opens + changes the model for the chat.
+6. Status pill reflects agent state (running / awaiting input / paused / error).
+7. Back navigation returns to the previous screen without losing state.
+8. Live updates: new agent events appear automatically (events_service polling/stream).
+
+## SB-6 — Settings hub + every settings sub-screen
+
+Open Settings and visit EACH of these routes. For every one: it loads (no crash), its primary action works, empty/error states are sensible, and copy is PocketHands-branded.
+
+| Route | Screen | Must verify |
 |---|---|---|
-| Flutter screen | `mcp_global_screen.dart` (4-field form) | `global_mcps_screen.dart` (Install/Uninstall toggles) |
-| Stored at | `agent_settings.mcp_config.servers` as `{name,command,args,env}` | same map, but written by the **server** as `{url:"http://oh-mcp-<name>:<port>", headers:{X-User-Id:...}}` |
-| Runs where | stdio process **inside** the user's sandbox container | a **dedicated docker container per user**, on the `oh-mcp` bridge |
-| Provisioned by | the user (typed) | the server reconciler (`mcp_catalog/reconciler.py`) |
-| Opt-in API | `POST /api/v1/settings` (whole-list re-POST) | `POST/DELETE /api/users/me/mcp_opt_ins/{name}` |
+| `/settings/profiles` | **LLM Profiles** | List of profiles; "Default Ralph Wiggums Loop Model" tile; "Default Sentinel Review Model" tile (TV-10); FAB "+" → Add provider flow. |
+| `/settings/profiles/new` | **Provider Picker** | Lists providers; picking one → credentials form. |
+| `/settings/profiles/new/:providerId` | **Provider Credentials** | BYOK key entry; "discover models" or manual fallback. |
+| `/settings/profiles/new/select-models` | **Select Models** | Multi-select; "Create profiles" makes one profile per model. |
+| `/settings/linked-providers` | **Linked Providers** | TV-3 (logos + username); Unlink rules (primary disabled until 2nd linked); Link affordance for unlinked provider; refresh. |
+| `/settings/mcp` | **Global MCPs** | **Default-ON seeding for a fresh user (TV-13): all isolation-valid catalog MCPs ON, `dbmcp` OFF; persists per-user across logout/login.** Each toggle works; opt-out confirm dialog; "Includes usage rules" affordance; "Request a global MCP" button; Add-MCP editor (Remote URL / Command / Paste JSON modes); non-portable block dialog. |
+| `/settings/mcp-catalog` | **MCP Catalog** | Operational view of running MCPs; reload; copy is "your PocketHands server" (TV-1). |
+| `/settings/agent-config-sync` | **Agent Config Sync** | TV-4 (copy + info-not-error empty state); manual path field; Sync-from-repo button + results summary. |
+| `/settings/knowledge-health` | **Knowledge Store Health** | TV-7 (no Mac copy); freshness dots; refresh; ⓘ info dialogs. |
+| `/settings/memory` | **Memory** | TV-8 (toggle, default ON, opt-out/in). |
+| `/settings/rules` | **Global Rules** | View/edit global rules; save persists. |
+| `/settings/rules/import` | **Rules Paste/Import** | Paste rules → creates microagents (dedup, no overwrite); import summary. |
+| `/settings/system-prompt` | **System Prompt** | Renders the global system prompt; confirm the managed/non-editable memory block (TV-8) is shown as managed and NOT user-deletable. |
+| `/settings/dbmcp-projects` | **DBMCP Projects** | Lists DB targets (if any); add/edit; sensible empty state. |
 
-### 3.2 Key existing building blocks we will reuse (not rebuild)
+For the **Add-MCP editor** specifically (high bug-surface): test Mode A (Remote URL) saves; Mode B (Command/stdio) behind Advanced; Mode C (Paste JSON) parses both `{"mcpServers":{}}` and OpenHands-native shapes; a non-portable entry (host path / localhost) is BLOCKED with the "Request this MCP" CTA; malformed JSON rejected gracefully (no crash).
 
-- **Opt-in/opt-out/restore engine** — `mcp_opt_ins/router.py` already does the
-  full per-user flock-guarded read-modify-write, the 7-day restore window, the
-  reconciler enqueue, and the admin state view (`/api/admin/mcp_state.json`).
-  Our "default ON" work piggybacks on this, NOT a new code path.
-- **`mcp_config.servers` already supports `url`-shaped entries** — the catalog
-  opt-in writes `{url, headers}` entries today. So the data model can already
-  carry remote MCPs; only the Flutter form is stdio-locked.
-- **`agent_config_import/core.py` + `router.py`** — already parses
-  `.cursor/mcp.json`, `.cursor/rules/*.md`, `.claude/CLAUDE.md`, `AGENTS.md`,
-  `.openhands/microagents/*.md` and imports (dedup-by-name, never overwrite)
-  into the user's namespace. Today it requires a repo path under `/workspace`.
-- **Rules editor** — `rules_global_screen.dart` + `user_skills_service.dart`
-  already CRUD user-global microagents (`~/.openhands/users/<id>/microagents/`)
-  via `GET/PUT/DELETE /api/v1/user-skills`.
+## SB-7 — Ralph screens (in-app)
 
-### 3.3 The decisions driving this PRD (from the 2026-05-29 product convo)
-
-- **D1 — Add-MCP becomes transport-first ("smart single flow"):** tab 1 Remote
-  (URL), tab 2 Command (stdio, advanced), plus Paste JSON.
-- **D2 — Block non-portable stdio adds.** Only URL/remote + catalog MCPs may be
-  added by users. Local-binary stdio entries (Mac paths, localhost, known local
-  npx servers) are refused with a redirect to the catalog or the request form.
-- **D3 — Five catalog MCPs default-ON for new users; dbmcp default-OFF.**
-  sentinel, obsidian, mempalace, playwright, marionette are auto-opted-in with
-  bundled rules attached; dbmcp is opt-in only. Bundled rules attach/detach in
-  lock-step with the opt-in toggle (smart bidirectional lifecycle, §5.3.1).
-- **D4 — Add a "Request an MCP" feature** that writes to a DB table the admin
-  reviews (capture enough to find + add it as a future global MCP).
-- **D5 — Keep self-serve URL MCPs** so users can point the app at their own
-  self-hosted MCP servers (just like Claude).
-- **D6 — Import works from BOTH paste/upload AND a connected repo.**
-- **D7 — Everything must stay per-user isolated and be expandable** to N future
-  global MCPs without per-MCP bespoke code.
-
-## 4. Add-MCP redesign (transport-first, block non-portable)
-
-### 4.1 The new "Add MCP server" flow
-
-Replace `_McpEditorPage`'s flat 4-field form with a **transport picker at the
-top**, then transport-specific fields. Three modes, in this order:
-
-**Mode A — Remote (URL)** *(default tab — the Claude-style simple case)*
-- Fields: **Name** (`^[A-Za-z0-9_\-]+$`), **Server URL** (https required),
-  **API key** (optional, stored as a header/`api_key`).
-- Sub-toggle: transport = `SHTTP` (default, modern) or `SSE` (legacy). Most
-  users never touch this; default to SHTTP.
-- Writes to `mcp_config` as a remote entry (see 4.3). This is the ONLY mode a
-  typical user needs, and it covers self-hosted MCPs (D5).
-
-**Mode B — Command (stdio)** *(behind an "Advanced" expander)*
-- Fields: the existing **Command / Args / Env** (+ Name).
-- Gated by the portability validator (4.2) — non-portable commands are blocked.
-
-**Mode C — Paste JSON** *(advanced; Cursor/Claude parity)*
-- A single monospace textarea accepting the standard
-  `{"mcpServers": {"<name>": {...}}}` shape (identical across Claude
-  `~/.claude.json` and Cursor `~/.cursor/mcp.json`). Also accept OpenHands'
-  native `{"sse_servers":[...],"shttp_servers":[...],"stdio_servers":[...]}`
-  shape. On parse, each entry is run through the same transport detection +
-  portability validator; portable entries are previewed for confirm, blocked
-  entries are listed with the reason + a "Request this MCP" CTA.
-- This same parser is shared with the Import feature (§7) — one code path.
-
-### 4.2 Portability validator (the "block non-portable" gate, D2)
-
-A pure function `classifyMcpEntry(entry) -> {transport, portable, reason}` used
-by Modes B & C, by Paste JSON, and by Import. Mirrors and extends the existing
-`agent_config_import.core._is_non_portable_mcp`, but here it BLOCKS (not warns):
-
-Non-portable (REFUSE to add) when transport is stdio AND any of:
-- `command` is an absolute host path (`/Users/`, `/home/`, `C:\`, `C:/`).
-- `command`/`args` reference a local FS path or `localhost`/`127.0.0.1`.
-- `command` is a known local-only launcher with no in-sandbox binary
-  (heuristic list: `npx @playwright/mcp`, `marionette_mcp`, anything `dart run`,
-  `flutter`, etc. — maintained as a small denylist, not exhaustive).
-
-When blocked, the UI shows:
-> "This looks like a tool that runs on your own machine. PocketHands runs each
-> user's tools in an isolated container on the server, so local tools can't be
-> added directly. If there's a server-side version (e.g. Playwright, Marionette
-> are available under **Recommended MCPs**), enable it there. Otherwise, tap
-> **Request this MCP** and we'll look at adding it for everyone."
-
-Portable (ALLOWED): any `url`-based remote (SSE/SHTTP), and stdio entries whose
-command is a self-contained package runner with no host-path/localhost refs
-(e.g. `uvx mcp-server-fetch`) — these CAN run in the sandbox. (Conservative:
-when unsure, treat stdio as non-portable and offer the request flow.)
-
-### 4.3 Data shape written to settings
-
-User-added remote MCPs join the SAME `mcp_config.servers` map the catalog uses,
-so the runtime treats them uniformly:
-```jsonc
-// Remote (Mode A / portable Paste-JSON URL entry)
-"servers": {
-  "my-self-hosted": { "url": "https://mcp.example.com/shttp", "headers": { "Authorization": "Bearer ..." } }
-}
-// stdio (Mode B / portable Paste-JSON stdio entry) — unchanged shape
-"servers": {
-  "fetch": { "command": "uvx", "args": ["mcp-server-fetch"], "env": {} }
-}
-```
-NOTE: a user-added remote does NOT get an `X-User-Id` header injected (that's a
-catalog-isolation concern); for a user's own self-hosted server, isolation is
-the user's responsibility — documented in the UI. The entry is still stored in
-**that user's** settings file only, so cross-user leakage is impossible.
-
-### 4.4 Backend
-
-A small new endpoint (or extend the existing settings POST) to validate a single
-user-added entry server-side with the same `classifyMcpEntry` logic (never trust
-the client) before it lands in `mcp_config.servers`. Reject blocked entries with
-422 + the reason string. Keep the existing whole-list re-POST as the persistence
-mechanism (no schema migration needed — `servers` already supports `url`).
-
-## 5. Default global MCPs ON + bundled rules (D3)
-
-### 5.1 Behaviour change: default-ON, not default-OFF
-
-Today new users start with every catalog MCP OFF. We flip this so a new user is
-**auto-opted-into the five general-purpose MCPs** (sentinel, obsidian, mempalace,
-playwright, marionette) on first sign-in, with each one's bundled rules attached,
-and can disable any from the existing "Recommended MCPs" toggle screen.
-
-**dbmcp is the exception — it is default-OFF (opt-in only).** It's a Windows /
-SQL-Server / SSMS-style tool that most users won't touch, and it's inert until
-the user connects a database. Forcing its usage rule on every user would tell
-the agent to reach for a tool that isn't configured. See §5.1.1.
-
-CAUTION — this interacts with cost/capacity. marionette is "~2 GB emulator" and
-playwright "~250 MB" per user (per `kGlobalMcpCatalog` copy). Auto-provisioning
-the five for every user multiplies server footprint. Two sub-options, pick at
-implementation time with the admin:
-- **5.1a (recommended): default-ON but lazy-provision.** The opt-in row is
-  written (status reflects intent + bundled rules attach immediately), but the
-  heavy container is only spun up on first actual use, or for the cheap MCPs
-  immediately and the heavy ones (marionette, playwright, dbmcp) marked
-  "enabled — starts on first use". Keeps the UX of "everything's already on"
-  without paying 2 GB × N users up front.
-- **5.1b: default-ON, eager-provision.** Simpler, but every new user costs the
-  full footprint. Only viable while the user count is tiny (the current
-  `joseph-lewis`-only gate). Revisit before opening `OPENHANDS_ALLOWED_GITHUB_LOGINS`.
-
-#### 5.1.1 dbmcp = default-OFF (opt-in)
-
-dbmcp is NOT in the default-ON set. It's left OFF for new users and only turns
-on when the user explicitly enables it from "Recommended MCPs" (and then adds a
-database via the existing `add_dbmcp_project` flow). Rationale:
-- It has no value without a connected SQL Server DB (it provisions per-project,
-  not per-user) — most users will never use it.
-- Default-ON would attach its usage rule, telling the agent to use a DB tool
-  that has no database configured — exactly the "rules telling them to use
-  something we don't need" problem the §5.3 lifecycle is designed to avoid.
-
-Because the §5.3 attach/detach lifecycle is fully bidirectional, dbmcp's rule is
-simply absent until the user opts in, and attaches at that moment — no special
-casing needed beyond leaving it out of `OH_DEFAULT_MCP_OPT_INS`.
-
-### 5.2 First-sign-in seeding
-
-On first settings-file creation (Part 1 already creates the file on first
-sign-in), seed `agent_settings.mcp_opt_ins` with the default set. Implement as a
-**server-side default list** (env-overridable, e.g.
-`OH_DEFAULT_MCP_OPT_INS=sentinel,obsidian,mempalace,playwright,marionette` —
-note dbmcp is deliberately ABSENT, §5.1.1) read by the same opt-in engine — NOT
-a client decision — so the default is authoritative and expandable (D7). Adding
-or removing a name from this env var is the ONLY change needed to alter the
-default set; no MCP is special-cased. Each seeded opt-in runs the normal
-`_do_opt_in` path (writes the server entry, history row, enqueues the
-reconciler job per 5.1a/b), so there's exactly one provisioning code path.
-
-### 5.3 Bundled rules per MCP (auto-attach + auto-detach)
-
-Each catalog MCP gets a **bundled microagent** (rule) describing how to use it —
-analogous to the user's existing Sentinel / knowledge / e2e rules. These live in
-the repo so they're versioned and fleet-wide:
-```
-pockethands/mcp-catalog/rules/<name>.md      # NEW: one bundled rule per MCP
-```
-The catalog YAML gains an optional field pointing at it:
-```yaml
-# pockethands/mcp-catalog/<name>.yml
-bundled_rules:
-  - rules/sentinel.md
-```
-#### 5.3.1 Smart bidirectional lifecycle (CORE REQUIREMENT)
-
-A bundled rule's lifecycle is **strictly coupled to its MCP's opt-in state**, so
-the agent is never told to use a tool the user doesn't have enabled. The opt-in
-engine (`_do_opt_in` / `_do_opt_out` / `_do_restore` in `mcp_opt_ins/router.py`)
-is the single place this happens — every state transition attaches or detaches
-the rule **atomically with the opt-in toggle**, under the same per-user flock:
-
-| Transition | MCP state | Bundled rule action |
+| Route | Screen | Must verify |
 |---|---|---|
-| Opt-IN (toggle ON, default seed, or restore) | active/provisioning | **Attach** each `bundled_rules/<name>.md` into the user's microagents as `mcp-<name>-<stem>.md` |
-| Opt-OUT (toggle OFF) | off | **Detach** only the files THIS MCP attached (tracked in `mcp_opt_ins[*].bundled_rules`) |
-| Restore (within 7 days) | active | **Re-attach** the same files |
-| Already opted-in / already opted-out | unchanged | **No-op** (idempotent — never duplicate, never double-delete) |
+| `/ralph-dashboard` | **Ralph Dashboard** | Loads; shows loop status/cards; actions work. |
+| `/ralph-progress` | **Ralph Progress** | Renders current run status, tasks done/remaining, questions. |
+| `/ralph-queue` | **Ralph Queue** | Lists queued PRDs; add/remove if exposed. |
+| `/ralph-archives` | **Ralph Archives** | Lists archived runs; opening one shows its summary. |
 
-Result: opting OUT of, say, marionette removes the "how to use marionette"
-rule the same instant the tool is disabled — so the agent stops being told to
-reach for it. Opting back IN restores it. dbmcp's rule therefore simply never
-exists until the user opts in (§5.1.1).
+These may show empty states for a fresh user — confirm they're sensible (not crashes/raw errors), and that any model-selection / "Default Ralph Loop Model" wiring is consistent with LLM Profiles.
 
-#### 5.3.2 Safety rules for attach/detach
-- **Namespace to avoid clobbering:** attach as `mcp-<name>-<stem>.md` so a
-  bundled rule can never overwrite a user's own hand-written rule of the same
-  stem.
-- **Detach is surgical:** ONLY remove files recorded in this MCP's
-  `mcp_opt_ins[*].bundled_rules` list. NEVER touch the user's own microagents,
-  and NEVER touch another MCP's bundled rules.
-- **Track exactly what was attached:** record the attached filenames on the
-  opt-in entry so detach is precise even if the catalog's `bundled_rules` list
-  later changes.
-- **Idempotent + never-overwrite:** re-opting-in does not duplicate; if a user
-  edited an attached bundled rule, keep their edit on re-attach (same
-  never-overwrite rule as `agent_config_import`). On detach, a user-edited
-  bundled rule is still removed (it was ours to manage) — but log it.
-- **Failure isolation:** a rule-attach failure must NOT fail the opt-in (the MCP
-  still provisions); log + surface a warning. A detach failure must NOT block
-  opt-out. Rules are best-effort relative to the container lifecycle.
+**Runner behavior (TV-14 cross-ref):** a loop launched from the dashboard must use the **`openhands-conversation` runner** by default — i.e. it runs on the user's "Default Ralph Wiggums Loop Model" profile inside the user's own sandbox, inheriting their MCPs/rules/skills, with NO Anthropic-creds / tmux dependency. The screens here just verify UI; the actual runner-inherits-config behavior is TV-14, and cross-user Ralph isolation is TV-15.
 
-### 5.4 UI
+## SB-8 — Active Runs (`/active-runs`)
 
-"Recommended MCPs" screen (`global_mcps_screen.dart`) is largely unchanged — it
-already renders toggles + status dots. Changes:
-- New users see the five general-purpose MCPs **ON** and **dbmcp OFF**
-  (reflecting the seeded opt-ins).
-- Each row gets a small "Includes usage rules" affordance so the user knows
-  enabling/disabling also attaches/detaches the bundled rule. (Reinforces the
-  §5.3.1 coupling visually — the rule comes and goes with the toggle.)
-- The header copy changes from "Default to OFF" framing to "These are on by
-  default — turn off any you don't need."
+Covered by TV-2; additionally confirm the 5s polling refresh works, rows render title + model + date, and tapping a row opens the chat.
 
-## 6. Request-an-MCP feature (D4)
+## SB-9 — Cross-cutting UI checks (apply to EVERY screen)
 
-When a user hits the non-portable block (§4.2), or just wants something not in
-the catalog, they can submit a request. The admin (you) reviews requests and
-decides whether to promote them into a fleet-wide global MCP (the existing
-catalog YAML + reconciler path), which is how every current global MCP got there.
+- **Rendering**: no overflow/clipping/misaligned widgets; icons + logos load; text readable in dark theme (the app is dark).
+- **Back/nav**: every screen's back button + system back behave; no navigation dead-ends.
+- **Loading/empty/error triad**: each data screen has a sensible spinner, empty state, AND error state (with retry). Empty ≠ error.
+- **Accessibility**: interactive elements have semantic labels (Marionette `getScreenDescription` should name them).
+- **No raw server strings**: scan every error/snackbar — none should leak API paths, `POST`/`GET` verbs, env var names, sandbox ids, or stack traces (this is the general form of TV-12).
+- **No "OpenHands"/"self-hosted"/"Mac"** anywhere user-facing (general form of TV-1 / TV-7).
+- **Crashes**: any crash, ANR, red error screen, or infinite spinner = 🔴 Critical, screenshot + repro steps.
 
-### 6.1 Flutter UI
+---
 
-A "Request a global MCP" form, reachable from:
-- the non-portable block dialog ("Request this MCP" — pre-fills from the entry
-  they tried to add), and
-- a button on the "Recommended MCPs" screen ("Don't see what you need? Request
-  an MCP").
+# PART C — Known deferred / deploy-gated items (verify state, don't fail as bugs)
 
-Fields (keep it light — enough for you to find + add it):
-- **MCP name / tool** (required) — e.g. "Linear", "Figma", "Stripe".
-- **Where it lives / how to install** (required, free text) — npm package, repo
-  URL, docs URL, or "it's my own server at https://…".
-- **Transport** (optional radio): Remote URL / stdio command / not sure.
-- **Why you want it** (optional free text).
-- Auto-captured: requesting `user_safe_id`, timestamp, and (if launched from the
-  block dialog) the raw entry JSON they tried to add.
+These are KNOWN-incomplete from the fix run. The tester confirms their CURRENT state and classifies them as "deferred (expected)" rather than "new bug" — unless they reveal something worse (e.g. an actual data leak).
 
-### 6.2 Backend — new table + endpoints
+| Item | Origin | Expected current state | What to record |
+|---|---|---|---|
+| Shared/org repos ("shared with me") | FOLLOW-UP T-6 | Owned repos list; shared/org repos may NOT appear until the upstream `/git/repositories/search` affiliation widening is applied at WSL deploy (see deploy note). | Do owned repos show? Do shared/org repos show? If not → "deferred-upstream", not a bug. |
+| Per-user knowledge-health keying | FOLLOW-UP T-7v | Health endpoint may report a process-level palace path, not the caller's per-user volume. Per-user DATA isolation IS structural (per-user docker volumes). | New-user drawer count. If it shows another user's *stats* → reporting gap (deferred). If it shows another user's *data/content* → 🔴 escalate. |
+| Forced memory rule injection at conversation start | T-8 deploy wiring | The `memory_enabled` setting + managed block exist in overlay; the actual injection call site lands at deploy. | Is the managed memory block present in the agent's system prompt on a deployed server? If not wired → deferred. |
+| Auto-mine lifecycle call | T-9 deploy wiring | Composable triggers + idle gate ship in overlay + tested; the call at conversation-end / the periodic job land at deploy. | Does freshness auto-trend green after sessions on a deployed server? If not → deferred. |
+| GitLab advertised in `/web-client/config` | T-5 server env | Needs `GITLAB_OAUTH_*` env wired on WSL. | Does the onboarding show the GitLab button? Does `curl …/web-client/config` list gitlab? |
+| New-user global-MCP seeding (TV-13) | 2026-05-30 deploy (v25) | LIVE on v25: fresh user seeds all isolation-valid catalog MCPs ON, `dbmcp` OFF. Only fires on FIRST settings-file creation. | Pre-existing users won't re-seed (expected). A fresh login should seed correctly. Record which set seeded. |
+| Catalog files missing isolation block | pre-existing (separate) | `dbmcp.yml`, `mempalace.yml`, `obsidian.yml`, `playwright.yml`, `sentinel.yml` log "skipping … missing name or isolation block" at catalog load. This is a SEPARATE pre-existing catalog-schema item, not from this deploy. | If a catalog MCP doesn't appear in the seed set because its YAML lacks an isolation block, that's the deferred catalog-schema item — not a TV-13 failure. |
+| Ralph `openhands-conversation` runner (TV-14) | 2026-05-30 deploy (v25) + Ralph bin on WSL | LIVE: phone loops default to this runner; inherits user MCPs/rules/skills + model; reuses inbound JWT. | Does a launched loop run as the user with their config? If it can't start, record deploy state (image tag, bin present). |
+| Two-user isolation (TV-15) | 2026-05-30 reconciled isolation files + seeding | LIVE structurally (per-user volumes + canonical-id-keyed stores). | Any cross-user MCP/rule/skill/chat/knowledge/Ralph bleed = 🔴 escalate. Shared knowledge *stat* only = TV-7v reporting gap (🟡). |
 
-New table `mcp_requests` (lives in the server's existing data store — match the
-storage pattern used by `billing`/`sentinel_sync` models under
-`.pockethands-patches/v0/openhands/server/`):
+**Deploy-state probe (read-only, the tester should run this first)**: `curl -s https://oh.jeltechsolutions.com/api/v1/web-client/config` and note the image/version if exposed, and whether `available_providers` includes gitlab. This single check tells the tester whether the backend-gated items are even expected to work yet.
 
-| column | type | notes |
-|---|---|---|
-| `id` | uuid / autoincrement | PK |
-| `user_safe_id` | text | who requested (sanitized identity) |
-| `mcp_name` | text | free-text name/tool |
-| `source_info` | text | install/repo/docs/URL the admin needs to find it |
-| `transport_hint` | text nullable | `remote` / `stdio` / `unknown` |
-| `reason` | text nullable | why they want it |
-| `raw_entry_json` | text nullable | the blocked entry, if from §4.2 |
-| `status` | text | `new` / `reviewing` / `accepted` / `rejected` (admin-set) |
-| `created_at` | timestamptz | |
-| `reviewed_at` | timestamptz nullable | |
-| `admin_note` | text nullable | your triage note |
+---
 
-Endpoints (new router `mcp_requests/router.py`, mounted in `app.py`):
-- `POST /api/users/me/mcp_requests` — authenticated user submits a request
-  (rate-limited, e.g. ≤10/day/user). Validates + inserts a `new` row.
-- `GET /api/admin/mcp_requests` — **admin-gated** (reuse the
-  `OH_ADMIN_USER_SAFE_IDS` allowlist already used by `admin_mcp_state`), lists
-  requests with filters by status. This is the "table I can check" the admin
-  asked for.
-- `PATCH /api/admin/mcp_requests/{id}` — admin sets `status` + `admin_note`.
+# §R — Report format & deliverable
 
-Isolation: a user can only see/create their OWN requests; only the admin can
-list across users (same gating pattern as `/api/admin/mcp_state.json`).
+Produce ONE report at `docs/test-reports/2026-05-30-pockethands-full-qa-report.md`, built incrementally, following the e2e-testing rule's format. Required sections:
 
-### 6.3 Admin review surface (optional, low priority)
+```markdown
+# PocketHands Full QA Report — 2026-05-30
+Date · Target (emulator/device + server URL) · Tools (Marionette/Playwright) · Deploy state observed · Duration
 
-For v1, the admin can read the table via the `GET /api/admin/mcp_requests`
-endpoint (curl / a tiny Flutter admin list reusing the existing admin section
-that already shows `mcp_state.json`). No fancy workflow — the point is a durable
-queue you can scan. Promoting a request to a real global MCP remains the manual
-catalog-YAML + reconciler-reload flow (AGENTS.md "MCP catalog self-provisioning").
+## Summary
+- Screens tested: N
+- TV checks: 15 (X pass / Y fail / Z deploy-gated / W blocked)  ← TV-1…TV-12 (UX batch) + TV-13…TV-15 (2026-05-30 deploy: MCP seeding, Ralph OH runner, two-user isolation)
+- Issues found: N (🔴 crit / 🟡 warn / 🔵 info)
+- Screenshots: N
 
-## 7. Global config import (D6) — bring your Claude/Cursor setup
+## Part A — 15-check verification results
+(One subsection per TV-1…TV-15: PASS / FAIL / FAIL-deploy-gated / BLOCKED, with screenshot + evidence + one-line verdict. TV-1…TV-12 = the UX bug-fix batch; TV-13…TV-15 = the 2026-05-30 server deploy.)
 
-Goal: a user taps "Import my setup" and their existing global rules, skills, and
-PORTABLE MCPs land in their PocketHands namespace, deduped, never clobbering.
-Two source modes, ONE shared importer.
+## Part B — Full-app sweep findings
+### 🔴 Critical issues   ### 🟡 Warnings   ### 🔵 Info
+(Each: Location, Expected, Actual, Screenshot, Recommendation.)
 
-### 7.1 What's importable, from where
+## Part C — Deferred/deploy-gated state
+(Table: each item → observed state → deferred-expected vs escalated.)
 
-Claude and Cursor store global config in known shapes (verified on this Mac):
-- **MCPs** — Cursor `~/.cursor/mcp.json` and Claude `~/.claude.json` both use
-  `{"mcpServers": {"<name>": {command|url, args, env}}}`. Run every entry
-  through `classifyMcpEntry` (§4.2): portable → import into `mcp_config.servers`;
-  non-portable (marionette/playwright/sentinel-local/etc.) → SKIP + list them as
-  "available as a server-side Recommended MCP" or "Request it".
-- **Rules / skills** — Cursor `~/.cursor/rules/*.md` + project `.cursor/rules/`,
-  Claude `~/.claude/CLAUDE.md` + skills `~/.claude/skills/**/SKILL.md`,
-  OpenHands `.openhands/microagents/*.md`, repo `AGENTS.md`. Imported as
-  user-global microagents (dedup by filename, never overwrite — exactly what
-  `agent_config_import.core` already does).
+## Screens Tested
+| Route | Screen | Status (✅/⚠️/❌/blocked) | Notes |
+(Every SB route + every settings sub-screen row.)
 
-### 7.2 Mode 1 — phone-side paste/upload (NEW)
+## Recommendations (prioritized)
+## Environment / blockers (what couldn't be tested and why)
+```
 
-For the user who just wants to copy-paste from their machine:
-- **Paste MCP JSON** — reuses the §4.1 Mode C parser. User pastes
-  `~/.cursor/mcp.json` (or `~/.claude.json`'s `mcpServers` block). The app shows
-  a per-entry preview: ✅ will import (portable) / ⛔ blocked (with reason +
-  "Request"). User confirms; portable entries POST to the validated add path
-  (§4.4).
-- **Paste / upload rules** — user pastes markdown or uploads `.md` files; each
-  becomes a user microagent via the existing `PUT /api/v1/user-skills/{name}`.
-  CLAUDE.md / AGENTS.md paste is folded into a single "imported-global-prompt"
-  rule (or `global_system_prompt` once that field ships — see core.py §3 note).
-- No repo clone, no sandbox involved — pure settings/microagent writes to the
-  caller's namespace. Fully isolated by construction.
+**Final line of the report** must be an explicit overall verdict: e.g. *"12/12 fixes verified PASS (3 deploy-gated, confirmed correct post-deploy); full sweep found N issues (M critical). App is/ is not ship-ready pending: <list>."*
 
-### 7.3 Mode 2 — from a connected repo (EXTEND existing)
+---
 
-Reuse `agent_config_import` (`POST /api/v1/admin/agent-config/sync` with a
-`repo_path` under `/workspace`). Changes needed:
-- Tighten the MCP import to the §4.2 BLOCK semantics (today core.py imports
-  non-portable MCPs anyway with a warning — change to skip+report so dead
-  entries never land). This is the one behavioural change to existing code.
-- Surface it in Flutter: a "Sync from repo" button on the import screen that
-  lets the user pick one of their connected repos; the server reads
-  `.cursor/`, `.claude/`, `.openhands/`, `AGENTS.md` from the clone.
-- Keep dedup-never-overwrite + the `last-sync-status` reporting that exists.
+# §X — Running this under Ralph / Homer
 
-### 7.4 Import results UI
+If driven as an autonomous loop, scaffold the tracker so EACH line is a **report-section deliverable**, not a code task:
+- One tracker line per Part-A TV check (**TV-1…TV-15**, including the three 2026-05-30 deploy checks), one per Part-B section (SB-0…SB-9), one for Part C, one for the final summary/verdict.
+- `test`/`lint` gates = `true` (no-op) — this is a test-authoring loop, the gate is "report section appended with evidence + screenshot".
+- The standing E2E guardrail still applies: the agent does NOT perform human-only steps (OAuth sign-in, reinstall, 2nd-account provisioning, **allow-listing the 2nd GitHub login for TV-15**) — it marks them `BLOCKED — needs <human step>` and Joseph completes those manually using this PRD as his checklist.
+- **TV-14 cost note**: TV-14 is the ONLY check that may spend LLM credits (one iteration, cheapest profile). If running fully unattended with no cost approval, the loop must downgrade TV-14 to observational and mark the live-iteration portion `BLOCKED — cost-deferred` (see TV-14's cost guard). It must NOT spin a multi-iteration Ralph loop.
+- **TV-15 prereq note**: needs a 2nd allow-listed GitHub login (§0.2 item 5). If absent, mark TV-15 `BLOCKED — needs 2nd allow-listed GitHub login` and continue.
+- Sentinel is not required for a read-only test pass (no diff), but may be used to sanity-check the report's conclusions if desired.
+- Do NOT let the loop "fix" anything it finds — read-only (§0.3). Findings become recommendations in the report; a SEPARATE fix PRD is created afterward if needed.
 
-Both modes return the existing `ImportResult` shape (synced rules/skills/mcp,
-skipped duplicate, skipped non-portable, warnings). Show a summary:
-> "Imported 7 rules, 3 MCP servers. Skipped 2 (already present). 3 local tools
-> can't run on the server — [enable Recommended MCPs] or [Request them]."
-
-### 7.5 Shared importer contract
-
-Factor the parse+classify+dedup logic so paste (7.2) and repo (7.3) share it:
-- `parse_mcp_json(text|dict) -> list[entry]`
-- `classify(entry) -> {transport, portable, reason}` (§4.2, server-authoritative)
-- `import_into_user_namespace(user_id, entries, microagents, prompts, dry_run)`
-  → returns `ImportResult`. core.py's `import_agent_config_from_repo` becomes a
-  thin caller of this (read-from-repo → shared importer).
-
-## 8. Per-user isolation review (non-negotiable — AGENTS.md rule #3)
-
-Confirming every new surface preserves isolation:
-
-- **Default opt-ins (§5):** seeded via the existing `_do_opt_in` engine, which
-  is flock-guarded and writes ONLY to `<user_safe_id>.json`. Each catalog MCP is
-  category-C (one container per opt-in user, enforced by
-  `test_all_mcps_are_category_c.py`) reached by `X-User-Id`-headered URL. No
-  shared container → no cross-user data path. ✅
-- **Bundled rules (§5.3):** copied into the user's own
-  `~/.openhands/users/<id>/microagents/` only. ✅
-- **User-added remote MCPs (§4):** stored only in the caller's settings; no
-  `X-User-Id` injection because it's the user's own server — but it can never
-  appear in another user's settings. Document that self-hosted MCP isolation is
-  the user's responsibility. ✅
-- **Request-an-MCP (§6):** users see only their own rows; admin-only cross-user
-  list reuses the proven `OH_ADMIN_USER_SAFE_IDS` gate. `raw_entry_json` may
-  contain a user's tokens — store it, but the admin list response should redact
-  obvious secret-looking values (Bearer/api_key/token) before returning. ⚠️ note
-  for implementation.
-- **Import (§7):** writes only to the caller's namespace. Repo-mode `repo_path`
-  stays restricted to `/workspace`/`/tmp/sandbox` (existing guard). Non-portable
-  MCPs are skipped, so an imported entry can never reference another user's
-  resource. ✅
-
-Add an isolation regression test mirroring the existing
-`test_background_reconciler_two_users.py`: two users, one imports + opts into all
-six + adds a self-hosted remote; assert neither user's settings/microagents/
-request rows ever contain the other's data.
-
-## 9. Expandability (D7) — adding the Nth global MCP later
-
-The design must let you add a 7th, 8th… global MCP (e.g. a promoted request)
-with NO bespoke per-MCP code:
-- New global MCP = new `pockethands/mcp-catalog/<name>.yml` (+ optional
-  `rules/<name>.md` + `builds/<name>/Dockerfile`) → commit → reload. The opt-in
-  engine, bundled-rule attach, admin state view, and default-ON list all read
-  the catalog generically (they already iterate `*.yml`).
-- To make a new MCP default-ON, add its name to `OH_DEFAULT_MCP_OPT_INS` (env,
-  no code change). The Flutter `kGlobalMcpCatalog` mirror should ideally be
-  **fetched from the catalog** rather than hardcoded — a stretch goal; until
-  then, adding a row there is the one Flutter edit per new global MCP.
-- Promoted requests (§6) flow straight into this path: triage row → write YAML →
-  reload → optionally add to default list.
-
-## 10. Rollout, scope, and test plan
-
-### 10.1 Suggested build order (each shippable independently)
-1. **§4 Add-MCP redesign** (Flutter transport picker + Paste JSON + shared
-   `classifyMcpEntry`; backend validate-on-add). Highest user-visible win.
-2. **§7.2 paste import** (reuses §4's parser — cheap once §4 lands).
-3. **§6 Request-an-MCP** (new table + 3 endpoints + light Flutter form).
-4. **§5 default-ON + bundled rules** (touches provisioning + capacity — do with
-   admin sign-off on 5.1a vs 5.1b given the marionette 2 GB footprint).
-5. **§7.3 repo-import tightening** (small change to existing core.py).
-
-### 10.2 Test plan (mirrors existing `.pockethands-patches/v0/tests/` patterns)
-- Unit: `classifyMcpEntry` truth table (remote ok, stdio-local blocked,
-  uvx-package allowed, localhost blocked, Windows path blocked).
-- Unit: Paste-JSON parser accepts both Cursor `mcpServers` and OpenHands
-  `*_servers` shapes; rejects malformed JSON gracefully.
-- Backend: validate-on-add returns 422 for blocked entries; settings round-trip
-  keeps sibling keys intact (extend `test_agent_settings_part2.py`).
-- Backend: default-opt-in seeding on first sign-in writes the five default MCPs
-  (NOT dbmcp), idempotent on re-sign-in, never duplicates.
-- Backend: bundled-rule lifecycle (§5.3.1) — opt-IN attaches `mcp-<name>-*.md`;
-  opt-OUT detaches ONLY this MCP's rules and leaves the user's own + other MCPs'
-  rules untouched; restore re-attaches; double-toggle is a no-op; a user-edited
-  bundled rule survives re-attach but is removed on detach; attach/detach
-  failures don't fail the opt-in/opt-out.
-- Backend: `mcp_requests` CRUD + admin gating (401 anon, 403 non-admin, 200
-  admin) + secret redaction in admin list.
-- Backend: import dedup-never-overwrite; non-portable skipped+reported.
-- Isolation: the two-user regression test in §8.
-- Flutter widget: transport picker switches field sets; block dialog shows
-  "Request this MCP"; import results summary renders counts.
-
-### 10.3 Out of scope (explicitly)
-- Auto-promoting requests into the catalog (stays manual).
-- OAuth-based MCP auth flows (OpenHands supports `auth=oauth`; defer).
-- Fetching `kGlobalMcpCatalog` from the server (stretch goal noted in §9).
-- `global_system_prompt` folding for CLAUDE.md/AGENTS.md if that field
-  (sibling plan T-E2) hasn't shipped — fall back to a single imported rule.
-
-## 11. Open questions for the admin
-1. §5.1a (lazy-provision) vs §5.1b (eager) given marionette's 2 GB/user — which?
-2. Should dbmcp be in the default-ON set even though it's inert without a DB?
-3. Per-user opt-in rate limit is 10 (MAX_OPT_INS). Six defaults + headroom is
-   fine, but if we grow the catalog past ~8 globals, the default seeding will
-   bump the limit — raise `MAX_OPT_INS` or exempt defaults from it?
-4. Where exactly does `mcp_requests` persist? (New SQLite/JSON store matching
-   billing's pattern, or a real DB table if one exists server-side?)
+**One-pass acceptance**: every TV check (**TV-1…TV-15**) + every SB section has a recorded result, every route in the inventory appears in the "Screens Tested" table, all screenshots saved, and the report ends with the overall verdict line.
