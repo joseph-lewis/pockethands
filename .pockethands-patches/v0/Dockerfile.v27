@@ -15,7 +15,11 @@ FROM pockethands-openhands:e3d9abf-patches-v26
 
 COPY patches/v0/openhands/server/auth/ /app/openhands/server/auth/
 COPY patches/v0/openhands/server/auth/ /app/.pockethands-patches/v0/openhands/server/auth/
-RUN find /app/openhands/server/auth -name __pycache__ -type d -prune -exec rm -rf {} + || true
+# Per-provider 403 guard (issue #12): requesting a provider with no token now
+# returns 403 (app shows "connect this provider") instead of a 500 KeyError.
+COPY patches/v0/openhands/app_server/git/git_router.py /app/openhands/app_server/git/git_router.py
+COPY patches/v0/openhands/app_server/git/git_router.py /app/.pockethands-patches/v0/openhands/app_server/git/git_router.py
+RUN find /app/openhands/server/auth /app/openhands/app_server/git -name __pycache__ -type d -prune -exec rm -rf {} + || true
 
 LABEL pockethands.deploy.version="e3d9abf-patches-v27"
 LABEL pockethands.deploy.date="2026-05-30"

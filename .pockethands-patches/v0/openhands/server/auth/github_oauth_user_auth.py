@@ -297,6 +297,22 @@ def _render_oauth_success(deeplink_url: str) -> HTMLResponse:
     # string, escapes embedded quotes, and (critically) escapes ``</`` so a
     # token whose base64 happens to contain ``</script>`` cannot break out
     # of the inline script context.
+    # In-app auth-session fast path (re-opened deeplink bug, 2026-05-30).
+    # The 200 HTML interstitial relies on JS/<meta refresh> to fire the oh://
+    # deeplink, which the app's flutter_web_auth_2 Custom Tab does NOT reliably
+    # intercept -> the tab parks on the success page and the user must tap X.
+    # A Custom Tab DOES reliably intercept a top-level 302 to its registered
+    # callbackUrlScheme. So when the app marks itself with client=app in the
+    # redirect, 302 straight to the deeplink (auto-closes the tab, returns to
+    # the app). Plain browsers (no marker) still get the interstitial, keeping
+    # the 2026-05-28 "Sign-in couldn't complete" fix intact.
+    if _redirect_is_app_client(deeplink_url):
+        return RedirectResponse(
+            url=deeplink_url,
+            status_code=302,
+            headers={"Cache-Control": "no-store"},
+        )
+
     deeplink_url_json = json.dumps(deeplink_url)
     html = _templates.env.get_template("oauth_success.html").render(
         deeplink_url=deeplink_url,
@@ -307,6 +323,17 @@ def _render_oauth_success(deeplink_url: str) -> HTMLResponse:
         status_code=200,
         headers={"Cache-Control": "no-store"},
     )
+
+
+def _redirect_is_app_client(deeplink_url: str) -> bool:
+    """True if the deeplink carries the client=app marker (in-app Custom Tab
+    session). Parse failures degrade to False -> safe interstitial path."""
+    try:
+        from urllib.parse import parse_qs, urlparse
+
+        return "app" in parse_qs(urlparse(deeplink_url).query).get("client", [])
+    except Exception:  # noqa: BLE001 — never break sign-in on a parse error.
+        return False
 
 
 # ── Auth router (mounted at app root by app.py overlay) ──────────────────────
@@ -684,8 +711,93 @@ class GitHubOAuthUserAuth(DefaultUserAuth):
 
     async def get_access_token(self) -> SecretStr | None:
         # The JWT minted by the callback is the bearer token, NOT a GitHub PAT.
-        # Provider-token wiring (for git ops) is the TODO above.
+        # The git provider token (clone/push/repo-list) is sourced from
+        # PocketHands' per-user provider_tokens.json via get_provider_tokens().
         return self._access_token
+
+    async def get_provider_tokens(self):
+        """Bridge PocketHands' provider_tokens.json into the upstream
+        provider_tokens contract the git endpoints read (re-opened issue #12).
+
+        The OAuth callbacks persist the access token into
+        ~/.openhands/users/<user_id>/provider_tokens.json, but upstream's
+        DefaultUserAuth.get_provider_tokens() reads the SEPARATE
+        settings.json -> secrets_store.provider_tokens map (empty for OAuth
+        users) -> GET /api/v1/git/repositories/search 403'd "Git provider
+        token required" -> no repos ever loaded. We bridge at the single READ
+        point: merge provider_tokens.json over the secrets store and return the
+        upstream Mapping[ProviderType, ProviderToken]. Covers GitHub + GitLab,
+        existing AND future users, no callback edits.
+
+        Per-user isolation (AGENTS.md rule 3): tokens read ONLY for THIS auth
+        context's own user_id (JWT sub); read() validates the <provider>:<num>
+        shape and rejects path traversal. Never raises: any error logs once and
+        falls back to the secrets-store value.
+        """
+        from openhands.app_server.integrations.provider import (
+            ProviderToken,
+            ProviderType,
+        )
+
+        base = await super().get_provider_tokens()
+        merged: dict = dict(base) if base else {}
+
+        user_id = await self.get_user_id()
+        if not user_id:
+            return merged or None
+
+        try:
+            stored = provider_token_store.read(user_id)
+        except Exception:  # noqa: BLE001 — never break auth on a store error.
+            logger.warning(
+                "provider_token_store.read failed for %s; git tokens "
+                "unavailable this request",
+                user_id,
+                exc_info=True,
+            )
+            return merged or None
+
+        # GitLab access tokens expire ~2h. The LINK flow stored a token +
+        # refresh_token but historically no expires_at, and the LOGIN flow
+        # re-persists nothing -> the stored GitLab token is routinely STALE and
+        # 401s the git endpoints. If a GitLab block has a refresh_token but no
+        # usable expires_at, force a one-shot refresh (which backfills
+        # expires_at too) and re-read, so we hand the FRESH token onward.
+        gl = stored.get("gitlab") if isinstance(stored, dict) else None
+        if (
+            isinstance(gl, dict)
+            and gl.get("refresh_token")
+            and not isinstance(gl.get("expires_at"), (int, float))
+        ):
+            try:
+                from . import gitlab_refresher
+
+                if await gitlab_refresher.maybe_refresh(user_id, force=True):
+                    stored = provider_token_store.read(user_id)
+            except Exception:  # noqa: BLE001 — refresh is best-effort.
+                logger.warning(
+                    "gitlab force-refresh failed for %s; using stored token",
+                    user_id,
+                    exc_info=True,
+                )
+
+        for provider_key, payload in (stored or {}).items():
+            if not isinstance(payload, dict):
+                continue
+            token_val = payload.get("token")
+            if not token_val:
+                continue
+            try:
+                provider_type = ProviderType(provider_key)
+            except ValueError:
+                continue
+            merged[provider_type] = ProviderToken(
+                token=SecretStr(token_val),
+                user_id=payload.get("user_id"),
+                host=payload.get("host"),
+            )
+
+        return merged or None
 
     def get_auth_type(self) -> AuthType | None:
         return AuthType.BEARER

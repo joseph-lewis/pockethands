@@ -102,8 +102,20 @@ def _read_gitlab_block(user_id: str) -> dict[str, Any] | None:
     return block if isinstance(block, dict) else None
 
 
-async def maybe_refresh(user_id: str) -> bool:
+async def maybe_refresh(user_id: str, force: bool = False) -> bool:
     """Refresh the user's GitLab access token iff it is near expiry.
+
+    When ``force=True`` the near-expiry gate is bypassed: the refresh is
+    attempted as long as a ``refresh_token`` is on file, even if there is no
+    ``expires_at`` timestamp (or the token still looks fresh). This is what the
+    provider-token bridge (``GitHubOAuthUserAuth.get_provider_tokens``) uses to
+    self-heal tokens persisted by the LINK flow before ``expires_at`` was
+    tracked — those have a valid ``refresh_token`` but a long-expired access
+    token and no expiry on file, so the normal near-expiry path can't decide to
+    refresh them and the git endpoints get a stale token that 401s. A forced
+    refresh exchanges the refresh_token and writes back BOTH a fresh access
+    token AND a real ``expires_at``, so subsequent calls fall back to the
+    cheap near-expiry path (force is only needed once per stale token).
 
     Returns ``True`` only when a refresh round-trip succeeded AND the new token
     was persisted; every precondition-miss and every failure path returns
@@ -119,15 +131,20 @@ async def maybe_refresh(user_id: str) -> bool:
         logger.debug('gitlab refresh: no refresh_token on file for %s', user_id)
         return False
 
-    expires_at = block.get('expires_at')
-    if not isinstance(expires_at, (int, float)) or isinstance(expires_at, bool):
-        # No expiry timestamp → can't decide near-expiry → leave untouched.
-        logger.debug('gitlab refresh: no expires_at on file for %s', user_id)
-        return False
-
     now = time.time()
-    if expires_at - now >= REFRESH_WINDOW_SECONDS:
-        return False  # token still comfortably fresh.
+    expires_at = block.get('expires_at')
+    has_expiry = isinstance(expires_at, (int, float)) and not isinstance(
+        expires_at, bool
+    )
+    if not force:
+        if not has_expiry:
+            # No expiry timestamp → can't decide near-expiry → leave untouched.
+            logger.debug(
+                'gitlab refresh: no expires_at on file for %s', user_id
+            )
+            return False
+        if expires_at - now >= REFRESH_WINDOW_SECONDS:
+            return False  # token still comfortably fresh.
 
     # ─── Near expiry: attempt the refresh_token grant ──────────────────────
     try:
