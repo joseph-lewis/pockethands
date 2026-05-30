@@ -24,7 +24,7 @@
 - [ ] TV-13: NEW-DEPLOY — new user gets all global/catalog MCPs ON by default, DBMCP OFF; per-user persistence across logout/login (PRD TV-13). Best with a fresh login. Append result + screenshots.
 - [ ] TV-14: NEW-DEPLOY — Ralph openhands-conversation runner inherits user MCPs/rules/skills + model (TV-14). ONE authorized real iteration on cheapest profile (cost-guarded); else observational + BLOCKED-cost-deferred. Append result + screenshots.
 - [ ] TV-15: NEW-DEPLOY — two-user isolation (TV-15). HALT for Joseph to allow-list the 2nd GitHub login + 2nd sign-in; dual-emulator side-by-side per §0.2a.2 (emul A=User A/URI-A, emul B=User B/URI-B, Marionette switches). Verify zero cross-user MCP/rule/skill/chat/knowledge/Ralph bleed (any bleed = 🔴). Append result + labeled screenshots.
-- [ ] SB-0: App boot, auth gating, deep links sweep (SB-0). Append findings + Screens-Tested rows.
+- [x] SB-0: App boot, auth gating, deep links sweep (SB-0). Append findings + Screens-Tested rows.
 - [ ] SB-1: Onboarding wizard sweep (SB-1). Append findings.
 - [ ] SB-2: Home sweep (SB-2). Append findings.
 - [ ] SB-3: Projects + Project Detail sweep (SB-3). Append findings.

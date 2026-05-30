@@ -227,3 +227,12 @@ through iter-039/, plus the synthesized question in
   drive the live app via `adb -s emulator-5554 exec-out screencap -p > docs/test-reports/screenshots/<name>.png`
   (robust to stdout lag per the 14:35 lesson) and read the PNG as an image.
 - **Result:** failed.
+
+### iter-045 @ 2026-05-30 15:13
+- Task picked: SB-0: App boot, auth gating, deep links sweep (skip-forward: first-unchecked TV-7v needs a 2nd GitHub account = human-only blocker; TV-8..TV-15 all auth/session/2nd-account/cost gated; SB-0 is first independent runnable + PRD §sequencing splits it for unattended runs)
+- Result: success
+- Tests: pass (no-op `true`)
+- Lint: pass (no-op `true`)
+- Sentinel: pass (runId zp28l9tx3l7myb421726udqe, verdict=pass, 0 findings)
+- Files changed: docs/test-reports/2026-05-30-pockethands-full-qa-report.md, + 5 screenshots iter045-sb0-0[1-5]-*.png
+- Notes: Live via adb (VM port 55636 stale → drove app via adb taps + exec-out screencap per iter-040 lesson). SB-0 items 2 & 4 PASS live (cold launch → Home not wizard; force-stop+relaunch t22→t23 → session restored, no re-login). Items 1/3/5 DEFERRED to HALT-1, item 6 OBSERVATIONAL, item 7 BLOCKED (FCM). STATE CHANGE noted: app now boots to Home WITH a session + /projects renders empty (no sign-in wall), unlike iters 036–043. Left app running on Home (t23) for next iter.
