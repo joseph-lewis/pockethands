@@ -37,6 +37,12 @@ import '../../core/auth/github_oauth_service.dart';
 import '../../core/auth/gitlab_oauth_service.dart';
 import '../../core/server/server_config.dart'
     show kDefaultServerBaseUrl, serverConfigProvider;
+import '../projects/app_conversations_service.dart'
+    show appConversationsSearchProvider;
+import '../projects/git_repositories_service.dart'
+    show gitRepositoriesAllProvidersSearchProvider;
+import '../settings/linked_providers/linked_providers_controller.dart'
+    show linkedProvidersControllerProvider;
 import 'onboarding_completion_store.dart';
 
 // `kDefaultServerBaseUrl` is re-exported below so existing imports of
@@ -204,6 +210,22 @@ class OnboardingController extends Notifier<OnboardingState> {
     }
   }
 
+  /// Invalidate the auth-dependent data providers so the post-sign-in
+  /// Home re-fetches with the freshly-minted JWT instead of showing a
+  /// result cached during the brief pre-JWT window (issue: GitLab
+  /// projects only appeared after a manual app restart). The home page
+  /// builds its repo query from `linkedProvidersControllerProvider`, so
+  /// invalidating that one is the critical fix — without it the linked
+  /// list stays at its build()-time value (GitHub-only / empty) and the
+  /// repo fan-out never includes GitLab. The two search families are
+  /// invalidated too in case they cached an empty/partial result before
+  /// the token was active.
+  void _refreshAuthDependentData() {
+    ref.invalidate(linkedProvidersControllerProvider);
+    ref.invalidate(appConversationsSearchProvider);
+    ref.invalidate(gitRepositoriesAllProvidersSearchProvider);
+  }
+
   Future<void> signInWithGitHub() async {
     state = state.copyWith(
       signInStatus: SignInStatus.signingIn,
@@ -261,6 +283,9 @@ class OnboardingController extends Notifier<OnboardingState> {
         // (PRD §7.8 4-step wizard). Done after `upsert` so the
         // controller reads the freshly-active row from storage.
         await ref.read(authControllerProvider.notifier).refresh();
+        // Re-fetch linked providers + repos + chats with the new JWT so
+        // the Home shows everything immediately (no app restart needed).
+        _refreshAuthDependentData();
         state = state.copyWith(
           // Advance to the final step (currentStep = 2 in the new
           // 3-step wizard — "Almost done — pick a default model") so
@@ -350,6 +375,11 @@ class OnboardingController extends Notifier<OnboardingState> {
         await ref.read(accountStoreProvider).upsert(account);
         ref.read(serverConfigProvider.notifier).setBaseUrl(normalized);
         await ref.read(authControllerProvider.notifier).refresh();
+        // Re-fetch linked providers + repos + chats with the new JWT so
+        // the Home shows GitLab (and GitHub) projects immediately — this
+        // is the path that previously needed an app restart before the
+        // GitLab repos showed up.
+        _refreshAuthDependentData();
         state = state.copyWith(
           currentStep: 2,
           signInStatus: SignInStatus.success,
