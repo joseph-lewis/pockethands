@@ -1,538 +1,538 @@
-# PRD — Rebrand "PocketHands" → "GoCode" (frontend + branding)
+# POCKETHANDS_RALPH_MODE_AND_LEARNED_ORACLE
 
-**Codename:** `GOCODE_REBRAND`
-**Author:** Claude (Opus 4.8) for Joseph
-**Date:** 2026-05-30
-**Target loop:** Ralph (queueable)
-**Status:** Ready to queue
-
----
-
-## 0. TL;DR for the runner
-
-Rename the product from **PocketHands** to **GoCode** everywhere the *user*
-can see it, plus a full visual rebrand (app icon, splash, adaptive icon,
-wordmark) replacing the current **"PH"** teal mark with a new **"GoCode"**
-identity. This is a **frontend-only** task: the Flutter app under
-`pockethands/` and its branding/asset pipeline. **Do NOT touch the backend
-(OpenHands Python server, WSL, Caddy, OAuth).** The public server URL stays
-`https://oh.jeltechsolutions.com` for now — a dedicated GoCode domain comes
-later, so the rename must NOT hardcode any new domain.
-
-Take your time. Search the **entire** `pockethands/` tree. This must be done
-**properly and completely** — no half-renamed strings, no stale "PH" icon
-shipped, all tests updated and green.
+> Turn PocketHands' chat into a **two-mode** experience — **Agent mode**
+> (normal turn-by-turn coding, the default) and **Ralph Wiggum Loops
+> mode** (the user types a plain, possibly-vague request; we synthesize a
+> PRD; we auto-start an autonomous Ralph loop on it). Switchable mid-chat.
+> Backed by (1) native structured **clarifying questions** in normal chat,
+> (2) a message→PRD **synthesis** step that asks 1–4 questions only when
+> genuinely ambiguous, and (3) a **per-user Learned Oracle** that auto-
+> answers in-loop questions in *the user's own learned style* with a
+> calibrated confidence score, pushing low-confidence questions to the
+> user (real-time in chat if open, else async + push). Everything stays
+> isolated per PocketHands user (`github:<id>` / per-user docker sandbox).
 
 ---
 
-## 1. The name decision (already made — do not re-litigate)
-
-- **Product / display name:** `GoCode` (one word, camel-case G + C).
-- **Spoken/marketing:** "GoCode".
-- **Monogram / short mark:** `GC` (replaces `PH`).
-- **Tagline (where one is needed):** "Code, from anywhere." (optional; only
-  use where the old copy had a tagline-shaped slot — do not invent new copy
-  slots).
-
-Rationale (for context, not for debate): one word gives a clean `GC`
-monogram, reads well as a wordmark, and is domain-ready (`gocode.*`) for the
-future custom domain. Do not use "Go Code" with a space anywhere.
-
----
-
-## 2. Scope & hard boundaries
-
-### IN SCOPE (do all of this)
-1. Every **user-visible string** containing "PocketHands" / "Pockethands" /
-   "PH" (as a brand mark) in the Flutter app under `pockethands/`.
-2. The **app launcher icon**, **adaptive icon** (Android), **splash screen**
-   (light + dark), and any in-app logo/wordmark widget.
-3. The **branding generator** (`tool/generate_branding.py`) + the committed
-   source PNGs + the new SVG master (see §5).
-4. Platform **display names**: Android `android:label`, iOS
-   `CFBundleDisplayName` / `CFBundleName`.
-5. All **tests** that assert on the old name/strings (so the suite stays
-   green).
-6. Internal **Dart class name** `PocketHandsApp` → `GoCodeApp` (cosmetic but
-   user-adjacent via window title; rename consistently across lib + tests).
-7. Code comments that name the product, **only where cheap/obvious** — these
-   are low priority; do them if easy, never let them block the real work.
-
-### OUT OF SCOPE (do NOT touch)
-- The **backend** (OpenHands Python, server endpoints, WSL, Caddy, OAuth,
-  systemd). Per AGENTS.md rule 1: never edit backend Python on the Mac.
-- The **server URL** `oh.jeltechsolutions.com` — leave every occurrence
-  exactly as-is. No new domain. No domain placeholder.
-- The **OAuth deep-link scheme** `oh://` — it is wired into Android manifest
-  + iOS `CFBundleURLSchemes` + server callback. **DO NOT rename it.**
-- The **Android applicationId / namespace** `com.jeltechsolutions.pockethands`
-  and iOS bundle id. Renaming the application id breaks OAuth redirect
-  registration, FCM, and signing. **Keep the bundle/package identifiers
-  unchanged.** (See §7 "Identifiers — leave alone" for the explicit list.)
-- The **Dart package name** `pockethands` in `pubspec.yaml` `name:` field and
-  every `package:pockethands/...` import. Renaming the pubspec package touches
-  hundreds of imports for zero user benefit and is high-risk. **Keep
-  `name: pockethands`** — only change the `description:`.
-- The repo directory `pockethands/` itself, the `.ralph/` machinery, the
-  `docs/` runbooks (except as noted in §8), and `mcp-catalog/`.
-- Any `.openhands/microagents/` content (those are agent-config, not user UI).
-
-> **Why the identifiers stay:** the *brand* is user-visible; the *identifiers*
-> (bundle id, package name, URL scheme, dart package) are plumbing. Renaming
-> plumbing is a separate, riskier migration with store/OAuth/FCM
-> consequences and **no user benefit**. This PRD deliberately scopes to the
-> brand only.
+> **Naming note (post-GOCODE_REBRAND):** The product is user-visibly
+> **GoCode** after the rebrand PRD runs. All *internal identifiers* remain
+> `pockethands` on purpose — the Dart package (`name: pockethands` /
+> `package:pockethands/...`), the repo directory `pockethands/`, the server
+> overlay dir `.pockethands-patches/`, the bundle id
+> `com.jeltechsolutions.pockethands`, and the `docs/POCKETHANDS_*.md`
+> filenames are all deliberately KEPT by GOCODE_REBRAND §2/§7/§8. Therefore
+> **every file path in this PRD is correct as written** — do not "fix"
+> `pockethands/...` or `.pockethands-patches/...` paths to `gocode/...`.
+> Where this PRD's prose says "PocketHands", read it as the GoCode product;
+> any user-facing copy you add should say "GoCode".
 
 ---
 
-## 3. User-visible string inventory (search the whole tree — this is a checklist, NOT the full list)
+## 0. TL;DR (for the reviewer who skims)
 
-The runner MUST do its own exhaustive search; these are the **known**
-occurrences as of 2026-05-30 so you can verify completeness. Search patterns:
-`PocketHands`, `Pockethands`, `pockethands` (display contexts only), and the
-standalone brand mark `PH`.
-
-### 3.1 Onboarding (highest visibility — user's first impression)
-- `lib/features/onboarding/steps/welcome_step.dart`
-  - "Welcome to PocketHands" → "Welcome to GoCode"
-  - "A native mobile client for PocketHands. …" → reword to GoCode
-- `lib/features/onboarding/steps/server_url_step.dart`
-  - "Where's your PocketHands server?" → "Where's your GoCode server?"
-  - "Enter your PocketHands server URL. …"
-  - "PocketHands is hosted for you. Just sign in — there is no …"
-- `lib/features/onboarding/steps/github_signin_step.dart`
-  - "Already a PocketHands user? Sign in with …"
-- `lib/features/onboarding/steps/default_model_step.dart`
-  - "You're signed in as @$who. PocketHands is ready to use."
-  - "You're signed in. PocketHands is ready to use."
-  - "…and PocketHands auto-detects the available models."
-- `lib/features/onboarding/onboarding_controller.dart`
-  - "This PocketHands workspace hasn't been opened to $who yet. …"
-
-### 3.2 Home / app shell
-- `lib/features/home/home_screen.dart`
-  - app-bar title `const Text('PocketHands')` → `const Text('GoCode')`
-  - update the header doc-comment lines that say "PocketHands" title
-- `lib/app.dart`
-  - `title: 'PocketHands'` (MaterialApp title / window title) → `'GoCode'`
-  - class `PocketHandsApp` → `GoCodeApp` (+ `_PocketHandsAppState` →
-    `_GoCodeAppState`) — see §6 for the rename mechanics.
-- `lib/main.dart`
-  - `child: const PocketHandsApp()` → `GoCodeApp()`
-  - the "PocketHands embeds the OpenHands…" license/notice block: update the
-    product name in user-visible notice text.
-
-### 3.3 Settings + feature screens (all user-facing copy)
-- `lib/features/settings/settings_hub/settings_hub_screen.dart`
-  - "PocketHands Docs" list tile → "GoCode Docs"
-  - `applicationName: 'PocketHands'` (about dialog) → `'GoCode'`
-  - "PocketHands is built on top of OpenHands (MIT). …"
-- `lib/features/settings/memory/memory_screen.dart`
-  - "Let the PocketHands agent use your private memory …"
-- `lib/features/settings/mcp_catalog/mcp_catalog_screen.dart`
-  - "Operational view of MCPs running on your PocketHands server. …"
-- `lib/features/settings/mcp/mcp_paste_import_screen.dart`
-  - "…which servers can run on PocketHands and …"
-- `lib/features/settings/mcp/mcp_block_dialog.dart`
-  - "…PocketHands runs …"
-- `lib/features/settings/knowledge_health/knowledge_health_strings.dart`
-  - three "PocketHands agent" strings
-- `lib/features/settings/import/repo_sync_import_screen.dart`
-  - "…PocketHands reads its …"
-- `lib/features/settings/agent_config_sync/agent_config_sync_screen.dart`
-  - "PocketHands workspace. …"
-- `lib/features/settings/linked_providers/widgets/merge_dialog.dart`
-  - "It already has its own PocketHands account …" (×2)
-- `lib/features/settings/llm_profiles/anthropic_oauth_service.dart`
-  - `data: {'name': 'PocketHands on ${deviceName …}'}` — this is the OAuth
-    **token label** shown in the user's Anthropic console → rename to
-    "GoCode on …". (User-visible in a 3rd-party console; in scope.)
-
-### 3.4 Share / file / push (user-facing copy)
-- `lib/features/share_intake/share_intake_screen.dart`
-  - app-bar "Share to PocketHands" → "Share to GoCode"
-  - "No image to share. The share-sheet handed PocketHands an …"
-- `lib/features/conversations/file_upload_service.dart`
-  - "Ask support to update PocketHands."
-
-### 3.5 Comments / internal-only (LOW priority — do if cheap, never block)
-These are NOT user-visible. Update opportunistically, skip if risky:
-`new_chat_screen.dart`, `home_body.dart`, `composer_draft_store.dart`,
-`settings_service.dart`, various file-header comments, service doc-comments,
-`gitlab_link_service.dart`, `linked_providers_screen.dart`,
-`background_polling.dart`, `push_notification_service.dart`,
-`onboarding_completion_store.dart`, `mcp_catalog_service.dart`,
-`mcp_catalog_entry_detail_screen.dart`, `sentinel_sync_chip.dart`,
-`knowledge_health_screen.dart`, `knowledge_health_service.dart`,
-`onboarding_screen.dart`, `share_intake_service.dart`.
+- **Today**: Ralph is fully built server-side (11 `/api/v1/ralph/*`
+  endpoints, `RalphSupervisor` runs 0..N loops per user, the
+  `openhands-conversation` runner drives each iter as a user-turn into
+  the caller's own JWT-isolated sandbox with their model). The Flutter
+  app has a complete `RalphApi` client + 5 screens + question cards —
+  **but they're orphaned** (nothing routes to them; `/ralph*` slash
+  commands only show a SnackBar). There is **no mode concept** in the
+  composer. The in-loop oracle exists but is **stateless** (fixed rules:
+  PRD-wins → stack-idioms → reversibility → minimal-scope → default-
+  guess), with no memory of the user's past decisions.
+- **Problem**: (a) Users must hand-author a checkbox PRD and type slash
+  commands to use Ralph — there's no first-class UX. (b) Normal chat
+  agents don't surface structured clarifying questions to the app. (c)
+  The oracle doesn't *learn* — it can't answer "the way this user would"
+  and re-asks the same class of question forever.
+- **Fix** (one PRD, 5 hard-gated phases):
+  1. **Phase 1 — Mode UI**: Add an Agent / Ralph **mode toggle** to the
+     composer (default Agent). Wire the orphaned Ralph screens (stream,
+     dashboard, progress, queue, archives) behind real routes + entry
+     points. Switchable mid-conversation.
+  2. **Phase 2 — Native clarifying questions in Agent mode**: An
+     `ask_user_question` agent tool + microagent rule + a **server-side
+     text-fallback parser** so *every* OpenHands model can ask structured
+     questions reliably. App renders them as tappable cards with an
+     auto "Other" free-text escape hatch.
+  3. **Phase 3 — Message→PRD synthesis + auto-start**: In Ralph mode, a
+     plain request is turned into a checkbox PRD by a synthesis agent
+     turn; it asks 1–4 questions ONLY if genuinely ambiguous; then it
+     auto-starts a Ralph loop (runner `openhands-conversation`) WITHOUT
+     showing the PRD. A "View PRD" button reveals it on demand.
+  4. **Phase 4 — Learned Oracle (per-user)**: A per-user decision store
+     under `/.openhands/users/github:<id>/oracle/`. Every resolved
+     question (oracle-auto-answered OR human-answered) is recorded with
+     features + outcome. A **hybrid** confidence engine (feature signals
+     blended with semantic recall of nearest past decisions) decides
+     whether to auto-answer in the user's style or escalate.
+  5. **Phase 5 — Escalation routing + threshold settings**: Below the
+     `oracle_autoanswer_confidence_threshold` (default **0.85**), the
+     loop escalates: push to live chat as an `ask_user_question` card if
+     the app is open, else pause the loop + send a push + surface on the
+     Ralph dashboard for async answering. Threshold + behavior are
+     per-user settings.
+- **Non-negotiable**: per-user isolation. The oracle store, learned
+  decisions, and any embeddings are keyed on `github:<id>` and live in
+  the user's namespace / sandbox. Two users NEVER share oracle memory.
+- **Default runner** for chat-launched loops: `openhands-conversation`
+  (uses the user's "Default Ralph Wiggums Loop Model" / active LLM
+  profile — no Claude/Anthropic dependency).
 
 ---
 
-## 4. Platform display names (user sees these under the icon)
+## 0.1 Glossary / named knobs (so future edits are unambiguous)
 
-These are the labels shown beneath the app icon on the home screen / app
-list — fully in scope. **Change the display label only; keep the bundle/
-package identifiers (§7) untouched.**
+These names are STABLE. When the human says "change the oracle
+threshold", it means `oracle_autoanswer_confidence_threshold`.
 
-### 4.1 Android — `android/app/src/main/AndroidManifest.xml`
-```xml
-<application
-    android:label="GoCode"        <!-- was "pockethands" -->
-    android:name="${applicationName}"
-    android:icon="@mipmap/ic_launcher">
+| Name | Type | Default | Where it lives | Meaning |
+|---|---|---|---|---|
+| `oracle_autoanswer_confidence_threshold` | float 0–1 | **0.85** | per-user `settings.json` | Min blended confidence for the Learned Oracle to auto-answer instead of escalating to the human. |
+| `oracle_learning_enabled` | bool | `true` | per-user `settings.json` | Master switch for recording + using learned decisions. |
+| `ralph_mode_ask_if_ambiguous` | bool | `true` | per-user `settings.json` | Whether message→PRD synthesis may ask 1–4 questions before auto-starting. |
+| `ralph_mode_default_runner_kind` | enum | `openhands-conversation` | per-user `settings.json` | Runner kind for chat-launched Ralph loops. |
+| `oracle_escalation_mode` | enum(`both`/`chat`/`async`) | `both` | per-user `settings.json` | Where low-confidence questions go. |
+| `default_ralph_runner_profile` | string\|null | null | per-user `settings.json` (EXISTS) | "Default Ralph Wiggums Loop Model". |
+
+---
+
+## 1. Current-state inventory (what we build ON, verbatim file refs)
+
+Read these before touching anything; the plumbing is mostly there.
+
+### 1.1 Server overlay (`.pockethands-patches/v0/openhands/`)
+
+- `server/routes/ralph.py` — 11 endpoints, `prefix=/api/v1/ralph`:
+  `POST /start` (perm `ralph:start`, requires base64 PRD **with `- [ ]`
+  checkboxes** — `_require_checkboxes()` returns HTTP 422
+  `no_tracker_checkboxes` otherwise), `GET /status`, `GET /progress`,
+  `GET /stream` (SSE), `POST /stop`, `POST /answer` (writes
+  `.ralph/questions/answered/`, moves `pending/`→`resolved/`),
+  `GET /queue`, `POST /queue/add|remove|clear`, `GET /review`.
+  `ralph_start` defaults `runner_kind='openhands-conversation'` for
+  server/phone-launched loops and threads the inbound 30-day JWT as
+  `RALPH_OH_JWT` (never persisted/logged).
+- `server/services/ralph_supervisor.py` — `RalphSupervisor`: process
+  manager owning 0..N loops per user; file-derived state from
+  `.ralph/state.json` + `queue.json`; shells out to vendored bash on WSL
+  (`/home/claude/openhands-ralph/bin`: `ralph_init.sh`, `ralph_run.sh`,
+  `report.sh`, `ralph_stream.sh`); Unix-socket control plane; HALT
+  statuses include `awaiting_human`, `blocked`, `paused_oracle_failures`.
+- `server/auth/permissions.py` — `ralph:*` allow-list
+  (`require_ralph_permission`).
+- `app_server/ralph_runner_profile.py` — reads
+  `default_ralph_runner_profile`.
+- `runtime/tools/ralph.py` — 11 MCP tool wrappers an in-chat agent can
+  call (`ralph_start`, `ralph_answer`, …).
+- `server/auth/github_oauth_user_auth.py` — identity = JWT
+  `sub: github:<id>` (regex-validated); per-user Settings/Secrets stores
+  + per-user docker sandbox fall out of `get_user_id()`. **This is the
+  isolation anchor every new per-user store must reuse.**
+- `app_server/app_conversation/app_conversation_service_base.py` —
+  conversation start state machine; `app_server/pending_messages/
+  pending_message_service.py` — per-user-scoped queued "user turn" store.
+
+### 1.2 Mac/WSL Ralph scripts (`.cursor/skills/ralph/`)
+
+- `scripts/_loop_inner.sh` — the loop body; dispatches on `runner.kind`;
+  on ambiguity writes `.ralph/questions/pending/Q-<UTC>.md`, exits
+  `RALPH_QUESTION`; auto-escalates 3× `RALPH_ITER_FAIL` and `RALPH_BLOCKED`.
+- `scripts/ralph_answer_question.sh` — **the current (stateless) oracle
+  driver**; picks oldest pending Q, runs an oracle agent turn, writes
+  `answered/`. This is what Phase 4 makes *learned*.
+- `prompts/oracle.md` — current oracle decision principles + "I cannot
+  decide is not allowed" rule. Phase 4 augments this prompt with the
+  user's learned-decision context.
+- `prompts/loop_body.md` — per-iter prompt incl. the NO-QUESTIONS rule
+  (iter agent never calls `AskQuestion`; writes a question file instead).
+- `scripts/ralph_runner_openhands.sh` — the `openhands-conversation`
+  per-iter + oracle runner (curl+jq+JWT against `/app-conversations`).
+
+### 1.3 Flutter app (`pockethands/lib`)
+
+- `features/conversations/chat_screen.dart` — composer + 2s event poll;
+  `_send()` (line ~1307) intercepts `/ralph*` via `SlashCommandParser`;
+  `_handleSlashCommand` only shows a SnackBar (discards `StreamOpened`).
+  **No mode concept anywhere.**
+- `services/ralph_api.dart` — complete typed `RalphApi`
+  (start/status/progress/stream/stop/answer/queue*/review) + models
+  incl. `RalphPendingQuestion`, `RalphQuestionRecord`
+  (`oracleConfidence`, `sentinelVerdict`).
+- `screens/ralph_{dashboard,stream,progress,queue,archives}_screen.dart`
+  + `widgets/ralph_status_tile.dart` — **built, ORPHANED** (no routes,
+  no entry points). Dashboard has a read-only `_PendingQuestionsCard`.
+- `features/settings/llm_profiles/llm_profiles_screen.dart` —
+  `DefaultRalphRunnerProfileTile` ("Default Ralph Wiggums Loop Model")
+  + `RalphRunnerProfileController` writing `default_ralph_runner_profile`.
+- `features/settings/system_prompt/settings_service.dart` —
+  `UserSettings.fromJson` / `updateField` (PATCH `/settings`); the home
+  for the new named knobs in §0.1.
+- `features/conversations/send_message_service.dart` —
+  `POST /api/v1/app-conversations/{id}/send-message` (normal send).
+
+### 1.4 What is genuinely NET-NEW (not just wiring)
+
+1. Message→PRD synthesis (nothing turns a free-form message into a
+   checkbox PRD today).
+2. Native structured clarifying-questions surfaced to the app from
+   normal Agent-mode conversations (incl. a model-agnostic text-fallback
+   parser).
+3. The **Learned Oracle**: per-user decision store + hybrid confidence
+   engine + escalation routing.
+4. The composer **mode toggle** + mid-chat switching.
+
+---
+
+## 2. Research basis — how Cursor & Claude do clarifying questions
+
+This is the bar we match (verified 2026-05-30). It directly informs the
+question-tool contract in Phases 2 & 3.
+
+- **Claude `AskUserQuestion`**: 1–4 questions/call, each 2–4 options,
+  `header` ≤12 chars, options carry `{label, description}`, `multiSelect`
+  bool, and an **"Other" free-text option is added automatically**. The
+  host pauses execution until the user answers (a `canUseTool`-style
+  callback). Models can't add their own free questions to the flow — the
+  app supplies the rendering + free-text escape hatch.
+- **Cursor (2.1+, Nov 2025)**: Plan Mode auto-asks **3–5 targeted
+  questions** at decision points where multiple valid approaches exist,
+  via an interactive picker. Reported impact: **−34% errors, −42%
+  back-and-forth**. Press Shift+Tab to enter Plan Mode; clarify; review
+  an editable plan; click Build → executes in Agent mode.
+- **Model dependence is real**: `AskUserQuestion`/`AskQuestion` fire
+  reliably with Opus/Sonnet 4.x, GPT-5.3-Codex, Haiku 4.5; they are
+  **flaky or non-firing with some other models** (e.g. composer-1.5
+  community reports). **Implication for us**: because OpenHands users can
+  configure ANY model, we MUST NOT assume native tool-calling for
+  questions. We provide BOTH (a) a first-class `ask_user_question` tool +
+  a strong microagent rule, AND (b) a **server-side text-fallback parser**
+  that extracts a structured question from plain assistant text when the
+  model won't call the tool. (Phase 2.)
+
+**Design rules we adopt (verbatim intent):**
+- Ask **sparingly** — only when there are genuinely multiple valid
+  approaches or missing info that materially changes the output. Never
+  ask about trivially-reversible or PRD-answered things.
+- Always provide an **"Other / type my own"** free-text escape hatch.
+- Cap at **4 questions per turn**, **2–4 options each**, with a
+  `description` per option explaining the trade-off.
+- Prefer one batched round over drip-feeding questions.
+
+---
+
+## 3. Target UX (what the user sees)
+
+### 3.1 Composer mode toggle (Phase 1)
+
+- A segmented control / pill at the left of the composer (next to the
+  model badge): **`Agent`** (default) ⇄ **`Ralph`**. Icon for Ralph:
+  `smart_toy` / loop glyph. Tooltip on Ralph: "Describe what you want —
+  I'll write a plan and build it autonomously in a Ralph Wiggum loop."
+- Mode is **per-conversation**, persisted locally (extend
+  `composer_draft_store.dart` pattern) AND echoed to the server turn so
+  the agent knows which behavior to run. Switchable **mid-chat** — the
+  next message obeys the currently-selected mode.
+- When **Ralph** is active and a loop is running for this conversation,
+  the composer shows a compact inline **Ralph status strip** (reuse
+  `RalphStatusTile`) with: iter N/MAX, status, a live "stream" affordance,
+  a "View PRD" button, and a "Stop" button.
+
+### 3.2 Sending in Ralph mode (Phase 3)
+
+1. User types a plain request ("add dark mode toggle to settings") and
+   sends.
+2. App shows an inline "Drafting a plan…" bubble.
+3. If `ralph_mode_ask_if_ambiguous` and the request is genuinely
+   ambiguous → 1–4 structured question cards appear inline (same widget
+   as Phase 2). User taps answers (or "Other").
+4. The PRD is synthesized and a Ralph loop **auto-starts** — the PRD is
+   **NOT shown** by default. A persistent **"View PRD"** button reveals
+   the markdown in a sheet on demand.
+5. The Ralph status strip + live stream become available in-chat.
+
+### 3.3 Clarifying questions in Agent mode (Phase 2)
+
+- During a normal Agent-mode turn, if the agent needs input it renders
+  **question cards** inline in the chat (multi-choice + "Other"). User
+  taps; the answer is sent back as the next user turn; the agent resumes.
+
+### 3.4 In-loop questions → escalation (Phases 4–5)
+
+- While a Ralph loop runs, questions are first handled by the **Learned
+  Oracle**. If confidence ≥ `oracle_autoanswer_confidence_threshold`, it
+  auto-answers silently (visible later in the progress report with the
+  confidence %). If below threshold, per `oracle_escalation_mode`:
+  - **chat**: a question card appears in the live chat; answering resumes
+    the loop immediately.
+  - **async**: the loop pauses (`awaiting_human`), a **push notification**
+    fires, and the question surfaces on the Ralph **dashboard** to answer
+    later.
+  - **both** (default): chat card if the app/conversation is open, else
+    pause + push + dashboard.
+
+---
+
+## 4. The structured-question contract (shared by Phases 2, 3, 5)
+
+ONE schema for every question surface (agent clarifying, synthesis,
+in-loop escalation) so the Flutter widget is built once.
+
+```jsonc
+// A "question round" — emitted by the agent (tool call) OR parsed from text.
+{
+  "schema": "pockethands.question.v1",
+  "round_id": "qr_<uuid>",            // correlates answers back
+  "origin": "agent_clarify" | "ralph_synthesis" | "ralph_inloop",
+  "conversation_id": "<id>",
+  "ralph_project_id": "<id|null>",     // set for ralph_inloop
+  "questions": [
+    {
+      "id": "q1",
+      "header": "Storage",             // <=12 chars (Claude parity)
+      "prompt": "Where should drafts persist?",
+      "multiSelect": false,
+      "options": [
+        { "id": "o1", "label": "Local only",
+          "description": "shared_preferences; lost on reinstall" },
+        { "id": "o2", "label": "Server-synced",
+          "description": "survives reinstall; needs an endpoint" }
+      ],
+      "allowOther": true               // app always renders a free-text row
+    }
+  ]
+}
 ```
-Also check `android/app/src/debug/AndroidManifest.xml` and
-`android/app/src/profile/AndroidManifest.xml` — if they override `label`,
-align them; if they don't, leave them.
 
-### 4.2 iOS — `ios/Runner/Info.plist`
-```xml
-<key>CFBundleDisplayName</key>
-<string>GoCode</string>     <!-- was "Pockethands" -->
-<key>CFBundleName</key>
-<string>GoCode</string>     <!-- was "pockethands" -->
+```jsonc
+// The answer payload (app → server).
+{
+  "schema": "pockethands.answer.v1",
+  "round_id": "qr_<uuid>",
+  "answers": [
+    { "question_id": "q1",
+      "selected_option_ids": ["o2"],
+      "other_text": null }            // or free-text when "Other" chosen
+  ]
+}
 ```
-> `CFBundleName` is also used internally in a couple of places, but for this
-> app it is safe to set to `GoCode` (it is not the bundle identifier). If the
-> runner is unsure, changing only `CFBundleDisplayName` is the minimum
-> required for the user-visible label; do both if the build stays green.
 
-Also update the two mic/speech usage strings that name the product:
-- `NSMicrophoneUsageDescription`: "PocketHands records short voice notes…"
-  → "GoCode records short voice notes…"
-- `NSSpeechRecognitionUsageDescription`: "PocketHands transcribes…"
-  → "GoCode transcribes…"
+**Server-side text-fallback parser (Phase 2.4):** when a model does NOT
+call the `ask_user_question` tool but emits a fenced block tagged
+` ```pockethands-question ` (or a clearly-delimited
+`<<<POCKETHANDS_QUESTION>>> … <<<END>>>` sentinel) in its assistant text,
+the server extracts and re-emits it as a `pockethands.question.v1` round.
+The microagent rule (Phase 2.2) instructs models to emit exactly that
+block when they can't call the tool. This is the belt-and-braces path the
+user approved so EVERY model can ask questions.
 
 ---
 
-## 5. The visual rebrand — NEW LOGO (the headline deliverable)
+## 5. The Learned Oracle — design (Phase 4)
 
-The current mark is a flat **"PH"** wordmark in deep teal generated by
-`tool/generate_branding.py`. Replace it with a distinctive **GoCode** mark.
+### 5.1 Per-user storage (isolated)
 
-### 5.1 Design brief (what GoCode should look like)
-- **Concept:** a developer/terminal identity. The mark is a stylised
-  **terminal prompt arrow + cursor** forming an implied `>` "go" chevron,
-  paired with the `GC` monogram. It says "code" (terminal) + "go" (forward
-  chevron / play-ish arrow) without being literal.
-- **Primary glyph:** a bold rounded **`>` chevron** (the "Go"), followed by a
-  blinking-cursor **block** (the "Code"). Optionally the `GC` monogram for the
-  adaptive/launcher icon where a single strong glyph reads better at small
-  sizes. Pick whichever reads best at 48dp — recommended: **`>_` mark** for
-  the icon, full **`GoCode` wordmark** for the in-app header/about.
-- **Palette (new — moves away from the old teal so it visibly changes):**
-  | Token | Hex | Use |
-  |---|---|---|
-  | `GOCODE_BG`       | `#0B1020` | Icon background (deep indigo-navy "night terminal") |
-  | `GOCODE_ACCENT`   | `#3DDC97` | The `>` chevron / cursor (mint-green "go") |
-  | `GOCODE_FG`       | `#E8EEF7` | Wordmark text (cool off-white) |
-  | `GOCODE_ACCENT_2` | `#5B8CFF` | Optional secondary (gradient stop / highlight) |
-  - This is intentionally a **new** palette (indigo + mint) so the rebrand is
-    obviously different from the old teal/cream. If the runner has a strong
-    reason to keep teal, it may, but the default is the new palette above.
-- **Shape language:** rounded corners, geometric, high contrast, legible at
-  the smallest launcher size (must survive Android adaptive masking — keep the
-  glyph inside the 66/108 safe zone, same as the existing pipeline already
-  does for the foreground PNG).
+Root: `/.openhands/users/github:<id>/oracle/` (mirrors the existing
+per-user Settings/Secrets file-store pattern anchored on
+`get_user_id()`; survives container restarts; NEVER shared across users).
 
-### 5.2 Concrete deliverable A — an SVG master (REQUIRED)
-Create `assets/branding/gocode_logo.svg` (1024×1024 viewBox) — a clean,
-hand-authorable vector master so the brand can be re-exported at any size.
-The runner should author real SVG (not a raster trace). A reference
-implementation the runner may use verbatim or improve:
-
-```svg
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0B1020"/>
-      <stop offset="1" stop-color="#141B33"/>
-    </linearGradient>
-  </defs>
-  <!-- rounded-square background tile -->
-  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="url(#bg)"/>
-  <!-- the ">" go-chevron, mint accent -->
-  <path d="M360 332 L556 512 L360 692"
-        fill="none" stroke="#3DDC97" stroke-width="84"
-        stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- the cursor block (the "code") -->
-  <rect x="600" y="600" width="150" height="84" rx="20" fill="#E8EEF7"/>
-</svg>
 ```
-> The runner is encouraged to refine proportions, add the optional `5B8CFF`
-> gradient highlight, or tighten the safe-zone fit — but the deliverable is a
-> committed, openable SVG that renders the GoCode `>_` mark. It must NOT
-> contain a "PH".
-
-### 5.3 Concrete deliverable B — rewrite `tool/generate_branding.py`
-The existing script (Pillow, deterministic, offline) draws a "PH" wordmark.
-**Rewrite it to draw the GoCode `>_` mark** so the four committed PNGs are
-regenerated:
-- `assets/branding/icon.png` — 1024×1024 opaque: `GOCODE_BG` tile + mint `>`
-  chevron + off-white cursor block.
-- `assets/branding/icon_foreground.png` — transparent, mark pre-shrunk into
-  the Android adaptive 66/108 safe zone (~0.61 scale, same as today).
-- `assets/branding/splash.png` — transparent mark in a dark tone for the
-  light-mode (white) splash background.
-- `assets/branding/splash_dark.png` — transparent mark in mint/off-white for
-  the dark-mode (near-black) splash background.
-
-Requirements for the rewrite:
-- Keep it **deterministic + offline** (no network). Pure Pillow drawing
-  (lines/polygons/rounded-rects) — do NOT depend on rasterising the SVG (the
-  Ralph sandbox may lack `cairosvg`). The chevron is two thick rounded line
-  segments; the cursor is a rounded rectangle. This is easily drawn with
-  `ImageDraw.line(..., width=…)` + `rounded_rectangle`.
-- Update the module docstring (currently says "PocketHands branding") and the
-  `BRAND_*` color constants to the new palette names/values in §5.1.
-- Keep the same output filenames and sizes so the downstream
-  `flutter_launcher_icons` / `flutter_native_splash` config keeps working.
-
-### 5.4 Concrete deliverable C — regenerate platform icon/splash files
-After the PNGs are regenerated, the committed per-platform outputs must also
-update. The pipeline is documented in `assets/branding/README.md`:
-```sh
-# from pockethands/
-python3 tool/generate_branding.py
-dart run flutter_launcher_icons
-dart run flutter_native_splash:create
+oracle/
+  decisions.jsonl        # append-only log of resolved questions (records below)
+  index/                 # optional local vector index for semantic recall
+  calibration.json       # rolling stats for confidence calibration (Brier etc.)
 ```
-This fans the new mark across:
-- Android `android/app/src/main/res/mipmap-*/ic_launcher*.png` + the adaptive
-  `mipmap-anydpi-v26/ic_launcher.xml` (+ its `drawable`/`values` background).
-- iOS `ios/Runner/Assets.xcassets/AppIcon.appiconset/*` and the
-  `LaunchImage`/`LaunchBackground` imagesets.
-- The Android 12 splash drawables + `values-v31` / `values-night-v31`.
 
-> **Sandbox caveat for Ralph:** if `flutter_launcher_icons` /
-> `flutter_native_splash` cannot run in the sandbox (no Flutter toolchain, or
-> they need platform SDKs), the runner MUST still: (a) regenerate the four
-> source PNGs via the Python script, (b) commit them, and (c) leave a clear
-> note in the journal + a `docs/` follow-up that the platform fan-out
-> (`dart run flutter_launcher_icons` + `flutter_native_splash:create`) needs
-> to be run on a host with the Flutter toolchain before release. Do NOT
-> hand-edit the dozens of generated mipmap PNGs. Regenerating the **source**
-> PNGs + the SVG master + the generator script is the committed,
-> reproducible deliverable; the fan-out is a documented build step.
+A **decision record** (one JSONL line per resolved question):
 
-### 5.5 Update `pubspec.yaml` branding config + comments
-- `flutter_launcher_icons.adaptive_icon_background: "#0F4C5C"` →
-  `"#0B1020"` (new `GOCODE_BG`).
-- `flutter_native_splash.color` / `color_dark` stay white / near-black, but if
-  the new dark bg differs, align `color_dark` to `#0B1020` for consistency.
-- Update the inline comments that say "PH" / "PocketHands" (e.g. the adaptive
-  icon comment "the centered 'PH' mark").
-- `description:` field → "GoCode - Flutter mobile client for self-hosted
-  OpenHands" (keep `name: pockethands` per §7).
+```jsonc
+{
+  "id": "dec_<uuid>",
+  "ts": "<UTC>",
+  "project_id": "<id>",                // learns ACROSS projects, tagged by project
+  "question_text": "...",
+  "category": "naming|dependency|architecture|scope|ux|data|...",
+  "options_presented": ["...","..."],
+  "features": {                        // the signals the engine weights
+    "reversibility": 0.0-1.0,          // 1 = trivially reversible
+    "scope": 0.0-1.0,                  // blast radius
+    "risk_reward": 0.0-1.0,            // user-mentioned risk/reward framing
+    "prd_constrained": true|false,     // PRD already implied an answer
+    "stack_idiomatic_choice": "..."
+  },
+  "answer": { "chosen": "...", "free_text": null },
+  "answered_by": "oracle|human",       // ground truth source
+  "oracle_predicted": "...",           // what the oracle WOULD have picked
+  "oracle_confidence": 0.0-1.0,        // its confidence at decision time
+  "human_overrode": true|false,        // oracle pred != human answer
+  "embedding_ref": "vec_<id>|null"
+}
+```
 
-### 5.6 Update `assets/branding/README.md`
-Rewrite to describe the GoCode mark, the new palette table, and the `>_`
-concept. Replace every "PH"/"PocketHands" reference. Keep the regeneration
-instructions.
+`human_overrode` is the gold training signal: when the human picks
+something different from the oracle's prediction, that pair is weighted
+heavily in future recall + recalibration.
 
-### 5.7 In-app logo widget (if one exists)
-Search for any widget that renders the brand mark in-app (e.g. on the welcome
-step or about dialog) — `flutter_svg` is already a dependency. If the welcome
-/ onboarding screen shows a logo image or draws "PH", point it at the new
-`gocode_logo.svg` (add it to `pubspec.yaml` `flutter.assets` if it needs to be
-bundled — currently only `assets/brand/` is bundled, not
-`assets/branding/`). If no in-app logo widget exists today, do NOT invent
-one — just ensure the launcher/splash use the new mark.
+### 5.2 Hybrid confidence engine (the % the user asked for)
 
----
+`confidence = blend(feature_score, recall_score)` →
+`oracle_autoanswer_confidence_threshold` gate.
 
-## 6. The `PocketHandsApp` class rename (do this carefully)
+- **Feature signals** (explainable, tunable weights in `calibration.json`):
+  - `reversibility` ↑ → confidence ↑ (cheap-to-undo decisions are safe to
+    auto-answer). This is the **risk/reward** axis the user described.
+  - `scope` ↑ → confidence ↓ (wide blast radius → ask).
+  - `prd_constrained` true → confidence ↑ (PRD already implies it).
+  - `category` base-rate: per-category historical agreement rate
+    (e.g. naming questions: user agrees 95% → high base confidence).
+- **Semantic recall**: embed the new question; find K nearest past
+  decisions for THIS user. If the nearest neighbors are tight and
+  consistent (low variance, same chosen option), `recall_score` ↑ and the
+  predicted answer = the consistent neighbor choice. Sparse/contradictory
+  neighbors → `recall_score` ↓.
+- **Blend**: `confidence = w_f * feature_score + w_r * recall_score`,
+  clamped 0–1, then **calibrated** against the user's historical
+  oracle-vs-human agreement (so 0.85 actually means ~85% likely-correct).
+- **Cold start**: with <N decisions for a user, fall back to the existing
+  stateless rules from `prompts/oracle.md` and use a conservative
+  confidence ceiling so it asks more early (the user picked 0.85 default
+  but expects more questions while it learns — the calibration ceiling
+  delivers that without changing the named knob).
 
-`lib/app.dart` defines `class PocketHandsApp` + `_PocketHandsAppState`. It is
-referenced in `lib/main.dart` and ~20 test files (see §9). Rename mechanics:
+### 5.3 Where it plugs in
 
-1. In `lib/app.dart`: `PocketHandsApp` → `GoCodeApp`, `_PocketHandsAppState`
-   → `_GoCodeAppState`, and the `createState()` return type.
-2. In `lib/main.dart`: update the `child: const PocketHandsApp()` and the
-   doc-comment references.
-3. In every test file that does `child: const PocketHandsApp()`: update to
-   `GoCodeApp()`. (Full list in §9.)
-4. Update doc-comments in `push_notification_service.dart`,
-   `background_polling.dart`, `onboarding_completion_store.dart` that mention
-   `PocketHandsApp` by symbol name — these are now wrong references and will
-   confuse future readers, but they're comment-only so they won't break the
-   build. Do them for correctness.
-
-> Use a project-wide, symbol-aware replace. Verify with
-> `rg 'PocketHandsApp' pockethands/` returning **zero** results when done.
-
----
-
-## 7. Identifiers — LEAVE ALONE (explicit do-not-touch list)
-
-Renaming any of these is OUT OF SCOPE and risky. Verify they are **unchanged**
-at the end:
-
-| Identifier | File | Why it must not change |
-|---|---|---|
-| `name: pockethands` | `pubspec.yaml` | Renaming breaks every `package:pockethands/...` import (hundreds). |
-| `com.jeltechsolutions.pockethands` (applicationId + namespace) | `android/app/build.gradle.kts` | OAuth redirect registration, FCM sender, Play signing all keyed to it. |
-| Kotlin package `com.jeltechsolutions.pockethands` | `android/.../MainActivity.kt` + dir path | Must match applicationId. |
-| iOS `PRODUCT_BUNDLE_IDENTIFIER` | Xcode project | App Store / OAuth / push. |
-| URL scheme `oh` / `oh://` | AndroidManifest + Info.plist `CFBundleURLSchemes` | Server OAuth callback redirects to `oh://`. Renaming breaks login. |
-| `oh.jeltechsolutions.com` | onboarding defaults / any hardcoded server URL | Public server URL — unchanged until the future GoCode domain ships. |
-| `com.jeltechsolutions.pockethands.oauth` (`CFBundleURLName`) | Info.plist | Just a name label tied to the scheme; leave it. |
-
-> If the runner believes any identifier *must* change to make the rename
-> "complete", it must STOP and raise an oracle question rather than changing
-> it. The default answer is: **identifiers stay, brand changes.**
+- The bash oracle driver (`ralph_answer_question.sh`) and/or the
+  `openhands-conversation` oracle arm gains a pre-step: call a new
+  server endpoint `POST /api/v1/oracle/predict` (per-user, JWT) with the
+  question + extracted features. Server returns `{predicted, confidence,
+  nearest_refs}`. If `confidence >= threshold` → auto-answer with
+  `predicted` (and record it). Else → escalate (Phase 5).
+- Every resolution (auto or human) calls `POST /api/v1/oracle/record`
+  to append the decision + update calibration. `prompts/oracle.md` is
+  augmented to include the `nearest_refs` as `<USER_PAST_DECISIONS>` so
+  even the LLM-side reasoning sees the user's style.
 
 ---
 
-## 8. Docs touch-ups (low priority, in scope only if cheap)
+## 6. Implementation plan — phased tasks (Ralph-runnable)
 
-- `pockethands/README.md`, `pockethands/DISTRIBUTION.md`,
-  `pockethands/assets/branding/README.md` — update the product name in
-  user-facing prose. (`assets/branding/README.md` is required by §5.6; the
-  other two are nice-to-have.)
-- Do NOT rewrite the deploy runbooks, AGENTS.md, the `.ralph/` files, or any
-  `docs/POCKETHANDS_*.md` historical PRDs — those are historical/operational
-  records, not user-facing, and renaming them loses provenance. Leave them.
-- Per the project-docs-generation rule: when done, the runner should add a
-  `docs/GOCODE_REBRAND_SUMMARY.md` capturing what changed (see §11).
+> Hard phase gates: each phase must pass its acceptance test before the
+> next begins. Server Python changes are **overlay patches** under
+> `.pockethands-patches/v0/` (NEVER edit backend Python directly on the
+> Mac — AGENTS.md rule 1). Flutter changes are in `pockethands/`.
 
----
+### Phase 1 — Composer mode toggle + wire orphaned Ralph screens
 
-## 9. Tests that MUST be updated (suite must stay green)
+- [ ] Add a `ComposerMode { agent, ralph }` enum + per-conversation
+      state (Riverpod provider keyed by conversation id), persisted via
+      the `composer_draft_store.dart` pattern (new key
+      `mode:<conversationId>`, default `agent`).
+- [ ] Add an `Agent ⇄ Ralph` segmented toggle to the composer in
+      `chat_screen.dart`, left of the model badge, with tooltip + a11y
+      labels and stable `ValueKey('composer-mode-toggle')`.
+- [ ] Allow switching mode **mid-conversation**; the next `_send()` reads
+      the current mode.
+- [ ] Add GoRoutes in `app.dart` for the 5 Ralph screens
+      (`/ralph/dashboard`, `/ralph/stream`, `/ralph/progress`,
+      `/ralph/queue`, `/ralph/archives`), each taking a `projectId`
+      (= conversation id) param.
+- [ ] Replace the SnackBar-only `_handleSlashCommand` `StreamOpened`
+      branch so it pushes `RalphStreamScreen` (real navigation).
+- [ ] Mount a compact inline **Ralph status strip** (reuse
+      `RalphStatusTile`) in the composer area, shown only when a loop is
+      running for this conversation; include View-PRD / Stream / Stop
+      affordances.
+- [ ] Add an entry point to the Ralph dashboard from the chat app-bar
+      overflow menu and from `home_body.dart`.
+- [ ] Tests: widget test for the toggle (default agent, switch persists),
+      route tests for the 5 screens, a test that `StreamOpened` navigates.
+- [ ] **Gate 1 acceptance**: toggle visible + persists per conversation;
+      all 5 Ralph screens reachable; status strip renders for a running
+      loop; `flutter analyze` + `flutter test` green.
 
-These tests assert on the old name or instantiate the old class. Update each:
+### Phase 2 — Native structured clarifying questions in Agent mode
 
-**String assertions (change expected text to "GoCode"):**
-- `test/widget_test.dart`
-  - `find.text('Welcome to PocketHands')` → "Welcome to GoCode"
-  - `find.text("Where's your PocketHands server?")` → GoCode
-  - `find.text('PocketHands')` (home title) → 'GoCode'
-  - the `findsNothing` assertion for the welcome string → update string
-- `test/home_screen_test.dart`
-  - `find.text('PocketHands')` (×several) → 'GoCode'
-  - the title-visibility assertion `titleWidget.data == 'PocketHands'` →
-    'GoCode'
-  - `find.text('Welcome to PocketHands')` → GoCode
-  - header doc-comment "the 'PocketHands' title"
-- `test/features/settings/settings_hub/settings_hub_screen_test.dart`
-  - `find.text('PocketHands Docs')` (×2) → 'GoCode Docs'
+- [ ] Define the `pockethands.question.v1` / `pockethands.answer.v1`
+      schemas (§4) in a shared Dart model file
+      (`services/structured_questions.dart`) + matching server-side
+      pydantic models in an overlay module
+      (`.pockethands-patches/v0/openhands/server/questions/models.py`).
+- [ ] Add an `ask_user_question` agent tool (overlay
+      `runtime/tools/ask_user_question.py`) that emits a
+      `pockethands.question.v1` round and pauses the turn awaiting an
+      answer round (reuse the pending-message / event mechanism).
+- [ ] Author a microagent rule
+      (`pockethands/.openhands/microagents/clarifying_questions.md`)
+      encoding the §2 design rules (ask sparingly, ≤4 Qs, 2–4 options,
+      descriptions, always allow Other, prefer one batched round). Include
+      the **text-fallback** instruction: if you cannot call the tool,
+      emit a fenced ```pockethands-question block with the JSON.
+- [ ] Implement the **server-side text-fallback parser** (overlay
+      `server/questions/fallback_parser.py`): scan assistant event text
+      for the fenced block / sentinel, validate against the schema, and
+      re-emit as a `pockethands.question.v1` event so the app renders it
+      identically regardless of model.
+- [ ] Add a server endpoint `POST /api/v1/conversation/{id}/answer-round`
+      (overlay route) that accepts `pockethands.answer.v1` and injects
+      the answer as the next user turn (correlated by `round_id`).
+- [ ] Flutter: render question rounds inline in `chat_screen.dart` as
+      tappable cards (single/multi-select + an always-present "Other"
+      free-text row); on submit, POST the answer round; show the chosen
+      answers as a normal user bubble. Stable keys
+      `ValueKey('question-card-<round_id>')`.
+- [ ] Tests: parser unit tests (tool-call path AND text-fallback path
+      across a "won't-call-tools" mock model), Flutter widget test for
+      single + multi + Other, an isolation test (answer round scoped to
+      the caller's conversation only).
+- [ ] **Gate 2 acceptance**: with a tool-calling model AND a
+      non-tool-calling model, a deliberately-ambiguous request produces
+      an identical structured card; answering resumes the turn; no
+      cross-user/cross-conversation leakage.
 
-**Class instantiation (`const PocketHandsApp()` → `const GoCodeApp()`):**
-`test/model_badge_test.dart`, `test/llm_profiles_screen_test.dart`,
-`test/optimistic_ui_test.dart`, `test/project_list_screen_test.dart`,
-`test/pending_messages_test.dart`, `test/mcp_global_screen_test.dart`,
-`test/system_prompt_screen_test.dart`, `test/composer_test.dart`,
-`test/widget_test.dart`, `test/active_runs_screen_test.dart`,
-`test/project_detail_screen_test.dart`, `test/image_picker_composer_test.dart`,
-`test/rules_project_screen_test.dart`, `test/clipboard_paste_composer_test.dart`,
-`test/file_picker_composer_test.dart`, `test/share_intake_test.dart` (×2),
-`test/mcp_catalog_screen_privacy_test.dart`, `test/new_chat_screen_test.dart`,
-`test/global_mcps_screen_test.dart`, `test/mcp_admin_screen_test.dart`,
-`test/chat_screen_test.dart`, `test/rules_global_screen_test.dart`.
+### Phase 3 — Message→PRD synthesis + auto-start (the headline feature)
 
-**Comment-only (update for correctness, non-blocking):**
-`test/project_detail_screen_test.dart`,
-`test/project_list_screen_provider_filter_test.dart`,
-`test/mcp_community_routes_gone_test.dart`,
-`test/mcp_catalog_screen_privacy_test.dart`.
-
-> The runner MUST run `flutter test` (or `flutter analyze` + `flutter test`)
-> and get a green suite before declaring done. If a string assertion is found
-> that this PRD didn't list, fix it too — the §3/§9 lists are a floor, not a
-> ceiling.
-
----
-
-## 10. Step-by-step execution plan (suggested order)
-
-1. **Branding first (the headline):**
-   1. Author `assets/branding/gocode_logo.svg` (§5.2).
-   2. Rewrite `tool/generate_branding.py` for the `>_` mark + new palette
-      (§5.3).
-   3. Run the Python script → regenerate the four source PNGs. Commit.
-   4. Update `pubspec.yaml` branding config + comments (§5.5),
-      `assets/branding/README.md` (§5.6).
-   5. Attempt the platform fan-out (`dart run flutter_launcher_icons` +
-      `flutter_native_splash:create`). If it can't run, document per §5.4
-      caveat. Commit whatever regenerated.
-2. **Platform display names** (§4): Android `label`, iOS `CFBundleDisplayName`
-   / `CFBundleName`, mic/speech usage strings.
-3. **String rename sweep** (§3): all user-visible Dart strings.
-4. **Class rename** (§6): `PocketHandsApp` → `GoCodeApp` across lib + tests.
-5. **Tests** (§9): update assertions + instantiations; run `flutter analyze`
-   + `flutter test` until green.
-6. **Docs** (§8): branding README (required), README/DISTRIBUTION
-   (nice-to-have), write `docs/GOCODE_REBRAND_SUMMARY.md` (§11).
-7. **Final verification** (§12).
-
----
-
-## 11. Required completion doc
-
-Write `docs/GOCODE_REBRAND_SUMMARY.md` with: the name decision (GoCode), the
-new palette/logo concept, the list of files touched, the test status, and an
-explicit note that (a) identifiers were intentionally left unchanged and
-(b) whether the platform icon/splash fan-out was run in-sandbox or deferred
-to a host with the Flutter toolchain.
-
----
-
-## 12. Acceptance criteria (Definition of Done)
-
-The task is DONE only when ALL of these are true:
-
-- [ ] `rg -i 'pockethands' pockethands/lib pockethands/test` returns **no
-      user-visible string or symbol** still naming the old product. (Remaining
-      hits, if any, are only in: comments the PRD marked low-priority, OR the
-      `package:pockethands/` imports + `name: pockethands` which are
-      intentionally kept.)
-- [ ] `rg 'PocketHandsApp' pockethands/` → **zero** results.
-- [ ] App-bar title, onboarding welcome, server-url step, settings about
-      dialog, "GoCode Docs" tile, share-intake title all read **GoCode**.
-- [ ] Android `android:label="GoCode"`; iOS `CFBundleDisplayName` =
-      `GoCode`.
-- [ ] `assets/branding/gocode_logo.svg` exists, opens, renders a `>_`-style
-      GoCode mark, and contains **no "PH"**.
-- [ ] `tool/generate_branding.py` produces the GoCode mark (no "PH" in the
-      generated PNGs); the four source PNGs are regenerated + committed.
-- [ ] `pubspec.yaml` `adaptive_icon_background` updated to the new bg; branding
-      comments no longer say "PH".
-- [ ] Identifiers in §7 are **unchanged** (package name, bundle id,
-      applicationId, `oh://` scheme, `oh.jeltechsolutions.com`).
-- [ ] `flutter analyze` clean; `flutter test` **green** (all assertions
-      updated).
-- [ ] `docs/GOCODE_REBRAND_SUMMARY.md` written.
-
----
-
-## 13. Risk / gotcha notes for the runner
-
-1. **Do not rename `oh://` or the bundle id** — it silently breaks OAuth login
-   and there's no test that will catch it in the sandbox. This is the #1 way
-   to "complete" the task while shipping a broken login. Re-read §7.
-2. **Do not run flutter test against the live server** — tests pump
-   `GoCodeApp` with Riverpod overrides; they don't hit the network. If a test
-   tries to reach `oh.jeltechsolutions.com`, that's a pre-existing harness
-   issue, not something to "fix" by changing URLs.
-3. **Adaptive icon safe zone:** keep the `>` mark inside the 66/108 zone or
-   Android will clip it under the launcher mask. The existing 0.61 scale in
-   `build_icon_foreground()` already handles this — preserve that logic.
-4. **`remove_alpha_ios: true`** in `flutter_launcher_icons` means the iOS icon
-   must be fully opaque — the `icon.png` (opaque bg) is the right source, do
-   not feed it a transparent PNG.
-5. **Don't hand-edit generated mipmaps** — regenerate from source per §5.4.
-6. **Commit incrementally** (AGENTS.md rule 5) — branding commit, strings
-   commit, tests commit — so nothing is lost to a stash/pop cycle.
-7. **Backend is off-limits** (AGENTS.md rule 1) — this is a pure-frontend
-   rebrand. If you think you need a server change, you've misread the task.
+- [ ] Add overlay endpoint `POST /api/v1/ralph/synthesize`
+      (`server/routes/ralph.py`, perm `ralph:start`): body = `{message,
+      conversation_id, selected_repository?}`. It runs a **synthesis
+      agent turn** (uses the user's active LLM profile) with a prompt
+      that converts the message into a checkbox PRD (must contain `- [ ]`
+      tasks so it passes `_require_checkboxes()`), inferring a sensible
+      title + a TL;DR + a tracker.
+- [ ] Synthesis prompt asset
+      (`pockethands/.openhands/microagents/ralph_synthesis.md` + an
+      overlay prompt) that: (a) produces a complete checkbox PRD from a
+      possibly-vague request, (b) if `ralph_mode_ask_if_ambiguous` and
+      the request is genuinely ambiguous, FIRST emits a
+      `pockethands.question.v1` round (reusing Phase 2) of 1–4 questions,
+      waits for answers, THEN synthesizes. Ask ONLY for materially-
+      decision-changing gaps (per §2 rules) — never for things the
+      synthesis can reasonably default.
+- [ ] On synthesis success, the endpoint **auto-calls** the existing
+      `/api/v1/ralph/start` with the generated PRD (base64),
+      `runner_kind = ralph_mode_default_runner_kind`
+      (default `openhands-conversation`), the user's
+      `default_ralph_runner_profile`, and the inbound JWT as
+      `RALPH_OH_JWT`. Returns `{ralph_project_id, prd_markdown,
+      asked_questions: bool}`.
+- [ ] Persist the synthesized PRD so the app can fetch it for "View PRD"
+      (store alongside the loop's `.ralph/prd.md`; expose via existing
+      `GET /api/v1/ralph/status` or a small `GET /ralph/prd` overlay).
+- [ ] Flutter: in Ralph mode, `_send()` routes to `RalphApi.synthesize`
+      (new client method) instead of `SendMessageService.send`. Show a
+      "Drafting a plan…" bubble; render any returned question round
+      inline (Phase 2 widget); on completion show the Ralph status strip
+      + a **"View PRD"** button opening a markdown sheet. Do NOT show the
+      PRD unless tapped.
+- [ ] Confirm multiple concurrent loops: starting Ralph from a 2nd
+      conversation while one runs must spawn an independent loop
+      (supervisor already supports 0..N per user — verify, don't rebuild).
+- [ ] Tests: server test that a vague message yields a checkbox-valid PRD
+      and auto-starts; that an ambiguous message asks first; Flutter test
+      that Ralph-mode send shows the strip + View-PRD; concurrency test
+      (2 conversations → 2 loops, isolated state).
+- [ ] **Gate 3 acceptance**: typing a plain request in Ralph mode
+      synthesizes a PRD, optionally asks 1–4 questions, auto-starts a
+      loop using the user's own model, never shows the PRD unprompted,
+      and View-PRD reveals it; 2 concurrent loops stay isolated.
 
 ---
-
-## 14. One-line summary for the queue
-
-> Rebrand the Flutter app from **PocketHands** to **GoCode** — every
-> user-visible string, the Android/iOS display names, and a full new logo
-> (`>_` mint-on-navy mark replacing the teal "PH"), including a committed SVG
-> master + a rewritten deterministic branding generator + regenerated icon/
-> splash assets. Frontend only. Keep all identifiers and the
-> `oh.jeltechsolutions.com` URL unchanged. Tests green.
