@@ -93,3 +93,13 @@
 - Files changed: pockethands/test/core/auth/gitlab_oauth_service_test.dart, pockethands/test/widget_test.dart, .ralph/tracker.md
 - Commit: <pending>
 - Notes: SKIP-FORWARD: first-unchecked was T08 (identifiers §7 unchanged) — verified COMPLETE in substance (all 7 do-not-touch identifiers confirmed present: name:pockethands, com.jeltechsolutions.pockethands applicationId/namespace/Kotlin pkg, iOS PRODUCT_BUNDLE_IDENTIFIER, oh:// scheme, oh.jeltechsolutions.com, CFBundleURLName .oauth) but its shared test gate was red on the 3 pre-existing failures that prior journals (iter-051) explicitly assigned to T09. Skipped to T09 (independent + the very task that fixes them). Fixed 3 stale assertions, no lib/app change: (1) gitlab_oauth_service_test:98 kOAuthCallbackUrl→kOAuthCallbackUrlAppClient (buildLoginUrl intentionally sends ?client=app marker, commit 63215e6); (2)+(3) widget_test:171,210 'Almost done — pick a default model'→'Almost done' (onboarding heading became profile-aware, commit cc4093d). T08 left unchecked — next iter re-evaluates from top and should flip it trivially now the suite is green.
+
+### iter-058 @ 2026-05-31 01:52
+- Task picked: Identifiers in §7 are **unchanged** (package name, bundle id, applicationId, `oh://` scheme, `oh.jeltechsolutions.com`)
+- Result: success
+- Tests: pass (1105 / All tests passed!)
+- Lint: pass (flutter analyze: No issues found, 2.9s)
+- Sentinel: skipped (verification-only task; `git diff HEAD` empty — nothing to review)
+- Files changed: .ralph/tracker.md only (box flip; no code change)
+- Commit: (this iter)
+- Notes: Verified all 7 §7 identifiers intact: pubspec `name: pockethands`; android namespace+applicationId `com.jeltechsolutions.pockethands`; Kotlin pkg + dir path `android/app/src/main/kotlin/com/jeltechsolutions/pockethands/MainActivity.kt`; iOS PRODUCT_BUNDLE_IDENTIFIER `com.jeltechsolutions.pockethands`; URL scheme `oh` (AndroidManifest + Info.plist CFBundleURLSchemes); `https://oh.jeltechsolutions.com` (server_config.dart kDefaultServerBaseUrl + onboarding/oauth refs); CFBundleURLName `com.jeltechsolutions.pockethands.oauth`. No `com.jeltechsolutions.gocode`/`name: gocode`/`scheme="gocode"` anywhere. Only GoCode hits in Info.plist are CFBundleDisplayName/CFBundleName (display names, allowed per §4.2). Pure verification — no code change.
