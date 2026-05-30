@@ -6,16 +6,14 @@
 //     the last reachability probe, red when unreachable, amber while
 //     probing), and a trailing avatar built from the active account's
 //     GitHub numeric user id (`https://avatars.githubusercontent.com/u/<id>`).
-//   - Empty-state body: a friendly "no chats yet" placeholder. The
-//     projects list, chat list, FAB, and side drawer described in
-//     PRD §7.1 are future tracker items — this task is explicitly
-//     scoped to the empty state + app bar.
+//   - Body: the "resume your work" two-pane layout (see `home_body.dart`)
+//     — recent chats across all projects on top (~50% height, hidden
+//     when there are no chats) and the project list below, sorted by
+//     most-recently-worked-in. Falls back to a friendly "browse
+//     projects" empty state when the user has neither chats nor repos.
 //
-// Deliberate scope cuts (NOT in this task):
+// Deliberate scope cuts (NOT in this file):
 //   - Tapping the pill → ServerConfigScreen (route doesn't exist yet).
-//   - Active runs banner (M5 task).
-//   - Recent chats list (M3 task).
-//   - FAB / drawer (later tasks).
 //   - Avatar fallback to GitHub handle (still rendered as initials when
 //     the network image fails to load — this avoids a runtime exception
 //     on slow connections without pulling in the wider account-switcher
@@ -34,6 +32,7 @@ import '../../core/server/server_config.dart';
 import '../onboarding/first_sign_in_banner.dart';
 import '../projects/project_list_screen.dart';
 import '../settings/settings_hub/settings_hub_screen.dart';
+import 'home_body.dart';
 
 /// How often the status pill re-probes the server while the home
 /// screen is foregrounded. Lightweight (a single GET) — kept long
@@ -176,10 +175,14 @@ class HomeScreen extends ConsumerWidget {
       // sits at the top of the conversation list. It collapses to
       // nothing once dismissed / decayed / after a first MCP opt-in,
       // so it can be included unconditionally above the body.
+      // The "resume your work" home: recent chats across all projects on
+      // top (~50%, hidden when there are none) and the project list
+      // below. See `home_body.dart`. The first-sign-in banner stays
+      // pinned above it (collapses to nothing once dismissed/decayed).
       body: const Column(
         children: [
           FirstSignInBanner(),
-          Expanded(child: _HomeEmptyState()),
+          Expanded(child: HomeBody()),
         ],
       ),
     );
@@ -337,51 +340,3 @@ class ActiveAccountAvatar extends StatelessWidget {
   }
 }
 
-class _HomeEmptyState extends StatelessWidget {
-  const _HomeEmptyState();
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.chat_bubble_outline,
-              size: 64,
-              color: scheme.onSurfaceVariant,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'No chats yet',
-              style: text.titleMedium,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Tap below to pick a Git repo and start a conversation.',
-              style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 24),
-            // T-FR-3 (PRD §2): the empty state used to be a dead end —
-            // the only way to a project was the small folder icon up in
-            // the AppBar, which new users had to guess at. This primary
-            // CTA makes "go pick a repo" a first-class affordance.
-            FilledButton.icon(
-              onPressed: () =>
-                  context.pushNamed(ProjectListScreen.routeName),
-              icon: const Icon(Icons.folder_open),
-              label: const Text('Browse projects'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}

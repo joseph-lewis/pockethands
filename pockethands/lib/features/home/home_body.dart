@@ -1,0 +1,598 @@
+// HomeBody — the post-onboarding landing surface body (PRD §7.1).
+//
+// Layout (professional two-pane "resume your work" home):
+//   - TOP HALF (~50% of the available height, only when there is at
+//     least one recent chat): "Recent chats" across ALL projects, newest
+//     first, in its own scrollable list. Tapping a row resumes that
+//     conversation. This lets the user pick up exactly where they left
+//     off without first drilling into a project.
+//   - BOTTOM HALF: "Projects" — every repo the user can open, sorted by
+//     most-recently-worked-in (derived from the recent-chats timeline)
+//     and then by the server's push order. Tapping a row opens the
+//     project's detail screen where they can browse its chats / start a
+//     new one.
+//
+// When there are NO chats yet the top section is omitted entirely (it
+// would just be an empty box) and the projects list takes the full
+// height. When there are no projects either, a friendly empty state with
+// a "Browse projects" CTA is shown so the screen is never a dead end.
+//
+// Both panes share a single pull-to-refresh that re-fetches chats and
+// repos together.
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/server/server_config.dart';
+import '../conversations/chat_screen.dart';
+import '../projects/app_conversation.dart';
+import '../projects/app_conversations_service.dart';
+import '../projects/git_repositories_service.dart';
+import '../projects/project_detail_screen.dart';
+import '../projects/project_list_screen.dart';
+import '../projects/repository.dart';
+import '../settings/linked_providers/linked_provider.dart';
+import '../settings/linked_providers/linked_providers_controller.dart';
+
+/// How many recent chats to pull for the top pane. Plenty to fill the
+/// ~50%-height list on any phone without paging.
+const int kHomeRecentChatsLimit = 25;
+
+/// The "resume your work" home body. Lives below the [FirstSignInBanner]
+/// in [HomeScreen].
+class HomeBody extends ConsumerWidget {
+  const HomeBody({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final baseUrl = ref.watch(serverConfigProvider).baseUrl;
+
+    // Recent chats across ALL projects (no `selected_repository` filter →
+    // the server returns "list mine", scoped to the active account).
+    final chatsQuery = AppConversationsQuery(
+      baseUrl: baseUrl,
+      limit: kHomeRecentChatsLimit,
+    );
+    final chatsAsync = ref.watch(appConversationsSearchProvider(chatsQuery));
+
+    // Projects: fan out across every linked provider so GitHub + GitLab
+    // repos both show. Falls back to GitHub-only before the linked list
+    // resolves.
+    final providers = _linkedProviderKinds(ref);
+    final reposQuery = GitRepositoriesAllProvidersQuery(
+      baseUrl: baseUrl,
+      providers: providers,
+    );
+    final reposAsync =
+        ref.watch(gitRepositoriesAllProvidersSearchProvider(reposQuery));
+
+    Future<void> refresh() async {
+      ref.invalidate(appConversationsSearchProvider(chatsQuery));
+      ref.invalidate(gitRepositoriesAllProvidersSearchProvider(reposQuery));
+      await Future.wait([
+        ref.read(appConversationsSearchProvider(chatsQuery).future),
+        ref
+            .read(gitRepositoriesAllProvidersSearchProvider(reposQuery).future)
+            .catchError((_) => GitRepositoriesOk(const <Repository>[])),
+      ]);
+    }
+
+    return RefreshIndicator(
+      onRefresh: refresh,
+      child: _HomeContent(
+        chatsAsync: chatsAsync,
+        reposAsync: reposAsync,
+        onBrowseProjects: () =>
+            context.pushNamed(ProjectListScreen.routeName),
+      ),
+    );
+  }
+
+  /// Build the provider list to fan repo search out across. Uses the
+  /// linked-providers list when resolved; otherwise GitHub-only (the
+  /// always-present provider once signed in).
+  static List<String> _linkedProviderKinds(WidgetRef ref) {
+    final linked = ref.watch(linkedProvidersControllerProvider).valueOrNull;
+    if (linked == null || linked.isEmpty) return const ['github'];
+    final kinds = <String>[];
+    for (final LinkedProvider p in linked) {
+      final k = p.kind.trim().toLowerCase();
+      if (k.isNotEmpty && !kinds.contains(k)) kinds.add(k);
+    }
+    return kinds.isEmpty ? const ['github'] : kinds;
+  }
+}
+
+/// Lays out the two panes from the resolved (or still-loading) async
+/// values. Kept stateless + pure so the parent owns all the watching.
+class _HomeContent extends StatelessWidget {
+  const _HomeContent({
+    required this.chatsAsync,
+    required this.reposAsync,
+    required this.onBrowseProjects,
+  });
+
+  final AsyncValue<AppConversationsResult> chatsAsync;
+  final AsyncValue<GitRepositoriesResult> reposAsync;
+  final VoidCallback onBrowseProjects;
+
+  @override
+  Widget build(BuildContext context) {
+    final chats = _chatsFrom(chatsAsync);
+    final repos = _reposFrom(reposAsync);
+    final chatsLoading = chatsAsync.isLoading && !chatsAsync.hasValue;
+    final reposLoading = reposAsync.isLoading && !reposAsync.hasValue;
+
+    // While the very first load is in flight (nothing cached yet), show a
+    // single centered spinner rather than two half-height skeletons.
+    if (chatsLoading && reposLoading) {
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [
+          SizedBox(height: 140),
+          Center(child: CircularProgressIndicator()),
+          SizedBox(height: 16),
+          Center(child: Text('Loading your work…')),
+        ],
+      );
+    }
+
+    final hasChats = chats.isNotEmpty;
+    final orderedRepos = _sortReposByRecency(repos, chats);
+
+    // No chats AND no projects → friendly dead-end-free empty state.
+    if (!hasChats && orderedRepos.isEmpty && !reposLoading) {
+      return _EmptyState(onBrowseProjects: onBrowseProjects);
+    }
+
+    // No chats → projects take the full height (no empty top box).
+    if (!hasChats) {
+      return _ProjectsPane(
+        repos: orderedRepos,
+        loading: reposLoading,
+        fillHeight: true,
+      );
+    }
+
+    // Both panes: recent chats on top (~50%), projects below (~50%).
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: _RecentChatsPane(chats: chats),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: _ProjectsPane(
+            repos: orderedRepos,
+            loading: reposLoading,
+            fillHeight: false,
+          ),
+        ),
+      ],
+    );
+  }
+
+  static List<AppConversation> _chatsFrom(
+      AsyncValue<AppConversationsResult> async) {
+    final r = async.valueOrNull;
+    if (r is AppConversationsOk) {
+      final items = [...r.items];
+      // Newest first. Rows without a timestamp sink to the bottom.
+      items.sort((a, b) {
+        final at = a.lastUpdatedAt;
+        final bt = b.lastUpdatedAt;
+        if (at == null && bt == null) return 0;
+        if (at == null) return 1;
+        if (bt == null) return -1;
+        return bt.compareTo(at);
+      });
+      return items;
+    }
+    return const <AppConversation>[];
+  }
+
+  static List<Repository> _reposFrom(AsyncValue<GitRepositoriesResult> async) {
+    final r = async.valueOrNull;
+    if (r is GitRepositoriesOk) return r.items;
+    return const <Repository>[];
+  }
+
+  /// Sort projects by "last worked in": projects that have a recent chat
+  /// float to the top (ordered by that chat's timestamp), then the rest
+  /// keep the server's order (which is already `pushed`-desc).
+  static List<Repository> _sortReposByRecency(
+    List<Repository> repos,
+    List<AppConversation> chats,
+  ) {
+    if (repos.isEmpty) return repos;
+    // repo full_name -> most-recent chat timestamp.
+    final recency = <String, DateTime>{};
+    for (final c in chats) {
+      final repo = c.selectedRepository;
+      final ts = c.lastUpdatedAt;
+      if (repo == null || ts == null) continue;
+      final existing = recency[repo];
+      if (existing == null || ts.isAfter(existing)) recency[repo] = ts;
+    }
+    if (recency.isEmpty) return repos;
+    // Stable sort that preserves server order within each bucket.
+    final indexed = <MapEntry<int, Repository>>[
+      for (var i = 0; i < repos.length; i++) MapEntry(i, repos[i]),
+    ];
+    indexed.sort((a, b) {
+      final ra = recency[a.value.fullName];
+      final rb = recency[b.value.fullName];
+      if (ra != null && rb != null) {
+        final cmp = rb.compareTo(ra);
+        if (cmp != 0) return cmp;
+      } else if (ra != null) {
+        return -1;
+      } else if (rb != null) {
+        return 1;
+      }
+      // Same bucket → preserve original (server) order.
+      return a.key.compareTo(b.key);
+    });
+    return [for (final e in indexed) e.value];
+  }
+}
+
+/// Top pane — recent chats across all projects, newest first.
+class _RecentChatsPane extends StatelessWidget {
+  const _RecentChatsPane({required this.chats});
+  final List<AppConversation> chats;
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _SectionHeader(
+          icon: Icons.history,
+          label: 'Recent chats',
+        ),
+        Expanded(
+          child: ListView.separated(
+            key: const ValueKey('home-recent-chats-list'),
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(bottom: 8),
+            itemCount: chats.length,
+            separatorBuilder: (_, _) => const Divider(height: 1),
+            itemBuilder: (context, i) {
+              final conv = chats[i];
+              return _RecentChatRow(conv: conv, now: now);
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _RecentChatRow extends StatelessWidget {
+  const _RecentChatRow({required this.conv, required this.now});
+  final AppConversation conv;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final subtitleParts = <String>[
+      if (conv.selectedRepository != null) conv.selectedRepository!,
+      if (conv.lastUpdatedAt != null)
+        _relativeTime(conv.lastUpdatedAt!, now),
+    ];
+    return ListTile(
+      key: ValueKey('home-chat-${conv.id}'),
+      leading: _StatusDot(status: conv.status),
+      title: Text(
+        conv.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: text.bodyLarge?.copyWith(fontWeight: FontWeight.w600),
+      ),
+      subtitle: subtitleParts.isEmpty
+          ? null
+          : Text(
+              subtitleParts.join('  ·  '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+      trailing: Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+      onTap: () => context.pushNamed(
+        ChatScreen.routeName,
+        pathParameters: {'id': conv.id},
+      ),
+    );
+  }
+}
+
+/// A tiny coloured dot that mirrors the agent status so the user can
+/// see at a glance which chats are still busy / awaiting them.
+class _StatusDot extends StatelessWidget {
+  const _StatusDot({required this.status});
+  final AppConversationStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = switch (status) {
+      AppConversationStatus.running => Colors.green,
+      AppConversationStatus.awaitingInput => Colors.amber,
+      AppConversationStatus.paused => scheme.outline,
+      AppConversationStatus.error => scheme.error,
+      AppConversationStatus.done => Colors.green,
+      AppConversationStatus.idle => scheme.onSurfaceVariant,
+      AppConversationStatus.unknown => scheme.onSurfaceVariant,
+    };
+    return SizedBox(
+      width: 24,
+      height: 40,
+      child: Center(
+        child: Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bottom pane (or full screen when there are no chats) — the project
+/// list, sorted by most-recently-worked-in.
+class _ProjectsPane extends StatelessWidget {
+  const _ProjectsPane({
+    required this.repos,
+    required this.loading,
+    required this.fillHeight,
+  });
+  final List<Repository> repos;
+  final bool loading;
+
+  /// When true this pane owns the whole screen (no chats), so the
+  /// "browse all" action is surfaced inline.
+  final bool fillHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SectionHeader(
+          icon: Icons.folder_outlined,
+          label: 'Projects',
+          trailing: TextButton(
+            onPressed: () => context.pushNamed(ProjectListScreen.routeName),
+            child: const Text('Browse all'),
+          ),
+        ),
+        Expanded(child: _projectsBody(context)),
+      ],
+    );
+  }
+
+  Widget _projectsBody(BuildContext context) {
+    if (repos.isEmpty && loading) {
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [
+          SizedBox(height: 60),
+          Center(child: CircularProgressIndicator()),
+        ],
+      );
+    }
+    if (repos.isEmpty) {
+      // Reachable when chats exist but repo search returned nothing (or
+      // failed silently). Keep it scrollable so pull-to-refresh works.
+      final scheme = Theme.of(context).colorScheme;
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          const SizedBox(height: 48),
+          Center(
+            child: Text(
+              'No projects found.',
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Center(
+            child: FilledButton.tonalIcon(
+              onPressed: () =>
+                  context.pushNamed(ProjectListScreen.routeName),
+              icon: const Icon(Icons.search),
+              label: const Text('Browse projects'),
+            ),
+          ),
+        ],
+      );
+    }
+    return ListView.separated(
+      key: const ValueKey('home-projects-list'),
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.only(bottom: 16),
+      itemCount: repos.length,
+      separatorBuilder: (_, _) => const Divider(height: 1),
+      itemBuilder: (context, i) => _ProjectRow(repo: repos[i]),
+    );
+  }
+}
+
+class _ProjectRow extends StatelessWidget {
+  const _ProjectRow({required this.repo});
+  final Repository repo;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListTile(
+      key: ValueKey('home-project-${repo.fullName}'),
+      leading: Icon(
+        repo.isPrivate ? Icons.lock_outline : Icons.folder_outlined,
+        color: scheme.onSurfaceVariant,
+      ),
+      title: Text(
+        repo.fullName,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w600),
+      ),
+      subtitle: repo.description == null
+          ? null
+          : Text(
+              repo.description!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+      trailing: _ProviderBadge(provider: repo.gitProvider),
+      onTap: () => context.goNamed(
+        ProjectDetailScreen.routeName,
+        queryParameters: {
+          'repo': repo.fullName,
+          'gitProvider': repo.gitProvider,
+        },
+      ),
+    );
+  }
+}
+
+/// Compact provider badge (GitHub dark / GitLab orange) — mirrors the
+/// one on ProjectListScreen so the two surfaces feel coherent.
+class _ProviderBadge extends StatelessWidget {
+  const _ProviderBadge({required this.provider});
+  final String provider;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bg = switch (provider.toLowerCase()) {
+      'gitlab' => const Color(0xFFFC6D26),
+      'github' => scheme.onSurface,
+      _ => scheme.outline,
+    };
+    return Chip(
+      label: Text(
+        provider,
+        style: TextStyle(
+          color: scheme.surface,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      backgroundColor: bg,
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      side: BorderSide.none,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+    );
+  }
+}
+
+/// Small section header used above each pane.
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({
+    required this.icon,
+    required this.label,
+    this.trailing,
+  });
+  final IconData icon;
+  final String label;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: scheme.onSurfaceVariant),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              style: text.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.2,
+              ),
+            ),
+          ),
+          ?trailing,
+        ],
+      ),
+    );
+  }
+}
+
+/// Shown when the user has neither chats nor projects — never a dead end.
+class _EmptyState extends StatelessWidget {
+  const _EmptyState({required this.onBrowseProjects});
+  final VoidCallback onBrowseProjects;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    // Wrapped in a scroll view so the parent RefreshIndicator still works.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.chat_bubble_outline,
+                        size: 64, color: scheme.onSurfaceVariant),
+                    const SizedBox(height: 16),
+                    Text('No chats yet',
+                        style: text.titleMedium, textAlign: TextAlign.center),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Tap below to pick a Git repo and start a conversation.',
+                      style: text.bodyMedium
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 24),
+                    FilledButton.icon(
+                      onPressed: onBrowseProjects,
+                      icon: const Icon(Icons.folder_open),
+                      label: const Text('Browse projects'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Relative "x ago" formatter — same vocabulary as ProjectDetailScreen
+/// so the two surfaces read consistently.
+String _relativeTime(DateTime when, DateTime now) {
+  final diff = now.difference(when);
+  if (diff.isNegative) return 'just now';
+  if (diff.inSeconds < 60) return 'just now';
+  if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+  if (diff.inHours < 24) return '${diff.inHours}h ago';
+  if (diff.inDays < 7) return '${diff.inDays}d ago';
+  final y = when.year.toString().padLeft(4, '0');
+  final m = when.month.toString().padLeft(2, '0');
+  final d = when.day.toString().padLeft(2, '0');
+  return '$y-$m-$d';
+}
