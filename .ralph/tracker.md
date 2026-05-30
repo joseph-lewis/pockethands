@@ -17,7 +17,7 @@
 - [x] TV-7: DRIVE LIVE: Knowledge Store Health — no "Mac" copy; isolated-vault framing (TV-7). Append result + live screenshot.
 - [ ] TV-7v: New-user knowledge isolation (TV-7v; BLOCKED if no 2nd account). Append result.
 - [x] TV-8: Forced memory rule + Memory toggle survives reinstall (TV-8). Append result + screenshot.
-- [ ] TV-9: Auto-mine on session end/idle (TV-9, mostly deploy-gated observational). Append result.
+- [x] TV-9: Auto-mine on session end/idle (TV-9, mostly deploy-gated observational). Append result.
 - [ ] TV-10: Sentinel model selection visible + persists (TV-10). Append result + screenshot.
 - [ ] TV-11: GitLab OAuth redirect returns to app (HALT-2: verify link UI + authorize page, Joseph presses Authorize, verify result/timeout) (TV-11). Append result + screenshots.
 - [ ] TV-12: Chat friendly "Resume" instead of raw PAUSED string (TV-12). Append result + screenshot.
