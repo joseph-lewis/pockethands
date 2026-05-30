@@ -82,3 +82,35 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
   NEVER raise it for "I can't run an emulator/Marionette myself" — you CAN, so do it.
 - Skip-forward policy stands: if the first unchecked task is blocked ONLY on a real
   OAuth sign-in in an unattended run, skip past it and pick up the next runnable one.
+
+### [SEED — owner: Joseph] HARD RULE — this is a LIVE-DEVICE E2E run; DRIVE the app, never source-review-and-BLOCK
+
+**Added 2026-05-30 after the first launch did a source-only review pass and
+marked every device check "Flutter-side PASS / live BLOCKED" without ever
+booting the emulator.** That is the #1 failure mode for this PRD and is
+NOT acceptable. The Marionette MCP is now fixed and connected; the app is
+instrumented; AVDs are available — so there is NO excuse to skip the device.
+
+- **Every TV/SB check MUST be exercised on the RUNNING app via Marionette.**
+  The acceptance gate for each check is a real `getScreenDescription` of the
+  relevant live screen + a Marionette `takeScreenshot` saved under
+  `docs/test-reports/screenshots/`. Reading Flutter source to *explain* a
+  result is allowed as SUPPORTING evidence, but a check is NEVER "done" on
+  source inspection alone. If your evidence for a box is only a code diff /
+  grep, the box is NOT done — go drive the screen.
+- **Persist the emulator across iters.** SETUP boots ONE emulator + `flutter run`
+  + `marionette connect`, and writes the emulator serial + VM service URI to
+  `.ralph/notes/emulator.txt`. EVERY later iter must FIRST read that file and
+  `marionette connect <URI>` to RE-ATTACH to the SAME already-running app —
+  do NOT boot a new emulator per iter, do NOT `flutter run` again unless
+  `adb devices` shows the saved serial is gone (only then re-boot + rewrite
+  the file). The app + its signed-in session persist across iters; rely on that.
+- **If Marionette `connect`/`getScreenDescription` fails:** re-read
+  `.ralph/notes/emulator.txt`; if the app hot-restarted, re-capture the URI
+  from the `flutter run` terminal and reconnect. If the emulator is truly gone,
+  re-boot it (SETUP steps). Do NOT fall back to source-only review.
+- **Do NOT mark a check `[x]` with a "BLOCKED — live" note unless the block is a
+  genuine human-only step** (HALT-1/HALT-2 OAuth, TV-15 2nd-account allow-list).
+  "I didn't boot the emulator" / "I only read the code" is NOT a valid block.
+- **Attended mode (this run):** pause at HALT-1 / HALT-2 / TV-15 for Joseph,
+  then RESUME and verify the live result. Everything else you drive yourself.
