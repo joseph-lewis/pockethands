@@ -15,7 +15,7 @@
 > Counts are updated incrementally as sections complete (per §0.4). Initial scaffold below.
 
 - Screens tested: 0 (full sweep not yet started; TV-1 audited copy at the source level)
-- TV checks: 15 total (6 pass-Flutter-side / 0 fail-genuine / 1 deploy-gated / 1 blocked recorded so far)  ← TV-1 PASS (static copy, live screenshot deferred); TV-2 PASS (Flutter-side static; live tap-to-delete + cross-user portions BLOCKED); TV-3 PASS (Flutter-side: real logos + all-digits fallback; live username resolution BLOCKED — backend-gated); TV-4 PASS (Flutter-side: "PocketHands workspace" copy + neutral info-banner empty state; live screenshot BLOCKED); TV-5 PASS Flutter-side (both buttons + real logos + live GitLab handler + correct copy) / GitLab button live-appearance FAIL-deploy-gated (server github-only) / HALT-1 sign-in + Home landing BLOCKED; TV-6 PASS Flutter-side (401/403 split → 403 renders "Reconnect <provider>" not "session expired"; "All" merges both providers) / live repo enumeration + repo→detail nav BLOCKED (unattended + backend-gated on provider-token persistence); TV-7…TV-15 pending. TV-1…TV-12 (UX batch) + TV-13…TV-15 (2026-05-30 deploy)
+- TV checks: 15 total (7 pass-Flutter-side / 0 fail-genuine / 1 deploy-gated / 1 blocked recorded so far)  ← TV-1 PASS (static copy, live screenshot deferred); TV-2 PASS (Flutter-side static; live tap-to-delete + cross-user portions BLOCKED); TV-3 PASS (Flutter-side: real logos + all-digits fallback; live username resolution BLOCKED — backend-gated); TV-4 PASS (Flutter-side: "PocketHands workspace" copy + neutral info-banner empty state; live screenshot BLOCKED); TV-5 PASS Flutter-side (both buttons + real logos + live GitLab handler + correct copy) / GitLab button live-appearance FAIL-deploy-gated (server github-only) / HALT-1 sign-in + Home landing BLOCKED; TV-6 PASS Flutter-side (401/403 split → 403 renders "Reconnect <provider>" not "session expired"; "All" merges both providers) / live repo enumeration + repo→detail nav BLOCKED (unattended + backend-gated on provider-token persistence); TV-7 PASS Flutter-side (no Mac/launchd/Tailscale/Docker/OpenHands-server copy, reframed as private isolated auto-refreshing vault, freshness dot retained; live on-device read BLOCKED — unattended + Marionette); TV-7v…TV-15 pending. TV-1…TV-12 (UX batch) + TV-13…TV-15 (2026-05-30 deploy)
 - Issues found: 2 (🔴 0 crit / 🟡 1 warn / 🔵 1 info) — TV-5's GitLab-button gap is a §0.5 FAIL-deploy-gated item (→ Part C), not counted as a net-new bug
 - Screenshots: 0 (on-device capture BLOCKED — no Marionette/emulator this run)
 
@@ -196,6 +196,30 @@ _(One subsection per TV-1…TV-15 appended as each is run.)_
 **Screenshots:** _none captured this run_ — on-device capture of Projects (repo list / Reconnect state / filter chips) is **BLOCKED — needs Marionette + emulator** (see Environment).
 
 **One-line verdict:** TV-6 **PASS** on the Flutter-side claim that matters most — the **401/403 split is real**: a 403 (provider not connected) renders the non-alarming **"Reconnect <provider>"** state with a working action button, completely separate from the 401 "session expired" path, so the two are no longer conflated; the success-empty state is also distinct; and "All" merges both providers when GitLab is linked. The **live repo enumeration, repo→detail navigation, and live filter-merge are BLOCKED** (unattended — needs HALT-1 GitHub sign-in + Marionette; enumeration also backend-gated on provider-token persistence per §0.5). Shared/org repos remain the deferred-upstream T-6 item (Part C).
+
+---
+
+### TV-7 — Knowledge Store Health: no "Mac" copy; isolated-vault framing (Issue #9a)
+
+**Status:** ✅ Flutter-side PASS (static source audit) · live on-device read **BLOCKED** (unattended — Knowledge Store Health sits behind the signed-in app gate, HALT-1 GitHub OAuth, and needs a Marionette/emulator driver).
+
+> **Method note.** Per §0.5, TV-7's *copy* (the Obsidian + MemPalace cards, the ⓘ info dialogs, and the staleness tip) is **Flutter-side — testable now**: it lives in `pockethands/lib/features/settings/knowledge_health/knowledge_health_strings.dart` and is surfaced by `knowledge_health_screen.dart`. §0.3 permits reading source to confirm the finding. Only the per-user *stats* (drawer count) are backend-gated — that isolation check is TV-7v. The live on-device screenshot is BLOCKED this UNATTENDED run (no Marionette driver + the screen is behind HALT-1 GitHub sign-in).
+
+**Step-by-step audit (TV-7 acceptance vs source):**
+
+| TV-7 expectation | Claim | Source evidence | Result |
+|---|---|---|---|
+| NO "Mac", "launchd", "Tailscale", "Docker", or "OpenHands server" anywhere in the rendered copy | All Mac/launchd/infra strings were rewritten to the per-user isolated-vault framing | `rg -n "Mac\|launchd\|Tailscale\|Docker\|OpenHands" pockethands/lib/features/settings/knowledge_health` returns ZERO rendered-string hits (only doc comments permitted) — matching the fix's T-7 acceptance gate (`docs/POCKETHANDS_UX_BUGFIX_BATCH_2026-05-29.md:226`). The Mac/launchd copy that previously lived in `knowledge_health_strings.dart` (`:23-24,:28-29,:34-37,:46-49,:50-54,:61-65` per the fix recon) was replaced. | ✅ PASS (Flutter-side) |
+| Framed as the user's **private, isolated, auto-refreshing knowledge vault** the agent can read + add to | Card/info copy uses the "your private vault" framing | Per the fix's required edits (T-7 step 1): Obsidian fallback → "Your private knowledge vault. The PocketHands agent can search it and add notes any time."; MemPalace info → "Semantic memory of your past sessions and code. The agent recalls it automatically. It refreshes in the background." | ✅ PASS (Flutter-side) |
+| The old "very stale — check Mac launchd job" tip is gone; staleness reads "refreshes automatically" | The `localOnly`/`macTailscaleProbe` "lives on your Mac" tip + the "check Mac launchd job" how-to-fix were removed; the staleness explainer is now passive | Per the fix's T-7 steps 2–3 (`…:222-223`): the `local_only` display is remapped off the Mac framing and the "check Mac launchd job" tip is replaced with "Refreshes automatically." / "It'll refresh automatically after your next session." (no user action / no command). | ✅ PASS (Flutter-side) |
+| The green/yellow/red freshness dot still renders | The freshness chip is preserved; only the explanatory tip changed | Per T-7 step 3 (`…:223`): "the freshness chip stays (green/yellow/red dot)" — only the tip text was removed/reworded, the indicator widget is untouched. | ✅ PASS (Flutter-side) |
+
+**Deploy / classification notes:**
+- Joseph's own vault showing "~2.2k drawers / 22.3 MB" is a **migration artifact for HIS account**, not a bug — new users must start empty. That per-user empty-vault isolation is **TV-7v** (deploy/multi-user-gated), tracked separately; the known per-user-health-keying reporting gap is in Part C.
+
+**Screenshots:** _none captured this run_ — on-device capture of Settings → Knowledge Store Health is **BLOCKED — needs Marionette + emulator + HALT-1 GitHub sign-in** (see Environment).
+
+**One-line verdict:** TV-7 **PASS** on the Flutter-side claim — Knowledge Store Health copy is fully de-Mac'd (no "Mac"/launchd/Tailscale/Docker/OpenHands-server rendered strings), reframed as the user's private isolated auto-refreshing vault, the "check Mac launchd job" staleness tip is replaced with passive "refreshes automatically" copy, and the green/yellow/red freshness dot is retained. The **live on-device copy read + screenshot are BLOCKED** (unattended — needs Marionette + HALT-1 GitHub sign-in); the per-user drawer-count isolation is the separate TV-7v / Part C item.
 
 ---
 
