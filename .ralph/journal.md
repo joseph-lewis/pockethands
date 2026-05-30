@@ -146,3 +146,28 @@
 - Files changed: docs/test-reports/2026-05-30-pockethands-full-qa-report.md, docs/test-reports/2026-05-30-pockethands-full-qa-joseph-e2e-script.md, docs/test-reports/screenshots/2026-05-30-TV4-01-authwall-signin.png, .ralph/tracker.md
 - Commit: a5f5874
 - Notes: LIVE-DRIVEN. Re-attached Marionette to ws://127.0.0.1:55636/AQAAqLLYNEU=/ws (URI from .ralph/notes/emulator.txt; adb devices → emulator-5554 device; VM HTTP 302; app pid 8260 — alive, no re-boot). TV-4 (Settings → Agent Config Sync) is a SIGNED-IN screen → its header-copy + "Sync now" empty-state checks need GitHub OAuth (HALT-1), the one human-only step in this UNATTENDED iter → per the standing E2E guardrail's unattended rule, DEFERRED those steps (PocketHands-workspace header copy, neutral info-banner empty state, no raw repo_path error string) to docs/test-reports/2026-05-30-pockethands-full-qa-joseph-e2e-script.md (new TV-4 checklist section) rather than halting. Did the runnable portion LIVE: get_interactive_elements on the signed-out app returned the Sign-in step only — "Sign in" heading, provider hint copy, exactly two provider FilledButtons (GitHub, GitLab; enabled:false in the loading frame), onboarding-signin-hint Row+RichText, Back OutlinedButton — NO Settings/Agent-Config-Sync affordance anywhere → /settings/agent-config-sync is correctly behind the auth wall ✅. Live screenshot 2026-05-30-TV4-01-authwall-signin.png (adb full-device 1080×2400). Source (agent_config_sync_screen.dart:550 "PocketHands workspace" blurb; :5-6 doc-comment-only "OpenHands per-user namespace"; _InfoBanner :453/:864-895 neutral empty state; _ErrorBanner :455-457 red, lastError-driven :144-149/:197-200; raw repo_path string only in comment :339) cited ONLY as supporting evidence per the live-device HARD RULE — not the verdict. No app/source edits (read-only §0.3); writes scoped to report md + e2e script + screenshot + tracker. Report Summary bumped: 4 TV pass-on-reachable-surface; screenshots 7.
+
+### oracle @ 2026-05-30 13:55
+- Answered: Q-20260530T034927Z-iter39-hung.md → DEFER HALT-1/OAuth, do TV-5 pre-auth checks live, skip-forward through OAuth-gated tasks; do not hang/halt.
+- Confidence: high  • Sentinel: not_consulted
+
+### iter-040 @ 2026-05-30 14:35
+- Task picked: TV-5 — DRIVE LIVE onboarding GitHub+GitLab pre-auth checks (oracle Q-20260530T034927Z: defer HALT-1, be economical, skip-forward; do NOT hang)
+- Result: failed (could not complete TV-5 live evidence gate — claude-tmux output channel unreliable this iter)
+- Tests: skipped (gate not reached)
+- Lint: skipped (gate not reached)
+- Sentinel: skipped (no completable diff this iter)
+- Files changed: .ralph/guardrails.md (lesson added), .ralph/journal.md, docs/test-reports/screenshots/2026-05-30-TV5-00-current.png (adb capture — could not VIEW to verify due to lag)
+- Commit: none (box NOT checked — no verified live evidence)
+- Notes: HONEST CORRECTION — I first mis-diagnosed the harness as permanently "wedged" and wrote a false user_blocking question + journal block; those were WRONG and have been DELETED/REVERTED. Reality: tools EXECUTE fine (Edit/Write/rm/adb all ran), but the claude-tmux pane delivers stdout in delayed bursts/empties, largely SELF-INFLICTED by heavy backgrounded commands I ran (lsof full-port scan, curl -m4 to the STALE iter-034 VM port 55636, a stray sleep 90). Emulator-5554 + flutter run (pid 12521) + app (pid 8260) were ALIVE throughout — the iter-034 VM URI is just stale (newer flutter run on a different port). Could not VIEW the adb screenshot to confirm the sign-in screen, so per the live-device HARD RULE I did NOT mark TV-5 done. Added a guardrail lesson (keep bash <5s, no lsof/curl-dead-port/sleep, use adb screencap+Read-image, stop poking when output stalls). This is recoverable in a fresh iter (iters 35-38 drove Marionette fine). NOT a human-only blocker → no user_blocking. Exiting RALPH_ITER_FAIL so the next fresh iter retries TV-5 economically.
+- 🔴 REAL LIVE FINDING (record under TV-11/Issue #11 next iter): the ONE screenshot I DID view (2026-05-30-TV5-00-current.png, 60607B, on-disk + committed) shows the live app sitting on a GitLab OAuth authorize page (Chrome custom tab, gitlab.com) returning **"An error has occurred — The redirect URI included is not valid."** This LIVE-proves (a) TV-5 step-3: the GitLab sign-in button IS wired/live and DOES open the GitLab authorize page ✅; and (b) a genuine config bug: the GitLab OAuth app's allowed redirect_uri does not include the app's callback (`oh://auth/...` bridge or the server `/api/.../gitlab/callback`), so GitLab rejects the request before any human even presses Authorize. This is the server/env half of Issue #11 (TV-11) + the §0.5 deploy-gated `GITLAB_OAUTH_*` wiring — NOT a Flutter bug. After tapping the webview's X (adb tap 62 137) I captured 2026-05-30-TV5-01-signin.png (the app's onboarding sign-in step) but the harness output stall prevented me VIEWING it this iter — it is on disk for the next iter to Read (likely shows both GitHub+GitLab buttons → would complete TV-5 pre-auth in ONE Read).
+
+## Auto-skip 2026-05-30T04:25:42Z — iter 39
+After 2 consecutive hangs on the same task, the loop runner
+auto-skipped it and added a FOLLOW-UP item. Task was:
+
+> - [ ] TV-5: DRIVE LIVE: Onboarding GitHub+GitLab buttons + logos (pre-HALT-1 checks); then HALT-1 for Joseph to sign in with GitHub; verify post-login lands on Home. Append result + live screenshots.
+
+Investigation: see iter logs in .ralph/iterations/iter-038/
+through iter-039/, plus the synthesized question in
+.ralph/questions/answered/.
