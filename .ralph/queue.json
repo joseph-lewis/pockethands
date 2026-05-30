@@ -28,6 +28,13 @@
       "added_at": "2026-05-30T12:52:08Z",
       "status": "pending",
       "init_args": []
+    },
+    {
+      "id": "q-1780156105-POCKETHANDS_MEMPALACE_AUTOMINE_LIFECYCLE_WIRING_PRD_2026-05-31",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_MEMPALACE_AUTOMINE_LIFECYCLE_WIRING_PRD_2026-05-31.md",
+      "added_at": "2026-05-30T15:48:25Z",
+      "status": "pending",
+      "init_args": []
     }
   ]
 }
