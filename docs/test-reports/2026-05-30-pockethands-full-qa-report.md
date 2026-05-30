@@ -15,7 +15,7 @@
 > Counts are updated incrementally as sections complete (per §0.4). Initial scaffold below.
 
 - Screens tested: 0 (full sweep not yet started; TV-1 audited copy at the source level)
-- TV checks: 15 total (1 pass / 0 fail / 0 deploy-gated / 0 blocked recorded so far)  ← TV-1 PASS (static copy, live screenshot deferred); TV-2…TV-15 pending. TV-1…TV-12 (UX batch) + TV-13…TV-15 (2026-05-30 deploy)
+- TV checks: 15 total (2 pass / 0 fail / 0 deploy-gated / 0 blocked recorded so far)  ← TV-1 PASS (static copy, live screenshot deferred); TV-2 PASS (Flutter-side static; live tap-to-delete + cross-user portions BLOCKED); TV-3…TV-15 pending. TV-1…TV-12 (UX batch) + TV-13…TV-15 (2026-05-30 deploy)
 - Issues found: 2 (🔴 0 crit / 🟡 1 warn / 🔵 1 info)
 - Screenshots: 0 (on-device capture BLOCKED — no Marionette/emulator this run)
 
@@ -59,6 +59,33 @@ _(One subsection per TV-1…TV-15 appended as each is run.)_
 **Screenshots:** _none captured this run_ — on-device screenshots of Welcome/onboarding/Settings-About are **BLOCKED — needs Marionette + emulator** (see Environment). The manual checklist in Environment lists the live re-run steps; source evidence above stands in for the static-copy verdict.
 
 **One-line verdict:** TV-1 **PASS** on static copy — no "self-hosted" / "OpenHands server" marketing or UX strings render; Welcome copy is on-brand; the required OpenHands MIT attribution block is intact. Two minor copy nits filed (🔵 paste-hint wording, 🟡 Tailscale error copy → TV-7/SB-9). Live on-device confirmation deferred to an attended/Marionette re-run.
+
+---
+
+### TV-2 — Test/sandbox chats in Active Runs + Delete action (Issues #2 & #4)
+
+**Verdict: ✅ PASS (source-verified, Flutter-side) · live on-device + cross-user-account portions BLOCKED (no Marionette/emulator + unattended, single account)**
+
+> **Method note.** Per §0.5 the Delete-chat affordance and the "no raw API string on send" are classified **Flutter-side, testable now**, and §0.3 permits reading source to confirm a finding. Marionette/emulator is not connected in this unattended Ralph runner (see Environment), so the live tap-to-delete and the on-device cross-user spot-check are deferred. The substantive Flutter-side claims were verified by auditing the Active Runs screen, the project-detail chat list, the delete service, and the auth redirect.
+
+**Step-by-step audit (TV-2 steps 1–4):**
+
+| TV-2 step | Claim | Source evidence | Result |
+|---|---|---|---|
+| 1 — Active Runs lists conversations | Polled list of `running` / `awaiting_user_input` convos | `active_runs_screen.dart:64-67` (`kActiveRunsStatusFilter`), 5s poll loop (`:58-59,145-205`), rows render title + status + repo + model + relative time (`:262-407`); tap → ChatScreen (`:285-293`) | ✅ present |
+| 2 — **Delete chat affordance** (Issue #4), user-scoped, persists after refresh | Overflow "Delete chat" menu on each row → confirm dialog → controller `delete()` → re-poll so the row disappears | **Active Runs:** `_ActiveRunRowMenu` PopupMenuButton + "Delete chat" item (`active_runs_screen.dart:301-365`), confirm `AlertDialog` (`:338-357`), `delete()` re-polls then disappears (`:160-173,166`). **Project-detail chat list (PRD requires BOTH surfaces):** identical "Delete chat" menu (`project_detail_screen.dart:177-254`, items `:201-205`, confirm `:219-231`, `service.delete` `:240`). | ✅ present on **both** surfaces |
+| 2 — user-scoped / no cross-user delete | `DELETE /api/v1/app-conversations/{id}` is the only delete surface | `app_conversations_service.dart:163-202`: comment "user can only ever delete their own conversations — there is no cross-user delete surface (T-2 isolation verdict)"; sealed `AppConversationDeleteResult` family (`:43-60`); 401 → `AppConversationDeleteUnauthorized` → "Your session expired. Sign in again." | ✅ structurally user-scoped |
+| 3 — sending no longer dumps a raw API string (cross-ref TV-12) | Paused-sandbox error swapped for friendly copy + Resume | `chat_screen.dart:626-627` `kPausedSandboxMessage = 'This sandbox is paused. Resume it to keep chatting.'`; raw `"Sandbox is PAUSED. Use POST …/resume"` is matched by `isPausedSandboxError` and replaced with the friendly message + `isPaused` flag (`:955-970`), surfacing a Resume action. The raw `POST …/resume` literal appears ONLY in service doc comments (`sandbox_actions_service.dart:9`), never as a rendered string. | ✅ no raw API string rendered |
+| 4 — Active Runs behind the auth wall | Signed-out → redirect; 401 → bounced to sign-in; in-screen unauthorized state | `app.dart:90-111` redirect (signed-out → every route funnels to `/onboarding`; 401 clears the active pointer → back to sign-in); `_ActiveRunsUnauthorized` placeholder renders "Sign-in required" (`active_runs_screen.dart:252,530-556`) | ✅ gated |
+
+**BLOCKED portions (require an attended Marionette run):**
+- Live tap-to-delete of an actual test convo ("Ping Test Request" / "PONG Reply Test" / "Conversation eddfe") and confirming it stays gone after refresh — **BLOCKED — needs Marionette + emulator + HALT-1 GitHub sign-in.**
+- Opening a paused test convo and sending to observe the friendly Resume on-device — **BLOCKED — same.**
+- Cross-user isolation spot-check ("user B does NOT see user A's convos") — **BLOCKED — needs 2nd account.** Per §0.2 item 5 + the fix run's verdict, the listed test convos are *Joseph's own deploy smoke-tests, confirmed not a leak*; the live cross-user check is the dual-user TV-15 work (also blocked this run). No new finding.
+
+**Screenshots:** _none captured this run_ — on-device capture **BLOCKED — needs Marionette + emulator** (see Environment).
+
+**One-line verdict:** TV-2 **PASS** on the Flutter-side claims — the user-scoped **Delete chat** action ships on **both** Active Runs and the project-detail chat list (confirm dialog → `DELETE /app-conversations/{id}` → list re-polls), there is no cross-user delete surface, send no longer renders a raw API string (friendly Resume per TV-12), and Active Runs sits behind the auth wall. Live tap-to-delete, on-device send, and the cross-user spot-check deferred to an attended/Marionette re-run; no new issues found.
 
 ---
 

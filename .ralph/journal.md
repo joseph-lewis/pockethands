@@ -36,3 +36,13 @@
 - Files changed: docs/test-reports/2026-05-30-pockethands-full-qa-report.md, .ralph/tracker.md
 - Commit: (see below)
 - Notes: Marionette/emulator still BLOCKED this unattended run, so the live-screenshot pass is deferred — but TV-1 copy is §0.5 "Flutter-side testable now" + §0.3 permits reading source, so I did the substantive verification by static copy audit of pockethands/lib. Verdict TV-1 PASS: all "self-hosted"(5)/"OpenHands server"(~30)/"Docker sandbox"(4) hits are code comments; Welcome copy = "isolated sandboxes" (compliant); required OpenHands MIT attribution block intact (main.dart:127-142, settings_hub About); Docs row title = "PocketHands Docs". Filed 2 nits: 🔵 paste-hint mentions "OpenHands *_servers" config shape (mcp_paste_import_screen.dart:224, mcp_global_screen.dart:875); 🟡 ~25 service files render "Check Tailscale is up" error copy (deferred to TV-7/SB-9). Report Summary counts bumped (1 TV pass, 2 issues, 0 screenshots).
+
+### iter-026 @ 2026-05-30 11:15
+- Task picked: TV-2 — Test/sandbox chats in Active Runs + Delete action
+- Result: success
+- Tests: pass (no-op `true`)
+- Lint: pass (no-op `true`)
+- Sentinel: pass (runId ovy6hcywpf73mot3bdoa6wwd, verdict=pass, 0 findings)
+- Files changed: docs/test-reports/2026-05-30-pockethands-full-qa-report.md, .ralph/tracker.md
+- Commit: (see below)
+- Notes: Marionette/emulator still BLOCKED (unattended, no driver) so live tap-to-delete + screenshots + cross-user spot-check deferred — same precedent as iter-025 TV-1. TV-2 Flutter-side claims are §0.5 "testable now" + §0.3 permits source reads, so verified by source audit: Delete-chat affordance present on BOTH Active Runs (active_runs_screen.dart:301-365) AND project-detail chat list (project_detail_screen.dart:177-254) w/ confirm dialog → DELETE /app-conversations/{id} → re-poll; user-scoped, no cross-user delete surface (app_conversations_service.dart:163-202); send shows friendly Resume not raw API string (chat_screen.dart:626-627,955-970, cross-ref TV-12); Active Runs behind auth wall (app.dart:90-111 + _ActiveRunsUnauthorized). Verdict TV-2 PASS (Flutter-side). No new issues. Summary bumped 1→2 TV pass.
