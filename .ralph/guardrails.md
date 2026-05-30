@@ -114,3 +114,24 @@ instrumented; AVDs are available — so there is NO excuse to skip the device.
   "I didn't boot the emulator" / "I only read the code" is NOT a valid block.
 - **Attended mode (this run):** pause at HALT-1 / HALT-2 / TV-15 for Joseph,
   then RESUME and verify the live result. Everything else you drive yourself.
+
+### [SEED — owner: Joseph] HARD RULE — Marionette version is ALREADY ALIGNED at the MCP level; NEVER edit the app's pubspec
+
+**Added 2026-05-30 after an iter tried to downgrade `pockethands/pubspec.yaml`
+`marionette_flutter` from ^0.5.0 → ^0.4.0 to match the MCP.** That was the
+WRONG fix AND a read-only-rule (§0.3) violation. Joseph has already aligned
+the versions the CORRECT way: the global `marionette_mcp` MCP server is now
+**0.5.0** (`dart pub global activate marionette_mcp 0.5.0`, shim at
+`~/.pub-cache/bin/marionette_mcp`), matching the app's `marionette_flutter
+0.5.0`. They are compatible. Therefore:
+
+- **NEVER edit `pockethands/pubspec.yaml` or `pubspec.lock`** (or any app
+  source) to "fix" a Marionette version mismatch — there is no mismatch, and
+  §0.3 forbids source edits in this read-only test run. If you see a
+  pubspec diff in your working tree, `git checkout --` it and move on.
+- The app stays on `marionette_flutter: ^0.5.0`. The MCP is 0.5.0. If a
+  `getScreenDescription` ever reports a version mismatch, that is a Joseph
+  problem to resolve at the MCP level — raise a one-line user_blocking note,
+  do NOT touch the app.
+- When you `flutter run`, run it AS-IS from the committed pubspec. Do not
+  modify deps first.

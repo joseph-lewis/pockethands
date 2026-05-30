@@ -1,0 +1,11 @@
+MARIONETTE VERSION ALIGNMENT — RESOLVED 2026-05-30 (do not re-litigate)
+
+- App  (pockethands/pubspec.yaml): marionette_flutter ^0.5.0   [committed, correct]
+- MCP  (global):                   marionette_mcp 0.5.0         [activated by Joseph]
+  shim: /Users/bigsms/.pub-cache/bin/marionette_mcp
+  (re-activate if ever wrong: `dart pub global activate marionette_mcp 0.5.0`)
+
+These MATCH. There is NO mismatch to fix.
+NEVER downgrade the app to 0.4.x. NEVER edit pubspec to "fix" Marionette.
+If `getScreenDescription` reports a version error, raise a user_blocking note
+for Joseph to fix at the MCP level — do not touch app source (read-only §0.3).
