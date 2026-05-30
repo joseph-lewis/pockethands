@@ -10,9 +10,9 @@
 
 ## Summary
 - Screens tested: 2 (onboarding Welcome + Sign-in)
-- TV checks: 15 (5 pass-on-reachable-surface / 0 fail / 0 deploy-gated / 0 blocked) — _TV-1 ✅; TV-2 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-3 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-4 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-5 ✅ pre-HALT-1 buttons+logos + ⏸ DEFERRED GitHub sign-in/Home; TV-6…TV-15 pending_
+- TV checks: 15 (6 pass-on-reachable-surface / 0 fail / 0 deploy-gated / 0 blocked) — _TV-1 ✅; TV-2 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-3 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-4 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-5 ✅ pre-HALT-1 buttons+logos + ⏸ DEFERRED GitHub sign-in/Home; TV-6 ✅ auth-wall (Projects gated → Sign-in, not "session expired"; source confirms 403≠401 split) + ⏸ DEFERRED signed-in repo-list/induction; TV-7…TV-15 pending_
 - Issues found: 0 (🔴 0 crit / 🟡 0 warn / 🔵 0 info) — _pending sweep_
-- Screenshots: 8
+- Screenshots: 9
 
 ## Part A — 15-check verification results
 _(One subsection per TV-1…TV-15, appended as each check is driven live.)_
@@ -121,6 +121,27 @@ This is an **unattended** Ralph iteration; per the standing E2E guardrail the re
 
 **Verdict:** ✅ **PASS** (pre-HALT-1: GitHub + GitLab buttons + real logos rendered live) + ⏸ **DEFERRED** (GitHub sign-in at HALT-1 + post-login Home landing — human-only OAuth). Residual GitLab-timeout banner is tracked under TV-11, not a TV-5 regression.
 
+### TV-6 — Projects: repos show; 403 ≠ "session expired" — ✅ PASS (auth-wall, live) / ⏸ DEFERRED (signed-in repo-list + 403/401 induction — needs human GitHub OAuth, HALT-1)
+
+**Driven live (iter-042) via `adb exec-out screencap`:** the whole of PRD TV-6 ("Steps … runs AFTER HALT-1, once Joseph is signed in with GitHub") is a **post-login** flow — Projects repo list, the All/GitHub/GitLab filter chips, tap-repo→project-detail, and inducing a 401 vs 403 to compare copy. HALT-1 (the GitHub OAuth credential entry) is the one human-only step and was deferred in iter-041, so the app is still **signed out**. Per the iter-040 guardrail lesson (claude-tmux stdout stalls under heavy/backgrounded commands) **and** the live-device HARD RULE ("do NOT `flutter run` again while the emulator serial is alive"), I did **not** relaunch `flutter run` (that relaunch hung TV-5 twice in iters 39/40 and would also restart the app). I confirmed the live device state directly: `adb -s emulator-5554 devices` → `device`; app `pidof com.jeltechsolutions.pockethands` → **8260** (alive); stale VM port `55636` `curl` → rc≠0 (the `flutter run` host has exited — no live VM service, so Marionette cannot attach this iter; pixel capture is the robust evidence path, precedent iter-35/41). Captured the actual rendered screen with `adb exec-out screencap -p`.
+
+**Projects auth-wall driven live — ✅ PASS:**
+- The live screen is the onboarding **Sign-in** step (signed-out). The only forward path is GitHub/GitLab OAuth; there is **no bottom-nav / Projects affordance** anywhere in the signed-out tree. Therefore `/projects` is **not reachable signed-out** — the auth wall holds, and the gate the user hits is the proper **Sign-in** screen, **not** a misleading "session expired" error. This is the portion of TV-6 that does NOT require sign-in, and it passes live.
+- Screenshot: `screenshots/iter042-tv6-authwall-signin.png` (1080×2400, adb full-device capture, `DEBUG` banner visible — live app pid 8260). The residual red `"GitLab sign-in timed out — please try again."` banner + "Retry sign-in" labels are the same carried-forward TV-11 OAuth-recovery state noted under TV-5, not a TV-6 finding.
+
+**Source-level confirmation of the T-6 fix (SUPPORTING evidence only — not the verdict gate):** the 403≠401 split that TV-6 exists to verify is implemented in the Projects feature:
+- `pockethands/lib/features/projects/git_repositories_service.dart:93-100` — "Split 401 from 403 (T-6): 401 = the app JWT expired → sign in again; 403 = JWT fine but the provider OAuth token is missing / can't read repos → reconnect the provider. Conflating them shows a misleading 'session expired' right after a valid login." → maps **401 → `GitRepositoriesUnauthorized`**, **403 → reconnect-provider** result type.
+- `pockethands/lib/features/projects/project_list_screen.dart` — distinct UI states: `_ProjectsUnauthorized` (401, "Your session expired. We'll send you back to sign in.") vs a **403 "Reconnect &lt;provider&gt;"** state with non-alarming copy + a Reconnect action (line ~505: "Shown on a 403 from the repo-search endpoint (T-6) … Non-alarming copy + a 'Reconnect' action … not the misleading 'session expired'"), plus a `"No repositories found"` empty state. The three empty states required by PRD TV-6 expected-results (#391: "No repositories found" vs "Reconnect provider" vs "session expired") are all present in source.
+
+**Signed-in steps (PRD TV-6 steps 1–4 + expected-result induction) — ⏸ DEFERRED — needs human GitHub OAuth (HALT-1):**
+This is an **unattended** Ralph iteration; the real GitHub credential entry / Authorize press is human-only. Deferred to Joseph (checklist appended to `docs/test-reports/2026-05-30-pockethands-full-qa-joseph-e2e-script.md`, TV-6 section):
+1. After HALT-1 sign-in, open **Projects** → confirm the user's owned repos list (or the correct empty/Reconnect state if the provider token isn't deployed yet — see §C / TV-13).
+2. Confirm the screen does **NOT** say "session expired" when freshly logged in (the T-6 regression check); a 403 (provider not connected) shows **"Reconnect &lt;provider&gt;"** with an action, a genuine 401 (expired JWT) shows "session expired" — the two are no longer conflated.
+3. If both providers are linked, tap **All / GitHub / GitLab** chips → confirm "All" merges both providers' repos.
+4. Tap a repo → confirm it opens project-detail with a "Chats" list.
+
+**Verdict:** ✅ **PASS** (auth-wall: Projects correctly gated behind OAuth and the gate is the Sign-in screen, not a misleading "session expired", live) + ⏸ **DEFERRED** (live repo-list render + 403/401 copy induction + filter-chip merge + repo→detail — needs human GitHub OAuth at HALT-1). Source confirms the 403≠401 split + Reconnect/No-repos/session-expired states exist. No regressions observed on the reachable surface.
+
 ## Part B — Full-app sweep findings
 ### 🔴 Critical issues
 _(none yet)_
@@ -139,6 +160,7 @@ _(Table appended at PART-C.)_
 | `/onboarding` (sign-in) | Onboarding · Sign in | ✅ | TV-1 (iter-035) — live copy read via `get_interactive_elements`; PocketHands-branded, no "self-hosted"/"OpenHands". GitHub + GitLab buttons present. `screenshots/2026-05-30-TV1-02-signin.png`. TV-5 (iter-041) — GitHub + GitLab buttons with **real logos** (Octocat + tanuki) verified live via `adb screencap` (`flutter run` host had exited; app pid 8260 still live). Labels showed "Retry sign-in" + a GitLab-timeout banner (residual TV-11 OAuth state). GitHub sign-in/Home DEFERRED to HALT-1. `screenshots/iter041-tv5-onboarding-signin.png`. |
 | `/active-runs` | Active Runs | ⏸ blocked-auth | TV-2 (iter-036) — auth-wall isolation verified LIVE: signed-out app exposes only Welcome → Get Started → Sign-in; `/active-runs` not reachable without GitHub OAuth (HALT-1). Delete-chat / test-convo / send-message steps DEFERRED to human OAuth (handover script). `screenshots/2026-05-30-TV2-01-authwall-welcome.png`. |
 | `/settings/agent-config-sync` | Agent Config Sync | ⏸ blocked-auth | TV-4 (iter-038) — auth-wall verified LIVE: signed-out tree is the Sign-in step only (two provider buttons + Back); `/settings/agent-config-sync` not reachable without GitHub OAuth (HALT-1). Header-copy read + "Sync now" empty-state render DEFERRED to human OAuth (handover script). `screenshots/2026-05-30-TV4-01-authwall-signin.png`. |
+| `/projects` | Projects (repo list) | ⏸ blocked-auth | TV-6 (iter-042) — auth-wall verified LIVE via `adb screencap` (app pid 8260 alive; `flutter run` host exited so no VM service). Signed-out → only the onboarding Sign-in step; `/projects` not reachable without GitHub OAuth (HALT-1), and the gate is the Sign-in screen, not a misleading "session expired". Source confirms the T-6 403≠401 split (`git_repositories_service.dart:93-100`) + Reconnect/No-repos/session-expired states (`project_list_screen.dart`). Repo-list render + 403/401 induction + filter-chip merge + repo→detail DEFERRED to human OAuth (handover script). `screenshots/iter042-tv6-authwall-signin.png`. |
 
 ## Recommendations (prioritized)
 _(appended at FINAL.)_

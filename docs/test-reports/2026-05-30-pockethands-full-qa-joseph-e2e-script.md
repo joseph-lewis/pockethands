@@ -109,6 +109,34 @@ Sign-in step: two OAuth provider buttons + Back; no Settings affordance). Eviden
 
 ---
 
+## TV-6 — Projects: repos show; 403 ≠ "session expired" (post-HALT-1)
+
+Performed right after HALT-1 sign-in (the whole flow is signed-in only). The agent
+already verified LIVE the auth-wall half: signed-out, `/projects` is unreachable and
+the gate is the **Sign-in** screen — NOT a misleading "session expired"
+(`screenshots/iter042-tv6-authwall-signin.png`). Source confirms the T-6 403≠401 split
+(`pockethands/lib/features/projects/git_repositories_service.dart:93-100`) and the
+distinct Reconnect / "No repositories found" / "session expired" states
+(`project_list_screen.dart`). Joseph verifies the signed-in render:
+
+- [ ] Open **Projects**. Owned repos list (or, if the provider token isn't deployed yet,
+      the correct empty state — see §C / TV-13). The screen must **NOT** say "session
+      expired" when freshly logged in (the T-6 regression check).
+- [ ] If repos can't load because the provider isn't connected (403), the screen shows
+      **"Reconnect &lt;provider&gt;"** with a Reconnect action — non-alarming copy, NOT
+      "session expired". A genuine expired JWT (401) is the only thing that shows
+      "session expired". The two are no longer conflated.
+- [ ] If both providers are linked, tap the **All / GitHub / GitLab** filter chips →
+      confirm **"All"** merges both providers' repos.
+- [ ] Tap a repo → confirm it opens **project-detail** with a "Chats" list.
+
+**Already verified LIVE by the agent (no human needed):** `/projects` is behind the
+auth wall — unreachable signed-out; the gate is the Sign-in screen, not "session
+expired". Source confirms the 403≠401 split + the three empty states exist. Evidence:
+`screenshots/iter042-tv6-authwall-signin.png`.
+
+---
+
 ## HALT-2 — GitLab account link (TV-11, from Settings → Linked Providers)
 
 Performed later, after sign-in. Agent verifies the Linked Providers screen + drives
