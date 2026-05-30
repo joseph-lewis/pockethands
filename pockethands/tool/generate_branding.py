@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """
-Regenerate the PocketHands branding source images.
+Regenerate the GoCode branding source images.
 
 Produces (deterministic, reproducible):
-  - assets/branding/icon.png          (1024x1024, opaque)
+  - assets/branding/icon.png            (1024x1024, opaque)
   - assets/branding/icon_foreground.png (1024x1024, transparent BG, just the
-                                         "PH" mark — for Android adaptive
-                                         icons)
-  - assets/branding/splash.png        (1024x1024, transparent BG, same "PH"
-                                         mark — centered on splash bg color)
-  - assets/branding/splash_dark.png   (same mark, tinted for dark mode)
+                                         GoCode ">_" mark — for Android
+                                         adaptive icons)
+  - assets/branding/splash.png          (1024x1024, transparent BG, same ">_"
+                                         mark — composited on the light splash
+                                         bg by flutter_native_splash)
+  - assets/branding/splash_dark.png     (same mark, tinted for dark mode)
+
+The mark is a stylised terminal prompt: a bold rounded ">" go-chevron (the
+"Go") followed by a blinking-cursor block (the "Code"). It mirrors the SVG
+master at assets/branding/gocode_logo.svg. No "PH"/wordmark glyphs are drawn.
 
 Run from the `pockethands/` directory:
 
@@ -17,18 +22,19 @@ Run from the `pockethands/` directory:
 
 Then run the Flutter tooling to fan these out across platforms:
 
-    flutter pub run flutter_launcher_icons
-    flutter pub run flutter_native_splash:create
+    dart run flutter_launcher_icons
+    dart run flutter_native_splash:create
 
-This script is offline / deterministic; no network calls. It is NOT part of
-the app build — the generated PNGs are committed.
+This script is offline / deterministic; no network calls and no SVG
+rasterisation (the mark is drawn directly with Pillow primitives, so it works
+in sandboxes without `cairosvg`). It is NOT part of the app build — the
+generated PNGs are committed.
 """
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets" / "branding"
@@ -36,61 +42,80 @@ OUT.mkdir(parents=True, exist_ok=True)
 
 SIZE = 1024
 
-# OpenHands-ish deep teal. Matches the PRD's "dark UI, brand color is teal"
-# vibe without copying any trademarked palette.
-BRAND_BG = (15, 76, 92, 255)        # #0F4C5C  deep teal
-BRAND_FG = (255, 240, 220, 255)     # #FFF0DC  warm off-white
-SPLASH_BG_LIGHT = (255, 255, 255, 255)
-SPLASH_BG_DARK = (12, 16, 20, 255)  # #0C1014  near-black
+# GoCode palette (§5.1 of the rebrand PRD) — indigo-navy "night terminal"
+# background with a mint-green "go" chevron + cool off-white cursor. This
+# deliberately moves away from the old teal "PH" mark.
+GOCODE_BG = (11, 16, 32, 255)         # #0B1020  deep indigo-navy
+GOCODE_BG_2 = (20, 27, 51, 255)       # #141B33  gradient companion (tile)
+GOCODE_ACCENT = (61, 220, 151, 255)   # #3DDC97  mint-green ">" chevron
+GOCODE_FG = (232, 238, 247, 255)      # #E8EEF7  cool off-white cursor block
+GOCODE_ACCENT_2 = (91, 140, 255, 255)  # #5B8CFF  secondary highlight
+
+SPLASH_BG_DARK = (11, 16, 32, 255)    # #0B1020  near-black, matches icon bg
 
 
-def _load_font(size: int) -> ImageFont.FreeTypeFont:
-    """Try a few macOS / Linux system fonts; fall back to Pillow default."""
-    candidates = [
-        "/System/Library/Fonts/HelveticaNeue.ttc",
-        "/System/Library/Fonts/Helvetica.ttc",
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    ]
-    for p in candidates:
-        if os.path.exists(p):
-            try:
-                return ImageFont.truetype(p, size=size, index=0)
-            except OSError:
-                continue
-    return ImageFont.load_default()
+def _diag_gradient_tile() -> Image.Image:
+    """Opaque rounded-square tile with a top-left→bottom-right gradient.
 
-
-def _draw_mark(img: Image.Image, fg: tuple[int, int, int, int]) -> None:
-    """Draw the 'PH' wordmark centered on `img`."""
-    draw = ImageDraw.Draw(img)
-    font = _load_font(int(SIZE * 0.46))
-    text = "PH"
-    # Pillow >=10 uses textbbox.
-    bbox = draw.textbbox((0, 0), text, font=font, stroke_width=0)
-    w = bbox[2] - bbox[0]
-    h = bbox[3] - bbox[1]
-    # Anchor compensation: bbox top-left isn't 0,0.
-    x = (SIZE - w) // 2 - bbox[0]
-    y = (SIZE - h) // 2 - bbox[1]
-    draw.text((x, y), text, font=font, fill=fg)
-
-    # Tiny underline accent, like an open-palm baseline.
-    bar_w = int(SIZE * 0.32)
-    bar_h = int(SIZE * 0.035)
-    bar_x = (SIZE - bar_w) // 2
-    bar_y = y + h + int(SIZE * 0.04)
-    draw.rounded_rectangle(
-        (bar_x, bar_y, bar_x + bar_w, bar_y + bar_h),
-        radius=bar_h // 2,
-        fill=fg,
+    Mirrors the SVG `linearGradient` from GOCODE_BG → GOCODE_BG_2. Drawn
+    per-pixel-row diagonally so it stays deterministic and dependency-free.
+    """
+    base = Image.new("RGBA", (SIZE, SIZE), GOCODE_BG)
+    grad = Image.new("RGBA", (SIZE, SIZE))
+    px = grad.load()
+    r0, g0, b0, _ = GOCODE_BG
+    r1, g1, b1, _ = GOCODE_BG_2
+    denom = (SIZE - 1) * 2
+    for y in range(SIZE):
+        for x in range(SIZE):
+            t = (x + y) / denom  # 0 at top-left, 1 at bottom-right
+            px[x, y] = (
+                int(r0 + (r1 - r0) * t),
+                int(g0 + (g1 - g0) * t),
+                int(b0 + (b1 - b0) * t),
+                255,
+            )
+    base.alpha_composite(grad)
+    # Rounded-square mask (rx≈224 at 1024, matching the SVG tile).
+    mask = Image.new("L", (SIZE, SIZE), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (0, 0, SIZE - 1, SIZE - 1), radius=224, fill=255
     )
+    out = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+    out.paste(base, (0, 0), mask)
+    return out
+
+
+def _draw_mark(
+    img: Image.Image,
+    chevron_fill: tuple[int, int, int, int],
+    cursor_fill: tuple[int, int, int, int],
+) -> None:
+    """Draw the GoCode ">_" mark centered on `img`.
+
+    A bold rounded ">" chevron (two thick rounded segments) plus a rounded
+    cursor block to its lower-right. Geometry matches gocode_logo.svg.
+    """
+    draw = ImageDraw.Draw(img)
+
+    # ">" chevron: M360 332 L556 512 L360 692, stroke-width 84, round caps.
+    chevron = [(360, 332), (556, 512), (360, 692)]
+    draw.line(chevron, fill=chevron_fill, width=84, joint="curve")
+    # Pillow's `line` doesn't round the end caps, so cap them with circles.
+    cap_r = 42  # = stroke-width / 2
+    for cx, cy in (chevron[0], chevron[-1]):
+        draw.ellipse(
+            (cx - cap_r, cy - cap_r, cx + cap_r, cy + cap_r), fill=chevron_fill
+        )
+
+    # cursor block (the "code"): rect x600 y600 w150 h84 rx20.
+    draw.rounded_rectangle((600, 600, 750, 684), radius=20, fill=cursor_fill)
 
 
 def build_icon() -> None:
-    """Opaque 1024x1024 launcher icon: brand bg + PH mark."""
-    img = Image.new("RGBA", (SIZE, SIZE), BRAND_BG)
-    _draw_mark(img, BRAND_FG)
+    """Opaque 1024x1024 launcher icon: gradient tile + ">_" mark."""
+    img = _diag_gradient_tile()
+    _draw_mark(img, GOCODE_ACCENT, GOCODE_FG)
     img.save(OUT / "icon.png", format="PNG", optimize=True)
 
 
@@ -98,14 +123,13 @@ def build_icon_foreground() -> None:
     """Transparent foreground for Android adaptive icons.
 
     Android adaptive icons expect the foreground to be a 108x108dp drawable
-    where only the inner ~66x66dp is the 'safe zone'. We scale our mark
-    down to ~61% so it sits inside that safe zone after the launcher's
+    where only the inner ~66x66dp is the 'safe zone'. We scale the mark down
+    to ~61% so it sits inside that safe zone after the launcher's
     parallax/mask is applied.
     """
     img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
-    # Render mark on a scratch then paste centered & scaled.
     scratch = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
-    _draw_mark(scratch, BRAND_FG)
+    _draw_mark(scratch, GOCODE_ACCENT, GOCODE_FG)
     scale = 0.61
     scaled = scratch.resize(
         (int(SIZE * scale), int(SIZE * scale)),
@@ -120,14 +144,16 @@ def build_splash() -> None:
     """Transparent splash mark, for both light + dark modes.
 
     flutter_native_splash composites this on top of `color` / `color_dark`
-    backgrounds, so the PNG itself must be transparent.
+    backgrounds, so the PNG itself must be transparent. On the light (white)
+    splash we draw the mark in the dark indigo bg tone for contrast; on the
+    dark splash we draw it in mint/off-white.
     """
     img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
-    _draw_mark(img, BRAND_BG)  # dark mark on light bg
+    _draw_mark(img, GOCODE_BG, GOCODE_BG)  # dark mark on light bg
     img.save(OUT / "splash.png", format="PNG", optimize=True)
 
     img_dark = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
-    _draw_mark(img_dark, BRAND_FG)  # light mark on dark bg
+    _draw_mark(img_dark, GOCODE_ACCENT, GOCODE_FG)  # mint+off-white on dark bg
     img_dark.save(OUT / "splash_dark.png", format="PNG", optimize=True)
 
 
@@ -135,7 +161,7 @@ def main() -> None:
     build_icon()
     build_icon_foreground()
     build_splash()
-    print(f"Wrote branding PNGs to {OUT}")
+    print(f"Wrote GoCode branding PNGs to {OUT}")
 
 
 if __name__ == "__main__":

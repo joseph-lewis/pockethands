@@ -64,3 +64,12 @@
 - Sentinel: pass (0 findings, confidence 1, runId oq3hds72w5klk9fx8jgmesnz)
 - Files changed: pockethands/assets/branding/gocode_logo.svg (new), .ralph/tracker.md
 - Notes: Hand-authored 1024x1024 SVG master per §5.2 reference — indigo-navy rounded-square bg, mint->blue (#3DDC97->#5B8CFF) gradient ">" go-chevron, off-white (#E8EEF7) cursor block. Added the optional 5B8CFF secondary gradient highlight. Well-formed XML (minidom parses), zero "PH", chevron inside adaptive 66/108 safe zone. Generator rewrite/pubspec/README/PNG regen are later checkboxes — intentionally untouched.
+
+### iter-055 @ 2026-05-31 01:40
+- Task picked: `tool/generate_branding.py` produces the GoCode mark (no "PH" in the generated PNGs); the four source PNGs are regenerated + committed (checkbox 6, GOCODE_REBRAND §5.3)
+- Result: success
+- Tests: pass (scoped test/core/widgets/provider_logo_test.dart 4/4; full suite skipped per hazard rule 6 — only a Python generator + 4 PNG assets changed, no Dart; determinism verified: md5 identical across two generator runs)
+- Lint: pass (flutter analyze: No issues found, 2.8s)
+- Sentinel: pass (0 findings, confidence 1, verdict pass, runId pa1d1rugcnjnw6nbb9g9ymio)
+- Files changed: pockethands/tool/generate_branding.py, pockethands/assets/branding/{icon,icon_foreground,splash,splash_dark}.png, .ralph/tracker.md
+- Notes: Rewrote the Pillow generator to draw the GoCode ">_" mark instead of the "PH" wordmark. Dropped _load_font/ImageFont + textbbox path; mark is now pure primitives (ImageDraw.line chevron [(360,332),(556,512),(360,692)] width=84 + ellipse round-caps r=42, rounded_rectangle cursor (600,600,750,684) rx=20), geometry mirrors gocode_logo.svg. New §5.1 palette constants GOCODE_BG #0B1020 / GOCODE_BG_2 #141B33 / GOCODE_ACCENT #3DDC97 / GOCODE_FG #E8EEF7 / GOCODE_ACCENT_2 #5B8CFF (last is a documented constant, unused by raster gen). icon.png = opaque diagonal-gradient rounded tile + mint chevron + off-white cursor; foreground scaled 0.61 into adaptive safe zone (unchanged); splash dark-mark-on-light + splash_dark mint-on-dark. Output filenames+1024² sizes unchanged so the flutter_launcher_icons/native_splash configs keep working. Visually confirmed icon renders correctly, zero "PH". Stayed scoped to §5.3: pubspec adaptive_icon_background, README.md, and the platform fan-out (dart run flutter_launcher_icons/native_splash:create) are later checkboxes (7+) — left untouched. Identifiers §7 not touched.
