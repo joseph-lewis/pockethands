@@ -181,7 +181,7 @@ per_user_desired_state: skipping catalog file dbmcp.yml — missing name or isol
 ```
 With every catalog entry skipped, `catalog_entries=0` → opt-in can never resolve a
 desired per-user container → opt-in would fall back to (or simply do nothing /
-leak). The fix is to **sync the host mirror to current `dev` HEAD** so the live,
+leak). The fix is to **sync the host mirror to current `main` HEAD** so the live,
 correct `category: C` YAMLs are what the reconciler reads.
 
 ### 1.3 DEFECT C — the Flutter entry-point flag is OFF (the intended final flip)
@@ -348,10 +348,10 @@ The reconciler reads `/workspace/pockethands/mcp-catalog`, bind-mounted RO from
 `/home/claude/mac-repos-mirror/OpenHandApp/pockethands/mcp-catalog` — a STALE
 checkout whose `dbmcp.yml` lacks the `isolation` block. This is a **prod host
 operation**, not a Mac code edit. As part of the §5 deploy, Ralph must update that
-mirror to the current `dev` HEAD so the live `category: C` YAMLs are what the
+mirror to the current `main` HEAD so the live `category: C` YAMLs are what the
 reconciler reads:
 ```
-cd /home/claude/mac-repos-mirror/OpenHandApp && git fetch origin && git checkout dev && git pull --ff-only origin dev
+cd /home/claude/mac-repos-mirror/OpenHandApp && git fetch origin && git checkout main && git pull --ff-only origin main
 ```
 Then confirm `pockethands/mcp-catalog/dbmcp.yml` in the mirror now contains
 `isolation:` + `category: C`. (If the mirror has local cruft preventing a ff-pull,
@@ -362,9 +362,9 @@ needed for the catalog itself, but the §3.1/§3.2 code change DOES need a rebui
 restart).
 
 > Alternatively, if the mirror is meant to track a specific branch other than
-> `dev`, Ralph must read the deploy runbook (`POCKETHANDS_DEPLOY_RUNBOOK.md`) for
+> `main`, Ralph must read the deploy runbook (`POCKETHANDS_DEPLOY_RUNBOOK.md`) for
 > the canonical "which branch does the prod mirror follow" answer and sync to THAT,
-> rather than assuming `dev`. The runbook is authoritative.
+> rather than assuming `main`. The runbook is authoritative.
 
 ### 3.4 — Task T-BE4 (conditional): two-user isolation test
 
@@ -420,7 +420,7 @@ runbook wins.
 
 ### 5.1 — Backend deploy (T-BE1/T-BE2 code + T-BE3 mirror)
 1. Commit the overlay changes on the Mac (small commits per task).
-2. Push to the project's `dev` branch (Ralph auto-commits/pushes each iter).
+2. Push to the project's `main` branch (Ralph auto-commits/pushes each iter).
 3. On the prod WSL host (SSH cheat-sheet): rsync/apply the overlay into
    `/home/claude/openhands-build/current/patches/v0/...` per the runbook's §2.5
    rebuild flow, OR pull the build repo if the runbook uses git there.
@@ -428,7 +428,7 @@ runbook wins.
    (T-BE2 (a)) — append if missing; do NOT clobber existing lines; make a `.bak`
    first (the env file already has timestamped backups — follow that convention).
 5. Sync the catalog mirror (T-BE3): `cd /home/claude/mac-repos-mirror/OpenHandApp
-   && git checkout dev && git pull --ff-only`.
+   && git checkout main && git pull --ff-only`.
 6. Rebuild the app image if the runbook requires it for overlay changes, then
    `systemctl --user restart openhands-app`.
 7. Wait for the container to come healthy (`docker ps` shows `openhands-app` Up;
@@ -440,7 +440,7 @@ Flutter flag OFF, and record the failure (see §2 gate result handling).
 
 ### 5.3 — Flutter deploy (T-FL1)
 The Flutter app is a mobile client — "deploy" here means: land the flag flip on
-`dev`, ensure `flutter analyze` + `flutter test` are green, and (per the runbook)
+`main`, ensure `flutter analyze` + `flutter test` are green, and (per the runbook)
 build whatever artifact Joseph installs from (debug APK / TestFlight / however the
 runbook says PocketHands ships to Joseph's phone). If the runbook does NOT describe
 an automated mobile build step, Ralph should: (a) land + push the flip, (b) make a
@@ -483,7 +483,7 @@ reorder — the gate (step 6) MUST pass before the flip (step 7).
    Commit.
 8. **Flutter tests green** (§4.1) — `flutter analyze` + `flutter test`
    (incl. `global_mcps_screen_test.dart`).
-9. **T-DEPLOY Flutter** (§5.3) — land flip on dev, ensure clean build, note install
+9. **T-DEPLOY Flutter** (§5.3) — land flip on main, ensure clean build, note install
    path.
 10. **Post-deploy smoke** (§5.4) + write `docs/GLOBAL_MCP_OPTIN_ENABLED.md` summary.
 11. **Sentinel review** — per the Sentinel rule, run `sentinel_ensure_project`
@@ -538,9 +538,9 @@ reorder — the gate (step 6) MUST pass before the flip (step 7).
 - **R1 — flipping the flag with an inert reconciler re-creates the cross-user
   leak.** Mitigated by the hard AC-GATE ordering (step 6 before step 7) and the
   gate-fail STOP path (AC-10).
-- **R2 — the prod catalog mirror tracks a branch other than `dev`.** Mitigated by
+- **R2 — the prod catalog mirror tracks a branch other than `main`.** Mitigated by
   §3.3's instruction to consult the deploy runbook for the canonical branch; runbook
-  wins over the `dev` assumption.
+  wins over the `main` assumption.
 - **R3 — `_detect_user_safe_id` returns a colon-form id** (settings lack
   `user_safe_id`/`user_id`/`github_id`). Mitigated by AC-GATE-3 (verify resolved id
   is regex-valid) and by the create() paths already rejecting unsafe ids (fail safe,
