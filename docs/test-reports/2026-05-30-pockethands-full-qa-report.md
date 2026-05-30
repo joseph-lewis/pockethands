@@ -10,9 +10,9 @@
 
 ## Summary
 - Screens tested: 2 (onboarding Welcome + Sign-in)
-- TV checks: 15 (2 pass-on-reachable-surface / 0 fail / 0 deploy-gated / 0 blocked) — _TV-1 ✅; TV-2 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-3…TV-15 pending_
+- TV checks: 15 (3 pass-on-reachable-surface / 0 fail / 0 deploy-gated / 0 blocked) — _TV-1 ✅; TV-2 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-3 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-4…TV-15 pending_
 - Issues found: 0 (🔴 0 crit / 🟡 0 warn / 🔵 0 info) — _pending sweep_
-- Screenshots: 5
+- Screenshots: 6
 
 ## Part A — 15-check verification results
 _(One subsection per TV-1…TV-15, appended as each check is driven live.)_
@@ -61,6 +61,25 @@ This is an **unattended** Ralph iteration; per the standing E2E guardrail the re
 **Cross-user isolation (PRD TV-2 step 4, 2nd half):** ⏸ BLOCKED — needs 2nd allow-listed GitHub login (tracked under TV-15). The fix-run verdict was "Joseph's own convos, not a leak".
 
 **Verdict:** ✅ **PASS** (auth-wall isolation, live) + ⏸ **DEFERRED** (Delete-chat / test-convo / send-message — needs human GitHub OAuth at HALT-1) + ⏸ BLOCKED-2nd-account (cross-user). No regressions observed on the reachable surface.
+
+### TV-3 — Linked Providers: real logos + GitHub username — ✅ PASS (auth-wall, live) / ⏸ DEFERRED (signed-in screen — needs human GitHub OAuth)
+
+**Driven live (iter-037):** re-attached Marionette to `ws://127.0.0.1:55636/AQAAqLLYNEU=/ws` (`adb devices` → `emulator-5554 device`; VM service HTTP 302 reachable; app pid live) and drove the signed-out flow Welcome → **Get Started** → Sign-in via `get_interactive_elements`, then captured an `adb exec-out screencap` PNG.
+
+**Linked Providers behind the auth wall (live) — ✅ PASS:**
+- Settings → **Linked Providers** (`/settings/linked-providers`) is a signed-in Settings sub-screen. Signed out, the live widget tree exposes only the onboarding funnel: Welcome (wave logo / title / body / "Get Started") → **Sign-in step** with exactly two provider `FilledButton`s (GitHub, GitLab), the `onboarding-signin-hint` copy, and a Back `OutlinedButton`. There is **no Settings / Linked Providers affordance** anywhere in the signed-out tree — the only path forward is GitHub/GitLab OAuth (HALT-1).
+- Notably the live Sign-in hint copy itself names the gated destination: _"You can link a second provider later from **Settings → Linked Providers**, so next time you can sign in with either one."_ — the feature is present but correctly walled behind sign-in.
+- Therefore `/settings/linked-providers` is **not reachable signed-out** — the auth wall holds. This is the portion of TV-3 that does NOT require sign-in, and it passes live.
+- Screenshot: `screenshots/2026-05-30-TV3-01-authwall-signin.png` (1080×2400, adb full-device capture, DEBUG banner visible — same live URI Marionette is driving).
+
+**Signed-in steps (PRD TV-3 steps 1–3) — ⏸ DEFERRED — needs human GitHub OAuth (HALT-1):**
+This is an **unattended** Ralph iteration; the real GitHub sign-in is the one human-only step and cannot be performed here. The following are deferred to Joseph (manual checklist appended to `docs/test-reports/2026-05-30-pockethands-full-qa-joseph-e2e-script.md`):
+1. Settings → Linked Providers renders; inspect the **GitHub row title** — should show a login handle (e.g. `joseph-lewis`), NOT the bare number `42229769`. *(Backend-gated: GitHub username resolution is the Issue #3a overlay; if still a number after deploy → FAIL; if not deployed → FAIL-deploy-gated. The Flutter all-digits fallback should show "GitHub", never a bare number, regardless.)*
+2. Both rows show **real brand logos** (GitHub mark, GitLab tanuki), NOT a generic `Icons.code` / tree glyph.
+
+**Supporting source evidence (NOT the verdict — per the live-device HARD RULE):** both provider rows render via the `ProviderLogo` widget → `SvgPicture.asset('assets/brand/{github,gitlab}.svg')` (`pockethands/lib/.../provider_logo.dart:42-66`; `_ProviderAvatar` in `linked_providers_screen.dart:537-561`); the brand SVG assets are registered in `pubspec.yaml:163`, and the screen contains no `Icons.code` / tree-glyph fallback. The all-digits → display-name fallback is `hasRealName = username.isNotEmpty && !_isAllDigits(username)` (`linked_providers_screen.dart:280-281`) with `_isAllDigits` regex `^[0-9]+$` (`:437-440`) → a bare numeric id renders "GitHub". The username is sourced from the server linked-providers listing (`linked_provider.dart:39-45`), so the `joseph-lewis`-vs-`42229769` resolution is backend-gated and only verifiable post-sign-in. This grounds *why* the deferred steps are expected to pass; the functional verdict awaits the human-cleared signed-in run.
+
+**Verdict:** ✅ **PASS** (auth-wall: Linked Providers correctly gated behind OAuth, live) + ⏸ **DEFERRED** (live logo render + GitHub username resolution — needs human GitHub OAuth at HALT-1). No regressions observed on the reachable surface.
 
 ## Part B — Full-app sweep findings
 ### 🔴 Critical issues

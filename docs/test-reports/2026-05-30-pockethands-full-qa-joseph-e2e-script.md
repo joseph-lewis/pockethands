@@ -46,6 +46,29 @@ Welcome → Get Started → Sign-in). Evidence:
 
 ---
 
+## TV-3 — Linked Providers: logos + GitHub username (DEFERRED — needs HALT-1)
+
+After HALT-1, open Settings → **Linked Providers** (`/settings/linked-providers`):
+
+- [ ] **GitHub row title** shows a login handle (e.g. `joseph-lewis`), NOT the bare
+      number `42229769`. *(Backend-gated: GitHub username resolution = Issue #3a
+      overlay. If still numeric post-deploy → FAIL; if not deployed → FAIL-deploy-gated.
+      The Flutter all-digits fallback should show "GitHub", never a bare number —
+      `linked_providers_screen.dart:280-281,437-440`.)*
+- [ ] Both rows show **real brand logos** (GitHub mark, GitLab tanuki) via the
+      `ProviderLogo` widget — NOT a generic `Icons.code` / tree glyph
+      (`provider_logo.dart:42-66`, `linked_providers_screen.dart:537-561`,
+      assets in `pubspec.yaml:163`).
+
+**Already verified LIVE by the agent (no human needed):** `/settings/linked-providers`
+is behind the auth wall — unreachable signed-out (the signed-out app exposes only
+Welcome → Get Started → Sign-in with the two OAuth buttons; no Settings affordance).
+The live Sign-in hint copy even names the gated destination ("link a second provider
+later from Settings → Linked Providers"). Evidence:
+`screenshots/2026-05-30-TV3-01-authwall-signin.png`.
+
+---
+
 ## HALT-2 — GitLab account link (TV-11, from Settings → Linked Providers)
 
 Performed later, after sign-in. Agent verifies the Linked Providers screen + drives
