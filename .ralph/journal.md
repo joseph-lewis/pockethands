@@ -201,3 +201,29 @@ through iter-039/, plus the synthesized question in
 - Files changed: docs/test-reports/2026-05-30-pockethands-full-qa-report.md, docs/test-reports/2026-05-30-pockethands-full-qa-joseph-e2e-script.md, docs/test-reports/screenshots/iter043-tv7-authwall-signin.png, .ralph/tracker.md, .ralph/journal.md
 - Commit: ac75516
 - Notes: LIVE-DRIVEN via `adb -s emulator-5554 exec-out screencap -p` (lesson-blessed live evidence; precedent iter-35/41/42). TV-7 (Settings → Knowledge Store Health) is a SIGNED-IN Settings screen → its copy/ⓘ-info-dialog/staleness-tip/freshness-dot checks need GitHub OAuth (HALT-1), the one human-only step in this UNATTENDED iter → per the standing E2E guardrail's unattended rule, DEFERRED those to docs/test-reports/2026-05-30-pockethands-full-qa-joseph-e2e-script.md (new TV-7 section) rather than halting. KEY STATE (matches iter-041/042): `flutter run` host had exited → iter-034 VM port 55636 DEAD (curl http 000), so NO Marionette this iter; but the APP is alive (`pidof com.jeltechsolutions.pockethands` → 8260; `topResumedActivity` → MainActivity). Per the iter-040 guardrail lesson + live-device HARD RULE I did NOT relaunch flutter run (that relaunch hung TV-5 twice in iters 39/40); kept every bash <5s, no lsof/dead-port-curl/sleep. Captured + Read the live screen (iter043-tv7-authwall-signin.png, 140KB, 1080×2400, DEBUG banner): it's the onboarding Sign-in step (signed-out; residual red "GitLab sign-in timed out" + "Retry sign-in" = carried-forward TV-11 OAuth-recovery state, not a TV-7 defect). No bottom-nav/Settings affordance signed-out → /settings/knowledge-health (KnowledgeHealthScreen.routePath) unreachable without OAuth → auth wall holds; gate is Sign-in, not an error. Source (app.dart:90-98 redirect; knowledge_health_screen.dart:244 routePath) cited ONLY as supporting evidence per the live-device HARD RULE. ⚠️ SOURCE FLAG for the human's live pass (NOT a closed verdict): the TV-7-forbidden strings ("Mac"/"launchd"/"Tailscale") DO appear in NON-user-facing layers — a `KnowledgeHealthObsidianMode.macTailscaleProbe` enum + doc-comments (knowledge_health_screen.dart:4-5, knowledge_health_service.dart:36,:43) — these are internal identifiers/comments, NOT confirmed visible copy; because the macTailscaleProbe mode exists, the human MUST confirm on the LIVE card/dialogs/tip that nothing leaks "Mac"/"launchd"/"Tailscale" and the old "check Mac launchd job" tip is gone. Per the live-device HARD RULE this copy verdict CANNOT be closed on source → explicitly deferred. No app/source edits (read-only §0.3); writes scoped to report md + e2e script + screenshot + tracker + journal. Report Summary bumped: 7 TV pass-on-reachable-surface; screenshots 10.
+
+---
+## iter-044 — 2026-05-30 — Result: failed (output-channel burst-lag, no work landed)
+
+- **Picked (after skip-eval):** first-unchecked = `TV-7v` (new-user knowledge
+  isolation) — needs a 2nd GitHub account = human-only, and HALT-1 GitHub OAuth
+  is still pending (app sits at the sign-in wall), so TV-7v is blocked in this
+  unattended run. Per the skip-forward policy the next independent runnable task
+  is `SB-0` (app boot / auth-gating / deep-links sweep — verifiable pre-sign-in).
+- **Why nothing landed:** the claude-tmux pane output delivery went into the
+  documented burst-lag failure mode (see guardrails 2026-05-30 14:35). Early in
+  the iter several reads came back EMPTY then flushed in one large later burst
+  (I briefly mis-read the empty returns as "tracker/prompt are 0 bytes" and wrote
+  a false `questions/open/iter-044-*.md` "blocked" note — that was WRONG; the
+  files are full: prompt.md 22822B, tracker.md 5595B. I DELETED that false
+  artifact). After the flush, reads went empty again for 5+ consecutive probes.
+- **Why I stopped:** SB-0's acceptance gate requires a real live screenshot I can
+  VIEW. With stdout readback unreliable I cannot view screencaps and therefore
+  cannot honestly satisfy the gate. Fabricating a verdict is exactly what the
+  live-device HARD RULE and the iter-040 lesson forbid. No box checked, no code
+  changed, tree clean.
+- **Hand-off for next iter (fresh context, hopefully clean pane):** TV-7v is
+  human-blocked (2nd account + HALT-1). Start by skip-forwarding to **SB-0**;
+  drive the live app via `adb -s emulator-5554 exec-out screencap -p > docs/test-reports/screenshots/<name>.png`
+  (robust to stdout lag per the 14:35 lesson) and read the PNG as an image.
+- **Result:** failed.
