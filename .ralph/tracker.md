@@ -10,7 +10,7 @@
 - [x] SETUP: Read the e2e-testing rule + PRD §0; run the §C deploy-state probe (`curl -s https://oh.jeltechsolutions.com/api/v1/web-client/config`); bring up the app per §0.2a.1 (boot emulator, `flutter run`, marionette connect, sanity screenshot); create the report file `docs/test-reports/2026-05-30-pockethands-full-qa-report.md` with the header + empty Summary. Gate = report file created + setup section written (deploy state + emulator/Marionette connected, or BLOCKED reason recorded).
 - [x] TV-1: Verify no "self-hosted"/"OpenHands" in user-facing copy (PRD TV-1). Append result + screenshot to report.
 - [x] TV-2: Test/sandbox chats in Active Runs + Delete action (TV-2). Append result + screenshot.
-- [ ] TV-3: Linked Providers real logos + GitHub username (TV-3). Append result + screenshot.
+- [x] TV-3: Linked Providers real logos + GitHub username (TV-3). Append result + screenshot.
 - [ ] TV-4: Agent Config Sync copy + non-error empty state (TV-4). Append result + screenshot.
 - [ ] TV-5: Onboarding GitHub+GitLab buttons + logos (pre-HALT-1 checks); then HALT-1 for Joseph to sign in with GitHub; verify post-login lands on Home. Append result + screenshots.
 - [ ] TV-6: Projects repos show; 403 ≠ "session expired" (TV-6, runs after HALT-1). Append result + screenshot.

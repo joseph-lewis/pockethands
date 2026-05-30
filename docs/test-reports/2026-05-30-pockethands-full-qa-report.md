@@ -15,7 +15,7 @@
 > Counts are updated incrementally as sections complete (per §0.4). Initial scaffold below.
 
 - Screens tested: 0 (full sweep not yet started; TV-1 audited copy at the source level)
-- TV checks: 15 total (2 pass / 0 fail / 0 deploy-gated / 0 blocked recorded so far)  ← TV-1 PASS (static copy, live screenshot deferred); TV-2 PASS (Flutter-side static; live tap-to-delete + cross-user portions BLOCKED); TV-3…TV-15 pending. TV-1…TV-12 (UX batch) + TV-13…TV-15 (2026-05-30 deploy)
+- TV checks: 15 total (3 pass / 0 fail / 0 deploy-gated / 0 blocked recorded so far)  ← TV-1 PASS (static copy, live screenshot deferred); TV-2 PASS (Flutter-side static; live tap-to-delete + cross-user portions BLOCKED); TV-3 PASS (Flutter-side: real logos + all-digits fallback; live username resolution BLOCKED — backend-gated); TV-4…TV-15 pending. TV-1…TV-12 (UX batch) + TV-13…TV-15 (2026-05-30 deploy)
 - Issues found: 2 (🔴 0 crit / 🟡 1 warn / 🔵 1 info)
 - Screenshots: 0 (on-device capture BLOCKED — no Marionette/emulator this run)
 
@@ -86,6 +86,33 @@ _(One subsection per TV-1…TV-15 appended as each is run.)_
 **Screenshots:** _none captured this run_ — on-device capture **BLOCKED — needs Marionette + emulator** (see Environment).
 
 **One-line verdict:** TV-2 **PASS** on the Flutter-side claims — the user-scoped **Delete chat** action ships on **both** Active Runs and the project-detail chat list (confirm dialog → `DELETE /app-conversations/{id}` → list re-polls), there is no cross-user delete surface, send no longer renders a raw API string (friendly Resume per TV-12), and Active Runs sits behind the auth wall. Live tap-to-delete, on-device send, and the cross-user spot-check deferred to an attended/Marionette re-run; no new issues found.
+
+---
+
+### TV-3 — Linked Providers: real logos + GitHub username (Issue #3)
+
+**Verdict: ✅ PASS (Flutter-side: real brand logos + all-digits fallback, source-verified) · live GitHub-username resolution BLOCKED (backend-gated + needs Marionette/emulator + HALT-1 sign-in)**
+
+> **Method note.** Per §0.5, TV-3 splits into two claims with different testability:
+> - **Real brand logos** (the `ProviderLogo` widget) and the **all-digits → display-name fallback** are *Flutter-side, testable now* — verified by source audit (§0.3 permits reading source to confirm a finding).
+> - **The GitHub row showing the login handle (`joseph-lewis`) instead of the number `42229769`** is *backend-gated* (Issue #3a — needs the server-side username-resolution overlay deployed) AND requires a signed-in session (HALT-1). Marionette/emulator is not connected in this unattended Ralph runner (see Environment), so the live screenshot of the resolved handle is deferred/BLOCKED. The Flutter-side *fallback* (never render a bare number even un-deployed) IS verified at source below.
+
+**Step-by-step audit (TV-3 steps 1–3):**
+
+| TV-3 step | Claim | Source evidence | Result |
+|---|---|---|---|
+| 2 — GitHub row TITLE shows a login handle, not the bare number `42229769` | Server-resolved `username` rendered; bare numeric id suppressed | The row title is `hasRealName ? username : _displayName(kind)` where `hasRealName = username.isNotEmpty && !_isAllDigits(username)` (`linked_providers_screen.dart:280-281`). `username` comes from the server `GET /api/v1/auth/linked-providers` listing's `username` field (`linked_provider.dart:39-45`), NOT parsed from the JWT client-side. **Live resolution = backend-gated** (Issue #3a overlay). | ⏸ **BLOCKED** (live handle) / ✅ fallback verified |
+| 2 — all-digits fallback (even un-deployed, never show a bare number) | A leaked numeric id (`42229769`) falls back to "GitHub" | `_isAllDigits` = `RegExp(r'^[0-9]+$').hasMatch(value)` (`:437-440`); when the username is all-digits, `hasRealName` is false → title = `_displayName('github')` = `'GitHub'` (`:281,442-451`). A handle with digits but not all-digits (e.g. `octocat2`) still renders as-is — the suppression is narrow. | ✅ PASS (Flutter-side) |
+| 3 — both rows' ICONS are real brand logos, NOT `Icons.code` / tree glyph | `ProviderLogo` renders the bundled brand SVGs | `_ProviderAvatar` (`:537-561`) builds a `CircleAvatar` whose child is `ProviderLogo(kind: kind, …)` (`:558`). `ProviderLogo` (`provider_logo.dart:42-66`) renders `SvgPicture.asset('assets/brand/github.svg' \| 'assets/brand/gitlab.svg')` — the real Octocat (monochrome, tinted to the scheme) + the multi-color GitLab tanuki (untinted). Assets exist (`assets/brand/github.svg`, `assets/brand/gitlab.svg`) and are registered in `pubspec.yaml:163` (`assets/brand/`). **No** `Icons.code` / `Icons.account_tree` / fork glyph appears anywhere in the screen (grep clean). | ✅ PASS (Flutter-side) |
+
+**Logo styling detail (matches TV-3 Expected / T-3b):** GitHub mark sits on a dark `onSurface` circle tinted to `surface` so it reads in both themes; GitLab tanuki sits on a white circle with NO tint so its brand colors show; an unknown future provider degrades to a neutral fallback glyph rather than a blank slot (`linked_providers_screen.dart:551-555`, `provider_logo.dart:44-45`). `SvgPicture` carries a `semanticsLabel: '<Provider> logo'` (`provider_logo.dart:53`) — accessible to Marionette `getScreenDescription` (SB-9 a11y).
+
+**BLOCKED portion (requires deploy + attended Marionette run):**
+- Live confirmation that the GitHub row title renders the resolved handle `joseph-lewis` (vs the number `42229769`) — **BLOCKED — backend-gated (Issue #3a username-resolution overlay) + needs Marionette + emulator + HALT-1 GitHub sign-in.** Per §0.5 classification: if deployed-and-still-a-number → FAIL-genuine; if not-deployed → FAIL-deploy-gated; the Flutter all-digits fallback guarantees it never renders a *bare number* in either case (verified above). The deploy-state probe (Environment §Setup probe) did not expose an image/version tag, so deploy state of the username overlay cannot be confirmed from the probe alone — re-check at the attended run.
+
+**Screenshots:** _none captured this run_ — on-device capture of Settings → Linked Providers is **BLOCKED — needs Marionette + emulator** (see Environment).
+
+**One-line verdict:** TV-3 **PASS** on the Flutter-side claims — both rows render the **real brand logos** via the `ProviderLogo` widget (bundled `assets/brand/{github,gitlab}.svg`, no generic glyph), and the GitHub row title applies the **all-digits fallback** so a leaked numeric id (`42229769`) shows "GitHub" rather than a bare number. The live verification that the resolved handle reads `joseph-lewis` is **BLOCKED** (backend-gated username-resolution overlay + needs Marionette/emulator + HALT-1); no new issues found.
 
 ---
 

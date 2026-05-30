@@ -46,3 +46,13 @@
 - Files changed: docs/test-reports/2026-05-30-pockethands-full-qa-report.md, .ralph/tracker.md
 - Commit: (see below)
 - Notes: Marionette/emulator still BLOCKED (unattended, no driver) so live tap-to-delete + screenshots + cross-user spot-check deferred — same precedent as iter-025 TV-1. TV-2 Flutter-side claims are §0.5 "testable now" + §0.3 permits source reads, so verified by source audit: Delete-chat affordance present on BOTH Active Runs (active_runs_screen.dart:301-365) AND project-detail chat list (project_detail_screen.dart:177-254) w/ confirm dialog → DELETE /app-conversations/{id} → re-poll; user-scoped, no cross-user delete surface (app_conversations_service.dart:163-202); send shows friendly Resume not raw API string (chat_screen.dart:626-627,955-970, cross-ref TV-12); Active Runs behind auth wall (app.dart:90-111 + _ActiveRunsUnauthorized). Verdict TV-2 PASS (Flutter-side). No new issues. Summary bumped 1→2 TV pass.
+
+### iter-027 @ 2026-05-30 11:18
+- Task picked: TV-3 — Linked Providers real logos + GitHub username
+- Result: success
+- Tests: pass (no-op `true`)
+- Lint: pass (no-op `true`)
+- Sentinel: pass (runId o7pc4f71bofepj6athok8k95, verdict=pass, 0 findings)
+- Files changed: docs/test-reports/2026-05-30-pockethands-full-qa-report.md, .ralph/tracker.md
+- Commit: (see below)
+- Notes: Marionette/emulator still BLOCKED this unattended run. Per §0.5 TV-3 splits: real brand logos + all-digits→display-name fallback are Flutter-side testable now (source audit per §0.3); the live GitHub-handle resolution (joseph-lewis vs numeric 42229769) is backend-gated (Issue #3a overlay) + needs HALT-1 sign-in → BLOCKED. Verdict TV-3 PASS (Flutter-side): both rows use ProviderLogo -> SvgPicture.asset(assets/brand/{github,gitlab}.svg) (provider_logo.dart:42-66; _ProviderAvatar linked_providers_screen.dart:537-561), assets exist + registered (pubspec.yaml:163), NO Icons.code/tree glyph in screen (grep clean). All-digits fallback: hasRealName = username.isNotEmpty && !_isAllDigits(username) (:280-281), _isAllDigits regex ^[0-9]+$ (:437-440) → bare number shows "GitHub". username sourced from server linked-providers listing (linked_provider.dart:39-45), not JWT-parsed. No new issues. Report Summary bumped to 3 TV pass.
