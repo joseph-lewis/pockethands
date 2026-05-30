@@ -9,7 +9,7 @@ Exposes one endpoint:
 
 Goal: a single endpoint that answers "am I in sync?" — the user (and future
 Ralph runs) need an obvious way to notice when Obsidian or MemPalace go
-stale (Mac was off, launchd job didn't fire, vault wasn't opened).
+stale (no recent session, so the background auto-mine hasn't run lately).
 
 Both checks are READ-ONLY:
   - Obsidian: stat the vault dir tree for size + newest mtime, count backup
@@ -85,7 +85,8 @@ USER_SAFE_ID_PLACEHOLDER = '{user_safe_id}'
 _UNSAFE_ID_CHARS_RE = re.compile(r'[^A-Za-z0-9-]+')
 
 # Obsidian probe mode (PRD §1.3, Fix #2). `local_only` (the new default) means
-# the server does NOT see the Mac-local vault and skips the HTTP probe entirely;
+# the server treats the vault as the user's private, account-isolated store and
+# skips the HTTP probe entirely (no external/host vault is inspected);
 # `server_mounted` preserves today's stat-the-vault + reachability-probe behavior
 # for operators who bind-mounted their vault into the container;
 # `mac_tailscale_probe` is reserved for a future PRD and raises
@@ -95,9 +96,9 @@ _UNSAFE_ID_CHARS_RE = re.compile(r'[^A-Za-z0-9-]+')
 DEFAULT_OBSIDIAN_MODE = 'local_only'
 OBSIDIAN_MODES = ('local_only', 'server_mounted', 'mac_tailscale_probe')
 DEFAULT_OBSIDIAN_LOCAL_ONLY_SUMMARY = (
-    'Obsidian vault lives on your Mac (not on the OpenHands server). Use the '
-    'Mac launchd job + obsidian-sync to keep your local copy fresh; the server '
-    'intentionally does not mirror it.'
+    'Your private knowledge vault, isolated to your account. The agent can '
+    'search it and add notes any time. It refreshes automatically in the '
+    'background — nothing for you to do.'
 )
 
 # MemPalace DB filename auto-detect (PRD §1.1, Fix #1). Ordered tuple — order is
@@ -566,7 +567,7 @@ def _classify_mining_warning(age_hours: float) -> str | None:
         return f'stale: last mine {age_hours:.1f} hours ago'
     return (
         f'very stale: last mine {age_hours:.1f} hours ago — '
-        f'check Mac launchd job'
+        f'it refreshes automatically after your next session'
     )
 
 
@@ -620,18 +621,20 @@ def _probe_legacy(
         logger.warning('knowledge_health: mempalace query failed: %s', e)
         return 0, None, None, (
             f'very stale: mempalace DB unreadable ({e}) — '
-            f'tried {candidates} under {palace}; check Mac launchd job'
+            f'tried {candidates} under {palace}; '
+            f'it refreshes automatically after your next session'
         )
 
     if max_added is None:
         return drawer_count, None, None, (
-            'very stale: mempalace has no drawers yet — check Mac launchd job'
+            'very stale: mempalace has no drawers yet — '
+            'it refreshes automatically after your next session'
         )
     iso_str, epoch = _parse_added_at(max_added)
     if epoch is None:
         return drawer_count, iso_str, None, (
             'very stale: mempalace last_added unparseable — '
-            'check Mac launchd job'
+            'it refreshes automatically after your next session'
         )
     age_hours = round(max(0.0, (now - epoch) / 3600.0), 1)
     return drawer_count, iso_str, age_hours, _classify_mining_warning(age_hours)
@@ -774,7 +777,8 @@ def _gather_mempalace(
         candidates = ', '.join(MEMPALACE_DB_CANDIDATES)
         warning = (
             f'very stale: mempalace DB not found at {db} — '
-            f'tried {candidates} under {palace}; check Mac launchd job'
+            f'tried {candidates} under {palace}; '
+            f'it refreshes automatically after your next session'
         )
         return _mempalace_section(
             palace=palace,
