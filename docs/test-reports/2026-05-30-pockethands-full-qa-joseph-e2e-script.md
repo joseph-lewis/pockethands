@@ -24,6 +24,23 @@ both provider buttons + logos + copy (TV-1 / TV-5 pre-checks). To clear the wall
 
 ---
 
+## TV-5 — Onboarding GitHub sign-in + lands on Home (DEFERRED — IS HALT-1)
+
+The pre-HALT-1 half is **already verified LIVE by the agent (iter-041, no human needed):**
+the onboarding Sign-in step renders **both provider buttons with their real logos**
+(GitHub Octocat + GitLab tanuki). Evidence: `screenshots/iter041-tv5-onboarding-signin.png`.
+Note the buttons currently read "Retry sign-in" with a red "GitLab sign-in timed out"
+banner — residual error state from a prior GitLab OAuth attempt (the **TV-11** redirect
+bug), not a TV-5 defect. The GitHub button is still the HALT-1 entry point.
+
+After you perform HALT-1 above (tap **Sign in with GitHub** → complete OAuth):
+
+- [ ] App redirects back and **lands on Home (`/`)**, not stuck on the Sign-in step.
+- [ ] The red "GitLab sign-in timed out — please try again." banner is gone after a
+      clean GitHub sign-in (if it persists, flag it under TV-11).
+
+---
+
 ## TV-2 — Active Runs Delete-chat + test convos (DEFERRED — needs HALT-1)
 
 After HALT-1, these are the signed-in steps the agent deferred:

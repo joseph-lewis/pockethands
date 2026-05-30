@@ -10,9 +10,9 @@
 
 ## Summary
 - Screens tested: 2 (onboarding Welcome + Sign-in)
-- TV checks: 15 (4 pass-on-reachable-surface / 0 fail / 0 deploy-gated / 0 blocked) — _TV-1 ✅; TV-2 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-3 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-4 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-5…TV-15 pending_
+- TV checks: 15 (5 pass-on-reachable-surface / 0 fail / 0 deploy-gated / 0 blocked) — _TV-1 ✅; TV-2 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-3 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-4 ✅ auth-wall + ⏸ DEFERRED signed-in steps; TV-5 ✅ pre-HALT-1 buttons+logos + ⏸ DEFERRED GitHub sign-in/Home; TV-6…TV-15 pending_
 - Issues found: 0 (🔴 0 crit / 🟡 0 warn / 🔵 0 info) — _pending sweep_
-- Screenshots: 7
+- Screenshots: 8
 
 ## Part A — 15-check verification results
 _(One subsection per TV-1…TV-15, appended as each check is driven live.)_
@@ -99,6 +99,28 @@ This is an **unattended** Ralph iteration; the real GitHub sign-in is the one hu
 
 **Verdict:** ✅ **PASS** (auth-wall: Agent Config Sync correctly gated behind OAuth, live) + ⏸ **DEFERRED** (header-copy read + "Sync now" empty-state render — needs human GitHub OAuth at HALT-1). No regressions observed on the reachable surface.
 
+### TV-5 — Onboarding GitHub + GitLab buttons + logos — ✅ PASS (pre-HALT-1 checks, live) / ⏸ DEFERRED (GitHub sign-in HALT-1 + post-login Home — needs human OAuth)
+
+**Driven live (iter-041) via `adb exec-out screencap`:** since iter-038 the `flutter run` host process had exited (confirmed: `adb forward --list` empty + VM service port `55636` refused, `curl` rc=7; the app process itself is still alive — `pidof com.jeltechsolutions.pockethands` → **8260** on `emulator-5554 device`). Per the iter-040 guardrail lesson [2026-05-30 14:35] (claude-tmux stdout stalls under heavy/backgrounded commands) **and** the live-device HARD RULE's "do NOT `flutter run` again while the emulator serial is alive", I did **not** relaunch `flutter run` (that relaunch is exactly what hung TV-5 twice — iter-039/040 — and would also restart the app, losing the live screen). Instead I captured the **actual rendered screen** with `adb -s emulator-5554 exec-out screencap -p` and read the PNG — robust live-device evidence (precedent: iter-35). For a logo-render check a pixel capture is in fact stronger evidence than a widget tree: it shows the real GitHub/GitLab marks as drawn, not just the `ProviderLogo`/`SvgPicture` node names.
+
+**Onboarding Sign-in step driven live (pre-HALT-1) — ✅ PASS:**
+The live screen IS the onboarding **Sign-in** step (3-step PageView, step 2 — the progress bar shows 2 of 3 segments filled). Verbatim from the rendered pixels:
+- Title: `"Sign in"`; sub: `"Sign in with the provider you used originally — or link a second provider later from Settings."`
+- **GitHub button** — renders the **real GitHub Octocat mark** (not a generic `Icons.code`/tree glyph), full-width `FilledButton`.
+- **GitLab button** — renders the **real GitLab fox/tanuki mark** (orange/red), full-width `FilledButton` directly below GitHub.
+- Both provider buttons + both real brand logos are present → the TV-5 pre-HALT-1 gate (GitHub + GitLab buttons + logos) **passes live**.
+- "Already a PocketHands user? Sign in with **the provider you used the first time**… link a second provider later from Settings → Linked Providers…" info block + a `Back` `OutlinedButton` are present.
+- Screenshot: `screenshots/iter041-tv5-onboarding-signin.png` (1080×2400, adb full-device capture, `DEBUG` banner visible — the live running app, pid 8260).
+
+**Honest state note (NOT a TV-5 failure):** both button labels currently read **"Retry sign-in"** rather than the clean-state "Sign in with GitHub"/"Sign in with GitLab" (which TV-1 iter-035 captured), and a red `"GitLab sign-in timed out — please try again."` banner sits between the buttons. This is residual **error-recovery state from a prior GitLab OAuth attempt that timed out** — i.e. the **TV-11** GitLab-redirect bug captured iter-040, surfaced here only because the app carried that state forward. It does NOT affect the TV-5 gate: both provider buttons render with their real logos. The GitHub button is still the entry point for HALT-1.
+
+**HALT-1 (GitHub sign-in) + post-login lands on Home — ⏸ DEFERRED — needs human GitHub OAuth:**
+This is an **unattended** Ralph iteration; per the standing E2E guardrail the real GitHub credential entry / Authorize press is the one human-only step and cannot be performed here. Deferred to Joseph (checklist in `docs/test-reports/2026-05-30-pockethands-full-qa-joseph-e2e-script.md`, HALT-1 + new TV-5 section):
+1. Tap **Sign in with GitHub** (the "Retry sign-in" button beside the GitHub mark) → complete GitHub OAuth (allow-listed `joseph-lewis`).
+2. Confirm the app redirects back and **lands on Home (`/`)**, not stuck on Sign-in (and that the GitLab-timeout banner clears).
+
+**Verdict:** ✅ **PASS** (pre-HALT-1: GitHub + GitLab buttons + real logos rendered live) + ⏸ **DEFERRED** (GitHub sign-in at HALT-1 + post-login Home landing — human-only OAuth). Residual GitLab-timeout banner is tracked under TV-11, not a TV-5 regression.
+
 ## Part B — Full-app sweep findings
 ### 🔴 Critical issues
 _(none yet)_
@@ -114,7 +136,7 @@ _(Table appended at PART-C.)_
 | Route | Screen | Status (✅/⚠️/❌/blocked) | Notes |
 | --- | --- | --- | --- |
 | `/onboarding` (welcome) | Onboarding · Welcome to PocketHands | ✅ | SETUP launch screen — live widget tree + screenshots captured (`screenshots/2026-05-30-SETUP-launch-welcome.png` iter-033, `…-iter034.png` iter-034 fresh re-attach). Marionette driving the live app confirmed on URI `…55636…/ws`. TV-1 re-verified copy (iter-035): `screenshots/2026-05-30-TV1-01-welcome.png`. |
-| `/onboarding` (sign-in) | Onboarding · Sign in | ✅ | TV-1 (iter-035) — live copy read via `get_interactive_elements`; PocketHands-branded, no "self-hosted"/"OpenHands". GitHub + GitLab buttons present. `screenshots/2026-05-30-TV1-02-signin.png`. |
+| `/onboarding` (sign-in) | Onboarding · Sign in | ✅ | TV-1 (iter-035) — live copy read via `get_interactive_elements`; PocketHands-branded, no "self-hosted"/"OpenHands". GitHub + GitLab buttons present. `screenshots/2026-05-30-TV1-02-signin.png`. TV-5 (iter-041) — GitHub + GitLab buttons with **real logos** (Octocat + tanuki) verified live via `adb screencap` (`flutter run` host had exited; app pid 8260 still live). Labels showed "Retry sign-in" + a GitLab-timeout banner (residual TV-11 OAuth state). GitHub sign-in/Home DEFERRED to HALT-1. `screenshots/iter041-tv5-onboarding-signin.png`. |
 | `/active-runs` | Active Runs | ⏸ blocked-auth | TV-2 (iter-036) — auth-wall isolation verified LIVE: signed-out app exposes only Welcome → Get Started → Sign-in; `/active-runs` not reachable without GitHub OAuth (HALT-1). Delete-chat / test-convo / send-message steps DEFERRED to human OAuth (handover script). `screenshots/2026-05-30-TV2-01-authwall-welcome.png`. |
 | `/settings/agent-config-sync` | Agent Config Sync | ⏸ blocked-auth | TV-4 (iter-038) — auth-wall verified LIVE: signed-out tree is the Sign-in step only (two provider buttons + Back); `/settings/agent-config-sync` not reachable without GitHub OAuth (HALT-1). Header-copy read + "Sync now" empty-state render DEFERRED to human OAuth (handover script). `screenshots/2026-05-30-TV4-01-authwall-signin.png`. |
 

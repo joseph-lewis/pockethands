@@ -12,7 +12,7 @@
 - [x] TV-2: DRIVE LIVE: Test/sandbox chats in Active Runs + Delete action (TV-2) on the running app. Append result + live screenshot.
 - [x] TV-3: DRIVE LIVE: Linked Providers real logos + GitHub username (TV-3). Append result + live screenshot.
 - [x] TV-4: DRIVE LIVE: Agent Config Sync copy + non-error empty state (TV-4). Append result + live screenshot.
-- [ ] TV-5: DRIVE LIVE: Onboarding GitHub+GitLab buttons + logos (pre-HALT-1 checks); then HALT-1 for Joseph to sign in with GitHub; verify post-login lands on Home. Append result + live screenshots.
+- [x] TV-5: DRIVE LIVE: Onboarding GitHub+GitLab buttons + logos (pre-HALT-1 checks); then HALT-1 for Joseph to sign in with GitHub; verify post-login lands on Home. Append result + live screenshots.
 - [ ] TV-6: DRIVE LIVE: Projects repos show; 403 ≠ "session expired" (TV-6, runs after HALT-1). Append result + live screenshot.
 - [ ] TV-7: DRIVE LIVE: Knowledge Store Health — no "Mac" copy; isolated-vault framing (TV-7). Append result + live screenshot.
 - [ ] TV-7v: New-user knowledge isolation (TV-7v; BLOCKED if no 2nd account). Append result.
