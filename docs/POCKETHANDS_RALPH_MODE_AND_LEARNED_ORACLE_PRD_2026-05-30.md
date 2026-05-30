@@ -14,6 +14,20 @@
 
 ---
 
+> **Naming note (post-GOCODE_REBRAND):** The product is user-visibly
+> **GoCode** after the rebrand PRD runs. All *internal identifiers* remain
+> `pockethands` on purpose — the Dart package (`name: pockethands` /
+> `package:pockethands/...`), the repo directory `pockethands/`, the server
+> overlay dir `.pockethands-patches/`, the bundle id
+> `com.jeltechsolutions.pockethands`, and the `docs/POCKETHANDS_*.md`
+> filenames are all deliberately KEPT by GOCODE_REBRAND §2/§7/§8. Therefore
+> **every file path in this PRD is correct as written** — do not "fix"
+> `pockethands/...` or `.pockethands-patches/...` paths to `gocode/...`.
+> Where this PRD's prose says "PocketHands", read it as the GoCode product;
+> any user-facing copy you add should say "GoCode".
+
+---
+
 ## 0. TL;DR (for the reviewer who skims)
 
 - **Today**: Ralph is fully built server-side (11 `/api/v1/ralph/*`

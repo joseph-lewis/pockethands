@@ -7,6 +7,27 @@
       "added_at": "2026-05-29T14:27:06Z",
       "status": "active",
       "init_args": []
+    },
+    {
+      "id": "q-1780144750-POCKETHANDS_RALPH_MODE_AND_LEARNED_ORACLE_PRD_2026-05-30",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_RALPH_MODE_AND_LEARNED_ORACLE_PRD_2026-05-30.md",
+      "added_at": "2026-05-30T12:39:10Z",
+      "status": "pending",
+      "init_args": []
+    },
+    {
+      "id": "q-1780144760-POCKETHANDS_AGENT_CONFIG_SYNC_STALE_ERROR_PRD_2026-05-30",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_AGENT_CONFIG_SYNC_STALE_ERROR_PRD_2026-05-30.md",
+      "added_at": "2026-05-30T12:39:20Z",
+      "status": "pending",
+      "init_args": []
+    },
+    {
+      "id": "q-1780145528-POCKETHANDS_GLOBAL_MCP_OPTIN_ENABLE_PRD_2026-05-30",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_GLOBAL_MCP_OPTIN_ENABLE_PRD_2026-05-30.md",
+      "added_at": "2026-05-30T12:52:08Z",
+      "status": "pending",
+      "init_args": []
     }
   ]
 }

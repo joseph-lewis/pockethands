@@ -82,3 +82,33 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
   NEVER raise it for "I can't run an emulator/Marionette myself" — you CAN, so do it.
 - Skip-forward policy stands: if the first unchecked task is blocked ONLY on a real
   OAuth sign-in in an unattended run, skip past it and pick up the next runnable one.
+
+### [SEED — owner: Joseph] GOCODE_REBRAND — identifiers are OFF-LIMITS, brand only
+
+This loop's PRD (`docs/GOCODE_REBRAND_PRD_2026-05-30.md`, see §7 + §13) renames the
+**brand** PocketHands → GoCode. It is **frontend-only**. The following are HARD
+DO-NOT-TOUCH rules — violating any of them silently breaks login/imports/push and
+there is NO sandbox test that will catch it:
+
+- **DO NOT** rename the URL scheme `oh` / `oh://` (AndroidManifest + iOS
+  `CFBundleURLSchemes`). The server OAuth callback redirects to `oh://`. Renaming
+  it breaks sign-in.
+- **DO NOT** rename `name: pockethands` in `pubspec.yaml` or any
+  `package:pockethands/...` import. Keep the dart package name. Change ONLY the
+  `description:` field.
+- **DO NOT** rename `com.jeltechsolutions.pockethands` (Android applicationId +
+  namespace + Kotlin package + dir path) or the iOS `PRODUCT_BUNDLE_IDENTIFIER`.
+- **DO NOT** change `oh.jeltechsolutions.com` anywhere. No new domain, no
+  placeholder. (A GoCode domain ships later, separately.)
+- **DO NOT** edit any backend / OpenHands Python (AGENTS.md rule 1). This is the
+  Flutter app under `pockethands/` only. If you think you need a server change,
+  you have misread the task.
+- The branding fan-out (`dart run flutter_launcher_icons` /
+  `flutter_native_splash:create`) may fail in-sandbox. If so: still regenerate the
+  4 source PNGs via `python3 tool/generate_branding.py`, commit them + the SVG +
+  the rewritten generator, and DOCUMENT in the journal that the platform fan-out
+  must run on a Flutter-toolchain host before release. NEVER hand-edit generated
+  mipmap PNGs.
+- If you believe an identifier MUST change to "complete" the rename, raise an
+  oracle question — do NOT change it. Default answer: identifiers stay, brand
+  changes.
