@@ -1,0 +1,24 @@
+# PocketHands v26 — 2026-05-30. Fixes re-opened issue #6 (GitLab sign-in button
+# missing on fresh install). Builds FROM the live v25 image and layers in:
+#   - openhands/server/auth/available_providers.py  (NEW middleware module)
+#   - openhands/app_server/app.py                    (registers the middleware,
+#                                                     right after gitlab_oauth_router)
+# The middleware injects available_providers into GET /api/v1/web-client/config
+# so the Flutter onboarding renders BOTH the GitHub and GitLab buttons.
+FROM pockethands-openhands:e3d9abf-patches-v25
+
+# NEW middleware module + refreshed auth dir (also doubled into the in-image
+# inspector tree for host_diagnostics).
+COPY patches/v0/openhands/server/auth/ /app/openhands/server/auth/
+COPY patches/v0/openhands/server/auth/ /app/.pockethands-patches/v0/openhands/server/auth/
+
+# The REAL app factory that registers routers + middleware (server/app.py is a
+# deprecated shim). v25 never copied this; v26 does so the middleware wiring lands.
+COPY patches/v0/openhands/app_server/app.py /app/openhands/app_server/app.py
+COPY patches/v0/openhands/app_server/app.py /app/.pockethands-patches/v0/openhands/app_server/app.py
+
+RUN find /app/openhands/server/auth /app/openhands/app_server -name __pycache__ -type d -prune -exec rm -rf {} + || true
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v26"
+LABEL pockethands.deploy.date="2026-05-30"
+LABEL pockethands.deploy.batch="issue-6-available-providers-middleware"
