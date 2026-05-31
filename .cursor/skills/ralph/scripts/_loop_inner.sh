@@ -97,6 +97,79 @@ refresh_hang_tunables  # initial read at startup
 QUESTIONS_DIR=".ralph/questions"
 mkdir -p "$QUESTIONS_DIR/pending" "$QUESTIONS_DIR/answered" "$QUESTIONS_DIR/resolved" "$QUESTIONS_DIR/logs"
 
+# --------------------------------------------------------------------------
+# Phase 7 push notify (PRD §3 / Gate 7) — fire ONE ralph loop-event push to the
+# owning user's devices through the unified server-side PushDispatcher via
+# `POST /api/v1/ralph/notify`. The endpoint derives the user from the JWT `sub`
+# ONLY and 403s unless the caller owns `project_id`, so we just send the event +
+# project id + a short free-text detail (the schema's `detail` is a STRING).
+#
+# Reuses the openhands-runner credential block exactly like
+# ralph_answer_question.sh: base_url from config, JWT from $RALPH_OH_JWT (else
+# config), project_id == the originating conversation id. This is BEST-EFFORT —
+# a missing JWT/base_url/project_id, no curl, an unreachable server, or any
+# non-2xx response is logged and ignored; a push NEVER breaks or stalls the
+# loop. The JWT is NEVER echoed to the loop log (curl body is discarded).
+RALPH_NOTIFY_BASE_URL="$(json_get "$CONFIG" runner.openhands.base_url)"
+RALPH_NOTIFY_JWT="${RALPH_OH_JWT:-}"
+if [[ -z "$RALPH_NOTIFY_JWT" || "$RALPH_NOTIFY_JWT" == "null" ]]; then
+  RALPH_NOTIFY_JWT="$(json_get "$CONFIG" runner.openhands.jwt)"
+fi
+RALPH_NOTIFY_PROJECT_ID="$(json_get "$CONFIG" runner.openhands.conversation_id)"
+
+# ralph_notify <event> [detail]
+#   event  : ralph_question | ralph_halted | ralph_completed | ralph_advanced
+#   detail : optional short free-text reason/summary (sent as a JSON string)
+ralph_notify() {
+  local event="$1"
+  local detail="${2:-}"
+  command -v curl >/dev/null 2>&1 || return 0
+  if [[ -z "$RALPH_NOTIFY_BASE_URL" || "$RALPH_NOTIFY_BASE_URL" == "null" \
+     || -z "$RALPH_NOTIFY_JWT" || "$RALPH_NOTIFY_JWT" == "null" \
+     || -z "$RALPH_NOTIFY_PROJECT_ID" || "$RALPH_NOTIFY_PROJECT_ID" == "null" ]]; then
+    say "push notify ($event): base_url/JWT/project_id not configured — no-op"
+    return 0
+  fi
+  local payload
+  payload="$(EVENT="$event" PID="$RALPH_NOTIFY_PROJECT_ID" DETAIL="$detail" python3 -c '
+import json, os
+body = {"event": os.environ["EVENT"], "project_id": os.environ["PID"]}
+d = os.environ.get("DETAIL", "")
+if d:
+    body["detail"] = d
+print(json.dumps(body))
+' 2>/dev/null)"
+  [[ -z "$payload" ]] && return 0
+  local code
+  code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -X POST \
+    "$RALPH_NOTIFY_BASE_URL/api/v1/ralph/notify" \
+    -H "Authorization: Bearer $RALPH_NOTIFY_JWT" \
+    -H 'Content-Type: application/json' \
+    -d "$payload" 2>/dev/null || echo 000)"
+  if [[ "$code" =~ ^2 ]]; then
+    say "push notify ($event) -> HTTP $code"
+  else
+    warn "push notify ($event) -> HTTP $code (best-effort, ignored)"
+  fi
+  return 0
+}
+
+# Count pending (status=='pending', default) entries in queue.json — used at
+# clean loop end to decide whether the queue advances to a NEXT PRD
+# (ralph_advanced) on top of THIS PRD completing (ralph_completed). Mirrors the
+# supervisor's queue_pending_count (_load_loop_state). Prints an integer.
+ralph_queue_pending_count() {
+  python3 -c '
+import json, sys
+try:
+    q = json.load(open(".ralph/queue.json"))
+    entries = q.get("entries", []) if isinstance(q, dict) else []
+    print(sum(1 for e in entries if e.get("status", "pending") == "pending"))
+except Exception:
+    print(0)
+' 2>/dev/null || echo 0
+}
+
 # Run one iteration with a watchdog. Sets globals:
 #   ITER_MARKER (exit marker)
 #   ITER_LOG (log file path)
@@ -356,6 +429,8 @@ while (( iter < MAX_ITER )); do
         say "  ! 3 consecutive failures — synthesizing question for the oracle (auto-escalation)"
         synth_q_file=".ralph/questions/pending/Q-$(date -u +%Y%m%dT%H%M%SZ)-iter${iter}-stuck.md"
         first_unchecked="$(grep -nE '^\s*-\s*\[\s*\]' "$TRACKER" | head -1 | sed 's/^[0-9]*://' || true)"
+        # Phase 7: the loop is stuck (3 fails in a row) — notify as halted.
+        ralph_notify ralph_halted "iter $iter: 3 consecutive failures on task: ${first_unchecked:-unknown}"
         mkdir -p "$(dirname "$synth_q_file")"
         cat > "$synth_q_file" <<EOF
 ---
@@ -429,8 +504,14 @@ EOF
         warn "     Resolve the blocker, then restart with: bash ~/.cursor/skills/ralph/scripts/ralph_run.sh --unlimited"
         json_set "$STATE" "status" "awaiting_human"
         json_set "$STATE" "blocked_on_question" "\"$newest_pending_q\""
+        # Phase 7: a user-blocking question halts the loop — notify as halted.
+        ralph_notify ralph_halted "iter $iter raised a user-blocking question; loop halted awaiting human"
         break
       fi
+
+      # Phase 7: a pending question was written (RALPH_QUESTION). Notify the
+      # owning user before the oracle attempts a resolution.
+      ralph_notify ralph_question "iter $iter raised a question"
 
       say "  ? iter $iter raised a question. Invoking oracle..."
       # Run the oracle. Failure here is non-fatal — we still continue (with a warn).
@@ -465,6 +546,10 @@ EOF
       # EXCEPTION: if the first unchecked task is marked "User-blocking" in the tracker,
       # we know up front no oracle answer can unblock it — halt and wait for a human.
       first_unchecked="$(grep -nE '^\s*-\s*\[\s*\]' "$TRACKER" | head -1 | sed 's/^[0-9]*://' || true)"
+      # Phase 7: the iter reported BLOCKED — notify as halted (the loop either
+      # halts for a human or escalates to the oracle; either way the user wants
+      # to know the loop hit a blocker).
+      ralph_notify ralph_halted "iter $iter reported BLOCKED on task: ${first_unchecked:-unknown}"
       if [[ "$first_unchecked" == *"User-blocking"* ]] \
          || [[ "$first_unchecked" == *"user-blocking"* ]] \
          || [[ "$first_unchecked" == *"USER-BLOCKING"* ]]; then
@@ -545,3 +630,18 @@ if [[ "$final_status" == "running" ]]; then
   json_set "$STATE" "status" "finished"
 fi
 say "Loop finished. Status: $final_status. Tasks: $checked / $((unchecked + checked)). Iters run: $iter. Questions raised: $(json_get "$STATE" questions_raised)."
+
+# Phase 7: clean loop-end notifications. Only when the tracker is genuinely
+# complete (no unchecked boxes) — a MAX_ITER / paused / aborted exit is NOT a
+# completion. This is also the REAL queue-advance inspection point: per
+# ralph_init.sh's end-of-loop-hook note, queue.json is examined here (the
+# referenced ralph_archive_and_advance.sh does not exist). If pending PRDs
+# remain, the queue advances to the next one → ralph_advanced, on top of THIS
+# PRD's ralph_completed.
+if (( unchecked == 0 )) && [[ "$final_status" == "completed" || "$final_status" == "finished" ]]; then
+  ralph_notify ralph_completed "all $checked tasks complete"
+  queue_pending="$(ralph_queue_pending_count)"
+  if [[ "$queue_pending" =~ ^[0-9]+$ ]] && (( queue_pending > 0 )); then
+    ralph_notify ralph_advanced "queue advancing — $queue_pending PRD(s) remaining"
+  fi
+fi
