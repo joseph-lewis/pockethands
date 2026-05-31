@@ -27,6 +27,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from openhands.server.mcp_catalog import settings_paths
 from openhands.server.mcp_opt_ins import router as router_module
 
 # The raw colon-form identity auth hands back, and the sanitised safe id the
@@ -299,3 +300,108 @@ def test_opt_in_resolves_via_users_dir_env_prod_shape(
 
     assert resp.status_code == 200, resp.text
     assert 'context7' in _opt_in_names(nested_dir / 'settings.json')
+
+
+# ─── FOLLOW-UP AC-8 hardening #1 (PERF): dir-name match wins among many users ──
+
+
+def test_opt_in_nested_resolves_among_many_user_dirs(
+    env: SimpleNamespace, client: TestClient
+) -> None:
+    """With many sibling per-user dirs (none carrying a content id, the prod
+    shape), the cheap dir-name pass still selects the CALLER's file — proving the
+    dir-name-first resolution is correct, not just fast. Regression guard for the
+    perf hardening that stopped JSON-parsing every `<user>/settings.json`.
+    """
+    # Seed several decoy users plus the caller, none with an id key.
+    for raw in ('github:11111111', 'github:22222222', 'github:99999999'):
+        d = env.settings_dir / raw
+        d.mkdir(parents=True)
+        (d / 'settings.json').write_text(
+            json.dumps({'agent_settings': {'mcp_opt_ins': []}})
+        )
+    nested = env.seed_nested(_settings_payload(include_user_id=False))
+
+    resp = client.post('/api/users/me/mcp_opt_ins/context7')
+
+    assert resp.status_code == 200, resp.text
+    # Persisted into the CALLER's file only; decoys untouched.
+    assert 'context7' in _opt_in_names(nested)
+    for raw in ('github:11111111', 'github:22222222', 'github:99999999'):
+        decoy = env.settings_dir / raw / 'settings.json'
+        assert 'context7' not in _opt_in_names(decoy)
+
+
+# ─── FOLLOW-UP AC-8 hardening #2 (OBSERVABILITY): miss log carries dir+source ──
+
+
+def test_resolution_miss_logs_settings_dir_and_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
+) -> None:
+    """A resolution MISS logs the resolved settings_dir AND which env rung chose
+    it, so the log alone distinguishes "user file absent" from "router pointed at
+    the wrong dir". Resolves via rung 2 (OPENHANDS_USERS_DIR), the prod rung.
+    """
+    settings_dir = tmp_path / 'users'
+    settings_dir.mkdir()
+    for var in ('OH_USER_SETTINGS_DIR', 'FILE_STORE_PATH'):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv('OPENHANDS_USERS_DIR', str(settings_dir))
+
+    with caplog.at_level('WARNING', logger=router_module.logger.name):
+        resolved = router_module._resolve_user_settings_path(
+            router_module._settings_dir(),
+            USER_SAFE,
+            for_write=True,
+            op='write',
+            name='context7',
+        )
+
+    # No file exists → flat-path fallback, exactly as before.
+    assert resolved == settings_dir / f'{USER_SAFE}.json'
+    text = caplog.text
+    assert 'settings resolution miss' in text
+    assert f'settings_dir={settings_dir}' in text
+    # Source label names the env rung that chose the dir (rung 2 here).
+    assert f'settings_dir_source={settings_paths.USERS_DIR_ENV}' in text
+
+
+# ─── FOLLOW-UP AC-8 hardening #3 (MAINTAINABILITY): one shared resolver ───────
+
+
+def test_settings_dir_resolution_shared_single_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`router._settings_dir()` delegates to the shared `settings_paths` resolver
+    (the SAME one the reconciler uses), so the WRITE and READ paths can't drift.
+    Asserts agreement across all four precedence rungs + the source labels.
+    """
+    for var in ('OH_USER_SETTINGS_DIR', 'OPENHANDS_USERS_DIR', 'FILE_STORE_PATH'):
+        monkeypatch.delenv(var, raising=False)
+
+    # rung 4: default.
+    assert router_module._settings_dir() == settings_paths.resolve_settings_dir()
+    assert settings_paths.resolve_settings_dir_with_source() == (
+        settings_paths.DEFAULT_SETTINGS_DIR,
+        settings_paths.SOURCE_DEFAULT,
+    )
+    # rung 3: FILE_STORE_PATH/users.
+    monkeypatch.setenv('FILE_STORE_PATH', '/.openhands')
+    assert router_module._settings_dir() == settings_paths.resolve_settings_dir()
+    assert settings_paths.resolve_settings_dir_with_source() == (
+        Path('/.openhands/users'),
+        settings_paths.FILE_STORE_PATH_ENV,
+    )
+    # rung 2: OPENHANDS_USERS_DIR (prod).
+    monkeypatch.setenv('OPENHANDS_USERS_DIR', '/.openhands/users')
+    assert settings_paths.resolve_settings_dir_with_source() == (
+        Path('/.openhands/users'),
+        settings_paths.USERS_DIR_ENV,
+    )
+    # rung 1: explicit override.
+    monkeypatch.setenv('OH_USER_SETTINGS_DIR', '/custom/dir')
+    assert router_module._settings_dir() == Path('/custom/dir')
+    assert settings_paths.resolve_settings_dir_with_source() == (
+        Path('/custom/dir'),
+        settings_paths.SETTINGS_DIR_ENV,
+    )

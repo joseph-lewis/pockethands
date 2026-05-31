@@ -54,6 +54,7 @@ from .per_user_category_c_actions import (
 )
 from .per_user_desired_state import PerUserContainerEntry, build_desired_state
 from .reconciler_metrics import reconciler_metrics
+from . import settings_paths
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids a hard FastAPI import
     from fastapi import FastAPI
@@ -72,19 +73,18 @@ _RECONCILER_TASK_KEY = 'oh_per_user_reconciler_task'
 # `GET /api/v1/admin/reconciler/status` endpoint reads this buffer.
 _STATUS_RING_CAPACITY = 10
 
-# Env vars + defaults MIRROR the catalog router (`OH_MCP_CATALOG_REPO_PATH`) and
-# the opt-in router (`OH_USER_SETTINGS_DIR`) so the background loop reconciles
-# the SAME dirs the HTTP API reads/writes. Kept as local constants (not imported
-# from those routers) to avoid importing their heavy FastAPI deps into a module
-# that must stay unit-testable without a running app.
-_SETTINGS_DIR_ENV = 'OH_USER_SETTINGS_DIR'
-# Secondary resolvers (PRD §3.2(b)): when the explicit override is unset, fall
-# back to the deployment's per-user dir so the reconciler is correct-by-default
-# without anyone remembering to set OH_USER_SETTINGS_DIR. Prod exports
-# OPENHANDS_USERS_DIR=/.openhands/users and FILE_STORE_PATH=/.openhands.
-_USERS_DIR_ENV = 'OPENHANDS_USERS_DIR'
-_FILE_STORE_PATH_ENV = 'FILE_STORE_PATH'
-_DEFAULT_SETTINGS_DIR = Path('/data/openhands/settings')
+# The per-user settings-dir precedence now lives in the stdlib-only
+# `mcp_catalog.settings_paths` module — the SINGLE source of truth shared with
+# the opt-in router (`mcp_opt_ins/router._settings_dir`) so the background loop
+# reconciles the SAME dirs the HTTP API reads/writes and the two can never drift
+# (the DEFECT-A class that 404'd opt-ins on prod). These names are thin aliases
+# kept for back-compat with existing references + tests. The catalog dir stays
+# local (it is reconciler-specific). MIRRORS the catalog router's
+# `OH_MCP_CATALOG_REPO_PATH`.
+_SETTINGS_DIR_ENV = settings_paths.SETTINGS_DIR_ENV
+_USERS_DIR_ENV = settings_paths.USERS_DIR_ENV
+_FILE_STORE_PATH_ENV = settings_paths.FILE_STORE_PATH_ENV
+_DEFAULT_SETTINGS_DIR = settings_paths.DEFAULT_SETTINGS_DIR
 _CATALOG_DIR_ENV = 'OH_MCP_CATALOG_REPO_PATH'
 _DEFAULT_CATALOG_DIR = Path('/workspace/pockethands/mcp-catalog')
 
@@ -282,26 +282,13 @@ async def reconciler_tick(
 
 
 def _resolve_settings_dir() -> Path:
-    """Per-user settings dir, resolved by precedence (PRD §3.2(b)).
+    """Per-user settings dir, resolved by the shared 4-rung precedence.
 
-    First set (non-empty) wins:
-      1. ``OH_USER_SETTINGS_DIR`` — explicit override (matches the opt-in router).
-      2. ``OPENHANDS_USERS_DIR`` — the deployment's per-user dir (prod sets this
-         to ``/.openhands/users``), making the reconciler correct-by-default
-         without an extra env var.
-      3. ``FILE_STORE_PATH`` + ``/users`` — derived from the file-store root.
-      4. ``_DEFAULT_SETTINGS_DIR`` (``/data/openhands/settings``) — final fallback.
+    Delegates to `settings_paths.resolve_settings_dir` (PRD §3.2(b)) — the SINGLE
+    definition also used by the opt-in router's `_settings_dir`, so the READ path
+    (this reconciler) and the WRITE path (the HTTP API) resolve the SAME dir.
     """
-    explicit = os.environ.get(_SETTINGS_DIR_ENV)
-    if explicit:
-        return Path(explicit)
-    users_dir = os.environ.get(_USERS_DIR_ENV)
-    if users_dir:
-        return Path(users_dir)
-    file_store = os.environ.get(_FILE_STORE_PATH_ENV)
-    if file_store:
-        return Path(file_store) / 'users'
-    return _DEFAULT_SETTINGS_DIR
+    return settings_paths.resolve_settings_dir()
 
 
 def _resolve_catalog_dir() -> Path:
