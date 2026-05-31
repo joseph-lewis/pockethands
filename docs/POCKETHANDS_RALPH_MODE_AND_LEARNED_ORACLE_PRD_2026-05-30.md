@@ -536,3 +536,225 @@ heavily in future recall + recalibration.
       and View-PRD reveals it; 2 concurrent loops stay isolated.
 
 ---
+
+> **── ENHANCEMENT ADDENDUM (2026-05-31) ──**
+> Phases 4–8 below were appended after the loop started building Phases
+> 1–3. The TL;DR §0 always promised a Learned Oracle (Phase 4) and
+> escalation routing (Phase 5) but their task checklists were never
+> written into §6 — this addendum supplies them, PLUS three net-new
+> phases the human explicitly requires: **Phase 6** wires the
+> already-built (but DARK) FCM push module into the LIVE app server,
+> **Phase 7** adds the missing Flutter call-sites + unifies the two
+> disconnected push systems so ralph events ALSO push, and **Phase 8**
+> is the end-to-end Android verification gate. The single hard
+> requirement driving 6–8: *every* coding task — normal chat AND ralph
+> loops — must push to the user's Android phone on **questions, halts,
+> and completions**. Phases keep the same hard-gate discipline: a phase
+> must pass its acceptance gate before the next starts.
+
+### Phase 4 — Learned Oracle (per-user decision memory)
+
+> Builds the §5 design. Server work = overlay patches; the bash oracle
+> driver gains a pre-step that calls the new endpoints. Per-user
+> isolation (§5.1, AGENTS.md rule 3) is the top correctness invariant —
+> write the isolation test FIRST.
+
+- [ ] Add overlay module `.pockethands-patches/v0/openhands/server/oracle/`
+      with `__init__.py` + a 10-line `README.md` describing the per-user
+      store layout (`/.openhands/users/github:<id>/oracle/` — `decisions.jsonl`,
+      `index/`, `calibration.json`) anchored on `get_user_id()` from
+      `server/auth/github_oauth_user_auth.py` (the isolation anchor §1.1).
+- [ ] Write `server/oracle/store.py`: append-only `decisions.jsonl`
+      reader/writer keyed by `user_id` (JWT `sub` ONLY). One decision
+      record per the §5.1 schema. `read_decisions(user_id)` and
+      `append_decision(user_id, record)`. Path is derived from
+      `get_user_id()` — a body/query `user_id` MUST be rejected. Survives
+      container restarts (lives in the per-user settings file-store root).
+- [ ] Write `server/oracle/features.py`: pure functions extracting the
+      §5.1 `features` block from a question (`reversibility`, `scope`,
+      `risk_reward`, `prd_constrained`, `stack_idiomatic_choice`) +
+      a `category` classifier (`naming|dependency|architecture|scope|ux|data`).
+      Deterministic + unit-testable with fixture questions.
+- [ ] Write `server/oracle/calibration.py`: rolling `calibration.json`
+      stats — per-category historical agreement rate + a Brier-score
+      tracker of oracle-vs-human outcomes. `update(record)` recomputes
+      after each resolution. Used to calibrate the blended confidence so
+      "0.85" empirically means ~85% likely-correct (§5.2).
+- [ ] Write `server/oracle/engine.py`: the hybrid confidence engine (§5.2).
+      `predict(user_id, question) -> {predicted, confidence, nearest_refs}`.
+      `confidence = w_f*feature_score + w_r*recall_score`, clamped 0–1,
+      then calibrated. Semantic recall: embed the question, find K nearest
+      past decisions FOR THIS USER (tight+consistent neighbours ↑ recall).
+      **Cold-start**: with `< N` decisions, fall back to the existing
+      stateless `prompts/oracle.md` rules + a conservative confidence
+      ceiling so it asks MORE while learning (§5.2 cold-start).
+- [ ] Embeddings: use the user's active LLM-profile embedding endpoint if
+      available, else a local deterministic embedding (hashing/MiniLM-style)
+      so the engine works with ANY model and needs no extra credentials.
+      Index is per-user under `oracle/index/` (NEVER shared).
+- [ ] Add overlay endpoint `POST /api/v1/oracle/predict`
+      (`server/routes/oracle.py`, new router, perm `ralph:answer` reused
+      or new `oracle:predict`): JWT-gated, body = the question round +
+      extracted features; returns `{predicted, confidence, nearest_refs}`.
+      `user_id` from `sub` ONLY.
+- [ ] Add overlay endpoint `POST /api/v1/oracle/record`: appends a
+      resolved decision (auto OR human) + triggers `calibration.update`.
+      Records `answered_by`, `oracle_predicted`, `oracle_confidence`,
+      `human_overrode` (the gold training signal §5.1).
+- [ ] Wire the router in the LIVE app: add `app.include_router(oracle_router)`
+      to `.pockethands-patches/v0/openhands/app_server/app.py` following the
+      existing `include_router` precedent (e.g. the transcription_router
+      block at app.py L163-169). **NOT** `server/app.py` (deprecated shim).
+- [ ] Augment the bash oracle driver: `.cursor/skills/ralph/scripts/
+      ralph_answer_question.sh` AND the `openhands-conversation` oracle arm
+      gain a pre-step — call `POST /api/v1/oracle/predict` (with `RALPH_OH_JWT`).
+      If `confidence >= oracle_autoanswer_confidence_threshold` → auto-answer
+      with `predicted`, then `POST /api/v1/oracle/record`. Else → escalate
+      (Phase 5). Every resolution (auto or human) calls `/oracle/record`.
+- [ ] Augment `.cursor/skills/ralph/prompts/oracle.md`: inject the
+      `nearest_refs` as a `<USER_PAST_DECISIONS>` block so the LLM-side
+      reasoning also sees the user's style (§5.3).
+- [ ] Settings: add `oracle_autoanswer_confidence_threshold` (default 0.85),
+      `oracle_learning_enabled` (default true) to `UserSettings`
+      (`features/settings/system_prompt/settings_service.dart` + the server
+      settings schema), per §0.1.
+- [ ] Tests: isolation test FIRST (user A's `/oracle/predict` + `/record`
+      never read/write user B's store — T-A1 style); feature-extraction
+      unit tests; calibration math test; cold-start test (asks more with
+      `< N` decisions); a recall test (consistent neighbours → high
+      confidence + correct predicted answer).
+- [ ] **Gate 4 acceptance**: with a seeded per-user decision history, a
+      repeated-category question is auto-answered ≥ threshold in the user's
+      learned style and recorded; a novel/high-scope question stays below
+      threshold; user A and user B oracle stores are provably isolated;
+      `flutter analyze` + server pytest green.
+
+---
+
+### Phase 5 — Escalation routing + threshold settings
+
+> When the oracle's confidence is BELOW threshold, the loop must escalate
+> to the human per `oracle_escalation_mode` (§3.4). This is the FIRST half
+> of "ralph questions notify the device" — the push transport itself is
+> unified in Phase 7; here we build the routing + the in-chat card path +
+> the pause/resume + the dashboard async-answer surface.
+
+- [ ] Settings: add `oracle_escalation_mode` enum (`both`/`chat`/`async`,
+      default `both`) to `UserSettings` (§0.1). Surface it in the LLM
+      Profiles / Ralph settings area with a clear description of each mode.
+- [ ] Server: in the oracle pre-step (Phase 4), when `confidence < threshold`,
+      branch on `oracle_escalation_mode`:
+      - **chat**: emit a `pockethands.question.v1` round (origin
+        `ralph_inloop`, `ralph_project_id` set) into the conversation's
+        event stream so the live chat renders a question card (reuse the
+        Phase 2 widget + `POST /conversation/{id}/answer-round`). Answering
+        resumes the loop immediately (write to `.ralph/questions/answered/`,
+        move `pending/`→`resolved/`, then `POST /oracle/record`).
+      - **async**: the loop transitions to HALT status `awaiting_human`
+        (the supervisor already has this status, §1.1), fires a push
+        (Phase 7 transport), and the question surfaces on the Ralph
+        dashboard `_PendingQuestionsCard` for later answering.
+      - **both** (default): chat card if the conversation/app is open
+        (detect via an "app online" signal — reuse the existing event-poll
+        presence or a last-seen heartbeat), else async (pause + push +
+        dashboard).
+- [ ] Make the dashboard `_PendingQuestionsCard` (currently read-only,
+      §1.3) INTERACTIVE: render each pending question as the same Phase 2
+      card; submitting calls `POST /api/v1/ralph/answer` (exists) which
+      resumes the paused loop. Add a `RalphApi.answerQuestion` round-aware
+      path if the existing `/answer` is too thin.
+- [ ] Detect "app/conversation open" reliably: add a lightweight
+      `POST /api/v1/presence/heartbeat` (or reuse the chat event-poll as
+      an implicit heartbeat) so the `both` branch can decide chat-vs-async
+      deterministically. Default to async if presence is unknown (so a
+      question is NEVER silently dropped).
+- [ ] Flutter: when a `ralph_inloop` question round arrives in the active
+      conversation, render it inline exactly like Phase 2 (same widget,
+      `ValueKey('question-card-<round_id>')`); answering posts the answer
+      round and shows a confirmation bubble. The Ralph status strip
+      reflects `awaiting_human` while paused.
+- [ ] Tests: routing test (below-threshold + each escalation mode →
+      correct branch); a chat-resume test (answer round resumes the loop);
+      an async-pause test (loop status flips to `awaiting_human`, a push
+      is enqueued, dashboard shows the question); a "presence unknown →
+      async" test (never drop a question).
+- [ ] **Gate 5 acceptance**: a low-confidence in-loop question with mode
+      `chat` shows a live card that resumes the loop on answer; with mode
+      `async` the loop pauses, a push is enqueued (asserted via the Phase 7
+      dispatcher mock), and the dashboard shows the question; `both`
+      picks chat when present, async when absent; no question is ever
+      dropped; tests green.
+
+---
+
+### Phase 6 — Wire the FCM push module into the LIVE app server
+
+> **The single highest-leverage fix.** The entire `server/push/` module
+> (dispatcher, fcm_client, hooks, routes, models — all 25 `T-FCM-S*`
+> tasks) is ALREADY BUILT and unit-tested in the overlay. But its
+> startup wiring lives ONLY in `.pockethands-patches/v0/openhands/server/
+> app.py.patch`, and `server/app.py` is a **DEPRECATED shim** (see its
+> own NOTE dated 2026-05-30, L136-143) that does NOT register routers or
+> middleware at runtime. The real app is `app_server/app.py`. So today
+> `/api/v1/push/device-tokens` does not exist on the live server and the
+> agent-state-change hook never fires — the whole chat-finished/error/
+> awaiting-input push path is DARK. This phase ports the wiring to the
+> live app, exactly as the reconciler was ported (the app.py reconciler
+> lifespan at L56-102 is the precedent — `on_event` is a dead no-op when
+> a custom `lifespan=` is passed to `FastAPI(...)`, so use a REAL lifespan).
+
+- [ ] Add `app.include_router(push_router)` to
+      `.pockethands-patches/v0/openhands/app_server/app.py` following the
+      existing `include_router` precedent (the transcription_router block
+      at L163-169 is the closest model — JWT-gated, always-mounted). Import
+      `from openhands.server.push.routes import router as push_router`.
+      This mounts `POST /api/v1/push/device-tokens` + `/device-tokens/test`
+      on the LIVE server.
+- [ ] Add a REAL lifespan to `app_server/app.py` that: (a) builds the
+      process-wide `PushDispatcher` (FCM client from
+      `FIREBASE_SERVICE_ACCOUNT_JSON_PATH`, DB from `POCKETHANDS_FCM_DB_PATH`),
+      (b) calls `push.hooks.configure_hooks(dispatcher)`, (c) calls
+      `push.hooks.register(app)` to bind `on_agent_state_change` to the
+      discovered state-change surface. Append it to the `lifespans` list
+      (mirror the `_per_user_reconciler_lifespan` pattern at L79-102).
+      Gate on a `POCKETHANDS_FCM_ENABLED` kill-switch (default ON, but a
+      missing service-account JSON degrades to a logged no-op per
+      FCM_SERVER_PLAN §2.4 — NEVER crash the app).
+- [ ] If `push.hooks.register()` returns `"manual"` (no dynamic surface
+      found), the lifespan MUST find the live state-change call site in
+      `app_server/` and invoke `on_agent_state_change(session, old, new)`
+      directly from it (the hooks module's `register()` docstring + the
+      candidate-surface list at hooks.py L299-302 document the resolution
+      order). Record the discovered surface in the push README's verified-
+      hook section (FCM_SERVER_PLAN §6.4). **This is the make-or-break
+      step** — without a real call site, no `finished`/`error`/
+      `awaiting_input` push will ever fire. Verify by reading the
+      app_server conversation/event code, not by guessing.
+- [ ] Verify the agent-state-change hook actually reaches a `finished`
+      transition for an `openhands-conversation` ralph iter too (ralph
+      iters ARE conversations under the hood — so a ralph loop's per-iter
+      conversation finishing is also a `finished` event the hook can see).
+      Document whether per-iter `finished` pushes are desirable or noisy;
+      if noisy, suppress per-iter and rely on Phase 7's loop-level ralph
+      pushes instead (decision recorded in the README).
+- [ ] Remove/deprecate the now-redundant `server/app.py.patch` FCM wiring
+      OR add a loud comment that it's superseded by the `app_server/app.py`
+      wiring, so a future reader doesn't re-add it to the dead shim.
+- [ ] Tests: an app-factory test that asserts `push_router` is mounted on
+      the live `app_server` app (route exists) and that the lifespan builds
+      a dispatcher + registers the hook (mock the FCM client); a
+      "missing service-account JSON → app still boots, dispatcher is no-op"
+      test; reuse the existing `tests/push/` suite unchanged.
+- [ ] Update `.pockethands-patches/v0/openhands/server/push/README.md`
+      with the VERIFIED live hook entry point (surface name from
+      `registered_via()`) + the `app_server/app.py` wiring location.
+- [ ] **Gate 6 acceptance**: on a freshly-rebuilt container,
+      `POST /api/v1/push/device-tokens/test` (with a real JWT) returns 200
+      and the dispatcher attempts a send; `hooks.is_registered()` is True
+      and `registered_via()` names a real surface (NOT `"manual"` unless
+      the manual call site is verified wired); driving any agent to
+      `finished`/`error`/`awaiting_input` calls `send_for_event` exactly
+      once per transition (asserted with the FCM client mocked); app boots
+      cleanly with NO service-account JSON present.
+
+---
