@@ -22,12 +22,27 @@
 # returned confidence is >= oracle_autoanswer_confidence_threshold (default
 # 0.85), the predicted choice is auto-written to answered/ and the decision is
 # recorded via POST /api/v1/oracle/record (answered_by=oracle_predicted) — no
-# LLM turn is spent. Otherwise the driver escalates to the LLM oracle arm
-# (claude-tmux or openhands-conversation); Phase 5 will add richer escalation
-# routing. EVERY resolution (auto OR LLM) calls /oracle/record so the engine
-# keeps learning the user's decision style. Both calls are best-effort: if the
-# oracle API is unreachable or learning is disabled, the driver degrades
-# gracefully to the plain LLM oracle path and never blocks the loop.
+# LLM turn is spent.
+#
+# ── Phase 5 escalation routing (PRD §3.4 / §5.3) ────────────────────────────
+# When confidence is BELOW threshold, the question is NOT auto-answered — it is
+# escalated to the HUMAN, routed by the per-user `oracle_escalation_mode`:
+#   • chat  — emit a `pockethands.question.v1` round (origin ralph_inloop,
+#             ralph_project_id set) into the conversation event stream so the
+#             Phase-2 widget renders a live card; the human answers via
+#             POST /conversation/{id}/answer-round (or the dashboard), which
+#             writes answered/ + moves pending/ -> resolved/ and resumes the loop.
+#   • async — pause the loop (status `awaiting_human`), fire a push (Phase 7),
+#             and surface the pending question on the Ralph dashboard.
+#   • both  — chat if the app/conversation is present (presence probe), else
+#             async. (default)
+# A question is NEVER dropped: unknown presence or an unavailable live-emit
+# surface falls back to async so the pending file always reaches the dashboard.
+# EVERY high-confidence auto-resolution calls /oracle/record so the engine keeps
+# learning the user's style; the human's escalated answer is recorded by the
+# answer endpoint's caller. All network calls are best-effort: if the oracle API
+# is unreachable or learning is disabled, the driver degrades gracefully and
+# never blocks the loop.
 
 set -euo pipefail
 
@@ -72,6 +87,19 @@ THRESHOLD="${RALPH_ORACLE_AUTOANSWER_THRESHOLD:-}"
 LEARNING_ENABLED="${RALPH_ORACLE_LEARNING_ENABLED:-}"
 [ -z "$LEARNING_ENABLED" ] && LEARNING_ENABLED="$(jqr '.runner.oracle.learning_enabled')"
 [ -z "$LEARNING_ENABLED" ] && LEARNING_ENABLED="true"
+
+# Phase 5 (§3.4): where a BELOW-threshold question is routed to the human.
+#   chat | async | both (default). Env override → config → default. Anything
+#   unrecognised normalises to `both` (the safe default that never drops a Q).
+ESCALATION_MODE="${RALPH_ORACLE_ESCALATION_MODE:-}"
+[ -z "$ESCALATION_MODE" ] && ESCALATION_MODE="$(jqr '.runner.oracle.escalation_mode')"
+[ -z "$ESCALATION_MODE" ] && ESCALATION_MODE="both"
+case "$ESCALATION_MODE" in chat|async|both) ;; *) ESCALATION_MODE="both" ;; esac
+
+# The ralph project_id IS the originating conversation_id (server ralph.py §5).
+CONV_ID="$(jqr '.runner.openhands.conversation_id')"
+PROJECT_ID="$CONV_ID"
+STATE_PATH="$RALPH_DIR/state.json"
 
 # ---------------------------------------------------------------------------
 # Build the oracle prompt from the question file + PRD context
@@ -262,21 +290,188 @@ inject_past_decisions() {
 }
 
 # ---------------------------------------------------------------------------
-# Main: predict pre-step → (auto-answer) or (LLM arm + record)
+# Phase 5 — escalation routing (PRD §3.4): below-threshold → the HUMAN.
+#
+# The driver does NOT auto-answer here (no LLM turn). It routes the pending
+# question per `oracle_escalation_mode` and returns 0 (escalation is a
+# successful resolution path, not a loop failure); the human's answer arrives
+# asynchronously and writes answered/ + moves pending/ -> resolved/.
+# ---------------------------------------------------------------------------
+
+# Stable, deterministic round_id from the question filename — correlates the
+# answer round back. e.g. Q-20260531T...-iter50.md -> qr_Q-20260531T..._iter50
+ROUND_ID="qr_$(printf '%s' "$(basename "$QUESTION_FILE" .md)" | tr -c 'A-Za-z0-9_-' '_')"
+ROUNDS_DIR="$RALPH_DIR/questions/rounds"
+
+# Build a schema-valid pockethands.question.v1 round (origin ralph_inloop) from
+# the Ralph Q-*.md: the "# Question" paragraph becomes the q1 prompt; each
+# numbered line under "## Options I considered" becomes a selectable option;
+# the app always renders an "Other" free-text row (allowOther:true). Matches
+# server/questions/models.py::QuestionRound.
+build_inloop_round() {
+  local prompt opts_json
+  prompt="$(awk '
+    /^# Question[[:space:]]*$/ {grab=1; next}
+    /^#/ && grab {grab=0}
+    grab {print}
+  ' "$QUESTION_FILE" 2>/dev/null | sed '/^[[:space:]]*$/d' | head -20)"
+  [ -n "$prompt" ] || prompt="A Ralph iteration needs a decision (see the question detail)."
+
+  opts_json="$(awk '
+    /^## Options I considered[[:space:]]*$/ {grab=1; next}
+    /^##/ && grab {grab=0}
+    grab && /^[0-9]+\./ {sub(/^[0-9]+\.[[:space:]]*/, ""); print}
+  ' "$QUESTION_FILE" 2>/dev/null \
+    | jq -R -s -c 'split("\n") | map(select(length>0))
+        | to_entries | map({id: ("o" + (((.key)+1)|tostring)), label: .value, description: null})' \
+    2>/dev/null || echo '[]')"
+  [ -n "$opts_json" ] && [ "$opts_json" != "null" ] || opts_json='[]'
+
+  jq -n \
+    --arg rid "$ROUND_ID" \
+    --arg conv "$CONV_ID" \
+    --arg proj "$PROJECT_ID" \
+    --arg prompt "$prompt" \
+    --argjson opts "$opts_json" \
+    '{
+      schema: "pockethands.question.v1",
+      round_id: $rid,
+      origin: "ralph_inloop",
+      conversation_id: $conv,
+      ralph_project_id: (if $proj == "" then null else $proj end),
+      questions: [
+        { id: "q1", header: "Ralph Q", prompt: $prompt,
+          multiSelect: false, options: $opts, allowOther: true }
+      ]
+    }'
+}
+
+# Persist the round JSON artifact (consumed by the live chat card + dashboard).
+# Echoes the file path on success; empty on failure (non-fatal).
+persist_round() {
+  mkdir -p "$ROUNDS_DIR" 2>/dev/null || return 0
+  local round_file="$ROUNDS_DIR/$(basename "$QUESTION_FILE" .md).round.json"
+  if build_inloop_round > "$round_file" 2>/dev/null; then
+    printf '%s' "$round_file"
+  else
+    log "round build failed (non-fatal)"
+  fi
+}
+
+# Presence probe for the `both` branch (§3.4). Best-effort GET against the
+# presence endpoint (a later tracker item). 0 => app/conversation OPEN (chat);
+# non-zero => unknown/closed (async — NEVER drop a question).
+presence_open() {
+  oracle_api_ready || return 1
+  [ -n "$CONV_ID" ] || return 1
+  local resp open
+  resp="$(curl -sS --max-time 5 -X GET \
+    "$BASE_URL/api/v1/presence/heartbeat?conversation_id=$CONV_ID" \
+    -H "Authorization: Bearer $JWT" 2>/dev/null || true)"
+  [ -n "$resp" ] || return 1
+  open="$(printf '%s' "$resp" | jq -r '.open // .present // false' 2>/dev/null || echo false)"
+  [ "$open" = "true" ]
+}
+
+# Emit the round into the live conversation event stream so the Phase-2 widget
+# renders a tappable card (answered via /conversation/{id}/answer-round). The
+# live emit surface lands with the Flutter render task; until then this 404s,
+# returns non-zero, and the caller falls back to async (never drops the Q).
+emit_chat_round() {
+  local round_json="$1"
+  oracle_api_ready || return 1
+  [ -n "$CONV_ID" ] || return 1
+  curl -sS --max-time 15 -X POST \
+    "$BASE_URL/api/v1/conversation/$CONV_ID/question-round" \
+    -H "Authorization: Bearer $JWT" \
+    -H 'Content-Type: application/json' \
+    -d "$round_json" 2>/dev/null >/dev/null
+}
+
+# Fire the async push (Phase 7 adds POST /api/v1/ralph/notify). Best-effort and
+# always returns 0 — a missing push surface logs a no-op; the question still
+# surfaces on the dashboard, so it is never lost.
+fire_async_push() {
+  oracle_api_ready || { log "push: oracle API not configured — no-op"; return 0; }
+  [ -n "$PROJECT_ID" ] || { log "push: no project_id — no-op"; return 0; }
+  if curl -sS --max-time 10 -X POST \
+       "$BASE_URL/api/v1/ralph/notify" \
+       -H "Authorization: Bearer $JWT" \
+       -H 'Content-Type: application/json' \
+       -d "$(jq -n --arg p "$PROJECT_ID" --arg r "$ROUND_ID" \
+         '{event: "ralph_question", project_id: $p, detail: {round_id: $r}}')" \
+       2>/dev/null >/dev/null; then
+    log "async push fired (ralph_question, project=$PROJECT_ID)"
+  else
+    log "push unavailable (Phase 7 not wired) — no-op; question stays on dashboard"
+  fi
+}
+
+# Best-effort pause: mirror the loop's own `awaiting_human` status so the
+# dashboard reflects the pause. The pending Q-*.md already surfaces via
+# /api/v1/ralph/status; the human answers it later.
+set_loop_awaiting_human() {
+  [ -f "$STATE_PATH" ] || return 0
+  local tmp qbase; tmp="$(mktemp)"; qbase="$(basename "$QUESTION_FILE")"
+  if jq --arg q "$qbase" \
+       '.status = "awaiting_human" | .blocked_on_question = $q' \
+       "$STATE_PATH" > "$tmp" 2>/dev/null; then
+    mv "$tmp" "$STATE_PATH"
+    log "loop status -> awaiting_human (blocked_on_question=$qbase)"
+  else
+    rm -f "$tmp"
+  fi
+}
+
+# Route a below-threshold question to the human per ESCALATION_MODE. Always
+# returns 0 (escalation handled — not a failure).
+escalate_to_human() {
+  local branch round_file presence="n/a"
+  round_file="$(persist_round)"
+
+  case "$ESCALATION_MODE" in
+    chat)  branch="chat" ;;
+    async) branch="async" ;;
+    both)
+      if presence_open; then branch="chat"; presence="open"
+      else branch="async"; presence="unknown"; fi
+      ;;
+  esac
+
+  # AUDIT: one structured line per routing decision (round_id, mode, chosen
+  # branch, presence) so a dropped/misrouted question is diagnosable.
+  log "escalate routing: round_id=$ROUND_ID mode=$ESCALATION_MODE branch=$branch presence=$presence conversation=${CONV_ID:-<none>}"
+
+  if [ "$branch" = "chat" ]; then
+    if [ -n "$round_file" ] && emit_chat_round "$(cat "$round_file" 2>/dev/null)"; then
+      log "chat: emitted ralph_inloop question round into conversation $CONV_ID (answering resumes the loop)"
+      return 0
+    fi
+    log "chat: live emit surface unavailable — falling back to async (never drop the question)"
+    branch="async"
+  fi
+
+  # async (or chat fallback): pause + push + leave pending for the dashboard.
+  set_loop_awaiting_human
+  fire_async_push
+  log "async: question paused awaiting_human + on dashboard (pending/$(basename "$QUESTION_FILE"))"
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# Main: predict pre-step → (auto-answer ≥ threshold) or (escalate to human)
 # ---------------------------------------------------------------------------
 main() {
   if oracle_prestep; then
+    # Auto-answered ≥ threshold (answered/ written + recorded). Done.
     exit 0
   fi
 
-  inject_past_decisions
-
-  case "$RUNNER_KIND" in
-    openhands-conversation) oracle_via_openhands ;;
-    *)                      oracle_via_claude_tmux ;;
-  esac
-
-  record_llm_resolution
+  # Below threshold → route to the human per oracle_escalation_mode (§3.4).
+  # The legacy LLM-oracle arms (oracle_via_claude_tmux / oracle_via_openhands /
+  # inject_past_decisions / record_llm_resolution) are SUPERSEDED by this
+  # routing and are no longer on the resolution path.
+  escalate_to_human
 }
 
 main "$@"
