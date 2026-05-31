@@ -427,6 +427,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ref
           .read(foregroundedConversationIdProvider.notifier)
           .state = widget.conversationId;
+      // Phase 7: subscribe this device to the per-conversation FCM
+      // topic (`conversations.<id>`) so the server-side Stop / ralph
+      // hooks can fan a push out to every device interested in THIS
+      // chat. Fire-and-forget (the stub no-ops; the real Firebase
+      // impl subscribes the topic). Mirror-unsubscribed in `dispose`.
+      // Best-effort: swallow async failures (transient FCM / network /
+      // token errors) so they don't surface as uncaught zone errors —
+      // a failed subscribe just means this device won't get this
+      // chat's pushes until next open, never a crash.
+      unawaited(
+        ref
+            .read(pushNotificationServiceProvider)
+            .subscribeToConversation(widget.conversationId)
+            .catchError((Object _) {}),
+      );
     });
   }
 
@@ -452,6 +467,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (notifier.state == widget.conversationId) {
         notifier.state = null;
       }
+      // Phase 7: mirror the `initState` subscribe — leave the
+      // per-conversation FCM topic on close so a backgrounded /
+      // archived chat stops fanning out pushes to this device. Read
+      // through the cached container because Riverpod's `ref` is
+      // already invalidated by the time `dispose` runs. Fire-and-
+      // forget (stub no-ops; real impl unsubscribes the topic); swallow
+      // async failures so a transient unsubscribe error can't surface
+      // as an uncaught zone error during teardown.
+      unawaited(
+        container
+            .read(pushNotificationServiceProvider)
+            .unsubscribeFromConversation(widget.conversationId)
+            .catchError((Object _) {}),
+      );
     }
     super.dispose();
   }

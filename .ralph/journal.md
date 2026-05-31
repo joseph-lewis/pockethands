@@ -625,3 +625,13 @@
 - Files changed: pockethands/lib/app.dart, pockethands/lib/services/fcm_lifecycle_coordinator.dart (new), pockethands/lib/services/firebase_push_notification_service.dart, pockethands/lib/services/push_notification_service.dart
 - Commit: see ralph(iter-065) commit
 - Notes: Adopted a prior iter's complete, uncommitted mid-edit of THIS exact task rather than stash+rewrite identical code — grounded every referenced symbol before adopting. New FcmLifecycleCoordinator owns ordering perm→register→wireRefresh; sign-out unregisters with the OUTGOING jwt. wireTokenRefresh gated to FirebasePushNotificationService only; Stub override is a no-op (iOS/web).
+
+### iter-066 @ 2026-05-31 22:45
+- Task picked: [Phase 7] Flutter: when a conversation opens, call subscribeToConversation(conversationId) (topic conversations.<id>); unsubscribe on close.
+- Result: success
+- Tests: pass (flutter test push_notification_service_test.dart = 24/24; --timeout=30s)
+- Lint: pass (flutter analyze chat_screen.dart = No issues found)
+- Sentinel: pass_with_warnings (run zf5vt6uujnwvntp71xf05n4g, 0 Critical; 4 warnings)
+- Files changed: pockethands/lib/features/conversations/chat_screen.dart
+- Commit: <filled by commit>
+- Notes: Wired existing PushNotificationService.subscribe/unsubscribeFromConversation into ChatScreen lifecycle — subscribe in initState post-frame (after the existing `if(!mounted)return` guard, alongside foregroundedConversationIdProvider set), unsubscribe in dispose via cached ProviderContainer. Both unawaited+catchError-swallowed (best-effort; stub no-ops). Sentinel warnings handled: #2 (post-frame-after-dispose) already mitigated by the existing mounted guard; #1/#3 (uncaught async / logging) addressed by adding .catchError swallow; #4 (subscribe-before-ownership, note/0.64) accepted by design — FCM topic is a delivery hint, server push dispatch validates ownership via JWT per Phase 7 AUTHZ fences. Dedicated subscribe widget test is the separate Phase 7 tests tracker line.
