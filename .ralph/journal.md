@@ -46,3 +46,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/mcp_catalog/background_reconciler.py, .pockethands-patches/v0/tests/mcp_catalog/test_background_reconciler.py
 - Commit: (see next)
 - Notes: T-BE2(b) smart default — `_resolve_settings_dir()` now a 4-rung precedence; empty-string env treated as unset; existing test_resolvers_honour_env hardened to delenv new vars (raising=False).
+
+### iter-004 @ 2026-06-01 03:35
+- Task picked: AC-4 — On prod, reconciler tick shows users_scanned>=2 and catalog_entries==6 with ZERO "skipping catalog file" lines (AC-GATE-1/2)
+- Result: success
+- Tests: pass (configured no-op gate green; the real test for AC-4 is the prod reconciler gate, which is GREEN — see evidence doc)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass_with_warnings (runId nbzdv5hyb30rk1487peykdxs, conf 0.78, 0 Critical; 1 medium = deferred _load_catalog_dir UnicodeDecodeError hardening → tracked as FOLLOW-UP; 2 low addressed: added negative-query proof + named the follow-up in the doc)
+- Files changed: docs/test-reports/2026-06-01-ac4-reconciler-gate-1-2.md, .ralph/tracker.md (AC-4 box + 1 FOLLOW-UP line), .ralph/journal.md
+- Commit: (see next)
+- Notes: Prod deploy iter (no Mac backend-Python edits per §0 rule 1 — deployed iters 1-3's overlay). DEFECT B (stale catalog mirror, NOT a git repo) fixed by syncing 6 authoritative category-C YAMLs into the RO-bind-mounted mirror → catalog_entries 0→6 with no rebuild; gotcha: macOS tar created AppleDouble ._*.yml sidecars that crashed the tick (UnicodeDecodeError uncaught by _load_catalog_dir) — deleted them + re-synced overlay with COPYFILE_DISABLE=1. DEFECT A fixed by building thin Dockerfile.v33 (FROM :patches-v32, COPY mcp_catalog) → image :patches-v33, bumping env POCKETHANDS_IMAGE v32→v33 (env backed up to ...env.bak-20260601-pre-ac4) and appending OH_USER_SETTINGS_DIR=/.openhands/users. Post-restart app HTTP 200; reconciler tick (py:411) users_scanned=2 catalog_entries=6, zero skipping/failure lines over a 6-min window. Did NOT flip the Flutter flag (gated on full AC-GATE incl. AC-5).
