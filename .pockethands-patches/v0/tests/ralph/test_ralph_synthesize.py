@@ -19,6 +19,8 @@ tests skip cleanly; the seam-helper tests still run.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from openhands.server.routes import ralph_synthesis
@@ -55,6 +57,103 @@ def test_build_synthesis_messages_includes_repo_and_request():
     assert msgs[1]['role'] == 'user'
     assert 'do X' in msgs[1]['content']
     assert 'org/repo' in msgs[1]['content']
+
+
+# --------------------------------------------------------------------------
+# "An ambiguous message asks FIRST" (PRD §3.2 / §2 / §4 — tracker Gate-3 tests)
+# --------------------------------------------------------------------------
+#
+# The `/synthesize` ENDPOINT never branches on ambiguity itself — it always
+# returns `asked_questions: False`; the actual "ask 1-4 clarifying questions
+# BEFORE writing the PRD" behaviour is carried by the synthesis SYSTEM PROMPT.
+# When a request is genuinely ambiguous the model emits a `pockethands-question`
+# round first; the Phase-2 server text-fallback parser re-emits it as a
+# structured card (`pockethands.question.v1`). The model call is behind a
+# guarded, non-deterministic seam, so the DETERMINISTIC, testable surface of
+# "an ambiguous message asks first" is the prompt contract that instructs that
+# behaviour on every synthesis turn — these tests pin it (and pin that the
+# overlay asset and the in-chat microagent encode the SAME contract, since a
+# drift between the two would make "asks first" model-dependent).
+
+
+#: Repo root, from `<root>/.pockethands-patches/v0/tests/ralph/<this file>`.
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+#: The model-agnostic in-chat companion to the overlay synthesis prompt asset.
+_MICROAGENT_PATH = (
+    _REPO_ROOT
+    / 'pockethands'
+    / '.openhands'
+    / 'microagents'
+    / 'ralph_synthesis.md'
+)
+
+
+def test_synthesis_system_prompt_instructs_asking_clarifying_questions_first():
+    # The resolved synthesis system prompt (loaded from the overlay asset, or
+    # the inline fallback) must instruct the model to ask 1-4 clarifying
+    # questions BEFORE writing the PRD when the request is genuinely ambiguous.
+    prompt = ralph_synthesis.SYNTHESIS_SYSTEM_PROMPT
+    low = prompt.lower()
+    assert 'clarifying question' in low
+    # Asks FIRST / BEFORE writing — the ordering is the whole point of the rule.
+    assert 'first' in low
+    assert 'before' in low
+    # Cap the round at 1-4 questions (PRD §2 / §4).
+    assert '1-4' in prompt or '1–4' in prompt
+    assert 'cap at 4' in low or '4 question' in low
+
+
+def test_synthesis_system_prompt_encodes_the_question_round_contract():
+    # An ambiguous request asks via a `pockethands.question.v1` round tagged
+    # `origin: ralph_synthesis`, emitted as a triple-backtick
+    # ```pockethands-question fenced block (the text-fallback path the server
+    # parser scans). The prompt must name all three so a non-tool-calling model
+    # still produces a round the server can re-emit identically.
+    prompt = ralph_synthesis.SYNTHESIS_SYSTEM_PROMPT
+    assert '```pockethands-question' in prompt
+    assert 'pockethands.question.v1' in prompt
+    assert 'ralph_synthesis' in prompt
+    # Always offer a free-text escape hatch (PRD §2 "always allow Other").
+    assert 'other' in prompt.lower()
+
+
+def test_synthesis_system_prompt_respects_ask_disabled_flag():
+    # When the host disables asking (`ralph_mode_ask_if_ambiguous` is false) the
+    # model must NEVER ask — it defaults sensibly and synthesizes directly.
+    prompt = ralph_synthesis.SYNTHESIS_SYSTEM_PROMPT
+    assert 'ralph_mode_ask_if_ambiguous' in prompt
+    assert 'never ask' in prompt.lower()
+
+
+def test_build_synthesis_messages_carry_the_ask_first_contract():
+    # Every synthesis turn's SYSTEM message IS the resolved prompt, so the
+    # ask-first contract reaches the model for any (even ambiguous) request.
+    msgs = ralph_synthesis.build_synthesis_messages('add auth somehow')
+    assert msgs[0]['role'] == 'system'
+    assert msgs[0]['content'] == ralph_synthesis.SYNTHESIS_SYSTEM_PROMPT
+    assert 'clarifying question' in msgs[0]['content'].lower()
+
+
+def test_microagent_and_overlay_prompt_encode_the_same_ask_first_contract():
+    # The in-chat microagent (model-agnostic) and the overlay system prompt are
+    # two copies of the SAME rules (each file's header says "keep both in
+    # sync"). If they diverged, "asks first" would depend on which surface a
+    # model reads — so assert the microagent carries the identical contract.
+    # Skipped where the Flutter-app tree isn't checked out (e.g. a server-only
+    # container); on the host loop the repo is whole and this runs.
+    if not _MICROAGENT_PATH.is_file():
+        pytest.skip(f'microagent not present at {_MICROAGENT_PATH}')
+    text = _MICROAGENT_PATH.read_text(encoding='utf-8')
+    low = text.lower()
+    assert 'clarifying question' in low
+    assert '1-4' in text or '1–4' in text
+    assert 'before' in low and 'first' in low
+    assert 'cap at 4' in low or '4 question' in low
+    assert '```pockethands-question' in text
+    assert 'pockethands.question.v1' in text
+    assert 'ralph_synthesis' in text
+    assert 'ralph_mode_ask_if_ambiguous' in text
+    assert 'never ask' in low
 
 
 # --------------------------------------------------------------------------
@@ -236,6 +335,36 @@ def test_synthesize_requires_auth(monkeypatch):
         json={'message': 'do a thing', 'conversation_id': 'c1'},
     )
     assert resp.status_code == 401
+
+
+def test_two_conversations_synthesize_into_two_isolated_loops(monkeypatch):
+    # Concurrency (PRD §3.1 — projectId == conversation id): synthesizing from
+    # two DIFFERENT conversations auto-starts two SEPARATE loops, each keyed to
+    # its own conversation, with no cross-talk. The supervisor-level isolation
+    # is covered in test_ralph_supervisor; here we assert the synthesize SEAM
+    # threads each conversation through to its own `start_loop` so two chats
+    # never collapse onto one project.
+    client = _make_client(monkeypatch, seam=_seam_returning(_LLM_PRD))
+
+    r1 = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'first feature', 'conversation_id': 'conv-A'},
+    )
+    r2 = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'second feature', 'conversation_id': 'conv-B'},
+    )
+    assert r1.status_code == 200 and r2.status_code == 200
+    assert r1.json()['ralph_project_id'] == 'conv-A'
+    assert r2.json()['ralph_project_id'] == 'conv-B'
+
+    # Two distinct loops were spawned — one per conversation, keyed by the
+    # conversation id (the Ralph project id). No id reuse, no collapse onto one.
+    calls = client.fake_supervisor.calls
+    assert len(calls) == 2
+    started = [c['project_id'] for c in calls]
+    assert started == ['conv-A', 'conv-B']
+    assert len(set(started)) == 2
 
 
 def test_ralph_mode_default_runner_kind_reads_per_user_setting(monkeypatch, tmp_path):
