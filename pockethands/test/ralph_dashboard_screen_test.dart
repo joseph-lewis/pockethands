@@ -36,6 +36,7 @@ class _Reply {
 
 class _FakeAdapter implements HttpClientAdapter {
   final List<RequestOptions> requests = <RequestOptions>[];
+  final List<String> bodies = <String>[];
   final Map<String, _Reply> _rules = <String, _Reply>{};
 
   void on(String suffix, _Reply reply) => _rules[suffix] = reply;
@@ -44,6 +45,9 @@ class _FakeAdapter implements HttpClientAdapter {
         (r) => r.uri.path.endsWith(suffix) && r.method == method,
       );
 
+  Map<String, dynamic> get lastBodyJson =>
+      (jsonDecode(bodies.last) as Map).cast<String, dynamic>();
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -51,6 +55,15 @@ class _FakeAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests.add(options);
+    if (requestStream != null) {
+      final chunks = <int>[];
+      await for (final c in requestStream) {
+        chunks.addAll(c);
+      }
+      bodies.add(utf8.decode(chunks));
+    } else {
+      bodies.add('');
+    }
     _Reply? reply;
     // Longest-suffix-first so `/queue/add` would win over `/queue`.
     final keys = _rules.keys.toList()
@@ -124,7 +137,8 @@ Future<_FakeAdapter> _pumpDashboard(
 }) async {
   final adapter = _FakeAdapter()
     ..on('/ralph/status', _Reply.json(statusCode, statusJson))
-    ..on('/ralph/stop', _Reply.json(200, const <String, Object>{'ok': true}));
+    ..on('/ralph/stop', _Reply.json(200, const <String, Object>{'ok': true}))
+    ..on('/ralph/answer', _Reply.json(200, const <String, Object>{'ok': true}));
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -194,6 +208,100 @@ void main() {
     expect(find.byKey(const Key('ralph-dashboard-questions')), findsOneWidget);
     expect(find.text('HS256 or RS256 for JWT signing?'), findsOneWidget);
     expect(find.textContaining('RS256'), findsWidgets);
+  });
+
+  testWidgets(
+      'Phase 5: picking the default-guess option + Submit POSTs /ralph/answer '
+      'with the guess text', (tester) async {
+    final adapter = await _pumpDashboard(
+      tester,
+      statusJson: _statusJson(
+        status: 'paused_question',
+        pendingQuestions: <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'Q-20260520-040112',
+            'summary': 'HS256 or RS256 for JWT signing?',
+            'default_guess': 'RS256',
+          },
+        ],
+      ),
+    );
+
+    // Select the synthesized "use the default guess" option row.
+    final optionRow =
+        find.byKey(const ValueKey('option-Q-20260520-040112-__default_guess__'));
+    expect(optionRow, findsOneWidget);
+    await tester.ensureVisible(optionRow);
+    await tester.pumpAndSettle();
+    await tester.tap(optionRow);
+    await tester.pumpAndSettle();
+
+    // Submit resolves the question via POST /ralph/answer.
+    final submit =
+        find.byKey(const ValueKey('question-card-submit-Q-20260520-040112'));
+    expect(submit, findsOneWidget);
+    await tester.ensureVisible(submit);
+    await tester.pumpAndSettle();
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+
+    expect(adapter.hit('/ralph/answer', 'POST'), isTrue);
+    final answerBody = adapter.bodies
+        .map((b) => b.isEmpty ? const <String, dynamic>{} : jsonDecode(b))
+        .whereType<Map<dynamic, dynamic>>()
+        .firstWhere((m) => m.containsKey('answer_markdown'),
+            orElse: () => const <String, dynamic>{});
+    expect(answerBody['project_id'], 'openhandapp');
+    expect(answerBody['question_id'], 'Q-20260520-040112');
+    expect(answerBody['answer_markdown'], 'RS256');
+  });
+
+  testWidgets(
+      'Phase 5: an "Other" free-text answer POSTs /ralph/answer verbatim',
+      (tester) async {
+    final adapter = await _pumpDashboard(
+      tester,
+      statusJson: _statusJson(
+        status: 'paused_question',
+        pendingQuestions: <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'Q-20260520-051200',
+            'summary': 'Which cache backend?',
+          },
+        ],
+      ),
+    );
+
+    // No default guess → only the always-present "Other" row exists.
+    final otherRow =
+        find.byKey(const ValueKey('option-Q-20260520-051200-other'));
+    expect(otherRow, findsOneWidget);
+    await tester.ensureVisible(otherRow);
+    await tester.pumpAndSettle();
+    await tester.tap(otherRow);
+    await tester.pumpAndSettle();
+
+    final field =
+        find.byKey(const ValueKey('question-Q-20260520-051200-other-text'));
+    expect(field, findsOneWidget);
+    await tester.enterText(field, 'Redis, single node');
+    await tester.pumpAndSettle();
+
+    final submit =
+        find.byKey(const ValueKey('question-card-submit-Q-20260520-051200'));
+    await tester.ensureVisible(submit);
+    await tester.pumpAndSettle();
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+
+    expect(adapter.hit('/ralph/answer', 'POST'), isTrue);
+    final answerBody = adapter.bodies
+        .map((b) => b.isEmpty ? const <String, dynamic>{} : jsonDecode(b))
+        .whereType<Map<dynamic, dynamic>>()
+        .firstWhere((m) => m.containsKey('answer_markdown'),
+            orElse: () => const <String, dynamic>{});
+    expect(answerBody['question_id'], 'Q-20260520-051200');
+    expect(answerBody['answer_markdown'], 'Redis, single node');
   });
 
   testWidgets('queue strip is hidden when the queue is empty',

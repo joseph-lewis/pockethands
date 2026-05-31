@@ -11,7 +11,10 @@
 //     "📈 productive, extended" hint when the live iter has crossed the
 //     30-min soft ceiling but is still productive (PRD §5.4 note / §7.5)
 //     — the screen NEVER renders "stuck" UI purely from elapsed time.
-//   - Pending-question cards (read-only — answering is /ralph-answer).
+//   - Pending-question cards — INTERACTIVE (Phase 5): each pending
+//     question renders through the shared Phase 2 `QuestionCard`;
+//     submitting POSTs `/ralph/answer` (writes `answered/`, moves
+//     `pending/`→`resolved/`) to resume the paused loop, then re-polls.
 //   - The current iter log tail in a monospace block.
 //   - "Stream live" + "View report" buttons that hand off to the
 //     dedicated screens (T-RP-K3.2 / T-RP-K3.1) via injected callbacks,
@@ -35,7 +38,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/server/server_config.dart';
+import '../features/conversations/question_card.dart';
 import '../services/ralph_api.dart';
+import '../services/structured_questions.dart';
 
 /// How often [RalphDashboardScreen] re-polls `GET /ralph/status`.
 /// Provider-scoped so widget tests can pin it to "effectively never"
@@ -188,6 +193,46 @@ class _RalphDashboardScreenState extends ConsumerState<RalphDashboardScreen> {
     }
   }
 
+  /// Resolve a dashboard pending question via `POST /ralph/answer`
+  /// (Phase 5). Returns true when the answer was accepted so the
+  /// [QuestionCard] can lock itself; false leaves it editable for a
+  /// retry. On success we re-poll so the status flips away from
+  /// `paused_question` once the loop resumes. `/ralph/answer` already
+  /// writes `answered/` + moves `pending/`→`resolved/`, so it is the
+  /// right (not "too thin") path — we just flatten the structured
+  /// [AnswerRound] selections into the markdown body it expects.
+  Future<bool> _answerPending(
+    RalphPendingQuestion question,
+    AnswerRound round,
+    String summary,
+  ) async {
+    final api = ref.read(ralphApiProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final answerMarkdown = _pendingAnswerMarkdown(question, round, summary);
+    try {
+      await api.answer(
+        baseUrl: baseUrl,
+        projectId: widget.projectId,
+        questionId: question.id,
+        answerMarkdown: answerMarkdown,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Answer sent — the loop will resume.')),
+        );
+        unawaited(_poll());
+      }
+      return true;
+    } on RalphApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not send your answer: ${e.message}')),
+        );
+      }
+      return false;
+    }
+  }
+
   void _handleStreamLive() => _navOrToast(widget.onStreamLive, 'live stream');
 
   void _handleViewReport() =>
@@ -264,7 +309,11 @@ class _RalphDashboardScreenState extends ConsumerState<RalphDashboardScreen> {
           _StatusCard(status: status, branchTitle: widget.title),
           const SizedBox(height: 12),
           if (status.pendingQuestions.isNotEmpty) ...<Widget>[
-            _PendingQuestionsCard(questions: status.pendingQuestions),
+            _PendingQuestionsCard(
+              questions: status.pendingQuestions,
+              projectId: widget.projectId,
+              onAnswer: _answerPending,
+            ),
             const SizedBox(height: 12),
           ],
           _IterLogCard(logTail: status.currentIterLogTail),
@@ -397,10 +446,30 @@ class _StatusCard extends StatelessWidget {
 
 // ─── Pending questions ──────────────────────────────────────────────
 
+/// Sentinel option id for the synthesized "use the default guess" row.
+/// Underscored so it never collides with a server-authored option id.
+const String _kDefaultGuessOptionId = '__default_guess__';
+
 class _PendingQuestionsCard extends StatelessWidget {
-  const _PendingQuestionsCard({required this.questions});
+  const _PendingQuestionsCard({
+    required this.questions,
+    required this.projectId,
+    required this.onAnswer,
+  });
 
   final List<RalphPendingQuestion> questions;
+
+  /// Forwarded into each synthesized round as `conversation_id` /
+  /// `ralph_project_id` so the surface matches a Phase 2 round.
+  final String projectId;
+
+  /// Submits a resolved pending question. Returns true on success so the
+  /// [QuestionCard] locks; false leaves it editable for a retry.
+  final Future<bool> Function(
+    RalphPendingQuestion question,
+    AnswerRound round,
+    String summary,
+  ) onAnswer;
 
   @override
   Widget build(BuildContext context) {
@@ -416,38 +485,89 @@ class _PendingQuestionsCard extends StatelessWidget {
               children: <Widget>[
                 Icon(Icons.help_outline, color: Colors.amber.shade800),
                 const SizedBox(width: 8),
-                Text(
-                  '${questions.length} question'
-                  '${questions.length == 1 ? '' : 's'} awaiting an answer',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
+                Expanded(
+                  child: Text(
+                    '${questions.length} question'
+                    '${questions.length == 1 ? '' : 's'} awaiting an answer',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
                 ),
               ],
             ),
             const SizedBox(height: 8),
+            // Each pending question renders through the SAME Phase 2
+            // QuestionCard the chat surface uses. The Ralph pending-question
+            // file is free-form (a `summary` + optional `default_guess`), so
+            // the synthesized round carries the summary as the prompt, the
+            // default guess as a pre-baked option, and leans on the card's
+            // always-present "Other" free-text row for an arbitrary answer.
             for (final q in questions)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(q.summary),
-                    if (q.defaultGuess != null)
-                      Text(
-                        'Default guess: ${q.defaultGuess}',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                  ],
+                child: QuestionCard(
+                  key: ValueKey('question-card-${q.id}'),
+                  round: _pendingQuestionRound(q, projectId),
+                  onSubmit: (round, summary) => onAnswer(q, round, summary),
                 ),
               ),
-            Text(
-              'Answer with /ralph-answer <id> <text>.',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
           ],
         ),
       ),
     );
   }
+}
+
+/// Build a single-question [QuestionRound] for a dashboard pending
+/// question so it renders through the shared Phase 2 [QuestionCard].
+QuestionRound _pendingQuestionRound(RalphPendingQuestion q, String projectId) {
+  final options = <QuestionOption>[];
+  final guess = q.defaultGuess;
+  if (guess != null && guess.isNotEmpty) {
+    options.add(QuestionOption(
+      id: _kDefaultGuessOptionId,
+      label: 'Use the default guess',
+      description: guess,
+    ));
+  }
+  return QuestionRound(
+    roundId: q.id,
+    origin: QuestionOrigin.ralphInloop,
+    conversationId: projectId,
+    ralphProjectId: projectId,
+    questions: <Question>[
+      Question(
+        id: q.id,
+        header: 'Answer',
+        prompt: q.summary.isNotEmpty ? q.summary : 'Pending question',
+        options: options,
+      ),
+    ],
+  );
+}
+
+/// Flatten the user's [AnswerRound] selections into the markdown body the
+/// `/ralph/answer` endpoint writes to `.ralph/questions/answered/`. The
+/// default-guess option resolves back to the guess text; "Other" free
+/// text passes through verbatim. Falls back to [summary] if empty.
+String _pendingAnswerMarkdown(
+  RalphPendingQuestion q,
+  AnswerRound round,
+  String summary,
+) {
+  final parts = <String>[];
+  for (final a in round.answers) {
+    for (final id in a.selectedOptionIds) {
+      if (id == _kDefaultGuessOptionId && q.defaultGuess != null) {
+        parts.add(q.defaultGuess!);
+      } else {
+        parts.add(id);
+      }
+    }
+    final other = a.otherText;
+    if (other != null && other.isNotEmpty) parts.add(other);
+  }
+  final body = parts.join('\n').trim();
+  return body.isNotEmpty ? body : summary.trim();
 }
 
 // ─── Current iter log ───────────────────────────────────────────────
