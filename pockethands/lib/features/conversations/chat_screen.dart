@@ -55,11 +55,13 @@ import '../../services/file_attachment_service.dart';
 import '../../services/image_attachment_service.dart';
 import '../../services/push_notification_service.dart';
 import '../../services/slash_command_handler.dart';
+import '../../services/structured_questions.dart';
 import '../../screens/ralph_dashboard_screen.dart';
 import '../../screens/ralph_stream_screen.dart';
 import 'mic_button_controller.dart';
 import '../settings/rules/rules_project_screen.dart';
 import '../share_intake/share_intake_screen.dart';
+import 'answer_round_service.dart';
 import 'at_autocomplete_controller.dart';
 import 'composer_draft_store.dart';
 import 'composer_mode.dart';
@@ -70,6 +72,7 @@ import 'file_upload_service.dart';
 import 'message_bubble.dart';
 import 'model_badge.dart';
 import 'pending_messages_service.dart';
+import 'question_card.dart';
 import 'ralph_composer_status_strip.dart';
 import 'sandbox_actions_service.dart';
 import 'sandbox_fs_service.dart';
@@ -533,7 +536,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // a real one.
     final messages = <ConversationEvent>[
       for (final e in s.events)
-        if (e.isRenderableMessage) e,
+        if (e.isRenderableMessage || e.isQuestionRound) e,
       for (final e in s.optimistic)
         if (e.isRenderableMessage) e,
     ];
@@ -546,7 +549,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       }
       return const _ChatEmpty();
     }
-    return _MessageList(messages: messages);
+    return _MessageList(
+      messages: messages,
+      conversationId: widget.conversationId,
+    );
   }
 }
 
@@ -2201,24 +2207,68 @@ class _PendingChip extends StatelessWidget {
   }
 }
 
-class _MessageList extends StatelessWidget {
-  const _MessageList({required this.messages});
+class _MessageList extends ConsumerWidget {
+  const _MessageList({required this.messages, required this.conversationId});
   final List<ConversationEvent> messages;
+  final String conversationId;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return ListView.separated(
       // Always-scrollable so RefreshIndicator engages even for short
       // lists (matches ProjectDetailScreen).
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
-      itemBuilder: (context, i) => MessageBubble(
-        key: ValueKey('event-${messages[i].id}'),
-        event: messages[i],
-      ),
+      itemBuilder: (context, i) {
+        final event = messages[i];
+        // A structured `pockethands.question.v1` round renders as an
+        // inline answerable card instead of a plain bubble (PRD §4,
+        // tracker Phase 2 "render question rounds inline as tappable
+        // cards"). On submit we POST the answer round and echo the
+        // chosen answers into the transcript as a normal user bubble
+        // via the existing optimistic-message path.
+        final round = event.questionRound;
+        if (round != null) {
+          return QuestionCard(
+            key: ValueKey('question-card-${round.roundId}'),
+            round: round,
+            onSubmit: (answer, summary) =>
+                _submitAnswerRound(ref, answer, summary),
+          );
+        }
+        return MessageBubble(
+          key: ValueKey('event-${event.id}'),
+          event: event,
+        );
+      },
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemCount: messages.length,
     );
+  }
+
+  /// POSTs the answer round to the server and, on success, drops the
+  /// chosen answers into the chat as an ordinary user bubble (reusing
+  /// the optimistic-message mechanism). Returns true on success so the
+  /// card can lock itself.
+  Future<bool> _submitAnswerRound(
+    WidgetRef ref,
+    AnswerRound answer,
+    String summary,
+  ) async {
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final service = ref.read(answerRoundServiceProvider);
+    final notifier =
+        ref.read(chatEventsControllerProvider(conversationId).notifier);
+    final result = await service.submit(
+      baseUrl: baseUrl,
+      conversationId: conversationId,
+      answer: answer,
+    );
+    if (result is AnswerRoundOk) {
+      notifier.addOptimisticUserMessage(summary);
+      return true;
+    }
+    return false;
   }
 }
 

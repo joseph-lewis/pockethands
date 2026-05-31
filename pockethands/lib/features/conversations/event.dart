@@ -32,6 +32,8 @@
 
 import 'package:flutter/foundation.dart';
 
+import '../../services/structured_questions.dart';
+
 /// Coarse-grained event kind, matching `EventKind` in PRD §4.3.
 enum ConversationEventKind {
   message,
@@ -55,6 +57,7 @@ class ConversationEvent {
     this.text,
     this.imageUrls = const <String>[],
     this.agentState,
+    this.questionRound,
     this.isOptimistic = false,
   });
 
@@ -124,6 +127,18 @@ class ConversationEvent {
   /// the next tracker iteration.
   final String? agentState;
 
+  /// A decoded `pockethands.question.v1` round (PRD §4) when this event
+  /// carries one — emitted by the agent's `ask_user_question` tool or
+  /// re-emitted by the server text-fallback parser. Null for ordinary
+  /// events. When non-null the chat list renders an inline
+  /// [QuestionCard] instead of a [MessageBubble] (tracker Phase 2:
+  /// "render question rounds inline … as tappable cards").
+  final QuestionRound? questionRound;
+
+  /// True when this event carries a structured question round to render
+  /// as an inline answerable card rather than a plain bubble.
+  bool get isQuestionRound => questionRound != null;
+
   /// True when this row was synthesised locally by the composer's
   /// optimistic-UI path (PRD §7.4, tracker "Optimistic UI: user bubble
   /// appears instantly, then reconciles with the server event"). The
@@ -181,7 +196,52 @@ class ConversationEvent {
       text: text,
       imageUrls: imageUrls,
       agentState: agentState,
+      questionRound: _extractQuestionRound(raw),
     );
+  }
+
+  /// Look for a `pockethands.question.v1` round on the event. The server
+  /// may surface it either as the event row itself (the row carries
+  /// `schema: pockethands.question.v1`) or nested inside a payload
+  /// field (`content` / `extras` / `payload` / …) — so we probe both the
+  /// row and a handful of known carrier keys. Detection is strict: a map
+  /// must carry the exact schema discriminator before we hand it to
+  /// [QuestionRound.fromJson], so an ordinary message that happens to
+  /// have a `round_id` never masquerades as a question card.
+  static QuestionRound? _extractQuestionRound(Map<dynamic, dynamic> raw) {
+    final direct = _questionRoundOrNull(raw);
+    if (direct != null) return direct;
+    for (final key in const <String>[
+      'content',
+      'message',
+      'payload',
+      'extras',
+      'data',
+      'observation',
+      'text',
+    ]) {
+      final found = _scanForQuestionRound(raw[key]);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  static QuestionRound? _scanForQuestionRound(Object? v) {
+    if (v is Map) return _questionRoundOrNull(v);
+    if (v is List) {
+      for (final part in v) {
+        if (part is Map) {
+          final r = _questionRoundOrNull(part);
+          if (r != null) return r;
+        }
+      }
+    }
+    return null;
+  }
+
+  static QuestionRound? _questionRoundOrNull(Map<dynamic, dynamic> raw) {
+    if (raw['schema'] != kQuestionRoundSchema) return null;
+    return QuestionRound.fromJson(raw.cast<String, dynamic>());
   }
 
   /// Decode a list of events from either:
@@ -340,6 +400,7 @@ class ConversationEvent {
       other.text == text &&
       _listEquals(other.imageUrls, imageUrls) &&
       other.agentState == agentState &&
+      other.questionRound == questionRound &&
       other.isOptimistic == isOptimistic;
 
   @override
@@ -351,6 +412,7 @@ class ConversationEvent {
         text,
         Object.hashAll(imageUrls),
         agentState,
+        questionRound,
         isOptimistic,
       );
 
