@@ -117,8 +117,8 @@ void main() {
       await tester.pumpWidget(_harness(store: store, apiClient: api));
       await tester.pumpAndSettle();
 
-      // App bar title.
-      expect(find.text('GoCode'), findsOneWidget);
+      // App bar brand — the GoCode wordmark image (semanticLabel 'GoCode').
+      expect(find.bySemanticsLabel('GoCode'), findsWidgets);
       // The compact pill in the AppBar leading slot exposes "Online"
       // via its Tooltip + Semantics label (the visible widget is just
       // the colored dot — see ServerStatusPill(compact: true)).
@@ -204,15 +204,12 @@ void main() {
         // 1. No render exception (overflow asserts as a thrown error).
         expect(tester.takeException(), isNull);
 
-        // 2. The title "GoCode" is fully visible — its rendered
-        //    text matches the source string exactly (no ellipsis, no
-        //    truncation).
-        final titleFinder = find.text('GoCode');
-        expect(titleFinder, findsOneWidget,
-            reason: 'Title must render fully on ${width.toInt()}dp');
-        final titleWidget = tester.widget<Text>(titleFinder);
-        expect(titleWidget.data, equals('GoCode'),
-            reason: 'Title must not be replaced by an ellipsized variant');
+        // 2. The brand wordmark image is present (the title is now the
+        //    `GoCodeWordmark` image, semanticLabel 'GoCode', not Text).
+        //    An Image scales to its height and never ellipsizes, so the
+        //    old "not truncated" check is replaced by an existence check.
+        expect(find.bySemanticsLabel('GoCode'), findsWidgets,
+            reason: 'Brand wordmark must render on ${width.toInt()}dp');
 
         // 3. The AppBar has exactly the expected actions: Projects,
         //    Settings, plus the Avatar when signed in. (LLM Profiles,
@@ -242,8 +239,9 @@ void main() {
       await tester.pumpWidget(_harness(store: store, apiClient: api));
       await tester.pumpAndSettle();
 
-      // Wizard step 1 shows; HomeScreen does not.
-      expect(find.text('Welcome to GoCode'), findsOneWidget);
+      // Wizard step 1 shows; HomeScreen does not. The welcome step now
+      // leads with the GoCode wordmark image + a 'Welcome' heading.
+      expect(find.text('Welcome'), findsOneWidget);
       expect(find.text('No chats yet'), findsNothing);
     });
   });

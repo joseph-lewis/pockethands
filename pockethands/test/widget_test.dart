@@ -85,7 +85,10 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
-      expect(find.text('Welcome to GoCode'), findsOneWidget);
+      // The brand wordmark image (semanticLabel 'GoCode') is the hero;
+      // the textual heading is now just 'Welcome'.
+      expect(find.bySemanticsLabel('GoCode'), findsWidgets);
+      expect(find.text('Welcome'), findsOneWidget);
       expect(find.text('Get Started'), findsOneWidget);
     });
 
@@ -213,9 +216,10 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Finish setup'));
       await tester.pumpAndSettle();
 
-      // Persisted flag flipped + HomeScreen rendered.
+      // Persisted flag flipped + HomeScreen rendered. The app-bar brand
+      // is now the GoCode wordmark image (semanticLabel 'GoCode').
       expect(completionStore.completedForTest, isTrue);
-      expect(find.text('GoCode'), findsOneWidget);
+      expect(find.bySemanticsLabel('GoCode'), findsWidgets);
       expect(find.text('No chats yet'), findsOneWidget);
     });
 
@@ -245,7 +249,7 @@ void main() {
 
       // HomeScreen, not the wizard.
       expect(find.text('No chats yet'), findsOneWidget);
-      expect(find.text('Welcome to GoCode'), findsNothing);
+      expect(find.text('Welcome'), findsNothing);
     });
 
     testWidgets(

@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/widgets/gocode_wordmark.dart';
 import '../onboarding_controller.dart';
 
 class WelcomeStep extends ConsumerWidget {
@@ -18,15 +19,14 @@ class WelcomeStep extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SizedBox(height: 32),
-          Icon(
-            Icons.waving_hand_outlined,
-            size: 64,
-            color: Theme.of(context).colorScheme.primary,
-          ),
+          const SizedBox(height: 48),
+          // Brand wordmark as the onboarding hero (replaces the generic
+          // waving-hand glyph). Rendered via the global `GoCodeWordmark`
+          // widget so the logo swaps in one place.
+          const Center(child: GoCodeWordmark(height: 56)),
           const SizedBox(height: 24),
           Text(
-            'Welcome to GoCode',
+            'Welcome',
             style: text.headlineMedium,
             textAlign: TextAlign.center,
           ),

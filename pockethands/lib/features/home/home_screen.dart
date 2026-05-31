@@ -29,6 +29,7 @@ import '../../core/api/api_client.dart';
 import '../../core/auth/account.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/server/server_config.dart';
+import '../../core/widgets/gocode_wordmark.dart';
 import '../onboarding/first_sign_in_banner.dart';
 import '../projects/project_list_screen.dart';
 import '../settings/settings_hub/settings_hub_screen.dart';
@@ -152,7 +153,10 @@ class HomeScreen extends ConsumerWidget {
           child: Center(child: ServerStatusPill(compact: true)),
         ),
         leadingWidth: 48,
-        title: const Text('GoCode'),
+        // Brand wordmark image (the `> GoCode|` lockup) instead of plain
+        // text — rendered via the global `GoCodeWordmark` widget so the
+        // logo can be swapped in one place. Never ellipsized.
+        title: const GoCodeWordmark(height: 26),
         actions: [
           IconButton(
             tooltip: 'Projects',
