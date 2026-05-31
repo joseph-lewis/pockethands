@@ -411,10 +411,17 @@ def _require_workspace(supervisor: RalphSupervisor, project_id: str) -> Path:
 # in-workspace marker is still READ as a fallback and migrated up on first read,
 # so loops registered before this change (iter-070..iter-080) keep working
 # (backfill). Backfilling truly pre-iter-070 loops (which have NO marker at all)
-# from the base conversation-store ``created_by_user_id`` remains a separate
-# FOLLOW-UP, gated on ``app_server.config.get_app_conversation_info_service`` /
-# ``services.injector.InjectorState`` being vendored+importable in the overlay
-# (today they live only in base OpenHands, not this checkout).
+# from the base conversation-store ``created_by_user_id`` is DEFERRED (oracle
+# iter-82, 2026-05-31). Resume ONLY once
+# ``openhands.app_server.config.get_app_conversation_info_service`` AND
+# ``openhands.app_server.services.injector.InjectorState`` are vendored into
+# ``.pockethands-patches/v0/openhands/app_server/`` (or ``openhands-ai`` is
+# installed on the host) so the route-level injector API is importable +
+# testable. Until then the pre-iter-070 markerless cohort 403s fail-closed by
+# design — there is NO cross-user leak (Sentinel kigi23as7148ofw824qz79n3 is
+# fully closed); worst case is a legitimate owner of a very old loop cannot fire
+# pushes until that loop is re-registered. The conversation-store
+# ``created_by_user_id`` should be authoritative over both markers when present.
 
 
 def _supervisor_owner_path(supervisor: RalphSupervisor, project_id: str) -> Path:
