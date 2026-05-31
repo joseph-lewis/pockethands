@@ -55,10 +55,11 @@ class RalphDashboardScreen extends ConsumerStatefulWidget {
     this.onOpenQueue,
   });
 
-  /// Route path / name — registered by a later task that wires the
-  /// status tile (T-RP-K4) into go_router. Exposed here so the
-  /// constants live next to the screen they name.
-  static const String routePath = '/ralph-dashboard';
+  /// Route path / name — registered in `app.dart` (PRD §6 Phase 1 / T04).
+  /// `projectId` (= conversation id) is an opaque UUID with no embedded
+  /// `/`, so it is safe as a path segment — same convention as
+  /// `ChatScreen.routePath` (`/conversations/:id`).
+  static const String routePath = '/ralph/dashboard/:projectId';
   static const String routeName = 'ralph-dashboard';
 
   /// The project whose loop this dashboard tracks. Forwarded verbatim

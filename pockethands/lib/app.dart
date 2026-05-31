@@ -61,6 +61,11 @@ import 'features/settings/settings_hub/settings_hub_screen.dart';
 import 'features/settings/system_prompt/system_prompt_screen.dart';
 import 'features/settings/theme/theme_controller.dart';
 import 'features/share_intake/share_intake_screen.dart';
+import 'screens/ralph_archives_screen.dart';
+import 'screens/ralph_dashboard_screen.dart';
+import 'screens/ralph_progress_screen.dart';
+import 'screens/ralph_queue_screen.dart';
+import 'screens/ralph_stream_screen.dart';
 import 'services/background_polling.dart';
 import 'services/image_attachment_service.dart';
 import 'services/push_notification_service.dart';
@@ -419,6 +424,54 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: ShareIntakeScreen.routePath,
         name: ShareIntakeScreen.routeName,
         builder: (context, state) => const ShareIntakeScreen(),
+      ),
+      // T04 (PRD §6 Phase 1) — wire the five previously-orphaned Ralph
+      // screens into go_router. Each takes a `projectId` (= conversation
+      // id) as a path segment; conversation UUIDs are opaque strings with
+      // no embedded `/`, so they are safe path segments (same trick as
+      // `ChatScreen.routePath`). Entry points (status-strip affordances,
+      // the `StreamOpened` slash-command branch, the app-bar overflow
+      // menu) are wired by the sibling T05–T07 tracker items; this task
+      // only registers the routes so those `goNamed(...)` calls resolve.
+      GoRoute(
+        path: RalphDashboardScreen.routePath,
+        name: RalphDashboardScreen.routeName,
+        builder: (context, state) {
+          final projectId = state.pathParameters['projectId'] ?? '';
+          return RalphDashboardScreen(projectId: projectId);
+        },
+      ),
+      GoRoute(
+        path: RalphStreamScreen.routePath,
+        name: RalphStreamScreen.routeName,
+        builder: (context, state) {
+          final projectId = state.pathParameters['projectId'] ?? '';
+          return RalphStreamScreen(projectId: projectId);
+        },
+      ),
+      GoRoute(
+        path: RalphProgressScreen.routePath,
+        name: RalphProgressScreen.routeName,
+        builder: (context, state) {
+          final projectId = state.pathParameters['projectId'] ?? '';
+          return RalphProgressScreen(projectId: projectId);
+        },
+      ),
+      GoRoute(
+        path: RalphQueueScreen.routePath,
+        name: RalphQueueScreen.routeName,
+        builder: (context, state) {
+          final projectId = state.pathParameters['projectId'] ?? '';
+          return RalphQueueScreen(projectId: projectId);
+        },
+      ),
+      GoRoute(
+        path: RalphArchivesScreen.routePath,
+        name: RalphArchivesScreen.routeName,
+        builder: (context, state) {
+          final projectId = state.pathParameters['projectId'] ?? '';
+          return RalphArchivesScreen(projectId: projectId);
+        },
       ),
     ],
   );

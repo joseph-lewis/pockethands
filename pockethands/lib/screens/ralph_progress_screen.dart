@@ -42,8 +42,10 @@ class RalphProgressScreen extends ConsumerStatefulWidget {
     this.archiveSlug,
   });
 
-  /// Route path / name — wired into go_router by a later task.
-  static const String routePath = '/ralph-progress';
+  /// Route path / name — registered in `app.dart` (PRD §6 Phase 1 / T04).
+  /// `projectId` (= conversation id) rides as a path segment (same
+  /// convention as `ChatScreen.routePath`).
+  static const String routePath = '/ralph/progress/:projectId';
   static const String routeName = 'ralph-progress';
 
   /// The project whose report this screen renders.

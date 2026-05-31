@@ -41,10 +41,10 @@ class RalphArchivesScreen extends ConsumerStatefulWidget {
     this.onOpenArchive,
   });
 
-  /// Route path / name — wired into go_router by a later task. Kept
-  /// next to the screen they name (same pattern as the sibling K3.x
-  /// screens).
-  static const String routePath = '/ralph-archives';
+  /// Route path / name — registered in `app.dart` (PRD §6 Phase 1 / T04).
+  /// `projectId` (= conversation id) rides as a path segment (same
+  /// convention as `ChatScreen.routePath`).
+  static const String routePath = '/ralph/archives/:projectId';
   static const String routeName = 'ralph-archives';
 
   /// The project whose archives this screen lists. Forwarded verbatim

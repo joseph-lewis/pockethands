@@ -54,8 +54,10 @@ class RalphStreamScreen extends ConsumerStatefulWidget {
     this.streamOpener,
   });
 
-  /// Route path / name — wired into go_router by a later task.
-  static const String routePath = '/ralph-stream';
+  /// Route path / name — registered in `app.dart` (PRD §6 Phase 1 / T04).
+  /// `projectId` (= conversation id) rides as a path segment (same
+  /// convention as `ChatScreen.routePath`).
+  static const String routePath = '/ralph/stream/:projectId';
   static const String routeName = 'ralph-stream';
 
   /// The project whose live loop this screen streams.

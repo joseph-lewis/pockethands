@@ -43,10 +43,10 @@ import '../services/ralph_api.dart';
 class RalphQueueScreen extends ConsumerStatefulWidget {
   const RalphQueueScreen({super.key, required this.projectId, this.title});
 
-  /// Route path / name — wired into go_router by the status tile
-  /// (T-RP-K4) and the `/ralph-queue` slash command. Kept next to the
-  /// screen they name.
-  static const String routePath = '/ralph-queue';
+  /// Route path / name — registered in `app.dart` (PRD §6 Phase 1 / T04).
+  /// `projectId` (= conversation id) rides as a path segment (same
+  /// convention as `ChatScreen.routePath`).
+  static const String routePath = '/ralph/queue/:projectId';
   static const String routeName = 'ralph-queue';
 
   /// The project whose queue this screen manages. Forwarded verbatim
