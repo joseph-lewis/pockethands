@@ -88,3 +88,9 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
 - **Failure:** first run returned `ANALYZER_NO_REPO_ACCESS` (Sentinel Core saw repo path `/app`, not the real repo — its container lost the bind-mount); retry returned `CORE_UNREACHABLE` (30s timeout).
 - **Root cause:** Sentinel Core deployment regressed AFTER iter-005 (which passed, runId afrpeoz95dfboouazwtxb3iy). Not a code problem — Sentinel Core's docker/bind-mount or the service itself is down.
 - **Rule going forward:** `sentinel.skip_if_unreachable=false` (strict) → an unreachable/refusing Sentinel is a guardrail FAIL; never check the box. Joseph must restart/fix Sentinel Core (mount repo into its container, see ANALYZER_NO_REPO_ACCESS hint) before the loop can pass any task. The work itself (the AC-5 test file) was correct — re-add it once Sentinel is reachable.
+
+### [2026-06-01 04:18] Two DIFFERENT per-user settings-path assumptions in the same codebase (opt-in router still flat)
+- **Trigger:** iter-010 AC-8 deploy verify — live playwright opt-in round-trip on prod.
+- **Failure:** `POST /api/users/me/mcp_opt_ins/playwright` → 404 `no settings file for this user`, even though `GET /api/v1/settings` returns 200 and the file exists at `/.openhands/users/github:42229769/settings.json`.
+- **Root cause:** `mcp_opt_ins/router.py` uses `_settings_dir()/f'{user_safe_id}.json'` (FLAT) at 5 call sites; the reconciler read path was fixed to NESTED (`<dir>/settings.json`) in iters 1-3 but the opt-in WRITE path was not. The fix for DEFECT-A only covered ONE of the two layout-dependent code paths.
+- **Rule going forward:** when a layout/path defect is found, grep the WHOLE codebase for the OLD assumption (`_settings_dir() / f'{...}.json'`, flat `*.json` globs) — fixing the reconciler is not enough if the router still assumes the old shape. Recorded as `FOLLOW-UP (AC-8)`; opt-in router is PRD §8.3 out-of-scope so it was NOT fixed in this iter, only surfaced.
