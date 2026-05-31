@@ -84,7 +84,33 @@ class _FakeUserAuth:
         return self._uid
 
 
-def _make_client(monkeypatch, *, user_id='joseph-lewis', seam=None):
+class _FakeSupervisor:
+    """Captures the auto-start `start_loop` call so tests can assert the loop
+    was spawned with the right project / runner kind / JWT, without touching the
+    real supervisor's filesystem + bash plumbing."""
+
+    def __init__(self, status=None):
+        self.status = status or {
+            'status': 'running',
+            'loop_id': 'loop-syn',
+            'completed_tasks': 0,
+            'total_tasks': 2,
+        }
+        self.calls = []
+
+    def start_loop(self, project_id, **kwargs):
+        self.calls.append({'project_id': project_id, **kwargs})
+        return self.status
+
+
+def _make_client(
+    monkeypatch,
+    *,
+    user_id='joseph-lewis',
+    seam=None,
+    supervisor=None,
+    with_jwt=True,
+):
     async def _fake_get_user_auth(request):
         return _FakeUserAuth(user_id)
 
@@ -95,7 +121,12 @@ def _make_client(monkeypatch, *, user_id='joseph-lewis', seam=None):
         monkeypatch.setattr(ralph_routes, 'synthesize_prd_markdown', seam)
     app = FastAPI()
     app.include_router(ralph_routes.ralph_router)
-    return TestClient(app)
+    sup = supervisor if supervisor is not None else _FakeSupervisor()
+    app.dependency_overrides[ralph_routes.get_supervisor] = lambda: sup
+    headers = {'Authorization': 'Bearer test-jwt'} if with_jwt else {}
+    client = TestClient(app, headers=headers)
+    client.fake_supervisor = sup  # exposed for assertions
+    return client
 
 
 def _seam_returning(value):
@@ -114,10 +145,20 @@ def test_synthesize_falls_back_when_seam_unavailable(monkeypatch):
     assert resp.status_code == 200
     body = resp.json()
     assert body['source'] == 'fallback'
-    assert body['ralph_project_id'] is None
+    # Auto-start (PRD §3.2 step 4): the loop's project IS the conversation.
+    assert body['ralph_project_id'] == 'c1'
     assert body['asked_questions'] is False
     assert body['conversation_id'] == 'c1'
+    assert body['status']['status'] == 'running'
     assert ralph_synthesis.has_checkboxes(body['prd_markdown'])
+    # The synthesized PRD was the one handed to start_loop on the conversation,
+    # with the default runner kind + the inbound JWT threaded through.
+    assert len(client.fake_supervisor.calls) == 1
+    call = client.fake_supervisor.calls[0]
+    assert call['project_id'] == 'c1'
+    assert call['runner_kind'] == 'openhands-conversation'
+    assert call['oh_jwt'] == 'test-jwt'
+    assert call['prd_markdown'] == body['prd_markdown']
 
 
 def test_synthesize_uses_llm_prd_when_seam_returns_one(monkeypatch):
@@ -131,6 +172,8 @@ def test_synthesize_uses_llm_prd_when_seam_returns_one(monkeypatch):
     assert body['source'] == 'llm'
     assert body['prd_markdown'] == _LLM_PRD
     assert body['prd_title'] == 'Dark mode toggle'
+    # The LLM PRD (verbatim) is what auto-starts the loop.
+    assert client.fake_supervisor.calls[0]['prd_markdown'] == _LLM_PRD
 
 
 def test_synthesize_falls_back_when_llm_prd_has_no_checkboxes(monkeypatch):
@@ -145,6 +188,36 @@ def test_synthesize_falls_back_when_llm_prd_has_no_checkboxes(monkeypatch):
     assert ralph_synthesis.has_checkboxes(body['prd_markdown'])
 
 
+def test_synthesize_uses_per_user_runner_kind_setting(monkeypatch):
+    # The auto-start runner kind comes from `ralph_mode_default_runner_kind`
+    # (PRD §0.1). A `python` kind needs no JWT, so this also exercises the
+    # non-openhands-conversation branch of `_spawn_loop`.
+    monkeypatch.setattr(
+        ralph_routes, '_ralph_mode_default_runner_kind', lambda uid: 'python'
+    )
+    client = _make_client(monkeypatch, seam=_seam_returning(_LLM_PRD), with_jwt=False)
+    resp = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'add a dark mode toggle', 'conversation_id': 'c1'},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body['runner_kind'] == 'python'
+    assert client.fake_supervisor.calls[0]['runner_kind'] == 'python'
+
+
+def test_synthesize_missing_jwt_is_401(monkeypatch):
+    # The default `openhands-conversation` runner needs the inbound JWT; without
+    # it the auto-start cannot authenticate, so the endpoint 401s.
+    client = _make_client(monkeypatch, seam=_seam_returning(_LLM_PRD), with_jwt=False)
+    resp = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'add a dark mode toggle', 'conversation_id': 'c1'},
+    )
+    assert resp.status_code == 401
+    assert client.fake_supervisor.calls == []  # never started
+
+
 def test_synthesize_rejects_empty_message(monkeypatch):
     client = _make_client(monkeypatch, seam=_seam_returning(None))
     resp = client.post(
@@ -153,6 +226,7 @@ def test_synthesize_rejects_empty_message(monkeypatch):
     )
     assert resp.status_code == 422
     assert resp.json()['detail']['reason'] == 'empty_message'
+    assert client.fake_supervisor.calls == []  # short-circuits before start
 
 
 def test_synthesize_requires_auth(monkeypatch):
@@ -162,3 +236,38 @@ def test_synthesize_requires_auth(monkeypatch):
         json={'message': 'do a thing', 'conversation_id': 'c1'},
     )
     assert resp.status_code == 401
+
+
+def test_ralph_mode_default_runner_kind_reads_per_user_setting(monkeypatch, tmp_path):
+    # Reader unit test (PRD §0.1): a valid recognized value wins; anything else
+    # (unknown kind / missing key / invalid user_id) falls back to the default.
+    monkeypatch.setenv('OPENHANDS_USERS_DIR', str(tmp_path))
+    import json as _json
+
+    def _write_settings(uid, agent_settings):
+        d = tmp_path / uid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / 'settings.json').write_text(
+            _json.dumps({'agent_settings': agent_settings}), encoding='utf-8'
+        )
+
+    _write_settings('github:1', {'ralph_mode_default_runner_kind': 'python'})
+    assert ralph_routes._ralph_mode_default_runner_kind('github:1') == 'python'
+
+    _write_settings('github:2', {'ralph_mode_default_runner_kind': 'bogus-kind'})
+    assert (
+        ralph_routes._ralph_mode_default_runner_kind('github:2')
+        == 'openhands-conversation'
+    )
+
+    # No settings file at all → default.
+    assert (
+        ralph_routes._ralph_mode_default_runner_kind('github:999')
+        == 'openhands-conversation'
+    )
+
+    # Path-traversal-unsafe / malformed user_id → default (never raises).
+    assert (
+        ralph_routes._ralph_mode_default_runner_kind('joseph-lewis')
+        == 'openhands-conversation'
+    )

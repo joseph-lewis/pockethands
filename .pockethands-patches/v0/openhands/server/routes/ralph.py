@@ -175,6 +175,54 @@ def _default_ralph_runner_profile(user_id: str) -> Optional[str]:
         return None
 
 
+#: The per-iter runner kinds a loop may use (mirrors `StartRequest.runner_kind`
+#: and `.ralph/config.json` `runner._kind_options`).
+_VALID_RUNNER_KINDS = frozenset(
+    {'claude-tmux', 'python', 'openhands-conversation'}
+)
+
+#: PRD §0.1 default for chat-launched (synthesis) loops.
+_DEFAULT_RALPH_RUNNER_KIND = 'openhands-conversation'
+
+
+def _ralph_mode_default_runner_kind(user_id: str) -> str:
+    """Read the per-user ``ralph_mode_default_runner_kind`` setting (PRD §0.1).
+
+    Stored in the SAME per-user ``settings.json`` ``agent_settings`` blob as
+    ``default_ralph_runner_profile`` (see ``app_server.ralph_runner_profile``),
+    so this reuses that module's path resolution + traversal guard rather than
+    re-deriving the per-user path. Returns ``'openhands-conversation'`` (the PRD
+    default) whenever the key is unset / blank / unrecognized / unreadable, so a
+    missing or corrupt settings file never blocks a chat-launched loop.
+    """
+    try:
+        from openhands.app_server.ralph_runner_profile import (
+            _load_settings_file,
+            _settings_path,
+            _validate_user_id,
+        )
+
+        _validate_user_id(user_id)
+        settings = _load_settings_file(_settings_path(user_id))
+        agent_settings = (
+            settings.get('agent_settings') if isinstance(settings, dict) else None
+        )
+        value = (
+            agent_settings.get('ralph_mode_default_runner_kind')
+            if isinstance(agent_settings, dict)
+            else None
+        )
+        if isinstance(value, str) and value.strip() in _VALID_RUNNER_KINDS:
+            return value.strip()
+    except Exception as exc:  # pragma: no cover - defensive; never block start
+        logger.warning(
+            'could not read ralph_mode_default_runner_kind for %s: %s',
+            user_id,
+            exc,
+        )
+    return _DEFAULT_RALPH_RUNNER_KIND
+
+
 # --------------------------------------------------------------------------
 # Request models
 # --------------------------------------------------------------------------
@@ -363,6 +411,72 @@ def _enrich_entry(entry: dict, position: int) -> dict:
 # --------------------------------------------------------------------------
 
 
+async def _spawn_loop(
+    request: Request,
+    supervisor: RalphSupervisor,
+    user_id: str,
+    *,
+    project_id: str,
+    prd: str,
+    runner_kind: Optional[str] = None,
+    model_override: Optional[str] = None,
+    prd_filename: str = 'ralph-prd.md',
+    branch_suffix: Optional[str] = None,
+    max_iter: Optional[int] = None,
+    init_args: Optional[list[str]] = None,
+    hang_overrides: Optional[dict[str, int]] = None,
+) -> dict:
+    """Resolve the effective runner kind/model/JWT and spawn a loop.
+
+    Shared by ``/start`` (caller-supplied PRD) and ``/synthesize`` (auto-start
+    after drafting a PRD). For the default ``openhands-conversation`` runner it
+    resolves the model (explicit override → the user's "Default Ralph Wiggums
+    Loop Model" → ``None`` = active profile) and reuses the inbound 30-day JWT as
+    ``RALPH_OH_JWT`` (never persisted/logged). Supervisor errors map to the same
+    HTTP statuses both endpoints have always returned. Returns the loop status.
+    """
+    effective_kind = runner_kind or 'openhands-conversation'
+    effective_model = model_override
+    oh_jwt: Optional[str] = None
+    if effective_kind == 'openhands-conversation':
+        if not effective_model:
+            effective_model = _default_ralph_runner_profile(user_id)
+        oh_jwt = _inbound_bearer_jwt(request)
+        if not oh_jwt:
+            raise HTTPException(
+                401,
+                'Could not read your OpenHands token from the request; '
+                'cannot start an openhands-conversation Ralph loop',
+            )
+
+    try:
+        return await asyncio.to_thread(
+            supervisor.start_loop,
+            project_id,
+            prd_markdown=prd,
+            prd_filename=prd_filename,
+            branch_suffix=branch_suffix,
+            model_override=effective_model,
+            max_iter=max_iter,
+            hang_overrides=hang_overrides,
+            init_args=init_args,
+            runner_kind=effective_kind,
+            oh_jwt=oh_jwt,
+        )
+    except ProjectNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except LoopConflictError as exc:
+        raise HTTPException(
+            409, {'reason': 'loop_already_running', 'loop_id': exc.loop_id}
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            422, {'reason': 'bad_hang_overrides', 'detail': str(exc)}
+        ) from exc
+    except SupervisorError as exc:
+        raise HTTPException(500, str(exc)) from exc
+
+
 @ralph_router.post('/start')
 async def ralph_start(
     request: Request,
@@ -382,57 +496,29 @@ async def ralph_start(
     prd = _decode_prd(body.prd_markdown)
     _require_checkboxes(prd)
 
-    # Resolve the effective runner kind (default openhands-conversation) and, for
-    # that kind, the model (caller's explicit override → their "Default Ralph
-    # Wiggums Loop Model" → None=active profile) plus the inbound JWT credential.
-    effective_kind = body.runner_kind or 'openhands-conversation'
-    effective_model = body.model_override
-    oh_jwt: Optional[str] = None
-    if effective_kind == 'openhands-conversation':
-        if not effective_model:
-            effective_model = _default_ralph_runner_profile(user_id)
-        oh_jwt = _inbound_bearer_jwt(request)
-        if not oh_jwt:
-            raise HTTPException(
-                401,
-                'Could not read your OpenHands token from the request; '
-                'cannot start an openhands-conversation Ralph loop',
-            )
-
-    try:
-        return await asyncio.to_thread(
-            supervisor.start_loop,
-            body.project_id,
-            prd_markdown=prd,
-            prd_filename=body.prd_filename or 'ralph-prd.md',
-            branch_suffix=body.branch_suffix,
-            model_override=effective_model,
-            max_iter=body.max_iter,
-            hang_overrides=body.hang_overrides,
-            init_args=body.init_args,
-            runner_kind=effective_kind,
-            oh_jwt=oh_jwt,
-        )
-    except ProjectNotFoundError as exc:
-        raise HTTPException(404, str(exc)) from exc
-    except LoopConflictError as exc:
-        raise HTTPException(
-            409, {'reason': 'loop_already_running', 'loop_id': exc.loop_id}
-        ) from exc
-    except ValueError as exc:
-        raise HTTPException(
-            422, {'reason': 'bad_hang_overrides', 'detail': str(exc)}
-        ) from exc
-    except SupervisorError as exc:
-        raise HTTPException(500, str(exc)) from exc
+    return await _spawn_loop(
+        request,
+        supervisor,
+        user_id,
+        project_id=body.project_id,
+        prd=prd,
+        runner_kind=body.runner_kind,
+        model_override=body.model_override,
+        prd_filename=body.prd_filename or 'ralph-prd.md',
+        branch_suffix=body.branch_suffix,
+        max_iter=body.max_iter,
+        init_args=body.init_args,
+        hang_overrides=body.hang_overrides,
+    )
 
 
 @ralph_router.post('/synthesize')
 async def ralph_synthesize(
     request: Request,
     body: SynthesizeRequest,
+    supervisor: RalphSupervisor = Depends(get_supervisor),
 ) -> dict:
-    """Turn a plain message into a checkbox PRD (PRD §6 Phase 3 `/synthesize`).
+    """Turn a plain message into a checkbox PRD AND auto-start a loop (Phase 3).
 
     Runs a **synthesis agent turn using the caller's active LLM profile** (via
     the guarded seam in `ralph_synthesis.py`) to convert ``body.message`` into a
@@ -442,9 +528,15 @@ async def ralph_synthesize(
     checkbox PRD so the result ALWAYS passes ``_require_checkboxes()`` (and so
     the downstream ``/start`` never 422s with ``no_tracker_checkboxes``).
 
-    This endpoint only *drafts* the PRD; auto-starting a loop from it and the
-    ambiguity-question pass are the next Phase-3 tracker tasks. ``asked_questions``
-    is therefore always ``False`` and ``ralph_project_id`` always ``null`` here.
+    On success it **auto-starts** a Ralph loop on the synthesized PRD (PRD §3.2
+    step 4): the loop's ``project_id`` is the originating ``conversation_id``
+    (PRD §3.1 — projectId == conversation id), the runner kind is the per-user
+    ``ralph_mode_default_runner_kind`` (default ``openhands-conversation``), the
+    model is the user's ``default_ralph_runner_profile``, and the inbound JWT is
+    threaded through as ``RALPH_OH_JWT``. Returns ``{ralph_project_id,
+    prd_markdown, asked_questions, ...}`` so the app can show the status strip +
+    a "View PRD" affordance without re-fetching. The ambiguity-question pass
+    (``asked_questions``) is the synthesis prompt's job and stays ``False`` here.
     """
     user_id = await _require_permission(request, 'ralph:start')
 
@@ -477,16 +569,48 @@ async def ralph_synthesize(
             body.selected_repository is not None,
         )
     # Belt-and-braces: the fallback always has checkboxes, so this never 422s —
-    # it guarantees the contract the downstream `/start` depends on.
+    # it guarantees the contract the downstream auto-start depends on.
     _require_checkboxes(prd)
+
+    # Auto-start the loop on the synthesized PRD (PRD §3.2 step 4). The runner
+    # kind comes from the per-user setting (default openhands-conversation), the
+    # model from the user's "Default Ralph Wiggums Loop Model", and the JWT is
+    # reused as RALPH_OH_JWT — all resolved inside `_spawn_loop`, the SAME path
+    # `/start` uses, so a synthesized loop and a hand-started one are identical.
+    runner_kind = _ralph_mode_default_runner_kind(user_id)
+    status = await _spawn_loop(
+        request,
+        supervisor,
+        user_id,
+        project_id=body.conversation_id,
+        prd=prd,
+        runner_kind=runner_kind,
+    )
+    # Audit the synthesize→auto-start transition (Sentinel jcd6ikxm observability
+    # finding): this is a critical state change (a loop now runs against the
+    # user's conversation), and `_spawn_loop` only surfaces FAILURES as HTTP
+    # errors — without this the SUCCESS path (which kind/source/project started)
+    # would be invisible. No secrets: the JWT is never logged.
+    logger.info(
+        'ralph synthesize auto-started loop (conversation_id=%s, runner_kind=%s, '
+        'prd_source=%s, loop_status=%s)',
+        body.conversation_id,
+        runner_kind,
+        source,
+        status.get('status') if isinstance(status, dict) else None,
+    )
 
     return {
         'conversation_id': body.conversation_id,
-        'ralph_project_id': None,
+        # PRD §3.1: a Ralph project IS its conversation — the id the app uses to
+        # reach the 5 Ralph screens (`projectId == conversation id`).
+        'ralph_project_id': body.conversation_id,
         'prd_markdown': prd,
         'prd_title': _first_h1(prd),
         'asked_questions': False,
         'source': source,
+        'runner_kind': runner_kind,
+        'status': status,
     }
 
 
