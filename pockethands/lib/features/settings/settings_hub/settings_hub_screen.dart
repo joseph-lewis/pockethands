@@ -40,13 +40,17 @@
 // IMPORTANT: keep the class name + route constants stable so callers
 // (Home gear icon, app.dart route) don't need to change.
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/api/api_client.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/auth/logout_service.dart';
+import '../../../core/server/server_config.dart';
+import '../../../services/push_notification_service.dart';
 import '../../active_runs/active_runs_screen.dart';
 import '../agent_config_sync/agent_config_sync_screen.dart';
 import '../knowledge_health/knowledge_health_screen.dart';
@@ -173,6 +177,11 @@ const List<_Section> _kSections = [
         subtitle: 'Base URL, theme, about',
         routeName: ServerSettingsScreen.routeName,
       ),
+      // One-tap end-to-end push verification (Phase 8). POSTs to
+      // `/api/v1/push/device-tokens/test`, which fans a "PocketHands test
+      // push" out to every device token registered for this account, then
+      // reports the outcome inline. See [_SendTestPushRow].
+      _SendTestPushRow(),
     ],
   ),
   _Section(
@@ -484,6 +493,87 @@ class _LogoutRow extends ConsumerWidget {
         SnackBar(content: Text('Log out failed: $e')),
       );
     }
+  }
+}
+
+/// Diagnostics → "Send test notification". A one-tap end-to-end check of
+/// the push pipeline (Phase 8 tracker line): it asks the server to fire a
+/// "PocketHands test push" to every device token registered for this
+/// account via `POST /api/v1/push/device-tokens/test`, then surfaces the
+/// outcome in a SnackBar so the user can confirm FCM is wired without
+/// kicking off a real agent run.
+///
+/// A [ConsumerStatefulWidget] (not a plain [_SettingsRow]) because it runs
+/// an async action, shows an in-row progress spinner while in flight, and
+/// reads three providers (the push service, the server base URL, the
+/// active JWT). It mirrors [_LogoutRow]'s pattern of living inline in the
+/// `const` [_kSections] list.
+class _SendTestPushRow extends ConsumerStatefulWidget {
+  const _SendTestPushRow();
+
+  @override
+  ConsumerState<_SendTestPushRow> createState() => _SendTestPushRowState();
+}
+
+class _SendTestPushRowState extends ConsumerState<_SendTestPushRow> {
+  bool _sending = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      key: const ValueKey('settings-send-test-push'),
+      leading: const Icon(Icons.notifications_active_outlined),
+      title: const Text('Send test notification'),
+      subtitle: const Text('Fire a test push to this account’s devices'),
+      trailing: _sending
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.send_outlined),
+      // Disabled while a send is in flight so a double-tap can't fire two
+      // requests.
+      onTap: _sending ? null : () => _sendTestPush(context),
+    );
+  }
+
+  Future<void> _sendTestPush(BuildContext context) async {
+    // Capture the messenger before the await so we never touch a stale
+    // BuildContext across the async gap (avoids use_build_context_sync).
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _sending = true);
+    try {
+      final service = ref.read(pushNotificationServiceProvider);
+      // Build a fresh Dio pointed at the configured server base URL —
+      // same pattern as `fcmLifecycleCoordinatorProvider`'s dioBuilder so
+      // a server-address change is always picked up — and read the live
+      // active-account JWT.
+      final baseUrl = ref.read(serverConfigProvider).baseUrl;
+      final dio = Dio(
+        BaseOptions(baseUrl: ApiClient.normalizeBaseUrl(baseUrl) ?? baseUrl),
+      );
+      final jwt = ref.read(authControllerProvider).value?.jwt;
+      final result = await service.sendTestNotification(dio: dio, jwt: jwt);
+      messenger.showSnackBar(SnackBar(content: Text(_describe(result))));
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  /// Map a [PushTestResult] to a concise human message for the SnackBar.
+  static String _describe(PushTestResult result) {
+    if (!result.ok) {
+      return result.message ?? 'Test push failed.';
+    }
+    if (!result.fcmEnabled) {
+      return 'Push is not configured on the server yet.';
+    }
+    if (result.sent == 0) {
+      return 'No devices registered for this account yet.';
+    }
+    final plural = result.sent == 1 ? 'device' : 'devices';
+    return 'Test push sent to ${result.sent} $plural.';
   }
 }
 

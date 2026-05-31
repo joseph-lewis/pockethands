@@ -748,3 +748,13 @@
 - Files changed: host_diagnostics/dispatch.py, host_diagnostics/router.py, push/dispatcher.py, tests/unit/server/host_diagnostics/test_dispatch.py
 - Commit: (this iter)
 - Notes: fcm_status is a SEPARATE branch in run_diagnostic (NOT a _STATIC entry — test #10 asserts _STATIC stays exactly 7). All push imports guarded so dispatch loads even where push deps absent; user_id threaded run_diagnostic→router._require_user_id for the per-user token count. Enabled-but-dark (POCKETHANDS_FCM_ENABLED on + SA missing/invalid) → status MISCONFIGURED + exit 1 + stderr; same warning added to dispatcher._warn_unconfigured_once (kept 'FCM not configured' substring so existing warn-once test passes). Left driver-owned .ralph/queue.json untouched (advanced externally mid-iter, not my change).
+
+### iter-078 — 2026-06-01 00:48
+- Task picked: [Phase 8] Add a "Send test notification" button in Flutter app settings calling POST /api/v1/push/device-tokens/test for one-tap end-to-end verification.
+- Result: success
+- Tests: pass (flutter test touched files = 63 green: settings_hub/, settings_send_test_push_test.dart, push_notification_service_test.dart, push_lifecycle_phase7_test.dart) + config no-op gate exit 0
+- Lint: pass (flutter analyze 6 touched files = No issues found; config no-op gate exit 0)
+- Sentinel: unreachable/warn-only — run v0nc1juhaofblqb9p99z1cec pass-through verdict=pass, 11/11 modules 429 quota (cx/gpt-5.5-review, reset ~3m); NO real review. skip_if_unreachable=true (config + [14:15] human directive) → WARNING not FAIL.
+- Files changed: settings_hub_screen.dart, firebase_push_notification_service.dart, push_notification_service.dart, push_lifecycle_phase7_test.dart, push_notification_service_test.dart, settings_send_test_push_test.dart (new), goldens/settings_hub/settings_hub_{light,dark}_768.png
+- Commit: (this iter)
+- Notes: New PushTestResult value type + sendTestNotification() on PushNotificationService (stub no-ops with "unavailable"; FirebasePush does the real authed POST + decodes via firebase-free top-level decodeTestPushResponse() so it's host-unit-testable). UI: _SendTestPushRow in Diagnostics (ValueKey settings-send-test-push), in-flight spinner + double-tap guard, Dio from serverConfig baseUrl + JWT from authController (mirrors fcmLifecycleCoordinatorProvider). Server endpoint already existed (routes.py:202 test_device_token, no body, returns {ok,sent,fcm_enabled,test_conversation_id}). Regenerated only the two 768dp settings-hub goldens (new row shifts two-column balancing; 360/412 single-column goldens unchanged). Left driver-owned .ralph/queue.json untouched (a new PRD was queued externally mid-iter, not my change).

@@ -98,6 +98,14 @@ class _RecordingPushService implements PushNotificationService {
     unregisterJwts.add(jwt);
   }
 
+  @override
+  Future<PushTestResult> sendTestNotification({
+    required Dio dio,
+    required String? jwt,
+  }) async {
+    return const PushTestResult(ok: true, sent: 1, fcmEnabled: true);
+  }
+
   Future<void> dispose() => _controller.close();
 }
 

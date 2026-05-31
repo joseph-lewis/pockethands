@@ -151,6 +151,20 @@ void main() {
       await service.registerDeviceTokenWithServer(dio: dio, jwt: 'jwt-abc');
     });
 
+    test('sendTestNotification reports an unavailable/no-op result', () async {
+      final service = StubPushNotificationService();
+      addTearDown(service.closeForTest);
+      final dio = Dio();
+      // The stub is the Firebase-less production default — it never fires
+      // the request and reports the platform has no push set up.
+      final result =
+          await service.sendTestNotification(dio: dio, jwt: 'jwt-abc');
+      expect(result.ok, isFalse);
+      expect(result.sent, 0);
+      expect(result.fcmEnabled, isFalse);
+      expect(result.message, isNotNull);
+    });
+
     test('incomingMessages is a broadcast stream and emits via emitForTest',
         () async {
       final service = StubPushNotificationService();
@@ -246,6 +260,56 @@ void main() {
       // Uri.parse is permissive; this still parses but fails the
       // scheme/host check.
       expect(parseConversationIdFromDeepLink('not a uri'), isNull);
+    });
+  });
+
+  group('decodeTestPushResponse', () {
+    test('decodes a 200 with sent>0 and fcm enabled', () {
+      final r = decodeTestPushResponse(200, {
+        'ok': true,
+        'sent': 3,
+        'fcm_enabled': true,
+        'test_conversation_id': 'pockethands-fcm-test-xyz',
+      });
+      expect(r.ok, isTrue);
+      expect(r.sent, 3);
+      expect(r.fcmEnabled, isTrue);
+      expect(r.message, isNull);
+    });
+
+    test('decodes "enabled but no devices" (sent==0)', () {
+      final r = decodeTestPushResponse(
+          200, {'ok': true, 'sent': 0, 'fcm_enabled': true});
+      expect(r.ok, isTrue);
+      expect(r.sent, 0);
+      expect(r.fcmEnabled, isTrue);
+    });
+
+    test('decodes "fcm disabled server-side"', () {
+      final r = decodeTestPushResponse(
+          200, {'ok': true, 'sent': 0, 'fcm_enabled': false});
+      expect(r.ok, isTrue);
+      expect(r.fcmEnabled, isFalse);
+    });
+
+    test('maps a non-2xx status to an error result', () {
+      final r = decodeTestPushResponse(503, {'detail': 'unavailable'});
+      expect(r.ok, isFalse);
+      expect(r.sent, 0);
+      expect(r.message, contains('503'));
+    });
+
+    test('maps a non-map body to an error result', () {
+      final r = decodeTestPushResponse(200, 'not json');
+      expect(r.ok, isFalse);
+      expect(r.message, contains('200'));
+    });
+
+    test('tolerates missing/null fields with safe defaults', () {
+      final r = decodeTestPushResponse(200, <String, dynamic>{});
+      expect(r.ok, isFalse);
+      expect(r.sent, 0);
+      expect(r.fcmEnabled, isFalse);
     });
   });
 

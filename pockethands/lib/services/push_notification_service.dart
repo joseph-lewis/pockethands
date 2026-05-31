@@ -192,6 +192,55 @@ class PushNotificationException implements Exception {
   String toString() => 'PushNotificationException: $message';
 }
 
+/// Outcome of [PushNotificationService.sendTestNotification] — the
+/// decoded `POST /api/v1/push/device-tokens/test` response so the
+/// settings "Send test notification" button can tell the user exactly
+/// what happened (a push went out, FCM isn't configured server-side, or
+/// the request failed) without scraping logs.
+@immutable
+class PushTestResult {
+  const PushTestResult({
+    required this.ok,
+    required this.sent,
+    required this.fcmEnabled,
+    this.message,
+  });
+
+  /// The server accepted the request and attempted a send. False when
+  /// the call failed (network / non-2xx) or the platform has no push.
+  final bool ok;
+
+  /// How many registered device tokens the server attempted to send to
+  /// for this account. `0` means "enabled but no devices registered".
+  final int sent;
+
+  /// Whether the server has FCM configured
+  /// (`FIREBASE_SERVICE_ACCOUNT_JSON_PATH` present). When false the
+  /// server degraded to a logged no-op — a test push cannot arrive even
+  /// though the endpoint returned 200.
+  final bool fcmEnabled;
+
+  /// Human-readable note on a failure path (HTTP error / unavailable
+  /// platform), or null on the happy path.
+  final String? message;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PushTestResult &&
+          other.ok == ok &&
+          other.sent == sent &&
+          other.fcmEnabled == fcmEnabled &&
+          other.message == message);
+
+  @override
+  int get hashCode => Object.hash(ok, sent, fcmEnabled, message);
+
+  @override
+  String toString() => 'PushTestResult(ok: $ok, sent: $sent, '
+      'fcmEnabled: $fcmEnabled, message: $message)';
+}
+
 /// Public surface the app talks to. The [PushNotificationListener]
 /// mounted under [GoCodeApp] is the only consumer of
 /// [incomingMessages]; the auth controller (future iter) calls
@@ -247,6 +296,18 @@ abstract class PushNotificationService {
   /// pointer is already cleared, so the caller passes it explicitly
   /// rather than relying on the auth interceptor.
   Future<void> unregisterDeviceTokenFromServer({
+    required Dio dio,
+    required String? jwt,
+  });
+
+  /// Fire a one-tap end-to-end test push: `POST /api/v1/push/device-tokens/test`
+  /// asks the server to send a "PocketHands test push" to every device
+  /// token registered for the caller (JWT `sub`). Used by the settings
+  /// "Send test notification" button to verify the FCM wiring without a
+  /// real agent run. Returns a [PushTestResult] decoded from the server
+  /// response (`{ok, sent, fcm_enabled}`); never throws — failures map to
+  /// `ok: false` with a [PushTestResult.message].
+  Future<PushTestResult> sendTestNotification({
     required Dio dio,
     required String? jwt,
   });
@@ -340,6 +401,26 @@ class StubPushNotificationService implements PushNotificationService {
     // platform (iOS / web / the stub default) doesn't crash.
   }
 
+  @override
+  Future<PushTestResult> sendTestNotification({
+    required Dio dio,
+    required String? jwt,
+  }) async {
+    // The stub is the production default on platforms without a
+    // configured Firebase project (iOS / web / desktop). Those installs
+    // have no FCM token, so they never registered one with the server —
+    // a test push could not arrive. Report `fcmEnabled: false` so the
+    // settings button surfaces "push isn't set up on this device"
+    // instead of firing a request that can't succeed. The real POST
+    // lives in [FirebasePushNotificationService.sendTestNotification].
+    return const PushTestResult(
+      ok: false,
+      sent: 0,
+      fcmEnabled: false,
+      message: 'Push notifications are not available on this device.',
+    );
+  }
+
   /// Test hook — push a fake payload through the stream so
   /// integration tests can exercise the listener's full code
   /// path without touching a real Firebase SDK.
@@ -428,6 +509,37 @@ String? parseConversationIdFromDeepLink(String raw) {
   final id = uri.pathSegments.single;
   if (id.isEmpty) return null;
   return id;
+}
+
+/// Decode a `POST /api/v1/push/device-tokens/test` HTTP response into a
+/// [PushTestResult]. Kept top-level + free of any `firebase_messaging`
+/// import so the decode logic is exhaustively unit-testable on a host
+/// without the Firebase SDK (same rationale as
+/// [parseConversationIdFromDeepLink] / `decodeRemoteMessage`). The live
+/// [FirebasePushNotificationService.sendTestNotification] does the POST
+/// then hands the `(statusCode, body)` here.
+///
+/// The server returns `{ok, sent, fcm_enabled, test_conversation_id}` on
+/// 2xx. Anything else (non-2xx, or a body that isn't a JSON object) maps
+/// to an `ok: false` result carrying the HTTP code.
+///
+/// Public (not `@visibleForTesting`) because the production
+/// [FirebasePushNotificationService.sendTestNotification] in a sibling
+/// file calls it after the POST.
+PushTestResult decodeTestPushResponse(int statusCode, Object? data) {
+  if (statusCode < 200 || statusCode >= 300 || data is! Map) {
+    return PushTestResult(
+      ok: false,
+      sent: 0,
+      fcmEnabled: false,
+      message: 'Server returned HTTP $statusCode.',
+    );
+  }
+  return PushTestResult(
+    ok: data['ok'] == true,
+    sent: (data['sent'] as num?)?.toInt() ?? 0,
+    fcmEnabled: data['fcm_enabled'] == true,
+  );
 }
 
 /// App-root listener for incoming push payloads. Mounted under

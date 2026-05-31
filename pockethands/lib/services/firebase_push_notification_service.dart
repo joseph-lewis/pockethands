@@ -227,6 +227,47 @@ class FirebasePushNotificationService implements PushNotificationService {
     }
   }
 
+  @override
+  Future<PushTestResult> sendTestNotification({
+    required Dio dio,
+    required String? jwt,
+  }) async {
+    // No body — the server fans out a synthetic "PocketHands test push"
+    // to every device token registered for the JWT `sub`. We decode the
+    // `{ok, sent, fcm_enabled}` response so the caller can distinguish
+    // "sent to N devices" from "FCM not configured server-side" from
+    // "enabled but no devices registered" (sent == 0).
+    try {
+      final response = await dio.post<dynamic>(
+        '/api/v1/push/device-tokens/test',
+        options: Options(
+          headers: jwt == null ? null : {'Authorization': 'Bearer $jwt'},
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 5),
+          // Inspect the status ourselves so a 4xx/5xx maps to a typed
+          // failure result instead of throwing through the interceptor.
+          validateStatus: (_) => true,
+        ),
+      );
+      // Firebase-free decode lives in push_notification_service.dart so
+      // it's unit-testable without the Firebase SDK.
+      return decodeTestPushResponse(response.statusCode ?? 0, response.data);
+    } on Exception catch (e) {
+      // Network failure / timeout — surface it so the user can retry
+      // rather than silently swallowing (this is an explicit user
+      // action, unlike the best-effort token register).
+      if (kDebugMode) {
+        debugPrint('[FCM] sendTestNotification failed: $e');
+      }
+      return PushTestResult(
+        ok: false,
+        sent: 0,
+        fcmEnabled: false,
+        message: 'Could not reach the server.',
+      );
+    }
+  }
+
   /// Wire token rotation: FCM rotates the device token periodically
   /// (~weekly, plus on app reinstall / data clear). Re-POST whenever
   /// it changes so the server's "send to this device" list stays
