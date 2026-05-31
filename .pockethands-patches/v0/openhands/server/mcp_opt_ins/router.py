@@ -217,6 +217,87 @@ def _catalog_dir() -> Path:
     return Path(os.environ.get(CATALOG_DIR_ENV, str(DEFAULT_CATALOG_DIR)))
 
 
+def _content_safe_id(settings: dict[str, Any]) -> str | None:
+    """Derive a user_safe_id from settings CONTENT, mirroring the reconciler.
+
+    The production nested layout names each per-user dir with the raw colon-form
+    identity (e.g. `github:42229769`), which is NOT a valid `user_safe_id` — the
+    safe id lives inside the file. Mirrors
+    `per_user_desired_state._detect_user_safe_id` (prefer content over the dir
+    name) PLUS this module's `_sanitize_user_safe_id`, so a value read from a
+    nested dir matches the sanitised id the endpoints compute from auth.
+    """
+    for key in ('user_id', 'user_safe_id', 'github_id'):
+        v = settings.get(key)
+        if isinstance(v, str) and v:
+            safe = _sanitize_user_safe_id(v)
+            if safe is not None:
+                return safe
+    return None
+
+
+def _resolve_user_settings_path(
+    settings_dir: Path,
+    user_safe_id: str,
+    *,
+    for_write: bool,
+    op: str = 'read',
+    name: str | None = None,
+) -> Path:
+    """Resolve the on-disk per-user settings path, nested-layout-aware.
+
+    Production stores per-user settings NESTED as
+    `<settings_dir>/<colon-form-dir>/settings.json` (the dir name is the raw
+    colon-form identity, NOT a safe id — the safe id is in the file content,
+    PRD §1.5 / DEFECT A). Legacy / test fixtures use the FLAT layout
+    `<settings_dir>/<user_safe_id>.json`. The reconciler READ path already
+    handles both (`per_user_desired_state._load_settings_dir`); this mirrors
+    its conventions so the WRITE/DELETE endpoints stop 404-ing on prod.
+
+    Resolution order (return the path that already exists):
+      1. NESTED: a `<dir>/<child>/settings.json` whose content-derived safe id
+         matches `user_safe_id` (backward-compatible, prod layout).
+      2. FLAT: `<dir>/<user_safe_id>.json` (legacy / test layout).
+      3. Neither exists: fall back to the FLAT path — preserving the call
+         sites' historical behavior (they always used the flat path), so a
+         truly-missing file still surfaces as the same 404 via `_read_settings`
+         and no new file-creation semantics are introduced.
+
+    A single structured log line is emitted ONLY on a resolution MISS (no
+    secrets, no file contents): user_safe_id, op, the mcp name if available,
+    and the resolution_mode that was chosen.
+    """
+    # 1. Nested layout — match on content-derived safe id (prod).
+    if settings_dir.exists():
+        for child in sorted(settings_dir.glob('*')):
+            if not child.is_dir():
+                continue
+            nested = child / 'settings.json'
+            if not nested.is_file():
+                continue
+            try:
+                data = json.loads(nested.read_text())
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            if _content_safe_id(data) == user_safe_id:
+                return nested
+
+    # 2. Flat layout — legacy / test fixtures.
+    flat = settings_dir / f'{user_safe_id}.json'
+    if flat.exists():
+        return flat
+
+    # 3. Miss — preserve the historical flat-path behavior; log it once.
+    logger.warning(
+        'mcp_opt_ins: settings resolution miss user_safe_id=%s mcp=%s op=%s '
+        'resolution_mode=none',
+        user_safe_id, name, op,
+    )
+    return flat
+
+
 def _sanitize_user_safe_id(user_id: str) -> str | None:
     """Sanitise a raw identity (e.g. `github:12345`) to a `user_safe_id`.
 
@@ -578,7 +659,9 @@ def _do_opt_in(
     Synchronous + filesystem-heavy + flock-blocking — the endpoint offloads it
     to a thread so the asyncio event loop stays responsive.
     """
-    settings_path = _settings_dir() / f'{user_safe_id}.json'
+    settings_path = _resolve_user_settings_path(
+        _settings_dir(), user_safe_id, for_write=True, op='write', name=name
+    )
 
     with _user_lock(user_safe_id):
         settings = _read_settings(settings_path)
@@ -715,7 +798,9 @@ def _do_opt_out(
     read-modify-write-enqueue runs under the same per-user `flock` as opt-in,
     so a user double-tapping ON then OFF cannot race their own settings file.
     """
-    settings_path = _settings_dir() / f'{user_safe_id}.json'
+    settings_path = _resolve_user_settings_path(
+        _settings_dir(), user_safe_id, for_write=True, op='delete', name=name
+    )
     strategy = _cleanup_strategy(catalog_entry)
 
     with _user_lock(user_safe_id):
@@ -1109,7 +1194,9 @@ def _do_add_dbmcp_project(
         if _has_control_chars(value):
             raise HTTPException(400, f'{label} contains control characters')
 
-    settings_path = _settings_dir() / f'{user_safe_id}.json'
+    settings_path = _resolve_user_settings_path(
+        _settings_dir(), user_safe_id, for_write=True, op='write', name='dbmcp'
+    )
 
     # Pre-check (no lock) — fail fast before the slow test-connect.
     pre = _read_settings(settings_path)
@@ -1336,7 +1423,9 @@ def _do_remove_dbmcp_project(
       5. Enqueue a `provision_per_user_resource` job so the reconciler runs a
          dbmcp convergence pass (reclaims the freed port, sweeps leftovers).
     """
-    settings_path = _settings_dir() / f'{user_safe_id}.json'
+    settings_path = _resolve_user_settings_path(
+        _settings_dir(), user_safe_id, for_write=True, op='delete', name='dbmcp'
+    )
 
     with _user_lock(user_safe_id):
         settings = _read_settings(settings_path)
@@ -1533,7 +1622,9 @@ def _do_restore(
     settings file to its exact pre-opt-out shape ("resulting state identical to
     pre-archive", T-AP2-API5 exit criterion).
     """
-    settings_path = _settings_dir() / f'{user_safe_id}.json'
+    settings_path = _resolve_user_settings_path(
+        _settings_dir(), user_safe_id, for_write=True, op='write', name=name
+    )
 
     with _user_lock(user_safe_id):
         settings = _read_settings(settings_path)
