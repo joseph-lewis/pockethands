@@ -49,6 +49,33 @@ exception-contained (PRD §5.6/§5.7). Non-state events and routine
 `running`/`idle`/`paused` transitions are a no-op. The push `app.py` lifespan
 (`_push_dispatcher_lifespan`) logs the resolved `registered_via` on boot.
 
+### Per-iter `finished` suppression for Ralph loops (Phase 6 decision)
+
+**Verified:** the manual call site DOES reach a `finished` transition for
+`openhands-conversation` Ralph iters — each iter runs as a fresh agent turn
+into the loop's own per-user conversation, so the agent enters `finished`
+once per iter and `execute_callbacks` fans that state event through
+`_maybe_fire_push_hook` exactly as for an interactive chat.
+
+**Decision: per-iter `finished` pushes are NOISY → suppressed.** A loop can
+run dozens of iters; one identical "Agent finished" push per iter is spam.
+The user-facing Ralph signals are owned by the Phase 5 in-loop question
+escalation and the Phase 7 loop-level pushes (`ralph_question` /
+`ralph_halted` / `ralph_completed` / `ralph_advanced`). So while a Ralph
+loop owns a conversation, the raw per-iter chat-level transitions
+(`finished` / `error` / `awaiting_input`) are suppressed.
+
+**How:** `_conversation_has_active_ralph_loop(conversation_id)` in
+`app_server/event_callback/sql_event_callback_service.py` asks the Ralph
+supervisor (`get_status` + `is_terminal`) whether `conversation_id` is a
+**non-terminal** loop project — for chat-launched loops the loop `project_id`
+IS the conversation id (PRD §3.1). If so, `_maybe_fire_push_hook`
+short-circuits before dispatch. The check is only consulted once an event
+canonicalises to a WATCHED kind (so routine running/idle stays cheap) and
+fails OPEN (any error → push fires) so a supervisor hiccup never swallows a
+real notification. Once the loop reaches a terminal/halt status the
+workspace remains on disk but normal interactive pushes resume.
+
 ## c) Fire a test push
 
 ```bash

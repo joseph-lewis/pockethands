@@ -95,6 +95,43 @@ def _event_execution_state(event: Event) -> object | None:
     return None
 
 
+def _conversation_has_active_ralph_loop(conversation_id: UUID) -> bool:
+    """True iff `conversation_id` is an actively-running Ralph loop.
+
+    PocketHands Phase 6 — per-iter ``finished`` suppression. For a chat-launched
+    Ralph loop the loop's ``project_id`` IS the originating ``conversation_id``
+    (notifications/Ralph PRD §3.1 — projectId == conversation id). The
+    ``openhands-conversation`` runner drives a FRESH agent turn per iter into
+    that same conversation, and every turn reaches ``finished`` exactly once — so
+    the chat-level state-change hook would fire a "finished" push EVERY iteration
+    (dozens per loop). That per-iter spam is redundant with the Phase 5 in-loop
+    question escalation and the Phase 7 loop-level Ralph pushes
+    (``ralph_question`` / ``ralph_halted`` / ``ralph_completed`` /
+    ``ralph_advanced``), so we suppress the raw per-iter chat-level transitions
+    while the loop is non-terminal. Once the loop reaches a terminal/halt status
+    the workspace stays on disk but normal interactive pushes resume.
+
+    Fail-OPEN: any error (supervisor unconfigured, no such project, disk error)
+    returns ``False`` — a redundant push is always preferable to a swallowed one.
+    """
+    try:
+        from openhands.server.routes.ralph import get_supervisor
+
+        supervisor = get_supervisor()
+        status = supervisor.get_status(str(conversation_id)).get('status')
+        return bool(status) and not supervisor.is_terminal(status)
+    except Exception:  # noqa: BLE001 — best-effort, fail open
+        # Degraded path: a supervisor/disk error here silently disables the
+        # per-iter suppression and reintroduces noisy `finished` pushes, so log
+        # at debug (most calls legitimately hit ProjectNotFoundError for normal
+        # non-Ralph chats — that is expected and not worth a louder level).
+        _logger.debug(
+            'ralph-loop suppression check failed for conversation %s; failing '
+            'open (push will fire)', conversation_id, exc_info=True,
+        )
+        return False
+
+
 async def _maybe_fire_push_hook(
     user_id: str | None, conversation_id: UUID, event: Event
 ) -> None:
@@ -118,6 +155,20 @@ async def _maybe_fire_push_hook(
         _logger.debug(
             'push hooks import failed; FCM push state-change hook disabled '
             'for this event', exc_info=True
+        )
+        return
+    # PocketHands Phase 6 — suppress the per-iter chat-level state push for an
+    # actively-running Ralph loop conversation (Phase 5/7 own all user-facing
+    # Ralph notifications; see _conversation_has_active_ralph_loop + push/README).
+    # Only consult the supervisor when the event actually canonicalises to a
+    # WATCHED kind, so routine running/idle events stay a cheap no-op.
+    canonical = _push_hooks._canonical_kind(new_state)
+    if canonical is not None and _conversation_has_active_ralph_loop(conversation_id):
+        _logger.debug(
+            'suppressing per-iter %s push for active Ralph loop conversation %s '
+            '(Phase 7 loop-level pushes own this)',
+            canonical,
+            conversation_id,
         )
         return
     # ``on_agent_state_change`` canonicalises the state itself and no-ops for

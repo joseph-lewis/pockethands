@@ -118,6 +118,72 @@ def test_non_state_event_does_not_fire(dispatcher):
 
 
 # --------------------------------------------------------------------------
+# Phase 6 — per-iter `finished` suppression for active Ralph loops
+# --------------------------------------------------------------------------
+
+
+def test_active_ralph_loop_suppresses_watched_push(dispatcher, monkeypatch):
+    """A watched transition is suppressed while a Ralph loop owns the conv.
+
+    The openhands-conversation runner drives a `finished` transition once PER
+    ITER into the loop's conversation; Phase 7 loop-level pushes own that signal,
+    so the raw per-iter chat-level push must NOT fire.
+    """
+    monkeypatch.setattr(
+        svc, '_conversation_has_active_ralph_loop', lambda _cid: True
+    )
+    asyncio.run(
+        svc._maybe_fire_push_hook(
+            'github:42', uuid4(), _event(execution_status='finished')
+        )
+    )
+    assert dispatcher.calls == []
+
+
+def test_inactive_ralph_loop_still_fires(dispatcher, monkeypatch):
+    """When no active loop owns the conv, watched transitions still push."""
+    monkeypatch.setattr(
+        svc, '_conversation_has_active_ralph_loop', lambda _cid: False
+    )
+    cid = uuid4()
+    asyncio.run(
+        svc._maybe_fire_push_hook(
+            'github:42', cid, _event(execution_status='finished')
+        )
+    )
+    assert len(dispatcher.calls) == 1
+    assert dispatcher.calls[0]['kind'] == 'finished'
+
+
+def test_active_ralph_loop_does_not_consult_supervisor_for_running(
+    dispatcher, monkeypatch
+):
+    """A non-watched (running) event must NOT hit the supervisor check.
+
+    The suppression gate only consults the supervisor once an event canonicalises
+    to a watched kind, keeping routine running/idle events a cheap no-op.
+    """
+    consulted: list[Any] = []
+
+    def _spy(cid):
+        consulted.append(cid)
+        return True
+
+    monkeypatch.setattr(svc, '_conversation_has_active_ralph_loop', _spy)
+    asyncio.run(
+        svc._maybe_fire_push_hook('github:42', uuid4(), _event(agent_state='running'))
+    )
+    assert dispatcher.calls == []
+    assert consulted == []  # never consulted — running isn't a watched kind
+
+
+def test_active_ralph_loop_helper_fails_open(monkeypatch):
+    """The helper returns False (fail-open) when the supervisor is unavailable."""
+    # No supervisor configured in this process → get_supervisor() raises → False.
+    assert svc._conversation_has_active_ralph_loop(uuid4()) is False
+
+
+# --------------------------------------------------------------------------
 # execute_callbacks wiring
 # --------------------------------------------------------------------------
 
