@@ -595,3 +595,13 @@
 - Files changed: .pockethands-patches/v0/tests/push/test_app_factory_wiring.py (NEW; no existing file modified)
 - Commit: (see below)
 - Notes: New additive test file. Live openhands.app_server.app can't import on host (full OpenHands deps; fastapi/sqlalchemy absent) so — like sibling test_manual_call_site.py — module-level importorskip skips on host; real run in container. Coverage: (1) push_router mount via app.include_router (mirrors app.py L288) + prefix guard + importorskip test against REAL app_server.app routes (Gate-6/in-container); (2) lifespan build FCM-mocked — helper _build_push_subsystem line-for-line mirrors _push_dispatcher_lifespan body (app.py L143-184), asserts dispatcher built + fcm_enabled + hooks.is_registered()/registered_via() + router wired + send-through-mock; (3) missing/invalid SA JSON → fcm_enabled False, send returns 0, ServiceAccountConfigError degrade branch must not raise. autouse fixture saves/restores hooks._dispatcher/_registered_via + routes._session_factory/_dispatcher so process-wide state doesn't leak into the single-process tests/push/ suite. Sentinel medium (test reconstructs lifespan rather than running the real one) is the documented on-host import tradeoff; low (no-op degrade doesn't assert warn-once) is covered by unchanged test_dispatcher_unconfigured.py + the Phase-8 fcm_status task.
+
+### iter-062 @ 2026-05-31 22:03
+- Task picked: [Phase 6] Update `.pockethands-patches/v0/openhands/server/push/README.md` with the VERIFIED live hook entry point (`registered_via()`) + the `app_server/app.py` wiring location.
+- Result: success
+- Tests: skipped (no test cmd configured → exit 0)
+- Lint: skipped (no lint cmd configured → exit 0)
+- Sentinel: pass (run fic0hafaa39bnfzv460vm1it, mode=quick, verdict=pass, confidence=1.0, 0 findings, risk=low. Real review ran — GPT-5.5 quota recovered.)
+- Files changed: .pockethands-patches/v0/openhands/server/push/README.md
+- Commit: (see below)
+- Notes: Doc-only (+30 lines). Added a "Live wiring location (app_server/app.py)" subsection + a clarifying note that registered_via() returns "manual" (a VERIFIED live surface, not None/unbound) on this release. Wiring cites: (1) _push_dispatcher_lifespan ~L105-193 (REAL lifespan, gated on POCKETHANDS_FCM_ENABLED, builds store+PushDispatcher, calls configure_push_router/configure_hooks/register, degrade-to-noop on bad SA JSON, NEVER crashes boot per §2.4); (2) app.include_router(push_router) ~L279-288 (device-token endpoints). All line numbers/env vars/calls verified against the live app_server/app.py before writing. Section b already documented registered_via()/is_registered() docker-exec verify + the manual call site (iters 056-061); this iter closes the gap by naming the exact wiring location.

@@ -29,6 +29,36 @@ the `manual` fallback. Check which one bound:
     docker exec openhands python -c "from openhands.server.push import hooks; \
       print('registered=', hooks.is_registered(), 'via=', hooks.registered_via())"
 
+`registered_via()` returns the surface that bound — on this overlay's
+target release that is `"manual"` (see the manual call site below). It is
+NOT `None`/unbound: the manual path is a verified live surface, not a dead
+fallback.
+
+### Live wiring location (`app_server/app.py`)
+
+The push subsystem is mounted on the **live** `app_server` app
+(`.pockethands-patches/v0/openhands/app_server/app.py`) — NOT the
+deprecated `server/app.py` shim (whose `@app.on_event("startup")` handler
+never fires under a custom `lifespan=`; see that file's SUPERSEDED note).
+Two wiring points:
+
+1. **Process-wide dispatcher + hook — `_push_dispatcher_lifespan`
+   (app.py ~L105–193).** A REAL lifespan (mirrors
+   `_per_user_reconciler_lifespan`), gated on `POCKETHANDS_FCM_ENABLED`
+   (default ON). It builds the SQLite store
+   (`POCKETHANDS_FCM_DB_PATH`) + `PushDispatcher` (FCM client from
+   `FIREBASE_SERVICE_ACCOUNT_JSON_PATH` only when `fcm_enabled`), then
+   calls `configure_push_router(...)`, `hooks.configure_hooks(dispatcher)`,
+   and `registered_via = hooks.register(app)` — logging the resolved
+   `registered_via` on boot. Appended to `lifespans` BEFORE
+   `FastAPI(..., lifespan=combine_lifespans(*lifespans))`. The whole build
+   is wrapped: an invalid/missing service-account JSON degrades to a
+   logged warn-once no-op and boot NEVER crashes (PRD §2.4).
+2. **Device-token endpoints — `app.include_router(push_router)`
+   (app.py ~L279–288).** Mounts `POST /api/v1/push/device-tokens` +
+   `/api/v1/push/device-tokens/test` (the `_push_dispatcher_lifespan`
+   above connects them to the live store/dispatcher so they stop 503-ing).
+
 ### Manual call site (`registered_via() == "manual"`)
 
 On the OpenHands release this overlay targets, none of the three dynamic
