@@ -575,3 +575,13 @@
 - Files changed: app_server/event_callback/sql_event_callback_service.py, server/push/README.md, tests/push/test_manual_call_site.py
 - Commit: (see below)
 - Notes: Verified per-iter `finished` DOES reach the manual call site for openhands-conversation loops. Decision: NOISY → suppress per-iter chat-level transitions (finished/error/awaiting_input) while a ralph loop owns the conversation, via _conversation_has_active_ralph_loop() (supervisor get_status+is_terminal; project_id==conversation_id per PRD §3.1); fail-open + only consults supervisor on watched kinds. Phase 5/7 own user-facing ralph notifications.
+
+### iter-060 @ 2026-05-31 21:55
+- Task picked: [Phase 6] Mark the now-redundant `server/app.py.patch` FCM wiring superseded (loud comment) so it isn't re-added to the dead shim.
+- Result: success
+- Tests: skipped (no test cmd configured → exit 0)
+- Lint: skipped (no lint cmd configured → exit 0)
+- Sentinel: pass (run rpa2mcyidftj1uraq62fvyak, verdict=pass, 0 Critical; 1 informational note re: brittle ~Lnnn/iter refs — left as-is, refs are `~`-qualified). Real review ran — GPT-5.5 quota appears recovered.
+- Files changed: .pockethands-patches/v0/openhands/server/app.py.patch
+- Commit: (see below)
+- Notes: Comment-only. Added a loud SUPERSEDED banner to the patch PREAMBLE (above `--- a/` so unidiff line-counts/hunk headers untouched). FCM begin/end fences intentionally retained — tool/apply_push_overlay.py greps them for re-apply detection; deleting would risk re-adding to the dead shim. Live wiring is in app_server/app.py (_push_dispatcher_lifespan ~L105-193 + push_router ~L195, iters 056-059).

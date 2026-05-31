@@ -1,3 +1,31 @@
+# ╔══════════════════════════════════════════════════════════════════════════╗
+# ║  ⛔ SUPERSEDED — DO NOT APPLY / DO NOT RE-ADD THIS FCM WIRING (2026-05-31) ║
+# ╚══════════════════════════════════════════════════════════════════════════╝
+#
+# The FCM push wiring below (the `POCKETHANDS_FCM_PATCH_V1` hunk:
+# include_router(push_router) + the on_event("startup") dispatcher build) is
+# DEAD. It targets openhands/server/app.py, which is a DEPRECATED shim that
+# re-exports openhands.app_server.app and registers NOTHING at runtime — the
+# real app uses a custom `lifespan=`, so an on_event("startup") hook here would
+# NEVER fire even if applied.
+#
+# The LIVE replacement now lives in
+#   .pockethands-patches/v0/openhands/app_server/app.py
+# as a real lifespan (`_push_dispatcher_lifespan`, ~L105-193, appended to the
+# `lifespans` list) plus the mounted `push_router` (~L195). That wiring builds
+# the process-wide PushDispatcher, calls configure_push_router +
+# configure_hooks + register(app), and is gated on POCKETHANDS_FCM_ENABLED with
+# a boot-safe degrade-to-no-op. See ralph iters 056/057/058/059.
+#
+# WHY THIS BLOCK IS RETAINED: tool/apply_push_overlay.py greps for the
+# `# POCKETHANDS_FCM_PATCH_V1` begin/end fences to decide whether to (re)apply.
+# Deleting the hunk could make the applier think the overlay is missing and try
+# to re-add it to the dead shim. So the fences stay, but this banner makes it
+# unmistakable that the canonical wiring is in app_server/app.py — DO NOT
+# resurrect, "fix", or re-point this hunk; mirror changes in app_server/app.py.
+#
+# ──────────────────────────────────────────────────────────────────────────────
+#
 # T-FCM-S21 — Overlay patch for openhands/server/app.py
 #
 # Wires the PocketHands FCM push subsystem into the OpenHands FastAPI app:
