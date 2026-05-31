@@ -8,7 +8,7 @@
 
 <!-- TASKS_START -->
 - [x] Add a `ComposerMode { agent, ralph }` enum + per-conversation state (Riverpod provider keyed by conversation id), persisted via the `composer_draft_store.dart` pattern (new key `mode:<conversationId>`, default `agent`).
-- [ ] Add an `Agent ⇄ Ralph` segmented toggle to the composer in `chat_screen.dart`, left of the model badge, with tooltip + a11y labels and stable `ValueKey('composer-mode-toggle')`.
+- [x] Add an `Agent ⇄ Ralph` segmented toggle to the composer in `chat_screen.dart`, left of the model badge, with tooltip + a11y labels and stable `ValueKey('composer-mode-toggle')`.
 - [ ] Allow switching mode **mid-conversation**; the next `_send()` reads the current mode.
 - [ ] Add GoRoutes in `app.dart` for the 5 Ralph screens (`/ralph/dashboard`, `/ralph/stream`, `/ralph/progress`, `/ralph/queue`, `/ralph/archives`), each taking a `projectId` (= conversation id) param.
 - [ ] Replace the SnackBar-only `_handleSlashCommand` `StreamOpened` branch so it pushes `RalphStreamScreen` (real navigation).

@@ -60,6 +60,7 @@ import '../settings/rules/rules_project_screen.dart';
 import '../share_intake/share_intake_screen.dart';
 import 'at_autocomplete_controller.dart';
 import 'composer_draft_store.dart';
+import 'composer_mode_toggle.dart';
 import 'event.dart';
 import 'events_service.dart';
 import 'file_upload_service.dart';
@@ -464,6 +465,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         // the same rule — no point letting the user fire actions
         // that will 401 immediately.
         actions: [
+          // Agent ⇄ Ralph composer-mode toggle (PRD §3.1, tracker T02).
+          // Sits immediately LEFT of the model badge. Hidden when the
+          // session is unauthorized, matching the badge / overflow menu.
+          if (!s.unauthorized)
+            ComposerModeToggle(conversationId: conversationId),
           if (!s.unauthorized)
             ModelBadge(conversationId: conversationId),
           if (!s.unauthorized)
