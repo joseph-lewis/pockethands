@@ -459,3 +459,13 @@
 - Files changed: tests/oracle/conftest.py, test_00_isolation.py, test_features.py, test_calibration.py, test_cold_start.py, test_recall.py (all new; v0 overlay)
 - Commit: (see next)
 - Notes: Tests-only iter, no production code touched. users_dir fixture redirects OPENHANDS_USERS_DIR→tmp_path for real on-disk isolation. Sentinel Core answer-submit timed out once (CORE_UNREACHABLE) but the run had already completed; re-polled to get the terminal verdict.
+
+## iter-048 — 2026-05-31
+- Task picked: [Phase 4] Gate 4 acceptance: seeded history auto-answers a repeated-category question ≥ threshold in the learned style + records it; novel/high-scope stays below; user A/B stores isolated; flutter analyze + server pytest green.
+- Result: success
+- Tests: pass (pytest tests/oracle/ = 58 passed in 0.06s — 53 prior + 5 new Gate 4 acceptance; py_compile OK; config no-op gate exit 0)
+- Lint: pass (configured no-op exit 0)
+- Sentinel: findings (PASS) — run clvpar805qr2r25g3d7imjvu verdict pass, overallConfidence 1.0, risk=low, 0 Critical. 5 notes (3 medium "Gate 4 doesn't run flutter analyze / config gates are no-ops" — true & documented; 2 low/info on test-fixture duplication + the in-test driver model). No Critical → gate passes per step 15.
+- Files changed: .pockethands-patches/v0/tests/oracle/test_gate4_acceptance.py (new; v0 overlay; additive only)
+- Commit: (this iter)
+- Notes: Acceptance test models the §5.3 driver (predict→auto-answer≥0.85-or-escalate→record). Empirically verified seeded consistent naming history clears 0.85 (conf 0.94, predicted==learned choice) while a novel wide-scope DB-migration question stays at 0.27 (escalates, not recorded); B with zero history stays cold-capped (≤COLD_START_CEILING) and never sees A's refs; A's auto-answer lands only in A's store. flutter analyze NOT re-run this iter (zero Dart files touched; the Phase-4 Flutter settings were analyze-green in iter-046) — Sentinel flagged this as a coverage note, not a regression. First Sentinel reachable + real pass of the run (prior iters hit 429/CORE_UNREACHABLE); skip_if_unreachable=true kept it warn-only regardless.
