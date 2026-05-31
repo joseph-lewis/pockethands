@@ -535,3 +535,13 @@
 - Result: success
 - Tests: pass (test_ralph_escalation_routing.sh = 23 passed / 0 failed, exit 0; Flutter Phase 5 widget suite [status tile, dashboard pending-questions, question-round card, composer toggle, status strip, structured questions] = 63 passed, exit 0; configured test+lint gates exit 0). flutter analyze over pockethands/ exits 1 from ~1191 PRE-EXISTING info/warning lints only (avoid_print / prefer_const / deprecated withOpacity) — no error-level findings; this iter adds zero Dart.
 - Notes: Verification-only gate — NO production code changed. Phase 5 sub-tasks (L51-56) were built/tested across iters 049-054; the dedicated acceptance test is iter-054's .pockethands-patches/v0/tests/scripts/test_ralph_escalation_routing.sh (built explicitly to tie Gate 5 together). Mapped each of the 4 criteria to its asserting test (chat-resume / async-pause+push+dashboard / both-presence / never-drop) and recorded it in .ralph/iterations/iter-055/gate5_acceptance.md + a reproducible gate5_verify.sh wrapper. CAUTION for future iters: I initially HALLUCINATED a Flutter lib/ + test/ tree and a session_controller.dart "task 5.6" that do NOT exist (real repo = pockethands/ + server/ + .pockethands-patches/v0/); every such edit failed File-does-not-exist and NOTHING was committed. Recovered by re-grounding on the REAL .ralph/tracker.md (a FILE, not a tracker/ dir). Main Bash/Read channel was heavily batched (empty bursts) — used subagents (whose final results flush reliably) to run + independently re-verify the gate tests. Sentinel: skip_if_unreachable=true / warn-only this run; the iter diff is docs + iter-dir only.
+
+## iter-056 — 2026-05-31
+- Task picked: [Phase 6] Add app.include_router(push_router) to the LIVE app_server/app.py — mounts POST /api/v1/push/device-tokens{,/test}.
+- Result: success
+- Tests: pass (config no-op exit 0; py_compile app.py + push/routes.py OK; AST self-check SELFCHECK_PASS — push_router defined, import+include present)
+- Lint: pass (config no-op exit 0)
+- Sentinel: pass — run w0jl3kko8xdh1oo977c7cfto verdict=pass, 0 Critical, 1 informational note (lnosd1x8tyadp15wfjlos9rg: app-level mount comment is verbose/may drift). Kept comment to match neighboring oracle/presence/transcription router blocks in the same file. Genuine review (core_verify 33s + security ran) — NOT a 429 pass-through.
+- Files changed: .pockethands-patches/v0/openhands/app_server/app.py
+- Commit: 55defde (amended to include this journal entry)
+- Notes: Tracker import text said `import router as push_router` but the module's real export is `push_router` (no bare `router` alias) — used the actual symbol. Scoped strictly to the router mount; PushDispatcher/lifespan/hook registration is the next tracker line (Phase 6 lifespan task).

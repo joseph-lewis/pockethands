@@ -185,6 +185,16 @@ app.include_router(oracle_router)
 from openhands.server.routes.presence import presence_router
 app.include_router(presence_router)
 
+# PocketHands Phase 6 — FCM push device-token endpoints (notifications PRD §Phase 6).
+# Mounts POST /api/v1/push/device-tokens + /api/v1/push/device-tokens/test on the
+# LIVE app_server (mirrors the transcription_router/oracle_router precedent above) —
+# NOT the deprecated server/app.py shim. The router's exported symbol is
+# `push_router` (APIRouter(prefix="/api/v1/push")); device tokens are scoped to the
+# JWT sub via get_user_auth, never aggregated across users. The process-wide
+# PushDispatcher + hook registration land in a separate lifespan (next tracker task).
+from openhands.server.push.routes import push_router
+app.include_router(push_router)
+
 # PocketHands Part 2 Phase API — per-user MCP opt-in endpoints (T-AP2-API1..6).
 # `opt_ins_router` mounts the /api/users/me/mcp_opt_ins/{...} toggle / DBMCP /
 # restore surface (PRD §6.3–§6.5); `admin_state_router` mounts the read-only
