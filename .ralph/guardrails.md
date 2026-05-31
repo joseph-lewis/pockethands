@@ -111,3 +111,10 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
 - **Trigger:** iter-017 re-did the reverted answer-round endpoint (server/questions/{answer_registry,router}.py + tests/questions/, 5 files / ~959 LOC, py_compile clean; test+lint no-op gates exit 0).
 - **Failure:** sentinel_review run `ohu70sy9t3ftlfhkcq1ysa22` aborted — 13/13 modules `429 usage limit reached (reset after ~29m)` from `cx/gpt-5.5-review`. Same transient cap as iter-015, still inside its window.
 - **Rule going forward:** Confirms the [13:55] lesson — 429 = normal FAIL + retry next iter, NOT user_blocking. The grounding from [14:30] worked: ONE-at-a-time path checks (ls the real overlay tree) avoided the iter-016 hallucination; the build is deterministic and reproduces in minutes. If the cap keeps gating past max_consecutive_failures the driver halts naturally — don't burn iters polling the reset timer.
+
+### [2026-05-31 14:15] Sentinel quota-limited — gate set to warn-only for this run (human directive)
+- **Directive (human):** "Sentinel isn't needed during your PRD, it's running out of quota — ignore for now."
+- **Change:** `sentinel.skip_if_unreachable` false→true and `runner.mcps.required` moved `sentinel`→optional. An unreachable/429 Sentinel is now a WARNING, not a blocking guardrail FAIL.
+- **Why:** reviewer model `cx/gpt-5.5-review` is 429 usage-limited (quota spent on GoCode image-gen work). The silent-failure guardrail correctly aborts reviews (no fake passes), but under the old strict config that aborted review gated every task.
+- **Do NOT** raise `user_blocking` for a 429/unreachable Sentinel during this run. Keep shipping tasks; note the skipped review in the journal and move on.
+- **Revert when:** GPT-5.5 quota recovers and `sentinel_review` returns clean terminal verdicts again → flip `skip_if_unreachable` back to false and move `sentinel` back to required.
