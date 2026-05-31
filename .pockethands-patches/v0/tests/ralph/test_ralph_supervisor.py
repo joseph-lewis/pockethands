@@ -526,6 +526,54 @@ def test_start_loop_conflict_when_live_loop_exists(tmp_path):
     assert runner.calls == []
 
 
+def test_start_loop_second_project_runs_independently(tmp_path):
+    """0..N concurrent loops: a 2nd project (= a 2nd conversation) starts its own
+    isolated loop while the 1st is live — no LoopConflictError, both registered,
+    separate workspace/.ralph/state dirs. The per-project single-loop guard from
+    `test_start_loop_conflict_when_live_loop_exists` stays intact."""
+    root = tmp_path / 'projects'
+    # project_a already owns a genuinely-live loop (this process's PID).
+    ws_a = _make_project(root, 'project_a')
+    _write_json(ws_a / '.ralph' / 'state.json',
+                {'status': 'running', 'last_pid': os.getpid(),
+                 'loop_id': 'project_a-live'})
+    # project_b exists but has no loop yet.
+    _make_project(root, 'project_b')
+
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner)
+
+    # Starting a 2nd loop for a DIFFERENT project must succeed — the conflict
+    # guard is scoped per project_id, not global.
+    status_b = sup.start_loop('project_b', prd_markdown='- [ ] task for b',
+                              oh_jwt='jwt-b')
+    assert status_b['status'] == 'running'
+    scripts_run = [os.path.basename(c[0]) for c in runner.calls]
+    assert scripts_run == ['ralph_init.sh', 'ralph_run.sh']
+
+    # Both loops coexist in the registry (keyed by project_id).
+    assert 'project_a' in sup.loops
+    assert 'project_b' in sup.loops
+    assert sup.get_status('project_a')['status'] == 'running'
+    assert sup.get_status('project_b')['status'] == 'running'
+
+    # Isolation: distinct workspaces and distinct .ralph / state.json paths.
+    assert sup._workspace('project_a') != sup._workspace('project_b')
+    assert sup._ralph_dir('project_a') != sup._ralph_dir('project_b')
+    state_a = sup._ralph_dir('project_a') / 'state.json'
+    state_b = sup._ralph_dir('project_b') / 'state.json'
+    assert state_a != state_b
+    assert state_a.is_file() and state_b.is_file()
+
+    # The per-project single-loop guard is still enforced: re-starting the
+    # already-live project_a raises LoopConflictError (mirrors the conflict test).
+    with pytest.raises(LoopConflictError) as excinfo:
+        sup.start_loop('project_a', prd_markdown='- [ ] x', oh_jwt='jwt-a')
+    assert excinfo.value.loop_id == 'project_a-live'
+
+
 def test_start_loop_allows_restart_after_terminal_status(tmp_path):
     root = tmp_path / 'projects'
     ws = _make_project(root, 'p')

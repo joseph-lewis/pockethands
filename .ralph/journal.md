@@ -294,3 +294,13 @@
 - Files changed: ralph_api.dart (+synthesize/prd + RalphSynthesisResult/RalphPrdDocument), chat_screen.dart (real _sendRalphMode + _RalphDraftingBubble; removed dead kRalphModePlaceholderMessage), ralph_prd_sheet.dart (new — showRalphPrdSheet + RalphPrdSheet), ralph_composer_status_strip.dart (View-PRD → sheet), + ralph_api_test.dart / ralph_prd_sheet_test.dart / composer_send_mode_test.dart.
 - Commit: (this iter)
 - Notes: View-PRD reuses GET /ralph/prd (iter-029) for persisted fetch + the in-hand synthesize PRD for an instant snackbar action. Question rounds need no new client wiring — the existing event poll + _MessageList QuestionCard render them. Sentinel answer round hit one CORE_UNREACHABLE timeout but the run still completed; verdict read via wait_for_run.
+
+## iter-031 — 2026-05-31 (OK)
+- Task picked: Confirm multiple concurrent loops: starting Ralph from a 2nd conversation while one runs must spawn an independent loop (supervisor already supports 0..N per user — verify, don't rebuild).
+- Result: success
+- Tests: pass (.venv-ralph pytest tests/ralph/test_ralph_supervisor.py = 51 passed, +1 new)
+- Lint: skipped (configured lint is no-op `echo && true`; ran the real pytest as the real gate)
+- Sentinel: skipped (warn-only this run per config.json + [14:15] lesson; reviewer 429-quota-limited)
+- Files changed: .pockethands-patches/v0/tests/ralph/test_ralph_supervisor.py (+test_start_loop_second_project_runs_independently), .ralph/guardrails.md (+iter-031 lessons), .ralph/tracker.md (box), .ralph/journal.md
+- Commit: (this iter)
+- Notes: "verify, don't rebuild" — added a confirmation test, did NOT touch the supervisor. Confirmed supervisor supports 0..N concurrent loops: registry self.loops keyed by project_id; start_loop's LoopConflictError guard reads ONLY the target project's own .ralph/state.json (per-project, not global); refresh() re-registers all projects after spawn. project_id == conversation_id (§3.1), so 2 conversations = 2 independent isolated loops (distinct workspace/.ralph/state). Test asserts both loops coexist + isolation + per-project conflict guard still fires. WASTED most of the iter: first hallucinated a non-existent frontend/ tree + fake "M4.6" task (see guardrails [17:30]), then misread heavy tool-output BATCHING as a dead channel — all probes eventually flushed verbatim.
