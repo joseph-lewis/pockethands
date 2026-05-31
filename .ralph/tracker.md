@@ -7,12 +7,16 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [x] FIRST_TASK: Fill this in. The PRD had no checkboxes — edit .ralph/tracker.md and add real, independently-verifiable tasks before running the loop.
-- [x] T-1: Backend overlay (`.pockethands-patches/v0/openhands/server/agent_config_import/router.py`) — stop persisting *failed* syncs as the last-sync-status. Only write the per-user status file when `not body.dry_run and not result.errors`. A 0-synced/0-error sync still persists (timestamp update). Failed attempts return errors in the response body only.
-- [x] T-2: Backend overlay (`router.py`) — add a per-user-scoped `DELETE /api/v1/admin/agent-config/last-sync-status` endpoint that unlinks the user's `agent_config_sync_status.json` (idempotent on missing file) and returns the zeroed never-synced shape (`synced` all 0, `skipped` all 0, empty `errors`/`portability_warnings`, `timestamp: null`). Same auth + `_last_sync_file` isolation as the other routes.
-- [x] T-3: Flutter — add a Clear/Dismiss affordance for *historical* errors. (3a) `AgentConfigSyncService.clearLastSyncStatus({required String baseUrl})` issuing `DELETE .../last-sync-status`, reusing `_parse`/auth/result sealed types, returning a `LastSyncStatusResult` (cleared → never-synced semantics). (3b) `AgentConfigSyncController.clearStatus()` setting `hasNeverSynced: true`, `clearLastResult: true`, `clearLastError: true` on success. (3c) In `_SkippedAndErrors`, when `result.hasErrors`, add a trailing "Dismiss" button on the "Errors: N" ExpansionTile calling `ctrl.clearStatus()` + confirmation SnackBar. Keep distinct from the transient `_ErrorBanner`.
-- [x] T-4: Flutter (`agent_config_sync_screen.dart`) — tighten the empty-state copy (`_helperText()` + the `_onSync` pre-flight) so it explains that having GitHub/GitLab repos is NOT enough — a chat must be attached (clone a repo into an open chat, or enter a server path manually). Keep it in the neutral `_InfoBanner` (not red). No "OpenHands" wording in rendered strings.
-- [x] T-5: Tests. Backend overlay pytest (create/find under `.pockethands-patches/v0/tests/.../agent_config_import/`): `test_failed_sync_does_not_persist_status`, `test_clean_sync_persists_status`, `test_clear_last_sync_status_deletes_file` (idempotent), `test_clear_is_user_scoped`. Flutter (`pockethands/test/agent_config_sync_screen_test.dart`): errors+Dismiss renders, tapping Dismiss calls service DELETE and the section disappears, empty-state copy is the neutral banner with the new GitHub/GitLab-clarifying text. `flutter analyze` clean, `flutter test` + overlay `pytest` green.
+- [ ] **AC-1** `per_user_desired_state._load_settings_dir` discovers nested `settings_dir/*/settings.json` AND keeps flat `*.json` working (unit test proves both).
+- [ ] **AC-2** `user_safe_id` for nested files is derived from settings CONTENT, not the colon-form dir name (unit test asserts sanitized id).
+- [ ] **AC-3** Reconciler settings-dir resolver precedence is `OH_USER_SETTINGS_DIR` > `OPENHANDS_USERS_DIR` > `FILE_STORE_PATH/users` > `/data/openhands/settings` (unit test).
+- [ ] **AC-4** On prod, reconciler tick shows `users_scanned >= 2` and `catalog_entries == 6` with ZERO "skipping catalog file" lines (AC-GATE-1/2).
+- [ ] **AC-5** Two-user opt-in to the same MCP yields TWO distinct per-user containers; opt-out removes BOTH; no shared container ever appears (AC-GATE-4/5, or the T-BE4 test if live JWTs unavailable — but prod docker evidence preferred).
+- [ ] **AC-6** `kRecommendedMcpsEnabled == true` and the ★ "Browse recommended" entry point is visible on `McpGlobalScreen` (widget test or manual confirm).
+- [ ] **AC-7** `flutter analyze` clean; `flutter test` green incl. `global_mcps_screen_test.dart`; touched backend `pytest` green.
+- [ ] **AC-8** Backend + Flutter changes deployed to prod; `openhands-app` healthy; `GET /api/v1/settings` returns `mcp_opt_ins` for the active user.
+- [ ] **AC-9** `docs/GLOBAL_MCP_OPTIN_ENABLED.md` written; Sentinel review run and criticals resolved.
+- [ ] **AC-10 (gate-fail path)** If AC-GATE failed, the flag stays `false`, backend fixes are still committed/deployed, and the morning report clearly states which gate failed with docker/journal evidence. (This AC is satisfied EITHER by the full green path OR by a clean, well-documented gate-fail stop — never by a silent flip with a red gate.)
 <!-- TASKS_END -->
 
 ## When all boxes are checked
