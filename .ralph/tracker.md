@@ -14,7 +14,7 @@
 - [x] Replace the SnackBar-only `_handleSlashCommand` `StreamOpened` branch so it pushes `RalphStreamScreen` (real navigation).
 - [x] Mount a compact inline **Ralph status strip** (reuse `RalphStatusTile`) in the composer area, shown only when a loop is running for this conversation; include View-PRD / Stream / Stop affordances.
 - [x] Add an entry point to the Ralph dashboard from the chat app-bar overflow menu and from `home_body.dart`.
-- [ ] Tests: widget test for the toggle (default agent, switch persists), route tests for the 5 screens, a test that `StreamOpened` navigates.
+- [x] Tests: widget test for the toggle (default agent, switch persists), route tests for the 5 screens, a test that `StreamOpened` navigates.
 - [ ] **Gate 1 acceptance**: toggle visible + persists per conversation; all 5 Ralph screens reachable; status strip renders for a running loop; `flutter analyze` + `flutter test` green.
 - [ ] Define the `pockethands.question.v1` / `pockethands.answer.v1` schemas (§4) in a shared Dart model file (`services/structured_questions.dart`) + matching server-side pydantic models in an overlay module (`.pockethands-patches/v0/openhands/server/questions/models.py`).
 - [ ] Add an `ask_user_question` agent tool (overlay `runtime/tools/ask_user_question.py`) that emits a `pockethands.question.v1` round and pauses the turn awaiting an answer round (reuse the pending-message / event mechanism).
