@@ -168,6 +168,14 @@ app.include_router(diagnostics_router)
 from openhands.server.transcription.router import transcription_router
 app.include_router(transcription_router)
 
+# PocketHands Phase 4 — Ralph oracle decision-prediction endpoints (oracle PRD
+# §5.1/§5.2). Mounts POST /api/v1/oracle/{predict,record} on the LIVE app_server
+# (mirrors the transcription_router precedent above) — NOT the deprecated
+# server/app.py shim. JWT-gated; user_id is derived from the JWT sub ONLY, so a
+# user's per-user oracle store (/.openhands/users/<sub>/oracle/) is never shared.
+from openhands.server.routes.oracle import oracle_router
+app.include_router(oracle_router)
+
 # PocketHands Part 2 Phase API — per-user MCP opt-in endpoints (T-AP2-API1..6).
 # `opt_ins_router` mounts the /api/users/me/mcp_opt_ins/{...} toggle / DBMCP /
 # restore surface (PRD §6.3–§6.5); `admin_state_router` mounts the read-only

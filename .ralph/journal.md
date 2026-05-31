@@ -409,3 +409,13 @@
 - **Gates:** py_compile OK; .ralph/iterations/iter-042/selftest_record.py = 15/15 PASS (agreement/override scoring, auto-answer non-scorable, append order, gold-field persistence, user A/B isolation, derived category+features, auto-answer answer.chosen fallback). test+lint no-op gates exit 0.
 - **Sentinel:** run cbiki5fih8vdlihpealjv7fg (mode=quick) COMPLETED verdict=pass_with_warnings, overallConfidence 0.778, 0 Critical (5 findings: 2 medium warn, 1 medium requirement, 1 low, 1 info). Gate PASSES (only Critical = FAIL). Addressed the requirement finding (f xmn5lkg1): an oracle auto-answer with no explicit answer.chosen now falls back to oracle_predicted so the resolved decision is actually recorded for the auto path. Deferred (warn-only, out of scope / matches existing oracle+ralph route patterns): event-loop sync I/O, per-endpoint logging, user_id-guard duplication, dense-handler note.
 - **Note:** Tool output flushed cleanly this iter (no batching trap). Grounded paths first (ls real overlay tree), read store/calibration/features/engine APIs before writing — no hallucinated tasks/paths.
+
+## iter-043 — 2026-05-31 19:30
+- Task picked: [Phase 4] Wire `app.include_router(oracle_router)` into the LIVE app_server/app.py (transcription_router precedent).
+- Result: success
+- Tests: pass (config no-op gate exit 0; python3 -m py_compile oracle.py + app.py = PYCOMPILE_OK)
+- Lint: pass (config no-op gate exit 0)
+- Sentinel: pass (REAL review, runId gf3gxf1oyguqc7stb4pwdj6d, verdict=pass conf=1.0, 0 findings; core_verify 10.4s + security 7.9s = genuine model run, NOT a 429 pass-through — quota recovered)
+- Files changed: .pockethands-patches/v0/openhands/app_server/app.py
+- Commit: (this iter)
+- Notes: Added `from openhands.server.routes.oracle import oracle_router` + `app.include_router(oracle_router)` immediately after the transcription_router block (L168-169), with a Phase-4 comment. Mounts POST /api/v1/oracle/{predict,record} on the live app_server. AST self-check confirmed exactly one include. server/app.py shim does not exist; ralph_router/oracle_router not wired elsewhere — correct live surface.
