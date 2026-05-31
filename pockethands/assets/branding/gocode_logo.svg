@@ -1,26 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="GoCode">
-  <title>GoCode</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
-    <!-- deep indigo-navy "night terminal" background -->
-    <linearGradient id="gocodeBg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0B1020"/>
-      <stop offset="1" stop-color="#141B33"/>
-    </linearGradient>
-    <!-- mint "go" chevron with a cool-blue secondary highlight -->
-    <linearGradient id="gocodeChevron" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3DDC97"/>
-      <stop offset="1" stop-color="#5B8CFF"/>
+    <filter id="cursorGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="18" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <linearGradient id="goWhite" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E8EEF7"/>
     </linearGradient>
   </defs>
-
-  <!-- rounded-square background tile -->
-  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="url(#gocodeBg)"/>
-
-  <!-- the ">" go-chevron (the "Go"), mint->blue accent, kept inside the adaptive safe zone -->
-  <path d="M360 332 L556 512 L360 692"
-        fill="none" stroke="url(#gocodeChevron)" stroke-width="84"
-        stroke-linecap="round" stroke-linejoin="round"/>
-
-  <!-- the blinking-cursor block (the "Code"), cool off-white -->
-  <rect x="600" y="600" width="150" height="84" rx="20" fill="#E8EEF7"/>
+  <path d="M180 392 L283 512 L180 632" fill="none" stroke="#3DDC97" stroke-width="54" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="350" y="624" font-family="DejaVu Sans, Arial, sans-serif" font-size="335" font-weight="700" fill="url(#goWhite)">go</text>
+  <rect x="780" y="385" width="54" height="270" rx="10" fill="#3DDC97" filter="url(#cursorGlow)"/>
 </svg>

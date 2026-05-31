@@ -217,13 +217,16 @@ flutter_launcher_icons:
 # `dart run flutter_native_splash:create`.
 # -----------------------------------------------------------------------------
 flutter_native_splash:
-  color: "#FFFFFF"
-  color_dark: "#0C1014"
+  # GoCode "night terminal" splash: the >go| mark is light/mint on a deep
+  # navy GOCODE_BG tile, so both light + dark splash backgrounds use navy
+  # (the mark is near-invisible on white). Matches the app icon background.
+  color: "#0B1020"
+  color_dark: "#0B1020"
   image: "assets/branding/splash.png"
   image_dark: "assets/branding/splash_dark.png"
   android_12:
-    color: "#FFFFFF"
-    color_dark: "#0C1014"
+    color: "#0B1020"
+    color_dark: "#0B1020"
     image: "assets/branding/splash.png"
     image_dark: "assets/branding/splash_dark.png"
   android: true
