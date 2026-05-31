@@ -1,5 +1,26 @@
 """Ralph queue push notifications — server-side FCM/APNs send logic (T-RP-K5).
 
+.. deprecated:: Phase 7 (POCKETHANDS_RALPH_MODE_AND_LEARNED_ORACLE_PRD §Phase 7)
+    **SUPERSEDED — this module's standalone CLI and its separate ``devices.json``
+    registry are NO LONGER the live push path.** Ralph loop pushes now route
+    through the SINGLE unified dispatcher, the SAME way chat-state pushes do:
+
+        ralph script  →  POST /api/v1/ralph/notify  (JWT-gated, owns-project)
+                       →  openhands.server.push.ralph_events.send_ralph_event
+                       →  openhands.server.push.dispatcher.PushDispatcher
+                       →  the per-user ``device_tokens`` table (NOT devices.json)
+                       →  oh://conversations/<id>  (NOT pockethands://ralph/<id>)
+
+    Nothing in the live system invokes the ``python3 -m
+    openhands.server.services.ralph_push`` CLI any more (the
+    ``ralph_archive_and_advance.sh`` hook it referenced never existed — see PRD
+    §Phase 7). The CLI + :class:`DeviceRegistry` (``devices.json``) are kept only
+    so the historical T-RP-K5 unit tests still import; ``main()`` emits a
+    :class:`DeprecationWarning`. Do NOT wire new callers to this module — use the
+    ``/api/v1/ralph/notify`` endpoint + :mod:`openhands.server.push.ralph_events`
+    instead. The APNs placeholder below is intentionally left untouched (iOS is a
+    later PRD, post-Apple-Developer enrollment).
+
 This module produces and dispatches the three Ralph **queue-lifecycle** push
 notifications described in PRD §6.3 / T-RP-K5:
 
@@ -43,6 +64,7 @@ import json
 import sys
 import urllib.error
 import urllib.request
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional, Sequence
@@ -273,6 +295,13 @@ class Device:
 @dataclass
 class DeviceRegistry:
     """The set of phones to notify, loaded from ``devices.json``.
+
+    .. deprecated:: Phase 7
+        **SUPERSEDED by the per-user ``device_tokens`` table.** The unified push
+        path keys tokens by the JWT ``sub`` (see
+        :mod:`openhands.server.push.dispatcher`); this flat, single-tenant
+        ``devices.json`` registry is no longer written or read by any live code.
+        Retained only for the historical T-RP-K5 unit tests.
 
     File shape::
 
@@ -676,7 +705,12 @@ def build_notifier(
 
 
 # --------------------------------------------------------------------------
-# CLI — invoked by the auto-advance bash hook
+# CLI — SUPERSEDED (Phase 7). Was "invoked by the auto-advance bash hook"
+# (ralph_archive_and_advance.sh), but that hook never existed and nothing in the
+# live system shells out to this CLI any more. Ralph loop pushes now go through
+# POST /api/v1/ralph/notify → openhands.server.push.ralph_events →
+# PushDispatcher → the per-user device_tokens table. Kept import-stable for the
+# historical T-RP-K5 tests only; main() emits a DeprecationWarning.
 # --------------------------------------------------------------------------
 
 
@@ -729,7 +763,23 @@ def _notification_from_args(args: argparse.Namespace) -> RalphNotification:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """CLI entrypoint. Always returns 0 — push is best-effort, never fatal."""
+    """CLI entrypoint. Always returns 0 — push is best-effort, never fatal.
+
+    .. deprecated:: Phase 7
+        This standalone CLI is superseded by ``POST /api/v1/ralph/notify`` →
+        :mod:`openhands.server.push.ralph_events` →
+        :class:`~openhands.server.push.dispatcher.PushDispatcher`. It is no
+        longer wired into any ralph script; do not add new callers.
+    """
+    warnings.warn(
+        'openhands.server.services.ralph_push CLI is deprecated (Phase 7): ralph '
+        'pushes now route through POST /api/v1/ralph/notify → '
+        'openhands.server.push.ralph_events → PushDispatcher (per-user '
+        'device_tokens, oh://conversations/<id>). This CLI + devices.json are '
+        'no longer the live path.',
+        DeprecationWarning,
+        stacklevel=2,
+    )
     args = _build_arg_parser().parse_args(argv)
     notifier = build_notifier(Path(args.config_dir))
     notification = _notification_from_args(args)
