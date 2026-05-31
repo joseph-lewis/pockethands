@@ -152,3 +152,38 @@ async def last_sync_status(request: Request) -> dict[str, Any]:
             "timestamp": None,
         }
     return json.loads(status_file.read_text())
+
+
+@auto_import_router.delete("/last-sync-status")
+async def clear_last_sync_status(request: Request) -> dict[str, Any]:
+    """Delete the authenticated user's persisted last-sync status.
+
+    Lets the UI clear a *stale* historical failure (e.g. the 2026-05-27
+    `repo_path /workspace/project does not exist` error that GET
+    /last-sync-status replayed forever) without running a fresh sync. A
+    server redeploy does NOT clear per-user state files, so this is the
+    user-triggerable hygiene path.
+
+    Per-user scoped via `_last_sync_file(user_id)` (which sanitises the id
+    and namespaces under `users/<safe>/`), so one user can never clear
+    another's status. Idempotent: a missing file (or an already-cleared
+    one) still returns 200 with the zeroed never-synced shape — the same
+    shape GET returns when no file exists.
+    """
+    user_auth: UserAuth = await get_user_auth(request)
+    user_id = await user_auth.get_user_id()
+    if not user_id:
+        raise HTTPException(401, "Missing user identity")
+    status_file = _last_sync_file(user_id)
+    try:
+        if status_file.exists():
+            status_file.unlink()
+    except OSError as e:
+        logger.warning("could not clear sync status for %s: %s", user_id, e)
+    return {
+        "synced": {"rules": 0, "skills": 0, "mcp_servers": 0},
+        "skipped": {"duplicate": 0, "non_portable": 0},
+        "errors": [],
+        "portability_warnings": [],
+        "timestamp": None,
+    }

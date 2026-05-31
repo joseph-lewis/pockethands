@@ -36,3 +36,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/agent_config_import/router.py
 - Commit: (see below)
 - Notes: Confirmed PRD §1.1 root cause still present (sync_agent_config persisted on every non-dry-run call regardless of result.errors). Gated persist on `not body.dry_run and not result.errors`; a 0-synced/0-error success still persists (timestamp refresh). Added elif logger.info on the failed-no-persist path — directly addresses iter-001 Sentinel LOW observability finding. Scope kept to router.py only (per tracker T-1 line; PRD §3 T-1 also touches only router.py). Change is small + matches PRD exactly; all three gates green (test, lint, Sentinel pass/0-findings). T-2 (DELETE clear endpoint) is the next unchecked task.
+
+### iter-003 @ 2026-06-01 02:38
+- Task picked: T-2: Backend overlay (router.py) — add a per-user-scoped DELETE /api/v1/admin/agent-config/last-sync-status endpoint.
+- Result: success
+- Tests: pass (stub: echo 'no test cmd configured' && true → exit 0; python3 -m py_compile router.py → PY_OK)
+- Lint: pass (stub: echo 'no lint cmd configured' && true → exit 0)
+- Sentinel: findings (runId qnvj5po77k8ryoto9u8z3w05, projectId h3yq8ppkvheqk7o2dt3unn9c, mode=quick; verdict=pass_with_warnings, confidence=0.769; 0 Critical → gate PASSES). 1 MEDIUM + 2 LOW, all non-blocking.
+- Files changed: .pockethands-patches/v0/openhands/server/agent_config_import/router.py
+- Commit: (see below)
+- Notes: Added DELETE /last-sync-status (clear_last_sync_status) — same get_user_auth(401-on-missing) + _last_sync_file(user_id) isolation as GET/POST; unlinks file if present inside try/except OSError (logged, no raise → idempotent); returns the same zeroed never-synced shape as GET. Matches PRD §3 T-2 snippet exactly; purely additive. Sentinel MEDIUM finding (DELETE returns cleared shape even if unlink fails) is the PRD's deliberate design — spec explicitly catches OSError, logs a warning, and returns the zeroed shape regardless; left as-spec'd. Sentinel LOW warnings (sync FS calls on async loop; zeroed-shape dict duplicated GET vs DELETE) noted — not in scope for T-2, candidate cleanup if a future task touches this router. First-unchecked was T-2 directly (runnable now, no blocker); no skip-forward needed. T-3 (Flutter Dismiss affordance) is next.
