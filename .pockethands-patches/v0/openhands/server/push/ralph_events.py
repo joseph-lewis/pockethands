@@ -1,0 +1,237 @@
+"""Ralph loop-event → FCM push adapter (Phase 7).
+
+This module maps **Ralph loop-lifecycle events** onto the single unified
+:class:`~openhands.server.push.dispatcher.PushDispatcher` so a loop hitting a
+question / halt / completion / queue-advance fires exactly one push through the
+SAME dispatcher + SAME per-user ``device_tokens`` set as the chat-state pushes
+(Gate 7). There is intentionally NO second sender and NO separate
+``devices.json`` registry — the legacy ``server/services/ralph_push.py`` CLI is
+superseded by this path.
+
+Canonical kinds (defined in ``dispatcher.RALPH_KINDS``):
+
+* ``ralph_question``  — the loop escalated an in-loop clarification and is
+  paused awaiting a human answer (Phase 5 ``async`` branch).
+* ``ralph_halted``    — the loop ended on a non-clean terminal status
+  (``RALPH_BLOCKED`` / repeated ``RALPH_ITER_FAIL``) and needs attention.
+* ``ralph_completed`` — the loop finished cleanly (all tasks done).
+* ``ralph_advanced``  — the queue auto-advanced to the next PRD (reused from
+  the legacy ``queue_advanced`` concept).
+
+Identity & isolation
+---------------------
+The owning ``user_id`` MUST be derived from the loop's ``RALPH_OH_JWT`` ``sub``
+by the *caller* (the ``POST /api/v1/ralph/notify`` endpoint) — never from a
+request body. This adapter takes the already-resolved ``user_id`` and the ralph
+``project_id``; per PRD §3.1 a chat-launched loop's ``project_id`` IS its
+originating ``conversation_id``, so ``conversation_id == project_id`` here.
+``PushDispatcher`` only ever looks up tokens for that one ``user_id`` row, so a
+loop can never push to another user's devices.
+
+Deep-link
+---------
+The push deep-links via ``oh://conversations/<id>`` (the OpenHands scheme — NOT
+the legacy ``pockethands://`` scheme). The wire payload carries
+``conversation_id`` + ``kind``; the Flutter decoder (a separate Phase 7 task)
+builds the ``oh://conversations/<id>`` link from those two fields. :func:`deep_link_for`
+is exported so the endpoint + tests can assert the canonical link shape.
+
+Best-effort
+-----------
+A push must NEVER break the loop. The dispatcher already swallows FCM-level
+failures (partial-failure tolerant, 3-attempt backoff on 5xx) and returns a
+success count; this adapter additionally contains any unexpected exception and
+reports it as a degraded result instead of raising.
+
+Delivery observability (Sentinel f_0f94d0 / f_126881)
+-----------------------------------------------------
+These are user-blocking paths, so every send emits ONE structured log line
+carrying: event kind, resolved user/conversation, whether a send was attempted,
+the delivered success count, and a degraded/no-op reason when nothing went out.
+The per-token status codes + final per-token outcome are logged by the
+dispatcher itself (its ``_send_with_retry`` ``leg`` lines) — this adapter
+surfaces the aggregate outcome rather than swallowing it.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any, Optional
+
+from .dispatcher import RALPH_KINDS, PushDispatcher
+
+logger = logging.getLogger(__name__)
+
+
+# Canonical ralph loop-event kinds (re-exported from the dispatcher so callers
+# import the single source of truth from here without reaching into dispatcher).
+RALPH_QUESTION = "ralph_question"
+RALPH_HALTED = "ralph_halted"
+RALPH_COMPLETED = "ralph_completed"
+RALPH_ADVANCED = "ralph_advanced"
+
+# The OpenHands deep-link scheme. Deliberately NOT ``pockethands://`` — the
+# legacy ``ralph_push.py`` emitted ``pockethands://ralph/<id>``; this unified
+# path uses ``oh://conversations/<id>`` so the decoder opens the conversation.
+DEEP_LINK_PREFIX = "oh://conversations/"
+
+
+def deep_link_for(conversation_id: str) -> str:
+    """Return the canonical ``oh://conversations/<id>`` deep-link for a loop."""
+    return f"{DEEP_LINK_PREFIX}{conversation_id}"
+
+
+# Tiny tray-friendly default titles/bodies per kind. ``detail`` (free text from
+# the notify endpoint) overrides the body when provided.
+_DEFAULT_TITLES: dict[str, str] = {
+    RALPH_QUESTION: "Ralph needs your input",
+    RALPH_HALTED: "Ralph loop halted",
+    RALPH_COMPLETED: "Ralph loop complete",
+    RALPH_ADVANCED: "Ralph queue advanced",
+}
+
+_DEFAULT_BODIES: dict[str, str] = {
+    RALPH_QUESTION: "A question is waiting — tap to answer.",
+    RALPH_HALTED: "Your loop stopped and needs attention.",
+    RALPH_COMPLETED: "All tasks finished — tap to review.",
+    RALPH_ADVANCED: "Moved on to the next task in the queue.",
+}
+
+
+@dataclass(frozen=True)
+class RalphEventResult:
+    """Aggregate outcome of one :func:`send_ralph_event` call (observability)."""
+
+    kind: str
+    user_id: str
+    conversation_id: str
+    deep_link: str
+    send_attempted: bool
+    successes: int
+    degraded_reason: Optional[str] = None
+
+    def as_log_dict(self) -> dict[str, Any]:
+        return {
+            "event": self.kind,
+            "user_id": self.user_id,
+            "conversation_id": self.conversation_id,
+            "deep_link": self.deep_link,
+            "send_attempted": self.send_attempted,
+            "successes": self.successes,
+            "degraded_reason": self.degraded_reason,
+        }
+
+
+def _title_and_body(kind: str, detail: Optional[str]) -> tuple[str, str]:
+    title = _DEFAULT_TITLES[kind]
+    body = detail.strip() if detail and detail.strip() else _DEFAULT_BODIES[kind]
+    return title, body
+
+
+async def send_ralph_event(
+    dispatcher: Optional[PushDispatcher],
+    *,
+    kind: str,
+    user_id: str,
+    project_id: str,
+    detail: Optional[str] = None,
+) -> RalphEventResult:
+    """Fan out one Ralph loop event to the owning user's devices (best-effort).
+
+    Parameters
+    ----------
+    dispatcher:
+        The process-wide :class:`PushDispatcher`. ``None`` (overlay/dispatcher
+        not wired) degrades to a logged no-op rather than raising.
+    kind:
+        One of :data:`RALPH_QUESTION` / :data:`RALPH_HALTED` /
+        :data:`RALPH_COMPLETED` / :data:`RALPH_ADVANCED`. Anything else is a
+        programming error and raises ``ValueError`` at this boundary (the
+        ``/ralph/notify`` endpoint maps that to a 400).
+    user_id:
+        The owning user, ALREADY resolved from the loop's ``RALPH_OH_JWT`` sub
+        by the caller. Never sourced from a request body.
+    project_id:
+        The ralph project id == originating ``conversation_id`` (PRD §3.1).
+    detail:
+        Optional free-text body override (e.g. the halt reason / question text).
+
+    Returns
+    -------
+    RalphEventResult
+        The aggregate send outcome (also emitted as one structured log line).
+        Never raises for FCM/transport failures — those are contained and
+        reported via ``degraded_reason``.
+    """
+    if kind not in RALPH_KINDS:
+        raise ValueError(
+            f"kind must be one of {sorted(RALPH_KINDS)} (ralph loop kinds); got {kind!r}"
+        )
+    if not user_id:
+        raise ValueError("user_id is required (derive from RALPH_OH_JWT sub)")
+    if not project_id:
+        raise ValueError("project_id is required (== conversation_id)")
+
+    conversation_id = project_id
+    link = deep_link_for(conversation_id)
+    title, body = _title_and_body(kind, detail)
+
+    successes = 0
+    send_attempted = False
+    degraded_reason: Optional[str] = None
+
+    if dispatcher is None:
+        degraded_reason = "no_dispatcher"
+    elif not dispatcher.fcm_enabled:
+        # Boot-safe degrade (no service-account JSON / FCM disabled). The
+        # dispatcher would warn-once + return 0; mark the no-op explicitly.
+        degraded_reason = "fcm_disabled"
+    else:
+        send_attempted = True
+        try:
+            successes = await dispatcher.send_for_event(
+                user_id=user_id,
+                conversation_id=conversation_id,
+                kind=kind,
+                title=title,
+                body=body,
+            )
+        except Exception as exc:  # noqa: BLE001 — best-effort, never break the loop
+            degraded_reason = f"send_error: {exc}"
+            logger.exception(
+                "ralph_events: send_for_event raised for kind=%s conversation=%s; "
+                "suppressing so the loop is not broken",
+                kind,
+                conversation_id,
+            )
+
+    result = RalphEventResult(
+        kind=kind,
+        user_id=user_id,
+        conversation_id=conversation_id,
+        deep_link=link,
+        send_attempted=send_attempted,
+        successes=successes,
+        degraded_reason=degraded_reason,
+    )
+
+    # One structured observability line per event (user-blocking path). A
+    # degraded result logs at WARNING so an enabled-but-dark deploy or a failed
+    # question/halt/completion push is diagnosable; a clean send logs at INFO.
+    log = logger.warning if degraded_reason else logger.info
+    log("ralph_events delivery %s", result.as_log_dict())
+
+    return result
+
+
+__all__ = [
+    "DEEP_LINK_PREFIX",
+    "RALPH_ADVANCED",
+    "RALPH_COMPLETED",
+    "RALPH_HALTED",
+    "RALPH_QUESTION",
+    "RalphEventResult",
+    "deep_link_for",
+    "send_ralph_event",
+]

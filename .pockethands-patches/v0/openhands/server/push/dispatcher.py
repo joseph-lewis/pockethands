@@ -64,6 +64,24 @@ logger = logging.getLogger(__name__)
 # these strings — aliases on the wire are a contract violation.
 CANONICAL_KINDS: frozenset[str] = frozenset({"finished", "error", "awaiting_input"})
 
+# Ralph loop-level kinds (Phase 7). The ``ralph_events`` adapter emits these
+# for loop-lifecycle pushes (question / halt / completion / queue advance) and
+# rides the SAME dispatcher + per-user token set as the chat kinds (Gate 7 —
+# one unified push path). They are deliberately kept OUT of ``CANONICAL_KINDS``
+# (that set stays pinned to the §1 chat-state wire contract — see
+# ``test_dispatcher_kind_mapping.py``), but ``send_for_event`` relays them via
+# ``ACCEPTED_KINDS`` so the unified path is single-sourced rather than forking a
+# second sender. The Flutter decoder derives the ``oh://conversations/<id>``
+# deep-link from ``(kind, conversation_id)`` client-side.
+RALPH_KINDS: frozenset[str] = frozenset(
+    {"ralph_question", "ralph_halted", "ralph_completed", "ralph_advanced"}
+)
+
+# Every kind ``send_for_event`` will relay to the FCM wire. Aliases (``done``,
+# ``errored``, …) are in NEITHER set and so still raise — the no-aliases-on-the-
+# wire contract is preserved.
+ACCEPTED_KINDS: frozenset[str] = CANONICAL_KINDS | RALPH_KINDS
+
 # Topic naming convention shared with the client subscription code
 # (``FirebasePushNotificationService.subscribeToConversation``).
 TOPIC_PREFIX = "conversations."
@@ -227,10 +245,10 @@ class PushDispatcher:
             raise ValueError("user_id is required")
         if not conversation_id:
             raise ValueError("conversation_id is required")
-        if kind not in CANONICAL_KINDS:
+        if kind not in ACCEPTED_KINDS:
             raise ValueError(
-                f"kind must be one of {sorted(CANONICAL_KINDS)} "
-                f"(canonical, no aliases); got {kind!r}"
+                f"kind must be one of {sorted(ACCEPTED_KINDS)} "
+                f"(canonical chat or ralph loop kinds, no aliases); got {kind!r}"
             )
 
         if not self.fcm_enabled:
@@ -342,10 +360,12 @@ class PushDispatcher:
 
 
 __all__ = [
+    "ACCEPTED_KINDS",
     "CANONICAL_KINDS",
     "DEFAULT_BACKOFF_SCHEDULE_S",
     "DEFAULT_MAX_ATTEMPTS",
     "PushDispatcher",
+    "RALPH_KINDS",
     "TOPIC_PREFIX",
     "build_payload",
 ]

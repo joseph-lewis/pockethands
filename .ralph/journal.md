@@ -654,3 +654,13 @@
 - Sentinel: unreachable (warn-only PASS) — run opn44jfrma6a9dajquhd86hn, ANALYZER_NO_REPO_ACCESS (repo not bind-mounted into Sentinel Core container). skip_if_unreachable=true → NOT a FAIL per [19:55] guardrail; did not revert good code, did not escalate user_blocking.
 - Files changed: pockethands/test/push_lifecycle_phase7_test.dart (new)
 - Notes: Test-only iter — no production code touched. Covers the three Phase 7 wiring points from iters 065/066/067 with one in-memory _RecordingPushService fake injected via pushNotificationServiceProvider. (1) FcmLifecycleCoordinator: onSignedIn asks permission once, registers the live jwt from jwtBuilder, routes the outcome to onPermissionResult; onSignedOut unregisters with the OUTGOING jwt only after a prior register (no-op otherwise). (2) ChatScreen subscribe: reuses the established chat_screen_test harness (GoCodeApp + fake Dio empty-backlog adapter, day-long poll interval so no network/timer churn) — asserts subscribeToConversation('conv-77') fires on open (post-frame) and unsubscribe on tree teardown. (3) PushPermissionBanner: denied→banner+copy visible; granted/null→collapsed; "Enable"→requestPermission once + self-dismiss on grant; "Not now"→0 re-requests + hidden. Used find.byKey on the banner's public ValueKeys.
+
+### iter-069 — 2026-05-31 22:45
+- Task picked: [Phase 7] Add overlay server/push/ralph_events.py: adapter mapping ralph loop events to PushDispatcher.send_for_event with NEW canonical kinds ralph_question/ralph_halted/ralph_completed (+ ralph_advanced).
+- Result: success
+- Tests: pass (host has no sqlalchemy → tests/push can't run on host; verified via .ralph/iterations/iter-069/verify_ralph_events.py = ALL_CHECKS_PASS; py_compile clean)
+- Lint: pass (no-op gate, exit 0)
+- Sentinel: unreachable (warn-only) — run t5tkg5y3xpotehxw9rz5iwqz, CORE_UNREACHABLE timeout on wait (x2). Per config skip_if_unreachable=true → WARNING not FAIL.
+- Files changed: .pockethands-patches/v0/openhands/server/push/{dispatcher.py, ralph_events.py}
+- Commit: (this iter)
+- Notes: send_for_event pinned CANONICAL_KINDS={finished,error,awaiting_input} (test_dispatcher_kind_mapping pins it) — added SEPARATE RALPH_KINDS + ACCEPTED_KINDS=union so ralph_* kinds relay through the SAME dispatcher without breaking the pinning/alias tests. Adapter: best-effort (never raises), conversation_id==project_id, user_id from JWT-sub (caller, never body), oh:// deep-link (not pockethands://), one structured observability log line per event. Endpoint /ralph/notify + script wiring are SEPARATE later tracker tasks.
