@@ -904,3 +904,41 @@ heavily in future recall + recalibration.
   escalation + advance points; they do not rebuild the 0..N-loop manager.
 
 ---
+
+## 8. Hardening notes (Sentinel-reviewed 2026-05-31)
+
+These are NON-OPTIONAL constraints surfaced by a Sentinel review of this
+addendum; the tracker tasks above were annotated inline with the matching
+finding ids. Restated here so the implementing loop can't miss them:
+
+- **Authz on every new endpoint (highest priority).**
+  `POST /api/v1/ralph/notify` MUST verify the JWT `sub` OWNS the supplied
+  `project_id`/`conversation_id` (cross-check the supervisor's
+  user→loop registry) and 403 on mismatch — otherwise an authenticated
+  caller could spoof `ralph_question`/`ralph_halted`/`ralph_completed`
+  pushes for arbitrary or cross-user projects. `POST /api/v1/presence/
+  heartbeat` MUST bind presence to `get_user_id()` (the sub) and never
+  trust a body-supplied user/conversation id. `POST /api/v1/oracle/
+  {predict,record}` already derive `user_id` from sub ONLY — keep it that
+  way. Each gets an A-vs-B isolation test.
+- **"Enabled-but-dark" is a FAILURE, not a healthy state.** The missing-
+  service-account-JSON degrade-to-noop exists only for boot-safety. When
+  `POCKETHANDS_FCM_ENABLED=1` AND the JSON is absent/invalid, `fcm_status`
+  MUST report a clear failure and the dispatcher MUST log a once-per-
+  process warning. Given the requirement is "push working today", a green
+  acceptance path that silently delivers nothing is the exact trap to avoid.
+- **Per-event delivery observability.** Every push attempt on the user-
+  blocking paths (chat finished/error/awaiting_input AND ralph question/
+  halt/completed) logs a structured line: kind, resolved user/conversation,
+  token-lookup count, send attempted, FCM success/failure + status code,
+  degraded/no-op reason. The dispatcher already retries 5xx (3×, exp
+  backoff) — surface the FINAL per-token outcome, never swallow it.
+- **Escalation audit trail.** Phase 5 logs each routing decision
+  (round_id, mode, chosen branch, presence state) so a dropped/misrouted
+  in-loop question is diagnosable — that's the failure mode Phase 5 exists
+  to prevent.
+- **Commit discipline (workflow, per AGENTS.md rule 5/6).** These addendum
+  phases drive the autonomous loop; any uncommitted tracker/PRD addition is
+  at risk from Ralph's stash/pop + branch-advance. Persist promptly.
+
+---
