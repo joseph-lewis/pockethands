@@ -103,12 +103,26 @@ async def sync_agent_config(
         dry_run=body.dry_run,
     )
 
-    # Persist last-sync status (skipped on dry_run so it cannot mask a
-    # real prior run; the response still carries the dry-run result body).
-    if not body.dry_run:
+    # Persist last-sync status only for *successful* syncs (errors empty).
+    # A failed attempt (e.g. a non-existent repo_path) returns its errors in
+    # the response body so the UI can show a one-shot banner for THAT
+    # attempt, but must NOT overwrite the persisted "last sync status" —
+    # otherwise the failure is replayed forever by GET /last-sync-status
+    # (the stale red "Errors: 1" bug). A clean sync that skipped everything
+    # (0 synced, 0 errors) IS a success and still persists, legitimately
+    # refreshing the timestamp. dry_run never persists so it cannot mask a
+    # real prior run; the response still carries the dry-run result body.
+    if not body.dry_run and not result.errors:
         status_file = _last_sync_file(user_id)
         status_file.parent.mkdir(parents=True, exist_ok=True)
         status_file.write_text(json.dumps(result.to_dict(), indent=2))
+    elif not body.dry_run and result.errors:
+        logger.info(
+            "agent_config_sync user=%s NOT persisting last-sync-status: "
+            "sync returned %d error(s); prior status (if any) preserved",
+            user_id,
+            len(result.errors),
+        )
 
     logger.info(
         "agent_config_sync user=%s synced_rules=%d synced_mcp=%d "
