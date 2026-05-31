@@ -2,17 +2,10 @@
   "version": 1,
   "entries": [
     {
-      "id": "q-1780144760-POCKETHANDS_AGENT_CONFIG_SYNC_STALE_ERROR_PRD_2026-05-30",
-      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_AGENT_CONFIG_SYNC_STALE_ERROR_PRD_2026-05-30.md",
-      "added_at": "2026-05-30T12:39:20Z",
-      "status": "active",
-      "init_args": []
-    },
-    {
       "id": "q-1780145528-POCKETHANDS_GLOBAL_MCP_OPTIN_ENABLE_PRD_2026-05-30",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_GLOBAL_MCP_OPTIN_ENABLE_PRD_2026-05-30.md",
       "added_at": "2026-05-30T12:52:08Z",
-      "status": "pending",
+      "status": "active",
       "init_args": []
     },
     {
