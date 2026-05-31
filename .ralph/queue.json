@@ -2,17 +2,10 @@
   "version": 1,
   "entries": [
     {
-      "id": "q-1780239083-POCKETHANDS_FIX_PROVIDER_TOKENS_MAPPINGPROXY_PRD_2026-06-01",
-      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_FIX_PROVIDER_TOKENS_MAPPINGPROXY_PRD_2026-06-01.md",
-      "added_at": "2026-05-31T14:51:23Z",
-      "status": "active",
-      "init_args": []
-    },
-    {
       "id": "q-1780144760-POCKETHANDS_AGENT_CONFIG_SYNC_STALE_ERROR_PRD_2026-05-30",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_AGENT_CONFIG_SYNC_STALE_ERROR_PRD_2026-05-30.md",
       "added_at": "2026-05-30T12:39:20Z",
-      "status": "pending",
+      "status": "active",
       "init_args": []
     },
     {
