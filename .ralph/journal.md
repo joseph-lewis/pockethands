@@ -728,3 +728,13 @@
 - Files changed: .ralph/tracker.md (box L76), docs/test-reports/2026-06-01-phase7-gate7-acceptance.md (new)
 - Commit: (this iter)
 - Notes: VERIFICATION-ONLY gate (no production code touched) — mirrors iter-055 Gate 5 / iter-063 Gate 6. Grounded all 5 criteria against REAL source before flipping the box: C1 sign-in→token register (fcm_lifecycle_coordinator.dart onSignedIn/onSignedOut, iter-065); C2 conversation→topic subscribe (chat_screen.dart initState/dispose, iter-066); C3 ralph events → exactly one push (test_ralph_events.py asserts 2 FCM legs = 1 topic conversations.<id> + 1 direct token, result.deep_link=='oh://conversations/conv-1', successes==2, plus cross-user isolation test) via the SAME PushDispatcher.send_for_event (ralph_events.py iter-069) behind /api/v1/ralph/notify (iter-070, owner.json fail-closed 403) fired from _loop_inner.sh ralph_notify call sites (iter-071); C4 ralph_push.py SUPERSEDED banner + main() DeprecationWarning (iter-072, observed in test output); C5 tests green (above). Live-device HTTP legs (real JWT + Firebase service-account JSON) are explicitly Gate-8 territory → captured as the human's one-time manual checklist in the acceptance report, NOT claimed as run here. Did NOT touch .ralph/loop.lock (driver-owned runtime file).
+
+### iter-076 — 2026-06-01 00:33
+- Task picked: [Phase 8] Update docs/POCKETHANDS_FCM_DEPLOYMENT_RUNBOOK.md (app_server/app.py wiring, unified ralph push path, env vars, §2.5 rebuild ref).
+- Result: success
+- Tests: skipped (config test cmd = no-op echo, exit 0)
+- Lint: skipped (config lint cmd = no-op echo, exit 0)
+- Sentinel: unreachable (warn-only) — run u3g3wmxznvkeqvipycsokr9p verdict=pass but 8/8 modules 429 quota (cx/gpt-5.5-review, reset ~21m); no real review. skip_if_unreachable=true + human note → WARNING not FAIL; doc-only zero-code-risk change → passed gate.
+- Files changed: docs/POCKETHANDS_FCM_DEPLOYMENT_RUNBOOK.md (+104/-7)
+- Commit: pending
+- Notes: Grounded every claim in real overlay src before writing (app_server/app.py L105-193/L287-288, push/config.py, push/ralph_events.py, routes/ralph.py /notify, server/app.py.patch SUPERSEDED banner, push/README.md). Removed stale apply_push_overlay.py --target server/app.py step (dead shim). Added env-var matrix + unified ralph push section (notify route, ralph_* kinds, oh:// deep-link, ralph_push.py CLI deprecation).

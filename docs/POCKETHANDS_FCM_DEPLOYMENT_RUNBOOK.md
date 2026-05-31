@@ -18,16 +18,60 @@
 1. Generate a Firebase service-account JSON in the Firebase Console.
 2. `scp` it to WSL at `/home/claude/.openhands/serviceAccountKey.json` and
    `chmod 600`.
-3. Add `FIREBASE_SERVICE_ACCOUNT_JSON_PATH=…` to `~/.openhands/.env` on WSL.
+3. Add `FIREBASE_SERVICE_ACCOUNT_JSON_PATH=…` to `~/.openhands/.env` on WSL
+   (`POCKETHANDS_FCM_ENABLED` is ON by default; `POCKETHANDS_FCM_DB_PATH`
+   is optional — see the env-var matrix below).
 4. Run the rebuild flow per
    `/Users/bigsms/notes/openhandapp/POCKETHANDS_DEPLOY_RUNBOOK.md` §2.5
    (drop overlay → `docker build` → bump systemd image tag → restart).
+   The FCM wiring rides along in the overlay copy of
+   `app_server/app.py` — there is **no separate patch to apply** (see
+   Step 4).
 5. Hit `POST /api/v1/push/device-tokens/test` from the phone and confirm
    a push arrives.
 
 If anything fails partway, the dispatcher degrades to a no-op when the
 JSON is missing or invalid (PRD §2.4) — chat keeps working while you
 debug.
+
+---
+
+## Where the wiring lives (READ THIS FIRST)
+
+The FCM subsystem is mounted on the **live** app factory,
+`.pockethands-patches/v0/openhands/app_server/app.py` — **NOT** the
+deprecated `openhands/server/app.py` shim. The shim re-exports
+`openhands.app_server.app` and registers nothing at runtime (its
+`@app.on_event("startup")` handler never fires under the custom
+`lifespan=combine_lifespans(...)`), so the old `server/app.py.patch`
+that earlier drafts of this runbook applied is **SUPERSEDED and dead**
+— do not apply it, do not re-add it (the patch file carries a loud
+SUPERSEDED banner). Two live wiring points in `app_server/app.py`:
+
+1. **`_push_dispatcher_lifespan` (~L105–193)** — a REAL lifespan (mirrors
+   `_per_user_reconciler_lifespan`), gated on `POCKETHANDS_FCM_ENABLED`
+   (default ON). It builds the SQLite store (`POCKETHANDS_FCM_DB_PATH`) +
+   `PushDispatcher` (FCM client from `FIREBASE_SERVICE_ACCOUNT_JSON_PATH`,
+   only when `fcm_enabled`), then calls `configure_push_router(...)`,
+   `hooks.configure_hooks(dispatcher)`, and
+   `registered_via = hooks.register(app)`, logging the resolved
+   `registered_via` on boot. The whole build is exception-wrapped — an
+   invalid/missing JSON degrades to a logged warn-once no-op and boot
+   NEVER crashes (PRD §2.4).
+2. **`app.include_router(push_router)` (~L287–288)** — mounts
+   `POST /api/v1/push/device-tokens` + `/device-tokens/test`.
+
+On this overlay's target release `registered_via()` returns `"manual"`;
+the verified live state-change call site is
+`SQLEventCallbackService.execute_callbacks(...)` in
+`app_server/event_callback/sql_event_callback_service.py` (per-iter
+Ralph `finished` transitions are suppressed there — see
+`server/push/README.md` §b). Confirm after a rebuild with:
+
+```bash
+docker exec openhands python -c "from openhands.server.push import hooks; \
+  print('registered=', hooks.is_registered(), 'via=', hooks.registered_via())"
+```
 
 ---
 
@@ -108,8 +152,25 @@ twice — open the file, delete the duplicate.
 
 Optional: also set `POCKETHANDS_FCM_DB_PATH` if you want the SQLite
 `device_tokens` DB somewhere other than the default
-`~/.openhands/push.db` (T-FCM-S4 — the default works fine; only change
-this if `~/.openhands/` is space-constrained).
+(`models.DEFAULT_DB_PATH`, T-FCM-S4 — the default works fine; only change
+this if the default location is space-constrained).
+
+`POCKETHANDS_FCM_ENABLED` defaults to ON (`1`) — you normally do **not**
+set it. Set `POCKETHANDS_FCM_ENABLED=0` only to fully skip building the
+dispatcher/hook lifespan (e.g. a CI image with no Firebase project). With
+it ON but no service-account JSON present, the app still boots and the
+dispatcher runs as a logged warn-once no-op (PRD §2.4).
+
+### Env-var matrix
+
+| Var | Default | Effect |
+|---|---|---|
+| `POCKETHANDS_FCM_ENABLED` | `1` (ON) | Gate for the whole push lifespan. `0` skips building the dispatcher + hook entirely. ON with no JSON → boots as no-op. |
+| `FIREBASE_SERVICE_ACCOUNT_JSON_PATH` | _(unset)_ | Absolute path to the Firebase admin SDK service-account JSON. Validated at boot (`config.py`); missing/invalid → `fcm_enabled` false, dispatcher no-ops. |
+| `POCKETHANDS_FCM_DB_PATH` | `models.DEFAULT_DB_PATH` | SQLite file holding the per-user `device_tokens` registry. Always populated even when FCM is disabled (so token registration still works). |
+
+All three are read by `server/push/config.py` (`get_push_config()`); the
+`_push_dispatcher_lifespan` in `app_server/app.py` consumes the result.
 
 ---
 
@@ -118,14 +179,21 @@ this if `~/.openhands/` is space-constrained).
 Follow `/Users/bigsms/notes/openhandapp/POCKETHANDS_DEPLOY_RUNBOOK.md`
 §2.5 verbatim — that's the canonical rebuild flow. The short version:
 
+> **No FCM-specific patch step.** Earlier drafts ran
+> `apply_push_overlay.py --target openhands/server/app.py` against the
+> dead shim — that step is **GONE**. The push wiring (lifespan +
+> `push_router` + ralph `notify` route) ships as part of the standard
+> overlay copy of `app_server/app.py` and the `server/push/`,
+> `server/routes/ralph.py` overlay modules, applied by the canonical
+> overlay-drop in §2.5. Just run the normal rebuild flow below.
+
 ```bash
 # On WSL as claude:
 cd /home/claude/openhands-build/current/openhands-upstream
 
-# Apply the FCM app.py overlay (T-FCM-S22, idempotent — safe to rerun).
-python3 .pockethands-patches/v0/tool/apply_push_overlay.py \
-    --target openhands/server/app.py \
-    --patch .pockethands-patches/v0/openhands/server/app.py.patch
+# The overlay (app_server/app.py + server/push/* + server/routes/ralph.py)
+# is already dropped by the §2.5 overlay-apply step — nothing FCM-specific
+# to patch here.
 
 # Rebuild — bump the image tag so systemd picks up the new layer.
 docker build \
@@ -194,6 +262,35 @@ issue — re-check `pockethands/lib/services/firebase_push_notification_service.
 T-FCM-S20 contract test pins these together).
 
 ---
+
+## The unified Ralph push path (Phase 7)
+
+Ralph loop notifications go through the **same** `PushDispatcher` and the
+**same** per-user `device_tokens` registry as chat pushes — there is no
+longer a separate sender. The flow:
+
+- The ralph scripts (`_loop_inner.sh` / supervisor advance site) `POST`
+  to **`/api/v1/ralph/notify`** (`server/routes/ralph.py`, JWT-gated, with
+  the loop's `RALPH_OH_JWT`). The endpoint derives `user_id` from the JWT
+  `sub` ONLY and verifies that `sub` OWNS the supplied `project_id` before
+  sending — a mismatch is rejected `403` (no cross-user spoofing).
+- `server/push/ralph_events.py` maps the loop event to
+  `PushDispatcher.send_for_event` with canonical kinds:
+  - `ralph_question`  — loop escalated an in-loop clarification, awaiting input
+  - `ralph_halted`    — loop ended on a non-clean terminal status
+  - `ralph_completed` — loop finished cleanly (all tasks done)
+  - `ralph_advanced`  — queue auto-advanced to the next PRD
+- Every push deep-links via **`oh://conversations/<id>`** (the OpenHands
+  scheme — NOT `pockethands://`); the Flutter decoder
+  (`firebase_push_notification_service.dart`) routes each `ralph_*` kind
+  to the right surface (conversation / dashboard).
+- The old standalone `server/services/ralph_push.py` CLI + its separate
+  `devices.json` registry are **deprecated** — superseded by this unified
+  path. Do not wire pushes through it.
+
+Because these ride the same dispatcher, the Step 4/Step 5 verification
+(`/device-tokens/test` → a buzz) confirms the ralph push transport too;
+no extra deploy step is needed for ralph notifications.
 
 ## Disable / rollback
 
