@@ -12,6 +12,10 @@ microagents drive:
     POST /api/v1/ralph/stop       — graceful (STOP sentinel) or forceful stop
     POST /api/v1/ralph/answer     — resolve a paused oracle question
 
+  + synthesize / PRD (PRD §6 Phase 3)
+    POST /api/v1/ralph/synthesize — message → checkbox PRD + auto-start a loop
+    GET  /api/v1/ralph/prd        — fetch the persisted PRD for "View PRD"
+
   5 queue
     GET  /api/v1/ralph/queue        — list pending PRDs
     POST /api/v1/ralph/queue/add    — enqueue a PRD (base64)
@@ -626,6 +630,47 @@ async def ralph_status(
         return supervisor.get_status(project_id)
     except ProjectNotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@ralph_router.get('/prd')
+async def ralph_prd(
+    request: Request,
+    project_id: str = Query(...),
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+) -> dict:
+    """Fetch the persisted PRD markdown for a project's loop (PRD §6 Phase 3).
+
+    The synthesized (or hand-started) PRD is persisted by `ralph_init.sh` at
+    `<workspace>/.ralph/prd.md`. The app fetches it on demand for the "View PRD"
+    sheet — the PRD is NEVER shown unprompted (PRD §3.2 step 4), so this is a
+    lazy read kept OUT of the cheap 2 s `/status` poll. Returns
+    `{project_id, prd_markdown, prd_title}`; 404 if the project workspace is
+    unknown or no PRD has been persisted yet.
+    """
+    await _require_permission(request, 'ralph:read')
+    workspace = _require_workspace(supervisor, project_id)
+    prd_path = workspace / '.ralph' / 'prd.md'
+    # Read off the event loop (a large PRD must not block other requests) and
+    # translate filesystem errors into controlled responses: a missing PRD (not
+    # yet persisted, or removed between checks) is a 404; any other OSError
+    # (permissions, I/O) is a 500 rather than an uncaught exception.
+    try:
+        prd_markdown = await asyncio.to_thread(
+            prd_path.read_text, encoding='utf-8', errors='replace'
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            404, f'no PRD persisted for project_id={project_id!r}'
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(
+            500, f'could not read PRD for project_id={project_id!r}: {exc}'
+        ) from exc
+    return {
+        'project_id': project_id,
+        'prd_markdown': prd_markdown,
+        'prd_title': _first_h1(prd_markdown),
+    }
 
 
 @ralph_router.get('/progress')

@@ -86,6 +86,16 @@ def _fake_command_runner(argv, cwd, timeout):
     if script == 'ralph_init.sh':
         ralph = cwd / '.ralph'
         ralph.mkdir(parents=True, exist_ok=True)
+        # Mirror real ralph_init.sh: copy the `--prd` file to `.ralph/prd.md`
+        # so a start → GET /prd round-trip is faithful (PRD §6 Phase 3 persist).
+        try:
+            argv_list = list(argv)
+            prd_src = Path(argv_list[argv_list.index('--prd') + 1])
+            (ralph / 'prd.md').write_text(
+                prd_src.read_text(encoding='utf-8'), encoding='utf-8'
+            )
+        except (ValueError, IndexError, OSError):
+            pass
         (ralph / 'config.json').write_text(
             json.dumps({'loop': {}}), encoding='utf-8'
         )
@@ -314,6 +324,58 @@ def test_status_unknown_project_is_404(tmp_path, monkeypatch):
     client = _make_client(monkeypatch, sup)
     resp = client.get('/api/v1/ralph/status', params={'project_id': 'ghost'})
     assert resp.status_code == 404
+
+
+# --------------------------------------------------------------------------
+# /prd (persisted PRD for "View PRD")
+# --------------------------------------------------------------------------
+
+
+def test_prd_returns_persisted_markdown_after_start(tmp_path, monkeypatch):
+    # PRD §6 Phase 3: starting a loop persists the PRD at `.ralph/prd.md`; the
+    # app fetches it on demand for "View PRD" (round-trip start → GET /prd).
+    sup = _make_supervisor(tmp_path)
+    _make_project(sup.projects_root, 'p')
+    client = _make_client(monkeypatch, sup)
+    start = client.post(
+        '/api/v1/ralph/start',
+        json={'project_id': 'p', 'prd_markdown': _b64(_PRD_OK)},
+    )
+    assert start.status_code == 200
+
+    resp = client.get('/api/v1/ralph/prd', params={'project_id': 'p'})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body['project_id'] == 'p'
+    assert body['prd_markdown'] == _PRD_OK
+    assert body['prd_title'] == 'Auth refactor'
+
+
+def test_prd_unknown_project_is_404(tmp_path, monkeypatch):
+    sup = _make_supervisor(tmp_path)
+    client = _make_client(monkeypatch, sup)
+    resp = client.get('/api/v1/ralph/prd', params={'project_id': 'ghost'})
+    assert resp.status_code == 404
+
+
+def test_prd_missing_file_is_404(tmp_path, monkeypatch):
+    # Workspace exists but no loop has been started → no `.ralph/prd.md` yet.
+    sup = _make_supervisor(tmp_path)
+    _make_project(sup.projects_root, 'p')
+    client = _make_client(monkeypatch, sup)
+    resp = client.get('/api/v1/ralph/prd', params={'project_id': 'p'})
+    assert resp.status_code == 404
+
+
+def test_prd_requires_read_permission(tmp_path, monkeypatch):
+    monkeypatch.delenv('RALPH_ALLOWED_GITHUB_LOGINS', raising=False)
+    monkeypatch.delenv('OPENHANDS_ALLOWED_GITHUB_LOGINS', raising=False)
+    sup = _make_supervisor(tmp_path)
+    _make_project(sup.projects_root, 'p')
+    client = _make_client(monkeypatch, sup, user_id='mallory')
+    resp = client.get('/api/v1/ralph/prd', params={'project_id': 'p'})
+    assert resp.status_code == 403
+    assert 'ralph:read' in resp.json()['detail']
 
 
 def test_progress_returns_report_json(tmp_path, monkeypatch):
