@@ -48,13 +48,23 @@ class FcmLifecycleCoordinator {
     required PushNotificationService service,
     required Dio Function() dioBuilder,
     required String? Function() jwtBuilder,
+    void Function(PushPermissionStatus status)? onPermissionResult,
   })  : _service = service,
         _dioBuilder = dioBuilder,
-        _jwtBuilder = jwtBuilder;
+        _jwtBuilder = jwtBuilder,
+        _onPermissionResult = onPermissionResult;
 
   final PushNotificationService _service;
   final Dio Function() _dioBuilder;
   final String? Function() _jwtBuilder;
+
+  /// Optional sink for the permission outcome of [onSignedIn]'s
+  /// `requestPermission()` call. The provider below routes it into
+  /// [pushPermissionStatusProvider] so the `PushPermissionBanner` can
+  /// surface a "notifications are off" nudge on denial (Phase 7
+  /// tracker line: "handle denial gracefully"). Null in unit tests
+  /// that don't care about the banner.
+  final void Function(PushPermissionStatus status)? _onPermissionResult;
 
   StreamSubscription<String>? _tokenRefreshSub;
   bool _registered = false;
@@ -65,7 +75,13 @@ class FcmLifecycleCoordinator {
   /// then — on the real Firebase impl only — keeps the registration
   /// fresh across FCM token rotations.
   Future<void> onSignedIn() async {
-    await _service.requestPermission();
+    // Ask for OS push permission HERE — at the first sign-in
+    // transition — rather than in `main()`, so the Android 13+
+    // POST_NOTIFICATIONS prompt never interrupts a cold launch
+    // (Phase 7 tracker line). Surface the outcome so a denial can be
+    // handled gracefully by the in-app banner.
+    final status = await _service.requestPermission();
+    _onPermissionResult?.call(status);
     await _service.registerDeviceTokenWithServer(
       dio: _dioBuilder(),
       jwt: _jwtBuilder(),
@@ -128,6 +144,12 @@ final fcmLifecycleCoordinatorProvider =
       );
     },
     jwtBuilder: () => ref.read(authControllerProvider).value?.jwt,
+    // Route the sign-in permission outcome into the shared status
+    // provider the `PushPermissionBanner` watches. Fires after build
+    // (async, on the sign-in transition), so writing another
+    // provider's state here is safe.
+    onPermissionResult: (status) =>
+        ref.read(pushPermissionStatusProvider.notifier).state = status,
   );
   ref.onDispose(coordinator.dispose);
   return coordinator;

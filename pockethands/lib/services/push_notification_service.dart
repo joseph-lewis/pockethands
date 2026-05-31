@@ -351,6 +351,22 @@ final foregroundedConversationIdProvider = StateProvider<String?>(
   (ref) => null,
 );
 
+/// The most recent OS push-permission outcome for this session, or
+/// `null` before the first [PushNotificationService.requestPermission]
+/// call has resolved (Phase 7 tracker line: "Android 13+
+/// POST_NOTIFICATIONS runtime permission prompt at a sensible moment —
+/// first sign-in … not cold launch — handle denial gracefully").
+///
+/// Written by [FcmLifecycleCoordinator.onSignedIn] (the "ask at first
+/// sign-in" moment, NOT in `main()`'s cold-launch path) with whatever
+/// `requestPermission()` returned, and re-written by the
+/// `PushPermissionBanner`'s "Enable" re-request. The banner watches
+/// this and surfaces a "notifications are off" nudge only while the
+/// value is [PushPermissionStatus.denied]; on `granted` /
+/// `notDetermined` / `null` it collapses to nothing.
+final pushPermissionStatusProvider =
+    StateProvider<PushPermissionStatus?>((ref) => null);
+
 /// Mirror of `ChatScreen.routeName` kept here to avoid a cyclic
 /// import (chat_screen depends on this file's
 /// [foregroundedConversationIdProvider]; importing chat_screen

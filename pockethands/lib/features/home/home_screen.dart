@@ -30,6 +30,7 @@ import '../../core/auth/account.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/server/server_config.dart';
 import '../../core/widgets/gocode_wordmark.dart';
+import '../../services/push_permission_banner.dart';
 import '../onboarding/first_sign_in_banner.dart';
 import '../projects/project_list_screen.dart';
 import '../settings/settings_hub/settings_hub_screen.dart';
@@ -186,6 +187,11 @@ class HomeScreen extends ConsumerWidget {
       body: const Column(
         children: [
           FirstSignInBanner(),
+          // Phase 7: "notifications are off, tap to enable" nudge,
+          // shown only after a sign-in whose POST_NOTIFICATIONS prompt
+          // was denied. Collapses to nothing otherwise, so it sits
+          // unconditionally beneath the first-sign-in banner.
+          PushPermissionBanner(),
           Expanded(child: HomeBody()),
         ],
       ),
