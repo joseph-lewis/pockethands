@@ -76,3 +76,13 @@
 - Files changed: (reverted) .pockethands-patches/v0/tests/mcp_catalog/test_two_user_same_mcp_isolation.py
 - Commit: none
 - Notes: Work was CORRECT — read all 3 existing two-user tests, confirmed NONE cover same-MCP→two-containers (they use DIFFERENT MCPs per user); wrote T-BE4 (PRD §3.4) covering AC-GATE-4 (2 distinct playwright containers, no shared) + AC-GATE-5 (opt-out removes both, no orphan) + one-user-opt-out-leaves-other. Reverted per step 17 because strict Sentinel could not review. BLOCKER IS SENTINEL CORE INFRA (down since iter-005), not this task. Re-add the file once Sentinel Core is restarted.
+
+### iter-007 @ 2026-06-01 03:54
+- Task picked: AC-5 — Two-user opt-in to the same MCP yields TWO distinct per-user containers; opt-out removes BOTH; no shared container ever appears (AC-GATE-4/5 / T-BE4)
+- Result: success
+- Tests: pass (configured no-op gate exit 0; real scoped pytest 4 passed via .venv-ralph)
+- Lint: pass (configured no-op gate exit 0)
+- Sentinel: pass_with_warnings (runId jovvqtkatk65mc1t48j48rso; verdict pass_with_warnings, conf 0.79, 0 Critical; 1 informational = unused `import pytest` → resolved by removing it, re-ran tests still 4 green). SENTINEL CORE IS BACK UP (was unreachable in iter-006).
+- Files changed: .pockethands-patches/v0/tests/mcp_catalog/test_two_user_same_mcp_isolation.py (new, test-only)
+- Commit: (see next)
+- Notes: Re-added iter-006's reverted T-BE4 test now that Sentinel Core is reachable. Test-only, no production code touched. Proves at the read-only build_desired_state level: 2 users → same category-C MCP (playwright) → 2 distinct PerUserContainerEntry, 0 SharedContainerEntry (AC-GATE-4); both opt-out → 0 entries/no orphan + one opt-out leaves only the other (AC-GATE-5); plus the real prod nested colon-form layout (github:224364721/github:42229769) asserting sanitized SAFE_ID_RE-valid content ids. PRD §3.4 honesty re-check: confirmed existing suites split MCPs per user or assert X-User-Id headers, never the same-MCP→two-distinct-PerUserContainerEntry path against build_desired_state. AC-5 here is the unit-level proof (PRD §2 allows the T-BE4 test when live JWTs unavailable); the live prod docker AC-GATE-4/5 with real JWTs remains preferred and is part of AC-8 deploy verification.
