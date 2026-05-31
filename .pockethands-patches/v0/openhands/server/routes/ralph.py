@@ -284,6 +284,24 @@ class ProjectRequest(BaseModel):
     project_id: str
 
 
+class NotifyRequest(BaseModel):
+    """Body for ``POST /api/v1/ralph/notify`` (Phase 7).
+
+    ``event`` is one of the canonical ralph push kinds
+    (``ralph_question`` / ``ralph_halted`` / ``ralph_completed`` /
+    ``ralph_advanced``); ``project_id`` is the loop (== conversation id, §3.1);
+    ``detail`` is an optional free-text body override (halt reason / question
+    text). A ``user_id`` is NEVER accepted here — the acting identity is the JWT
+    ``sub`` ONLY (``extra='forbid'`` blocks any smuggled identity field).
+    """
+
+    model_config = {'extra': 'forbid'}
+
+    event: str
+    project_id: str
+    detail: Optional[str] = None
+
+
 # --------------------------------------------------------------------------
 # Small helpers
 # --------------------------------------------------------------------------
@@ -364,6 +382,67 @@ def _require_workspace(supervisor: RalphSupervisor, project_id: str) -> Path:
             404, f'no project workspace for project_id={project_id!r}'
         )
     return ws
+
+
+# --------------------------------------------------------------------------
+# Per-project ownership registry (Phase 7 — POST /notify AUTHZ; Sentinel
+# f_cf6d3c / f_dcbf9a)
+# --------------------------------------------------------------------------
+#
+# ``/api/v1/ralph/notify`` fires a user-blocking push (question / halt /
+# completion) for a loop. An authenticated caller must NOT be able to spoof a
+# push for a project they do not own (cross-user or arbitrary ``project_id``).
+# The owning ``user_id`` is the JWT ``sub`` of the loop's ``RALPH_OH_JWT`` — we
+# "register the loop to that user in the supervisor" by writing a tiny
+# Python-owned ``.ralph/owner.json`` marker at loop start (``_spawn_loop``).
+# ``/notify`` reads it back and 403s on any mismatch. The marker stores ONLY the
+# already-public ``github:<id>`` sub (the per-user path anchor used everywhere) —
+# never the JWT itself, which is never persisted/logged.
+
+
+def _owner_marker_path(supervisor: RalphSupervisor, project_id: str) -> Path:
+    return _workspace(supervisor, project_id) / '.ralph' / 'owner.json'
+
+
+def _register_project_owner(
+    supervisor: RalphSupervisor, project_id: str, user_id: str
+) -> None:
+    """Best-effort: stamp the loop's owning ``user_id`` into ``owner.json``.
+
+    Called after a successful ``start_loop`` so a later ``/notify`` can prove the
+    caller owns the project. Failure to write the marker must NEVER break loop
+    start — a missing marker simply means ``/notify`` will fail-closed (403) for
+    that project until it is re-registered, which is the safe default.
+    """
+    try:
+        marker = _owner_marker_path(supervisor, project_id)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(
+            json.dumps({'owner_user_id': user_id}, indent=2) + '\n',
+            encoding='utf-8',
+        )
+    except OSError as exc:  # pragma: no cover - disk failure is non-fatal here
+        logger.warning(
+            'ralph: could not write owner marker for project_id=%s: %s',
+            project_id,
+            exc,
+        )
+
+
+def _read_project_owner(
+    supervisor: RalphSupervisor, project_id: str
+) -> Optional[str]:
+    """Return the registered owning ``user_id`` for a project, or ``None``.
+
+    ``None`` (no marker / unreadable / malformed) means "ownership unproven" —
+    the caller MUST treat that as NOT owned (fail-closed) so a loop whose owner
+    was never registered cannot be notified by an arbitrary authenticated user.
+    """
+    data = _read_json(_owner_marker_path(supervisor, project_id))
+    if not isinstance(data, dict):
+        return None
+    owner = data.get('owner_user_id')
+    return owner if isinstance(owner, str) and owner else None
 
 
 def _read_queue(ralph_dir: Path) -> dict:
@@ -454,7 +533,7 @@ async def _spawn_loop(
             )
 
     try:
-        return await asyncio.to_thread(
+        status = await asyncio.to_thread(
             supervisor.start_loop,
             project_id,
             prd_markdown=prd,
@@ -467,6 +546,11 @@ async def _spawn_loop(
             runner_kind=effective_kind,
             oh_jwt=oh_jwt,
         )
+        # Register the loop to its owner so a later POST /ralph/notify can prove
+        # the caller owns this project (Phase 7 AUTHZ). Best-effort: a failed
+        # marker write must never fail an otherwise-successful start.
+        _register_project_owner(supervisor, project_id, user_id)
+        return status
     except ProjectNotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc
     except LoopConflictError as exc:
@@ -803,6 +887,98 @@ def _write_answer(
 
 
 # --------------------------------------------------------------------------
+# Push notify endpoint (Phase 7 — ralph loop events → unified PushDispatcher)
+# --------------------------------------------------------------------------
+
+
+def get_push_dispatcher() -> Optional['PushDispatcher']:  # noqa: F821 (lazy import)
+    """FastAPI dependency yielding the process-wide :class:`PushDispatcher`.
+
+    Returns the dispatcher configured by the Phase 6 ``app_server`` lifespan
+    (via ``openhands.server.push.routes.configure_push_router``). When push is
+    NOT wired (no service-account JSON / FCM disabled at boot) this returns
+    ``None`` rather than raising — ``/notify`` is best-effort and degrades to a
+    logged no-op instead of a 503, so a missing dispatcher never breaks a loop.
+    Tests override this dependency to inject a mock (or ``None``).
+    """
+    from openhands.server.push import routes as _push_routes
+
+    try:
+        return _push_routes.get_dispatcher()
+    except HTTPException:
+        return None
+
+
+@ralph_router.post('/notify')
+async def ralph_notify(
+    request: Request,
+    body: NotifyRequest,
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+    dispatcher: Optional['PushDispatcher'] = Depends(  # noqa: F821 (lazy import)
+        get_push_dispatcher
+    ),
+) -> dict:
+    """Fire one ralph loop-event push to the OWNING user's devices (Phase 7).
+
+    The ralph scripts call this (with ``RALPH_OH_JWT``) when a loop hits a
+    question / halt / completion / queue-advance. It routes the event through the
+    SAME unified :class:`PushDispatcher` + SAME per-user ``device_tokens`` set as
+    the chat-state pushes (Gate 7) via
+    :func:`openhands.server.push.ralph_events.send_ralph_event`.
+
+    AUTHZ (Sentinel f_cf6d3c / f_dcbf9a). The acting ``user_id`` is the JWT
+    ``sub`` ONLY (never the body). The caller MUST own ``project_id``: we read
+    the ``owner.json`` marker registered at loop start and 403 on any mismatch
+    (or if ownership was never registered) so an authenticated caller can NEVER
+    spoof a halt/completion/question push for an arbitrary or cross-user project.
+    """
+    from openhands.server.push.dispatcher import RALPH_KINDS
+    from openhands.server.push.ralph_events import send_ralph_event
+
+    user_id = await _require_permission(request, 'ralph:read')
+
+    if body.event not in RALPH_KINDS:
+        raise HTTPException(
+            400,
+            {
+                'reason': 'unknown_event_kind',
+                'detail': f'event must be one of {sorted(RALPH_KINDS)}; '
+                f'got {body.event!r}',
+            },
+        )
+
+    # Project must exist (404) AND be owned by the caller (403). Existence is
+    # checked first so a non-owner cannot probe which project ids exist.
+    _require_workspace(supervisor, body.project_id)
+    owner = _read_project_owner(supervisor, body.project_id)
+    if owner != user_id:
+        logger.warning(
+            'ralph notify: ownership check failed (event=%s project_id=%s '
+            'caller=%s owner=%s) — refusing to send a cross-user/unowned push',
+            body.event,
+            body.project_id,
+            user_id,
+            owner,
+        )
+        raise HTTPException(
+            403,
+            {
+                'reason': 'not_project_owner',
+                'detail': 'you do not own this ralph project',
+            },
+        )
+
+    result = await send_ralph_event(
+        dispatcher,
+        kind=body.event,
+        user_id=user_id,
+        project_id=body.project_id,
+        detail=body.detail,
+    )
+    return {'ok': True, **result.as_log_dict()}
+
+
+# --------------------------------------------------------------------------
 # Queue endpoints
 # --------------------------------------------------------------------------
 
@@ -1071,4 +1247,5 @@ __all__ = [
     'ralph_router',
     'configure_supervisor',
     'get_supervisor',
+    'get_push_dispatcher',
 ]
