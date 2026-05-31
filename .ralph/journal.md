@@ -324,3 +324,13 @@
 - Files changed: .ralph/tracker.md (Gate-3 box → [x]), .ralph/journal.md (this entry). No source files touched.
 - Commit: (this iter)
 - Notes: Gate-3 milestone. All 7 Phase-3 implementation subtasks (lines 29–35) already [x] across iters 028–032. Grounded on real paths per guardrails [14:30]/[17:30] — confirmed synthesize route (ralph.py:519) + GET /ralph/prd (ralph.py:636) + RalphSynthesisResult (ralph_api.dart:1762) + chat_screen _sendRalphMode/Drafting bubble all exist before claiming done; no hallucinated files. Every acceptance clause maps to a green test. Phase 3 complete; Phase 4 (Learned Oracle) is the next unchecked block.
+
+## iter-034 — 2026-05-31 18:10
+- Task picked: [Phase 4] Add overlay module `.pockethands-patches/v0/openhands/server/oracle/` with `__init__.py` + a 10-line `README.md` describing the per-user store layout.
+- Result: success
+- Tests: pass (no test cmd configured, exit 0)
+- Lint: pass (no lint cmd configured, exit 0)
+- Sentinel: pass — run h058pccab66588s63eo9fm1o, verdict=pass, REAL review (provider recovered from 429), 0 Critical; 1 low/note (README length) addressed by tightening to 13 lines.
+- Files changed: .pockethands-patches/v0/openhands/server/oracle/__init__.py, .pockethands-patches/v0/openhands/server/oracle/README.md
+- Commit: (this iter)
+- Notes: Pure scaffolding for Phase 4 — package docstring + store-layout README anchored on get_user_id() (JWT sub) per PRD §5.1. No code/routes. Additive only; existing tree untouched.
