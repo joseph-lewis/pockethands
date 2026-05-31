@@ -82,3 +82,9 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
   NEVER raise it for "I can't run an emulator/Marionette myself" — you CAN, so do it.
 - Skip-forward policy stands: if the first unchecked task is blocked ONLY on a real
   OAuth sign-in in an unattended run, skip past it and pick up the next runnable one.
+
+### [2026-06-01 03:50] Sentinel Core unreachable in strict mode = guardrail FAIL (do NOT pass)
+- **Trigger:** iter-006 AC-5 — ran the Sentinel gate after adding a test-only file.
+- **Failure:** first run returned `ANALYZER_NO_REPO_ACCESS` (Sentinel Core saw repo path `/app`, not the real repo — its container lost the bind-mount); retry returned `CORE_UNREACHABLE` (30s timeout).
+- **Root cause:** Sentinel Core deployment regressed AFTER iter-005 (which passed, runId afrpeoz95dfboouazwtxb3iy). Not a code problem — Sentinel Core's docker/bind-mount or the service itself is down.
+- **Rule going forward:** `sentinel.skip_if_unreachable=false` (strict) → an unreachable/refusing Sentinel is a guardrail FAIL; never check the box. Joseph must restart/fix Sentinel Core (mount repo into its container, see ANALYZER_NO_REPO_ACCESS hint) before the loop can pass any task. The work itself (the AC-5 test file) was correct — re-add it once Sentinel is reachable.

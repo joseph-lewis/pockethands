@@ -66,3 +66,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/mcp_catalog/per_user_desired_state.py, .pockethands-patches/v0/tests/mcp_catalog/test_per_user_desired_state.py
 - Commit: aac0b00
 - Notes: widened except (yaml.YAMLError, OSError) -> (+UnicodeDecodeError, ValueError); UnicodeDecodeError is a ValueError subclass, both listed for clarity. Verified issubclass + yaml.safe_load-on-bad-bytes raises UnicodeDecodeError. Mirrors existing warn+continue per-file skip; no behavior change for valid YAML.
+
+### iter-006 @ 2026-06-01 03:50
+- Task picked: AC-5 — Two-user opt-in to the same MCP yields TWO distinct per-user containers; opt-out removes BOTH; no shared container ever appears
+- Result: failed
+- Tests: skipped (configured test cmd is no-op echo+true; overlay pytest needs pydantic = deploy-venv-only, validated new test via py_compile = OK)
+- Lint: skipped (configured lint cmd is no-op echo+true)
+- Sentinel: unreachable (runId cyi2umw7g931hv6p57zaonn7 → ANALYZER_NO_REPO_ACCESS "Repo path: /app"; retry newf4u0kye1zn1ghcodgubor → CORE_UNREACHABLE 30s timeout). skip_if_unreachable=false (strict) → guardrail FAIL.
+- Files changed: (reverted) .pockethands-patches/v0/tests/mcp_catalog/test_two_user_same_mcp_isolation.py
+- Commit: none
+- Notes: Work was CORRECT — read all 3 existing two-user tests, confirmed NONE cover same-MCP→two-containers (they use DIFFERENT MCPs per user); wrote T-BE4 (PRD §3.4) covering AC-GATE-4 (2 distinct playwright containers, no shared) + AC-GATE-5 (opt-out removes both, no orphan) + one-user-opt-out-leaves-other. Reverted per step 17 because strict Sentinel could not review. BLOCKER IS SENTINEL CORE INFRA (down since iter-005), not this task. Re-add the file once Sentinel Core is restarted.
