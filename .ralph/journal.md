@@ -449,3 +449,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/settings/schema.py, pockethands/lib/features/settings/system_prompt/settings_service.dart
 - Commit: (this iter)
 - Notes: Two pydantic fields (float 0.85 + bool True, extra="allow" preserves siblings) + clamp validator; two Dart fields with forgiving parsers (_parseConfidenceThreshold clamp+default 0.85, _parseLearningEnabled mirrors _parseMemoryEnabled default true). Writes reuse existing generic updateField; no new write method. UI surfacing + tests are downstream tracker lines, untouched.
+
+## iter-047 — 2026-05-31
+- Task picked: [Phase 4] Tests: isolation test FIRST; feature-extraction unit tests; calibration math test; cold-start test; recall test.
+- Result: success
+- Tests: pass (pytest tests/oracle/ = 53 passed in 0.05s; isolation collects FIRST via test_00_ prefix)
+- Lint: pass (configured no-op exit 0; py_compile of 6 files exit 0)
+- Sentinel: findings (run v59ct1vk1j8czx1wm8gu8w3i, verdict pass_with_warnings, overallConfidence 0.784, 0 Critical) — 2 LOW findings flagged my false "test_isolation.py sorts first alphabetically" claim (test_calibration/cold_start/features sort before it). Fixed by renaming test_isolation.py → test_00_isolation.py so it genuinely collects first; docstring corrected.
+- Files changed: tests/oracle/conftest.py, test_00_isolation.py, test_features.py, test_calibration.py, test_cold_start.py, test_recall.py (all new; v0 overlay)
+- Commit: (see next)
+- Notes: Tests-only iter, no production code touched. users_dir fixture redirects OPENHANDS_USERS_DIR→tmp_path for real on-disk isolation. Sentinel Core answer-submit timed out once (CORE_UNREACHABLE) but the run had already completed; re-polled to get the terminal verdict.
