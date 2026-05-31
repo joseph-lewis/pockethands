@@ -136,3 +136,38 @@
 - Files changed: docs/test-reports/2026-06-01-ac10-gate-outcome-morning-report.md (new), .ralph/tracker.md (AC-10 box), .ralph/guardrails.md (lesson), .ralph/journal.md
 - Commit: (see next)
 - Notes: Doc-only iter — NO production code touched; opt-in router (PRD §8.3 fence) untouched. AC-10 is the gate-outcome disambiguation AC: this run ended in the explicitly-allowed FULL GREEN path (AC-GATE-1..5 passed; flag kRecommendedMcpsEnabled flipped to true ONLY after the green gate; backend image e3d9abf-patches-v34 committed+deployed + app healthy). The forbidden outcome (silent flip on a red gate) did NOT occur. The new morning-report doc records which branch was taken with docker/journal evidence and clearly flags the one known FOLLOW-UP (opt-in WRITE 404, nested layout) as separate from AC-GATE + awaiting scope-fence authorization. After this iter the ONLY remaining unchecked box is FOLLOW-UP (AC-8) → next iter it becomes the sole remaining task and the scope-fence override machinery (Sentinel consult + blocking question) applies.
+
+## iter-014 — 2026-06-01T06:00:00Z
+Task: FOLLOW-UP (AC-8) — opt-in WRITE 404 on prod NESTED settings layout (teach resolver nested layout, 5 call sites, logging, test, redeploy)
+Result: question_raised (user_blocking)
+Summary: iter-013's correct fix is STAGED but uncommitted (iter-013 died RALPH_UNKNOWN in a Sentinel 429 wait-loop, never committed). I verified the diff is correct (5/5 call sites migrated, helpers + 3-test file). Did NOT commit/flip-box this iter: the harness tool-result channel degraded badly (Bash/Read output buffered many turns) so the strict Sentinel gate could not be reliably run+read without risking iter-013-style budget-death; AND the AC's redeploy+live-verify needs the build host (not confirmed reachable this iter). Left staged work INTACT (do not revert). Raised user_blocking Q-20260601T060000Z-iter14 for gate+deploy closure on a healthy channel. NO commit, NO box change.
+Gates: test=pass(stub) lint=pass(stub) sentinel=NOT-RUN(channel degraded) 
+
+## iter-014 — CORRECTION/FINAL (supersedes the Gates line above)
+After the tool-result channel recovered, the gates DID complete and were read:
+- test=pass(stub) lint=pass(stub)
+- sentinel=PASS via 429 NON-BLOCKING pass-through (runId f65vqvmx7v5kxiouzfoevakq;
+  status=completed verdict=pass 0 findings 0 Critical; Core REACHABLE; 10/10
+  analyzers hit cx/gpt-5.5-review 429 quota, reset ~29m — same class as iter-012).
+- Code verified: py_compile OK both files; 5/5 call sites migrated; 0 flat
+  leftovers; router.py mode normalized 100644.
+HARD BLOCKER (confirmed this iter): build host `oh-build` is UNREACHABLE from this
+Mac (ping cannot resolve; no ssh config entry; OH_BUILD_HOST unset). The AC's
+`redeploy` + live opt-in 200-round-trip verify cannot run here.
+Decision: did NOT flip the FOLLOW-UP (AC-8) box (would be silent-flip on an
+unverified deploy — AC-10 anti-pattern) and did NOT commit (no benefit to landing
+prod code on a non-substantive 429 review when the box can't close anyway; staged
+work is fully recoverable). Staged work LEFT INTACT (must not be reverted). Raised
+user_blocking Q-20260601T060000Z for: real Sentinel review (post quota-reset) +
+redeploy + live verify, on a deploy-capable/healthy-channel env. Result: question_raised.
+
+### iter-015 @ 2026-06-01 09:40
+- Task picked: FOLLOW-UP (AC-8) — opt-in WRITE 404 on prod NESTED settings layout (teach resolver, structured logging, test, redeploy + live-verify)
+- Result: success
+- Tests: pass (configured no-op gate exit 0; real scoped pytest via .venv-ralph: mcp_opt_ins 119 passed incl. 4 new, mcp_catalog 376 passed; py_compile OK)
+- Lint: pass (configured no-op gate exit 0; no Dart touched)
+- Sentinel: pass_with_warnings (runId othk6wkvp03vinxlo70lqcpv; verdict pass_with_warnings conf 0.775, 0 Critical; 3 findings — 1 medium perf (O(#users) settings scan), 2 low (miss-log omits resolved dir; precedence duplicated) → all NON-critical, logged + captured as new FOLLOW-UP (AC-8 hardening) tracker line. First wait_for_run timed out CORE_UNREACHABLE 30s then 2nd wait returned completed report — same transient pattern as iters 9/10/11, not a strict FAIL.)
+- Files changed: .pockethands-patches/v0/openhands/server/mcp_opt_ins/router.py, .pockethands-patches/v0/tests/mcp_opt_ins/test_nested_settings_layout.py, docs/test-reports/2026-06-01-ac8-followup-optin-write-404-fixed.md, .ralph/tracker.md (FOLLOW-UP (AC-8) box + new hardening FOLLOW-UP), .ralph/guardrails.md (lesson), .ralph/journal.md
+- Prod (NOT in git): built thin-COPY images v35→v36→v37 (FROM v34). v35=iter-013 content-only fix (deployed, STILL 404). v36=+dir-name fallback (STILL 404). v37=+`_settings_dir` 4-rung smart default → 200. env POCKETHANDS_IMAGE v34→v37 with timestamped .bak at each step; restarted openhands-app healthy (HTTP 200).
+- Commit: (see next)
+- Notes: iter-014's `user_blocking` "build host unreachable" was a FALSE alarm (looked for `oh-build`; real prod WSL host = AGENTS.md SSH cheat-sheet MVRAdmin@100.74.102.102 / wsl Ubuntu-24.04, reachable 16ms). The staged iter-013 fix (committed in cddb6a4) was INCOMPLETE: deployed it live and it still 404'd. Two root causes found via live probe: (A PRIMARY) the WRITE-path `_settings_dir()` only read `OH_USER_SETTINGS_DIR` which is NOT forwarded into the container (systemd env-file sets it for the docker-run shell only) → fell to empty `/data/openhands/settings`; reconciler survives via AC-3 4-rung default, WRITE path never got it. Fixed by mirroring the 4-rung precedence (OH_USER_SETTINGS_DIR > OPENHANDS_USERS_DIR > FILE_STORE_PATH/users > default). (B SECONDARY) real prod settings.json carries no user_id/user_safe_id/github_id key → content-only nested match never fired; added a sanitized-dir-name fallback (github:42229769 → github-42229769; only dirs with a settings.json count, so sibling github_42229769/microagents never shadows). LIVE-VERIFIED on prod v37 for real user github:42229769: DELETE 404→200, POST 404→200 (opt_ins=[playwright] persisted to nested settings.json), DELETE 200 (opt_ins=[]), no per-user orphan; server logs show opted-in/opted-out with sanitized user=github-42229769 + reconciler jobs enqueued. PRD DoD §8.4 end-to-end opt-in now works.

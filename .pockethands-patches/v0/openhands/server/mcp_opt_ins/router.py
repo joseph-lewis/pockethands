@@ -174,6 +174,15 @@ PROVISIONING_STATUS = 'provisioning'
 
 # Default on-disk locations (env-overridable for tests + deploy tuning).
 SETTINGS_DIR_ENV = 'OH_USER_SETTINGS_DIR'
+# Smart-default fallbacks so the WRITE path is correct-by-default even when
+# OH_USER_SETTINGS_DIR is not forwarded into the container (prod reality: the
+# systemd env file sets it for the `docker run` shell but does NOT pass it via
+# `-e`, so it is absent from the container env). Mirrors the reconciler's
+# `background_reconciler._resolve_settings_dir` precedence (PRD §3.2(b), AC-3) so
+# the WRITE path and the reconciler READ path resolve the SAME dir. Prod exports
+# OPENHANDS_USERS_DIR=/.openhands/users and FILE_STORE_PATH=/.openhands.
+USERS_DIR_ENV = 'OPENHANDS_USERS_DIR'
+FILE_STORE_PATH_ENV = 'FILE_STORE_PATH'
 DEFAULT_SETTINGS_DIR = Path('/data/openhands/settings')
 LOCKS_DIR_ENV = 'OH_USER_LOCKS_DIR'
 DEFAULT_LOCKS_DIR = Path('/data/openhands/.locks')
@@ -206,7 +215,28 @@ opt_ins_router = APIRouter(
 
 
 def _settings_dir() -> Path:
-    return Path(os.environ.get(SETTINGS_DIR_ENV, str(DEFAULT_SETTINGS_DIR)))
+    """Per-user settings dir, resolved by precedence (first non-empty wins).
+
+    Mirrors `background_reconciler._resolve_settings_dir` (PRD §3.2(b), AC-3) so
+    the opt-in WRITE/DELETE path resolves the SAME dir the reconciler READ path
+    scans — otherwise the endpoints 404 on prod, where OH_USER_SETTINGS_DIR is
+    NOT present in the container env:
+      1. ``OH_USER_SETTINGS_DIR`` — explicit override (tests / deploy tuning).
+      2. ``OPENHANDS_USERS_DIR`` — the deployment's per-user dir (prod sets this
+         to ``/.openhands/users``), making the WRITE path correct-by-default.
+      3. ``FILE_STORE_PATH`` + ``/users`` — derived from the file-store root.
+      4. ``DEFAULT_SETTINGS_DIR`` (``/data/openhands/settings``) — final fallback.
+    """
+    explicit = os.environ.get(SETTINGS_DIR_ENV)
+    if explicit:
+        return Path(explicit)
+    users_dir = os.environ.get(USERS_DIR_ENV)
+    if users_dir:
+        return Path(users_dir)
+    file_store = os.environ.get(FILE_STORE_PATH_ENV)
+    if file_store:
+        return Path(file_store) / 'users'
+    return DEFAULT_SETTINGS_DIR
 
 
 def _locks_dir() -> Path:
@@ -255,20 +285,34 @@ def _resolve_user_settings_path(
     its conventions so the WRITE/DELETE endpoints stop 404-ing on prod.
 
     Resolution order (return the path that already exists):
-      1. NESTED: a `<dir>/<child>/settings.json` whose content-derived safe id
-         matches `user_safe_id` (backward-compatible, prod layout).
-      2. FLAT: `<dir>/<user_safe_id>.json` (legacy / test layout).
-      3. Neither exists: fall back to the FLAT path — preserving the call
+      1. NESTED by CONTENT: a `<dir>/<child>/settings.json` whose content-derived
+         safe id (`user_id`/`user_safe_id`/`github_id`) matches `user_safe_id`.
+      2. NESTED by DIR NAME: a `<dir>/<child>/settings.json` whose child dir name,
+         sanitised the same way the endpoints sanitise the caller identity,
+         matches `user_safe_id`. This is the REAL prod case (PRD §1.5): the dir
+         is named with the raw colon-form identity (`github:42229769`) and the
+         file itself carries NO id key, so content matching alone never fires —
+         mirrors the reconciler's `_detect_user_safe_id(..., fallback=dir name)`.
+      3. FLAT: `<dir>/<user_safe_id>.json` (legacy / test layout).
+      4. Neither exists: fall back to the FLAT path — preserving the call
          sites' historical behavior (they always used the flat path), so a
          truly-missing file still surfaces as the same 404 via `_read_settings`
          and no new file-creation semantics are introduced.
+
+    Content match (1) wins over dir-name match (2); among dir-name matches the
+    first in sorted order is used. Only child dirs that actually contain a
+    `settings.json` are considered, so sibling per-user dirs that hold other
+    state (e.g. `<id>/microagents/`) never collide.
 
     A single structured log line is emitted ONLY on a resolution MISS (no
     secrets, no file contents): user_safe_id, op, the mcp name if available,
     and the resolution_mode that was chosen.
     """
-    # 1. Nested layout — match on content-derived safe id (prod).
+    # 1./2. Nested layout (prod) — match on content-derived safe id first, then
+    #       fall back to the sanitised dir name (the real prod shape: colon-form
+    #       dir name, no id key in the file).
     if settings_dir.exists():
+        dir_name_match: Path | None = None
         for child in sorted(settings_dir.glob('*')):
             if not child.is_dir():
                 continue
@@ -278,18 +322,23 @@ def _resolve_user_settings_path(
             try:
                 data = json.loads(nested.read_text())
             except (OSError, json.JSONDecodeError):
-                continue
-            if not isinstance(data, dict):
-                continue
-            if _content_safe_id(data) == user_safe_id:
-                return nested
+                data = None
+            if isinstance(data, dict) and _content_safe_id(data) == user_safe_id:
+                return nested  # (1) explicit id in content — strongest signal
+            if (
+                dir_name_match is None
+                and _sanitize_user_safe_id(child.name) == user_safe_id
+            ):
+                dir_name_match = nested  # (2) prod: raw colon-form dir name
+        if dir_name_match is not None:
+            return dir_name_match
 
-    # 2. Flat layout — legacy / test fixtures.
+    # 3. Flat layout — legacy / test fixtures.
     flat = settings_dir / f'{user_safe_id}.json'
     if flat.exists():
         return flat
 
-    # 3. Miss — preserve the historical flat-path behavior; log it once.
+    # 4. Miss — preserve the historical flat-path behavior; log it once.
     logger.warning(
         'mcp_opt_ins: settings resolution miss user_safe_id=%s mcp=%s op=%s '
         'resolution_mode=none',

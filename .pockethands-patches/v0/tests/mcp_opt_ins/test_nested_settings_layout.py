@@ -63,20 +63,25 @@ def _make_app() -> FastAPI:
     return app
 
 
-def _settings_payload(opt_ins=None) -> dict:
-    """A minimal valid settings doc carrying the colon-form `user_id` content.
+def _settings_payload(opt_ins=None, *, include_user_id: bool = True) -> dict:
+    """A minimal valid settings doc.
 
-    The `user_id` field is what `_content_safe_id` sanitises to match the
-    caller's safe id — exactly the shape the prod nested files have.
+    When `include_user_id` is True the doc carries a colon-form `user_id`, which
+    `_content_safe_id` sanitises to match the caller's safe id. The REAL prod
+    files carry NO such key (their identity is only in the dir NAME), so
+    `include_user_id=False` reproduces that shape and exercises the dir-name
+    resolution fallback.
     """
-    return {
-        'user_id': USER_RAW,
+    doc: dict = {
         'agent_settings': {
             'model': 'claude-opus-4-7',
             'mcp_config': {'servers': {}},
             'mcp_opt_ins': opt_ins if opt_ins is not None else [],
         },
     }
+    if include_user_id:
+        doc['user_id'] = USER_RAW
+    return doc
 
 
 @pytest.fixture
@@ -104,6 +109,16 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         p.write_text(json.dumps(payload))
         return p
 
+    def seed_sibling_microagents() -> None:
+        """A sibling per-user dir that holds NON-settings state (prod reality).
+
+        On prod, alongside `github:42229769/settings.json` there is a
+        `github_42229769/microagents/` dir whose name ALSO sanitises to the same
+        safe id — but it has no `settings.json`, so the resolver must skip it and
+        never let it shadow the real settings file.
+        """
+        (settings_dir / 'github_42229769' / 'microagents').mkdir(parents=True)
+
     def seed_flat(payload: dict) -> Path:
         p = settings_dir / f'{USER_SAFE}.json'
         p.write_text(json.dumps(payload))
@@ -113,6 +128,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         settings_dir=settings_dir,
         seed_nested=seed_nested,
         seed_flat=seed_flat,
+        seed_sibling_microagents=seed_sibling_microagents,
     )
 
 
@@ -165,6 +181,46 @@ def test_opt_out_delete_nested_layout_persists_not_404(
     assert 'context7' not in _opt_in_names(nested)
 
 
+# ─── Nested layout, NO content id key (the actual prod shape) ────────────────
+
+
+def test_opt_in_write_nested_no_content_id_resolves_by_dir_name(
+    env: SimpleNamespace, client: TestClient
+) -> None:
+    """POST resolves the nested file by SANITISED DIR NAME when the file has no
+    id key — the real prod shape (`github:42229769/settings.json` carries no
+    `user_id`). Regression for the iter-013/014 fix that matched on content only
+    and still 404'd on prod.
+    """
+    env.seed_sibling_microagents()  # `github_42229769/microagents/` — must be skipped
+    nested = env.seed_nested(_settings_payload(include_user_id=False))
+
+    resp = client.post('/api/users/me/mcp_opt_ins/context7')
+
+    assert resp.status_code == 200, resp.text
+    assert 'context7' in resp.json()['opt_ins']
+    assert 'context7' in _opt_in_names(nested)
+    assert not (env.settings_dir / f'{USER_SAFE}.json').exists()
+
+
+def test_opt_out_delete_nested_no_content_id_resolves_by_dir_name(
+    env: SimpleNamespace, client: TestClient
+) -> None:
+    """DELETE likewise resolves by dir name when the file carries no id key."""
+    env.seed_sibling_microagents()
+    nested = env.seed_nested(
+        _settings_payload(
+            opt_ins=[{'name': 'context7', 'status': 'active'}],
+            include_user_id=False,
+        )
+    )
+
+    resp = client.delete('/api/users/me/mcp_opt_ins/context7')
+
+    assert resp.status_code == 200, resp.text
+    assert 'context7' not in _opt_in_names(nested)
+
+
 # ─── Flat layout (legacy / tests) — backward compatibility ───────────────────
 
 
@@ -178,3 +234,68 @@ def test_opt_in_write_flat_layout_still_works(
 
     assert resp.status_code == 200, resp.text
     assert 'context7' in _opt_in_names(flat)
+
+
+# ─── _settings_dir() precedence (the prod root cause) ────────────────────────
+
+
+def test_settings_dir_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_settings_dir()` mirrors the reconciler's 4-rung precedence.
+
+    Prod reality: OH_USER_SETTINGS_DIR is NOT forwarded into the container, but
+    OPENHANDS_USERS_DIR=/.openhands/users IS — the WRITE path must resolve via
+    rung 2, exactly like the reconciler READ path, or every opt-in 404s.
+    """
+    for var in ('OH_USER_SETTINGS_DIR', 'OPENHANDS_USERS_DIR', 'FILE_STORE_PATH'):
+        monkeypatch.delenv(var, raising=False)
+
+    # rung 4: nothing set → default.
+    assert router_module._settings_dir() == router_module.DEFAULT_SETTINGS_DIR
+
+    # rung 3: FILE_STORE_PATH/users.
+    monkeypatch.setenv('FILE_STORE_PATH', '/.openhands')
+    assert router_module._settings_dir() == Path('/.openhands/users')
+
+    # rung 2: OPENHANDS_USERS_DIR wins over FILE_STORE_PATH (the prod case).
+    monkeypatch.setenv('OPENHANDS_USERS_DIR', '/.openhands/users')
+    assert router_module._settings_dir() == Path('/.openhands/users')
+
+    # rung 1: explicit OH_USER_SETTINGS_DIR wins over everything.
+    monkeypatch.setenv('OH_USER_SETTINGS_DIR', '/custom/dir')
+    assert router_module._settings_dir() == Path('/custom/dir')
+
+    # empty-string env is treated as unset (falls through to the next rung).
+    monkeypatch.setenv('OH_USER_SETTINGS_DIR', '')
+    assert router_module._settings_dir() == Path('/.openhands/users')
+
+
+def test_opt_in_resolves_via_users_dir_env_prod_shape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End-to-end prod reproduction: OH_USER_SETTINGS_DIR UNSET, OPENHANDS_USERS_DIR
+    points at the per-user root, a nested colon-form dir with NO id key — POST must
+    still resolve (rung 2 + dir-name fallback) and persist, not 404.
+    """
+    settings_dir = tmp_path / 'users'
+    locks_dir = tmp_path / 'locks'
+    catalog_dir = tmp_path / 'catalog'
+    settings_dir.mkdir()
+    catalog_dir.mkdir()
+    monkeypatch.delenv('OH_USER_SETTINGS_DIR', raising=False)
+    monkeypatch.setenv('OPENHANDS_USERS_DIR', str(settings_dir))
+    monkeypatch.setenv('OH_USER_LOCKS_DIR', str(locks_dir))
+    monkeypatch.setenv('OH_MCP_CATALOG_REPO_PATH', str(catalog_dir))
+    monkeypatch.setenv('OH_RECONCILER_QUEUE_PATH', str(tmp_path / 'queue.json'))
+    (catalog_dir / 'context7.yml').write_text(_CONTEXT7_YML)
+
+    nested_dir = settings_dir / USER_RAW
+    nested_dir.mkdir()
+    (nested_dir / 'settings.json').write_text(
+        json.dumps(_settings_payload(include_user_id=False))
+    )
+
+    _patch_user_auth(monkeypatch, USER_RAW)
+    resp = TestClient(_make_app()).post('/api/users/me/mcp_opt_ins/context7')
+
+    assert resp.status_code == 200, resp.text
+    assert 'context7' in _opt_in_names(nested_dir / 'settings.json')
