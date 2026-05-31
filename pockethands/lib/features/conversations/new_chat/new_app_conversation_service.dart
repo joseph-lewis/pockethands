@@ -64,8 +64,25 @@ class StartConversationUnauthorized extends StartConversationResult {
 }
 
 class StartConversationError extends StartConversationResult {
-  const StartConversationError(this.message);
+  const StartConversationError(
+    this.message, {
+    this.statusCode,
+    this.retryable = false,
+  });
+
   final String message;
+
+  /// HTTP status code when the failure was an HTTP response (null for
+  /// pre-flight / transport errors). Lets the caller distinguish a
+  /// deterministic 4xx (e.g. 422 — retrying won't help) from a transient
+  /// 5xx (worth retrying while the sandbox host warms up).
+  final int? statusCode;
+
+  /// True when re-issuing the same request has a reasonable chance of
+  /// succeeding — transient transport errors (timeouts, connection
+  /// resets) and 5xx server errors. Deterministic failures (4xx,
+  /// validation 422) are NOT retryable.
+  final bool retryable;
 }
 
 /// Body of the `POST /app-conversations/stream-start` request
@@ -112,7 +129,22 @@ class StartConversationRequest {
     final b = selectedBranch?.trim();
     if (b != null && b.isNotEmpty) out['selected_branch'] = b;
     final m = initialMessage?.trim();
-    if (m != null && m.isNotEmpty) out['initial_message'] = m;
+    if (m != null && m.isNotEmpty) {
+      // The server's `AppConversationStartRequest.initial_message` is a
+      // `SendMessageRequest` object — NOT a bare string. Sending a plain
+      // string gets rejected by Pydantic with HTTP 422. Shape it as the
+      // SDK expects: a user-role message whose content is a single text
+      // block, with `run: true` so the agent starts processing it as
+      // soon as the sandbox is ready.
+      //   { role, content: [ { type: "text", text } ], run }
+      out['initial_message'] = <String, Object>{
+        'role': 'user',
+        'content': <Object>[
+          <String, Object>{'type': 'text', 'text': m},
+        ],
+        'run': true,
+      };
+    }
     final llm = llmModel?.trim();
     if (llm != null && llm.isNotEmpty) out['llm_model'] = llm;
     final sys = systemMessageSuffix?.trim();
@@ -172,7 +204,16 @@ class NewAppConversationService {
       }
       if (code < 200 || code >= 300) {
         cancelToken.cancel();
-        return StartConversationError('Server replied with HTTP $code.');
+        // 5xx (and 408/429) are transient — the sandbox host may still be
+        // warming up or briefly overloaded — so the caller can retry. A
+        // 4xx like 422 is a deterministic rejection of THIS request body;
+        // retrying it verbatim will just fail again.
+        final retryable = code >= 500 || code == 408 || code == 429;
+        return StartConversationError(
+          'Server replied with HTTP $code.',
+          statusCode: code,
+          retryable: retryable,
+        );
       }
       final body = response.data;
       if (body == null) {
@@ -235,12 +276,36 @@ class NewAppConversationService {
     } on DioException catch (e) {
       if (!cancelToken.isCancelled) cancelToken.cancel();
       if (CancelToken.isCancel(e)) {
+        // A user-initiated cancel is not a retryable failure.
         return const StartConversationError('Start cancelled.');
       }
-      return StartConversationError(_humanize(e));
+      return StartConversationError(_humanize(e), retryable: _isRetryable(e));
     } catch (e) {
       if (!cancelToken.isCancelled) cancelToken.cancel();
-      return StartConversationError(e.toString());
+      // Unknown pre-flight errors are treated as transient — a retry is
+      // cheap and the most common cause is a flaky connection.
+      return StartConversationError(e.toString(), retryable: true);
+    }
+  }
+
+  /// Transport-level errors that are worth retrying: timeouts and
+  /// connection drops (Tailscale hiccup, sandbox host still booting, a
+  /// proxy that closed the connection mid-stream). A bad TLS cert or a
+  /// deterministic bad response is NOT retryable.
+  static bool _isRetryable(DioException e) {
+    switch (e.type) {
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.sendTimeout:
+      case DioExceptionType.receiveTimeout:
+      case DioExceptionType.connectionError:
+      case DioExceptionType.unknown:
+        return true;
+      case DioExceptionType.badCertificate:
+      case DioExceptionType.cancel:
+        return false;
+      case DioExceptionType.badResponse:
+        final code = e.response?.statusCode ?? 0;
+        return code >= 500 || code == 408 || code == 429;
     }
   }
 

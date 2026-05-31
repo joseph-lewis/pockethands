@@ -93,8 +93,14 @@ class _ProviderCredentialsScreenState
       kAnthropicConsoleOauthEnabled &&
       !_manualMode;
 
+  /// The API key is OPTIONAL: many endpoints (local Ollama, LM Studio, a
+  /// reverse-proxy that injects auth, or any keyless gateway) accept no key
+  /// at all. We therefore do NOT gate "Connect" on a non-empty key — if a
+  /// key IS required, discovery returns 401/403 and the snackbar tells the
+  /// user; if discovery isn't supported, the manual-model fallback kicks in.
+  /// The only hard requirement is a syntactically valid Base URL for the
+  /// providers that need one (Anthropic/Google use a fixed host).
   bool get _canConnect {
-    if (_apiKeyCtrl.text.trim().isEmpty) return false;
     if (!_needsBaseUrl) return true;
     final u = Uri.tryParse(_baseUrlCtrl.text.trim());
     return u != null &&
@@ -296,10 +302,12 @@ class _ProviderCredentialsScreenState
               enabled: !_manualMode && !_busy,
               obscureText: _obscureKey,
               decoration: InputDecoration(
-                labelText: 'API Key',
+                labelText: 'API Key (optional)',
                 helperText: _template.keyHelpUrl.isEmpty
-                    ? 'Stored server-side, never echoed back.'
-                    : 'Find your key at ${_template.keyHelpUrl}',
+                    ? 'Optional — leave blank for keyless endpoints. '
+                        'Stored server-side, never echoed back.'
+                    : 'Optional for keyless endpoints. '
+                        'Find your key at ${_template.keyHelpUrl}',
                 border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
                   key: const ValueKey('provider-credentials-key-visibility'),

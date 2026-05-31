@@ -144,6 +144,65 @@ class _StreamingAdapter implements HttpClientAdapter {
   }
 }
 
+/// An adapter that fails the first [failuresBeforeSuccess] stream-start
+/// requests with [failureStatus], then serves a successful NDJSON stream
+/// built from [successChunks]. Used to exercise the controller's
+/// transparent retry path.
+class _FlakyAdapter extends _StreamingAdapter {
+  _FlakyAdapter({
+    required this.failuresBeforeSuccess,
+    required this.failureStatus,
+    required List<Object> successChunks,
+  })  : _successChunks = successChunks,
+        super();
+
+  final int failuresBeforeSuccess;
+  final int failureStatus;
+  final List<Object> _successChunks;
+  int _streamStartCount = 0;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final isStreamStart =
+        options.path.endsWith('/api/v1/app-conversations/stream-start');
+    if (!isStreamStart) {
+      requests.add(options);
+      final bytes = utf8.encode(jsonEncode(jsonFallback));
+      return ResponseBody.fromBytes(bytes, 200, headers: {
+        Headers.contentTypeHeader: ['application/json'],
+      });
+    }
+    requests.add(options);
+    _streamStartCount++;
+    if (_streamStartCount <= failuresBeforeSuccess) {
+      // Empty body + failure status — the service maps this to a
+      // retryable StartConversationError.
+      return ResponseBody.fromBytes(const <int>[], failureStatus, headers: {
+        Headers.contentTypeHeader: ['application/json'],
+      });
+    }
+    // Success: stream the chunks then close.
+    final controller = StreamController<Uint8List>();
+    Future<void> writeChunks() async {
+      for (final c in _successChunks) {
+        final line = c is String ? c : jsonEncode(c);
+        controller.add(Uint8List.fromList(utf8.encode('$line\n')));
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+      await controller.close();
+    }
+
+    unawaited(writeChunks());
+    return ResponseBody(controller.stream, 200, headers: {
+      Headers.contentTypeHeader: ['application/x-ndjson'],
+    });
+  }
+}
+
 class _StubApiClient extends ApiClient {
   _StubApiClient();
   @override
@@ -179,6 +238,8 @@ ProviderScope _harness({
   required _StreamingAdapter adapter,
   required String fullName,
   String gitProvider = 'github',
+  int maxAttempts = 1,
+  List<Duration> backoff = const <Duration>[],
 }) {
   final initial = StringBuffer('/projects/repo/new-chat?repo=')
     ..write(Uri.encodeQueryComponent(fullName))
@@ -196,6 +257,12 @@ ProviderScope _harness({
       // cadence here.
       chatEventsPollIntervalProvider
           .overrideWithValue(const Duration(days: 1)),
+      // Make the new-chat retry sequence deterministic + fast in tests:
+      // by default a single attempt with no backoff, so a persistent
+      // failure reaches the error view immediately. Tests exercising the
+      // retry path raise maxAttempts.
+      newChatMaxAttemptsProvider.overrideWithValue(maxAttempts),
+      newChatBackoffProvider.overrideWithValue(backoff),
       goRouterProvider.overrideWith((ref) {
         return GoRouter(
           initialLocation: initial.toString(),
@@ -316,8 +383,18 @@ void main() {
       final body = req.data as Map<String, Object?>;
       expect(body['selected_repository'], 'octocat/Hello-World');
       expect(body['selected_branch'], 'main');
-      expect(body['initial_message'], 'Refactor auth');
       expect(body['git_provider'], 'github');
+      // initial_message must be a structured SendMessageRequest object,
+      // NOT a bare string (a string gets a 422 from the server's Pydantic
+      // model). Shape: { role, content: [ {type:text, text} ], run }.
+      final im = body['initial_message'] as Map<String, Object?>;
+      expect(im['role'], 'user');
+      expect(im['run'], true);
+      final content = im['content'] as List<Object?>;
+      expect(content, hasLength(1));
+      final block = content.single as Map<String, Object?>;
+      expect(block['type'], 'text');
+      expect(block['text'], 'Refactor auth');
     });
 
     test('omits empty optional fields from the body', () async {
@@ -478,7 +555,11 @@ void main() {
       expect(postReqs.length, 1);
       final body = postReqs.single.data as Map<String, Object?>;
       expect(body['selected_repository'], 'octocat/Hello-World');
-      expect(body['initial_message'], 'Refactor auth');
+      final im = body['initial_message'] as Map<String, Object?>;
+      expect(
+        (im['content'] as List<Object?>).single,
+        {'type': 'text', 'text': 'Refactor auth'},
+      );
 
       // Tear down the still-open stream so the test framework can
       // settle cleanly.
@@ -517,11 +598,15 @@ void main() {
       expect(find.text('Chat conv-ready-1'), findsOneWidget);
     });
 
-    testWidgets('5xx response surfaces the error view with a retry button',
-        (tester) async {
+    testWidgets(
+        '5xx response, after retries exhausted, surfaces the error view '
+        'with a retry button', (tester) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _StreamingAdapter(statusCode: 500);
+      // maxAttempts:1 (the harness default) → fail-fast: the single
+      // attempt's transient 5xx exhausts the budget and we land on the
+      // error view.
       await tester.pumpWidget(_harness(
         store: store,
         adapter: adapter,
@@ -534,6 +619,74 @@ void main() {
 
       expect(find.text("Couldn't start the chat"), findsOneWidget);
       expect(find.byKey(const ValueKey('new-chat-retry')), findsOneWidget);
+    });
+
+    testWidgets(
+        'a 422 validation error is NOT retried — it surfaces immediately '
+        'even with retries enabled', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _StreamingAdapter(statusCode: 422);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        fullName: 'octocat/Hello-World',
+        // Generous retry budget — but a 422 must not consume it.
+        maxAttempts: 4,
+        backoff: const <Duration>[Duration.zero, Duration.zero, Duration.zero],
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('new-chat-start')));
+      await tester.pumpAndSettle();
+
+      // Straight to the error view — only ONE request was made.
+      expect(find.text("Couldn't start the chat"), findsOneWidget);
+      final postReqs = adapter.requests
+          .where((r) => r.uri.path.endsWith('/stream-start'))
+          .toList();
+      expect(postReqs.length, 1,
+          reason: 'a deterministic 422 must not be retried');
+    });
+
+    testWidgets(
+        'a transient 5xx is retried transparently and then succeeds — '
+        'no error view, lands in chat', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      // First attempt 503, subsequent attempts 200 with a ready update.
+      final adapter = _FlakyAdapter(
+        failuresBeforeSuccess: 1,
+        failureStatus: 503,
+        successChunks: [
+          {'status': 'ready', 'conversation_id': 'conv-after-retry'},
+        ],
+      );
+      adapter.jsonFallback = const <Object>[];
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        fullName: 'octocat/Hello-World',
+        maxAttempts: 4,
+        backoff: const <Duration>[Duration.zero, Duration.zero, Duration.zero],
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('new-chat-start')));
+      // Pump through the (zero-delay) retry + the success stream.
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.pumpAndSettle();
+
+      // Never showed the hard error; landed in the chat after a retry.
+      expect(find.text("Couldn't start the chat"), findsNothing);
+      expect(find.text('Chat conv-after-retry'), findsOneWidget);
+      // Two stream-start POSTs: the 503 then the 200.
+      final postReqs = adapter.requests
+          .where((r) => r.uri.path.endsWith('/stream-start'))
+          .toList();
+      expect(postReqs.length, 2);
     });
 
     testWidgets(

@@ -46,11 +46,30 @@ import 'new_app_conversation_service.dart';
 /// mid-boot.
 final newChatControllerProvider = AutoDisposeStateNotifierProvider.family<
     NewChatController, NewChatState, NewChatKey>((ref, key) {
-  final controller =
-      NewChatController(ref: ref, fullName: key.fullName, gitProvider: key.gitProvider);
+  final controller = NewChatController(
+    ref: ref,
+    fullName: key.fullName,
+    gitProvider: key.gitProvider,
+    maxAttempts: ref.watch(newChatMaxAttemptsProvider),
+    backoff: ref.watch(newChatBackoffProvider),
+  );
   ref.onDispose(controller.disposeStream);
   return controller;
 });
+
+/// Number of start attempts before giving up (overridable in tests so a
+/// retry sequence doesn't have to wait out the real backoff).
+final newChatMaxAttemptsProvider = Provider<int>((_) => 4);
+
+/// Backoff between retries (overridable in tests). The Nth retry waits
+/// `backoff[min(N-1, backoff.length-1)]`.
+final newChatBackoffProvider = Provider<List<Duration>>(
+  (_) => const <Duration>[
+    Duration(seconds: 2),
+    Duration(seconds: 4),
+    Duration(seconds: 8),
+  ],
+);
 
 /// Composite key for [newChatControllerProvider]. The Riverpod family
 /// keys on (fullName, gitProvider) so a hypothetical same-name repo on
@@ -78,7 +97,15 @@ class NewChatController extends StateNotifier<NewChatState> {
     required Ref ref,
     required this.fullName,
     required this.gitProvider,
+    int maxAttempts = 4,
+    List<Duration> backoff = const <Duration>[
+      Duration(seconds: 2),
+      Duration(seconds: 4),
+      Duration(seconds: 8),
+    ],
   })  : _ref = ref,
+        _maxAttempts = maxAttempts,
+        _backoff = backoff,
         super(const NewChatState.initial());
 
   final Ref _ref;
@@ -88,14 +115,32 @@ class NewChatController extends StateNotifier<NewChatState> {
   StreamSubscription<StartTaskUpdate>? _sub;
   void Function()? _cancelCurrent;
 
+  /// Whether the current sequence of attempts has been abandoned (the
+  /// user cancelled, or the screen was disposed). Guards the async retry
+  /// loop so a backoff `Future.delayed` that resolves after cancellation
+  /// doesn't resurrect a dead flow.
+  bool _abandoned = false;
+
+  /// Cold sandbox boots are slow and the proxy in front of the server
+  /// sometimes closes a long-lived stream before the sandbox reports
+  /// ready. Rather than bouncing the user straight to an error screen,
+  /// we transparently retry transient failures a few times with a short
+  /// backoff — the progress view stays up showing "warming up".
+  final int _maxAttempts;
+
+  final List<Duration> _backoff;
+
   /// Kick off the stream-start POST and route updates into state.
   /// [branch] / [initialMessage] are trimmed and folded into the
-  /// request body by the service.
+  /// request body by the service. Transient failures are retried
+  /// transparently (see [_maxAttempts]); deterministic ones (auth /
+  /// 4xx validation) surface immediately.
   Future<void> start({
     required String branch,
     required String initialMessage,
   }) async {
     if (state.isInFlight) return; // Ignore double-taps.
+    _abandoned = false;
     // Cancel any prior attempt (e.g. retry after error).
     _cancelCurrent?.call();
     _sub?.cancel();
@@ -104,10 +149,9 @@ class NewChatController extends StateNotifier<NewChatState> {
       updates: const <StartTaskUpdate>[],
       clearError: true,
       conversationId: null,
+      attempt: 1,
     );
 
-    final service = _ref.read(newAppConversationServiceProvider);
-    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
     final request = StartConversationRequest(
       selectedRepository: fullName,
       gitProvider: gitProvider,
@@ -115,24 +159,50 @@ class NewChatController extends StateNotifier<NewChatState> {
       initialMessage:
           initialMessage.trim().isEmpty ? null : initialMessage.trim(),
     );
+
+    await _attempt(request, attempt: 1);
+  }
+
+  /// One start attempt. On a *retryable* failure (transient transport
+  /// error, 5xx, or a stream that closed before `ready`) and while we
+  /// still have attempts left, schedules the next attempt after a
+  /// backoff WITHOUT leaving the progress view. Non-retryable failures
+  /// transition straight to the error/unauthorized phase.
+  Future<void> _attempt(
+    StartConversationRequest request, {
+    required int attempt,
+  }) async {
+    if (_abandoned) return;
+    final service = _ref.read(newAppConversationServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
     final result = await service.start(baseUrl: baseUrl, request: request);
+    if (_abandoned) {
+      // Cancelled mid-flight — make sure we don't leak the stream.
+      if (result is StartConversationStreaming) result.cancel();
+      return;
+    }
     switch (result) {
       case StartConversationUnauthorized():
-        state = state.copyWith(
-          phase: NewChatPhase.unauthorized,
-        );
-      case StartConversationError(:final message):
-        state = state.copyWith(
-          phase: NewChatPhase.error,
-          errorMessage: message,
+        // Deterministic — never retry an expired session.
+        state = state.copyWith(phase: NewChatPhase.unauthorized);
+      case StartConversationError(:final message, :final retryable):
+        await _handleFailure(
+          request,
+          attempt: attempt,
+          message: message,
+          retryable: retryable,
         );
       case StartConversationStreaming():
         _cancelCurrent = result.cancel;
         _sub = result.updates.listen(
           (u) {
             final next = List<StartTaskUpdate>.of(state.updates)..add(u);
-            state = state.copyWith(updates: next);
+            // A fresh update means the new attempt is making progress —
+            // drop any "retrying…" banner.
+            state = state.copyWith(updates: next, clearRetryMessage: true);
             if (u.isFailed) {
+              // A server-reported failure inside the stream is
+              // deterministic for this request — surface it.
               state = state.copyWith(
                 phase: NewChatPhase.error,
                 errorMessage:
@@ -146,31 +216,77 @@ class NewChatController extends StateNotifier<NewChatState> {
             }
           },
           onError: (Object e, StackTrace st) {
-            state = state.copyWith(
-              phase: NewChatPhase.error,
-              errorMessage: e.toString(),
-            );
+            // A mid-stream transport error is transient — retry.
+            unawaited(_handleFailure(
+              request,
+              attempt: attempt,
+              message: e.toString(),
+              retryable: true,
+            ));
           },
           onDone: () {
-            // If the stream closed without a terminal update, treat
-            // it as an error so the screen doesn't get stuck on the
-            // spinner. A successful `ready` will have already
-            // transitioned the phase above.
+            // If the stream closed without a terminal update the sandbox
+            // never reported ready. This is the "Server closed the stream
+            // before the sandbox was ready" case — almost always a
+            // proxy/timeout race on a cold boot, so retry rather than
+            // dead-end the user.
             if (state.phase == NewChatPhase.streaming) {
-              state = state.copyWith(
-                phase: NewChatPhase.error,
-                errorMessage:
+              unawaited(_handleFailure(
+                request,
+                attempt: attempt,
+                message:
                     'Server closed the stream before the sandbox was ready.',
-              );
+                retryable: true,
+              ));
             }
           },
         );
     }
   }
 
+  /// Decide whether to retry after a failed attempt. Retryable + attempts
+  /// remaining → surface a transient "warming up, retrying" status and
+  /// schedule the next attempt after a backoff. Otherwise → error phase.
+  Future<void> _handleFailure(
+    StartConversationRequest request, {
+    required int attempt,
+    required String message,
+    required bool retryable,
+  }) async {
+    if (_abandoned) return;
+    _sub?.cancel();
+    _sub = null;
+    _cancelCurrent = null;
+
+    final canRetry = retryable && attempt < _maxAttempts;
+    if (!canRetry) {
+      state = state.copyWith(
+        phase: NewChatPhase.error,
+        errorMessage: message,
+      );
+      return;
+    }
+
+    final nextAttempt = attempt + 1;
+    final delay = _backoff.isEmpty
+        ? Duration.zero
+        : _backoff[(attempt - 1).clamp(0, _backoff.length - 1)];
+    // Keep the user on the progress view; show that we're still working.
+    state = state.copyWith(
+      phase: NewChatPhase.streaming,
+      retryMessage: 'The sandbox is still warming up — retrying '
+          '($nextAttempt/$_maxAttempts)…',
+      attempt: nextAttempt,
+    );
+    await Future<void>.delayed(delay);
+    if (_abandoned) return;
+    await _attempt(request, attempt: nextAttempt);
+  }
+
   /// Cancel an in-flight start (used by the cancel button on the
-  /// progress view).
+  /// progress view). Also aborts any pending backoff/retry.
   void cancel() {
+    _abandoned = true;
     _cancelCurrent?.call();
     _sub?.cancel();
     _sub = null;
@@ -179,14 +295,16 @@ class NewChatController extends StateNotifier<NewChatState> {
       state = state.copyWith(
         phase: NewChatPhase.idle,
         clearError: true,
+        clearRetryMessage: true,
       );
     }
   }
 
   /// Hook for the screen's `autoDispose` callback — kills the
   /// in-flight stream so the user popping the screen doesn't leak a
-  /// background HTTP read.
+  /// background HTTP read or a queued retry.
   void disposeStream() {
+    _abandoned = true;
     _cancelCurrent?.call();
     _sub?.cancel();
     _sub = null;
@@ -225,18 +343,31 @@ class NewChatState {
     required this.updates,
     this.conversationId,
     this.errorMessage,
+    this.retryMessage,
+    this.attempt = 0,
   });
 
   const NewChatState.initial()
       : phase = NewChatPhase.idle,
         updates = const <StartTaskUpdate>[],
         conversationId = null,
-        errorMessage = null;
+        errorMessage = null,
+        retryMessage = null,
+        attempt = 0;
 
   final NewChatPhase phase;
   final List<StartTaskUpdate> updates;
   final String? conversationId;
   final String? errorMessage;
+
+  /// Set while a transient failure is being retried — shown on the
+  /// progress view so the user knows we're still working rather than
+  /// dead-ended. Cleared once a fresh attempt produces updates.
+  final String? retryMessage;
+
+  /// 1-based attempt counter for the current start sequence (0 before
+  /// any attempt). Surfaced to the progress UI.
+  final int attempt;
 
   bool get isInFlight => phase == NewChatPhase.streaming;
 
@@ -245,13 +376,19 @@ class NewChatState {
     List<StartTaskUpdate>? updates,
     String? conversationId,
     String? errorMessage,
+    String? retryMessage,
+    int? attempt,
     bool clearError = false,
+    bool clearRetryMessage = false,
   }) {
     return NewChatState(
       phase: phase ?? this.phase,
       updates: updates ?? this.updates,
       conversationId: conversationId ?? this.conversationId,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      retryMessage:
+          clearRetryMessage ? null : (retryMessage ?? this.retryMessage),
+      attempt: attempt ?? this.attempt,
     );
   }
 }
@@ -340,7 +477,11 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
             onStart: () => _onStart(s),
           ),
         NewChatPhase.streaming || NewChatPhase.ready =>
-          _Progress(updates: s.updates, onCancel: _onCancel),
+          _Progress(
+            updates: s.updates,
+            retryMessage: s.retryMessage,
+            onCancel: _onCancel,
+          ),
         NewChatPhase.unauthorized => const _Unauthorized(),
         NewChatPhase.error =>
           _ErrorView(
@@ -466,9 +607,16 @@ class _Form extends StatelessWidget {
 }
 
 class _Progress extends StatelessWidget {
-  const _Progress({required this.updates, required this.onCancel});
+  const _Progress({
+    required this.updates,
+    required this.onCancel,
+    this.retryMessage,
+  });
   final List<StartTaskUpdate> updates;
   final VoidCallback onCancel;
+
+  /// Non-null while a transient failure is being retried.
+  final String? retryMessage;
 
   @override
   Widget build(BuildContext context) {
@@ -503,6 +651,37 @@ class _Progress extends StatelessWidget {
               "preparing the agent. This usually takes 20–60 seconds.",
               style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
+            if (retryMessage != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                key: const ValueKey('new-chat-retry-banner'),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: scheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: scheme.onSecondaryContainer,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        retryMessage!,
+                        style: text.bodyMedium
+                            ?.copyWith(color: scheme.onSecondaryContainer),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             Expanded(
               child: updates.isEmpty

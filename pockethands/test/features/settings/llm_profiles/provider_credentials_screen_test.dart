@@ -142,6 +142,41 @@ void main() {
       expect(captured.single.map((m) => m.id), ['gpt-5', 'gpt-4o']);
     });
 
+    testWidgets(
+        'API key is OPTIONAL: Connect is enabled and works with a blank key '
+        '(keyless endpoints)', (tester) async {
+      final captured = <List<DiscoveredModel>>[];
+      final capturedKeys = <String>[];
+      await tester.pumpWidget(
+        harness(
+          const ModelDiscoveryOk(<DiscoveredModel>[
+            DiscoveredModel(id: 'llama3'),
+          ]),
+          provider: LlmProvider.openai,
+          onModels: (m, _, key) {
+            captured.add(m);
+            capturedKeys.add(key);
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Connect must be ENABLED without entering any API key (the field is
+      // left blank — a valid prefilled Base URL is the only requirement).
+      final connect = tester.widget<FilledButton>(
+        find.byKey(const ValueKey('provider-credentials-connect')),
+      );
+      expect(connect.onPressed, isNotNull,
+          reason: 'Connect must not be gated on a non-empty API key.');
+
+      await tester.tap(find.byKey(const ValueKey('provider-credentials-connect')));
+      await tester.pumpAndSettle();
+
+      // Discovery ran and received an empty key.
+      expect(captured, hasLength(1));
+      expect(capturedKeys.single, '');
+    });
+
     testWidgets('fall-back: Unsupported → manual model field appears (AC-5)',
         (tester) async {
       await tester.pumpWidget(
