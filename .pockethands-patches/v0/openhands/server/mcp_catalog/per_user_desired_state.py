@@ -141,7 +141,12 @@ def _load_catalog_dir(catalog_dir: Path) -> dict[str, dict[str, Any]]:
         try:
             with path.open() as f:
                 raw = yaml.safe_load(f)
-        except (yaml.YAMLError, OSError) as exc:
+        except (yaml.YAMLError, OSError, UnicodeDecodeError, ValueError) as exc:
+            # UnicodeDecodeError (a ValueError subclass) fires when a non-UTF8
+            # byte sequence is read — e.g. a macOS AppleDouble `._*.yml` sidecar
+            # accidentally synced into the catalog mirror. Skip the file with a
+            # warning, exactly like the YAML/OS error path; one bad file must
+            # never abort the whole 60s reconciler tick.
             logger.warning(
                 "per_user_desired_state: skipping catalog file %s — %s: %s",
                 path.name, type(exc).__name__, exc,

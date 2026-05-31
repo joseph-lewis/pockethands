@@ -24,6 +24,7 @@ from openhands.server.mcp_catalog.per_user_desired_state import (
     PerUserPerProjectContainerEntry,
     PerUserResourceEntry,
     SharedContainerEntry,
+    _load_catalog_dir,
     _load_settings_dir,
     build_desired_state,
 )
@@ -466,3 +467,43 @@ def test_pre_part2_settings_without_opt_ins_yield_no_entries(tmp_path: Path) -> 
     report = build_desired_state(settings_dir=settings_dir, catalog_dir=catalog_dir)
     assert report.entries == []
     assert report.users_scanned == 1
+
+
+def test_non_utf8_catalog_file_is_skipped_other_entries_still_load(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """FOLLOW-UP (AC-4): a non-UTF8 `*.yml` in the catalog mirror (e.g. a macOS
+    AppleDouble `._*.yml` sidecar) must be skipped with a warning, NOT crash the
+    whole reconciler tick. The other valid catalog entries must still load.
+
+    Found during AC-4 prod deploy: `._sentinel.yml` sidecars synced into the
+    catalog bind-mount carried non-UTF8 bytes, and `yaml.safe_load` raised an
+    uncaught `UnicodeDecodeError` (a `ValueError` subclass) that aborted the
+    entire `_load_catalog_dir` pass. See
+    `docs/test-reports/2026-06-01-ac4-reconciler-gate-1-2.md`.
+    """
+    caplog.set_level(logging.WARNING, logger='openhands.server.mcp_catalog.per_user_desired_state')
+
+    catalog_dir = tmp_path / 'catalog'
+    catalog_dir.mkdir()
+    # Two valid, UTF8 catalog entries.
+    _write_catalog_yaml(catalog_dir, 'sentinel', 'A', per_user_resource_type='sentinel_project_prefix')
+    _write_catalog_yaml(catalog_dir, 'playwright', 'C', per_user_resource_type='container_per_user')
+    # One non-UTF8 sidecar masquerading as a catalog YAML — invalid UTF8 bytes
+    # (0x80 0x81 are not valid UTF8 start bytes) so the text-mode read raises
+    # UnicodeDecodeError mid-parse.
+    (catalog_dir / '._sentinel.yml').write_bytes(b'name: junk\nisolation:\n  category: \x80\x81\n')
+
+    catalog = _load_catalog_dir(catalog_dir)
+
+    # The bad file was skipped; the two good entries survived.
+    assert set(catalog.keys()) == {'sentinel', 'playwright'}
+    assert catalog['sentinel']['category'] == 'A'
+    assert catalog['playwright']['category'] == 'C'
+    # And it was skipped with the standard per-file warning, not by raising.
+    assert any(
+        'skipping catalog file ._sentinel.yml' in r.getMessage()
+        and 'UnicodeDecodeError' in r.getMessage()
+        for r in caplog.records
+    )

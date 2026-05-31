@@ -56,3 +56,13 @@
 - Files changed: docs/test-reports/2026-06-01-ac4-reconciler-gate-1-2.md, .ralph/tracker.md (AC-4 box + 1 FOLLOW-UP line), .ralph/journal.md
 - Commit: (see next)
 - Notes: Prod deploy iter (no Mac backend-Python edits per §0 rule 1 — deployed iters 1-3's overlay). DEFECT B (stale catalog mirror, NOT a git repo) fixed by syncing 6 authoritative category-C YAMLs into the RO-bind-mounted mirror → catalog_entries 0→6 with no rebuild; gotcha: macOS tar created AppleDouble ._*.yml sidecars that crashed the tick (UnicodeDecodeError uncaught by _load_catalog_dir) — deleted them + re-synced overlay with COPYFILE_DISABLE=1. DEFECT A fixed by building thin Dockerfile.v33 (FROM :patches-v32, COPY mcp_catalog) → image :patches-v33, bumping env POCKETHANDS_IMAGE v32→v33 (env backed up to ...env.bak-20260601-pre-ac4) and appending OH_USER_SETTINGS_DIR=/.openhands/users. Post-restart app HTTP 200; reconciler tick (py:411) users_scanned=2 catalog_entries=6, zero skipping/failure lines over a 6-min window. Did NOT flip the Flutter flag (gated on full AC-GATE incl. AC-5).
+
+### iter-005 @ 2026-06-01 03:43
+- Task picked: FOLLOW-UP (AC-4) — harden `_load_catalog_dir` to catch `UnicodeDecodeError`/`ValueError` so a non-UTF8 catalog `*.yml` can't crash the reconciler tick; add non-UTF8 fixture test
+- Result: success
+- Tests: pass (configured no-op gate green; real scoped pytest 11 passed via .venv-ralph, +1 new)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass (runId afrpeoz95dfboouazwtxb3iy; verdict=pass, 0 findings)
+- Files changed: .pockethands-patches/v0/openhands/server/mcp_catalog/per_user_desired_state.py, .pockethands-patches/v0/tests/mcp_catalog/test_per_user_desired_state.py
+- Commit: aac0b00
+- Notes: widened except (yaml.YAMLError, OSError) -> (+UnicodeDecodeError, ValueError); UnicodeDecodeError is a ValueError subclass, both listed for clarity. Verified issubclass + yaml.safe_load-on-bad-bytes raises UnicodeDecodeError. Mirrors existing warn+continue per-file skip; no behavior change for valid YAML.
