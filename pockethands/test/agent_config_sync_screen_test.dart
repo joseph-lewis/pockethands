@@ -56,12 +56,18 @@ class _FakeAppConversationsService implements AppConversationsService {
 }
 
 class _FakeAgentConfigSyncService implements AgentConfigSyncService {
-  _FakeAgentConfigSyncService({this.syncResult});
+  _FakeAgentConfigSyncService({
+    this.syncResult,
+    this.lastSyncResult = const LastSyncStatusNever(),
+  });
   SyncAgentConfigResult? syncResult;
-  // 404-equivalent — keeps the initial last-sync-status fetch out of the
-  // way so the screen renders in its "no prior sync" state.
-  final LastSyncStatusResult lastSyncResult = const LastSyncStatusNever();
+  // Result returned by getLastSyncStatus. Defaults to the 404-equivalent
+  // "no prior sync" state so the screen renders empty; override to a
+  // LastSyncStatusOk(...) carrying errors to exercise the historical-error
+  // "Dismiss" path (T-5).
+  LastSyncStatusResult lastSyncResult;
   int syncCalls = 0;
+  int clearCalls = 0;
   String? lastRepoPath;
 
   @override
@@ -83,6 +89,16 @@ class _FakeAgentConfigSyncService implements AgentConfigSyncService {
     CancelToken? cancelToken,
   }) async {
     return lastSyncResult;
+  }
+
+  @override
+  Future<LastSyncStatusResult> clearLastSyncStatus({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    clearCalls++;
+    // A successful clear maps to the never-synced empty state.
+    return const LastSyncStatusNever();
   }
 
   @override
@@ -193,9 +209,9 @@ void main() {
       );
       expect(field.controller!.text, isEmpty);
 
-      // Helper text should tell the user what to do.
+      // Helper text should tell the user what to do (T-4 copy).
       expect(
-        find.textContaining('No active conversation found'),
+        find.textContaining('No active chat to sync from'),
         findsOneWidget,
       );
     },
@@ -284,9 +300,10 @@ void main() {
         reason: 'must NOT auto-fill /workspace/project for a '
             'freeform-only sandbox set — server will reject it',
       );
-      // Helper text mentions the freeform-sandbox case explicitly.
+      // Helper text explains the freeform-no-repo case (T-4 copy: the
+      // "Nothing to sync yet…" branch is freeform-specific).
       expect(
-        find.textContaining('freeform sandboxes'),
+        find.textContaining('Nothing to sync yet'),
         findsOneWidget,
         reason: 'helper text must explain WHY the field is blank',
       );
@@ -319,10 +336,11 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('agent-config-sync-run')));
       await tester.pumpAndSettle();
 
-      // Pre-flight error mentions the freeform case (not the generic
-      // "no active conversation found" message).
+      // Pre-flight info mentions the freeform case (the "Nothing to sync
+      // yet…" branch), distinct from the no-active-chat-at-all copy
+      // ("No active chat to sync from…").
       expect(
-        find.textContaining('freeform sandboxes'),
+        find.textContaining('Nothing to sync yet'),
         findsWidgets,
         reason: 'pre-flight error must distinguish freeform-no-repo '
             'from no-active-conversation-at-all',
@@ -463,6 +481,149 @@ void main() {
         findsWidgets,
         reason: 'Server detail must reach the user — not a bare HTTP code.',
       );
+    },
+  );
+
+  // ─── T-5: historical-error Dismiss + empty-state copy ────────────
+
+  testWidgets(
+    'a LastSyncStatusOk with non-empty errors renders the "Errors: N" '
+    'section AND a Dismiss affordance (T-5)',
+    (tester) async {
+      // Simulates the 2026-05-27 stale persisted failure replayed by
+      // GET /last-sync-status: a successful fetch whose body carries an
+      // errors list. It must surface as the red "Errors: 1" collapsible
+      // with a trailing "Dismiss" button (key
+      // agent-config-sync-dismiss-errors) the user can tap to clear it.
+      final conversations =
+          _FakeAppConversationsService(const AppConversationsOk(<AppConversation>[]));
+      final syncSvc = _FakeAgentConfigSyncService(
+        lastSyncResult: const LastSyncStatusOk(
+          AgentConfigSyncResult(
+            syncedRules: 0,
+            syncedSkills: 0,
+            syncedMcpServers: 0,
+            skippedDuplicates: 0,
+            skippedNonPortable: 0,
+            errors: ['repo_path /workspace/project does not exist'],
+            timestampIso: '2026-05-27T17:00:00Z',
+          ),
+        ),
+      );
+
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Errors: 1'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('agent-config-sync-dismiss-errors')),
+        findsOneWidget,
+        reason: 'historical errors must offer a Dismiss affordance',
+      );
+    },
+  );
+
+  testWidgets(
+    'tapping Dismiss calls the clear endpoint and the errors section '
+    'disappears (T-5)',
+    (tester) async {
+      final conversations =
+          _FakeAppConversationsService(const AppConversationsOk(<AppConversation>[]));
+      final syncSvc = _FakeAgentConfigSyncService(
+        lastSyncResult: const LastSyncStatusOk(
+          AgentConfigSyncResult(
+            syncedRules: 0,
+            syncedSkills: 0,
+            syncedMcpServers: 0,
+            skippedDuplicates: 0,
+            skippedNonPortable: 0,
+            errors: ['repo_path /workspace/project does not exist'],
+            timestampIso: '2026-05-27T17:00:00Z',
+          ),
+        ),
+      );
+
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Errors: 1'), findsOneWidget);
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('agent-config-sync-dismiss-errors')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('agent-config-sync-dismiss-errors')),
+      );
+      await tester.pumpAndSettle();
+
+      // The service DELETE was issued exactly once, and the screen dropped
+      // to its never-synced empty state — the historical-error section is
+      // gone for good.
+      expect(syncSvc.clearCalls, 1);
+      expect(find.text('Errors: 1'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('agent-config-sync-dismiss-errors')),
+        findsNothing,
+      );
+      expect(find.text('Cleared previous sync status.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'empty-state surfaces the GitHub/GitLab clarification as a neutral '
+    'info banner, not a red error (T-5)',
+    (tester) async {
+      // No active conversations → blank field. The clarifying copy
+      // (having GitHub/GitLab repos is NOT enough — a chat must be
+      // attached) must read as neutral helper/info, never as a red error.
+      final conversations =
+          _FakeAppConversationsService(const AppConversationsOk(<AppConversation>[]));
+      final syncSvc = _FakeAgentConfigSyncService();
+
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      // The helper copy already closes the GitHub/GitLab mental loop.
+      expect(find.textContaining('GitHub or GitLab'), findsWidgets);
+
+      // Tapping Sync on the blank field surfaces the same clarification via
+      // the neutral info banner (Icons.info_outline) — never the red error
+      // banner (Icons.error_outline) — and never hits the wire.
+      await tester.tap(find.byKey(const ValueKey('agent-config-sync-run')));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('GitHub or GitLab'), findsWidgets);
+      expect(find.byIcon(Icons.info_outline), findsWidgets);
+      expect(
+        find.byIcon(Icons.error_outline),
+        findsNothing,
+        reason: 'the empty-state clarification must not render as a red error',
+      );
+      expect(syncSvc.syncCalls, 0);
     },
   );
 }
