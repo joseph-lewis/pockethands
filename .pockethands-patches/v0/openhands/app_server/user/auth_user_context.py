@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, AsyncGenerator
 
 from fastapi import Request
@@ -84,7 +85,8 @@ class AuthUserContext(UserContext):
             assert provider_tokens is not None
             user_id = await self.get_user_id()
             provider_handler = ProviderHandler(
-                provider_tokens=provider_tokens, external_auth_id=user_id
+                provider_tokens=MappingProxyType(provider_tokens),
+                external_auth_id=user_id,
             )
             self._provider_handler = provider_handler
         return provider_handler
