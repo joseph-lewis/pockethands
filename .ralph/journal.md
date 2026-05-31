@@ -429,3 +429,13 @@
 **Result:** ok
 
 **iter-044 post-flush correction:** the tool-result channel flushed AFTER the first commit and revealed the real `/predict` + `/record` endpoints bind the JSON body DIRECTLY to a FLAT model (`OraclePredictRequest`/`OracleRecordRequest`), not a `{question,decision}` wrapper, and `answered_by` MUST be exactly `"oracle"` or `"human"` (validated by `_ANSWERED_BY`). Fixed: `/predict` now posts flat `{question_text}`; auto-answer records `answered_by="oracle"` with `{answer:{chosen,free_text}, oracle_predicted, oracle_confidence, human_overrode:false}`; the escalated LLM resolution records `answered_by="human"` with the answer markdown in `answer.free_text`. Re-committed via `git reset --soft HEAD~1` (corrects this iter's own commit; no prior history touched).
+
+## iter-045 — 2026-05-31
+- Task picked: [Phase 4] Augment `.cursor/skills/ralph/prompts/oracle.md`: inject `nearest_refs` as a `<USER_PAST_DECISIONS>` block so the LLM-side reasoning sees the user's style (§5.3).
+- Result: success
+- Tests: skipped (config test cmd is `echo … && true` no-op, exit 0) — verified bash -n SYNTAX_OK + jq formatter against a sample {predicted,confidence,nearest_refs} response.
+- Lint: skipped (config lint cmd is `echo … && true` no-op, exit 0).
+- Sentinel: unreachable (warn-only PASS) — run zs5gvnk0v5gjp7hhb0g2dsc6 failed ANALYZER_NO_REPO_ACCESS (Sentinel Core container sees repo at /app, files not bind-mounted; it refused rather than hallucinate). Not a 401/429 — infra mount issue. skip_if_unreachable=true → warning, not FAIL (per 2026-05-31 14:15 human directive).
+- Files changed: .cursor/skills/ralph/prompts/oracle.md, .cursor/skills/ralph/scripts/ralph_answer_question.sh
+- Commit: (this iter)
+- Notes: oracle.md gains a 7th decision principle + a documented `<USER_PAST_DECISIONS>` section (schema = engine.py _make_ref: similarity/category/question_text/chosen/project_id/ts; outranks idioms 2-5, not the PRD). ralph_answer_question.sh captures predict resp's nearest_refs (jq -c '.nearest_refs // []') in oracle_prestep and, on the escalation path only, appends a formatted block to FULL_PROMPT via new inject_past_decisions() called in main(). No-op on cold start / empty / jq failure; never reached on auto-answer. Scope held to the named prompt file + its driver wiring (the §5.3 data must flow for the block to be non-dead).

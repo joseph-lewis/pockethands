@@ -90,6 +90,10 @@ PRD_BODY=""
 FULL_PROMPT="$(mktemp -t ralph-oracle-prompt.XXXXXX)"
 trap 'rm -f "$FULL_PROMPT"' EXIT
 
+# §5.3: the predict pre-step fills this with the engine's nearest_refs JSON array
+# so the escalation path can append a <USER_PAST_DECISIONS> block to FULL_PROMPT.
+ORACLE_NEAREST_REFS=""
+
 {
   cat "$ORACLE_PROMPT_TEMPLATE"
   printf '\n\n---\n\n'
@@ -171,6 +175,11 @@ oracle_prestep() {
     return 1
   fi
 
+  # §5.3: stash the engine's nearest_refs so the escalation path can inject them
+  # into the LLM oracle prompt as a <USER_PAST_DECISIONS> block (the LLM-side
+  # reasoning then sees the user's style). Empty/absent on cold start.
+  ORACLE_NEAREST_REFS="$(printf '%s' "$resp" | jq -c '.nearest_refs // []' 2>/dev/null || echo '[]')"
+
   conf="$(printf '%s' "$resp" | jq -r '.confidence // 0' 2>/dev/null || echo 0)"
   # pred_json: compact JSON of the predicted value (for the answer card);
   # pred_str: the same value as a plain string (for the §5.1 answer.chosen /
@@ -225,12 +234,42 @@ oracle_via_openhands() {
 }
 
 # ---------------------------------------------------------------------------
+# §5.3: inject the engine's nearest_refs into FULL_PROMPT as a
+# <USER_PAST_DECISIONS> block so the LLM oracle arm sees the user's style.
+# No-op when there is no history / the engine was unreachable (cold start).
+# Matches the schema documented in prompts/oracle.md (the _make_ref projection:
+# id, ts, project_id, question_text, category, chosen, similarity).
+# ---------------------------------------------------------------------------
+inject_past_decisions() {
+  local refs="$ORACLE_NEAREST_REFS" n
+  [ -n "$refs" ] || return 0
+  n="$(printf '%s' "$refs" | jq 'length' 2>/dev/null || echo 0)"
+  [ "${n:-0}" -gt 0 ] 2>/dev/null || return 0
+
+  {
+    printf '\n\n---\n\n'
+    printf '<USER_PAST_DECISIONS>\n'
+    printf 'The per-user oracle confidence engine returned these %s nearest past decisions for THIS user (most similar first). Mirror the consistent choice; see prompts/oracle.md.\n\n' "$n"
+    printf '%s' "$refs" | jq -r '
+      to_entries[]
+      | "\(.key + 1). [similarity \(.value.similarity // 0)] (category: \(.value.category // "?")) "
+        + "\"\(.value.question_text // "" | gsub("\n"; " "))\" -> chose: \(.value.chosen // "(none)")"
+        + "  (project \(.value.project_id // "?"), \(.value.ts // "?"))"
+    ' 2>/dev/null || true
+    printf '</USER_PAST_DECISIONS>\n'
+  } >> "$FULL_PROMPT"
+  log "injected <USER_PAST_DECISIONS> ($n refs) into oracle prompt"
+}
+
+# ---------------------------------------------------------------------------
 # Main: predict pre-step → (auto-answer) or (LLM arm + record)
 # ---------------------------------------------------------------------------
 main() {
   if oracle_prestep; then
     exit 0
   fi
+
+  inject_past_decisions
 
   case "$RUNNER_KIND" in
     openhands-conversation) oracle_via_openhands ;;

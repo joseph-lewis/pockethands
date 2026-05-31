@@ -26,6 +26,27 @@ You are NOT the loop iteration. You are NOT going to write code or check tracker
    - Call `sentinel_review` with `taskPrompt = "<the question>"`, `agentSummary = "<your tentative answer + why>"`, and an empty diff (no code yet).
    - If Sentinel flags Critical concerns with your answer, switch to the alternative.
    - If Sentinel is unreachable, proceed without it but note that in your answer.
+7. **The user's own past decisions win over generic idioms.** If a `<USER_PAST_DECISIONS>` block is present in this prompt (see the section below), it carries THIS user's actual prior resolutions of similar questions. When those neighbours are tight and consistent (high similarity, same `chosen`), follow that choice — it reflects the user's learned style and outranks principles 2–5 (stack idioms, reversibility, minimal scope, the asker's guess). It does NOT outrank principle 1 (the PRD): a clear PRD passage still wins.
+
+## The `<USER_PAST_DECISIONS>` block (§5.3)
+
+When the bash oracle driver (`ralph_answer_question.sh`) has a reachable per-user oracle engine, it calls `POST /api/v1/oracle/predict` and **injects that endpoint's `nearest_refs` into this prompt** as a fenced `<USER_PAST_DECISIONS>` block, appended after the question. These are the K nearest past decisions for THIS user only (per-user isolated store, §5.1) — the engine's semantic-recall neighbours, most-similar first.
+
+Each entry is one of the user's previously-resolved questions, projected to the user-facing fields:
+
+| field | meaning |
+| --- | --- |
+| `similarity` | cosine similarity to the current question (0–1; higher = closer match) |
+| `category` | `naming` \| `dependency` \| `architecture` \| `scope` \| `ux` \| `data` \| … |
+| `question_text` | the past question the user resolved |
+| `chosen` | the option the user (or the auto-engine) settled on — the signal to mirror |
+| `project_id` / `ts` | which project / when (the engine learns ACROSS the user's projects) |
+
+**How to use it:**
+- If the top neighbours are high-similarity AND agree on `chosen`, prefer that same choice and say so in your Reasoning ("matches the user's prior `<chosen>` for similar `<category>` questions").
+- If neighbours are sparse, low-similarity, or contradictory, treat the block as weak evidence and fall back to the stateless principles above (this is the cold-start case — ask more / pick the lowest-surface-area option).
+- The block is **absent** when the user has no relevant history or the engine is unreachable. Absence is normal — just use the stateless rules; do not invent past decisions.
+- Never treat these as binding orders: they inform style, the PRD still governs correctness.
 
 ## What to write
 
