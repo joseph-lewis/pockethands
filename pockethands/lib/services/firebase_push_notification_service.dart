@@ -48,10 +48,17 @@
 //
 //   data: {
 //     "conversation_id": "<uuid>",
-//     "kind": "finished" | "error" | "awaiting_input",
+//     "kind": "finished" | "error" | "awaiting_input"
+//           | "ralph_question" | "ralph_halted"
+//           | "ralph_completed" | "ralph_advanced",
 //     "title": "Optional human title",
 //     "body":  "Optional human body"
 //   }
+//
+// The `ralph_*` kinds are the canonical Ralph loop-event kinds fired
+// by the overlay `server/push/ralph_events.py` adapter (Phase 7);
+// `decodeRemoteMessage` decodes them so the deep-link router can send
+// `ralph_halted` to the dashboard and the rest to the conversation.
 //
 //   notification: { "title": "...", "body": "..." }   (OS-rendered)
 //
@@ -306,7 +313,12 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
 
 PushNotificationKind? _parseKind(String raw) {
   // Server-side hook uses snake_case keys. We accept a couple of
-  // common aliases so a sloppy hook doesn't silently fail.
+  // common aliases so a sloppy hook doesn't silently fail. The
+  // `ralph_*` kinds are the canonical loop-event kinds fired by the
+  // overlay `server/push/ralph_events.py` adapter (Phase 7); keeping
+  // them in lockstep with `RALPH_KINDS` there means a question / halt
+  // / completion / queue-advance push decodes + deep-links instead of
+  // being dropped as undecodable.
   switch (raw.toLowerCase()) {
     case 'finished':
     case 'done':
@@ -320,6 +332,18 @@ PushNotificationKind? _parseKind(String raw) {
     case 'awaitinginput':
     case 'needs_input':
       return PushNotificationKind.awaitingInput;
+    case 'ralph_question':
+    case 'ralphquestion':
+      return PushNotificationKind.ralphQuestion;
+    case 'ralph_halted':
+    case 'ralphhalted':
+      return PushNotificationKind.ralphHalted;
+    case 'ralph_completed':
+    case 'ralphcompleted':
+      return PushNotificationKind.ralphCompleted;
+    case 'ralph_advanced':
+    case 'ralphadvanced':
+      return PushNotificationKind.ralphAdvanced;
     default:
       return null;
   }

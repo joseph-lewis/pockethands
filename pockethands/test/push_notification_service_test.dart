@@ -92,14 +92,20 @@ void main() {
       );
     });
 
-    test('PushNotificationKind has finished / error / awaitingInput', () {
-      expect(PushNotificationKind.values, hasLength(3));
+    test(
+        'PushNotificationKind has the 3 chat kinds + the 4 ralph_* loop kinds',
+        () {
+      expect(PushNotificationKind.values, hasLength(7));
       expect(
         PushNotificationKind.values.toSet(),
         equals({
           PushNotificationKind.finished,
           PushNotificationKind.error,
           PushNotificationKind.awaitingInput,
+          PushNotificationKind.ralphQuestion,
+          PushNotificationKind.ralphHalted,
+          PushNotificationKind.ralphCompleted,
+          PushNotificationKind.ralphAdvanced,
         }),
       );
     });

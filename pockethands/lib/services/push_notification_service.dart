@@ -110,6 +110,29 @@ enum PushNotificationKind {
   /// missing-credential, etc). The user MUST see this — without
   /// the push the agent sits idle indefinitely.
   awaitingInput,
+
+  /// A Ralph loop escalated an in-loop clarification and is paused
+  /// awaiting a human answer (Phase 5 `async` branch). Server kind
+  /// `ralph_question`. Routes to the conversation, where the
+  /// pending-question card renders inline (the dashboard's
+  /// `_PendingQuestionsCard` is the alternate surface).
+  ralphQuestion,
+
+  /// A Ralph loop ended on a non-clean terminal status
+  /// (`RALPH_BLOCKED` / repeated `RALPH_ITER_FAIL`) and needs
+  /// attention. Server kind `ralph_halted`. Routes to the Ralph
+  /// dashboard for the loop.
+  ralphHalted,
+
+  /// A Ralph loop finished cleanly (all tasks done). Server kind
+  /// `ralph_completed`. Routes to the conversation.
+  ralphCompleted,
+
+  /// A Ralph queue auto-advanced to the next PRD. Server kind
+  /// `ralph_advanced` (reused from the legacy `queue_advanced`
+  /// concept). Routes to the conversation. Decoded here so the
+  /// adapter's fourth canonical kind isn't silently dropped.
+  ralphAdvanced,
 }
 
 /// Payload shape the service hands to the listener / router. All
@@ -374,6 +397,13 @@ final pushPermissionStatusProvider =
 /// cycle). A guard test asserts the two strings stay in sync.
 const String kChatRouteName = 'chat';
 
+/// Mirror of `RalphDashboardScreen.routeName` kept here for the same
+/// cycle-avoidance reason as [kChatRouteName] — the deep-link router
+/// routes `ralph_halted` pushes to the Ralph dashboard without
+/// importing the screen. A guard test asserts the two strings stay in
+/// sync.
+const String kRalphDashboardRouteName = 'ralph-dashboard';
+
 /// Parse a deep-link URI of the form `oh://conversations/<id>` into
 /// just the conversation id, or null when the URI doesn't match.
 /// Lives at top-level so it's exhaustively unit-testable without
@@ -433,6 +463,26 @@ class _PushNotificationListenerState
 
   void _onPush(PushNotification push) {
     if (!mounted) return;
+    final router = ref.read(goRouterProvider);
+
+    // `ralph_halted` routes to the Ralph dashboard for the loop (the
+    // user needs the queue/stop/PRD affordances, not the chat). The
+    // dashboard is a different screen from the chat, so PRD §9
+    // foreground-suppression (keyed on the *chat* conversation id)
+    // does not apply — a halted loop must always surface.
+    if (push.kind == PushNotificationKind.ralphHalted) {
+      router.goNamed(
+        kRalphDashboardRouteName,
+        pathParameters: {'projectId': push.conversationId},
+      );
+      return;
+    }
+
+    // All other kinds — chat `finished` / `error` / `awaiting_input`
+    // (unchanged) plus ralph `question` / `completed` / `advanced` —
+    // open the conversation. `ralph_question`'s pending-question card
+    // renders inline there (Phase 5); `ralph_completed` lands the user
+    // on the finished run.
     final foregrounded = ref.read(foregroundedConversationIdProvider);
     if (foregrounded == push.conversationId) {
       // PRD §9: "Push notification fires for a chat the user is
@@ -441,7 +491,6 @@ class _PushNotificationListenerState
       // current scroll position / composer text aren't churned.
       return;
     }
-    final router = ref.read(goRouterProvider);
     // Route name kept as a string literal to break the cyclic
     // import that would otherwise form (chat_screen imports this
     // file for the foreground provider, and importing
