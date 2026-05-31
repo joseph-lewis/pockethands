@@ -428,6 +428,206 @@ class DefaultRalphRunnerProfileTile extends ConsumerWidget {
   }
 }
 
+// ─── Oracle escalation-mode tile (LEARNED_ORACLE §0.1 / §3.4, Phase 5) ──
+//
+// Picks where a low-confidence in-loop Learned-Oracle question is routed:
+// `both` (default) / `chat` / `async`. Reads/writes the per-user
+// `oracle_escalation_mode` settings field via [SettingsService]
+// (`updateField`), exactly like the Ralph-runner-profile tile above. The
+// picker lists each mode with a one-line description per §3.4.
+
+@immutable
+class OracleEscalationModeState {
+  const OracleEscalationModeState({
+    this.isLoading = false,
+    this.mode = OracleEscalationMode.both,
+    this.unauthorized = false,
+    this.lastError,
+  });
+
+  /// True while `GET /settings` is in flight.
+  final bool isLoading;
+
+  /// The user's chosen escalation mode (DEFAULT `both`, §0.1).
+  final OracleEscalationMode mode;
+
+  /// 401/403 observed on the last call.
+  final bool unauthorized;
+
+  /// Most recent error message (null after a successful read/write).
+  final String? lastError;
+
+  OracleEscalationModeState copyWith({
+    bool? isLoading,
+    OracleEscalationMode? mode,
+    bool? unauthorized,
+    String? lastError,
+    bool clearError = false,
+  }) {
+    return OracleEscalationModeState(
+      isLoading: isLoading ?? this.isLoading,
+      mode: mode ?? this.mode,
+      unauthorized: unauthorized ?? this.unauthorized,
+      lastError: clearError ? null : (lastError ?? this.lastError),
+    );
+  }
+}
+
+class OracleEscalationModeController
+    extends StateNotifier<OracleEscalationModeState> {
+  OracleEscalationModeController({required Ref ref})
+      : _ref = ref,
+        super(const OracleEscalationModeState(isLoading: true));
+
+  final Ref _ref;
+
+  /// (Re)read `oracle_escalation_mode` off `GET /settings`.
+  Future<void> refresh() async {
+    state = state.copyWith(isLoading: true, clearError: true);
+    final service = _ref.read(settingsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.getSettings(baseUrl: baseUrl);
+    if (!mounted) return;
+    switch (result) {
+      case GetSettingsOk(:final settings):
+        state = state.copyWith(
+          isLoading: false,
+          mode: settings.oracleEscalationMode,
+          unauthorized: false,
+        );
+      case GetSettingsUnauthorized():
+        state = state.copyWith(
+          isLoading: false,
+          unauthorized: true,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case GetSettingsError(:final message):
+        state = state.copyWith(isLoading: false, lastError: message);
+    }
+  }
+
+  /// Persist the picked mode. Returns the typed result so the tile can drive
+  /// its SnackBar.
+  Future<SaveSettingsResult> pick(OracleEscalationMode mode) async {
+    final service = _ref.read(settingsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.updateField(
+      'oracle_escalation_mode',
+      mode.wire,
+      baseUrl: baseUrl,
+    );
+    if (!mounted) return result;
+    switch (result) {
+      case SaveSettingsOk():
+        // Optimistic local update — the server merged the single field.
+        state = state.copyWith(
+          mode: mode,
+          unauthorized: false,
+          clearError: true,
+        );
+      case SaveSettingsUnauthorized():
+        state = state.copyWith(unauthorized: true);
+      case SaveSettingsError(:final message):
+        state = state.copyWith(lastError: message);
+    }
+    return result;
+  }
+}
+
+final oracleEscalationModeControllerProvider = StateNotifierProvider
+    .autoDispose<OracleEscalationModeController, OracleEscalationModeState>(
+        (ref) {
+  final c = OracleEscalationModeController(ref: ref);
+  // ignore: discarded_futures
+  c.refresh();
+  return c;
+});
+
+/// The "Low-confidence question routing" tile (LEARNED_ORACLE §3.4). Sits
+/// below the Ralph default-model tile; lets the user choose where the in-loop
+/// Learned Oracle sends a question it isn't confident enough to auto-answer.
+class OracleEscalationModeTile extends ConsumerWidget {
+  const OracleEscalationModeTile({super.key});
+
+  static const String label = 'Low-confidence question routing';
+
+  static const String helperText =
+      'When the Learned Oracle is not confident enough to auto-answer an '
+      'in-loop question, where should it ask you?';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(oracleEscalationModeControllerProvider);
+    return ListTile(
+      key: const ValueKey('oracle-escalation-mode'),
+      leading: const Icon(Icons.alt_route_outlined),
+      title: const Text(label),
+      subtitle: Text('Currently: ${state.mode.label} — ${state.mode.description}'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _pickMode(context, ref),
+    );
+  }
+
+  Future<void> _pickMode(BuildContext context, WidgetRef ref) async {
+    final current = ref.read(oracleEscalationModeControllerProvider).mode;
+    final picked = await showModalBottomSheet<OracleEscalationMode>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) {
+        final text = Theme.of(sheetCtx).textTheme;
+        return SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              const SizedBox(height: 8),
+              ListTile(
+                title: Text(label, style: text.titleMedium),
+                subtitle: const Text(helperText),
+              ),
+              const Divider(height: 1),
+              for (final mode in OracleEscalationMode.values)
+                ListTile(
+                  key: ValueKey('oracle-escalation-pick-${mode.wire}'),
+                  leading: Icon(
+                    current == mode
+                        ? Icons.check
+                        : Icons.radio_button_unchecked,
+                  ),
+                  title: Text(mode.label),
+                  subtitle: Text(mode.description),
+                  onTap: () => Navigator.of(sheetCtx).pop(mode),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+    if (picked == null || !context.mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final r = await ref
+        .read(oracleEscalationModeControllerProvider.notifier)
+        .pick(picked);
+    if (!context.mounted) return;
+    switch (r) {
+      case SaveSettingsOk():
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text('Low-confidence questions: ${picked.label}'),
+          ),
+        );
+      case SaveSettingsUnauthorized():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Your session expired. Please sign in again.'),
+          ),
+        );
+      case SaveSettingsError(:final message):
+        messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+}
+
 // ─── "Default Sentinel Review Model" tile (SENTINEL_MULTI_TENANT §7.1) ──
 //
 // Sibling of the Ralph tile. Picks which `LlmProfile` Sentinel uses when it
@@ -688,6 +888,10 @@ class LlmProfilesScreen extends ConsumerWidget {
           // §7.6 — the per-user Ralph default-model picker sits above the
           // profile list, visible in every state (loading/empty/list).
           const DefaultRalphRunnerProfileTile(),
+          const Divider(height: 1),
+          // LEARNED_ORACLE §0.1/§3.4 (Phase 5) — where a low-confidence
+          // in-loop oracle question is routed (both/chat/async).
+          const OracleEscalationModeTile(),
           const Divider(height: 1),
           // SENTINEL_MULTI_TENANT §7.1 — the Sentinel review-model picker
           // sits directly below the Ralph tile (sibling tile, shared

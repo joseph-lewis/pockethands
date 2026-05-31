@@ -38,6 +38,65 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_client.dart';
 
+/// POCKETHANDS_RALPH_LEARNED_ORACLE PRD §0.1 / §3.4 (Phase 5) — where a
+/// low-confidence in-loop oracle question is routed. Mirrors the server-side
+/// `oracle_escalation_mode` enum string (`both`/`chat`/`async`).
+enum OracleEscalationMode {
+  /// `chat` — always surface a live chat card; answering resumes the loop.
+  chat,
+
+  /// `async` — always pause the loop (`awaiting_human`), push, and surface on
+  /// the Ralph dashboard for later answering.
+  async_,
+
+  /// `both` (DEFAULT) — chat card if the conversation/app is open, else pause
+  /// + push + dashboard. The safest "never drop a question" behaviour.
+  both;
+
+  /// The wire string sent to / read from the server (`oracle_escalation_mode`).
+  String get wire => switch (this) {
+        OracleEscalationMode.chat => 'chat',
+        OracleEscalationMode.async_ => 'async',
+        OracleEscalationMode.both => 'both',
+      };
+
+  /// Short human label for the settings UI.
+  String get label => switch (this) {
+        OracleEscalationMode.chat => 'Chat',
+        OracleEscalationMode.async_ => 'Async',
+        OracleEscalationMode.both => 'Both (recommended)',
+      };
+
+  /// One-line description of the routing behaviour (settings UI, §3.4).
+  String get description => switch (this) {
+        OracleEscalationMode.chat =>
+          'Always ask in the live chat — answering resumes the loop '
+              'immediately.',
+        OracleEscalationMode.async_ =>
+          'Always pause the loop, send a push, and surface the question on the '
+              'Ralph dashboard to answer later.',
+        OracleEscalationMode.both =>
+          'Ask in chat if the conversation is open, otherwise pause + push + '
+              'dashboard. Never drops a question.',
+      };
+
+  /// Forgiving parse of the server string. A missing/null/unknown value reads
+  /// as [OracleEscalationMode.both] (the never-drop default).
+  static OracleEscalationMode fromWire(Object? value) {
+    if (value is String) {
+      switch (value.trim().toLowerCase()) {
+        case 'chat':
+          return OracleEscalationMode.chat;
+        case 'async':
+          return OracleEscalationMode.async_;
+        case 'both':
+          return OracleEscalationMode.both;
+      }
+    }
+    return OracleEscalationMode.both;
+  }
+}
+
 /// Slice of `GET /settings` the M6 System-prompt tab cares about.
 /// We deliberately do NOT model the whole `GETSettingsModel` — other
 /// tabs will add their own slices to this class (or new sibling
@@ -51,6 +110,7 @@ class UserSettings {
     this.memoryEnabled = true,
     this.oracleAutoanswerConfidenceThreshold = 0.85,
     this.oracleLearningEnabled = true,
+    this.oracleEscalationMode = OracleEscalationMode.both,
   });
 
   /// Server patch §5.1 — user-defined prompt prefix prepended to every
@@ -94,6 +154,13 @@ class UserSettings {
   /// Mirrors the server-side `oracle_learning_enabled` field.
   final bool oracleLearningEnabled;
 
+  /// POCKETHANDS_RALPH_LEARNED_ORACLE PRD §0.1 / §3.4 (Phase 5) —
+  /// `oracle_escalation_mode`. Where a low-confidence in-loop oracle question
+  /// is routed. DEFAULT **both**: a missing/null/unknown key (new users +
+  /// legacy docs) reads as `both` (the never-drop behaviour). Mirrors the
+  /// server-side `oracle_escalation_mode` field.
+  final OracleEscalationMode oracleEscalationMode;
+
   /// Parse the body of `GET /api/v1/settings`. The PRD describes the
   /// response as `GETSettingsModel` and §5.1 adds `global_system_prompt`
   /// at the top level of that model. We also tolerate a `null` or
@@ -123,6 +190,8 @@ class UserSettings {
       ),
       oracleLearningEnabled:
           _parseLearningEnabled(raw['oracle_learning_enabled']),
+      oracleEscalationMode:
+          OracleEscalationMode.fromWire(raw['oracle_escalation_mode']),
     );
   }
 

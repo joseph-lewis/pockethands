@@ -80,6 +80,16 @@ class UserSettings(BaseModel):
     # missing/legacy key reads as ON (the oracle learns unless explicitly off).
     oracle_learning_enabled: bool = True
 
+    # NEW (POCKETHANDS_RALPH_LEARNED_ORACLE PRD §0.1, Phase 5) — where a
+    # low-confidence in-loop oracle question is routed (PRD §3.4):
+    #   * ``both``  (DEFAULT) — chat card if the conversation/app is open, else
+    #                pause + push + dashboard.
+    #   * ``chat``  — always a live chat card; answering resumes the loop.
+    #   * ``async`` — always pause (``awaiting_human``) + push + dashboard.
+    # Stored per-user in ``settings.json``. DEFAULT ``both`` so a missing/legacy
+    # key reads as the safest never-drop behaviour.
+    oracle_escalation_mode: str = "both"
+
     @field_validator("oracle_autoanswer_confidence_threshold")
     @classmethod
     def _clamp_threshold(cls, value: object) -> float:
@@ -96,6 +106,21 @@ class UserSettings(BaseModel):
         if parsed != parsed:  # NaN
             return 0.85
         return max(0.0, min(1.0, parsed))
+
+    @field_validator("oracle_escalation_mode")
+    @classmethod
+    def _normalize_escalation_mode(cls, value: object) -> str:
+        """Forgivingly coerce ``oracle_escalation_mode`` to one of the §0.1
+        enum members (``both``/``chat``/``async``), mirroring the Flutter
+        ``_parseEscalationMode`` fallback so an out-of-range/legacy value can
+        never drift client vs. server. Anything unrecognised (None, blank,
+        typo, non-string) falls back to the never-drop default ``both`` rather
+        than raising — same forgiving posture as the sibling rules above."""
+        if isinstance(value, str):
+            candidate = value.strip().lower()
+            if candidate in {"both", "chat", "async"}:
+                return candidate
+        return "both"
 
 
 __all__ = [
