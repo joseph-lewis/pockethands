@@ -386,7 +386,7 @@ def _require_workspace(supervisor: RalphSupervisor, project_id: str) -> Path:
 
 # --------------------------------------------------------------------------
 # Per-project ownership registry (Phase 7 — POST /notify AUTHZ; Sentinel
-# f_cf6d3c / f_dcbf9a)
+# f_cf6d3c / f_dcbf9a; iter-081 hardening, Sentinel kigi23as7148ofw824qz79n3)
 # --------------------------------------------------------------------------
 #
 # ``/api/v1/ralph/notify`` fires a user-blocking push (question / halt /
@@ -394,13 +394,47 @@ def _require_workspace(supervisor: RalphSupervisor, project_id: str) -> Path:
 # push for a project they do not own (cross-user or arbitrary ``project_id``).
 # The owning ``user_id`` is the JWT ``sub`` of the loop's ``RALPH_OH_JWT`` — we
 # "register the loop to that user in the supervisor" by writing a tiny
-# Python-owned ``.ralph/owner.json`` marker at loop start (``_spawn_loop``).
-# ``/notify`` reads it back and 403s on any mismatch. The marker stores ONLY the
+# Python-owned ``owner.json`` marker at loop start (``_spawn_loop``). ``/notify``
+# reads it back and 403s on any mismatch. The marker stores ONLY the
 # already-public ``github:<id>`` sub (the per-user path anchor used everywhere) —
 # never the JWT itself, which is never persisted/logged.
+#
+# HARDENING (iter-081). The authoritative marker now lives in the SUPERVISOR-OWNED
+# project dir at ``<projects_root>/<project_id>/owner.json`` — a SIBLING of the
+# sandbox-bind-mounted ``workspace/`` dir, NOT inside it. The Ralph loop runs
+# inside ``workspace/`` and can freely write under ``workspace/.ralph/``; it
+# CANNOT reach this parent path, so a compromised loop can no longer rewrite its
+# own owner marker to spoof a cross-user push. (The supervisor is otherwise
+# stateless — it rebuilds its loop registry from per-workspace ``state.json`` —
+# so a single host-owned marker file per project is the bounded "supervisor-owned
+# registry" the FOLLOW-UP asked for, with no new DB/plumbing.) The pre-hardening
+# in-workspace marker is still READ as a fallback and migrated up on first read,
+# so loops registered before this change (iter-070..iter-080) keep working
+# (backfill). Backfilling truly pre-iter-070 loops (which have NO marker at all)
+# from the base conversation-store ``created_by_user_id`` remains a separate
+# FOLLOW-UP, gated on ``app_server.config.get_app_conversation_info_service`` /
+# ``services.injector.InjectorState`` being vendored+importable in the overlay
+# (today they live only in base OpenHands, not this checkout).
 
 
-def _owner_marker_path(supervisor: RalphSupervisor, project_id: str) -> Path:
+def _supervisor_owner_path(supervisor: RalphSupervisor, project_id: str) -> Path:
+    """Authoritative, tamper-resistant owner marker for ``project_id``.
+
+    ``<projects_root>/<project_id>/owner.json`` — a sibling of the bind-mounted
+    ``workspace/`` dir, outside the sandbox's reach. This is the location
+    ``/notify`` trusts.
+    """
+    return supervisor.projects_root / project_id / 'owner.json'
+
+
+def _legacy_owner_marker_path(
+    supervisor: RalphSupervisor, project_id: str
+) -> Path:
+    """Pre-hardening marker location INSIDE the bind-mounted workspace.
+
+    Kept only for read-time backfill/migration of loops registered before the
+    iter-081 hardening (iter-070..iter-080 wrote here). Never written anymore.
+    """
     return _workspace(supervisor, project_id) / '.ralph' / 'owner.json'
 
 
@@ -410,12 +444,13 @@ def _register_project_owner(
     """Best-effort: stamp the loop's owning ``user_id`` into ``owner.json``.
 
     Called after a successful ``start_loop`` so a later ``/notify`` can prove the
-    caller owns the project. Failure to write the marker must NEVER break loop
+    caller owns the project. Writes the SUPERVISOR-OWNED marker (outside the
+    sandbox-writable workspace). Failure to write the marker must NEVER break loop
     start — a missing marker simply means ``/notify`` will fail-closed (403) for
     that project until it is re-registered, which is the safe default.
     """
     try:
-        marker = _owner_marker_path(supervisor, project_id)
+        marker = _supervisor_owner_path(supervisor, project_id)
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(
             json.dumps({'owner_user_id': user_id}, indent=2) + '\n',
@@ -429,20 +464,43 @@ def _register_project_owner(
         )
 
 
+def _owner_from_marker(path: Path) -> Optional[str]:
+    """Read a single ``owner.json`` marker → owning ``user_id`` or ``None``."""
+    data = _read_json(path)
+    if not isinstance(data, dict):
+        return None
+    owner = data.get('owner_user_id')
+    return owner if isinstance(owner, str) and owner else None
+
+
 def _read_project_owner(
     supervisor: RalphSupervisor, project_id: str
 ) -> Optional[str]:
     """Return the registered owning ``user_id`` for a project, or ``None``.
 
-    ``None`` (no marker / unreadable / malformed) means "ownership unproven" —
-    the caller MUST treat that as NOT owned (fail-closed) so a loop whose owner
-    was never registered cannot be notified by an arbitrary authenticated user.
+    Reads the authoritative SUPERVISOR-OWNED marker FIRST. If it is absent (a loop
+    registered before the iter-081 hardening, whose only marker is the legacy
+    in-workspace ``owner.json``), fall back to that legacy marker AND migrate it up
+    to the supervisor-owned location so the next read is authoritative (backfill).
+    The in-workspace marker can therefore NEVER override an existing supervisor
+    marker — a compromised loop cannot rewrite its own owner once registered.
+
+    ``None`` (no marker anywhere / unreadable / malformed) means "ownership
+    unproven" — the caller MUST treat that as NOT owned (fail-closed) so a loop
+    whose owner was never registered cannot be notified by an arbitrary user.
     """
-    data = _read_json(_owner_marker_path(supervisor, project_id))
-    if not isinstance(data, dict):
-        return None
-    owner = data.get('owner_user_id')
-    return owner if isinstance(owner, str) and owner else None
+    owner = _owner_from_marker(_supervisor_owner_path(supervisor, project_id))
+    if owner:
+        return owner
+    legacy_owner = _owner_from_marker(
+        _legacy_owner_marker_path(supervisor, project_id)
+    )
+    if legacy_owner:
+        # Migrate the pre-hardening marker up to the supervisor-owned location so
+        # subsequent reads are authoritative (and tamper-resistant).
+        _register_project_owner(supervisor, project_id, legacy_owner)
+        return legacy_owner
+    return None
 
 
 def _read_queue(ralph_dir: Path) -> dict:
@@ -926,11 +984,14 @@ async def ralph_notify(
     the chat-state pushes (Gate 7) via
     :func:`openhands.server.push.ralph_events.send_ralph_event`.
 
-    AUTHZ (Sentinel f_cf6d3c / f_dcbf9a). The acting ``user_id`` is the JWT
-    ``sub`` ONLY (never the body). The caller MUST own ``project_id``: we read
-    the ``owner.json`` marker registered at loop start and 403 on any mismatch
-    (or if ownership was never registered) so an authenticated caller can NEVER
-    spoof a halt/completion/question push for an arbitrary or cross-user project.
+    AUTHZ (Sentinel f_cf6d3c / f_dcbf9a; iter-081 hardening). The acting
+    ``user_id`` is the JWT ``sub`` ONLY (never the body). The caller MUST own
+    ``project_id``: we read the authoritative supervisor-owned ``owner.json``
+    marker (``<projects_root>/<project_id>/owner.json``, outside the sandbox
+    bind-mount) registered at loop start and 403 on any mismatch (or if ownership
+    was never registered) so an authenticated caller can NEVER spoof a
+    halt/completion/question push for an arbitrary or cross-user project, and a
+    compromised loop cannot rewrite its own in-workspace marker to escalate.
     """
     from openhands.server.push.dispatcher import RALPH_KINDS
     from openhands.server.push.ralph_events import send_ralph_event

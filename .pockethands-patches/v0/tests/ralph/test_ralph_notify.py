@@ -10,6 +10,11 @@ OWNING user's per-user device-token set. These tests assert:
   user A's project — even when B is on the ralph allow-list — because the
   `owner.json` marker registered at loop start names A. A project whose owner
   was never registered also fails closed (403).
+- AUTHZ hardening (iter-081, Sentinel kigi23as7148ofw824qz79n3): the
+  authoritative owner marker lives in the supervisor-owned project dir
+  (`<root>/<id>/owner.json`), OUTSIDE the sandbox-bind-mounted `workspace/`, so a
+  compromised loop cannot rewrite its own owner; the legacy in-workspace marker is
+  still read as a backfill fallback and migrated up on first read.
 - contract: an unknown event kind → 400; a real ralph kind → 200 and the
   dispatcher is invoked exactly once with the right `kind` / `user_id` /
   `conversation_id` (== project_id, §3.1); the `oh://conversations/<id>`
@@ -86,7 +91,9 @@ class _FakeDispatcher:
 
 
 def _make_project(projects_root: Path, project_id: str, owner: str | None) -> Path:
-    """Create `<root>/<id>/workspace/.ralph/` and (optionally) stamp owner.json."""
+    """Create `<root>/<id>/workspace/.ralph/` and (optionally) stamp the LEGACY
+    in-workspace owner.json (pre-iter-081 marker location, still read as a
+    backfill fallback)."""
     ralph_dir = projects_root / project_id / 'workspace' / '.ralph'
     ralph_dir.mkdir(parents=True, exist_ok=True)
     if owner is not None:
@@ -94,6 +101,17 @@ def _make_project(projects_root: Path, project_id: str, owner: str | None) -> Pa
             json.dumps({'owner_user_id': owner}) + '\n', encoding='utf-8'
         )
     return ralph_dir
+
+
+def _stamp_supervisor_owner(projects_root: Path, project_id: str, owner: str) -> Path:
+    """Write the authoritative SUPERVISOR-OWNED owner marker
+    (`<root>/<id>/owner.json`, outside the bind-mounted workspace)."""
+    marker = projects_root / project_id / 'owner.json'
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(
+        json.dumps({'owner_user_id': owner}) + '\n', encoding='utf-8'
+    )
+    return marker
 
 
 def _make_client(
@@ -220,6 +238,93 @@ def test_unregistered_owner_fails_closed_403(tmp_path, monkeypatch):
     )
     assert resp.status_code == 403
     assert disp.calls == []
+
+
+# --------------------------------------------------------------------------
+# AUTHZ hardening (iter-081) — supervisor-owned marker
+# --------------------------------------------------------------------------
+
+
+def test_supervisor_owned_marker_is_authoritative(tmp_path, monkeypatch):
+    """A loop registered post-hardening has ONLY the supervisor-owned marker
+    (no in-workspace owner.json) — the owner can still notify (200) and a
+    non-owner is rejected (403)."""
+    root = tmp_path / 'projects'
+    _make_project(root, 'conv-1', owner=None)  # workspace exists, no legacy marker
+    _stamp_supervisor_owner(root, 'conv-1', 'alice')
+
+    # Owner alice → 200.
+    disp = _FakeDispatcher()
+    client = _make_client(monkeypatch, root, user_id='alice', dispatcher=disp)
+    resp = client.post(
+        '/api/v1/ralph/notify',
+        json={'event': 'ralph_completed', 'project_id': 'conv-1'},
+    )
+    assert resp.status_code == 200, resp.text
+    assert len(disp.calls) == 1
+
+    # Non-owner bob (allow-listed) → 403, no send.
+    disp_b = _FakeDispatcher()
+    client_b = _make_client(monkeypatch, root, user_id='bob', dispatcher=disp_b)
+    resp_b = client_b.post(
+        '/api/v1/ralph/notify',
+        json={'event': 'ralph_completed', 'project_id': 'conv-1'},
+    )
+    assert resp_b.status_code == 403
+    assert disp_b.calls == []
+
+
+def test_workspace_marker_cannot_override_supervisor_marker(tmp_path, monkeypatch):
+    """Tamper-resistance: a compromised loop rewrites its in-workspace owner.json
+    to its own attacker id, but the authoritative supervisor-owned marker wins —
+    the real owner can notify, the attacker cannot."""
+    root = tmp_path / 'projects'
+    # Legacy in-workspace marker claims `bob` (simulating sandbox tampering)...
+    _make_project(root, 'conv-1', owner='bob')
+    # ...but the supervisor-owned marker (outside the sandbox) names alice.
+    _stamp_supervisor_owner(root, 'conv-1', 'alice')
+
+    # alice (real owner) → 200.
+    disp = _FakeDispatcher()
+    client = _make_client(monkeypatch, root, user_id='alice', dispatcher=disp)
+    resp = client.post(
+        '/api/v1/ralph/notify',
+        json={'event': 'ralph_halted', 'project_id': 'conv-1'},
+    )
+    assert resp.status_code == 200, resp.text
+
+    # bob (the in-workspace marker's claim) → 403: the tampered marker is ignored.
+    disp_b = _FakeDispatcher()
+    client_b = _make_client(monkeypatch, root, user_id='bob', dispatcher=disp_b)
+    resp_b = client_b.post(
+        '/api/v1/ralph/notify',
+        json={'event': 'ralph_halted', 'project_id': 'conv-1'},
+    )
+    assert resp_b.status_code == 403
+    assert disp_b.calls == []
+
+
+def test_legacy_workspace_marker_is_migrated_backfill(tmp_path, monkeypatch):
+    """Backfill: a pre-hardening loop has ONLY the legacy in-workspace marker.
+    The owner can still notify (200) AND the marker is migrated up to the
+    supervisor-owned location so subsequent reads are authoritative."""
+    root = tmp_path / 'projects'
+    _make_project(root, 'conv-1', owner='alice')  # legacy marker only
+    supervisor_marker = root / 'conv-1' / 'owner.json'
+    assert not supervisor_marker.exists()  # not yet migrated
+
+    disp = _FakeDispatcher()
+    client = _make_client(monkeypatch, root, user_id='alice', dispatcher=disp)
+    resp = client.post(
+        '/api/v1/ralph/notify',
+        json={'event': 'ralph_question', 'project_id': 'conv-1'},
+    )
+    assert resp.status_code == 200, resp.text
+    assert len(disp.calls) == 1
+
+    # The legacy marker was migrated up to the supervisor-owned location.
+    assert supervisor_marker.exists()
+    assert json.loads(supervisor_marker.read_text())['owner_user_id'] == 'alice'
 
 
 def test_unknown_project_is_404(tmp_path, monkeypatch):
