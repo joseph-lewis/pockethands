@@ -429,16 +429,23 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
     if (_resolveFinished) {
       if (_activeConversationsHaveNoRepo) {
         // We found active conversations but they're all freeform
-        // sandboxes — there's no repo cloned to sync from. Tell the
-        // user the actionable next step instead of pre-filling a
-        // path the server will reject.
-        return 'No repo to sync — your active chats are freeform '
-            'sandboxes with no Git project attached. Start a chat '
-            'with a project from the Projects screen, or enter a '
-            'path manually (e.g. /workspace/project/my-repo).';
+        // sandboxes — there's no repo cloned to sync from. Spell out
+        // that having repos in GitHub/GitLab is NOT enough: this
+        // screen reads from a repo cloned INTO an open chat, not from
+        // the provider account directly. Give the actionable next step
+        // instead of pre-filling a path the server will reject.
+        return 'Nothing to sync yet. This screen imports config from a '
+            'repo that\'s cloned into an open chat — not from your '
+            'GitHub or GitLab account directly. Open a chat on one of '
+            'your projects (Projects screen → pick a repo → start a '
+            'chat), then come back. Or enter a server path manually '
+            '(e.g. /workspace/project/my-repo).';
       }
-      return 'No active conversation found — enter a path under '
-          '/workspace or /tmp/sandbox (e.g. /workspace/project/my-repo).';
+      return 'No active chat to sync from. This screen imports config '
+          'from a repo that\'s cloned into an open chat — not from your '
+          'GitHub or GitLab account directly. Open a chat on one of your '
+          'projects, then come back. Or enter a path under /workspace or '
+          '/tmp/sandbox (e.g. /workspace/project/my-repo).';
     }
     return 'Path under /workspace or /tmp/sandbox on the server.';
   }
@@ -536,14 +543,18 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
       // the user what to do instead.
       ctrl.setLocalInfo(_resolveFinished
           ? (_activeConversationsHaveNoRepo
-              ? 'No repo to sync — your active chats are freeform '
-                  'sandboxes with no Git project attached. Start a '
-                  'chat with a project from the Projects screen, or '
-                  'enter a path manually (e.g. /workspace/project/'
-                  'openhandapp).'
-              : 'Enter a repo path under /workspace or /tmp/sandbox '
-                  '(e.g. /workspace/project/openhandapp). '
-                  'No active conversation was found to auto-fill from.')
+              ? 'Nothing to sync yet. This screen imports config from a '
+                  'repo that\'s cloned into an open chat — not from your '
+                  'GitHub or GitLab account directly. Open a chat on one '
+                  'of your projects (Projects screen → pick a repo → '
+                  'start a chat), then come back. Or enter a server path '
+                  'manually (e.g. /workspace/project/openhandapp).'
+              : 'No active chat to sync from. This screen imports config '
+                  'from a repo that\'s cloned into an open chat — not '
+                  'from your GitHub or GitLab account directly. Open a '
+                  'chat on one of your projects, then come back. Or enter '
+                  'a path under /workspace or /tmp/sandbox '
+                  '(e.g. /workspace/project/openhandapp).')
           : 'Still detecting your active conversation — try again in a moment, '
               'or enter a path under /workspace or /tmp/sandbox.');
       messenger?.showSnackBar(
@@ -878,9 +889,10 @@ class _SyncForm extends StatelessWidget {
             labelText: 'Repo path on the server',
             hintText: '/workspace/project/openhandapp',
             helperText: helperText,
-            // Allow long paths to wrap to two lines without truncating —
-            // the auto-fill message can be longer than the field.
-            helperMaxLines: 3,
+            // Allow the helper to wrap without truncating — the
+            // empty-state copy (GitHub/GitLab clarification) runs several
+            // lines longer than a plain auto-fill message.
+            helperMaxLines: 6,
             border: const OutlineInputBorder(),
           ),
           style: const TextStyle(
