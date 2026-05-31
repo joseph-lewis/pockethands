@@ -55,6 +55,7 @@ import '../../services/file_attachment_service.dart';
 import '../../services/image_attachment_service.dart';
 import '../../services/push_notification_service.dart';
 import '../../services/slash_command_handler.dart';
+import '../../screens/ralph_dashboard_screen.dart';
 import '../../screens/ralph_stream_screen.dart';
 import 'mic_button_controller.dart';
 import '../settings/rules/rules_project_screen.dart';
@@ -2339,7 +2340,7 @@ final chatOverflowControllerProvider = AutoDisposeStateNotifierProvider
 /// idle. Surfaced to the widget so it can disable both menu items
 /// at once and (optionally) show a tiny indicator next to the
 /// in-flight verb.
-enum ChatOverflowAction { pause, resume, viewRules }
+enum ChatOverflowAction { pause, resume, viewRules, openRalphDashboard }
 
 @immutable
 class ChatOverflowState {
@@ -2546,6 +2547,19 @@ class ChatOverflowMenu extends ConsumerWidget {
             title: Text('View rules'),
           ),
         ),
+        // Entry point into the per-conversation Ralph dashboard (PRD §6
+        // Phase 1, tracker T07). Read-only navigation — opens the loop
+        // view for this conversation (projectId == conversationId).
+        PopupMenuItem<ChatOverflowAction>(
+          key: ValueKey('chat-overflow-ralph-dashboard'),
+          value: ChatOverflowAction.openRalphDashboard,
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.dashboard_customize_outlined),
+            title: Text('Ralph dashboard'),
+          ),
+        ),
       ],
     );
   }
@@ -2563,6 +2577,16 @@ class ChatOverflowMenu extends ConsumerWidget {
       GoRouter.of(context).pushNamed(
         RulesProjectScreen.routeName,
         pathParameters: {'id': conversationId},
+      );
+      return;
+    }
+    // Read-only navigation into the Ralph dashboard for this
+    // conversation (T07). projectId == conversationId per the route
+    // convention registered in app.dart (T04).
+    if (action == ChatOverflowAction.openRalphDashboard) {
+      GoRouter.of(context).pushNamed(
+        RalphDashboardScreen.routeName,
+        pathParameters: {'projectId': conversationId},
       );
       return;
     }

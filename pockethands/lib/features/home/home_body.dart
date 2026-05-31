@@ -32,6 +32,7 @@ import '../projects/git_repositories_service.dart';
 import '../projects/project_detail_screen.dart';
 import '../projects/project_list_screen.dart';
 import '../projects/repository.dart';
+import '../../screens/ralph_dashboard_screen.dart';
 import '../settings/linked_providers/linked_provider.dart';
 import '../settings/linked_providers/linked_providers_controller.dart';
 
@@ -303,7 +304,28 @@ class _RecentChatRow extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
             ),
-      trailing: Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+      // Trailing pair: an entry point into this conversation's Ralph
+      // dashboard (PRD §6 Phase 1, tracker T07 — projectId == conv.id)
+      // plus the usual "open chat" chevron. The dashboard button has
+      // its own tap handler so it doesn't fall through to the row's
+      // onTap (which resumes the chat).
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            key: ValueKey('home-chat-ralph-${conv.id}'),
+            icon: const Icon(Icons.dashboard_customize_outlined),
+            tooltip: 'Ralph dashboard',
+            visualDensity: VisualDensity.compact,
+            color: scheme.onSurfaceVariant,
+            onPressed: () => context.pushNamed(
+              RalphDashboardScreen.routeName,
+              pathParameters: {'projectId': conv.id},
+            ),
+          ),
+          Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+        ],
+      ),
       onTap: () => context.pushNamed(
         ChatScreen.routeName,
         pathParameters: {'id': conv.id},
