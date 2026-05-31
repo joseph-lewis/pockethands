@@ -54,6 +54,10 @@ from pydantic import BaseModel
 
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 from openhands.server.auth.permissions import require_ralph_permission
+from openhands.server.routes.ralph_synthesis import (
+    build_fallback_prd,
+    synthesize_prd_markdown,
+)
 from openhands.server.services.ralph_supervisor import (
     LoopConflictError,
     ProjectNotFoundError,
@@ -189,6 +193,16 @@ class StartRequest(BaseModel):
     # server default (openhands-conversation). Explicit values: claude-tmux |
     # python | openhands-conversation.
     runner_kind: Optional[str] = None
+
+
+class SynthesizeRequest(BaseModel):
+    # POCKETHANDS_RALPH_MODE Phase 3: a plain, possibly-vague request that the
+    # synthesis turn converts into a checkbox PRD. `conversation_id` correlates
+    # the result back to the originating chat; `selected_repository` (optional)
+    # gives the synthesis target context.
+    message: str
+    conversation_id: str
+    selected_repository: Optional[str] = None
 
 
 class StopRequest(BaseModel):
@@ -411,6 +425,69 @@ async def ralph_start(
         ) from exc
     except SupervisorError as exc:
         raise HTTPException(500, str(exc)) from exc
+
+
+@ralph_router.post('/synthesize')
+async def ralph_synthesize(
+    request: Request,
+    body: SynthesizeRequest,
+) -> dict:
+    """Turn a plain message into a checkbox PRD (PRD §6 Phase 3 `/synthesize`).
+
+    Runs a **synthesis agent turn using the caller's active LLM profile** (via
+    the guarded seam in `ralph_synthesis.py`) to convert ``body.message`` into a
+    Ralph-runnable PRD with an inferred title, a TL;DR, and a `- [ ]` tracker.
+    If the model machinery is unavailable in this process or the turn fails /
+    returns a PRD without checkboxes, it falls back to a deterministic
+    checkbox PRD so the result ALWAYS passes ``_require_checkboxes()`` (and so
+    the downstream ``/start`` never 422s with ``no_tracker_checkboxes``).
+
+    This endpoint only *drafts* the PRD; auto-starting a loop from it and the
+    ambiguity-question pass are the next Phase-3 tracker tasks. ``asked_questions``
+    is therefore always ``False`` and ``ralph_project_id`` always ``null`` here.
+    """
+    user_id = await _require_permission(request, 'ralph:start')
+
+    message = (body.message or '').strip()
+    if not message:
+        raise HTTPException(
+            422, {'reason': 'empty_message', 'detail': 'message must be non-empty'}
+        )
+
+    prd = await synthesize_prd_markdown(
+        user_id,
+        message,
+        conversation_id=body.conversation_id,
+        selected_repository=body.selected_repository,
+    )
+    source = 'llm'
+    if not prd or _count_checkboxes(prd) == 0:
+        reason = 'llm_unavailable_or_empty' if not prd else 'llm_no_checkboxes'
+        prd = build_fallback_prd(message)
+        source = 'fallback'
+        # Aggregate signal so operators can spot a broken user LLM profile /
+        # prompt drift — the degraded path still returns 200, so without this
+        # log the most important transition would be invisible (Sentinel
+        # gx087tob observability finding).
+        logger.info(
+            'ralph synthesize used deterministic fallback PRD '
+            '(reason=%s, conversation_id=%s, has_repo=%s)',
+            reason,
+            body.conversation_id,
+            body.selected_repository is not None,
+        )
+    # Belt-and-braces: the fallback always has checkboxes, so this never 422s —
+    # it guarantees the contract the downstream `/start` depends on.
+    _require_checkboxes(prd)
+
+    return {
+        'conversation_id': body.conversation_id,
+        'ralph_project_id': None,
+        'prd_markdown': prd,
+        'prd_title': _first_h1(prd),
+        'asked_questions': False,
+        'source': source,
+    }
 
 
 @ralph_router.get('/status')

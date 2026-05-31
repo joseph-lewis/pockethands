@@ -1,0 +1,219 @@
+"""Message→PRD synthesis seam for `POST /api/v1/ralph/synthesize` (PRD §6 Phase 3).
+
+The synthesize endpoint (`server/routes/ralph.py`) turns a plain, possibly-vague
+user message into a **checkbox PRD** (one that passes `_require_checkboxes()`)
+with an inferred title, a TL;DR, and a tracker. The actual model call — a
+**synthesis agent turn using the user's active LLM profile** — lives behind the
+guarded seam in this module, mirroring the transcription overlay's
+`postprocess.clean_transcript` precedent:
+
+  * The overlay imports cleanly WITHOUT upstream OpenHands (the LLM / settings
+    machinery is only present in the deployed container), so every concrete
+    import here is inside a `try/except` and ANY failure degrades to `None`.
+  * When the seam returns `None` (no upstream, no settings, model error, …) the
+    endpoint falls back to `build_fallback_prd(message)`, a pure deterministic
+    PRD that ALWAYS contains `- [ ]` tasks — so `/synthesize` never returns a
+    PRD the existing `/start` would 422 on with `no_tracker_checkboxes`.
+
+This task ships the endpoint + the synthesis seam ONLY. The richer synthesis
+prompt asset (`pockethands/.openhands/microagents/ralph_synthesis.md` + the
+overlay prompt) and the ambiguity-question / auto-start-`/start` behaviour are
+the NEXT Phase-3 tracker tasks — they layer on top of this seam.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
+
+#: Hard wall-clock cap on the synthesis LLM call. A stalled provider / network
+#: hang must degrade to the deterministic fallback rather than keep the
+#: `/synthesize` request open until an outer proxy timeout. Overridable via env
+#: for slow self-hosted models; clamped to a sane floor.
+_SYNTH_TIMEOUT_ENV = 'POCKETHANDS_RALPH_SYNTH_TIMEOUT_SEC'
+_DEFAULT_SYNTH_TIMEOUT_SEC = 90.0
+
+
+def _synth_timeout_sec() -> float:
+    try:
+        val = float(os.environ.get(_SYNTH_TIMEOUT_ENV, _DEFAULT_SYNTH_TIMEOUT_SEC))
+    except (TypeError, ValueError):
+        return _DEFAULT_SYNTH_TIMEOUT_SEC
+    return val if val >= 1.0 else _DEFAULT_SYNTH_TIMEOUT_SEC
+
+#: Matches an unchecked tracker checkbox — kept local (rather than importing
+#: from `ralph.py`) so this module has no inbound dependency on the router and
+#: stays import-light for unit tests.
+_CHECKBOX_RE = re.compile(r'(?m)^[ \t]*[-*][ \t]+\[ \]')
+
+#: Default synthesis instruction. A solid baseline so the endpoint produces a
+#: real checkbox PRD today; the NEXT tracker task augments this with the
+#: `ralph_synthesis.md` microagent asset + a fuller overlay prompt.
+SYNTHESIS_SYSTEM_PROMPT = (
+    'You convert a developer\'s plain, possibly-vague request into a complete '
+    'Ralph-runnable PRD in GitHub-flavoured Markdown. Output ONLY the Markdown '
+    'PRD — no preamble, no code fence around the whole document.\n\n'
+    'The PRD MUST contain, in order:\n'
+    '1. A single H1 title (`# <concise title>`) inferred from the request.\n'
+    '2. A `## TL;DR` section: 1-3 sentences restating the goal and scope.\n'
+    '3. A `## Tasks` section: a tracker of `- [ ]` checkbox items, each an '
+    'independently-verifiable, narrowly-scoped step (implement → test → '
+    'verify). There MUST be at least one `- [ ]` checkbox or the loop rejects '
+    'the PRD.\n\n'
+    'Keep tasks concrete and ordered. Prefer 3-8 tasks. Do not invent features '
+    'the request does not imply; default sensibly for unstated details.'
+)
+
+
+def _derive_title(message: str) -> str:
+    """Infer a concise H1 title from the request's first line/sentence.
+
+    Pure + deterministic (unit-testable). Falls back to a stable default when
+    the message is blank so the fallback PRD always has a real H1.
+    """
+    text = (message or '').strip()
+    if not text:
+        return 'Ralph synthesized task'
+    # First line, then first sentence within it.
+    first_line = text.splitlines()[0].strip()
+    sentence = re.split(r'(?<=[.!?])\s', first_line, maxsplit=1)[0].strip()
+    title = sentence or first_line
+    title = re.sub(r'\s+', ' ', title)
+    if len(title) > 60:
+        title = title[:57].rstrip() + '…'
+    return title[0].upper() + title[1:] if title else 'Ralph synthesized task'
+
+
+def build_synthesis_messages(
+    message: str, selected_repository: Optional[str] = None
+) -> list[dict[str, str]]:
+    """Build the chat messages for the synthesis turn (system + user)."""
+    user_parts = [f'Request:\n{(message or "").strip()}']
+    if selected_repository:
+        user_parts.append(f'\nTarget repository: {selected_repository}')
+    user_parts.append(
+        '\nWrite the checkbox PRD now (Markdown only, with `- [ ]` tasks).'
+    )
+    return [
+        {'role': 'system', 'content': SYNTHESIS_SYSTEM_PROMPT},
+        {'role': 'user', 'content': ''.join(user_parts)},
+    ]
+
+
+def build_fallback_prd(message: str) -> str:
+    """Deterministic checkbox PRD used when the LLM seam is unavailable.
+
+    ALWAYS contains `- [ ]` tasks so the synthesized PRD passes
+    `_require_checkboxes()` regardless of model availability. Pure + testable.
+    """
+    summary = (message or '').strip() or 'Build the requested change.'
+    title = _derive_title(message)
+    return (
+        f'# {title}\n\n'
+        '## TL;DR\n\n'
+        f'{summary}\n\n'
+        '## Tasks\n\n'
+        f'- [ ] Implement: {summary}\n'
+        '- [ ] Add tests covering the new behaviour.\n'
+        '- [ ] Verify the change end-to-end and update docs if needed.\n'
+    )
+
+
+def has_checkboxes(markdown: Optional[str]) -> bool:
+    """True iff `markdown` has at least one `- [ ]` tracker checkbox."""
+    return bool(markdown) and _CHECKBOX_RE.search(markdown) is not None
+
+
+def _extract_content(response: Any) -> Optional[str]:
+    """Pull the assistant text out of a litellm/OpenHands completion response.
+
+    Tolerant of both attribute-style (`ModelResponse`) and dict-style shapes so
+    the seam survives minor upstream API drift; returns `None` if it can't find
+    a non-empty string.
+    """
+    try:
+        choices = getattr(response, 'choices', None)
+        if choices is None and isinstance(response, dict):
+            choices = response.get('choices')
+        first = choices[0]
+        msg = getattr(first, 'message', None)
+        if msg is None and isinstance(first, dict):
+            msg = first.get('message')
+        content = getattr(msg, 'content', None)
+        if content is None and isinstance(msg, dict):
+            content = msg.get('content')
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+    except (AttributeError, IndexError, KeyError, TypeError):
+        return None
+    return None
+
+
+async def synthesize_prd_markdown(
+    user_id: str,
+    message: str,
+    *,
+    conversation_id: Optional[str] = None,
+    selected_repository: Optional[str] = None,
+) -> Optional[str]:
+    """Run the synthesis turn with the user's active LLM profile → PRD markdown.
+
+    Returns the model's PRD markdown on success, or `None` on ANY failure (no
+    upstream OpenHands in this process, no settings file, model/credential
+    error, empty output) — the caller then uses `build_fallback_prd`. Every
+    concrete import is guarded so the overlay imports cleanly without upstream
+    (transcription `postprocess` precedent).
+    """
+    try:  # noqa: SIM105 — concrete machinery only exists in the deployed image
+        from openhands.app_server.settings.file_settings_store import (
+            FileSettingsStore,
+        )
+        from openhands.llm.llm import LLM
+    except Exception:  # noqa: BLE001 — seam absent → deterministic fallback
+        logger.debug(
+            'PRD synthesis LLM machinery unavailable; deterministic fallback',
+            exc_info=True,
+        )
+        return None
+
+    try:
+        store = await FileSettingsStore.get_instance(user_id)
+        settings = await store.load()
+        if settings is None:
+            return None
+        llm_config = settings.agent_settings.llm
+        llm = LLM(config=llm_config)
+        messages = build_synthesis_messages(message, selected_repository)
+        # `LLM.completion` is a synchronous litellm wrapper — run off the loop,
+        # under a hard timeout so a hung provider degrades to the fallback
+        # instead of holding the request open until an outer proxy timeout.
+        response = await asyncio.wait_for(
+            asyncio.to_thread(llm.completion, messages=messages),
+            timeout=_synth_timeout_sec(),
+        )
+        return _extract_content(response)
+    except asyncio.TimeoutError:
+        logger.warning(
+            'PRD synthesis turn timed out after %.0fs; deterministic fallback',
+            _synth_timeout_sec(),
+        )
+        return None
+    except Exception:  # noqa: BLE001 — any model/settings error → fallback
+        logger.warning(
+            'PRD synthesis turn failed for user; using deterministic fallback',
+            exc_info=True,
+        )
+        return None
+
+
+__all__ = [
+    'SYNTHESIS_SYSTEM_PROMPT',
+    'build_synthesis_messages',
+    'build_fallback_prd',
+    'has_checkboxes',
+    'synthesize_prd_markdown',
+]
