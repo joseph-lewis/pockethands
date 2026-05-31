@@ -50,6 +50,30 @@ STARTUP_GRACE_SECONDS = 15
 # the bearer-bypass that depends on this being set.
 CREATED_BY_USER_ID_VARIABLE = 'OH_CREATED_BY_USER_ID_0'
 
+# PocketHands FOLLOW-UP (2026-06-01): on the Windows host, Docker draws a random
+# high host port for each bridge-mode sandbox port. Occasionally that port lands
+# in a WinNAT/Hyper-V excluded range and the daemon rejects the bind even though
+# `_find_unused_port` reported it free, e.g.
+#   "ports are not available to the host machine ... bind: An attempt was made to
+#    access a socket in a way forbidden by its access permissions".
+# It is intermittent (~1 in 4 starts) and a freshly drawn port retries clean, so
+# `start_sandbox` retries the run with new host ports before surfacing the error.
+_PORT_BIND_RETRY_ATTEMPTS = 5
+
+_PORT_BIND_ERROR_MARKERS = (
+    'ports are not available',
+    'port is already allocated',
+    'forbidden by its access permissions',
+    'address already in use',
+    'bind for',
+)
+
+
+def _is_port_bind_error(exc: Exception) -> bool:
+    """True if a Docker APIError looks like a host port-bind/allocation failure."""
+    message = str(exc).lower()
+    return any(marker in message for marker in _PORT_BIND_ERROR_MARKERS)
+
 
 def _get_use_host_network_default() -> bool:
     """Get the default value for use_host_network from environment variables.
@@ -125,6 +149,33 @@ class DockerSandboxService(SandboxService):
             s.listen(1)
             port = s.getsockname()[1]
         return port
+
+    def _build_bridge_port_mappings(self) -> dict[int, int]:
+        """Draw a fresh host port for each exposed container port (bridge mode).
+
+        Called once per `start_sandbox` attempt so a port-bind retry picks new
+        host ports rather than re-trying the same rejected one.
+        """
+        return {
+            exposed_port.container_port: self._find_unused_port()
+            for exposed_port in self.exposed_ports
+        }
+
+    def _remove_container_if_exists(self, container_name: str) -> None:
+        """Remove a leftover container by name, ignoring if absent.
+
+        A port-bind failure can leave a created-but-not-started container holding
+        the name; without this, the retry would fail with a name conflict instead
+        of getting a clean shot at a fresh port.
+        """
+        try:
+            existing = self.docker_client.containers.get(container_name)
+        except (NotFound, APIError):
+            return
+        try:
+            existing.remove(force=True)
+        except (NotFound, APIError):
+            pass
 
     def _docker_status_to_sandbox_status(self, docker_status: str) -> SandboxStatus:
         """Convert Docker container status to SandboxStatus."""
@@ -446,21 +497,14 @@ class DockerSandboxService(SandboxService):
                 idx = len(seen) - 1
                 env_vars[f'OH_ALLOW_CORS_ORIGINS_{idx}'] = origin
 
-        # Prepare port mappings and add port environment variables
-        # When using host network, container ports are directly accessible on the host
-        # so we use the container ports directly instead of mapping to random host ports
-        port_mappings: dict[int, int] | None = None
-        if self.use_host_network:
-            # Host network mode: container ports are directly accessible
-            for exposed_port in self.exposed_ports:
-                env_vars[exposed_port.name] = str(exposed_port.container_port)
-        else:
-            # Bridge network mode: map container ports to random host ports
-            port_mappings = {}
-            for exposed_port in self.exposed_ports:
-                host_port = self._find_unused_port()
-                port_mappings[exposed_port.container_port] = host_port
-                env_vars[exposed_port.name] = str(exposed_port.container_port)
+        # Prepare port mappings and add port environment variables.
+        # When using host network, container ports are directly accessible on the
+        # host so we use the container ports directly instead of mapping to random
+        # host ports. In bridge mode the host ports are drawn per attempt inside
+        # the retry loop below (so a port-bind retry picks fresh ports), but the
+        # container-port env vars are constant and set here.
+        for exposed_port in self.exposed_ports:
+            env_vars[exposed_port.name] = str(exposed_port.container_port)
 
         # Prepare labels
         labels = {
@@ -490,40 +534,88 @@ class DockerSandboxService(SandboxService):
                 f'Starting sandbox {container_name} with KVM device passthrough'
             )
 
-        try:
-            # Create and start the container
-            container = self.docker_client.containers.run(  # type: ignore[call-overload,misc]
-                image=sandbox_spec.id,
-                command=sandbox_spec.command,  # Use default command from image
-                remove=False,
-                name=container_name,
-                environment=env_vars,
-                ports=port_mappings,
-                volumes=volumes,
-                working_dir=sandbox_spec.working_dir,
-                labels=labels,
-                detach=True,
-                # Use Docker's tini init process to ensure proper signal handling and reaping of
-                # zombie child processes.
-                init=True,
-                # Allow agent-server containers to resolve host.docker.internal
-                # and other custom hostnames for LAN deployments
-                # Note: extra_hosts is not needed with host network mode
-                extra_hosts=self.extra_hosts
-                if self.extra_hosts and not self.use_host_network
-                else None,
-                # Network mode: 'host' for host networking, None for default bridge
-                network_mode=network_mode,
-                # Device passthrough for KVM hardware virtualization
-                devices=devices,
-            )
+        # Bridge mode can hit an intermittent host port-bind rejection (WinNAT /
+        # Hyper-V excluded ranges); a freshly drawn port usually succeeds, so
+        # retry the run with new host ports before giving up. Host-network mode
+        # has no host-port mapping to redraw, so it makes a single attempt.
+        port_mappings: dict[int, int] | None = None
+        attempts = 1 if self.use_host_network else _PORT_BIND_RETRY_ATTEMPTS
+        for attempt in range(1, attempts + 1):
+            if not self.use_host_network:
+                port_mappings = self._build_bridge_port_mappings()
+            try:
+                # Create and start the container
+                container = self.docker_client.containers.run(  # type: ignore[call-overload,misc]
+                    image=sandbox_spec.id,
+                    command=sandbox_spec.command,  # Use default command from image
+                    remove=False,
+                    name=container_name,
+                    environment=env_vars,
+                    ports=port_mappings,
+                    volumes=volumes,
+                    working_dir=sandbox_spec.working_dir,
+                    labels=labels,
+                    detach=True,
+                    # Use Docker's tini init process to ensure proper signal handling and reaping of
+                    # zombie child processes.
+                    init=True,
+                    # Allow agent-server containers to resolve host.docker.internal
+                    # and other custom hostnames for LAN deployments
+                    # Note: extra_hosts is not needed with host network mode
+                    extra_hosts=self.extra_hosts
+                    if self.extra_hosts and not self.use_host_network
+                    else None,
+                    # Network mode: 'host' for host networking, None for default bridge
+                    network_mode=network_mode,
+                    # Device passthrough for KVM hardware virtualization
+                    devices=devices,
+                )
 
-            sandbox_info = await self._container_to_sandbox_info(container)
-            assert sandbox_info is not None
-            return sandbox_info
+                sandbox_info = await self._container_to_sandbox_info(container)
+                assert sandbox_info is not None
+                return sandbox_info
 
-        except APIError as e:
-            raise SandboxError(f'Failed to start container: {e}')
+            except APIError as e:
+                is_port_bind = not self.use_host_network and _is_port_bind_error(e)
+                last_ports = sorted((port_mappings or {}).values())
+                if is_port_bind and attempt < attempts:
+                    # Drop any half-created container holding the name, then retry
+                    # with fresh host ports.
+                    self._remove_container_if_exists(container_name)
+                    _logger.warning(
+                        'Sandbox %s failed to bind host port(s) %s on attempt '
+                        '%d/%d (%s); retrying with fresh ports',
+                        container_name,
+                        last_ports,
+                        attempt,
+                        attempts,
+                        e,
+                    )
+                    continue
+                if is_port_bind:
+                    # Exhausted every retry on port-bind failures — surface the
+                    # attempt count and the final host ports so the WinNAT
+                    # excluded-range case is diagnosable from the terminal error.
+                    _logger.error(
+                        'Sandbox %s exhausted all %d host port-bind attempt(s) '
+                        '(last ports %s): %s',
+                        container_name,
+                        attempts,
+                        last_ports,
+                        e,
+                    )
+                    raise SandboxError(
+                        f'Failed to start container {container_name} after '
+                        f'{attempts} host port-bind attempt(s) '
+                        f'(last ports {last_ports}): {e}'
+                    )
+                raise SandboxError(f'Failed to start container: {e}')
+
+        # Unreachable: the loop always returns on success or raises on the final
+        # attempt. Present so the function has no implicit `None` return path.
+        raise SandboxError(
+            f'Failed to start container {container_name} after {attempts} attempt(s)'
+        )
 
     async def resume_sandbox(self, sandbox_id: str) -> bool:
         """Resume a paused sandbox."""

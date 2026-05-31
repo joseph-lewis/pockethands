@@ -100,3 +100,9 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
 - **Failure:** ~1/4 starts: `500 Failed to start container: ports are not available ... bind: ... forbidden by its access permissions`.
 - **Root cause:** Windows Hyper-V/WinNAT excluded-port-range — Docker draws a random high host port for each sandbox; occasionally it lands in a reserved range. Unrelated to the provider-handler fix (occurs AFTER it succeeds).
 - **Rule going forward:** Don't confuse this with the MappingProxyType crash. A retry usually succeeds. Tracked as a FOLLOW-UP tracker line — do not "fix" it inside a MappingProxyType-scoped iter.
+
+### [2026-06-01 02:05] Sandbox host port-bind failures (WinNAT) → retry with fresh ports in start_sandbox, not host infra
+- **Trigger:** fixing the intermittent `500 ... ports are not available ... bind: forbidden by its access permissions` at new-chat sandbox start on the Windows host.
+- **Failure:** none — fix landed. `DockerSandboxService._find_unused_port()` reports a port free (bind ('',0) → read → close), but the Docker daemon can still reject it at `containers.run` bind time when it lands in a WinNAT/Hyper-V excluded range.
+- **Root cause:** the free-port probe and the actual bind are two separate moments; WinNAT excluded ranges aren't visible to a transient socket bind. A fresh port retries clean.
+- **Rule going forward:** for intermittent port-bind/allocation errors prefer the code-only retry (regenerate host ports per attempt, reap any half-created name-holding container first, bounded attempts, fail-fast on non-port-bind errors) over `netsh`/fixed-range host changes — it's reversible, testable, and matches the "retry succeeds" symptom. After a port-bind retry loop, the leftover `created` container must be removed by name or the retry hits a name conflict.
