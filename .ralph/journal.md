@@ -46,3 +46,13 @@
 - Files changed: .pockethands-patches/v0/tests/auth_user_context/test_get_provider_handler_mappingproxy.py
 - Commit: (this iter)
 - Notes: New regression test pins the P0 fix — 4 cases via asyncio.run (suite convention, no pytest-asyncio): plain-dict no-raise, handler.provider_tokens is MappingProxyType, cached idempotency, and a guard that ProviderHandler(bare dict) still raises TypeError (so the test fails against pre-fix code). _FakeUserAuth duck-type double; AuthUserContext is a dataclass so hint unenforced. APIs verified against real call sites (git_router.py:80, github_oauth_user_auth.py:843/787, auth README A.1/A.2). Sentinel's "not executed" findings reflect AGENTS.md rule #1 (openhands not importable on Mac — confirmed ModuleNotFoundError; py_compile OK); T3/T4 rebuild+run it in the image. Kept the long docstring (low/warning, non-blocking) — valuable as P0 incident record.
+
+### iter-004 @ 2026-06-01 01:40
+- Task picked: T3 (PRD T4) [SERVER/WSL]: Rebuild image per runbook §2.5 and redeploy openhands-app on WSL.
+- Result: success
+- Tests: pass (no test cmd configured — exit 0)
+- Lint: pass (no lint cmd configured — exit 0; python3 -m py_compile on patched overlay OK on WSL)
+- Sentinel: pass (verdict=pass, 0 findings, 0 critical; runId a1a5n1bsrnlw70fjpieza8x5)
+- Files changed: WSL only — patches/v0/.../auth_user_context.py (2-line fix), new Dockerfile.v31, openhands-app.env (image tag bump). Mac git tree unchanged (overlay was committed iter-002).
+- Commit: (this iter — tracker box flip)
+- Notes: Reached WSL over Tailscale via sshpass+ssh (AGENTS.md cheat sheet). Runbook §2.5 was stale (real overlay is patches/v0 not .pockethands-patches/v0; deploy.sh gone; builds are per-version incremental Dockerfiles FROM v(N-1)). Live image was e3d9abf-patches-v30 (matches PRD). WSL overlay still had buggy bare-dict (no import) — applied same fix as Mac overlay (backed up *.bak-pre-v31-mappingproxy), built e3d9abf-patches-v31 (fast COPY layer on v30), verified MappingProxyType(provider_tokens) baked into /app image. Bumped POCKETHANDS_IMAGE v30→v31 in openhands-app.env (v30 commented, env backed up), daemon-reload + restart. Post-deploy: is-active=active, docker ps shows openhands-app on v31 Up, no MappingProxyType/Traceback in logs, public GET /=200, /auth/github/login=302, /api/v1/settings=401. status=137 in journal = old --rm container torn down on restart (expected). T4 (live new-chat-with-repo verify) is the next task. Rollback = flip env to v30 + restart.
