@@ -60,6 +60,7 @@ import '../settings/rules/rules_project_screen.dart';
 import '../share_intake/share_intake_screen.dart';
 import 'at_autocomplete_controller.dart';
 import 'composer_draft_store.dart';
+import 'composer_mode.dart';
 import 'composer_mode_toggle.dart';
 import 'event.dart';
 import 'events_service.dart';
@@ -1237,6 +1238,35 @@ class ComposerState {
 /// by their `ValueKey`s.
 enum _AttachSource { camera, gallery, file, clipboard }
 
+/// What a composer send should do, decided purely from the active
+/// [ComposerMode] (PRD §3.1/§3.2, tracker T03).
+///
+///  - [agentSend]  — the normal turn-by-turn send (today's behavior).
+///  - [ralphSynthesize] — Ralph mode: a plain request becomes a checkbox
+///    PRD and an autonomous loop auto-starts. The real synthesis flow is
+///    wired in Phase 3 (T17–T20); until then the Ralph branch surfaces a
+///    placeholder instead of silently sending an agent turn.
+enum ComposerSendAction { agentSend, ralphSynthesize }
+
+/// Map the active composer [mode] to the send action `_send()` should take.
+/// Kept as a pure top-level function so the mid-conversation switch contract
+/// (T03) is unit-testable without standing up the whole composer widget.
+ComposerSendAction composerSendActionForMode(ComposerMode mode) {
+  switch (mode) {
+    case ComposerMode.agent:
+      return ComposerSendAction.agentSend;
+    case ComposerMode.ralph:
+      return ComposerSendAction.ralphSynthesize;
+  }
+}
+
+/// Shown when a send happens in Ralph mode before the Phase 3 synthesis
+/// flow exists. Keeps the composer text intact (non-destructive) so the
+/// user loses nothing when the real flow lands.
+const String kRalphModePlaceholderMessage =
+    'Ralph mode: plan synthesis & auto-start arrive in an upcoming step. '
+    'Switch back to Agent to send a normal message.';
+
 /// Sticky composer at the bottom of the chat. Multi-line text field
 /// + send button. See file-header comment for scope.
 class Composer extends ConsumerStatefulWidget {
@@ -1326,6 +1356,25 @@ class _ComposerState extends ConsumerState<Composer> {
       return;
     }
 
+    // T03 — read the CURRENT per-conversation composer mode at send-time
+    // (a fresh `ref.read`, not a value captured when the composer was built)
+    // so a mid-conversation Agent⇄Ralph switch takes effect on the very next
+    // send. Agent mode keeps the normal turn; Ralph mode routes to the
+    // synthesis flow (wired in Phase 3).
+    final mode =
+        ref.read(composerModeControllerProvider(widget.conversationId));
+    switch (composerSendActionForMode(mode)) {
+      case ComposerSendAction.agentSend:
+        await _sendAgentTurn(notifier);
+      case ComposerSendAction.ralphSynthesize:
+        await _sendRalphMode();
+    }
+  }
+
+  /// The normal turn-by-turn send (Agent mode). Posts the message, then on
+  /// a cleared result drops the local draft and re-focuses for fast
+  /// follow-up.
+  Future<void> _sendAgentTurn(ComposerController notifier) async {
     final result = await notifier.send();
     if (!mounted) return;
     if (result != null && result.cleared) {
@@ -1335,6 +1384,18 @@ class _ComposerState extends ConsumerState<Composer> {
       // Keep focus so dictation / fast follow-up works naturally.
       _focusNode.requestFocus();
     }
+  }
+
+  /// Ralph-mode send. Phase 3 (T17–T20) replaces this with the real
+  /// message→PRD synthesis + auto-start flow (`RalphApi.synthesize`). Until
+  /// then we must NOT fall through to a normal agent turn — that would be
+  /// the wrong behavior for Ralph mode — so we surface a non-destructive
+  /// notice and leave the composer text untouched.
+  Future<void> _sendRalphMode() async {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(content: Text(kRalphModePlaceholderMessage)),
+    );
   }
 
   /// Dispatches a parsed `/ralph*` command to the Ralph API and
