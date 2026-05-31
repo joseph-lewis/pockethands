@@ -545,3 +545,13 @@
 - Files changed: .pockethands-patches/v0/openhands/app_server/app.py
 - Commit: 55defde (amended to include this journal entry)
 - Notes: Tracker import text said `import router as push_router` but the module's real export is `push_router` (no bare `router` alias) — used the actual symbol. Scoped strictly to the router mount; PushDispatcher/lifespan/hook registration is the next tracker line (Phase 6 lifespan task).
+
+### iter-057 @ 2026-05-31 21:35
+- Task picked: [Phase 6] Add a REAL lifespan to app_server/app.py building the process-wide PushDispatcher + configure_hooks + register, gated on POCKETHANDS_FCM_ENABLED.
+- Result: success
+- Tests: skipped (config no-op `echo … && true` exit 0); real verify: py_compile app.py + 6 push modules OK, AST self-check OK.
+- Lint: skipped (config no-op exit 0)
+- Sentinel: unreachable (warn-only) — run h1vdr91umikl6ravl523jlln; 2× CORE_UNREACHABLE (GET /wait timed out 30s). skip_if_unreachable=true → warn-only PASS per config + guardrails [14:15]/[19:55]; did NOT revert, did NOT raise user_blocking.
+- Files changed: .pockethands-patches/v0/openhands/app_server/app.py
+- Commit: (see below)
+- Notes: Mounts FCM lifespan mirroring _per_user_reconciler_lifespan (appended to `lifespans` before FastAPI(); register uses the startup-passed `app`). Replaces the dead server/app.py.patch on_event('startup') shim verbatim. ALSO calls configure_push_router (beyond literal task text) so the dispatcher isn't orphaned from the iter-056 push_router (else endpoints 503). Broad try/except honors PRD §2.4 "never crash". Did NOT do the manual-register fallback / app-factory test / README — next Phase 6 tasks (L60/63/64).

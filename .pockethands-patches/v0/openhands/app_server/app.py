@@ -102,6 +102,97 @@ if os.getenv('OH_PER_USER_RECONCILER_ENABLED', '0') == '1':
     lifespans.append(_per_user_reconciler_lifespan)
 
 
+# PocketHands Phase 6 — FCM PushDispatcher + agent-state-change hook lifespan
+# (notifications PRD §Phase 6 / §2.2 / §2.4). The device-token ENDPOINTS are
+# mounted further down (push_router, ~L195), but the process-wide PushDispatcher,
+# the per-user device-token SQLite store, the router's dispatcher/session-factory
+# wiring, AND the agent-state-change hook all need a real startup hook to be
+# built + registered. The DEPRECATED server/app.py.patch shim did this in an
+# `@app.on_event("startup")` handler — but Starlette NEVER invokes on_event
+# handlers when a custom `lifespan=` is passed to FastAPI(...) (combine_lifespans
+# below), the exact dead-no-op trap documented for the reconciler above. So we
+# mount it as a REAL lifespan instead. Gated on POCKETHANDS_FCM_ENABLED (default
+# ON); a missing/invalid service-account JSON degrades the dispatcher to a
+# logged warn-once no-op (PRD §2.4) and MUST NEVER crash the boot — the whole
+# build is wrapped so a wiring failure leaves the server up (endpoints 503 until
+# fixed) rather than aborting startup.
+if os.getenv('POCKETHANDS_FCM_ENABLED', '1').strip().lower() in (
+    '1',
+    'true',
+    'yes',
+    'on',
+):
+    from openhands.server.push import hooks as _ph_push_hooks
+    from openhands.server.push.config import (
+        ServiceAccountConfigError as _PhServiceAccountConfigError,
+        get_push_config as _ph_get_push_config,
+    )
+    from openhands.server.push.dispatcher import PushDispatcher as _PhPushDispatcher
+    from openhands.server.push.fcm_client import FCMClient as _PhFCMClient
+    from openhands.server.push.models import (
+        init_db as _ph_init_db,
+        make_engine as _ph_make_engine,
+        make_session_factory as _ph_make_session_factory,
+    )
+    from openhands.server.push.routes import (
+        configure_push_router as _ph_configure_push_router,
+    )
+
+    @contextlib.asynccontextmanager
+    async def _push_dispatcher_lifespan(app):
+        try:
+            try:
+                push_config = _ph_get_push_config()
+            except _PhServiceAccountConfigError as exc:
+                # Env var set but JSON unreadable/invalid: loud warn, then
+                # degrade to the unconfigured (no-op) path per PRD §2.4.
+                logger.warning(
+                    'FCM service-account JSON is set but invalid (%s); FCM '
+                    'pushes disabled this process (degrading to no-op).',
+                    exc,
+                )
+                push_config = _ph_get_push_config(service_account_path='')
+
+            engine = _ph_make_engine(str(push_config.db_path))
+            _ph_init_db(engine)
+            session_factory = _ph_make_session_factory(engine)
+
+            fcm_client = None
+            if push_config.fcm_enabled and push_config.service_account is not None:
+                fcm_client = _PhFCMClient(
+                    service_account=push_config.service_account
+                )
+
+            dispatcher = _PhPushDispatcher(
+                config=push_config,
+                fcm_client=fcm_client,
+                session_factory=session_factory,
+            )
+            # Connect the already-mounted push_router (~L195) to the live store
+            # + dispatcher so /api/v1/push/device-tokens{,/test} stop 503-ing.
+            _ph_configure_push_router(
+                session_factory=session_factory, dispatcher=dispatcher
+            )
+            _ph_push_hooks.configure_hooks(dispatcher)
+            registered_via = _ph_push_hooks.register(app)
+            logger.info(
+                'push dispatcher built (fcm_enabled=%s, db=%s); '
+                'state-change hook registered via %s',
+                dispatcher.fcm_enabled,
+                push_config.db_path,
+                registered_via,
+            )
+        except Exception:  # noqa: BLE001 — PRD §2.4: boot must NEVER crash on push wiring
+            logger.exception(
+                'push subsystem failed to initialise; FCM pushes disabled this '
+                'process (server boot continues, device-token endpoints will '
+                '503 until the wiring is fixed)'
+            )
+        yield
+
+    lifespans.append(_push_dispatcher_lifespan)
+
+
 app = FastAPI(
     title='OpenHands',
     description='OpenHands: Code Less, Make More',
@@ -191,7 +282,8 @@ app.include_router(presence_router)
 # NOT the deprecated server/app.py shim. The router's exported symbol is
 # `push_router` (APIRouter(prefix="/api/v1/push")); device tokens are scoped to the
 # JWT sub via get_user_auth, never aggregated across users. The process-wide
-# PushDispatcher + hook registration land in a separate lifespan (next tracker task).
+# PushDispatcher + router/session-factory wiring + state-change hook registration
+# are built in the `_push_dispatcher_lifespan` above (gated on POCKETHANDS_FCM_ENABLED).
 from openhands.server.push.routes import push_router
 app.include_router(push_router)
 
