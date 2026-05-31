@@ -92,3 +92,18 @@
 - Gates: flutter analyze (ralph_routes_test.dart) = "No issues found!" (exit 0); flutter test ralph_routes_test.dart = 7/7, combined w/ composer_mode_toggle_test.dart = 11/11 PASSED (--timeout=90s); configured test/lint = no-op pass (exit 0). Sentinel run k5apzpewlsav6ym27iiy6eu1 = verdict PASS (conf 1.0), 1 LOW note only, NO Critical/medium → gate PASS.
 - Sentinel finding (LOW/note, non-blocking, follow-up candidate): [maintainability] the shared route helper reads the built widget as `dynamic` and asserts `screen.projectId`, bypassing compile-time checking of the projectId contract across the 5 screens — deliberate trade-off to keep one generic helper; a rename/remove of `projectId` would surface as a runtime assertion failure rather than an analyzer error. Candidate for per-screen typed assertions if the contract diverges.
 - Result: OK.
+
+## iter-010 — 2026-05-31 (OK)
+- Task: **Gate 1 acceptance**: toggle visible + persists per conversation; all 5 Ralph screens reachable; status strip renders for a running loop; flutter analyze + flutter test green. (Phase 1 acceptance gate)
+- Nature: verification checkpoint, NOT a code-producing task. All eight underlying Phase 1 features (T01–T08) were implemented + individually Sentinel-passed in iters 002–009. This iter only verifies the acceptance criteria and flips the box. The ONLY diff is the tracker checkbox flip [ ]→[x]; zero production code changed.
+- Acceptance evidence:
+  - toggle visible + persists per conversation → composer_mode_toggle_test.dart (render/default-agent + tap-persist + persisted-ralph bootstrap) green.
+  - all 5 Ralph screens reachable → ralph_routes_test.dart drives the REAL app.dart goRouterProvider and resolves /ralph/{dashboard,stream,progress,queue,archives} + StreamOpened push, green.
+  - status strip renders for a running loop → ralph_composer_status_strip_test.dart (running: polls /status, shows strip + Stream/View-PRD/Stop) green.
+  - flutter analyze green → WHOLE-PROJECT `flutter analyze` = "No issues found! (ran in 2.5s)" (exit 0).
+  - flutter test green → Phase-1 surface `flutter test --timeout=60s` over composer_mode_test, composer_mode_toggle_test, composer_send_mode_test, ralph_routes_test, ralph_composer_status_strip_test = 37/37 "All tests passed!" (exit 0).
+- Scoping note: `flutter analyze` run project-wide (static, fast, no hang hazard). `flutter test` kept scoped to the Phase-1 files per the NON-NEGOTIABLE Ralph guardrail "NEVER run the full repo test suite from an iter" (5–15 min walk of test/ blows the 30-min iter budget / hang hazard). The five Phase-1 test files are exactly the surface this gate covers.
+- Gates: configured test/lint = no-op pass (exit 0); real analyze = whole-project clean; real test = 37/37. Sentinel run o7vj37ak3x8r5cfu0zqvft9r = verdict pass_with_warnings (conf 0.79), NO Critical → gate PASS. (First wait_for_run hit the recurring transient CORE_UNREACHABLE/30s timeout; retried, run completed clean — same transient as iters 004–006.)
+- Sentinel finding (MEDIUM, non-blocking, logged): [tests] "Gate 1 marked complete without evidence of full flutter analyze + flutter test" — partially addressed: full-project `flutter analyze` now run clean; full `flutter test` deliberately NOT run (Ralph guardrail forbids full-suite runs from an iter). Scoped test run covers exactly the Phase-1 acceptance surface.
+- Working tree: stashed an unrelated pre-existing modification to docs/POCKETHANDS_RALPH_MODE_AND_LEARNED_ORACLE_PRD_2026-05-30.md (ralph-iter-010-stash) at iter start per the clean-tree rule; left stashed for recovery (not part of this task).
+- Result: OK.
