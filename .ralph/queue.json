@@ -49,6 +49,13 @@
       "added_at": "2026-05-31T05:51:20Z",
       "status": "pending",
       "init_args": []
+    },
+    {
+      "id": "q-1780238204-POCKETHANDS_WARM_SANDBOX_FAST_CHAT_START_PRD_2026-06-01",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_WARM_SANDBOX_FAST_CHAT_START_PRD_2026-06-01.md",
+      "added_at": "2026-05-31T14:36:44Z",
+      "status": "pending",
+      "init_args": []
     }
   ]
 }
