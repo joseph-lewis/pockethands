@@ -78,6 +78,12 @@ _STATUS_RING_CAPACITY = 10
 # from those routers) to avoid importing their heavy FastAPI deps into a module
 # that must stay unit-testable without a running app.
 _SETTINGS_DIR_ENV = 'OH_USER_SETTINGS_DIR'
+# Secondary resolvers (PRD §3.2(b)): when the explicit override is unset, fall
+# back to the deployment's per-user dir so the reconciler is correct-by-default
+# without anyone remembering to set OH_USER_SETTINGS_DIR. Prod exports
+# OPENHANDS_USERS_DIR=/.openhands/users and FILE_STORE_PATH=/.openhands.
+_USERS_DIR_ENV = 'OPENHANDS_USERS_DIR'
+_FILE_STORE_PATH_ENV = 'FILE_STORE_PATH'
 _DEFAULT_SETTINGS_DIR = Path('/data/openhands/settings')
 _CATALOG_DIR_ENV = 'OH_MCP_CATALOG_REPO_PATH'
 _DEFAULT_CATALOG_DIR = Path('/workspace/pockethands/mcp-catalog')
@@ -276,8 +282,26 @@ async def reconciler_tick(
 
 
 def _resolve_settings_dir() -> Path:
-    """Per-user settings dir, env-overridable via `OH_USER_SETTINGS_DIR`."""
-    return Path(os.environ.get(_SETTINGS_DIR_ENV, str(_DEFAULT_SETTINGS_DIR)))
+    """Per-user settings dir, resolved by precedence (PRD §3.2(b)).
+
+    First set (non-empty) wins:
+      1. ``OH_USER_SETTINGS_DIR`` — explicit override (matches the opt-in router).
+      2. ``OPENHANDS_USERS_DIR`` — the deployment's per-user dir (prod sets this
+         to ``/.openhands/users``), making the reconciler correct-by-default
+         without an extra env var.
+      3. ``FILE_STORE_PATH`` + ``/users`` — derived from the file-store root.
+      4. ``_DEFAULT_SETTINGS_DIR`` (``/data/openhands/settings``) — final fallback.
+    """
+    explicit = os.environ.get(_SETTINGS_DIR_ENV)
+    if explicit:
+        return Path(explicit)
+    users_dir = os.environ.get(_USERS_DIR_ENV)
+    if users_dir:
+        return Path(users_dir)
+    file_store = os.environ.get(_FILE_STORE_PATH_ENV)
+    if file_store:
+        return Path(file_store) / 'users'
+    return _DEFAULT_SETTINGS_DIR
 
 
 def _resolve_catalog_dir() -> Path:

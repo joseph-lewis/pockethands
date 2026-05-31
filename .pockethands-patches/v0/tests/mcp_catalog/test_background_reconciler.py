@@ -363,10 +363,46 @@ def test_resolvers_honour_env(monkeypatch: Any) -> None:
     assert bgr._resolve_settings_dir() == Path('/custom/settings')
     assert bgr._resolve_catalog_dir() == Path('/custom/catalog')
 
+    # With every settings-dir env var cleared, the resolver returns the default.
     monkeypatch.delenv('OH_USER_SETTINGS_DIR')
     monkeypatch.delenv('OH_MCP_CATALOG_REPO_PATH')
+    monkeypatch.delenv('OPENHANDS_USERS_DIR', raising=False)
+    monkeypatch.delenv('FILE_STORE_PATH', raising=False)
     assert bgr._resolve_settings_dir() == bgr._DEFAULT_SETTINGS_DIR
     assert bgr._resolve_catalog_dir() == bgr._DEFAULT_CATALOG_DIR
+
+
+def test_resolve_settings_dir_precedence(monkeypatch: Any) -> None:
+    """Settings-dir precedence (AC-3 / PRD §3.2(b)): OH_USER_SETTINGS_DIR >
+    OPENHANDS_USERS_DIR > FILE_STORE_PATH/users > default."""
+    # Start from a clean slate so nothing leaks from the host env.
+    for var in (
+        'OH_USER_SETTINGS_DIR',
+        'OPENHANDS_USERS_DIR',
+        'FILE_STORE_PATH',
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    # 4. Nothing set → final fallback.
+    assert bgr._resolve_settings_dir() == bgr._DEFAULT_SETTINGS_DIR
+
+    # 3. FILE_STORE_PATH set → <FILE_STORE_PATH>/users.
+    monkeypatch.setenv('FILE_STORE_PATH', '/file/store')
+    assert bgr._resolve_settings_dir() == Path('/file/store/users')
+
+    # 2. OPENHANDS_USERS_DIR outranks FILE_STORE_PATH/users. Use a DISTINCT path
+    #    so this assertion fails if rung 3 were ever preferred over rung 2.
+    monkeypatch.setenv('OPENHANDS_USERS_DIR', '/.openhands/users')
+    assert bgr._resolve_settings_dir() == Path('/.openhands/users')
+
+    # 1. OH_USER_SETTINGS_DIR outranks everything (distinct from rungs 2 and 3).
+    monkeypatch.setenv('OH_USER_SETTINGS_DIR', '/explicit/override')
+    assert bgr._resolve_settings_dir() == Path('/explicit/override')
+
+    # Empty-string env vars are treated as unset (fall through to next rung →
+    # OPENHANDS_USERS_DIR, NOT FILE_STORE_PATH/users).
+    monkeypatch.setenv('OH_USER_SETTINGS_DIR', '')
+    assert bgr._resolve_settings_dir() == Path('/.openhands/users')
 
 
 # ─── Asyncio runner fallback (T-MP-28) ───────────────────────────────────────

@@ -36,3 +36,13 @@
 - Files changed: .pockethands-patches/v0/tests/mcp_catalog/test_per_user_desired_state.py
 - Commit: (see next)
 - Notes: test-only iter — AC-1 already wired content-id detection; added 2 tests proving nested colon-form dir `github:42229769` yields sanitized content id (SAFE_ID_RE-valid), never the dir name. No production code changed.
+
+### iter-003 @ 2026-06-01 03:16
+- Task picked: AC-3 — Reconciler settings-dir resolver precedence `OH_USER_SETTINGS_DIR` > `OPENHANDS_USERS_DIR` > `FILE_STORE_PATH/users` > `/data/openhands/settings`
+- Result: success
+- Tests: pass (configured no-op gate green; real scoped pytest 8 passed via .venv-ralph, +1 new precedence test)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass_with_warnings (runId jyu6j3vgi2z1srfiex19a2kv; 0 critical, 2 low — applied finding#1 test fix using distinct rung-2/rung-3 paths; finding#2 observability/logging deferred as out-of-scope nicety, not a regression)
+- Files changed: .pockethands-patches/v0/openhands/server/mcp_catalog/background_reconciler.py, .pockethands-patches/v0/tests/mcp_catalog/test_background_reconciler.py
+- Commit: (see next)
+- Notes: T-BE2(b) smart default — `_resolve_settings_dir()` now a 4-rung precedence; empty-string env treated as unset; existing test_resolvers_honour_env hardened to delenv new vars (raising=False).
