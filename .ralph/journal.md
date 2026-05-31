@@ -738,3 +738,13 @@
 - Files changed: docs/POCKETHANDS_FCM_DEPLOYMENT_RUNBOOK.md (+104/-7)
 - Commit: pending
 - Notes: Grounded every claim in real overlay src before writing (app_server/app.py L105-193/L287-288, push/config.py, push/ralph_events.py, routes/ralph.py /notify, server/app.py.patch SUPERSEDED banner, push/README.md). Removed stale apply_push_overlay.py --target server/app.py step (dead shim). Added env-var matrix + unified ralph push section (notify route, ralph_* kinds, oh:// deep-link, ralph_push.py CLI deprecation).
+
+### iter-077 — 2026-06-01 00:37
+- Task picked: [Phase 8] Add a read-only host-diagnostics command `fcm_status` to `server/host_diagnostics/dispatch.py` (service-account present?, is_registered/registered_via, per-user device-token count, fcm_enabled; VISIBLE MISCONFIG f_58acd9).
+- Result: success
+- Tests: pass (config no-op gate exit 0; real verify: py_compile 4 files = PYCOMPILE_OK + isolated self-check verify_fcm_status.py = SELFCHECK_OK; sqlalchemy absent on host py3.14 → guarded push imports degrade gracefully)
+- Lint: pass (config no-op gate exit 0)
+- Sentinel: unreachable/warn-only — run wuxikm83ugrua8o6m5sd3hgm pass-through verdict=pass, 8/8 modules 429 (reset ~14m) cx/gpt-5.5-review; NO real review. skip_if_unreachable=true (current config + [14:15] human directive) → WARNING not FAIL.
+- Files changed: host_diagnostics/dispatch.py, host_diagnostics/router.py, push/dispatcher.py, tests/unit/server/host_diagnostics/test_dispatch.py
+- Commit: (this iter)
+- Notes: fcm_status is a SEPARATE branch in run_diagnostic (NOT a _STATIC entry — test #10 asserts _STATIC stays exactly 7). All push imports guarded so dispatch loads even where push deps absent; user_id threaded run_diagnostic→router._require_user_id for the per-user token count. Enabled-but-dark (POCKETHANDS_FCM_ENABLED on + SA missing/invalid) → status MISCONFIGURED + exit 1 + stderr; same warning added to dispatcher._warn_unconfigured_once (kept 'FCM not configured' substring so existing warn-once test passes). Left driver-owned .ralph/queue.json untouched (advanced externally mid-iter, not my change).

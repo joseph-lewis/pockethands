@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import threading
 from typing import Any, Awaitable, Callable, Iterable, Mapping, Optional
 
@@ -125,7 +126,23 @@ def _warn_unconfigured_once() -> None:
         if _unconfigured_warned:
             return
         _unconfigured_warned = True
-    logger.warning("FCM not configured — pushes disabled (set FIREBASE_SERVICE_ACCOUNT_JSON_PATH)")
+    # VISIBLE MISCONFIG (Sentinel f_58acd9): if the operator has FCM *enabled*
+    # but a send is being attempted with no credentials loaded, the deploy is
+    # "enabled-but-dark" — a misconfiguration, not a healthy disabled state.
+    # Say so loudly (the host-diagnostics `fcm_status` command reports the same).
+    enabled_raw = os.environ.get("POCKETHANDS_FCM_ENABLED", "1")
+    if enabled_raw.strip().lower() in ("1", "true", "yes", "on"):
+        logger.warning(
+            "FCM not configured but POCKETHANDS_FCM_ENABLED is on — "
+            "enabled-but-dark MISCONFIGURATION: pushes silently no-op. "
+            "Set FIREBASE_SERVICE_ACCOUNT_JSON_PATH to a valid service-account "
+            "file and rebuild (see host-diagnostics `fcm_status`)."
+        )
+    else:
+        logger.warning(
+            "FCM not configured — pushes disabled (set "
+            "FIREBASE_SERVICE_ACCOUNT_JSON_PATH)"
+        )
 
 
 def build_payload(

@@ -15,6 +15,7 @@ Covers:
 """
 from __future__ import annotations
 
+import json
 from unittest.mock import patch
 
 import pytest
@@ -198,6 +199,63 @@ def test_dispatch_does_not_use_shell(monkeypatch: pytest.MonkeyPatch) -> None:
     assert captured['kwargs'].get('text') is True  # type: ignore[union-attr]
     assert captured['kwargs'].get('check') is False  # type: ignore[union-attr]
     assert captured['kwargs'].get('timeout') == dispatch.TIMEOUT_SECONDS  # type: ignore[union-attr]
+
+
+# ---- 9b. fcm_status command (Phase 8) ----
+
+def test_fcm_status_dispatches_with_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`fcm_status` returns a DiagnosticResult whose stdout is a JSON report.
+
+    It must NOT raise even when the push subsystem can't be fully introspected
+    on the test host (every push import inside `_fcm_status` is guarded)."""
+    result = run_diagnostic('fcm_status')
+    assert isinstance(result, DiagnosticResult)
+    assert result.command_id == 'fcm_status'
+    report = json.loads(result.stdout)
+    for key in (
+        'fcm_enabled_env', 'service_account_present', 'fcm_enabled',
+        'is_registered', 'registered_via', 'device_token_count',
+        'misconfigured', 'status',
+    ):
+        assert key in report, f'missing {key} in fcm_status report'
+
+
+def test_fcm_status_misconfigured_when_enabled_but_no_creds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Enabled-but-dark → FAILURE state, not 'ok' (Sentinel f_58acd9)."""
+    monkeypatch.setenv('POCKETHANDS_FCM_ENABLED', '1')
+    monkeypatch.delenv('FIREBASE_SERVICE_ACCOUNT_JSON_PATH', raising=False)
+    result = run_diagnostic('fcm_status')
+    report = json.loads(result.stdout)
+    assert report['fcm_enabled_env'] is True
+    assert report['service_account_present'] is False
+    assert report['misconfigured'] is True
+    assert report['status'] == 'MISCONFIGURED'
+    assert result.exit_code == 1
+    assert 'enabled-but-dark' in result.stderr
+
+
+def test_fcm_status_disabled_is_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When FCM is explicitly disabled there is no misconfig and exit_code 0."""
+    monkeypatch.setenv('POCKETHANDS_FCM_ENABLED', '0')
+    monkeypatch.delenv('FIREBASE_SERVICE_ACCOUNT_JSON_PATH', raising=False)
+    result = run_diagnostic('fcm_status')
+    report = json.loads(result.stdout)
+    assert report['fcm_enabled_env'] is False
+    assert report['misconfigured'] is False
+    assert report['status'] == 'disabled'
+    assert result.exit_code == 0
+
+
+def test_fcm_status_in_allowed_command_ids() -> None:
+    from openhands.server.host_diagnostics.dispatch import ALLOWED_COMMAND_IDS
+    assert 'fcm_status' in ALLOWED_COMMAND_IDS
+
+
+def test_unknown_command_lists_fcm_status() -> None:
+    result = run_diagnostic('nope')
+    assert 'fcm_status' in result.stderr
 
 
 # ---- 10. _STATIC has exactly the 7 expected commands ----

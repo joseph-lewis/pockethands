@@ -54,7 +54,7 @@ async def list_commands(request: Request) -> dict[str, Any]:
     """Return the static command ids plus the parameterized form spec."""
     await _require_user_id(request)
     return {
-        'static_commands': list(_STATIC.keys()),
+        'static_commands': list(_STATIC.keys()) + ['fcm_status'],
         'parameterized': {
             'docker_logs_oh_mcp_<name>': (
                 f'name matches {MCP_NAME_RE.pattern}'
@@ -70,7 +70,7 @@ async def run(request: Request, command: str) -> dict[str, Any]:
     The dispatcher shells out (``subprocess.run``) which is blocking; run it
     in a worker thread so the asyncio event loop stays responsive."""
     user_id = await _require_user_id(request)
-    result = await asyncio.to_thread(run_diagnostic, command)
+    result = await asyncio.to_thread(run_diagnostic, command, user_id=user_id)
     logger.info(
         'host_diagnostics run user=%s command=%s exit_code=%d truncated=%s',
         user_id,
