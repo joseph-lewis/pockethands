@@ -12,7 +12,7 @@
 - [x] Allow switching mode **mid-conversation**; the next `_send()` reads the current mode.
 - [x] Add GoRoutes in `app.dart` for the 5 Ralph screens (`/ralph/dashboard`, `/ralph/stream`, `/ralph/progress`, `/ralph/queue`, `/ralph/archives`), each taking a `projectId` (= conversation id) param.
 - [x] Replace the SnackBar-only `_handleSlashCommand` `StreamOpened` branch so it pushes `RalphStreamScreen` (real navigation).
-- [ ] Mount a compact inline **Ralph status strip** (reuse `RalphStatusTile`) in the composer area, shown only when a loop is running for this conversation; include View-PRD / Stream / Stop affordances.
+- [x] Mount a compact inline **Ralph status strip** (reuse `RalphStatusTile`) in the composer area, shown only when a loop is running for this conversation; include View-PRD / Stream / Stop affordances.
 - [ ] Add an entry point to the Ralph dashboard from the chat app-bar overflow menu and from `home_body.dart`.
 - [ ] Tests: widget test for the toggle (default agent, switch persists), route tests for the 5 screens, a test that `StreamOpened` navigates.
 - [ ] **Gate 1 acceptance**: toggle visible + persists per conversation; all 5 Ralph screens reachable; status strip renders for a running loop; `flutter analyze` + `flutter test` green.

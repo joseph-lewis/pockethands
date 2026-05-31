@@ -69,6 +69,7 @@ import 'file_upload_service.dart';
 import 'message_bubble.dart';
 import 'model_badge.dart';
 import 'pending_messages_service.dart';
+import 'ralph_composer_status_strip.dart';
 import 'sandbox_actions_service.dart';
 import 'sandbox_fs_service.dart';
 import 'send_message_service.dart';
@@ -1661,6 +1662,15 @@ class _ComposerState extends ConsumerState<Composer> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // PRD §3.1 — compact inline Ralph status strip. Shown only when
+            // Ralph mode is active for this conversation (the strip then
+            // self-gates on a live loop, collapsing when none is running). In
+            // the default Agent mode it is not mounted at all, so it never
+            // polls.
+            if (ref.watch(composerModeControllerProvider(
+                    widget.conversationId)) ==
+                ComposerMode.ralph)
+              RalphComposerStatusStrip(conversationId: widget.conversationId),
             if (state.files.isNotEmpty)
               _FilePreviewRow(
                 key: const ValueKey('composer-file-row'),
