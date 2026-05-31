@@ -29,6 +29,7 @@ import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/features/settings/mcp/mcp_global_screen.dart';
 import 'package:pockethands/features/settings/mcp/mcp_service.dart';
+import 'package:pockethands/features/settings/mcp/recommended_flag.dart';
 
 // ─── Fake HTTP adapter ──────────────────────────────────────────
 
@@ -652,6 +653,41 @@ void main() {
       adapter.on('/api/v1/settings', 200, const {});
       await tester.pumpWidget(
         _harness(store: store, adapter: adapter, recommendedEnabled: true),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('mcp-browse-recommended')),
+          findsOneWidget);
+      expect(find.byIcon(Icons.star_outline), findsOneWidget);
+    });
+
+    test(
+        'production flag is ON and the default constructor wires it (AC-6)',
+        () {
+      // AC-6: kRecommendedMcpsEnabled == true (the §2 AC-GATE flip), and a
+      // `const McpGlobalScreen()` with no override inherits that production
+      // default, so the ★ "Browse recommended" entry point is exposed.
+      expect(kRecommendedMcpsEnabled, isTrue);
+      const screen = McpGlobalScreen();
+      expect(screen.recommendedEnabled, kRecommendedMcpsEnabled);
+      expect(screen.recommendedEnabled, isTrue);
+    });
+
+    testWidgets(
+        'shows the "Browse recommended" action under the production flag (AC-6)',
+        (tester) async {
+      // Mount with the real production constant (not a hard-coded true) so
+      // this test fails if the flag is ever flipped back off.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/settings', 200, const {});
+      await tester.pumpWidget(
+        _harness(
+          store: store,
+          adapter: adapter,
+          recommendedEnabled: kRecommendedMcpsEnabled,
+        ),
       );
       await tester.pumpAndSettle();
 

@@ -86,3 +86,13 @@
 - Files changed: .pockethands-patches/v0/tests/mcp_catalog/test_two_user_same_mcp_isolation.py (new, test-only)
 - Commit: (see next)
 - Notes: Re-added iter-006's reverted T-BE4 test now that Sentinel Core is reachable. Test-only, no production code touched. Proves at the read-only build_desired_state level: 2 users → same category-C MCP (playwright) → 2 distinct PerUserContainerEntry, 0 SharedContainerEntry (AC-GATE-4); both opt-out → 0 entries/no orphan + one opt-out leaves only the other (AC-GATE-5); plus the real prod nested colon-form layout (github:224364721/github:42229769) asserting sanitized SAFE_ID_RE-valid content ids. PRD §3.4 honesty re-check: confirmed existing suites split MCPs per user or assert X-User-Id headers, never the same-MCP→two-distinct-PerUserContainerEntry path against build_desired_state. AC-5 here is the unit-level proof (PRD §2 allows the T-BE4 test when live JWTs unavailable); the live prod docker AC-GATE-4/5 with real JWTs remains preferred and is part of AC-8 deploy verification.
+
+### iter-008 @ 2026-06-01 04:05
+- Task picked: AC-6 — `kRecommendedMcpsEnabled == true` and the ★ "Browse recommended" entry point is visible on `McpGlobalScreen` (widget test or manual confirm)
+- Result: success
+- Tests: pass (flutter test test/mcp_global_screen_test.dart --timeout=30s → 33 passed, incl. 2 new AC-6 tests; existing flag-off/flag-on tests still green)
+- Lint: pass (flutter analyze on touched files → "No issues found!")
+- Sentinel: findings (runId ffz61mkywwwm6nn1bj5pg0va; verdict=pass_with_warnings; 1 low/warning, 0 critical)
+- Files changed: pockethands/lib/features/settings/mcp/recommended_flag.dart, pockethands/test/mcp_global_screen_test.dart
+- Commit: (see next)
+- Notes: T-FL1 flip — gated on §2 AC-GATE which is GREEN (AC-4 prod reconciler + AC-5 two-container isolation, both checked). Flipped const false→true + WHY header. Sentinel's lone warning was "comment date 2026-06-01 is future vs its context 2026-05-31" — kept 2026-06-01 (matches iter prompt header + currentDate); Sentinel context drifted, not a real defect.
