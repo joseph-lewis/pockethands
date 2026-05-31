@@ -14,11 +14,10 @@
 //     conversation; terminal / idle states collapse it to
 //     `SizedBox.shrink()` so the composer stays clean.
 //
-// "View PRD" note: the dedicated PRD markdown sheet is built in Phase 3
-// (tracker T20 persists the synthesized PRD + T21 wires the sheet). Until the
-// PRD is persisted + fetchable, this affordance routes to the loop's progress
-// detail screen — the closest existing "what is this loop building" surface.
-// Phase 3 swaps in the markdown sheet without changing this strip's contract.
+// "View PRD" note: Phase 3 (T21) wires this affordance to the dedicated PRD
+// markdown sheet ([showRalphPrdSheet]), which lazily fetches the persisted PRD
+// (`GET /ralph/prd`, persisted by T20). The PRD is NEVER shown unprompted —
+// only on this explicit tap (PRD §3.2 step 4).
 
 import 'dart:async';
 
@@ -28,10 +27,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
 import '../../screens/ralph_dashboard_screen.dart';
-import '../../screens/ralph_progress_screen.dart';
 import '../../screens/ralph_stream_screen.dart';
 import '../../services/ralph_api.dart';
 import '../../widgets/ralph_status_tile.dart';
+import 'ralph_prd_sheet.dart';
 
 /// Whether the composer strip (status tile + Stream / View-PRD / Stop) should
 /// be shown for [s]. The strip surfaces only a LIVE loop: an absent status, an
@@ -157,12 +156,11 @@ class _RalphComposerStatusStripState
   }
 
   void _openPrd(BuildContext context) {
-    // Phase 1 interim: the dedicated PRD markdown sheet lands in Phase 3
-    // (T20 persists the PRD, T21 wires the sheet). Route to the loop's
-    // progress detail until then (see file-header note).
-    GoRouter.of(context).pushNamed(
-      RalphProgressScreen.routeName,
-      pathParameters: <String, String>{'projectId': widget.conversationId},
+    // Phase 3 (T21): "View PRD" opens the dedicated markdown sheet, which
+    // lazily fetches the persisted PRD (`GET /ralph/prd`). The PRD is NEVER
+    // shown unprompted — only on this explicit tap (PRD §3.2 step 4).
+    unawaited(
+      showRalphPrdSheet(context, projectId: widget.conversationId),
     );
   }
 

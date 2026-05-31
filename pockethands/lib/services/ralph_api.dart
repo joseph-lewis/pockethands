@@ -1759,6 +1759,100 @@ class RalphReviewReport extends RalphReviewResult {
   final RalphProgress report;
 }
 
+// ─── /synthesize ────────────────────────────────────────────────────
+
+/// Result of `POST /ralph/synthesize` (PRD §6 Phase 3). The server turns a
+/// plain message into a checkbox PRD and **auto-starts** a Ralph loop on the
+/// originating conversation, returning the loop id + the synthesized PRD so
+/// the app can show the status strip + "View PRD" without re-fetching.
+///
+/// The PRD is NEVER shown unprompted (PRD §3.2 step 4) — [prdMarkdown] is held
+/// for an on-demand "View PRD" sheet only.
+@immutable
+class RalphSynthesisResult {
+  const RalphSynthesisResult({
+    required this.ralphProjectId,
+    required this.prdMarkdown,
+    this.prdTitle,
+    this.askedQuestions = false,
+    this.source,
+    this.runnerKind,
+  });
+
+  /// The Ralph project id (== the originating conversation id) the app uses
+  /// to reach the 5 Ralph screens + poll `/status`.
+  final String ralphProjectId;
+
+  /// The full synthesized PRD markdown. Shown only behind a "View PRD" tap.
+  final String prdMarkdown;
+
+  /// First-`# H1` title of the PRD, when the server could infer one.
+  final String? prdTitle;
+
+  /// True when the synthesis turn asked 1–4 clarifying questions first (the
+  /// app then renders the inline question round and waits for answers before
+  /// a loop runs). The server currently emits the round via the conversation
+  /// event stream and keeps this `false`, but the field is honored so the
+  /// flow is ready when the synthesis prompt drives the ambiguity pass.
+  final bool askedQuestions;
+
+  /// `'llm'` when the user's model produced the PRD, `'fallback'` when the
+  /// server used its deterministic checkbox PRD (model unavailable / empty /
+  /// no checkboxes). Surfaced for diagnostics; not user-facing.
+  final String? source;
+
+  /// The runner kind the loop was started with (default
+  /// `openhands-conversation`).
+  final String? runnerKind;
+
+  factory RalphSynthesisResult.fromJson(Object? raw) {
+    final m = _map(raw) ?? const <String, dynamic>{};
+    return RalphSynthesisResult(
+      ralphProjectId:
+          _strOr(m['ralph_project_id'] ?? m['conversation_id'], ''),
+      prdMarkdown: _strOr(m['prd_markdown'], ''),
+      prdTitle: _str(m['prd_title']),
+      askedQuestions: _boolOr(m['asked_questions'], false),
+      source: _str(m['source']),
+      runnerKind: _str(m['runner_kind']),
+    );
+  }
+
+  @override
+  String toString() =>
+      'RalphSynthesisResult($ralphProjectId, asked=$askedQuestions, '
+      'source=$source)';
+}
+
+// ─── /prd ───────────────────────────────────────────────────────────
+
+/// The persisted PRD for a project's loop (`GET /ralph/prd`, PRD §6 Phase 3).
+/// Fetched lazily for the "View PRD" sheet — never on the cheap status poll.
+@immutable
+class RalphPrdDocument {
+  const RalphPrdDocument({
+    required this.projectId,
+    required this.prdMarkdown,
+    this.prdTitle,
+  });
+
+  final String projectId;
+  final String prdMarkdown;
+  final String? prdTitle;
+
+  factory RalphPrdDocument.fromJson(Object? raw) {
+    final m = _map(raw) ?? const <String, dynamic>{};
+    return RalphPrdDocument(
+      projectId: _strOr(m['project_id'], ''),
+      prdMarkdown: _strOr(m['prd_markdown'], ''),
+      prdTitle: _str(m['prd_title']),
+    );
+  }
+
+  @override
+  String toString() => 'RalphPrdDocument($projectId, ${prdTitle ?? '<untitled>'})';
+}
+
 // ─── The client ─────────────────────────────────────────────────────
 
 /// Typed client for the server-side Ralph API. One method per REST
@@ -1961,6 +2055,38 @@ class RalphApi {
       );
     }
     return RalphReviewReport(RalphProgress.fromJson(data));
+  }
+
+  /// `POST /ralph/synthesize` — turn a plain [message] into a checkbox PRD
+  /// AND auto-start a Ralph loop on [conversationId] (PRD §6 Phase 3). The
+  /// server uses the caller's active LLM profile for the synthesis turn and
+  /// the per-user default runner kind for the loop. Returns the loop id + the
+  /// synthesized PRD (held for an on-demand "View PRD" sheet — never shown
+  /// unprompted, PRD §3.2 step 4).
+  Future<RalphSynthesisResult> synthesize({
+    required String baseUrl,
+    required String message,
+    required String conversationId,
+    String? selectedRepository,
+  }) async {
+    final data = await _post('$_prefix/synthesize', baseUrl, <String, dynamic>{
+      'message': message,
+      'conversation_id': conversationId,
+      'selected_repository': ?selectedRepository,
+    });
+    return RalphSynthesisResult.fromJson(data);
+  }
+
+  /// `GET /ralph/prd` — fetch the persisted PRD markdown for the "View PRD"
+  /// sheet. A 404 surfaces as a [RalphApiException] when no PRD has been
+  /// persisted for the project yet.
+  Future<RalphPrdDocument> prd({
+    required String baseUrl,
+    required String projectId,
+  }) async {
+    final data = await _get('$_prefix/prd', baseUrl,
+        query: <String, dynamic>{'project_id': projectId});
+    return RalphPrdDocument.fromJson(data);
   }
 
   // ── SSE parsing ───────────────────────────────────────────────────

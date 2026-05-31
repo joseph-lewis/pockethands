@@ -284,3 +284,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/routes/ralph.py, .pockethands-patches/v0/tests/ralph/test_ralph_routes.py
 - Commit: (this iter)
 - Notes: PRD is already persisted in production by ralph_init.sh:189 (`cp "$PRD_TEMP" .ralph/prd.md`) — this task only ADDED the read-only `GET /api/v1/ralph/prd` (ralph:read; _require_workspace→404; read off-loop via asyncio.to_thread; FileNotFoundError→404, OSError→500; returns {project_id,prd_markdown,prd_title}). Kept OUT of cheap /status poll (PRD never shown unprompted, §3.2). Addressed prior-run warnings (off-loop read + controlled errors). Remaining warnings deferred as cross-cutting/by-design: #1 tests-not-run-on-host (deployed container runs them); #4 prod-persistence (handled by unchanged ralph_init.sh, not in my diff); #3 symlink-traversal applies equally to ALL existing ralph file-reads in the per-user JWT-isolated sandbox (same-user self-read, not cross-user escalation); #2 failure-path logging (minor). Flutter View-PRD wiring is the NEXT tracker task (line 33), untouched.
+
+### iter-030 — 2026-05-31 (OK)
+- Task picked: (Phase 3) Flutter Ralph-mode `_send()` → `RalphApi.synthesize`; "Drafting a plan…" bubble; inline question round (Phase 2 widget); on completion status strip + "View PRD" markdown sheet (PRD not shown unless tapped).
+- Result: success
+- Tests: pass (flutter test ralph_api + ralph_prd_sheet + composer_send_mode + ralph_composer_status_strip = 56/56)
+- Lint: pass (flutter analyze whole project = No issues found)
+- Sentinel: findings (PASS) — run y3phowim13ugotkhua09qwwd verdict pass_with_warnings (conf 0.784), 0 Critical; 3 findings (1 medium warning + 2 notes). Fixed the medium (empty-PRD 200 guard in _sendRalphMode). Notes #2 (optimistic bubble lingers — pre-existing optimistic-UI caveat, rows render faded) + #3 (no question-round in synthesize HTTP body — by server design: endpoint always returns asked_questions=false and emits rounds via the event stream) accepted as-is.
+- Files changed: ralph_api.dart (+synthesize/prd + RalphSynthesisResult/RalphPrdDocument), chat_screen.dart (real _sendRalphMode + _RalphDraftingBubble; removed dead kRalphModePlaceholderMessage), ralph_prd_sheet.dart (new — showRalphPrdSheet + RalphPrdSheet), ralph_composer_status_strip.dart (View-PRD → sheet), + ralph_api_test.dart / ralph_prd_sheet_test.dart / composer_send_mode_test.dart.
+- Commit: (this iter)
+- Notes: View-PRD reuses GET /ralph/prd (iter-029) for persisted fetch + the in-hand synthesize PRD for an instant snackbar action. Question rounds need no new client wiring — the existing event poll + _MessageList QuestionCard render them. Sentinel answer round hit one CORE_UNREACHABLE timeout but the run still completed; verdict read via wait_for_run.

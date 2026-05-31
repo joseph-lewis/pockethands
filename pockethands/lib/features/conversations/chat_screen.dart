@@ -74,6 +74,8 @@ import 'model_badge.dart';
 import 'pending_messages_service.dart';
 import 'question_card.dart';
 import 'ralph_composer_status_strip.dart';
+import 'ralph_prd_sheet.dart';
+import '../../services/ralph_api.dart';
 import 'sandbox_actions_service.dart';
 import 'sandbox_fs_service.dart';
 import 'send_message_service.dart';
@@ -1252,9 +1254,8 @@ enum _AttachSource { camera, gallery, file, clipboard }
 ///
 ///  - [agentSend]  — the normal turn-by-turn send (today's behavior).
 ///  - [ralphSynthesize] — Ralph mode: a plain request becomes a checkbox
-///    PRD and an autonomous loop auto-starts. The real synthesis flow is
-///    wired in Phase 3 (T17–T20); until then the Ralph branch surfaces a
-///    placeholder instead of silently sending an agent turn.
+///    PRD and an autonomous loop auto-starts via `RalphApi.synthesize`
+///    (Phase 3, `_sendRalphMode`).
 enum ComposerSendAction { agentSend, ralphSynthesize }
 
 /// Map the active composer [mode] to the send action `_send()` should take.
@@ -1269,12 +1270,45 @@ ComposerSendAction composerSendActionForMode(ComposerMode mode) {
   }
 }
 
-/// Shown when a send happens in Ralph mode before the Phase 3 synthesis
-/// flow exists. Keeps the composer text intact (non-destructive) so the
-/// user loses nothing when the real flow lands.
-const String kRalphModePlaceholderMessage =
-    'Ralph mode: plan synthesis & auto-start arrive in an upcoming step. '
-    'Switch back to Agent to send a normal message.';
+/// Inline "Drafting a plan…" indicator shown above the composer while a
+/// Ralph-mode `synthesize` round-trip is in flight (PRD §3.2 step 2). Stable
+/// key so widget tests can assert it appears/disappears across the call.
+class _RalphDraftingBubble extends StatelessWidget {
+  const _RalphDraftingBubble();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      key: const ValueKey('ralph-drafting-bubble'),
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                'Drafting a plan…',
+                style: TextStyle(color: scheme.onSurfaceVariant),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 /// Sticky composer at the bottom of the chat. Multi-line text field
 /// + send button. See file-header comment for scope.
@@ -1290,6 +1324,10 @@ class Composer extends ConsumerStatefulWidget {
 class _ComposerState extends ConsumerState<Composer> {
   late final TextEditingController _textController;
   late final FocusNode _focusNode;
+
+  /// True while a Ralph-mode `synthesize` round-trip is in flight. Drives the
+  /// inline "Drafting a plan…" bubble above the composer (PRD §3.2 step 2).
+  bool _drafting = false;
 
   /// Stable per-conversation draft key. Unsent text is persisted under this
   /// key (Issue 4) so it survives chat-switching / app-close.
@@ -1395,16 +1433,99 @@ class _ComposerState extends ConsumerState<Composer> {
     }
   }
 
-  /// Ralph-mode send. Phase 3 (T17–T20) replaces this with the real
-  /// message→PRD synthesis + auto-start flow (`RalphApi.synthesize`). Until
-  /// then we must NOT fall through to a normal agent turn — that would be
-  /// the wrong behavior for Ralph mode — so we surface a non-destructive
-  /// notice and leave the composer text untouched.
+  /// Ralph-mode send (PRD §3.2, Phase 3): a plain request is turned into a
+  /// checkbox PRD and an autonomous Ralph loop is auto-started — it does NOT
+  /// go through [SendMessageService].
+  ///
+  /// Flow: drop the user's request in as an optimistic bubble, show an inline
+  /// "Drafting a plan…" indicator, then call [RalphApi.synthesize]. On success
+  /// the loop is already running, so the composer Ralph status strip surfaces
+  /// itself on its next poll and a "View PRD" affordance (snackbar action +
+  /// the strip button) reveals the synthesized PRD on demand — never
+  /// unprompted. If the synthesis turn asked clarifying questions instead, the
+  /// inline question card arrives via the normal event poll (Phase 2 widget).
+  /// On failure the composer text is restored so nothing is lost.
   Future<void> _sendRalphMode() async {
-    if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(content: Text(kRalphModePlaceholderMessage)),
-    );
+    final text = ref
+        .read(composerControllerProvider(widget.conversationId))
+        .text
+        .trim();
+    if (text.isEmpty) return;
+
+    final chatNotifier =
+        ref.read(chatEventsControllerProvider(widget.conversationId).notifier);
+    final api = ref.read(ralphApiProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+
+    // Optimistic request bubble + clear the field, mirroring the agent send.
+    final optimisticId = chatNotifier.addOptimisticUserMessage(text);
+    _textController.clear();
+    ref
+        .read(composerControllerProvider(widget.conversationId).notifier)
+        .updateText('');
+    unawaited(ref.read(composerDraftStoreProvider).clear(_draftKey));
+    setState(() => _drafting = true);
+
+    try {
+      final result = await api.synthesize(
+        baseUrl: baseUrl,
+        message: text,
+        conversationId: widget.conversationId,
+      );
+      if (!mounted) return;
+      // Guard a malformed 2xx: the server always returns a non-empty PRD on
+      // success (it falls back to a deterministic checkbox PRD), so an empty
+      // body means the response was unexpected. Treat it as a failure rather
+      // than showing a "Plan ready" + empty View-PRD (Sentinel
+      // y3phowim/error_handling). Skip the guard when questions were asked
+      // (no PRD is expected yet in that branch).
+      if (!result.askedQuestions && result.prdMarkdown.trim().isEmpty) {
+        throw const RalphApiException(
+          200,
+          'The server returned an empty plan. Please try again.',
+        );
+      }
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      if (result.askedQuestions) {
+        // The synthesis turn needs input first — the question round renders
+        // inline via the event poll (Phase 2 widget). Nothing to reveal yet.
+        messenger?.showSnackBar(const SnackBar(
+          content: Text('A couple of quick questions before I build the plan.'),
+        ));
+      } else {
+        // Loop is auto-started. Offer an immediate "View PRD" without
+        // showing the PRD unprompted (PRD §3.2 step 4) — it opens the
+        // markdown sheet from the in-hand text.
+        messenger?.showSnackBar(SnackBar(
+          content: const Text('Plan ready — building it autonomously now.'),
+          action: SnackBarAction(
+            label: 'View PRD',
+            onPressed: () => unawaited(showRalphPrdSheet(
+              context,
+              projectId: result.ralphProjectId.isNotEmpty
+                  ? result.ralphProjectId
+                  : widget.conversationId,
+              initialMarkdown: result.prdMarkdown,
+              initialTitle: result.prdTitle,
+            )),
+          ),
+        ));
+      }
+    } on RalphApiException catch (e) {
+      if (!mounted) return;
+      // Drop the optimistic bubble and put the text back so the user can
+      // retry / switch to Agent without retyping.
+      chatNotifier.removeOptimistic(optimisticId);
+      _textController.text = text;
+      ref
+          .read(composerControllerProvider(widget.conversationId).notifier)
+          .updateText(text);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('Could not draft a plan: ${e.message}')),
+      );
+    } finally {
+      if (mounted) setState(() => _drafting = false);
+    }
   }
 
   /// Dispatches a parsed `/ralph*` command to the Ralph API and
@@ -1669,6 +1790,9 @@ class _ComposerState extends ConsumerState<Composer> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // PRD §3.2 step 2 — inline "Drafting a plan…" indicator while a
+            // Ralph-mode synthesize round-trip is in flight.
+            if (_drafting) const _RalphDraftingBubble(),
             // PRD §3.1 — compact inline Ralph status strip. Shown only when
             // Ralph mode is active for this conversation (the strip then
             // self-gates on a live loop, collapsing when none is running). In

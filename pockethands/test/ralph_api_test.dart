@@ -776,4 +776,98 @@ void main() {
       expect((result as RalphReviewReport).report.progress.tasksTotal, 18);
     });
   });
+
+  group('synthesize', () {
+    test('POSTs message + conversation_id and parses the result', () async {
+      final adapter = _FakeAdapter()
+        ..on('/ralph/synthesize', _Reply.json(200, <String, dynamic>{
+          'conversation_id': 'conv-1',
+          'ralph_project_id': 'conv-1',
+          'prd_markdown': '# Add dark mode\n\n- [ ] Add a toggle\n',
+          'prd_title': 'Add dark mode',
+          'asked_questions': false,
+          'source': 'llm',
+          'runner_kind': 'openhands-conversation',
+        }));
+      final result = await _api(adapter).synthesize(
+        baseUrl: _baseUrl,
+        message: 'add dark mode',
+        conversationId: 'conv-1',
+        selectedRepository: 'me/repo',
+      );
+      expect(adapter.lastRequest.uri.path, '/api/v1/ralph/synthesize');
+      expect(adapter.lastBodyJson['message'], 'add dark mode');
+      expect(adapter.lastBodyJson['conversation_id'], 'conv-1');
+      expect(adapter.lastBodyJson['selected_repository'], 'me/repo');
+      expect(result.ralphProjectId, 'conv-1');
+      expect(result.prdMarkdown, contains('- [ ] Add a toggle'));
+      expect(result.prdTitle, 'Add dark mode');
+      expect(result.askedQuestions, isFalse);
+      expect(result.runnerKind, 'openhands-conversation');
+    });
+
+    test('omits selected_repository when null and honors asked_questions',
+        () async {
+      final adapter = _FakeAdapter()
+        ..on('/ralph/synthesize', _Reply.json(200, <String, dynamic>{
+          'ralph_project_id': 'conv-2',
+          'prd_markdown': '# x\n- [ ] y\n',
+          'asked_questions': true,
+        }));
+      final result = await _api(adapter).synthesize(
+        baseUrl: _baseUrl,
+        message: 'do something vague',
+        conversationId: 'conv-2',
+      );
+      expect(adapter.lastBodyJson.containsKey('selected_repository'), isFalse);
+      expect(result.askedQuestions, isTrue);
+    });
+
+    test('a 422 empty_message surfaces as a RalphApiException', () async {
+      final adapter = _FakeAdapter()
+        ..on('/ralph/synthesize', _Reply.json(422, <String, dynamic>{
+          'reason': 'empty_message',
+          'detail': 'message must be non-empty',
+        }));
+      expect(
+        () => _api(adapter).synthesize(
+          baseUrl: _baseUrl,
+          message: '',
+          conversationId: 'conv-3',
+        ),
+        throwsA(isA<RalphApiException>()
+            .having((e) => e.reason, 'reason', 'empty_message')),
+      );
+    });
+  });
+
+  group('prd', () {
+    test('GETs the persisted PRD and parses it', () async {
+      final adapter = _FakeAdapter()
+        ..on('/ralph/prd', _Reply.json(200, <String, dynamic>{
+          'project_id': 'conv-1',
+          'prd_markdown': '# Title\n\n- [ ] task\n',
+          'prd_title': 'Title',
+        }));
+      final doc =
+          await _api(adapter).prd(baseUrl: _baseUrl, projectId: 'conv-1');
+      expect(adapter.lastRequest.uri.path, '/api/v1/ralph/prd');
+      expect(adapter.lastRequest.uri.queryParameters['project_id'], 'conv-1');
+      expect(doc.prdMarkdown, contains('- [ ] task'));
+      expect(doc.prdTitle, 'Title');
+    });
+
+    test('a 404 (no PRD persisted yet) surfaces as a RalphApiException',
+        () async {
+      final adapter = _FakeAdapter()
+        ..on('/ralph/prd', _Reply.json(404, <String, dynamic>{
+          'detail': 'no PRD persisted',
+        }));
+      expect(
+        () => _api(adapter).prd(baseUrl: _baseUrl, projectId: 'conv-9'),
+        throwsA(isA<RalphApiException>()
+            .having((e) => e.statusCode, 'statusCode', 404)),
+      );
+    });
+  });
 }

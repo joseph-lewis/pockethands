@@ -51,11 +51,4 @@ void main() {
     await notifier.setMode(ComposerMode.agent);
     expect(nextAction(), ComposerSendAction.agentSend);
   });
-
-  test('ralph-mode placeholder copy is non-empty and mentions Agent', () {
-    // The placeholder must steer the user back to Agent for normal sends
-    // until the Phase 3 synthesis flow lands.
-    expect(kRalphModePlaceholderMessage, isNotEmpty);
-    expect(kRalphModePlaceholderMessage, contains('Agent'));
-  });
 }
