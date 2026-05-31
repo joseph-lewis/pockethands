@@ -166,74 +166,75 @@ class AnswerRoundRegistry:
         produces no side effect (the future is never touched). Idempotent: a
         second resolve of an already-settled round returns
         :attr:`ResolveOutcome.ALREADY_RESOLVED`.
+
+        No lock is taken: this critical section is await-free, so it is already
+        atomic under cooperative scheduling within a single event loop (the only
+        supported usage) — see the :meth:`__init__` note.
         """
-        async with self._lock:
-            pending = self._rounds.get(round_id)
-            if pending is None:
-                logger.info(
-                    "answer-registry: resolve for unknown round %s "
-                    "(conversation=%s, user=%s)",
-                    round_id,
-                    conversation_id,
-                    user_id,
-                )
-                return ResolveOutcome.UNKNOWN_ROUND
-            # Isolation gate (PRD §2.3): conversation first, then user. Either
-            # mismatch is refused with no mutation.
-            if pending.conversation_id != conversation_id:
-                logger.warning(
-                    "answer-registry: REFUSED round %s — conversation mismatch "
-                    "(owner=%s, caller=%s)",
-                    round_id,
-                    pending.conversation_id,
-                    conversation_id,
-                )
-                return ResolveOutcome.FORBIDDEN_CONVERSATION
-            if pending.user_id is not None and pending.user_id != user_id:
-                logger.warning(
-                    "answer-registry: REFUSED round %s — user mismatch "
-                    "(owner=%s, caller=%s)",
-                    round_id,
-                    pending.user_id,
-                    user_id,
-                )
-                return ResolveOutcome.FORBIDDEN_USER
-            if pending.resolved or pending.future.done():
-                logger.info(
-                    "answer-registry: round %s already resolved (duplicate answer)",
-                    round_id,
-                )
-                return ResolveOutcome.ALREADY_RESOLVED
-            pending.resolved = True
-            if not pending.future.cancelled():
-                pending.future.set_result(answer)
+        pending = self._rounds.get(round_id)
+        if pending is None:
             logger.info(
-                "answer-registry: resolved round %s (conversation=%s, user=%s, "
-                "%d answer(s))",
+                "answer-registry: resolve for unknown round %s "
+                "(conversation=%s, user=%s)",
                 round_id,
                 conversation_id,
                 user_id,
-                len(answer.answers),
             )
-            return ResolveOutcome.RESOLVED
+            return ResolveOutcome.UNKNOWN_ROUND
+        # Isolation gate (PRD §2.3): conversation first, then user. Either
+        # mismatch is refused with no mutation.
+        if pending.conversation_id != conversation_id:
+            logger.warning(
+                "answer-registry: REFUSED round %s — conversation mismatch "
+                "(owner=%s, caller=%s)",
+                round_id,
+                pending.conversation_id,
+                conversation_id,
+            )
+            return ResolveOutcome.FORBIDDEN_CONVERSATION
+        if pending.user_id is not None and pending.user_id != user_id:
+            logger.warning(
+                "answer-registry: REFUSED round %s — user mismatch "
+                "(owner=%s, caller=%s)",
+                round_id,
+                pending.user_id,
+                user_id,
+            )
+            return ResolveOutcome.FORBIDDEN_USER
+        if pending.resolved or pending.future.done():
+            logger.info(
+                "answer-registry: round %s already resolved (duplicate answer)",
+                round_id,
+            )
+            return ResolveOutcome.ALREADY_RESOLVED
+        pending.resolved = True
+        if not pending.future.cancelled():
+            pending.future.set_result(answer)
+        logger.info(
+            "answer-registry: resolved round %s (conversation=%s, user=%s, "
+            "%d answer(s))",
+            round_id,
+            conversation_id,
+            user_id,
+            len(answer.answers),
+        )
+        return ResolveOutcome.RESOLVED
 
     async def discard(self, round_id: str) -> bool:
         """Drop a pending round, cancelling its Future if still unresolved.
 
         Returns True if a round was removed. Safe to call repeatedly.
         """
-        async with self._lock:
-            pending = self._rounds.pop(round_id, None)
-            if pending is None:
-                return False
-            if not pending.future.done():
-                pending.future.cancel()
-            return True
+        pending = self._rounds.pop(round_id, None)
+        if pending is None:
+            return False
+        if not pending.future.done():
+            pending.future.cancel()
+        return True
 
     async def pending_count(self) -> int:
         """Number of rounds currently awaiting an answer (diagnostics/tests)."""
-        async with self._lock:
-            return len(self._rounds)
+        return len(self._rounds)
 
 
 # --------------------------------------------------------------------------
