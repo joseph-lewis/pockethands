@@ -10,6 +10,14 @@ and how confident are we" before deciding auto-answer vs escalate against
 and any precomputed ``features``); it returns the §5.3 contract
 ``{predicted, confidence, nearest_refs}``.
 
+``POST /api/v1/oracle/record`` — body is a *resolved* clarifying question
+(oracle-auto-answered OR human-answered). It builds the §5.1 decision record
+(deriving ``category``/``features`` when not supplied), appends it to the
+caller's append-only ``decisions.jsonl``, and folds it into the rolling
+``calibration.json`` (``calibration.update``). This is the learning side of
+the loop: it is what grows the per-user recall history + recalibrates the
+confidence the ``/predict`` engine emits.
+
 **Per-user isolation (PRD §5 / §0.1).** The acting ``user_id`` is taken from
 the authenticated JWT ``sub`` ONLY (via :func:`get_user_auth`) — never from the
 request body or query string. A ``user_id`` supplied in the body is rejected
@@ -17,21 +25,26 @@ with 400 so a caller can't read another user's learned store. The engine and
 its on-disk store re-validate the id against a traversal-safe regex, so user A's
 predict never touches user B's ``oracle/`` tree.
 
-This router only READS the user's oracle store (it does not record anything);
-the resolution/record side lives in the companion ``/api/v1/oracle/record``
-endpoint (next tracker task). It is wired into the live app in a later task
+``/predict`` only READS the user's oracle store; ``/record`` is the only
+write side, and both derive the acting ``user_id`` from the JWT ``sub`` ONLY.
+This router is wired into the live app in a later task
 (``app.include_router(oracle_router)`` in ``app_server/app.py``).
 """
 
 from __future__ import annotations
 
+import uuid
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
+from openhands.server.oracle import calibration as oracle_calibration
 from openhands.server.oracle import engine
+from openhands.server.oracle import features as oracle_features
+from openhands.server.oracle import store as oracle_store
 
 oracle_router = APIRouter(prefix='/api/v1/oracle', tags=['oracle'])
 
@@ -116,4 +129,165 @@ async def oracle_predict(request: Request, body: OraclePredictRequest) -> dict:
         'predicted': result['predicted'],
         'confidence': result['confidence'],
         'nearest_refs': result['nearest_refs'],
+    }
+
+
+#: Permitted ground-truth sources for a resolved decision (PRD §5.1
+#: ``answered_by``). ``oracle`` = the engine auto-answered above its threshold;
+#: ``human`` = a person supplied the answer (the gold training signal).
+_ANSWERED_BY = ('oracle', 'human')
+
+
+class OracleRecordRequest(BaseModel):
+    """A *resolved* clarifying question to append to the user's store (§5.1).
+
+    Mirrors the §5.1 decision-record shape. ``question_text`` (+ optional
+    ``options_presented``) is required to derive ``category``/``features`` when
+    the caller does not supply them; everything else is optional so both the
+    auto-answer path (``answered_by='oracle'``) and the human-answer path
+    (``answered_by='human'``) can post the same envelope. ``id``/``ts`` are
+    generated server-side when omitted. ``prd_text``/``stack`` are read only to
+    derive features and are NOT persisted verbatim.
+    """
+
+    question_text: str = ''
+    options_presented: Optional[list] = None
+    category: Optional[str] = None
+    features: Optional[dict] = None
+    answer: Optional[dict] = None  # {chosen, free_text}
+    answered_by: str = ''
+    oracle_predicted: Optional[str] = None
+    oracle_confidence: Optional[float] = None
+    human_overrode: Optional[bool] = None
+    project_id: Optional[str] = None
+    embedding_ref: Optional[str] = None
+    id: Optional[str] = None
+    ts: Optional[str] = None
+    # Feature-derivation context only (used when ``features`` is absent).
+    prd_text: Optional[str] = None
+    stack: Optional[str] = None
+    # Accepted only to be explicitly REJECTED (PRD §5 isolation) — see handler.
+    user_id: Optional[str] = None
+
+
+def _normalise_answer(answer: object) -> dict:
+    """Coerce the request ``answer`` into the §5.1 ``{chosen, free_text}`` shape.
+
+    ``chosen`` is the selected option label (a string) or ``None``; ``free_text``
+    is the always-available "Other" free-text row (§4) or ``None``. A non-dict
+    body collapses to both-``None`` so an oracle auto-answer that only carried a
+    prediction still records a well-formed (if empty) answer block.
+    """
+    if not isinstance(answer, dict):
+        return {'chosen': None, 'free_text': None}
+    chosen = answer.get('chosen')
+    free_text = answer.get('free_text')
+    return {
+        'chosen': chosen if isinstance(chosen, str) else None,
+        'free_text': free_text if isinstance(free_text, str) else None,
+    }
+
+
+@oracle_router.post('/record')
+async def oracle_record(request: Request, body: OracleRecordRequest) -> dict:
+    """Append a resolved decision + fold it into the user's calibration (§5.1/§5.2).
+
+    Called by the §5.3 oracle driver after EVERY resolution (auto OR human):
+    it persists the §5.1 record to the caller's append-only ``decisions.jsonl``
+    (growing the recall history ``/predict`` reads) and runs
+    ``calibration.update`` so the per-category agreement rate + Brier score —
+    and thus the calibrated confidence the engine emits — reflect the new
+    oracle-vs-human outcome. ``answered_by``, ``oracle_predicted``,
+    ``oracle_confidence`` and ``human_overrode`` are persisted verbatim; the
+    last is the gold training signal (§5.1).
+
+    Returns ``{ok, id, calibration}`` where ``calibration`` is a small summary
+    of the just-updated stats for this record's category.
+    """
+    user_id = await _require_user_id(request)
+
+    # Isolation guard (PRD §5): the acting user is the JWT sub ONLY. A body
+    # user_id is never honoured — reject it so a caller can't write into
+    # another user's learned store.
+    if body.user_id is not None:
+        raise HTTPException(
+            status_code=400,
+            detail='user_id must not be supplied in the body; it is derived '
+            'from the authenticated token',
+        )
+
+    if body.answered_by not in _ANSWERED_BY:
+        raise HTTPException(
+            status_code=400,
+            detail=f'answered_by must be one of {_ANSWERED_BY}; '
+            f'got {body.answered_by!r}',
+        )
+
+    options = body.options_presented if isinstance(body.options_presented, list) else []
+
+    # Derive category/features deterministically when the caller omits them so
+    # calibration buckets + recall are populated even for a thin record.
+    category = body.category
+    if not category:
+        category = oracle_features.classify_category(body.question_text, options)
+    features_block = body.features
+    if not isinstance(features_block, dict):
+        features_block = oracle_features.extract_features(
+            body.question_text, options, body.prd_text, body.stack
+        )
+
+    ts = body.ts or datetime.now(timezone.utc).isoformat()
+    record_id = body.id or f'dec_{uuid.uuid4().hex}'
+
+    # For an oracle auto-answer the *resolved* answer IS the oracle's pick, so
+    # if the caller didn't echo it back in ``answer.chosen`` fall back to
+    # ``oracle_predicted``. Without this an auto-path record would persist a
+    # null answer and contribute nothing to recall/calibration (PRD §5.1: the
+    # record must carry the resolved decision for BOTH auto and human paths).
+    answer_block = _normalise_answer(body.answer)
+    if (
+        body.answered_by == 'oracle'
+        and answer_block['chosen'] is None
+        and isinstance(body.oracle_predicted, str)
+        and body.oracle_predicted
+    ):
+        answer_block['chosen'] = body.oracle_predicted
+
+    record: dict = {
+        'id': record_id,
+        'ts': ts,
+        'project_id': body.project_id,
+        'question_text': body.question_text,
+        'category': category,
+        'options_presented': [str(o) for o in options],
+        'features': features_block,
+        'answer': answer_block,
+        'answered_by': body.answered_by,
+        'oracle_predicted': body.oracle_predicted,
+        'oracle_confidence': body.oracle_confidence,
+        'human_overrode': body.human_overrode,
+        'embedding_ref': body.embedding_ref,
+    }
+
+    try:
+        oracle_store.append_decision(user_id, record)
+        cal = oracle_calibration.update(user_id, record, ts=ts)
+    except oracle_store.InvalidUserId as exc:
+        # The store rejected the (token-derived) id as malformed/unsafe.
+        raise HTTPException(status_code=400, detail=f'invalid user identity: {exc}')
+
+    overall = cal.get('overall', {}) if isinstance(cal, dict) else {}
+    per_cat = cal.get('per_category', {}) if isinstance(cal, dict) else {}
+    cat_bucket = per_cat.get(category, {}) if isinstance(per_cat, dict) else {}
+
+    return {
+        'ok': True,
+        'id': record_id,
+        'calibration': {
+            'category': category,
+            'overall_agreement_rate': overall.get('agreement_rate'),
+            'category_agreement_rate': cat_bucket.get('agreement_rate'),
+            'overall_brier': overall.get('brier'),
+            'resolved': overall.get('resolved'),
+        },
     }
