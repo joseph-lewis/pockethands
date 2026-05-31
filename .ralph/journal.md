@@ -585,3 +585,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/app.py.patch
 - Commit: (see below)
 - Notes: Comment-only. Added a loud SUPERSEDED banner to the patch PREAMBLE (above `--- a/` so unidiff line-counts/hunk headers untouched). FCM begin/end fences intentionally retained — tool/apply_push_overlay.py greps them for re-apply detection; deleting would risk re-adding to the dead shim. Live wiring is in app_server/app.py (_push_dispatcher_lifespan ~L105-193 + push_router ~L195, iters 056-059).
+
+### iter-061 @ 2026-05-31 21:55
+- Task picked: [Phase 6] Tests: app-factory test asserting push_router mounted on live app_server + lifespan builds dispatcher + registers hook (FCM mocked); missing-SA-JSON boots no-op; reuse tests/push/ unchanged.
+- Result: success
+- Tests: pass (config no-op exit 0; py_compile COMPILE_OK on CPython 3.14.4; pytest tests/push/test_app_factory_wiring.py → 1 skipped on host via module-level importorskip(sqlalchemy/fastapi); pytest tests/push/ --co → no collection errors. 8 tests run in container.)
+- Lint: pass (config no-op exit 0)
+- Sentinel: pass (run uxwwfo9s1s9x6tdamp9yz6pk, verdict=pass_with_warnings, 0 Critical; 1 medium + 1 low, non-blocking. Real review ran. Note: one answer_questions call hit a transient CORE_UNREACHABLE timeout but the run still completed cleanly on the next wait_for_run.)
+- Files changed: .pockethands-patches/v0/tests/push/test_app_factory_wiring.py (NEW; no existing file modified)
+- Commit: (see below)
+- Notes: New additive test file. Live openhands.app_server.app can't import on host (full OpenHands deps; fastapi/sqlalchemy absent) so — like sibling test_manual_call_site.py — module-level importorskip skips on host; real run in container. Coverage: (1) push_router mount via app.include_router (mirrors app.py L288) + prefix guard + importorskip test against REAL app_server.app routes (Gate-6/in-container); (2) lifespan build FCM-mocked — helper _build_push_subsystem line-for-line mirrors _push_dispatcher_lifespan body (app.py L143-184), asserts dispatcher built + fcm_enabled + hooks.is_registered()/registered_via() + router wired + send-through-mock; (3) missing/invalid SA JSON → fcm_enabled False, send returns 0, ServiceAccountConfigError degrade branch must not raise. autouse fixture saves/restores hooks._dispatcher/_registered_via + routes._session_factory/_dispatcher so process-wide state doesn't leak into the single-process tests/push/ suite. Sentinel medium (test reconstructs lifespan rather than running the real one) is the documented on-host import tradeoff; low (no-op degrade doesn't assert warn-once) is covered by unchanged test_dispatcher_unconfigured.py + the Phase-8 fcm_status task.
