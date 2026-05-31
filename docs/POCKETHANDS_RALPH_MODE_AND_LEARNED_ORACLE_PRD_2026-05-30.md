@@ -758,3 +758,149 @@ heavily in future recall + recalibration.
       cleanly with NO service-account JSON present.
 
 ---
+
+### Phase 7 — Flutter call-sites + UNIFY the two push systems
+
+> Two gaps remain after Phase 6: (a) the Flutter app never CALLS its own
+> outbound push methods (`registerDeviceTokenWithServer`,
+> `requestPermission`, `subscribeToConversation`, `wireTokenRefresh` all
+> have ZERO call sites — so the server gets no tokens), and (b) ralph
+> loop events use a SEPARATE push system (`server/services/ralph_push.py`
+> with its own `devices.json` registry + `pockethands://ralph/<project>`
+> deep-link) that NO ralph script ever invokes. The human requires ralph
+> questions/halts/completions to push too. We UNIFY: ralph events route
+> through the SAME `PushDispatcher` + the SAME per-user `device_tokens`
+> table + the SAME `oh://conversations/<id>` deep-link scheme.
+
+**Flutter call-sites (makes tokens reach the server):**
+
+- [ ] In `pockethands/lib/main.dart` (after Firebase init, L80-109) and/or
+      the auth controller: after sign-in, call `requestPermission()` then
+      `registerDeviceTokenWithServer()` and `wireTokenRefresh()`. On
+      sign-out call the unregister path. Gate behind the real-FCM impl
+      (the stub fallback must no-op cleanly on iOS/web).
+- [ ] In the chat controller / `chat_screen.dart`: when a conversation is
+      opened, call `subscribeToConversation(conversationId)` so the
+      per-conversation topic (`conversations.<id>`) is live; unsubscribe
+      on close (or leave subscribed — document the choice).
+- [ ] Add an Android `POST_NOTIFICATIONS` runtime permission prompt flow
+      (the manifest perm exists; Android 13+ needs the runtime ask). Show
+      it at a sensible moment (first sign-in or first ralph start), not on
+      cold launch. Handle "denied" gracefully (in-app banner: notifications
+      off, tap to enable).
+- [ ] Flutter tests: a test that sign-in triggers token registration
+      (mock the service), a test that opening a conversation subscribes its
+      topic, a permission-denied-path widget test.
+
+**Unify ralph loop pushes through the server dispatcher:**
+
+- [ ] Add `server/push/ralph_events.py` (overlay): thin adapter that maps
+      the three ralph loop-level events to `PushDispatcher.send_for_event`
+      using NEW canonical kinds the Flutter decoder learns this phase:
+      `ralph_question`, `ralph_halted`, `ralph_completed` (plus reuse
+      `ralph_advanced` for queue-advance). It resolves the loop's owning
+      `user_id` (from the loop's stored JWT `sub` / `RALPH_OH_JWT`) and the
+      associated `conversation_id` (= ralph `project_id`) so the push
+      deep-links via `oh://conversations/<id>` (NOT `pockethands://`).
+      Best-effort, never breaks the loop.
+- [ ] Add a JWT-gated overlay endpoint `POST /api/v1/ralph/notify` (perm
+      `ralph:read` or new `ralph:notify`) body `{event, project_id, detail}`
+      that invokes `ralph_events` → `PushDispatcher`. Keeps credentials
+      server-side and reuses the per-user `device_tokens` table (NO
+      separate `devices.json`).
+- [ ] Invoke `/api/v1/ralph/notify` from the ralph scripts at the three
+      moments (with `RALPH_OH_JWT`):
+      - **question/halt** — in `.cursor/skills/ralph/scripts/_loop_inner.sh`
+        where it writes `.ralph/questions/pending/` (RALPH_QUESTION) and on
+        `RALPH_BLOCKED` / 3× `RALPH_ITER_FAIL` (existing escalation points,
+        §1.2) → `event=ralph_question` / `ralph_halted`.
+      - **completion** — at clean loop end (all boxes checked / SUMMARY.md
+        exit path) → `event=ralph_completed`.
+      - **queue advance/complete** — at the queue auto-advance point. NOTE:
+        the `ralph_archive_and_advance.sh` script referenced by
+        `ralph_push.py` does NOT exist in `.cursor/skills/ralph/scripts/` —
+        find the REAL advance call site (supervisor or `_loop_inner.sh`)
+        and hook `/ralph/notify` there.
+- [ ] Deprecate `server/services/ralph_push.py`'s standalone CLI + its
+      separate `devices.json` registry in favour of the unified path. Keep
+      the payload-builder functions if reused, but route sends through
+      `PushDispatcher`. Add a comment marking the old CLI superseded. (The
+      APNs placeholder stays untouched — iOS is later.)
+- [ ] Flutter decoder: extend `firebase_push_notification_service.dart`
+      `decodeRemoteMessage()` + the deep-link router to accept the new
+      `ralph_*` kinds and route them (`ralph_question` → open conversation +
+      pending-question card / dashboard; `ralph_halted` → dashboard;
+      `ralph_completed` → conversation). Keep the existing
+      `finished`/`error`/`awaiting_input` handling unchanged.
+- [ ] Tests: server test that each ralph event → exactly one
+      `send_for_event` with the right kind + `oh://conversations/<id>`
+      deep-link via the unified dispatcher (FCM mocked); isolation test
+      (loop A's notify never sends to user B's tokens); Flutter decoder
+      test for the new `ralph_*` kinds.
+- [ ] **Gate 7 acceptance**: signing in registers a device token on the
+      live server; opening a conversation subscribes its topic; a ralph
+      loop hitting a question / halt / completion each fire exactly one
+      push through the SAME dispatcher to the SAME per-user token set with
+      an `oh://conversations/<id>` deep-link; the old `ralph_push` CLI is
+      no longer the live path; tests green.
+
+---
+
+### Phase 8 — End-to-end Android verification + deploy doc
+
+> Code-green is not enough — the human's requirement is "full
+> notifications WORKING on Android". This phase produces the deploy steps
+> + a self-test surface so a real push lands on a real phone, and
+> documents the one human-only step (drop the Firebase service-account
+> JSON on WSL).
+
+- [ ] Update `docs/POCKETHANDS_FCM_DEPLOYMENT_RUNBOOK.md` (exists) so it
+      reflects the `app_server/app.py` wiring (NOT the dead `server/app.py`
+      shim), the unified ralph push path, and the env vars
+      (`POCKETHANDS_FCM_ENABLED`, `FIREBASE_SERVICE_ACCOUNT_JSON_PATH`,
+      `POCKETHANDS_FCM_DB_PATH`). Reference the rebuild flow per
+      `POCKETHANDS_DEPLOY_RUNBOOK.md` §2.5.
+- [ ] Add a read-only host-diagnostics command `fcm_status` to
+      `server/host_diagnostics/dispatch.py` (per AGENTS.md "Host
+      diagnostics"): reports service-account JSON present?, `is_registered()`
+      / `registered_via()`, device-token count for the calling user, and
+      `fcm_enabled` — so the human can verify wiring from the app.
+- [ ] Add a "Send test notification" button in Flutter app settings (calls
+      `POST /api/v1/push/device-tokens/test`) so the user can confirm
+      end-to-end delivery from the phone with one tap.
+- [ ] Write `docs/POCKETHANDS_NOTIFICATIONS_E2E.md` (a /docs summary per
+      the project-docs rule): the full event matrix (chat finished/error/
+      awaiting_input + ralph question/halt/completed/advanced), which
+      transport each uses (now ALL one dispatcher), deep-link routing, and
+      per-user isolation guarantees. Android supported; iOS/APNs explicitly
+      out-of-scope (placeholder).
+- [ ] Verification checklist (manual, for the human after rebuild +
+      service-account JSON drop): (1) sign in → token registered (via
+      `fcm_status`); (2) tap "Send test notification" → push within 5s;
+      (3) normal chat task finishes → push arrives; (4) Ralph loop in Ralph
+      mode hits an in-loop question (async mode) → `ralph_question` push
+      arrives + tapping opens the dashboard question card; (5) Ralph loop
+      completes → `ralph_completed` push. Each is a runbook checkbox.
+- [ ] **Gate 8 acceptance**: the deployment runbook + E2E doc are written
+      and internally consistent with the `app_server` wiring; `fcm_status`
+      returns the wiring state; the in-app test button calls the test
+      endpoint; the manual verification checklist is complete and ready for
+      the human's one-time service-account JSON drop. (Actual on-device
+      delivery is the human's post-merge step — it needs the Firebase JSON
+      on WSL — but EVERYTHING not requiring that JSON must be green.)
+
+---
+
+## 7. What this addendum deliberately does NOT do
+
+- **iOS / APNs**: out of scope. Android only (the human's "working on
+  Android today" requirement). The APNs placeholder in `ralph_push.py`
+  stays a placeholder; a future PRD wires APNs post-Apple-enrollment.
+- **Web push**: out of scope (`DefaultFirebaseOptions` throws on web).
+- **The Firebase service-account JSON**: produced/dropped by the human
+  (one-time, per FCM_SERVER_PLAN §6 + the deployment runbook). All CODE
+  that uses it is in scope; the secret itself is never committed.
+- **Re-architecting the supervisor**: Phases 5/7 hook the EXISTING
+  escalation + advance points; they do not rebuild the 0..N-loop manager.
+
+---
