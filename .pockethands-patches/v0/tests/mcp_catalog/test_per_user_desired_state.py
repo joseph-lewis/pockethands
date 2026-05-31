@@ -273,6 +273,94 @@ def test_missing_dirs_do_not_crash(tmp_path: Path) -> None:
     assert report.catalog_entries == 0
 
 
+def test_nested_and_flat_layouts_both_discovered(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """AC-1 (PRD §3.1): `_load_settings_dir` must discover the NESTED prod
+    layout `settings_dir/<user>/settings.json` AND keep the flat
+    `settings_dir/<user>.json` layout working — in the same pass, deduped.
+
+    The flat user is `flat-user.json`; the nested user lives under
+    `settings_dir/github:42229769/settings.json` (the colon-form prod dir
+    name). Both opt into a category-C MCP, so each must yield exactly one
+    PerUserContainerEntry.
+    """
+    caplog.set_level(logging.INFO, logger='openhands.server.mcp_catalog.per_user_desired_state')
+
+    catalog_dir = tmp_path / 'catalog'
+    catalog_dir.mkdir()
+    _write_catalog_yaml(catalog_dir, 'playwright', 'C', per_user_resource_type='container_per_user')
+
+    settings_dir = tmp_path / 'settings'
+    settings_dir.mkdir()
+
+    # Flat (legacy / test-fixture) layout.
+    _write_settings_json(settings_dir, 'flat-user', {
+        'user_id': 'flat-user',
+        'agent_settings': {
+            'mcp_opt_ins': ['playwright'],
+            'mcp_resources': {},
+            'mcp_opt_in_history': [],
+        },
+    })
+
+    # Nested per-user (production) layout: settings_dir/<dir>/settings.json,
+    # where the dir name is the colon-form raw identity.
+    nested_dir = settings_dir / 'github:42229769'
+    nested_dir.mkdir()
+    (nested_dir / 'settings.json').write_text(json.dumps({
+        'user_id': 'nested-user',
+        'agent_settings': {
+            'mcp_opt_ins': ['playwright'],
+            'mcp_resources': {},
+            'mcp_opt_in_history': [],
+        },
+    }))
+
+    report = build_desired_state(settings_dir=settings_dir, catalog_dir=catalog_dir)
+
+    # Both layouts found in one pass.
+    assert report.users_scanned == 2
+
+    container_users = sorted(
+        e.user_safe_id
+        for e in report.entries
+        if isinstance(e, PerUserContainerEntry) and e.mcp_name == 'playwright'
+    )
+    assert container_users == ['flat-user', 'nested-user']
+
+    summary_lines = [r.getMessage() for r in caplog.records if 'desired_state_summary' in r.getMessage()]
+    assert len(summary_lines) == 1
+    assert 'users_scanned=2' in summary_lines[0]
+
+
+def test_nested_settings_file_loaded_only_once(tmp_path: Path) -> None:
+    """A user present ONLY in the nested layout must be discovered exactly once
+    (no double-count from the flat + nested passes)."""
+    catalog_dir = tmp_path / 'catalog'
+    catalog_dir.mkdir()
+    _write_catalog_yaml(catalog_dir, 'playwright', 'C', per_user_resource_type='container_per_user')
+
+    settings_dir = tmp_path / 'settings'
+    settings_dir.mkdir()
+    nested_dir = settings_dir / 'github:224364721'
+    nested_dir.mkdir()
+    (nested_dir / 'settings.json').write_text(json.dumps({
+        'user_id': 'solo-nested',
+        'agent_settings': {
+            'mcp_opt_ins': ['playwright'],
+            'mcp_resources': {},
+            'mcp_opt_in_history': [],
+        },
+    }))
+
+    report = build_desired_state(settings_dir=settings_dir, catalog_dir=catalog_dir)
+
+    assert report.users_scanned == 1
+    assert [e.user_safe_id for e in report.entries if isinstance(e, PerUserContainerEntry)] == ['solo-nested']
+
+
 def test_pre_part2_settings_without_opt_ins_yield_no_entries(tmp_path: Path) -> None:
     """Pre-Part-2 settings JSON (no `mcp_opt_ins` key) must be tolerated
     (normalize_agent_settings fills the empty defaults)."""

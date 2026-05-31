@@ -204,7 +204,20 @@ def _detect_user_safe_id(settings: dict[str, Any], fallback: str) -> str:
 
 
 def _load_settings_dir(settings_dir: Path) -> list[tuple[str, dict[str, Any]]]:
-    """Read every `*.json` in `settings_dir`. Returns [(user_safe_id, settings)]."""
+    """Read user settings under `settings_dir`. Returns [(user_safe_id, settings)].
+
+    Discovers BOTH layouts (DEFECT A, PRD §3.1):
+      * flat (legacy / test fixtures): ``settings_dir/<user>.json``
+      * nested per-user (production):  ``settings_dir/<user>/settings.json``
+
+    Each file is loaded at most once even if both passes would reach it. The
+    fallback id is the filename stem for flat files and the containing
+    directory name for nested files; either way `_detect_user_safe_id` prefers
+    the settings CONTENT over the fallback (the nested prod dirs are named with
+    the colon-form raw identity, which is NOT a valid safe-id — see PRD §1.5).
+    Existing JSON-error / non-dict skipping and the `normalize_agent_settings`
+    call are preserved unchanged.
+    """
     out: list[tuple[str, dict[str, Any]]] = []
     if not settings_dir.exists():
         logger.warning(
@@ -214,7 +227,37 @@ def _load_settings_dir(settings_dir: Path) -> list[tuple[str, dict[str, Any]]]:
         )
         return out
 
+    # Build the candidate (path, fallback_id) list — flat first, then nested —
+    # de-duped by resolved path so a file is never loaded twice.
+    candidates: list[tuple[Path, str]] = []
+    seen_paths: set[Path] = set()
+
+    def _add(path: Path, fallback: str) -> None:
+        # resolve() is best-effort de-dup only — a filesystem/symlink-loop
+        # error here must NOT abort the whole scan (the per-file try/except
+        # below still guards the actual read). Fall back to the raw path.
+        try:
+            resolved = path.resolve()
+        except OSError:
+            resolved = path
+        if resolved in seen_paths:
+            return
+        seen_paths.add(resolved)
+        candidates.append((path, fallback))
+
+    # Flat layout: settings_dir/*.json
     for path in sorted(settings_dir.glob('*.json')):
+        _add(path, path.stem)
+
+    # Nested per-user layout: settings_dir/<user>/settings.json
+    for child in sorted(settings_dir.glob('*')):
+        if not child.is_dir():
+            continue
+        nested = child / 'settings.json'
+        if nested.is_file():
+            _add(nested, child.name)
+
+    for path, fallback in candidates:
         try:
             with path.open() as f:
                 data = json.load(f)
@@ -228,7 +271,7 @@ def _load_settings_dir(settings_dir: Path) -> list[tuple[str, dict[str, Any]]]:
             continue
 
         normalize_agent_settings(data)
-        user_safe_id = _detect_user_safe_id(data, fallback=path.stem)
+        user_safe_id = _detect_user_safe_id(data, fallback=fallback)
         out.append((user_safe_id, data))
     return out
 
