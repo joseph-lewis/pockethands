@@ -176,6 +176,15 @@ app.include_router(transcription_router)
 from openhands.server.routes.oracle import oracle_router
 app.include_router(oracle_router)
 
+# PocketHands Phase 5 — Ralph in-loop escalation presence signal (PRD §3.4).
+# Mounts POST/GET /api/v1/presence/heartbeat on the LIVE app_server (mirrors the
+# oracle_router precedent above). The Flutter client beats while foregrounded;
+# the §5.3 oracle driver reads it to pick chat-vs-async for the `both` escalation
+# mode. JWT-gated; presence is bound to the JWT sub ONLY (no body/query user id),
+# so it can't be spoofed across users; unknown presence → async (never drops a Q).
+from openhands.server.routes.presence import presence_router
+app.include_router(presence_router)
+
 # PocketHands Part 2 Phase API — per-user MCP opt-in endpoints (T-AP2-API1..6).
 # `opt_ins_router` mounts the /api/users/me/mcp_opt_ins/{...} toggle / DBMCP /
 # restore surface (PRD §6.3–§6.5); `admin_state_router` mounts the read-only
