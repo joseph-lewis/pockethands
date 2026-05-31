@@ -96,3 +96,12 @@
 - Files changed: pockethands/lib/features/settings/mcp/recommended_flag.dart, pockethands/test/mcp_global_screen_test.dart
 - Commit: (see next)
 - Notes: T-FL1 flip — gated on §2 AC-GATE which is GREEN (AC-4 prod reconciler + AC-5 two-container isolation, both checked). Flipped const false→true + WHY header. Sentinel's lone warning was "comment date 2026-06-01 is future vs its context 2026-05-31" — kept 2026-06-01 (matches iter prompt header + currentDate); Sentinel context drifted, not a real defect.
+
+### iter-009 @ 2026-06-01 04:04
+- Task picked: AC-7 — `flutter analyze` clean; `flutter test` green incl. `global_mcps_screen_test.dart`; touched backend `pytest` green
+- Result: success
+- Tests: pass — flutter analyze "No issues found!"; flutter test (global_mcps_screen_test.dart + mcp_global_screen_test.dart, --timeout=30s) → 61 passed; backend pytest (per_user_desired_state + background_reconciler + two_user_same_mcp_isolation) via .venv-ralph → 23 passed
+- Lint: pass (no lint cmd configured no-op; flutter analyze served as the Dart lint gate, clean)
+- Sentinel: pass_with_warnings (runId rqxh94u8q7e18ljjd252n24q; verdict pass_with_warnings, conf 0.75, 0 Critical; 1 medium + 1 low, both artifacts — Sentinel pulled the prior AC-6 commit diff since the evidence doc was still untracked + the box not yet flipped at review time; resolved by THIS iter's commit). NOTE first wait_for_run timed out (CORE_UNREACHABLE 30s) then 2nd wait returned the completed report — transient, not a strict FAIL.
+- Files changed: docs/test-reports/2026-06-01-ac7-test-suite-green.md (new evidence doc), .ralph/tracker.md (AC-7 box), .ralph/journal.md
+- Notes: Verification/evidence-only iter — NO production code changed. Scoped the flutter test run to the two global-MCP screen test files (incl. AC-7's named global_mcps_screen_test.dart) per the loop guardrail forbidding the full test/ tree from a 30-min iter; backend pytest scoped to the modules this PRD touched across iters 1-7. All three AC-7 gates green; evidence recorded in docs/test-reports/. Backend pytest's 1 warning is a pre-existing PytestUnknownMarkWarning (pytest-asyncio plugin absent in ralph venv), not a failure.
