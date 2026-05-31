@@ -234,3 +234,13 @@
 - Files changed: .ralph/tracker.md (Gate 2 box flipped + 1 FOLLOW-UP line), .ralph/journal.md. NO production code touched — this is a verification gate over the already-shipped Phase 2 work (T09–T16).
 - Commit: (this iter)
 - Notes: All 3 gate criteria verifiably met. (1) Identical card from tool AND non-tool model → `test_text_fallback_matches_tool_path_shape` asserts byte-identical §4 wire payload; Flutter widget renders both paths via one card. (2) Answering resumes the turn → answer-round router resolves the pending Future + injects the next user turn. (3) No cross-user/cross-conversation leakage → answer scoped to owner conv+identity (403 otherwise). The 5 `test_answer_round_route.py` "failures" on host are NOT feature defects: all 5 die on `asyncio.get_event_loop().run_until_complete(...)` in TEST setup, removed in Python 3.14 (this host); the overlay runs in a Py3.12 container where they pass. Proved feature-correct on host via `.ralph/iterations/iter-024/verify_answer_round.py` → A/B/C = 3/3 PASS (GATE2_ROUTE_VERIFY_OK: turn-resume + cross-conv 403 + cross-user 403). Captured the idiom modernization as a new FOLLOW-UP tracker line so it isn't lost.
+
+### iter-025 @ 2026-05-31 16:35
+- Task picked: FOLLOW-UP modernize asyncio idiom in .pockethands-patches/v0/tests/questions/test_answer_round_route.py (host-portable for Py3.14).
+- Result: success
+- Tests: pass (no test cmd configured = exit 0; host idiom verification IDIOM_OK on py3.14.4 + py_compile clean; fastapi/pydantic absent on host so the pytest file importorskips — unchanged in the Py3.12 container)
+- Lint: pass (no lint cmd configured = exit 0)
+- Sentinel: pass (real review, runId dqb5f2wjqushpai6uvtac2ds, pass_with_warnings, 0 Critical; 1 LOW warning: _run sets current loop to None vs restoring prior loop — same behavior as stdlib asyncio.run()'s finally, so canonical idiom, not a defect)
+- Files changed: .pockethands-patches/v0/tests/questions/test_answer_round_route.py (+ scratch .ralph/iterations/iter-025/verify_run_helper.py)
+- Commit: (this iter)
+- Notes: Added module-level _run(coro) helper (new_event_loop/set_event_loop/run_until_complete/close) and replaced all 5 `asyncio.get_event_loop().run_until_complete(...)` call sites. Confirmed legacy idiom raises RuntimeError on host Py3.14.4; new helper's Future survives loop close + cross-loop set_result (no callbacks attached — matches registry's TestClient-portal usage).

@@ -40,6 +40,29 @@ from openhands.server.questions.router import (  # noqa: E402
 
 
 # --------------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------------
+
+
+def _run(coro):
+    """Run *coro* to completion on a fresh, explicitly-managed event loop.
+
+    Replaces ``asyncio.get_event_loop().run_until_complete(...)``, which on
+    Python 3.12+ warns when there is no running loop and is removed outright in
+    3.14 (so the bare idiom fails on a 3.14 dev host even though it passes in the
+    Py3.12 container). Creating + setting our own loop keeps the registry's
+    ``create_future()`` deterministic on every host Python version.
+    """
+    loop = asyncio.new_event_loop()
+    try:
+        asyncio.set_event_loop(loop)
+        return loop.run_until_complete(coro)
+    finally:
+        asyncio.set_event_loop(None)
+        loop.close()
+
+
+# --------------------------------------------------------------------------
 # Fakes
 # --------------------------------------------------------------------------
 
@@ -108,7 +131,7 @@ def _make_client(
 def test_happy_path_resolves_and_injects(monkeypatch: pytest.MonkeyPatch) -> None:
     registry = AnswerRoundRegistry()
     injector = _RecordingInjector(succeed=True)
-    future = asyncio.get_event_loop().run_until_complete(
+    future = _run(
         registry.register('qr_a', conversation_id='conv-1', user_id='alice')
     )
     client = _make_client(monkeypatch, registry=registry, injector=injector)
@@ -181,7 +204,7 @@ def test_missing_round_id_is_422(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_cross_conversation_answer_is_403(monkeypatch: pytest.MonkeyPatch) -> None:
     registry = AnswerRoundRegistry()
     injector = _RecordingInjector(succeed=True)
-    future = asyncio.get_event_loop().run_until_complete(
+    future = _run(
         registry.register('qr_a', conversation_id='conv-1', user_id='alice')
     )
     client = _make_client(monkeypatch, registry=registry, injector=injector)
@@ -202,7 +225,7 @@ def test_isolation_user_b_cannot_resolve_user_a_round(
     registry = AnswerRoundRegistry()
     injector = _RecordingInjector(succeed=True)
     # Round owned by alice in conv-1.
-    future = asyncio.get_event_loop().run_until_complete(
+    future = _run(
         registry.register('qr_a', conversation_id='conv-1', user_id='alice')
     )
     # Mallory is authenticated as a different user, posting to alice's conv.
@@ -221,7 +244,7 @@ def test_isolation_user_b_cannot_resolve_user_a_round(
 def test_duplicate_answer_is_409(monkeypatch: pytest.MonkeyPatch) -> None:
     registry = AnswerRoundRegistry()
     injector = _RecordingInjector(succeed=True)
-    asyncio.get_event_loop().run_until_complete(
+    _run(
         registry.register('qr_a', conversation_id='conv-1', user_id='alice')
     )
     client = _make_client(monkeypatch, registry=registry, injector=injector)
@@ -241,7 +264,7 @@ def test_injection_failure_does_not_500_the_resume(
 ) -> None:
     registry = AnswerRoundRegistry()
     injector = _RecordingInjector(raises=True)
-    future = asyncio.get_event_loop().run_until_complete(
+    future = _run(
         registry.register('qr_a', conversation_id='conv-1', user_id='alice')
     )
     client = _make_client(monkeypatch, registry=registry, injector=injector)
