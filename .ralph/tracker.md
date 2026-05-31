@@ -8,7 +8,7 @@
 
 <!-- TASKS_START -->
 - [x] **AC-1** `per_user_desired_state._load_settings_dir` discovers nested `settings_dir/*/settings.json` AND keeps flat `*.json` working (unit test proves both).
-- [ ] **AC-2** `user_safe_id` for nested files is derived from settings CONTENT, not the colon-form dir name (unit test asserts sanitized id).
+- [x] **AC-2** `user_safe_id` for nested files is derived from settings CONTENT, not the colon-form dir name (unit test asserts sanitized id).
 - [ ] **AC-3** Reconciler settings-dir resolver precedence is `OH_USER_SETTINGS_DIR` > `OPENHANDS_USERS_DIR` > `FILE_STORE_PATH/users` > `/data/openhands/settings` (unit test).
 - [ ] **AC-4** On prod, reconciler tick shows `users_scanned >= 2` and `catalog_entries == 6` with ZERO "skipping catalog file" lines (AC-GATE-1/2).
 - [ ] **AC-5** Two-user opt-in to the same MCP yields TWO distinct per-user containers; opt-out removes BOTH; no shared container ever appears (AC-GATE-4/5, or the T-BE4 test if live JWTs unavailable — but prod docker evidence preferred).

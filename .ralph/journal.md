@@ -26,3 +26,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/mcp_catalog/per_user_desired_state.py, .pockethands-patches/v0/tests/mcp_catalog/test_per_user_desired_state.py
 - Commit: (see next)
 - Notes: nested-glob added after flat glob, de-duped by resolved path; nested fallback id = dir name, flat = stem; content-id detection (AC-2) untouched this iter.
+
+### iter-002 @ 2026-06-01 03:14
+- Task picked: AC-2 — `user_safe_id` for nested files is derived from settings CONTENT, not the colon-form dir name (unit test asserts sanitized id)
+- Result: success
+- Tests: pass (configured no-op gate green; real scoped pytest 10 passed via .venv-ralph, +2 new)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass (runId x3kge0hho7g4xwtzf0bvscxu; verdict=pass, 0 findings)
+- Files changed: .pockethands-patches/v0/tests/mcp_catalog/test_per_user_desired_state.py
+- Commit: (see next)
+- Notes: test-only iter — AC-1 already wired content-id detection; added 2 tests proving nested colon-form dir `github:42229769` yields sanitized content id (SAFE_ID_RE-valid), never the dir name. No production code changed.

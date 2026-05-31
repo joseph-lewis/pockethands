@@ -18,11 +18,13 @@ from typing import Any
 
 import pytest
 
+from openhands.server.mcp_catalog.per_user_category_c_actions import SAFE_ID_RE
 from openhands.server.mcp_catalog.per_user_desired_state import (
     PerUserContainerEntry,
     PerUserPerProjectContainerEntry,
     PerUserResourceEntry,
     SharedContainerEntry,
+    _load_settings_dir,
     build_desired_state,
 )
 
@@ -359,6 +361,90 @@ def test_nested_settings_file_loaded_only_once(tmp_path: Path) -> None:
 
     assert report.users_scanned == 1
     assert [e.user_safe_id for e in report.entries if isinstance(e, PerUserContainerEntry)] == ['solo-nested']
+
+
+def test_nested_user_safe_id_derived_from_content_not_colon_dir_name(
+    tmp_path: Path,
+) -> None:
+    """AC-2 (PRD §1.5 / §3.1): for a NESTED prod settings file whose containing
+    directory is the colon-form raw identity (`github:42229769` — NOT a valid
+    `user_safe_id`), `_load_settings_dir` must derive each user's id from the
+    settings CONTENT, yielding a sanitized id that matches the reconciler's
+    `SAFE_ID_RE` — never the colon-form directory name.
+
+    This is the crux of PRD R3: if resolution fell back to the colon-form dir
+    name, the create() paths (`_validated_safe_id`) would reject it and opt-in
+    would hang at "provisioning". The test pins content-precedence so a future
+    refactor of `_load_settings_dir`'s fallback can't silently regress it.
+    """
+    settings_dir = tmp_path / 'settings'
+    settings_dir.mkdir()
+
+    # Colon-form prod dir name; content carries a clean, sanitized `user_safe_id`.
+    nested_dir = settings_dir / 'github:42229769'
+    nested_dir.mkdir()
+    (nested_dir / 'settings.json').write_text(json.dumps({
+        'user_safe_id': 'github-42229769',
+        'agent_settings': {
+            'mcp_opt_ins': ['playwright'],
+            'mcp_resources': {},
+            'mcp_opt_in_history': [],
+        },
+    }))
+
+    loaded = _load_settings_dir(settings_dir)
+
+    assert len(loaded) == 1
+    resolved_id, _settings = loaded[0]
+
+    # Derived from CONTENT, not the colon-form directory name.
+    assert resolved_id == 'github-42229769'
+    assert resolved_id != 'github:42229769'
+    assert ':' not in resolved_id
+    # The resolved id is a valid reconciler safe-id (won't be rejected by
+    # `_validated_safe_id` on the create() paths).
+    assert SAFE_ID_RE.match(resolved_id) is not None
+
+
+def test_nested_user_safe_id_content_overrides_unsafe_dir_name_end_to_end(
+    tmp_path: Path,
+) -> None:
+    """AC-2 end-to-end: the sanitized content id flows through
+    `build_desired_state` into the per-user container entry — the colon-form
+    dir name never appears as a `user_safe_id` anywhere in the desired state."""
+    catalog_dir = tmp_path / 'catalog'
+    catalog_dir.mkdir()
+    _write_catalog_yaml(catalog_dir, 'playwright', 'C', per_user_resource_type='container_per_user')
+
+    settings_dir = tmp_path / 'settings'
+    settings_dir.mkdir()
+    nested_dir = settings_dir / 'github:42229769'
+    nested_dir.mkdir()
+    (nested_dir / 'settings.json').write_text(json.dumps({
+        # `user_id` is the first key `_detect_user_safe_id` consults; a clean
+        # value here is what the sanitized prod settings carry.
+        'user_id': '42229769',
+        'agent_settings': {
+            'mcp_opt_ins': ['playwright'],
+            'mcp_resources': {},
+            'mcp_opt_in_history': [],
+        },
+    }))
+
+    report = build_desired_state(settings_dir=settings_dir, catalog_dir=catalog_dir)
+
+    container_entries = [
+        e for e in report.entries
+        if isinstance(e, PerUserContainerEntry) and e.mcp_name == 'playwright'
+    ]
+    assert len(container_entries) == 1
+    assert container_entries[0].user_safe_id == '42229769'
+    assert SAFE_ID_RE.match(container_entries[0].user_safe_id) is not None
+    # No entry ever carries the colon-form dir name.
+    assert all(
+        getattr(e, 'user_safe_id', '') != 'github:42229769'
+        for e in report.entries
+    )
 
 
 def test_pre_part2_settings_without_opt_ins_yield_no_entries(tmp_path: Path) -> None:
