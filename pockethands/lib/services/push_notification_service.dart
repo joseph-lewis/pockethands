@@ -214,6 +214,19 @@ abstract class PushNotificationService {
     required Dio dio,
     required String? jwt,
   });
+
+  /// Tell the server to forget this device's FCM token — used on
+  /// sign-out so a logged-out device stops receiving the previous
+  /// account's "your agent finished" pushes. Hits the SAME endpoint
+  /// (`POST /api/v1/push/device-tokens`) with `unregister: true`; the
+  /// server deletes the `(user_id_from_jwt, token)` row. The [jwt] must
+  /// be the OUTGOING account's JWT — at sign-out the active-account
+  /// pointer is already cleared, so the caller passes it explicitly
+  /// rather than relying on the auth interceptor.
+  Future<void> unregisterDeviceTokenFromServer({
+    required Dio dio,
+    required String? jwt,
+  });
 }
 
 /// Production stub. Returns [PushPermissionStatus.notDetermined]
@@ -292,6 +305,16 @@ class StubPushNotificationService implements PushNotificationService {
     //       // device-id; future-proofs token churn.
     //       'app_install_id': await _installId(),
     //     });
+  }
+
+  @override
+  Future<void> unregisterDeviceTokenFromServer({
+    required Dio dio,
+    required String? jwt,
+  }) async {
+    // Real impl path: POST `/api/v1/push/device-tokens` with
+    // `unregister: true`. A no-op here so sign-out on a Firebase-less
+    // platform (iOS / web / the stub default) doesn't crash.
   }
 
   /// Test hook — push a fake payload through the stream so

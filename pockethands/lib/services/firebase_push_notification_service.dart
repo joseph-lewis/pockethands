@@ -165,18 +165,38 @@ class FirebasePushNotificationService implements PushNotificationService {
   Future<void> registerDeviceTokenWithServer({
     required Dio dio,
     required String? jwt,
+  }) =>
+      _postDeviceToken(dio: dio, jwt: jwt, unregister: false);
+
+  @override
+  Future<void> unregisterDeviceTokenFromServer({
+    required Dio dio,
+    required String? jwt,
+  }) =>
+      _postDeviceToken(dio: dio, jwt: jwt, unregister: true);
+
+  /// Shared body for register / unregister — both hit the same
+  /// `POST /api/v1/push/device-tokens` endpoint and differ only by the
+  /// `unregister` flag (the server keys the row on the JWT `sub` + the
+  /// token and either upserts or deletes it).
+  Future<void> _postDeviceToken({
+    required Dio dio,
+    required String? jwt,
+    required bool unregister,
   }) async {
     final token = await _messaging.getToken();
     if (token == null) {
       // No token yet (permission denied / not granted / iOS pre-APNs
       // registration). Caller is expected to retry after a permission
-      // change; do not POST a null token.
+      // change; do not POST a null token. On unregister this also means
+      // there's nothing the server could be holding for us.
       return;
     }
     final platform = _platformLabel();
     final body = <String, dynamic>{
       'token': token,
       'platform': platform,
+      'unregister': unregister,
     };
     try {
       await dio.post(
@@ -194,7 +214,8 @@ class FirebasePushNotificationService implements PushNotificationService {
       // the M8 tracker line). The next sign-in or token-refresh will
       // retry. Logging only — we do not surface this to the user.
       if (kDebugMode) {
-        debugPrint('[FCM] registerDeviceTokenWithServer failed: $e');
+        final verb = unregister ? 'unregister' : 'register';
+        debugPrint('[FCM] ${verb}DeviceTokenWithServer failed: $e');
       }
     }
   }

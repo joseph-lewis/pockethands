@@ -25,6 +25,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'core/auth/account.dart';
 import 'core/auth/auth_controller.dart';
 import 'core/auth/refresh_service.dart';
 import 'features/active_runs/active_runs_screen.dart';
@@ -67,6 +68,7 @@ import 'screens/ralph_progress_screen.dart';
 import 'screens/ralph_queue_screen.dart';
 import 'screens/ralph_stream_screen.dart';
 import 'services/background_polling.dart';
+import 'services/fcm_lifecycle_coordinator.dart';
 import 'services/image_attachment_service.dart';
 import 'services/push_notification_service.dart';
 import 'services/share_intake_service.dart';
@@ -516,6 +518,7 @@ class GoCodeApp extends ConsumerStatefulWidget {
 class _GoCodeAppState extends ConsumerState<GoCodeApp> {
   StreamSubscription<List<PickedAttachment>>? _shareIntakeSub;
   StreamSubscription<void>? _authExpiredSub;
+  ProviderSubscription<AsyncValue<Account?>>? _fcmAuthSub;
 
   @override
   void initState() {
@@ -581,6 +584,35 @@ class _GoCodeAppState extends ConsumerState<GoCodeApp> {
         ref.read(authControllerProvider.notifier).markSignedOut();
       });
       refreshService.start();
+
+      // Phase 7 tracker line: bind the FCM device-token lifecycle to the
+      // auth lifecycle. On sign-in (incl. a cold-start that resolves to an
+      // already-signed-in account: AsyncLoading → AsyncData(account)) ask
+      // for push permission, register the token with the server, and wire
+      // token-refresh; on sign-out (AsyncData(account) → AsyncData(null),
+      // whether user-initiated, a 401, or a bootstrap rejection) unregister
+      // the token so the logged-out device stops receiving the previous
+      // account's pushes. The previous account's JWT is read from the
+      // transition's `prev` value (the active pointer is already cleared by
+      // sign-out time). On iOS / web / any platform without a configured
+      // Firebase project the injected service is the no-op stub, so these
+      // calls are harmless; `wireTokenRefresh` runs only on the real impl
+      // (gated inside the coordinator). Skipped under `flutter test`
+      // alongside the other live services so widget tests don't fire
+      // network requests.
+      final fcmCoordinator = ref.read(fcmLifecycleCoordinatorProvider);
+      _fcmAuthSub = ref.listenManual<AsyncValue<Account?>>(
+        authControllerProvider,
+        (prev, next) {
+          final prevAccount = prev?.value;
+          final nextAccount = next.value;
+          if (prevAccount == null && nextAccount != null) {
+            unawaited(fcmCoordinator.onSignedIn());
+          } else if (prevAccount != null && nextAccount == null) {
+            unawaited(fcmCoordinator.onSignedOut(jwt: prevAccount.jwt));
+          }
+        },
+      );
     }
 
     final share = ref.read(shareIntakeServiceProvider);
@@ -618,6 +650,8 @@ class _GoCodeAppState extends ConsumerState<GoCodeApp> {
     _shareIntakeSub = null;
     _authExpiredSub?.cancel();
     _authExpiredSub = null;
+    _fcmAuthSub?.close();
+    _fcmAuthSub = null;
     super.dispose();
   }
 

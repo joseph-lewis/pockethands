@@ -615,3 +615,13 @@
 - Files changed: .ralph/tracker.md (box L65), docs/test-reports/2026-05-31-phase6-gate6-acceptance.md (new)
 - Commit: <this iter>
 - Notes: Verification-only gate (no production code touched) — mirrors iter-055 Gate 5. Grounded each of the 4 criteria against REAL source (routes.py:202 /device-tokens/test endpoint; hooks.py:346 registered_via()="manual" = the VERIFIED surface via test_manual_call_site.py + README iter-062) and the 4 asserting test files (test_app_factory_wiring/test_hooks_state_transitions/test_manual_call_site/test_routes_device_tokens). C2/C3/C4 fully covered by container tests (importorskip on host = established pattern). C1's live-container + real-JWT HTTP-200 leg cannot run unattended → documented as the human's one-time manual checklist in the acceptance report (Gate-8 territory, "ready for the human's one-time SA JSON drop"). gate6_verify.sh + .out kept in iter dir (gitignored). No overclaiming: doc states tests run in-container, not that they ran here.
+
+## iter-065 — 2026-05-31 22:24
+- Task picked: [Phase 7] Flutter: after sign-in call requestPermission() → registerDeviceTokenWithServer() → wireTokenRefresh(); on sign-out unregister; gate behind real-FCM impl.
+- Result: success
+- Tests: skipped (config test gate is no-op echo&&true; implementation-only task, Flutter tests are separate tracker line L69)
+- Lint: pass (flutter analyze on all 4 touched files = "No issues found! (ran in 1.4s)")
+- Sentinel: unreachable (warn-only PASS) — run txea9xy7tkcajo96w48rf5om, CORE_UNREACHABLE (2x 30s wait timeouts). skip_if_unreachable=true → not a FAIL; did not revert good code, did not escalate user_blocking (per [19:55] + [14:15] guardrails).
+- Files changed: pockethands/lib/app.dart, pockethands/lib/services/fcm_lifecycle_coordinator.dart (new), pockethands/lib/services/firebase_push_notification_service.dart, pockethands/lib/services/push_notification_service.dart
+- Commit: see ralph(iter-065) commit
+- Notes: Adopted a prior iter's complete, uncommitted mid-edit of THIS exact task rather than stash+rewrite identical code — grounded every referenced symbol before adopting. New FcmLifecycleCoordinator owns ordering perm→register→wireRefresh; sign-out unregisters with the OUTGOING jwt. wireTokenRefresh gated to FirebasePushNotificationService only; Stub override is a no-op (iOS/web).
