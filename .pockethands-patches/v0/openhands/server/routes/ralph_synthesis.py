@@ -50,10 +50,13 @@ def _synth_timeout_sec() -> float:
 #: stays import-light for unit tests.
 _CHECKBOX_RE = re.compile(r'(?m)^[ \t]*[-*][ \t]+\[ \]')
 
-#: Default synthesis instruction. A solid baseline so the endpoint produces a
-#: real checkbox PRD today; the NEXT tracker task augments this with the
-#: `ralph_synthesis.md` microagent asset + a fuller overlay prompt.
-SYNTHESIS_SYSTEM_PROMPT = (
+#: Compact inline fallback synthesis instruction. Used ONLY when the richer
+#: overlay prompt asset (`ralph_synthesis_prompt.md`, loaded below) cannot be
+#: read — so the seam stays import-light and the unit tests pass without the
+#: deployed image. The full instruction (incl. the clarifying-question
+#: contract) lives in the markdown asset + the companion microagent
+#: `pockethands/.openhands/microagents/ralph_synthesis.md`.
+_FALLBACK_SYSTEM_PROMPT = (
     'You convert a developer\'s plain, possibly-vague request into a complete '
     'Ralph-runnable PRD in GitHub-flavoured Markdown. Output ONLY the Markdown '
     'PRD — no preamble, no code fence around the whole document.\n\n'
@@ -67,6 +70,45 @@ SYNTHESIS_SYSTEM_PROMPT = (
     'Keep tasks concrete and ordered. Prefer 3-8 tasks. Do not invent features '
     'the request does not imply; default sensibly for unstated details.'
 )
+
+#: The overlay prompt asset that is the single source of truth for the
+#: synthesis system prompt. Co-located with this module so the deployed image
+#: ships it alongside the route.
+_SYNTH_PROMPT_ASSET = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), 'ralph_synthesis_prompt.md'
+)
+
+#: Strips a single leading HTML comment block (the asset's maintainer header,
+#: which is documentation, not part of the model-facing system prompt).
+_LEADING_HTML_COMMENT_RE = re.compile(r'\A\s*<!--.*?-->\s*', re.DOTALL)
+
+
+def _load_synthesis_system_prompt() -> str:
+    """Read the overlay prompt asset; fall back to the inline default.
+
+    Pure-ish (reads one bundled file at import time). Any read error degrades
+    to ``_FALLBACK_SYSTEM_PROMPT`` so the seam never fails to import.
+    """
+    try:
+        with open(_SYNTH_PROMPT_ASSET, encoding='utf-8') as fh:
+            raw = fh.read()
+    except Exception:  # noqa: BLE001 — OSError (missing/perm) OR UnicodeDecodeError
+        # WARNING (not debug): a missing/corrupt asset silently degrades to the
+        # compact fallback, which lacks the ask-if-ambiguous question contract —
+        # a packaging/deploy slip must be visible in logs, not swallowed.
+        logger.warning(
+            'synthesis prompt asset unreadable (%s); using inline fallback '
+            '(ambiguity-question contract reduced) — check packaging',
+            _SYNTH_PROMPT_ASSET,
+            exc_info=True,
+        )
+        return _FALLBACK_SYSTEM_PROMPT
+    body = _LEADING_HTML_COMMENT_RE.sub('', raw).strip()
+    return body or _FALLBACK_SYSTEM_PROMPT
+
+
+#: Resolved synthesis instruction (asset if present, else inline fallback).
+SYNTHESIS_SYSTEM_PROMPT = _load_synthesis_system_prompt()
 
 
 def _derive_title(message: str) -> str:
