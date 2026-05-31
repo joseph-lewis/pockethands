@@ -271,6 +271,47 @@ class AgentConfigSyncService {
     }
   }
 
+  /// Issue `DELETE .../last-sync-status` to clear the per-user persisted
+  /// sync status (the stale/failed record that `/last-sync-status` would
+  /// otherwise replay forever). Mirrors [getLastSyncStatus] — same auth
+  /// interceptor + result sealed types. The server returns the zeroed
+  /// "never-synced" shape (all counts 0, empty errors, null timestamp);
+  /// rather than parse that into a zero-filled [LastSyncStatusOk] we map
+  /// a successful clear straight to [LastSyncStatusNever] so the screen
+  /// drops to its empty state instead of rendering zero-count cards. A
+  /// 404 (file already gone) is likewise [LastSyncStatusNever] — clearing
+  /// an absent status is a no-op success.
+  Future<LastSyncStatusResult> clearLastSyncStatus({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const LastSyncStatusError('Server URL is not configured.');
+    }
+    final url = '$normalized/api/v1/admin/agent-config/last-sync-status';
+    try {
+      final response = await _dio.delete<dynamic>(
+        url,
+        cancelToken: cancelToken,
+        options: Options(
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) return const LastSyncStatusUnauthorized();
+      if (code == 404) return const LastSyncStatusNever();
+      if (code < 200 || code >= 300) {
+        return LastSyncStatusError('Server replied HTTP $code.');
+      }
+      return const LastSyncStatusNever();
+    } on DioException catch (e) {
+      return LastSyncStatusError(e.message ?? 'Network error.');
+    }
+  }
+
   static AgentConfigSyncResult _parse(Map<dynamic, dynamic> body) {
     int intOr(Object? v, int fallback) => v is int ? v : fallback;
     final synced = body['synced'] is Map ? body['synced'] as Map : const {};

@@ -201,6 +201,47 @@ class AgentConfigSyncController
     }
     return r;
   }
+
+  /// Clear the persisted "last sync status" for the active user via
+  /// `DELETE .../last-sync-status`. On success the screen drops to its
+  /// never-synced empty state — the stale red "Errors" section, surfaced
+  /// from a *past* failed sync by [refreshStatus]/`/last-sync-status`,
+  /// disappears for good. This is distinct from [refreshStatus] (which
+  /// only re-reads server state) and from the transient `lastError`
+  /// [_ErrorBanner] (a live failed attempt that already self-clears on
+  /// the next action). Returns the sealed result so the caller can show
+  /// a confirmation SnackBar and surface auth/network failures.
+  Future<LastSyncStatusResult> clearStatus() async {
+    state = state.copyWith(
+      isLoadingStatus: true,
+      clearLastError: true,
+      clearLocalInfo: true,
+    );
+    final service = _ref.read(agentConfigSyncServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final r = await service.clearLastSyncStatus(baseUrl: baseUrl);
+    if (!mounted) return r;
+    switch (r) {
+      case LastSyncStatusOk():
+      case LastSyncStatusNever():
+        state = state.copyWith(
+          isLoadingStatus: false,
+          unauthorized: false,
+          hasNeverSynced: true,
+          clearLastResult: true,
+          clearLastError: true,
+        );
+      case LastSyncStatusUnauthorized():
+        state = state.copyWith(
+          isLoadingStatus: false,
+          unauthorized: true,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case LastSyncStatusError(:final message):
+        state = state.copyWith(isLoadingStatus: false, lastError: message);
+    }
+    return r;
+  }
 }
 
 final agentConfigSyncControllerProvider = StateNotifierProvider.autoDispose<
@@ -438,7 +479,10 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
           _StatRow(result: state.lastResult),
           const SizedBox(height: 16),
           if (state.lastResult != null)
-            _SkippedAndErrors(result: state.lastResult!),
+            _SkippedAndErrors(
+              result: state.lastResult!,
+              onDismissErrors: () => _onDismissErrors(ctrl, context),
+            ),
           const Divider(height: 32),
           _SyncForm(
             repoPath: _repoPath,
@@ -531,6 +575,35 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
           ),
         );
       case SyncAgentConfigError(:final message):
+        messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  /// Handle the "Dismiss" affordance on the historical-errors section:
+  /// clear the persisted status server-side, then confirm. On success
+  /// the red "Errors: N" section disappears (the controller flips to the
+  /// never-synced empty state). Surfaces auth/network failures via a
+  /// SnackBar instead of silently swallowing them.
+  Future<void> _onDismissErrors(
+    AgentConfigSyncController ctrl,
+    BuildContext context,
+  ) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final r = await ctrl.clearStatus();
+    if (!context.mounted) return;
+    switch (r) {
+      case LastSyncStatusOk():
+      case LastSyncStatusNever():
+        messenger?.showSnackBar(
+          const SnackBar(content: Text('Cleared previous sync status.')),
+        );
+      case LastSyncStatusUnauthorized():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Your session expired. Please sign in again.'),
+          ),
+        );
+      case LastSyncStatusError(:final message):
         messenger?.showSnackBar(SnackBar(content: Text(message)));
     }
   }
@@ -687,8 +760,15 @@ class _StatCard extends StatelessWidget {
 }
 
 class _SkippedAndErrors extends StatelessWidget {
-  const _SkippedAndErrors({required this.result});
+  const _SkippedAndErrors({required this.result, this.onDismissErrors});
   final AgentConfigSyncResult result;
+
+  /// Tapped by the trailing "Dismiss" button on the "Errors: N" tile.
+  /// Clears the *historical* persisted errors (from `/last-sync-status`),
+  /// NOT the transient live-attempt [_ErrorBanner]. Null in contexts
+  /// where dismissal isn't wired (none today, but keeps the widget
+  /// reusable / test-friendly).
+  final VoidCallback? onDismissErrors;
 
   @override
   Widget build(BuildContext context) {
@@ -728,10 +808,22 @@ class _SkippedAndErrors extends StatelessWidget {
         if (result.hasErrors)
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
-            title: Text(
-              'Errors: ${result.errors.length}',
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: scheme.error),
+            title: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Errors: ${result.errors.length}',
+                    style: theme.textTheme.bodyMedium
+                        ?.copyWith(color: scheme.error),
+                  ),
+                ),
+                if (onDismissErrors != null)
+                  TextButton(
+                    key: const ValueKey('agent-config-sync-dismiss-errors'),
+                    onPressed: onDismissErrors,
+                    child: const Text('Dismiss'),
+                  ),
+              ],
             ),
             children: [
               for (final e in result.errors)
