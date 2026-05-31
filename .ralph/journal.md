@@ -334,3 +334,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/oracle/__init__.py, .pockethands-patches/v0/openhands/server/oracle/README.md
 - Commit: (this iter)
 - Notes: Pure scaffolding for Phase 4 — package docstring + store-layout README anchored on get_user_id() (JWT sub) per PRD §5.1. No code/routes. Additive only; existing tree untouched.
+
+## iter-035 — 2026-05-31 (OK)
+- Task picked: [Phase 4] Write server/oracle/store.py: append-only decisions.jsonl reader/writer keyed by user_id (JWT sub ONLY); read_decisions/append_decision; path from get_user_id(); survives container restarts.
+- Result: success
+- Tests: pass (no test cmd configured → echo+true exit 0; module self-verified 19/19 via .ralph/iterations/iter-035/verify_store.py: append/read order, A-vs-B isolation, survives-restart re-read, 0o600 perms, corrupt-line-skip, traversal/bad-shape + non-dict rejection)
+- Lint: pass (no lint cmd configured → exit 0; py_compile clean Py3.14.4)
+- Sentinel: unreachable (warn-only) — run k7ylye0ov7e4vtwg1tnacb6f, sentinel_wait_for_run returned CORE_UNREACHABLE (Core timeout 30s) ×2. skip_if_unreachable=true per [14:15] directive → WARNING not FAIL; did NOT halt.
+- Files changed: .pockethands-patches/v0/openhands/server/oracle/store.py (new), .ralph/iterations/iter-035/{verify_store.py,store.diff} (artifacts)
+- Commit: (this iter)
+- Notes: Thin per-user persistence layer; deliberately mirrors server/auth/provider_token_store.py (same _USER_ID_RE \A[a-z]+:[0-9]+\Z, OPENHANDS_USERS_DIR override + ~/.openhands/users default, 0o700/0o600, fcntl.LOCK_EX, fsync-before-unlock). append_decision uses O_APPEND+LOCK_EX+fsync; read skips blank/torn lines so one bad line can't nuke recall. Schema enforcement intentionally deferred to engine/pydantic tasks per tracker decomposition. Oracle test task (T-A1 isolation etc.) is a separate later tracker line — not added here.
