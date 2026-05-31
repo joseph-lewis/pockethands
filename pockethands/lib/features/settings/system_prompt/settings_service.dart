@@ -49,6 +49,8 @@ class UserSettings {
     this.defaultRalphRunnerProfile,
     this.defaultSentinelReviewProfile,
     this.memoryEnabled = true,
+    this.oracleAutoanswerConfidenceThreshold = 0.85,
+    this.oracleLearningEnabled = true,
   });
 
   /// Server patch §5.1 — user-defined prompt prefix prepended to every
@@ -78,6 +80,20 @@ class UserSettings {
   /// it. Mirrors the server-side `normalize_memory_enabled` rule.
   final bool memoryEnabled;
 
+  /// POCKETHANDS_RALPH_LEARNED_ORACLE PRD §0.1 —
+  /// `oracle_autoanswer_confidence_threshold`. Min blended confidence (0–1) for
+  /// the Learned Oracle to auto-answer instead of escalating to the human.
+  /// DEFAULT **0.85**: a missing/null/invalid key (new users + legacy docs)
+  /// reads as 0.85. Clamped to the [0, 1] range. Mirrors the server-side
+  /// `oracle_autoanswer_confidence_threshold` field.
+  final double oracleAutoanswerConfidenceThreshold;
+
+  /// POCKETHANDS_RALPH_LEARNED_ORACLE PRD §0.1 — `oracle_learning_enabled`.
+  /// Master switch for recording + using learned decisions. DEFAULT **true**:
+  /// a missing/null key reads as ON — only an explicit `false` disables it.
+  /// Mirrors the server-side `oracle_learning_enabled` field.
+  final bool oracleLearningEnabled;
+
   /// Parse the body of `GET /api/v1/settings`. The PRD describes the
   /// response as `GETSettingsModel` and §5.1 adds `global_system_prompt`
   /// at the top level of that model. We also tolerate a `null` or
@@ -102,7 +118,46 @@ class UserSettings {
           ? sentinel.trim()
           : null,
       memoryEnabled: _parseMemoryEnabled(raw['memory_enabled']),
+      oracleAutoanswerConfidenceThreshold: _parseConfidenceThreshold(
+        raw['oracle_autoanswer_confidence_threshold'],
+      ),
+      oracleLearningEnabled:
+          _parseLearningEnabled(raw['oracle_learning_enabled']),
     );
+  }
+
+  /// Forgiving parse for `oracle_autoanswer_confidence_threshold` (PRD §0.1).
+  /// DEFAULT **0.85**; accepts a num or a numeric string. A missing/null/
+  /// non-numeric value falls back to 0.85. The result is clamped to [0, 1].
+  static double _parseConfidenceThreshold(Object? value) {
+    double? parsed;
+    if (value is num) {
+      parsed = value.toDouble();
+    } else if (value is String) {
+      parsed = double.tryParse(value.trim());
+    }
+    if (parsed == null || parsed.isNaN) return 0.85;
+    return parsed.clamp(0.0, 1.0).toDouble();
+  }
+
+  /// Forgiving parse for `oracle_learning_enabled` (PRD §0.1), mirroring
+  /// [_parseMemoryEnabled]: DEFAULT **true**; only an explicit false-y value
+  /// disables. A missing/null key (new users + legacy docs) reads as ON.
+  static bool _parseLearningEnabled(Object? value) {
+    if (value is bool) return value;
+    if (value is num) return value != 0;
+    if (value is String) {
+      switch (value.trim().toLowerCase()) {
+        case 'false':
+        case '0':
+        case 'no':
+        case 'off':
+          return false;
+        default:
+          return true;
+      }
+    }
+    return true;
   }
 
   /// Forgiving parse mirroring the server-side `normalize_memory_enabled`:

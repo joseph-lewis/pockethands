@@ -439,3 +439,13 @@
 - Files changed: .cursor/skills/ralph/prompts/oracle.md, .cursor/skills/ralph/scripts/ralph_answer_question.sh
 - Commit: (this iter)
 - Notes: oracle.md gains a 7th decision principle + a documented `<USER_PAST_DECISIONS>` section (schema = engine.py _make_ref: similarity/category/question_text/chosen/project_id/ts; outranks idioms 2-5, not the PRD). ralph_answer_question.sh captures predict resp's nearest_refs (jq -c '.nearest_refs // []') in oracle_prestep and, on the escalation path only, appends a formatted block to FULL_PROMPT via new inject_past_decisions() called in main(). No-op on cold start / empty / jq failure; never reached on auto-answer. Scope held to the named prompt file + its driver wiring (the §5.3 data must flow for the block to be non-dead).
+
+### iter-046 @ 2026-05-31 20:00
+- Task picked: [Phase 4] Settings: add `oracle_autoanswer_confidence_threshold` (default 0.85) + `oracle_learning_enabled` (default true) to `UserSettings` (settings_service.dart + server settings schema) per §0.1.
+- Result: success
+- Tests: pass (config no-op gate exit 0; py_compile schema.py OK; dart analyze settings_service.dart = No issues found)
+- Lint: pass (config no-op gate exit 0)
+- Sentinel: findings (PASS) — run lmw19vd948g1s1dxhaext149 verdict pass_with_warnings (conf 0.784), 2 LOW only, 0 Critical. Finding 1 (tests-only coverage) = separate tracker line (Phase 4 Tests). Finding 2 (server float unconstrained vs client clamp) addressed: added a forgiving field_validator that coerces+clamps to [0,1] (default 0.85 on NaN/non-numeric), mirroring the Flutter _parseConfidenceThreshold.
+- Files changed: .pockethands-patches/v0/openhands/server/settings/schema.py, pockethands/lib/features/settings/system_prompt/settings_service.dart
+- Commit: (this iter)
+- Notes: Two pydantic fields (float 0.85 + bool True, extra="allow" preserves siblings) + clamp validator; two Dart fields with forgiving parsers (_parseConfidenceThreshold clamp+default 0.85, _parseLearningEnabled mirrors _parseMemoryEnabled default true). Writes reuse existing generic updateField; no new write method. UI surfacing + tests are downstream tracker lines, untouched.

@@ -36,7 +36,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class SentinelSyncStatus(BaseModel):
@@ -70,6 +70,32 @@ class UserSettings(BaseModel):
     default_sentinel_review_profile: Optional[str] = None
     # NEW (this PRD) — last sync result for the chip.
     sentinel_sync: Optional[SentinelSyncStatus] = None
+
+    # NEW (POCKETHANDS_RALPH_LEARNED_ORACLE PRD §0.1) — Learned Oracle knobs.
+    # Min blended confidence for the Learned Oracle to auto-answer instead of
+    # escalating the question to the human (matches the engine default in
+    # ``server/oracle/engine.py``). Stored per-user in ``settings.json``.
+    oracle_autoanswer_confidence_threshold: float = 0.85
+    # Master switch for recording + using learned decisions. DEFAULT true so a
+    # missing/legacy key reads as ON (the oracle learns unless explicitly off).
+    oracle_learning_enabled: bool = True
+
+    @field_validator("oracle_autoanswer_confidence_threshold")
+    @classmethod
+    def _clamp_threshold(cls, value: object) -> float:
+        """Forgivingly coerce + clamp the threshold to the §0.1 ``float 0–1``
+        range, mirroring the Flutter ``_parseConfidenceThreshold`` clamp so a
+        value written outside the app (or a legacy/out-of-range doc) can never
+        drift client vs. server. A non-numeric/NaN value falls back to 0.85
+        rather than raising, matching the never-clobber/forgiving posture of the
+        sibling ``normalize_memory_enabled`` rule."""
+        try:
+            parsed = float(value)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return 0.85
+        if parsed != parsed:  # NaN
+            return 0.85
+        return max(0.0, min(1.0, parsed))
 
 
 __all__ = [
