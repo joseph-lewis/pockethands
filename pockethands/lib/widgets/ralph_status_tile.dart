@@ -278,6 +278,16 @@ class _QueuedBadge extends StatelessWidget {
         icon: Icons.help,
         verb: 'paused on',
       );
+    case 'awaiting_human':
+      // Phase 5 async escalation: the loop has halted on a below-threshold
+      // in-loop question and is waiting for the human to answer (in chat or
+      // on the dashboard). Surface it distinctly from a generic pause so the
+      // composer status strip reflects `awaiting_human` while paused.
+      return (
+        color: Colors.amber.shade800,
+        icon: Icons.front_hand,
+        verb: 'awaiting you on',
+      );
     case 'paused_thrash':
       return (color: Colors.red, icon: Icons.error, verb: 'stalled on');
     case 'completed':

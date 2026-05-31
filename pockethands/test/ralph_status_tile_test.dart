@@ -191,6 +191,20 @@ void main() {
     expect(find.text('Ralph finished auth-refactor'), findsOneWidget);
   });
 
+  testWidgets(
+      'awaiting_human: stays visible and reflects the paused-for-you verb',
+      (tester) async {
+    // Phase 5 async escalation halts the loop on `awaiting_human` while it
+    // waits for the human to answer an in-loop question. The status strip
+    // must keep surfacing the loop (not collapse) and reflect the state.
+    await _pumpTile(
+      tester,
+      statusBody: _statusJson(status: 'awaiting_human'),
+    );
+    expect(find.byKey(RalphStatusTile.tileKey), findsOneWidget);
+    expect(find.text('Ralph awaiting you on auth-refactor'), findsOneWidget);
+  });
+
   testWidgets('tapping the tile fires onTap', (tester) async {
     var tapped = false;
     await _pumpTile(

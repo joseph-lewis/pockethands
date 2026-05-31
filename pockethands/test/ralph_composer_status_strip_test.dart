@@ -160,7 +160,13 @@ void main() {
     });
 
     test('live + novel-active statuses show', () {
-      for (final s in <String>['running', 'paused_question', 'blocked', 'wat']) {
+      for (final s in <String>[
+        'running',
+        'paused_question',
+        'awaiting_human',
+        'blocked',
+        'wat',
+      ]) {
         expect(ralphStripVisibleForStatus(mk(s)), isTrue, reason: s);
       }
     });
@@ -178,6 +184,17 @@ void main() {
     expect(find.byKey(const ValueKey('ralph-strip-stream')), findsOneWidget);
     expect(find.byKey(const ValueKey('ralph-strip-view-prd')), findsOneWidget);
     expect(find.byKey(const ValueKey('ralph-strip-stop')), findsOneWidget);
+  });
+
+  testWidgets(
+      'awaiting_human: the strip stays visible while the loop is paused for '
+      'the human', (tester) async {
+    // Phase 5 async escalation pauses the loop on `awaiting_human` pending a
+    // human answer. The composer strip must remain mounted (not collapse like
+    // a terminal status) so the user can still answer / Stream / View-PRD.
+    await _pumpStrip(tester, statusBody: _statusJson(status: 'awaiting_human'));
+    expect(find.byKey(RalphComposerStatusStrip.stripKey), findsOneWidget);
+    expect(find.byType(RalphStatusTile), findsOneWidget);
   });
 
   testWidgets('idle: a 404 /status collapses the strip', (tester) async {

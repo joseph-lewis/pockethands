@@ -177,6 +177,47 @@ void main() {
     expect(submit.onPressed, isNull);
   });
 
+  testWidgets(
+      'ralph_inloop: an in-loop escalation round renders + submits like Phase 2',
+      (tester) async {
+    // Phase 5: a below-threshold in-loop oracle question arrives as a
+    // `ralph_inloop` round (with a ralph_project_id). The ONE shared card
+    // must render and post the answer identically to an agent_clarify round —
+    // origin/ralphProjectId are carried for routing, not for presentation.
+    final round = QuestionRound(
+      roundId: 'qr_inloop',
+      origin: QuestionOrigin.ralphInloop,
+      conversationId: 'conv-1',
+      ralphProjectId: 'conv-1',
+      questions: const <Question>[
+        Question(
+          id: 'q1',
+          header: 'Approach',
+          prompt: 'Which migration strategy?',
+          options: <QuestionOption>[
+            QuestionOption(id: 'o1', label: 'In-place'),
+            QuestionOption(id: 'o2', label: 'Blue/green'),
+          ],
+        ),
+      ],
+    );
+    final capture = await _pumpCard(tester, round);
+
+    await tester.tap(find.byKey(const ValueKey('option-q1-o2')));
+    await tester.pumpAndSettle();
+    await tester.tap(_submitFinder('qr_inloop'));
+    await tester.pumpAndSettle();
+
+    // Answer round posts back correlated by the same round id.
+    expect(capture.answer, isNotNull);
+    expect(capture.answer!.roundId, 'qr_inloop');
+    expect(capture.answer!.answers.single.selectedOptionIds, <String>['o2']);
+    // The summary backs the confirmation bubble echoed into the transcript.
+    expect(capture.summary, contains('Blue/green'));
+    // The card locks itself once answered (the "answer sent" confirmation).
+    expect(find.text('Answer sent'), findsOneWidget);
+  });
+
   testWidgets('failed submit keeps the card editable with an error',
       (tester) async {
     final round = _round(roundId: 'qr_fail', multiSelect: false);
