@@ -2,10 +2,17 @@
   "version": 1,
   "entries": [
     {
+      "id": "q-1780269529-POCKETHANDS_FIX_STREAM_START_SILENT_CLOSE_PRD_2026-06-01",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_FIX_STREAM_START_SILENT_CLOSE_PRD_2026-06-01.md",
+      "added_at": "2026-05-31T23:18:49Z",
+      "status": "pending",
+      "init_args": []
+    },
+    {
       "id": "q-1780145528-POCKETHANDS_GLOBAL_MCP_OPTIN_ENABLE_PRD_2026-05-30",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_GLOBAL_MCP_OPTIN_ENABLE_PRD_2026-05-30.md",
       "added_at": "2026-05-30T12:52:08Z",
-      "status": "active",
+      "status": "failed",
       "init_args": []
     },
     {
