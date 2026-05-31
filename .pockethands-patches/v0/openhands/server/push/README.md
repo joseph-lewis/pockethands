@@ -24,11 +24,30 @@ to `/home/claude/.openhands/.env`, then restart the container.
 `hooks.register(app)` walks state-change surfaces in order — first one
 that imports wins: `app_server.event_callback`,
 `events.stream.EventStream`, `sdk.conversation.conversation_state`, then
-the `manual` fallback (the `app.py` overlay calls `on_agent_state_change`
-directly). Check which one bound:
+the `manual` fallback. Check which one bound:
 
     docker exec openhands python -c "from openhands.server.push import hooks; \
       print('registered=', hooks.is_registered(), 'via=', hooks.registered_via())"
+
+### Manual call site (`registered_via() == "manual"`)
+
+On the OpenHands release this overlay targets, none of the three dynamic
+surfaces expose a registration entry point
+(`register_agent_state_callback` / `subscribe_agent_state_change` /
+`register_state_observer`), so `register()` returns `"manual"`. In that
+mode the **verified live state-change call site** is
+`SQLEventCallbackService.execute_callbacks(conversation_id, event)` in
+`app_server/event_callback/sql_event_callback_service.py`: every
+conversation `Event` is fanned out through it, so its `_maybe_fire_push_hook`
+helper inspects each event for an agent/conversation execution-status value
+(`execution_status` / `agent_state` / `new_state` / `state` / `status`) and,
+when it canonicalises to a watched transition (`finished` / `error` /
+`awaiting_input`), invokes `hooks.on_agent_state_change(session, None,
+new_state)`. It fires once per event, before the user-callback fan-out and
+independent of whether the user registered any callbacks, and is fully
+exception-contained (PRD §5.6/§5.7). Non-state events and routine
+`running`/`idle`/`paused` transitions are a no-op. The push `app.py` lifespan
+(`_push_dispatcher_lifespan`) logs the resolved `registered_via` on boot.
 
 ## c) Fire a test push
 

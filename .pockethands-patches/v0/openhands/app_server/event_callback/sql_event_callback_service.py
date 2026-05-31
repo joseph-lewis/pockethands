@@ -15,6 +15,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime
+from types import SimpleNamespace
 from typing import AsyncGenerator
 from uuid import UUID, uuid4
 
@@ -49,6 +50,91 @@ from openhands.app_server.utils.sql_utils import (
 from openhands.sdk import Event
 
 _logger = logging.getLogger(__name__)
+
+
+# --------------------------------------------------------------------------
+# PocketHands Phase 6 — manual FCM push state-change call site
+# (notifications PRD §Phase 6 / §2.2). ``openhands.server.push.hooks.register()``
+# walks a priority list of dynamic state-change surfaces
+# (``app_server.event_callback`` / ``events.stream.EventStream`` /
+# ``sdk.conversation``) and falls back to ``"manual"`` when none of them expose
+# a registration entry point — which is the case on the OpenHands release this
+# overlay targets (none of those three modules define
+# ``register_agent_state_callback`` / ``subscribe_agent_state_change`` /
+# ``register_state_observer``). In ``"manual"`` mode the app overlay is
+# responsible for invoking ``on_agent_state_change()`` directly from a real
+# state-change call site (hooks.py L295-302). THIS is that call site: every
+# conversation ``Event`` is fanned out through :meth:`execute_callbacks`, so we
+# inspect each event for an agent/conversation execution-status value and, when
+# it canonicalises to a watched transition (``finished`` / ``error`` /
+# ``awaiting_input``), fire the push hook. Everything else is a no-op. The whole
+# path is exception-contained so a push regression can never disturb event
+# processing (PRD §5.6/§5.7).
+# --------------------------------------------------------------------------
+
+# Event attributes that may carry the agent/conversation execution status,
+# tried in priority order. We deliberately do NOT fall back to ``event.kind``
+# (the event TYPE name) — a non-state event whose kind happens to alias a
+# watched word (e.g. an "error" event kind) must not fire a spurious push;
+# only an explicit execution-state field counts.
+_PUSH_STATE_ATTRS = (
+    'execution_status',
+    'agent_state',
+    'new_state',
+    'state',
+    'status',
+)
+
+
+def _event_execution_state(event: Event) -> object | None:
+    """Best-effort pull an agent/conversation execution-status off an event."""
+    for attr in _PUSH_STATE_ATTRS:
+        value = getattr(event, attr, None)
+        if value is not None:
+            return value
+    return None
+
+
+async def _maybe_fire_push_hook(
+    user_id: str | None, conversation_id: UUID, event: Event
+) -> None:
+    """Manual call site for ``openhands.server.push.hooks`` (registered_via=="manual").
+
+    Fires :func:`on_agent_state_change` when an event carries a watched
+    execution-status transition. Defensive + exception-contained: a missing
+    push overlay, a non-state event, or a dispatcher error must never disturb
+    event processing.
+    """
+    new_state = _event_execution_state(event)
+    if new_state is None:
+        return
+    try:
+        from openhands.server.push import hooks as _push_hooks
+    except Exception:  # noqa: BLE001 — push overlay optional / import guard
+        # The push overlay should always import in a built container; a failure
+        # here means a broken deployment that would silently disable ALL pushes
+        # (this is the make-or-break manual path). Log once at debug so the
+        # absence of notifications is at least diagnosable, then degrade safely.
+        _logger.debug(
+            'push hooks import failed; FCM push state-change hook disabled '
+            'for this event', exc_info=True
+        )
+        return
+    # ``on_agent_state_change`` canonicalises the state itself and no-ops for
+    # non-watched values, so we hand it the raw state via a tiny session shim
+    # (it reads user_id + conversation_id defensively via getattr).
+    session = SimpleNamespace(
+        user_id=user_id,
+        conversation_id=str(conversation_id),
+    )
+    try:
+        await _push_hooks.on_agent_state_change(session, None, new_state)
+    except Exception:  # noqa: BLE001 — last-line defence (PRD §5.6/§5.7)
+        _logger.warning(
+            'push hook on_agent_state_change failed for conversation %s',
+            conversation_id,
+            exc_info=True,
+        )
 
 
 class StoredEventCallback(Base):
@@ -222,6 +308,11 @@ class SQLEventCallbackService(EventCallbackService):
         return event_callback
 
     async def execute_callbacks(self, conversation_id: UUID, event: Event) -> None:
+        # PocketHands Phase 6: manual FCM push state-change hook. Fires once per
+        # event, independent of any user-registered callbacks below, so a push
+        # is sent even when the user has no stored callbacks. See
+        # _maybe_fire_push_hook (module top) for the rationale + safety.
+        await _maybe_fire_push_hook(self.user_id, conversation_id, event)
         query = (
             select(StoredEventCallback)
             .where(StoredEventCallback.status == EventCallbackStatus.ACTIVE)
