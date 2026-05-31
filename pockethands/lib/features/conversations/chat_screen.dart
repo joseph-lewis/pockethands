@@ -55,6 +55,7 @@ import '../../services/file_attachment_service.dart';
 import '../../services/image_attachment_service.dart';
 import '../../services/push_notification_service.dart';
 import '../../services/slash_command_handler.dart';
+import '../../screens/ralph_stream_screen.dart';
 import 'mic_button_controller.dart';
 import '../settings/rules/rules_project_screen.dart';
 import '../share_intake/share_intake_screen.dart';
@@ -1421,6 +1422,7 @@ class _ComposerState extends ConsumerState<Composer> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final String message;
     var clearField = false;
+    var openStream = false;
     switch (result) {
       case SlashCommandSuccess(message: final m):
         message = m;
@@ -1432,6 +1434,7 @@ class _ComposerState extends ConsumerState<Composer> {
       case SlashCommandStreamOpened():
         message = 'Ralph stream opened.';
         clearField = true;
+        openStream = true;
     }
     if (clearField) {
       _textController.clear();
@@ -1440,6 +1443,19 @@ class _ComposerState extends ConsumerState<Composer> {
           .updateText('');
       unawaited(ref.read(composerDraftStoreProvider).clear(_draftKey));
       _focusNode.requestFocus();
+    }
+    // T05 (PRD §6 Phase 1) — a `/ralph stream` command now performs real
+    // navigation to the dedicated live-SSE viewer instead of only flashing a
+    // SnackBar. The screen opens its own stream via `RalphApi.stream` from the
+    // `projectId` (= conversation id), so the already-dispatched
+    // `SlashCommandStreamOpened` events are not threaded through. Push (not go)
+    // so the back button returns to the chat.
+    if (openStream) {
+      GoRouter.of(context).pushNamed(
+        RalphStreamScreen.routeName,
+        pathParameters: {'projectId': widget.conversationId},
+      );
+      return;
     }
     messenger?.showSnackBar(SnackBar(content: Text(message)));
   }

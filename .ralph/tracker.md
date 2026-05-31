@@ -11,7 +11,7 @@
 - [x] Add an `Agent ⇄ Ralph` segmented toggle to the composer in `chat_screen.dart`, left of the model badge, with tooltip + a11y labels and stable `ValueKey('composer-mode-toggle')`.
 - [x] Allow switching mode **mid-conversation**; the next `_send()` reads the current mode.
 - [x] Add GoRoutes in `app.dart` for the 5 Ralph screens (`/ralph/dashboard`, `/ralph/stream`, `/ralph/progress`, `/ralph/queue`, `/ralph/archives`), each taking a `projectId` (= conversation id) param.
-- [ ] Replace the SnackBar-only `_handleSlashCommand` `StreamOpened` branch so it pushes `RalphStreamScreen` (real navigation).
+- [x] Replace the SnackBar-only `_handleSlashCommand` `StreamOpened` branch so it pushes `RalphStreamScreen` (real navigation).
 - [ ] Mount a compact inline **Ralph status strip** (reuse `RalphStatusTile`) in the composer area, shown only when a loop is running for this conversation; include View-PRD / Stream / Stop affordances.
 - [ ] Add an entry point to the Ralph dashboard from the chat app-bar overflow menu and from `home_body.dart`.
 - [ ] Tests: widget test for the toggle (default agent, switch persists), route tests for the 5 screens, a test that `StreamOpened` navigates.
