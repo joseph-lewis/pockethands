@@ -344,3 +344,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/oracle/store.py (new), .ralph/iterations/iter-035/{verify_store.py,store.diff} (artifacts)
 - Commit: (this iter)
 - Notes: Thin per-user persistence layer; deliberately mirrors server/auth/provider_token_store.py (same _USER_ID_RE \A[a-z]+:[0-9]+\Z, OPENHANDS_USERS_DIR override + ~/.openhands/users default, 0o700/0o600, fcntl.LOCK_EX, fsync-before-unlock). append_decision uses O_APPEND+LOCK_EX+fsync; read skips blank/torn lines so one bad line can't nuke recall. Schema enforcement intentionally deferred to engine/pydantic tasks per tracker decomposition. Oracle test task (T-A1 isolation etc.) is a separate later tracker line — not added here.
+
+## iter-036 — 2026-05-31 18:15 (OK)
+- Task picked: [Phase 4] Write server/oracle/features.py: pure functions extracting the §5.1 features block (reversibility, scope, risk_reward, prd_constrained, stack_idiomatic_choice) + a category classifier; deterministic + unit-testable.
+- Result: success
+- Tests: pass (no test cmd configured → echo+true exit 0; py_compile clean Py3.14.4; manual sanity run confirmed deterministic output across repeated extract() calls + correct category/metric behaviour)
+- Lint: pass (no lint cmd configured → exit 0)
+- Sentinel: findings (PASS) — run he309j4awekpz70db2ba65r0, verdict=pass_with_warnings, conf 1.0, REAL review (security mode), 0 Critical. 2 non-blocking notes: (1) informational — abbreviated diff limited error-path verification (I passed a summary diff; full file was in context, py_compile+manual run cover it); (2) low/note — keyword lexicons+weights as hard-coded constants (intentional: deterministic+auditable per task spec, documented in module docstring).
+- Files changed: .pockethands-patches/v0/openhands/server/oracle/features.py (new), .ralph/iterations/iter-036/features.diff (artifact)
+- Commit: (this iter)
+- Notes: Pure, dependency-free, deterministic. classify_category (naming|dependency|architecture|scope|ux|data|other via distinct-keyword scoring + fixed _CATEGORY_PRIORITY tie-break, "other" fallback). Metrics clamped [0,1]: reversibility=0.5+0.15*easy-0.18*hard, scope=0.3+0.15*wide-0.12*narrow, risk_reward=0.2*hits. prd_constrained=non-stopword overlap of option labels vs PRD text. stack_idiomatic_choice=idiomatic markers + stack-hint bonus, ""-on-tie/no-signal. extract_features returns exactly the 5 §5.1 keys (floats round(,4) for stable serialisation); extract wraps {category,features}. Zero import of pydantic question models (accepts str/dict/object options) so engine can call with raw strings. Calibration/engine/embeddings tasks downstream consume this; the dedicated unit-test task is a separate later tracker line — not added here.
