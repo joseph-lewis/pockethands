@@ -82,3 +82,9 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
   NEVER raise it for "I can't run an emulator/Marionette myself" — you CAN, so do it.
 - Skip-forward policy stands: if the first unchecked task is blocked ONLY on a real
   OAuth sign-in in an unattended run, skip past it and pick up the next runnable one.
+
+### [2026-05-31 16:31] Sentinel reviewer provider auth expired — strict gate unrunnable
+- **Trigger:** iter-001 T01 (ComposerMode provider). Code passed flutter analyze (clean) + flutter test (12/12).
+- **Failure:** sentinel_review run f97cikzy210vzm3h99y7t7ok aborted — 11/11 reviewer modules returned `401 token_expired` from provider `cx/gpt-5.5-review`. No review possible.
+- **Root cause:** Reviewer model provider's auth token expired (infra/credential, NOT a code problem). Config is strict (skip_if_unreachable=false), so unreachable Sentinel = mandatory guardrail FAIL, and it gates EVERY task in this PRD.
+- **Rule going forward:** When Sentinel is unreachable under strict config, it is a loop-wide HUMAN-ONLY blocker (re-auth the reviewer provider) — raise `severity: user_blocking` once and stop; do NOT burn 5 iters failing the same dead gate. Also: run the Sentinel gate and CONFIRM its terminal verdict via sentinel_wait_for_run BEFORE flipping the box / committing — never commit on the assumption it will pass. (runId must be lowercase-alphanumeric; use the id returned by sentinel_review verbatim.)
