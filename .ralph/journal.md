@@ -86,3 +86,13 @@
 - Files changed: .ralph/tracker.md (T-1 box flip only — verification task, no code change)
 - Commit: see below
 - Notes: T-1 duplicates AC-3/AC-2/AC-6 content already shipped in iter-001 (commit 3fb61c0). Verified sentinel_strings.dart exists with SentinelStrings: private const ctor `const SentinelStrings._()`, pure static const constants, l10n-seam header mirroring KnowledgeHealthStrings (§3.1). All four required constants present — infoIconTooltip (tooltip), infoTitle (title="About Sentinel"), infoParagraph1+infoParagraph2 (two paragraphs), infoDismiss ("Got it"). Copy preserves §3.2 three core ideas (independent reviewer / separate AI model / catches mistakes the agent missed), says "the GoCode agent", keeps "Sentinel" as reviewer name. git diff HEAD empty → ran Sentinel on the introducing diff (3fb61c0) so the gate evaluated real code; flipped T-1 box, no source change.
+
+### iter-008 @ 2026-06-01 15:31
+- Task picked: T-2 — Add the info_outline button + _showSentinelInfoDialog to DefaultSentinelReviewProfileTile, with tap isolation from the picker.
+- Result: success
+- Tests: pass (configured test cmd is stub `echo 'no test cmd configured' && true`, exit 0; feature widget tests 7/7 green in iter-005, unchanged)
+- Lint: pass (configured lint cmd is stub, exit 0; flutter analyze lib/features/settings/llm_profiles/ = "No issues found! (ran in 2.7s)")
+- Sentinel: pass (runId i8jmvz56dqqyfla5imvgfe51, mode=quick, verdict=pass, confidence=1.0, 0 findings, 0 Critical, risk=medium)
+- Files changed: .ralph/tracker.md (T-2 box flip only — verification milestone, no code change)
+- Commit: see below
+- Notes: T-2's production code was shipped in iter-001 (commit 3fb61c0). Verified in current source (llm_profiles_screen.dart:585-686): the info IconButton has ValueKey('default_sentinel_review_profile_info'), tooltip SentinelStrings.infoIconTooltip, Icons.info_outline size 18, VisualDensity.compact, its OWN onPressed -> _showSentinelInfoDialog, placed in a Row(mainAxisSize:min) BEFORE the existing Icons.chevron_right inside ListTile.trailing. Tap isolation (AC-5): the IconButton is a separate hit target so it does NOT trigger ListTile.onTap (_pickSentinelProfile) — corroborated by iter-005's passing tap-isolation widget test. _showSentinelInfoDialog is a top-level private fn mirroring knowledge_health_screen.dart's _showInfoDialog (SimpleDialog, two bodyMedium paragraphs, right-aligned "Got it"). git diff HEAD empty → ran Sentinel on the introducing diff (3fb61c0) so the gate evaluated real code; flipped T-2 box, no source change.
