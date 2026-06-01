@@ -1,391 +1,517 @@
 ---
-tags: [project-doc, openhandapp, gocode, ralph, oracle, llm-profiles, isolation, prd]
+tags: [project-doc, openhandapp, gocode, ralph, queue, ux, flutter, prd]
 date: 2026-06-01
 status: planned
 ---
 
-# PocketHands / GoCode — Ralph Oracle/Worker Model Split (PRD)
+# GoCode — Ralph Chat-Page Theming + Queue Status Banner (PRD)
 
-## 1. Summary
+**Codename:** `RALPH_CHAT_QUEUE_UX`
+**Author:** Claude for Joseph
+**Date:** 2026-06-01
+**Target loop:** Ralph (queueable)
+**Status:** Ready to queue
 
-Today a GoCode user picks **one** model for their server-side Ralph loop: the
-per-user **"Default Ralph Wiggums Loop Model"** (an `LlmProfile`). Both the
-per-iter **worker** (the model that does the actual coding) AND the **oracle**
-(the model that answers escalated questions, decides "this task is too big —
-split it", and resolves ambiguity) run on that single profile.
+---
 
-This PRD splits that into **two independent per-user model selections**:
+## 0. TL;DR for the runner
 
-1. **Worker profile** — the model each Ralph iteration uses to do the bulk
-   coding work. Intended to be the cheap / fast / (optionally local-via-bridge)
-   model. This is the existing `default_ralph_runner_profile`, renamed in
-   concept but wire-compatible.
-2. **Oracle profile** — a (typically stronger, e.g. Opus 4.8 high-thinking)
-   model used ONLY when the loop escalates: a hang, repeated failures, a raised
-   question, or a scope-fence override request. The oracle has full PRD +
-   tracker + journal + guardrails context and the user's accumulated decision
-   history, and gives real-time guidance to the cheaper worker.
+Four tightly-related UX improvements, all Flutter-side unless otherwise marked:
 
-**Goal:** a GoCode user can run cheap/bulk worker iterations while a strong
-oracle oversees and unblocks them — spending the bulk of tokens on the cheap
-model and reserving the expensive model for the ~10–20% of moments that need
-reasoning. The oracle's self-learning (the per-user confidence engine) is
-**unchanged and continues to transfer across oracle-model changes**, because it
-is keyed by `user_id`, not by model.
+1. **Chat-page Ralph-mode persistence fix** — when the app is killed and
+   relaunched, the chat re-opens in the correct mode (orange if Ralph mode was
+   active). The persistence layer already exists; this task audits and fixes
+   the boot sequence so the themed chrome appears on the FIRST frame, not
+   after a flicker.
 
-This is the **server-side (WSL OpenHands) sibling** of the Mac-side Homer
-oracle/worker split shipped 2026-06-01 (see
-`~/.cursor/skills/homer/docs/ORACLE_WORKER_MODEL_SPLIT.md`). The two are
-ARCHITECTURALLY DIFFERENT (see §3) and must not be conflated.
+2. **Chat-page collapsible Ralph/queue status banner** — an unobtrusive
+   pill/FAB anchored above the composer, visible whenever a Ralph loop is
+   active for the current project. Collapsed: shows status icon + % complete.
+   Expanded (tapped): full status card with ETA, elapsed time, queue count,
+   and — if queue non-empty — a mini queue sheet. Refreshes silently every
+   2 minutes and on every page open.
 
-## 2. Why now
+3. **Queue panel: drag-to-reorder + ETA** — the existing `RalphQueueScreen`
+   gains (a) drag-to-reorder for pending entries via a new
+   `POST /ralph/queue/reorder` server endpoint, (b) per-entry ETA-until-start
+   estimates, and (c) a friendly description excerpt. The running/active PRD
+   row is NOT draggable (locked at the top).
 
-- **Empirical evidence from real Ralph runs on this repo.** Across the
-  Agent-Provisioning v2 run (82 iters, 33 oracle questions) and the
-  stream-start-fix run (6 iters, 2 oracle questions), the oracle **never wrote
-  code**. Its interventions were always: "this task is too big, split it" (the
-  most common), "this is a human-only blocker, defer", or an architectural
-  tie-break. That is reasoning + scope-control, not coding throughput — so it
-  is wasteful to pay top-model prices for every bulk worker iter when only the
-  oracle moments need the strong model.
-- **User cost control.** Bulk iters on a cheap/local model + a strong oracle
-  consulted 1–5× per job is dramatically cheaper than running everything on the
-  strong model, with little quality loss (the hard reasoning still runs on the
-  strong model).
-- **Trust.** Users hesitant to let a weak model self-certify "task complete"
-  gain a strong-model overseer that gates escalations and answers the questions
-  the weak model raises.
+4. **Queue panel: confirm-before-delete dialog** — the existing swipe-to-
+   remove goes through a `showDialog` confirmation step before calling the
+   server. Also adds a discrete "✕ Remove" icon button on each row as an
+   alternative to swipe for users who find swipe ambiguous.
 
-## 3. Current architecture (ground truth — read before changing)
+**Scope:** Flutter client + one new server overlay endpoint for reorder.
+**NOT in scope:** changes to ralph loop orchestration, AGENTS.md rules, backend
+Python beyond the single overlay patch, the `ralph_progress_screen.dart` report
+view, or the warm-sandbox fast-start work (separate PRD).
 
-> All server files live on WSL; the Mac repo holds Flutter + the
-> `.pockethands-patches/v0/` overlay only (AGENTS.md rule #1). Cite real paths.
+---
 
-### 3.1 The Ralph worker runner (per-iter)
+## 1. Context and ground truth
 
-`.cursor/skills/ralph/scripts/ralph_runner_openhands.sh` drives each iter as a
-**user-turn into a per-user OpenHands conversation**:
+### 1.1 Existing infrastructure the runner MUST reuse (do not rebuild)
 
-- `oh_create_conversation` POSTs `/api/v1/app-conversations` with
-  `llm_model: <profile_name>` (the WORKER profile), `selected_repository`,
-  `system_message_suffix`, and the iter prompt — creating a conversation that
-  runs inside the user's **JWT-isolated Docker sandbox**.
-- Subsequent iters `oh_send_message` into the SAME conversation_id.
-- Auth is the user's `RALPH_OH_JWT` (Bearer). The JWT is NEVER logged
-  (PRD-prior §8.6).
-- Config lives in `.ralph/config.json` → `runner.openhands.{base_url,
-  profile_name, selected_repository, selected_branch, conversation_id,
-  poll_interval_sec, jwt_env, system_message_suffix}`.
-
-### 3.2 The supervisor (process manager)
-
-`.pockethands-patches/v0/openhands/server/services/ralph_supervisor.py` →
-`RalphSupervisor.start_loop(...)` accepts `model_override`, `runner_kind`
-(default `openhands-conversation`), and `oh_jwt`. It writes the PRD, runs
-`ralph_init.sh` (passing `--model-override`, `--runner-kind`), folds hang
-overrides into `config.json`, and spawns `ralph_run.sh --unlimited` with the
-JWT injected via env (`RALPH_OH_JWT`) — never to disk, never logged.
-
-### 3.3 The oracle (escalated-question answerer)
-
-`.cursor/skills/ralph/scripts/ralph_answer_question.sh` is the oracle arm:
-
-- **Phase 4 — per-user confidence engine FIRST.** It calls
-  `POST /api/v1/oracle/predict` (with `RALPH_OH_JWT`); if confidence ≥
-  `oracle_autoanswer_confidence_threshold` (default 0.85) it auto-writes the
-  answer and `POST /api/v1/oracle/record`s it — **zero LLM tokens spent**.
-- **Phase 5 — escalation routing** when below threshold (chat / async / both).
-- **The LLM-oracle arms** (`oracle_via_openhands` → `ralph_oracle.sh`,
-  `oracle_via_claude_tmux`) reuse the WORKER's `runner.openhands.base_url` +
-  the same `RALPH_OH_JWT`. **This is the coupling this PRD breaks.**
-- The confidence engine's learning is **per-user** (keyed by JWT `sub` →
-  `user_id`), stored server-side, and **model-independent** — it survives any
-  model swap. (`/oracle/predict` returns `nearest_refs` injected into the LLM
-  oracle prompt as `<USER_PAST_DECISIONS>`.)
-
-### 3.4 The per-user setting + Flutter client
-
-`.pockethands-patches/v0/openhands/app_server/ralph_runner_profile.py` stores a
-single optional string `default_ralph_runner_profile` in the user's
-`~/.openhands/users/<user_id>/settings.json` (`agent_settings` blob), with a
-path-traversal-guarded `user_id` (`\A[a-z]+:[0-9]+\Z`) and atomic writes. The
-Flutter client (`settings_service.dart`, `llm_profiles_screen.dart`) renders it
-as the **"Default Ralph Wiggums Loop Model"** tile and reads/writes it via
-`PUT /api/v1/settings` (`agent_settings_diff`) / `GET /api/v1/settings`
-(top-level surfaced field).
-
-## 4. Design — the two-profile model
-
-### 4.1 Two per-user settings (not one)
-
-Add a SECOND optional string setting alongside the existing one:
-
-| Setting key (`agent_settings`) | Meaning | Default |
+| Asset | Path | Reuse for |
 |---|---|---|
-| `default_ralph_runner_profile` | **Worker** profile name (existing field, unchanged wire shape) | `null` = use the user's active profile |
-| `default_ralph_oracle_profile` | **Oracle** profile name (NEW) | `null` = **fall back to the worker profile** (today's behaviour exactly) |
+| `ComposerMode` enum + persistence | `pockethands/lib/features/conversations/composer_mode.dart` | Ralph-mode persistence (already works; audit the bootstrap race in §2) |
+| `ComposerModeController` + `composerModeControllerProvider` | same file | Read `state` to decide whether to show the orange theme |
+| `ComposerModeToggle` widget | `lib/features/conversations/composer_mode_toggle.dart` | The toggle that already sets/persists the mode |
+| `RalphStatusTile` | `lib/widgets/ralph_status_tile.dart` | Existing compact tile — the banner in §3 is NOT a replacement; it co-exists (tile is on the project home screen, banner is on the chat screen) |
+| `RalphDashboardScreen` | `lib/screens/ralph_dashboard_screen.dart` | The "expand → view full dashboard" target |
+| `RalphQueueScreen` | `lib/screens/ralph_queue_screen.dart` | Extended in §4 (drag-reorder + confirm-delete + ETA) |
+| `RalphApi` + `RalphStatus` / `RalphQueue` / `RalphQueueEntry` models | `lib/services/ralph_api.dart` | Add `queueReorder` method (§4.3); consume existing models |
+| Existing orange accent in `ralph_progress_screen.dart` | line 575: `Colors.orange.shade800` | Use the same colour token for the chat-page Ralph chrome |
+| Server queue endpoints (list/add/remove/clear) | `.pockethands-patches/v0/openhands/server/ralph/queue_routes.py` | Add `POST /ralph/queue/reorder` alongside them (§4.3) |
 
-Both are `LlmProfile` NAMES (the same namespace the LLM Profiles tab manages).
-Each `LlmProfile` already carries its own `model` + `base_url` + `api_key`
-(server-side, per-user) — so selecting a different oracle profile inherently
-selects a different model/endpoint/key for the oracle, with NO new credential
-plumbing. This is the key reason the WSL design uses *profiles*, not raw
-endpoints like Homer does.
+### 1.2 What the warm-sandbox PRD §12 already specifies (do NOT redo)
 
-### 4.2 Resolution rule (server is the single source of truth)
+`POCKETHANDS_WARM_SANDBOX_FAST_CHAT_START_PRD_2026-06-01.md` §12 already
+specifies a full chat-page Ralph theming pass (app bar colour, status strip,
+empty-state placeholder). **IF that PRD has already landed** (check git log),
+skip the visual chrome in §2.2 below and do only the persistence boot-sequence
+fix (§2.1). If it has NOT landed, implement §12 of that PRD as part of this
+task — the spec there is authoritative, this PRD adds nothing new to the
+visual theme beyond what §12 says.
 
-When the supervisor starts a loop and when the oracle arm runs:
+The runner MUST check `git log --oneline | head -40` for a commit matching
+`warm.*sandbox.*ralph.*mode` or `ralph.*theming` before starting §2.
 
-> **Worker model** = `default_ralph_runner_profile` if set, else the user's
-> active profile (unchanged).
->
-> **Oracle model** = `default_ralph_oracle_profile` if set, else
-> `default_ralph_runner_profile` if set, else the user's active profile.
+---
 
-So with NO oracle profile configured, behaviour is byte-for-byte today's. A
-configured oracle profile ONLY affects the oracle arm — never the worker iters.
+## 2. Task A — Ralph-mode persistence: survive app kill + relaunch
 
-### 4.3 How the oracle uses its own profile
+### 2.1 The problem
 
-The LLM-oracle arm currently POSTs the oracle prompt into a conversation using
-the worker's `base_url` + JWT. The split:
+`ComposerModeController._bootstrap()` is async fire-and-forget. On a cold
+start the widget tree renders first with the default `ComposerMode.agent`
+state, then the `_bootstrap` future resolves and flips to `ralph` if the
+user had that saved. This produces a one-frame flicker: the chat opens in
+agent colours, then snaps to orange. On slower devices this can be visible
+for 100–300ms.
 
-- The oracle's conversation/turn MUST be created with
-  `llm_model: <oracle_profile_name>` so OpenHands resolves the oracle profile's
-  model + base_url + api_key for that turn — inside the SAME per-user
-  JWT-isolated sandbox/identity (isolation unchanged; only the model the turn
-  uses changes).
-- A dedicated oracle conversation_id is persisted separately
-  (`runner.openhands.oracle_conversation_id`) so oracle turns don't pollute the
-  worker conversation's transcript and vice-versa.
-- The `RALPH_OH_JWT` is the SAME user JWT (the oracle is still *that user's*
-  oracle; per-user isolation is by JWT, not by model). The oracle profile only
-  changes which LLM the user's own oracle turn talks to.
+Additionally if `composerModeControllerProvider` is `autoDispose`, the
+provider tears down when the chat screen is popped. When the user re-opens
+the same chat the controller is recreated fresh — the persisted mode IS
+loaded correctly (that's what `_bootstrap` does), but there is a brief
+window where the agent chrome appears.
 
-### 4.4 The oracle's context (so it can give real guidance)
+### 2.2 Fix spec
 
-The oracle prompt already receives the PRD + the question + (via the confidence
-engine) the user's `<USER_PAST_DECISIONS>`. This PRD additionally ensures the
-oracle is handed: the **tracker** (what's done / what's blocked), the last ~30
-**journal** entries (what the worker tried + failure modes), and the
-**guardrails** lessons — so a strong oracle overseeing a weak worker has the
-full picture of everything the worker has done and gotten stuck on. (Most of
-this is already composed in `ralph_answer_question.sh`/`ralph_oracle.sh`; the
-task is to verify completeness and add the tracker+journal+guardrails slices if
-any are missing.)
+**F-A1 — Pre-warm the mode before the route transition.**
 
-### 4.5 Self-learning + model-swap transfer (MUST be preserved)
+In the function or widget that **navigates to** `ChatScreen`, read the
+persisted mode via `ComposerMode.fromStorageValue(prefs.getString(key))`
+BEFORE pushing the route. Pass the pre-read mode as a constructor parameter
+`initialMode` to `ChatScreen`. The chat screen feeds this as the
+`override` initial value of `composerModeControllerProvider` so the first
+`build()` call already has the correct mode — `_bootstrap` then confirms it
+with no visible flip.
 
-The per-user confidence engine (`/oracle/predict|record`) is keyed by
-`user_id`. This PRD MUST NOT change its storage or keying. Concretely:
-swapping the oracle profile (Opus → Sonnet → a local-bridge model) MUST leave
-the recorded decision history intact and continue to feed `nearest_refs` /
-auto-answers. A test MUST assert that records written under oracle-model A are
-still returned by `/predict` after the oracle profile is changed to model B.
+Pseudocode:
+```dart
+// In the navigation call-site (wherever go_router / Navigator pushes ChatScreen):
+final prewarmedMode = await ref
+    .read(composerModeStoreProvider)
+    .load(composerModeKeyForConversation(conversationId));
+context.goNamed(
+  ChatScreen.routeName,
+  pathParameters: {'conversationId': conversationId},
+  extra: ChatScreenExtra(initialComposerMode: prewarmedMode),
+);
+```
 
-## 5. Flutter UI (GoCode app)
+`ChatScreen` then uses `ProviderScope.overrides` or passes the value to
+`ComposerModeController`'s constructor (whichever is less disruptive to
+existing tests).
 
-### 5.1 Split the "Default Ralph Wiggums Loop Model" tile into two
+**F-A2 — Smoke test.**
 
-On the LLM Profiles screen (`llm_profiles_screen.dart`), where the single
-"Default Ralph Wiggums Loop Model" tile lives today, render TWO picker tiles in
-a "Ralph loop models" group:
+Add one widget test: start app cold with `InMemoryComposerModeStore` seeded
+with `ralph` for `conversationId='c1'`. Navigate to `ChatScreen('c1')`.
+Assert that on the FIRST frame (before any timers fire) the chat app bar
+has the Ralph orange accent, NOT the default accent.
 
-- **Worker model** (label: "Ralph worker model") — bound to
-  `default_ralph_runner_profile` (existing field; just relabel + regroup).
-- **Oracle model** (label: "Ralph oracle model (overseer)") — bound to the new
-  `default_ralph_oracle_profile`. Subtitle: "Answers the loop's escalated
-  questions and decides when a task is too big. Leave as 'Same as worker' to
-  reuse the worker model." Picker options = the user's profiles + a top
-  "Same as worker" entry that writes `null`.
+> If the warm-sandbox PRD §12 ralph theming is not yet landed, this test
+> will need a stub for the orange chrome. The test MAY be written against
+> the pre-§12 visual contract if §12 is pending — just ensure the
+> `ComposerMode.ralph` state is pre-populated on frame 0.
 
-Both pickers list the same `LlmProfile` set (reuse the existing
-profiles provider). Selecting a profile writes its NAME; "Same as worker"
-writes `null`.
+---
 
-### 5.2 Settings service
+## 3. Task B — Collapsible Ralph/queue status banner on the chat page
 
-`settings_service.dart`:
-- Parse `default_ralph_oracle_profile` from `GET /settings` with the SAME
-  forgiving normalization as `default_ralph_runner_profile` (non-empty trimmed
-  string wins; else `null`).
-- Add an `updateField`-style writer that PUTs
-  `{ agent_settings_diff: { default_ralph_oracle_profile: <name|null> } }`.
-- Expose both fields on the `UserSettings` model.
+### 3.1 Overview
 
-### 5.3 Copy / education
+A floating status indicator lives on the chat screen whenever a Ralph loop is
+active for the current conversation's project. It is:
 
-Add a one-line helper under the group explaining the cost model: "Tip: pick a
-cheap/fast worker and a stronger oracle. The oracle only runs when the loop gets
-stuck, so it costs little but improves decisions a lot." (Mirrors the Homer doc
-rationale.)
+- **Unobtrusive by default:** a small pill/chip anchored above the composer
+  toolbar. Shows: a coloured status dot + "Ralph NN%" (completion percentage)
+  + "+N queued" if applicable. Does NOT overlap the message list.
+- **Expanded on tap:** slides up (or shows a modal bottom sheet) with the
+  full status card (§3.3). The expanded view is dismissible.
+- **Auto-hidden:** collapses to nothing when there is no active Ralph loop
+  for this project (status 404 or `status ∈ {idle, none, no_loop}`).
+- **Loading state:** while the first poll is in flight, shows a subtle
+  shimmer/skeleton version of the pill so the section is visible but clearly
+  loading. NEVER shows a blank gap.
 
-## 6. Non-goals
+### 3.2 Placement and z-order
 
-- **No change to per-user isolation.** Worker + oracle both run under the same
-  user's JWT + Docker sandbox. Two users NEVER share a sandbox, profile, or
-  oracle history (AGENTS.md rule #3). This PRD adds a model-selection knob, not
-  a new isolation surface.
-- **No change to the confidence engine's storage/keying** (§4.5). Learning
-  stays per-user + model-independent.
-- **No new runner kind.** Still `openhands-conversation` (default) /
-  `claude-tmux` / `python`. The split is orthogonal to runner kind.
-- **No raw-endpoint entry for Ralph** (that's Homer's model). Ralph selects by
-  `LlmProfile` name; the profile carries the endpoint/key.
-- **No auto-migration of existing loops.** Running loops keep their current
-  single-model behaviour until restarted; the oracle profile applies to new
-  loops + the next oracle call that reads settings.
+The banner is a `Stack` overlay at the bottom of the chat page's `Scaffold`
+body, sitting between the message list and the composer. It MUST NOT:
+- Overlap the send button
+- Push the message list upward (use `Stack`, not `Column` insertion)
+- Obstruct the keyboard
 
-## 7. Hard isolation + safety requirements (non-negotiable)
+Implementation: wrap the existing composer widget tree in a `Stack` and
+overlay the pill as a `Positioned(bottom: composerHeight + 8, ...)`. The
+pill has a fixed height of ~32dp.
 
-1. `default_ralph_oracle_profile` is stored in the SAME per-user
-   `settings.json` under `agent_settings`, with the SAME path-traversal guard
-   (`\A[a-z]+:[0-9]+\Z`) and atomic write as `default_ralph_runner_profile`.
-   Reuse `ralph_runner_profile.py`'s helpers — add a parallel
-   `read_user_oracle_profile` / `write_user_oracle_profile` (or generalize the
-   accessor to take a FIELD name) rather than duplicating the path logic.
-2. The oracle JWT is the user's own JWT — never another user's, never a service
-   token. NEVER logged (reuse the existing JWT-redaction discipline).
-3. A user MUST NOT be able to select another user's profile (the profiles list
-   is already per-user-namespaced server-side; the picker only shows the
-   caller's own).
-4. The oracle profile name, like the worker, is validated as an existing
-   profile at loop-start; an unknown/deleted profile falls back per §4.2 (never
-   crashes the loop).
+### 3.3 Collapsed pill spec
 
-## 8. Tasks (each independently verifiable)
+```
+[ ● ] Ralph 64%   +2 queued  ›
+```
 
-> Ordered so pure-logic + unit-test tasks (runnable unattended) come first, and
-> deploy/live-verify (human-credential) tasks come last. Backend Python edits
-> happen in `.pockethands-patches/v0/...`; verify with `python3 -m py_compile`
-> + the patch's pytest. NEVER edit backend Python anywhere but the overlay.
+| Element | Detail |
+|---|---|
+| Status dot | Same `_statusChrome` color as `ralph_status_tile.dart` (reuse that helper) |
+| "Ralph NN%" | `${(trackerDone/trackerTotal*100).round()}%` — "Ralph —%" when trackerTotal==0 |
+| "+N queued" | Only shown when `queuePendingCount > 0`. Same style as `_QueuedBadge` in `ralph_status_tile.dart` |
+| `›` chevron | Indicates tappable. Rotates 90° when expanded |
+| Background | `colorScheme.surfaceContainerHighest.withOpacity(0.95)`, elevation 2, rounded pill (radius 16) |
+| Tap target | Entire pill. Opens the expanded card (§3.4) |
 
-- [ ] T1 — Server setting accessor (pure logic + unit tests). In
-  `.pockethands-patches/v0/openhands/app_server/ralph_runner_profile.py`, add a
-  parallel field `default_ralph_oracle_profile` (constant + read/write
-  accessors `read_user_oracle_profile`/`write_user_oracle_profile`, or
-  generalize the existing accessor to accept a FIELD argument — preferred to
-  avoid path-logic duplication). Same normalization, same path-traversal guard,
-  same atomic write. **Done when:** new accessors exist, the existing
-  `default_ralph_runner_profile` behaviour is unchanged, `python3 -m py_compile`
-  passes, and unit tests in
-  `.pockethands-patches/v0/tests/settings/test_default_ralph_runner_profile_setting.py`
-  (extend it) cover: set/get oracle profile, blank→null, oracle independent of
-  worker, path-traversal rejection.
+### 3.4 Expanded card spec
 
-- [ ] T2 — Surface the field on GET/PUT settings (pure logic + unit tests).
-  Ensure `default_ralph_oracle_profile` is (a) accepted in the
-  `agent_settings_diff` deep-merge on PUT (preserving siblings) and (b)
-  surfaced to the TOP LEVEL of the GET `/settings` response, exactly like the
-  worker field. Add the projection to whatever overlay composes the settings
-  response. **Done when:** a unit test asserts a PUT
-  `{agent_settings_diff:{default_ralph_oracle_profile:"opus"}}` round-trips
-  through GET as a top-level `default_ralph_oracle_profile:"opus"`, and a blank
-  value reads back null. `py_compile` + pytest pass.
+Tapping the pill opens a `showModalBottomSheet` with `isDismissible: true`,
+`showDragHandle: true`. The sheet shows:
 
-- [ ] T3 — Oracle model resolution in the runner config (bash + shunit/bats or
-  the existing `tests/scripts/` harness). In `ralph_init.sh` / the config
-  scaffolding, persist `runner.openhands.oracle_profile_name` (resolved per
-  §4.2: oracle setting → worker setting → active) and
-  `runner.openhands.oracle_conversation_id` (initially null). **Done when:**
-  for a config with an oracle profile set, `oracle_profile_name` ≠
-  `profile_name`; with none set, they are equal; verified by a script test
-  under `.pockethands-patches/v0/tests/scripts/`.
+**Section 1 — Current run**
 
-- [ ] T4 — Oracle arm uses the oracle profile (bash). In `ralph_oracle.sh`
-  (the openhands-conversation oracle arm) create/resume the oracle turn with
-  `llm_model: <oracle_profile_name>` and persist/read
-  `oracle_conversation_id` (separate from the worker conversation_id). Keep the
-  SAME `RALPH_OH_JWT`. Do NOT change the confidence-engine predict/record
-  pre-step in `ralph_answer_question.sh`. **Done when:** a script test (curl
-  double via the existing `RALPH_OH_CURL_BIN` seam pattern) asserts the oracle
-  POST carries the ORACLE profile in `llm_model` and a distinct conversation
-  id, while the worker runner still carries the WORKER profile. `bash -n` clean.
+| Field | Source |
+|---|---|
+| Status badge | `_statusChrome(s.status).verb` + coloured icon |
+| Branch / loop id | `s.loopId` |
+| Progress | "NN / MM tasks ✓" linear bar (same as dashboard) |
+| % complete | Integer percent, large text |
+| ETA to finish | `_etaToFinish(s)` — see §3.5 |
+| Total elapsed | `_fmtDuration(s.runtimeSeconds)` |
+| Last commit | Truncated to 1 line |
 
-- [ ] T5 — Oracle context completeness (bash + fixture test). Verify the oracle
-  prompt includes PRD + question + tracker + last ~30 journal entries +
-  guardrails + `<USER_PAST_DECISIONS>`. Add any missing slice in
-  `ralph_answer_question.sh`'s prompt composition. **Done when:** a fixture test
-  asserts all six context sections are present in the composed `$FULL_PROMPT`
-  for a sample question, and the marker contract is unchanged.
+**Section 2 — Queue** (only shown when `queuePendingCount > 0`)
 
-- [ ] T6 — Learning-transfer regression test (pytest, server-side). Add a test
-  proving the confidence engine is model-independent: record N decisions for a
-  user (any oracle model), then assert `/oracle/predict` still returns those
-  `nearest_refs` after the user's `default_ralph_oracle_profile` is changed to a
-  different model. **Done when:** the test passes and explicitly documents that
-  learning is keyed by `user_id`, not model (§4.5).
+A compact list of pending queue entries from the most recent `GET /ralph/queue`
+call (cached; not re-fetched just to open the sheet). Each row:
 
-- [ ] T7 — Flutter settings service (Dart + unit tests). In
-  `settings_service.dart` add `default_ralph_oracle_profile` to `UserSettings`
-  (parse + forgiving normalize) and an `updateField` writer. **Done when:**
-  `flutter analyze` is clean for the file and a unit test (extend
-  `test/features/settings/settings_service_test.dart`) covers parse + write +
-  null handling, mirroring the worker field's tests.
+```
+  [position]  <PRD title>         ETA to start: ~Xh Ym
+```
 
-- [ ] T8 — Flutter UI: two pickers (Dart + widget test). In
-  `llm_profiles_screen.dart` split the single Ralph-model tile into "Ralph
-  worker model" + "Ralph oracle model (overseer)" with a "Same as worker"
-  (null) option on the oracle picker, plus the §5.3 helper copy. **Done when:**
-  `flutter analyze` clean, a widget test (extend
-  `test/features/settings/llm_profiles/default_ralph_runner_profile_tile_test.dart`)
-  asserts both tiles render, the oracle picker offers "Same as worker", and
-  selecting a profile writes its name while "Same as worker" writes null.
+Tapping a row does nothing (read-only in the sheet). A "Manage queue →"
+button at the bottom opens the full `RalphQueueScreen`.
 
-- [ ] T9 — Supervisor plumbs the oracle profile (pytest, server-side).
-  `ralph_supervisor.py` `start_loop` should read both settings for the JWT's
-  user and pass them through to `ralph_init.sh` (worker via existing
-  `--model-override`; oracle via a new `--oracle-model-override`), defaulting
-  per §4.2. **Done when:** `test_ralph_supervisor.py` asserts the init argv
-  carries both overrides when both settings are set, only the worker when the
-  oracle is null, and the loop never crashes on an unknown oracle profile
-  (falls back). `py_compile` + pytest pass.
+**Section 3 — Actions**
 
-- [ ] T10 — Docs. Write `pockethands/docs/RALPH_ORACLE_WORKER_SPLIT.md`
-  documenting the two-profile model, the resolution rule, the isolation
-  guarantees, the learning-transfer property, and the Homer parallel. **Done
-  when:** the doc exists and cross-links the Homer doc + this PRD.
+Two buttons at the bottom:
+- "Open dashboard →" — navigates to `RalphDashboardScreen`
+- "Stop loop" — shows the same confirmation dialog as the dashboard's stop
+  button, then calls `POST /ralph/stop`
 
-- [ ] T11 — Rebuild + deploy + live verify (HUMAN-CREDENTIAL; defer if no prod
-  access). Rebuild the overlay image per
-  `pockethands/docs/POCKETHANDS_DEPLOY_RUNBOOK.md` §2.5 (new tag, never reuse),
-  deploy, and verify on a phone: set worker=cheap profile, oracle=Opus profile,
-  start a Ralph loop, force a question, confirm the oracle turn used the Opus
-  profile (server logs show the oracle conversation's model) while iters used
-  the cheap one, and that a previously-recorded decision still auto-answers
-  after the oracle profile change. **Done when:** image deployed + running, the
-  two-model behaviour verified live, learning-transfer confirmed, report saved
-  to `docs/test-reports/`. If prod access/JWT is unavailable unattended, raise a
-  `user_blocking` question and DEFER (per the standing OAuth/credential rule).
+### 3.5 ETA calculation (`_etaToFinish`)
 
-## 9. Acceptance criteria
+```dart
+String _etaToFinish(RalphStatus s) {
+  if (s.trackerTotal <= 0 || s.runtimeSeconds <= 0) return '—';
+  final done = s.trackerDone;
+  final total = s.trackerTotal;
+  if (done <= 0) return '—';
+  final secPerTask = s.runtimeSeconds / done;
+  final remaining = (total - done) * secPerTask;
+  if (remaining <= 0) return 'almost done';
+  return '~${_fmtDuration(remaining.round())}';
+}
+```
 
-- A GoCode user can independently select a worker profile and an oracle profile
-  per-user; both isolated by JWT; two users never cross.
-- With no oracle profile set, behaviour is identical to today (oracle = worker).
-- With an oracle profile set, worker iters use the worker model and oracle
-  escalations use the oracle model, verifiable in server logs.
-- The per-user confidence-engine learning is unchanged and transfers across
-  oracle-model changes (T6 proves it).
-- All unit/script/widget tests green; `flutter analyze` clean; backend
-  `py_compile` + pytest green. Backend edits confined to
-  `.pockethands-patches/v0/`.
+The same formula applies to "ETA until start" for queue entries: multiply
+the estimated time-to-finish the current PRD by the queue position's offset.
 
-## 10. Rollback
+For queue entry at position `i` (0-indexed after the running PRD):
+```
+etaToStart(i) = etaToFinish(current) + sum(avgSecondsPerPrd * i)
+```
+Where `avgSecondsPerPrd = s.runtimeSeconds / (done / total)` (inverse of
+the per-task rate scaled to full PRD). When no history exists, fall back
+to a flat "~1h per PRD" constant.
 
-The oracle field is additive + optional. To disable: ship a client build that
-hides the oracle picker (worker tile unchanged) and/or have the server ignore
-`default_ralph_oracle_profile` (resolution falls back to worker = today). No
-data migration; no destructive change. The image rollback is the standard
-"redeploy previous `:patches-vN` tag" per the runbook.
+### 3.6 Polling
 
-## 11. Relationship to Homer (Mac)
+- Poll `GET /ralph/status` (cheap — same endpoint `RalphStatusTile` uses)
+  every **2 minutes** when the chat screen is mounted.
+- ALSO trigger a fresh poll every time the chat screen comes to the
+  foreground (use `WidgetsBindingObserver.didChangeAppLifecycleState` or
+  the route's `RouteAware.didPopNext`).
+- The expanded modal bottom sheet shows the data already in memory; it does
+  NOT trigger its own poll. The pill's cached data is "good enough" for the
+  sheet — adding a spinner just for the sheet open is anti-UX.
+- When a poll succeeds, cache the result in the widget's state. When it
+  fails (network, no loop), keep the last successful value silently —
+  only clear it after 3 consecutive failures (then hide the pill entirely).
 
-Homer shipped the analogous split on 2026-06-01 (an `oracle` block with
-`endpoint`/`model`/`api_key_env`/`temperature`/`insecure_tls` falling back to
-`runner.*`, plus `homer_oracle.sh`). The CONCEPT is identical (cheap worker +
-strong oracle; learning transfers across model swaps). The MECHANISM differs:
-Homer selects raw endpoints in a local file (single-user Mac loop); GoCode/WSL
-Ralph selects per-user `LlmProfile` names resolved inside JWT-isolated Docker
-sandboxes (multi-user server). Keep them conceptually in sync; do not copy
-Homer's raw-endpoint shape into the server.
+### 3.7 Provider name
+
+`chatRalphStatusProvider(conversationId)` — `AutoDisposeFutureProvider.family`
+feeding `RalphStatus?`. The poll timer lives in the `ConsumerStatefulWidget`
+layer, not in the provider itself (same pattern as `RalphStatusTile`).
+
+### 3.8 Key widget tests
+
+- Pill is absent when `GET /ralph/status` returns 404 (no loop).
+- Pill shows "Ralph 65%" when `trackerDone=13, trackerTotal=20`.
+- Pill shows "+2 queued" when `queuePendingCount=2`.
+- Tapping pill opens the bottom sheet with the ETA row visible.
+- Sheet shows "Manage queue →" button when queue non-empty.
+- Sheet "Stop loop" button shows confirmation dialog; confirming calls
+  `POST /ralph/stop`.
+- Pill is in loading/shimmer state while the first poll is in flight.
+
+---
+
+## 4. Task C — Queue screen: drag-to-reorder + ETA + confirm-delete
+
+### 4.1 Overview
+
+Extend `RalphQueueScreen` (do NOT replace it). Three additions:
+
+1. Drag-to-reorder via `ReorderableListView` (replaces the existing
+   `ListView` for the pending entries list only).
+2. ETA-until-start per entry.
+3. Confirm-before-delete dialog (replaces silent swipe-to-remove).
+
+### 4.2 ReorderableListView spec
+
+**The running/active PRD row is pinned at the top and NOT draggable.**
+
+The server's `GET /ralph/queue` returns entries tagged with
+`status: "active" | "pending"`. The active entry (if any) is rendered
+first as a non-draggable `Card` with a lock icon. Pending entries below it
+are rendered inside `ReorderableListView`.
+
+```dart
+ReorderableListView(
+  onReorder: (oldIndex, newIndex) => _handleReorder(oldIndex, newIndex),
+  children: [
+    for (final entry in _pendingEntries)
+      _QueueRow(key: ValueKey(entry.id), entry: entry),
+  ],
+)
+```
+
+`_handleReorder` calls `_reorderOptimistic(oldIndex, newIndex)` (updates
+local `_entries` immediately for snappy UX) then fires
+`api.queueReorder(...)` to persist server-side. If the server call fails,
+roll back to the pre-reorder order and show a snackbar.
+
+The drag handle is a standard `ReorderableDragStartListener` wrapping a
+`Icons.drag_handle` icon on the LEFT of each row (standard Material pattern).
+
+### 4.3 New server endpoint: `POST /ralph/queue/reorder`
+
+Add a new overlay patch file:
+`.pockethands-patches/v0/openhands/server/ralph/queue_reorder_route.py`
+
+Or — preferably — extend the existing queue routes file
+(`.pockethands-patches/v0/openhands/server/ralph/queue_routes.py`) with
+one new route:
+
+```
+POST /api/v1/ralph/queue/reorder
+Body: { "project_id": "...", "ordered_ids": ["id1", "id2", ...] }
+Response 200: { "queue": <same shape as GET /queue response> }
+Response 400: if any id is the active entry (cannot reorder active PRD)
+Response 404: if project has no queue
+```
+
+Server logic:
+1. Load `queue.json` for the project.
+2. Reject if any `id` in `ordered_ids` belongs to an `active` entry.
+3. Rewrite the `entries` array to match the new order (active entry stays
+   first/unchanged; pending entries are reordered per the client's list).
+4. Atomically write `queue.json` back (same safe-write pattern as the
+   existing queue endpoints).
+5. Return the updated queue.
+
+**Dart client method** — add to `RalphApi`:
+```dart
+Future<RalphQueue> queueReorder({
+  required String baseUrl,
+  required String projectId,
+  required List<String> orderedIds,
+})
+```
+
+### 4.4 ETA-until-start per queue row
+
+Each pending queue row shows a subtitle:
+```
+ETA to start: ~2h 14m    (or "—" when not enough data)
+```
+
+Use the same `_etaToFinish` formula from §3.5 to estimate how long the
+current PRD has left, then add `(position - 1) × avgSecondsPerPrd` for
+entries behind the next one. `avgSecondsPerPrd` is derived from the current
+run's `runtimeSeconds / (trackerDone / trackerTotal)`.
+
+This requires the queue screen to also have `_status: RalphStatus?` (which
+it already fetches for the `queue_halted` flag — no extra network call).
+
+### 4.5 Confirm-before-delete
+
+Replace the existing `Dismissible`-only swipe-to-remove with:
+
+1. Keep swipe-left (Dismissible) but override `confirmDismiss` to show a
+   `showDialog` confirmation:
+
+```
+Delete from queue?
+
+"<PRD title>" will be removed from the queue. This cannot be undone.
+
+[ Cancel ]  [ Remove ]
+```
+
+The `Remove` button is styled with `TextButton(style: danger color)`.
+Only calls `api.queueRemove` after user confirms.
+
+2. Add a `IconButton(icon: Icon(Icons.remove_circle_outline))` on the
+   trailing of each pending row as an alternative delete path. Tapping it
+   shows the same confirmation dialog.
+
+3. The existing "Clear all" bottom action ALREADY has a confirm modal (per
+   the current code) — leave it unchanged.
+
+### 4.6 PRD description excerpt on each row
+
+Each queue row subtitle shows a 1-line excerpt of the PRD description when
+`RalphQueueEntry.description` is non-empty (the server already returns this
+field in the queue list response — check `ralph_api.dart`'s `RalphQueueEntry`
+model for the field name). If the field is missing/empty, show only the ETA.
+
+### 4.7 Auto-refresh
+
+The queue screen currently only refreshes on mount and after user actions.
+Add a 2-minute periodic timer (same cadence as the chat banner, §3.6) that
+silently re-polls `GET /ralph/queue` + `GET /ralph/status`. Display a subtle
+"Last updated Xs ago" line at the bottom (greyed out, small font). The
+screen ALSO re-polls every time the app comes to foreground.
+
+### 4.8 Key widget tests for Task C
+
+- `ReorderableListView` drag: `onReorder(0, 2)` calls `queueReorder` with
+  the right id order and updates the list optimistically.
+- Dragging the active entry is NOT possible (the active row uses a
+  non-draggable key / is outside the `ReorderableListView`).
+- Server reorder failure rolls back the list and shows a snackbar.
+- Swipe-to-remove shows confirmation dialog; cancelling leaves the row;
+  confirming removes it.
+- Remove icon button (trailing) also shows the same confirmation dialog.
+- ETA subtitle appears when `_status.trackerTotal > 0`.
+
+---
+
+## 5. Task D — Wire the queue panel into the chat screen's route
+
+The expanded modal bottom sheet (§3.4) has a "Manage queue →" button. Wire
+it to navigate to `RalphQueueScreen` passing the conversation's `projectId`.
+
+The `RalphQueueScreen.routeName` and `RalphQueueScreen.routePath` are
+already defined. Use `context.goNamed(RalphQueueScreen.routeName, ...)`.
+
+No new routes needed — just ensure `RalphQueueScreen` is already in the
+go_router config (check `app.dart`; add it there if missing).
+
+---
+
+## 6. Execution plan (suggested order)
+
+1. **Check warm-sandbox PRD §12** — did it land? (`git log --oneline | head -40`).
+   - If YES: §2 only needs the persistence boot fix (F-A1 + F-A2).
+   - If NO: implement §12 of the warm-sandbox PRD THEN F-A1 + F-A2.
+
+2. **Task A** — persistence pre-warm + smoke test (§2). Commit.
+
+3. **Task C, server patch** — add `POST /ralph/queue/reorder` to the overlay
+   (§4.3). Write the patch file. Commit.
+
+4. **Task C, Dart client** — add `RalphApi.queueReorder` + `RalphQueueEntry`
+   model updates (§4.3). Tests. Commit.
+
+5. **Task C, queue screen** — `ReorderableListView`, confirm-delete, ETA, auto-
+   refresh (§4.2–§4.7). Tests (§4.8). Commit.
+
+6. **Task B** — chat-page status pill + expanded sheet (§3). Tests (§3.8). Commit.
+
+7. **Task D** — route wiring for "Manage queue →" (§5). Confirm navigation works
+   in the test harness. Commit.
+
+8. **Final verification** (§8).
+
+---
+
+## 7. Hard constraints (do NOT violate)
+
+1. **Never edit backend Python on the Mac.** All server changes are overlay
+   patches under `.pockethands-patches/v0/…` (AGENTS.md rule 1).
+2. **Never commit secrets.** No service-account JSON, env files, keys (AGENTS.md rule 2).
+3. **Per-user isolation** — the reorder endpoint MUST be JWT-authenticated and
+   only reorders the requesting user's queue. Copy the auth guard from the
+   existing queue routes.
+4. **The active PRD is never reorderable, never deletable via reorder.** The
+   server MUST reject `ordered_ids` that include the active entry id;
+   the Flutter client MUST NOT render a drag handle for it.
+5. **The status pill must not block the keyboard or the composer send button.**
+6. **Commit before walking away** — Ralph auto-commits each iter (AGENTS.md rule 5).
+
+---
+
+## 8. Acceptance criteria
+
+- [ ] Cold-launch chat that was in Ralph mode → orange chrome visible on the
+      FIRST frame, no flicker.
+- [ ] Kill app while in ralph-mode chat → relaunch → same chat → still orange.
+- [ ] Chat-page pill appears when `GET /ralph/status` returns a running/paused
+      loop for this project's `projectId`.
+- [ ] Pill shows correct `%` and `+N queued` badge.
+- [ ] Tapping pill opens expanded sheet with ETA, elapsed time, queue list.
+- [ ] Sheet "Manage queue →" navigates to `RalphQueueScreen`.
+- [ ] Sheet "Stop loop" shows confirm dialog; confirming stops the loop.
+- [ ] Pill is absent / shimmer when no loop / first poll in flight.
+- [ ] Pill refreshes every 2 min (testable via `TestWidgetsFlutterBinding`
+      fake timers) and on app-resume.
+- [ ] Queue screen: pending entries are drag-reorderable.
+- [ ] Queue screen: active entry is NOT draggable (no drag handle, pinned top).
+- [ ] Queue screen: dragging calls `POST /ralph/queue/reorder`; server reject
+      rolls back with snackbar.
+- [ ] Queue screen: swipe OR ✕ icon both show confirm dialog before delete.
+- [ ] Queue screen: each row shows ETA-until-start when status data available.
+- [ ] `flutter analyze` clean; `flutter test` green.
+
+---
+
+## 9. Required completion doc
+
+Write `docs/RALPH_CHAT_QUEUE_UX_SUMMARY.md` with: what changed per task,
+file list, test count, acceptance criteria status.
+
+---
+
+## 10. One-line summary for the queue
+
+> Add Ralph-mode persistence on first frame, a collapsible chat-page status
+> pill with ETA + queue count, drag-to-reorder with confirm-delete in the
+> queue screen, and per-entry ETA-until-start — all auto-refreshing every 2
+> minutes, all read from the existing Ralph REST API with no new server
+> dependencies beyond a single `POST /ralph/queue/reorder` overlay endpoint.
