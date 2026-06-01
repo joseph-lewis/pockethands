@@ -1,10 +1,20 @@
 ---
-tags: [project-doc, openhandapp, sandbox, performance, isolation, prd]
+tags: [project-doc, openhandapp, sandbox, performance, isolation, prd, ui, ralph-mode, theming]
 date: 2026-06-01
 status: planned
 ---
 
-# PocketHands/GoCode — Warm-Sandbox Fast Chat Start (PRD)
+# PocketHands/GoCode — Warm-Sandbox Fast Chat Start + Ralph-Mode Chat Theming (PRD)
+
+> **Scope note (added 2026-06-01, human-directed):** this PRD now covers TWO
+> related deliverables that ship together: **(A)** the warm-sandbox fast
+> chat-start work (§1–§11 below, unchanged) and **(B)** a Ralph-mode chat-UI
+> theming pass (§12) that makes it obvious at a glance when a chat is in
+> Ralph mode by recolouring the chat page to Ralph's orange brand and giving
+> the empty chat a Ralph-specific placeholder. **§12 is independent of the
+> server work** — it is a pure Flutter client change and can land/ship on its
+> own even if the warm-sandbox milestones are deferred. Read §12 + its ground
+> truth (§12.2) before touching any chat-screen widget.
 
 ## 1. Summary
 
@@ -361,3 +371,274 @@ in the overlay — AGENTS.md notes new diagnostics are a code change there.)
 - Cross-host pool / horizontal scale (single WSL host for now).
 - Predictive pre-warming based on user activity patterns.
 - Per-repo dedicated warm sandboxes (only the generic pool + resume here).
+
+---
+
+## 12. Ralph-Mode Chat UI Theming (Deliverable B)
+
+### 12.1 Summary & intent
+
+When a conversation's composer mode is **Ralph** (the autonomous Ralph Wiggum
+loop), the chat page must make that obvious at a glance by switching the whole
+page from the default neutral/white outlines to **Ralph's orange brand
+colour** — outlines, text accents, button borders, the text-field outline,
+the mode toggle, etc. Agent mode is unchanged (default deep-purple-seeded
+theme).
+
+The user's exact ask (verbatim intent):
+
+- Make it **more obvious in the chat that Ralph mode is activated**.
+- Change everything on the page from **white outline → orange outline**
+  (Ralph's theme colour). Just the **outline / text / font of the buttons and
+  text**, etc. — i.e. a *recolour*, not a layout/structure change.
+- Update the **blank-chat placeholder** so it reads as Ralph mode (distinct
+  from the empty agent-mode message).
+- **Once there is text/prompts in the chat**, the ONLY differentiation should
+  be the orange colour (text + outlines etc.). That is fine — no extra Ralph
+  chrome on populated chats beyond the colour + the existing Ralph strip.
+
+This is a **client-only** change. No server overlay, no new endpoints.
+
+### 12.2 Ground truth — the real code (read BEFORE changing)
+
+> Verified against the live Flutter tree on 2026-06-01. Paths absolute under
+> `pockethands/lib/`.
+
+- **Mode state (source of truth):**
+  `features/conversations/composer_mode.dart`
+  - `enum ComposerMode { agent, ralph }` (`:28`).
+  - `composerModeControllerProvider(conversationId)` family provider (`:194`)
+    — read this anywhere to detect Ralph mode:
+    `ref.watch(composerModeControllerProvider(id)) == ComposerMode.ralph`.
+  - Persisted device-local via `shared_preferences`; default `agent`.
+- **Chat screen + composer:** `features/conversations/chat_screen.dart`
+  (~3300 lines — the whole conversation screen + composer live here).
+  - `ChatScreen` Scaffold + AppBar at `:492-513`; AppBar `actions` host
+    `ComposerModeToggle` (`:510`) and `ModelBadge` (`:512`).
+  - `_ComposerState.build` composer container at `:1353` / `:1818`.
+  - **The only `OutlineInputBorder()` on the page** is the composer text
+    field at `:1945` — it has NO explicit borderSide, so it derives its
+    colour from `Theme.of(context).colorScheme.outline`. **This means a
+    theme override recolours it to orange with zero per-widget edits.**
+  - Send button `composer-send-button` at `:2014`.
+  - `RalphComposerStatusStrip` is already mounted ONLY in Ralph mode at
+    `:1830-1833` (def in
+    `features/conversations/ralph_composer_status_strip.dart:49`).
+  - `_RalphDraftingBubble` "Drafting a plan…" at `:1305`.
+  - **Empty-state widget `_ChatEmpty` at `:2444`, used at `:581`.** It is a
+    `const` widget with NO `conversationId` / NO mode awareness. Its strings:
+    icon `Icons.chat_bubble_outline` (`:2454`), title `'No messages yet'`
+    (`:2457`), body
+    `'Waiting for the agent. New events will appear here automatically.'`
+    (`:2462`). There is **no** Ralph variant today.
+- **Mode toggle widget:** `features/conversations/composer_mode_toggle.dart`
+  - `ComposerModeToggle` `SegmentedButton<ComposerMode>` (`:53`), key
+    `ValueKey('composer-mode-toggle')` (`:50`); labels Agent/Ralph,
+    icons `chat_bubble_outline` / `autorenew`.
+- **Global theme:** `app.dart:679-690` — `ThemeData(useMaterial3: true,
+  colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple))` for both
+  light and dark; app is dark-by-default.
+- **There is NO existing Ralph/orange brand colour constant.** Searched
+  `0xFF…`, `Colors.orange`, `amber`, `brand`, `ralphColor`. The only branded
+  hex is GitLab orange `Color(0xFFFC6D26)` (unrelated). Orange/amber appear
+  ad-hoc for status chips only (e.g. `ralph_progress_screen.dart:575`
+  `Colors.orange.shade800`). So a reusable Ralph colour token must be CREATED.
+
+### 12.3 Goals / non-goals (Deliverable B)
+
+**Goals**
+
+- **B-G1:** In Ralph mode, the chat page's outlines, the composer text-field
+  outline, the mode toggle, button borders, and accent text read **orange**
+  (Ralph brand). In Agent mode, the page is visually unchanged.
+- **B-G2:** The empty chat shows a **Ralph-specific placeholder** (icon +
+  title + body) when mode == ralph, and the existing agent placeholder
+  otherwise.
+- **B-G3:** On a **populated** chat (≥1 message/event), the ONLY Ralph-mode
+  differentiation is the orange colour + the already-existing Ralph strip /
+  drafting bubble — no new structural chrome.
+- **B-G4:** Switching the toggle Agent⇄Ralph live re-themes the page
+  immediately (no navigation/rebuild churn, no flicker).
+
+**Non-goals**
+
+- No change to send/synthesize behaviour, routing, or the Ralph loop itself.
+- No app-wide theme change — the orange is **scoped to the chat subtree** when
+  that conversation is in Ralph mode. Other screens stay deep-purple.
+- No layout/spacing/structure changes — colour + the one new placeholder only.
+
+### 12.4 Implementation approach (the clean hook)
+
+Because every relevant widget on the chat page already derives its colour from
+`Theme.of(context).colorScheme` (the text-field outline at `:1945`, the
+`SegmentedButton`, the empty-state via `scheme.onSurfaceVariant`), the right
+implementation is a **scoped `Theme` override around the chat subtree** — NOT
+hand-colouring each widget. This satisfies "white outline → orange outline"
+across the page in one place and auto-covers any future widget that reads the
+scheme.
+
+**B-T1 — Add a Ralph brand colour token.**
+Create a small brand-colour source of truth (new file
+`features/conversations/ralph_theme.dart`, or extend an existing core colours
+file if one is introduced). Define:
+
+```dart
+/// Ralph Wiggum loop brand colour (orange). Single source of truth — do not
+/// hand-pick orange shades elsewhere on the chat page.
+const Color kRalphOrange = Color(0xFFFB8C00); // Material orange 600-ish
+```
+
+Pick the exact shade to read well on the **dark** default theme (the app is
+dark-by-default). `0xFFFB8C00` / `Colors.orange.shade700/800` are good
+candidates; final value chosen during implementation against the live dark
+background. Document the chosen hex in the file.
+
+**B-T2 — Build a Ralph-seeded ColorScheme + ThemeData.**
+Provide a helper that takes the current `Theme.of(context)` and returns a copy
+whose `colorScheme` is orange-seeded so `outline`, `primary`, and the accent
+roles become orange, while preserving the current brightness (dark/light):
+
+```dart
+ThemeData ralphChatTheme(ThemeData base) {
+  final scheme = ColorScheme.fromSeed(
+    seedColor: kRalphOrange,
+    brightness: base.brightness,
+  ).copyWith(
+    // Force the outline role explicitly so the composer's OutlineInputBorder
+    // and any BorderSide-less outlines render orange, not a muted seed tone.
+    outline: kRalphOrange,
+  );
+  return base.copyWith(colorScheme: scheme);
+}
+```
+
+Implementation note: verify on-device that the seed actually pushes
+`colorScheme.outline` orange enough; if Material's tonal palette mutes it, set
+`outline` (and optionally `outlineVariant`) explicitly as above so the
+text-field outline at `chat_screen.dart:1945` and the toggle borders read
+clearly orange. Accent **text** that today uses `scheme.primary` will also
+turn orange — that satisfies "orange text" for free.
+
+**B-T3 — Wrap the chat subtree in the override when mode == ralph.**
+In `ChatScreen.build` (`chat_screen.dart:~492`), watch the mode and wrap the
+`Scaffold` (or its body + appBar) so the whole page re-themes in Ralph mode:
+
+```dart
+final isRalph =
+    ref.watch(composerModeControllerProvider(conversationId)) ==
+        ComposerMode.ralph;
+final scaffold = Scaffold(/* existing tree unchanged */);
+return isRalph
+    ? Theme(data: ralphChatTheme(Theme.of(context)), child: scaffold)
+    : scaffold;
+```
+
+Because the provider is watched, toggling Agent⇄Ralph re-themes instantly
+(B-G4). Keep the existing `ComposerModeToggle` inside the themed subtree so it
+also turns orange in Ralph mode (a clear "you are in Ralph mode" signal).
+
+**B-T4 — Ralph-specific empty-state placeholder.**
+`_ChatEmpty` (`chat_screen.dart:2444`) is currently `const` and mode-blind.
+Make it mode-aware (pass a `bool isRalph` or the `ComposerMode` into it from
+the `:581` call site, where the conversationId/mode is already in scope):
+
+- **Agent mode (unchanged):** icon `Icons.chat_bubble_outline`, title
+  `'No messages yet'`, body
+  `'Waiting for the agent. New events will appear here automatically.'`.
+- **Ralph mode (new):** a placeholder that reads as Ralph. Suggested copy
+  (final wording at implementation):
+  - icon: `Icons.autorenew` (matches the toggle's Ralph icon) tinted
+    `kRalphOrange`.
+  - title: `'Ralph mode'`.
+  - body: `'Describe a goal and Ralph will plan it into a PRD and build it '
+    'autonomously. Your prompts and Ralph's progress will appear here.'`
+- The placeholder inherits the orange theme from B-T3, so its icon/accents are
+  orange automatically; only the **strings + icon glyph** need to branch.
+
+**B-T5 — Populated-chat invariant.**
+Do NOT add any new Ralph-only widgets to the populated message list. On a chat
+with ≥1 event, Ralph differentiation = (a) the orange theme from B-T3, plus
+(b) the already-existing `RalphComposerStatusStrip` (`:1830`) and
+`_RalphDraftingBubble` (`:1305`). This satisfies B-G3 explicitly: "once there
+is text in it, the only differentiation should be the orange colour."
+
+### 12.5 Tests (Deliverable B)
+
+Existing tests that MUST stay green (they pin the mode plumbing — do not
+break them):
+`test/features/conversations/composer_mode_test.dart`,
+`composer_mode_toggle_test.dart`, `composer_send_mode_test.dart`,
+`ralph_send_mode_strip_test.dart`.
+
+New widget tests (add under `test/features/conversations/`):
+
+- **B-Test-1 (theme switch):** pump `ChatScreen` for a conversation; set mode
+  = ralph via the controller; assert the effective
+  `Theme.of(context).colorScheme.outline` (and `primary`) equals
+  `kRalphOrange` (or is materially orange), and that in agent mode it equals
+  the default deep-purple-seeded outline. Assert toggling re-themes without
+  throwing.
+- **B-Test-2 (empty state):** with an empty backlog + mode == ralph, assert
+  the Ralph placeholder strings/icon render (`'Ralph mode'` title, autorenew
+  icon); with mode == agent assert the original `'No messages yet'` +
+  `chat_bubble_outline`.
+- **B-Test-3 (populated invariant):** with ≥1 message + mode == ralph, assert
+  NO new Ralph-only structural widget appears beyond the existing
+  `RalphComposerStatusStrip` / `_RalphDraftingBubble`, and that the text-field
+  outline is orange. (Guards B-G3.)
+- **B-Test-4 (no agent-mode regression):** snapshot/assert that in agent mode
+  the composer `OutlineInputBorder`, toggle, and empty-state are visually
+  identical to pre-change (colour derives from the unchanged default theme).
+
+`flutter analyze` clean; `flutter test test/features/conversations/` green.
+
+### 12.6 Acceptance criteria (Deliverable B)
+
+- [ ] **B-AC1:** In Ralph mode, the chat page outlines (incl. the composer
+  text-field outline at `chat_screen.dart:1945`), the mode toggle, and accent
+  text render orange (`kRalphOrange`). Agent mode visually unchanged.
+- [ ] **B-AC2:** A single Ralph brand colour token (`kRalphOrange`) is the
+  sole source of truth; no ad-hoc orange shades added to the chat page.
+- [ ] **B-AC3:** The orange theme is scoped to the chat subtree of a
+  Ralph-mode conversation only — no other screen changes colour.
+- [ ] **B-AC4:** Empty chat shows the Ralph placeholder (distinct icon +
+  title + body) in Ralph mode, and the original agent placeholder otherwise.
+- [ ] **B-AC5:** On a populated chat, the only Ralph differentiation is the
+  orange colour + the pre-existing Ralph strip/drafting bubble (no new chrome).
+- [ ] **B-AC6:** Toggling Agent⇄Ralph live re-themes instantly with no flicker
+  or navigation churn; all existing composer-mode tests stay green.
+- [ ] **B-AC7:** `flutter analyze` clean + new B-Test-1..4 green.
+
+### 12.7 Milestone & rollout (Deliverable B)
+
+- **M-B1 (single milestone):** B-T1..B-T5 + B-Test-1..4. Ships independently
+  of the warm-sandbox milestones (M0–M5). No flag needed — it is a pure visual
+  change gated by the existing per-conversation `ComposerMode` the user
+  already controls via the toggle. If the orange ever needs disabling, the
+  user simply switches the conversation back to Agent mode.
+- **Ordering:** Deliverable B has **no dependency** on Deliverable A and can be
+  the first thing this PRD's loop completes (small, self-contained, high user
+  visibility). Recommend doing B first, then A.
+
+### 12.8 Guardrails for the implementing loop (do not regress recent fixes)
+
+> Added because this PRD was authored before, and now ships after, two P0
+> new-chat fixes (the 2026-06-01 stream-start work). The implementing loop
+> MUST NOT regress them while touching the chat/new-chat surface:
+
+- **Do NOT** alter the new-chat stream parser
+  `features/conversations/new_chat/app_conversation_start_task.dart`. It was
+  just fixed (2026-06-01) to read the conversation id from
+  **`app_conversation_id`** (NOT the task `id`). Re-introducing `id` as a
+  conversation-id fallback re-breaks every new chat ("Server closed the stream
+  before the sandbox was ready"). Its regression tests in
+  `test/new_chat_screen_test.dart` must stay green.
+- **Do NOT** remove/repurpose the SSE heartbeat + `GeneratorExit`
+  close-logging in the server overlay
+  `live_status_app_conversation_service.py` (deployed as image
+  `e3d9abf-patches-v38`). Deliverable B is client-only and should not touch
+  server overlays at all.
+- The ground-truth line numbers in §12.2 were captured 2026-06-01; if they
+  have drifted, **re-locate by symbol** (`_ChatEmpty`, `OutlineInputBorder`,
+  `composerModeControllerProvider`, `ComposerModeToggle`) rather than trusting
+  the line numbers blindly.
