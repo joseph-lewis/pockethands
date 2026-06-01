@@ -36,6 +36,7 @@ from openhands.app_server.ralph_runner_profile import (
     get_profile_from_settings,
     normalize_profile_value,
     project_get_settings_response,
+    project_ralph_profiles_get_response,
     read_user_default_profile,
     read_user_oracle_profile,
     set_profile_in_settings,
@@ -362,3 +363,101 @@ def test_oracle_two_user_isolation(tmp_path):
     write_user_oracle_profile(BOB, "sonnet", users_root=root)
     assert read_user_oracle_profile(ALICE, users_root=root) == "opus-high"
     assert read_user_oracle_profile(BOB, users_root=root) == "sonnet"
+
+
+# ─── 9. T2 — PUT agent_settings_diff → GET top-level round-trip ───────────────
+#
+# The exit criterion from tracker T2: a PUT
+# ``{agent_settings_diff:{default_ralph_oracle_profile:"opus"}}`` round-trips
+# through GET as a TOP-LEVEL ``default_ralph_oracle_profile:"opus"``, and a blank
+# value reads back null. The PUT body is ``settings_diff_for_profile`` (the
+# deep-merge payload), the store-side merge is ``set_profile_in_settings``
+# (never clobbering siblings), and the GET top-level projection is
+# ``project_ralph_profiles_get_response`` (both Ralph fields in one slice).
+
+
+def _apply_put_diff(stored: dict, diff: dict) -> dict:
+    """Mimic the server-side ``agent_settings_diff`` deep-merge: each key in the
+    diff is set into ``agent_settings`` preserving siblings — exactly what
+    ``set_profile_in_settings`` does per Ralph field."""
+    for field, value in diff.items():
+        set_profile_in_settings(stored, value, field)
+    return stored
+
+
+def test_t2_oracle_put_diff_round_trips_to_top_level_get():
+    # Start from a realistic stored settings blob with unrelated siblings.
+    stored = {
+        "agent_settings": {
+            "model": "claude-opus-4-7",
+            "mcp_config": {"servers": [{"name": "sentinel"}]},
+        }
+    }
+
+    # PUT {agent_settings_diff: {default_ralph_oracle_profile: "opus"}}.
+    put_body = settings_diff_for_profile("opus", ORACLE_FIELD)
+    assert put_body == {ORACLE_FIELD: "opus"}
+    _apply_put_diff(stored, put_body)
+
+    # GET projects the oracle field to the TOP LEVEL of the response.
+    response = project_ralph_profiles_get_response(stored)
+    assert response[ORACLE_FIELD] == "opus"
+    # The worker field is independently surfaced (None, unset here).
+    assert response[FIELD] is None
+    # Siblings in agent_settings were never clobbered by the PUT.
+    assert stored["agent_settings"]["model"] == "claude-opus-4-7"
+    assert stored["agent_settings"]["mcp_config"]["servers"][0]["name"] == "sentinel"
+
+
+def test_t2_oracle_blank_put_reads_back_null_top_level():
+    stored = {"agent_settings": {ORACLE_FIELD: "opus"}}
+    # PUT a blank value → normalized to null in the diff and on disk.
+    _apply_put_diff(stored, settings_diff_for_profile("   ", ORACLE_FIELD))
+    assert stored["agent_settings"][ORACLE_FIELD] is None
+    # GET surfaces it as a top-level null.
+    assert project_ralph_profiles_get_response(stored)[ORACLE_FIELD] is None
+
+
+def test_t2_combined_projection_surfaces_both_fields_independently():
+    # Worker + oracle set to distinct values both round-trip to top level.
+    stored: dict = {"agent_settings": {"model": "m"}}
+    _apply_put_diff(stored, settings_diff_for_profile("cheap-worker", FIELD))
+    _apply_put_diff(stored, settings_diff_for_profile("strong-oracle", ORACLE_FIELD))
+
+    response = project_ralph_profiles_get_response(stored)
+    assert response == {
+        FIELD: "cheap-worker",
+        ORACLE_FIELD: "strong-oracle",
+    }
+
+
+def test_t2_combined_projection_tolerates_empty_settings():
+    # No settings at all → both surface as top-level null (never raises).
+    assert project_ralph_profiles_get_response({}) == {FIELD: None, ORACLE_FIELD: None}
+    assert project_ralph_profiles_get_response(None) == {FIELD: None, ORACLE_FIELD: None}
+
+
+def test_t2_schema_surfaces_oracle_field_top_level():
+    """The overlay response schema (``server.settings.schema.UserSettings``)
+    declares the oracle field at the TOP LEVEL exactly like the worker field,
+    defaulting to None and round-tripping with siblings untouched."""
+    pytest.importorskip("pydantic")
+    from openhands.server.settings.schema import UserSettings
+
+    # Default → None, beside the worker field.
+    s = UserSettings()
+    assert s.default_ralph_oracle_profile is None
+    assert s.default_ralph_runner_profile is None
+
+    # A populated round-trip surfaces the field and never drops upstream siblings.
+    raw = {
+        "model": "claude-opus-4-7",
+        "default_ralph_runner_profile": "cheap-worker",
+        "default_ralph_oracle_profile": "strong-oracle",
+    }
+    again = UserSettings.model_validate(UserSettings.model_validate(raw).model_dump())
+    assert again.default_ralph_oracle_profile == "strong-oracle"
+    assert again.default_ralph_runner_profile == "cheap-worker"
+    dumped = again.model_dump()
+    assert dumped["default_ralph_oracle_profile"] == "strong-oracle"
+    assert dumped["model"] == "claude-opus-4-7"  # extra="allow" sibling survives

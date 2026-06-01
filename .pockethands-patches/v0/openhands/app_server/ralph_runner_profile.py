@@ -197,6 +197,20 @@ def project_get_settings_response(settings: Any, field: str = FIELD) -> dict:
     return {field: get_profile_from_settings(settings, field)}
 
 
+def project_ralph_profiles_get_response(settings: Any) -> dict:
+    """Surface BOTH Ralph profile fields (worker + oracle) to the TOP LEVEL of
+    the ``GET /settings`` response in one slice — the projection the settings-
+    response overlay splices in so the Flutter client reads each at
+    ``raw['default_ralph_runner_profile']`` / ``raw['default_ralph_oracle_profile']``
+    (ORACLE_WORKER PRD §4.1 / tracker T2). Oracle ``None`` means "same as worker"
+    (§4.2); the client/runner applies that fallback — the wire stays honest
+    (``null`` = unset), never pre-resolving the oracle to the worker value here."""
+    return {
+        **project_get_settings_response(settings, FIELD),
+        **project_get_settings_response(settings, ORACLE_FIELD),
+    }
+
+
 # ── File-backed per-user accessors (the server-side read path + PUT) ─────────
 
 

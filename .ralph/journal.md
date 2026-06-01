@@ -26,3 +26,13 @@
 - Files changed: .pockethands-patches/v0/openhands/app_server/ralph_runner_profile.py, .pockethands-patches/v0/tests/settings/test_default_ralph_runner_profile_setting.py
 - Commit: (this iter)
 - Notes: Added ORACLE_FIELD + generalized accessors (field arg, default=FIELD) + read/write_user_oracle_profile wrappers; single path-guard/atomic-write site, no dup. Worker behaviour byte-for-byte unchanged. Left runner-managed .ralph/loop.lock & queue.json untouched (not partial work).
+
+### iter-002 @ 2026-06-01 21:00
+- Task picked: T2 — Surface the field on GET/PUT settings (pure logic + unit tests).
+- Result: success
+- Tests: pass (pytest 43 passed, 1 skipped — pydantic schema test skips on bare host, runs in container; configured no-op test gate exit 0)
+- Lint: pass (configured no-op lint gate exit 0)
+- Sentinel: pass (runId wneddru2lre9d5eai2drq4ti, verdict pass_with_warnings, 0 Critical, 1 medium Warning — see Notes)
+- Files changed: .pockethands-patches/v0/openhands/server/settings/schema.py, .pockethands-patches/v0/openhands/app_server/ralph_runner_profile.py, .pockethands-patches/v0/tests/settings/test_default_ralph_runner_profile_setting.py
+- Commit: (this iter)
+- Notes: Added default_ralph_oracle_profile to UserSettings overlay (top-level GET surface, beside worker field) + project_ralph_profiles_get_response() composing both Ralph fields' top-level projection (oracle null left null on wire, §4.2 fallback stays client/runner side). Extended test with §9 T2: PUT diff→GET top-level round-trip, blank→null, siblings preserved, worker independent, +pydantic-guarded schema surfacing test. Sentinel Warning ("projection not wired into a live GET call-site") is accurate but mirrors the EXISTING worker-field pattern exactly (its project_get_settings_response is likewise an un-wired building block; T2 said "exactly like the worker field" + done-when is a unit-level round-trip). No Critical → gate passes. No edits to worker read/write path. Backend confined to .pockethands-patches/v0.

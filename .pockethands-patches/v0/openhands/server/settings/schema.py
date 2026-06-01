@@ -66,6 +66,16 @@ class UserSettings(BaseModel):
     # dict-native ``app_server.ralph_runner_profile`` accessor.
     default_ralph_runner_profile: Optional[str] = None
 
+    # NEW (POCKETHANDS_RALPH_ORACLE_WORKER PRD §4.1, T2) — the user's chosen
+    # ORACLE LlmProfile name, surfaced to the TOP LEVEL of the GET ``/settings``
+    # response exactly like the sibling worker field above. ``None`` (or blank)
+    # means "fall back to the worker profile" (§4.2 — today's behaviour). Like
+    # the worker field, the live read/write path is the dict-native
+    # ``app_server.ralph_runner_profile`` accessor (``ORACLE_FIELD``); this
+    # declaration just makes the field an explicit part of the response schema
+    # rather than relying on ``extra="allow"``.
+    default_ralph_oracle_profile: Optional[str] = None
+
     # NEW (this PRD) — the user's chosen Sentinel-review LlmProfile name.
     default_sentinel_review_profile: Optional[str] = None
     # NEW (this PRD) — last sync result for the chip.
