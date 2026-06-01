@@ -56,3 +56,13 @@
 - Files changed: global_mcps_screen.dart
 - Commit: see below
 - Notes: Expanded the Global MCPs catalog 'sentinel' description from "AI code review on every change" to "Independent AI code reviewer — a second opinion on every change", echoing the SentinelStrings "About Sentinel" dialog (independent + second opinion). The screen has NO per-row info-dialog pattern (rows carry a status dot + Install/Uninstall CTA only), so the info-button part is [DEFERRED — no per-row info pattern] per AC-4 — the expanded description is the deliverable. grep confirmed no test/code referenced the old string. Sentinel's lone note (comment too long/stale-risk) addressed by trimming the rationale comment to 3 lines while keeping the [DEFERRED] marker. Additive, no behaviour change.
+
+### iter-005 @ 2026-06-01 15:23
+- Task picked: AC-5 — No behaviour/regression. flutter analyze clean; behaviour unchanged; info button doesn't hijack tile tap; widget test (info button by ValueKey + dialog shows "About Sentinel").
+- Result: success
+- Tests: pass (flutter test --timeout=30s, 3 new + 4 sibling regression = 7/7 passed)
+- Lint: pass (flutter analyze llm_profiles + new test file: "No issues found!")
+- Sentinel: pass (runId fmsgiwisqmpxk32qa1n3bj53, verdict=pass, 1 informational finding, 0 Critical/Warning)
+- Files changed: test/features/settings/llm_profiles/default_sentinel_review_profile_info_test.dart (new)
+- Commit: see below
+- Notes: Test-only diff — production info button/dialog/SentinelStrings already shipped iter-001..004. New widget test asserts AC-1 (info button by ValueKey), AC-2 (tap opens "About Sentinel" dialog + both paragraphs + dismiss closes), AC-5 tap isolation (info tap does NOT open picker — no pick rows, no settings write). Strategy mirrors default_ralph_runner_profile_tile_test.dart (thin fakes subclassing SettingsService/ProfilesService, throwaway Dio, no network). Sentinel informational note: repeated ValueKey literal across cases could be a test-local const — minor maintainability, not addressed to keep scope narrow.
