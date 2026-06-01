@@ -25,7 +25,7 @@
 - [x] **T-8** — Post-deploy verification via host diagnostics (journal + per-user container log) + Knowledge Health card goes fresh; if deploy deferred, record the verification steps to run after the human deploys. (AC-8)
 - [x] **T-9** — Sentinel review of the full diff (lifespan wiring + loop module + tests); triage findings; record verdicts. (quality gate)
 - [x] FOLLOW-UP: harden `_mining_tick` no-raise contract — wrap `_enumerate_user_safe_ids(settings_dir)` in try/except so a settings-dir resolution/enumeration failure returns `[]` (logged) instead of propagating to direct callers (Sentinel run l8qui5xj7dcfv61i2dikvyc8 finding ac8wjhr, medium; production path already safe via `_mining_loop`'s handler). See `per_user_mining_loop.py:_mining_tick`.
-- [ ] **T-10** — Write a `/docs` summary (`MEMPALACE_AUTOMINE_LIFECYCLE_WIRING.md`) capturing intended architecture, the orphaned-trigger root cause, the lifespan fix, and per-user isolation, per the project-docs-generation rule.
+- [x] **T-10** — Write a `/docs` summary (`MEMPALACE_AUTOMINE_LIFECYCLE_WIRING.md`) capturing intended architecture, the orphaned-trigger root cause, the lifespan fix, and per-user isolation, per the project-docs-generation rule.
 <!-- TASKS_END -->
 
 ## When all boxes are checked

@@ -196,3 +196,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/mcp_catalog/per_user_mining_loop.py, .pockethands-patches/v0/tests/mcp_catalog/test_per_user_mining_loop.py
 - Commit: (see below)
 - Notes: Resolves prior Sentinel finding ac8wjhr (run l8qui5xj7dcfv61i2dikvyc8, medium). `_mining_tick` docstring promised "NEVER raises" but the top-of-loop `_enumerate_user_safe_ids(settings_dir)` call sat outside any try/except, so a settings-dir resolution/listing fault propagated to DIRECT callers (the production `_mining_loop` already had an outer handler, so prod was safe). Wrapped enumeration in try/except → logs a warning (now with exc_info + settings_dir per this iter's Sentinel finding) and returns the empty results list. Added regression test test_tick_never_raises_when_enumeration_raises. No happy-path behaviour change; per-user isolation untouched (still one validated user_safe_id per trigger call). Did not stash driver state.
+
+### iter-019 @ 2026-06-01 15:10
+- Task picked: T-10 — Write a /docs summary (MEMPALACE_AUTOMINE_LIFECYCLE_WIRING.md); first unchecked box, runnable (pure docs, no blockers)
+- Result: success
+- Tests: pass (config test cmd is a no-op echo+true → exit 0; docs-only iter, no executable code)
+- Lint: pass (config lint cmd is a no-op echo+true → exit 0; markdown-only)
+- Sentinel: pass (runId is334nqolaat8hramiszqkab → verdict pass_with_warnings, conf 0.79, NO Critical; 1 informational finding — review payload used a prose summary of the doc body, a meta-note about the submission, not a defect in the file)
+- Files changed: docs/MEMPALACE_AUTOMINE_LIFECYCLE_WIRING.md (new), .ralph/tracker.md (T-10 box flip), .ralph/journal.md
+- Commit: (this commit)
+- Notes: New project-doc summarising the landed automine work — problem (store 120h+ stale), root cause (orphaned trigger from iter-061 never imported + Starlette custom-lifespan-disables-on_event bug class), the fix (real _per_user_mining_lifespan in app.py:105-144 gated on OH_MEMPALACE_AUTOMINE_ENABLED default off → per_user_mining_loop.py), AC-4 session-active fallback, AC-6 per-user isolation invariant, AC-5 deferred session-end hook with both rejected candidates, deploy/verify pointers, out-of-scope list, file map. Every claim verified against actual source (per_user_mining_loop.py, app.py, per_user_mining.py docstring, tracker, PRD) before writing — no factual drift. This is the LAST unchecked task; all AC-1..AC-8 + T-1..T-10 now complete. Did not stash driver state.
