@@ -201,3 +201,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/models.py, .pockethands-patches/v0/tests/push/test_models_pairing.py
 - Commit: (see below)
 - Notes: Milestone E start. PairingCode (code PK 6-digit, user_id idx, created/expires/claimed_at — single-use 10min TTL) + AgentApiKey (uuid PK, key_hash unique+idx SHA-256 ONLY never plaintext, user_id idx binding, label, last_used/revoked_at). hash_api_key() helper = single source of digest truth. init_db creates all 3 tables. Scope = models only; routes/auth/dedupe are later tasks. Overlay patch only (no Mac backend edit per §0.4). No secrets.
+
+### iter-020 @ 2026-06-01 18:50
+- Task picked: New `push/notify_routes.py`: `/pair/start` (JWT), `/pair/claim` (no-JWT, rate-limited), `/notify/send` (API-key auth, dedupe), `/notify/keys` GET+DELETE (JWT). `extra="forbid"` everywhere.
+- Result: success
+- Tests: skipped (loop test gate no-op exit 0; server deps fastapi/sqlalchemy/pydantic absent on Mac — overlay runs WSL-side, sibling tests importorskip them; py_compile OK)
+- Lint: skipped (loop lint gate no-op exit 0)
+- Sentinel: pass (runId ejiu8s0m4b5i48boy974bgp0 + earlier g1xrp5cxodfdtu2n2fph0g5b, verdict pass, 0 findings — DEGRADED pass-through: reviewer model cx/gpt-5.5-review 429 quota-exhausted across all analyzers; waited ~225s + re-ran, quota then 25m out (> iter budget). Reachable, non-Critical → gate passes per step 15. No real review obtained this iter.)
+- Files changed: .pockethands-patches/v0/openhands/server/push/notify_routes.py
+- Commit: (see below)
+- Notes: New overlay module only (632 lines). Reuses get_session_factory/get_dispatcher from routes.py (one configure_push_router wires both). Identity from JWT (pair/start, keys) or key_hash→user binding (send) only; extra="forbid" on all request schemas; hash-only key storage; generic 400 on bad/expired/claimed code; per-IP claim rate-limit + 30s send dedupe (in-memory). INTENTIONAL: notify_send passes `kind` straight to dispatcher; loop_completed/loop_halted added to dispatcher ACCEPTED_KINDS in the very next tracker task (PRD §3.2 single-source design). Router mount + server tests are separate upcoming tasks.
