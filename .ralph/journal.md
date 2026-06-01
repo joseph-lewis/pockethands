@@ -74,3 +74,13 @@
 - Files changed: tools/gocode-notify/src/cli.ts, tools/gocode-notify/test/send-cmd.test.ts (new)
 - Commit: (see below)
 - Notes: New cmdSend(args, deps) in cli.ts (exported for tests; routed in runAsync). Parses flags, validates --kind against NOTIFY_KINDS (missing/invalid → exit 2, BEFORE any network — a usage error signalling a misconfigured hook). Maps optional --title/--body/--source/--project/--dedupe-key into SendPayload, omitting unset ones (`if (v) payload.x = v`). Resolves server via existing resolveServerUrl precedence (flag>env>creds>default), calls existing send() (5s timeout, never throws). PRD §4.4 non-blocking contract: a VALID send ALWAYS exits 0 even on failure so a hook never blocks the agent turn. Wired the offline outbox here (its only caller per §4.4): on send failure → enqueue(payload); on success → flush() drains the backlog opportunistically (server known reachable). Decision: outbox wiring belongs in the send command since no other tracker task wires it and §4.4 mandates the send path own offline resilience. Ran tests with </dev/null per iter-005 guardrail; cmdSend never reads stdin so no hang risk. Narrowly scoped — only cli.ts + new test; dist/ gitignored. setup/test/status/mcp/uninstall remain later tasks, untouched.
+
+### iter-007 @ 2026-06-01 17:34
+- Task picked: `gocode-notify test` → canned `finished` push. Test.
+- Result: success
+- Tests: pass (package `npm test` 58/58 on node:test; loop test gate no-op exit 0)
+- Lint: pass (`tsc --noEmit` strict clean; loop lint gate no-op exit 0)
+- Sentinel: pass (runId udgm8gpfvzjgs8cdfyry69p6, verdict pass, 0 findings; analyzers hit transient 429 rate-limit → non-blocking pass-through, no Critical).
+- Files changed: tools/gocode-notify/src/cli.ts, tools/gocode-notify/test/test-cmd.test.ts
+- Commit: (see below)
+- Notes: Added cmdTest() + exported TEST_PAYLOAD {kind:finished,title:"GoCode test"} per §4.1; wired `test` into runAsync. Design call (reversible): `test` is an interactive diagnostic, NOT a fire-and-forget hook, so it exits 1 on failure (so user/agent sees it didn't arrive — §2 Path 2) and does NOT enqueue to the offline outbox. Reuses internal send()+resolveServerUrl. 6 new tests vs mock HTTP server.

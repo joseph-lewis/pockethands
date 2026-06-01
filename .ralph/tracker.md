@@ -13,7 +13,7 @@
 - [x] Implement offline outbox enqueue/flush (capped, drop-oldest). Unit test.
 - [x] `gocode-notify login [--code] [--label] [--server]` → calls `/notify/pair/claim`, writes creds. Interactive prompt when `--code` absent. Mock-server test.
 - [x] `gocode-notify send --kind … [flags]` wired to internal `send()`. Validates `kind` enum. Test.
-- [ ] `gocode-notify test` → canned `finished` push. Test.
+- [x] `gocode-notify test` → canned `finished` push. Test.
 - [ ] `gocode-notify status` → reports creds/server/runtimes/configs. Test.
 - [ ] `--agent-driven` structured JSON output (one line per step) across commands. Test the output shape.
 - [ ] `gocode-notify mcp` stdio MCP server via `@modelcontextprotocol/sdk`, exposing exactly `gocode_notify` + `gocode_notify_status`.

@@ -182,6 +182,49 @@ export async function cmdSend(args: readonly string[], deps: SendCommandDeps = {
   return 0;
 }
 
+/** The canned payload `gocode-notify test` sends (PRD §4.1). */
+export const TEST_PAYLOAD: SendPayload = {
+  kind: "finished",
+  title: "GoCode test",
+  body: "If you can read this on your phone, gocode-notify is working.",
+  source: "manual",
+};
+
+/**
+ * Handle `gocode-notify test [--server URL]`. Sends the canned {@link TEST_PAYLOAD}
+ * push so a user (or an agent installer, per PRD §2 Path 2) can verify the phone
+ * receives it post-install.
+ *
+ * Unlike {@link cmdSend} — which is wired into fire-and-forget hooks and so MUST
+ * always exit 0 — `test` is an interactive diagnostic. It reports the outcome and
+ * exits NON-zero on failure so the human/agent running it sees that the push did
+ * not reach the server. It does not queue to the outbox (a stale "GoCode test"
+ * surfacing later would be confusing); it is a clean one-shot probe.
+ */
+export async function cmdTest(args: readonly string[], deps: SendCommandDeps = {}): Promise<number> {
+  const flags = parseFlags(args);
+  const server = await resolveServerUrl(flagString(flags, "server"), deps);
+  const sendOpts: SendOptions = {
+    home: deps.home,
+    fetchImpl: deps.fetchImpl,
+    timeoutMs: deps.timeoutMs,
+    timestamp: deps.timestamp,
+    server,
+  };
+
+  const result = await send(TEST_PAYLOAD, sendOpts);
+  if (result.ok) {
+    const where =
+      typeof result.sent === "number"
+        ? ` (delivered to ${result.sent} device${result.sent === 1 ? "" : "s"})`
+        : "";
+    console.log(`✓ Test push sent${where}. Check your phone for the GoCode notification.`);
+    return 0;
+  }
+  console.error(`gocode-notify test: test push not delivered (${result.error}).`);
+  return 1;
+}
+
 /** Synchronous dispatcher: help/version/unknown + not-yet-implemented commands. */
 export function run(argv: readonly string[]): number {
   const cmd = argv[0];
@@ -214,6 +257,7 @@ export async function runAsync(argv: readonly string[]): Promise<number> {
   const cmd = argv[0];
   if (cmd === "login") return cmdLogin(argv.slice(1));
   if (cmd === "send") return cmdSend(argv.slice(1));
+  if (cmd === "test") return cmdTest(argv.slice(1));
   return run(argv);
 }
 
