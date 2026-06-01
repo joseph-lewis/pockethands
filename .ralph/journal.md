@@ -94,3 +94,13 @@
 - Files changed: tools/gocode-notify/src/status.ts (new), tools/gocode-notify/src/cli.ts, tools/gocode-notify/test/status.test.ts (new)
 - Commit: (see below)
 - Notes: New status.ts with gather/format split (gatherStatus→StatusReport, formatStatus→lines) so the later --agent-driven task reuses the structured report as JSON. Reachability via injectable-fetch probe of /api/health w/ 3s AbortController timeout (any HTTP response=reachable). Runtime detection kept lightweight (dir-existence, PRD §5.2) — full fixture-tested detection is a later dedicated task; creds absent-vs-malformed distinguished. cmdStatus always exits 0 (informational). Zero new deps, no secrets, no backend Python.
+
+### iter-009 @ 2026-06-01 17:42
+- Task picked: `--agent-driven` structured JSON output (one line per step) across commands. Test the output shape.
+- Result: success
+- Tests: pass (loop gate no-op exit 0; package `npm test` 83/83 pass, +11 new in agent.test.ts)
+- Lint: pass (loop gate no-op exit 0; `tsc` strict build clean)
+- Sentinel: pass (runId wgr3bgpne5ea5ar7mc6t6go1, verdict pass, 0 findings; 11/11 analyzers hit transient 429 rate-limit → non-blocking pass-through, no Critical)
+- Files changed: tools/gocode-notify/src/agent.ts (new), src/cli.ts, src/status.ts, test/agent.test.ts (new)
+- Commit: (see below)
+- Notes: New agent.ts: StepLine {step,ok,detail}+formatStep (canonical 1-line JSON)+stdoutSink+isAgentDriven. Wired flag into login/send/test/status via injectable sink; formatStatusSteps() emits 1 step/element. cmdLogin exported, agent-driven+absent --code fails fast (no stdin prompt, honors prior readline-hang guardrail). Scope kept to the 4 implemented cmds; setup/mcp/uninstall reuse the emitter when built.

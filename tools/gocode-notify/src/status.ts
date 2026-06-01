@@ -23,6 +23,7 @@ import {
   type Credentials,
   type PathOpts,
 } from "./creds.js";
+import type { StepLine } from "./agent.js";
 
 /** Default reachability-probe timeout. Short so `status` never blocks a shell. */
 export const DEFAULT_PROBE_TIMEOUT_MS = 3000;
@@ -222,4 +223,46 @@ export function formatStatus(report: StatusReport): string[] {
   }
 
   return lines;
+}
+
+/**
+ * Render a {@link StatusReport} as `--agent-driven` step lines (PRD §4.4): one
+ * line per report element — `credentials`, `server`, then `runtime:<name>` for
+ * each runtime — so an agent can parse the same report `formatStatus` renders
+ * for humans. `ok` reflects whether that element is in the desired state
+ * (paired / reachable / detected).
+ */
+export function formatStatusSteps(report: StatusReport): StepLine[] {
+  const steps: StepLine[] = [];
+
+  const c = report.credentials;
+  steps.push({
+    step: "credentials",
+    ok: c.present,
+    detail: c.present
+      ? `paired as ${c.user_id} (${c.label})`
+      : c.error
+        ? `unreadable — ${c.error}`
+        : "not paired",
+  });
+
+  steps.push({
+    step: "server",
+    ok: report.server.reachable,
+    detail: `${report.server.url} (${report.server.detail})`,
+  });
+
+  for (const r of report.runtimes) {
+    steps.push({
+      step: `runtime:${r.name}`,
+      ok: r.detected,
+      detail: r.detected
+        ? r.configWritten
+          ? "detected (config written)"
+          : "detected (no config yet)"
+        : "not detected",
+    });
+  }
+
+  return steps;
 }

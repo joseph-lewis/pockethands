@@ -18,7 +18,8 @@ import {
   type SendPayload,
 } from "./send.js";
 import { enqueue, flush } from "./outbox.js";
-import { gatherStatus, formatStatus } from "./status.js";
+import { gatherStatus, formatStatus, formatStatusSteps } from "./status.js";
+import { isAgentDriven, stdoutSink, type StepSink } from "./agent.js";
 
 /** Subcommands the finished CLI will expose (see PRD §4.1). */
 export const COMMANDS = [
@@ -51,8 +52,9 @@ export function printHelp(): void {
       "  mcp        Run as an MCP server over stdio",
       "  uninstall  Remove entries this tool added",
       "",
-      "  -h, --help     Show this help",
-      "  -v, --version  Print the version",
+      "  -h, --help       Show this help",
+      "  -v, --version    Print the version",
+      "  --agent-driven   Emit one JSON line per step (machine-readable)",
     ].join("\n"),
   );
 }
@@ -91,20 +93,65 @@ function flagString(flags: Map<string, string | true>, name: string): string | u
   return typeof v === "string" ? v : undefined;
 }
 
-/** Handle `gocode-notify login [--code N] [--label "..."] [--server URL]`. */
-async function cmdLogin(args: readonly string[]): Promise<number> {
+/** Injectable dependencies for {@link cmdLogin} (lets tests stub fetch/HOME/sink). */
+export interface LoginCommandDeps extends PathOpts {
+  /** Injectable fetch (defaults to the global, via {@link login}). */
+  fetchImpl?: typeof fetch;
+  /** Timeout override in ms (defaults to login's 10s cap). */
+  timeoutMs?: number;
+  /** Injectable interactive code prompt (defaults to a readline prompt). */
+  promptCode?: () => Promise<string>;
+  /** Sink for `--agent-driven` step lines (defaults to {@link stdoutSink}). */
+  sink?: StepSink;
+}
+
+/** Handle `gocode-notify login [--code N] [--label "..."] [--server URL] [--agent-driven]`. */
+export async function cmdLogin(args: readonly string[], deps: LoginCommandDeps = {}): Promise<number> {
   const flags = parseFlags(args);
+  const agent = isAgentDriven(flags);
+  const sink = deps.sink ?? stdoutSink;
+
+  // In agent-driven mode there is no human at the terminal: an absent --code is
+  // an error, not a cue to prompt. Inject a prompt that fails fast so login()
+  // returns a clean ok:false step instead of blocking on stdin (PRD §2.4).
+  const promptCode =
+    deps.promptCode ??
+    (agent
+      ? async (): Promise<string> => {
+          throw new Error("--agent-driven requires --code (no interactive prompt)");
+        }
+      : undefined);
+
   const result = await login({
     code: flagString(flags, "code"),
     label: flagString(flags, "label"),
     server: flagString(flags, "server"),
+    home: deps.home,
+    fetchImpl: deps.fetchImpl,
+    timeoutMs: deps.timeoutMs,
+    promptCode,
   });
+
   if (result.ok && result.credentials) {
-    console.log(`✓ Paired as ${result.credentials.user_id} (${result.credentials.label}).`);
-    console.log("  Credentials saved to ~/.gocode/credentials");
+    if (agent) {
+      sink({
+        step: "login",
+        ok: true,
+        detail: `paired as ${result.credentials.user_id} (${result.credentials.label})`,
+      });
+    } else {
+      console.log(`✓ Paired as ${result.credentials.user_id} (${result.credentials.label}).`);
+      console.log("  Credentials saved to ~/.gocode/credentials");
+    }
     return 0;
   }
-  console.error(`gocode-notify login: ${result.error ?? "pairing failed"}`);
+
+  const error = result.error ?? "pairing failed";
+  if (agent) {
+    sink({ step: "login", ok: false, detail: error });
+  } else {
+    console.error(`gocode-notify login: ${error}`);
+  }
   return 1;
 }
 
@@ -116,6 +163,8 @@ export interface SendCommandDeps extends PathOpts {
   timeoutMs?: number;
   /** Timestamp source for log/outbox lines (defaults to ISO now). */
   timestamp?: () => string;
+  /** Sink for `--agent-driven` step lines (defaults to {@link stdoutSink}). */
+  sink?: StepSink;
 }
 
 /**
@@ -131,16 +180,20 @@ export interface SendCommandDeps extends PathOpts {
  */
 export async function cmdSend(args: readonly string[], deps: SendCommandDeps = {}): Promise<number> {
   const flags = parseFlags(args);
+  const agent = isAgentDriven(flags);
+  const sink = deps.sink ?? stdoutSink;
 
   const kind = flagString(flags, "kind");
   if (kind === undefined) {
-    console.error(`gocode-notify send: --kind is required (one of: ${NOTIFY_KINDS.join(", ")})`);
+    const detail = `--kind is required (one of: ${NOTIFY_KINDS.join(", ")})`;
+    if (agent) sink({ step: "validate", ok: false, detail });
+    else console.error(`gocode-notify send: ${detail}`);
     return 2;
   }
   if (!isNotifyKind(kind)) {
-    console.error(
-      `gocode-notify send: invalid --kind "${kind}" (expected one of: ${NOTIFY_KINDS.join(", ")})`,
-    );
+    const detail = `invalid --kind "${kind}" (expected one of: ${NOTIFY_KINDS.join(", ")})`;
+    if (agent) sink({ step: "validate", ok: false, detail });
+    else console.error(`gocode-notify send: ${detail}`);
     return 2;
   }
 
@@ -173,11 +226,14 @@ export async function cmdSend(args: readonly string[], deps: SendCommandDeps = {
       typeof result.sent === "number"
         ? ` (delivered to ${result.sent} device${result.sent === 1 ? "" : "s"})`
         : "";
-    console.log(`✓ Sent ${payload.kind}${where}.`);
+    if (agent) sink({ step: "send", ok: true, detail: `sent ${payload.kind}${where}` });
+    else console.log(`✓ Sent ${payload.kind}${where}.`);
   } else {
     // Offline / failed → queue for the next send. Still exit 0 (non-blocking).
     await enqueue(payload, deps);
-    console.error(`gocode-notify send: ${payload.kind} not delivered (${result.error}); queued for retry.`);
+    const detail = `${payload.kind} not delivered (${result.error}); queued for retry`;
+    if (agent) sink({ step: "send", ok: false, detail });
+    else console.error(`gocode-notify send: ${detail}.`);
   }
   // PRD §4.4: a failed notification must NEVER block a hook — always exit 0.
   return 0;
@@ -204,6 +260,8 @@ export const TEST_PAYLOAD: SendPayload = {
  */
 export async function cmdTest(args: readonly string[], deps: SendCommandDeps = {}): Promise<number> {
   const flags = parseFlags(args);
+  const agent = isAgentDriven(flags);
+  const sink = deps.sink ?? stdoutSink;
   const server = await resolveServerUrl(flagString(flags, "server"), deps);
   const sendOpts: SendOptions = {
     home: deps.home,
@@ -219,10 +277,13 @@ export async function cmdTest(args: readonly string[], deps: SendCommandDeps = {
       typeof result.sent === "number"
         ? ` (delivered to ${result.sent} device${result.sent === 1 ? "" : "s"})`
         : "";
-    console.log(`✓ Test push sent${where}. Check your phone for the GoCode notification.`);
+    if (agent) sink({ step: "test", ok: true, detail: `test push sent${where}` });
+    else console.log(`✓ Test push sent${where}. Check your phone for the GoCode notification.`);
     return 0;
   }
-  console.error(`gocode-notify test: test push not delivered (${result.error}).`);
+  const detail = `test push not delivered (${result.error})`;
+  if (agent) sink({ step: "test", ok: false, detail });
+  else console.error(`gocode-notify test: ${detail}.`);
   return 1;
 }
 
@@ -233,13 +294,19 @@ export async function cmdTest(args: readonly string[], deps: SendCommandDeps = {
  */
 export async function cmdStatus(args: readonly string[], deps: SendCommandDeps = {}): Promise<number> {
   const flags = parseFlags(args);
+  const agent = isAgentDriven(flags);
+  const sink = deps.sink ?? stdoutSink;
   const report = await gatherStatus({
     home: deps.home,
     serverFlag: flagString(flags, "server"),
     fetchImpl: deps.fetchImpl,
     timeoutMs: deps.timeoutMs,
   });
-  for (const line of formatStatus(report)) console.log(line);
+  if (agent) {
+    for (const step of formatStatusSteps(report)) sink(step);
+  } else {
+    for (const line of formatStatus(report)) console.log(line);
+  }
   return 0;
 }
 
