@@ -16,7 +16,7 @@
 - [x] **AC-7 — Tests green.** All existing `test_per_user_mining.py` tests still pass; new tests for the loop/lifespan pass (enumeration, gate honoured, no-raise on docker-down, isolation regression). `flutter analyze` unaffected.
 - [x] **AC-8 — Deploy documented (+ executed if preconditions met).** §5's rebuild+deploy steps are documented verbatim and the `OH_MEMPALACE_AUTOMINE_*` env keys are added to `apply_knowledge_health_env.sh`. The actual WSL deploy is run only under the §5 unattended preconditions; otherwise left as `[DEFERRED — needs human deploy]`.
 - [x] **T-1** — Create `per_user_mining_loop.py` overlay module: enumeration + per-user age + session-active + `_mining_tick` + `_mining_loop` (§3.2/§3.3). Imports the existing trigger; no isolation-guard edits. (AC-1, AC-3, AC-4, AC-6)
-- [ ] **T-2** — Wire `_per_user_mining_lifespan` into `app.py`, gated on `OH_MEMPALACE_AUTOMINE_ENABLED` (default off). (AC-1, AC-2)
+- [x] **T-2** — Wire `_per_user_mining_lifespan` into `app.py`, gated on `OH_MEMPALACE_AUTOMINE_ENABLED` (default off). (AC-1, AC-2)
 - [ ] **T-3** — Best-effort session-end hook via `mine_on_session_end` IF reachable from the overlay; else documented `[DEFERRED — upstream hook]`. (AC-5)
 - [ ] **T-4** — Add `test_per_user_mining_loop.py` (enumeration, gate truth table, isolation regression, no-raise, cancellation). (AC-6, AC-7)
 - [ ] **T-5** — Confirm existing `test_per_user_mining.py` stays green + `flutter analyze` clean. (AC-7)

@@ -106,3 +106,13 @@
 - Files changed: .ralph/tracker.md (T-1 box flip), .ralph/journal.md
 - Commit: (this commit)
 - Notes: T-1's deliverable already landed under AC-1 (iter-001, file per_user_mining_loop.py created there). This iter verified the shipped module at .pockethands-patches/v0/openhands/server/mcp_catalog/per_user_mining_loop.py satisfies every T-1 criterion: defines _enumerate_user_safe_ids / _user_palace_age_hours / _user_session_active / _mining_tick / _mining_loop; IMPORTS the existing trigger (mine_user_now + should_mine_on_idle from per_user_mining) rather than reimplementing it; makes NO edits to isolation-guard functions. All 15 shipped test_per_user_mining_loop.py tests green via the harness. The §6 T-tasks mirror the §2 AC-tasks (already checked iters 1-8); T-1 is the verify-and-check-box milestone over already-committed code. No production code changed this iter. Did not stash driver state.
+
+### iter-010 @ 2026-06-01 14:16
+- Task picked: T-2 — Wire `_per_user_mining_lifespan` into `app.py`, gated on `OH_MEMPALACE_AUTOMINE_ENABLED` (default off). (AC-1, AC-2)
+- Result: success
+- Tests: pass (config test cmd is a no-op; py_compile clean on app.py + per_user_mining_loop.py; all transitive import symbols confirmed present — _mining_loop, DEFAULT_MINE_INTERVAL_SECONDS, _validated_safe_id, _load_settings_dir, resolve_settings_dir, _DEFAULT_STALE_AFTER_HOURS, MineResult, mine_user_now, should_mine_on_idle)
+- Lint: pass (config lint cmd is a no-op)
+- Sentinel: pass (runId vavrsb7a0zzqiv9y26zspanr — verdict pass, 0 findings, 0 Critical; analyzers hit a TRANSIENT 429 quota cap so the review was degraded/pass-through, NON-BLOCKING per Sentinel. Substantive wiring was already fully reviewed in iter-001 runId vzw0gw28105f102yy4ikjyau = pass_with_warnings/no-Critical/findings-addressed)
+- Files changed: .ralph/tracker.md (T-2 box flip only)
+- Commit: (see below)
+- Notes: The T-2 deliverable — _per_user_mining_lifespan mounted as a REAL FastAPI lifespan gated on OH_MEMPALACE_AUTOMINE_ENABLED default '0' — was ALREADY landed in iter-001 commit a0672a2 (it also satisfied AC-1/AC-2, which are checked). T-2 is the granular tracker line for that same work. This iter verified the wiring is correct + complete (gating default-off mirrors OH_PER_USER_RECONCILER_ENABLED; appends to `lifespans`; reconciler-mirrored cancellation via task.cancel()+suppress(CancelledError)+await; import resolves and call site matches _mining_loop's keyword-only interval_seconds signature; no isolation-guard edits) and checked the box. No code change this iter beyond the tracker flip.
