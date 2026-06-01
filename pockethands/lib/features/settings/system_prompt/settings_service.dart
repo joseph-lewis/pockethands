@@ -106,6 +106,7 @@ class UserSettings {
   const UserSettings({
     this.globalSystemPrompt,
     this.defaultRalphRunnerProfile,
+    this.defaultRalphOracleProfile,
     this.defaultSentinelReviewProfile,
     this.memoryEnabled = true,
     this.oracleAutoanswerConfidenceThreshold = 0.85,
@@ -123,6 +124,16 @@ class UserSettings {
   /// in the app as the "Default Ralph Wiggums Loop Model" tile (§7.6).
   /// Old settings documents without the field load as null.
   final String? defaultRalphRunnerProfile;
+
+  /// RALPH_ORACLE_WORKER_SPLIT PRD §4.1/§5.2 — name of the user's `LlmProfile`
+  /// that the Ralph **oracle** (the overseer answering escalated questions /
+  /// deciding when a task is too big) uses. Null means "Same as worker": the
+  /// server resolution rule (§4.2) falls back to `default_ralph_runner_profile`
+  /// and then to the user's active profile. Parsed with the SAME forgiving
+  /// normalization as the worker field (non-empty trimmed string wins; else
+  /// null). Surfaced in the app as the "Ralph oracle model (overseer)" tile
+  /// (§5.1). Old settings documents without the field load as null.
+  final String? defaultRalphOracleProfile;
 
   /// SENTINEL_MULTI_TENANT PRD §5.1/§7.1 — name of the user's `LlmProfile`
   /// that Sentinel uses when reviewing their code. Null means "use the
@@ -175,11 +186,16 @@ class UserSettings {
     if (raw is! Map) return const UserSettings();
     final prompt = raw['global_system_prompt'];
     final ralph = raw['default_ralph_runner_profile'];
+    final ralphOracle = raw['default_ralph_oracle_profile'];
     final sentinel = raw['default_sentinel_review_profile'];
     return UserSettings(
       globalSystemPrompt: prompt is String ? prompt : null,
       defaultRalphRunnerProfile:
           ralph is String && ralph.trim().isNotEmpty ? ralph.trim() : null,
+      defaultRalphOracleProfile:
+          ralphOracle is String && ralphOracle.trim().isNotEmpty
+              ? ralphOracle.trim()
+              : null,
       defaultSentinelReviewProfile: sentinel is String &&
               sentinel.trim().isNotEmpty
           ? sentinel.trim()

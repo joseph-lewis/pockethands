@@ -155,6 +155,87 @@ void main() {
     });
   });
 
+  // RALPH_ORACLE_WORKER_SPLIT PRD §4.1/§5.2 — the oracle profile field is
+  // parsed with the SAME forgiving normalization as the worker field, and is
+  // independent of it (selecting an oracle profile must not disturb the worker
+  // field, mirroring the server-side accessor isolation in T1).
+  group('SettingsService.getSettings — default_ralph_oracle_profile', () {
+    test('parses a non-empty oracle profile name into the typed field',
+        () async {
+      final adapter = _CapturingAdapter(
+        (opts) async => _json(<String, Object?>{
+          'default_ralph_runner_profile': 'haiku',
+          'default_ralph_oracle_profile': 'opus',
+        }),
+      );
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.getSettings(baseUrl: _baseUrl);
+
+      expect(r, isA<GetSettingsOk>());
+      final ok = r as GetSettingsOk;
+      expect(ok.settings.defaultRalphOracleProfile, 'opus');
+      // Oracle is independent of the worker field (§4.1): both surface.
+      expect(ok.settings.defaultRalphRunnerProfile, 'haiku');
+    });
+
+    test('missing field reads as null ("same as worker")', () async {
+      final adapter = _CapturingAdapter(
+        (opts) async =>
+            _json(<String, Object?>{'default_ralph_runner_profile': 'haiku'}),
+      );
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.getSettings(baseUrl: _baseUrl);
+      final ok = r as GetSettingsOk;
+      // No oracle key present → null = "Same as worker" (§4.2 fallback).
+      expect(ok.settings.defaultRalphOracleProfile, isNull);
+      // The worker field still parses untouched.
+      expect(ok.settings.defaultRalphRunnerProfile, 'haiku');
+    });
+
+    test('explicit null reads as null', () async {
+      final adapter = _CapturingAdapter(
+        (opts) async =>
+            _json(<String, Object?>{'default_ralph_oracle_profile': null}),
+      );
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.getSettings(baseUrl: _baseUrl);
+      expect((r as GetSettingsOk).settings.defaultRalphOracleProfile, isNull);
+    });
+
+    test('blank/whitespace value reads as null', () async {
+      final adapter = _CapturingAdapter(
+        (opts) async =>
+            _json(<String, Object?>{'default_ralph_oracle_profile': '   '}),
+      );
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.getSettings(baseUrl: _baseUrl);
+      expect((r as GetSettingsOk).settings.defaultRalphOracleProfile, isNull);
+    });
+
+    test('trims surrounding whitespace from a real value', () async {
+      final adapter = _CapturingAdapter(
+        (opts) async =>
+            _json(<String, Object?>{'default_ralph_oracle_profile': '  opus '}),
+      );
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.getSettings(baseUrl: _baseUrl);
+      expect((r as GetSettingsOk).settings.defaultRalphOracleProfile, 'opus');
+    });
+
+    test('non-Map body falls back to a null oracle profile', () async {
+      final adapter = _CapturingAdapter((opts) async => _json(const <Object>[]));
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.getSettings(baseUrl: _baseUrl);
+      expect((r as GetSettingsOk).settings.defaultRalphOracleProfile, isNull);
+    });
+  });
+
   group('SettingsService.updateField', () {
     test('POSTs the PRD §7.6 agent_settings_diff body with the value',
         () async {
@@ -195,6 +276,43 @@ void main() {
       // The key is present (explicit clear), and its value is null.
       expect(diff.containsKey('default_ralph_runner_profile'), isTrue);
       expect(diff['default_ralph_runner_profile'], isNull);
+    });
+
+    test('writes the oracle profile name verbatim (§5.2)', () async {
+      final adapter =
+          _CapturingAdapter((opts) async => _json(const <String, Object>{}));
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.updateField(
+        'default_ralph_oracle_profile',
+        'opus',
+        baseUrl: _baseUrl,
+      );
+
+      expect(r, isA<SaveSettingsOk>());
+      final data = adapter.allOptions.single.data as Map;
+      expect(data['agent_settings_diff'], <String, Object?>{
+        'default_ralph_oracle_profile': 'opus',
+      });
+    });
+
+    test('writes a null oracle profile ("Same as worker") verbatim', () async {
+      final adapter =
+          _CapturingAdapter((opts) async => _json(const <String, Object>{}));
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.updateField(
+        'default_ralph_oracle_profile',
+        null,
+        baseUrl: _baseUrl,
+      );
+
+      expect(r, isA<SaveSettingsOk>());
+      final diff =
+          (adapter.allOptions.single.data as Map)['agent_settings_diff'] as Map;
+      // "Same as worker" is an explicit null clear, not an omission.
+      expect(diff.containsKey('default_ralph_oracle_profile'), isTrue);
+      expect(diff['default_ralph_oracle_profile'], isNull);
     });
 
     test('maps 401/403 to Unauthorized', () async {
