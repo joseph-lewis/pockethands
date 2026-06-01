@@ -26,3 +26,13 @@
 - Files changed: llm_profiles_screen.dart, sentinel_strings.dart (new)
 - Commit: see below
 - Notes: First unchecked box = AC-1. Created SentinelStrings (centralized copy, mirrors KnowledgeHealthStrings) as the natural home for the dialog copy AC-1's button needs; added info IconButton (ValueKey default_sentinel_review_profile_info) + _showSentinelInfoDialog with tap isolation from the picker. Copy preserves the independent/separate-model/catches-bugs core and says "the GoCode agent". Implementation incidentally satisfies AC-2/AC-3/T-1/T-2 content; only AC-1 box flipped per one-box-per-iter. Widget test (AC-5/T-4) left as its own task.
+
+### iter-002 @ 2026-06-01 15:10
+- Task picked: AC-2 — The explanation dialog is clear to a first-timer.
+- Result: success
+- Tests: skipped (no test cmd configured — stub returns true)
+- Lint: pass (dart analyze on sentinel_strings.dart + llm_profiles_screen.dart: "No issues found!")
+- Sentinel: pass (by-reference — no new diff this iter; AC-2's dialog code was committed + passed Sentinel in iter-001, runId dr2jyz3f4bkdvgopg7xg9znd, verdict=pass, 0 Critical. Full re-review is the dedicated T-6 task.)
+- Files changed: none (verification milestone) — tracker.md + journal.md only
+- Commit: see below
+- Notes: AC-2 is a content/quality acceptance criterion already satisfied by iter-001's commit. Verified the dialog: title = "About Sentinel" (SentinelStrings.infoTitle); p1 = independent reviewer + separate AI model + catches mistakes the agent might miss; p2 = why you pick its model separately + advisory (final say) + GoCode quality feature; copy says "the GoCode agent" and keeps "Sentinel". Matches §3.2 recommended wording with the three core ideas intact. No wording refinement needed. git diff HEAD empty → flipped AC-2 box, no source change.
