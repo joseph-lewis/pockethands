@@ -437,6 +437,30 @@ class LiveStatusAppConversationService(AppConversationServiceBase):
             task.status = AppConversationStartTaskStatus.ERROR
             task.detail = redact_text_secrets(redact_api_key_literals(str(exc)))
             yield task
+        except (GeneratorExit, asyncio.CancelledError) as close_exc:
+            # PocketHands P0 (PRD §4 / T1): the SSE consumer disconnected
+            # (GeneratorExit — client/proxy read-idle timeout or the app was
+            # closed) or the request/task was cancelled (CancelledError — e.g.
+            # server shutdown) at some yield point before the conversation
+            # reached READY. GeneratorExit is a BaseException, so it bypasses the
+            # ``except Exception`` above and was previously invisible — the server
+            # logged "Assigned sandbox …" then nothing. Log the close (with the
+            # conversation/sandbox correlation ids and exception type) so a silent
+            # disconnect is debuggable, then re-raise (it must propagate; we must
+            # NOT yield in this handler).
+            close_reason = (
+                'client_disconnect'
+                if isinstance(close_exc, GeneratorExit)
+                else 'cancelled'
+            )
+            _logger.info(
+                f'stream_start_close '
+                f'conversation_id={task.app_conversation_id or "unknown"} '
+                f'sandbox_id={task.sandbox_id or "none"} '
+                f'final_status={task.status.value} '
+                f'reason={close_reason} exc={type(close_exc).__name__}'
+            )
+            raise
 
     async def _build_app_conversations(
         self, app_conversation_infos: Sequence[AppConversationInfo | None]
@@ -764,13 +788,68 @@ class LiveStatusAppConversationService(AppConversationServiceBase):
         ):
             raise SandboxError(f'Sandbox not startable: {sandbox.id}')
 
-        # Use shared wait_for_sandbox_running utility to poll for ready state
-        await self.sandbox_service.wait_for_sandbox_running(
-            sandbox.id,
-            timeout=self.sandbox_startup_timeout,
-            poll_interval=self.sandbox_startup_poll_frequency,
-            httpx_client=self.httpx_client,
+        # Use shared wait_for_sandbox_running utility to poll for ready state.
+        #
+        # PocketHands P0 — stream-start silent-close (PRD §4 / T1 diagnosis):
+        # a cold sandbox can take up to ``sandbox_startup_timeout`` seconds
+        # (default 120) to become RUNNING. Awaiting the shared util directly
+        # blocks here emitting NO SSE ``data:`` frame for that whole window, so
+        # an intermediate proxy / client read-idle timeout silently closes the
+        # connection and the suspended generator receives an (unlogged)
+        # ``GeneratorExit`` — the exact "Assigned sandbox … then nothing"
+        # failure. To keep the stream alive we run the shared wait as a
+        # background task and re-yield the current task as a heartbeat on every
+        # poll interval. We do NOT reimplement the upstream wait — we only wrap
+        # it so a heartbeat is emitted while it runs.
+        wait_task = asyncio.ensure_future(
+            self.sandbox_service.wait_for_sandbox_running(
+                sandbox.id,
+                timeout=self.sandbox_startup_timeout,
+                poll_interval=self.sandbox_startup_poll_frequency,
+                httpx_client=self.httpx_client,
+            )
         )
+        try:
+            while not wait_task.done():
+                try:
+                    # shield() so the per-poll timeout cancels only this wait,
+                    # never the underlying sandbox-wait task.
+                    await asyncio.wait_for(
+                        asyncio.shield(wait_task),
+                        timeout=self.sandbox_startup_poll_frequency,
+                    )
+                except asyncio.TimeoutError:
+                    # Sandbox still warming up — emit a heartbeat so the
+                    # connection never looks idle for longer than one poll
+                    # interval. Status is unchanged (still WAITING_FOR_SANDBOX).
+                    _logger.debug(
+                        f'stream_start_sandbox_wait_heartbeat '
+                        f'sandbox_id={sandbox.id} '
+                        f'conversation_id={conversation_id_str}'
+                    )
+                    yield task
+            # Surface any error the wait raised (timeout / sandbox failure) so
+            # the outer ``except Exception`` handler reports it as before.
+            wait_task.result()
+        except (GeneratorExit, asyncio.CancelledError) as close_exc:
+            # Client / proxy disconnected (GeneratorExit) or the request/task was
+            # cancelled (CancelledError — e.g. server shutdown) during the sandbox
+            # wait. Cancel the background wait and log the close so this is never
+            # again an invisible "Assigned sandbox … then nothing". Distinguish
+            # the two causes (don't label a server-side cancel a client disconnect)
+            # and record the exception type for precise diagnosis.
+            wait_task.cancel()
+            close_reason = (
+                'client_disconnect_during_sandbox_wait'
+                if isinstance(close_exc, GeneratorExit)
+                else 'cancelled_during_sandbox_wait'
+            )
+            _logger.info(
+                f'stream_start_close conversation_id={conversation_id_str} '
+                f'final_status={task.status.value} '
+                f'reason={close_reason} exc={type(close_exc).__name__}'
+            )
+            raise
 
     def _get_agent_server_url(self, sandbox: SandboxInfo) -> str:
         """Get agent server url for running sandbox."""

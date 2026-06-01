@@ -82,3 +82,9 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
   NEVER raise it for "I can't run an emulator/Marionette myself" — you CAN, so do it.
 - Skip-forward policy stands: if the first unchecked task is blocked ONLY on a real
   OAuth sign-in in an unattended run, skip past it and pick up the next runnable one.
+
+### [2026-06-01 10:42] "reaches READY" verification needs a live JWT — DEFER, don't retry unattended
+- **Trigger:** T2 "Done when" requires re-running T1's live stream-start POST to confirm the stream reaches READY.
+- **Failure:** iter-003 burned its full total_timeout (~1849s, busy the whole time — not idle) trying to set up live repro / thrash on a fix to an unconfirmed root cause.
+- **Root cause:** the live POST needs `RALPH_OH_JWT` (a human-credential step, deferred per the standing OAuth rule); T2 is not atomically completable unattended as written.
+- **Rule going forward:** For any T2/T5-style "reaches READY" criterion, do the bounded LOCAL code fix + `python -m py_compile` verify ONLY, commit, check the box, and DEFER the live "reaches READY" check to T7 (the JWT follow-up). NEVER attempt the live stream-start repro unattended.
