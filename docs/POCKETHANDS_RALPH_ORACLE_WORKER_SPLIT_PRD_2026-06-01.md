@@ -389,3 +389,116 @@ Homer selects raw endpoints in a local file (single-user Mac loop); GoCode/WSL
 Ralph selects per-user `LlmProfile` names resolved inside JWT-isolated Docker
 sandboxes (multi-user server). Keep them conceptually in sync; do not copy
 Homer's raw-endpoint shape into the server.
+
+---
+
+## 12. Session self-healing (appended 2026-06-01)
+
+> **Context:** Homer's overnight run today exposed a class of silent wasted
+> iterations: a worker model kept retrying a build command that was being
+> killed by a timeout floor that was too low (300s default), without ever
+> succeeding. 94 minutes and 27 iterations were wasted. This section ports
+> the four-layer fix Homer received into GoCode's server-side Ralph, adapted
+> to the WSL/openhands-conversation architecture.
+
+### 12.1 Problem
+
+The `openhands-conversation` runner drives each Ralph iter as a user turn in
+a per-user OpenHands conversation. The sandbox agent runs shell commands;
+when a long-running command (e.g. `flutter build`, `gradle assembleDebug`,
+a Docker build) takes longer than the agent's internal tool-call timeout, the
+agent sees "timed out after N s" and — if not taught otherwise — retries the
+SAME command repeatedly, burning the entire iteration budget without
+progressing. The current hang watchdog fires on elapsed time, not on whether
+the log is actually growing — so a slow-but-productive build can be killed
+even while it's making real progress.
+
+### 12.2 The four-layer fix (tasks T12–T17 in tracker)
+
+**Layer 1 — Configurable shell-timeout floor (T12)**
+Expose `loop.default_shell_timeout_sec` in `.ralph/config.json` (default
+600, was effectively whatever the OpenHands agent's tool default is). Inject
+as `RALPH_DEFAULT_SHELL_TIMEOUT_SEC` into the worker environment. The worker
+prompt (via the loop_body.md guardrail section) can reference this value.
+Add the field to `ralph_init.sh`'s config scaffold so new projects inherit
+600s; projects with heavy builds can set 900 by editing one config line.
+
+**Layer 2 — Smart hang-extension / log-growth check (T13)**
+The watchdog in `_loop_inner.sh` currently fires purely on elapsed time.
+New behaviour: compare `$ITER_LOG` file size at two checkpoints separated by
+`HANG_STALL_SEC`. If the log grew → the iter is still productive → extend by
+`HANG_TIMEOUT_SEC / 2` and log "iter extended — still productive". Only kill
+the iter if the log has been truly silent for `HANG_STALL_SEC`. Cap at 2
+extensions so a genuinely hung iter still gets killed eventually.
+
+**Layer 3 — Stall-pattern fingerprints in the oracle prompt (T14)**
+Add a `## Detecting stall patterns` section to the oracle prompt in
+`ralph_answer_question.sh`, with the same five patterns Homer ships:
+1. "timed out after N s" on a build → retry with `timeout_sec: N*2`, the
+   command is NOT broken.
+2. Same command repeated 3+ times with same failure → different approach;
+   "Do NOT run `<cmd>` again without changing approach."
+3. Gradle/flutter + timeout → `timeout_sec: 900` minimum; silence during
+   compile is NORMAL.
+4. "ERROR: command timed out" + build-in-progress phrases → "build was
+   working, retry with timeout_sec: 900."
+5. Worker reading files for many rounds without a concrete action → pick ONE
+   concrete action; be directive.
+
+This section is inserted BEFORE "Decision principles" so it takes priority.
+
+**Layer 4 — Oracle-written guardrail lessons (T15)**
+When the oracle diagnoses a systematic stall (layers 3+4), it may emit a
+sentinel `RALPH_ORACLE_GUARDRAIL_LESSON:` followed by a guardrail block.
+`ralph_answer_question.sh` parses this and appends the lesson to
+`.ralph/guardrails.md` atomically. The lesson is included in the oracle
+answer file (`oracle_lesson_appended: true`) for the human's morning review.
+The key property: the lesson lands in the RUNNING session's memory immediately
+— the very next iter reads it without waiting for a human.
+
+**Bonus: Timeout escalation guardrail template (T16)**
+`ralph_init.sh` now writes a "Timeout escalation rule" guardrail entry to
+every new project's `guardrails.md`: retry once with doubled timeout; if it
+times out again, raise RALPH_QUESTION (never retry a 3rd time blindly); 3
+identical failures always escalate.
+
+### 12.3 The self-correcting feedback loop
+
+```
+Worker tries a build
+   → succeeds (new 600s floor gives it room) → ✓
+   → "timed out" error
+       → log is still growing? → watchdog extends the iter (T13)
+       → log truly silent?     → iter killed, oracle called
+           → oracle sees stall fingerprint (T14) → prescribes doubled timeout
+           → oracle writes lesson to guardrails.md (T15) → NEXT iter reads it
+           → worker retries with correct timeout_sec → succeeds
+           → no 3rd identical failure ever reached (T16 escalation rule)
+```
+
+### 12.4 Scope constraints
+
+- **All shell/bash changes** are in `.cursor/skills/ralph/scripts/` (Mac-side
+  helper scripts). No WSL Python changes except the session-healing
+  integration test fixtures (`tests/scripts/`).
+- The oracle CANNOT write code or make server-side API calls outside of the
+  existing `oracle/record` endpoint — it can ONLY write to `.ralph/` files.
+- The guardrail lesson sentinel is parsed client-side in
+  `ralph_answer_question.sh`. It is NEVER executed — it is only appended as
+  plain Markdown to `guardrails.md`. No eval, no shell injection risk.
+- The maximum 2 extensions per iter (T13) prevents an infinite loop from
+  a log that trickles bytes. After 2 extensions the iter is killed exactly
+  as today.
+
+### 12.5 Homer cross-reference
+
+Homer shipped equivalent features in the same session:
+- `homer_runner.py` `DEFAULT_SHELL_TIMEOUT_SEC` constant + env var
+- `config.json.tmpl` `runner.run_shell_default_timeout_sec`
+- `prompts/oracle.md` `## Detecting stall patterns` section
+- `scripts/homer_answer_question.sh` guardrail-lesson parser
+
+The Ralph versions adapt these to the bash/WSL architecture but are
+conceptually identical. See
+`~/.cursor/skills/homer/docs/ORACLE_LEARNING.md` and the Homer oracle.md
+for the reference implementations.
