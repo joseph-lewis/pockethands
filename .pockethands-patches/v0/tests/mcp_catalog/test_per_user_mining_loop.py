@@ -142,3 +142,167 @@ def test_non_safe_user_id_is_never_coerced_onto_a_container(tmp_path, monkeypatc
     # Only the safe user was mined; the unsafe id never reached the trigger.
     assert rec.calls == [_USER_A]
     assert 'github:42229769' not in rec.calls
+
+
+# ─── AC-7: enumeration ────────────────────────────────────────────────────────
+
+
+def test_enumerate_two_users_returns_both_safe_ids(tmp_path):
+    """A settings dir with two provisioned users enumerates exactly both ids."""
+    settings_dir = _write_two_user_settings_dir(tmp_path)
+
+    ids = loop._enumerate_user_safe_ids(settings_dir=settings_dir)
+
+    assert sorted(ids) == sorted([_USER_A, _USER_B])
+
+
+def test_enumerate_skips_non_conforming_stem(tmp_path):
+    """A non-safe (colon-form) identity is skipped — never enumerated."""
+    settings_dir = tmp_path / 'users'
+    settings_dir.mkdir()
+    (settings_dir / f'{_USER_A}.json').write_text(json.dumps({'user_id': _USER_A}))
+    (settings_dir / 'bad.json').write_text(json.dumps({'user_id': 'github:42229769'}))
+
+    ids = loop._enumerate_user_safe_ids(settings_dir=settings_dir)
+
+    assert ids == [_USER_A]
+    assert 'github:42229769' not in ids
+
+
+def test_enumerate_dedupes_preserving_first_occurrence(tmp_path):
+    """Two settings files resolving to the SAME safe id enumerate it once."""
+    settings_dir = tmp_path / 'users'
+    settings_dir.mkdir()
+    # Both files carry user_id == _USER_A (content wins over the filename stem),
+    # so enumeration must collapse them to a single id — no double-mining a user.
+    (settings_dir / 'a.json').write_text(json.dumps({'user_id': _USER_A}))
+    (settings_dir / 'b.json').write_text(json.dumps({'user_id': _USER_A}))
+
+    ids = loop._enumerate_user_safe_ids(settings_dir=settings_dir)
+
+    assert ids == [_USER_A]
+
+
+def test_enumerate_empty_dir_returns_no_users(tmp_path):
+    """An empty settings dir enumerates nothing (and never raises)."""
+    settings_dir = tmp_path / 'users'
+    settings_dir.mkdir()
+
+    assert loop._enumerate_user_safe_ids(settings_dir=settings_dir) == []
+
+
+# ─── AC-7: idle gate honoured (should_mine_on_idle truth table via the tick) ──
+
+
+def test_gate_stale_and_idle_mines(tmp_path, monkeypatch):
+    settings_dir = _write_two_user_settings_dir(tmp_path)
+    rec = _MineRecorder()
+    monkeypatch.setattr(loop, 'mine_user_now', rec)
+    monkeypatch.setattr(loop, '_user_palace_age_hours', lambda uid: 999.0)
+    monkeypatch.setattr(loop, '_user_session_active', lambda uid: False)
+
+    loop._mining_tick(settings_dir=settings_dir)
+
+    assert sorted(rec.calls) == sorted([_USER_A, _USER_B])
+
+
+def test_gate_fresh_does_not_mine(tmp_path, monkeypatch):
+    settings_dir = _write_two_user_settings_dir(tmp_path)
+    rec = _MineRecorder()
+    monkeypatch.setattr(loop, 'mine_user_now', rec)
+    # Well under the 24h staleness threshold → not eligible.
+    monkeypatch.setattr(loop, '_user_palace_age_hours', lambda uid: 1.0)
+    monkeypatch.setattr(loop, '_user_session_active', lambda uid: False)
+
+    results = loop._mining_tick(settings_dir=settings_dir)
+
+    assert rec.calls == []
+    assert results == []
+
+
+def test_gate_session_active_does_not_mine(tmp_path, monkeypatch):
+    settings_dir = _write_two_user_settings_dir(tmp_path)
+    rec = _MineRecorder()
+    monkeypatch.setattr(loop, 'mine_user_now', rec)
+    # Stale enough to mine, but an active session must veto it (anti-churn).
+    monkeypatch.setattr(loop, '_user_palace_age_hours', lambda uid: 999.0)
+    monkeypatch.setattr(loop, '_user_session_active', lambda uid: True)
+
+    results = loop._mining_tick(settings_dir=settings_dir)
+
+    assert rec.calls == []
+    assert results == []
+
+
+def test_gate_unknown_age_while_idle_mines(tmp_path, monkeypatch):
+    settings_dir = _write_two_user_settings_dir(tmp_path)
+    rec = _MineRecorder()
+    monkeypatch.setattr(loop, 'mine_user_now', rec)
+    # Unknown freshness while idle → should_mine_on_idle treats None as eligible.
+    monkeypatch.setattr(loop, '_user_palace_age_hours', lambda uid: None)
+    monkeypatch.setattr(loop, '_user_session_active', lambda uid: False)
+
+    loop._mining_tick(settings_dir=settings_dir)
+
+    assert sorted(rec.calls) == sorted([_USER_A, _USER_B])
+
+
+# ─── AC-7: no-raise on docker-down / trigger failure ──────────────────────────
+
+
+def test_tick_never_raises_when_trigger_raises(tmp_path, monkeypatch):
+    """If the per-user trigger throws (docker down / runner exploded), the tick
+    swallows it and returns — a fault must never propagate out of a tick."""
+    settings_dir = _write_two_user_settings_dir(tmp_path)
+
+    def _boom(user_safe_id, *, docker_runner=None):
+        raise RuntimeError('docker daemon unreachable')
+
+    monkeypatch.setattr(loop, 'mine_user_now', _boom)
+    _force_stale_idle(monkeypatch)
+
+    # Must not raise; both users' faults are caught, so nothing is recorded.
+    results = loop._mining_tick(settings_dir=settings_dir)
+
+    assert results == []
+
+
+def test_one_user_failure_does_not_block_another(tmp_path, monkeypatch):
+    """User A's mine raising must NOT abort the tick — user B still mines."""
+    settings_dir = _write_two_user_settings_dir(tmp_path)
+
+    def _selective(user_safe_id, *, docker_runner=None):
+        if user_safe_id == _USER_A:
+            raise RuntimeError('A container wedged')
+        return MineResult(
+            MineOutcome.MINED, user_safe_id, container=_container_for(user_safe_id),
+        )
+
+    monkeypatch.setattr(loop, 'mine_user_now', _selective)
+    _force_stale_idle(monkeypatch)
+
+    results = loop._mining_tick(settings_dir=settings_dir)
+
+    # A raised (no result); B mined cleanly — isolation of failure across users.
+    assert [r.user_safe_id for r in results] == [_USER_B]
+
+
+def test_docker_unavailable_outcome_recorded_not_raised(tmp_path, monkeypatch):
+    """A structured DOCKER_UNAVAILABLE result (the trigger's no-raise contract)
+    is recorded and the tick keeps going — no exception escapes."""
+    settings_dir = _write_two_user_settings_dir(tmp_path)
+
+    def _unavailable(user_safe_id, *, docker_runner=None):
+        return MineResult(
+            MineOutcome.DOCKER_UNAVAILABLE,
+            user_safe_id,
+            container=_container_for(user_safe_id),
+        )
+
+    monkeypatch.setattr(loop, 'mine_user_now', _unavailable)
+    _force_stale_idle(monkeypatch)
+
+    results = loop._mining_tick(settings_dir=settings_dir)
+
+    assert len(results) == 2
+    assert all(r.outcome is MineOutcome.DOCKER_UNAVAILABLE for r in results)
