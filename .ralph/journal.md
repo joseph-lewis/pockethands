@@ -154,3 +154,13 @@
 - Files changed: .cursor/skills/ralph/scripts/ralph_answer_question.sh, .pockethands-patches/v0/tests/scripts/test_oracle_guardrail_lesson.sh
 - Commit: (this iter)
 - Notes: T14 prompt subsection instructs oracle to emit RALPH_ORACLE_GUARDRAIL_LESSON: sentinel + "## Lesson <ISO-date> (oracle)" block (spliced before Decision principles). parse_and_append_guardrail_lesson() awk-extracts the bounded block (skip leading blanks; stop at first blank after content or 12 lines — trailing prose can't leak) and atomically appends to $GUARDRAILS_PATH. write_oracle_answer_with_lesson_flag() adds oracle_lesson_appended frontmatter. RALPH_ANSWER_LESSON_FROM test seam drives the real parse path (no network). Did NOT rewire main()/Phase-5 escalation — kept scope to T15.
+
+### iter-015 @ 2026-06-01 22:25
+- Task picked: T16 — Timeout-escalation guardrail (template).
+- Result: success
+- Tests: pass (configured no-op test gate exit 0; new grep test RESULT: 9 passed, 0 failed)
+- Lint: pass (configured no-op lint gate exit 0; bash -n clean on new test + ralph_init.sh)
+- Sentinel: pass (runId eewadgcur3sy6nmv5v8jwb8l, verdict pass, 0 findings; analyzers hit transient 429 quota — non-blocking pass-through, no Critical)
+- Files changed: .cursor/skills/ralph/templates/guardrails.md.tmpl, .ralph/guardrails.md, .pockethands-patches/v0/tests/scripts/test_timeout_escalation_guardrail.sh
+- Commit: (this iter)
+- Notes: SKIP-FORWARD: first-unchecked T11 is HUMAN-CREDENTIAL (prod rebuild+deploy+phone verify, needs JWT/prod access) — blocked unattended per standing OAuth/credential rule; deferred, picked first independent runnable task T16. Appended "## Timeout escalation rule" verbatim from tracker to both the new-loop template (guardrails.md.tmpl) and the current .ralph/guardrails.md; added grep-based test asserting 4 distinctive lines present in BOTH files + bash -n on ralph_init.sh. Narrow scope: 2 markdown appends + 1 new test, no behavioral code touched.

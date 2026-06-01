@@ -82,3 +82,9 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
   NEVER raise it for "I can't run an emulator/Marionette myself" — you CAN, so do it.
 - Skip-forward policy stands: if the first unchecked task is blocked ONLY on a real
   OAuth sign-in in an unattended run, skip past it and pick up the next runnable one.
+
+## Timeout escalation rule
+- A "timed out after N s" error on a shell command means the command needs a LONGER timeout, NOT a different approach.
+- Default shell timeout floor is RALPH_DEFAULT_SHELL_TIMEOUT_SEC (read from env).
+- If a command times out: retry ONCE with timeout doubled. If it times out a second time: raise RALPH_QUESTION (do not retry a third time without oracle guidance).
+- 3 identical failures in a row → always raise RALPH_QUESTION before the 4th attempt.
