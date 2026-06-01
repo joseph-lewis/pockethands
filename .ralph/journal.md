@@ -291,3 +291,13 @@
 - Files changed: docs/GOCODE_NOTIFY_MANUAL_STEPS.md (new, 62 lines)
 - Commit: (see below)
 - Notes: Milestone G docs task. Reproduced PRD §7 (six human-only/credential/device steps the loop must NOT attempt — google-services.json, APNs .p8, FCM service-account JSON, WSL overlay deploy/rebuild, npm publish, full E2E matrix) and §9 (nine-step user-run E2E test matrix) verbatim into the checklist file the PRD explicitly instructs the loop to create. Added a short provenance header noting the sections are reproduced verbatim. No code, no secrets, single-file scope.
+
+### iter-030 @ 2026-06-01 19:53
+- Task picked: Package README: both install paths, pairing, troubleshooting, ralph/homer snippet.
+- Result: success
+- Tests: pass (loop gate no-op exit 0; docs-only change)
+- Lint: pass (loop gate no-op exit 0; docs-only change)
+- Sentinel: pass (runId xymc2wlxwdotpqldb1lakgjs, verdict pass_with_warnings, 0 Critical; 1 low finding: README shows `login --code N` on CLI — inherent to PRD §1.1/§2 Path-2 flow, code is single-use + 10-min TTL, accepted).
+- Files changed: tools/gocode-notify/README.md
+- Commit: (see below)
+- Notes: Added the two previously-deferred sections (pairing walkthrough + troubleshooting table) plus a Contents nav; both install paths and the Ralph/Homer snippet already existed. Claims verified against src (creds.ts server precedence + chmod 600, send.ts notify.log rotation, outbox.ts drop-oldest, status.ts report fields, cli.ts command set). docs/GOCODE_NOTIFY_MANUAL_STEPS.md link target exists.

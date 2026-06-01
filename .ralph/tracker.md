@@ -36,7 +36,7 @@
 - [x] Decode/display `loop_completed`+`loop_halted` push kinds. GoCode branding + funnel copy.
 - [x] `flutter analyze` clean on touched files.
 - [x] Write `docs/GOCODE_NOTIFY_MANUAL_STEPS.md` (section 7 + section 9 verbatim — the user's checklist).
-- [ ] Package README: both install paths, pairing, troubleshooting, ralph/homer snippet.
+- [x] Package README: both install paths, pairing, troubleshooting, ralph/homer snippet.
 - [ ] `/docs` summary `docs/GOCODE_NOTIFY_FEATURE.md` per the project-docs rule.
 - [ ] FOLLOW-UP: fix duplicate index decl in `push/models.py` — `pairing_codes.user_id` + `agent_api_keys.user_id` each have BOTH `index=True` and an explicit same-named `Index(...)`, so `init_db()` raises "index already exists" on SQLAlchemy 2.0.x (drop one of the two per column). See guardrails 2026-06-01 19:10.
 <!-- TASKS_END -->

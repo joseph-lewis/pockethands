@@ -8,9 +8,15 @@ You get an automatic push when your agent **finishes a turn**, **goes idle
 waiting for you**, **errors out**, or when an overnight **loop completes / halts**
 — so you can walk away and let your phone tell you when it needs you.
 
-> Full pairing walkthrough and troubleshooting live in a later docs pass
-> (PRD Milestone G). This README covers the two install paths and the
-> Ralph/Homer opt-in snippet.
+## Contents
+
+- [Install — two equally-supported paths](#install--two-equally-supported-paths)
+- [Pairing — step by step](#pairing--step-by-step)
+- [The three triggers](#the-three-triggers)
+- [Ralph/Homer opt-in snippet (trigger C)](#ralphhomer-opt-in-snippet-trigger-c)
+- [Troubleshooting](#troubleshooting)
+- [Develop](#develop)
+- [Layout](#layout)
 
 ## Install — two equally-supported paths
 
@@ -52,6 +58,51 @@ to send a test push to my phone. Report whether the test push arrived.
 Replace `<CODE>` with the 6-digit code from the GoCode app. `--agent-driven` is
 fully idempotent and machine-readable; it never spawns a prompt.
 
+## Pairing — step by step
+
+A dev machine running agent hooks has no GoCode login (no JWT), so it can't use
+GitHub OAuth. Instead you pair it once with a short-lived **6-digit code**, which
+the CLI exchanges for a scoped, push-only **API key** stored locally. The key can
+only send pushes to *your* phone — it can't read chats, settings, or trigger any
+agent action, and you can revoke it from the app at any time.
+
+1. **In the GoCode app**, open **Settings → "Connect a coding agent"**. The app
+   shows a large 6-digit code (valid 10 minutes), a copyable
+   `npx @gocode/notify login --code 123456` line, and a 10:00 countdown. Tap
+   **"Generate new code"** if it expires.
+2. **On the machine**, either run the full installer (`npx @gocode/notify@latest
+   setup`, which pairs *and* writes your agent configs) or just pair on its own:
+
+   ```bash
+   # Interactive — prompts for the code:
+   npx @gocode/notify@latest login
+
+   # Or pass it directly (and optionally label this machine):
+   npx @gocode/notify@latest login --code 123456 --label "MacBook Pro — Cursor"
+   ```
+3. The CLI calls the server's `pair/claim` endpoint, receives the API key **once**,
+   and writes it to `~/.gocode/credentials` (chmod `600`). The app flips to a
+   **"connected ✓"** success state showing the machine's label.
+4. **Verify the round-trip** with a real push to your phone:
+
+   ```bash
+   npx @gocode/notify@latest test
+   ```
+
+   A "GoCode test" notification should arrive on your paired device. If it
+   doesn't, see [Troubleshooting](#troubleshooting).
+
+**Re-pairing.** Both `login` and `setup` are idempotent — re-running them won't
+clobber an existing pairing. To deliberately replace the stored key (new machine
+owner, rotated key), pass `--force` to `setup` (or just run `login` again with a
+fresh code). Revoke an old machine from the app's **"Connected agents"** screen.
+
+**Server selection.** Pairing and every send resolve the server URL in this
+precedence order: the `--server` flag → the `GOCODE_SERVER` env var → the value
+saved in `~/.gocode/credentials` → the built-in default
+(`https://oh.jeltechsolutions.com`). You only need `--server` for a self-hosted
+or staging GoCode server.
+
 ## The three triggers
 
 | Trigger | Mechanism | Fires when |
@@ -84,6 +135,35 @@ The ready-to-copy version with comments lives at
 **This is opt-in and never auto-injected** — the installer does not edit your
 loop scripts. Both lines are fire-and-forget (`|| true` + the CLI's 5s
 self-timeout), so a failed or slow push can never block or fail your loop.
+
+## Troubleshooting
+
+**Start here:** `gocode-notify status` prints a one-screen report — whether
+credentials are present (and the bound user/label), whether the server is
+reachable, which agent runtimes were detected, and whether each one's config has
+been written. Most issues below are diagnosable from that output.
+
+| Symptom | Likely cause & fix |
+|---|---|
+| `test` / `send` prints **"not paired"** | No `~/.gocode/credentials`. Run `gocode-notify login` and pair from the app (see [Pairing](#pairing--step-by-step)). |
+| **Pairing fails** ("invalid or expired code") | Codes expire after 10 min and are single-use. Tap **"Generate new code"** in the app and re-run `login` with the fresh code. |
+| `status` shows **Server: not reachable** | Network/DNS/firewall, or a wrong server URL. Confirm you can reach `https://oh.jeltechsolutions.com`; check the `--server` flag / `GOCODE_SERVER` env / the `server` field in `~/.gocode/credentials`. |
+| **No push arrives** even though `test` exits 0 | The send is fire-and-forget and exits 0 even on failure — check `~/.gocode/notify.log` for the real error. Also confirm push permissions are granted in the GoCode app and the device token is registered (re-open the app once after signing in). |
+| **Double pings** (two notifications per event) | The agent is calling the `gocode_notify` MCP tool *and* the runtime hook is firing. Re-run `setup` so the anti-double-ping rule/skill is installed; it tells the agent not to notify for automatic done/idle/error events. |
+| **Hook doesn't fire** in Cursor / Claude Code | Re-run `setup` and check `status` shows "config written" for that runtime. Restart the agent app so it reloads `~/.cursor/hooks.json` / `~/.claude/settings.json`. The hooks are merged, never clobbered — your existing hooks are preserved. |
+| **Pushes queue up while offline** then arrive later | Expected. Sends made while the server is unreachable are enqueued to `~/.gocode/outbox/` (size-capped, drop-oldest) and flushed best-effort on the next `send`. A missed "done" ping is acceptable; a blocked agent is not. |
+| **`npx @gocode/notify` can't find the package** | Until it's published to npm, run from a local tarball: `npm pack` in `tools/gocode-notify/`, then `npx ./gocode-notify-*.tgz <command>`. See [`docs/GOCODE_NOTIFY_MANUAL_STEPS.md`](../../docs/GOCODE_NOTIFY_MANUAL_STEPS.md). |
+| **Want it gone** | `gocode-notify uninstall` removes exactly the hook/MCP/rule entries this tool added (nothing else). Delete `~/.gocode/` to also drop the stored credentials, and revoke the key from the app's **"Connected agents"** screen. |
+
+**Logs & files.** Failures are appended to `~/.gocode/notify.log` (size-capped,
+rotated to `notify.log.1`). Credentials live in `~/.gocode/credentials` (chmod
+`600`); non-secret prefs in `~/.gocode/config.json`; the offline queue in
+`~/.gocode/outbox/`.
+
+For the device/secret/publish/deploy steps that are **not** part of this package
+(Android `google-services.json`, iOS APNs, server service-account, WSL rebuild,
+npm publish, real-device E2E), see
+[`docs/GOCODE_NOTIFY_MANUAL_STEPS.md`](../../docs/GOCODE_NOTIFY_MANUAL_STEPS.md).
 
 ## Develop
 
