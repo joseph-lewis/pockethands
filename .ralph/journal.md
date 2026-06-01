@@ -16,3 +16,13 @@
 - Commit: <sha or "none">
 - Notes: <one line, optional>
 ```
+
+### iter-001 @ 2026-06-01 15:50
+- Task picked: T-1 — SSH reachability check.
+- Result: success
+- Tests: pass (no test cmd configured)
+- Lint: pass (no lint cmd configured)
+- Sentinel: pass
+- Files changed: .ralph/tracker.md, .ralph/journal.md
+- Commit: <pending>
+- Notes: SSH ping to MVRAdmin@100.74.102.102 → WSL Ubuntu-24.04 (user claude) returned `ok` (exit 0). PQ-keyex warning only, benign. Preconditions verified: sshpass present, ~/.config/openhandapp/wsl_password exists. No source change — operational check.
