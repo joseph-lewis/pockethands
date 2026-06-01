@@ -30,15 +30,18 @@ import pytest
 
 from openhands.app_server.ralph_runner_profile import (
     FIELD,
+    ORACLE_FIELD,
     InvalidUserId,
     SettingsFileCorrupted,
     get_profile_from_settings,
     normalize_profile_value,
     project_get_settings_response,
     read_user_default_profile,
+    read_user_oracle_profile,
     set_profile_in_settings,
     settings_diff_for_profile,
     write_user_default_profile,
+    write_user_oracle_profile,
 )
 
 ALICE = "github:1001"
@@ -245,3 +248,117 @@ def test_env_users_dir_override_resolves(tmp_path, monkeypatch):
     write_user_default_profile(ALICE, "opus")
     assert read_user_default_profile(ALICE) == "opus"
     assert (tmp_path / "envroot" / ALICE / "settings.json").exists()
+
+
+# ─── 8. Oracle profile (ORACLE_WORKER PRD §4.1 — T1) ─────────────────────────
+#
+# The oracle field lives in the SAME per-user agent_settings blob with the SAME
+# normalization / path guard / atomic write, and is INDEPENDENT of the worker
+# field. The worker field's behaviour above is unchanged.
+
+
+def test_oracle_field_constant_is_the_documented_key():
+    assert ORACLE_FIELD == "default_ralph_oracle_profile"
+    assert ORACLE_FIELD != FIELD  # distinct key from the worker field
+
+
+def test_oracle_get_put_get_round_trip(tmp_path):
+    root = tmp_path / "users"
+
+    # GET (1) — nothing stored → None = "fall back to the worker profile".
+    assert read_user_oracle_profile(ALICE, users_root=root) is None
+
+    stored = write_user_oracle_profile(ALICE, "opus-high", users_root=root)
+    assert stored == "opus-high"
+
+    # GET (2) — round-trips, and lands under the ORACLE key on disk.
+    assert read_user_oracle_profile(ALICE, users_root=root) == "opus-high"
+    on_disk = json.loads(
+        (root / ALICE / "settings.json").read_text(encoding="utf-8")
+    )
+    assert on_disk["agent_settings"][ORACLE_FIELD] == "opus-high"
+
+
+def test_oracle_blank_reads_back_null(tmp_path):
+    root = tmp_path / "users"
+    write_user_oracle_profile(ALICE, "opus-high", users_root=root)
+    assert read_user_oracle_profile(ALICE, users_root=root) == "opus-high"
+
+    # Blank / whitespace → null = "same as worker".
+    assert write_user_oracle_profile(ALICE, "   ", users_root=root) is None
+    assert read_user_oracle_profile(ALICE, users_root=root) is None
+    on_disk = json.loads((root / ALICE / "settings.json").read_text())
+    assert on_disk["agent_settings"][ORACLE_FIELD] is None
+
+
+def test_oracle_is_independent_of_worker(tmp_path):
+    """Setting the oracle profile must NOT touch the worker profile, and vice
+    versa — both keys coexist in the same agent_settings blob (§4.1/§4.2)."""
+    root = tmp_path / "users"
+
+    write_user_default_profile(ALICE, "cheap-worker", users_root=root)
+    write_user_oracle_profile(ALICE, "strong-oracle", users_root=root)
+
+    # Both read back, each from its own key, neither clobbered the other.
+    assert read_user_default_profile(ALICE, users_root=root) == "cheap-worker"
+    assert read_user_oracle_profile(ALICE, users_root=root) == "strong-oracle"
+    on_disk = json.loads((root / ALICE / "settings.json").read_text())
+    assert on_disk["agent_settings"][FIELD] == "cheap-worker"
+    assert on_disk["agent_settings"][ORACLE_FIELD] == "strong-oracle"
+
+    # Clearing the oracle leaves the worker intact.
+    write_user_oracle_profile(ALICE, None, users_root=root)
+    assert read_user_oracle_profile(ALICE, users_root=root) is None
+    assert read_user_default_profile(ALICE, users_root=root) == "cheap-worker"
+
+    # ...and re-pointing the worker leaves a (re)set oracle intact.
+    write_user_oracle_profile(ALICE, "strong-oracle", users_root=root)
+    write_user_default_profile(ALICE, "other-worker", users_root=root)
+    assert read_user_oracle_profile(ALICE, users_root=root) == "strong-oracle"
+    assert read_user_default_profile(ALICE, users_root=root) == "other-worker"
+
+
+def test_oracle_dict_helpers_via_field_arg():
+    # The generalized helpers operate on the ORACLE key when passed ORACLE_FIELD.
+    settings = {"agent_settings": {"model": "m"}}
+    set_profile_in_settings(settings, "opus-high", ORACLE_FIELD)
+    assert settings["agent_settings"][ORACLE_FIELD] == "opus-high"
+    assert settings["agent_settings"]["model"] == "m"  # sibling preserved
+    assert get_profile_from_settings(settings, ORACLE_FIELD) == "opus-high"
+    # The worker field is still independently None here.
+    assert get_profile_from_settings(settings, FIELD) is None
+
+    assert settings_diff_for_profile("  opus-high ", ORACLE_FIELD) == {
+        ORACLE_FIELD: "opus-high"
+    }
+    assert project_get_settings_response(settings, ORACLE_FIELD) == {
+        ORACLE_FIELD: "opus-high"
+    }
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "../../etc/passwd",
+        "github:1001/../2002",
+        "/abs/path",
+        "github:1001\n",
+        "GitHub:1001",
+        "",
+        None,
+        12345,
+    ],
+)
+def test_oracle_invalid_user_id_rejected_before_any_fs_io(tmp_path, bad):
+    with pytest.raises(InvalidUserId):
+        read_user_oracle_profile(bad, users_root=tmp_path)
+    with pytest.raises(InvalidUserId):
+        write_user_oracle_profile(bad, "opus-high", users_root=tmp_path)
+
+
+def test_oracle_two_user_isolation(tmp_path):
+    root = tmp_path / "users"
+    write_user_oracle_profile(ALICE, "opus-high", users_root=root)
+    write_user_oracle_profile(BOB, "sonnet", users_root=root)
+    assert read_user_oracle_profile(ALICE, users_root=root) == "opus-high"
+    assert read_user_oracle_profile(BOB, users_root=root) == "sonnet"

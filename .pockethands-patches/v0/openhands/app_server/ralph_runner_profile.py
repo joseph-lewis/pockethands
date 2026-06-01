@@ -55,8 +55,17 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-#: The top-level / agent_settings key this PRD adds.
+#: The top-level / agent_settings key this PRD adds — the WORKER profile (the
+#: model each Ralph iteration uses to do the bulk coding). Kept as ``FIELD`` for
+#: byte-for-byte backwards-compatibility with every existing caller/test.
 FIELD = "default_ralph_runner_profile"
+
+#: The ORACLE profile (ORACLE_WORKER PRD §4.1) — the (typically stronger) model
+#: used ONLY when the loop escalates a question / scope-fence override. Stored
+#: in the SAME per-user ``agent_settings`` blob, with the SAME normalization,
+#: path-traversal guard, and atomic write. ``None`` (or blank) means "fall back
+#: to the worker profile" (§4.2) — today's behaviour exactly.
+ORACLE_FIELD = "default_ralph_oracle_profile"
 
 #: Per-user state tree — mirror ``provider_token_store`` so both stores resolve
 #: the SAME ``~/.openhands/users/<user_id>`` dir. ``OPENHANDS_USERS_DIR`` lets
@@ -140,46 +149,52 @@ def normalize_profile_value(value: Any) -> str | None:
 # ── Pure dict helpers (GET/PUT semantics, store-agnostic) ────────────────────
 
 
-def get_profile_from_settings(settings: Any) -> str | None:
-    """Read the stored field out of a settings dict (``agent_settings.<FIELD>``),
-    normalized. Tolerant of a missing/null key or a non-dict input → ``None``."""
+def get_profile_from_settings(settings: Any, field: str = FIELD) -> str | None:
+    """Read a stored profile field out of a settings dict
+    (``agent_settings.<field>``), normalized. Tolerant of a missing/null key or
+    a non-dict input → ``None``. ``field`` defaults to the worker field so every
+    existing caller is unchanged; pass ``ORACLE_FIELD`` for the oracle profile."""
     if not isinstance(settings, dict):
         return None
     agent_settings = settings.get("agent_settings")
     if not isinstance(agent_settings, dict):
         return None
-    return normalize_profile_value(agent_settings.get(FIELD))
+    return normalize_profile_value(agent_settings.get(field))
 
 
-def set_profile_in_settings(settings: dict, value: Any) -> dict:
-    """Apply this field's ``agent_settings_diff`` into ``settings`` IN PLACE.
+def set_profile_in_settings(settings: dict, value: Any, field: str = FIELD) -> dict:
+    """Apply a profile field's ``agent_settings_diff`` into ``settings`` IN PLACE.
 
     Merges into ``agent_settings``, NEVER clobbering sibling keys (``model``,
-    ``mcp_config``, ``global_system_prompt``, ...). Stores the normalized value
-    (blank → ``None``). Returns ``settings`` (in-place + return, matching the
-    ``normalize_agent_settings`` idiom in ``agent_settings_part2``).
+    ``mcp_config``, ``global_system_prompt``, and — crucially — the OTHER Ralph
+    profile field, so worker and oracle stay independent). Stores the normalized
+    value (blank → ``None``). Returns ``settings`` (in-place + return, matching
+    the ``normalize_agent_settings`` idiom in ``agent_settings_part2``). ``field``
+    defaults to the worker field; pass ``ORACLE_FIELD`` for the oracle profile.
     """
     if not isinstance(settings, dict):
         raise TypeError(f"settings must be a dict; got {type(settings).__name__}")
     agent_settings = settings.setdefault("agent_settings", {})
     if not isinstance(agent_settings, dict):
         raise TypeError("settings['agent_settings'] must be a dict")
-    agent_settings[FIELD] = normalize_profile_value(value)
+    agent_settings[field] = normalize_profile_value(value)
     return settings
 
 
-def settings_diff_for_profile(value: Any) -> dict:
-    """The ``agent_settings_diff`` payload the PUT body carries for this field
-    (what the Flutter ``updateField`` client sends). The server deep-merges it
-    into the stored ``agent_settings``."""
-    return {FIELD: normalize_profile_value(value)}
+def settings_diff_for_profile(value: Any, field: str = FIELD) -> dict:
+    """The ``agent_settings_diff`` payload the PUT body carries for a profile
+    field (what the Flutter ``updateField`` client sends). The server deep-merges
+    it into the stored ``agent_settings``. ``field`` defaults to the worker
+    field; pass ``ORACLE_FIELD`` for the oracle profile."""
+    return {field: normalize_profile_value(value)}
 
 
-def project_get_settings_response(settings: Any) -> dict:
-    """Surface the stored field to the TOP LEVEL of the ``GET /settings``
-    response (where the Flutter client reads it: ``raw['<FIELD>']``). Returns a
-    slice dict so callers can splice it into the full response model."""
-    return {FIELD: get_profile_from_settings(settings)}
+def project_get_settings_response(settings: Any, field: str = FIELD) -> dict:
+    """Surface a stored profile field to the TOP LEVEL of the ``GET /settings``
+    response (where the Flutter client reads it: ``raw['<field>']``). Returns a
+    slice dict so callers can splice it into the full response model. ``field``
+    defaults to the worker field; pass ``ORACLE_FIELD`` for the oracle profile."""
+    return {field: get_profile_from_settings(settings, field)}
 
 
 # ── File-backed per-user accessors (the server-side read path + PUT) ─────────
@@ -218,32 +233,75 @@ def _atomic_write_settings_file(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
+def _read_user_profile_field(
+    user_id: str, field: str, *, users_root: str | Path | None = None
+) -> str | None:
+    """Generic per-user GET for any profile ``field`` — the SINGLE place the
+    path-traversal guard + file decode live, so worker and oracle reads share
+    one code path (no duplicated path logic, per PRD §7.1 / tracker T1)."""
+    _validate_user_id(user_id)
+    return get_profile_from_settings(
+        _load_settings_file(_settings_path(user_id, users_root)), field
+    )
+
+
+def _write_user_profile_field(
+    user_id: str, field: str, value: Any, *, users_root: str | Path | None = None
+) -> str | None:
+    """Generic per-user PUT for any profile ``field`` via read-modify-write,
+    preserving ALL other keys (including the sibling Ralph profile field — worker
+    and oracle never clobber each other). The SINGLE place the path guard +
+    atomic write live, so both fields share one code path."""
+    _validate_user_id(user_id)
+    path = _settings_path(user_id, users_root)
+    settings = _load_settings_file(path)
+    set_profile_in_settings(settings, value, field)
+    _atomic_write_settings_file(path, settings)
+    return get_profile_from_settings(settings, field)
+
+
 def read_user_default_profile(
     user_id: str, *, users_root: str | Path | None = None
 ) -> str | None:
-    """GET — the server-side READ path (e.g. ``ralph_supervisor.start_loop``
-    reads this for the JWT's user). Returns the normalized profile name, or
-    ``None`` when unset / blank / no settings file. Per-user isolated by path."""
-    _validate_user_id(user_id)
-    return get_profile_from_settings(
-        _load_settings_file(_settings_path(user_id, users_root))
-    )
+    """GET the WORKER profile — the server-side READ path (e.g.
+    ``ralph_supervisor.start_loop`` reads this for the JWT's user). Returns the
+    normalized profile name, or ``None`` when unset / blank / no settings file.
+    Per-user isolated by path."""
+    return _read_user_profile_field(user_id, FIELD, users_root=users_root)
 
 
 def write_user_default_profile(
     user_id: str, value: Any, *, users_root: str | Path | None = None
 ) -> str | None:
-    """PUT — apply this field's ``agent_settings_diff`` to the user's
-    ``settings.json`` via read-modify-write, preserving ALL other keys.
+    """PUT the WORKER profile — apply this field's ``agent_settings_diff`` to the
+    user's ``settings.json`` via read-modify-write, preserving ALL other keys.
 
     Behaviourally identical to a ``PUT /api/v1/settings`` carrying
     ``{agent_settings_diff: {FIELD: value}}``. Returns the stored (normalized)
     value so callers can echo it. Per-user isolated by path — writing user A's
     file never touches user B's.
     """
-    _validate_user_id(user_id)
-    path = _settings_path(user_id, users_root)
-    settings = _load_settings_file(path)
-    set_profile_in_settings(settings, value)
-    _atomic_write_settings_file(path, settings)
-    return get_profile_from_settings(settings)
+    return _write_user_profile_field(user_id, FIELD, value, users_root=users_root)
+
+
+def read_user_oracle_profile(
+    user_id: str, *, users_root: str | Path | None = None
+) -> str | None:
+    """GET the ORACLE profile (ORACLE_WORKER PRD §4.1) — the model the loop's
+    escalation/oracle arm uses. Returns the normalized profile name, or ``None``
+    when unset / blank (caller then falls back to the worker profile, §4.2).
+    Same path-traversal guard + per-user isolation as the worker read."""
+    return _read_user_profile_field(user_id, ORACLE_FIELD, users_root=users_root)
+
+
+def write_user_oracle_profile(
+    user_id: str, value: Any, *, users_root: str | Path | None = None
+) -> str | None:
+    """PUT the ORACLE profile — apply ``{agent_settings_diff:
+    {ORACLE_FIELD: value}}`` to the user's ``settings.json`` via
+    read-modify-write, preserving ALL other keys (the worker field included, so
+    the two stay independent). Returns the stored (normalized) value. Same
+    path-traversal guard + atomic write + per-user isolation as the worker."""
+    return _write_user_profile_field(
+        user_id, ORACLE_FIELD, value, users_root=users_root
+    )
