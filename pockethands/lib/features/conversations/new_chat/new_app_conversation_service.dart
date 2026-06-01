@@ -159,6 +159,29 @@ class NewAppConversationService {
 
   final Dio _dio;
 
+  // Pre-compiled once (not per stream line) — these run in the streaming hot
+  // path for every progress/heartbeat frame.
+  static final RegExp _arrayFrameLead = RegExp(r'^[\[,]\s*');
+  static final RegExp _arrayFrameTrail = RegExp(r'\s*[,\]]$');
+
+  /// Strip the JSON-*array* framing the OpenHands stream-start endpoint
+  /// emits. The endpoint streams an array item-by-item: it yields `[`, then
+  /// each task's `model_dump_json()` joined by `,`, then `]`. Once split on
+  /// newlines, a single element therefore arrives as one of: `[`, `{obj}`,
+  /// `{obj},`, `,{obj}`, `{obj}]`, or `]`. We remove a single leading `[`/`,`
+  /// and a single trailing `,`/`]` so each object decodes cleanly.
+  ///
+  /// WITHOUT this, every object line carries a trailing comma, `jsonDecode`
+  /// throws, the line is skipped, the terminal READY frame is never parsed,
+  /// and the stream "closes" with no terminal update — surfacing to the user
+  /// as "Server closed the stream before the sandbox was ready" even though
+  /// the server reached READY. (Diagnosed 2026-06-01 from on-device logs that
+  /// showed 15 events received but "Last status: none".)
+  static String _stripArrayFraming(String payload) => payload
+      .replaceFirst(_arrayFrameLead, '')
+      .replaceFirst(_arrayFrameTrail, '')
+      .trim();
+
   /// Fire `POST /api/v1/app-conversations/stream-start`. Returns
   /// immediately with a [StartConversationStreaming] result whose
   /// [updates] stream emits each parsed line as it arrives — or one
@@ -251,19 +274,35 @@ class NewAppConversationService {
           // Tolerate SSE-style "data: " prefixes in case a future
           // server flavour decides to switch transports. Strip the
           // prefix; anything else is treated as raw NDJSON.
-          final payload = trimmed.startsWith('data:')
+          var payload = trimmed.startsWith('data:')
               ? trimmed.substring(5).trim()
               : trimmed;
+          // Strip the OpenHands JSON-array stream framing (see
+          // [_stripArrayFraming]). A bare `[` / `]` / `,` line normalises to
+          // empty and is dropped here; anything left should be a single
+          // JSON object.
+          payload = _stripArrayFraming(payload);
           if (payload.isEmpty) return;
           Object? decoded;
           try {
             decoded = jsonDecode(payload);
-          } catch (_) {
-            // Garbage line — skip rather than crash the stream.
+          } catch (e) {
+            // A line that survived framing-strip but still won't decode is
+            // NOT silently swallowed: log it so a future wire-format change
+            // is visible in client logs instead of manifesting as the
+            // 2026-06-01 "Last status: none" silent close.
+            debugPrint('[NewAppConversationService] Dropping undecodable '
+                'stream line (${e.runtimeType}): '
+                '${payload.substring(0, min(120, payload.length))}');
             return;
           }
           final update = StartTaskUpdate.fromJson(decoded);
-          if (update == null) return;
+          if (update == null) {
+            debugPrint('[NewAppConversationService] Dropping stream frame '
+                'that parsed but is not a recognised update: '
+                '${payload.substring(0, min(120, payload.length))}');
+            return;
+          }
           last = update;
           if (!controller.isClosed) controller.add(update);
         },

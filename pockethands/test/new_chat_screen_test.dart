@@ -496,6 +496,47 @@ void main() {
       expect(updates.last.conversationId, 'conv-sse');
     });
 
+    // Regression (2026-06-01): the REAL OpenHands stream-start endpoint
+    // streams a JSON *array* item-by-item — it yields `[`, then each task's
+    // `model_dump_json()` joined by `,`, then `]`. Split on newlines, the
+    // object lines therefore arrive WITH array framing: a leading `[`, a
+    // trailing `,` between elements, and a trailing `]` on the last. Before
+    // the fix, `jsonDecode` threw on the trailing comma, every line was
+    // skipped, the terminal READY frame was never parsed, and the stream
+    // closed with NO terminal update → "Server closed the stream before the
+    // sandbox was ready" even though the server reached READY. On-device
+    // logs showed "Events received: 15, Last status: none".
+    test('parses the JSON-array framing the real server emits', () async {
+      final adapter = _StreamingAdapter(preEncodedLines: [
+        // exactly how the bytes arrive after LineSplitter on the wire
+        '[',
+        '{"id":"task-abc","status":"WORKING","app_conversation_id":null},',
+        '{"id":"task-abc","status":"WAITING_FOR_SANDBOX",'
+            '"app_conversation_id":null},',
+        '{"id":"task-abc","status":"READY",'
+            '"app_conversation_id":"conv-array-9"}',
+        ']',
+      ]);
+      final service = NewAppConversationService(dio: _fakeDio(adapter));
+      final result = await service.start(
+        baseUrl: 'https://example.com',
+        request: const StartConversationRequest(
+          selectedRepository: 'octocat/Hello-World',
+        ),
+      );
+      final stream = (result as StartConversationStreaming);
+      final updates = await stream.updates.toList();
+      // The `[` and `]` framing lines are dropped; the three objects parse.
+      expect(updates.length, 3);
+      expect(updates.last.status, StartTaskStatus.ready);
+      expect(updates.last.conversationId, 'conv-array-9');
+      expect(updates.last.isTerminal, isTrue);
+      // The terminal frame is observable via `done` too (the value the
+      // screen keys navigation off).
+      final last = await stream.done;
+      expect(last?.conversationId, 'conv-array-9');
+    });
+
     test('maps 401/403 to Unauthorized', () async {
       for (final code in [401, 403]) {
         final adapter = _StreamingAdapter(statusCode: code);
