@@ -168,7 +168,7 @@ oh_create_conversation() {
        system_message_suffix: (if $sys    == "" then null else $sys    end),
        title: $title,
        initial_message: { role: "user", content: [{type:"text", text:$text}] },
-       trigger: "user"
+       trigger: "openhands_api"
      }')"
   if ! oh_curl POST "$base/api/v1/app-conversations" "$payload"; then
     echo "RALPH_API_OFFLINE: create-conversation curl failed"; return 1
