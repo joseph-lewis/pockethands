@@ -21,7 +21,7 @@
 - [x] **T-4** — Add `test_per_user_mining_loop.py` (enumeration, gate truth table, isolation regression, no-raise, cancellation). (AC-6, AC-7)
 - [x] **T-5** — Confirm existing `test_per_user_mining.py` stays green + `flutter analyze` clean. (AC-7)
 - [x] **T-6** — Add `OH_MEMPALACE_AUTOMINE_*` env keys to `apply_knowledge_health_env.sh`. (AC-8)
-- [ ] **T-7** — Document §5.2 rebuild/deploy commands verbatim from runbook §2.5; run the deploy IF §5.4 preconditions met, else `[DEFERRED — needs human deploy]`. (AC-8)
+- [x] **T-7** — Document §5.2 rebuild/deploy commands verbatim from runbook §2.5; run the deploy IF §5.4 preconditions met, else `[DEFERRED — needs human deploy]`. (AC-8)
 - [ ] **T-8** — Post-deploy verification via host diagnostics (journal + per-user container log) + Knowledge Health card goes fresh; if deploy deferred, record the verification steps to run after the human deploys. (AC-8)
 - [ ] **T-9** — Sentinel review of the full diff (lifespan wiring + loop module + tests); triage findings; record verdicts. (quality gate)
 - [ ] **T-10** — Write a `/docs` summary (`MEMPALACE_AUTOMINE_LIFECYCLE_WIRING.md`) capturing intended architecture, the orphaned-trigger root cause, the lifespan fix, and per-user isolation, per the project-docs-generation rule.
