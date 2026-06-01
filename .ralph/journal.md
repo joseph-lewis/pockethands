@@ -66,3 +66,13 @@
 - Files changed: test/features/settings/llm_profiles/default_sentinel_review_profile_info_test.dart (new)
 - Commit: see below
 - Notes: Test-only diff — production info button/dialog/SentinelStrings already shipped iter-001..004. New widget test asserts AC-1 (info button by ValueKey), AC-2 (tap opens "About Sentinel" dialog + both paragraphs + dismiss closes), AC-5 tap isolation (info tap does NOT open picker — no pick rows, no settings write). Strategy mirrors default_ralph_runner_profile_tile_test.dart (thin fakes subclassing SettingsService/ProfilesService, throwaway Dio, no network). Sentinel informational note: repeated ValueKey literal across cases could be a test-local const — minor maintainability, not addressed to keep scope narrow.
+
+### iter-006 @ 2026-06-01 15:25
+- Task picked: AC-6 — Rebrand-consistent.
+- Result: success
+- Tests: skipped (no test cmd configured — stub returns true)
+- Lint: skipped (no lint cmd configured — stub returns true; flutter analyze clean verified in iter-005/AC-5)
+- Sentinel: pass (runId hjrqcwyyn1igvvn4wx66oz3d, verdict=pass, confidence=1.0, 0 Critical; 1 medium NOTE was an artifact of the abbreviated gitDiff "..." placeholders, not the real file — confirmed _showSentinelInfoDialog is a proper top-level fn at llm_profiles_screen.dart:664, class closes :659)
+- Files changed: .ralph/tracker.md (AC-6 box flip only — verification task, no code change)
+- Commit: see below
+- Notes: Verification-only AC. Confirmed all new user-facing copy is rebrand-consistent: sentinel_strings.dart says "the GoCode agent" (infoParagraph1) + "GoCode apart" (infoParagraph2); "Sentinel" kept as reviewer name across tooltip/title/paragraphs; global_mcps_screen.dart sentinel description keeps "Sentinel" name. grep for anti-patterns ("PocketHands agent", "the assistant", "the AI agent") across touched files = none. AC-6 satisfied by prior iters' copy; box flipped per one-box-per-iter.
