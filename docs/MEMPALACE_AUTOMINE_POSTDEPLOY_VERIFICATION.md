@@ -78,7 +78,9 @@ journalctl --user -u openhands-app -n 50 --no-pager -f   # Ctrl-C to stop
 The loop calls the existing per-user trigger, which `docker exec`s a mine into the user's
 **own** container only: `oh-mcp-mempalace-<user_safe_id>`. For Joseph, the safe id is
 `github-42229769` (JWT `sub` `github:42229769` with `:` → `-`), so the container is
-`oh-mcp-mempalace-github-42229769` (volume `…-data` mounted at `/data`).
+`oh-mcp-mempalace-github-42229769` (volume `…-data` mounted at `/data`). To verify a
+**different** user, substitute their `<user_safe_id>` everywhere below — that is the only
+value that changes.
 
 The first tick runs on app startup; subsequent ticks run every
 `OH_MEMPALACE_MINE_INTERVAL_SECONDS` (3600s = 1h). So allow **up to one interval** for a
@@ -86,8 +88,10 @@ result if the palace was already fresh, or expect a mine on the first tick if it
 (it was 120h+ stale — so the first tick should mine).
 
 ```bash
-# Confirm the per-user container is up (anchored name match — injective by design):
-docker ps --filter 'name=^oh-mcp-mempalace-github-42229769$' --format '{{.Names}}\t{{.Status}}'
+# Confirm the per-user container is up. Docker's `name` filter is a substring match, and an
+# anchored `^…$` regex must include Docker's leading slash (`^/name$`) or it returns no rows —
+# so match exactly against the rendered name list instead (avoids a false "container absent"):
+docker ps --format '{{.Names}}\t{{.Status}}' | grep -F 'oh-mcp-mempalace-github-42229769'
 
 # Tail the per-user container log for a mine run:
 docker logs --since 2h oh-mcp-mempalace-github-42229769 2>&1 | grep -iE 'min(e|ing)|palace'
