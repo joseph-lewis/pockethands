@@ -156,7 +156,10 @@ oh_check_status() {
 # -------- Create a fresh conversation; persist id into config + state --------
 oh_create_conversation() {
   local base="$1" repo="$2" branch="$3" prof="$4" sys="$5" prompt="$6" ws="$7" cfg="$8" state="$9"
-  local payload id tmp
+  local payload task_id conv_id tmp
+  # Phase 1: stream-start — spins up the sandbox and registers the conversation.
+  # The server always stores initial_message.run=false; we must call send-message
+  # after the sandbox is READY to actually execute the first prompt.
   payload="$(jq -n \
     --arg repo "$repo" --arg branch "$branch" --arg model "$prof" \
     --arg sys "$sys" --arg title "Ralph loop: $(basename "$ws")" --arg text "$prompt" \
@@ -170,20 +173,57 @@ oh_create_conversation() {
        initial_message: { role: "user", content: [{type:"text", text:$text}] },
        trigger: "openhands_api"
      }')"
-  if ! oh_curl POST "$base/api/v1/app-conversations" "$payload"; then
+  if ! oh_curl POST "$base/api/v1/app-conversations/stream-start" "$payload"; then
     echo "RALPH_API_OFFLINE: create-conversation curl failed"; return 1
   fi
   oh_check_status "create-conversation" || return 1
-  id="$(printf '%s' "$OH_BODY" | jq -r '.id // .conversation_id // empty' 2>/dev/null)"
-  if [[ -z "$id" || "$id" == "null" ]]; then
-    echo "RALPH_BLOCKED: no conversation_id in create response"; return 1
+  # stream-start returns a JSON array; first element contains the task id
+  task_id="$(printf '%s' "$OH_BODY" | python3 -c "
+import json,sys
+raw=sys.stdin.read().strip()
+# streaming body may be multiple newline-separated JSON objects; take the first
+for line in raw.splitlines():
+    line=line.strip().lstrip('[').rstrip(',')
+    if not line: continue
+    try:
+        d=json.loads(line)
+        print(d.get('id',''))
+        break
+    except: pass
+" 2>/dev/null)"
+  if [[ -z "$task_id" || "$task_id" == "null" ]]; then
+    echo "RALPH_BLOCKED: no task_id in stream-start response"; return 1
   fi
-  OH_CONV_ID="$id"
-  tmp="$(mktemp)"; jq --arg id "$id" '.runner.openhands.conversation_id = $id' "$cfg" >"$tmp" && mv "$tmp" "$cfg"
+  log "stream-start task_id=$task_id — polling for READY..."
+  # Phase 2: poll start-tasks until app_conversation_id is set (sandbox READY)
+  local deadline; deadline=$(( $(date +%s) + 120 ))
+  conv_id=""
+  while [[ -z "$conv_id" || "$conv_id" == "null" ]]; do
+    if (( $(date +%s) > deadline )); then
+      echo "RALPH_BLOCKED: sandbox did not become READY within 120s"; return 1
+    fi
+    sleep 3
+    if ! oh_curl GET "$base/api/v1/app-conversations/start-tasks/search?limit=50" ""; then
+      log "start-tasks poll error (will retry)"
+      continue
+    fi
+    conv_id="$(printf '%s' "$OH_BODY" | python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+for item in d.get('items',d.get('tasks',[])):
+    if item.get('id')=='$task_id':
+        print(item.get('app_conversation_id') or '')
+        break
+" 2>/dev/null)"
+  done
+  log "sandbox READY — conversation_id=$conv_id"
+  OH_CONV_ID="$conv_id"
+  tmp="$(mktemp)"; jq --arg id "$conv_id" '.runner.openhands.conversation_id = $id' "$cfg" >"$tmp" && mv "$tmp" "$cfg"
   if [[ -f "$state" ]]; then
-    tmp="$(mktemp)"; jq --arg id "$id" '.runner_conversation_id = $id' "$state" >"$tmp" && mv "$tmp" "$state"
+    tmp="$(mktemp)"; jq --arg id "$conv_id" '.runner_conversation_id = $id' "$state" >"$tmp" && mv "$tmp" "$state"
   fi
-  log "created conversation $id"
+  # Phase 3: send-message to actually run the first prompt
+  oh_send_message "$base" "$conv_id" "$prompt" || return 1
   return 0
 }
 
@@ -217,29 +257,33 @@ oh_poll_loop() {
     if ! oh_check_status "events-poll"; then return 0; fi
 
     events="$OH_BODY"
-    count="$(printf '%s' "$events" | jq '(.events // []) | length' 2>/dev/null || echo 0)"
+    # API returns {"items":[...]} (not "events"). Support both for resilience.
+    count="$(printf '%s' "$events" | jq '(.items // .events // []) | length' 2>/dev/null || echo 0)"
     [[ "$count" =~ ^[0-9]+$ ]] || count=0
 
     if (( count > 0 )); then
       idle_at="$(date +%s)"
 
-      # Sandbox / agent error events classify as transient → API offline.
-      if printf '%s' "$events" | jq -e '.events[] | select(.event_type=="sandbox" and .status=="error")' >/dev/null 2>&1; then
-        echo "RALPH_API_OFFLINE: sandbox=error"; return 0
-      fi
-      if printf '%s' "$events" | jq -e '.events[] | select(.event_type=="agent_state" and .state=="error")' >/dev/null 2>&1; then
-        echo "RALPH_API_OFFLINE: agent_state=error"; return 0
+      # Error events: kind=ErrorEvent classify as transient → API offline.
+      if printf '%s' "$events" | jq -e '(.items // .events // [])[] | select(.kind=="ErrorEvent")' >/dev/null 2>&1; then
+        echo "RALPH_API_OFFLINE: ErrorEvent in stream"; return 0
       fi
 
-      # Stream assistant text bodies to stdout (driver captures for marker grep).
-      new_text="$(printf '%s' "$events" | jq -r '.events[] | select(.event_type=="message" and .role=="assistant") | .content[]? | select(.type=="text") | .text' 2>/dev/null)"
+      # Stream assistant text from MessageEvent (source=agent, llm_message.role=assistant).
+      new_text="$(printf '%s' "$events" | jq -r '
+        (.items // .events // [])[] |
+        select(.source=="agent" and .kind=="MessageEvent") |
+        select(.llm_message.role=="assistant") |
+        .llm_message.content[]? |
+        select(.type=="text") |
+        .text' 2>/dev/null)"
       if [[ -n "$new_text" ]]; then
         printf '%s\n' "$new_text"
         assistant_buf="${assistant_buf}${new_text}"$'\n'
       fi
 
       # Advance the cursor to the server's max timestamp (server is authoritative).
-      maxts="$(printf '%s' "$events" | jq -r '[.events[].timestamp // empty] | max // empty' 2>/dev/null)"
+      maxts="$(printf '%s' "$events" | jq -r '[(.items // .events // [])[].timestamp // empty] | max // empty' 2>/dev/null)"
       [[ -n "$maxts" && "$maxts" != "null" ]] && last_iso="$maxts"
 
       if marker="$(oh_detect_marker "$assistant_buf")"; then
@@ -295,6 +339,37 @@ oh_main() {
     echo "RALPH_BLOCKED: $jwt_env not set"; return 0
   fi
   [[ -n "$base" ]] || { echo "RALPH_BLOCKED: runner.openhands.base_url not set"; return 0; }
+
+  # Resolve profile name → full LiteLLM model string.
+  # stream-start passes llm_model directly to the sandbox; the sandbox uses it
+  # as a bare LiteLLM identifier, NOT a profile key. So "sonnet" → BadRequestError.
+  # We must resolve it to the full model string (e.g. "openai/cp/claude-sonnet-4-7").
+  if [[ -n "$prof" && "$prof" != "null" ]]; then
+    local settings_body
+    if oh_curl GET "$base/api/v1/settings" "" 2>/dev/null; then
+      settings_body="$OH_BODY"
+    fi
+    if [[ -n "$settings_body" ]]; then
+      local resolved_model
+      resolved_model="$(printf '%s' "$settings_body" | python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+profiles=d.get('llm_profiles',{}).get('profiles',{})
+p=profiles.get('$prof',{})
+m=p.get('model','')
+print(m)
+" 2>/dev/null)"
+      if [[ -n "$resolved_model" && "$resolved_model" != "null" ]]; then
+        log "resolved profile '$prof' → model '$resolved_model'"
+        prof="$resolved_model"
+      else
+        log "WARN: profile '$prof' not found in user settings; will pass as-is and rely on server default"
+        prof=""  # fall back to server default
+      fi
+    else
+      log "WARN: could not fetch user settings for profile resolution; passing profile name as-is"
+    fi
+  fi
 
   local prompt full_suffix
   prompt="$(cat "$PROMPT_FILE")"
