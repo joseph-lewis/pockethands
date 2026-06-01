@@ -82,3 +82,30 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
   NEVER raise it for "I can't run an emulator/Marionette myself" — you CAN, so do it.
 - Skip-forward policy stands: if the first unchecked task is blocked ONLY on a real
   OAuth sign-in in an unattended run, skip past it and pick up the next runnable one.
+
+### [SEED — owner: Joseph] HARD GATES for the OPENHANDS_AGENT_WEDGE_FIRST_TURN PRD
+
+This PRD fixes the bug where the OpenHands sandbox agent receives a message,
+calls the LLM successfully, but emits ZERO action events and hangs forever
+(`execution_status: running`). The 502 on send-message is a SYMPTOM, not the bug.
+
+1. **NEVER declare a task/gate done on a TRIVIAL prompt.** A prompt like
+   "Reply OK" does NOT trigger the bug (it needs no tool call). EVERY verification
+   MUST use a TOOL-REQUIRING prompt (read a file, edit, run bash) and confirm an
+   actual `agent/ActionEvent` + final `agent/MessageEvent` appear in the events
+   stream. This is the #1 way this bug fooled the previous session — do not repeat it.
+2. **NEVER edit backend Python on the Mac** (AGENTS.md rule 1). All server-side
+   fixes happen on WSL via overlay patches in `.pockethands-patches/v0/` + an
+   image rebuild (deploy runbook §2.5). The Mac repo is Flutter + overlays only.
+3. **If the WSL host (100.74.102.102) is unreachable via SSH** (Tailscale down /
+   connect timeout), HALT and surface to the human. Do NOT loop on a dead network.
+4. **Do the cheapest diagnosis first:** T1 (try the Opus profile) before any code
+   change. If Opus works and Sonnet wedges, the fix is the LiteLLM proxy/model
+   mapping (T3), NOT the SDK (T4).
+5. **Clean up sandboxes** you create during testing (`docker rm -f` the
+   oh-agent-server-* containers) so you don't re-exhaust host memory (the original
+   secondary cause). GATE5 verifies no leak.
+6. The `runner.openhands` block can drive a LIVE conversation for GATE4 — but THIS
+   ralph loop itself runs on the **claude-tmux** runner (Mac-side), independent of
+   the broken OpenHands server, because the openhands-conversation runner is the
+   thing being fixed. Do not switch this loop to openhands-conversation mid-flight.
