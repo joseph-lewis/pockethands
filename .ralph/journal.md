@@ -151,3 +151,13 @@
 - Files changed: tools/gocode-notify/src/claude.ts (new), tools/gocode-notify/src/setup.ts, tools/gocode-notify/test/claude.test.ts (new), tools/gocode-notify/test/setup.test.ts
 - Commit: (see below)
 - Notes: New src/claude.ts: writeClaudeConfig (RuntimeConfigWriter) merges 3 fire-and-forget hooks (each `… || true`) + mcpServers entry (npx -y @gocode/notify mcp) into ~/.claude/settings.json, writes anti-double-ping SKILL.md. Ownership by stable marker (cmd contains `gocode-notify` AND `--source claude_code`) → idempotent + surgical uninstall at the command level. Wired into setup via new defaultConfigWriter router (Claude→real, others→pending). Zero runtime deps.
+
+### iter-015 @ 2026-06-01 18:20
+- Task picked: Cursor config writer: MERGE `stop` hook into `~/.cursor/hooks.json` + write rule + MCP into `~/.cursor/mcp.json`. Merge/idempotent/uninstall tests.
+- Result: success
+- Tests: pass (package `node --test` 143/143 on node:test, +10 this iter cursor.test.ts; loop test gate no-op exit 0)
+- Lint: pass (`tsc -p tsconfig.json` strict clean; loop lint gate no-op exit 0)
+- Sentinel: pass (runId h2pr2d6y5h69p3jf0popljtd, verdict pass, 0 findings — TRANSIENT: 8/8 analyzers hit upstream 429 (reset ~22m, beyond iter budget) so the review passed-through non-blocking, NOT a full substantive review. No Critical → gate passed. Mirrors the already-reviewed iter-014 claude.ts pattern; re-run later for a full pass if desired.)
+- Files changed: tools/gocode-notify/src/cursor.ts (new), tools/gocode-notify/src/setup.ts, tools/gocode-notify/test/cursor.test.ts (new), tools/gocode-notify/test/claude.test.ts, tools/gocode-notify/test/setup.test.ts
+- Commit: (see below)
+- Notes: New src/cursor.ts mirrors src/claude.ts: writeCursorConfig (RuntimeConfigWriter) merges a fire-and-forget `stop` hook (Cursor's flat {command} array shape, unlike Claude's nested {hooks:[{type,command}]}) into ~/.cursor/hooks.json preserving `version` + the user's stop entries; merges an mcpServers entry into the SEPARATE ~/.cursor/mcp.json; writes the anti-double-ping rule (alwaysApply:false) to ~/.cursor/rules/gocode-notify.md. Ownership by stable markers (cmd contains `gocode-notify` AND `--source cursor`) → idempotent + surgical uninstall at the entry level. Wired into setup defaultConfigWriter router (Cursor→real). Updated 2 existing tests that used Cursor as the now-stale 'pending/no-writer' example → OpenCode (the only remaining pending runtime). Zero runtime deps.

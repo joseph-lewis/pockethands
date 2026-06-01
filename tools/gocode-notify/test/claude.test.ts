@@ -263,10 +263,11 @@ test("defaultConfigWriter routes Claude Code to writeClaudeConfig, others to pen
   assert.ok(claude.written.length >= 2);
   assert.ok(await exists(claudeSettingsPath(home)));
 
-  const cursor: RuntimeStatus = { name: "Cursor", detected: true, configPath: "", configWritten: false };
-  const pending = await defaultConfigWriter(cursor, home);
+  // OpenCode's writer has not landed yet → still routes to pending.
+  const opencode: RuntimeStatus = { name: "OpenCode", detected: true, configPath: "", configWritten: false };
+  const pending = await defaultConfigWriter(opencode, home);
   assert.equal(pending.skipped, true);
   assert.deepEqual(pending.written, []);
   // Sanity: pendingConfigWriter still behaves as before.
-  assert.equal((await pendingConfigWriter(cursor, home)).skipped, true);
+  assert.equal((await pendingConfigWriter(opencode, home)).skipped, true);
 });

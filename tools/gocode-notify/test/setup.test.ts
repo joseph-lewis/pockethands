@@ -189,9 +189,9 @@ test("the default config writer reports a runtime without a writer as pending", 
     home: home.home,
     pairCode: "123456",
     pairImpl: spyPair(okPair).impl,
-    // Cursor's writer has not landed yet → defaultConfigWriter falls through to
-    // pendingConfigWriter (Claude Code, by contrast, now routes to a real writer).
-    detectImpl: detectStub("Cursor"),
+    // OpenCode's writer has not landed yet → defaultConfigWriter falls through to
+    // pendingConfigWriter (Claude Code and Cursor, by contrast, route to real writers).
+    detectImpl: detectStub("OpenCode"),
     // no writeConfig → defaultConfigWriter
   });
   assert.equal(result.configs.length, 1);

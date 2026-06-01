@@ -24,6 +24,7 @@ import { login, type LoginOptions, type LoginResult } from "./login.js";
 import { readCredentials, type Credentials, type PathOpts } from "./creds.js";
 import { detectRuntimes, type RuntimeStatus } from "./status.js";
 import { writeClaudeConfig, CLAUDE_RUNTIME_NAME } from "./claude.js";
+import { writeCursorConfig, CURSOR_RUNTIME_NAME } from "./cursor.js";
 import type { StepLine } from "./agent.js";
 
 /** Outcome of writing one runtime's configuration (hooks / rule / MCP entry). */
@@ -65,13 +66,14 @@ export const pendingConfigWriter: RuntimeConfigWriter = async (runtime) => ({
 
 /**
  * The default config writer used in production: routes each detected runtime to
- * its dedicated writer. Claude Code is wired to {@link writeClaudeConfig};
- * runtimes whose writer has not landed yet fall through to
- * {@link pendingConfigWriter} (a no-op, fully idempotent). The Cursor / OpenCode
- * writers register here as their tracker tasks land.
+ * its dedicated writer. Claude Code is wired to {@link writeClaudeConfig} and
+ * Cursor to {@link writeCursorConfig}; runtimes whose writer has not landed yet
+ * (OpenCode) fall through to {@link pendingConfigWriter} (a no-op, fully
+ * idempotent).
  */
 export const defaultConfigWriter: RuntimeConfigWriter = async (runtime, opts) => {
   if (runtime.name === CLAUDE_RUNTIME_NAME) return writeClaudeConfig(runtime, opts);
+  if (runtime.name === CURSOR_RUNTIME_NAME) return writeCursorConfig(runtime, opts);
   return pendingConfigWriter(runtime, opts);
 };
 
