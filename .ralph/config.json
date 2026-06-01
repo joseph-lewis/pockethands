@@ -51,7 +51,7 @@
       "selected_repository": null,
       "selected_branch": null,
       "_repo_comment": "Both nullable. When null the runner reuses one conversation per loop. When set, a fresh conversation is created with that repo cloned into the sandbox.",
-      "conversation_id": "17c7da668dfe4b03b4abb83164be1726",
+      "conversation_id": null,
       "_conversation_id_comment": "Set by the runner on first iter; reused on subsequent iters (one conversation per loop). Mirrored to state.json.runner_conversation_id so it survives driver restarts.",
       "system_message_suffix": null,
       "_system_message_suffix_comment": "Optional per-loop suffix. The runner ALWAYS appends the RALPH_* exit-marker contract last (PRD \u00a78.3).",
