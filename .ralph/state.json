@@ -1,14 +1,15 @@
 {
   "version": 1,
   "started_at": "2026-06-01T16:20:52Z",
-  "last_iter_at": null,
-  "current_iter": 0,
-  "total_iters_run": 0,
+  "last_iter_at": "2026-06-01T16:21:30Z",
+  "current_iter": 1,
+  "total_iters_run": 1,
   "consecutive_failures": 0,
-  "completed_tasks": 0,
+  "completed_tasks": 1,
   "total_tasks": 1,
-  "status": "initialized",
-  "last_pid": null,
+  "status": "running",
+  "last_pid": 72524,
   "stop_requested": false,
-  "running_prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/OPENHANDS_AGENT_WEDGE_FIRST_TURN_PRD_2026-06-01.md"
+  "running_prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/OPENHANDS_AGENT_WEDGE_FIRST_TURN_PRD_2026-06-01.md",
+  "questions_raised": 0
 }
