@@ -127,6 +127,26 @@ case "$PROMPT" in *"Ralph Oracle"*)               ok "oracle.md template body pr
 case "$PROMPT" in *"## The PRD (for context)"*)    ok "'## The PRD (for context)' header intact" ;; *) bad "'## The PRD (for context)' header changed/MISSING" ;; esac
 case "$PROMPT" in *"## The question to answer"*)   ok "'## The question to answer' header intact" ;; *) bad "'## The question to answer' header changed/MISSING" ;; esac
 
+# ---- T14: stall-patterns section present AND before Decision principles -----
+echo "=== TEST: '## Detecting stall patterns' present and before '## Decision principles' (T14) ==="
+STALL_LINE="$(printf '%s\n' "$PROMPT" | grep -n '^## Detecting stall patterns' | head -1 | cut -d: -f1)"
+DECISION_LINE="$(printf '%s\n' "$PROMPT" | grep -n '^## Decision principles' | head -1 | cut -d: -f1)"
+
+if [ -n "$STALL_LINE" ]; then ok "'## Detecting stall patterns' section present"; else bad "'## Detecting stall patterns' section MISSING"; fi
+if [ -n "$DECISION_LINE" ]; then ok "'## Decision principles' section present"; else bad "'## Decision principles' section MISSING"; fi
+if [ -n "$STALL_LINE" ] && [ -n "$DECISION_LINE" ] && [ "$STALL_LINE" -lt "$DECISION_LINE" ]; then
+  ok "stall-patterns section ($STALL_LINE) appears BEFORE Decision principles ($DECISION_LINE)"
+else
+  bad "stall-patterns section does NOT appear before Decision principles (stall=$STALL_LINE decision=$DECISION_LINE)"
+fi
+
+# Spot-check that the five stall-pattern fingerprints are actually present (not
+# just an empty header). One distinctive phrase per pattern.
+case "$PROMPT" in *'timed out after N s'*)        ok "pattern 1 (timed-out-after-N) present" ;; *) bad "pattern 1 (timed-out-after-N) MISSING" ;; esac
+case "$PROMPT" in *'repeated 3+ times'*)          ok "pattern 2 (repeated-3+-times) present" ;; *) bad "pattern 2 (repeated-3+-times) MISSING" ;; esac
+case "$PROMPT" in *'assembleDebug'*)              ok "pattern 3/4 (Gradle/assembleDebug) present" ;; *) bad "pattern 3/4 (Gradle/assembleDebug) MISSING" ;; esac
+case "$PROMPT" in *'analysis paralysis'*)         ok "pattern 5 (analysis-paralysis) present" ;; *) bad "pattern 5 (analysis-paralysis) MISSING" ;; esac
+
 # ---- compose-only must NOT write an answer file (no side effects) -----------
 echo "=== TEST: compose-only mode has no side effects ==="
 if [ -f "$PROJ/.ralph/questions/answered/$(basename "$QF")" ]; then

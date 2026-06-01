@@ -180,9 +180,70 @@ emit_past_decisions_block() {
   printf '</USER_PAST_DECISIONS>\n'
 }
 
+# T14 (PRD): the "Detecting stall patterns" section, mirrored verbatim from the
+# Homer oracle prompt (~/.cursor/skills/homer/prompts/oracle.md) with the only
+# adaptation being the project-local guardrails path (.homer -> .ralph). It is
+# spliced into the composed oracle prompt BEFORE the "## Decision principles"
+# section so these diagnostics take PRIORITY over the general decision
+# principles when the worker is stuck on a timeout / retry-loop / analysis-
+# paralysis stall.
+stall_patterns_section() {
+  cat <<'STALL_EOF'
+## Detecting stall patterns — diagnose before deciding
+
+If the question body or the agent.log excerpt it references shows ANY of these, apply these
+rules FIRST (higher priority than the general decision principles):
+
+1. **"timed out after N s" on a build/install command** — the command is probably fine; it just
+   needs a longer `timeout_sec`. Answer: *"Retry with `timeout_sec: N*2`. The command is NOT
+   broken — the default timeout is insufficient for this build step."* Include the exact corrected
+   `run_shell` call with the explicit `timeout_sec`. Common targets: flutter/gradle → 900,
+   cargo → 1200, docker build → 1800.
+
+2. **Same shell command repeated 3+ times with the same failure** — the loop is stuck in a
+   retry loop. Answer MUST: (a) identify the root cause from the error output, (b) give a
+   DIFFERENT approach that avoids the loop, (c) explicitly say "Do NOT run `<failing command>`
+   again without changing the approach first." Optionally append a guardrail lesson to
+   `.ralph/guardrails.md` so future iters don't repeat the mistake.
+
+3. **"assembleDebug" / Gradle / `flutter run` mentioned with timeout** — almost always a
+   timeout, not a build failure. Tell the loop: use `timeout_sec: 900` minimum; silence during
+   Gradle compile (up to 5 min) is NORMAL and NOT a hang.
+
+4. **"ERROR: command timed out" + build-in-progress phrases ("Running Gradle task",
+   "assembleDebug", "compiling", "linking") in the same error** — the build was mid-compile when
+   killed. Answer: *"Build was working. Retry with `timeout_sec: 900`. Do not change the
+   command or approach."*
+
+5. **Worker appears to be doing only file-reading or orientation for many rounds without any
+   concrete build/test/deploy action** — scope creep or analysis paralysis. Answer: pick ONE
+   concrete next action and say *"Stop reading files. Your next run_shell call must be: `<exact
+   command>`. Do it now."* Be directive.
+STALL_EOF
+}
+
+# Emit the oracle.md template, splicing the stall-patterns section in right
+# before the "## Decision principles" header (T14) so it takes priority. If that
+# header is ever absent from the template, the template is emitted unchanged
+# followed by the section (so the section is never dropped).
+emit_oracle_template_with_stall_patterns() {
+  local ln
+  ln="$(grep -n '^## Decision principles' "$ORACLE_PROMPT_TEMPLATE" 2>/dev/null | head -1 | cut -d: -f1)"
+  if [ -n "$ln" ] && [ "$ln" -gt 1 ] 2>/dev/null; then
+    head -n "$((ln - 1))" "$ORACLE_PROMPT_TEMPLATE"
+    stall_patterns_section
+    printf '\n'
+    tail -n "+$ln" "$ORACLE_PROMPT_TEMPLATE"
+  else
+    cat "$ORACLE_PROMPT_TEMPLATE"
+    printf '\n'
+    stall_patterns_section
+  fi
+}
+
 # Emit the full composed oracle prompt to stdout (the six context sections).
 compose_oracle_prompt() {
-  cat "$ORACLE_PROMPT_TEMPLATE"
+  emit_oracle_template_with_stall_patterns
   printf '\n\n---\n\n'
   printf '## The PRD (for context)\n\n'
   printf '%s\n' "$PRD_BODY"

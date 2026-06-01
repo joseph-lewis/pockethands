@@ -133,3 +133,13 @@
 - Files changed: .cursor/skills/ralph/scripts/_loop_inner.sh, .pockethands-patches/v0/tests/scripts/test_hang_extension.sh
 - Commit: (this iter)
 - Notes: Extended run_one_iter()'s watchdog with a "slow but alive" growth-check. New pure helper watchdog_timeout_decision(idle,stall,exts,max)->extend|kill (extend iff log grew within the last HANG_STALL_SEC AND ITER_EXTENSIONS<cap=2). The unconditional hard-cap kill is now gated by an effective_timeout that starts at HANG_TIMEOUT_SEC and is pushed out by HANG_TIMEOUT_SEC/2 per extension (max 2; ITER_EXTENSIONS reset per iter alongside ITER_HUNG); when the decision is "kill" (no headroom OR cap hit) it kills exactly as before. The original log-stall (HANG_STALL_SEC silence) kill path below is byte-for-byte UNCHANGED — a truly silent iter is still killed by it well before the total cap is reached, so "existing hang-on-silence behaviour preserved exactly" holds. Added RALPH_TEST_WATCHDOG_DECISION seam (mirrors the T12 RALPH_PRINT_SHELL_TIMEOUT_AND_EXIT seam) so the test exercises the real decision without spawning a runner. Test asserts growing->extend, silent->kill, idle==stall boundary->kill, cap-reached->kill, 1/2->extend, plus grep wiring + bash -n. Scope strictly T13 — _loop_inner.sh watchdog + the new test only; no config.json edit (live hard rule), no other watchdog behaviour changed.
+
+### iter-013 @ 2026-06-01 22:10
+- Task picked: T14 — Stall-pattern fingerprints in the oracle prompt (bash). (Skipped first-unchecked T11 — HUMAN-CREDENTIAL: needs prod access/JWT/a phone, unattended overnight; per standing OAuth/credential rule. T14 is independent of T11 and runnable now.)
+- Result: success
+- Tests: pass (test_oracle_context_completeness.sh 18 passed, 0 failed; configured no-op test gate exit 0)
+- Lint: pass (configured no-op lint gate exit 0)
+- Sentinel: pass (runId qg4hen1gfegtz110dt47kovr, verdict pass, 0 findings — analyzers hit transient 429 rate-limits, non-blocking pass-through, no Critical)
+- Files changed: .cursor/skills/ralph/scripts/ralph_answer_question.sh, .pockethands-patches/v0/tests/scripts/test_oracle_context_completeness.sh
+- Commit: (this iter)
+- Notes: Added stall_patterns_section() (verbatim Homer "## Detecting stall patterns", 5 patterns; only adaptation .homer->.ralph guardrails path) + emit_oracle_template_with_stall_patterns() that splices it BEFORE "## Decision principles" via grep+head/tail (fallback appends if header absent). compose_oracle_prompt() now calls the splicer instead of bare `cat`. Fixture test extended +7 assertions: section present, ordering (stall L17 < decision L48), 4 pattern spot-checks. Narrowly scoped; predict/escalation paths untouched.
