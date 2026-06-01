@@ -19,7 +19,7 @@
 - [x] **T-2** — Wire `_per_user_mining_lifespan` into `app.py`, gated on `OH_MEMPALACE_AUTOMINE_ENABLED` (default off). (AC-1, AC-2)
 - [x] **T-3** — Best-effort session-end hook via `mine_on_session_end` IF reachable from the overlay; else documented `[DEFERRED — upstream hook]`. (AC-5)
 - [x] **T-4** — Add `test_per_user_mining_loop.py` (enumeration, gate truth table, isolation regression, no-raise, cancellation). (AC-6, AC-7)
-- [ ] **T-5** — Confirm existing `test_per_user_mining.py` stays green + `flutter analyze` clean. (AC-7)
+- [x] **T-5** — Confirm existing `test_per_user_mining.py` stays green + `flutter analyze` clean. (AC-7)
 - [ ] **T-6** — Add `OH_MEMPALACE_AUTOMINE_*` env keys to `apply_knowledge_health_env.sh`. (AC-8)
 - [ ] **T-7** — Document §5.2 rebuild/deploy commands verbatim from runbook §2.5; run the deploy IF §5.4 preconditions met, else `[DEFERRED — needs human deploy]`. (AC-8)
 - [ ] **T-8** — Post-deploy verification via host diagnostics (journal + per-user container log) + Knowledge Health card goes fresh; if deploy deferred, record the verification steps to run after the human deploys. (AC-8)
