@@ -66,3 +66,13 @@
 - Files changed: .cursor/skills/ralph/scripts/ralph_answer_question.sh, .pockethands-patches/v0/tests/scripts/test_oracle_context_completeness.sh
 - Commit: (this iter)
 - Notes: Extended ralph_answer_question.sh's FULL_PROMPT composition from {PRD,question} to all SIX §4.4 sections: + tracker, + last ~30 journal entries (awk-sliced on `^### iter-[0-9]` headers, whole-file fallback when <=30), + guardrails, + always-present <USER_PAST_DECISIONS> block (cold-start note when ORACLE_NEAREST_REFS empty). Refactored inline `{...}>FULL_PROMPT` into compose_oracle_prompt()/emit_past_decisions_block() + a RALPH_ANSWER_COMPOSE_ONLY=1 test seam that dumps the prompt and exits before main() (no network/oracle call). Normal resolution path (predict pre-step + escalate_to_human) byte-for-byte unchanged; marker-contract headers ("## The PRD (for context)", "## The question to answer") intact; legacy inject_past_decisions() left untouched (dead on active path). Scope strictly ralph_answer_question.sh per T5 done-when — did NOT touch ralph_oracle.sh (T4)/supervisor (T9)/backend Python. Test drives the REAL script in compose-only mode against a throwaway .ralph fixture (35 journal entries -> asserts oldest #1 sliced, newest #35 kept).
+
+### iter-006 @ 2026-06-01 21:25
+- Task picked: T6 — Learning-transfer regression test (pytest, server-side).
+- Result: success
+- Tests: pass (new test_learning_transfer.py 3/3; regression tests/oracle/ 61 passed; py_compile clean; configured no-op test gate exit 0)
+- Lint: pass (configured no-op lint gate exit 0)
+- Sentinel: pass (runId xg249d4zisdizub3zjqmraq3, verdict pass, 0 findings — analyzers hit a TRANSIENT 429 rate-limit and passed through non-blocking; no Critical, gate passes; same condition as iter-005)
+- Files changed: .pockethands-patches/v0/tests/oracle/test_learning_transfer.py
+- Commit: (this iter)
+- Notes: Test-only change (no production code touched). Proves §4.5 model-independence: engine.predict reads ONLY oracle/decisions.jsonl (keyed by user_id) and never settings.json (where default_ralph_oracle_profile lives), so swapping the oracle profile leaves recall byte-identical. 3 tests: (1) before/after oracle-profile swap unset->opus->sonnet — predicted+confidence+recall_score+nearest_refs identical; (2) writing the oracle setting leaves decisions.jsonl byte-for-byte unchanged (sibling files under same <user_id>/ dir); (3) two users with different oracle models each predict from their OWN history only (per-user isolation). Reuses existing users_dir fixture (OPENHANDS_USERS_DIR tmp tree) so both stores resolve the same dir. Docstrings explicitly document learning keyed by user_id, not model. Scope strictly T6 — no engine/store/accessor edits.
