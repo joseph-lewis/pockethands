@@ -113,3 +113,12 @@
 - Sentinel: pass (runId emvrq0npue5zs0q4fe8nl8o0, verdict pass, 0 findings; analyzers hit transient 429 rate-limit → non-blocking pass-through, no Critical).
 - Files changed: tools/gocode-notify/{package.json,package-lock.json,src/cli.ts,src/mcp.ts(new),test/mcp.test.ts(new)}
 - Notes: Low-level SDK `Server` (raw JSON-Schema tool defs) to avoid pulling zod into our own source; only direct dep added is @modelcontextprotocol/sdk@^1.29.0. Handlers (handleNotify/handleStatus) are pure+unit-tested; on-demand MCP sends do NOT queue to outbox (stale push would confuse). serveStdio keeps process alive until client disconnect via server.onclose. Full JSON-RPC initialize+tools/list handshake test is the NEXT tracker task (kept scope to one box); verified the round-trip manually via InMemoryTransport.
+
+### iter-011 @ 2026-06-01 17:55
+- Task picked: MCP handshake smoke test: `initialize` + `tools/list` → exactly two tools with valid input schemas.
+- Result: success
+- Tests: pass (loop gate no-op exit 0; package `node --test dist/test/**` 98/98 pass, incl 5 new handshake tests)
+- Lint: pass (loop gate no-op exit 0; `tsc -p tsconfig.json` clean)
+- Sentinel: pass (runId xj2z8ddbwlx8je8fnmv6lyf9, verdict pass, 0 findings; analyzers hit transient 429 rate-limits → non-blocking pass-through, 0 Critical)
+- Files changed: tools/gocode-notify/test/mcp-handshake.test.ts (test-only; dist/ gitignored)
+- Notes: Drives real JSON-RPC initialize+tools/list via SDK Client + InMemoryTransport.createLinkedPair against createMcpServer(). Asserts exactly gocode_notify+gocode_notify_status, object input schemas, title-required/kind-enum + no-arg shapes over the wire. No production code touched.
