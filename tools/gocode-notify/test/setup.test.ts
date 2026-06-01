@@ -183,20 +183,43 @@ test("a failed pairing yields ok:false and a failing summary", async () => {
   assert.equal(result.steps.at(-1)?.ok, false);
 });
 
-test("the default config writer reports each detected runtime as pending", async () => {
+test("the default config writer reports a runtime without a writer as pending", async () => {
   const home = await tempHome();
   const result = await setup({
     home: home.home,
     pairCode: "123456",
     pairImpl: spyPair(okPair).impl,
-    detectImpl: detectStub("Claude Code"),
-    // no writeConfig → pendingConfigWriter
+    // Cursor's writer has not landed yet → defaultConfigWriter falls through to
+    // pendingConfigWriter (Claude Code, by contrast, now routes to a real writer).
+    detectImpl: detectStub("Cursor"),
+    // no writeConfig → defaultConfigWriter
   });
   assert.equal(result.configs.length, 1);
   assert.equal(result.configs[0].skipped, true);
   assert.deepEqual(result.configs[0].written, []);
   // Pending is not a failure → setup still ok.
   assert.equal(result.ok, true);
+});
+
+test("the default config writer routes Claude Code to the real writer", async () => {
+  const home = await tempHome();
+  const result = await setup({
+    home: home.home,
+    pairCode: "123456",
+    pairImpl: spyPair(okPair).impl,
+    detectImpl: detectStub("Claude Code"),
+    // no writeConfig → defaultConfigWriter → writeClaudeConfig
+  });
+  assert.equal(result.configs.length, 1);
+  assert.equal(result.configs[0].skipped, false);
+  assert.ok(result.configs[0].written.length >= 2, "settings.json + skill written");
+  assert.equal(result.ok, true);
+  // The real writer actually created the settings file under the temp HOME.
+  const settings = JSON.parse(
+    await fs.readFile(path.join(home.home, ".claude", "settings.json"), "utf8"),
+  );
+  assert.ok(settings.hooks?.Stop, "Stop hook merged");
+  assert.ok(settings.mcpServers?.["gocode-notify"], "MCP entry merged");
 });
 
 test("pendingConfigWriter writes nothing (idempotent) and never fails", async () => {

@@ -23,6 +23,7 @@
 import { login, type LoginOptions, type LoginResult } from "./login.js";
 import { readCredentials, type Credentials, type PathOpts } from "./creds.js";
 import { detectRuntimes, type RuntimeStatus } from "./status.js";
+import { writeClaudeConfig, CLAUDE_RUNTIME_NAME } from "./claude.js";
 import type { StepLine } from "./agent.js";
 
 /** Outcome of writing one runtime's configuration (hooks / rule / MCP entry). */
@@ -62,6 +63,18 @@ export const pendingConfigWriter: RuntimeConfigWriter = async (runtime) => ({
   detail: "config writer not yet implemented",
 });
 
+/**
+ * The default config writer used in production: routes each detected runtime to
+ * its dedicated writer. Claude Code is wired to {@link writeClaudeConfig};
+ * runtimes whose writer has not landed yet fall through to
+ * {@link pendingConfigWriter} (a no-op, fully idempotent). The Cursor / OpenCode
+ * writers register here as their tracker tasks land.
+ */
+export const defaultConfigWriter: RuntimeConfigWriter = async (runtime, opts) => {
+  if (runtime.name === CLAUDE_RUNTIME_NAME) return writeClaudeConfig(runtime, opts);
+  return pendingConfigWriter(runtime, opts);
+};
+
 /** Inputs to {@link setup}. */
 export interface SetupOptions extends PathOpts {
   /** `--pair-code`: 6-digit code for non-interactive pairing. */
@@ -82,7 +95,7 @@ export interface SetupOptions extends PathOpts {
   pairImpl?: (opts: LoginOptions) => Promise<LoginResult>;
   /** Injectable runtime detector (defaults to {@link detectRuntimes}). */
   detectImpl?: (opts?: PathOpts) => Promise<RuntimeStatus[]>;
-  /** Injectable per-runtime config writer (defaults to {@link pendingConfigWriter}). */
+  /** Injectable per-runtime config writer (defaults to {@link defaultConfigWriter}). */
   writeConfig?: RuntimeConfigWriter;
 }
 
@@ -146,7 +159,7 @@ export async function setup(opts: SetupOptions = {}): Promise<SetupResult> {
   // ── Step 3: write configs for each DETECTED runtime ───────────────────────
   // Undetected runtimes are skipped silently (PRD §5.2) — only what's installed
   // gets configured.
-  const writeConfig = opts.writeConfig ?? pendingConfigWriter;
+  const writeConfig = opts.writeConfig ?? defaultConfigWriter;
   const configs: ConfigWriteResult[] = [];
   for (const runtime of detected.filter((r) => r.detected)) {
     const result = await writeConfig(runtime, pathOpts);

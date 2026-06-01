@@ -141,3 +141,13 @@
 - Sentinel: pass (runId oxkufs4yy9qi2hglag9eisws, verdict pass, 0 findings — TRANSIENT: all 10 analyzers hit upstream 429 rate-limit so the review passed-through non-blocking, NOT a full review. No Critical → gate passed. Re-run later for a full pass if desired.)
 - Files changed: tools/gocode-notify/src/detect.ts (new), tools/gocode-notify/test/detect.test.ts (new), tools/gocode-notify/src/status.ts
 - Notes: Extracted the dir-only detector that lived in status.ts into a canonical src/detect.ts and added the PRD §5.2 "`claude` on PATH" branch for Claude Code. $PATH is injectable via DetectOptions.path so detection is deterministic in tests (real installs don't leak in). status.ts now re-exports RuntimeSpec/RUNTIMES/RuntimeStatus/detectRuntimes from detect.ts, so setup.ts + all existing test imports keep working untouched. 12 fixture-HOME cases cover dir detection, PATH detection, per-runtime PATH commands, configWritten flip, OpenCode dual-dir + first-wins, missing-HOME safety, and empty-PATH-segment handling.
+
+### iter-014 @ 2026-06-01 18:10
+- Task picked: Claude Code config writer: MERGE `Stop`+`Notification`+`SubagentStop` into `~/.claude/settings.json` + write skill + MCP entry. Merge/idempotent/uninstall tests.
+- Result: success
+- Tests: pass (package `npm test` 133/133 on node:test, +2 this iter; loop test gate no-op exit 0)
+- Lint: pass (`tsc --noEmit` strict clean; loop lint gate no-op exit 0)
+- Sentinel: pass (runId rrrzfpzolxpuizziw5f5363b, verdict pass_with_warnings, 0 Critical; first run fvphos4nntwscdcqu19bm1ly was a transient 8/8-analyzer 429 pass-through, re-ran after quota reset). 2 medium + 3 low warnings; addressed 4 in-iter (hook-level ownership so a user cmd sharing a group with ours survives merge/uninstall; partial-write reporting; ENOENT-only stat in uninstall; stale SetupOptions doc). Left finding #5 (bare `gocode-notify` in hooks vs `npx` for MCP) — matches PRD §5.3 verbatim and avoids npx cold-start on every agent turn; deliberate.
+- Files changed: tools/gocode-notify/src/claude.ts (new), tools/gocode-notify/src/setup.ts, tools/gocode-notify/test/claude.test.ts (new), tools/gocode-notify/test/setup.test.ts
+- Commit: (see below)
+- Notes: New src/claude.ts: writeClaudeConfig (RuntimeConfigWriter) merges 3 fire-and-forget hooks (each `… || true`) + mcpServers entry (npx -y @gocode/notify mcp) into ~/.claude/settings.json, writes anti-double-ping SKILL.md. Ownership by stable marker (cmd contains `gocode-notify` AND `--source claude_code`) → idempotent + surgical uninstall at the command level. Wired into setup via new defaultConfigWriter router (Claude→real, others→pending). Zero runtime deps.
