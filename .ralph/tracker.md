@@ -13,7 +13,7 @@
 - [x] **B-AC4:** Empty chat shows the Ralph placeholder (distinct icon + title + body) in Ralph mode, and the original agent placeholder otherwise.
 - [x] **B-AC5:** On a populated chat, the only Ralph differentiation is the orange colour + the pre-existing Ralph strip/drafting bubble (no new chrome).
 - [x] **B-AC6:** Toggling Agent⇄Ralph live re-themes instantly with no flicker or navigation churn; all existing composer-mode tests stay green.
-- [ ] **B-AC7:** `flutter analyze` clean + new B-Test-1..4 green.
+- [x] **B-AC7:** `flutter analyze` clean + new B-Test-1..4 green.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
