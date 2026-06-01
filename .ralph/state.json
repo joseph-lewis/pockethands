@@ -1,16 +1,16 @@
 {
   "version": 1,
   "started_at": "2026-06-01T13:27:19Z",
-  "last_iter_at": "2026-06-01T15:16:06Z",
-  "current_iter": 5,
-  "total_iters_run": 5,
-  "consecutive_failures": 5,
+  "last_iter_at": "2026-06-01T15:21:43Z",
+  "current_iter": 0,
+  "total_iters_run": 0,
+  "consecutive_failures": 0,
   "completed_tasks": 0,
   "total_tasks": 15,
-  "status": "paused_max_failures",
-  "last_pid": 14800,
-  "stop_requested": true,
+  "status": "initialized",
+  "last_pid": 29245,
+  "stop_requested": false,
   "running_prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/RALPH_CHAT_QUEUE_STATUS_UX_PRD_2026-06-01.md",
   "questions_raised": 0,
-  "runner_conversation_id": "aaf92b8e6bc947349069a1d2b4c89946"
+  "runner_conversation_id": null
 }
