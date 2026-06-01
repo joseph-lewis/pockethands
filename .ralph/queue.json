@@ -9,16 +9,23 @@
       "init_args": []
     },
     {
-      "id": "q-1780306714065-RALPH_CHAT_QUEUE_STATUS_UX_PRD_2026-06-01",
-      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/RALPH_CHAT_QUEUE_STATUS_UX_PRD_2026-06-01.md",
-      "added_at": "2026-06-01T09:38:34.065Z",
+      "id": "q-1780330695-OPENHANDS_AGENT_WEDGE_FIRST_TURN_PRD_2026-06-01",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/OPENHANDS_AGENT_WEDGE_FIRST_TURN_PRD_2026-06-01.md",
+      "added_at": "2026-06-01T16:18:15Z",
       "status": "pending",
       "init_args": []
     },
     {
-      "id": "q-1780307061311-GOCODE_HOME_UX_OVERHAUL_PRD_2026-06-01",
+      "id": "q-1780330695-RALPH_CHAT_QUEUE_STATUS_UX_PRD_2026-06-01",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/RALPH_CHAT_QUEUE_STATUS_UX_PRD_2026-06-01.md",
+      "added_at": "2026-06-01T16:18:15Z",
+      "status": "pending",
+      "init_args": []
+    },
+    {
+      "id": "q-1780330695-GOCODE_HOME_UX_OVERHAUL_PRD_2026-06-01",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/GOCODE_HOME_UX_OVERHAUL_PRD_2026-06-01.md",
-      "added_at": "2026-06-01T09:44:21.311Z",
+      "added_at": "2026-06-01T16:18:15Z",
       "status": "pending",
       "init_args": []
     }
