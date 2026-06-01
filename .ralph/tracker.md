@@ -18,7 +18,7 @@
 - [x] **T-3** — Expand the Global MCPs sentinel `description` (+ optional info affordance, else `[DEFERRED]`). (AC-4)
 - [x] **T-4** — Widget test (info button present, dialog shows "About Sentinel", tap isolation). (AC-5)
 - [x] **T-5** — `flutter analyze` clean + existing tests green; confirm copy says "the GoCode agent" and keeps "Sentinel". (AC-5, AC-6)
-- [ ] **T-6** — Sentinel review of the diff; triage; record verdicts. (quality gate)
+- [x] **T-6** — Sentinel review of the diff; triage; record verdicts. (quality gate)
 - [ ] **T-7** — `/docs` summary (`SENTINEL_EXPLAINER_INFO.md`) per the project-docs-generation rule (what Sentinel is, where the explainer lives, the reused info-button pattern).
 <!-- TASKS_END -->
 
