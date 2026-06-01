@@ -21,6 +21,13 @@
       "added_at": "2026-06-01T02:29:11Z",
       "status": "pending",
       "init_args": []
+    },
+    {
+      "id": "q-1780306714065-RALPH_CHAT_QUEUE_STATUS_UX_PRD_2026-06-01",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/RALPH_CHAT_QUEUE_STATUS_UX_PRD_2026-06-01.md",
+      "added_at": "2026-06-01T09:38:34.065Z",
+      "status": "pending",
+      "init_args": []
     }
   ]
 }

@@ -1,0 +1,147 @@
+diff --git a/pockethands/lib/services/fcm_lifecycle_coordinator.dart b/pockethands/lib/services/fcm_lifecycle_coordinator.dart
+index 525e376..5b0728f 100644
+--- a/pockethands/lib/services/fcm_lifecycle_coordinator.dart
++++ b/pockethands/lib/services/fcm_lifecycle_coordinator.dart
+@@ -37,7 +37,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ import '../core/api/api_client.dart';
+ import '../core/auth/auth_controller.dart';
+ import '../core/server/server_config.dart';
+-import 'firebase_push_notification_service.dart';
+ import 'push_notification_service.dart';
+ 
+ /// Owns the FCM token <-> auth lifecycle binding. One instance per app
+@@ -86,14 +85,15 @@ class FcmLifecycleCoordinator {
+       dio: _dioBuilder(),
+       jwt: _jwtBuilder(),
+     );
+-    final service = _service;
+-    if (service is FirebasePushNotificationService) {
+-      // Idempotent: only wire the refresh listener once per session.
+-      _tokenRefreshSub ??= service.wireTokenRefresh(
+-        dioBuilder: _dioBuilder,
+-        jwtBuilder: _jwtBuilder,
+-      );
+-    }
++    // Idempotent: only wire the refresh listener once per session. On the
++    // real Firebase impl this re-registers the token on every FCM
++    // rotation; on the stub (iOS / web / no Firebase project) it is a
++    // no-op subscription — either way the coordinator owns its lifetime
++    // without a Firebase-vs-stub branch.
++    _tokenRefreshSub ??= _service.wireTokenRefresh(
++      dioBuilder: _dioBuilder,
++      jwtBuilder: _jwtBuilder,
++    );
+     _registered = true;
+   }
+ 
+diff --git a/pockethands/lib/services/firebase_push_notification_service.dart b/pockethands/lib/services/firebase_push_notification_service.dart
+index 5242d67..6f246b1 100644
+--- a/pockethands/lib/services/firebase_push_notification_service.dart
++++ b/pockethands/lib/services/firebase_push_notification_service.dart
+@@ -273,6 +273,7 @@ class FirebasePushNotificationService implements PushNotificationService {
+   /// it changes so the server's "send to this device" list stays
+   /// fresh. Call once from `main.dart` after sign-in plumbing is
+   /// ready so we know which [Dio] / JWT to use.
++  @override
+   StreamSubscription<String> wireTokenRefresh({
+     required Dio Function() dioBuilder,
+     required String? Function() jwtBuilder,
+diff --git a/pockethands/lib/services/push_notification_service.dart b/pockethands/lib/services/push_notification_service.dart
+index e90b642..88939ca 100644
+--- a/pockethands/lib/services/push_notification_service.dart
++++ b/pockethands/lib/services/push_notification_service.dart
+@@ -300,6 +300,21 @@ abstract class PushNotificationService {
+     required String? jwt,
+   });
+ 
++  /// Wire FCM token rotation so the server's send-list stays fresh. The
++  /// device token is rotated periodically by FCM (~weekly, plus on
++  /// reinstall / data-clear); every rotation must re-POST the new token
++  /// via [registerDeviceTokenWithServer]. Called once from the
++  /// post-sign-in flow ([FcmLifecycleCoordinator.onSignedIn]) so it knows
++  /// which [Dio] / JWT to use, and the returned [StreamSubscription] is
++  /// cancelled on sign-out / teardown. On platforms without a real FCM
++  /// token (the stub) this returns a live-but-silent subscription that
++  /// never fires, so the caller can store + cancel it without a
++  /// Firebase-vs-stub branch.
++  StreamSubscription<String> wireTokenRefresh({
++    required Dio Function() dioBuilder,
++    required String? Function() jwtBuilder,
++  });
++
+   /// Fire a one-tap end-to-end test push: `POST /api/v1/push/device-tokens/test`
+   /// asks the server to send a "PocketHands test push" to every device
+   /// token registered for the caller (JWT `sub`). Used by the settings
+@@ -401,6 +416,20 @@ class StubPushNotificationService implements PushNotificationService {
+     // platform (iOS / web / the stub default) doesn't crash.
+   }
+ 
++  @override
++  StreamSubscription<String> wireTokenRefresh({
++    required Dio Function() dioBuilder,
++    required String? Function() jwtBuilder,
++  }) {
++    // The stub has no FCM token and never rotates one, so there is
++    // nothing to keep fresh. Hand back a live-but-silent subscription
++    // (an empty stream completes immediately and never emits) so the
++    // coordinator can store + cancel it uniformly. The real
++    // token-rotation listener lives in
++    // [FirebasePushNotificationService.wireTokenRefresh].
++    return const Stream<String>.empty().listen((_) {});
++  }
++
+   @override
+   Future<PushTestResult> sendTestNotification({
+     required Dio dio,
+diff --git a/pockethands/test/push_lifecycle_phase7_test.dart b/pockethands/test/push_lifecycle_phase7_test.dart
+index 20b6ac5..bf6248c 100644
+--- a/pockethands/test/push_lifecycle_phase7_test.dart
++++ b/pockethands/test/push_lifecycle_phase7_test.dart
+@@ -52,6 +52,7 @@ class _RecordingPushService implements PushNotificationService {
+   PushPermissionStatus permissionResult;
+ 
+   int permissionRequests = 0;
++  int tokenRefreshWired = 0;
+   final List<String?> registerJwts = <String?>[];
+   final List<String?> unregisterJwts = <String?>[];
+   final List<String> subscribed = <String>[];
+@@ -98,6 +99,15 @@ class _RecordingPushService implements PushNotificationService {
+     unregisterJwts.add(jwt);
+   }
+ 
++  @override
++  StreamSubscription<String> wireTokenRefresh({
++    required Dio Function() dioBuilder,
++    required String? Function() jwtBuilder,
++  }) {
++    tokenRefreshWired++;
++    return const Stream<String>.empty().listen((_) {});
++  }
++
+   @override
+   Future<PushTestResult> sendTestNotification({
+     required Dio dio,
+@@ -164,12 +174,21 @@ void main() {
+ 
+       await coordinator.onSignedIn();
+ 
+-      // Permission asked exactly once at the sign-in transition.
++      // Gap #2 (PRD §6.3): the post-sign-in flow invokes all three FCM
++      // wiring methods exactly once — requestPermission(),
++      // registerDeviceTokenWithServer(), and wireTokenRefresh() — so the
++      // phone token actually lands on the server.
+       expect(service.permissionRequests, 1);
+-      // Token registered with the JWT read from the builder.
+       expect(service.registerJwts, equals(<String?>['jwt-signed-in']));
++      expect(service.tokenRefreshWired, 1);
+       // Outcome routed to the banner sink.
+       expect(reported, PushPermissionStatus.granted);
++
++      // Idempotent: a second sign-in transition re-registers but does NOT
++      // wire a second token-refresh listener (the first is still live).
++      await coordinator.onSignedIn();
++      expect(service.tokenRefreshWired, 1);
++      expect(service.permissionRequests, 2);
+     });
+ 
+     test(
