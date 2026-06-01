@@ -179,6 +179,40 @@ worker field (non-empty trimmed string wins, else `null`), exposes both on
 
 ---
 
+## Session self-healing
+
+On top of the model split, the loop now **self-heals around stalls and timeouts**
+without waking a human. The chain runs worker → watchdog → oracle → guardrails →
+next iter, and each link is independently tested:
+
+| Step | What it does | Where |
+|---|---|---|
+| **T12 — timeout floor** | `DEFAULT_SHELL_TIMEOUT_SEC` is read from `loop.default_shell_timeout_sec` (default 600) and exported as `RALPH_DEFAULT_SHELL_TIMEOUT_SEC` into the runner env, so the worker applies a sane floor to every shell call. | `.cursor/skills/ralph/scripts/_loop_inner.sh` · `test_shell_timeout.sh` |
+| **T13 — smart hang-extension** | The hang watchdog distinguishes a *true stall* (no `$ITER_LOG` growth for `HANG_STALL_SEC`) from *slow-but-alive* (log still growing). A growing log extends the iter by ½·`HANG_TIMEOUT_SEC` (max 2 extensions) instead of killing productive work. | `_loop_inner.sh` · `test_hang_extension.sh` |
+| **T14 — stall fingerprints** | The composed oracle prompt carries a `## Detecting stall patterns` section (five fingerprints: timed-out-after-N, command-repeated-3+-times, Gradle/`assembleDebug` silence, build-mid-compile, analysis-paralysis), spliced in **before** `## Decision principles` so it takes priority. | `ralph_answer_question.sh` · `test_oracle_context_completeness.sh` |
+| **T15 — oracle-written guardrails** | When the oracle diagnoses a *systematic* mistake it emits the `RALPH_ORACLE_GUARDRAIL_LESSON:` sentinel + a `## Lesson <ISO-date> (oracle)` block; the driver parses it out of the oracle's stdout, atomically appends it to `.ralph/guardrails.md`, and flags `oracle_lesson_appended: true` on the answer file — so the very next iter sees the lesson. | `ralph_answer_question.sh` · `test_oracle_guardrail_lesson.sh` |
+| **T16 — timeout-escalation rule** | A standing guardrail (in the `ralph_init.sh` template *and* every running `guardrails.md`): a "timed out after N s" error means the command needs a **longer timeout, not a different approach** — double it once, then raise a question; 3 identical failures → always escalate before a 4th try. | `ralph_init.sh` template + `guardrails.md` · `test_timeout_escalation_guardrail.sh` |
+
+**Worked example (the timeout loop the chain dissolves):** a `flutter test`
+times out at 30 s during `assembleDebug`. T13's watchdog sees the log is still
+growing and extends rather than killing. If it genuinely stalls and the worker
+escalates, T14's fingerprints in the oracle prompt let the oracle recognise the
+pattern and answer *"retry with `timeout_sec` doubled — the build was
+mid-compile, not broken"* (per the T16 rule). T15 lets the oracle bank that as a
+guardrail lesson so the **next** iter never repeats the mistake. The whole chain
+is exercised end-to-end against one timeout-scenario fixture by
+[`test_session_healing.sh`](../../.pockethands-patches/v0/tests/scripts/test_session_healing.sh)
+(T17).
+
+This is the file-based, in-session counterpart to the per-user confidence engine
+above: the confidence engine learns *across* jobs (keyed by `user_id`), while the
+guardrail-lesson loop heals *within* a single running job. For the Homer-side
+treatment of how the oracle learns and transfers that learning across model
+swaps, see
+[`ORACLE_LEARNING.md`](~/.cursor/skills/homer/docs/ORACLE_LEARNING.md).
+
+---
+
 ## The Homer parallel
 
 Homer shipped the analogous split on the Mac the same day. The **concept is

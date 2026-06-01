@@ -164,3 +164,12 @@
 - Files changed: .cursor/skills/ralph/templates/guardrails.md.tmpl, .ralph/guardrails.md, .pockethands-patches/v0/tests/scripts/test_timeout_escalation_guardrail.sh
 - Commit: (this iter)
 - Notes: SKIP-FORWARD: first-unchecked T11 is HUMAN-CREDENTIAL (prod rebuild+deploy+phone verify, needs JWT/prod access) — blocked unattended per standing OAuth/credential rule; deferred, picked first independent runnable task T16. Appended "## Timeout escalation rule" verbatim from tracker to both the new-loop template (guardrails.md.tmpl) and the current .ralph/guardrails.md; added grep-based test asserting 4 distinctive lines present in BOTH files + bash -n on ralph_init.sh. Narrow scope: 2 markdown appends + 1 new test, no behavioral code touched.
+
+### iter-016 @ 2026-06-01 22:29
+- Task picked: T17 — Session-healing integration test + docs.
+- Result: success
+- Tests: pass (test_session_healing.sh 14/14; configured no-op test gate exit 0)
+- Lint: pass (configured no-op lint gate exit 0; bash -n clean on new script)
+- Sentinel: pass (runId xat1ly45xyvhw7eut12gefuz, verdict pass, 0 findings; analyzers hit transient 429 rate-limit so Sentinel passed through non-blocking — no Critical)
+- Files changed: .pockethands-patches/v0/tests/scripts/test_session_healing.sh, pockethands/docs/RALPH_ORACLE_WORKER_SPLIT.md
+- Notes: SKIP-FORWARD — first-unchecked T11 is HUMAN-CREDENTIAL (rebuild image + deploy to prod + verify on a phone with a JWT); no prod access/JWT/phone unattended, so blocked. T17 is independent of T11's live-verify results and runnable now → picked T17. New integration test drives the REAL ralph_answer_question.sh through its two public seams (RALPH_ANSWER_COMPOSE_ONLY=1 + RALPH_ANSWER_LESSON_FROM=<f>) on one timeout-scenario fixture, proving the T12→T16 self-healing chain end-to-end (T14 fingerprints ordered before Decision principles; oracle answer→answered/; lesson sentinel→guardrails.md w/ oracle_lesson_appended:true; trailing prose bounded). Added "Session self-healing" doc section (T12→T16 table + worked example + cross-link to Homer ORACLE_LEARNING.md). Test-only/docs-only, additive — no production code touched.
