@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "q-1780269529-POCKETHANDS_FIX_STREAM_START_SILENT_CLOSE_PRD_2026-06-01",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_FIX_STREAM_START_SILENT_CLOSE_PRD_2026-06-01.md",
+      "added_at": "2026-05-31T23:18:49Z",
+      "status": "failed",
+      "init_args": []
+    },
+    {
+      "id": "q-1780156105-POCKETHANDS_MEMPALACE_AUTOMINE_LIFECYCLE_WIRING_PRD_2026-05-31",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_MEMPALACE_AUTOMINE_LIFECYCLE_WIRING_PRD_2026-05-31.md",
+      "added_at": "2026-05-30T15:48:25Z",
+      "status": "pending",
+      "init_args": []
+    },
+    {
+      "id": "q-1780165876-POCKETHANDS_SENTINEL_EXPLAINER_INFO_PRD_2026-05-31",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_SENTINEL_EXPLAINER_INFO_PRD_2026-05-31.md",
+      "added_at": "2026-05-30T18:31:16Z",
+      "status": "pending",
+      "init_args": []
+    },
+    {
+      "id": "q-1780206680-GOCODE_NOTIFY_MCP_PRD_2026-05-31",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/GOCODE_NOTIFY_MCP_PRD_2026-05-31.md",
+      "added_at": "2026-05-31T05:51:20Z",
+      "status": "pending",
+      "init_args": []
+    },
+    {
+      "id": "q-1780238204-POCKETHANDS_WARM_SANDBOX_FAST_CHAT_START_PRD_2026-06-01",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_WARM_SANDBOX_FAST_CHAT_START_PRD_2026-06-01.md",
+      "added_at": "2026-05-31T14:36:44Z",
+      "status": "pending",
+      "init_args": []
+    }
+  ]
+}
