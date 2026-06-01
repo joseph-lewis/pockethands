@@ -278,6 +278,11 @@ class NewChatController extends StateNotifier<NewChatState> {
           '($nextAttempt/$_maxAttempts)…',
       attempt: nextAttempt,
     );
+    // PRD §5/T4 log #5 — before each retry of `_attempt`. Records which
+    // attempt is about to fire and the backoff it waited so a flaky
+    // cold-boot retry sequence is visible in `flutter run` output.
+    debugPrint('[NewChatController] Starting attempt '
+        '$nextAttempt/$_maxAttempts after ${delay.inSeconds}s delay');
     await Future<void>.delayed(delay);
     if (_abandoned) return;
     await _attempt(request, attempt: nextAttempt);

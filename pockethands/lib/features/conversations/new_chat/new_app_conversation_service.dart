@@ -19,6 +19,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -180,6 +181,12 @@ class NewAppConversationService {
     }
     final url = '$normalized/api/v1/app-conversations/stream-start';
     final cancelToken = CancelToken();
+    // PRD §5/T4 log #1 — before the POST. Makes the request shape visible
+    // in `flutter run` / `adb logcat` so a silent-close repro can be tied
+    // to the exact repo + message length that triggered it.
+    debugPrint('[NewAppConversationService] POST stream-start '
+        'repo=${request.selectedRepository} '
+        'msg_len=${request.initialMessage?.length ?? 0}');
     try {
       final response = await _dio.post<ResponseBody>(
         url,
@@ -222,6 +229,9 @@ class NewAppConversationService {
       final controller = StreamController<StartTaskUpdate>.broadcast();
       final doneCompleter = Completer<StartTaskUpdate?>();
       StartTaskUpdate? last;
+      // Count of non-blank SSE lines seen — surfaced in the close log so a
+      // zero-event silent close (PRD §2) is obvious from the client side.
+      var eventCount = 0;
       late StreamSubscription<String> sub;
       // `body.stream` is `Stream<Uint8List>`; `utf8.decoder.bind` accepts
       // it via `Stream<List<int>>`. We use `bind` rather than
@@ -233,6 +243,11 @@ class NewAppConversationService {
         (line) {
           final trimmed = line.trim();
           if (trimmed.isEmpty) return;
+          eventCount++;
+          // PRD §5/T4 log #2 — every SSE event, truncated to 200 chars so
+          // we see SOME content without flooding the log.
+          debugPrint('[NewAppConversationService] SSE event: '
+              '${trimmed.substring(0, min(200, trimmed.length))}');
           // Tolerate SSE-style "data: " prefixes in case a future
           // server flavour decides to switch transports. Strip the
           // prefix; anything else is treated as raw NDJSON.
@@ -253,11 +268,18 @@ class NewAppConversationService {
           if (!controller.isClosed) controller.add(update);
         },
         onError: (Object e, StackTrace st) {
+          // PRD §5/T4 log #4 — stream transport error.
+          debugPrint('[NewAppConversationService] Stream error: ${e.toString()}');
           if (!controller.isClosed) {
             controller.addError(e, st);
           }
         },
         onDone: () async {
+          // PRD §5/T4 log #3 — stream close. A zero-event close here is the
+          // "Server closed the stream before the sandbox was ready" case.
+          debugPrint('[NewAppConversationService] Stream closed. '
+              'Events received: $eventCount, '
+              'Last status: ${last?.status.name ?? "none"}');
           await controller.close();
           if (!doneCompleter.isCompleted) doneCompleter.complete(last);
         },
