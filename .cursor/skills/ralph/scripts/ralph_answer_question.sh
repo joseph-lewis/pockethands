@@ -102,7 +102,13 @@ PROJECT_ID="$CONV_ID"
 STATE_PATH="$RALPH_DIR/state.json"
 
 # ---------------------------------------------------------------------------
-# Build the oracle prompt from the question file + PRD context
+# Build the oracle prompt from the question file + the full loop context.
+# Per PRD §4.4 / tracker T5 the oracle (a strong model overseeing a weaker
+# worker) must see SIX context sections so it can give real guidance:
+#   1. the PRD              4. the last ~30 journal entries (what was tried)
+#   2. the question         5. the guardrails (hard-won lessons)
+#   3. the tracker          6. <USER_PAST_DECISIONS> (per-user recall, §5.3)
+# This mirrors the "What you must read, in order" list in prompts/oracle.md.
 # ---------------------------------------------------------------------------
 ORACLE_PROMPT_TEMPLATE="$SCRIPT_DIR/../prompts/oracle.md"
 
@@ -112,6 +118,32 @@ PRD_PATH="$RALPH_DIR/prd.md"
 PRD_BODY=""
 [ -f "$PRD_PATH" ] && PRD_BODY="$(cat "$PRD_PATH")"
 
+TRACKER_PATH="$RALPH_DIR/tracker.md"
+TRACKER_BODY=""
+[ -f "$TRACKER_PATH" ] && TRACKER_BODY="$(cat "$TRACKER_PATH")"
+
+GUARDRAILS_PATH="$RALPH_DIR/guardrails.md"
+GUARDRAILS_BODY=""
+[ -f "$GUARDRAILS_PATH" ] && GUARDRAILS_BODY="$(cat "$GUARDRAILS_PATH")"
+
+# Last ~30 journal entries. Entries are delimited by `### iter-<N>` headers (the
+# literal `### iter-NNN` example inside the format code-fence has no digits, so
+# `^### iter-[0-9]` never matches it). Falls back to the whole file when there
+# are <=30 entries. Buffers the file in awk — journals are tiny.
+JOURNAL_PATH="$RALPH_DIR/journal.md"
+JOURNAL_BODY=""
+if [ -f "$JOURNAL_PATH" ]; then
+  JOURNAL_BODY="$(awk '
+    /^### iter-[0-9]/ { n++; start[n]=NR }
+    { line[NR]=$0 }
+    END {
+      if (NR == 0) exit
+      first = (n > 30) ? start[n-29] : 1
+      for (i=first; i<=NR; i++) print line[i]
+    }
+  ' "$JOURNAL_PATH" 2>/dev/null || cat "$JOURNAL_PATH")"
+fi
+
 # ---------------------------------------------------------------------------
 # Compose the full prompt (used by the LLM oracle arms)
 # ---------------------------------------------------------------------------
@@ -119,18 +151,65 @@ FULL_PROMPT="$(mktemp -t ralph-oracle-prompt.XXXXXX)"
 trap 'rm -f "$FULL_PROMPT"' EXIT
 
 # §5.3: the predict pre-step fills this with the engine's nearest_refs JSON array
-# so the escalation path can append a <USER_PAST_DECISIONS> block to FULL_PROMPT.
+# (the <USER_PAST_DECISIONS> recall block). Empty here at compose time / cold
+# start — emit_past_decisions_block then prints the tag with a cold-start note so
+# the marker-contract section is ALWAYS present in the composed prompt.
 ORACLE_NEAREST_REFS=""
 
-{
+# Render the <USER_PAST_DECISIONS> block from ORACLE_NEAREST_REFS (a nearest_refs
+# JSON array). Always emits the open/close tags; lists the refs when present,
+# else a cold-start note. Same ref schema as inject_past_decisions() below
+# (which appends post-predict on the legacy LLM arm); this one is the compose-
+# time block so the section is present unconditionally.
+emit_past_decisions_block() {
+  local refs="$ORACLE_NEAREST_REFS" n=0
+  [ -n "$refs" ] && n="$(printf '%s' "$refs" | jq 'length' 2>/dev/null || echo 0)"
+  printf '\n\n---\n\n'
+  printf '<USER_PAST_DECISIONS>\n'
+  if [ "${n:-0}" -gt 0 ] 2>/dev/null; then
+    printf 'The per-user oracle confidence engine returned these %s nearest past decisions for THIS user (most similar first). Mirror the consistent choice; see prompts/oracle.md.\n\n' "$n"
+    printf '%s' "$refs" | jq -r '
+      to_entries[]
+      | "\(.key + 1). [similarity \(.value.similarity // 0)] (category: \(.value.category // "?")) "
+        + "\"\(.value.question_text // "" | gsub("\n"; " "))\" -> chose: \(.value.chosen // "(none)")"
+        + "  (project \(.value.project_id // "?"), \(.value.ts // "?"))"
+    ' 2>/dev/null || true
+  else
+    printf '(none yet — cold start, or the per-user oracle engine was unreachable. No prior decisions recorded for this user.)\n'
+  fi
+  printf '</USER_PAST_DECISIONS>\n'
+}
+
+# Emit the full composed oracle prompt to stdout (the six context sections).
+compose_oracle_prompt() {
   cat "$ORACLE_PROMPT_TEMPLATE"
   printf '\n\n---\n\n'
   printf '## The PRD (for context)\n\n'
   printf '%s\n' "$PRD_BODY"
   printf '\n\n---\n\n'
+  printf '## The tracker (what is done / what is blocked)\n\n'
+  printf '%s\n' "$TRACKER_BODY"
+  printf '\n\n---\n\n'
+  printf '## Recent journal entries (last ~30 — what the worker tried + failure modes)\n\n'
+  printf '%s\n' "$JOURNAL_BODY"
+  printf '\n\n---\n\n'
+  printf '## Guardrails (hard-won lessons)\n\n'
+  printf '%s\n' "$GUARDRAILS_BODY"
+  printf '\n\n---\n\n'
   printf '## The question to answer\n\n'
   printf '%s\n' "$QUESTION_BODY"
-} > "$FULL_PROMPT"
+  emit_past_decisions_block
+}
+
+compose_oracle_prompt > "$FULL_PROMPT"
+
+# Test seam: RALPH_ANSWER_COMPOSE_ONLY=1 dumps the composed prompt and exits, so
+# the T5 fixture test can assert all six context sections are present without any
+# network / oracle-engine call. No effect on the normal resolution path.
+if [ "${RALPH_ANSWER_COMPOSE_ONLY:-0}" = "1" ]; then
+  cat "$FULL_PROMPT"
+  exit 0
+fi
 
 # ---------------------------------------------------------------------------
 # Answer sink
