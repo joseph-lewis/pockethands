@@ -25,7 +25,7 @@
 - [x] Write the rule/skill content (section 5.5 — anti-double-ping) for both clients.
 - [x] `gocode-notify uninstall` removes exactly our entries (no collateral). Test.
 - [x] Package the ralph/homer opt-in snippet + README docs for both install paths (terminal one-liner + agent-driven prompt).
-- [ ] Add `pairing_codes` + `agent_api_keys` tables to `push/models.py` (hash-only key storage).
+- [x] Add `pairing_codes` + `agent_api_keys` tables to `push/models.py` (hash-only key storage).
 - [ ] New `push/notify_routes.py`: `/pair/start` (JWT), `/pair/claim` (no-JWT, rate-limited), `/notify/send` (API-key auth, dedupe), `/notify/keys` GET+DELETE (JWT). `extra="forbid"` everywhere.
 - [ ] Add `loop_completed` + `loop_halted` to dispatcher `CANONICAL_KINDS` + notification copy.
 - [ ] Mount the notify router on the REAL `openhands/app_server/app.py` (close gap #1), with a patch-footer note.
