@@ -329,6 +329,29 @@ app.include_router(presence_router)
 from openhands.server.push.routes import push_router
 app.include_router(push_router)
 
+# PocketHands GOCODE_NOTIFY — gocode-notify pairing + push-send endpoints
+# (gocode-notify PRD §3.2 / §0.3 gap #1). Mounts the four endpoint groups under
+# /api/v1/notify on the LIVE app_server (mirrors the push_router precedent
+# directly above) — NOT the deprecated server/app.py shim. This CLOSES gap #1
+# (§0.3): the device-pairing → scoped-API-key flow was only ever reachable via
+# the deprecated shim, so the headless-machine hooks (which carry no JWT) had no
+# real endpoint to hit. The router's exported symbol is `notify_router`
+# (APIRouter(prefix="/api/v1/notify")).
+#
+# No additional lifespan wiring is needed: notify_routes imports the SAME
+# `get_session_factory` / `get_dispatcher` dependency objects from
+# openhands.server.push.routes that the `_push_dispatcher_lifespan` above already
+# binds via `_ph_configure_push_router(...)`. So both routers resolve to the one
+# process-wide PushDispatcher + per-user device-token SQLite store — a single
+# source of truth, never aggregated across users (PRD §0.4): /pair/start +
+# /notify/keys take their identity from the JWT sub only, /notify/send from the
+# gck_ key→user binding only, and /pair/claim is no-JWT + IP-rate-limited. When
+# FCM is disabled/unconfigured the shared dispatcher degrades to a no-op, so
+# /notify/send still returns ok with sent=0 rather than crashing (same path as
+# the device-token endpoints).
+from openhands.server.push.notify_routes import notify_router
+app.include_router(notify_router)
+
 # PocketHands Part 2 Phase API — per-user MCP opt-in endpoints (T-AP2-API1..6).
 # `opt_ins_router` mounts the /api/users/me/mcp_opt_ins/{...} toggle / DBMCP /
 # restore surface (PRD §6.3–§6.5); `admin_state_router` mounts the read-only
@@ -456,3 +479,23 @@ app.add_middleware(
     RateLimitMiddleware,
     rate_limiter=InMemoryRateLimiter(requests=10, seconds=1),
 )
+
+# ---------------------------------------------------------------------------
+# PATCH FOOTER — gocode-notify router mount (gap #1 close)
+# ---------------------------------------------------------------------------
+# This file is an OVERLAY PATCH under .pockethands-patches/v0/. It is applied
+# WSL-side per the runbook rebuild flow (AGENTS.md: never edit backend Python on
+# the Mac; the Mac repo holds Flutter + patch overlays only).
+#
+# Change in this revision: added the `notify_router` include above (just after
+# the existing `push_router` mount) to close gocode-notify PRD §0.3 gap #1 — the
+# /api/v1/notify pairing + send endpoints were previously reachable only through
+# the DEPRECATED openhands/server/app.py shim, which Starlette/this app_server
+# does not run. Mounting here puts them on the real ASGI app the server boots.
+#
+# Idempotency / rollback: the include is a single additive line backed by an
+# existing module (openhands/server/push/notify_routes.py). To roll back, remove
+# the `from openhands.server.push.notify_routes import notify_router` /
+# `app.include_router(notify_router)` pair above; nothing else references it. No
+# new lifespan, env flag, or migration is introduced by this mount — the router
+# rides the existing POCKETHANDS_FCM_ENABLED `_push_dispatcher_lifespan` wiring.
