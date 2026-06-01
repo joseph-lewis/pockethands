@@ -7,11 +7,37 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [x] **T-1 — SSH reachability check.** Run the SSH ping: `sshpass -p "$(cat ~/.config/openhandapp/wsl_password)" ssh MVRAdmin@100.74.102.102 'wsl -d Ubuntu-24.04 --user claude -- bash -lc "echo ok"'` If it returns `ok`, proceed. If it fails, raise `user_blocking` with the error and stop.
-- [x] **T-2 — Get current live image tag.** SSH into WSL and read the current image tag from the systemd unit file so we know what `-patches-vN` to advance to: `grep pockethands-openhands /home/claude/.config/systemd/user/openhands-app.service | head -1` Record the tag (e.g. `e3d9abf-patches-v38`). The new tag will be `v(N+1)`.
-- [x] **T-3 — Apply env keys + rebuild.** Execute the overlay deploy sequence from `docs/MEMPALACE_AUTOMINE_DEPLOY.md` §5.2 verbatim (using the tag discovered in T-2). Steps: 1. `rsync` the overlay to the WSL build tree (or confirm it's already synced from the runbook flow). 2. `docker build` with the new patch tag. 3. `sed` the systemd unit to the new tag. 4. `systemctl --user daemon-reload && systemctl --user restart openhands-app`. 5. `sleep 15 && systemctl --user is-active openhands-app` — must return `active`.
-- [x] **T-4 — Verify mining is live via host diagnostics.** Call these three host diagnostics in parallel and confirm each: - `journalctl_tail` → look for `per-user mempalace auto-mine task spawned` (or the lifespan startup log from `per_user_mining_loop.py`). - `docker_ps` → `openhands-app` container is running. - `uptime` → host load is normal (not spiking from a crash loop). If the journal doesn't show the mining log yet (it fires after one interval), look for the lifespan mount log instead — that confirms the code is loaded.
-- [x] **T-5 — Sentinel review + docs summary.** Run a Sentinel review of the deploy diff (the env key script change + any build-time changes). Triage findings. Record verdicts. Write a one-paragraph addition to `docs/MEMPALACE_AUTOMINE_DEPLOY.md` under a new `## Deploy outcome` section: date deployed, new image tag, journal evidence.
+- [ ] Scaffold `tools/gocode-notify/` TS package (`package.json` name `@gocode/notify`, bin `gocode-notify`, zero heavy deps, test runner configured).
+- [ ] Implement creds module: read/write `~/.gocode/credentials` (chmod 600) + `config.json`, with server-URL precedence (`--server` > `GOCODE_SERVER` > creds > default). Unit tests against temp HOME.
+- [ ] Implement internal `send()` function: builds the `/notify/send` request, 5s timeout, exits 0 on any failure, logs to `~/.gocode/notify.log`. Unit test against a mock HTTP server (success + 5xx both non-blocking).
+- [ ] Implement offline outbox enqueue/flush (capped, drop-oldest). Unit test.
+- [ ] `gocode-notify login [--code] [--label] [--server]` → calls `/notify/pair/claim`, writes creds. Interactive prompt when `--code` absent. Mock-server test.
+- [ ] `gocode-notify send --kind … [flags]` wired to internal `send()`. Validates `kind` enum. Test.
+- [ ] `gocode-notify test` → canned `finished` push. Test.
+- [ ] `gocode-notify status` → reports creds/server/runtimes/configs. Test.
+- [ ] `--agent-driven` structured JSON output (one line per step) across commands. Test the output shape.
+- [ ] `gocode-notify mcp` stdio MCP server via `@modelcontextprotocol/sdk`, exposing exactly `gocode_notify` + `gocode_notify_status`.
+- [ ] MCP handshake smoke test: `initialize` + `tools/list` → exactly two tools with valid input schemas.
+- [ ] `gocode-notify setup` orchestration: pair → detect runtimes → write configs → summary. Idempotent. `--force` re-pair.
+- [ ] Runtime detection (Claude Code / Cursor / OpenCode best-effort). Unit test with fixture HOMEs.
+- [ ] Claude Code config writer: MERGE `Stop`+`Notification`+`SubagentStop` into `~/.claude/settings.json` + write skill + MCP entry. Merge/idempotent/uninstall tests.
+- [ ] Cursor config writer: MERGE `stop` hook into `~/.cursor/hooks.json` + write rule + MCP into `~/.cursor/mcp.json`. Merge/idempotent/uninstall tests.
+- [ ] Write the rule/skill content (section 5.5 — anti-double-ping) for both clients.
+- [ ] `gocode-notify uninstall` removes exactly our entries (no collateral). Test.
+- [ ] Package the ralph/homer opt-in snippet + README docs for both install paths (terminal one-liner + agent-driven prompt).
+- [ ] Add `pairing_codes` + `agent_api_keys` tables to `push/models.py` (hash-only key storage).
+- [ ] New `push/notify_routes.py`: `/pair/start` (JWT), `/pair/claim` (no-JWT, rate-limited), `/notify/send` (API-key auth, dedupe), `/notify/keys` GET+DELETE (JWT). `extra="forbid"` everywhere.
+- [ ] Add `loop_completed` + `loop_halted` to dispatcher `CANONICAL_KINDS` + notification copy.
+- [ ] Mount the notify router on the REAL `openhands/app_server/app.py` (close gap #1), with a patch-footer note.
+- [ ] Server isolation + happy-path tests (section 3.3) with mocked FCM client.
+- [ ] "Connect a coding agent" screen: pair/start, show 6-digit code + copyable install one-liner + countdown + claimed success state.
+- [ ] "Connected agents" screen: list + revoke (`/notify/keys`).
+- [ ] Close gap #2: invoke `registerDeviceTokenWithServer()`+`wireTokenRefresh()`+`requestPermission()` post-sign-in.
+- [ ] Decode/display `loop_completed`+`loop_halted` push kinds. GoCode branding + funnel copy.
+- [ ] `flutter analyze` clean on touched files.
+- [ ] Write `docs/GOCODE_NOTIFY_MANUAL_STEPS.md` (section 7 + section 9 verbatim — the user's checklist).
+- [ ] Package README: both install paths, pairing, troubleshooting, ralph/homer snippet.
+- [ ] `/docs` summary `docs/GOCODE_NOTIFY_FEATURE.md` per the project-docs rule.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
