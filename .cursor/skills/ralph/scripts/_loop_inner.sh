@@ -115,6 +115,41 @@ if [[ -n "${RALPH_PRINT_SHELL_TIMEOUT_AND_EXIT:-}" ]]; then
   exit 0
 fi
 
+# Smart hang-extension decision (T13). Pure helper for the hang watchdog: when
+# an iter reaches its (possibly already-extended) total-time deadline, decide
+# whether the iter is "slow but alive" (its log grew within the last
+# HANG_STALL_SEC seconds → extend) or a "true stall" (log silent / no headroom
+# left → kill). Kept as a standalone function so the watchdog loop stays
+# readable AND so the test can exercise the extend-vs-kill logic directly
+# (via the RALPH_TEST_WATCHDOG_DECISION seam below) without spawning a runner.
+#
+# Args (positional):
+#   $1 idle  : seconds since the log last grew (now - last_change_time)
+#   $2 stall : silence threshold (HANG_STALL_SEC)
+#   $3 exts  : extensions already granted this iter (ITER_EXTENSIONS)
+#   $4 max   : extension cap (2)
+# Prints exactly one word:
+#   "extend" — log grew within the last `stall` s AND we are under the cap.
+#   "kill"   — log has been silent >= `stall` s, OR the extension cap is reached.
+watchdog_timeout_decision() {
+  local idle="$1" stall="$2" exts="$3" max="$4"
+  if (( idle < stall )) && (( exts < max )); then
+    echo "extend"
+  else
+    echo "kill"
+  fi
+}
+
+# Test/debug seam (T13): exercise watchdog_timeout_decision without spawning a
+# runner. When RALPH_TEST_WATCHDOG_DECISION is set, read the four inputs from
+# env (WD_IDLE / WD_STALL / WD_EXTS / WD_MAX), print "extend" or "kill", and
+# exit BEFORE the loop body runs. Used by tests/scripts/test_hang_extension.sh.
+# No effect in normal operation.
+if [[ -n "${RALPH_TEST_WATCHDOG_DECISION:-}" ]]; then
+  watchdog_timeout_decision "${WD_IDLE:-0}" "${WD_STALL:-300}" "${WD_EXTS:-0}" "${WD_MAX:-2}"
+  exit 0
+fi
+
 QUESTIONS_DIR=".ralph/questions"
 mkdir -p "$QUESTIONS_DIR/pending" "$QUESTIONS_DIR/answered" "$QUESTIONS_DIR/resolved" "$QUESTIONS_DIR/logs"
 
@@ -202,6 +237,7 @@ run_one_iter() {
   local prompt_file="$iter_dir/prompt.md"
   ITER_LOG="$iter_dir/agent.log"
   ITER_HUNG=0
+  ITER_EXTENSIONS=0   # T13: smart-extension counter, reset per iter (cap 2)
 
   # Re-read hang tunables from config — supports live-editing
   # .ralph/config.json mid-loop without a restart.
@@ -301,6 +337,10 @@ run_one_iter() {
   start_time=$(date +%s)
   local last_size=0
   local last_change_time=$start_time
+  # T13: the deadline starts at HANG_TIMEOUT_SEC but can be pushed out by half
+  # of HANG_TIMEOUT_SEC each time the iter proves it's still productive (see the
+  # hard-cap block below). Max 2 extensions per iter (ITER_EXTENSIONS guard).
+  local effective_timeout=$HANG_TIMEOUT_SEC
 
   while kill -0 "$agent_pid" 2>/dev/null; do
     sleep 5
@@ -308,14 +348,28 @@ run_one_iter() {
     now=$(date +%s)
     local elapsed=$((now - start_time))
 
-    # Hard total-time cap.
-    if (( elapsed > HANG_TIMEOUT_SEC )); then
-      warn "Iter $iter_num exceeded HANG_TIMEOUT_SEC=$HANG_TIMEOUT_SEC. Killing."
-      kill -TERM "$agent_pid" 2>/dev/null || true
-      sleep 2
-      kill -KILL "$agent_pid" 2>/dev/null || true
-      ITER_HUNG=1
-      break
+    # Hard total-time cap — with smart extension (T13). Reaching the deadline no
+    # longer kills blindly: if the log grew within the last HANG_STALL_SEC
+    # seconds the agent is slow-but-alive (e.g. a long Gradle/flutter build that
+    # prints intermittently), so extend the deadline by half of HANG_TIMEOUT_SEC
+    # rather than killing productive work. Capped at 2 extensions; once the log
+    # goes truly silent (the stall path below) or the cap is hit, the kill path
+    # fires exactly as before — the original hang-on-silence behaviour is
+    # preserved unchanged.
+    if (( elapsed > effective_timeout )); then
+      local idle=$((now - last_change_time))
+      if [[ "$(watchdog_timeout_decision "$idle" "$HANG_STALL_SEC" "$ITER_EXTENSIONS" 2)" == "extend" ]]; then
+        ITER_EXTENSIONS=$((ITER_EXTENSIONS + 1))
+        effective_timeout=$((effective_timeout + HANG_TIMEOUT_SEC / 2))
+        say "Iter $iter_num reached timeout but log still growing (idle ${idle}s < ${HANG_STALL_SEC}s) — iter extended — still productive (extension ${ITER_EXTENSIONS}/2, new cap ${effective_timeout}s)"
+      else
+        warn "Iter $iter_num exceeded HANG_TIMEOUT_SEC=$HANG_TIMEOUT_SEC (effective ${effective_timeout}s, extensions ${ITER_EXTENSIONS}). Killing."
+        kill -TERM "$agent_pid" 2>/dev/null || true
+        sleep 2
+        kill -KILL "$agent_pid" 2>/dev/null || true
+        ITER_HUNG=1
+        break
+      fi
     fi
 
     # Log-stall detection.
