@@ -281,3 +281,13 @@
 - Files changed: none (verification task — touched Milestone-F dart files already analyze clean)
 - Commit: (see below)
 - Notes: Scoped `flutter analyze` to the 13 PRD-touched files (connect_agent screen/service, connected_agents screen, settings_hub, app.dart, fcm_lifecycle_coordinator, firebase/base push_notification_service + 5 test files). No code change required; only tracker box flip committed.
+
+### iter-029 @ 2026-06-01 19:50
+- Task picked: Write `docs/GOCODE_NOTIFY_MANUAL_STEPS.md` (section 7 + section 9 verbatim — the user's checklist).
+- Result: success
+- Tests: pass (loop gate no-op exit 0; docs-only change, no code)
+- Lint: pass (loop gate no-op exit 0)
+- Sentinel: pass (runId lfmbfv8q2y0z16fsou1ec55o, mode quick, verdict pass, 0 findings, risk=low)
+- Files changed: docs/GOCODE_NOTIFY_MANUAL_STEPS.md (new, 62 lines)
+- Commit: (see below)
+- Notes: Milestone G docs task. Reproduced PRD §7 (six human-only/credential/device steps the loop must NOT attempt — google-services.json, APNs .p8, FCM service-account JSON, WSL overlay deploy/rebuild, npm publish, full E2E matrix) and §9 (nine-step user-run E2E test matrix) verbatim into the checklist file the PRD explicitly instructs the loop to create. Added a short provenance header noting the sections are reproduced verbatim. No code, no secrets, single-file scope.
