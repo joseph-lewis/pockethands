@@ -143,3 +143,14 @@
 - Files changed: .cursor/skills/ralph/scripts/ralph_answer_question.sh, .pockethands-patches/v0/tests/scripts/test_oracle_context_completeness.sh
 - Commit: (this iter)
 - Notes: Added stall_patterns_section() (verbatim Homer "## Detecting stall patterns", 5 patterns; only adaptation .homer->.ralph guardrails path) + emit_oracle_template_with_stall_patterns() that splices it BEFORE "## Decision principles" via grep+head/tail (fallback appends if header absent). compose_oracle_prompt() now calls the splicer instead of bare `cat`. Fixture test extended +7 assertions: section present, ordering (stall L17 < decision L48), 4 pattern spot-checks. Narrowly scoped; predict/escalation paths untouched.
+
+### iter-014 @ 2026-06-01 22:20
+- Task picked: T15 — Oracle can write guardrail lessons back into the running session (bash + server overlay).
+- Skip note: first-unchecked was T11 (HUMAN-CREDENTIAL rebuild/deploy/live-verify) — blocked unattended (no prod access/JWT/phone). Per skip-forward policy + standing OAuth/credential rule, deferred T11 and picked first independent runnable task T15.
+- Result: success
+- Tests: pass (new test_oracle_guardrail_lesson.sh 11/11; regression test_oracle_context_completeness.sh 18/18; configured no-op test gate exit 0)
+- Lint: pass (configured no-op lint gate exit 0; bash -n clean on ralph_answer_question.sh + new test)
+- Sentinel: pass (runId ncnp5nm8627mh3i4svwd0b6k, verdict pass, 0 findings; transient provider-429 pass-through — non-blocking by design, no Critical; prior runId ghhfeov4w1syt2b0ddd67bgj same)
+- Files changed: .cursor/skills/ralph/scripts/ralph_answer_question.sh, .pockethands-patches/v0/tests/scripts/test_oracle_guardrail_lesson.sh
+- Commit: (this iter)
+- Notes: T14 prompt subsection instructs oracle to emit RALPH_ORACLE_GUARDRAIL_LESSON: sentinel + "## Lesson <ISO-date> (oracle)" block (spliced before Decision principles). parse_and_append_guardrail_lesson() awk-extracts the bounded block (skip leading blanks; stop at first blank after content or 12 lines — trailing prose can't leak) and atomically appends to $GUARDRAILS_PATH. write_oracle_answer_with_lesson_flag() adds oracle_lesson_appended frontmatter. RALPH_ANSWER_LESSON_FROM test seam drives the real parse path (no network). Did NOT rewire main()/Phase-5 escalation — kept scope to T15.

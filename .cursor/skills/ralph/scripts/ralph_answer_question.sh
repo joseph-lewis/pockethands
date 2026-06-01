@@ -219,6 +219,25 @@ rules FIRST (higher priority than the general decision principles):
    concrete build/test/deploy action** — scope creep or analysis paralysis. Answer: pick ONE
    concrete next action and say *"Stop reading files. Your next run_shell call must be: `<exact
    command>`. Do it now."* Be directive.
+
+### Writing a guardrail lesson back into the running session (optional)
+
+When you diagnose a SYSTEMATIC mistake — a stall pattern the loop keeps hitting, a wrong
+approach repeated across multiple iters, a class of error that future iterations will repeat
+unless warned — you MAY persist a lesson so the live `.ralph/guardrails.md` immune system
+learns it immediately. To do so, emit — anywhere in your answer — the sentinel line
+`RALPH_ORACLE_GUARDRAIL_LESSON:` on a line by itself, immediately followed by a lesson block
+in this EXACT format:
+
+    RALPH_ORACLE_GUARDRAIL_LESSON:
+    ## Lesson <ISO-date> (oracle)
+    - <what the loop kept doing wrong — 1-2 lines>
+    - <the rule future iters must follow instead — 1-2 lines>
+
+Keep the body to 5–10 lines max. The driver parses this sentinel after you exit and atomically
+appends the lesson block to `.ralph/guardrails.md`, so the very next iteration sees it. Emit it
+ONLY for a REAL systematic mistake — never for a one-off ambiguity or a normal decision. If you
+have no systematic lesson, do NOT emit the sentinel.
 STALL_EOF
 }
 
@@ -283,6 +302,87 @@ emit_answer() {
   printf '%s\n' "$1" > "$ANSWER_FILE"
   log "answer written to $ANSWER_FILE"
 }
+
+# ---------------------------------------------------------------------------
+# T15 — oracle-written guardrail lessons
+#
+# When the oracle diagnoses a SYSTEMATIC mistake it MAY emit (per the T14 prompt
+# instruction) the sentinel `RALPH_ORACLE_GUARDRAIL_LESSON:` on its own line,
+# followed by a lesson block (`## Lesson <ISO-date> (oracle)\n<5-10 lines>`).
+# After the oracle exits, the driver parses that sentinel out of the oracle's
+# raw stdout and atomically appends the lesson block to .ralph/guardrails.md so
+# the very NEXT iteration sees it. The lesson presence is also surfaced to the
+# human via the `oracle_lesson_appended` frontmatter field on the answer file.
+# ---------------------------------------------------------------------------
+
+# Parse the RALPH_ORACLE_GUARDRAIL_LESSON sentinel out of a file holding the
+# oracle's raw stdout and append the lesson block to $GUARDRAILS_PATH.
+#   $1 = path to the oracle-stdout file.
+# Echoes "1" if a lesson was appended, "0" otherwise. Never aborts the script.
+# The block is bounded (leading blanks skipped; ends at the first blank line
+# after content, or 12 lines, whichever comes first) so trailing answer prose
+# never leaks into guardrails.md.
+parse_and_append_guardrail_lesson() {
+  local src="${1:-}"
+  [ -n "$src" ] && [ -f "$src" ] || { printf '0'; return 0; }
+
+  local block
+  block="$(awk '
+    BEGIN { grab=0; n=0 }
+    !grab && /^[[:space:]]*RALPH_ORACLE_GUARDRAIL_LESSON:/ {
+      grab=1
+      rest=$0
+      sub(/^[[:space:]]*RALPH_ORACLE_GUARDRAIL_LESSON:[[:space:]]*/, "", rest)
+      if (length(rest) > 0) { print rest; n++ }
+      next
+    }
+    grab {
+      if ($0 ~ /^[[:space:]]*$/) { if (n > 0) exit; else next }
+      print; n++
+      if (n >= 12) exit
+    }
+  ' "$src" 2>/dev/null || true)"
+
+  [ -n "$block" ] || { printf '0'; return 0; }
+
+  # Atomic-ish append: a single redirected write of the (separator + block).
+  {
+    printf '\n'
+    printf '%s\n' "$block"
+  } >> "$GUARDRAILS_PATH"
+  log "appended oracle guardrail lesson to $GUARDRAILS_PATH"
+  printf '1'
+  return 0
+}
+
+# Write the oracle answer file from the oracle's raw stdout, prepending the
+# `oracle_lesson_appended` frontmatter field (T15) for the human's morning
+# review. $1 = oracle-stdout file; $2 = "1" if a lesson was appended else "0".
+write_oracle_answer_with_lesson_flag() {
+  local src="${1:-}" appended="${2:-0}" flag="false"
+  [ "$appended" = "1" ] && flag="true"
+  mkdir -p "$(dirname "$ANSWER_FILE")"
+  {
+    printf -- '---\n'
+    printf 'oracle_lesson_appended: %s\n' "$flag"
+    printf -- '---\n'
+    [ -n "$src" ] && [ -f "$src" ] && cat "$src"
+  } > "$ANSWER_FILE"
+  log "answer written to $ANSWER_FILE (oracle_lesson_appended=$flag)"
+}
+
+# Test seam (T15): RALPH_ANSWER_LESSON_FROM=<file> drives the guardrail-lesson
+# parse + answer-frontmatter path against a mock oracle-stdout file — no network,
+# no oracle-engine call — so the unit test can assert that a sentinel-bearing
+# stdout appends the lesson to guardrails.md (and a sentinel-free stdout does
+# NOT). This IS the real parse code path; the production oracle arms invoke the
+# same two functions on the oracle's captured stdout after it exits.
+if [ -n "${RALPH_ANSWER_LESSON_FROM:-}" ]; then
+  _lesson_appended="$(parse_and_append_guardrail_lesson "$RALPH_ANSWER_LESSON_FROM")"
+  write_oracle_answer_with_lesson_flag "$RALPH_ANSWER_LESSON_FROM" "$_lesson_appended"
+  log "lesson-test seam: appended=$_lesson_appended"
+  exit 0
+fi
 
 # ---------------------------------------------------------------------------
 # Phase 4 — per-user oracle confidence engine (predict + record)
