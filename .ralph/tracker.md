@@ -34,7 +34,7 @@
 - [x] "Connected agents" screen: list + revoke (`/notify/keys`).
 - [x] Close gap #2: invoke `registerDeviceTokenWithServer()`+`wireTokenRefresh()`+`requestPermission()` post-sign-in.
 - [x] Decode/display `loop_completed`+`loop_halted` push kinds. GoCode branding + funnel copy.
-- [ ] `flutter analyze` clean on touched files.
+- [x] `flutter analyze` clean on touched files.
 - [ ] Write `docs/GOCODE_NOTIFY_MANUAL_STEPS.md` (section 7 + section 9 verbatim — the user's checklist).
 - [ ] Package README: both install paths, pairing, troubleshooting, ralph/homer snippet.
 - [ ] `/docs` summary `docs/GOCODE_NOTIFY_FEATURE.md` per the project-docs rule.

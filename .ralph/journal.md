@@ -271,3 +271,13 @@
 - Files changed: lib/services/push_notification_service.dart (enum +2 values loopCompleted/loopHalted + routing comment), lib/services/firebase_push_notification_service.dart (_parseKind cases + `_loopKindFallbackCopy` GoCode copy + `_nonBlank` blank-coalesce in decodeRemoteMessage + header contract comment), test/push_notification_loop_decoder_test.dart (new, 290 lines), test/push_notification_service_test.dart (enum-count assertion 7→9)
 - Commit: (see below)
 - Notes: Flutter half of PRD §6.3/§6.4. Added `loopCompleted`/`loopHalted` to PushNotificationKind; `_parseKind` decodes `loop_completed`/`loop_halted` + camelCase aliases (mirrors ralph_* handling). These external GoCode-funnel loops carry a SYNTHETIC conversation_id and have no in-app Ralph dashboard, so they intentionally fall through to the existing default (chat) route branch — comment-only change to routing, no logic change (verified no exhaustive switch on the enum exists). Server (dispatcher LOOP_KIND_COPY) is the normal copy source; `_loopKindFallbackCopy` is a client safety net ("GoCode: loop completed" / "GoCode: loop halted — needs you") used only for data-only pushes so a funnel notification never shows empty. Did NOT touch models/server/other screens (one-task scope).
+
+### iter-028 @ 2026-06-01 19:50
+- Task picked: `flutter analyze` clean on touched files.
+- Result: success
+- Tests: pass (loop gate no-op exit 0)
+- Lint: pass (loop gate no-op exit 0; `flutter analyze` on 13 touched dart files: "No issues found! (ran in 2.9s)")
+- Sentinel: pass (runId ws0h6jywv5ufydcuiomplfgu, verdict pass, 0 Critical; 2 notes (medium config_safety + low contracts) both about `.ralph/queue.json`/a queued PRD — unrelated to this iter's empty diff; wait endpoint timed out twice then sentinel_get_run returned completed).
+- Files changed: none (verification task — touched Milestone-F dart files already analyze clean)
+- Commit: (see below)
+- Notes: Scoped `flutter analyze` to the 13 PRD-touched files (connect_agent screen/service, connected_agents screen, settings_hub, app.dart, fcm_lifecycle_coordinator, firebase/base push_notification_service + 5 test files). No code change required; only tracker box flip committed.
