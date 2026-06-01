@@ -244,6 +244,17 @@ class LiveStatusAppConversationService(AppConversationServiceBase):
         # Create and yield the start task
         user_id = await self.user_context.get_user_id()
 
+        # PocketHands P0 (PRD §5 / T3) — log at stream entry, before any work,
+        # so the very first line of every stream-start is attributable. Pairs
+        # with stream_start_conversation_created / stream_start_yield /
+        # stream_start_error / stream_start_close below to make a silent close
+        # debuggable.
+        _logger.info(
+            f'stream_start_begin user_id={user_id} '
+            f'repo={request.selected_repository or "none"} '
+            f'has_initial_msg={request.initial_message is not None}'
+        )
+
         # PocketHands T-E2 — Prepend the user's persisted
         # ``global_system_prompt`` setting (PRD §5.1) onto
         # ``request.system_message_suffix`` so it reaches the agent's
@@ -280,10 +291,20 @@ class LiveStatusAppConversationService(AppConversationServiceBase):
             created_by_user_id=user_id,
             request=request,
         )
+        _logger.debug(
+            f'stream_start_yield status={task.status.value} '
+            f'conversation_id={task.app_conversation_id or "unknown"} '
+            f'sandbox_id={task.sandbox_id or "none"}'
+        )
         yield task
 
         try:
             async for updated_task in self._wait_for_sandbox_start(task):
+                _logger.debug(
+                    f'stream_start_yield status={updated_task.status.value} '
+                    f'conversation_id={updated_task.app_conversation_id or "unknown"} '
+                    f'sandbox_id={updated_task.sandbox_id or "none"}'
+                )
                 yield updated_task
 
             # Get the sandbox
@@ -317,6 +338,11 @@ class LiveStatusAppConversationService(AppConversationServiceBase):
             async for updated_task in self.run_setup_scripts(
                 task, sandbox, remote_workspace, agent_server_url
             ):
+                _logger.debug(
+                    f'stream_start_yield status={updated_task.status.value} '
+                    f'conversation_id={updated_task.app_conversation_id or "unknown"} '
+                    f'sandbox_id={updated_task.sandbox_id or "none"}'
+                )
                 yield updated_task
 
             # Build the start request
@@ -340,6 +366,11 @@ class LiveStatusAppConversationService(AppConversationServiceBase):
             # update status
             task.status = AppConversationStartTaskStatus.STARTING_CONVERSATION
             task.agent_server_url = agent_server_url
+            _logger.debug(
+                f'stream_start_yield status={task.status.value} '
+                f'conversation_id={task.app_conversation_id or "unknown"} '
+                f'sandbox_id={task.sandbox_id or "none"}'
+            )
             yield task
 
             # Start conversation...
@@ -360,6 +391,13 @@ class LiveStatusAppConversationService(AppConversationServiceBase):
 
             response.raise_for_status()
             info = ConversationInfo.model_validate(response.json())
+            # PocketHands P0 (PRD §5 / T3) — confirm the conversation id was
+            # assigned (the "conversation unknown" smoking gun means we never
+            # reached this line).
+            _logger.info(
+                f'stream_start_conversation_created '
+                f'conversation_id={info.id} user_id={user_id}'
+            )
             # Determine kind / llm_model from the request we built (its
             # ``agent`` is the source of truth here): the response echoes
             # the same agent back through the AgentBase discriminator.
@@ -421,6 +459,11 @@ class LiveStatusAppConversationService(AppConversationServiceBase):
             # Update the start task
             task.status = AppConversationStartTaskStatus.READY
             task.app_conversation_id = info.id
+            _logger.debug(
+                f'stream_start_yield status={task.status.value} '
+                f'conversation_id={task.app_conversation_id or "unknown"} '
+                f'sandbox_id={task.sandbox_id or "none"}'
+            )
             yield task
 
             # Process any pending messages queued while waiting for conversation
@@ -433,9 +476,22 @@ class LiveStatusAppConversationService(AppConversationServiceBase):
                 )
 
         except Exception as exc:
-            _logger.exception('Error starting conversation', stack_info=True)
+            # PocketHands P0 (PRD §5 / T3) — structured error log carrying the
+            # conversation/user correlation ids so a swallowed failure is no
+            # longer invisible. _logger.exception captures the traceback.
+            _logger.exception(
+                f'stream_start_error '
+                f'conversation_id={task.app_conversation_id or "unknown"} '
+                f'user_id={user_id}',
+                stack_info=True,
+            )
             task.status = AppConversationStartTaskStatus.ERROR
             task.detail = redact_text_secrets(redact_api_key_literals(str(exc)))
+            _logger.debug(
+                f'stream_start_yield status={task.status.value} '
+                f'conversation_id={task.app_conversation_id or "unknown"} '
+                f'sandbox_id={task.sandbox_id or "none"}'
+            )
             yield task
         except (GeneratorExit, asyncio.CancelledError) as close_exc:
             # PocketHands P0 (PRD §4 / T1): the SSE consumer disconnected

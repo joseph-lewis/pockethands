@@ -318,9 +318,19 @@ class AppConversationServiceBase(AppConversationService, ABC):
         workspace: AsyncRemoteWorkspace,
         agent_server_url: str,
     ) -> AsyncGenerator[AppConversationStartTask, None]:
+        # PocketHands P0 (PRD §5 / T3) — log start+end of each major setup
+        # step so the server logs show which phase was in progress if the
+        # stream dies mid-setup (the silent-close failure mode).
+        _logger.info(
+            f'run_setup_scripts_begin sandbox_id={sandbox.id} '
+            f'repo={task.request.selected_repository or "none"}'
+        )
+
         task.status = AppConversationStartTaskStatus.PREPARING_REPOSITORY
         yield task
+        _logger.info(f'clone_or_init_git_repo step begin sandbox_id={sandbox.id}')
         await self.clone_or_init_git_repo(task, workspace)
+        _logger.info(f'clone_or_init_git_repo step end sandbox_id={sandbox.id}')
 
         # Compute the project root — the cloned repo directory when a repo is
         # selected, or the sandbox working_dir otherwise.  This must be used
@@ -331,11 +341,15 @@ class AppConversationServiceBase(AppConversationService, ABC):
 
         task.status = AppConversationStartTaskStatus.RUNNING_SETUP_SCRIPT
         yield task
+        _logger.info(f'maybe_run_setup_script step begin project_dir={project_dir}')
         await self.maybe_run_setup_script(workspace, project_dir)
+        _logger.info(f'maybe_run_setup_script step end project_dir={project_dir}')
 
         task.status = AppConversationStartTaskStatus.SETTING_UP_GIT_HOOKS
         yield task
+        _logger.info(f'maybe_setup_git_hooks step begin project_dir={project_dir}')
         await self.maybe_setup_git_hooks(workspace, project_dir)
+        _logger.info(f'maybe_setup_git_hooks step end project_dir={project_dir}')
 
         # PocketHands Phase E.5 — auto-import agent config from the cloned repo
         # into the user's persistent settings/microagents. Hard-guaranteed to be
@@ -352,12 +366,15 @@ class AppConversationServiceBase(AppConversationService, ABC):
 
         task.status = AppConversationStartTaskStatus.SETTING_UP_SKILLS
         yield task
+        _logger.info(f'load_and_merge_all_skills step begin project_dir={project_dir}')
         await self.load_and_merge_all_skills(
             sandbox,
             task.request.selected_repository,
             project_dir,
             agent_server_url,
         )
+        _logger.info(f'load_and_merge_all_skills step end project_dir={project_dir}')
+        _logger.info(f'run_setup_scripts_end sandbox_id={sandbox.id}')
 
     async def _maybe_import_agent_config(
         self,
@@ -661,6 +678,14 @@ class AppConversationServiceBase(AppConversationService, ABC):
     ):
         request = task.request
 
+        # PocketHands P0 (PRD §5 / T3) — log entry so the logs show the clone
+        # phase started (and, paired with the end log, whether it completed).
+        _logger.info(
+            f'clone_or_init_git_repo_begin '
+            f'repo={request.selected_repository or "none"} '
+            f'working_dir={workspace.working_dir}'
+        )
+
         # Create the projects directory if it does not exist yet
         parent = Path(workspace.working_dir).parent
         result = await workspace.execute_command(
@@ -684,6 +709,7 @@ class AppConversationServiceBase(AppConversationService, ABC):
                     _logger.warning(f'Git init failed: {result.stderr}')
             else:
                 _logger.info('Not initializing a new git repository.')
+            _logger.info('clone_or_init_git_repo_end mode=empty_workspace')
             return
 
         remote_repo_url: str = await self.user_context.get_authenticated_git_url(
@@ -698,11 +724,16 @@ class AppConversationServiceBase(AppConversationService, ABC):
 
         # Clone the repo - this is the slow part!
         clone_command = f'git clone {quoted_remote_repo_url} {quoted_dir_name}'
+        _logger.info(f'git_clone_begin repo={request.selected_repository}')
         result = await workspace.execute_command(
             clone_command, workspace.working_dir, 120
         )
         if result.exit_code:
             _logger.warning(f'Git clone failed: {result.stderr}')
+        _logger.info(
+            f'git_clone_end repo={request.selected_repository} '
+            f'exit_code={result.exit_code}'
+        )
 
         # Checkout the appropriate branch
         if request.selected_branch:
@@ -719,6 +750,10 @@ class AppConversationServiceBase(AppConversationService, ABC):
         result = await workspace.execute_command(checkout_command, git_dir)
         if result.exit_code:
             _logger.warning(f'Git checkout failed: {result.stderr}')
+        _logger.info(
+            f'clone_or_init_git_repo_end mode=cloned '
+            f'repo={request.selected_repository}'
+        )
 
     async def maybe_run_setup_script(
         self,
