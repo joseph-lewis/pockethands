@@ -329,6 +329,67 @@ void main() {
       expect(u.isTerminal, isTrue);
     });
 
+    // Regression: the real OpenHands server wire shape is an
+    // `AppConversationStartTask` serialized via `model_dump_json()`. The
+    // READY frame looks like:
+    //   {"id":"<task-id>","status":"READY",
+    //    "app_conversation_id":"<conv-id>","sandbox_id":...,"request":{...}}
+    // The conversation id lives in `app_conversation_id` — `id` is the TASK
+    // id and must NOT be mistaken for it. Before the 2026-06-01 fix the
+    // client read `id` as the conversation id, so the READY frame was either
+    // mis-routed or never recognised as terminal → "Server closed the stream
+    // before the sandbox was ready".
+    test('parses the real READY wire shape using app_conversation_id', () {
+      final u = StartTaskUpdate.fromJson({
+        'id': '471bed6fe04c49c7ab1caac411660b1a',
+        'status': 'READY',
+        'detail': null,
+        'app_conversation_id': '9464696c2f584d3d91edaa41d677d96b',
+        'sandbox_id': 'oh-agent-server-abc',
+        'agent_server_url': 'http://host.docker.internal:1234',
+        'request': {'conversation_id': null},
+      });
+      expect(u, isNotNull);
+      expect(u!.status, StartTaskStatus.ready);
+      // Must be the conversation id, NOT the task id.
+      expect(u.conversationId, '9464696c2f584d3d91edaa41d677d96b');
+      expect(u.conversationId, isNot('471bed6fe04c49c7ab1caac411660b1a'));
+      expect(u.isTerminal, isTrue);
+    });
+
+    test('does NOT treat the task id as the conversation id', () {
+      // A non-terminal WORKING frame carries only the task `id`; it must not
+      // be promoted to a (wrong) conversation id, and must not look terminal.
+      final u = StartTaskUpdate.fromJson({
+        'id': 'task-deadbeef',
+        'status': 'WORKING',
+      });
+      expect(u, isNotNull);
+      expect(u!.conversationId, isNull);
+      expect(u.isTerminal, isFalse);
+    });
+
+    test('folds OpenHands UPPER_SNAKE progress statuses to a working pill',
+        () {
+      for (final s in <String>[
+        'WAITING_FOR_SANDBOX',
+        'PREPARING_REPOSITORY',
+        'RUNNING_SETUP_SCRIPT',
+        'SETTING_UP_GIT_HOOKS',
+        'IMPORTING_AGENT_CONFIG',
+        'SETTING_UP_SKILLS',
+        'STARTING_CONVERSATION',
+      ]) {
+        final u = StartTaskUpdate.fromJson({'status': s});
+        expect(u, isNotNull, reason: s);
+        expect(u!.isTerminal, isFalse, reason: s);
+        expect(u.isFailed, isFalse, reason: s);
+        // None of these should land in .unknown — they're recognised
+        // progress states.
+        expect(u.status, isNot(StartTaskStatus.unknown), reason: s);
+      }
+    });
+
     test('treats a bare error payload as failed', () {
       final u = StartTaskUpdate.fromJson({'error': 'image pull failed'});
       expect(u!.status, StartTaskStatus.error);

@@ -4,23 +4,31 @@
 // The stream-start endpoint exists specifically so the phone can show
 // "Waiting for sandbox… Cloning repo… Ready" while the server boots a
 // new Docker sandbox (PRD §4.2 cell for `/app-conversations/stream-start`).
-// The response is line-delimited JSON: each line is one progress update
-// shaped roughly like:
+// The response is a JSON array streamed item-by-item; each element is an
+// OpenHands `AppConversationStartTask` serialised via `model_dump_json()`,
+// so a single progress update looks like:
 //
-//   {"status": "starting"}
-//   {"status": "cloning", "message": "Cloning octocat/Hello-World"}
-//   {"status": "ready", "conversation_id": "abc-123"}
+//   {"id":"<task-id>","status":"WORKING", ...}
+//   {"id":"<task-id>","status":"WAITING_FOR_SANDBOX", ...}
+//   {"id":"<task-id>","status":"READY","app_conversation_id":"<conv-id>", ...}
 //
-// The exact wire format isn't pinned down in OpenHands' OSS docs (the
-// endpoint emits whatever its async task scheduler chooses to flush).
+// (The array framing — `[`, `,`, `]` — arrives as its own non-JSON lines,
+// which the line-by-line parser harmlessly skips.)
+//
 // To stay tolerant we accept:
 //   - `status` / `state` / `stage` strings — folded to a small enum
-//     so the progress UI can render a coloured pill.
+//     so the progress UI can render a coloured pill. The server uses
+//     UPPER_SNAKE values (READY, WAITING_FOR_SANDBOX, …).
 //   - `message` / `detail` / `progress` / `step` strings — free-form,
 //     shown verbatim under the pill.
-//   - `conversation_id` / `id` / `conversationId` — the canonical
-//     identifier that arrives in the final update once the sandbox is
-//     ready. The screen uses this to push `/conversations/<id>`.
+//   - `app_conversation_id` (the canonical conversation id, populated only
+//     once the task reaches READY) — also tolerating `appConversationId` /
+//     `conversation_id` / `conversationId` for forward-compat. **`id` is the
+//     TASK id, NOT the conversation id**, and is deliberately NOT accepted
+//     as a conversation-id fallback — doing so was the 2026-06-01 bug that
+//     made every new chat fail with "Server closed the stream before the
+//     sandbox was ready". The screen uses the conversation id to push
+//     `/conversations/<id>`.
 //   - `error` / `error_message` — signals a failed start (sandbox
 //     boot failed, image pull failed, allow-list rejection, etc.).
 //
@@ -98,8 +106,17 @@ class StartTaskUpdate {
           raw['progress'] ??
           raw['step'],
     );
+    // The server (OpenHands `AppConversationStartTask.model_dump_json()`)
+    // carries the real conversation id in `app_conversation_id` (populated
+    // only once the task reaches READY). `id` is the *task* id (task-…),
+    // NOT the conversation id, so it must NOT be used as a fallback or we
+    // navigate to a non-existent conversation. We still tolerate the
+    // generic `conversation_id`/`conversationId` shapes for forward-compat.
     final conversationId = _stringOrNull(
-      raw['conversation_id'] ?? raw['conversationId'] ?? raw['id'],
+      raw['app_conversation_id'] ??
+          raw['appConversationId'] ??
+          raw['conversation_id'] ??
+          raw['conversationId'],
     );
     final error = _stringOrNull(
       raw['error'] ?? raw['error_message'] ?? raw['errorMessage'],
@@ -139,11 +156,21 @@ class StartTaskUpdate {
       case 'booting':
       case 'sandbox_starting':
       case 'preparing':
+      // OpenHands AppConversationStartTaskStatus values (UPPER_SNAKE on the
+      // wire, lower-cased + de-hyphen/underscore-normalised here):
+      case 'working':
+      case 'waiting_for_sandbox':
         return StartTaskStatus.starting;
       case 'cloning':
       case 'cloning_repo':
       case 'cloning_repository':
       case 'fetching':
+      case 'preparing_repository':
+      case 'running_setup_script':
+      case 'setting_up_git_hooks':
+      case 'importing_agent_config':
+      case 'setting_up_skills':
+      case 'starting_conversation':
         return StartTaskStatus.cloning;
       case 'ready':
       case 'completed':
