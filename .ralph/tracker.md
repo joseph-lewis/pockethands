@@ -27,7 +27,7 @@
 - [x] Package the ralph/homer opt-in snippet + README docs for both install paths (terminal one-liner + agent-driven prompt).
 - [x] Add `pairing_codes` + `agent_api_keys` tables to `push/models.py` (hash-only key storage).
 - [x] New `push/notify_routes.py`: `/pair/start` (JWT), `/pair/claim` (no-JWT, rate-limited), `/notify/send` (API-key auth, dedupe), `/notify/keys` GET+DELETE (JWT). `extra="forbid"` everywhere.
-- [ ] Add `loop_completed` + `loop_halted` to dispatcher `CANONICAL_KINDS` + notification copy.
+- [x] Add `loop_completed` + `loop_halted` to dispatcher `CANONICAL_KINDS` + notification copy.
 - [ ] Mount the notify router on the REAL `openhands/app_server/app.py` (close gap #1), with a patch-footer note.
 - [ ] Server isolation + happy-path tests (section 3.3) with mocked FCM client.
 - [ ] "Connect a coding agent" screen: pair/start, show 6-digit code + copyable install one-liner + countdown + claimed success state.

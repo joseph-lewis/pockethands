@@ -48,7 +48,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 
-from .dispatcher import PushDispatcher
+from .dispatcher import LOOP_KIND_COPY, PushDispatcher
 from .models import AgentApiKey, PairingCode, hash_api_key
 from .routes import get_dispatcher, get_session_factory
 
@@ -82,8 +82,8 @@ _BASE62 = string.digits + string.ascii_lowercase + string.ascii_uppercase
 _API_KEY_BODY_LEN = 43
 
 # The five push kinds the CLI may send (PRD §3.2). ``loop_completed`` /
-# ``loop_halted`` are added to the dispatcher's accepted kinds in a sibling
-# task; this router passes ``kind`` straight through so there is a single
+# ``loop_halted`` are accepted by the dispatcher via ``LOOP_KINDS`` (a sibling
+# task); this router passes ``kind`` straight through so there is a single
 # source of truth for the wire contract (no second alias map to drift).
 NotifyKind = Literal[
     "finished", "error", "awaiting_input", "loop_completed", "loop_halted"
@@ -93,14 +93,15 @@ NotifySource = Literal[
 ]
 
 # Per-kind default notification copy used when the caller omits ``title`` (PRD
-# §3.2: "server provides a default per-kind"). The loop-kind titles mirror the
-# §5.6 ralph/homer snippet wording so the phone copy is consistent.
+# §3.2: "server provides a default per-kind"). The chat-state titles are local;
+# the loop-kind titles are sourced from the dispatcher's ``LOOP_KIND_COPY`` so
+# the loop notification copy has ONE source of truth (no drift between the
+# dispatcher's copy table and this router).
 _DEFAULT_TITLES: dict[str, str] = {
     "finished": "Agent finished",
     "error": "Agent hit an error",
     "awaiting_input": "Agent needs you",
-    "loop_completed": "Loop completed",
-    "loop_halted": "Loop halted — needs you",
+    **{kind: title for kind, (title, _body) in LOOP_KIND_COPY.items()},
 }
 
 

@@ -78,10 +78,40 @@ RALPH_KINDS: frozenset[str] = frozenset(
     {"ralph_question", "ralph_halted", "ralph_completed", "ralph_advanced"}
 )
 
+# gocode-notify loop-lifecycle kinds (GOCODE_NOTIFY PRD §3.2). The headless
+# ``/api/v1/notify/send`` endpoint (and the optional ralph/homer shell snippet,
+# PRD §5.6) emit these when a loop the user controls reaches completion or halts
+# awaiting human input. Like ``RALPH_KINDS`` they are deliberately kept OUT of
+# ``CANONICAL_KINDS`` — that set stays pinned to the §1 chat-state wire contract
+# (``finished`` / ``error`` / ``awaiting_input``); see
+# ``test_dispatcher_kind_mapping.py``. They ride the SAME dispatcher + per-user
+# token set as every other kind via ``ACCEPTED_KINDS`` so the unified push path
+# is single-sourced. ``notify_routes`` resolves the per-kind notification copy
+# from ``LOOP_KIND_COPY`` below (its default-title map sources the loop entries
+# from here, so there is no second copy table to drift).
+LOOP_KINDS: frozenset[str] = frozenset({"loop_completed", "loop_halted"})
+
+# Sensible per-kind default notification copy for the loop kinds (title, body),
+# reusing the tray-friendly Ralph-push titles convention (``ralph_events`` /
+# ``ralph_push.py``). The ``/notify/send`` endpoint applies the title when the
+# caller omits one (PRD §3.2: "server provides a default per-kind"); the body is
+# available for callers that want a default body too. Kept here, next to
+# ``LOOP_KINDS``, so the kind set and its copy share one source of truth.
+LOOP_KIND_COPY: dict[str, tuple[str, str]] = {
+    "loop_completed": (
+        "Loop completed",
+        "Your coding-agent loop finished — tap to review.",
+    ),
+    "loop_halted": (
+        "Loop halted — needs you",
+        "Your loop stopped and needs your input — tap to resolve.",
+    ),
+}
+
 # Every kind ``send_for_event`` will relay to the FCM wire. Aliases (``done``,
-# ``errored``, …) are in NEITHER set and so still raise — the no-aliases-on-the-
-# wire contract is preserved.
-ACCEPTED_KINDS: frozenset[str] = CANONICAL_KINDS | RALPH_KINDS
+# ``errored``, …) are in NONE of these sets and so still raise — the
+# no-aliases-on-the-wire contract is preserved.
+ACCEPTED_KINDS: frozenset[str] = CANONICAL_KINDS | RALPH_KINDS | LOOP_KINDS
 
 # Topic naming convention shared with the client subscription code
 # (``FirebasePushNotificationService.subscribeToConversation``).
@@ -381,6 +411,8 @@ __all__ = [
     "CANONICAL_KINDS",
     "DEFAULT_BACKOFF_SCHEDULE_S",
     "DEFAULT_MAX_ATTEMPTS",
+    "LOOP_KINDS",
+    "LOOP_KIND_COPY",
     "PushDispatcher",
     "RALPH_KINDS",
     "TOPIC_PREFIX",
