@@ -311,3 +311,13 @@
 - Files changed: docs/GOCODE_NOTIFY_FEATURE.md
 - Commit: (see below)
 - Notes: Final Milestone-G doc. Feature-summary modeled on docs/GOCODE_REBRAND_SUMMARY.md; every claim cross-checked against completed tracker boxes, tools/gocode-notify/src/ inventory, server overlay push/ files, and Flutter connect_agent/ screens. Only the duplicate-index FOLLOW-UP box remains unchecked.
+
+### iter-032 @ 2026-06-01 20:05
+- Task picked: FOLLOW-UP: fix duplicate index decl in `push/models.py` — pairing_codes.user_id + agent_api_keys.user_id each had BOTH index=True and an explicit same-named Index(...).
+- Result: success
+- Tests: pass (loop gate no-op exit 0; verified in venv w/ SQLAlchemy 2.0.50 — init_db() runs cleanly twice, tests/push/test_models_pairing.py 9/9 pass)
+- Lint: pass (loop gate no-op exit 0)
+- Sentinel: pass (runId heisjlrcpg3xhfdeyvf8rj93, verdict pass, 0 findings)
+- Files changed: .pockethands-patches/v0/openhands/server/push/models.py
+- Commit: (see below)
+- Notes: Dropped redundant explicit Index("ix_<table>_user_id") from __table_args__ on PairingCode + AgentApiKey; kept index=True (auto-name identical, so index name/behavior preserved). PairingCode __table_args__ emptied → removed entirely w/ explanatory comment. AgentApiKey kept UniqueConstraint(key_hash)+Index(key_hash) (key_hash not index=True). Reproduced the exact guardrail collision (SQLAlchemy 2.0.50) before & confirmed fixed after. Scratch venv created under overlay then removed; tree clean.

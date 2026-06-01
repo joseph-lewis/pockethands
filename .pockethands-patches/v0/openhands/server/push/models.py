@@ -102,9 +102,10 @@ class PairingCode(Base):
     expires_at = Column(DateTime(timezone=True), nullable=False)
     claimed_at = Column(DateTime(timezone=True), nullable=True)
 
-    __table_args__ = (
-        Index("ix_pairing_codes_user_id", "user_id"),
-    )
+    # NOTE: `user_id` already declares `index=True` above, which auto-creates
+    # `ix_pairing_codes_user_id`. Do NOT also add an explicit same-named
+    # `Index(...)` here — two CREATE INDEX stmts collide ("index already
+    # exists") under SQLAlchemy 2.0.x's create_all. See guardrails 2026-06-01.
 
     def __repr__(self) -> str:
         state = "claimed" if self.claimed_at is not None else "open"
@@ -138,10 +139,13 @@ class AgentApiKey(Base):
     last_used_at = Column(DateTime(timezone=True), nullable=True)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
 
+    # NOTE: `user_id` already declares `index=True` above (auto-name
+    # `ix_agent_api_keys_user_id`); do NOT also add an explicit same-named
+    # Index here or create_all collides under SQLAlchemy 2.0.x. `key_hash`
+    # is NOT index=True, so its explicit index below is the sole declaration.
     __table_args__ = (
         UniqueConstraint("key_hash", name="uq_agent_api_keys_key_hash"),
         Index("ix_agent_api_keys_key_hash", "key_hash"),
-        Index("ix_agent_api_keys_user_id", "user_id"),
     )
 
     def __repr__(self) -> str:

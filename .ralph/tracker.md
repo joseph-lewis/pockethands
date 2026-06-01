@@ -38,7 +38,7 @@
 - [x] Write `docs/GOCODE_NOTIFY_MANUAL_STEPS.md` (section 7 + section 9 verbatim — the user's checklist).
 - [x] Package README: both install paths, pairing, troubleshooting, ralph/homer snippet.
 - [x] `/docs` summary `docs/GOCODE_NOTIFY_FEATURE.md` per the project-docs rule.
-- [ ] FOLLOW-UP: fix duplicate index decl in `push/models.py` — `pairing_codes.user_id` + `agent_api_keys.user_id` each have BOTH `index=True` and an explicit same-named `Index(...)`, so `init_db()` raises "index already exists" on SQLAlchemy 2.0.x (drop one of the two per column). See guardrails 2026-06-01 19:10.
+- [x] FOLLOW-UP: fix duplicate index decl in `push/models.py` — `pairing_codes.user_id` + `agent_api_keys.user_id` each have BOTH `index=True` and an explicit same-named `Index(...)`, so `init_db()` raises "index already exists" on SQLAlchemy 2.0.x (drop one of the two per column). See guardrails 2026-06-01 19:10.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
