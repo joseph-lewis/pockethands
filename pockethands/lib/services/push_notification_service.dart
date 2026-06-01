@@ -300,6 +300,21 @@ abstract class PushNotificationService {
     required String? jwt,
   });
 
+  /// Wire FCM token rotation so the server's send-list stays fresh. The
+  /// device token is rotated periodically by FCM (~weekly, plus on
+  /// reinstall / data-clear); every rotation must re-POST the new token
+  /// via [registerDeviceTokenWithServer]. Called once from the
+  /// post-sign-in flow ([FcmLifecycleCoordinator.onSignedIn]) so it knows
+  /// which [Dio] / JWT to use, and the returned [StreamSubscription] is
+  /// cancelled on sign-out / teardown. On platforms without a real FCM
+  /// token (the stub) this returns a live-but-silent subscription that
+  /// never fires, so the caller can store + cancel it without a
+  /// Firebase-vs-stub branch.
+  StreamSubscription<String> wireTokenRefresh({
+    required Dio Function() dioBuilder,
+    required String? Function() jwtBuilder,
+  });
+
   /// Fire a one-tap end-to-end test push: `POST /api/v1/push/device-tokens/test`
   /// asks the server to send a "PocketHands test push" to every device
   /// token registered for the caller (JWT `sub`). Used by the settings
@@ -399,6 +414,20 @@ class StubPushNotificationService implements PushNotificationService {
     // Real impl path: POST `/api/v1/push/device-tokens` with
     // `unregister: true`. A no-op here so sign-out on a Firebase-less
     // platform (iOS / web / the stub default) doesn't crash.
+  }
+
+  @override
+  StreamSubscription<String> wireTokenRefresh({
+    required Dio Function() dioBuilder,
+    required String? Function() jwtBuilder,
+  }) {
+    // The stub has no FCM token and never rotates one, so there is
+    // nothing to keep fresh. Hand back a live-but-silent subscription
+    // (an empty stream completes immediately and never emits) so the
+    // coordinator can store + cancel it uniformly. The real
+    // token-rotation listener lives in
+    // [FirebasePushNotificationService.wireTokenRefresh].
+    return const Stream<String>.empty().listen((_) {});
   }
 
   @override

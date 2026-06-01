@@ -32,7 +32,7 @@
 - [x] Server isolation + happy-path tests (section 3.3) with mocked FCM client.
 - [x] "Connect a coding agent" screen: pair/start, show 6-digit code + copyable install one-liner + countdown + claimed success state.
 - [x] "Connected agents" screen: list + revoke (`/notify/keys`).
-- [ ] Close gap #2: invoke `registerDeviceTokenWithServer()`+`wireTokenRefresh()`+`requestPermission()` post-sign-in.
+- [x] Close gap #2: invoke `registerDeviceTokenWithServer()`+`wireTokenRefresh()`+`requestPermission()` post-sign-in.
 - [ ] Decode/display `loop_completed`+`loop_halted` push kinds. GoCode branding + funnel copy.
 - [ ] `flutter analyze` clean on touched files.
 - [ ] Write `docs/GOCODE_NOTIFY_MANUAL_STEPS.md` (section 7 + section 9 verbatim — the user's checklist).

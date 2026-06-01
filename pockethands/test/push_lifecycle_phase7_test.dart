@@ -52,6 +52,7 @@ class _RecordingPushService implements PushNotificationService {
   PushPermissionStatus permissionResult;
 
   int permissionRequests = 0;
+  int tokenRefreshWired = 0;
   final List<String?> registerJwts = <String?>[];
   final List<String?> unregisterJwts = <String?>[];
   final List<String> subscribed = <String>[];
@@ -96,6 +97,15 @@ class _RecordingPushService implements PushNotificationService {
     required String? jwt,
   }) async {
     unregisterJwts.add(jwt);
+  }
+
+  @override
+  StreamSubscription<String> wireTokenRefresh({
+    required Dio Function() dioBuilder,
+    required String? Function() jwtBuilder,
+  }) {
+    tokenRefreshWired++;
+    return const Stream<String>.empty().listen((_) {});
   }
 
   @override
@@ -164,12 +174,21 @@ void main() {
 
       await coordinator.onSignedIn();
 
-      // Permission asked exactly once at the sign-in transition.
+      // Gap #2 (PRD §6.3): the post-sign-in flow invokes all three FCM
+      // wiring methods exactly once — requestPermission(),
+      // registerDeviceTokenWithServer(), and wireTokenRefresh() — so the
+      // phone token actually lands on the server.
       expect(service.permissionRequests, 1);
-      // Token registered with the JWT read from the builder.
       expect(service.registerJwts, equals(<String?>['jwt-signed-in']));
+      expect(service.tokenRefreshWired, 1);
       // Outcome routed to the banner sink.
       expect(reported, PushPermissionStatus.granted);
+
+      // Idempotent: a second sign-in transition re-registers but does NOT
+      // wire a second token-refresh listener (the first is still live).
+      await coordinator.onSignedIn();
+      expect(service.tokenRefreshWired, 1);
+      expect(service.permissionRequests, 2);
     });
 
     test(

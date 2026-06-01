@@ -37,7 +37,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/api/api_client.dart';
 import '../core/auth/auth_controller.dart';
 import '../core/server/server_config.dart';
-import 'firebase_push_notification_service.dart';
 import 'push_notification_service.dart';
 
 /// Owns the FCM token <-> auth lifecycle binding. One instance per app
@@ -86,14 +85,15 @@ class FcmLifecycleCoordinator {
       dio: _dioBuilder(),
       jwt: _jwtBuilder(),
     );
-    final service = _service;
-    if (service is FirebasePushNotificationService) {
-      // Idempotent: only wire the refresh listener once per session.
-      _tokenRefreshSub ??= service.wireTokenRefresh(
-        dioBuilder: _dioBuilder,
-        jwtBuilder: _jwtBuilder,
-      );
-    }
+    // Idempotent: only wire the refresh listener once per session. On the
+    // real Firebase impl this re-registers the token on every FCM
+    // rotation; on the stub (iOS / web / no Firebase project) it is a
+    // no-op subscription — either way the coordinator owns its lifetime
+    // without a Firebase-vs-stub branch.
+    _tokenRefreshSub ??= _service.wireTokenRefresh(
+      dioBuilder: _dioBuilder,
+      jwtBuilder: _jwtBuilder,
+    );
     _registered = true;
   }
 

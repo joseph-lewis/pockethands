@@ -273,6 +273,7 @@ class FirebasePushNotificationService implements PushNotificationService {
   /// it changes so the server's "send to this device" list stays
   /// fresh. Call once from `main.dart` after sign-in plumbing is
   /// ready so we know which [Dio] / JWT to use.
+  @override
   StreamSubscription<String> wireTokenRefresh({
     required Dio Function() dioBuilder,
     required String? Function() jwtBuilder,
