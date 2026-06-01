@@ -8,6 +8,7 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { VERSION } from "./version.js";
+import { login } from "./login.js";
 
 /** Subcommands the finished CLI will expose (see PRD §4.1). */
 export const COMMANDS = [
@@ -46,7 +47,58 @@ export function printHelp(): void {
   );
 }
 
-/** Pure dispatcher: returns a process exit code, performs no process.exit. */
+/**
+ * Parse `--flag value` / `--flag=value` pairs from an argv slice. A flag with no
+ * following value (end of argv or another `--flag` next) becomes a boolean
+ * `true`. Bare positionals are ignored — the CLI is flag-driven. Used by
+ * subcommand handlers; kept tiny to honour the zero-dep rule (no arg library).
+ */
+export function parseFlags(argv: readonly string[]): Map<string, string | true> {
+  const flags = new Map<string, string | true>();
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith("--")) continue;
+    const eq = arg.indexOf("=");
+    if (eq !== -1) {
+      flags.set(arg.slice(2, eq), arg.slice(eq + 1));
+      continue;
+    }
+    const key = arg.slice(2);
+    const next = argv[i + 1];
+    if (next !== undefined && !next.startsWith("--")) {
+      flags.set(key, next);
+      i++;
+    } else {
+      flags.set(key, true);
+    }
+  }
+  return flags;
+}
+
+/** Read a flag as a string, or undefined when absent / passed as a bare boolean. */
+function flagString(flags: Map<string, string | true>, name: string): string | undefined {
+  const v = flags.get(name);
+  return typeof v === "string" ? v : undefined;
+}
+
+/** Handle `gocode-notify login [--code N] [--label "..."] [--server URL]`. */
+async function cmdLogin(args: readonly string[]): Promise<number> {
+  const flags = parseFlags(args);
+  const result = await login({
+    code: flagString(flags, "code"),
+    label: flagString(flags, "label"),
+    server: flagString(flags, "server"),
+  });
+  if (result.ok && result.credentials) {
+    console.log(`✓ Paired as ${result.credentials.user_id} (${result.credentials.label}).`);
+    console.log("  Credentials saved to ~/.gocode/credentials");
+    return 0;
+  }
+  console.error(`gocode-notify login: ${result.error ?? "pairing failed"}`);
+  return 1;
+}
+
+/** Synchronous dispatcher: help/version/unknown + not-yet-implemented commands. */
 export function run(argv: readonly string[]): number {
   const cmd = argv[0];
 
@@ -70,6 +122,17 @@ export function run(argv: readonly string[]): number {
 }
 
 /**
+ * Async dispatcher used by the bin entrypoint. Routes commands that perform I/O
+ * (currently `login`) to their async handlers and delegates everything else to
+ * the synchronous {@link run}.
+ */
+export async function runAsync(argv: readonly string[]): Promise<number> {
+  const cmd = argv[0];
+  if (cmd === "login") return cmdLogin(argv.slice(1));
+  return run(argv);
+}
+
+/**
  * True when this module is the process entrypoint (run as the `gocode-notify`
  * bin), false when imported (e.g. by tests). Resolves symlinks (npm installs
  * the bin as a `.bin/` symlink) and uses `fileURLToPath` so paths with spaces
@@ -87,5 +150,11 @@ export function isMainModule(): boolean {
 
 // Only run when invoked as a binary, not when imported by tests.
 if (isMainModule()) {
-  process.exit(run(process.argv.slice(2)));
+  runAsync(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (err) => {
+      console.error(`gocode-notify: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    },
+  );
 }
