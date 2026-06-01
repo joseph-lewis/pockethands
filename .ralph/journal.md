@@ -27,6 +27,16 @@
 - Commit: (see below)
 - Notes: New kRalphOrange token + ralphChatTheme() helper; ChatScreen wraps Scaffold in scoped Theme when mode==ralph (watched provider → instant re-theme). Sentinel warnings note fromSeed makes primary/secondary tonal not exact orange — PRD §12.4 B-T2 accepts this; the isolation-critical outline role is forced exact orange. Did NOT touch empty-state (B-AC4) or new-chat stream parser (§12.8). config test/lint cmds are no-ops; used flutter directly as the real gate.
 
+### iter-003 @ 2026-06-01 20:15
+- Task picked: B-AC3 (orange theme scoped to the chat subtree only; no other screen changes colour) — first unchecked, runnable, no preconditions.
+- Result: success
+- Tests: pass (flutter test test/features/conversations/ralph_theme_scope_test.dart = 4/4 green; ralph_theme_test + ralph_brand_color_test also re-run green)
+- Lint: pass (flutter analyze on new test file = No issues found)
+- Sentinel: pass_with_warnings (runId t2rkxm1jvml1t83i3mwvg5rd, conf 0.79; 2 findings medium/low warning, 0 critical)
+- Files changed: pockethands/test/features/conversations/ralph_theme_scope_test.dart (new)
+- Commit: (see below)
+- Notes: Scoping was already implemented in B-AC1 (chat_screen.dart:568-570 wraps the local `scaffold` in `isRalph ? Theme(data: ralphChatTheme(...), child: scaffold) : scaffold`). This iter is test-only — locks the invariant: (1) timer-free widget test proves the Theme override recolours its own subtree to kRalphOrange while a sibling subtree + the MaterialApp root keep the deep-purple base (no leak); (2) source guards: override is GATED on isRalph wrapping the local scaffold, app.dart/main.dart never reference the Ralph theme, and ralph_theme.dart is imported by exactly one screen (chat_screen.dart). Addressed both Sentinel warnings before commit by replacing the disconnected `contains('isRalph')` check with a full-ternary regex that proves the wrap is the true-arm of the isRalph conditional and the false-arm returns the bare scaffold. No production code touched; did NOT touch new-chat stream parser (§12.8).
+
 ### iter-002 @ 2026-06-01 20:12
 - Task picked: B-AC2 (single kRalphOrange token is sole source of truth; no ad-hoc orange on chat page) — first unchecked, runnable, no preconditions.
 - Result: success
