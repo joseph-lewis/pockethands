@@ -18,7 +18,7 @@
 - [x] `--agent-driven` structured JSON output (one line per step) across commands. Test the output shape.
 - [x] `gocode-notify mcp` stdio MCP server via `@modelcontextprotocol/sdk`, exposing exactly `gocode_notify` + `gocode_notify_status`.
 - [x] MCP handshake smoke test: `initialize` + `tools/list` → exactly two tools with valid input schemas.
-- [ ] `gocode-notify setup` orchestration: pair → detect runtimes → write configs → summary. Idempotent. `--force` re-pair.
+- [x] `gocode-notify setup` orchestration: pair → detect runtimes → write configs → summary. Idempotent. `--force` re-pair.
 - [ ] Runtime detection (Claude Code / Cursor / OpenCode best-effort). Unit test with fixture HOMEs.
 - [ ] Claude Code config writer: MERGE `Stop`+`Notification`+`SubagentStop` into `~/.claude/settings.json` + write skill + MCP entry. Merge/idempotent/uninstall tests.
 - [ ] Cursor config writer: MERGE `stop` hook into `~/.cursor/hooks.json` + write rule + MCP into `~/.cursor/mcp.json`. Merge/idempotent/uninstall tests.

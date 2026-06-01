@@ -122,3 +122,13 @@
 - Sentinel: pass (runId xj2z8ddbwlx8je8fnmv6lyf9, verdict pass, 0 findings; analyzers hit transient 429 rate-limits → non-blocking pass-through, 0 Critical)
 - Files changed: tools/gocode-notify/test/mcp-handshake.test.ts (test-only; dist/ gitignored)
 - Notes: Drives real JSON-RPC initialize+tools/list via SDK Client + InMemoryTransport.createLinkedPair against createMcpServer(). Asserts exactly gocode_notify+gocode_notify_status, object input schemas, title-required/kind-enum + no-arg shapes over the wire. No production code touched.
+
+### iter-012 @ 2026-06-01 17:55
+- Task picked: `gocode-notify setup` orchestration: pair → detect runtimes → write configs → summary. Idempotent. `--force` re-pair.
+- Result: success
+- Tests: pass (package `npm test` 109/109 on node:test, 11 new setup tests; loop test gate no-op exit 0)
+- Lint: pass (`tsc --noEmit` strict clean; loop lint gate no-op exit 0)
+- Sentinel: pass (runId t5oz4h94zksgtvx53aeu4jxl, verdict pass, 0 findings — TRANSIENT: all 11 analyzers hit upstream 429 rate-limit so review passed-through non-blocking, NOT a real review. Reviewer model quota reset ~14m; re-run later for a full pass if desired. No Critical → gate passed.)
+- Files changed: tools/gocode-notify/src/setup.ts (new), tools/gocode-notify/test/setup.test.ts (new), tools/gocode-notify/src/cli.ts, tools/gocode-notify/src/status.ts
+- Commit: (see below)
+- Notes: Top-down orchestration per tracker order — setup() owns pair/detect/write/summary + idempotency + --force; per-runtime config writers (Claude/Cursor) are the NEXT two tasks and plug into the injectable RuntimeConfigWriter seam (default pendingConfigWriter writes nothing → honest "pending"). Exported detectRuntimes() from status.ts (gatherStatus reuses it). agent-driven mode injects fail-fast promptCode so absent --pair-code errors instead of hanging stdin (honors the readline guardrail lesson). Zero new deps.

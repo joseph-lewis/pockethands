@@ -21,6 +21,7 @@ import { enqueue, flush } from "./outbox.js";
 import { gatherStatus, formatStatus, formatStatusSteps } from "./status.js";
 import { isAgentDriven, stdoutSink, type StepSink } from "./agent.js";
 import { serveStdio, type McpDeps } from "./mcp.js";
+import { setup, type SetupOptions } from "./setup.js";
 
 /** Subcommands the finished CLI will expose (see PRD §4.1). */
 export const COMMANDS = [
@@ -311,6 +312,81 @@ export async function cmdStatus(args: readonly string[], deps: SendCommandDeps =
   return 0;
 }
 
+/** True when a flag is present as a bare boolean or explicit `=true`. */
+function flagBool(flags: Map<string, string | true>, name: string): boolean {
+  const v = flags.get(name);
+  return v === true || v === "true";
+}
+
+/** Injectable dependencies for {@link cmdSetup} (lets tests stub the orchestration). */
+export interface SetupCommandDeps extends PathOpts {
+  /** Injectable fetch (passed through to the pair step). */
+  fetchImpl?: typeof fetch;
+  /** Timeout override in ms (passed through to the pair step). */
+  timeoutMs?: number;
+  /** Injectable interactive code prompt (defaults to a readline prompt via login). */
+  promptCode?: () => Promise<string>;
+  /** Injectable pair step (defaults to {@link login} via {@link setup}). */
+  pairImpl?: SetupOptions["pairImpl"];
+  /** Injectable runtime detector (defaults to detectRuntimes via {@link setup}). */
+  detectImpl?: SetupOptions["detectImpl"];
+  /** Injectable per-runtime config writer (defaults to the pending writer). */
+  writeConfig?: SetupOptions["writeConfig"];
+  /** Sink for `--agent-driven` step lines (defaults to {@link stdoutSink}). */
+  sink?: StepSink;
+}
+
+/**
+ * Handle `gocode-notify setup [--pair-code N] [--label "..."] [--server URL]
+ * [--force] [--agent-driven]`. Runs the installer orchestration (PRD §5): pair →
+ * detect runtimes → write configs → summary. Idempotent; `--force` re-pairs.
+ *
+ * In `--agent-driven` mode each step is emitted as one JSON line and an absent
+ * `--pair-code` is an error (no interactive prompt — there is no human at the
+ * terminal), mirroring `cmdLogin`. Exit 0 when setup succeeded, else 1.
+ */
+export async function cmdSetup(args: readonly string[], deps: SetupCommandDeps = {}): Promise<number> {
+  const flags = parseFlags(args);
+  const agent = isAgentDriven(flags);
+  const sink = deps.sink ?? stdoutSink;
+
+  // No human at the terminal in agent-driven mode: an absent --pair-code is an
+  // error, not a cue to prompt. Inject a prompt that fails fast (same contract
+  // as cmdLogin) so the pair step returns a clean ok:false instead of hanging.
+  const promptCode =
+    deps.promptCode ??
+    (agent
+      ? async (): Promise<string> => {
+          throw new Error("--agent-driven requires --pair-code (no interactive prompt)");
+        }
+      : undefined);
+
+  const result = await setup({
+    pairCode: flagString(flags, "pair-code"),
+    label: flagString(flags, "label"),
+    server: flagString(flags, "server"),
+    force: flagBool(flags, "force"),
+    home: deps.home,
+    fetchImpl: deps.fetchImpl,
+    timeoutMs: deps.timeoutMs,
+    promptCode,
+    pairImpl: deps.pairImpl,
+    detectImpl: deps.detectImpl,
+    writeConfig: deps.writeConfig,
+  });
+
+  if (agent) {
+    for (const step of result.steps) sink(step);
+  } else {
+    console.log("gocode-notify setup");
+    console.log("");
+    for (const step of result.steps) {
+      console.log(`  ${step.ok ? "✓" : "✗"} ${step.step}: ${step.detail}`);
+    }
+  }
+  return result.ok ? 0 : 1;
+}
+
 /**
  * Handle `gocode-notify mcp [--server URL]`. Runs the stdio MCP server (PRD
  * §4.3) until the client disconnects. Resolves to 0 once the connection closes
@@ -357,6 +433,7 @@ export async function runAsync(argv: readonly string[]): Promise<number> {
   if (cmd === "send") return cmdSend(argv.slice(1));
   if (cmd === "test") return cmdTest(argv.slice(1));
   if (cmd === "status") return cmdStatus(argv.slice(1));
+  if (cmd === "setup") return cmdSetup(argv.slice(1));
   if (cmd === "mcp") return cmdMcp(argv.slice(1));
   return run(argv);
 }

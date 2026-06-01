@@ -134,6 +134,16 @@ export async function probeServer(
   }
 }
 
+/**
+ * Detect every runtime in {@link RUNTIMES} (best-effort directory probe). The
+ * `setup` orchestrator (PRD §5.2) consumes this as its detection seam so the
+ * installer and `status` share one detector. The dedicated runtime-detection
+ * task layers fixture-HOME unit tests on top of the same primitive.
+ */
+export async function detectRuntimes(opts?: PathOpts): Promise<RuntimeStatus[]> {
+  return Promise.all(RUNTIMES.map((spec) => detectRuntime(spec, opts)));
+}
+
 /** Detect one runtime: which (if any) detect-dir exists, and its config path. */
 async function detectRuntime(spec: RuntimeSpec, opts?: PathOpts): Promise<RuntimeStatus> {
   const home = resolveHome(opts);
@@ -180,7 +190,7 @@ export async function gatherStatus(opts: StatusOptions = {}): Promise<StatusRepo
   const url = await resolveServerUrl(opts.serverFlag, pathOpts);
   const probe = await probeServer(url, { fetchImpl: opts.fetchImpl, timeoutMs: opts.timeoutMs });
 
-  const runtimes = await Promise.all(RUNTIMES.map((spec) => detectRuntime(spec, pathOpts)));
+  const runtimes = await detectRuntimes(pathOpts);
 
   return {
     credentials: credsStatus,
