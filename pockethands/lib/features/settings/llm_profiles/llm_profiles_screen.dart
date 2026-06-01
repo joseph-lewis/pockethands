@@ -40,6 +40,7 @@ import '../../../core/server/server_config.dart';
 import '../../conversations/profiles_service.dart';
 import '../system_prompt/settings_service.dart';
 import 'provider_picker_screen.dart';
+import 'sentinel_strings.dart';
 
 // ─── List / state controller ──────────────────────────────────────
 
@@ -591,7 +592,25 @@ class DefaultSentinelReviewProfileTile extends ConsumerWidget {
                 'default.'
             : 'Currently: $selected',
       ),
-      trailing: const Icon(Icons.chevron_right),
+      // AC-1: a compact info button sits before the chevron. It has its own
+      // `onPressed`, so tapping it opens the explainer dialog WITHOUT triggering
+      // the model picker (the ListTile.onTap below). The IconButton is a
+      // separate hit target inside `trailing`, so it swallows the tap.
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            key: const ValueKey('default_sentinel_review_profile_info'),
+            tooltip: SentinelStrings.infoIconTooltip,
+            icon: const Icon(Icons.info_outline, size: 18),
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            onPressed: () => _showSentinelInfoDialog(context),
+          ),
+          const Icon(Icons.chevron_right),
+        ],
+      ),
       onTap: () => _pickSentinelProfile(context, ref),
     );
   }
@@ -637,6 +656,33 @@ class DefaultSentinelReviewProfileTile extends ConsumerWidget {
         messenger?.showSnackBar(SnackBar(content: Text(message)));
     }
   }
+}
+
+/// Opens the 2-paragraph "About Sentinel" [SimpleDialog] (AC-1/AC-2). Mirrors
+/// the shape of `_showInfoDialog` in `knowledge_health_screen.dart` so the
+/// explainer matches the app's established info-dialog pattern.
+void _showSentinelInfoDialog(BuildContext context) {
+  final theme = Theme.of(context);
+  showDialog<void>(
+    context: context,
+    builder: (ctx) => SimpleDialog(
+      title: const Text(SentinelStrings.infoTitle),
+      contentPadding: const EdgeInsets.fromLTRB(24, 12, 24, 12),
+      children: [
+        Text(SentinelStrings.infoParagraph1, style: theme.textTheme.bodyMedium),
+        const SizedBox(height: 12),
+        Text(SentinelStrings.infoParagraph2, style: theme.textTheme.bodyMedium),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text(SentinelStrings.infoDismiss),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 // ─── List screen ──────────────────────────────────────────────────
