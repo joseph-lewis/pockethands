@@ -18,6 +18,7 @@ import {
   type SendPayload,
 } from "./send.js";
 import { enqueue, flush } from "./outbox.js";
+import { gatherStatus, formatStatus } from "./status.js";
 
 /** Subcommands the finished CLI will expose (see PRD §4.1). */
 export const COMMANDS = [
@@ -225,6 +226,23 @@ export async function cmdTest(args: readonly string[], deps: SendCommandDeps = {
   return 1;
 }
 
+/**
+ * Handle `gocode-notify status [--server URL]`. Prints a coherent report of
+ * credentials / server reachability / detected runtimes (PRD §4.1, §8). Purely
+ * informational — always exits 0, even when nothing is paired or reachable.
+ */
+export async function cmdStatus(args: readonly string[], deps: SendCommandDeps = {}): Promise<number> {
+  const flags = parseFlags(args);
+  const report = await gatherStatus({
+    home: deps.home,
+    serverFlag: flagString(flags, "server"),
+    fetchImpl: deps.fetchImpl,
+    timeoutMs: deps.timeoutMs,
+  });
+  for (const line of formatStatus(report)) console.log(line);
+  return 0;
+}
+
 /** Synchronous dispatcher: help/version/unknown + not-yet-implemented commands. */
 export function run(argv: readonly string[]): number {
   const cmd = argv[0];
@@ -258,6 +276,7 @@ export async function runAsync(argv: readonly string[]): Promise<number> {
   if (cmd === "login") return cmdLogin(argv.slice(1));
   if (cmd === "send") return cmdSend(argv.slice(1));
   if (cmd === "test") return cmdTest(argv.slice(1));
+  if (cmd === "status") return cmdStatus(argv.slice(1));
   return run(argv);
 }
 

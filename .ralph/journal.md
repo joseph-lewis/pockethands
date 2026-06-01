@@ -84,3 +84,13 @@
 - Files changed: tools/gocode-notify/src/cli.ts, tools/gocode-notify/test/test-cmd.test.ts
 - Commit: (see below)
 - Notes: Added cmdTest() + exported TEST_PAYLOAD {kind:finished,title:"GoCode test"} per §4.1; wired `test` into runAsync. Design call (reversible): `test` is an interactive diagnostic, NOT a fire-and-forget hook, so it exits 1 on failure (so user/agent sees it didn't arrive — §2 Path 2) and does NOT enqueue to the offline outbox. Reuses internal send()+resolveServerUrl. 6 new tests vs mock HTTP server.
+
+### iter-008 @ 2026-06-01 17:35
+- Task picked: `gocode-notify status` → reports creds/server/runtimes/configs. Test.
+- Result: success
+- Tests: pass (package node:test 71/71; status.test.js 13/13; loop test gate no-op exit 0)
+- Lint: pass (tsc -p strict build clean exit 0; loop lint gate no-op exit 0)
+- Sentinel: pass (runId p0c4n1obe4zlhr9xlhg9nn1p, verdict pass, 0 findings; analyzers hit transient 429 rate-limit → non-blocking pass-through, no Critical).
+- Files changed: tools/gocode-notify/src/status.ts (new), tools/gocode-notify/src/cli.ts, tools/gocode-notify/test/status.test.ts (new)
+- Commit: (see below)
+- Notes: New status.ts with gather/format split (gatherStatus→StatusReport, formatStatus→lines) so the later --agent-driven task reuses the structured report as JSON. Reachability via injectable-fetch probe of /api/health w/ 3s AbortController timeout (any HTTP response=reachable). Runtime detection kept lightweight (dir-existence, PRD §5.2) — full fixture-tested detection is a later dedicated task; creds absent-vs-malformed distinguished. cmdStatus always exits 0 (informational). Zero new deps, no secrets, no backend Python.
