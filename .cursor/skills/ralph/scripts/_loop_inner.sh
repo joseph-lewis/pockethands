@@ -94,6 +94,27 @@ refresh_hang_tunables() {
 }
 refresh_hang_tunables  # initial read at startup
 
+# Default shell-timeout floor (T12). Read from loop.default_shell_timeout_sec
+# (default 600 — the same 300→600 bump Homer made: long builds/installs need
+# headroom so a timeout means "give it more time", not "the command is broken").
+# Exported as RALPH_DEFAULT_SHELL_TIMEOUT_SEC into the runner environment so the
+# worker model can apply it as the minimum timeout for any run_shell-equivalent
+# call. The export propagates automatically to every runner child process spawned
+# below (python / claude-tmux / openhands-conversation).
+DEFAULT_SHELL_TIMEOUT_SEC="$(json_get "$CONFIG" loop.default_shell_timeout_sec)"
+[[ "$DEFAULT_SHELL_TIMEOUT_SEC" =~ ^[0-9]+$ ]] || DEFAULT_SHELL_TIMEOUT_SEC=600
+export RALPH_DEFAULT_SHELL_TIMEOUT_SEC="$DEFAULT_SHELL_TIMEOUT_SEC"
+
+# Test/debug seam: if RALPH_PRINT_SHELL_TIMEOUT_AND_EXIT is set, print the
+# resolved floor (and confirm the env export) then exit 0 BEFORE the loop body
+# runs. Lets tests/scripts/test_shell_timeout.sh exercise the REAL resolution
+# without spawning a runner. No effect in normal operation.
+if [[ -n "${RALPH_PRINT_SHELL_TIMEOUT_AND_EXIT:-}" ]]; then
+  echo "DEFAULT_SHELL_TIMEOUT_SEC=$DEFAULT_SHELL_TIMEOUT_SEC"
+  echo "RALPH_DEFAULT_SHELL_TIMEOUT_SEC=$RALPH_DEFAULT_SHELL_TIMEOUT_SEC"
+  exit 0
+fi
+
 QUESTIONS_DIR=".ralph/questions"
 mkdir -p "$QUESTIONS_DIR/pending" "$QUESTIONS_DIR/answered" "$QUESTIONS_DIR/resolved" "$QUESTIONS_DIR/logs"
 

@@ -48,7 +48,9 @@
       "_system_message_suffix_comment": "Optional per-loop suffix. The runner ALWAYS appends the RALPH_* exit-marker contract last (PRD §8.3).",
       "poll_interval_sec": 2,
       "idle_timeout_sec": 300,
-      "total_timeout_sec": 1800
+      "total_timeout_sec": 1800,
+      "default_shell_timeout_sec": 600,
+      "_default_shell_timeout_sec_comment": "Shell-command timeout floor (seconds) for the openhands-conversation runner. Mirrors loop.default_shell_timeout_sec; exported to the runner env as RALPH_DEFAULT_SHELL_TIMEOUT_SEC so the worker model uses it as the minimum timeout for any run_shell-equivalent call. Bumped 300→600 to match Homer (long builds/installs need headroom)."
     },
     "claude_idle_timeout_sec": 300,
     "claude_total_timeout_sec": 1800,
@@ -75,6 +77,8 @@
     "iter_log_lines_kept": 500,
     "min_seconds_between_iters": 2,
     "max_consecutive_failures": 5,
+    "default_shell_timeout_sec": 600,
+    "_default_shell_timeout_sec_comment": "Shell-command timeout floor (seconds) exported to the runner env as RALPH_DEFAULT_SHELL_TIMEOUT_SEC. The worker model applies it as the minimum timeout for any run_shell-equivalent call. Bumped 300→600 to match Homer — a 'timed out after N s' error means the command needs MORE time, not a different approach. Per-command timeouts may exceed this floor; this is just the minimum.",
     "hang_timeout_seconds": 1800,
     "hang_stall_seconds": 300,
     "_hang_comment": "hang_timeout_seconds should be >= runner.claude_total_timeout_sec so the runner's own watchdog fires FIRST. If hang_timeout < runner.claude_total_timeout, heavy-IO iters (Docker rebuilds, large test suites, big SCP/SSH transfers) get spurious hang-questions even though they're actively working. hang_stall_seconds=300 lets long-silence operations (apt-get install inside a Docker RUN, slow tar/gzip, model warmup) breathe without triggering a hang verdict. For trivial edit-then-test loops you can lower both — but 300/1800 is a safer default."
