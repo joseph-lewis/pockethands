@@ -18,7 +18,12 @@
 #   --branch-suffix <s>     appends `-<s>` to the auto-generated ralph/<timestamp> branch
 #   --model-override <m>    advisory; recorded in config.json.loop.model_override AND, when
 #                           runner-kind is openhands-conversation, written to
-#                           runner.openhands.profile_name (the user's LlmProfile name).
+#                           runner.openhands.profile_name (the user's worker LlmProfile name).
+#   --oracle-model-override <m>  the user's ORACLE LlmProfile name. When runner-kind is
+#                           openhands-conversation, resolved per PRD §4.2 (oracle setting →
+#                           worker setting → active) and written to
+#                           runner.openhands.oracle_profile_name. Blank ⇒ oracle reuses the
+#                           worker profile (today's single-model behaviour).
 #   --max-iter <N>          folds into config.json.loop.max_iter (caps the loop)
 #   --runner-kind <kind>    one of: claude-tmux | python | openhands-conversation.
 #                           Rewrites runner.kind in the generated config.json. When
@@ -43,6 +48,7 @@ BUILD_CMD=""
 BRANCH=""
 BRANCH_SUFFIX=""
 MODEL_OVERRIDE=""
+ORACLE_MODEL_OVERRIDE=""
 MAX_ITER=""
 RUNNER_KIND=""
 
@@ -65,6 +71,7 @@ while [[ $# -gt 0 ]]; do
     --prd) PRD_PATH="$2"; shift 2 ;;
     --branch-suffix) BRANCH_SUFFIX="$2"; shift 2 ;;
     --model-override) MODEL_OVERRIDE="$2"; shift 2 ;;
+    --oracle-model-override) ORACLE_MODEL_OVERRIDE="$2"; shift 2 ;;
     --max-iter) MAX_ITER="$2"; shift 2 ;;
     --runner-kind) RUNNER_KIND="$2"; shift 2 ;;
     -h|--help) usage ;;
@@ -302,14 +309,15 @@ json_set .ralph/state.json "running_prd_path" "\"$PRD_ABS_ESC\""
 # Used by the WSL ralph-supervisor's start_loop; ignored if not supplied.
 #
 # --runner-kind rewrites runner.kind. When openhands-conversation, --model-override
-# (the user's LlmProfile name) is ALSO written to runner.openhands.profile_name so the
-# per-iter runner targets the right model. The template already carries the
-# runner.openhands sub-block defaults (base_url / jwt_env / timeouts); we only need to
-# flip the kind and (optionally) stamp the profile name here.
-if [[ -n "$MAX_ITER" || -n "$MODEL_OVERRIDE" || -n "$RUNNER_KIND" ]]; then
-  python3 - .ralph/config.json "$MAX_ITER" "$MODEL_OVERRIDE" "$RUNNER_KIND" <<'PYEOF'
+# (the user's worker LlmProfile name) is ALSO written to runner.openhands.profile_name and
+# --oracle-model-override is resolved per PRD §4.2 into runner.openhands.oracle_profile_name
+# so the oracle arm can target a stronger model than the bulk worker iters. The template
+# already carries the runner.openhands sub-block defaults (base_url / jwt_env / timeouts /
+# oracle_conversation_id); we only need to flip the kind and stamp the profile names here.
+if [[ -n "$MAX_ITER" || -n "$MODEL_OVERRIDE" || -n "$ORACLE_MODEL_OVERRIDE" || -n "$RUNNER_KIND" ]]; then
+  python3 - .ralph/config.json "$MAX_ITER" "$MODEL_OVERRIDE" "$RUNNER_KIND" "$ORACLE_MODEL_OVERRIDE" <<'PYEOF'
 import json, sys
-cfg_path, max_iter_s, model_override, runner_kind = sys.argv[1:]
+cfg_path, max_iter_s, model_override, runner_kind, oracle_override = sys.argv[1:]
 with open(cfg_path) as f:
     cfg = json.load(f)
 
@@ -328,11 +336,21 @@ if runner_kind:
     runner_cfg['kind'] = runner_kind
     if runner_kind == 'openhands-conversation':
         oh = runner_cfg.setdefault('openhands', {})
-        # The user's LlmProfile name (passed as --model-override). Empty/blank ⇒
-        # leave whatever the template defaulted, and the server falls back to the
+        # The user's worker LlmProfile name (passed as --model-override). Empty/blank ⇒
+        # leave whatever the template defaulted (""), and the server falls back to the
         # user's active profile (handled server-side).
         if model_override and model_override.strip():
             oh['profile_name'] = model_override.strip()
+        # Oracle profile resolution (PRD §4.2): oracle setting → worker setting → active.
+        # profile_name already encodes "worker if set, else '' (=active)", so the rule
+        # collapses to: oracle override if set, else the resolved worker profile_name.
+        worker_profile = (oh.get('profile_name') or '')
+        if oracle_override and oracle_override.strip():
+            oh['oracle_profile_name'] = oracle_override.strip()
+        else:
+            oh['oracle_profile_name'] = worker_profile
+        # A fresh loop has no oracle conversation yet; preserve any template default.
+        oh.setdefault('oracle_conversation_id', None)
 
 with open(cfg_path, 'w') as f:
     json.dump(cfg, f, indent=2)

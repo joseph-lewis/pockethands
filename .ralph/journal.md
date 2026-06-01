@@ -36,3 +36,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/settings/schema.py, .pockethands-patches/v0/openhands/app_server/ralph_runner_profile.py, .pockethands-patches/v0/tests/settings/test_default_ralph_runner_profile_setting.py
 - Commit: (this iter)
 - Notes: Added default_ralph_oracle_profile to UserSettings overlay (top-level GET surface, beside worker field) + project_ralph_profiles_get_response() composing both Ralph fields' top-level projection (oracle null left null on wire, §4.2 fallback stays client/runner side). Extended test with §9 T2: PUT diff→GET top-level round-trip, blank→null, siblings preserved, worker independent, +pydantic-guarded schema surfacing test. Sentinel Warning ("projection not wired into a live GET call-site") is accurate but mirrors the EXISTING worker-field pattern exactly (its project_get_settings_response is likewise an un-wired building block; T2 said "exactly like the worker field" + done-when is a unit-level round-trip). No Critical → gate passes. No edits to worker read/write path. Backend confined to .pockethands-patches/v0.
+
+### iter-003 @ 2026-06-01 21:05
+- Task picked: T3 — Oracle model resolution in the runner config (bash + tests/scripts/ harness).
+- Result: success
+- Tests: pass (new test_ralph_oracle_profile_resolution.sh: 8/8 assertions; configured no-op test gate exit 0)
+- Lint: pass (configured no-op lint gate exit 0; bash -n clean on ralph_init.sh + new test)
+- Sentinel: pass (runId zqwyuky10ph93gzjcmjyzu1b, verdict pass, 0 findings, conf 1.0, mode quick)
+- Files changed: .cursor/skills/ralph/scripts/ralph_init.sh, .cursor/skills/ralph/templates/config.json.tmpl, .pockethands-patches/v0/tests/scripts/test_ralph_oracle_profile_resolution.sh
+- Commit: (this iter)
+- Notes: Added runner.openhands.oracle_profile_name (default "") + oracle_conversation_id (null) to config.json.tmpl. ralph_init.sh: new --oracle-model-override flag + §4.2 resolution in the existing python config-folding block (oracle override if set, else resolved worker profile_name which already encodes worker→active). oracle_conversation_id setdefault None. Test runs REAL ralph_init.sh end-to-end in throwaway git repos: oracle-set→≠worker, oracle-unset→==worker, neither→both empty/equal, conv-id null. Worker stamping path byte-for-byte unchanged; guard extended to also fire on lone --oracle-model-override. Scope strictly T3 — did NOT touch oracle arm (T4)/supervisor (T9)/backend Python.
