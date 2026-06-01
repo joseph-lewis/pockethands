@@ -546,7 +546,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 onRefresh: () => ref
                     .read(chatEventsControllerProvider(conversationId).notifier)
                     .refresh(),
-                child: _body(context, s),
+                child: _body(context, s, isRalph),
               ),
             ),
             // Pending-messages bar (PRD §4.4 + §7.4 — tracker line
@@ -570,7 +570,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         : scaffold;
   }
 
-  Widget _body(BuildContext context, ChatEventsState s) {
+  Widget _body(BuildContext context, ChatEventsState s, bool isRalph) {
     if (s.unauthorized) return const _ChatUnauthorized();
     if (s.bootstrapping) return const _ChatLoading();
     // Combine server events (already-confirmed) with any still-pending
@@ -591,7 +591,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (s.events.isEmpty && s.lastError != null) {
         return _ChatError(message: s.lastError!);
       }
-      return const _ChatEmpty();
+      return _ChatEmpty(isRalph: isRalph);
     }
     return _MessageList(
       messages: messages,
@@ -2454,25 +2454,44 @@ class _ChatLoading extends StatelessWidget {
   }
 }
 
+/// Empty-state placeholder for a chat with no renderable messages yet.
+///
+/// PRD §12.4 B-T4 (Deliverable B): when [isRalph] is true the placeholder
+/// reads as Ralph mode (distinct icon + title + body) so it is obvious the
+/// autonomous Ralph loop is what this chat will drive; otherwise it shows the
+/// original agent-mode copy. Only the strings + the icon glyph branch — the
+/// orange accent comes for free from the scoped Ralph [Theme] override in
+/// `ChatScreen.build` (B-T3), with the Ralph icon tinted [kRalphOrange]
+/// explicitly (the single brand token, B-AC2) so it reads unambiguously orange.
 class _ChatEmpty extends StatelessWidget {
-  const _ChatEmpty();
+  const _ChatEmpty({this.isRalph = false});
+
+  /// Whether the conversation is in Ralph mode (drives the Ralph copy/icon).
+  final bool isRalph;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
+    final icon = isRalph ? Icons.autorenew : Icons.chat_bubble_outline;
+    final iconColor = isRalph ? kRalphOrange : scheme.onSurfaceVariant;
+    final title = isRalph ? 'Ralph mode' : 'No messages yet';
+    final body = isRalph
+        ? 'Describe a goal and Ralph will plan it into a PRD and build it '
+            "autonomously. Your prompts and Ralph's progress will appear here."
+        : 'Waiting for the agent. New events will appear here automatically.';
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       children: [
         const SizedBox(height: 96),
-        Icon(Icons.chat_bubble_outline,
-            size: 64, color: scheme.onSurfaceVariant),
+        Icon(icon, size: 64, color: iconColor),
         const SizedBox(height: 12),
-        Center(child: Text('No messages yet', style: text.titleMedium)),
+        Center(child: Text(title, style: text.titleMedium)),
         const SizedBox(height: 4),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 32),
           child: Text(
-            'Waiting for the agent. New events will appear here automatically.',
+            body,
             style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             textAlign: TextAlign.center,
           ),

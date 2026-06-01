@@ -46,3 +46,13 @@
 - Files changed: pockethands/test/features/conversations/ralph_brand_color_test.dart (new)
 - Commit: (see below)
 - Notes: Audited chat-page sources (chat_screen.dart, composer_mode_toggle.dart, ralph_composer_status_strip.dart) — zero ad-hoc orange; kRalphOrange declared exactly once in ralph_theme.dart; all colour derives from Theme.of(context).colorScheme. B-AC2 already satisfied by B-AC1 code, so this iter adds a deterministic source-scanning guard test that LOCKS the invariant. Addressed both Sentinel warnings before commit: broadened forbidden orange spellings (orange/deepOrange/amber + stock hexes FF9800/FFA500 + Color.fromARGB/fromRGBO) and made the single-declaration check syntax-robust (matches `kRalphOrange =` assignment, not one literal spelling). Test-only change; no production code touched.
+
+### iter-004 @ 2026-06-01 20:20
+- Task picked: B-AC4 (empty chat shows Ralph placeholder in Ralph mode, original agent placeholder otherwise) — first unchecked, runnable, no preconditions.
+- Result: success
+- Tests: pass (flutter test test/features/conversations/ = 42 green incl. new ralph_empty_state_test.dart 2/2; test/chat_screen_test.dart 35 green)
+- Lint: pass (flutter analyze on 3 touched items = No issues found)
+- Sentinel: pass (runId j6o7wbljigke23qgalply0w9, conf 1.0; 0 findings, 0 critical)
+- Files changed: pockethands/lib/features/conversations/chat_screen.dart, pockethands/test/features/conversations/ralph_empty_state_test.dart (new)
+- Commit: (see below)
+- Notes: Made `_ChatEmpty` mode-aware (PRD §12.4 B-T4). Threaded `bool isRalph` from ChatScreen.build (already watches composerModeControllerProvider) → _body(...) → _ChatEmpty. Ralph mode: autorenew icon tinted kRalphOrange (reuses the B-AC2 brand token, no new shade), title 'Ralph mode', Ralph-specific body. Agent mode: unchanged copy (chat_bubble_outline / 'No messages yet' / 'Waiting for the agent...'). Pure colour/strings/icon branch — no layout/structure change, no server overlay, did NOT touch new-chat stream parser (§12.8). New widget test pumps full ChatScreen with empty backlog + composerModeStoreProvider overridden to seed the mode; asserts the right placeholder per mode and that the 64px brand-tinted autorenew icon only appears in Ralph mode. config test/lint cmds are no-ops; used flutter directly as the real gate.
