@@ -21,6 +21,13 @@
       "added_at": "2026-06-01T16:18:15Z",
       "status": "pending",
       "init_args": []
+    },
+    {
+      "id": "q-1780331267-POCKETHANDS_RALPH_ORACLE_PRIME_PRD_2026-06-02",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_RALPH_ORACLE_PRIME_PRD_2026-06-02.md",
+      "added_at": "2026-06-01T16:27:47Z",
+      "status": "pending",
+      "init_args": []
     }
   ]
 }
