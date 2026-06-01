@@ -46,3 +46,13 @@
 - Files changed: none (verification milestone) — tracker.md + journal.md only
 - Commit: see below
 - Notes: AC-3 already satisfied by iter-001's commit (3fb61c0). Verified: sentinel_strings.dart exists with SentinelStrings (private const ctor `const SentinelStrings._()`, pure `static const String` constants, header noting the l10n seam) — mirrors KnowledgeHealthStrings exactly. The About-Sentinel dialog + info-button tooltip reference SentinelStrings.* exclusively (grep confirms no inlined dialog-copy literals; remaining `Text('...')` literals are pre-existing unrelated UI — pickers, snackbars, app-bar). git diff HEAD empty → ran Sentinel on the introducing diff (3fb61c0) so the gate had real code; flipped AC-3 box, no source change.
+
+### iter-004 @ 2026-06-01 15:14
+- Task picked: AC-4 — Global MCPs row clarified (secondary).
+- Result: success
+- Tests: skipped (no test cmd configured — stub returns true)
+- Lint: pass (flutter analyze on global_mcps_screen.dart: "No issues found!")
+- Sentinel: pass (runId bthm3bqss7xrqazw24h53855, verdict=pass, 1 informational note, 0 Critical/Warning)
+- Files changed: global_mcps_screen.dart
+- Commit: see below
+- Notes: Expanded the Global MCPs catalog 'sentinel' description from "AI code review on every change" to "Independent AI code reviewer — a second opinion on every change", echoing the SentinelStrings "About Sentinel" dialog (independent + second opinion). The screen has NO per-row info-dialog pattern (rows carry a status dot + Install/Uninstall CTA only), so the info-button part is [DEFERRED — no per-row info pattern] per AC-4 — the expanded description is the deliverable. grep confirmed no test/code referenced the old string. Sentinel's lone note (comment too long/stale-risk) addressed by trimming the rationale comment to 3 lines while keeping the [DEFERRED] marker. Additive, no behaviour change.

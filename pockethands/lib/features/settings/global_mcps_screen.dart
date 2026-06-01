@@ -91,7 +91,10 @@ const List<GlobalMcpCatalogEntry> kGlobalMcpCatalog = <GlobalMcpCatalogEntry>[
     name: 'sentinel',
     displayName: 'Sentinel',
     icon: Icons.reviews_outlined,
-    description: 'AI code review on every change',
+    // AC-4: names the selling point (independent reviewer, second opinion),
+    // echoing the "About Sentinel" dialog. A per-row info affordance is
+    // [DEFERRED — no per-row info pattern] (these rows have no info dialog).
+    description: 'Independent AI code reviewer — a second opinion on every change',
     stores: 'your review history',
     serverResource: '~10 MB / project',
     bundledRule: true,
