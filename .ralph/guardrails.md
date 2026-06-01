@@ -109,3 +109,8 @@ calls the LLM successfully, but emits ZERO action events and hangs forever
    ralph loop itself runs on the **claude-tmux** runner (Mac-side), independent of
    the broken OpenHands server, because the openhands-conversation runner is the
    thing being fixed. Do not switch this loop to openhands-conversation mid-flight.
+
+### [2026-06-02 02:30] Try `Tailscale up` BEFORE halting on host-unreachable (refines SEED pt 3)
+- **Trigger:** iter-001 T0 — ping/ssh to 100.74.102.102 timed out, looked like the SEED "host down → HALT" case.
+- **Root cause:** Tailscale was STOPPED on THIS Mac (`Tailscale status` → "Tailscale is stopped"), not the remote host. Public URL `oh.jeltechsolutions.com/api/health` was 200 the whole time.
+- **Rule going forward:** Before treating 100.74.102.102 as unreachable, run `/Applications/Tailscale.app/Contents/MacOS/Tailscale up` then recheck. SSH into the host needs the WSL wrapper: `ssh MVRAdmin@100.74.102.102 'wsl -d Ubuntu-24.04 --user claude -- bash -lc "<cmd>"'` (it's a Windows host; bare `cmd; cmd2` gets echoed, not run). Only HALT (user_blocking) if `Tailscale up` fails or the host shows offline in the tailnet.
