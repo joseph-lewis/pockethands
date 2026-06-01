@@ -104,3 +104,12 @@
 - Files changed: tools/gocode-notify/src/agent.ts (new), src/cli.ts, src/status.ts, test/agent.test.ts (new)
 - Commit: (see below)
 - Notes: New agent.ts: StepLine {step,ok,detail}+formatStep (canonical 1-line JSON)+stdoutSink+isAgentDriven. Wired flag into login/send/test/status via injectable sink; formatStatusSteps() emits 1 step/element. cmdLogin exported, agent-driven+absent --code fails fast (no stdin prompt, honors prior readline-hang guardrail). Scope kept to the 4 implemented cmds; setup/mcp/uninstall reuse the emitter when built.
+
+### iter-010 @ 2026-06-01 17:50
+- Task picked: `gocode-notify mcp` stdio MCP server via `@modelcontextprotocol/sdk`, exposing exactly `gocode_notify` + `gocode_notify_status`.
+- Result: success
+- Tests: pass (package `node --test` 93/93 incl 11 new mcp tests; loop test gate no-op exit 0)
+- Lint: pass (`tsc -p tsconfig.json` strict clean; loop lint gate no-op exit 0)
+- Sentinel: pass (runId emvrq0npue5zs0q4fe8nl8o0, verdict pass, 0 findings; analyzers hit transient 429 rate-limit → non-blocking pass-through, no Critical).
+- Files changed: tools/gocode-notify/{package.json,package-lock.json,src/cli.ts,src/mcp.ts(new),test/mcp.test.ts(new)}
+- Notes: Low-level SDK `Server` (raw JSON-Schema tool defs) to avoid pulling zod into our own source; only direct dep added is @modelcontextprotocol/sdk@^1.29.0. Handlers (handleNotify/handleStatus) are pure+unit-tested; on-demand MCP sends do NOT queue to outbox (stale push would confuse). serveStdio keeps process alive until client disconnect via server.onclose. Full JSON-RPC initialize+tools/list handshake test is the NEXT tracker task (kept scope to one box); verified the round-trip manually via InMemoryTransport.

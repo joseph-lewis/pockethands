@@ -16,7 +16,7 @@
 - [x] `gocode-notify test` → canned `finished` push. Test.
 - [x] `gocode-notify status` → reports creds/server/runtimes/configs. Test.
 - [x] `--agent-driven` structured JSON output (one line per step) across commands. Test the output shape.
-- [ ] `gocode-notify mcp` stdio MCP server via `@modelcontextprotocol/sdk`, exposing exactly `gocode_notify` + `gocode_notify_status`.
+- [x] `gocode-notify mcp` stdio MCP server via `@modelcontextprotocol/sdk`, exposing exactly `gocode_notify` + `gocode_notify_status`.
 - [ ] MCP handshake smoke test: `initialize` + `tools/list` → exactly two tools with valid input schemas.
 - [ ] `gocode-notify setup` orchestration: pair → detect runtimes → write configs → summary. Idempotent. `--force` re-pair.
 - [ ] Runtime detection (Claude Code / Cursor / OpenCode best-effort). Unit test with fixture HOMEs.

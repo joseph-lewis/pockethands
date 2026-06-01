@@ -20,6 +20,7 @@ import {
 import { enqueue, flush } from "./outbox.js";
 import { gatherStatus, formatStatus, formatStatusSteps } from "./status.js";
 import { isAgentDriven, stdoutSink, type StepSink } from "./agent.js";
+import { serveStdio, type McpDeps } from "./mcp.js";
 
 /** Subcommands the finished CLI will expose (see PRD §4.1). */
 export const COMMANDS = [
@@ -310,6 +311,18 @@ export async function cmdStatus(args: readonly string[], deps: SendCommandDeps =
   return 0;
 }
 
+/**
+ * Handle `gocode-notify mcp [--server URL]`. Runs the stdio MCP server (PRD
+ * §4.3) until the client disconnects. Resolves to 0 once the connection closes
+ * cleanly. Note: this is NOT `--agent-driven`-aware — MCP speaks JSON-RPC on
+ * stdout, so the stream must be left untouched for the protocol.
+ */
+export async function cmdMcp(args: readonly string[], deps: McpDeps = {}): Promise<number> {
+  const flags = parseFlags(args);
+  await serveStdio({ ...deps, serverFlag: flagString(flags, "server") });
+  return 0;
+}
+
 /** Synchronous dispatcher: help/version/unknown + not-yet-implemented commands. */
 export function run(argv: readonly string[]): number {
   const cmd = argv[0];
@@ -344,6 +357,7 @@ export async function runAsync(argv: readonly string[]): Promise<number> {
   if (cmd === "send") return cmdSend(argv.slice(1));
   if (cmd === "test") return cmdTest(argv.slice(1));
   if (cmd === "status") return cmdStatus(argv.slice(1));
+  if (cmd === "mcp") return cmdMcp(argv.slice(1));
   return run(argv);
 }
 
