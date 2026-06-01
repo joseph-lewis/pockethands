@@ -222,8 +222,32 @@ for item in d.get('items',d.get('tasks',[])):
   if [[ -f "$state" ]]; then
     tmp="$(mktemp)"; jq --arg id "$conv_id" '.runner_conversation_id = $id' "$state" >"$tmp" && mv "$tmp" "$state"
   fi
-  # Phase 3: send-message to actually run the first prompt
-  oh_send_message "$base" "$conv_id" "$prompt" || return 1
+  # Phase 3: send-message to actually run the first prompt.
+  # Give the sandbox 8s to become fully reachable before the first message.
+  sleep 8
+  # Retry send-message up to 4 times with 10s backoff (502 = sandbox not ready yet).
+  local sm_attempt sm_ok=0
+  for sm_attempt in 1 2 3 4; do
+    local sm_payload
+    sm_payload="$(jq -n --arg text "$prompt" '{ role:"user", content:[{type:"text",text:$text}], run:true }')"
+    if oh_curl POST "$base/api/v1/app-conversations/$conv_id/send-message" "$sm_payload"; then
+      if [[ "$OH_HTTP_STATUS" =~ ^2 ]]; then
+        log "send-message OK (attempt $sm_attempt)"
+        sm_ok=1; break
+      elif [[ "$OH_HTTP_STATUS" =~ ^5 ]]; then
+        log "send-message HTTP $OH_HTTP_STATUS (attempt $sm_attempt/4) — retrying in 10s..."
+        sleep 10
+      else
+        echo "RALPH_BLOCKED: send-message HTTP $OH_HTTP_STATUS"; return 1
+      fi
+    else
+      log "send-message curl error (attempt $sm_attempt/4) — retrying..."
+      sleep 10
+    fi
+  done
+  if [[ "$sm_ok" -eq 0 ]]; then
+    echo "RALPH_API_OFFLINE: send-message failed after 4 attempts (HTTP $OH_HTTP_STATUS)"; return 1
+  fi
   return 0
 }
 
@@ -379,7 +403,21 @@ print(m)
     oh_create_conversation "$base" "$repo" "$branch" "$prof" "$full_suffix" "$prompt" "$WORKSPACE" "$CONFIG" "$state_file" || return 0
     conv_id="$OH_CONV_ID"
   else
-    oh_send_message "$base" "$conv_id" "$prompt" || return 0
+    # Resume an existing conversation. On 5xx (API_OFFLINE), clear the
+    # conversation_id so the next iter creates a fresh conversation instead of
+    # retrying the same broken sandbox.
+    if ! oh_send_message "$base" "$conv_id" "$prompt"; then
+      if [[ "$OH_HTTP_STATUS" =~ ^5 ]]; then
+        log "WARN: send-message 5xx on resume — clearing conversation_id to force fresh start"
+        local tmp; tmp="$(mktemp)"
+        jq '.runner.openhands.conversation_id = null' "$CONFIG" >"$tmp" && mv "$tmp" "$CONFIG"
+        if [[ -f "$state_file" ]]; then
+          tmp="$(mktemp)"
+          jq '.runner_conversation_id = null' "$state_file" >"$tmp" && mv "$tmp" "$state_file"
+        fi
+      fi
+      return 0
+    fi
   fi
 
   oh_poll_loop "$base" "$conv_id" "$poll" "$IDLE_TIMEOUT" "$TOTAL_TIMEOUT"
