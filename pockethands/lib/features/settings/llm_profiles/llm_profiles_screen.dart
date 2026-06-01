@@ -280,6 +280,127 @@ final ralphRunnerProfileControllerProvider = StateNotifierProvider.autoDispose<
   return c;
 });
 
+// ─── "Ralph oracle model (overseer)" tile (oracle-split PRD §5.1) ──────
+//
+// Sibling of the worker tile. Picks which LlmProfile the Ralph loop's ORACLE
+// uses — the (typically stronger) model that answers escalated questions and
+// decides when a task is too big. Reads/writes the new
+// `default_ralph_oracle_profile` field via [SettingsService]. Null = "Same as
+// worker" — the runner falls back to the worker profile per §4.2 (today's
+// behaviour exactly).
+
+@immutable
+class RalphOracleProfileState {
+  const RalphOracleProfileState({
+    this.isLoading = false,
+    this.selectedProfile,
+    this.unauthorized = false,
+    this.lastError,
+  });
+
+  /// True while `GET /settings` is in flight.
+  final bool isLoading;
+
+  /// The user's chosen oracle profile name, or null = "Same as worker"
+  /// (§5.1 / §4.2 fallback).
+  final String? selectedProfile;
+
+  /// 401/403 observed on the last call.
+  final bool unauthorized;
+
+  /// Most recent error message (null after a successful read/write).
+  final String? lastError;
+
+  RalphOracleProfileState copyWith({
+    bool? isLoading,
+    String? selectedProfile,
+    bool clearSelectedProfile = false,
+    bool? unauthorized,
+    String? lastError,
+    bool clearError = false,
+  }) {
+    return RalphOracleProfileState(
+      isLoading: isLoading ?? this.isLoading,
+      selectedProfile: clearSelectedProfile
+          ? null
+          : (selectedProfile ?? this.selectedProfile),
+      unauthorized: unauthorized ?? this.unauthorized,
+      lastError: clearError ? null : (lastError ?? this.lastError),
+    );
+  }
+}
+
+class RalphOracleProfileController
+    extends StateNotifier<RalphOracleProfileState> {
+  RalphOracleProfileController({required Ref ref})
+      : _ref = ref,
+        super(const RalphOracleProfileState(isLoading: true));
+
+  final Ref _ref;
+
+  /// (Re)read `default_ralph_oracle_profile` off `GET /settings`.
+  Future<void> refresh() async {
+    state = state.copyWith(isLoading: true, clearError: true);
+    final service = _ref.read(settingsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.getSettings(baseUrl: baseUrl);
+    if (!mounted) return;
+    switch (result) {
+      case GetSettingsOk(:final settings):
+        state = state.copyWith(
+          isLoading: false,
+          selectedProfile: settings.defaultRalphOracleProfile,
+          clearSelectedProfile: settings.defaultRalphOracleProfile == null,
+          unauthorized: false,
+        );
+      case GetSettingsUnauthorized():
+        state = state.copyWith(
+          isLoading: false,
+          unauthorized: true,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case GetSettingsError(:final message):
+        state = state.copyWith(isLoading: false, lastError: message);
+    }
+  }
+
+  /// Persist the picked profile (null = "Same as worker", §5.1).
+  /// Returns the typed result so the tile can drive its SnackBar.
+  Future<SaveSettingsResult> pick(String? profileName) async {
+    final service = _ref.read(settingsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.updateField(
+      'default_ralph_oracle_profile',
+      profileName,
+      baseUrl: baseUrl,
+    );
+    if (!mounted) return result;
+    switch (result) {
+      case SaveSettingsOk():
+        // Optimistic local update — the server merged the single field.
+        state = state.copyWith(
+          selectedProfile: profileName,
+          clearSelectedProfile: profileName == null,
+          unauthorized: false,
+          clearError: true,
+        );
+      case SaveSettingsUnauthorized():
+        state = state.copyWith(unauthorized: true);
+      case SaveSettingsError(:final message):
+        state = state.copyWith(lastError: message);
+    }
+    return result;
+  }
+}
+
+final ralphOracleProfileControllerProvider = StateNotifierProvider.autoDispose<
+    RalphOracleProfileController, RalphOracleProfileState>((ref) {
+  final c = RalphOracleProfileController(ref: ref);
+  // ignore: discarded_futures
+  c.refresh();
+  return c;
+});
+
 /// What [_showLlmProfilePicker] returns when the user taps a row. Shared by
 /// the "Default Ralph Wiggums Loop Model" and "Default Sentinel Review Model"
 /// tiles — both converge on the same picker (SENTINEL_MULTI_TENANT §7.1).
@@ -296,12 +417,15 @@ class _LlmProfilePick {
   final bool useActive;
 }
 
-/// Shared profile-picker bottom sheet. Both the Ralph-loop tile and the
-/// Sentinel-review tile open this (SENTINEL_MULTI_TENANT §7.1 — "both tiles
-/// converge on the same picker widget"). [keyPrefix] namespaces the row
-/// `ValueKey`s (e.g. `ralph-profile-pick-*` vs `sentinel-profile-pick-*`) so
-/// each tile's widget tests can target its own rows; [label]/[helperText]
-/// supply the per-tile header copy. Returns null if the sheet is dismissed.
+/// Shared profile-picker bottom sheet. The Ralph-worker, Ralph-oracle, and
+/// Sentinel-review tiles all open this (SENTINEL_MULTI_TENANT §7.1 / oracle
+/// split §5.1 — "all tiles converge on the same picker widget"). [keyPrefix]
+/// namespaces the row `ValueKey`s (e.g. `ralph-profile-pick-*` vs
+/// `oracle-profile-pick-*` vs `sentinel-profile-pick-*`) so each tile's widget
+/// tests can target its own rows; [label]/[helperText] supply the per-tile
+/// header copy. [activeRowLabel] is the text of the top "use the fallback" row
+/// (default "Use my active profile"; the oracle tile passes "Same as worker"
+/// per §5.1). Returns null if the sheet is dismissed.
 Future<_LlmProfilePick?> _showLlmProfilePicker(
   BuildContext context, {
   required List<LlmProfile> profiles,
@@ -309,6 +433,7 @@ Future<_LlmProfilePick?> _showLlmProfilePicker(
   required String label,
   required String helperText,
   required String keyPrefix,
+  String activeRowLabel = 'Use my active profile',
 }) {
   return showModalBottomSheet<_LlmProfilePick>(
     context: context,
@@ -332,7 +457,7 @@ Future<_LlmProfilePick?> _showLlmProfilePicker(
                     ? Icons.check
                     : Icons.radio_button_unchecked,
               ),
-              title: const Text('Use my active profile'),
+              title: Text(activeRowLabel),
               onTap: () =>
                   Navigator.of(sheetCtx).pop(const _LlmProfilePick.active()),
             ),
@@ -357,18 +482,20 @@ Future<_LlmProfilePick?> _showLlmProfilePicker(
   );
 }
 
-/// The "Default Ralph Wiggums Loop Model" tile (§7.6). The label string
-/// is exact — the user named the feature and case + wording matter.
+/// The "Ralph worker model" tile (oracle-split PRD §5.1). This is the existing
+/// `default_ralph_runner_profile` setting — relabelled + regrouped from the old
+/// "Default Ralph Wiggums Loop Model" tile (the field/wire shape is unchanged;
+/// only the label moved). It picks the model each Ralph iteration uses to do
+/// the bulk coding work; the sibling oracle tile picks the overseer model.
 class DefaultRalphRunnerProfileTile extends ConsumerWidget {
   const DefaultRalphRunnerProfileTile({super.key});
 
-  /// The exact, user-specified label (MULTI_MODEL_RUNNER §7.6, §12).
-  static const String label = 'Default Ralph Wiggums Loop Model';
+  /// The worker tile label (oracle-split PRD §5.1).
+  static const String label = 'Ralph worker model';
 
-  /// Helper text shown under the picker header (PRD §7.6 / G2).
+  /// Helper text shown under the picker header (§5.1).
   static const String helperText =
-      'Ralph and all future Ralph loop sessions for your account will use '
-      'this model';
+      'The model each Ralph loop iteration uses to do the bulk coding work.';
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -414,6 +541,85 @@ class DefaultRalphRunnerProfileTile extends ConsumerWidget {
               profileName == null
                   ? 'Ralph will use your active profile'
                   : 'Ralph will use $profileName',
+            ),
+          ),
+        );
+      case SaveSettingsUnauthorized():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Your session expired. Please sign in again.'),
+          ),
+        );
+      case SaveSettingsError(:final message):
+        messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+}
+
+/// The "Ralph oracle model (overseer)" tile (oracle-split PRD §5.1). Sibling of
+/// the worker tile; binds the new `default_ralph_oracle_profile` field. The
+/// picker's top row is "Same as worker" (writes null), not "Use my active
+/// profile" — null means the oracle reuses the worker model per §4.2.
+class DefaultRalphOracleProfileTile extends ConsumerWidget {
+  const DefaultRalphOracleProfileTile({super.key});
+
+  /// The oracle tile label (oracle-split PRD §5.1).
+  static const String label = 'Ralph oracle model (overseer)';
+
+  /// Helper text shown under the picker header (§5.1).
+  static const String helperText =
+      "Answers the loop's escalated questions and decides when a task is too "
+      "big. Leave as 'Same as worker' to reuse the worker model.";
+
+  /// The top picker row that clears the setting back to null (§5.1).
+  static const String sameAsWorkerLabel = 'Same as worker';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(ralphOracleProfileControllerProvider);
+    final selected = state.selectedProfile;
+    return ListTile(
+      key: const ValueKey('default-ralph-oracle-profile'),
+      leading: const Icon(Icons.psychology_outlined),
+      title: const Text(label),
+      subtitle: Text(
+        selected == null
+            ? 'Same as worker — the oracle reuses your worker model'
+            : 'Currently: $selected',
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _pickOracleProfile(context, ref),
+    );
+  }
+
+  Future<void> _pickOracleProfile(BuildContext context, WidgetRef ref) async {
+    final profiles = ref.read(profilesListControllerProvider).profiles;
+    final current =
+        ref.read(ralphOracleProfileControllerProvider).selectedProfile;
+    final pick = await _showLlmProfilePicker(
+      context,
+      profiles: profiles,
+      current: current,
+      label: label,
+      helperText: helperText,
+      keyPrefix: 'oracle-profile-pick',
+      activeRowLabel: sameAsWorkerLabel,
+    );
+    if (pick == null || !context.mounted) return;
+    final profileName = pick.useActive ? null : pick.name;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final r = await ref
+        .read(ralphOracleProfileControllerProvider.notifier)
+        .pick(profileName);
+    if (!context.mounted) return;
+    switch (r) {
+      case SaveSettingsOk():
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              profileName == null
+                  ? 'Oracle will use the same model as the worker'
+                  : 'Oracle will use $profileName',
             ),
           ),
         );
@@ -731,9 +937,13 @@ class LlmProfilesScreen extends ConsumerWidget {
       ),
       body: Column(
         children: [
-          // §7.6 — the per-user Ralph default-model picker sits above the
-          // profile list, visible in every state (loading/empty/list).
+          // Oracle-split PRD §5.1 — the "Ralph loop models" group sits above
+          // the profile list, visible in every state (loading/empty/list).
+          // Worker tile picks the bulk-coding model; the oracle tile picks the
+          // (typically stronger) overseer model. §5.3 helper copy below both.
           const DefaultRalphRunnerProfileTile(),
+          const DefaultRalphOracleProfileTile(),
+          const _RalphLoopModelsHelper(),
           const Divider(height: 1),
           // SENTINEL_MULTI_TENANT §7.1 — the Sentinel review-model picker
           // sits directly below the Ralph tile (sibling tile, shared
@@ -924,6 +1134,32 @@ class LlmProfilesScreen extends ConsumerWidget {
       case DeleteProfileError(:final message):
         messenger?.showSnackBar(SnackBar(content: Text(message)));
     }
+  }
+}
+
+/// The §5.3 cost-education tip shown directly under the "Ralph loop models"
+/// group (worker + oracle tiles). Mirrors the Homer doc rationale.
+class _RalphLoopModelsHelper extends StatelessWidget {
+  const _RalphLoopModelsHelper();
+
+  /// The exact §5.3 helper copy.
+  static const String tip =
+      'Tip: pick a cheap/fast worker and a stronger oracle. The oracle only '
+      'runs when the loop gets stuck, so it costs little but improves '
+      'decisions a lot.';
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      key: const ValueKey('ralph-loop-models-helper'),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Text(
+        tip,
+        style: theme.textTheme.bodySmall
+            ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+      ),
+    );
   }
 }
 

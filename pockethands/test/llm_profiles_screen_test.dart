@@ -745,8 +745,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('No profiles yet'), findsOneWidget);
-      await tester
-          .tap(find.byKey(const ValueKey('llm-profiles-empty-connect')));
+      // The "Ralph loop models" group (worker + oracle tiles + §5.3 tip) sits
+      // above the scrollable body, so the empty-state CTA can land below the
+      // fold on the default 800×600 test surface — scroll it into view first.
+      final connectCta =
+          find.byKey(const ValueKey('llm-profiles-empty-connect'));
+      await tester.scrollUntilVisible(
+        connectCta,
+        120,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(connectCta);
       await tester.pumpAndSettle();
 
       expect(

@@ -32,10 +32,14 @@ import 'package:pockethands/features/settings/llm_profiles/llm_profiles_screen.d
 import 'package:pockethands/features/settings/system_prompt/settings_service.dart';
 
 class _FakeSettingsService extends SettingsService {
-  _FakeSettingsService({this.initial}) : super(dio: Dio());
+  _FakeSettingsService({this.initial, this.oracleInitial}) : super(dio: Dio());
 
   /// Value `GET /settings` reports for `default_ralph_runner_profile`.
   final String? initial;
+
+  /// Value `GET /settings` reports for `default_ralph_oracle_profile`
+  /// (oracle-split §5.1). Null = "Same as worker".
+  final String? oracleInitial;
 
   /// Records every updateField call so tests can assert the write.
   final List<({String field, Object? value})> updates =
@@ -50,7 +54,10 @@ class _FakeSettingsService extends SettingsService {
     CancelToken? cancelToken,
   }) async {
     return GetSettingsOk(
-      UserSettings(defaultRalphRunnerProfile: initial),
+      UserSettings(
+        defaultRalphRunnerProfile: initial,
+        defaultRalphOracleProfile: oracleInitial,
+      ),
     );
   }
 
@@ -111,8 +118,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Exact label string — case + wording matter (§12).
-      expect(find.text('Default Ralph Wiggums Loop Model'), findsOneWidget);
+      // Worker tile label (oracle-split §5.1 relabel).
+      expect(find.text('Ralph worker model'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('default-ralph-runner-profile')),
         findsOneWidget,
@@ -222,6 +229,155 @@ void main() {
 
       expect(
         find.text('Not set — Ralph will use your active profile'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  // ── Oracle-split PRD §5.1 (T8): the worker tile is now joined by a second
+  // "Ralph oracle model (overseer)" tile bound to `default_ralph_oracle_profile`.
+  // Its picker's top row is "Same as worker" (writes null), not "Use my active
+  // profile". The §5.3 cost-education tip sits under the group.
+  group('DefaultRalphOracleProfileTile', () {
+    testWidgets('T8-O1: both the worker and oracle tiles render, with the '
+        'oracle subtitle and §5.3 tip, when both are unset', (tester) async {
+      await tester.pumpWidget(
+        _harness(
+          settings: _FakeSettingsService(initial: null, oracleInitial: null),
+          profiles: _FakeProfilesService(_twoProfiles),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Both tiles present.
+      expect(
+        find.byKey(const ValueKey('default-ralph-runner-profile')),
+        findsOneWidget,
+      );
+      expect(find.text('Ralph worker model'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('default-ralph-oracle-profile')),
+        findsOneWidget,
+      );
+      expect(find.text('Ralph oracle model (overseer)'), findsOneWidget);
+
+      // Oracle subtitle reads the "Same as worker" copy when unset.
+      expect(
+        find.text('Same as worker — the oracle reuses your worker model'),
+        findsOneWidget,
+      );
+
+      // §5.3 helper tip is shown under the group.
+      expect(
+        find.byKey(const ValueKey('ralph-loop-models-helper')),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('pick a cheap/fast worker and a stronger oracle'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('T8-O2: tapping the oracle tile opens a sheet whose top row is '
+        '"Same as worker" (not "Use my active profile") plus every profile',
+        (tester) async {
+      await tester.pumpWidget(
+        _harness(
+          settings: _FakeSettingsService(oracleInitial: 'opus'),
+          profiles: _FakeProfilesService(_twoProfiles, active: 'haiku'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Subtitle reflects the current oracle value.
+      expect(find.text('Currently: opus'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-oracle-profile')),
+      );
+      await tester.pumpAndSettle();
+
+      // The oracle picker offers "Same as worker" (§5.1), NOT "Use my active
+      // profile", and lists both profiles under the oracle key namespace.
+      expect(
+        find.byKey(const ValueKey('oracle-profile-pick-active')),
+        findsOneWidget,
+      );
+      expect(find.text('Same as worker'), findsOneWidget);
+      expect(find.text('Use my active profile'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('oracle-profile-pick-opus')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('oracle-profile-pick-haiku')),
+        findsOneWidget,
+      );
+
+      // The currently-selected oracle profile ('opus') is the only checked row.
+      final checkedTile = find.ancestor(
+        of: find.byIcon(Icons.check),
+        matching: find.byKey(const ValueKey('oracle-profile-pick-opus')),
+      );
+      expect(checkedTile, findsOneWidget);
+    });
+
+    testWidgets('T8-O3: picking a profile writes default_ralph_oracle_profile '
+        'with its name and re-renders the subtitle', (tester) async {
+      final settings = _FakeSettingsService(oracleInitial: null);
+      await tester.pumpWidget(
+        _harness(
+          settings: settings,
+          profiles: _FakeProfilesService(_twoProfiles, active: 'haiku'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-oracle-profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('oracle-profile-pick-opus')),
+      );
+      await tester.pumpAndSettle();
+
+      // The write targeted the ORACLE field with the picked name.
+      expect(settings.updates, hasLength(1));
+      expect(settings.updates.single.field, 'default_ralph_oracle_profile');
+      expect(settings.updates.single.value, 'opus');
+
+      // Subtitle updated optimistically.
+      expect(find.text('Currently: opus'), findsOneWidget);
+    });
+
+    testWidgets('T8-O4: picking "Same as worker" writes null and the subtitle '
+        'reverts to the "Same as worker" copy', (tester) async {
+      final settings = _FakeSettingsService(oracleInitial: 'opus');
+      await tester.pumpWidget(
+        _harness(
+          settings: settings,
+          profiles: _FakeProfilesService(_twoProfiles, active: 'haiku'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-oracle-profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('oracle-profile-pick-active')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(settings.updates, hasLength(1));
+      expect(settings.updates.single.field, 'default_ralph_oracle_profile');
+      expect(settings.updates.single.value, isNull);
+
+      expect(
+        find.text('Same as worker — the oracle reuses your worker model'),
         findsOneWidget,
       );
     });
