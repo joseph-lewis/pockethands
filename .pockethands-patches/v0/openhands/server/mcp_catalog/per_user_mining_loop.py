@@ -230,11 +230,27 @@ def _mining_tick(settings_dir: Path | None = None) -> list[MineResult]:
     ``should_mine_on_idle`` says so, call the per-user trigger ``mine_user_now``
     (one user, one container — see the isolation invariant). Each user is wrapped
     in its own try/except so one user's failure neither aborts the tick nor leaks
-    into another user. Returns the ``MineResult``s actually attempted this tick
-    (for logging/tests); skipped (fresh / active) users contribute nothing.
+    into another user. Enumeration ITSELF is also wrapped (a settings-dir
+    resolution/listing failure yields an empty user-set, logged) so this contract
+    holds for DIRECT callers too, not just the production ``_mining_loop`` path
+    (which has its own outer handler). Returns the ``MineResult``s actually
+    attempted this tick (for logging/tests); skipped (fresh / active) users
+    contribute nothing.
     """
     results: list[MineResult] = []
-    for user_safe_id in _enumerate_user_safe_ids(settings_dir):
+    try:
+        user_safe_ids = _enumerate_user_safe_ids(settings_dir)
+    except Exception as exc:  # noqa: BLE001 — no-raise; enumeration fault yields []
+        # exc_info=True + settings_dir: this catch deliberately swallows the
+        # fault, so without the type/traceback and the dir being enumerated a
+        # settings-dir resolution/listing problem would be hard to diagnose.
+        logger.warning(
+            'per_user_mining_loop: user enumeration failed (settings_dir=%s) — %s '
+            '(treating as no provisioned users this tick)', settings_dir, exc,
+            exc_info=True,
+        )
+        return results
+    for user_safe_id in user_safe_ids:
         try:
             age_hours = _user_palace_age_hours(user_safe_id)
             session_active = _user_session_active(user_safe_id)

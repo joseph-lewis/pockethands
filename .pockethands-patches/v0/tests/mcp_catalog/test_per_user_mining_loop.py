@@ -270,6 +270,23 @@ def test_tick_never_raises_when_trigger_raises(tmp_path, monkeypatch):
     assert results == []
 
 
+def test_tick_never_raises_when_enumeration_raises(tmp_path, monkeypatch):
+    """If user ENUMERATION itself throws (settings-dir resolution/listing fault),
+    the tick swallows it and returns ``[]`` — the no-raise contract holds for
+    direct callers, not just the production ``_mining_loop`` (FOLLOW-UP: harden
+    ``_mining_tick`` enumeration; Sentinel finding ac8wjhr)."""
+
+    def _boom(settings_dir=None):
+        raise OSError('settings dir unreadable')
+
+    monkeypatch.setattr(loop, '_enumerate_user_safe_ids', _boom)
+
+    # Must not raise; enumeration fault yields an empty user-set this tick.
+    results = loop._mining_tick(settings_dir=tmp_path)
+
+    assert results == []
+
+
 def test_one_user_failure_does_not_block_another(tmp_path, monkeypatch):
     """User A's mine raising must NOT abort the tick — user B still mines."""
     settings_dir = _write_two_user_settings_dir(tmp_path)
