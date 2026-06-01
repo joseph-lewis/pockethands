@@ -223,28 +223,40 @@ for item in d.get('items',d.get('tasks',[])):
     tmp="$(mktemp)"; jq --arg id "$conv_id" '.runner_conversation_id = $id' "$state" >"$tmp" && mv "$tmp" "$state"
   fi
   # Phase 3: send-message to actually run the first prompt.
-  # start-tasks reports READY when the sandbox CONTAINER is up, but the agent
-  # server HTTP listener inside it can take 40-120s more before it accepts
-  # requests (502 "Failed to reach agent server" until then). Give it a long,
-  # patient retry budget (up to ~3 min) rather than failing the whole iter.
-  sleep 10
-  local sm_attempt sm_ok=0 sm_max=18
+  #
+  # CRITICAL TIMING (diagnosed 2026-06-02): start-tasks reports READY when the
+  # sandbox CONTAINER is up and /health returns 200, but the agent server's
+  # events POST handler inside the sandbox does NOT accept requests for ~40-45s
+  # after that. A POST before then HANGS until the app-server's 30s httpx
+  # timeout fires -> 502 "Failed to reach agent server".
+  #
+  # WORSE: firing a SECOND send-message while the first is still hung pile-ups
+  # on the sandbox's per-conversation async lock and permanently DEADLOCKS the
+  # conversation (every subsequent POST then hangs forever, even after warmup).
+  # So we must (a) wait out the warmup BEFORE the first POST, and (b) never let
+  # retries overlap — each attempt must fully return (the 30s timeout) before
+  # the next fires, with generous spacing. A clean single POST after warmup
+  # returns 200 in <1s.
+  log "waiting 45s for sandbox events handler to warm up before first send-message..."
+  sleep 45
+  local sm_attempt sm_ok=0 sm_max=5
   for (( sm_attempt=1; sm_attempt<=sm_max; sm_attempt++ )); do
     local sm_payload
     sm_payload="$(jq -n --arg text "$prompt" '{ role:"user", content:[{type:"text",text:$text}], run:true }')"
+    # oh_curl blocks until the request returns or times out — retries never overlap.
     if oh_curl POST "$base/api/v1/app-conversations/$conv_id/send-message" "$sm_payload"; then
       if [[ "$OH_HTTP_STATUS" =~ ^2 ]]; then
         log "send-message OK (attempt $sm_attempt)"
         sm_ok=1; break
       elif [[ "$OH_HTTP_STATUS" =~ ^5 ]]; then
-        log "send-message HTTP $OH_HTTP_STATUS (attempt $sm_attempt/$sm_max) — sandbox warming, retrying in 10s..."
-        sleep 10
+        log "send-message HTTP $OH_HTTP_STATUS (attempt $sm_attempt/$sm_max) — sandbox not ready, waiting 20s..."
+        sleep 20
       else
         echo "RALPH_BLOCKED: send-message HTTP $OH_HTTP_STATUS"; return 1
       fi
     else
-      log "send-message curl error (attempt $sm_attempt/$sm_max) — retrying in 10s..."
-      sleep 10
+      log "send-message curl error (attempt $sm_attempt/$sm_max) — waiting 20s..."
+      sleep 20
     fi
   done
   if [[ "$sm_ok" -eq 0 ]]; then
