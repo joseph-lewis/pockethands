@@ -133,6 +133,24 @@ enum PushNotificationKind {
   /// concept). Routes to the conversation. Decoded here so the
   /// adapter's fourth canonical kind isn't silently dropped.
   ralphAdvanced,
+
+  /// An external coding-agent loop (Cursor / Claude Code / OpenCode /
+  /// ralph / homer) finished cleanly, relayed through the GoCode
+  /// `@gocode/notify` funnel → `POST /api/v1/notify/send`. Server kind
+  /// `loop_completed` (rides `LOOP_KINDS` on the dispatcher). The
+  /// `conversation_id` is synthetic (these loops are not OpenHands
+  /// conversations) so the listener routes it via the default path; its
+  /// GoCode-branded copy is server-provided, with a client fallback in
+  /// [decodeRemoteMessage].
+  loopCompleted,
+
+  /// An external coding-agent loop stopped and needs the user (a halt /
+  /// blocked / repeated-failure state), relayed through the GoCode
+  /// funnel. Server kind `loop_halted` (rides `LOOP_KINDS`). Like
+  /// [loopCompleted] the `conversation_id` is synthetic, so it routes
+  /// via the default path rather than the Ralph dashboard (which is
+  /// scoped to in-app OpenHands loops, not external ones).
+  loopHalted,
 }
 
 /// Payload shape the service hands to the listener / router. All
@@ -620,10 +638,12 @@ class _PushNotificationListenerState
     }
 
     // All other kinds — chat `finished` / `error` / `awaiting_input`
-    // (unchanged) plus ralph `question` / `completed` / `advanced` —
-    // open the conversation. `ralph_question`'s pending-question card
-    // renders inline there (Phase 5); `ralph_completed` lands the user
-    // on the finished run.
+    // (unchanged), ralph `question` / `completed` / `advanced`, and the
+    // GoCode-funnel `loop_completed` / `loop_halted` (external coding-agent
+    // loops with a synthetic conversation id — no Ralph dashboard to route
+    // to, so they take the default path) — open the conversation.
+    // `ralph_question`'s pending-question card renders inline there
+    // (Phase 5); `ralph_completed` lands the user on the finished run.
     final foregrounded = ref.read(foregroundedConversationIdProvider);
     if (foregrounded == push.conversationId) {
       // PRD §9: "Push notification fires for a chat the user is

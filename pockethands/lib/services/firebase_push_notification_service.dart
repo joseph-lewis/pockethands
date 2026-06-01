@@ -50,7 +50,8 @@
 //     "conversation_id": "<uuid>",
 //     "kind": "finished" | "error" | "awaiting_input"
 //           | "ralph_question" | "ralph_halted"
-//           | "ralph_completed" | "ralph_advanced",
+//           | "ralph_completed" | "ralph_advanced"
+//           | "loop_completed" | "loop_halted",
 //     "title": "Optional human title",
 //     "body":  "Optional human body"
 //   }
@@ -59,6 +60,15 @@
 // by the overlay `server/push/ralph_events.py` adapter (Phase 7);
 // `decodeRemoteMessage` decodes them so the deep-link router can send
 // `ralph_halted` to the dashboard and the rest to the conversation.
+//
+// The `loop_*` kinds (`loop_completed` / `loop_halted`) come from the
+// GoCode `@gocode/notify` funnel — external coding agents (Cursor /
+// Claude Code / OpenCode / ralph / homer shell hooks) hitting
+// `POST /api/v1/notify/send`. They ride the dispatcher's `LOOP_KINDS`
+// and carry a synthetic `conversation_id`. The server fills GoCode-
+// branded copy (dispatcher `LOOP_KIND_COPY`); `decodeRemoteMessage`
+// supplies a matching client-side fallback for data-only pushes so the
+// funnel notification always displays branded text.
 //
 //   notification: { "title": "...", "body": "..." }   (OS-rendered)
 //
@@ -341,9 +351,19 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
 
   // Prefer explicit `data.title` / `data.body` (server can set those
   // for "data-only" pushes), fall back to the OS-rendered
-  // notification block.
-  final title = (data['title'] as String?) ?? message.notification?.title;
-  final body = (data['body'] as String?) ?? message.notification?.body;
+  // notification block, then — for the GoCode-funnel `loop_*` kinds —
+  // to the branded client fallback so a data-only funnel push never
+  // surfaces as an empty tray entry. `_nonBlank` treats empty /
+  // whitespace-only values as absent so a malformed `""` field can't
+  // win over the notification block (or the branded fallback) and
+  // render a blank notification.
+  final fallback = _loopKindFallbackCopy[kind];
+  final title = _nonBlank(data['title'] as String?) ??
+      _nonBlank(message.notification?.title) ??
+      fallback?.$1;
+  final body = _nonBlank(data['body'] as String?) ??
+      _nonBlank(message.notification?.body) ??
+      fallback?.$2;
 
   return PushNotification(
     conversationId: conversationId,
@@ -352,6 +372,12 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
     body: body,
   );
 }
+
+/// Null when [v] is null or only whitespace, otherwise [v] unchanged.
+/// Lets the title/body coalescing chain skip empty `""` payload fields
+/// (a common malformed-push edge case) so they don't shadow a present
+/// notification block or the branded loop fallback.
+String? _nonBlank(String? v) => (v != null && v.trim().isNotEmpty) ? v : null;
 
 PushNotificationKind? _parseKind(String raw) {
   // Server-side hook uses snake_case keys. We accept a couple of
@@ -386,7 +412,33 @@ PushNotificationKind? _parseKind(String raw) {
     case 'ralph_advanced':
     case 'ralphadvanced':
       return PushNotificationKind.ralphAdvanced;
+    // GoCode-funnel loop kinds (dispatcher `LOOP_KINDS`). camelCase
+    // aliases accepted defensively, mirroring the `ralph_*` handling.
+    case 'loop_completed':
+    case 'loopcompleted':
+      return PushNotificationKind.loopCompleted;
+    case 'loop_halted':
+    case 'loophalted':
+      return PushNotificationKind.loopHalted;
     default:
       return null;
   }
 }
+
+/// GoCode-branded fallback copy for the funnel `loop_*` kinds, used only
+/// when a push omits BOTH `data.title`/`data.body` AND the OS
+/// `notification` block (a data-only send). Mirrors the server's
+/// dispatcher `LOOP_KIND_COPY` so the funnel notification still displays
+/// branded text instead of an empty tray entry. Normal sends carry the
+/// server-provided title/body and never hit this map.
+const Map<PushNotificationKind, (String title, String body)>
+    _loopKindFallbackCopy = <PushNotificationKind, (String, String)>{
+  PushNotificationKind.loopCompleted: (
+    'GoCode: loop completed',
+    'Your coding agent finished — tap to review.',
+  ),
+  PushNotificationKind.loopHalted: (
+    'GoCode: loop halted — needs you',
+    'Your loop stopped and needs your input — tap to resolve.',
+  ),
+};
