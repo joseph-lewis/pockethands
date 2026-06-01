@@ -15,15 +15,21 @@
 #   $STUB_DIR/events.json     body for every GET .../events/search
 #   $STUB_DIR/events.N.json   body for the N-th events poll (overrides events.json)
 #   $STUB_DIR/<cat>.status    HTTP status to return for that category (default 200)
+#
+# Per-call it also records the last request body (the `-d` payload) for each
+# category to $STUB_DIR/<cat>.body.json so tests can assert what was POSTed
+# (e.g. the llm_model in a create payload). Categories with no body are skipped.
 set -uo pipefail
 
 STUB_DIR="${STUB_DIR:?STUB_DIR must be set for fake_curl.sh}"
 
 method="GET"
 url=""
+data=""
 prev=""
 for a in "$@"; do
   if [[ "$prev" == "-X" ]]; then method="$a"; fi
+  if [[ "$prev" == "-d" ]]; then data="$a"; fi
   case "$a" in
     http://*|https://*) url="$a" ;;
   esac
@@ -40,6 +46,11 @@ case "$url" in
 esac
 
 printf '%s|%s|%s\n' "$method" "$cat" "$url" >> "$STUB_DIR/calls.log"
+
+# Record the request body (last write wins per category) for body assertions.
+if [[ -n "$data" ]]; then
+  printf '%s' "$data" > "$STUB_DIR/$cat.body.json"
+fi
 
 # Status.
 status=200
