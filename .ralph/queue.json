@@ -2,19 +2,10 @@
   "version": 1,
   "entries": [
     {
-      "id": "q-1780269529-POCKETHANDS_FIX_STREAM_START_SILENT_CLOSE_PRD_2026-06-01",
-      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_FIX_STREAM_START_SILENT_CLOSE_PRD_2026-06-01.md",
-      "added_at": "2026-05-31T23:18:49Z",
-      "status": "completed",
-      "init_args": [],
-      "completed_at": "2026-06-01T02:00:00Z",
-      "completed_by": "claude-cursor: T1-T4 ralph(iter003-005) + T5/T6 claude deploy v38"
-    },
-    {
       "id": "q-1780156105-POCKETHANDS_MEMPALACE_AUTOMINE_LIFECYCLE_WIRING_PRD_2026-05-31",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_MEMPALACE_AUTOMINE_LIFECYCLE_WIRING_PRD_2026-05-31.md",
       "added_at": "2026-05-30T15:48:25Z",
-      "status": "pending",
+      "status": "active",
       "init_args": []
     },
     {
