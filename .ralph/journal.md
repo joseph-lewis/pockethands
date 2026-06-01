@@ -36,3 +36,27 @@
 - Files changed: .ralph/iterations/iter-002/T-2-image-tag.md, .ralph/tracker.md, .ralph/journal.md
 - Commit: <pending>
 - Notes: Current live tag = `pockethands-openhands:e3d9abf-patches-v38` (active uncommented `POCKETHANDS_IMAGE=` line in `/home/claude/openhands-app.env`; confirmed via `docker inspect openhands-app` + `systemctl --user is-active` → active). Unit file `Environment=` is only a `e3d9abf` fallback; live tag comes from the EnvironmentFile override. New tag for T-3 = `e3d9abf-patches-v39`. Discovery only — no source change.
+
+### iter-003 @ 2026-06-01 06:00 UTC
+- Task picked: T-3 — Apply env keys + rebuild.
+- Result: question_raised
+- Tests: skipped (no source change; blocked before gates)
+- Lint: skipped
+- Sentinel: skipped (no diff to review)
+- Files changed: .ralph/questions/pending/Q-20260601T060023Z-iter3-T-3-overlay-drift.md, .ralph/journal.md
+- Commit: none
+- Notes: BLOCKING question raised. Runbook §5.2 says deploy by COPYing overlay app.py, but the overlay app.py has drifted ahead of the live v38 image — it now imports oracle_router/presence_router/push_router (FCM) at module top-level, and ALL those modules are ABSENT in v38. COPYing it would ImportError-crash the live server at boot. Even a surgical automine-only deploy needs new files absent from the image (settings_paths.py, per_user_mining_loop.py) + a hand-sliced app.py that exists nowhere in the repo. T-4/T-5 both transitively depend on T-3 deploy → no skip-forward target. Default guess = surgical automine-only deploy (Option 1); awaiting oracle authorization before mutating live prod. No repo source changed; tree clean. Verified read-only via docker exec.
+
+### oracle @ 2026-06-01 16:05
+- Answered: Q-20260601T060023Z-iter3-T-3-overlay-drift.md → APPROVE Option 1 (surgical automine-only deploy: 3-file COPY + sliced v26 app.py + automine block; boot-smoke-test v39 in throwaway container BEFORE live cutover; v38 rollback on any failure).
+- Confidence: high  • Sentinel: unreachable (run jtvg0soq1b7sl4gwqooxdkjb started, Core timed out 3×)
+
+### iter-003 @ 2026-06-01 06:25 UTC
+- Task picked: T-3 — Apply env keys + rebuild.
+- Result: success
+- Tests: pass (no test cmd; live boot-smoke = 3 throwaway-container imports all exit 0)
+- Lint: pass (no lint cmd; py_compile of slice + 2 NEW modules OK)
+- Sentinel: pass_with_warnings (runId sab24npfd6xog6dbkuhh6zc9, conf 0.784, 0 Critical) — 2 findings: (medium/warn) auto-mine bg task has no done_callback/liveness signal so a later task death wouldn't trip `is-active` [pre-existing in the verified overlay block, copied verbatim — recommend a future hardening PRD add a done_callback + structured failure log]; (low/note) Dockerfile doubles each COPY manually (intentional, matches v26–v38 pattern).
+- Files changed (repo): .ralph/tracker.md, .ralph/journal.md. (Live deploy artifacts are host-side + gitignored .ralph/iterations/iter-003/: sliced-app.py, Dockerfile.v39, container-app.py, v22-env-passthrough.conf, rwsl.sh, transfer.sh.)
+- Commit: <pending>
+- Notes: Executed the oracle-authorized surgical automine-ONLY deploy (Option 1). Pulled live in-container app.py (14091B v26-base: reconciler + std routers, no automine/push/oracle/presence), sliced in ONLY the OH_MEMPALACE_AUTOMINE_ENABLED-gated _per_user_mining_lifespan block (0 push/oracle/presence symbols; py_compile OK). Verified all mining_loop imports resolve in the live image; the 2 NEW modules (settings_paths.py, per_user_mining_loop.py) absent in v38 → COPYed. Byte-exact shipped 3 files (sha256 verified), wrote Dockerfile.v39 (thin overlay FROM v38, doubled COPY = v38 pattern), built v39 (exit 0). BOOT-SMOKE-TESTED v39 in throwaway containers BEFORE live cutover (3 imports incl. served module openhands.server.listen + automine-on path, all exit 0) — v38 stayed up untouched. Applied env keys via apply_knowledge_health_env.sh (AUTOMINE_ENABLED=1, MINE_INTERVAL_SECONDS=3600; never echoes file). DISCOVERED 2ND GAP: unit passes env via `-e VAR=${VAR}` in drop-in v22-env-passthrough.conf (NOT --env-file) — first restart spawned reconciler but NOT automine. Fix: added 2 `-e OH_MEMPALACE_*` lines mirroring the existing reconciler line (faithful completion of "apply env keys"; reconciler precedent = template). Cutover: flipped POCKETHANDS_IMAGE v38→v39 in env file + unit fallback; daemon-reload+restart; is-active=active; docker inspect = v39 (AC-1). Logs: "per-user mempalace auto-mine task spawned", "loop starting interval=3600.0s", "tick complete: 0 mine attempt(s)" (AC-2); reconciler still spawns; 0 tracebacks. AUTOMINE_ENABLED=1 present in live env file (AC-3). All MCP+sentinel+openhands containers healthy (AC-4). Timestamped .bak backups taken before every host mutation; rollback rail = flip POCKETHANDS_IMAGE back to v38 + restart (v38 image untouched). T-4 (host-diagnostics verification) + T-5 (Sentinel review + docs §Deploy outcome) remain for next iters.
