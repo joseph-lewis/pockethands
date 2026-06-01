@@ -9,6 +9,15 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { VERSION } from "./version.js";
 import { login } from "./login.js";
+import { resolveServerUrl, type PathOpts } from "./creds.js";
+import {
+  send,
+  isNotifyKind,
+  NOTIFY_KINDS,
+  type SendOptions,
+  type SendPayload,
+} from "./send.js";
+import { enqueue, flush } from "./outbox.js";
 
 /** Subcommands the finished CLI will expose (see PRD §4.1). */
 export const COMMANDS = [
@@ -98,6 +107,81 @@ async function cmdLogin(args: readonly string[]): Promise<number> {
   return 1;
 }
 
+/** Injectable dependencies for {@link cmdSend} (lets tests stub fetch/HOME). */
+export interface SendCommandDeps extends PathOpts {
+  /** Injectable fetch (defaults to the global, via {@link send}). */
+  fetchImpl?: typeof fetch;
+  /** Request timeout override in ms (defaults to send's 5s cap). */
+  timeoutMs?: number;
+  /** Timestamp source for log/outbox lines (defaults to ISO now). */
+  timestamp?: () => string;
+}
+
+/**
+ * Handle `gocode-notify send --kind K [--title T] [--body B] [--source S]
+ * [--project P] [--dedupe-key D] [--server URL]`.
+ *
+ * Validates `--kind` against the canonical enum (a usage error → non-zero exit,
+ * since it is caught before any network and signals a misconfigured hook). Every
+ * VALID send then follows the PRD §4.4 non-blocking contract: it ALWAYS exits 0,
+ * even on network/server failure, so a hook never blocks the agent's turn. On a
+ * delivery failure the payload is queued to the offline outbox; on a successful
+ * send the backlog is flushed opportunistically (server is known reachable).
+ */
+export async function cmdSend(args: readonly string[], deps: SendCommandDeps = {}): Promise<number> {
+  const flags = parseFlags(args);
+
+  const kind = flagString(flags, "kind");
+  if (kind === undefined) {
+    console.error(`gocode-notify send: --kind is required (one of: ${NOTIFY_KINDS.join(", ")})`);
+    return 2;
+  }
+  if (!isNotifyKind(kind)) {
+    console.error(
+      `gocode-notify send: invalid --kind "${kind}" (expected one of: ${NOTIFY_KINDS.join(", ")})`,
+    );
+    return 2;
+  }
+
+  const payload: SendPayload = { kind };
+  const title = flagString(flags, "title");
+  if (title) payload.title = title;
+  const body = flagString(flags, "body");
+  if (body) payload.body = body;
+  const source = flagString(flags, "source");
+  if (source) payload.source = source;
+  const project = flagString(flags, "project");
+  if (project) payload.project = project;
+  const dedupeKey = flagString(flags, "dedupe-key");
+  if (dedupeKey) payload.dedupe_key = dedupeKey;
+
+  const server = await resolveServerUrl(flagString(flags, "server"), deps);
+  const sendOpts: SendOptions = {
+    home: deps.home,
+    fetchImpl: deps.fetchImpl,
+    timeoutMs: deps.timeoutMs,
+    timestamp: deps.timestamp,
+    server,
+  };
+
+  const result = await send(payload, sendOpts);
+  if (result.ok) {
+    // Server is reachable → drain any notifications queued while offline.
+    await flush((p) => send(p, sendOpts), deps);
+    const where =
+      typeof result.sent === "number"
+        ? ` (delivered to ${result.sent} device${result.sent === 1 ? "" : "s"})`
+        : "";
+    console.log(`✓ Sent ${payload.kind}${where}.`);
+  } else {
+    // Offline / failed → queue for the next send. Still exit 0 (non-blocking).
+    await enqueue(payload, deps);
+    console.error(`gocode-notify send: ${payload.kind} not delivered (${result.error}); queued for retry.`);
+  }
+  // PRD §4.4: a failed notification must NEVER block a hook — always exit 0.
+  return 0;
+}
+
 /** Synchronous dispatcher: help/version/unknown + not-yet-implemented commands. */
 export function run(argv: readonly string[]): number {
   const cmd = argv[0];
@@ -129,6 +213,7 @@ export function run(argv: readonly string[]): number {
 export async function runAsync(argv: readonly string[]): Promise<number> {
   const cmd = argv[0];
   if (cmd === "login") return cmdLogin(argv.slice(1));
+  if (cmd === "send") return cmdSend(argv.slice(1));
   return run(argv);
 }
 
