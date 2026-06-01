@@ -22,7 +22,7 @@
 - [x] Runtime detection (Claude Code / Cursor / OpenCode best-effort). Unit test with fixture HOMEs.
 - [x] Claude Code config writer: MERGE `Stop`+`Notification`+`SubagentStop` into `~/.claude/settings.json` + write skill + MCP entry. Merge/idempotent/uninstall tests.
 - [x] Cursor config writer: MERGE `stop` hook into `~/.cursor/hooks.json` + write rule + MCP into `~/.cursor/mcp.json`. Merge/idempotent/uninstall tests.
-- [ ] Write the rule/skill content (section 5.5 — anti-double-ping) for both clients.
+- [x] Write the rule/skill content (section 5.5 — anti-double-ping) for both clients.
 - [ ] `gocode-notify uninstall` removes exactly our entries (no collateral). Test.
 - [ ] Package the ralph/homer opt-in snippet + README docs for both install paths (terminal one-liner + agent-driven prompt).
 - [ ] Add `pairing_codes` + `agent_api_keys` tables to `push/models.py` (hash-only key storage).

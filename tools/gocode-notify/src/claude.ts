@@ -27,6 +27,11 @@ import path from "node:path";
 import { resolveHome, type PathOpts } from "./creds.js";
 import type { RuntimeStatus } from "./detect.js";
 import type { ConfigWriteResult } from "./setup.js";
+import {
+  buildRuleContent,
+  CLAUDE_FRONTMATTER,
+  CLAUDE_HOOK_DESCRIPTION,
+} from "./rule-content.js";
 
 /** Display name of the runtime this writer handles (matches the detector). */
 export const CLAUDE_RUNTIME_NAME = "Claude Code";
@@ -65,37 +70,13 @@ const HOOK_MARKERS = ["gocode-notify", "--source claude_code"] as const;
  * The on-demand skill written to `~/.claude/skills/gocode-notify/SKILL.md`
  * (PRD §5.5). The crucial content is the anti-double-ping rule: the automatic
  * pings are owned by the runtime hooks, so the agent must only call the MCP tool
- * when the user EXPLICITLY asks.
+ * when the user EXPLICITLY asks. Built from the shared {@link buildRuleContent}
+ * so the body stays in lockstep with the Cursor rule.
  */
-export const SKILL_CONTENT = `---
-name: gocode-notify
-description: On-demand phone notifications via the GoCode app. Use ONLY when the user EXPLICITLY asks to be pinged/notified when something finishes (e.g. "text me when the build is done").
----
-
-# gocode-notify — on-demand phone notifications
-
-You have a \`gocode_notify\` MCP tool that sends a push notification to the user's
-phone via the GoCode app.
-
-## CRITICAL: do NOT double-notify
-
-Automatic "session done", "agent idle / needs input", and "error" notifications
-are ALREADY handled by a runtime hook (Claude Code \`Stop\` + \`Notification\` +
-\`SubagentStop\`). You MUST NOT call \`gocode_notify\` for those — the user would
-get two pings. The hook is deterministic and always fires.
-
-## When to call gocode_notify
-
-ONLY when the user EXPLICITLY asks to be pinged about a specific thing mid-task,
-e.g. "let me know when the build passes", "ping my phone when the migration is
-done". Then call it once, at that moment, with a clear \`title\`/\`body\`.
-
-## If it fails
-
-If \`gocode_notify_status\` reports no credentials, tell the user to run
-\`npx @gocode/notify login\` and pair from the GoCode app's "Connect a coding
-agent" screen. Do not retry more than twice.
-`;
+export const SKILL_CONTENT = buildRuleContent({
+  frontmatter: CLAUDE_FRONTMATTER,
+  hookDescription: CLAUDE_HOOK_DESCRIPTION,
+});
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
