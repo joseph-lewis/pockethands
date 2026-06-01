@@ -223,11 +223,13 @@ for item in d.get('items',d.get('tasks',[])):
     tmp="$(mktemp)"; jq --arg id "$conv_id" '.runner_conversation_id = $id' "$state" >"$tmp" && mv "$tmp" "$state"
   fi
   # Phase 3: send-message to actually run the first prompt.
-  # Give the sandbox 8s to become fully reachable before the first message.
-  sleep 8
-  # Retry send-message up to 4 times with 10s backoff (502 = sandbox not ready yet).
-  local sm_attempt sm_ok=0
-  for sm_attempt in 1 2 3 4; do
+  # start-tasks reports READY when the sandbox CONTAINER is up, but the agent
+  # server HTTP listener inside it can take 40-120s more before it accepts
+  # requests (502 "Failed to reach agent server" until then). Give it a long,
+  # patient retry budget (up to ~3 min) rather than failing the whole iter.
+  sleep 10
+  local sm_attempt sm_ok=0 sm_max=18
+  for (( sm_attempt=1; sm_attempt<=sm_max; sm_attempt++ )); do
     local sm_payload
     sm_payload="$(jq -n --arg text "$prompt" '{ role:"user", content:[{type:"text",text:$text}], run:true }')"
     if oh_curl POST "$base/api/v1/app-conversations/$conv_id/send-message" "$sm_payload"; then
@@ -235,18 +237,18 @@ for item in d.get('items',d.get('tasks',[])):
         log "send-message OK (attempt $sm_attempt)"
         sm_ok=1; break
       elif [[ "$OH_HTTP_STATUS" =~ ^5 ]]; then
-        log "send-message HTTP $OH_HTTP_STATUS (attempt $sm_attempt/4) — retrying in 10s..."
+        log "send-message HTTP $OH_HTTP_STATUS (attempt $sm_attempt/$sm_max) — sandbox warming, retrying in 10s..."
         sleep 10
       else
         echo "RALPH_BLOCKED: send-message HTTP $OH_HTTP_STATUS"; return 1
       fi
     else
-      log "send-message curl error (attempt $sm_attempt/4) — retrying..."
+      log "send-message curl error (attempt $sm_attempt/$sm_max) — retrying in 10s..."
       sleep 10
     fi
   done
   if [[ "$sm_ok" -eq 0 ]]; then
-    echo "RALPH_API_OFFLINE: send-message failed after 4 attempts (HTTP $OH_HTTP_STATUS)"; return 1
+    echo "RALPH_API_OFFLINE: send-message failed after $sm_max attempts (HTTP $OH_HTTP_STATUS)"; return 1
   fi
   return 0
 }
