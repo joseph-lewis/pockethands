@@ -26,3 +26,13 @@
 - Files changed: pockethands/lib/features/conversations/chat_screen.dart, ralph_theme.dart (new), test/features/conversations/ralph_theme_test.dart (new)
 - Commit: (see below)
 - Notes: New kRalphOrange token + ralphChatTheme() helper; ChatScreen wraps Scaffold in scoped Theme when mode==ralph (watched provider → instant re-theme). Sentinel warnings note fromSeed makes primary/secondary tonal not exact orange — PRD §12.4 B-T2 accepts this; the isolation-critical outline role is forced exact orange. Did NOT touch empty-state (B-AC4) or new-chat stream parser (§12.8). config test/lint cmds are no-ops; used flutter directly as the real gate.
+
+### iter-002 @ 2026-06-01 20:12
+- Task picked: B-AC2 (single kRalphOrange token is sole source of truth; no ad-hoc orange on chat page) — first unchecked, runnable, no preconditions.
+- Result: success
+- Tests: pass (flutter test test/features/conversations/ralph_brand_color_test.dart = 4/4 green)
+- Lint: pass (flutter analyze on new test file = No issues found)
+- Sentinel: pass_with_warnings (runId phbo1xnlrqpb8lye9226wch6, conf 0.79; 2 findings medium/low warning, 0 critical)
+- Files changed: pockethands/test/features/conversations/ralph_brand_color_test.dart (new)
+- Commit: (see below)
+- Notes: Audited chat-page sources (chat_screen.dart, composer_mode_toggle.dart, ralph_composer_status_strip.dart) — zero ad-hoc orange; kRalphOrange declared exactly once in ralph_theme.dart; all colour derives from Theme.of(context).colorScheme. B-AC2 already satisfied by B-AC1 code, so this iter adds a deterministic source-scanning guard test that LOCKS the invariant. Addressed both Sentinel warnings before commit: broadened forbidden orange spellings (orange/deepOrange/amber + stock hexes FF9800/FFA500 + Color.fromARGB/fromRGBO) and made the single-declaration check syntax-robust (matches `kRalphOrange =` assignment, not one literal spelling). Test-only change; no production code touched.
