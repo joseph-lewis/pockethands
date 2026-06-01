@@ -12,6 +12,15 @@
 #   OH_OBSIDIAN_MODE=local_only     (sensible WSL default)
 #   OH_OBSIDIAN_VAULT_PATH=         (empty default — only used in server_mounted mode)
 #
+# Auto-mine lifecycle keys (PRD POCKETHANDS_MEMPALACE_AUTOMINE_LIFECYCLE_WIRING §5.1,
+# tracker AC-8). These enable the per-user MemPalace auto-mine background loop that
+# wires up the previously-orphaned per-user mining trigger:
+#   OH_MEMPALACE_AUTOMINE_ENABLED=1            (kill-switch; code default '0' = inert)
+#   OH_MEMPALACE_MINE_INTERVAL_SECONDS=3600    (idle-mine tick interval)
+# Optional operator overrides (NOT written by this script — set by hand if needed):
+#   # OH_MEMPALACE_MINE_COMMAND=...      (lock-aware in-container mine invocation)
+#   # OH_MEMPALACE_STALE_AFTER_HOURS=... (override the staleness gate threshold)
+#
 # Behaviour:
 #   * Idempotent. Safe to run repeatedly. A key that is ALREADY present
 #     (even if empty) is left untouched — operator overrides are preserved.
@@ -71,6 +80,12 @@ ensure_key OH_MEMPALACE_PALACE_PATH ""
 ensure_key OH_OBSIDIAN_MODE "local_only"
 ensure_key OH_OBSIDIAN_VAULT_PATH ""
 
+# Per-user MemPalace auto-mine lifecycle keys (PRD §5.1). The ENABLED flag is the
+# kill-switch the new _per_user_mining_lifespan reads; code defaults to '0' (inert)
+# so setting it here is what actually turns idle auto-mining on in production.
+ensure_key OH_MEMPALACE_AUTOMINE_ENABLED "1"
+ensure_key OH_MEMPALACE_MINE_INTERVAL_SECONDS "3600"
+
 # Enforce 0600 (idempotent) — the file holds secrets.
 chmod 600 "\$ENV_FILE"
 
@@ -85,9 +100,9 @@ fi
 
 # Report ONLY which keys were added — never the file contents.
 if [ -z "\$added" ]; then
-  echo "no-op: all 4 knowledge-health keys already present"
+  echo "no-op: all knowledge-health + automine keys already present"
 else
-  echo "added 4-key knowledge-health block (newly written keys below):"
+  echo "added knowledge-health / automine env keys (newly written keys below):"
   for kk in \$added; do
     echo "  + \$kk"
   done
