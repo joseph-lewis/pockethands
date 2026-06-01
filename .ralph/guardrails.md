@@ -88,3 +88,9 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
 - **Failure:** A test passing `--code "  "` (whitespace) fell into the real readline prompt and froze `node --test` waiting on stdin that never arrives.
 - **Root cause:** login() decided to prompt on `!code` (empty-after-trim is falsy), conflating "flag absent" with "flag empty".
 - **Rule going forward:** Prompt ONLY when the flag is truly absent (`opts.code === undefined`); validate (and reject) empty/whitespace values instead of routing them to a prompt. ALWAYS run CLI test suites with `</dev/null` so any stray interactive read fails fast instead of hanging the iter.
+
+### [2026-06-01 19:10] `init_db()` raises "index already exists" on SQLAlchemy 2.0.x
+- **Trigger:** Running the push test suite in a fresh venv (SQLAlchemy 2.0.50 / Py 3.14) to verify §3.3 notify-route tests.
+- **Failure:** Every test that calls `init_db()` fails at setup: `OperationalError: index ix_pairing_codes_user_id already exists` (same for `ix_agent_api_keys_user_id`).
+- **Root cause:** `models.py` declares BOTH `Column(user_id, index=True)` (auto-name `ix_<table>_user_id`) AND an explicit `Index("ix_<table>_user_id", "user_id")` — same name → two CREATE INDEX stmts in one `create_all`. Pre-existing from iter-019 (its no-op gate never actually ran `create_all`).
+- **Rule going forward:** Don't pair `index=True` with an explicit same-named `Index(...)` on one column — pick ONE. When verifying push tests locally, expect this collision until the FOLLOW-UP lands; it is NOT caused by new test files. Do not edit `models.py` outside its own task.

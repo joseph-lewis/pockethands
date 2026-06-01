@@ -29,7 +29,7 @@
 - [x] New `push/notify_routes.py`: `/pair/start` (JWT), `/pair/claim` (no-JWT, rate-limited), `/notify/send` (API-key auth, dedupe), `/notify/keys` GET+DELETE (JWT). `extra="forbid"` everywhere.
 - [x] Add `loop_completed` + `loop_halted` to dispatcher `CANONICAL_KINDS` + notification copy.
 - [x] Mount the notify router on the REAL `openhands/app_server/app.py` (close gap #1), with a patch-footer note.
-- [ ] Server isolation + happy-path tests (section 3.3) with mocked FCM client.
+- [x] Server isolation + happy-path tests (section 3.3) with mocked FCM client.
 - [ ] "Connect a coding agent" screen: pair/start, show 6-digit code + copyable install one-liner + countdown + claimed success state.
 - [ ] "Connected agents" screen: list + revoke (`/notify/keys`).
 - [ ] Close gap #2: invoke `registerDeviceTokenWithServer()`+`wireTokenRefresh()`+`requestPermission()` post-sign-in.
@@ -38,6 +38,7 @@
 - [ ] Write `docs/GOCODE_NOTIFY_MANUAL_STEPS.md` (section 7 + section 9 verbatim — the user's checklist).
 - [ ] Package README: both install paths, pairing, troubleshooting, ralph/homer snippet.
 - [ ] `/docs` summary `docs/GOCODE_NOTIFY_FEATURE.md` per the project-docs rule.
+- [ ] FOLLOW-UP: fix duplicate index decl in `push/models.py` — `pairing_codes.user_id` + `agent_api_keys.user_id` each have BOTH `index=True` and an explicit same-named `Index(...)`, so `init_db()` raises "index already exists" on SQLAlchemy 2.0.x (drop one of the two per column). See guardrails 2026-06-01 19:10.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
