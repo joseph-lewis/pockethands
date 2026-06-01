@@ -54,6 +54,7 @@ import '../../../services/push_notification_service.dart';
 import '../../active_runs/active_runs_screen.dart';
 import '../agent_config_sync/agent_config_sync_screen.dart';
 import '../connect_agent/connect_agent_screen.dart';
+import '../connect_agent/connected_agents_screen.dart';
 import '../knowledge_health/knowledge_health_screen.dart';
 import '../linked_providers/linked_providers_screen.dart';
 import '../llm_profiles/llm_profiles_screen.dart';
@@ -112,6 +113,14 @@ const List<_Section> _kSections = [
         subtitle:
             'Get a phone notification when your AI agent finishes — free',
         routeName: ConnectAgentScreen.routeName,
+      ),
+      // GOCODE_NOTIFY PRD §6.2 — manage (list + revoke) the agents already
+      // paired with this account.
+      _SettingsRow(
+        icon: Icons.devices_outlined,
+        title: 'Connected agents',
+        subtitle: 'See and revoke the agents linked to your phone',
+        routeName: ConnectedAgentsScreen.routeName,
       ),
     ],
   ),

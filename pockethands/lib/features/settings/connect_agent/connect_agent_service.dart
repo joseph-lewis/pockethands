@@ -124,6 +124,24 @@ class ListKeysError extends ListKeysResult {
   final String message;
 }
 
+/// Result of [ConnectAgentService.revokeKey].
+sealed class RevokeKeyResult {
+  const RevokeKeyResult();
+}
+
+class RevokeKeyOk extends RevokeKeyResult {
+  const RevokeKeyOk();
+}
+
+class RevokeKeyUnauthorized extends RevokeKeyResult {
+  const RevokeKeyUnauthorized();
+}
+
+class RevokeKeyError extends RevokeKeyResult {
+  const RevokeKeyError(this.message);
+  final String message;
+}
+
 class ConnectAgentService {
   ConnectAgentService({required Dio dio}) : _dio = dio;
 
@@ -207,6 +225,54 @@ class ConnectAgentService {
       return ListKeysError(_humanize(e));
     } catch (e) {
       return ListKeysError(e.toString());
+    }
+  }
+
+  /// `DELETE /api/v1/notify/keys/{id}` — revoke one connected agent.
+  ///
+  /// A 404 is treated as success: the server returns it when the key is
+  /// already gone (revoked elsewhere, or the local list was stale), and the
+  /// caller's desired end-state — "this agent is no longer connected" — holds
+  /// either way, so the row should still disappear.
+  Future<RevokeKeyResult> revokeKey({
+    required String baseUrl,
+    required String id,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const RevokeKeyError('Server URL is not configured.');
+    }
+    if (id.isEmpty) {
+      return const RevokeKeyError('Missing agent id.');
+    }
+    try {
+      final response = await _dio.delete<dynamic>(
+        '$normalized/api/v1/notify/keys/$id',
+        cancelToken: cancelToken,
+        options: Options(
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) return const RevokeKeyUnauthorized();
+      if (code == 404) return const RevokeKeyOk();
+      if (code < 200 || code >= 300) {
+        return RevokeKeyError(
+          _extractServerMessage(response.data) ??
+              'Server replied with HTTP $code.',
+        );
+      }
+      return const RevokeKeyOk();
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        return const RevokeKeyError('Request cancelled.');
+      }
+      return RevokeKeyError(_humanize(e));
+    } catch (e) {
+      return RevokeKeyError(e.toString());
     }
   }
 

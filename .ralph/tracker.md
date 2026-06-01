@@ -31,7 +31,7 @@
 - [x] Mount the notify router on the REAL `openhands/app_server/app.py` (close gap #1), with a patch-footer note.
 - [x] Server isolation + happy-path tests (section 3.3) with mocked FCM client.
 - [x] "Connect a coding agent" screen: pair/start, show 6-digit code + copyable install one-liner + countdown + claimed success state.
-- [ ] "Connected agents" screen: list + revoke (`/notify/keys`).
+- [x] "Connected agents" screen: list + revoke (`/notify/keys`).
 - [ ] Close gap #2: invoke `registerDeviceTokenWithServer()`+`wireTokenRefresh()`+`requestPermission()` post-sign-in.
 - [ ] Decode/display `loop_completed`+`loop_halted` push kinds. GoCode branding + funnel copy.
 - [ ] `flutter analyze` clean on touched files.

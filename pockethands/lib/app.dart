@@ -38,6 +38,7 @@ import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
 import 'features/settings/agent_config_sync/agent_config_sync_screen.dart';
 import 'features/settings/connect_agent/connect_agent_screen.dart';
+import 'features/settings/connect_agent/connected_agents_screen.dart';
 import 'features/settings/dbmcp_projects_screen.dart';
 import 'features/settings/global_mcps_screen.dart';
 import 'features/settings/import/repo_sync_import_screen.dart';
@@ -382,6 +383,15 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: ConnectAgentScreen.routePath,
         name: ConnectAgentScreen.routeName,
         builder: (context, state) => const ConnectAgentScreen(),
+      ),
+      GoRoute(
+        // GOCODE_NOTIFY PRD §6.2 — "Connected agents": lists the account's
+        // connected coding agents (`GET /notify/keys`) and revokes any of
+        // them (`DELETE /notify/keys/{id}`). Reached from the Settings hub's
+        // Notifications section.
+        path: ConnectedAgentsScreen.routePath,
+        name: ConnectedAgentsScreen.routeName,
+        builder: (context, state) => const ConnectedAgentsScreen(),
       ),
       GoRoute(
         // T-AP-D3 (PRD §7) — wires the AgentConfigSyncScreen route so
