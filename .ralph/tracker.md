@@ -15,7 +15,7 @@
 - [x] **AC-6 — Rebrand-consistent.** Copy says "the GoCode agent" and keeps "Sentinel" as the reviewer name (per §0 rule 4).
 - [x] **T-1** — Create `sentinel_strings.dart` (`SentinelStrings`) with tooltip, title, two paragraphs, dismiss — per §3.1/§3.2. (AC-3, AC-2, AC-6)
 - [x] **T-2** — Add the `info_outline` button + `_showSentinelInfoDialog` to `DefaultSentinelReviewProfileTile`, with tap isolation from the picker. (AC-1, AC-5)
-- [ ] **T-3** — Expand the Global MCPs sentinel `description` (+ optional info affordance, else `[DEFERRED]`). (AC-4)
+- [x] **T-3** — Expand the Global MCPs sentinel `description` (+ optional info affordance, else `[DEFERRED]`). (AC-4)
 - [ ] **T-4** — Widget test (info button present, dialog shows "About Sentinel", tap isolation). (AC-5)
 - [ ] **T-5** — `flutter analyze` clean + existing tests green; confirm copy says "the GoCode agent" and keeps "Sentinel". (AC-5, AC-6)
 - [ ] **T-6** — Sentinel review of the diff; triage; record verdicts. (quality gate)

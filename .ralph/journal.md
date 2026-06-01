@@ -96,3 +96,13 @@
 - Files changed: .ralph/tracker.md (T-2 box flip only — verification milestone, no code change)
 - Commit: see below
 - Notes: T-2's production code was shipped in iter-001 (commit 3fb61c0). Verified in current source (llm_profiles_screen.dart:585-686): the info IconButton has ValueKey('default_sentinel_review_profile_info'), tooltip SentinelStrings.infoIconTooltip, Icons.info_outline size 18, VisualDensity.compact, its OWN onPressed -> _showSentinelInfoDialog, placed in a Row(mainAxisSize:min) BEFORE the existing Icons.chevron_right inside ListTile.trailing. Tap isolation (AC-5): the IconButton is a separate hit target so it does NOT trigger ListTile.onTap (_pickSentinelProfile) — corroborated by iter-005's passing tap-isolation widget test. _showSentinelInfoDialog is a top-level private fn mirroring knowledge_health_screen.dart's _showInfoDialog (SimpleDialog, two bodyMedium paragraphs, right-aligned "Got it"). git diff HEAD empty → ran Sentinel on the introducing diff (3fb61c0) so the gate evaluated real code; flipped T-2 box, no source change.
+
+### iter-009 @ 2026-06-01 15:33
+- Task picked: T-3 — Expand the Global MCPs sentinel `description` (+ optional info affordance, else `[DEFERRED]`). (AC-4)
+- Result: success
+- Tests: pass (configured test cmd is stub `echo 'no test cmd configured' && true`, exit 0; feature widget tests 7/7 green iter-005, unchanged)
+- Lint: pass (configured lint cmd is stub, exit 0; flutter analyze lib/features/settings/global_mcps_screen.dart = "No issues found! (ran in 4.0s)")
+- Sentinel: pass (runId l2csuy80e1agsf0rhy0vhat9, mode=quick, verdict=pass, confidence=1.0, 0 findings, 0 Critical, risk=low)
+- Files changed: .ralph/tracker.md (T-3 box flip only — verification milestone, no source change)
+- Commit: see below
+- Notes: T-3 maps to AC-4, whose production deliverable was shipped in iter-004 (commit 7e55535). Verified in current source (global_mcps_screen.dart:90-101): the kGlobalMcpCatalog 'sentinel' entry description is the expanded "Independent AI code reviewer — a second opinion on every change" (was "AI code review on every change"), echoing the SentinelStrings "About Sentinel" dialog (independent + second opinion). The optional per-row info affordance is [DEFERRED — no per-row info pattern] (marked in the 3-line rationale comment) — the Global MCPs rows carry only a status dot + Install/Uninstall CTA, no info-dialog pattern; the expanded description is the accepted AC-4 deliverable. Rebrand-consistent: keeps "Sentinel" as reviewer name, no PocketHands/assistant terms. git diff HEAD empty -> ran Sentinel on the introducing diff (7e55535) so the gate evaluated real code; flipped T-3 box, no source change.
