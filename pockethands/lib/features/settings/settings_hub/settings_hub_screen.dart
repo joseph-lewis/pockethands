@@ -53,6 +53,7 @@ import '../../../core/server/server_config.dart';
 import '../../../services/push_notification_service.dart';
 import '../../active_runs/active_runs_screen.dart';
 import '../agent_config_sync/agent_config_sync_screen.dart';
+import '../connect_agent/connect_agent_screen.dart';
 import '../knowledge_health/knowledge_health_screen.dart';
 import '../linked_providers/linked_providers_screen.dart';
 import '../llm_profiles/llm_profiles_screen.dart';
@@ -97,6 +98,21 @@ const List<_Section> _kSections = [
       // user back to /onboarding. Lets the user log out without
       // uninstalling. See [_LogoutRow].
       _LogoutRow(),
+    ],
+  ),
+  // GOCODE_NOTIFY PRD §6.1/§6.4 — the marketing-funnel CTA. Placed high in
+  // the hub (right after the account section) so "Connect a coding agent" is
+  // a prominent destination, per the PRD's "ideally a prominent CTA" note.
+  _Section(
+    label: 'Notifications',
+    rows: [
+      _SettingsRow(
+        icon: Icons.phonelink_ring_outlined,
+        title: 'Connect a coding agent',
+        subtitle:
+            'Get a phone notification when your AI agent finishes — free',
+        routeName: ConnectAgentScreen.routeName,
+      ),
     ],
   ),
   _Section(

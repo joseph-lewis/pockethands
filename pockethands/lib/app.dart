@@ -37,6 +37,7 @@ import 'features/onboarding/onboarding_screen.dart';
 import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
 import 'features/settings/agent_config_sync/agent_config_sync_screen.dart';
+import 'features/settings/connect_agent/connect_agent_screen.dart';
 import 'features/settings/dbmcp_projects_screen.dart';
 import 'features/settings/global_mcps_screen.dart';
 import 'features/settings/import/repo_sync_import_screen.dart';
@@ -372,6 +373,15 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: SettingsHubScreen.routePath,
         name: SettingsHubScreen.routeName,
         builder: (context, state) => const SettingsHubScreen(),
+      ),
+      GoRoute(
+        // GOCODE_NOTIFY PRD §6.1 — "Connect a coding agent": mints a 6-digit
+        // pairing code, shows the copyable `npx @gocode/notify` one-liner +
+        // countdown, and polls `/notify/keys` to flip to a claimed success
+        // state. Reached from the Settings hub's Notifications section.
+        path: ConnectAgentScreen.routePath,
+        name: ConnectAgentScreen.routeName,
+        builder: (context, state) => const ConnectAgentScreen(),
       ),
       GoRoute(
         // T-AP-D3 (PRD §7) — wires the AgentConfigSyncScreen route so
