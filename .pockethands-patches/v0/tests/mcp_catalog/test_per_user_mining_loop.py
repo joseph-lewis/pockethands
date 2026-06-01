@@ -11,14 +11,17 @@ The trigger's own container-name injectivity + argv-injection guard are proven
 by ``test_per_user_mining.py``; this file proves the LOOP above it preserves
 that isolation: ``_mining_tick`` only ever hands the existing trigger ONE
 validated ``user_safe_id`` at a time, once per enumerated user, and never
-synthesises a batch/cross id. The remaining loop behaviours (full gate truth
-table, no-raise on docker-down, cancellation) are covered under T-4/AC-7.
+synthesises a batch/cross id. It also covers the rest of the loop's behaviour
+the PRD §4 names: enumeration, the full ``should_mine_on_idle`` truth table via
+the real tick, no-raise on docker-down / a raising trigger, and ``_mining_loop``
+cancellation (clean ``CancelledError`` unwind + loop-level no-raise).
 
 Pure-stdlib at the loop seam (the trigger + age probe are mocked), so the
 isolation assertions run without docker / a live palace.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -306,3 +309,87 @@ def test_docker_unavailable_outcome_recorded_not_raised(tmp_path, monkeypatch):
 
     assert len(results) == 2
     assert all(r.outcome is MineOutcome.DOCKER_UNAVAILABLE for r in results)
+
+
+# ─── T-4: _mining_loop cancellation (clean shutdown contract) ─────────────────
+#
+# Driven via ``asyncio.run`` (NOT a ``@pytest.mark.asyncio`` coroutine) so the
+# suite needs no ``pytest-asyncio`` dependency and the Mac real-module harness —
+# which runs each ``test_*`` as a plain call — exercises it identically. Mirrors
+# the reconciler's ``test_start_then_stop_spawns_and_cancels_loop`` pattern.
+
+
+def test_mining_loop_cancels_cleanly_on_cancellation(tmp_path, monkeypatch):
+    """``_mining_loop`` ticks on its interval and unwinds cleanly when cancelled:
+    ``CancelledError`` PROPAGATES out (so the lifespan's ``task.cancel()`` +
+    ``await task`` shutdown completes) and the task ends ``cancelled()``. This is
+    the shutdown half of the reconciler-mirrored lifespan contract."""
+    settings_dir = tmp_path / 'users'
+    settings_dir.mkdir()
+
+    ticks = 0
+
+    def _counting_tick(settings_dir=None):
+        nonlocal ticks
+        ticks += 1
+        return []
+
+    monkeypatch.setattr(loop, '_mining_tick', _counting_tick)
+
+    async def _drive():
+        task = asyncio.create_task(
+            loop._mining_loop(interval_seconds=0.001, settings_dir=settings_dir),
+        )
+        # Let the loop tick a few times at the tiny interval.
+        await asyncio.sleep(0.05)
+        assert not task.done()
+        task.cancel()
+        raised_cancelled = False
+        try:
+            await task
+        except asyncio.CancelledError:
+            raised_cancelled = True
+        # The loop re-raises CancelledError (does not swallow it) → clean unwind.
+        assert raised_cancelled, '_mining_loop must re-raise CancelledError'
+        assert task.cancelled()
+
+    asyncio.run(_drive())
+    # The loop genuinely ran the tick before being cancelled (not a no-op task).
+    assert ticks >= 1
+
+
+def test_mining_loop_survives_a_raising_tick_and_still_cancels(tmp_path, monkeypatch):
+    """Loop-level no-raise (distinct from the per-tick no-raise above): a tick
+    that raises BEFORE per-user isolation begins (e.g. a settings-dir enumeration
+    fault) must NOT kill the loop — ``_mining_loop`` logs it and keeps ticking —
+    and the task is still cleanly cancellable afterwards."""
+    settings_dir = tmp_path / 'users'
+    settings_dir.mkdir()
+
+    calls = 0
+
+    def _raising_tick(settings_dir=None):
+        nonlocal calls
+        calls += 1
+        raise RuntimeError('enumeration exploded')
+
+    monkeypatch.setattr(loop, '_mining_tick', _raising_tick)
+
+    async def _drive():
+        task = asyncio.create_task(
+            loop._mining_loop(interval_seconds=0.001, settings_dir=settings_dir),
+        )
+        await asyncio.sleep(0.05)
+        # Despite EVERY tick raising, the loop is still alive (swallowed + survived).
+        assert not task.done()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        assert task.cancelled()
+
+    asyncio.run(_drive())
+    # The loop kept calling the tick across iterations rather than dying on the
+    # first raise.
+    assert calls >= 1
