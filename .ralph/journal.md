@@ -301,3 +301,13 @@
 - Files changed: tools/gocode-notify/README.md
 - Commit: (see below)
 - Notes: Added the two previously-deferred sections (pairing walkthrough + troubleshooting table) plus a Contents nav; both install paths and the Ralph/Homer snippet already existed. Claims verified against src (creds.ts server precedence + chmod 600, send.ts notify.log rotation, outbox.ts drop-oldest, status.ts report fields, cli.ts command set). docs/GOCODE_NOTIFY_MANUAL_STEPS.md link target exists.
+
+### iter-031 @ 2026-06-01 19:58
+- Task picked: `/docs` summary `docs/GOCODE_NOTIFY_FEATURE.md` per the project-docs rule.
+- Result: success
+- Tests: pass (loop test gate no-op exit 0; docs-only change, no package tests run)
+- Lint: pass (loop lint gate no-op exit 0; docs-only)
+- Sentinel: pass (runId l4ftk9bnez6vwlnwmsn6yygc, verdict pass, 0 findings, risk=low)
+- Files changed: docs/GOCODE_NOTIFY_FEATURE.md
+- Commit: (see below)
+- Notes: Final Milestone-G doc. Feature-summary modeled on docs/GOCODE_REBRAND_SUMMARY.md; every claim cross-checked against completed tracker boxes, tools/gocode-notify/src/ inventory, server overlay push/ files, and Flutter connect_agent/ screens. Only the duplicate-index FOLLOW-UP box remains unchecked.
