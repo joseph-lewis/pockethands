@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] **B-AC1:** In Ralph mode, the chat page outlines (incl. the composer text-field outline at `chat_screen.dart:1945`), the mode toggle, and accent text render orange (`kRalphOrange`). Agent mode visually unchanged.
+- [x] **B-AC1:** In Ralph mode, the chat page outlines (incl. the composer text-field outline at `chat_screen.dart:1945`), the mode toggle, and accent text render orange (`kRalphOrange`). Agent mode visually unchanged.
 - [ ] **B-AC2:** A single Ralph brand colour token (`kRalphOrange`) is the sole source of truth; no ad-hoc orange shades added to the chat page.
 - [ ] **B-AC3:** The orange theme is scoped to the chat subtree of a Ralph-mode conversation only — no other screen changes colour.
 - [ ] **B-AC4:** Empty chat shows the Ralph placeholder (distinct icon + title + body) in Ralph mode, and the original agent placeholder otherwise.

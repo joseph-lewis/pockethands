@@ -66,6 +66,7 @@ import 'at_autocomplete_controller.dart';
 import 'composer_draft_store.dart';
 import 'composer_mode.dart';
 import 'composer_mode_toggle.dart';
+import 'ralph_theme.dart';
 import 'event.dart';
 import 'events_service.dart';
 import 'file_upload_service.dart';
@@ -489,7 +490,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget build(BuildContext context) {
     final conversationId = widget.conversationId;
     final s = ref.watch(chatEventsControllerProvider(conversationId));
-    return Scaffold(
+    // PRD §12 (Deliverable B): in Ralph mode, re-theme the whole chat page to
+    // Ralph's orange brand. Watching the mode provider means toggling
+    // Agent⇄Ralph re-themes instantly (B-G4). The orange is scoped to this
+    // chat subtree only (B-AC3) — wrapping the returned Scaffold in a `Theme`
+    // override recolours every widget that reads `colorScheme` (the composer
+    // OutlineInputBorder, the mode toggle, accent text) without per-widget edits.
+    final isRalph =
+        ref.watch(composerModeControllerProvider(conversationId)) ==
+            ComposerMode.ralph;
+    final scaffold = Scaffold(
       appBar: AppBar(
         title: Text(
           'Chat $conversationId',
@@ -555,6 +565,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ),
       ),
     );
+    return isRalph
+        ? Theme(data: ralphChatTheme(Theme.of(context)), child: scaffold)
+        : scaffold;
   }
 
   Widget _body(BuildContext context, ChatEventsState s) {
