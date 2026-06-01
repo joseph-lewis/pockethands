@@ -146,3 +146,13 @@
 - Files changed: .ralph/tracker.md (T-5 box flip), .ralph/journal.md. (.ralph/iterations/ is gitignored — t5_harness.py is scratch, not committed.)
 - Commit: (this commit)
 - Notes: T-5 maps to AC-7 (already [x]); it is the granular regression-guard milestone over already-shipped code. ZERO production code touched this iter — per_user_mining.py, per_user_mining_loop.py, app.py, mempalace.yml, isolation guards all unchanged. The regression guard holds: the trigger's per-user isolation + no-raise + argv-injection guarantees are all still proven green. Next unchecked: T-6 (add OH_MEMPALACE_AUTOMINE_* env keys to apply_knowledge_health_env.sh — note iter-008 already appended these under AC-8; T-6 will be a verify-and-check milestone). Did not stash driver state (committed only tracker + journal).
+
+### iter-014 @ 2026-06-01 14:34
+- Task picked: T-6 — Add OH_MEMPALACE_AUTOMINE_* env keys to apply_knowledge_health_env.sh (first unchecked box; runnable, not blocked)
+- Result: success
+- Tests: pass (config test cmd is a no-op echo+true → exit 0; ALSO ran the real shell unit test tests/scripts/test_apply_knowledge_health_env.sh → PASS exit 0 both before and after my edit)
+- Lint: pass (config lint cmd is a no-op echo+true → exit 0)
+- Sentinel: pass (runId ptfemlnrwi2x23y13ewf0zjx — verdict=pass, completed, 0 findings, NO Critical; 12/12 analyzers hit transient 429 quota → Sentinel passed through non-blocking. Re-run would hit same ~5min reset; not retried for a trivial test-only diff.)
+- Files changed: .pockethands-patches/v0/tests/scripts/test_apply_knowledge_health_env.sh, .ralph/tracker.md, .ralph/journal.md
+- Commit: (this commit)
+- Notes: T-6's actual edit (ensure_key OH_MEMPALACE_AUTOMINE_ENABLED "1" / OH_MEMPALACE_MINE_INTERVAL_SECONDS "3600" + header docs incl. the two optional commented overrides MINE_COMMAND/STALE_AFTER_HOURS) already landed in iter-008 (26fe85a, which checked AC-8). Verified all 4 §5.1 keys present in apply_knowledge_health_env.sh and matching the spec defaults. The box was never flipped and the unit test (from T-KH-D1) only asserted the 4 health keys, so the automine keys had zero coverage. This iter adds 2 whole-line assertions (ENABLED=1, INTERVAL_SECONDS=3600) + folds both keys into the no-duplicate idempotency loop — making T-6's deliverable verifiable. Test-only, no production/shell-logic change. Did not stash driver state (clean tree at start).

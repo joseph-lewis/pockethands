@@ -52,6 +52,10 @@ grep -qx "OH_MEMPALACE_PALACE_PATH="    "$FIXTURE" || fail "OH_MEMPALACE_PALACE_
 grep -qx "OH_OBSIDIAN_MODE=local_only"  "$FIXTURE" || fail "OH_OBSIDIAN_MODE missing/wrong (want local_only)"
 grep -qx "OH_OBSIDIAN_VAULT_PATH="      "$FIXTURE" || fail "OH_OBSIDIAN_VAULT_PATH missing/wrong (want empty)"
 
+# Per-user MemPalace auto-mine lifecycle keys (PRD §5.1, tracker T-6/AC-8).
+grep -qx "OH_MEMPALACE_AUTOMINE_ENABLED=1"        "$FIXTURE" || fail "OH_MEMPALACE_AUTOMINE_ENABLED missing/wrong (want 1)"
+grep -qx "OH_MEMPALACE_MINE_INTERVAL_SECONDS=3600" "$FIXTURE" || fail "OH_MEMPALACE_MINE_INTERVAL_SECONDS missing/wrong (want 3600)"
+
 # Pre-existing keys preserved.
 grep -qx "OPENHANDS_AUTH_STRATEGY=github_oauth" "$FIXTURE" || fail "pre-existing key was lost"
 grep -qx "OPENHANDS_JWT_SECRET=do-not-leak-this-secret" "$FIXTURE" || fail "pre-existing secret was lost"
@@ -64,9 +68,10 @@ if ! printf '%s\n' "$out2" | grep -qi "no-op"; then
 fi
 
 # No duplicate keys after the second run.
-for key in OH_MEMPALACE_DB_PATH OH_MEMPALACE_PALACE_PATH OH_OBSIDIAN_MODE OH_OBSIDIAN_VAULT_PATH; do
+for key in OH_MEMPALACE_DB_PATH OH_MEMPALACE_PALACE_PATH OH_OBSIDIAN_MODE OH_OBSIDIAN_VAULT_PATH \
+           OH_MEMPALACE_AUTOMINE_ENABLED OH_MEMPALACE_MINE_INTERVAL_SECONDS; do
   n="$(grep -cE "^${key}=" "$FIXTURE" || true)"
   [ "$n" -eq 1 ] || fail "key $key appears $n time(s) after run 2 (expected exactly 1)"
 done
 
-echo "PASS: T-KH-D1 — apply_knowledge_health_env.sh adds 4 keys w/ correct defaults, idempotent no-op on rerun, no content leak"
+echo "PASS: T-KH-D1 — apply_knowledge_health_env.sh adds 4 health + 2 automine keys w/ correct defaults, idempotent no-op on rerun, no content leak"
