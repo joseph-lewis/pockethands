@@ -45,6 +45,31 @@ NO-RAISE (mirrors the reconciler + the trigger): a single user's failure is
 caught and never aborts the tick or leaks into another user; the loop swallows
 all non-cancellation exceptions so a wedged probe can never kill the background
 task. Only ``asyncio.CancelledError`` propagates, for a clean shutdown.
+
+SESSION-END HOOK (AC-5) — ``[DEFERRED — upstream hook not in overlay]``. AC-5
+asks, best-effort, to also fire ``per_user_mining.mine_on_session_end`` on a
+conversation-lifecycle *terminal/idle* transition. Investigation (this PRD)
+found NO clean session-terminal transition reachable from the overlay:
+  * The only overlay-reachable per-event signal is
+    ``event_callback.sql_event_callback_service._maybe_fire_push_hook``, which
+    canonicalises agent execution-status to ``finished`` / ``error`` /
+    ``awaiting_input``. Those are PER-AGENT-TURN states that fire MANY times per
+    conversation (``push.hooks.on_agent_state_change`` documents "fires many
+    times per conversation"), WHILE the session is still active — not a session
+    end. Wiring a docker-exec mine there would mine on every turn (heavy churn)
+    and defeat the idle-gate's whole anti-churn / anti-concurrent-writer purpose.
+  * A true session-terminal signal (sandbox STOPPED/PAUSED) lives in
+    ``app_server.sandbox.docker_sandbox_service`` — vendored upstream (no
+    PocketHands overlay banner) and driven by user-initiated pause/resume RPCs or
+    the hibernation reaper, not an automatic per-conversation teardown carrying a
+    validated ``user_safe_id``. Hooking it cleanly would mean editing upstream
+    files OUTSIDE the overlay.
+So per AC-5 the session-end hook is DEFERRED and the periodic idle loop
+(``_mining_loop``, AC-1) is sufficient for Joseph's "mine in the off-time" ask.
+When the upstream conversation service exposes a real terminal hook at WSL build
+time, wire ``mine_on_session_end(user_safe_id)`` there (fire-and-forget so the
+≤900s mine never blocks teardown) — that is the documented deploy follow-up in
+``per_user_mining`` (module docstring "DEPLOY FOLLOW-UP").
 """
 from __future__ import annotations
 
