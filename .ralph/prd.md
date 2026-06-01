@@ -1,676 +1,644 @@
-# GOCODE_NOTIFY — Free Phone Notifications for Any Coding Agent (MCP + Hooks + CLI)
-
-> Build a **free, viral, install-in-one-line** notification gateway that pings a
-> user's phone (via the existing GoCode app + FCM infrastructure) when their
-> coding agent — **Cursor, Claude Code, OpenCode, or any Ralph/Homer-style
-> loop** — finishes a session, goes idle waiting for input, errors out, or hits
-> a loop completion/halt. The product is a **bundle of three independent
-> triggers** (a client-runtime *hook*, an on-demand *MCP tool*, and an optional
-> *Ralph/Homer shell hook*) that all funnel into the **same** push-send backend.
->
-> Strategic purpose: a genuinely-useful free utility that markets the paid
-> GoCode app. Nothing else on the market today sends a phone push when your
-> Claude Code / Cursor session is done or your overnight Ralph loop halts with
-> questions. This is the funnel.
-
+---
+tags: [project-doc, openhandapp, sandbox, performance, isolation, prd, ui, ralph-mode, theming]
+date: 2026-06-01
+status: planned
 ---
 
-## 0. Context the implementing agent MUST read first
+# PocketHands/GoCode — Warm-Sandbox Fast Chat Start + Ralph-Mode Chat Theming (PRD)
 
-This PRD is written to be executed by a **fresh-context Ralph iteration** that
-has never seen the conversation that produced it. Everything you need is here.
+> **Scope note (added 2026-06-01, human-directed):** this PRD now covers TWO
+> related deliverables that ship together: **(A)** the warm-sandbox fast
+> chat-start work (§1–§11 below, unchanged) and **(B)** a Ralph-mode chat-UI
+> theming pass (§12) that makes it obvious at a glance when a chat is in
+> Ralph mode by recolouring the chat page to Ralph's orange brand and giving
+> the empty chat a Ralph-specific placeholder. **§12 is independent of the
+> server work** — it is a pure Flutter client change and can land/ship on its
+> own even if the warm-sandbox milestones are deferred. Read §12 + its ground
+> truth (§12.2) before touching any chat-screen widget.
 
-### 0.1 Why an MCP is NOT the primary mechanism (read this or you'll build the wrong thing)
+## 1. Summary
 
-An **MCP tool** is invoked *by the agent's own decision* mid-conversation. For
-"notify me when the session is done," that is unreliable — the agent has to
-*remember* to call the tool as its final act, and it frequently stops before
-doing so. The **deterministic** signal is a **client-runtime hook**:
+When a user taps "Start chat", the app currently waits 20–60s before the chat
+is usable, because each chat **cold-boots a fresh per-user Docker sandbox on
+demand**: create the `agent-server` container → clone the repo → checkout the
+branch → inject the user's git token + LLM creds → start the agent. That cold
+boot is what guarantees per-user isolation (AGENTS.md rule #3), but it is far
+too slow for the product's bar.
 
-- **Cursor** exposes a `stop` hook event (fires when the agent finishes
-  responding) and `subagentStop`. See `~/.cursor/hooks.json`, schema version 1.
-- **Claude Code** exposes `Stop`, `SubagentStop`, `Notification` (fires on
-  `permission_prompt` / `idle_prompt` — i.e. "the agent needs you"),
-  `SessionEnd`, and `StopFailure`. See `~/.claude/settings.json` `hooks` block.
+**North-star target: a brand-new chat is fully ready to accept and send a
+first message in ≤ 15 seconds, p50, with a stretch goal of ≤ 8s for the common
+"resume my recent repo" case — WITHOUT weakening per-user isolation.**
 
-Therefore the three triggers have **distinct, non-overlapping** roles:
+This PRD delivers that via four server-side levers, each of which preserves
+isolation because the user's identity/creds/repo are only ever bound to a
+sandbox **at start time**, never pre-baked:
 
-| Trigger | Mechanism | Fires when | Role |
+1. **Warm sandbox pool** — keep a small number of *generic, unassigned*
+   agent-server containers already booted and idle. At chat-start we *claim*
+   one and inject the user's creds/repo/JWT-scoped identity (the same env-var
+   injection that happens today), so the per-second-expensive container boot is
+   already paid for. An unclaimed pool container has **no** user identity
+   stamped on it.
+2. **Resume-over-create** — when the user already has a paused sandbox for the
+   same repo, `unpause` it instead of creating a new container. Resume is
+   seconds; create is tens of seconds.
+3. **Image pre-pull + warm cache** — ensure the `agent-server` image is always
+   present locally and the repo's git objects are cached, so boot never blocks
+   on a registry pull or a cold clone.
+4. **Optimistic chat UI + background warm-up** — the chat screen opens
+   immediately, the user can type, and the first message is held and flushed
+   the instant the sandbox reports ready (building on the client retry/"warming
+   up" work already shipped 2026-06-01).
+
+All four are **server-side (WSL) + a thin Flutter client change**. They must be
+shipped behind flags/config so the pool can be tuned (or disabled) without a
+redeploy, and they must NEVER let two users share a sandbox that carries
+another user's identity, secrets, MCP set, or repo working tree.
+
+## 2. Why now / the problem
+
+- **Empirical**: the 2026-05-31 phone test showed a fresh chat taking long
+  enough that the stream-start either timed out ("Server closed the stream
+  before the sandbox was ready") or the user bailed. Even on success the
+  20–60s wait is unacceptable for "send a quick message".
+- **Product bar**: users will not wait > ~15s for a quick message. This is the
+  single biggest UX cliff in the new-chat flow.
+- **It is mostly fixed cost we pay every single time**: container create +
+  agent-server cold start dominates. We pay it per chat even when the user is
+  returning to a repo they used five minutes ago.
+
+## 3. Current architecture (ground truth — read before changing)
+
+> These are the real code paths as of the v30 image
+> (`pockethands-openhands:e3d9abf-patches-v30`). All server files live on WSL;
+> the Mac repo only holds Flutter + the `.pockethands-patches/v0/` overlay.
+
+### 3.1 The cold-boot path
+
+`openhands/app_server/app_conversation/live_status_app_conversation_service.py`
+→ `LiveStatusAppConversationService._start_app_conversation()` is an async
+generator that **streams** `AppConversationStartTask` updates to the client:
+
+1. `_wait_for_sandbox_start(task)` — picks/creates a sandbox (see grouping
+   strategy below), then `sandbox_service.wait_for_sandbox_running(...)` polls
+   until the agent-server health endpoint is up
+   (`sandbox_startup_timeout=120`, `poll=2s`).
+2. `run_setup_scripts(...)` — clones the repo + checks out the branch inside
+   the sandbox.
+3. Builds the start-conversation request, POSTs it to the sandbox's
+   `agent_server_url`/`api/conversations`.
+4. Marks the task `READY` with the `app_conversation_id`, then flushes any
+   queued pending messages.
+
+### 3.2 Sandbox lifecycle
+
+`openhands/app_server/sandbox/docker_sandbox_service.py` →
+`DockerSandboxService`:
+
+- `start_sandbox(sandbox_spec_id, sandbox_id)` — calls
+  `pause_old_sandboxes(max_num_sandboxes - 1)` then
+  `docker_client.containers.run(image=sandbox_spec.id, environment=env_vars,
+  ...)`. **The per-user identity, session key, and creds are passed in
+  `env_vars` at `run()` time** — notably `OH_CREATED_BY_USER_ID_0`
+  (`CREATED_BY_USER_ID_VARIABLE`), `OH_SESSION_API_KEY` and the LLM/git creds.
+- `resume_sandbox(sandbox_id)` — `container.unpause()`.
+- `pause_sandbox(sandbox_id)` — `container.pause()`.
+- `STARTUP_GRACE_SECONDS = 15`.
+
+### 3.3 The isolation pivot (DO NOT BREAK)
+
+`OH_CREATED_BY_USER_ID_0` is stamped on the container at creation and read back
+by `_container_to_sandbox_info()` to set `created_by_user_id`, which
+`valid_sandbox`/the github-oauth bearer-bypass uses to scope webhook callbacks
+and ownership. **A pool container must therefore be created with NO
+`OH_CREATED_BY_USER_ID_0` (and no user creds), and that identity must be set
+  only when the container is claimed by a specific user.** Because that env var
+  can't be mutated on an already-running container, the claim step must inject
+  identity by a mechanism the agent-server reads *at conversation-start* rather
+  than at container-boot (see §5.1 for the exact approach + the fallback).
+
+## 4. Goals / non-goals
+
+### Goals
+
+- **G1**: p50 time-from-tap-to-"can send first message" ≤ 15s; stretch ≤ 8s
+  for the resume-existing-repo case. Measured end-to-end on the phone against
+  the live server.
+- **G2**: Zero isolation regression. A pool/claimed sandbox must never expose
+  user A's repo, secrets, MCP set, conversation history, or identity to user B.
+  This is a hard gate — every milestone has an isolation test that must be
+  green before it ships.
+- **G3**: Tunable + safe-by-default. Pool size, TTLs, and the whole feature are
+  controlled by env/config and default to a conservative value (small pool)
+  that can be set to 0 (feature off → today's behaviour) without a redeploy.
+- **G4**: Observable. Every claim/create/resume/evict logs a structured line
+  with timing so we can prove G1 and debug regressions via host-diagnostics.
+
+### Non-goals
+
+- Not changing the LLM itself or model latency (that's the model's first-token
+  time, separate from sandbox readiness).
+- Not building a multi-host / k8s scheduler. Single WSL host, Docker, as today.
+- Not pre-cloning *every* repo for *every* user (unbounded). Repo warm-cache is
+  a shared bare-git object cache, not per-user working trees (§5.3).
+- Not removing the cold-boot path — it remains the correctness fallback when
+  the pool is empty.
+
+## 5. Design
+
+### 5.1 Lever 1 — Warm sandbox pool (the big win)
+
+**Idea**: maintain `WARM_POOL_SIZE` (default e.g. 2) generic agent-server
+containers in a `RUNNING`, **unclaimed** state. They are created with the
+default sandbox spec and **no** user identity/creds. On chat-start, instead of
+`containers.run(...)`, we **claim** a pool container and inject the user's
+identity for THIS conversation.
+
+**New module (overlay)**: `openhands/app_server/sandbox/warm_pool.py`
+(`WarmSandboxPool`) — owns the pool lifecycle:
+
+- `ensure_min()` — background task (asyncio loop, started from the app
+  lifespan) that tops the pool back up to `WARM_POOL_SIZE` whenever it drops
+  below, by creating generic containers via the existing `start_sandbox` path
+  **with a `pool=true` label and NO `OH_CREATED_BY_USER_ID_0`**.
+- `claim(user_context) -> SandboxInfo | None` — atomically pops an unclaimed
+  pool container (Docker label check + an in-process asyncio lock to avoid
+  double-claim), stamps it as owned by `user_context.user_id` via the
+  **claim mechanism** below, removes the `pool` label, and returns it. Returns
+  `None` if the pool is empty (caller falls back to cold create).
+- `evict_stale()` — pool containers older than `WARM_POOL_TTL` (default e.g.
+  10 min) that were never claimed are paused/removed so we don't leak idle
+  containers or run a stale image after a deploy.
+
+**The claim/identity mechanism (the isolation-critical part)**: a pool
+container boots with no user. Two options, in order of preference:
+
+- **Preferred — claim via the conversation-start request, not the container
+  env.** The per-user identity that matters for a conversation
+  (`created_by_user_id`, the user's git token, LLM creds, per-user MCP config)
+  is already passed by `LiveStatusAppConversationService` into the
+  conversation-start request and the setup-scripts step at *conversation*
+  time — NOT only via container env. Verify (Ralph: confirm in the running
+  container) that `OH_CREATED_BY_USER_ID_0` is the ONLY thing read solely from
+  container env. If ownership tracking can be satisfied by a per-conversation
+  field instead (e.g. recording ownership in the app DB keyed by
+  conversation_id + user_id, and having `valid_sandbox` consult that for
+  claimed-from-pool sandboxes), then a pool container never needs the env var
+  rewritten and isolation holds trivially.
+- **Fallback — recreate-with-identity is NOT a warm path**, so if (and only if)
+  `OH_CREATED_BY_USER_ID_0` cannot be satisfied any other way, the pool only
+  helps the *image-pull + base-image-warm* cost, and Lever 1 degrades to Lever
+  3. In that case prefer investing in Lever 2 (resume) which has no such
+  constraint. **Document the finding either way** — this verification is the
+  first task and gates the rest of Lever 1.
+
+**Isolation invariants for the pool (test every one):**
+
+- A pool (unclaimed) container has `created_by_user_id == None` and carries no
+  user git token, no LLM key, no per-user MCP config, no prior conversation.
+- After `claim(user_A)`, the sandbox is owned by user A and a request carrying
+  user B's JWT can neither read it, send to it, nor claim it.
+- Two concurrent `claim()` calls never return the same container.
+- A claimed container is never returned to the pool for reuse by another user
+  (claim is one-way; on conversation end it follows the normal pause/remove
+  path, it does NOT re-enter the unclaimed pool).
+
+### 5.2 Lever 2 — Resume-over-create (cheapest win, no isolation risk)
+
+**Idea**: when the same user starts a chat on a repo they recently used, the
+sandbox for it may exist in a `PAUSED` state. `resume_sandbox()` (unpause) is
+seconds; `start_sandbox()` (create) is tens of seconds. The grouping strategy
+already has the plumbing (`_get_sandbox_grouping_strategy`,
+`_find_existing_sandbox_for_strategy`), and `_wait_for_sandbox_start` already
+has a "Resume if paused" branch.
+
+**Tasks**:
+
+- Make the start path **prefer an existing owned, paused sandbox for the same
+  repo** before either claiming from the pool or cold-creating. This is
+  inherently isolation-safe because the sandbox is already owned by THIS user
+  (its `created_by_user_id` matches the JWT sub).
+- Skip the repo clone/setup-scripts step when resuming a sandbox that already
+  has the repo checked out at the requested branch (just `git fetch`/fast
+  re-checkout if the branch differs). This is where most of the resume-time
+  savings come from.
+- Tune `pause_old_sandboxes` / eviction so a user's recent sandbox survives
+  long enough to be resumable (TTL, e.g. keep paused for `RESUME_TTL`, default
+  ~30 min) but doesn't leak forever. Respect `max_num_sandboxes`.
+
+### 5.3 Lever 3 — Image pre-pull + repo warm cache
+
+**Idea**: never let a boot block on a registry pull or a cold clone.
+
+**Tasks**:
+
+- **Image pre-pull**: on app startup (and after a catalog/image change),
+  ensure the `agent-server` image (`ghcr.io/openhands/agent-server:1.22.1-…`
+  / the configured sandbox spec image) is present locally; pull it if missing.
+  A pool container can't boot fast if Docker has to pull first.
+- **Repo object cache (shared, NOT per-user working trees)**: maintain a
+  host-side bare-git mirror/object cache for repos that have been cloned
+  before, so a clone into a fresh sandbox is a local `--reference` clone (fast)
+  rather than a full network fetch. The cache stores git OBJECTS only (public
+  refs); it must NOT store any user's working-tree changes, credentials, or
+  private state. Per-user auth still happens at clone time via the user's
+  token; the cache only accelerates fetching already-seen public objects.
+  **If a repo is private to one user, do not seed a shared cache from it
+  unless objects are provably non-sensitive** — when in doubt, skip the cache
+  for that repo (correctness + isolation over speed).
+
+### 5.4 Lever 4 — Optimistic chat UI + background warm-up (client, small)
+
+Mostly shipped 2026-06-01 (NewChatController retry + "warming up" banner). Add:
+
+- **Open the chat screen immediately on tap** (optimistic), showing the warm-up
+  status inline in the chat (as a system/status row or the composer's
+  disabled-with-spinner state) instead of a separate full-screen progress view,
+  so it *feels* instant and the user can read/scroll while it warms.
+- **Let the user type and queue the first message while warming**; flush it the
+  instant the sandbox reports ready (the server already supports pending
+  messages; the client should optimistically render the user's bubble and
+  reconcile on ready).
+- Keep the existing transparent retry for transient stream-close/5xx.
+- This lever does not by itself hit G1 — it makes the remaining (shortened)
+  wait feel non-blocking. Levers 1–3 do the actual time reduction.
+
+## 6. Configuration (all env, all safe defaults)
+
+Add to the app server config (overlay), each overridable via env in the
+systemd unit / `.env` on WSL:
+
+| Setting | Env | Default | Notes |
 |---|---|---|---|
-| **(A) Runtime hook** | Cursor `stop`/Claude `Stop`+`Notification`+`SubagentStop` | Agent finishes a turn / goes idle / errors | The automatic "done / needs-you / errored" pings — **the killer feature** |
-| **(B) MCP tool** | `gocode_notify` tool the agent calls | The user *explicitly* asks "ping me when X is done" mid-task | On-demand, agent-driven pings only |
-| **(C) Loop shell hook** | one line in the loop's completion/halt path | A Ralph/Homer loop reaches `completed` / `halted` / `awaiting_human` | Overnight-loop lifecycle pings |
+| Warm pool size | `WARM_POOL_SIZE` | `2` | `0` disables Lever 1 entirely (→ today's behaviour) |
+| Warm pool TTL | `WARM_POOL_TTL_SEC` | `600` | evict unclaimed pool containers older than this |
+| Resume TTL | `SANDBOX_RESUME_TTL_SEC` | `1800` | keep a user's paused sandbox resumable this long |
+| Pre-pull on boot | `SANDBOX_PREPULL_IMAGE` | `1` | ensure agent-server image present at startup |
+| Repo object cache | `REPO_OBJECT_CACHE_ENABLED` | `0` | start OFF; enable after isolation review |
 
-**The rule/skill we ship MUST tell the agent: the automatic done/idle pings are
-handled by hooks — do NOT also call `gocode_notify` for those, or the user gets
-double-pinged. Only call `gocode_notify` when the user explicitly asks.**
+Defaults must make the feature **safe to ship**: a tiny pool, conservative
+TTLs, repo cache OFF until reviewed. The operator can raise `WARM_POOL_SIZE`
+once stable.
 
-### 0.2 "Are everyone's Ralph loops the same?" — No. Hook the RUNTIME, not the loop.
+## 7. Milestones (Ralph task order)
 
-"Ralph Wiggum loop" is a *pattern* (fresh-context loop re-running a prompt), not
-a standard. Variants in the wild: Geoffrey Huntley's literal
-`while :; do cat PROMPT.md | agent; done` bash one-liner; Claude-Code-`Stop`-hook
-self-continuation loops; this repo's own `ralph`/`homer` skills. **There is no
-universal loop-completion signal.** We do **not** try to instrument a stranger's
-arbitrary loop. Instead we instrument the **agent runtime** (Cursor/Claude Code),
-whose hooks fire on every turn regardless of what loop wraps them. For *our own*
-`ralph`/`homer` skills we additionally ship the optional shell-hook snippet (C),
-because we know their exact completion/halt point.
+Ship in this order; each milestone is independently deployable and gated by its
+own isolation test. **Do NOT proceed to M2/M3 until M0's verification is
+written down.**
 
-### 0.3 What already exists in this repo (do NOT rebuild it)
+- **M0 — Isolation-pivot verification (BLOCKER, do first).** In the running
+  agent-server container, confirm exactly what reads `OH_CREATED_BY_USER_ID_0`
+  and whether per-conversation ownership can replace the container-env stamp
+  (see §5.1). Write the finding into this PRD's appendix and into
+  `pockethands/docs/`. The result decides whether Lever 1 is a full win or
+  degrades to Lever 3.
+- **M1 — Lever 2 (resume-over-create).** Lowest risk, no isolation change.
+  Prefer resuming the user's own paused sandbox; skip redundant clone when repo
+  already present. Add timing logs. **Expected: biggest practical win for
+  returning users; should get the resume case under the stretch target.**
+- **M2 — Lever 3 (pre-pull + image warm).** Pre-pull on startup; structured log
+  proving the image is present before first chat. Repo object cache stays OFF
+  (flagged) pending isolation review.
+- **M3 — Lever 1 (warm pool).** Implement `WarmSandboxPool` per §5.1 using the
+  M0-approved claim mechanism. Background top-up loop in app lifespan. Full
+  isolation test matrix. Behind `WARM_POOL_SIZE` (default 2).
+- **M4 — Lever 4 (client optimistic UI).** Flutter: open chat immediately,
+  queue first message, flush on ready. Build on the existing retry/banner code.
+- **M5 — Measure + tune.** Add a host-diagnostics command
+  (`chat_start_timings`) that surfaces the last N start timings (claim vs
+  resume vs cold, and total tap-to-ready). Confirm p50 ≤ 15s on the phone.
 
-The FCM push stack is **already coded** (client + server overlay patches). Your
-job is to (a) finish two known wiring gaps, (b) add a **push-only API-key auth
-path** (the hooks have no JWT), and (c) build the **client-facing CLI + installer
-+ per-client configs + MCP + rule/skill**.
+## 8. Testing / verification
 
-| Existing asset | Path | Reuse for |
-|---|---|---|
-| Server push routes (`/api/v1/push/device-tokens`, `/test`) | `.pockethands-patches/v0/openhands/server/push/routes.py` | Extend with pairing + API-key send endpoints |
-| `PushDispatcher.send_for_event(user_id, …)` | `.pockethands-patches/v0/openhands/server/push/dispatcher.py` | Call from the new API-key send endpoint |
-| FCM HTTP v1 transport (OAuth2 service-account) | `.pockethands-patches/v0/openhands/server/push/fcm_client.py` | Unchanged — reuse as-is |
-| Device-token SQLite model | `.pockethands-patches/v0/openhands/server/push/models.py` | Add pairing-code + api-key tables alongside |
-| **Precedent: shell→FCM CLI** | `.pockethands-patches/v0/openhands/server/services/ralph_push.py` | This is the EXACT pattern for trigger (C); study it |
-| Flutter push client | `pockethands/lib/services/firebase_push_notification_service.dart` | Add the "Connect a coding agent" pairing UI |
+**Isolation (hard gate — must be green at M1, M3):**
 
-**Two known gaps to close (already documented):**
-1. `push_router` is included only in the **deprecated** `openhands/server/app.py`
-   shim, **not** in the real `openhands/app_server/app.py`. The new router(s)
-   MUST be mounted on `app_server/app.py`.
-2. Flutter `registerDeviceTokenWithServer()` is defined but **never called**
-   from the auth/sign-in flow. (Not strictly required for THIS feature since the
-   new pairing flow registers via API key, but note it.)
+- Two-user test: user A claims/resumes a sandbox; assert user B's JWT cannot
+  read, send to, resume, or claim it (expect 401/403). Reuse the multi-user
+  gate harness from `POCKETHANDS_REMAINING_WORK_PLAN.md` (T-D2) where possible.
+- Pool-container-has-no-identity test: a freshly created pool container has
+  `created_by_user_id == None` and no user creds in env; after claim by A it is
+  owned by A only.
+- Concurrent-claim test: N parallel `claim()` calls return N distinct
+  containers, never a duplicate.
 
-### 0.4 Hard repo rules (from AGENTS.md — non-negotiable)
+**Performance (G1):**
 
-- **Never edit backend Python files on the Mac.** All server changes are
-  **overlay patches** under `.pockethands-patches/v0/…`. Applied WSL-side per the
-  runbook rebuild flow. The Mac repo holds Flutter + patch overlays only.
-- **Never commit secrets.** No service-account JSON, `.env`, `*.key`, etc.
-- **Per-user isolation is non-negotiable.** A user's API key may only ever send
-  to that user's own devices. Enforce server-side from the key→user binding,
-  never trust a client-supplied user id.
-- **Commit before walking away** — every Ralph iter auto-commits.
+- Instrument tap→ready end-to-end. Record p50/p90 across: cold (pool empty),
+  pool-claim, and resume paths. Assert p50 ≤ 15s; report resume p50 vs ≤ 8s
+  stretch.
+- Run on the actual Pixel against the live server, not just unit timing.
 
----
+**Functional:**
 
-## 1. End-to-end architecture
+- Server unit tests for `WarmSandboxPool.claim/ensure_min/evict_stale` (mock
+  Docker client) and for the resume-skips-clone branch.
+- Flutter widget test: chat opens optimistically, first message queues, flushes
+  on ready, and the warming banner clears.
+- `WARM_POOL_SIZE=0` reproduces today's cold path exactly (regression guard).
 
-```
-┌──────────────────────── USER'S DEV MACHINE ────────────────────────┐
-│  Cursor / Claude Code / OpenCode / any Ralph-Homer loop            │
-│                                                                     │
-│  (A) Runtime hook  ──┐                                              │
-│      Cursor: ~/.cursor/hooks.json  "stop"                          │
-│      Claude: ~/.claude/settings.json  Stop/Notification/SubagentStop│
-│                      │                                              │
-│  (B) MCP tool       ─┼──►  gocode-notify  CLI  ──────────┐         │
-│      gocode_notify   │     (single static binary OR node) │         │
-│                      │     reads ~/.gocode/credentials     │         │
-│  (C) Loop shell hook─┘     (scoped push-only API key)      │         │
-└────────────────────────────────────────────────────────────┼───────┘
-                                                               │ HTTPS
-                          ┌────────────────────────────────────┘
-                          ▼
-   GoCode server (oh.jeltechsolutions.com)
-     POST /api/v1/notify/pair/start      (app → get pairing code)
-     POST /api/v1/notify/pair/claim      (CLI → exchange code for API key)
-     POST /api/v1/notify/send            (CLI → send push; API-key auth)
-        └─► PushDispatcher.send_for_event(user_id, …)  [EXISTING]
-              └─► FCM HTTP v1  ──►  📱 GoCode app push notification
-```
+**Verification commands (read-only host-diagnostics):** `docker_ps`,
+`oh_mcp_status`, `journalctl_tail`, plus the new `chat_start_timings` command
+added in M5. (Add the command to `openhands/server/host_diagnostics/dispatch.py`
+in the overlay — AGENTS.md notes new diagnostics are a code change there.)
 
-### 1.1 The pairing problem and its solution
+## 9. Rollout / deploy
 
-Runtime hooks run on a **headless dev machine with no JWT**. GitHub OAuth is not
-usable there. So we add a **device-pairing → scoped-API-key** flow (the same
-model Pushover / ntfy / Pushcut use):
+- All server changes go in the overlay under `.pockethands-patches/v0/...` and
+  are baked into a new image via the runbook rebuild flow
+  (`POCKETHANDS_DEPLOY_RUNBOOK.md` §2.5). **Never edit backend Python on the
+  Mac** (AGENTS.md rule #1) — Ralph does server work on WSL.
+- Ship with `WARM_POOL_SIZE=2`, `REPO_OBJECT_CACHE_ENABLED=0`. Watch
+  `journalctl_tail` + `docker_ps` for leaked containers after a day.
+- If anything regresses isolation or leaks containers, set `WARM_POOL_SIZE=0`
+  (instant rollback to cold path) and investigate.
 
-1. In the GoCode app, user taps **"Connect a coding agent"** → app calls
-   `POST /api/v1/notify/pair/start` (JWT-authed) → server returns a short-lived
-   **6-digit pairing code** (TTL 10 min) bound to that user id.
-2. App shows the code (+ a copyable `gocode-notify login --code 123456` line and
-   optionally a QR encoding the same).
-3. On the machine, `gocode-notify login` (interactive prompt) or
-   `gocode-notify login --code 123456` calls `POST /api/v1/notify/pair/claim`
-   → server validates the code, mints a **scoped push-only API key** bound to
-   the user id, returns it once.
-4. CLI writes the key to `~/.gocode/credentials` (chmod 600).
-5. Every send (`POST /api/v1/notify/send`, header `Authorization: Bearer
-   <api_key>`) is resolved server-side to the bound user id, then dispatched
-   only to **that user's** registered FCM device tokens. The client never
-   supplies a user id.
+## 10. Risks & mitigations
 
-**API-key scope:** push-send only. It can call `/notify/send` and nothing else.
-It cannot read chats, settings, secrets, or trigger any agent action. Revocable
-from the app (list connected agents → revoke).
+- **Isolation leak via pool reuse** → claim is one-way; no claimed container
+  ever re-enters the pool; M0 verification + isolation tests gate the merge.
+- **Container leak / disk pressure** → TTL eviction (`evict_stale`),
+  `pause_old_sandboxes` respected, `df_h`/`disk_usage` diagnostics watched.
+- **Stale image in pool after deploy** → `evict_stale` also evicts pool
+  containers whose image tag != current default spec; top-up recreates on the
+  new image.
+- **Pool exhaustion under load** → `claim()` returns `None` and the caller
+  falls back to cold create; correctness preserved, just slower for that chat.
+- **Repo cache exposing private objects** → cache OFF by default; only enabled
+  after explicit isolation review; never stores working trees or creds.
 
-### 1.2 Why a CLI (and not the agent calling HTTP directly)
+## 11. Out of scope / follow-ups
 
-A single `gocode-notify` CLI is the right primitive because:
-- **All three triggers shell out to the same command** → one code path, one
-  place for retry/timeout/offline handling.
-- Hooks are shell commands by definition (Cursor & Claude Code both exec a
-  command string).
-- The agent-driven MCP tool can be a *thin wrapper* that itself calls the CLI,
-  OR the MCP server can be the CLI running in `--mcp` mode (see §4). Either way
-  the user installs **one** artifact.
-- Distribution: a single static binary (Rust or Go) is ideal (no runtime dep).
-  **Decision for v1: ship as a Node CLI published to npm** (`@gocode/notify`)
-  because (a) the installer one-liner uses `npx` which devs already trust, (b)
-  no cross-compilation matrix, (c) most target users already have Node. A
-  static-binary build is a v2 optimization, out of scope here. Implement the CLI
-  in TypeScript with zero heavy deps (use Node's built-in `fetch`, `fs`,
-  `readline`).
+- Cross-host pool / horizontal scale (single WSL host for now).
+- Predictive pre-warming based on user activity patterns.
+- Per-repo dedicated warm sandboxes (only the generic pool + resume here).
 
 ---
 
-## 2. The two install paths (BOTH must work — this is a core requirement)
+## 12. Ralph-Mode Chat UI Theming (Deliverable B)
 
-The headline UX requirement: **dead-simple, one line.** Two equally-supported
-paths:
+### 12.1 Summary & intent
 
-### Path 1 — Human pastes a one-liner into their terminal
+When a conversation's composer mode is **Ralph** (the autonomous Ralph Wiggum
+loop), the chat page must make that obvious at a glance by switching the whole
+page from the default neutral/white outlines to **Ralph's orange brand
+colour** — outlines, text accents, button borders, the text-field outline,
+the mode toggle, etc. Agent mode is unchanged (default deep-purple-seeded
+theme).
 
-```bash
-npx @gocode/notify@latest setup
+The user's exact ask (verbatim intent):
+
+- Make it **more obvious in the chat that Ralph mode is activated**.
+- Change everything on the page from **white outline → orange outline**
+  (Ralph's theme colour). Just the **outline / text / font of the buttons and
+  text**, etc. — i.e. a *recolour*, not a layout/structure change.
+- Update the **blank-chat placeholder** so it reads as Ralph mode (distinct
+  from the empty agent-mode message).
+- **Once there is text/prompts in the chat**, the ONLY differentiation should
+  be the orange colour (text + outlines etc.). That is fine — no extra Ralph
+  chrome on populated chats beyond the colour + the existing Ralph strip.
+
+This is a **client-only** change. No server overlay, no new endpoints.
+
+### 12.2 Ground truth — the real code (read BEFORE changing)
+
+> Verified against the live Flutter tree on 2026-06-01. Paths absolute under
+> `pockethands/lib/`.
+
+- **Mode state (source of truth):**
+  `features/conversations/composer_mode.dart`
+  - `enum ComposerMode { agent, ralph }` (`:28`).
+  - `composerModeControllerProvider(conversationId)` family provider (`:194`)
+    — read this anywhere to detect Ralph mode:
+    `ref.watch(composerModeControllerProvider(id)) == ComposerMode.ralph`.
+  - Persisted device-local via `shared_preferences`; default `agent`.
+- **Chat screen + composer:** `features/conversations/chat_screen.dart`
+  (~3300 lines — the whole conversation screen + composer live here).
+  - `ChatScreen` Scaffold + AppBar at `:492-513`; AppBar `actions` host
+    `ComposerModeToggle` (`:510`) and `ModelBadge` (`:512`).
+  - `_ComposerState.build` composer container at `:1353` / `:1818`.
+  - **The only `OutlineInputBorder()` on the page** is the composer text
+    field at `:1945` — it has NO explicit borderSide, so it derives its
+    colour from `Theme.of(context).colorScheme.outline`. **This means a
+    theme override recolours it to orange with zero per-widget edits.**
+  - Send button `composer-send-button` at `:2014`.
+  - `RalphComposerStatusStrip` is already mounted ONLY in Ralph mode at
+    `:1830-1833` (def in
+    `features/conversations/ralph_composer_status_strip.dart:49`).
+  - `_RalphDraftingBubble` "Drafting a plan…" at `:1305`.
+  - **Empty-state widget `_ChatEmpty` at `:2444`, used at `:581`.** It is a
+    `const` widget with NO `conversationId` / NO mode awareness. Its strings:
+    icon `Icons.chat_bubble_outline` (`:2454`), title `'No messages yet'`
+    (`:2457`), body
+    `'Waiting for the agent. New events will appear here automatically.'`
+    (`:2462`). There is **no** Ralph variant today.
+- **Mode toggle widget:** `features/conversations/composer_mode_toggle.dart`
+  - `ComposerModeToggle` `SegmentedButton<ComposerMode>` (`:53`), key
+    `ValueKey('composer-mode-toggle')` (`:50`); labels Agent/Ralph,
+    icons `chat_bubble_outline` / `autorenew`.
+- **Global theme:** `app.dart:679-690` — `ThemeData(useMaterial3: true,
+  colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple))` for both
+  light and dark; app is dark-by-default.
+- **There is NO existing Ralph/orange brand colour constant.** Searched
+  `0xFF…`, `Colors.orange`, `amber`, `brand`, `ralphColor`. The only branded
+  hex is GitLab orange `Color(0xFFFC6D26)` (unrelated). Orange/amber appear
+  ad-hoc for status chips only (e.g. `ralph_progress_screen.dart:575`
+  `Colors.orange.shade800`). So a reusable Ralph colour token must be CREATED.
+
+### 12.3 Goals / non-goals (Deliverable B)
+
+**Goals**
+
+- **B-G1:** In Ralph mode, the chat page's outlines, the composer text-field
+  outline, the mode toggle, button borders, and accent text read **orange**
+  (Ralph brand). In Agent mode, the page is visually unchanged.
+- **B-G2:** The empty chat shows a **Ralph-specific placeholder** (icon +
+  title + body) when mode == ralph, and the existing agent placeholder
+  otherwise.
+- **B-G3:** On a **populated** chat (≥1 message/event), the ONLY Ralph-mode
+  differentiation is the orange colour + the already-existing Ralph strip /
+  drafting bubble — no new structural chrome.
+- **B-G4:** Switching the toggle Agent⇄Ralph live re-themes the page
+  immediately (no navigation/rebuild churn, no flicker).
+
+**Non-goals**
+
+- No change to send/synthesize behaviour, routing, or the Ralph loop itself.
+- No app-wide theme change — the orange is **scoped to the chat subtree** when
+  that conversation is in Ralph mode. Other screens stay deep-purple.
+- No layout/spacing/structure changes — colour + the one new placeholder only.
+
+### 12.4 Implementation approach (the clean hook)
+
+Because every relevant widget on the chat page already derives its colour from
+`Theme.of(context).colorScheme` (the text-field outline at `:1945`, the
+`SegmentedButton`, the empty-state via `scheme.onSurfaceVariant`), the right
+implementation is a **scoped `Theme` override around the chat subtree** — NOT
+hand-colouring each widget. This satisfies "white outline → orange outline"
+across the page in one place and auto-covers any future widget that reads the
+scheme.
+
+**B-T1 — Add a Ralph brand colour token.**
+Create a small brand-colour source of truth (new file
+`features/conversations/ralph_theme.dart`, or extend an existing core colours
+file if one is introduced). Define:
+
+```dart
+/// Ralph Wiggum loop brand colour (orange). Single source of truth — do not
+/// hand-pick orange shades elsewhere on the chat page.
+const Color kRalphOrange = Color(0xFFFB8C00); // Material orange 600-ish
 ```
 
-This runs the interactive installer (§5): pairing + auto-detect runtimes + write
-all configs. A `curl … | sh` thin shim that just runs the above is also provided
-for non-npm users (it bootstraps npx).
+Pick the exact shade to read well on the **dark** default theme (the app is
+dark-by-default). `0xFFFB8C00` / `Colors.orange.shade700/800` are good
+candidates; final value chosen during implementation against the live dark
+background. Document the chosen hex in the file.
 
-### Path 2 — Human pastes the one-liner into their AI agent and the AGENT installs it
+**B-T2 — Build a Ralph-seeded ColorScheme + ThemeData.**
+Provide a helper that takes the current `Theme.of(context)` and returns a copy
+whose `colorScheme` is orange-seeded so `outline`, `primary`, and the accent
+roles become orange, while preserving the current brightness (dark/light):
 
-Many users will paste an instruction to Cursor/Claude Code and let the *agent*
-do the install. So we ALSO ship a copy-pasteable **agent prompt** that the user
-gives to their coding agent:
-
-```
-Install GoCode phone notifications for this machine. Run:
-  npx @gocode/notify@latest setup --agent-driven --pair-code <CODE>
-Then confirm the hooks and MCP server were written, and run
-  npx @gocode/notify@latest test
-to send a test push to my phone. Report whether the test push arrived.
-```
-
-`--agent-driven` mode means the CLI: (a) does NOT spawn interactive prompts
-(reads `--pair-code` from the flag), (b) emits **structured, machine-readable
-progress** to stdout (one JSON line per step) so the agent can verify each step,
-(c) is fully idempotent (safe to re-run; merges configs, never clobbers).
-
-Both paths converge on the same installer logic. The only difference is
-interactive-prompts vs flags+JSON-output. The PRD's installer tasks MUST satisfy
-both.
-
----
-
-## 3. Server changes (overlay patches only — `.pockethands-patches/v0/…`)
-
-### 3.1 New data model (extend `push/models.py`)
-
-Add two tables to the existing push SQLite DB (`~/.openhands/push.db`):
-
-**`pairing_codes`**
-| column | type | notes |
-|---|---|---|
-| `code` | TEXT PK | 6-digit, server-generated, unique among unexpired |
-| `user_id` | TEXT (indexed) | OpenHands identity (`github:<id>`) from JWT at creation |
-| `created_at` | TIMESTAMP | |
-| `expires_at` | TIMESTAMP | created_at + 10 min |
-| `claimed_at` | TIMESTAMP NULL | set on successful claim; a code is single-use |
-
-**`agent_api_keys`**
-| column | type | notes |
-|---|---|---|
-| `id` | TEXT PK | uuid |
-| `key_hash` | TEXT (indexed, unique) | **store only a SHA-256 hash** of the key, never the plaintext |
-| `user_id` | TEXT (indexed) | binding — all sends resolve to this |
-| `label` | TEXT | e.g. "MacBook Pro — Cursor" (from CLI hostname+runtime) |
-| `created_at` | TIMESTAMP | |
-| `last_used_at` | TIMESTAMP NULL | |
-| `revoked_at` | TIMESTAMP NULL | revoked keys reject with 401 |
-
-The plaintext key is shown to the CLI exactly once (on claim) and never stored
-server-side. Format: `gck_` + 32 bytes base62. CLI stores it locally.
-
-### 3.2 New endpoints (new overlay module `push/notify_routes.py`, mounted on `app_server/app.py`)
-
-All under prefix `/api/v1/notify`. Mount the router on the **real**
-`openhands/app_server/app.py` (NOT the deprecated `server/app.py` shim — that's
-gap #1 from §0.3).
-
-**`POST /api/v1/notify/pair/start`** — JWT-authed (existing `UserAuth` dep).
-- No body. Generates a unique 6-digit code for the caller's `user_id`, TTL 10 min.
-- Response: `{ "code": "123456", "expires_at": "<iso>", "cli_hint": "gocode-notify login --code 123456" }`
-- Rate-limit: max 5 active unexpired codes per user (prevents flooding).
-
-**`POST /api/v1/notify/pair/claim`** — NO JWT (the CLI has no JWT yet).
-- Body: `{ "code": "123456", "label": "MacBook Pro — Cursor" }` (`extra="forbid"`).
-- Validates: code exists, not expired, not already claimed. On success: marks
-  `claimed_at`, mints an API key, stores its hash bound to the code's `user_id`.
-- Response: `{ "api_key": "gck_…", "user_id": "github:123", "label": "…" }`
-  (api_key returned exactly once).
-- Failure (bad/expired/claimed code): `400` with a generic message (do not leak
-  which condition failed).
-- Rate-limit by IP: max 10 claim attempts / 10 min (brute-force defense on the
-  6-digit space — combined with single-use + 10-min TTL this is safe).
-
-**`POST /api/v1/notify/send`** — **API-key auth** (header `Authorization: Bearer
-gck_…`). This is the hot path all three triggers hit.
-- Resolve key → `key_hash` lookup → bound `user_id`. Reject (401) if not found
-  or `revoked_at` set. Update `last_used_at`.
-- Body (`extra="forbid"`):
-  ```jsonc
-  {
-    "kind": "finished" | "error" | "awaiting_input" | "loop_completed" | "loop_halted",
-    "title": "string (optional, server provides a default per-kind)",
-    "body":  "string (optional)",
-    "source": "cursor" | "claude_code" | "opencode" | "ralph" | "homer" | "manual",
-    "project": "string (optional — repo/dir name for context)",
-    "dedupe_key": "string (optional — coalesce duplicate sends within 30s)"
-  }
-  ```
-- Maps `kind` → calls existing `PushDispatcher.send_for_event(user_id=<bound>,
-  conversation_id=<synthetic>, kind=<canonical>, title=…, body=…)`. The
-  dispatcher already fans out to the user's device tokens. NOTE: existing
-  canonical kinds are `finished|error|awaiting_input`. The two loop kinds
-  (`loop_completed`, `loop_halted`) MUST be added to the dispatcher's
-  `CANONICAL_KINDS` and mapped to sensible notification copy. Reuse the
-  Ralph-push titles convention from `ralph_push.py`.
-- `dedupe_key`: if two sends with the same key arrive within 30s, send once.
-  (Prevents Cursor `stop` + Claude `Stop` both firing, or a loop hook + runtime
-  hook both firing on the same event.) Implement as a small in-memory TTL cache
-  keyed by `(user_id, dedupe_key)`; if absent, generate one from
-  `(kind, project, minute-bucket)`.
-- Response: `{ "ok": true, "sent": <int>, "fcm_enabled": <bool> }`.
-
-**`GET /api/v1/notify/keys`** + **`DELETE /api/v1/notify/keys/{id}`** —
-JWT-authed. List the caller's connected agents (label, created_at,
-last_used_at) and revoke one. Powers the app's "Connected agents" management UI.
-
-### 3.3 Isolation tests the implementing agent MUST add (server-side)
-
-Even though the USER runs the full E2E test matrix (§9), add **unit/integration
-tests** in the overlay (run WSL-side; locally they're the no-op gate):
-- A key bound to user A can never cause a send to user B's tokens (forge attempt
-  → still resolves to A).
-- A revoked key → 401 on `/notify/send`.
-- An expired or already-claimed pairing code → 400 on `/pair/claim`.
-- `/notify/send` with `extra` fields → 422 (schema `extra="forbid"`).
-- Body cannot smuggle a `user_id`.
-
----
-
-## 4. The `gocode-notify` CLI + MCP (new package `tools/gocode-notify/`)
-
-Create a new top-level package in this repo at `tools/gocode-notify/` (a Node/TS
-project, published to npm as `@gocode/notify`). It must NOT depend on the Flutter
-app or the server. Self-contained.
-
-### 4.1 CLI commands
-
-| Command | Purpose |
-|---|---|
-| `gocode-notify login [--code N] [--label "..."] [--server URL]` | Pairing flow → writes `~/.gocode/credentials`. Interactive prompt for code if `--code` absent. |
-| `gocode-notify send --kind K [--title T] [--body B] [--source S] [--project P] [--dedupe-key D]` | Send one push. Reads creds. Used by hooks + loop + MCP. |
-| `gocode-notify test` | Send a canned test push (`kind=finished, title="GoCode test"`). Used post-install to verify the phone receives. |
-| `gocode-notify setup [--agent-driven] [--pair-code N] [--server URL]` | The installer (§5): pair + detect runtimes + write configs. |
-| `gocode-notify status` | Print: creds present? server reachable? which runtimes detected? which configs written? |
-| `gocode-notify mcp` | Run in **MCP server mode** over stdio (see §4.3). |
-| `gocode-notify uninstall` | Remove hooks/MCP/rule entries this tool added (clean, idempotent). |
-
-### 4.2 Config & credential files
-
-- `~/.gocode/credentials` — JSON `{ "api_key": "gck_…", "server": "https://oh.jeltechsolutions.com", "user_id": "github:123", "label": "…" }`, chmod 600.
-- `~/.gocode/config.json` — non-secret prefs (default server, default source tag).
-- The CLI resolves server URL precedence: `--server` flag > `GOCODE_SERVER` env >
-  credentials file > built-in default (`https://oh.jeltechsolutions.com`).
-
-### 4.3 MCP server mode (`gocode-notify mcp`)
-
-Implements a minimal MCP server (stdio transport, JSON-RPC) exposing exactly
-**two tools** (keep it tiny — more tools = more agent confusion):
-
-1. **`gocode_notify`** — args `{ kind?, title, body?, project? }`. Sends an
-   on-demand push. `kind` defaults to `finished`. This is what the agent calls
-   when the user explicitly says "ping me when this is done."
-2. **`gocode_notify_status`** — no args. Returns whether credentials are present
-   and the server is reachable (so the agent can self-diagnose / tell the user
-   to run `login`).
-
-The MCP server is just a thin wrapper that calls the same internal send function
-as `gocode-notify send`. Use the official MCP TypeScript SDK
-(`@modelcontextprotocol/sdk`) for the stdio server. Register it in each client's
-`mcp.json` pointing at `npx -y @gocode/notify mcp` (or the local install).
-
-### 4.4 CLI resilience requirements
-
-- **Never block the agent.** `send` must have a hard timeout (default 5s) and
-  exit 0 even on network failure (a failed notification must NEVER cause a hook
-  to block the agent's turn or fail the loop). Log failures to
-  `~/.gocode/notify.log` (rotated, capped).
-- Offline → enqueue to `~/.gocode/outbox/` and flush opportunistically on the
-  next `send` (best-effort; cap queue size; drop oldest). Keep this SIMPLE; a
-  missed "done" ping is acceptable, a blocked agent is not.
-- `--agent-driven` / structured output: every step emits one JSON line
-  `{ "step": "...", "ok": true|false, "detail": "..." }` to stdout so an agent
-  installer can verify.
-
----
-
-## 5. The installer (`gocode-notify setup`) — auto-detect + write per-client config
-
-This is the heart of the "minimal manual setup" requirement. The installer:
-
-### 5.1 Step 1 — Pair
-- Interactive: prompt for the 6-digit code (or accept `--pair-code`).
-- Call `login` logic → write credentials. Skip if already paired (idempotent;
-  offer `--force` to re-pair).
-
-### 5.2 Step 2 — Detect installed agent runtimes
-Detect by probing well-known config locations:
-| Runtime | Detect by | Config target |
-|---|---|---|
-| **Claude Code** | `~/.claude/` exists OR `claude` on PATH | `~/.claude/settings.json` (hooks) + `~/.claude/skills/gocode-notify/` (skill) + MCP in settings |
-| **Cursor** | `~/.cursor/` exists | `~/.cursor/hooks.json` (stop hook) + `~/.cursor/rules/gocode-notify.md` (rule) + `~/.cursor/mcp.json` (MCP) |
-| **OpenCode** | `~/.config/opencode/` or `~/.opencode/` exists | **v1: best-effort** — register MCP if OpenCode supports `mcp.json`; document its hook surface as a follow-up if unverified. Do NOT block install on OpenCode. |
-
-For each detected runtime, write the configs (§5.3–5.5). For undetected
-runtimes, skip silently (note in `status`). The installer reports a summary of
-what it wrote.
-
-### 5.3 Claude Code config (`~/.claude/settings.json` — MERGE, never clobber)
-
-Add these hooks (merge into existing `hooks` object; preserve user's existing
-hooks). All commands shell out to the CLI with a per-event `--kind` and
-`--dedupe-key`:
-
-```jsonc
-{
-  "hooks": {
-    "Stop": [ { "hooks": [ { "type": "command",
-      "command": "gocode-notify send --kind finished --source claude_code --dedupe-key \"$CLAUDE_SESSION_ID-stop\" || true" } ] } ],
-    "Notification": [ { "hooks": [ { "type": "command",
-      "command": "gocode-notify send --kind awaiting_input --source claude_code --title \"Agent needs you\" --dedupe-key \"$CLAUDE_SESSION_ID-notify\" || true" } ] } ],
-    "SubagentStop": [ { "hooks": [ { "type": "command",
-      "command": "gocode-notify send --kind finished --source claude_code --title \"Subagent done\" --dedupe-key \"$CLAUDE_SESSION_ID-subagent\" || true" } ] } ]
-  }
+```dart
+ThemeData ralphChatTheme(ThemeData base) {
+  final scheme = ColorScheme.fromSeed(
+    seedColor: kRalphOrange,
+    brightness: base.brightness,
+  ).copyWith(
+    // Force the outline role explicitly so the composer's OutlineInputBorder
+    // and any BorderSide-less outlines render orange, not a muted seed tone.
+    outline: kRalphOrange,
+  );
+  return base.copyWith(colorScheme: scheme);
 }
 ```
-Notes for the implementing agent:
-- The hook script MUST check `stop_hook_active` is not relevant here (we don't
-  block — we never return `decision: block`; we just fire-and-forget the push
-  and exit 0). The `|| true` guarantees non-blocking.
-- Claude `Notification` with `idle_prompt` = "agent waiting for you" — map to
-  `awaiting_input`. (We can't easily filter only idle_prompt from a plain
-  command hook without inspecting stdin; v1 sends on any Notification but uses
-  the dedupe_key so permission prompts don't spam. Acceptable.)
-- Verify the exact `settings.json` hooks schema against the live Claude Code
-  version at build time; the structure above matches the documented format.
 
-### 5.4 Cursor config (`~/.cursor/hooks.json` — MERGE)
+Implementation note: verify on-device that the seed actually pushes
+`colorScheme.outline` orange enough; if Material's tonal palette mutes it, set
+`outline` (and optionally `outlineVariant`) explicitly as above so the
+text-field outline at `chat_screen.dart:1945` and the toggle borders read
+clearly orange. Accent **text** that today uses `scheme.primary` will also
+turn orange — that satisfies "orange text" for free.
 
-```jsonc
-{
-  "version": 1,
-  "hooks": {
-    "stop": [ { "command": "gocode-notify send --kind finished --source cursor --dedupe-key cursor-stop || true" } ]
-  }
-}
-```
-- Cursor's `stop` event fires when the agent completes. Fire-and-forget, exit 0.
-- If a `~/.cursor/hooks.json` already exists, merge the `stop` array (append our
-  entry; don't remove theirs). Preserve `version`.
-- Also write `~/.cursor/mcp.json` entry for the MCP (merge): a server named
-  `gocode-notify` → `{ "command": "npx", "args": ["-y", "@gocode/notify", "mcp"] }`.
+**B-T3 — Wrap the chat subtree in the override when mode == ralph.**
+In `ChatScreen.build` (`chat_screen.dart:~492`), watch the mode and wrap the
+`Scaffold` (or its body + appBar) so the whole page re-themes in Ralph mode:
 
-### 5.5 The rule / skill (answers "how does the agent know to use the MCP correctly")
-
-Ship a short rule/skill into each client that prevents double-pings and tells the
-agent exactly when the on-demand tool is appropriate. Write:
-
-- **Cursor**: `~/.cursor/rules/gocode-notify.md` (a rule with `alwaysApply: false`,
-  description triggers on "notify me / ping me / let me know when").
-- **Claude Code**: `~/.claude/skills/gocode-notify/SKILL.md`.
-
-Content (both, adapted to each format):
-
-```markdown
-# gocode-notify — on-demand phone notifications
-
-You have a `gocode_notify` MCP tool that sends a push notification to the user's
-phone via the GoCode app.
-
-## CRITICAL: do NOT double-notify
-Automatic "session done", "agent idle / needs input", and "error" notifications
-are ALREADY handled by a runtime hook (Cursor `stop` / Claude Code
-`Stop`+`Notification`). You MUST NOT call `gocode_notify` for those — the user
-would get two pings. The hook is deterministic and always fires.
-
-## When to call gocode_notify
-ONLY when the user EXPLICITLY asks to be pinged about a specific thing mid-task,
-e.g. "let me know when the build passes", "ping my phone when the migration is
-done". Then call it once, at that moment, with a clear `title`/`body`.
-
-## If it fails
-If `gocode_notify_status` reports no credentials, tell the user to run
-`npx @gocode/notify login` and pair from the GoCode app's "Connect a coding
-agent" screen. Do not retry more than twice.
+```dart
+final isRalph =
+    ref.watch(composerModeControllerProvider(conversationId)) ==
+        ComposerMode.ralph;
+final scaffold = Scaffold(/* existing tree unchanged */);
+return isRalph
+    ? Theme(data: ralphChatTheme(Theme.of(context)), child: scaffold)
+    : scaffold;
 ```
 
-### 5.6 Optional Ralph/Homer integration snippet (trigger C)
+Because the provider is watched, toggling Agent⇄Ralph re-themes instantly
+(B-G4). Keep the existing `ComposerModeToggle` inside the themed subtree so it
+also turns orange in Ralph mode (a clear "you are in Ralph mode" signal).
 
-For power users running THIS repo's `ralph`/`homer` skills (or any loop they
-control), ship a documented one-line snippet to add at the loop's
-completion/halt point. For our own skills, the natural spot is
-`ralph_archive_and_advance.sh` (status branch) — mirroring the EXISTING
-`ralph_push.py` pattern. The installer can optionally offer to wire this when it
-detects `~/.cursor/skills/ralph/` or a `.ralph/` dir, but it is **opt-in** and
-must never modify the user's loop scripts without explicit consent.
+**B-T4 — Ralph-specific empty-state placeholder.**
+`_ChatEmpty` (`chat_screen.dart:2444`) is currently `const` and mode-blind.
+Make it mode-aware (pass a `bool isRalph` or the `ComposerMode` into it from
+the `:581` call site, where the conversationId/mode is already in scope):
 
-Snippet (documented in the package README, NOT auto-injected):
-```bash
-# At loop completion:
-gocode-notify send --kind loop_completed --source ralph --project "$(basename "$PWD")" || true
-# At loop halt (paused_max_failures / awaiting_human):
-gocode-notify send --kind loop_halted --source ralph --project "$(basename "$PWD")" \
-  --title "Ralph halted — needs you" || true
-```
+- **Agent mode (unchanged):** icon `Icons.chat_bubble_outline`, title
+  `'No messages yet'`, body
+  `'Waiting for the agent. New events will appear here automatically.'`.
+- **Ralph mode (new):** a placeholder that reads as Ralph. Suggested copy
+  (final wording at implementation):
+  - icon: `Icons.autorenew` (matches the toggle's Ralph icon) tinted
+    `kRalphOrange`.
+  - title: `'Ralph mode'`.
+  - body: `'Describe a goal and Ralph will plan it into a PRD and build it '
+    'autonomously. Your prompts and Ralph's progress will appear here.'`
+- The placeholder inherits the orange theme from B-T3, so its icon/accents are
+  orange automatically; only the **strings + icon glyph** need to branch.
 
----
+**B-T5 — Populated-chat invariant.**
+Do NOT add any new Ralph-only widgets to the populated message list. On a chat
+with ≥1 event, Ralph differentiation = (a) the orange theme from B-T3, plus
+(b) the already-existing `RalphComposerStatusStrip` (`:1830`) and
+`_RalphDraftingBubble` (`:1305`). This satisfies B-G3 explicitly: "once there
+is text in it, the only differentiation should be the orange colour."
 
-## 6. Flutter app changes (`pockethands/lib/…`)
+### 12.5 Tests (Deliverable B)
 
-### 6.1 "Connect a coding agent" screen
-- New screen reachable from Settings (and ideally a prominent CTA, since this is
-  the marketing funnel). Calls `POST /api/v1/notify/pair/start` (JWT-authed via
-  existing Dio + JWT), displays the 6-digit code large, a copyable
-  `npx @gocode/notify login --code 123456` line, a "Copy install command" button,
-  and a QR (optional, nice-to-have) encoding the code.
-- Poll or push-refresh: when the code is claimed, show a success state
-  ("MacBook Pro — Cursor connected ✓"). Polling `GET /api/v1/notify/keys` every
-  few seconds while the screen is open is acceptable for v1.
-- Code countdown (expires in 10:00). "Generate new code" button.
+Existing tests that MUST stay green (they pin the mode plumbing — do not
+break them):
+`test/features/conversations/composer_mode_test.dart`,
+`composer_mode_toggle_test.dart`, `composer_send_mode_test.dart`,
+`ralph_send_mode_strip_test.dart`.
 
-### 6.2 "Connected agents" management screen
-- Lists keys from `GET /api/v1/notify/keys` (label, last used). Each has a
-  **Revoke** button → `DELETE /api/v1/notify/keys/{id}`.
+New widget tests (add under `test/features/conversations/`):
 
-### 6.3 Ensure device-token registration actually runs
-- Close gap #2: call `registerDeviceTokenWithServer()` + `wireTokenRefresh()` +
-  `requestPermission()` from the post-sign-in flow so the user's phone token is
-  actually on the server (otherwise sends have no target). Verify the existing
-  `firebase_push_notification_service.dart` methods are invoked once after auth.
-- Ensure incoming pushes for the new kinds (`loop_completed`, `loop_halted`)
-  decode and display correctly (extend the decoder/notification copy if needed).
+- **B-Test-1 (theme switch):** pump `ChatScreen` for a conversation; set mode
+  = ralph via the controller; assert the effective
+  `Theme.of(context).colorScheme.outline` (and `primary`) equals
+  `kRalphOrange` (or is materially orange), and that in agent mode it equals
+  the default deep-purple-seeded outline. Assert toggling re-themes without
+  throwing.
+- **B-Test-2 (empty state):** with an empty backlog + mode == ralph, assert
+  the Ralph placeholder strings/icon render (`'Ralph mode'` title, autorenew
+  icon); with mode == agent assert the original `'No messages yet'` +
+  `chat_bubble_outline`.
+- **B-Test-3 (populated invariant):** with ≥1 message + mode == ralph, assert
+  NO new Ralph-only structural widget appears beyond the existing
+  `RalphComposerStatusStrip` / `_RalphDraftingBubble`, and that the text-field
+  outline is orange. (Guards B-G3.)
+- **B-Test-4 (no agent-mode regression):** snapshot/assert that in agent mode
+  the composer `OutlineInputBorder`, toggle, and empty-state are visually
+  identical to pre-change (colour derives from the unchanged default theme).
 
-### 6.4 Branding
-- Use the GoCode branding (logo at `pockethands/assets/branding/gocode_logo.svg`).
-  Copy: "Get notified on your phone when your AI coding agent finishes — free."
+`flutter analyze` clean; `flutter test test/features/conversations/` green.
 
----
+### 12.6 Acceptance criteria (Deliverable B)
 
-## 7. WHAT THE USER (JOSEPH) MUST DO MANUALLY — do NOT attempt these in the loop
+- [ ] **B-AC1:** In Ralph mode, the chat page outlines (incl. the composer
+  text-field outline at `chat_screen.dart:1945`), the mode toggle, and accent
+  text render orange (`kRalphOrange`). Agent mode visually unchanged.
+- [ ] **B-AC2:** A single Ralph brand colour token (`kRalphOrange`) is the
+  sole source of truth; no ad-hoc orange shades added to the chat page.
+- [ ] **B-AC3:** The orange theme is scoped to the chat subtree of a
+  Ralph-mode conversation only — no other screen changes colour.
+- [ ] **B-AC4:** Empty chat shows the Ralph placeholder (distinct icon +
+  title + body) in Ralph mode, and the original agent placeholder otherwise.
+- [ ] **B-AC5:** On a populated chat, the only Ralph differentiation is the
+  orange colour + the pre-existing Ralph strip/drafting bubble (no new chrome).
+- [ ] **B-AC6:** Toggling Agent⇄Ralph live re-themes instantly with no flicker
+  or navigation churn; all existing composer-mode tests stay green.
+- [ ] **B-AC7:** `flutter analyze` clean + new B-Test-1..4 green.
 
-The implementing Ralph loop must **build everything else** but explicitly STOP at
-and clearly document the following human-only / credential / device steps. The
-loop should write a checklist file `docs/GOCODE_NOTIFY_MANUAL_STEPS.md`
-summarizing exactly these so the user can do them after the build.
+### 12.7 Milestone & rollout (Deliverable B)
 
-1. **Android FCM — `google-services.json` for real-device testing.** The user
-   must download the Android `google-services.json` from the Firebase console
-   (project `pockethands-app`) and place it at the gitignored path the Flutter
-   build expects. The loop cannot fetch this (requires console login).
-2. **iOS APNs — Apple Push Notification key/cert.** The user must create an APNs
-   Auth Key (.p8) in the Apple Developer portal, upload it to the Firebase
-   console for the iOS app, and confirm the bundle id + push capability. The
-   `ralph_push.py` precedent notes APNs was stubbed pending Apple enrollment —
-   same blocker. Loop documents, user executes.
-3. **FCM service-account JSON on the server.** Confirm
-   `FIREBASE_SERVICE_ACCOUNT_JSON_PATH` is set on the WSL host and points at a
-   valid `serviceAccountKey.json` (chmod 600). The loop verifies the
-   config-loading code path but cannot place the secret.
-4. **Deploy the overlay patches WSL-side + rebuild.** Per AGENTS.md, server
-   changes are overlay patches applied on WSL, not the Mac. The loop writes the
-   patches under `.pockethands-patches/v0/...`; the user runs the documented
-   rebuild flow (runbook section 2.5) to apply them to the running server.
-5. **Publish `@gocode/notify` to npm.** The loop builds and locally-verifies the
-   package (`npm pack`, local install test) but the user owns the npm publish
-   (requires npm auth). Until published, the one-liner can use a tarball/local
-   path; document both.
-6. **Full E2E test matrix (section 9).** The user runs end-to-end tests on real
-   devices. The loop does only the smoke tests it can (section 8).
+- **M-B1 (single milestone):** B-T1..B-T5 + B-Test-1..4. Ships independently
+  of the warm-sandbox milestones (M0–M5). No flag needed — it is a pure visual
+  change gated by the existing per-conversation `ComposerMode` the user
+  already controls via the toggle. If the orange ever needs disabling, the
+  user simply switches the conversation back to Agent mode.
+- **Ordering:** Deliverable B has **no dependency** on Deliverable A and can be
+  the first thing this PRD's loop completes (small, self-contained, high user
+  visibility). Recommend doing B first, then A.
 
-The loop MUST NOT: log in to Firebase/Apple/npm, place any secret, run the WSL
-rebuild, or claim a feature is "done & verified on device" — those are the
-user's gates.
+### 12.8 Guardrails for the implementing loop (do not regress recent fixes)
 
----
+> Added because this PRD was authored before, and now ships after, two P0
+> new-chat fixes (the 2026-06-01 stream-start work). The implementing loop
+> MUST NOT regress them while touching the chat/new-chat surface:
 
-## 8. SMOKE TESTS the loop SHOULD do where possible (no devices/secrets needed)
-
-Local, no-credential checks the loop can and should run as per-task exit
-criteria. Real E2E (section 9) is the user's job.
-
-- **CLI unit tests**: arg parsing, creds read/write (temp HOME), server-URL
-  precedence, `--agent-driven` JSON output shape, offline outbox enqueue/flush.
-  Mock the HTTP layer.
-- **Installer config-merge tests**: given a pre-existing `~/.cursor/hooks.json` /
-  `~/.claude/settings.json` (fixtures), assert the installer MERGES (preserves
-  existing entries, adds ours, idempotent on re-run, `uninstall` removes exactly
-  ours). Run against a temp HOME.
-- **MCP mode smoke**: spawn `gocode-notify mcp`, perform an MCP `initialize` +
-  `tools/list` handshake over stdio, assert exactly the two tools are listed and
-  their input schemas validate.
-- **Server route unit/integration tests** (WSL-side / no-op locally): the
-  isolation tests in section 3.3 + happy-path pair->claim->send with a mocked FCM
-  client (assert `PushDispatcher.send_for_event` called with the bound user_id).
-- **`gocode-notify send` against a MOCK server**: a tiny local HTTP stub records
-  the request; assert the CLI posts the right body/headers and exits 0 on success
-  AND on 5xx (non-blocking).
-- **`gocode-notify status`** prints a coherent report given various states.
-
-The loop CANNOT smoke-test: an actual push arriving on a real phone, Apple APNs
-delivery, or the Firebase console side.
-
----
-
-## 9. Full E2E test plan (USER-RUN — documented for the user, not executed by loop)
-
-The loop writes this matrix into `docs/GOCODE_NOTIFY_MANUAL_STEPS.md`:
-
-1. Pair from app -> run `npx @gocode/notify login --code N` -> assert creds written.
-2. `npx @gocode/notify test` -> assert push arrives on Android device.
-3. Same on iOS device (after APNs setup).
-4. Cursor: finish an agent turn -> assert one "finished" push (no double).
-5. Claude Code: finish a turn -> "finished" push; trigger an idle/permission
-   prompt -> "needs you" push.
-6. Run a ralph/homer loop to completion with the snippet wired -> "loop
-   completed" push; force a halt -> "loop halted" push.
-7. Agent-driven install: paste the section-2 Path-2 prompt into Cursor AND Claude
-   Code, confirm the agent installs + the test push arrives.
-8. Revoke the key from the app -> assert `/notify/send` now 401s and no push.
-9. Per-user isolation: pair a second test account, assert account A's key never
-   pushes to account B's device.
-
----
-
-## 10. Task tracker (Ralph executes these as checkboxes — independently verifiable)
-
-> Each task's exit criterion is the smoke test(s) it enables passing (section 8),
-> plus lint/type-check on touched files. Server tasks land as overlay patches
-> only. Device/secret/publish/deploy steps are EXCLUDED (section 7).
-
-### Milestone A — CLI package skeleton
-- [ ] Scaffold `tools/gocode-notify/` TS package (`package.json` name `@gocode/notify`, bin `gocode-notify`, zero heavy deps, test runner configured).
-- [ ] Implement creds module: read/write `~/.gocode/credentials` (chmod 600) + `config.json`, with server-URL precedence (`--server` > `GOCODE_SERVER` > creds > default). Unit tests against temp HOME.
-- [ ] Implement internal `send()` function: builds the `/notify/send` request, 5s timeout, exits 0 on any failure, logs to `~/.gocode/notify.log`. Unit test against a mock HTTP server (success + 5xx both non-blocking).
-- [ ] Implement offline outbox enqueue/flush (capped, drop-oldest). Unit test.
-
-### Milestone B — CLI commands
-- [ ] `gocode-notify login [--code] [--label] [--server]` → calls `/notify/pair/claim`, writes creds. Interactive prompt when `--code` absent. Mock-server test.
-- [ ] `gocode-notify send --kind … [flags]` wired to internal `send()`. Validates `kind` enum. Test.
-- [ ] `gocode-notify test` → canned `finished` push. Test.
-- [ ] `gocode-notify status` → reports creds/server/runtimes/configs. Test.
-- [ ] `--agent-driven` structured JSON output (one line per step) across commands. Test the output shape.
-
-### Milestone C — MCP server mode
-- [ ] `gocode-notify mcp` stdio MCP server via `@modelcontextprotocol/sdk`, exposing exactly `gocode_notify` + `gocode_notify_status`.
-- [ ] MCP handshake smoke test: `initialize` + `tools/list` → exactly two tools with valid input schemas.
-
-### Milestone D — Installer
-- [ ] `gocode-notify setup` orchestration: pair → detect runtimes → write configs → summary. Idempotent. `--force` re-pair.
-- [ ] Runtime detection (Claude Code / Cursor / OpenCode best-effort). Unit test with fixture HOMEs.
-- [ ] Claude Code config writer: MERGE `Stop`+`Notification`+`SubagentStop` into `~/.claude/settings.json` + write skill + MCP entry. Merge/idempotent/uninstall tests.
-- [ ] Cursor config writer: MERGE `stop` hook into `~/.cursor/hooks.json` + write rule + MCP into `~/.cursor/mcp.json`. Merge/idempotent/uninstall tests.
-- [ ] Write the rule/skill content (section 5.5 — anti-double-ping) for both clients.
-- [ ] `gocode-notify uninstall` removes exactly our entries (no collateral). Test.
-- [ ] Package the ralph/homer opt-in snippet + README docs for both install paths (terminal one-liner + agent-driven prompt).
-
-### Milestone E — Server overlay patches (`.pockethands-patches/v0/…`)
-- [ ] Add `pairing_codes` + `agent_api_keys` tables to `push/models.py` (hash-only key storage).
-- [ ] New `push/notify_routes.py`: `/pair/start` (JWT), `/pair/claim` (no-JWT, rate-limited), `/notify/send` (API-key auth, dedupe), `/notify/keys` GET+DELETE (JWT). `extra="forbid"` everywhere.
-- [ ] Add `loop_completed` + `loop_halted` to dispatcher `CANONICAL_KINDS` + notification copy.
-- [ ] Mount the notify router on the REAL `openhands/app_server/app.py` (close gap #1), with a patch-footer note.
-- [ ] Server isolation + happy-path tests (section 3.3) with mocked FCM client.
-
-### Milestone F — Flutter app
-- [ ] "Connect a coding agent" screen: pair/start, show 6-digit code + copyable install one-liner + countdown + claimed success state.
-- [ ] "Connected agents" screen: list + revoke (`/notify/keys`).
-- [ ] Close gap #2: invoke `registerDeviceTokenWithServer()`+`wireTokenRefresh()`+`requestPermission()` post-sign-in.
-- [ ] Decode/display `loop_completed`+`loop_halted` push kinds. GoCode branding + funnel copy.
-- [ ] `flutter analyze` clean on touched files.
-
-### Milestone G — Docs
-- [ ] Write `docs/GOCODE_NOTIFY_MANUAL_STEPS.md` (section 7 + section 9 verbatim — the user's checklist).
-- [ ] Package README: both install paths, pairing, troubleshooting, ralph/homer snippet.
-- [ ] `/docs` summary `docs/GOCODE_NOTIFY_FEATURE.md` per the project-docs rule.
-
----
-
-## 11. Acceptance criteria (definition of "done" for the loop)
-
-- All section-8 smoke tests pass; lint/type-check clean on all touched files.
-- Server changes exist ONLY as overlay patches; no backend Python edited on the
-  Mac; no secrets committed.
-- `gocode-notify setup` is idempotent and merges (never clobbers) existing
-  Cursor/Claude configs; `uninstall` is clean.
-- The MCP exposes exactly two tools; the rule/skill explicitly forbids
-  double-notifying (hooks own the automatic pings).
-- Both install paths are documented and the agent-driven path emits verifiable
-  structured output.
-- `docs/GOCODE_NOTIFY_MANUAL_STEPS.md` clearly lists every user-only step
-  (Android `google-services.json`, iOS APNs, server service-account, WSL
-  rebuild, npm publish, real-device E2E).
-- The loop has NOT attempted any device/secret/publish/deploy step.
-
-## 12. Out of scope (v1)
-
-- Static-binary CLI builds (npm/npx only for v1).
-- OpenCode hook integration beyond best-effort MCP registration (verify + follow
-  up later).
-- Web-push / desktop notifications (phone push only).
-- Billing / paid tiers (this is the free funnel).
-- The actual npm publish, WSL deploy, and on-device verification (user-owned).
-  Copy: "Get notified on your phone when your AI coding agent finishes — free."
+- **Do NOT** alter the new-chat stream parser
+  `features/conversations/new_chat/app_conversation_start_task.dart`. It was
+  just fixed (2026-06-01) to read the conversation id from
+  **`app_conversation_id`** (NOT the task `id`). Re-introducing `id` as a
+  conversation-id fallback re-breaks every new chat ("Server closed the stream
+  before the sandbox was ready"). Its regression tests in
+  `test/new_chat_screen_test.dart` must stay green.
+- **Do NOT** remove/repurpose the SSE heartbeat + `GeneratorExit`
+  close-logging in the server overlay
+  `live_status_app_conversation_service.py` (deployed as image
+  `e3d9abf-patches-v38`). Deliverable B is client-only and should not touch
+  server overlays at all.
+- The ground-truth line numbers in §12.2 were captured 2026-06-01; if they
+  have drifted, **re-locate by symbol** (`_ChatEmpty`, `OutlineInputBorder`,
+  `composerModeControllerProvider`, `ComposerModeToggle`) rather than trusting
+  the line numbers blindly.
