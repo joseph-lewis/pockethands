@@ -102,6 +102,48 @@ if os.getenv('OH_PER_USER_RECONCILER_ENABLED', '0') == '1':
     lifespans.append(_per_user_reconciler_lifespan)
 
 
+# PocketHands MEMPALACE_AUTOMINE_LIFECYCLE_WIRING — per-user MemPalace auto-mine
+# lifespan (PRD §3.1 / AC-1+AC-2). ROOT CAUSE (PRD §1): the per-user mine trigger
+# (per_user_mining.mine_user_now / should_mine_on_idle) was built + unit-tested in
+# iter-061 but its lifecycle wiring was deferred and never landed, so it is
+# orphaned dead code imported by nothing and NOTHING ever mines (Joseph's store
+# sat 120h+ stale). This mounts the missing periodic driver as a REAL lifespan —
+# the SAME bug-class fix as the reconciler block above (Starlette silently never
+# invokes on_event handlers under a custom lifespan=). It runs a background loop
+# that every OH_MEMPALACE_MINE_INTERVAL_SECONDS enumerates provisioned users and,
+# for each stale+idle user, calls the existing per-user trigger (one user / one
+# container — isolation preserved by construction). DARK BY DEFAULT: gated on the
+# NEW OH_MEMPALACE_AUTOMINE_ENABLED kill-switch (default "0"), exactly like the
+# reconciler flag, so it is inert until the deploy flips it to "1" — zero
+# background task spawned and zero behaviour change while off.
+if os.getenv('OH_MEMPALACE_AUTOMINE_ENABLED', '0') == '1':
+    import asyncio
+
+    from openhands.server.mcp_catalog.per_user_mining_loop import (
+        DEFAULT_MINE_INTERVAL_SECONDS,
+        _mining_loop,
+    )
+
+    @contextlib.asynccontextmanager
+    async def _per_user_mining_lifespan(app):
+        task = asyncio.create_task(
+            _mining_loop(interval_seconds=DEFAULT_MINE_INTERVAL_SECONDS),
+            name='oh-per-user-mempalace-automine',
+        )
+        logger.info(
+            'per-user mempalace auto-mine task spawned (name=%s)', task.get_name()
+        )
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            logger.info('per-user mempalace auto-mine task cancelled')
+
+    lifespans.append(_per_user_mining_lifespan)
+
+
 # PocketHands Phase 6 — FCM PushDispatcher + agent-state-change hook lifespan
 # (notifications PRD §Phase 6 / §2.2 / §2.4). The device-token ENDPOINTS are
 # mounted further down (push_router, ~L195), but the process-wide PushDispatcher,
