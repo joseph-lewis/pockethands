@@ -36,3 +36,13 @@
 - Files changed: tools/gocode-notify/src/creds.ts, tools/gocode-notify/test/creds.test.ts
 - Commit: (see below)
 - Notes: Zero runtime deps (node:fs/os/path only). Pure resolveServer() split from disk-reading resolveServerUrl() for testability; all path fns take optional {home} override → tests use mkdtemp temp HOME. Strict read validation (throws on invalid JSON/non-object/missing fields). No secrets committed.
+
+### iter-003 @ 2026-06-01 17:05
+- Task picked: Implement internal `send()` function: builds the `/notify/send` request, 5s timeout, exits 0 on any failure, logs to `~/.gocode/notify.log`. Unit test against a mock HTTP server (success + 5xx both non-blocking).
+- Result: success
+- Tests: pass (loop gate no-op exit 0; package `npm test` 25/25; new send.test.js 6/6)
+- Lint: pass (loop gate no-op exit 0; tsc strict build clean)
+- Sentinel: pass (runId iyrhen8khonl0x5spqxnr82b, verdict pass_with_warnings, 0 Critical; 2 medium non-blocking findings — see notes)
+- Files changed: tools/gocode-notify/src/send.ts, tools/gocode-notify/test/send.test.ts
+- Commit: (see below)
+- Notes: send() posts {server}/api/v1/notify/send (Bearer api_key), 5s AbortController timeout, never throws — resolves SendResult; all failures appended to ~/.gocode/notify.log (rotates at 256KB). Sentinel F1 "should be /notify/send not /api/v1/notify/send" = FALSE POSITIVE: PRD §3.2 explicitly mandates the /api/v1/notify prefix; tracker shorthand. Kept. Sentinel F2 (plaintext-http leaks Bearer key) = valid v1 follow-up; default server is https, tests use loopback intentionally — out of this task's narrow scope, not fixed here. Offline outbox + CLI send wiring are separate later tasks, intentionally NOT done.
