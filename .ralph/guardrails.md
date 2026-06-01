@@ -114,3 +114,9 @@ calls the LLM successfully, but emits ZERO action events and hangs forever
 - **Trigger:** iter-001 T0 — ping/ssh to 100.74.102.102 timed out, looked like the SEED "host down → HALT" case.
 - **Root cause:** Tailscale was STOPPED on THIS Mac (`Tailscale status` → "Tailscale is stopped"), not the remote host. Public URL `oh.jeltechsolutions.com/api/health` was 200 the whole time.
 - **Rule going forward:** Before treating 100.74.102.102 as unreachable, run `/Applications/Tailscale.app/Contents/MacOS/Tailscale up` then recheck. SSH into the host needs the WSL wrapper: `ssh MVRAdmin@100.74.102.102 'wsl -d Ubuntu-24.04 --user claude -- bash -lc "<cmd>"'` (it's a Windows host; bare `cmd; cmd2` gets echoed, not run). Only HALT (user_blocking) if `Tailscale up` fails or the host shows offline in the tailnet.
+
+### [2026-06-02 02:40] events/search caps `limit` at 100 — >100 returns a validation error, not events
+- **Trigger:** iter-002 T1 polled `GET /api/v1/conversation/{id}/events/search?...&limit=200`.
+- **Failure:** server returned `{"detail":[{"type":"less_than_equal","loc":["query","limit"],...,"ctx":{"le":100}}]}` — my jq counted 0 items → spurious `TOTAL_EVENTS 0 / WEDGED` (false negative).
+- **Root cause:** the events endpoint enforces `limit <= 100`; an over-limit value is a 4xx body with no `items`, easily mistaken for "agent emitted no events / wedged".
+- **Rule going forward:** ALWAYS use `limit=100` (or lower) on events/search. Before concluding a conversation "wedged" (0 events), dump the RAW response body and check for a `detail`/validation error first. Also: the OpenHands tool-use signal is a standalone `{"source":"agent","kind":"ActionEvent"}` — NOT the assistant MessageEvent's `tool_calls` field (that stays false even when tools were used).
