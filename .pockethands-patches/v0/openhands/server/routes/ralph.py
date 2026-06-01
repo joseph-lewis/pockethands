@@ -610,6 +610,12 @@ async def _spawn_loop(
             init_args=init_args,
             runner_kind=effective_kind,
             oh_jwt=oh_jwt,
+            # The JWT's user_id lets the supervisor read the caller's oracle
+            # LlmProfile (default_ralph_oracle_profile) and plumb it into
+            # ralph_init.sh as --oracle-model-override (ORACLE_WORKER §4.2 / T9).
+            # The worker is already resolved above into effective_model; reading
+            # the oracle is best-effort server-side (never blocks start).
+            user_id=user_id,
         )
         # Register the loop to its owner so a later POST /ralph/notify can prove
         # the caller owns this project (Phase 7 AUTHZ). Best-effort: a failed
