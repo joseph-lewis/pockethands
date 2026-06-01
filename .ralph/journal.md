@@ -36,3 +36,13 @@
 - Files changed: none (verification milestone) — tracker.md + journal.md only
 - Commit: see below
 - Notes: AC-2 is a content/quality acceptance criterion already satisfied by iter-001's commit. Verified the dialog: title = "About Sentinel" (SentinelStrings.infoTitle); p1 = independent reviewer + separate AI model + catches mistakes the agent might miss; p2 = why you pick its model separately + advisory (final say) + GoCode quality feature; copy says "the GoCode agent" and keeps "Sentinel". Matches §3.2 recommended wording with the three core ideas intact. No wording refinement needed. git diff HEAD empty → flipped AC-2 box, no source change.
+
+### iter-003 @ 2026-06-01 15:12
+- Task picked: AC-3 — Centralized strings.
+- Result: success
+- Tests: skipped (no test cmd configured — stub returns true)
+- Lint: skipped (no lint cmd configured — stub returns true)
+- Sentinel: pass (runId iu5oqopf38ze6k5ewmksuoa2, mode=quick, verdict=pass, 0 findings, 0 Critical, risk=low)
+- Files changed: none (verification milestone) — tracker.md + journal.md only
+- Commit: see below
+- Notes: AC-3 already satisfied by iter-001's commit (3fb61c0). Verified: sentinel_strings.dart exists with SentinelStrings (private const ctor `const SentinelStrings._()`, pure `static const String` constants, header noting the l10n seam) — mirrors KnowledgeHealthStrings exactly. The About-Sentinel dialog + info-button tooltip reference SentinelStrings.* exclusively (grep confirms no inlined dialog-copy literals; remaining `Text('...')` literals are pre-existing unrelated UI — pickers, snackbars, app-bar). git diff HEAD empty → ran Sentinel on the introducing diff (3fb61c0) so the gate had real code; flipped AC-3 box, no source change.
