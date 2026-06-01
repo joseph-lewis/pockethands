@@ -173,3 +173,12 @@
 - Sentinel: pass (runId xat1ly45xyvhw7eut12gefuz, verdict pass, 0 findings; analyzers hit transient 429 rate-limit so Sentinel passed through non-blocking — no Critical)
 - Files changed: .pockethands-patches/v0/tests/scripts/test_session_healing.sh, pockethands/docs/RALPH_ORACLE_WORKER_SPLIT.md
 - Notes: SKIP-FORWARD — first-unchecked T11 is HUMAN-CREDENTIAL (rebuild image + deploy to prod + verify on a phone with a JWT); no prod access/JWT/phone unattended, so blocked. T17 is independent of T11's live-verify results and runnable now → picked T17. New integration test drives the REAL ralph_answer_question.sh through its two public seams (RALPH_ANSWER_COMPOSE_ONLY=1 + RALPH_ANSWER_LESSON_FROM=<f>) on one timeout-scenario fixture, proving the T12→T16 self-healing chain end-to-end (T14 fingerprints ordered before Decision principles; oracle answer→answered/; lesson sentinel→guardrails.md w/ oracle_lesson_appended:true; trailing prose bounded). Added "Session self-healing" doc section (T12→T16 table + worked example + cross-link to Homer ORACLE_LEARNING.md). Test-only/docs-only, additive — no production code touched.
+
+### iter-017 @ 2026-06-01 22:34
+- Task picked: T11 — Rebuild + deploy + live verify (HUMAN-CREDENTIAL).
+- Result: question_raised
+- Tests: n/a (no code written — question raised before any change)
+- Lint: n/a
+- Sentinel: n/a (no diff to review; not a scope-fence case so meta-fence Sentinel consult does not apply)
+- Files changed: .ralph/questions/pending/Q-20260601T123435Z-iter17-T11-deploy-live-verify-user-blocking.md
+- Notes: T11 is now the ONLY remaining unchecked task — T1–T10 and T12–T17 are all complete. Prior iters (015→T16, 016→T17) already skip-forwarded past T11 to finish every independent runnable task, so the skip-forward alternatives are fully exhausted. T11 requires production deploy access/JWT, a physical phone, and prod server-log access (genuine human-only credential+hardware blockers, not a PRD scope-fence) — so the meta-fence Sentinel override does NOT apply and the oracle cannot resolve it. Raised severity=user_blocking per the task line's own instruction ("If prod access/JWT is unavailable unattended, raise a user_blocking question and DEFER") and the standing OAuth/credential guardrail. Working tree clean; no box checked. Exit RALPH_QUESTION.
