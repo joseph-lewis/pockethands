@@ -46,3 +46,12 @@
 - Files changed: tools/gocode-notify/src/send.ts, tools/gocode-notify/test/send.test.ts
 - Commit: (see below)
 - Notes: send() posts {server}/api/v1/notify/send (Bearer api_key), 5s AbortController timeout, never throws — resolves SendResult; all failures appended to ~/.gocode/notify.log (rotates at 256KB). Sentinel F1 "should be /notify/send not /api/v1/notify/send" = FALSE POSITIVE: PRD §3.2 explicitly mandates the /api/v1/notify prefix; tracker shorthand. Kept. Sentinel F2 (plaintext-http leaks Bearer key) = valid v1 follow-up; default server is https, tests use loopback intentionally — out of this task's narrow scope, not fixed here. Offline outbox + CLI send wiring are separate later tasks, intentionally NOT done.
+
+### iter-004 @ 2026-06-01 17:08
+- Task picked: Implement offline outbox enqueue/flush (capped, drop-oldest). Unit test.
+- Result: success
+- Tests: pass (loop gate no-op exit 0; package `npm test` 35/35; new outbox.test.js 11/11)
+- Lint: pass (loop gate no-op exit 0; tsc strict pretest build clean)
+- Sentinel: pass (runId ryeiie83x15xeoc292s29vt3, verdict pass, 0 findings — DEGRADED: 9/9 analyzers hit transient 429 provider rate-limits, Sentinel passed through non-blocking by its own design; not a real review. No Critical, so gate passes; honest disclosure here.)
+- Files changed: tools/gocode-notify/src/outbox.ts, tools/gocode-notify/test/outbox.test.ts
+- Notes: New outbox.ts (zero deps, node:fs/path only). Entries are 1 JSON file/notification in ~/.gocode/outbox/ named with zero-padded 12-digit increasing seq → lexicographic order == enqueue order, so "oldest" is unambiguous w/o wall-clock. enqueue() caps at MAX_OUTBOX_ENTRIES=100 (overridable via opts.max), drops OLDEST when full, best-effort (swallows I/O errs, returns name|null; max<=0 keeps nothing). flush(sender) delivers oldest-first, rm on success, STOPS on first failure (server still down — don't hammer/delay), discards malformed entries, treats throwing sender as failure, never throws; returns {sent,remaining}. Decoupled from send.ts via injected sender callback — CLI/send wiring is a later tracker task, intentionally NOT done. listOutbox() returns [] if dir absent.
