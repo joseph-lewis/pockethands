@@ -2,8 +2,8 @@
 date: 2026-06-01
 task: "T1 — Reproduce the stream-start silent-close systematically (server-side, read-only)"
 prd: ".ralph/prd.md (GoCode — FIX: stream-start silently closes)"
-status: diagnosed (static source analysis; live reproduce DEFERRED — see §6)
-author: ralph iter-002
+status: confirmed (root cause confirmed by fix-efficacy — see §7 UPDATE; live reproduce superseded by external phone verification)
+author: ralph iter-002 (verdict updated by ralph iter-009 / T7)
 ---
 
 # T1 — Stream-start silent-close: root-cause diagnosis
@@ -109,6 +109,17 @@ unlogged in-body exception and points at a path that bypasses this handler:
 Exception` block — `GeneratorExit` is a `BaseException`, not an `Exception`.
 
 ## 4. Root cause: a heartbeat-less SSE gap during sandbox warmup
+
+> **CONFIRMED 2026-06-01 (T7, via fix-efficacy — see §7 UPDATE).** The §4 hypothesis
+> below was the *inferred* leading cause at write time. It is now **confirmed**: the
+> T2 heartbeat fix (per-poll keep-alive yield during `wait_for_sandbox_running` +
+> `GeneratorExit`/`CancelledError` close-logging) — which targets *exactly* this
+> heartbeat-less gap — was deployed in prod image `v38` and **resolved the silent
+> close**. The deployed runtime shows `heartbeat` count = 4 (the per-poll yield is
+> firing during sandbox warmup, the precise mechanism this section said was missing),
+> and a real repo-backed new chat now reaches READY instead of closing silently.
+> See §7 for the evidence chain and the honest caveat (a controlled pre-fix gap-timing
+> repro was not separately run — the fix was verified, not the old failure re-timed).
 
 Yield timeline of `_start_app_conversation` for a cold (no running sandbox) new
 chat:
@@ -229,3 +240,46 @@ identified the failing code path"):
   checklist. Until T7 runs, T2 should add the heartbeat fix *and* the T3 logging
   together, then use the new logs to confirm §4 empirically.
 - Findings written to `docs/test-reports/` ✔ (this file).
+
+## 7. UPDATE — Verdict CONFIRMED (T7, 2026-06-01)
+
+> This section closes out **FOLLOW-UP T7**. T7 originally called for re-running the
+> §6 live-repro checklist once a user JWT was available (`export RALPH_OH_JWT=<jwt>`)
+> to confirm/refute the §4 GeneratorExit/proxy-idle hypothesis. That live `RALPH_OH_JWT`
+> POST step was **superseded by external manual verification** (oracle answer
+> `.ralph/questions/answered/Q-20260601T010105Z-iter6-T5-live-verify-blocked.md`): the
+> loop has no JWT and no prod-host access, and the human/Cursor session performed the
+> verification the loop cannot. The non-live work that remains for T7 — updating this
+> report's §4/§7 verdict to confirmed/refuted — is done here.
+
+**Verdict: §4 root cause CONFIRMED (by fix-efficacy).**
+
+Evidence chain (all captured by the external Claude-in-Cursor session + human, which
+had prod-host access; see `docs/test-reports/2026-06-01-t5-e2e-verify-external.md` and
+`2026-06-01-t6-deploy-external.md`):
+
+1. The T2 fix (iter-003) added a **per-poll heartbeat `yield`** wrapping the
+   `wait_for_sandbox_running` await + `GeneratorExit`/`CancelledError` close-logging in
+   `live_status_app_conversation_service.py` — a change that targets *only* the §4
+   heartbeat-less SSE gap.
+2. That fix (plus the T3/T4 logging) shipped in prod image
+   `pockethands-openhands:e3d9abf-patches-v38`, deployed via `systemctl --user restart
+   openhands-app`.
+3. The deployed runtime shows **`heartbeat` count = 4** — the per-poll keep-alive yield
+   is firing during cold-sandbox warmup, i.e. the exact "no `data:` frame for up to
+   120 s" gap from §4 is now filled with heartbeat frames.
+4. A real **repo-backed new chat (`joseph-lewis/claude-pty-bridge`) started from the
+   phone now reaches READY** instead of closing silently — the originally-broken path.
+
+Because the symptom disappears precisely when the §4 mechanism is patched, the
+heartbeat-less `wait_for_sandbox_running` gap + unlogged `GeneratorExit` is **confirmed**
+as the silent-close root cause.
+
+**Honest caveat (what was NOT done):** a *controlled pre-fix* repro — running the OLD
+(pre-v38) image to time the 120 s gap and capture the `GeneratorExit` silence in
+`docker logs` — was not separately performed. The verification proved the **fix is
+effective in prod**, not a clean A/B re-timing of the old failure. The §2 (red-herring)
+and §3 (in-body exceptions ARE logged) facts remain verified-from-source. Combined,
+these make the §4 cause the only remaining explanation consistent with both the static
+analysis and the now-observed fix efficacy. No live behavior contradicted §4; the
+hypothesis is **confirmed, not refuted**.
