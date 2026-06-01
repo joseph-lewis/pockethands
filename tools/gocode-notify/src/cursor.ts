@@ -298,6 +298,6 @@ export async function uninstallCursorConfig(opts?: PathOpts): Promise<UninstallR
           : "no gocode-notify entries found",
     };
   } catch (err) {
-    return { removed, detail: `Cursor uninstall failed: ${errMessage(err)}` };
+    return { removed, failed: true, detail: `Cursor uninstall failed: ${errMessage(err)}` };
   }
 }

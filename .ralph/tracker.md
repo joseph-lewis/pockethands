@@ -23,7 +23,7 @@
 - [x] Claude Code config writer: MERGE `Stop`+`Notification`+`SubagentStop` into `~/.claude/settings.json` + write skill + MCP entry. Merge/idempotent/uninstall tests.
 - [x] Cursor config writer: MERGE `stop` hook into `~/.cursor/hooks.json` + write rule + MCP into `~/.cursor/mcp.json`. Merge/idempotent/uninstall tests.
 - [x] Write the rule/skill content (section 5.5 — anti-double-ping) for both clients.
-- [ ] `gocode-notify uninstall` removes exactly our entries (no collateral). Test.
+- [x] `gocode-notify uninstall` removes exactly our entries (no collateral). Test.
 - [ ] Package the ralph/homer opt-in snippet + README docs for both install paths (terminal one-liner + agent-driven prompt).
 - [ ] Add `pairing_codes` + `agent_api_keys` tables to `push/models.py` (hash-only key storage).
 - [ ] New `push/notify_routes.py`: `/pair/start` (JWT), `/pair/claim` (no-JWT, rate-limited), `/notify/send` (API-key auth, dedupe), `/notify/keys` GET+DELETE (JWT). `extra="forbid"` everywhere.

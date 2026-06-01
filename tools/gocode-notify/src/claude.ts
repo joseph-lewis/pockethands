@@ -245,10 +245,12 @@ export async function writeClaudeConfig(
   }
 }
 
-/** What {@link uninstallClaudeConfig} removed. */
+/** What a per-runtime uninstaller removed. */
 export interface UninstallResult {
   /** Absolute paths we modified or removed. */
   removed: string[];
+  /** True when the uninstall errored out (a real IO/permission error, not a no-op). */
+  failed?: boolean;
   /** Human-readable outcome detail. */
   detail: string;
 }
@@ -318,6 +320,6 @@ export async function uninstallClaudeConfig(opts?: PathOpts): Promise<UninstallR
           : "no gocode-notify entries found",
     };
   } catch (err) {
-    return { removed, detail: `Claude Code uninstall failed: ${errMessage(err)}` };
+    return { removed, failed: true, detail: `Claude Code uninstall failed: ${errMessage(err)}` };
   }
 }

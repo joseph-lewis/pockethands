@@ -22,6 +22,7 @@ import { gatherStatus, formatStatus, formatStatusSteps } from "./status.js";
 import { isAgentDriven, stdoutSink, type StepSink } from "./agent.js";
 import { serveStdio, type McpDeps } from "./mcp.js";
 import { setup, type SetupOptions } from "./setup.js";
+import { uninstall, type UninstallOptions } from "./uninstall.js";
 
 /** Subcommands the finished CLI will expose (see PRD §4.1). */
 export const COMMANDS = [
@@ -387,6 +388,44 @@ export async function cmdSetup(args: readonly string[], deps: SetupCommandDeps =
   return result.ok ? 0 : 1;
 }
 
+/** Injectable dependencies for {@link cmdUninstall} (lets tests stub the runtime layer). */
+export interface UninstallCommandDeps extends PathOpts {
+  /** Injectable per-runtime uninstallers (defaults to Claude Code + Cursor). */
+  uninstallers?: UninstallOptions["uninstallers"];
+  /** Sink for `--agent-driven` step lines (defaults to {@link stdoutSink}). */
+  sink?: StepSink;
+}
+
+/**
+ * Handle `gocode-notify uninstall [--agent-driven]`. Removes EXACTLY the entries
+ * this tool added to each runtime — our hooks, MCP entry, and rule/skill — while
+ * preserving the user's own config (PRD §4.1, §11). Idempotent and never
+ * destructive of credentials. In `--agent-driven` mode each step is emitted as
+ * one JSON line. Exit 0 when every runtime uninstall succeeded (or was a clean
+ * no-op), else 1.
+ */
+export async function cmdUninstall(
+  args: readonly string[],
+  deps: UninstallCommandDeps = {},
+): Promise<number> {
+  const flags = parseFlags(args);
+  const agent = isAgentDriven(flags);
+  const sink = deps.sink ?? stdoutSink;
+
+  const result = await uninstall({ home: deps.home, uninstallers: deps.uninstallers });
+
+  if (agent) {
+    for (const step of result.steps) sink(step);
+  } else {
+    console.log("gocode-notify uninstall");
+    console.log("");
+    for (const step of result.steps) {
+      console.log(`  ${step.ok ? "✓" : "✗"} ${step.step}: ${step.detail}`);
+    }
+  }
+  return result.ok ? 0 : 1;
+}
+
 /**
  * Handle `gocode-notify mcp [--server URL]`. Runs the stdio MCP server (PRD
  * §4.3) until the client disconnects. Resolves to 0 once the connection closes
@@ -435,6 +474,7 @@ export async function runAsync(argv: readonly string[]): Promise<number> {
   if (cmd === "status") return cmdStatus(argv.slice(1));
   if (cmd === "setup") return cmdSetup(argv.slice(1));
   if (cmd === "mcp") return cmdMcp(argv.slice(1));
+  if (cmd === "uninstall") return cmdUninstall(argv.slice(1));
   return run(argv);
 }
 
