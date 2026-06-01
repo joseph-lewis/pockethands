@@ -13,7 +13,7 @@
 - [x] **AC-4 — Global MCPs row clarified (secondary).** On the Global MCPs "Sentinel" tile, EITHER expand the one-liner to something a bit clearer (e.g. "Independent AI code reviewer — a second opinion on every change") AND/OR add a matching info affordance. If the Global MCPs screen has no per-row info pattern and adding one is non-trivial, expanding the `description` string is sufficient; mark the info-button part `[DEFERRED — no per-row info pattern]`. Do NOT block the PRD on AC-4's info button — the tile-on-profiles screen (AC-1/2) is the primary deliverable.
 - [x] **AC-5 — No behaviour/regression.** `flutter analyze` clean; existing Sentinel tile/picker/sync-chip behaviour unchanged; the info button does not hijack the tile tap. Add a widget test asserting the info button exists by its `ValueKey` and that tapping it shows the dialog with the "About Sentinel" title.
 - [x] **AC-6 — Rebrand-consistent.** Copy says "the GoCode agent" and keeps "Sentinel" as the reviewer name (per §0 rule 4).
-- [ ] **T-1** — Create `sentinel_strings.dart` (`SentinelStrings`) with tooltip, title, two paragraphs, dismiss — per §3.1/§3.2. (AC-3, AC-2, AC-6)
+- [x] **T-1** — Create `sentinel_strings.dart` (`SentinelStrings`) with tooltip, title, two paragraphs, dismiss — per §3.1/§3.2. (AC-3, AC-2, AC-6)
 - [ ] **T-2** — Add the `info_outline` button + `_showSentinelInfoDialog` to `DefaultSentinelReviewProfileTile`, with tap isolation from the picker. (AC-1, AC-5)
 - [ ] **T-3** — Expand the Global MCPs sentinel `description` (+ optional info affordance, else `[DEFERRED]`). (AC-4)
 - [ ] **T-4** — Widget test (info button present, dialog shows "About Sentinel", tap isolation). (AC-5)
