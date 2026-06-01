@@ -8,45 +8,32 @@
 // renders it human-readably. Keeping the gather/format split lets the later
 // `--agent-driven` task emit the SAME report as JSON without re-collecting it.
 //
-// Runtime detection here is a deliberately lightweight directory-existence
-// probe (PRD §5.2 "Detect by"). The dedicated runtime-detection task builds the
-// fixture-tested canonical version; `status` only needs a best-effort summary.
+// Runtime detection is delegated to the canonical {@link detectRuntimes} in
+// `detect.ts` (fixture-HOME tested there, PRD §5.2). `status` re-exports the
+// runtime types/table for backward-compatible imports and only consumes the
+// detector to build its summary.
 //
 // Zero runtime deps — Node built-ins only, matching the package's zero-dep rule.
-import { promises as fs } from "node:fs";
-import path from "node:path";
 import {
   credentialsPath,
   readCredentials,
-  resolveHome,
   resolveServerUrl,
   type Credentials,
   type PathOpts,
 } from "./creds.js";
+import { detectRuntimes, type RuntimeStatus } from "./detect.js";
 import type { StepLine } from "./agent.js";
+
+// Re-exported so existing `from "./status.js"` imports keep working after the
+// detector moved to its own module.
+export { detectRuntimes, RUNTIMES } from "./detect.js";
+export type { RuntimeSpec, RuntimeStatus } from "./detect.js";
 
 /** Default reachability-probe timeout. Short so `status` never blocks a shell. */
 export const DEFAULT_PROBE_TIMEOUT_MS = 3000;
 
 /** Health endpoint hit by the reachability probe (any HTTP response = up). */
 export const HEALTH_PATH = "/api/health";
-
-/** A coding-agent runtime we know how to detect + configure (PRD §5.2). */
-export interface RuntimeSpec {
-  /** Display name, e.g. "Claude Code". */
-  name: string;
-  /** Home-relative dirs whose existence indicates the runtime is installed. */
-  detectDirs: string[];
-  /** Config file (within the detected dir) the installer writes to. */
-  configBasename: string;
-}
-
-/** The runtimes `status` reports on, in install-priority order (PRD §5.2). */
-export const RUNTIMES: readonly RuntimeSpec[] = [
-  { name: "Claude Code", detectDirs: [".claude"], configBasename: "settings.json" },
-  { name: "Cursor", detectDirs: [".cursor"], configBasename: "hooks.json" },
-  { name: "OpenCode", detectDirs: [".config/opencode", ".opencode"], configBasename: "mcp.json" },
-];
 
 /** Credentials portion of the report. */
 export interface CredsStatus {
@@ -65,16 +52,6 @@ export interface ServerStatus {
   reachable: boolean;
   /** Human-readable probe outcome (e.g. "HTTP 200", "timeout after 3000ms"). */
   detail: string;
-}
-
-/** Per-runtime detection portion of the report. */
-export interface RuntimeStatus {
-  name: string;
-  detected: boolean;
-  /** Absolute path to the config file we'd write for this runtime. */
-  configPath: string;
-  /** True when that config file already exists on disk. */
-  configWritten: boolean;
 }
 
 /** The full status report. */
@@ -96,15 +73,6 @@ export interface StatusOptions extends PathOpts {
 
 function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-async function pathExists(p: string): Promise<boolean> {
-  try {
-    await fs.stat(p);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -132,37 +100,6 @@ export async function probeServer(
   } finally {
     clearTimeout(timer);
   }
-}
-
-/**
- * Detect every runtime in {@link RUNTIMES} (best-effort directory probe). The
- * `setup` orchestrator (PRD §5.2) consumes this as its detection seam so the
- * installer and `status` share one detector. The dedicated runtime-detection
- * task layers fixture-HOME unit tests on top of the same primitive.
- */
-export async function detectRuntimes(opts?: PathOpts): Promise<RuntimeStatus[]> {
-  return Promise.all(RUNTIMES.map((spec) => detectRuntime(spec, opts)));
-}
-
-/** Detect one runtime: which (if any) detect-dir exists, and its config path. */
-async function detectRuntime(spec: RuntimeSpec, opts?: PathOpts): Promise<RuntimeStatus> {
-  const home = resolveHome(opts);
-  let detectedDir: string | undefined;
-  for (const rel of spec.detectDirs) {
-    if (await pathExists(path.join(home, rel))) {
-      detectedDir = rel;
-      break;
-    }
-  }
-  // Anchor the config path at the detected dir, else the primary detect-dir.
-  const baseDir = detectedDir ?? spec.detectDirs[0];
-  const configPath = path.join(home, baseDir, spec.configBasename);
-  return {
-    name: spec.name,
-    detected: detectedDir !== undefined,
-    configPath,
-    configWritten: detectedDir !== undefined ? await pathExists(configPath) : false,
-  };
 }
 
 /** Gather the full {@link StatusReport}. Never throws (collects errors inline). */

@@ -132,3 +132,12 @@
 - Files changed: tools/gocode-notify/src/setup.ts (new), tools/gocode-notify/test/setup.test.ts (new), tools/gocode-notify/src/cli.ts, tools/gocode-notify/src/status.ts
 - Commit: (see below)
 - Notes: Top-down orchestration per tracker order — setup() owns pair/detect/write/summary + idempotency + --force; per-runtime config writers (Claude/Cursor) are the NEXT two tasks and plug into the injectable RuntimeConfigWriter seam (default pendingConfigWriter writes nothing → honest "pending"). Exported detectRuntimes() from status.ts (gatherStatus reuses it). agent-driven mode injects fail-fast promptCode so absent --pair-code errors instead of hanging stdin (honors the readline guardrail lesson). Zero new deps.
+
+### iter-013 @ 2026-06-01 18:05
+- Task picked: Runtime detection (Claude Code / Cursor / OpenCode best-effort). Unit test with fixture HOMEs.
+- Result: success
+- Tests: pass (package `npm test` 121/121 on node:test, 12 new detect tests; loop test gate no-op exit 0)
+- Lint: pass (`tsc -p tsconfig.json --noEmit` strict clean; loop lint gate no-op exit 0)
+- Sentinel: pass (runId oxkufs4yy9qi2hglag9eisws, verdict pass, 0 findings — TRANSIENT: all 10 analyzers hit upstream 429 rate-limit so the review passed-through non-blocking, NOT a full review. No Critical → gate passed. Re-run later for a full pass if desired.)
+- Files changed: tools/gocode-notify/src/detect.ts (new), tools/gocode-notify/test/detect.test.ts (new), tools/gocode-notify/src/status.ts
+- Notes: Extracted the dir-only detector that lived in status.ts into a canonical src/detect.ts and added the PRD §5.2 "`claude` on PATH" branch for Claude Code. $PATH is injectable via DetectOptions.path so detection is deterministic in tests (real installs don't leak in). status.ts now re-exports RuntimeSpec/RUNTIMES/RuntimeStatus/detectRuntimes from detect.ts, so setup.ts + all existing test imports keep working untouched. 12 fixture-HOME cases cover dir detection, PATH detection, per-runtime PATH commands, configWritten flip, OpenCode dual-dir + first-wins, missing-HOME safety, and empty-PATH-segment handling.
