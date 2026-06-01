@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] Scaffold `tools/gocode-notify/` TS package (`package.json` name `@gocode/notify`, bin `gocode-notify`, zero heavy deps, test runner configured).
+- [x] Scaffold `tools/gocode-notify/` TS package (`package.json` name `@gocode/notify`, bin `gocode-notify`, zero heavy deps, test runner configured).
 - [ ] Implement creds module: read/write `~/.gocode/credentials` (chmod 600) + `config.json`, with server-URL precedence (`--server` > `GOCODE_SERVER` > creds > default). Unit tests against temp HOME.
 - [ ] Implement internal `send()` function: builds the `/notify/send` request, 5s timeout, exits 0 on any failure, logs to `~/.gocode/notify.log`. Unit test against a mock HTTP server (success + 5xx both non-blocking).
 - [ ] Implement offline outbox enqueue/flush (capped, drop-oldest). Unit test.
