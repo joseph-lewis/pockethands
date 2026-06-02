@@ -236,6 +236,105 @@ void main() {
     });
   });
 
+  // RALPH_ORACLE_PRIME PRD §4.5/§5.1 — the Oracle Prime profile field is parsed
+  // with the SAME forgiving normalization as the worker + oracle fields, and is
+  // independent of both (selecting a prime profile must not disturb the worker
+  // or oracle fields — all three coexist, mirroring the server-side accessor
+  // isolation in T1).
+  group('SettingsService.getSettings — default_ralph_oracle_prime_profile', () {
+    test('parses a non-empty prime profile name into the typed field',
+        () async {
+      final adapter = _CapturingAdapter(
+        (opts) async => _json(<String, Object?>{
+          'default_ralph_runner_profile': 'haiku',
+          'default_ralph_oracle_profile': 'sonnet',
+          'default_ralph_oracle_prime_profile': 'opus',
+        }),
+      );
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.getSettings(baseUrl: _baseUrl);
+
+      expect(r, isA<GetSettingsOk>());
+      final ok = r as GetSettingsOk;
+      expect(ok.settings.defaultRalphOraclePrimeProfile, 'opus');
+      // Prime is independent of worker AND oracle (§4.5): all three surface.
+      expect(ok.settings.defaultRalphRunnerProfile, 'haiku');
+      expect(ok.settings.defaultRalphOracleProfile, 'sonnet');
+    });
+
+    test('missing field reads as null ("same as oracle")', () async {
+      final adapter = _CapturingAdapter(
+        (opts) async => _json(<String, Object?>{
+          'default_ralph_runner_profile': 'haiku',
+          'default_ralph_oracle_profile': 'sonnet',
+        }),
+      );
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.getSettings(baseUrl: _baseUrl);
+      final ok = r as GetSettingsOk;
+      // No prime key present → null = "Same as oracle" (§4.5 fallback chain).
+      expect(ok.settings.defaultRalphOraclePrimeProfile, isNull);
+      // The worker + oracle fields still parse untouched.
+      expect(ok.settings.defaultRalphRunnerProfile, 'haiku');
+      expect(ok.settings.defaultRalphOracleProfile, 'sonnet');
+    });
+
+    test('explicit null reads as null', () async {
+      final adapter = _CapturingAdapter(
+        (opts) async =>
+            _json(<String, Object?>{'default_ralph_oracle_prime_profile': null}),
+      );
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.getSettings(baseUrl: _baseUrl);
+      expect(
+        (r as GetSettingsOk).settings.defaultRalphOraclePrimeProfile,
+        isNull,
+      );
+    });
+
+    test('blank/whitespace value reads as null', () async {
+      final adapter = _CapturingAdapter(
+        (opts) async => _json(
+            <String, Object?>{'default_ralph_oracle_prime_profile': '   '}),
+      );
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.getSettings(baseUrl: _baseUrl);
+      expect(
+        (r as GetSettingsOk).settings.defaultRalphOraclePrimeProfile,
+        isNull,
+      );
+    });
+
+    test('trims surrounding whitespace from a real value', () async {
+      final adapter = _CapturingAdapter(
+        (opts) async => _json(
+            <String, Object?>{'default_ralph_oracle_prime_profile': '  opus '}),
+      );
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.getSettings(baseUrl: _baseUrl);
+      expect(
+        (r as GetSettingsOk).settings.defaultRalphOraclePrimeProfile,
+        'opus',
+      );
+    });
+
+    test('non-Map body falls back to a null prime profile', () async {
+      final adapter = _CapturingAdapter((opts) async => _json(const <Object>[]));
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.getSettings(baseUrl: _baseUrl);
+      expect(
+        (r as GetSettingsOk).settings.defaultRalphOraclePrimeProfile,
+        isNull,
+      );
+    });
+  });
+
   group('SettingsService.updateField', () {
     test('POSTs the PRD §7.6 agent_settings_diff body with the value',
         () async {
@@ -313,6 +412,43 @@ void main() {
       // "Same as worker" is an explicit null clear, not an omission.
       expect(diff.containsKey('default_ralph_oracle_profile'), isTrue);
       expect(diff['default_ralph_oracle_profile'], isNull);
+    });
+
+    test('writes the prime profile name verbatim (§5.1)', () async {
+      final adapter =
+          _CapturingAdapter((opts) async => _json(const <String, Object>{}));
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.updateField(
+        'default_ralph_oracle_prime_profile',
+        'opus',
+        baseUrl: _baseUrl,
+      );
+
+      expect(r, isA<SaveSettingsOk>());
+      final data = adapter.allOptions.single.data as Map;
+      expect(data['agent_settings_diff'], <String, Object?>{
+        'default_ralph_oracle_prime_profile': 'opus',
+      });
+    });
+
+    test('writes a null prime profile ("Same as oracle") verbatim', () async {
+      final adapter =
+          _CapturingAdapter((opts) async => _json(const <String, Object>{}));
+      final svc = SettingsService(dio: _buildDio(adapter));
+
+      final r = await svc.updateField(
+        'default_ralph_oracle_prime_profile',
+        null,
+        baseUrl: _baseUrl,
+      );
+
+      expect(r, isA<SaveSettingsOk>());
+      final diff =
+          (adapter.allOptions.single.data as Map)['agent_settings_diff'] as Map;
+      // "Same as oracle" is an explicit null clear, not an omission.
+      expect(diff.containsKey('default_ralph_oracle_prime_profile'), isTrue);
+      expect(diff['default_ralph_oracle_prime_profile'], isNull);
     });
 
     test('maps 401/403 to Unauthorized', () async {

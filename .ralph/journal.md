@@ -116,3 +116,13 @@
 - Files changed: .cursor/skills/ralph/scripts/ralph_runner.py, .cursor/skills/ralph/scripts/_loop_inner.sh, .cursor/skills/ralph/scripts/tests/test_runner_retry_failover.py, .cursor/skills/ralph/scripts/tests/test_loop_fallback_models_plumbing.sh
 - Commit: pending
 - Notes: Retry/failover engine lives in ralph_runner.py::chat_complete (the only chat_complete in the tree; openhands oracle/Prime model selection is server-side via switch_profile, no HTTP chat seam there). Split into _chat_complete_once (typed ChatHTTPError/ChatNetworkError) + retry+failover wrapper; discrimination per §4.8.2 table. Driver fallback_models_csv + iter_fallback_csv (Prime-tier on PRIME_ITER_REASON, else Worker-tier) pass --fallback-models to both python spawns. Kept legacy HTTP-error message shape so temperature-deprecation retry still string-matches. Left driver-owned .ralph state files (loop.lock/queue.json/state.json) unstashed — live driver churn, not orphaned code.
+
+### iter-011 @ 2026-06-02 21:33
+- Task picked: T7 — Flutter settings service (add default_ralph_oracle_prime_profile to UserSettings parse/normalize + updateField writer)
+- Result: success
+- Tests: pass (30 passed — test/features/settings/settings_service_test.dart; flutter test --timeout=30s)
+- Lint: pass (flutter analyze clean on both files "No issues found"; configured lint gate no-op exit 0)
+- Sentinel: unreachable (infra 401 token_invalidated — reviewer cx/gpt-5.5-review auth invalidated, 10/10 modules failed; skip_if_unreachable=true → gate passed per prompt step 15)
+- Files changed: pockethands/lib/features/settings/system_prompt/settings_service.dart, pockethands/test/features/settings/settings_service_test.dart
+- Commit: pending
+- Notes: Mirrored the oracle field exactly (forgiving normalize: non-empty trimmed wins else null). No new bespoke writer — generic updateField already PUTs {agent_settings_diff:{field:value}} with null verbatim. Added 6 getSettings + 2 updateField tests; asserted all three tiers coexist independently. Left driver-owned .ralph state files unstashed.

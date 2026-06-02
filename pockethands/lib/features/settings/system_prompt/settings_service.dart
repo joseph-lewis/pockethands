@@ -107,6 +107,7 @@ class UserSettings {
     this.globalSystemPrompt,
     this.defaultRalphRunnerProfile,
     this.defaultRalphOracleProfile,
+    this.defaultRalphOraclePrimeProfile,
     this.defaultSentinelReviewProfile,
     this.memoryEnabled = true,
     this.oracleAutoanswerConfidenceThreshold = 0.85,
@@ -134,6 +135,17 @@ class UserSettings {
   /// null). Surfaced in the app as the "Ralph oracle model (overseer)" tile
   /// (§5.1). Old settings documents without the field load as null.
   final String? defaultRalphOracleProfile;
+
+  /// RALPH_ORACLE_PRIME PRD §4.5/§5.1 — name of the user's `LlmProfile` that
+  /// the Ralph **Oracle Prime** (the rescuer that takes over when the Worker
+  /// spirals, fixes the blocker, then hands back) uses. Null means "Same as
+  /// Oracle": the server resolution rule (§4.5) falls back to
+  /// `default_ralph_oracle_profile`, then `default_ralph_runner_profile`, then
+  /// the user's active profile. Parsed with the SAME forgiving normalization as
+  /// the worker + oracle fields (non-empty trimmed string wins; else null).
+  /// Surfaced in the app as the "Oracle Prime model (rescuer)" tile (§5).
+  /// Old settings documents without the field load as null.
+  final String? defaultRalphOraclePrimeProfile;
 
   /// SENTINEL_MULTI_TENANT PRD §5.1/§7.1 — name of the user's `LlmProfile`
   /// that Sentinel uses when reviewing their code. Null means "use the
@@ -187,6 +199,7 @@ class UserSettings {
     final prompt = raw['global_system_prompt'];
     final ralph = raw['default_ralph_runner_profile'];
     final ralphOracle = raw['default_ralph_oracle_profile'];
+    final ralphOraclePrime = raw['default_ralph_oracle_prime_profile'];
     final sentinel = raw['default_sentinel_review_profile'];
     return UserSettings(
       globalSystemPrompt: prompt is String ? prompt : null,
@@ -195,6 +208,10 @@ class UserSettings {
       defaultRalphOracleProfile:
           ralphOracle is String && ralphOracle.trim().isNotEmpty
               ? ralphOracle.trim()
+              : null,
+      defaultRalphOraclePrimeProfile:
+          ralphOraclePrime is String && ralphOraclePrime.trim().isNotEmpty
+              ? ralphOraclePrime.trim()
               : null,
       defaultSentinelReviewProfile: sentinel is String &&
               sentinel.trim().isNotEmpty
