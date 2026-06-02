@@ -390,23 +390,97 @@ default without risk:
 5. **Single-shot per task** (`prime_rescue_attempted_for`) — see §4.6.4. Prime is
    never dispatched twice for the same stuck task.
 
-### 4.8 Reliability fix — retry transient oracle/Prime HTTP errors (REQUIRED)
+### 4.8 Reliability — retry + automatic model failover (dead-pool survival)
 
-A related reliability bug was found during this work and MUST be fixed as part of
-this PRD: **transient `429` / `5xx` errors from the hosted oracle/Prime endpoint
-were counting as HARD failures**, incrementing `consecutive_failures` and pausing
-the whole loop overnight on what was really a momentary rate-limit. Add
-**exponential-backoff retry (honoring `Retry-After`)** directly in the runner's
-HTTP layer (the same curl/HTTP seam the oracle and Prime calls go through):
+Two complementary mechanisms; BOTH are required. They are **distinct problems**:
+retry handles a *temporarily unavailable* server; failover handles a *dead worker
+pool for this model* that retry alone cannot fix (retrying the same dead model N
+times just exhausts the budget and pauses the loop).
 
-- Retry on `429` and `5xx` (NOT on `4xx` other than 429 — those are real errors).
+#### 4.8.1 Exponential-backoff retry for transient errors
+
+**Problem:** transient `429` / `5xx` errors from the oracle/Prime endpoint were
+counting as HARD failures, incrementing `consecutive_failures` and pausing the
+whole loop overnight on a momentary rate-limit.
+
+Add **exponential-backoff retry (honoring `Retry-After`)** directly in the
+runner's HTTP layer (the same curl/HTTP seam the oracle and Prime calls go
+through):
+
+- Retry on `429` and `5xx` (NOT on `4xx` other than 429 — those are real errors
+  that would fail identically on retry).
 - Honor a `Retry-After` header when present; otherwise exponential backoff
   (e.g. 2s, 4s, 8s, capped) with a small bounded retry count (e.g. 4).
-- A request that succeeds after retries is a SUCCESS — it must NOT increment
+- A request that succeeds after retries is a SUCCESS — it MUST NOT increment
   `consecutive_failures`. Only after the retry budget is exhausted does it count
   as a failure.
-- This benefits BOTH the oracle call and every Prime call (in-iter and
-  loop-level), since they share the HTTP layer.
+- Applies to BOTH the oracle call and every Prime call (in-iter and loop-level),
+  since they share the HTTP layer.
+
+#### 4.8.2 Automatic model failover (dead-worker-pool survival)
+
+**Problem:** if the oracle/Prime model variant (e.g. a `-high`/extended-thinking
+or `-opus` variant) routes to a backend account whose **worker pool dies**, the
+server returns `HTTP 429 "no live workers for model"`. Retrying the same dead
+model N times just exhausts the retry budget and pauses the loop — even though a
+**sibling model** (same family, different account/pool) has live workers.
+
+This is SEPARATE from §4.8.1: §4.8.1 handles a temporarily slow server; §4.8.2
+handles a model-specific pool outage where the right fix is to try a DIFFERENT
+model, not the same one again.
+
+**Fix — three-part, all in `ralph_runner_openhands.sh` + config:**
+
+**Part A — Runner: try-list with per-model retry budgets.** In the
+`chat_completion` (oracle/Prime HTTP call) function, add a `fallback_models` list
+param. Build an **ordered try-list**: `[primary_model] + fallback_models`. Give
+each model its OWN transient-retry budget (§4.8.1). When the primary exhausts its
+retry budget on a transient/pool-down signal (429 specifically — NOT on `4xx`
+auth/bad-request, which would fail identically on sibling models), **advance to
+the next model in the list** and rebuild the request with it. Return the first
+successful response. Bubble up permanent errors (auth, bad-request) immediately
+without advancing. Skip model failover on **network faults** (connection refused,
+DNS failure) — they hit all models equally and failover won't help.
+
+**Part B — Config: `fallback_models` list per tier.** Add `fallback_models: []`
+to the `runner`, `oracle`, and `oracle_prime` blocks (see §6 config update).
+Populate the **hosted tiers** with sibling model strings (same family, different
+cost/pool — e.g. `["cp/claude-sonnet-4-6", "cp/haiku"]`); leave **local-only
+workers** empty (no sibling makes sense). The runner reads this array per-tier and
+passes it when calling oracle or Prime.
+
+**Part C — Driver: plumb the list.** The loop driver (`_loop_inner.sh`) reads
+the per-tier `fallback_models` JSON array from config → converts to CSV → passes
+as `--fallback-models <csv>` to the runner on the worker, oracle, AND prime
+invocations (the runner already parses its own config for the primary model; this
+adds the fallback list for the retry layer).
+
+**Model-variant preference note:** prefer the **plain model name** over
+`-high`/`-extended-thinking` variants for the oracle/Prime **primary** unless the
+specific variant's account pool is confirmed to have live workers. The `-high`
+variants often route to a separate, less-provisioned account pool — exactly the
+failure mode this failover is designed to recover from. If you want extended
+thinking, put the plain name FIRST (primary) and the `-high` variant LAST (fallback,
+so it's tried only when the plain pool is also down):
+```jsonc
+// oracle primary:  "cp/claude-opus-4-8"        (well-provisioned plain pool)
+// oracle fallback: ["cp/claude-opus-4-8-high",  (try extended-thinking second)
+//                   "cp/claude-sonnet-4-6"]     (lighter sibling, last resort)
+```
+
+**Failure signal discrimination (critical — do NOT failover on these):**
+| Signal | Failover? | Why |
+|---|---|---|
+| `429` "no live workers for model" | ✅ Yes, after per-model retry budget | Pool down, sibling may be up |
+| `429` rate-limit (has `Retry-After`) | ❌ No — retry §4.8.1 first | Momentary, same account will recover |
+| `5xx` (server error, transient) | ❌ No — retry §4.8.1 first | Transient, not model-specific |
+| `401` / `403` auth failure | ❌ Never | Sibling models use same key; failover pointless |
+| `400` bad request | ❌ Never | Request is malformed; sibling won't fix it |
+| Network fault (DNS/refused) | ❌ Never | All models unreachable; failover pointless |
+
+Discriminate by checking the response body for "no live workers" before deciding
+to advance vs retry (a plain 429 with `Retry-After` is a rate-limit, not a dead
+pool, and should go through §4.8.1 backoff first).
 
 ## 5. Flutter UI (GoCode app) — the three-picker "Ralph loop models" group
 
@@ -453,6 +527,26 @@ In `.ralph/config.json` `runner.openhands` (and the template
 `.cursor/skills/ralph/templates/config.json.tmpl`), add:
 
 ```jsonc
+// --- WORKER tier ---
+"runner": {
+  // ... existing fields ...
+  "fallback_models": []         // ordered fallback model strings tried when the primary
+                                // exhausts its retry budget on a dead-pool 429 (§4.8.2).
+                                // Local-only workers: leave empty. Hosted: list siblings,
+                                // e.g. ["cp/claude-sonnet-4-6", "cp/haiku"]. Each sibling
+                                // gets its own transient-retry budget before advancing.
+},
+
+// --- ORACLE tier ---
+"oracle": {
+  // ... existing fields ...
+  "fallback_models": ["cp/claude-sonnet-4-6", "cp/haiku"]
+                                // prefer the PLAIN primary name (e.g. "cp/claude-opus-4-8")
+                                // over -high/-extended-thinking variants for the primary.
+                                // Put -high variants LAST in fallback if you want them at all.
+},
+
+// --- ORACLE PRIME tier ---
 "oracle_prime": {
   "enabled": true,
   "spiral_threshold": 3,        // IN-ITER: identical agent-action rounds before takeover (min 2)
@@ -463,13 +557,18 @@ In `.ralph/config.json` `runner.openhands` (and the template
                                 //   attempt on the SAME task finishes, right before a 4th starts.
                                 //   (falls back to same_task_hang_limit when unset/null)
   "prime_max_rounds": 12,       // hard cap on Prime rounds per takeover/rescue (force-handback)
-  "profile_name": null          // resolved per §4.5: prime → oracle → worker → active
+  "profile_name": null,         // resolved per §4.5: prime → oracle → worker → active
+  "fallback_models": ["cp/claude-sonnet-4-6", "cp/haiku"]
+                                // same failover logic as oracle; sibling list for dead-pool 429
 }
 ```
 
 - `spiral_threshold` drives the **in-iteration** detector (§4.1); `loop_fail_limit`
   drives the **loop-level** detector (§4.6). Both share `profile_name` +
   `prime_max_rounds`.
+- `fallback_models` is per-tier (§4.8.2); each tier's list is independent. The
+  driver reads each tier's array → CSV → passes as `--fallback-models` when
+  invoking the runner for that tier.
 - The driver tracks `PRIME_ITER_REASON` (one-shot, cleared every iter top) and
   `prime_rescue_attempted_for` (single-shot-per-task guard) in its loop state —
   see §4.6/§4.7. These are ephemeral loop state, not persisted across users.
@@ -510,9 +609,18 @@ In `.ralph/config.json` `runner.openhands` (and the template
    and **`PRIME_ITER_REASON` is cleared at the top of every iteration's outcome
    dispatch** — together these guarantee no Prime-on-Prime spiral and that a
    normal iteration can never accidentally run as Prime (§4.7).
-9. **Transient 429/5xx must NOT pause the loop** — the retry layer (§4.8) absorbs
-   them; only an exhausted retry budget counts as a failure. A rate-limit blip is
-   never a "hard failure".
+9. **Transient 429/5xx must NOT pause the loop** — the retry layer (§4.8.1)
+   absorbs them; only an exhausted retry budget (after §4.8.2 failover) counts as
+   a failure. A rate-limit blip or dead pool is never a "hard failure" while
+   sibling models exist.
+10. **Failover is model-only — never a credential swap.** The `fallback_models`
+    list contains only MODEL STRINGS (e.g. `"cp/claude-sonnet-4-6"`), not keys or
+    endpoints. The runner uses the SAME API key / base-url for all fallbacks in a
+    tier (they are siblings on the same bridge — different model names, same
+    auth). Do NOT add per-fallback key fields; this is not a multi-account
+    credential system. NEVER log the API key during failover. Per-user isolation is
+    unchanged: the fallback models run under the same user's JWT + sandbox as the
+    primary (§3.3).
 
 ## 8. Tasks (each independently verifiable)
 
@@ -543,13 +651,18 @@ In `.ralph/config.json` `runner.openhands` (and the template
   through GET as top-level `default_ralph_oracle_prime_profile:"opus"`, blank
   reads back null, and worker+oracle values are untouched. `py_compile`+pytest.
 
-- [ ] T3 — Prime resolution in runner config (script test). In `ralph_init.sh` /
-  config scaffold, persist `runner.openhands.oracle_prime` block
-  (`enabled`/`spiral_threshold`/`prime_max_rounds`/`profile_name`), resolving
-  `profile_name` per §4.5 (prime → oracle → worker → active). **Done when:** a
-  script test under `.pockethands-patches/v0/tests/scripts/` asserts: with a
-  prime profile set, `oracle_prime.profile_name` = it; with only oracle set,
-  prime resolves to oracle; with nothing, prime resolves to worker/active.
+- [ ] T3 — Prime resolution + failover config scaffold (script test). In
+  `ralph_init.sh` / config scaffold, persist the full `oracle_prime` block
+  (`enabled`/`spiral_threshold`/`loop_fail_limit`/`prime_max_rounds`/`profile_name`/
+  `fallback_models`), resolving `profile_name` per §4.5. Also scaffold
+  `fallback_models: []` on the `runner` and `oracle` blocks. Set these defaults in
+  BOTH the per-project `.ralph/config.json` AND the global
+  `.cursor/skills/ralph/templates/config.json.tmpl` so new projects inherit them.
+  **Done when:** a script test asserts: `oracle_prime.profile_name` resolves
+  correctly (prime→oracle→worker→active chain); all three tiers have an explicit
+  `fallback_models` key (empty list by default); both config sources carry the
+  full block; and the `-high`/extended-thinking variant guidance (§4.8.2 note) is
+  reflected by the default primary profile being the plain name, not `-high`.
 
 - [ ] T4 — Spiral detection in the poll loop (bash + script test). In
   `ralph_runner_openhands.sh` `oh_poll_loop`, add the rolling signature tracker
@@ -623,14 +736,28 @@ In `.ralph/config.json` `runner.openhands` (and the template
   auto-skip-at-`same_task_hang_limit` behaviour is byte-for-byte preserved.
   `bash -n` clean.
 
-- [ ] T6c — **Transient 429/5xx retry in the HTTP layer** (bash/py + unit test).
-  Add exponential-backoff retry (honoring `Retry-After`; retry on 429 + 5xx only;
-  bounded count) to the runner's HTTP seam shared by the oracle + Prime calls
-  (§4.8). A request that succeeds after retries is a SUCCESS and must NOT increment
-  `consecutive_failures`; only an exhausted budget counts as a failure. **Done
-  when:** a unit/script test (curl/HTTP double) asserts: a 429 then 200 → one
-  success, zero failure increments; `Retry-After` is honored when present; a 4xx
-  (non-429) is NOT retried; an exhausted budget counts as exactly one failure.
+- [ ] T6c — **Retry (§4.8.1) + automatic model failover (§4.8.2)** (bash/py +
+  unit tests — two sub-concerns, one task, test both). (a) **Retry:** add
+  exponential-backoff retry (honoring `Retry-After`; retry on 429 + 5xx only;
+  bounded count) to the runner's HTTP seam shared by oracle + Prime calls. A
+  request that succeeds after retries is a SUCCESS and MUST NOT increment
+  `consecutive_failures`; only an exhausted budget counts as a failure. (b)
+  **Failover:** add `fallback_models` list param to the `chat_completion` function;
+  build the ordered try-list `[primary] + fallbacks`; give each model its OWN
+  per-model retry budget; when the primary exhausts its budget on a dead-pool `429`
+  ("no live workers for model" in the response body — NOT on a `Retry-After` 429
+  or any `4xx` or network fault), advance to the next sibling model and rebuild the
+  request; bubble permanent errors immediately without advancing; skip failover on
+  network faults. The driver reads `fallback_models` JSON array from config → CSV
+  → passes as `--fallback-models` to the runner on ALL three tier invocations
+  (worker, oracle, Prime). **Done when:** unit/script tests assert: (i) a 429 with
+  `Retry-After` → backoff-retry, NO failover; (ii) a 429 "no live workers" (no
+  `Retry-After`) exhausts per-model budget → advances to next fallback, which
+  returns 200 → overall success, zero `consecutive_failures` increment; (iii) a
+  `401` is NOT retried AND NOT failed-over; (iv) a network fault is NOT failed-over;
+  (v) all three fallbacks exhausted → exactly one failure count. `bash -n` / pytest
+  clean. Also assert the driver correctly passes the right tier's `fallback_models`
+  array as `--fallback-models` to each runner invocation.
 
 - [ ] T7 — Flutter settings service (Dart + unit tests). Add
   `default_ralph_oracle_prime_profile` to `UserSettings` (parse + normalize) and
@@ -724,9 +851,13 @@ In `.ralph/config.json` `runner.openhands` (and the template
   fail paths, and `MAX_CONSECUTIVE_FAILURES (default 5) > loop_fail_limit (3)` so
   the hard-pause never swallows Prime's turn. With Prime disabled, the original
   auto-skip behaviour is byte-for-byte preserved.
-- **Reliability:** transient 429/5xx from the oracle/Prime endpoint are retried
-  with backoff (honoring `Retry-After`) and do NOT pause the loop; only an
-  exhausted retry budget counts as a failure.
+- **Reliability — retry + failover (§4.8):** transient 429/5xx are retried with
+  backoff (honoring `Retry-After`) and do NOT pause the loop. A dead-pool 429 ("no
+  live workers for model") triggers automatic failover to the next sibling in
+  `fallback_models` (model-only, same key, same sandbox, same user JWT) — the loop
+  survives a dead model pool without pausing. Auth/network faults are never
+  failed-over. Plain primary model names are preferred over `-high` variants unless
+  the variant's pool is confirmed provisioned.
 - With Prime disabled or unresolvable, a spiral at EITHER altitude degrades to the
   existing advisory / pre-Prime path — byte-for-byte. A failed `switch_profile` or
   rescue never aborts the loop.
