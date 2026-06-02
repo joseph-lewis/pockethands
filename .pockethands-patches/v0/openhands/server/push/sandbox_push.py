@@ -599,6 +599,7 @@ def on_sandbox_turn_complete(
     git: Optional[GitRunner] = None,
     compose: Optional[CommitComposer] = None,
     settings: Optional[dict[str, Any]] = None,
+    llm_summarise: Optional[Callable[[str], str]] = None,
 ) -> SandboxTurnHookResult:
     """The sandbox turn-completion hook (PRD §4 trigger).
 
@@ -616,6 +617,14 @@ def on_sandbox_turn_complete(
     (PRD §4 / §5.6 / §5.7). ``settings`` may be injected directly (tests /
     callers that already resolved them); otherwise they are loaded from the
     store scoped to the resolved ``user_id`` (per-user isolation, AC-6).
+
+    Commit message (T-P2): pass ``llm_summarise`` — the user's ACTIVE LLM
+    PROFILE adapted to a ``Callable[[str], str]`` — to summarise the sandbox
+    diff via that model (the user already pays for it → free, PRD §4). When
+    given (and no explicit ``compose`` override is supplied) the hook builds an
+    LLM-backed composer bound to this turn's git runner, with the deterministic
+    message as the guaranteed fallback. With neither, the flow uses the
+    deterministic message (T-P1 behaviour).
     """
     try:
         user_id = _extract_user_id(session)
@@ -635,12 +644,28 @@ def on_sandbox_turn_complete(
             else load_merged_settings(session_factory, user_id, repo_key)
         )
 
+        # T-P2: when an active-LLM-profile summariser is supplied and the caller
+        # hasn't injected an explicit composer, build the LLM-backed composer
+        # bound to THIS turn's git runner (so it reads the staged sandbox diff)
+        # with the deterministic message as its guaranteed fallback.
+        effective_git = git
+        effective_compose = compose
+        if effective_compose is None and llm_summarise is not None:
+            effective_git = git or make_git_runner(work_dir)
+            # Lazy import keeps the T-P1 git-flow path import-light (and avoids a
+            # module-load cycle: sandbox_commit_message imports from this module).
+            from .sandbox_commit_message import build_llm_composer
+
+            effective_compose = build_llm_composer(
+                llm_summarise, effective_git, settings=merged
+            )
+
         result = maybe_auto_push(
             settings=merged,
             work_dir=work_dir,
             source="sandbox",
-            git=git,
-            compose=compose,
+            git=effective_git,
+            compose=effective_compose,
         )
 
         # On a push, stamp the commit summary onto the session so the existing
