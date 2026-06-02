@@ -96,3 +96,13 @@
 - Files changed: pockethands/docs/POCKETHANDS_DEPLOY_RUNBOOK.md (docs-only; no server/production code)
 - Commit: (see next)
 - Notes: CONCURRENCY RE-CHECK (per [2026-06-02 14:06] guardrail): exactly ONE OpenHandApp iter live (tmux ralph-iter-007-47490=me); loop.lock PID 72830 alive = OpenHandApp driver. Added a "Troubleshooting" section to the deploy runbook documenting the immediate manual cleanup `docker ps --filter name=agent-server --filter status=paused -q | xargs -r docker rm -f`. READ-SAFETY EMPIRICALLY VERIFIED: ran ONLY the read-only `docker ps ... -q` half on this Mac (which has ~20 unrelated containers: sentinel-core, supabase_*, DBMCP) → returned EMPTY, proving the name=agent-server substring filter never matches non-agent-server containers; status=paused excludes live sandboxes; xargs -r is a no-op on empty input (proven). Doc also includes a non-destructive preview command + cross-links IDLE_SANDBOX_REAPER.md (forward ref — that doc lands in T8) and notes the history-preservation guarantee (§4.4). Committed only the task file + tracker/journal; left driver-managed loop.lock/state.json out of the commit.
+
+### iter-008 @ 2026-06-02 14:45
+- Task picked: T8 — Docs. Write `pockethands/docs/IDLE_SANDBOX_REAPER.md` (TTL semantics, idle determination, history-preservation guarantee, config env, per-user isolation, pauser relationship).
+- Result: success
+- Tests: pass (no test cmd configured — exit 0)
+- Lint: pass (no lint cmd configured — exit 0)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated, 8/8 analyzers failed — infra outage; skip_if_unreachable=true → gate passed per step 186)
+- Files changed: pockethands/docs/IDLE_SANDBOX_REAPER.md
+- Commit: (see next)
+- Notes: Doc-only. Grounded in sandbox_reaper.py (canonical OPENHANDS_SANDBOX_REAPER_* reaper), runbook back-links (§4.4), AGENTS.md rule 3. Distinguished the OPENHANDS_SANDBOX_REAPER_* reaper from the older dark-by-default OH_SANDBOX_REAPER_* side-reaper. Cross-links .ralph/prd.md + POCKETHANDS_DEPLOY_RUNBOOK.md (sibling relative link, matching runbook's existing back-links). Stripped stray closing tags that leaked into the Write before committing.
