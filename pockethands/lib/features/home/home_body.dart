@@ -120,10 +120,16 @@ class HomeBody extends ConsumerWidget {
     // restores the normal content (and its pull-to-refresh).
     final query = ref.watch(homeSearchQueryProvider);
     if (query.trim().isNotEmpty) {
+      // GOCODE_HOME_UX §3.6: the scope chips narrow the search to chats-only
+      // or projects-only. Watched here and passed down so a chip toggle
+      // re-evaluates the (filtered) results + AI fallback via
+      // didUpdateWidget.
+      final scope = ref.watch(homeSearchScopeProvider);
       return _SearchResults(
         chatsAsync: chatsAsync,
         reposAsync: reposAsync,
         query: query,
+        scope: scope,
       );
     }
 
@@ -164,11 +170,17 @@ class _SearchResults extends ConsumerStatefulWidget {
     required this.chatsAsync,
     required this.reposAsync,
     required this.query,
+    required this.scope,
   });
 
   final AsyncValue<AppConversationsResult> chatsAsync;
   final AsyncValue<GitRepositoriesResult> reposAsync;
   final String query;
+
+  /// GOCODE_HOME_UX §3.6: which result kinds are in scope (chats / projects).
+  /// A kind that's out of scope contributes no local results AND skips its AI
+  /// fallback call.
+  final HomeSearchScope scope;
 
   @override
   ConsumerState<_SearchResults> createState() => _SearchResultsState();
@@ -189,6 +201,12 @@ class _SearchResultsState extends ConsumerState<_SearchResults> {
   /// done). Null when no AI search is in flight for the visible query — e.g.
   /// local matches exist, or the query is too short.
   String? _aiTarget;
+
+  /// The scope ([HomeSearchScope]) the in-flight/last AI fallback was armed
+  /// for. Tracked alongside [_aiTarget] so toggling a scope chip (§3.6)
+  /// re-arms the fallback — e.g. re-selecting "Projects" after it was off
+  /// must fire the repo AI search that the earlier run skipped.
+  HomeSearchScope? _aiScope;
   _AiPhase _phase = _AiPhase.idle;
   HomeAiSearchResult _aiChat = HomeAiSearchResult.none;
   HomeAiSearchResult _aiRepo = HomeAiSearchResult.none;
@@ -212,11 +230,18 @@ class _SearchResultsState extends ConsumerState<_SearchResults> {
     super.dispose();
   }
 
-  List<AppConversation> get _localChats =>
-      fuzzyFilterChats(widget.query, _HomeContent._chatsFrom(widget.chatsAsync));
+  // GOCODE_HOME_UX §3.6: a kind that's out of scope contributes no local
+  // results (the chip narrows the search), so the section is omitted and the
+  // AI fallback for it is skipped.
+  List<AppConversation> get _localChats => widget.scope.chats
+      ? fuzzyFilterChats(
+          widget.query, _HomeContent._chatsFrom(widget.chatsAsync))
+      : const <AppConversation>[];
 
-  List<Repository> get _localRepos =>
-      fuzzyFilterRepos(widget.query, _HomeContent._reposFrom(widget.reposAsync));
+  List<Repository> get _localRepos => widget.scope.projects
+      ? fuzzyFilterRepos(
+          widget.query, _HomeContent._reposFrom(widget.reposAsync))
+      : const <Repository>[];
 
   /// Decide whether the AI fallback should (re)arm for the current query.
   /// Called from [didChangeDependencies]/[didUpdateWidget] (NOT [build]), so
@@ -235,41 +260,51 @@ class _SearchResultsState extends ConsumerState<_SearchResults> {
       _debounce = null;
       _cancelAutoNav();
       _aiTarget = null;
+      _aiScope = null;
       _phase = _AiPhase.idle;
       _aiChat = HomeAiSearchResult.none;
       _aiRepo = HomeAiSearchResult.none;
       return;
     }
 
-    // Already debouncing / loading / done for exactly this query → leave it.
-    if (_aiTarget == widget.query) return;
+    // Already debouncing / loading / done for exactly this query AND scope →
+    // leave it. A scope change (§3.6) re-arms so the newly-included kind's AI
+    // fallback fires.
+    if (_aiTarget == widget.query && _aiScope == widget.scope) return;
 
-    // New qualifying query → restart the debounce window (and drop any cancel
-    // toast / pending auto-nav left over from the previous query).
+    // New qualifying query (or scope) → restart the debounce window (and drop
+    // any cancel toast / pending auto-nav left over from the previous query).
     _debounce?.cancel();
     _cancelAutoNav();
     _aiTarget = widget.query;
+    _aiScope = widget.scope;
     _phase = _AiPhase.debouncing;
     _aiChat = HomeAiSearchResult.none;
     _aiRepo = HomeAiSearchResult.none;
-    _debounce = Timer(kHomeAiSearchDebounce, () => _runAiSearch(widget.query));
+    _debounce = Timer(
+        kHomeAiSearchDebounce, () => _runAiSearch(widget.query, widget.scope));
   }
 
-  Future<void> _runAiSearch(String q) async {
-    if (!mounted || _aiTarget != q) return;
+  Future<void> _runAiSearch(String q, HomeSearchScope scope) async {
+    if (!mounted || _aiTarget != q || _aiScope != scope) return;
     setState(() => _phase = _AiPhase.loading);
 
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
     final service = ref.read(homeSearchServiceProvider);
     // Chat + repo fallbacks run together — the unified results list shows
-    // whichever the LLM is confident about (§3.3/§3.4).
+    // whichever the LLM is confident about (§3.3/§3.4). A kind that's out of
+    // scope (§3.6) skips its call and stays [HomeAiSearchResult.none].
     final results = await Future.wait([
-      service.aiSearchChats(baseUrl: baseUrl, query: q),
-      service.aiSearchRepos(baseUrl: baseUrl, query: q),
+      scope.chats
+          ? service.aiSearchChats(baseUrl: baseUrl, query: q)
+          : Future.value(HomeAiSearchResult.none),
+      scope.projects
+          ? service.aiSearchRepos(baseUrl: baseUrl, query: q)
+          : Future.value(HomeAiSearchResult.none),
     ]);
 
-    // Bail if the query moved on (or we were disposed) while in flight.
-    if (!mounted || _aiTarget != q) return;
+    // Bail if the query/scope moved on (or we were disposed) while in flight.
+    if (!mounted || _aiTarget != q || _aiScope != scope) return;
     setState(() {
       _aiChat = results[0];
       _aiRepo = results[1];

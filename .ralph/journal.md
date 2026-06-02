@@ -105,3 +105,13 @@
 - Files changed: pockethands/lib/features/home/home_body.dart, pockethands/test/home_ai_no_results_test.dart (new)
 - Commit: (see below)
 - Notes: PRD §3.5. New _maybeShowNoResultsSnackBar() called once from _runAiSearch (the one-shot moment the AI result lands), guarded by !mounted and (_aiChat.hasMatch || _aiRepo.hasMatch) → fires only when both local (guaranteed empty on AI path) and AI find nothing. colorScheme.error bg + onError text, floating, key home-search-no-results-snackbar, text 'No results found for "<query>"'. Too-short (<3 char) query never enters AI path so no snackbar there. Inline "No matches" placeholder unchanged. Narrowly scoped; existing AI/local search tests still green.
+
+### iter-010 @ 2026-06-02 19:58
+- Task picked: Filter chips allow narrowing search to chats-only or projects-only.
+- Result: success
+- Tests: pass (flutter test test/home_search_test.dart --timeout=30s — 16/16, +5 new chip tests)
+- Lint: pass (dart analyze on home_search_bar.dart + home_body.dart — No issues found)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated, 11/11 analyzer modules failed — infra outage; runId fe6k1s40t9ajwj5r5p9tgzv9; skip_if_unreachable=true → gate passed)
+- Files changed: pockethands/lib/features/home/home_search_bar.dart, pockethands/lib/features/home/home_body.dart, pockethands/test/home_search_test.dart
+- Commit: (see below)
+- Notes: PRD §3.6. New homeSearchScopeProvider (StateProvider<({bool chats, bool projects})>, both default true, in-memory only) + kHomeSearchScopeAll. _ScopeChips widget = two FilterChips ("Chats"/"Projects", keys home-search-chip-chats/-projects) rendered below the field only when query non-empty; toggling guards against deselecting the last chip (no-op if it would zero out both). Scope resets to both via ref.listen on homeSearchQueryProvider when the bar clears (fires outside build). _SearchResults now takes `scope`: out-of-scope kinds yield no local results (getters gated) AND skip their AI fallback call; _evaluate re-arms + _runAiSearch re-checks on _aiScope so a chip toggle re-fires the AI search for a newly-included kind. Narrowly scoped — no refactor of unrelated home code. Left .ralph/ driver runtime state (loop.lock/queue.json/state.json) untouched; scoped commit to task files. NOTE: shell cwd was pockethands/ this iter — used absolute paths for .ralph writes.

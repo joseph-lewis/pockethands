@@ -204,4 +204,124 @@ void main() {
       expect(find.byKey(const ValueKey('home-search-results')), findsNothing);
     });
   });
+
+  group('scope filter chips (§3.6)', () {
+    const chatsChip = ValueKey('home-search-chip-chats');
+    const projectsChip = ValueKey('home-search-chip-projects');
+
+    Widget harness() {
+      return ProviderScope(
+        overrides: [
+          appConversationsSearchProvider.overrideWith(
+            (ref, q) async => const AppConversationsOk([
+              // Title contains "driver" → matches the query below.
+              AppConversation(id: 'c1', title: 'driver crash fix'),
+            ]),
+          ),
+          gitRepositoriesAllProvidersSearchProvider.overrideWith(
+            (ref, q) async => const GitRepositoriesOk([
+              Repository(fullName: 'acme/driver-busminder-flutter'),
+            ]),
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                HomeSearchBar(),
+                Expanded(child: HomeBody()),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('chips appear only once the bar has text', (tester) async {
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+
+      // No query yet → no chips.
+      expect(find.byKey(chatsChip), findsNothing);
+      expect(find.byKey(projectsChip), findsNothing);
+
+      await tester.enterText(find.byKey(HomeSearchBar.fieldKey), 'driver');
+      await tester.pumpAndSettle();
+
+      // Typing reveals both chips, both selected by default.
+      expect(find.byKey(chatsChip), findsOneWidget);
+      expect(find.byKey(projectsChip), findsOneWidget);
+      // Both kinds shown.
+      expect(find.text('driver crash fix'), findsOneWidget);
+      expect(find.text('acme/driver-busminder-flutter'), findsOneWidget);
+    });
+
+    testWidgets('deselecting Projects narrows to chats only', (tester) async {
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(HomeSearchBar.fieldKey), 'driver');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(projectsChip));
+      await tester.pumpAndSettle();
+
+      expect(find.text('driver crash fix'), findsOneWidget);
+      expect(find.text('acme/driver-busminder-flutter'), findsNothing);
+    });
+
+    testWidgets('deselecting Chats narrows to projects only', (tester) async {
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(HomeSearchBar.fieldKey), 'driver');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(chatsChip));
+      await tester.pumpAndSettle();
+
+      expect(find.text('acme/driver-busminder-flutter'), findsOneWidget);
+      expect(find.text('driver crash fix'), findsNothing);
+    });
+
+    testWidgets('the last selected chip cannot be deselected', (tester) async {
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(HomeSearchBar.fieldKey), 'driver');
+      await tester.pumpAndSettle();
+
+      // Turn Projects off, then try to turn Chats off too — the guard keeps
+      // at least one kind in scope, so chats stay visible.
+      await tester.tap(find.byKey(projectsChip));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(chatsChip));
+      await tester.pumpAndSettle();
+
+      expect(find.text('driver crash fix'), findsOneWidget);
+
+      final chatsWidget = tester.widget<FilterChip>(find.byKey(chatsChip));
+      expect(chatsWidget.selected, isTrue);
+    });
+
+    testWidgets('scope resets to both when the bar is cleared and reopened',
+        (tester) async {
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(HomeSearchBar.fieldKey), 'driver');
+      await tester.pumpAndSettle();
+
+      // Narrow to chats-only, then clear the bar.
+      await tester.tap(find.byKey(projectsChip));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('home-search-clear')));
+      await tester.pumpAndSettle();
+
+      // Re-open: both chips selected again (scope reset).
+      await tester.enterText(find.byKey(HomeSearchBar.fieldKey), 'driver');
+      await tester.pumpAndSettle();
+
+      final projectsWidget =
+          tester.widget<FilterChip>(find.byKey(projectsChip));
+      expect(projectsWidget.selected, isTrue);
+      expect(find.text('acme/driver-busminder-flutter'), findsOneWidget);
+    });
+  });
 }

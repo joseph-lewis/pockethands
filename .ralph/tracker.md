@@ -16,7 +16,7 @@
 - [x] AI search triggers after 600ms debounce when local results are 0.
 - [x] On confident AI match: auto-navigates after 1.2s with a cancel toast.
 - [x] On no match (local + AI both fail): red snackbar with the query text.
-- [ ] Filter chips allow narrowing search to chats-only or projects-only.
+- [x] Filter chips allow narrowing search to chats-only or projects-only.
 - [ ] `flutter analyze` clean; `flutter test` green.
 - [ ] No regression in the existing navigation (ChatScreen, ProjectDetail, Settings, onboarding).
 <!-- TASKS_END -->
