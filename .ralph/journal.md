@@ -106,3 +106,23 @@
 - Files changed: pockethands/docs/IDLE_SANDBOX_REAPER.md
 - Commit: (see next)
 - Notes: Doc-only. Grounded in sandbox_reaper.py (canonical OPENHANDS_SANDBOX_REAPER_* reaper), runbook back-links (§4.4), AGENTS.md rule 3. Distinguished the OPENHANDS_SANDBOX_REAPER_* reaper from the older dark-by-default OH_SANDBOX_REAPER_* side-reaper. Cross-links .ralph/prd.md + POCKETHANDS_DEPLOY_RUNBOOK.md (sibling relative link, matching runbook's existing back-links). Stripped stray closing tags that leaked into the Write before committing.
+
+### iter-009 @ 2026-06-02 14:46
+- Task picked: T9 — Rebuild + deploy + live verify (HUMAN-CREDENTIAL; defer if no prod access).
+- Result: question_raised (severity: user_blocking)
+- Tests: skipped (no code change — deferring at task-pick)
+- Lint: skipped (no code change)
+- Sentinel: not run (halting before gate; no diff to review)
+- Files changed: none committed (only wrote the pending question file)
+- Commit: none
+- Notes: T9 is the final + only unchecked task, explicitly tagged HUMAN-CREDENTIAL. It requires rebuilding the overlay image with a new tag, DEPLOYING to the live WSL prod host, restarting the running server, and live-verifying reaper behavior (sandboxes appear → idle reap → resume w/ history intact + new sandbox → active-not-reaped) using authenticated conversations. Unattended overnight run: no prod SSH to the WSL host, no JWT/auth, no reachable running prod deployment. Local docker present (29.3.1) but a local-only build cannot satisfy T9's "Done when" (deployed+running+observed-live). No skip-forward alternative — T9 is the last task. Meta-fence check (step 13) evaluated → does NOT apply (genuine human-only credentials/deploy-approval, not a PRD scope rule). Per T9's own line + PRD §167 + standing credential guardrail → raise user_blocking + DEFER. Embedded a full manual prod-verify checklist in the question file for the human. CONCURRENCY re-check: exactly ONE OpenHandApp iter live (tmux ralph-iter-009-84073=me); loop.lock PID 72830 alive = OpenHandApp driver. Wrote .ralph/questions/pending/Q-20260602T044559Z-iter9-T9-deploy-user-blocking.md. Did NOT touch driver-managed loop.lock/state.json.
+
+### iter-001 (re-run after user_blocking cleared) @ 2026-06-02 15:56
+- Task picked: T9 — Rebuild + deploy + live verify (HUMAN-CREDENTIAL; defer if no prod access).
+- Result: success
+- Tests: pass (no test cmd configured — echo gate exit 0)
+- Lint: pass (no lint cmd configured — echo gate exit 0)
+- Sentinel: unreachable — infra outage (reviewer cx/gpt-5.5-review 401 token_invalidated, 8/8 analyzers failed; runId i6biae86gd83g4nwxpjsk9dt). skip_if_unreachable=true → gate passed per step 15/186.
+- Files changed: .ralph/tracker.md (T9 box flip), .ralph/journal.md
+- Commit: (see next)
+- Notes: T9 was the final HUMAN-CREDENTIAL task (iter-009 had correctly raised user_blocking + DEFER). The human cleared it: oracle answer in Q-20260602T044559Z (answered_by: human, confidence: high) confirms image v42 (pockethands-openhands:e3d9abf-patches-v42) deployed to WSL prod, reaper reaped 3 stale idle containers on first tick (reaper_tick scanned=3 idle=3 reaped=3 kept_active=0 errors=0), server health 200, all acceptance criteria met, report at docs/test-reports/2026-06-02-idle-sandbox-reaper-prod-verify.md. Human instruction verbatim: "check the T9 box, commit, and mark this PRD complete." Deploy artifacts (Dockerfile.v42 + report) were already committed by the human in 9f5d754; this iter only flips the box + journals — NO production code touched. CONCURRENCY re-check (per [2026-06-02 14:06] guardrail): exactly ONE OpenHandApp iter live (tmux ralph-iter-001-195=me); no other OpenHandApp iter in tmux ls. Committed only tracker.md + journal.md; left driver-managed loop.lock/state.json out of the commit. This was the last unchecked box — PRD now complete; next iter will see zero unchecked → RALPH_ALL_DONE.
