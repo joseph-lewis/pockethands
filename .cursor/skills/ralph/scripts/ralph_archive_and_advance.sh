@@ -340,30 +340,31 @@ bash "$SCRIPT_DIR/ralph_detached_spawn.sh" "$SPAWN_LOG" \
   "$SCRIPT_DIR/ralph_run.sh" --project-root "$PROJECT_ROOT" --unlimited --from-queue-advance
 
 # ----- Smoke-test: confirm the new loop actually came up -----
-# `ralph_run.sh` writes loop.lock with the backgrounded PID, then exits. The
-# nohup'd _loop_inner.sh starts writing to runner.log within ~10s.
-# Wait up to 30s for evidence the new loop is alive. If neither appears,
-# the spawn died silently — report loudly so the user sees it (instead of
-# the watchdog quietly respawning a broken loop forever).
-echo "[archive] waiting up to 30s for new loop to come up..."
+# `ralph_run.sh` writes loop.lock with the backgrounded PID, then exits.
+# The nohup'd _loop_inner.sh starts writing to runner.log within ~10s.
+#
+# Timeout raised to 60s (30×2s) from the original 30s:
+# • The claude-tmux runner runs MCP preflight (~12s) before backgrounding
+#   _loop_inner.sh, which then takes another few seconds before runner.log
+#   appears. 30s was too tight — the smoke-test failed even on successful
+#   spawns, producing spurious failed_to_start entries. 60s is generous
+#   for all three runner kinds (claude-tmux, python, openhands-conversation).
+#
+# Two-signal check (unchanged from before):
+# • runner.log non-empty → definitive success, break early.
+# • live PID in loop.lock → provisional; confirmed at end of window.
+#   (2026-05-23 regression: a briefly-alive PID that dies mid-window would
+#   have set SPAWN_OK=1 prematurely under the old logic. Final check remains.)
+echo "[archive] waiting up to 60s for new loop to come up (claude-tmux MCP preflight can take ~15s)..."
 NEW_LOCK="$PROJECT_ROOT/.ralph/loop.lock"
 NEW_RUNNER_LOG="$PROJECT_ROOT/.ralph/iterations/runner.log"
 SPAWN_OK=0
 SAW_LIVE_PID=0
-# 2026-05-23: PRD §7.4 step-8 regression test (T-RP-J6.5) on WSL exposed a
-# race condition in the previous early-break logic — a briefly-alive PID
-# (e.g. an `_loop_inner.sh` that survives setup, writes loop.lock, then dies
-# on the line-599 grep pipefail when fix #5 is reverted) would set SPAWN_OK=1
-# at i=4, exit the loop, and never re-check. Result: state stayed "running"
-# with a dead PID forever, defeating the failed_to_start writer.
-# Hardening: runner.log content is still a strong-enough signal for an early
-# break, but live-PID-only is now provisional — confirmed by a final check
-# at end of window.
-for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+for i in $(seq 1 30); do
   sleep 2
   if [[ -s "$NEW_RUNNER_LOG" ]]; then
     SPAWN_OK=1
-    echo "[archive] new loop wrote runner.log after ${i}x2s."
+    echo "[archive] new loop wrote runner.log after ${i}x2s ($((i*2))s)."
     break
   fi
   if [[ -f "$NEW_LOCK" ]]; then
@@ -379,14 +380,14 @@ if (( SPAWN_OK == 0 )); then
   FINAL_PID="$(head -1 "$NEW_LOCK" 2>/dev/null || echo 0)"
   if [[ "$FINAL_PID" =~ ^[0-9]+$ ]] && kill -0 "$FINAL_PID" 2>/dev/null; then
     SPAWN_OK=1
-    echo "[archive] new loop PID=$FINAL_PID still alive at end of 30s window."
+    echo "[archive] new loop PID=$FINAL_PID still alive at end of 60s window (runner.log not yet written — MCP preflight still in progress; this is normal for claude-tmux)."
   elif (( SAW_LIVE_PID == 1 )); then
     echo "[archive] WARN: PID was alive briefly but died during smoke-test; treating as failed_to_start." >&2
   fi
 fi
 
 if [[ "$SPAWN_OK" -eq 0 ]]; then
-  echo "[archive] WARN: new loop did NOT come up within 30s." >&2
+  echo "[archive] WARN: new loop did NOT come up within 60s." >&2
   echo "[archive]   See spawn log: $SPAWN_LOG" >&2
   echo "[archive]   Mark state.json status=failed_to_start so watchdog doesn't loop-spawn." >&2
   python3 - "$PROJECT_ROOT/.ralph/state.json" <<'PY' || true
@@ -394,7 +395,7 @@ import json, sys
 p = sys.argv[1]
 with open(p) as f: s = json.load(f)
 s['status'] = 'failed_to_start'
-s['last_error'] = 'queue-advance spawn produced no lock/log within 30s'
+s['last_error'] = 'queue-advance spawn produced no lock/log within 60s'
 with open(p, 'w') as f: json.dump(s, f, indent=2)
 PY
   # Do NOT exit 1 — the previous run WAS archived successfully. The user
