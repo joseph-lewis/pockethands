@@ -66,7 +66,13 @@ class _FakeAdapter implements HttpClientAdapter {
   ) async {
     requests.add(options);
     Object responseBody = body;
-    if (scriptedBodies.isNotEmpty) {
+    // Scripted bodies model the event-POLL sequence ("first poll: backlog;
+    // second poll: one new event"), so only event-search requests consume the
+    // script. Unrelated app-bar requests (e.g. the T-A7 branch chip's
+    // `/notify/settings` load) fall through to the default `body` and never
+    // shift the scripted poll order.
+    final isEventPoll = options.uri.path.contains('/events/search');
+    if (isEventPoll && scriptedBodies.isNotEmpty) {
       final next = scriptedBodies.removeAt(0);
       if (next != null) responseBody = next;
     }

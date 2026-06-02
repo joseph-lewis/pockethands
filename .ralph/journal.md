@@ -186,3 +186,13 @@
 - Files changed: pockethands/lib/app.dart, pockethands/lib/features/home/home_screen.dart, pockethands/lib/features/home/notify_home_affordance.dart (new), pockethands/lib/features/settings/settings_hub/settings_hub_screen.dart, pockethands/test/features/home/notify_home_affordance_test.dart (new), pockethands/test/features/settings/settings_hub/settings_hub_notify_promo_test.dart (new), 6 hub golden PNGs
 - Commit: (this iter)
 - Notes: Promoted Notify section to top of hub + renamed "GoCode Notify" + added first-class settings row; new connectedAgentCountProvider gates NotifyHomeSetupCard (0 agents) vs NotifyHomeChip (>=1), both self-hide on loading/error; registered NotifySettingsScreen + NotifyProjectOverridesScreen routes in app.dart.
+
+### iter-020 @ 2026-06-03 01:55
+- Task picked: T-A7: Chat app-bar branch chip + branch picker bottom sheet (wire `/git/branches/search`, free-text fallback, muted-when-off state). Widget tests incl. off-state deep-link.
+- Result: success
+- Tests: pass (config gate no-op; new chat_branch_chip_test.dart 8/8; full chat_screen_test.dart 33/33; whole test/features/conversations/ 66/66; flutter analyze clean on all touched files)
+- Lint: pass (config gate no-op)
+- Sentinel: unreachable — reviewer provider 401 token_invalidated (12/12 analyzers failed, infra outage, NOT a code finding); skip_if_unreachable=true → gate passed per prompt step 15. runId wtl6z0eai4x98k3m02m5oxa4.
+- Files changed: pockethands/lib/features/conversations/chat_branch_chip.dart (new), pockethands/lib/features/conversations/git_branches_service.dart (new), pockethands/lib/features/conversations/chat_screen.dart, pockethands/test/features/conversations/chat_branch_chip_test.dart (new), pockethands/test/chat_screen_test.dart
+- Commit: (this iter)
+- Notes: Chip muted-when-off → deep-links to NotifySettingsScreen.routePath (off-state test green); on → branch picker (search /git/branches/search + free-text fallback + use-current). repo_key not yet carried by a conversation → chip wired with repoKey=null (writes GLOBAL default_branch); added FOLLOW-UP tracker line to plumb per-repo identity. Fixed shared _FakeAdapter in chat_screen_test.dart to scope scripted bodies to /events/search so the chip's /notify/settings load no longer shifts the scripted poll order (assertions unchanged).

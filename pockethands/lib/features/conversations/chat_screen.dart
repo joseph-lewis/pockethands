@@ -63,6 +63,7 @@ import '../settings/rules/rules_project_screen.dart';
 import '../share_intake/share_intake_screen.dart';
 import 'answer_round_service.dart';
 import 'at_autocomplete_controller.dart';
+import 'chat_branch_chip.dart';
 import 'composer_draft_store.dart';
 import 'composer_mode.dart';
 import 'composer_mode_toggle.dart';
@@ -513,6 +514,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         // the same rule — no point letting the user fire actions
         // that will 401 immediately.
         actions: [
+          // Auto-push target-branch chip (GOCODE_NOTIFY PRD §5.3 / D3 / T-A7).
+          // Always-visible push-branch indicator; tap → branch picker when
+          // auto-push is on, or deep-link to Notify settings when it's off.
+          // Hidden when unauthorized, matching the other app-bar actions.
+          if (!s.unauthorized)
+            ChatBranchChip(conversationId: conversationId),
           // Agent ⇄ Ralph composer-mode toggle (PRD §3.1, tracker T02).
           // Sits immediately LEFT of the model badge. Hidden when the
           // session is unauthorized, matching the badge / overflow menu.

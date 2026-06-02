@@ -1,0 +1,314 @@
+// Widget tests for [ChatBranchChip] + its branch picker bottom sheet
+// (GOCODE_NOTIFY_ENHANCEMENT PRD §5.3 / D3 / T-A7).
+//
+// Covers: the resolved-branch label, the muted OFF state + its deep-link to the
+// Notify settings screen (the required off-state deep-link test), opening the
+// picker when auto-push is ON, the searchable `/git/branches/search` list, the
+// free-text fallback when the endpoint errors, the per-repo override PUT, the
+// global-settings write when no repo_key is supplied, and "use current branch".
+//
+// Driven against in-memory [NotifySettingsService] + [GitBranchesService]
+// injected via Riverpod overrides, mirroring the notify_project_overrides test
+// harness — no real network/auth is touched.
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:pockethands/features/conversations/chat_branch_chip.dart';
+import 'package:pockethands/features/conversations/git_branches_service.dart';
+import 'package:pockethands/features/settings/notify/notify_settings.dart';
+import 'package:pockethands/features/settings/notify/notify_settings_service.dart';
+
+NotifySettingsLoad _settings({required bool enabled, String? branch}) {
+  return NotifySettingsLoadOk(
+    NotifySettingsResult(
+      settings: NotifySettings(
+        autoPush: AutoPushSettings(enabled: enabled, defaultBranch: branch),
+      ),
+    ),
+  );
+}
+
+class _FakeNotifyService extends NotifySettingsService {
+  _FakeNotifyService() : super(dio: Dio());
+
+  NotifySettingsLoad getResult = _settings(enabled: false);
+  NotifySettingsLoad updateResult = _settings(enabled: true);
+  ProjectOverrideWrite putResult = const ProjectOverrideWriteOk(
+    NotifyProjectOverride(repoKey: '', repoLabel: ''),
+  );
+
+  final List<Map<String, dynamic>> globalPuts = <Map<String, dynamic>>[];
+  final List<({String repoKey, Map<String, dynamic> overrides})> repoPuts =
+      <({String repoKey, Map<String, dynamic> overrides})>[];
+
+  @override
+  Future<NotifySettingsLoad> getSettings({
+    required String baseUrl,
+    String? repoKey,
+    String? repoLabel,
+    CancelToken? cancelToken,
+  }) async =>
+      getResult;
+
+  @override
+  Future<NotifySettingsLoad> updateSettings({
+    required String baseUrl,
+    required Map<String, dynamic> diff,
+    String updatedBy = 'app',
+    CancelToken? cancelToken,
+  }) async {
+    globalPuts.add(diff);
+    return updateResult;
+  }
+
+  @override
+  Future<ProjectOverrideWrite> putProjectOverride({
+    required String baseUrl,
+    required String repoKey,
+    required Map<String, dynamic> overrides,
+    String? repoLabel,
+    String updatedBy = 'app',
+    CancelToken? cancelToken,
+  }) async {
+    repoPuts.add((repoKey: repoKey, overrides: overrides));
+    return putResult;
+  }
+}
+
+class _FakeBranchesService extends GitBranchesService {
+  _FakeBranchesService() : super(dio: Dio());
+
+  GitBranchesResult result = const GitBranchesOk(<String>['main', 'dev']);
+  int calls = 0;
+
+  @override
+  Future<GitBranchesResult> search({
+    required String baseUrl,
+    String repository = '',
+    String? provider,
+    String query = '',
+    CancelToken? cancelToken,
+  }) async {
+    calls++;
+    return result;
+  }
+}
+
+Future<void> _pump(
+  WidgetTester tester, {
+  required _FakeNotifyService notify,
+  required _FakeBranchesService branches,
+  ChatBranchChip? chip,
+  GlobalKey<NavigatorState>? navKey,
+}) async {
+  tester.view.physicalSize = const Size(1200, 2400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: <Override>[
+        notifySettingsServiceProvider.overrideWithValue(notify),
+        gitBranchesServiceProvider.overrideWithValue(branches),
+      ],
+      child: MaterialApp(
+        navigatorKey: navKey,
+        routes: <String, WidgetBuilder>{
+          '/settings/notify': (_) => const Scaffold(
+                body: Text('NOTIFY SETTINGS PAGE'),
+              ),
+        },
+        home: Scaffold(
+          appBar: AppBar(
+            actions: [
+              chip ?? const ChatBranchChip(conversationId: 'c1'),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('ON state renders the resolved branch label', (tester) async {
+    final notify = _FakeNotifyService()
+      ..getResult = _settings(enabled: true, branch: 'dev');
+    await _pump(
+      tester,
+      notify: notify,
+      branches: _FakeBranchesService(),
+    );
+
+    expect(find.byKey(const ValueKey('chat-branch-chip')), findsOneWidget);
+    expect(find.text('dev'), findsOneWidget);
+    // ON → not muted → no off-state tooltip wrapper.
+    expect(find.byKey(const ValueKey('chat-branch-chip-off-tooltip')),
+        findsNothing);
+  });
+
+  testWidgets('no branch override resolves to the "current" label',
+      (tester) async {
+    final notify = _FakeNotifyService()
+      ..getResult = _settings(enabled: true, branch: null);
+    await _pump(tester, notify: notify, branches: _FakeBranchesService());
+
+    expect(find.text('current'), findsOneWidget);
+  });
+
+  testWidgets('OFF state is muted and deep-links to Notify settings',
+      (tester) async {
+    final navKey = GlobalKey<NavigatorState>();
+    final notify = _FakeNotifyService()
+      ..getResult = _settings(enabled: false, branch: 'main');
+    await _pump(
+      tester,
+      notify: notify,
+      branches: _FakeBranchesService(),
+      navKey: navKey,
+    );
+
+    expect(find.byKey(const ValueKey('chat-branch-chip-off-tooltip')),
+        findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('chat-branch-chip')));
+    await tester.pumpAndSettle();
+
+    // Deep-linked to the Notify settings route; the picker never opened.
+    expect(find.text('NOTIFY SETTINGS PAGE'), findsOneWidget);
+    expect(find.byKey(const ValueKey('chat-branch-search-field')), findsNothing);
+  });
+
+  testWidgets('ON tap opens the picker listing searched branches',
+      (tester) async {
+    final notify = _FakeNotifyService()
+      ..getResult = _settings(enabled: true, branch: 'main');
+    final branches = _FakeBranchesService()
+      ..result = const GitBranchesOk(<String>['main', 'dev', 'release']);
+    await _pump(tester, notify: notify, branches: branches);
+
+    await tester.tap(find.byKey(const ValueKey('chat-branch-chip')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('chat-branch-search-field')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey('chat-branch-option-dev')), findsOneWidget);
+    expect(find.byKey(const ValueKey('chat-branch-option-release')),
+        findsOneWidget);
+    expect(branches.calls, greaterThan(0));
+  });
+
+  testWidgets('selecting a branch PUTs the per-repo override and updates chip',
+      (tester) async {
+    final notify = _FakeNotifyService()
+      ..getResult = _settings(enabled: true, branch: 'main')
+      ..putResult = ProjectOverrideWriteOk(
+        const NotifyProjectOverride(
+          repoKey: 'rk1',
+          repoLabel: 'octo/app',
+          overrides: <String, dynamic>{
+            'auto_push': <String, dynamic>{'default_branch': 'release'},
+          },
+        ),
+      );
+    final branches = _FakeBranchesService()
+      ..result = const GitBranchesOk(<String>['main', 'release']);
+    await _pump(
+      tester,
+      notify: notify,
+      branches: branches,
+      chip: const ChatBranchChip(
+        conversationId: 'c1',
+        repoKey: 'rk1',
+        repoLabel: 'octo/app',
+        repoFullName: 'octo/app',
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('chat-branch-chip')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('chat-branch-option-release')));
+    await tester.pumpAndSettle();
+
+    expect(notify.repoPuts.single.repoKey, 'rk1');
+    expect(notify.repoPuts.single.overrides, <String, dynamic>{
+      'auto_push': <String, dynamic>{'default_branch': 'release'},
+    });
+    expect(notify.globalPuts, isEmpty);
+    expect(find.text('release'), findsOneWidget);
+  });
+
+  testWidgets('no repo_key → branch change writes the GLOBAL default',
+      (tester) async {
+    final notify = _FakeNotifyService()
+      ..getResult = _settings(enabled: true, branch: 'main')
+      ..updateResult = _settings(enabled: true, branch: 'dev');
+    final branches = _FakeBranchesService()
+      ..result = const GitBranchesOk(<String>['main', 'dev']);
+    await _pump(tester, notify: notify, branches: branches);
+
+    await tester.tap(find.byKey(const ValueKey('chat-branch-chip')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('chat-branch-option-dev')));
+    await tester.pumpAndSettle();
+
+    expect(notify.globalPuts.single, <String, dynamic>{
+      'auto_push': <String, dynamic>{'default_branch': 'dev'},
+    });
+    expect(notify.repoPuts, isEmpty);
+    expect(find.text('dev'), findsOneWidget);
+  });
+
+  testWidgets('use current branch clears the override (default_branch null)',
+      (tester) async {
+    final notify = _FakeNotifyService()
+      ..getResult = _settings(enabled: true, branch: 'dev')
+      ..updateResult = _settings(enabled: true, branch: null);
+    await _pump(tester, notify: notify, branches: _FakeBranchesService());
+
+    await tester.tap(find.byKey(const ValueKey('chat-branch-chip')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('chat-branch-use-current')));
+    await tester.pumpAndSettle();
+
+    expect(notify.globalPuts.single, <String, dynamic>{
+      'auto_push': <String, dynamic>{'default_branch': null},
+    });
+    expect(find.text('current'), findsOneWidget);
+  });
+
+  testWidgets('branch search error shows free-text fallback; typed branch saves',
+      (tester) async {
+    final notify = _FakeNotifyService()
+      ..getResult = _settings(enabled: true, branch: 'main')
+      ..updateResult = _settings(enabled: true, branch: 'feature/x');
+    final branches = _FakeBranchesService()
+      ..result = const GitBranchesError('Branches endpoint unavailable.');
+    await _pump(tester, notify: notify, branches: branches);
+
+    await tester.tap(find.byKey(const ValueKey('chat-branch-chip')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('chat-branch-error')), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('chat-branch-search-field')),
+      'feature/x',
+    );
+    await tester.pumpAndSettle();
+    expect(
+        find.byKey(const ValueKey('chat-branch-freetext-save')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('chat-branch-freetext-save')));
+    await tester.pumpAndSettle();
+
+    expect(notify.globalPuts.single, <String, dynamic>{
+      'auto_push': <String, dynamic>{'default_branch': 'feature/x'},
+    });
+    expect(find.text('feature/x'), findsOneWidget);
+  });
+}
