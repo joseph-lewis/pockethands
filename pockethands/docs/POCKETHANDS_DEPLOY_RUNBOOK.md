@@ -81,3 +81,60 @@ and require admin auth (same admin allowlist as the sibling
 - **Sentinel side breaks:** roll back the Sentinel-side PRD; PocketHands
   syncs go 🔴, then flip the overlay flag off to stop bothering Sentinel.
 - **Flutter tile crashes:** set `feature.sentinel_review_profile_picker=false`.
+
+---
+
+## Troubleshooting
+
+### Stale paused agent-server sandboxes piling up (host memory exhaustion)
+
+**Symptom.** The WSL host is low on free memory and `docker ps -a` shows a
+backlog of **paused** `agent-server` sandbox containers (we observed **40**
+paused for 3+ days on 2026-06-01, leaving 557 MiB free of 30 GiB — the
+secondary cause of the Ralph/app 502 incident). The count-based pauser
+(`pause_old_sandboxes`, default keep-5) only *pauses* extras; it never deletes
+them, so paused leftovers accumulate indefinitely until the
+[idle-sandbox reaper](IDLE_SANDBOX_REAPER.md) is deployed.
+
+**Immediate manual cleanup** (run on the WSL host as the operator, before the
+reaper is deployed, to clear an existing backlog):
+
+```sh
+docker ps --filter name=agent-server --filter status=paused -q | xargs -r docker rm -f
+```
+
+This stops + removes only the paused sandbox containers. Conversation chat
+history is **not** stored in the sandbox container or its workspace volume — it
+lives in the per-user conversations dir on the filesystem — so removed
+conversations still re-open and resume on a fresh sandbox afterward (see
+[`IDLE_SANDBOX_REAPER.md`](IDLE_SANDBOX_REAPER.md) §4.4 and the PocketHands
+idle-sandbox reaper PRD for the history-preservation guarantee).
+
+**Why this is read-safe (only removes agent-server containers).** Each clause
+narrows, never widens, the target set:
+
+- `--filter name=agent-server` — Docker's name filter is a *substring* match, so
+  it selects only containers whose name contains `agent-server` (the per-user
+  sandbox containers). Unrelated containers on the same host — e.g.
+  `sentinel-core`, `supabase_*`, DBMCP instances — are **never** matched.
+- `--filter status=paused` — further restricts to *paused* containers only, so a
+  currently-running sandbox (a live agent turn / build) is left alone.
+- `-q` — emits only container IDs; nothing is removed by the `ps` itself.
+- `xargs -r` — the `-r` (`--no-run-if-empty`) flag means that when the filter
+  matches nothing, `docker rm` is **not invoked at all** (no-op), so the command
+  is safe to run even when there is no backlog.
+
+To **preview** what it would remove without deleting anything, run the
+read-only half first and eyeball the names/status:
+
+```sh
+docker ps -a --filter name=agent-server --filter status=paused \
+  --format 'table {{.ID}}\t{{.Names}}\t{{.Status}}'
+```
+
+**Permanent fix.** Deploy the idle-sandbox reaper (env-gated, default on:
+`OPENHANDS_SANDBOX_REAPER_ENABLED=true`, 30-min idle TTL). Once running it
+deletes idle sandboxes automatically on a timer, so this manual command should
+only ever be needed to clear a pre-existing backlog. See
+[`IDLE_SANDBOX_REAPER.md`](IDLE_SANDBOX_REAPER.md) for TTL semantics, idle
+determination, per-user isolation, and config env vars.
