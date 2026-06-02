@@ -56,3 +56,13 @@
 - Files changed: pockethands/lib/features/conversations/chat_ralph_status_pill.dart, pockethands/test/chat_ralph_status_pill_test.dart
 - Commit: (see next)
 - Notes: PRD §3.3 collapsed-pill content. Label now "Ralph NN%" via pure chatRalphPillLabel() = (trackerDone/trackerTotal*100).round(); degrades to "Ralph —%" when trackerTotal<=0; defensively clamps done into [0,100]. "+N queued" badge rendered only when queuePendingCount>0, mirroring the tile's private _QueuedBadge (secondaryContainer chip). Existing label key preserved so iter-003 visibility tests still pass. Scoped out (later boxes): expanded sheet §3.4, shimmer §3.1, 2-min refresh §3.6, ChatScreen mount §3.2 (B-AC5 invariant guard).
+
+### iter-005 @ 2026-06-02 17:30
+- Task picked: Tapping pill opens expanded sheet with ETA, elapsed time, queue list.
+- Result: success
+- Tests: pass (scoped: chat_ralph_status_pill_test.dart — 26 tests, +12 new: 4 widget sheet tests + 8 helper unit tests; All tests passed)
+- Lint: pass (flutter analyze on both changed files: No issues found)
+- Sentinel: skipped (infra: reviewer cx/gpt-5.5-review 401 token_invalidated, 8/8 modules failed — not a code finding; skip_if_unreachable=true → gate PASSED, runId ut1shjgd8vuwy8xo67eprwzb)
+- Files changed: pockethands/lib/features/conversations/chat_ralph_status_pill.dart, pockethands/test/chat_ralph_status_pill_test.dart
+- Commit: (see next)
+- Notes: PRD §3.4 Sections 1–2 only. Pill now best-effort-polls GET /ralph/queue and caches RalphQueue so _ExpandedSheet renders the queue list with NO request on open (§3.4 "cached; not re-fetched"); queue-fetch errors swallowed, never hide a live pill. Tappable pill (Material+InkWell, whole pill) → showModalBottomSheet. Added pure §3.5 helpers (chatRalphFmtDuration/RemainingSeconds/EtaToFinish/AvgSecondsPerPrd/EtaToStart). OUT of scope (later boxes): sheet "Manage queue →"/"Stop loop"/"Open dashboard" buttons, shimmer, 2-min refresh, ChatScreen Stack wiring.

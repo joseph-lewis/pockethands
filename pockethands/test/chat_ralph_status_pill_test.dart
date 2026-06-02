@@ -89,6 +89,7 @@ Map<String, dynamic> _statusJson({
   int queuePendingCount = 0,
   int trackerDone = 13,
   int trackerTotal = 20,
+  String? lastCommitMsg,
 }) =>
     <String, dynamic>{
       'loop_id': 'openhandapp-20260520-031234',
@@ -98,15 +99,34 @@ Map<String, dynamic> _statusJson({
       'tracker_total': trackerTotal,
       'runtime_seconds': 15780,
       'queue_pending_count': queuePendingCount,
+      'last_commit_msg': ?lastCommitMsg,
+    };
+
+Map<String, dynamic> _queueJson({int pending = 2}) => <String, dynamic>{
+      'project_id': 'openhandapp',
+      'version': 1,
+      'entries': <Map<String, dynamic>>[
+        for (var i = 0; i < pending; i++)
+          <String, dynamic>{
+            'id': 'q$i',
+            'prd_path': 'prd_$i.md',
+            'prd_title': 'Queued PRD $i',
+            'status': 'pending',
+          },
+      ],
     };
 
 Future<_FakeAdapter> _pumpPill(
   WidgetTester tester, {
   required Object statusBody,
   int statusCode = 200,
+  Object? queueBody,
 }) async {
   final adapter = _FakeAdapter()
     ..on('/ralph/status', _Reply.json(statusCode, statusBody));
+  if (queueBody != null) {
+    adapter.on('/ralph/queue', _Reply.json(200, queueBody));
+  }
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -193,6 +213,140 @@ void main() {
       (tester) async {
     await _pumpPill(tester, statusBody: _statusJson(status: 'idle'));
     expect(find.byKey(ChatRalphStatusPill.pillKey), findsNothing);
+  });
+
+  // ── §3.4 expanded sheet — "Tapping pill opens expanded sheet with
+  //    ETA, elapsed time, queue list" ──────────────────────────────────
+
+  testWidgets('sheet: tapping the pill opens the expanded sheet with an '
+      'ETA row', (tester) async {
+    await _pumpPill(tester, statusBody: _statusJson());
+
+    await tester.tap(find.byKey(ChatRalphStatusPill.pillKey));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('chat-ralph-status-sheet')), findsOneWidget);
+    expect(find.byKey(const Key('chat-ralph-sheet-eta')), findsOneWidget);
+    expect(find.text('ETA to finish'), findsOneWidget);
+  });
+
+  testWidgets('sheet: shows total elapsed time from runtimeSeconds',
+      (tester) async {
+    await _pumpPill(tester, statusBody: _statusJson());
+
+    await tester.tap(find.byKey(ChatRalphStatusPill.pillKey));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('chat-ralph-sheet-elapsed')), findsOneWidget);
+    // runtime_seconds == 15780 → "4h 23m".
+    expect(find.text('4h 23m'), findsOneWidget);
+  });
+
+  testWidgets('sheet: renders the pending queue list when the queue is '
+      'non-empty', (tester) async {
+    await _pumpPill(
+      tester,
+      statusBody: _statusJson(queuePendingCount: 2),
+      queueBody: _queueJson(pending: 2),
+    );
+
+    await tester.tap(find.byKey(ChatRalphStatusPill.pillKey));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('chat-ralph-sheet-queue-list')),
+        findsOneWidget);
+    expect(find.text('Queued PRD 0'), findsOneWidget);
+    expect(find.text('Queued PRD 1'), findsOneWidget);
+    // Each row surfaces an ETA-until-start subtitle (PRD §3.4 Section 2).
+    expect(find.textContaining('ETA to start:'), findsNWidgets(2));
+  });
+
+  testWidgets('sheet: queue section is absent when the queue is empty',
+      (tester) async {
+    await _pumpPill(tester, statusBody: _statusJson());
+
+    await tester.tap(find.byKey(ChatRalphStatusPill.pillKey));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('chat-ralph-sheet-queue-list')), findsNothing);
+  });
+
+  group('chatRalphFmtDuration', () {
+    test('compact h/m/s, no seconds once past an hour', () {
+      expect(chatRalphFmtDuration(0), '0s');
+      expect(chatRalphFmtDuration(45), '45s');
+      expect(chatRalphFmtDuration(90), '1m 30s');
+      expect(chatRalphFmtDuration(3600), '1h');
+      expect(chatRalphFmtDuration(3660), '1h 1m');
+      expect(chatRalphFmtDuration(15780), '4h 23m');
+    });
+  });
+
+  group('chatRalphEtaToFinish', () {
+    RalphStatus mk({
+      required int done,
+      required int total,
+      required int runtime,
+    }) =>
+        RalphStatus.fromJson(<String, dynamic>{
+          'loop_id': 'loop-1',
+          'status': 'running',
+          'tracker_done': done,
+          'tracker_total': total,
+          'runtime_seconds': runtime,
+        });
+
+    test('"—" when there is no usable history', () {
+      expect(chatRalphEtaToFinish(mk(done: 0, total: 20, runtime: 100)), '—');
+      expect(chatRalphEtaToFinish(mk(done: 5, total: 0, runtime: 100)), '—');
+      expect(chatRalphEtaToFinish(mk(done: 5, total: 20, runtime: 0)), '—');
+    });
+
+    test('extrapolates "~<duration>" from the per-task rate', () {
+      // 13/20 done in 15780s → 7 tasks × 1213.8s ≈ 8497s ≈ "~2h 21m".
+      expect(
+        chatRalphEtaToFinish(mk(done: 13, total: 20, runtime: 15780)),
+        '~2h 21m',
+      );
+    });
+
+    test('"almost done" when remaining extrapolates to zero', () {
+      expect(
+        chatRalphEtaToFinish(mk(done: 20, total: 20, runtime: 15780)),
+        'almost done',
+      );
+    });
+  });
+
+  group('chatRalphEtaToStart', () {
+    RalphStatus mk() => RalphStatus.fromJson(<String, dynamic>{
+          'loop_id': 'loop-1',
+          'status': 'running',
+          'tracker_done': 13,
+          'tracker_total': 20,
+          'runtime_seconds': 15780,
+        });
+
+    test('index 0 equals the current run\'s ETA-to-finish', () {
+      expect(chatRalphEtaToStart(mk(), 0), chatRalphEtaToFinish(mk()));
+    });
+
+    test('grows by one avg-PRD per position behind the next', () {
+      // avgSecondsPerPrd = 15780 / (13/20) ≈ 24277s. ETA(1) = remaining
+      // (~8497s) + 1×24277s ≈ 32774s ≈ "~9h 6m".
+      expect(chatRalphEtaToStart(mk(), 1), '~9h 6m');
+    });
+
+    test('"—" when there is no usable history', () {
+      final s = RalphStatus.fromJson(<String, dynamic>{
+        'loop_id': 'loop-1',
+        'status': 'running',
+        'tracker_done': 0,
+        'tracker_total': 20,
+        'runtime_seconds': 100,
+      });
+      expect(chatRalphEtaToStart(s, 2), '—');
+    });
   });
 
   group('chatRalphPillVisibleForStatus', () {

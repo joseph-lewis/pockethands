@@ -14,10 +14,20 @@
 //     idle marker (`idle` / `none` / `no_loop`) — it collapses to
 //     `SizedBox.shrink()` so a quiet chat carries no banner (PRD §3.1).
 //
+// This iteration ALSO ships the expanded modal bottom sheet (§3.4
+// Sections 1–2): tapping the pill opens a sheet with the current run's
+// ETA-to-finish, total elapsed time, progress bar, and — when the queue
+// has pending entries — a read-only mini queue list with per-entry
+// ETA-to-start. The sheet reads the data already cached by the pill's
+// poll and does NOT fire its own request (PRD §3.4 "cached; not
+// re-fetched just to open the sheet").
+//
 // Deliberate scope cuts (each is its own later §3 tracker box — DO NOT
 // add them here without the corresponding checkbox):
 //   - The collapsed `%` + "+N queued" badge content (§3.3).
-//   - The expanded modal bottom sheet with ETA / elapsed / queue (§3.4).
+//   - The expanded sheet's action buttons — "Manage queue →" (§3.4
+//     Section 2 / Task D) and "Stop loop" (§3.4 Section 3) — each its
+//     own later tracker box.
 //   - The loading shimmer for the first in-flight poll (§3.1).
 //   - The 2-minute periodic refresh + app-resume re-poll (§3.6).
 //   - Wiring the pill into the ChatScreen Stack (§3.2) — done once the
@@ -81,6 +91,73 @@ String chatRalphPillLabel(RalphStatus s) {
   return 'Ralph $pct%';
 }
 
+/// "4h 23m" / "23m 10s" / "10s" — compact, never shows seconds once the
+/// duration crosses an hour. Mirrors `_fmtDuration` in
+/// `ralph_status_tile.dart` (PRD §3.4 "Total elapsed: `_fmtDuration(...)`")
+/// rather than importing the tile's private helper. Public + top-level so
+/// the format contract is unit-testable without the widget.
+String chatRalphFmtDuration(int seconds) {
+  if (seconds <= 0) return '0s';
+  final h = seconds ~/ 3600;
+  final m = (seconds % 3600) ~/ 60;
+  final s = seconds % 60;
+  final parts = <String>[];
+  if (h > 0) parts.add('${h}h');
+  if (m > 0) parts.add('${m}m');
+  if (h == 0 && (s > 0 || parts.isEmpty)) parts.add('${s}s');
+  return parts.join(' ');
+}
+
+/// Estimated seconds remaining for the CURRENT run, from the observed
+/// per-task rate (PRD §3.5). Returns 0 when there is not enough history
+/// to extrapolate (no runtime yet, or no completed task to rate from).
+double chatRalphRemainingSeconds(RalphStatus s) {
+  if (s.trackerTotal <= 0 || s.runtimeSeconds <= 0 || s.trackerDone <= 0) {
+    return 0;
+  }
+  final secPerTask = s.runtimeSeconds / s.trackerDone;
+  final remaining = (s.trackerTotal - s.trackerDone) * secPerTask;
+  return remaining > 0 ? remaining : 0;
+}
+
+/// ETA-to-finish label for the current run (PRD §3.5). `'—'` when there
+/// is not enough history; `'almost done'` when the extrapolated remaining
+/// time is non-positive but the run is still live; else `~<duration>`.
+String chatRalphEtaToFinish(RalphStatus s) {
+  if (s.trackerTotal <= 0 || s.runtimeSeconds <= 0 || s.trackerDone <= 0) {
+    return '—';
+  }
+  final remaining = chatRalphRemainingSeconds(s);
+  if (remaining <= 0) return 'almost done';
+  return '~${chatRalphFmtDuration(remaining.round())}';
+}
+
+/// Extrapolated seconds for a full PRD from the current run's rate
+/// (PRD §3.5: `runtimeSeconds / (trackerDone / trackerTotal)`). Falls back
+/// to a flat one-hour-per-PRD constant when there is no usable history.
+double chatRalphAvgSecondsPerPrd(RalphStatus s) {
+  const fallback = 3600.0; // "~1h per PRD" when no history exists (§3.5).
+  if (s.runtimeSeconds <= 0 || s.trackerDone <= 0 || s.trackerTotal <= 0) {
+    return fallback;
+  }
+  final fraction = s.trackerDone / s.trackerTotal;
+  if (fraction <= 0) return fallback;
+  return s.runtimeSeconds / fraction;
+}
+
+/// ETA-until-start label for the pending queue entry at 0-based [index]
+/// (PRD §3.5: `etaToFinish(current) + avgSecondsPerPrd * index`). `'—'`
+/// when the current run has no history to extrapolate from.
+String chatRalphEtaToStart(RalphStatus s, int index) {
+  if (s.trackerTotal <= 0 || s.runtimeSeconds <= 0 || s.trackerDone <= 0) {
+    return '—';
+  }
+  final total =
+      chatRalphRemainingSeconds(s) + chatRalphAvgSecondsPerPrd(s) * index;
+  if (total <= 0) return '—';
+  return '~${chatRalphFmtDuration(total.round())}';
+}
+
 /// Collapsible chat-page Ralph/queue status banner for one conversation.
 class ChatRalphStatusPill extends ConsumerStatefulWidget {
   const ChatRalphStatusPill({super.key, required this.conversationId});
@@ -102,6 +179,12 @@ class ChatRalphStatusPill extends ConsumerStatefulWidget {
 class _ChatRalphStatusPillState extends ConsumerState<ChatRalphStatusPill> {
   Timer? _timer;
   RalphStatus? _status;
+
+  /// Most recent `GET /ralph/queue` result, cached so the expanded sheet
+  /// (§3.4 Section 2) can render the queue list WITHOUT firing its own
+  /// request when opened (PRD §3.4 "cached; not re-fetched just to open
+  /// the sheet"). Null until the first queue poll lands.
+  RalphQueue? _queue;
 
   @override
   void initState() {
@@ -139,16 +222,49 @@ class _ChatRalphStatusPillState extends ConsumerState<ChatRalphStatusPill> {
       // mid-poll. If we never saw a loop, `_status` is already null →
       // the pill stays collapsed.
       if (e.statusCode == 404) {
-        setState(() => _status = null);
+        setState(() {
+          _status = null;
+          _queue = null;
+        });
       }
     }
+    // Best-effort queue fetch so the expanded sheet (§3.4 Section 2) has a
+    // cached list to show. Failures are swallowed: the queue list is a
+    // nice-to-have inside the sheet, never a reason to hide the pill or
+    // flicker the cached status. Keep the last known queue on any error.
+    if (!mounted) return;
+    try {
+      final q = await api.queueList(
+        baseUrl: baseUrl,
+        projectId: widget.conversationId,
+      );
+      if (!mounted) return;
+      setState(() => _queue = q);
+    } on RalphApiException {
+      // Keep the last cached queue (or null) — never disturbs the pill.
+    }
+  }
+
+  /// Opens the expanded status sheet (PRD §3.4) with the data already
+  /// cached by the poll. Does NOT trigger a fresh request.
+  void _openExpandedSheet(BuildContext context, RalphStatus status) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      isDismissible: true,
+      builder: (_) => _ExpandedSheet(status: status, queue: _queue),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final s = _status;
     if (!chatRalphPillVisibleForStatus(s)) return const SizedBox.shrink();
-    return _CollapsedPill(status: s!);
+    return _CollapsedPill(
+      status: s!,
+      onTap: () => _openExpandedSheet(context, s),
+    );
   }
 }
 
@@ -156,18 +272,22 @@ class _ChatRalphStatusPillState extends ConsumerState<ChatRalphStatusPill> {
 /// Renders the status dot + a "Ralph NN%" label + (when the queue has
 /// pending entries) a "+N queued" badge + a tappable chevron. The percent
 /// label degrades to "Ralph —%" when the tracker total is unknown
-/// (see [chatRalphPillLabel]). The expanded bottom sheet (§3.4) is a
-/// later §3 box.
+/// (see [chatRalphPillLabel]). Tapping anywhere on the pill opens the
+/// expanded status sheet ([_ExpandedSheet], §3.4) via [onTap].
 class _CollapsedPill extends StatelessWidget {
-  const _CollapsedPill({required this.status});
+  const _CollapsedPill({required this.status, this.onTap});
 
   final RalphStatus status;
+
+  /// Opens the expanded status sheet (§3.4). The whole pill is the tap
+  /// target (PRD §3.3 "Tap target: Entire pill").
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final queued = status.queuePendingCount;
-    return Container(
+    final pill = Container(
       key: ChatRalphStatusPill.pillKey,
       height: 32,
       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -206,6 +326,16 @@ class _CollapsedPill extends StatelessWidget {
             color: scheme.outline,
           ),
         ],
+      ),
+    );
+    // The whole pill is the tap target (PRD §3.3); InkWell gives the
+    // standard Material ripple while keeping the pill's rounded shape.
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: pill,
       ),
     );
   }
@@ -265,5 +395,229 @@ Color _statusDotColor(String status) {
       return Colors.grey;
     default:
       return Colors.grey;
+  }
+}
+
+/// The expanded status sheet shown when the pill is tapped (PRD §3.4).
+///
+/// This iteration ships Section 1 (Current run — progress, % complete,
+/// ETA-to-finish, total elapsed, last commit) and Section 2 (Queue — a
+/// read-only list of pending entries with per-entry ETA-until-start). It
+/// renders ONLY the data already cached by the pill's poll — opening the
+/// sheet never fires a request (PRD §3.4 "cached; not re-fetched just to
+/// open the sheet").
+///
+/// Section 3's action buttons ("Open dashboard →", "Manage queue →",
+/// "Stop loop") are deliberately NOT here — each is its own later tracker
+/// box (see this file's header).
+class _ExpandedSheet extends StatelessWidget {
+  const _ExpandedSheet({required this.status, this.queue});
+
+  final RalphStatus status;
+  final RalphQueue? queue;
+
+  /// Stable key for the rendered sheet — used by widget tests to assert
+  /// the sheet opened on tap.
+  static const Key sheetKey = ValueKey('chat-ralph-status-sheet');
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final s = status;
+    final pending = (queue?.entries ?? const <RalphQueueEntry>[])
+        .where((e) => e.status == 'pending')
+        .toList(growable: false);
+    final hasTracker = s.trackerTotal > 0;
+    final pct = hasTracker
+        ? (s.trackerDone / s.trackerTotal * 100).round().clamp(0, 100)
+        : null;
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+          child: Column(
+            key: sheetKey,
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              // ── Section 1 — Current run ──────────────────────────────
+              Row(
+                children: <Widget>[
+                  Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: _statusDotColor(s.status),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      chatRalphPillLabel(s),
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  if (pct != null)
+                    Text(
+                      '$pct%',
+                      key: const Key('chat-ralph-sheet-percent'),
+                      style: theme.textTheme.headlineSmall,
+                    ),
+                ],
+              ),
+              if (hasTracker) ...<Widget>[
+                const SizedBox(height: 12),
+                LinearProgressIndicator(
+                  value: (s.trackerDone / s.trackerTotal).clamp(0.0, 1.0),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${s.trackerDone} / ${s.trackerTotal} tasks ✓',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+              const SizedBox(height: 16),
+              _kv(
+                context,
+                rowKey: const Key('chat-ralph-sheet-eta'),
+                label: 'ETA to finish',
+                value: chatRalphEtaToFinish(s),
+              ),
+              _kv(
+                context,
+                rowKey: const Key('chat-ralph-sheet-elapsed'),
+                label: 'Total elapsed',
+                value: chatRalphFmtDuration(s.runtimeSeconds),
+              ),
+              if (s.lastCommitMsg != null && s.lastCommitMsg!.isNotEmpty)
+                _kv(
+                  context,
+                  rowKey: const Key('chat-ralph-sheet-last-commit'),
+                  label: 'Last commit',
+                  value: s.lastCommitMsg!,
+                ),
+              // ── Section 2 — Queue (only when there are pending entries)
+              if (pending.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 20),
+                Text(
+                  'Queue',
+                  style: theme.textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                Column(
+                  key: const Key('chat-ralph-sheet-queue-list'),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    for (var i = 0; i < pending.length; i++)
+                      _QueueSheetRow(status: s, entry: pending[i], index: i),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// One label/value line in Section 1.
+  Widget _kv(
+    BuildContext context, {
+    required Key rowKey,
+    required String label,
+    required String value,
+  }) {
+    final theme = Theme.of(context);
+    return Padding(
+      key: rowKey,
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SizedBox(
+            width: 120,
+            child: Text(
+              label,
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One read-only row of the expanded sheet's mini queue list (PRD §3.4
+/// Section 2): `[position] <PRD title>   ETA to start: ~Xh Ym`. Tapping
+/// does nothing (the "Manage queue →" affordance is a later tracker box).
+class _QueueSheetRow extends StatelessWidget {
+  const _QueueSheetRow({
+    required this.status,
+    required this.entry,
+    required this.index,
+  });
+
+  final RalphStatus status;
+  final RalphQueueEntry entry;
+
+  /// 0-based position among pending entries (after the running PRD).
+  final int index;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final title = entry.prdTitle?.isNotEmpty == true
+        ? entry.prdTitle!
+        : (entry.prdSummaryFirstLine?.isNotEmpty == true
+            ? entry.prdSummaryFirstLine!
+            : entry.prdPath);
+    final eta = chatRalphEtaToStart(status, index);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            '${index + 1}.',
+            style: theme.textTheme.bodyMedium
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium,
+                ),
+                Text(
+                  'ETA to start: $eta',
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
