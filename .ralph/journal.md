@@ -136,3 +136,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/routes/ralph.py, .pockethands-patches/v0/tests/ralph/test_ralph_routes.py, pockethands/lib/services/ralph_api.dart, pockethands/lib/screens/ralph_queue_screen.dart, pockethands/test/ralph_queue_screen_test.dart
 - Commit: (see next)
 - Notes: PRD §4.2/§4.3. Wired the existing optimistic _handleReorder to persist: captures previous _entries, then unawaited _persistReorder sends pending ids in new order via new RalphApi.queueReorder → POST /ralph/queue/reorder; on RalphApiException rolls _entries back to previous + snackbar ("Could not save the new order"). On success keeps optimistic order (no server-response adopt → avoids dropping the pinned active row). New server overlay route ralph_queue_reorder: JWT-auth (ralph:queue:write), 400 reason=cannot_reorder_active if ordered_ids names the active entry (§7 constraint 4), preserves omitted pending ids defensively, returns GET /queue shape. 3 server pytests + 2 widget tests added.
+
+### iter-016 @ 2026-06-02 18:33
+- Task picked: Queue screen: swipe OR ✕ icon both show confirm dialog before delete.
+- Result: success
+- Tests: pass (18 scoped: ralph_queue_screen_test — incl. new swipe-confirm, swipe-cancel, trailing-✕-confirm)
+- Lint: pass (flutter analyze clean on changed files)
+- Sentinel: unreachable (infra: reviewer provider 401 token_invalidated, 11/11 modules failed — not a code finding; skip_if_unreachable=true → gate PASSED; runId df7locuyqg13bo9m6svfqllg)
+- Files changed: pockethands/lib/screens/ralph_queue_screen.dart, pockethands/test/ralph_queue_screen_test.dart
+- Commit: (see next)
+- Notes: PRD §4.5. Shared _confirmDelete dialog ("Delete from queue?" danger-styled Remove). Swipe confirmDismiss→_confirmRemove shows dialog before POST; new trailing IconButton(remove_circle_outline) per pending row→_handleRemoveTap→same dialog→POST→_onRemoved. Active row untouched.

@@ -277,7 +277,8 @@ void main() {
     expect(find.byKey(const Key('ralph-queue-next-up')), findsNothing);
   });
 
-  testWidgets('swipe-left removes a row and POSTs /ralph/queue/remove',
+  testWidgets(
+      'swipe-left confirms then removes a row and POSTs /ralph/queue/remove',
       (tester) async {
     final adapter = await _pumpQueue(
       tester,
@@ -287,12 +288,64 @@ void main() {
     final row = find.byKey(const Key('ralph-queue-row-q-1-billing'));
     expect(row, findsOneWidget);
     // Swipe past the dismiss threshold; `pump` + `pump(1s)` drives the
-    // dismiss animation so the Dismissible runs `confirmDismiss`.
+    // dismiss animation so the Dismissible runs `confirmDismiss`, which now
+    // pops the confirm dialog FIRST (PRD §4.5) — no POST yet.
     await tester.drag(row, const Offset(-800, 0));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
+    expect(find.text('Delete from queue?'), findsOneWidget);
+    expect(adapter.hit('/ralph/queue/remove', 'POST'), isFalse);
 
+    // Confirm — only now does it POST the removal.
+    await tester.tap(find.widgetWithText(TextButton, 'Remove'));
+    await tester.pumpAndSettle();
+    expect(adapter.hit('/ralph/queue/remove', 'POST'), isTrue);
+  });
+
+  testWidgets('swipe-left then Cancel leaves the row and does NOT POST',
+      (tester) async {
+    final adapter = await _pumpQueue(
+      tester,
+      queueJson: _queueJson(entries: _twoEntries),
+    );
+
+    final row = find.byKey(const Key('ralph-queue-row-q-1-billing'));
+    await tester.drag(row, const Offset(-800, 0));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete from queue?'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+
+    // Dialog dismissed, no server call, row still present.
+    expect(adapter.hit('/ralph/queue/remove', 'POST'), isFalse);
+    expect(find.byKey(const Key('ralph-queue-row-q-1-billing')),
+        findsOneWidget);
+  });
+
+  testWidgets(
+      'trailing ✕ button shows the same confirm dialog and POSTs on confirm',
+      (tester) async {
+    final adapter = await _pumpQueue(
+      tester,
+      queueJson: _queueJson(entries: _twoEntries),
+    );
+
+    // The remove icon button exists per pending row.
+    expect(find.byIcon(Icons.remove_circle_outline), findsNWidgets(2));
+
+    await tester.tap(find.byKey(const Key('ralph-queue-remove-q-1-billing')));
+    await tester.pumpAndSettle();
+
+    // Same confirm copy as the swipe path.
+    expect(find.text('Delete from queue?'), findsOneWidget);
+    expect(adapter.hit('/ralph/queue/remove', 'POST'), isFalse);
+
+    await tester.tap(find.widgetWithText(TextButton, 'Remove'));
+    await tester.pumpAndSettle();
     expect(adapter.hit('/ralph/queue/remove', 'POST'), isTrue);
   });
 

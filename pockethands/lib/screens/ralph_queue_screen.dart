@@ -129,10 +129,45 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
 
   // ── Remove ──────────────────────────────────────────────────────
 
-  /// Called from the row's [Dismissible.confirmDismiss]. POSTs the
-  /// removal and only lets the row animate away once the server
-  /// confirms — a failed call leaves the row in place.
+  /// The confirm-before-delete dialog shared by BOTH delete paths — the
+  /// swipe-left `Dismissible` and the trailing "✕ Remove" icon button
+  /// (PRD §4.5). Returns `true` only when the user taps the danger-styled
+  /// "Remove" action. The PRD title is quoted so the user knows exactly
+  /// which entry they're about to drop.
+  Future<bool> _confirmDelete(RalphQueueEntry entry) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete from queue?'),
+        content: Text(
+          '"${_entryTitle(entry)}" will be removed from the queue. '
+          'This cannot be undone.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  /// Shows the confirm dialog and, only on confirm, POSTs the removal.
+  /// Returns `true` when the server confirmed the removal (the caller then
+  /// drops the row), `false` when the user cancelled OR the server
+  /// rejected. Used by both swipe (`Dismissible.confirmDismiss`) and the
+  /// trailing ✕ button so the two paths behave identically (PRD §4.5).
   Future<bool> _confirmRemove(RalphQueueEntry entry) async {
+    if (!await _confirmDelete(entry)) return false;
     final api = ref.read(ralphApiProvider);
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
     try {
@@ -146,6 +181,14 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
       _snack('Could not remove that PRD: ${e.message}');
       return false;
     }
+  }
+
+  /// Tap handler for the trailing ✕ icon button. Goes through the same
+  /// confirm + POST path as swipe; on a confirmed removal it drops the row
+  /// locally and re-syncs positions (the same `_onRemoved` the swipe runs
+  /// from its dismiss animation).
+  Future<void> _handleRemoveTap(RalphQueueEntry entry) async {
+    if (await _confirmRemove(entry)) _onRemoved(entry);
   }
 
   /// Called once the dismiss animation completes — drops the entry
@@ -479,6 +522,8 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
             trackerCount: entry.trackerCount,
             addedAt: entry.addedAt,
             summary: entry.prdSummaryFirstLine,
+            removeKey: Key('ralph-queue-remove-${entry.id}'),
+            onRemove: () => unawaited(_handleRemoveTap(entry)),
           ),
         );
       },
@@ -526,6 +571,8 @@ class _QueueRow extends StatelessWidget {
     required this.addedAt,
     this.summary,
     this.dragIndex,
+    this.onRemove,
+    this.removeKey,
   });
 
   final int position;
@@ -537,6 +584,15 @@ class _QueueRow extends StatelessWidget {
   /// When non-null, the row renders a left-side drag handle bound to this
   /// index so it can be dragged within the enclosing `ReorderableListView`.
   final int? dragIndex;
+
+  /// When non-null, the row renders a trailing "✕ Remove" icon button as an
+  /// alternative to swipe-left (PRD §4.5). Tapping it shows the same
+  /// confirm-before-delete dialog.
+  final VoidCallback? onRemove;
+
+  /// Stable key for the trailing remove button so widget tests can target
+  /// it directly.
+  final Key? removeKey;
 
   @override
   Widget build(BuildContext context) {
@@ -584,6 +640,14 @@ class _QueueRow extends StatelessWidget {
             ),
           ],
         ),
+        trailing: onRemove == null
+            ? null
+            : IconButton(
+                key: removeKey,
+                tooltip: 'Remove from queue',
+                icon: const Icon(Icons.remove_circle_outline),
+                onPressed: onRemove,
+              ),
       ),
     );
   }
