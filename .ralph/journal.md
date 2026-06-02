@@ -36,3 +36,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/settings/schema.py, .pockethands-patches/v0/tests/settings/test_default_ralph_runner_profile_setting.py
 - Commit: pending
 - Notes: PUT deep-merge already generic in Settings.update(); T1 already surfaced prime in project_ralph_profiles_get_response(). Remaining gap = explicit prime field on overlay response schema (schema.py UserSettings) + T2 round-trip tests (prime PUT→GET top-level, blank→null, worker+oracle untouched). Left driver-owned .ralph state files unstashed.
+
+### iter-003 @ 2026-06-02 20:24
+- Task picked: T3 — Prime resolution + failover config scaffold (script test)
+- Result: success
+- Tests: pass (new scripts/tests/test_oracle_prime_config_scaffold.sh — PASS=32 FAIL=0; configured no-op test gate exit 0)
+- Lint: pass (bash -n clean on ralph_init.sh + the new test; configured no-op lint gate exit 0)
+- Sentinel: unreachable (infra 401 token_invalidated — reviewer cx/gpt-5.5-review auth invalidated, 8/8 modules failed; skip_if_unreachable=true → gate passed per prompt step 15)
+- Files changed: .cursor/skills/ralph/templates/config.json.tmpl, .cursor/skills/ralph/scripts/ralph_init.sh, .cursor/skills/ralph/scripts/tests/test_oracle_prime_config_scaffold.sh
+- Commit: pending
+- Notes: Added oracle_prime block + runner/oracle fallback_models:[] to the template; threaded --oracle-prime-model-override through init and resolve oracle_prime.profile_name per §4.5 by reusing already-resolved oh.oracle_profile_name. Did NOT touch this repo's own .ralph/config.json (hard rule + claude-tmux/generic loop has no openhands block — feature inapplicable here); "both config sources" = template file + init-generated per-project config, both verified by the script test. Left driver-owned .ralph state files (loop.lock/queue.json/state.json) unstashed — live driver churn.

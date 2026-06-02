@@ -27,6 +27,8 @@
       "optional": ["obsidian", "mempalace"],
       "_comment": "Used only when kind=claude-tmux. Required MCPs block loop start if unreachable. Optional MCPs warn only. For kind=openhands-conversation the MCP set is the user's per-user OpenHands settings (mcp_config.servers) — managed server-side, NOT by this driver — so MCP preflight is skipped (PRD §9.4)."
     },
+    "fallback_models": [],
+    "_fallback_models_comment": "WORKER tier ordered fallback model strings tried when the primary exhausts its retry budget on a dead-pool 429 'no live workers for model' (Oracle Prime PRD §4.8.2). Local-only workers: leave empty (no sibling makes sense). Hosted workers: list siblings, e.g. [\"cp/claude-sonnet-4-6\", \"cp/haiku\"]. Each sibling gets its own transient-retry budget before advancing. Model-strings only — same API key + base-url for all (§7.10).",
     "openhands": {
       "_comment": "Only used when runner.kind=openhands-conversation. Drives the loop through the user's per-user OpenHands conversation. The user's model (LlmProfile) and MCP set are resolved server-side from their settings; this driver only needs base_url + a JWT to authenticate.",
       "base_url": "https://oh.jeltechsolutions.com",
@@ -86,7 +88,22 @@
   "oracle": {
     "claude_idle_timeout_sec": 90,
     "claude_total_timeout_sec": 600,
-    "_comment": "Only used when runner.kind=claude-tmux. Oracle is single-shot Q&A so it's timeboxed shorter than main iterations."
+    "_comment": "Only used when runner.kind=claude-tmux. Oracle is single-shot Q&A so it's timeboxed shorter than main iterations.",
+    "fallback_models": [],
+    "_fallback_models_comment": "ORACLE tier dead-pool 429 failover siblings (Oracle Prime PRD §4.8.2). Empty by default; prefer the PLAIN primary model name (e.g. \"cp/claude-opus-4-8\") over -high/-extended-thinking variants — put any -high variant LAST in this list, never as the primary, because -high pools are less-provisioned (the exact failure this failover recovers from). Model-strings only; same key + base-url for all siblings."
+  },
+  "oracle_prime": {
+    "enabled": true,
+    "spiral_threshold": 3,
+    "_spiral_threshold_comment": "IN-ITER detector (PRD §4.1): identical agent-action rounds in a row before Prime takes over the SAME conversation via switch_profile (min 2; 3 so a legit edit-twice never trips).",
+    "loop_fail_limit": 3,
+    "_loop_fail_limit_comment": "LOOP-LEVEL detector (PRD §4.6): consecutive same-task hangs/fails before a single-shot Prime RESCUE iteration. Counter increments AFTER each iter's outcome, THEN the gate checks count >= loop_fail_limit, so 3 = the cheap Worker gets 3 genuine attempts, then Prime gets one rescue right before a 4th would start. Falls back to loop.same_task_hang_limit when unset/null.",
+    "prime_max_rounds": 12,
+    "_prime_max_rounds_comment": "Hard cap on Prime rounds per takeover/rescue; force-handback backstop so Prime can never run unbounded (PRD §4.3/§7.6).",
+    "profile_name": null,
+    "_profile_name_comment": "Prime LlmProfile name, resolved per PRD §4.5: prime → oracle → worker → active. null = inherit Oracle (which itself falls back to Worker, then the user's active profile). Stamped by ralph_init.sh from --oracle-prime-model-override the same way oracle_profile_name is.",
+    "fallback_models": [],
+    "_fallback_models_comment": "ORACLE PRIME tier dead-pool 429 failover siblings (PRD §4.8.2) — same logic as the oracle tier; empty by default. Model-strings only; same key + base-url; prefer plain names over -high variants."
   },
   "created_at": "{{CREATED_AT}}",
   "version": 1
