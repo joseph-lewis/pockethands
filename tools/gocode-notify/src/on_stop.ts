@@ -1,0 +1,214 @@
+// `gocode-notify on-stop` — the single end-of-turn dispatcher (PRD §2.2).
+//
+// This is the ONE command the runtime stop hooks call (Cursor `stop`, Claude
+// `Stop`). It exists to guarantee EXACTLY ONE notification per turn while
+// keeping auto-push and the plain "finished" ping from ever firing together:
+//
+//   1. Derive this repo's identity (§2.5) — for settings resolution + the
+//      notification's `project` label.
+//   2. Resolve the merged Notify settings for the repo (§2.1 step 1 / §3.6) via
+//      the 60s-TTL cache in `config.ts` (fail-safe: auto-push OFF when nothing
+//      is known).
+//   3. Branch:
+//        • `auto_push.enabled === true` → run the `push-on-stop` git flow
+//          (`push.ts`), which sends its OWN finished/error notification carrying
+//          the commit summary. The plain `send` is SUPPRESSED for this turn.
+//        • otherwise → run the existing `send --kind finished` flow exactly as
+//          the hook did before this dispatcher existed.
+//
+// Backward-compatible: `send`, `test`, `push-on-stop` stay independently
+// callable for power users + tests. Existing installs upgrade their hook to call
+// `on-stop` on the next `setup`/`--force` (PRD §2.2).
+//
+// Best-effort + total: like every hook entry, it NEVER throws and ALWAYS maps to
+// process exit 0 (PRD §0.5 "Never block the agent"). Every side-effecting dep is
+// injectable so the dispatcher is unit-testable with zero network / git / fs.
+//
+// Zero runtime deps — Node built-ins only, matching the package's zero-dep rule.
+import { resolveNotifySettings, type ResolveResult } from "./config.js";
+import { deriveRepoIdentity, type RepoIdentity } from "./repo_key.js";
+import {
+  pushOnStop,
+  type PushOnStopOptions,
+  type PushResult,
+  type ResolvedPushSettings,
+} from "./push.js";
+import { appendLog, send, type SendPayload, type SendResult } from "./send.js";
+import type { NotifySettings } from "./settings.js";
+import type { PathOpts } from "./creds.js";
+
+/** Which branch the dispatcher took for this turn. */
+export type OnStopMode =
+  | "push" // auto-push enabled → delegated to the push-on-stop git flow
+  | "send" // auto-push disabled → plain `finished` notification
+  | "dry-run-send"; // --dry-run with auto-push off → reported, sent nothing
+
+/** Structured result of {@link onStop}. Always resolved; the caller exits 0. */
+export interface OnStopResult {
+  mode: OnStopMode;
+  /** How the settings were resolved (network | cache | default) — for logging. */
+  settingsSource: ResolveResult["source"];
+  /** The push flow's result, when `mode === "push"`. */
+  push?: PushResult;
+  /** The plain-send result, when `mode === "send"`. */
+  send?: SendResult;
+  /** The repo identity used for resolution + the `project` label. */
+  repo?: RepoIdentity;
+  /** Human-readable note — also written to the log. */
+  detail?: string;
+}
+
+/** The `resolveNotifySettings` shape this dispatcher depends on (stubbed in tests). */
+export type ResolveSettingsFn = (
+  opts: Parameters<typeof resolveNotifySettings>[0],
+) => Promise<ResolveResult>;
+
+/** The `deriveRepoIdentity` shape this dispatcher depends on (stubbed in tests). */
+export type DeriveRepoFn = (cwd?: string) => Promise<RepoIdentity>;
+
+/** The `pushOnStop` shape this dispatcher depends on (stubbed in tests). */
+export type PushFn = (opts: PushOnStopOptions) => Promise<PushResult>;
+
+/** The `send` shape this dispatcher depends on (stubbed in tests). */
+export type SendFn = (payload: SendPayload) => Promise<SendResult>;
+
+/** Options for {@link onStop}. All side-effecting deps are injectable for tests. */
+export interface OnStopOptions extends PathOpts {
+  /** Agent source string, e.g. `cursor` | `claude_code` | `opencode`. */
+  source?: string;
+  /** Repo root. Defaults to `process.cwd()`. */
+  cwd?: string;
+  /** dedupe_key forwarded to whichever notification fires (per-turn coalescing). */
+  dedupeKey?: string;
+  /** Resolved server URL forwarded to settings resolution + send/push. */
+  server?: string;
+  /** Print what it WOULD do — no git writes, no notification (PRD §2.1 --dry-run). */
+  dryRun?: boolean;
+  /** Injectable fetch forwarded to settings resolution + send/push. */
+  fetchImpl?: typeof fetch;
+  /** Network timeout (ms) forwarded downstream. */
+  timeoutMs?: number;
+  /** Cache TTL (ms) for settings resolution (default 60s, via `config.ts`). */
+  ttlMs?: number;
+  /** Clock source for the settings cache TTL (defaults to `Date.now`). */
+  now?: () => number;
+  /** Timestamp source for log lines (defaults to ISO now). */
+  timestamp?: () => string;
+
+  // ── injectable dependencies (defaulted to the real implementations) ──
+  /** Settings resolver. Defaults to {@link resolveNotifySettings}. */
+  resolveSettings?: ResolveSettingsFn;
+  /** Repo-identity resolver. Defaults to {@link deriveRepoIdentity}. */
+  deriveRepo?: DeriveRepoFn;
+  /** Auto-push flow. Defaults to {@link pushOnStop}. */
+  pushImpl?: PushFn;
+  /** Plain notification sender. Defaults to the real {@link send}. */
+  sendImpl?: SendFn;
+  /** Best-effort logger. Defaults to appending to `~/.gocode/notify.log`. */
+  log?: (line: string) => void | Promise<void>;
+}
+
+/** Slice the merged settings down to what the push flow consumes. */
+function toPushSettings(settings: NotifySettings): ResolvedPushSettings {
+  return {
+    auto_push: settings.auto_push,
+    commit_message: settings.commit_message,
+  };
+}
+
+/**
+ * The end-of-turn dispatcher (PRD §2.2). Resolves settings, then either delegates
+ * to the auto-push flow (which sends its own notification) OR fires the plain
+ * `finished` ping — NEVER both, so a turn produces exactly one notification.
+ *
+ * Best-effort + total: it NEVER throws and NEVER rejects — every branch returns
+ * an {@link OnStopResult}, and the caller maps any result to process exit 0 so a
+ * slow/failed push or send can never block the agent's turn (PRD §0.5).
+ */
+export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
+  const source = opts.source ?? "unknown";
+  const cwd = opts.cwd ?? process.cwd();
+  const deriveRepo = opts.deriveRepo ?? deriveRepoIdentity;
+  const resolveSettings = opts.resolveSettings ?? resolveNotifySettings;
+
+  const logLine = async (line: string): Promise<void> => {
+    try {
+      if (opts.log) await opts.log(line);
+      else await appendLog(`ON-STOP: ${line}`, { home: opts.home, timestamp: opts.timestamp });
+    } catch {
+      // logging must never be the thing that blocks the flow
+    }
+  };
+
+  const sendImpl: SendFn =
+    opts.sendImpl ??
+    ((payload) =>
+      send(payload, {
+        home: opts.home,
+        server: opts.server,
+        fetchImpl: opts.fetchImpl,
+        timeoutMs: opts.timeoutMs,
+        timestamp: opts.timestamp,
+      }));
+
+  try {
+    // ── Step 1: derive repo identity (never throws — local fallback on failure). ──
+    let repo: RepoIdentity | undefined;
+    try {
+      repo = await deriveRepo(cwd);
+    } catch {
+      repo = undefined; // resolution falls back to the global blob
+    }
+
+    // ── Step 2: resolve merged settings for this repo (fail-safe: auto-push OFF). ──
+    const resolved = await resolveSettings({
+      home: opts.home,
+      repo,
+      server: opts.server,
+      fetchImpl: opts.fetchImpl,
+      timeoutMs: opts.timeoutMs,
+      ttlMs: opts.ttlMs,
+      now: opts.now,
+    });
+    const settings = resolved.settings;
+    const autoPushOn = settings.auto_push?.enabled === true;
+
+    // ── Step 3a: auto-push owns the notification for this turn. ──
+    if (autoPushOn) {
+      const pushImpl = opts.pushImpl ?? pushOnStop;
+      const push = await pushImpl({
+        settings: toPushSettings(settings),
+        source,
+        cwd,
+        project: repo?.repo_label,
+        dedupeKey: opts.dedupeKey,
+        dryRun: opts.dryRun,
+        server: opts.server,
+        fetchImpl: opts.fetchImpl,
+        timeoutMs: opts.timeoutMs,
+        timestamp: opts.timestamp,
+        home: opts.home,
+      });
+      await logLine(`auto-push path → ${push.outcome} (settings: ${resolved.source})`);
+      return { mode: "push", settingsSource: resolved.source, push, repo, detail: push.detail };
+    }
+
+    // ── Step 3b: auto-push off → the plain `finished` notification (legacy flow). ──
+    if (opts.dryRun) {
+      await logLine(`dry-run: would send finished (auto-push off, settings: ${resolved.source})`);
+      return { mode: "dry-run-send", settingsSource: resolved.source, repo };
+    }
+
+    const payload: SendPayload = { kind: "finished", source };
+    if (repo?.repo_label) payload.project = repo.repo_label;
+    if (opts.dedupeKey) payload.dedupe_key = opts.dedupeKey;
+    const sent = await sendImpl(payload);
+    await logLine(`send path → finished ${sent.ok ? "delivered" : "failed"} (settings: ${resolved.source})`);
+    return { mode: "send", settingsSource: resolved.source, send: sent, repo };
+  } catch (err) {
+    // Defence in depth: the dispatcher must never throw. Degrade to a logged
+    // no-op so the hook's turn is never blocked (PRD §0.5).
+    await logLine(`unexpected error — treated as no-op: ${err instanceof Error ? err.message : String(err)}`);
+    return { mode: "send", settingsSource: "default", detail: "unexpected error" };
+  }
+}

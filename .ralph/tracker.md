@@ -15,7 +15,7 @@
 - [x] T-C3: `push.ts` `push-on-stop`: git flow (inject fake git runner) — gate-off no-op, clean-tree no-op, branch guard, FF push, non-FF → error notification, never-force, always-exit-0.
 - [x] T-C4: `repo_key` derivation (§2.5) + normalisation. Unit tests for ssh/https equivalence + no-origin fallback.
 - [x] T-C5: `config.ts` `config get|set|pull` → server; local cache + 60s TTL; key validation. Tests stub fetch + fs.
-- [ ] T-C6: `on-stop` dispatcher + rewire Cursor/Claude hooks (`cursor.ts`, `claude.ts`) + update uninstall markers. Tests: idempotent install, single notification per turn, clean uninstall of both old and new installs.
+- [x] T-C6: `on-stop` dispatcher + rewire Cursor/Claude hooks (`cursor.ts`, `claude.ts`) + update uninstall markers. Tests: idempotent install, single notification per turn, clean uninstall of both old and new installs.
 
 ## Milestone A — Flutter Notify settings surface
 

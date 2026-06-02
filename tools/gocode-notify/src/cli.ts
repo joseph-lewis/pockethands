@@ -24,6 +24,7 @@ import { serveStdio, type McpDeps } from "./mcp.js";
 import { setup, type SetupOptions } from "./setup.js";
 import { uninstall, type UninstallOptions } from "./uninstall.js";
 import { cmdConfig } from "./config.js";
+import { onStop, type OnStopOptions } from "./on_stop.js";
 
 /** Subcommands the finished CLI will expose (see PRD §4.1). */
 export const COMMANDS = [
@@ -35,6 +36,7 @@ export const COMMANDS = [
   "mcp",
   "uninstall",
   "config",
+  "on-stop",
 ] as const;
 
 export type Command = (typeof COMMANDS)[number];
@@ -57,6 +59,7 @@ export function printHelp(): void {
       "  mcp        Run as an MCP server over stdio",
       "  uninstall  Remove entries this tool added",
       "  config     Get/set Notify settings (get | set <key> <value> | pull)",
+      "  on-stop    End-of-turn dispatcher (auto-push or finished ping)",
       "",
       "  -h, --help       Show this help",
       "  -v, --version    Print the version",
@@ -441,6 +444,72 @@ export async function cmdMcp(args: readonly string[], deps: McpDeps = {}): Promi
   return 0;
 }
 
+/** Injectable dependencies for {@link cmdOnStop} (lets tests stub the dispatcher). */
+export interface OnStopCommandDeps extends PathOpts {
+  /** Injectable fetch (passed through to settings resolution + send/push). */
+  fetchImpl?: typeof fetch;
+  /** Timeout override in ms (passed through downstream). */
+  timeoutMs?: number;
+  /** Timestamp source for log lines (defaults to ISO now). */
+  timestamp?: () => string;
+  /** Injectable dispatcher (defaults to {@link onStop}). */
+  onStopImpl?: (opts: OnStopOptions) => Promise<Awaited<ReturnType<typeof onStop>>>;
+  /** Sink for `--agent-driven` step lines (defaults to {@link stdoutSink}). */
+  sink?: StepSink;
+}
+
+/**
+ * Handle `gocode-notify on-stop --source S [--dedupe-key D] [--cwd DIR]
+ * [--server URL] [--dry-run] [--agent-driven]` (PRD §2.2). The single command
+ * the runtime stop hooks call: it resolves settings and either runs the
+ * auto-push flow (which sends its own notification) OR fires the plain
+ * `finished` ping — never both, so a turn yields exactly one notification.
+ *
+ * Like every hook entry it follows the PRD §0.5 non-blocking contract: it
+ * ALWAYS exits 0, even on a failed push/send, so a slow or failed notification
+ * can never block the agent's turn.
+ */
+export async function cmdOnStop(args: readonly string[], deps: OnStopCommandDeps = {}): Promise<number> {
+  const flags = parseFlags(args);
+  const agent = isAgentDriven(flags);
+  const sink = deps.sink ?? stdoutSink;
+
+  const server = await resolveServerUrl(flagString(flags, "server"), deps);
+  const run = deps.onStopImpl ?? onStop;
+  const result = await run({
+    home: deps.home,
+    source: flagString(flags, "source"),
+    cwd: flagString(flags, "cwd"),
+    dedupeKey: flagString(flags, "dedupe-key"),
+    server,
+    dryRun: flagBool(flags, "dry-run"),
+    fetchImpl: deps.fetchImpl,
+    timeoutMs: deps.timeoutMs,
+    timestamp: deps.timestamp,
+  });
+
+  const delivered =
+    result.mode === "push"
+      ? result.push?.notified === true
+      : result.mode === "send"
+        ? result.send?.ok === true
+        : undefined;
+  const detail =
+    result.mode === "push"
+      ? `auto-push: ${result.push?.outcome ?? "unknown"}${delivered ? " (notified)" : ""}`
+      : result.mode === "dry-run-send"
+        ? "dry-run: would send finished (auto-push off)"
+        : `finished ${delivered ? "delivered" : "not delivered"}`;
+
+  if (agent) {
+    sink({ step: "on-stop", ok: true, detail });
+  } else {
+    console.log(`✓ on-stop (${result.mode}): ${detail}`);
+  }
+  // PRD §0.5 / §4.4: a stop hook must NEVER block the turn — always exit 0.
+  return 0;
+}
+
 /** Synchronous dispatcher: help/version/unknown + not-yet-implemented commands. */
 export function run(argv: readonly string[]): number {
   const cmd = argv[0];
@@ -479,6 +548,7 @@ export async function runAsync(argv: readonly string[]): Promise<number> {
   if (cmd === "mcp") return cmdMcp(argv.slice(1));
   if (cmd === "uninstall") return cmdUninstall(argv.slice(1));
   if (cmd === "config") return cmdConfig(argv.slice(1));
+  if (cmd === "on-stop") return cmdOnStop(argv.slice(1));
   return run(argv);
 }
 

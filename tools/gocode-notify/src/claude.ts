@@ -46,13 +46,21 @@ export const MCP_SERVER_ENTRY = {
 } as const;
 
 /**
- * The hook command for each Claude Code event (PRD §5.3, verbatim shape). Every
- * command ends in `|| true` so a notification failure can never block the
- * agent's turn, and carries a per-session `--dedupe-key` so overlapping triggers
- * (e.g. Cursor `stop` + Claude `Stop`) coalesce server-side.
+ * The hook command for each Claude Code event (PRD §2.2, §5.3). Every command
+ * ends in `|| true` so a notification failure can never block the agent's turn,
+ * and carries a per-session `--dedupe-key` so overlapping triggers (e.g. Cursor
+ * `stop` + Claude `Stop`) coalesce server-side.
+ *
+ * `Stop` calls the `on-stop` DISPATCHER (PRD §2.2): it resolves settings and
+ * either runs the auto-push flow (which sends its own notification) or fires the
+ * plain `finished` ping — exactly one notification per turn. The pre-T-C6 form
+ * was `send --kind finished --source claude_code …`; both old and new commands
+ * contain the {@link HOOK_MARKERS} tokens, so old installs upgrade idempotently
+ * and uninstall cleanly. `Notification`/`SubagentStop` stay on the plain `send`
+ * (they are not turn-completion events and never auto-push).
  */
 export const CLAUDE_HOOK_COMMANDS: Readonly<Record<string, string>> = {
-  Stop: 'gocode-notify send --kind finished --source claude_code --dedupe-key "$CLAUDE_SESSION_ID-stop" || true',
+  Stop: 'gocode-notify on-stop --source claude_code --dedupe-key "$CLAUDE_SESSION_ID-stop" || true',
   Notification:
     'gocode-notify send --kind awaiting_input --source claude_code --title "Agent needs you" --dedupe-key "$CLAUDE_SESSION_ID-notify" || true',
   SubagentStop:
@@ -62,7 +70,10 @@ export const CLAUDE_HOOK_COMMANDS: Readonly<Record<string, string>> = {
 /**
  * Substrings that together identify a hook command as OURS. Used for idempotent
  * merge (replace, don't duplicate) and for surgical uninstall (remove exactly
- * ours). A command must contain BOTH to be considered ours.
+ * ours). A command must contain BOTH to be considered ours. These tokens are
+ * present in BOTH the legacy `send --source claude_code` commands and the new
+ * `on-stop --source claude_code` Stop command, so they match old AND new
+ * installs (PRD §2.2).
  */
 const HOOK_MARKERS = ["gocode-notify", "--source claude_code"] as const;
 

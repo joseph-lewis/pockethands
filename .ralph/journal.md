@@ -116,3 +116,13 @@
 - Files changed: tools/gocode-notify/src/settings.ts (new), tools/gocode-notify/src/config.ts (new), tools/gocode-notify/src/cli.ts, tools/gocode-notify/test/settings.test.ts (new), tools/gocode-notify/test/config.test.ts (new), tools/gocode-notify/test/smoke.test.ts
 - Commit: (this iter)
 - Notes: Added settings.ts (§3.4 schema mirror: DEFAULT_NOTIFY_SETTINGS conservative posture, KEY_SPECS allow-list + setSetting validate/coerce, deepMerge/mergeSettings). config.ts: 60s-TTL cache under config.json notify_settings.entries + resolveNotifySettings 4-branch resolver (fresh-cache/network/stale-fallback/default-OFF) that push.ts/T-C3 deferred here. Never throws on hot path; unpaired→default auto-push OFF (fail-safe). Decision: supported both dotted-path keys AND the §2.6 `quiet_hours "HH:MM-HH:MM"` shorthand; auto_push.branch is repoOnly (needs --repo). Zero new deps.
+
+### iter-013 @ 2026-06-03 01:05
+- Task picked: T-C6: `on-stop` dispatcher + rewire Cursor/Claude hooks (`cursor.ts`, `claude.ts`) + update uninstall markers.
+- Result: success
+- Tests: pass (config gate no-op; gocode-notify suite: 288 passed incl. 30 new in on_stop.test.ts; tsc --noEmit clean)
+- Lint: pass (config gate no-op)
+- Sentinel: skipped — reviewer provider 401 token_invalidated (8/8 analyzers failed, infra outage, NOT a code finding); skip_if_unreachable=true → gate passed per prompt step 15.
+- Files changed: tools/gocode-notify/src/on_stop.ts (new), src/cli.ts, src/cursor.ts, src/claude.ts, test/on_stop.test.ts (new), test/smoke.test.ts
+- Commit: (this iter)
+- Notes: New onStop() dispatcher resolves merged settings then branches push-on-stop (owns its notification) vs plain `send --kind finished` — exactly ONE notification per turn, never both. Fail-safe (auto-push OFF) on any error; never throws; cmdOnStop always exits 0. HOOK_MARKERS were already token-based so both legacy `send` and new `on-stop` installs uninstall cleanly (verified by tests). Notification/SubagentStop stay on plain send.

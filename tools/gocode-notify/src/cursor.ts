@@ -47,18 +47,27 @@ export const MCP_SERVER_ENTRY = {
 } as const;
 
 /**
- * The Cursor `stop` hook command (PRD §5.4, verbatim shape). Ends in `|| true`
- * so a notification failure can never block the agent's turn, and carries a
+ * The Cursor `stop` hook command (PRD §2.2, §5.4). Calls the `on-stop`
+ * DISPATCHER (not `send` directly): on-stop resolves settings and either runs
+ * the auto-push flow (which sends its own notification) or fires the plain
+ * `finished` ping — exactly one notification per turn. Ends in `|| true` so a
+ * notification/push failure can never block the agent's turn, and carries a
  * `--dedupe-key` so overlapping triggers (e.g. Cursor `stop` + Claude `Stop`)
  * coalesce server-side.
+ *
+ * The pre-T-C6 form was `gocode-notify send --kind finished --source cursor …`;
+ * both old and new commands contain the {@link HOOK_MARKERS} tokens, so an old
+ * install still upgrades idempotently and uninstalls cleanly (PRD §2.2).
  */
 export const CURSOR_STOP_COMMAND =
-  "gocode-notify send --kind finished --source cursor --dedupe-key cursor-stop || true";
+  "gocode-notify on-stop --source cursor --dedupe-key cursor-stop || true";
 
 /**
  * Substrings that together identify a `stop` hook entry as OURS. Used for
  * idempotent merge (replace, don't duplicate) and for surgical uninstall (remove
- * exactly ours). A command must contain BOTH to be considered ours.
+ * exactly ours). A command must contain BOTH to be considered ours. These tokens
+ * are present in BOTH the legacy `send --source cursor` command and the new
+ * `on-stop --source cursor` command, so they match old AND new installs (§2.2).
  */
 const HOOK_MARKERS = ["gocode-notify", "--source cursor"] as const;
 

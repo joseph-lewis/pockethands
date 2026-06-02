@@ -1,0 +1,330 @@
+// Tests for the `on-stop` dispatcher + the hook rewire (PRD §2.2, T-C6).
+//
+// Covers:
+//   • dispatch logic: auto-push ON → push flow owns the notification (plain send
+//     NEVER fires); auto-push OFF → plain `finished` send fires (push NEVER
+//     runs) — i.e. EXACTLY ONE notification per turn either way.
+//   • fail-safe: settings/default off → send path; repo-derive failure tolerated.
+//   • --dry-run with auto-push off sends nothing.
+//   • the dispatcher never throws and `cmdOnStop` always exits 0.
+//   • hook rewire: the installed Cursor/Claude `stop`/`Stop` command is now the
+//     `on-stop` dispatcher; install stays idempotent.
+//   • clean uninstall of BOTH the legacy `send …` install AND the new `on-stop`
+//     install (the marker tokens span both).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { onStop, type OnStopOptions } from "../src/on_stop.js";
+import { cmdOnStop } from "../src/cli.js";
+import type { PushOnStopOptions, PushResult } from "../src/push.js";
+import type { SendPayload, SendResult } from "../src/send.js";
+import type { ResolveResult } from "../src/config.js";
+import type { RepoIdentity } from "../src/repo_key.js";
+import type { NotifySettings } from "../src/settings.js";
+import {
+  writeCursorConfig,
+  uninstallCursorConfig,
+  cursorHooksPath,
+  CURSOR_STOP_COMMAND,
+} from "../src/cursor.js";
+import {
+  writeClaudeConfig,
+  uninstallClaudeConfig,
+  claudeSettingsPath,
+  CLAUDE_HOOK_COMMANDS,
+} from "../src/claude.js";
+
+const REPO: RepoIdentity = { repo_key: "abc123def456abcd", repo_label: "owner/repo", synced: true };
+
+/** A resolveSettings stub returning the given blob with a fixed source. */
+function stubResolve(settings: NotifySettings, source: ResolveResult["source"] = "cache") {
+  return async (): Promise<ResolveResult> => ({ settings, source });
+}
+
+/** Settings with auto-push enabled / disabled. */
+function settings(autoPushEnabled: boolean): NotifySettings {
+  return { auto_push: { enabled: autoPushEnabled }, commit_message: { mode: "auto" } };
+}
+
+// ── dispatch logic ────────────────────────────────────────────────────────────
+
+test("auto-push ON → push flow owns the notification; plain send never fires", async () => {
+  const pushCalls: PushOnStopOptions[] = [];
+  const sendCalls: SendPayload[] = [];
+  const pushImpl = async (opts: PushOnStopOptions): Promise<PushResult> => {
+    pushCalls.push(opts);
+    return { outcome: "pushed", branch: "feature", sha: "deadbee", notified: true };
+  };
+  const sendImpl = async (p: SendPayload): Promise<SendResult> => {
+    sendCalls.push(p);
+    return { ok: true };
+  };
+
+  const res = await onStop({
+    source: "cursor",
+    dedupeKey: "cursor-stop",
+    resolveSettings: stubResolve(settings(true)),
+    deriveRepo: async () => REPO,
+    pushImpl,
+    sendImpl,
+  });
+
+  assert.equal(res.mode, "push");
+  assert.equal(pushCalls.length, 1, "push flow ran once");
+  assert.equal(sendCalls.length, 0, "plain send suppressed when auto-push owns the turn");
+  // The dispatcher forwards identity + per-turn key to the push flow.
+  assert.equal(pushCalls[0].project, "owner/repo");
+  assert.equal(pushCalls[0].dedupeKey, "cursor-stop");
+  assert.equal(pushCalls[0].source, "cursor");
+  // And the resolved settings are passed down (auto-push enabled slice).
+  assert.equal(pushCalls[0].settings?.auto_push?.enabled, true);
+});
+
+test("auto-push OFF → exactly one plain `finished` send; push never runs", async () => {
+  const pushCalls: PushOnStopOptions[] = [];
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "claude_code",
+    dedupeKey: "sess-stop",
+    resolveSettings: stubResolve(settings(false)),
+    deriveRepo: async () => REPO,
+    pushImpl: async (o) => {
+      pushCalls.push(o);
+      return { outcome: "disabled" };
+    },
+    sendImpl: async (p) => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
+
+  assert.equal(res.mode, "send");
+  assert.equal(pushCalls.length, 0, "push flow never runs when auto-push is off");
+  assert.equal(sendCalls.length, 1, "exactly one notification per turn");
+  assert.deepEqual(sendCalls[0], {
+    kind: "finished",
+    source: "claude_code",
+    project: "owner/repo",
+    dedupe_key: "sess-stop",
+  });
+});
+
+test("missing auto_push (default blob) → fail-safe send path", async () => {
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "cursor",
+    resolveSettings: stubResolve({}, "default"),
+    deriveRepo: async () => REPO,
+    pushImpl: async () => {
+      throw new Error("push must not run");
+    },
+    sendImpl: async (p) => {
+      sendCalls.push(p);
+      return { ok: false, error: "offline" };
+    },
+  });
+  assert.equal(res.mode, "send");
+  assert.equal(res.settingsSource, "default");
+  assert.equal(sendCalls.length, 1);
+});
+
+test("repo-derive failure is tolerated → resolves global blob, still sends", async () => {
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "cursor",
+    resolveSettings: stubResolve(settings(false)),
+    deriveRepo: async () => {
+      throw new Error("not a repo");
+    },
+    sendImpl: async (p) => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "send");
+  assert.equal(sendCalls.length, 1);
+  // No repo → no project label on the payload.
+  assert.equal(sendCalls[0].project, undefined);
+});
+
+test("--dry-run with auto-push off sends nothing", async () => {
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "cursor",
+    dryRun: true,
+    resolveSettings: stubResolve(settings(false)),
+    deriveRepo: async () => REPO,
+    sendImpl: async (p) => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "dry-run-send");
+  assert.equal(sendCalls.length, 0, "dry-run performs no send");
+});
+
+test("--dry-run with auto-push on delegates to the push flow (which honours dry-run)", async () => {
+  const pushCalls: PushOnStopOptions[] = [];
+  const res = await onStop({
+    source: "cursor",
+    dryRun: true,
+    resolveSettings: stubResolve(settings(true)),
+    deriveRepo: async () => REPO,
+    pushImpl: async (o) => {
+      pushCalls.push(o);
+      return { outcome: "dry-run", branch: "feature" };
+    },
+    sendImpl: async () => ({ ok: true }),
+  });
+  assert.equal(res.mode, "push");
+  assert.equal(pushCalls.length, 1);
+  assert.equal(pushCalls[0].dryRun, true);
+});
+
+test("dispatcher never throws — a thrown resolveSettings degrades to a no-op", async () => {
+  const res = await onStop({
+    source: "cursor",
+    resolveSettings: async () => {
+      throw new Error("boom");
+    },
+    deriveRepo: async () => REPO,
+    sendImpl: async () => ({ ok: true }),
+  });
+  assert.equal(res.detail, "unexpected error");
+});
+
+// ── cmdOnStop always exits 0 (non-blocking contract) ───────────────────────────
+
+test("cmdOnStop exits 0 even when the underlying send fails", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-"));
+  const code = await cmdOnStop(["--source", "cursor", "--dedupe-key", "cursor-stop"], {
+    home,
+    onStopImpl: async (_o: OnStopOptions) => ({
+      mode: "send" as const,
+      settingsSource: "default" as const,
+      send: { ok: false, error: "offline" },
+    }),
+  });
+  assert.equal(code, 0);
+});
+
+test("cmdOnStop exits 0 on the push path too", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-"));
+  const code = await cmdOnStop(["--source", "cursor"], {
+    home,
+    onStopImpl: async () => ({
+      mode: "push" as const,
+      settingsSource: "cache" as const,
+      push: { outcome: "pushed", notified: true },
+    }),
+  });
+  assert.equal(code, 0);
+});
+
+// ── hook rewire: the installed command is now the on-stop dispatcher ────────────
+
+test("the installed Cursor/Claude stop command calls on-stop", () => {
+  assert.match(CURSOR_STOP_COMMAND, /gocode-notify on-stop --source cursor/);
+  assert.match(CURSOR_STOP_COMMAND, /--dedupe-key cursor-stop/);
+  assert.ok(CURSOR_STOP_COMMAND.endsWith("|| true"));
+  assert.match(CLAUDE_HOOK_COMMANDS.Stop, /gocode-notify on-stop --source claude_code/);
+  assert.ok(CLAUDE_HOOK_COMMANDS.Stop.endsWith("|| true"));
+  // Non-turn-completion events stay on the plain send.
+  assert.match(CLAUDE_HOOK_COMMANDS.Notification, /gocode-notify send --kind awaiting_input/);
+  assert.match(CLAUDE_HOOK_COMMANDS.SubagentStop, /gocode-notify send --kind finished/);
+});
+
+test("Cursor install writes the on-stop hook and is idempotent", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-cur-"));
+  await writeCursorConfig(undefined, { home });
+  await writeCursorConfig(undefined, { home }); // re-run must not duplicate
+  const cfg = JSON.parse(await fs.readFile(cursorHooksPath({ home }), "utf8"));
+  assert.equal(cfg.hooks.stop.length, 1, "exactly one stop entry after re-run");
+  assert.equal(cfg.hooks.stop[0].command, CURSOR_STOP_COMMAND);
+  assert.match(cfg.hooks.stop[0].command, /on-stop/);
+});
+
+test("Claude install writes the on-stop Stop hook and is idempotent", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-cla-"));
+  await writeClaudeConfig(undefined, { home });
+  await writeClaudeConfig(undefined, { home });
+  const s = JSON.parse(await fs.readFile(claudeSettingsPath({ home }), "utf8"));
+  assert.equal(s.hooks.Stop.length, 1, "exactly one Stop group after re-run");
+  assert.equal(s.hooks.Stop[0].hooks[0].command, CLAUDE_HOOK_COMMANDS.Stop);
+  assert.match(s.hooks.Stop[0].hooks[0].command, /on-stop/);
+});
+
+// ── clean uninstall of BOTH old (send) and new (on-stop) installs ──────────────
+
+const OLD_CURSOR_CMD =
+  "gocode-notify send --kind finished --source cursor --dedupe-key cursor-stop || true";
+const OLD_CLAUDE_STOP_CMD =
+  'gocode-notify send --kind finished --source claude_code --dedupe-key "$CLAUDE_SESSION_ID-stop" || true';
+
+test("uninstall removes a LEGACY Cursor `send` stop hook", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-old-cur-"));
+  const p = cursorHooksPath({ home });
+  await fs.mkdir(path.dirname(p), { recursive: true });
+  await fs.writeFile(
+    p,
+    JSON.stringify({ version: 1, hooks: { stop: [{ command: OLD_CURSOR_CMD }] } }, null, 2),
+  );
+  const res = await uninstallCursorConfig({ home });
+  assert.equal(res.failed, undefined);
+  const cfg = JSON.parse(await fs.readFile(p, "utf8"));
+  assert.equal(cfg.hooks?.stop, undefined, "legacy send stop hook removed");
+});
+
+test("uninstall removes a NEW Cursor `on-stop` hook", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-new-cur-"));
+  await writeCursorConfig(undefined, { home });
+  await uninstallCursorConfig({ home });
+  const cfg = JSON.parse(await fs.readFile(cursorHooksPath({ home }), "utf8"));
+  assert.equal(cfg.hooks?.stop, undefined, "on-stop hook removed");
+});
+
+test("uninstall preserves a user stop hook while removing the legacy one", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-mix-cur-"));
+  const p = cursorHooksPath({ home });
+  await fs.mkdir(path.dirname(p), { recursive: true });
+  await fs.writeFile(
+    p,
+    JSON.stringify(
+      { version: 1, hooks: { stop: [{ command: "echo mine" }, { command: OLD_CURSOR_CMD }] } },
+      null,
+      2,
+    ),
+  );
+  await uninstallCursorConfig({ home });
+  const cfg = JSON.parse(await fs.readFile(p, "utf8"));
+  assert.deepEqual(cfg.hooks.stop, [{ command: "echo mine" }], "only ours removed");
+});
+
+test("uninstall removes a LEGACY Claude `send` Stop hook", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-old-cla-"));
+  const p = claudeSettingsPath({ home });
+  await fs.mkdir(path.dirname(p), { recursive: true });
+  await fs.writeFile(
+    p,
+    JSON.stringify(
+      { hooks: { Stop: [{ hooks: [{ type: "command", command: OLD_CLAUDE_STOP_CMD }] }] } },
+      null,
+      2,
+    ),
+  );
+  const res = await uninstallClaudeConfig({ home });
+  assert.equal(res.failed, undefined);
+  const s = JSON.parse(await fs.readFile(p, "utf8"));
+  assert.equal(s.hooks?.Stop, undefined, "legacy send Stop hook removed");
+});
+
+test("uninstall removes a NEW Claude `on-stop` Stop hook", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-new-cla-"));
+  await writeClaudeConfig(undefined, { home });
+  await uninstallClaudeConfig({ home });
+  const s = JSON.parse(await fs.readFile(claudeSettingsPath({ home }), "utf8"));
+  assert.equal(s.hooks?.Stop, undefined, "on-stop Stop hook removed");
+  assert.equal(s.hooks?.Notification, undefined, "Notification hook removed");
+});
