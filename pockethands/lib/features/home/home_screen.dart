@@ -31,6 +31,7 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/server/server_config.dart';
 import '../../core/widgets/gocode_wordmark.dart';
 import '../../services/push_permission_banner.dart';
+import '../active_runs/active_runs_screen.dart';
 import '../onboarding/first_sign_in_banner.dart';
 import '../projects/project_list_screen.dart';
 import '../settings/settings_hub/settings_hub_screen.dart';
@@ -159,11 +160,10 @@ class HomeScreen extends ConsumerWidget {
         // logo can be swapped in one place. Never ellipsized.
         title: const GoCodeWordmark(height: 26),
         actions: [
-          IconButton(
-            tooltip: 'Projects',
-            icon: const Icon(Icons.folder_outlined),
-            onPressed: () => context.pushNamed(ProjectListScreen.routeName),
-          ),
+          // GOCODE_HOME_UX §2.2/§2.4: the Projects IconButton moved out of
+          // the AppBar and into the bottom NavigationBar below. Settings
+          // stays here (one tap to settings is still good) alongside the
+          // avatar.
           IconButton(
             tooltip: 'Settings',
             icon: const Icon(Icons.settings_outlined),
@@ -193,6 +193,54 @@ class HomeScreen extends ConsumerWidget {
           // unconditionally beneath the first-sign-in banner.
           PushPermissionBanner(),
           Expanded(child: HomeBody()),
+        ],
+      ),
+      // GOCODE_HOME_UX §2.4: a Material 3 NavigationBar replaces the
+      // top-bar icon cluster. Home is the only persistent body (the
+      // Column above); Projects / Ralph / Settings are pushed routes
+      // that stay on the navigation stack, so the device back button
+      // returns here. The bar therefore always reflects "Home" as the
+      // selected destination — tapping the others navigates away and
+      // pops back to Home. The Ralph tab lands on the cross-project
+      // Active runs surface (there is no single "current project" on the
+      // home screen yet); a richer per-project dashboard / picker is a
+      // later step in this PRD.
+      bottomNavigationBar: NavigationBar(
+        key: const ValueKey('home-nav-bar'),
+        selectedIndex: 0,
+        onDestinationSelected: (index) {
+          switch (index) {
+            case 0:
+              break; // already Home.
+            case 1:
+              context.pushNamed(ProjectListScreen.routeName);
+            case 2:
+              context.pushNamed(ActiveRunsScreen.routeName);
+            case 3:
+              context.pushNamed(SettingsHubScreen.routeName);
+          }
+        },
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home),
+            label: 'Home',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.folder_outlined),
+            selectedIcon: Icon(Icons.folder),
+            label: 'Projects',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.smart_toy_outlined),
+            selectedIcon: Icon(Icons.smart_toy),
+            label: 'Ralph',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings),
+            label: 'Settings',
+          ),
         ],
       ),
     );

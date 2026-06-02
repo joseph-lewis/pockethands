@@ -164,6 +164,59 @@ void main() {
           reason: 'CTA must push ProjectListScreen via its routeName');
     });
 
+    // GOCODE_HOME_UX §2.4 (tracker T01): the home screen carries a
+    // Material 3 NavigationBar with Home / Projects / Ralph / Settings
+    // tabs. The Projects tab pushes ProjectListScreen.
+    testWidgets(
+        'home has a NavigationBar with Home/Projects/Ralph/Settings tabs',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final api = _StubApiClient(
+        const PingResult(ok: true, statusCode: 200),
+      );
+      await tester.pumpWidget(
+        _harness(store: store, apiClient: api, dio: _stubDio()),
+      );
+      await tester.pumpAndSettle();
+
+      final navBar = find.byType(NavigationBar);
+      expect(navBar, findsOneWidget);
+      for (final label in const ['Home', 'Projects', 'Ralph', 'Settings']) {
+        expect(
+          find.descendant(of: navBar, matching: find.text(label)),
+          findsOneWidget,
+          reason: 'NavigationBar must expose a "$label" destination',
+        );
+      }
+    });
+
+    testWidgets('tapping the Projects nav tab pushes ProjectListScreen',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final api = _StubApiClient(
+        const PingResult(ok: true, statusCode: 200),
+      );
+      await tester.pumpWidget(
+        _harness(store: store, apiClient: api, dio: _stubDio()),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ProjectListScreen), findsNothing);
+
+      // The "Projects" text only renders as the nav destination label on
+      // the empty home, so tapping it drives the destination handler.
+      await tester.tap(find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Projects'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ProjectListScreen), findsOneWidget,
+          reason: 'Projects nav tab must push ProjectListScreen');
+    });
+
     testWidgets('pill reports "Offline" via tooltip when the probe fails',
         (tester) async {
       final store = InMemoryAccountStore();
@@ -211,12 +264,28 @@ void main() {
         expect(find.bySemanticsLabel('GoCode'), findsWidgets,
             reason: 'Brand wordmark must render on ${width.toInt()}dp');
 
-        // 3. The AppBar has exactly the expected actions: Projects,
-        //    Settings, plus the Avatar when signed in. (LLM Profiles,
-        //    Agent Config Sync, Knowledge Health, MCP Catalog all moved
-        //    into the Settings hub.)
-        expect(find.byTooltip('Projects'), findsOneWidget);
-        expect(find.byTooltip('Settings'), findsOneWidget);
+        // 3. GOCODE_HOME_UX §2.2/§2.4: Projects moved OUT of the AppBar
+        //    and into the bottom NavigationBar; Settings stays in the
+        //    AppBar alongside the avatar. Scope the tooltip lookups to
+        //    the AppBar so the NavigationBar's own destination tooltips
+        //    (which also default to their labels) don't confuse the
+        //    assertion.
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byTooltip('Projects'),
+          ),
+          findsNothing,
+          reason: 'Projects IconButton must be gone from the AppBar',
+        );
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byTooltip('Settings'),
+          ),
+          findsOneWidget,
+          reason: 'Settings IconButton stays in the AppBar',
+        );
         expect(find.byTooltip('LLM Profiles'), findsNothing,
             reason: 'LLM Profiles moved to Settings hub');
         expect(find.byTooltip('Agent Config Sync'), findsNothing,

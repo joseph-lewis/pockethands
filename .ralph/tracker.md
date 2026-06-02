@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] Home screen has a `NavigationBar` with Home / Projects / Ralph / Settings tabs. Projects IconButton is gone from the app bar.
+- [x] Home screen has a `NavigationBar` with Home / Projects / Ralph / Settings tabs. Projects IconButton is gone from the app bar.
 - [ ] Greeting card shows time-of-day greeting + active chat count + project count. Updates on each page visit.
 - [ ] `RalphStatusTile` appears between greeting and chats when a loop is running; absent (zero height) otherwise.
 - [ ] Recent chats section shows 5 items by default; "Show N more" expands to all. Collapsed/expanded state persists across app restarts.
