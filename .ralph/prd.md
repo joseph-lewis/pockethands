@@ -1,232 +1,265 @@
 ---
-tags: [project-doc, pockethands, openhands, bug, agent, llm, sandbox]
-date: 2026-06-01
+tags: [project-doc, openhandapp, gocode, openhands, sandbox, reaper, isolation, scaling, prd]
+date: 2026-06-02
 status: planned
-priority: P0-blocker
+priority: P1
 ---
 
-# PRD — OpenHands Agent Wedges On First Turn (Silent No-Response)
+# PocketHands / GoCode — Idle-Sandbox Reaper (TTL cleanup, history-preserving) (PRD)
 
-> **P0 BLOCKER.** This is the bug behind BOTH (a) the Flutter app symptom where a
-> chat loads, you send a message with a known-working model, and **nothing ever
-> comes back**, and (b) the Ralph `openhands-conversation` runner getting
-> `HTTP 502 Failed to reach agent server` on every iteration.
->
-> They are the **same underlying defect**: the sandbox agent receives the user
-> message, fully initializes, calls the LLM, gets a response — and then **emits
-> zero action/message events**. The conversation sits at
-> `execution_status: running` indefinitely. The 502 is only a *symptom*
-> (synchronous `send-message` blocks until the agent's first turn completes; it
-> never completes → app-server's 30s httpx timeout fires → 502).
+## 1. Summary
 
-## 1. Symptom (what the human sees)
+Add a **time-based idle-sandbox reaper** to the WSL OpenHands app-server: a
+background task that **removes** (`docker rm`) per-user agent-server sandbox
+containers that have been **idle longer than a configurable TTL (default 30
+minutes)** — WITHOUT touching the conversation, its chat history, or the user's
+ability to re-open and resume that conversation later (which spins up a FRESH
+sandbox on demand).
 
-- **In the Flutter app:** open a chat, pick a working model, send "hello" → the
-  message appears as sent, the agent never replies. No error shown. Spinner /
-  silence forever.
-- **In Ralph (`openhands-conversation` runner):** every iter logs
-  `send-message -> 502` repeatedly, then `RALPH_API_OFFLINE`, and the loop
-  makes no progress.
+This closes the gap that let **40 stale paused containers** accumulate on the
+host on 2026-06-01 and exhaust memory (557 MiB free of 30 GiB), which was the
+secondary cause of the Ralph/app 502 incident.
 
-## 2. What is NOT the cause (already ruled out / fixed)
+## 2. The exact current behavior (verified in server source 2026-06-02)
 
-These were investigated and eliminated during a ~3-hour diagnosis session on
-2026-06-01. Do NOT re-chase them:
+> Read this before changing anything — there IS partial lifecycle management
+> today, just not the kind we need.
 
-1. **Host memory exhaustion — FIXED, but was a real secondary issue.**
-   The WSL host had **40 orphaned `oh-agent-server-*` containers** (one per
-   conversation; OpenHands has NO idle-sandbox reaper — idle sandboxes get
-   Docker-`pause`d but never `rm`d, so they accumulate for days). Memory was at
-   **557 MiB free of 30 GiB**. Cleaning all 40 recovered **19 GiB free**. Under
-   that memory pressure the `host.docker.internal` routing was ALSO timing out,
-   which is a separate 502 path — but even with 19 GiB free the agent-wedge
-   persists. So memory was a red herring for the PRIMARY bug.
-   **Side task (see §7):** add an idle-sandbox reaper — this is also a
-   multi-user-scaling blocker.
+- **A count-based PAUSER exists, a time-based REAPER does not.**
+  `openhands/app_server/sandbox/docker_sandbox_service.py` has
+  `pause_old_sandboxes(max_num_sandboxes)`. Default `max_num_sandboxes = 5`.
+  It runs **on every `start_sandbox` / `resume_sandbox`** (line 446 / 623),
+  NOT on a timer. Logic: if more than `N` sandboxes are **RUNNING**, **pause**
+  the oldest until only `N` remain.
+- **It pauses; it never deletes.** A paused container still holds its memory +
+  disk footprint AND its workspace volume. Because paused containers are not
+  `RUNNING`, `pause_old_sandboxes` then **ignores them** — so they accumulate
+  indefinitely (we observed containers paused for **3+ days**).
+- **`delete_sandbox` is only called on explicit conversation archival**
+  (`app_conversation_router.py:771`), never automatically by age/idle.
+- **`SandboxInfo` has `created_at` but NO `updated_at` / `last_active`**
+  (`sandbox/sandbox_models.py`), so "how long has this been idle" is NOT
+  directly available from the sandbox model — the reaper must derive it (see
+  §4.2).
+- **History is already separate from the sandbox.** Conversation events /
+  transcripts persist on the filesystem under the per-user conversations dir,
+  independent of the container. Resuming a conversation calls `resume_sandbox`,
+  and if the container is gone a fresh one is started. So removing an idle
+  sandbox does NOT lose chat history, and re-opening a week-old chat already
+  works + launches a new sandbox.
 
-2. **Network / `host.docker.internal` reachability — RULED OUT.**
-   From inside the `openhands-app` container: `GET /health` and authorized
-   `GET /api/conversations/{id}` to `http://host.docker.internal:PORT` return
-   **200 in ~4ms**. An UNauthorized `POST .../events` returns **401 instantly**.
-   So TCP connects, routing works, auth check works. Only the AUTHORIZED
-   `POST .../events` (which actually runs the agent) hangs.
+**Conclusion:** the ONLY missing piece is a TTL reaper that DELETES idle
+containers (and is careful about what "delete" removes — see §4.4). Everything
+else the user wants (history preserved, old chats resumable on a fresh sandbox)
+already works.
 
-3. **Ralph runner logic — FIXED (5 bugs), now correct.**
-   `.cursor/skills/ralph/scripts/ralph_runner_openhands.sh` was rewritten this
-   session to: use `stream-start`, poll `start-tasks/search` for READY, resolve
-   the LLM profile NAME → full LiteLLM model string via `GET /api/v1/settings`,
-   parse events from the `.items` key, 45s sandbox warmup, and non-overlapping
-   sequential `send-message` retries. The runner is NOT the problem anymore.
+## 3. Goal / desired behavior (the user's spec)
 
-4. **Sandbox initialization — RULED OUT (it works).**
-   Sandbox logs show full init: `Loaded 43 skills`, `Loaded 22 tools from spec`,
-   FileEditor, TaskTracker, browser (chromium), `Created 5 MCP tools`, tmux pool.
-   All green. The agent is fully built before it wedges.
+1. Idle agent-server sandbox containers are **removed** after a configurable
+   idle TTL (**default 30 minutes**), incrementally and automatically.
+2. **Never** remove the conversation or its chat history — only the booted
+   sandbox session for it.
+3. Re-opening / re-running a conversation that's hours or weeks old MUST still
+   work and pick up where it left off, launching a **new** sandbox container
+   on demand (already true; the reaper must not break it).
+4. Active sandboxes (currently running an agent turn / recently active) are
+   NEVER reaped — only genuinely idle ones.
+5. Per-user scoped: the reaper only ever acts on the calling/owning user's
+   sandboxes; it never crosses users (AGENTS.md rule 3).
 
-## 3. The actual defect (prime hypothesis)
+## 4. Design
 
-The agent receives the message, calls the LLM, the LLM **responds** — proven by
-this sandbox log line that ONLY fires after a successful LLM round-trip:
+### 4.1 A periodic background reaper task (app-server lifespan)
 
-```
-openhands/sdk/llm/utils/telemetry.py:285: UserWarning: Cost calculation failed:
-This model isn't mapped yet. model=cp/claude-sonnet-4-7,
-custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/...
-```
+Add a background asyncio task started at app-server startup (FastAPI lifespan /
+the same place other background tasks like the MCP `background_reconciler` are
+started). It wakes every `reaper_interval_sec` (default 300s = 5 min) and:
 
-…but then the agent emits **no `ActionEvent` / `MessageEvent`**. Events stay at
-exactly 5 (`ConversationStateUpdateEvent` x3, `SystemPromptEvent` x1,
-`user/MessageEvent` x1) for 15+ minutes.
+1. Enumerates ALL sandbox containers (RUNNING + PAUSED) via the sandbox
+   service's existing `search_sandboxes` page-iterator.
+2. For each, computes **idle age** (§4.2). If `idle_age >= reaper_idle_ttl_sec`
+   (default 1800s = 30 min) AND the sandbox is NOT actively executing an agent
+   turn (§4.3), it calls `delete_sandbox(sandbox_id)` (§4.4).
+3. Logs a one-line summary per tick:
+   `reaper_tick: scanned=N idle=M reaped=K kept_active=J errors=E` (mirrors the
+   existing `reconciler_tick_summary` log style so it's greppable).
 
-**Prime hypothesis:** the `sonnet` profile resolves to
-`openai/cp/claude-sonnet-4-7` through the user's LiteLLM proxy, and the proxy
-returns a response the OpenHands SDK **cannot turn into an action** — most
-likely an OpenAI-compat response that is MISSING the `tool_calls` field (or
-returns tools in a non-OpenAI shape). With no actionable tool call and no
-finish, the agent loop silently stalls instead of erroring.
+This is a SEPARATE concern from `pause_old_sandboxes` (count-based). The reaper
+is time/idle-based and DELETES. Both can coexist: pause keeps the live working
+set small; reap removes the long-idle leftovers. (Optionally, once the reaper
+ships, `pause_old_sandboxes` can pause idle ones it would otherwise leave
+running — but that's not required for v1.)
 
-**Key tell:** a TRIVIAL prompt ("Reply with exactly: CLEAN_PATH_OK") DID work —
-agent replied in <1s, `send-message` returned 200. A trivial prompt needs no
-tool call (just a text reply), so it doesn't hit the broken path. The REAL
-11 KB Ralph prompt requires the agent to USE TOOLS (read files, edit, run bash),
-and THAT is where it wedges. **This is why the bug masks itself under simple
-tests — always test with a tool-requiring prompt.**
+### 4.2 Determining "idle age" (since SandboxInfo has no last_active)
 
-## 4. Reproduction (deterministic)
+Resolve idle age with this precedence (first available wins):
+1. **Conversation last-event timestamp** — the most accurate signal. For the
+   conversation bound to the sandbox, read the latest persisted event's
+   timestamp from the events store (the same store the events GET reads). Idle
+   age = `now - last_event_ts`. This reflects REAL activity (an agent that's
+   been silent 40 min is idle even if the container says "running").
+2. **Docker container state timestamp** — fallback when no events resolve: use
+   the container's `State.FinishedAt` (for paused/exited) or `State.StartedAt`,
+   via `docker inspect`, as a coarse idle proxy.
+3. **`created_at`** — last-resort fallback (the only field on `SandboxInfo`).
 
-1. Ensure host has memory headroom (`free -h` → >5 GiB available; if not, run
-   the cleanup in §7.1 first).
-2. `stream-start` a conversation with `llm_model: openai/cp/claude-sonnet-4-7`.
-3. Poll `GET /api/v1/app-conversations/start-tasks/search?limit=50` until the
-   task's `app_conversation_id` is set (sandbox READY).
-4. Wait ~45s for the sandbox events handler to accept POSTs.
-5. `POST /api/v1/app-conversations/{id}/send-message` with a prompt that
-   REQUIRES a tool call, e.g. "List the files in the repo root and tell me how
-   many there are." with `run:true`.
-6. Observe: `send-message` returns 502 at ~30s; poll
-   `GET /api/v1/conversation/{id}/events/search` → stuck at the init events,
-   never an agent action. `execution_status` stays `running`.
+Implement this as a small helper `sandbox_idle_age_seconds(sandbox)` so the
+reaper logic is testable with injected timestamps (no real Docker needed).
 
-## 5. Investigation plan (ordered — cheapest/most-likely first)
+### 4.3 Never reap an ACTIVELY-executing sandbox
 
-### T1 — Isolate model vs SDK (do this FIRST — 15 min, no code)
-Run the §4 repro with a DIFFERENT model to see if the wedge is model-specific:
-- **`opus` profile (e.g. Opus 4.8 / `openai/cp/claude-opus-...`)** — the user
-  explicitly suggested this. If Opus WORKS and Sonnet WEDGES → it's the
-  `cp/claude-sonnet-4-7` model/proxy mapping, not the SDK. Fix moves to T3.
-- If BOTH wedge → it's an SDK / agent-loop bug independent of model. Fix moves
-  to T4.
-- Record the exact model string each profile resolves to (`GET /api/v1/settings`
-  → `llm_profiles.profiles`).
+A sandbox whose conversation `execution_status == running` AND whose last event
+is within `reaper_idle_ttl_sec` MUST NOT be reaped — that's a live agent turn
+(possibly a long build). The idle check in §4.2 (last-event recency) already
+covers this, but add an explicit guard: if the conversation reports an in-flight
+turn, skip regardless of container age. This prevents reaping a slow-but-working
+build.
 
-### T2 — Capture the raw LLM response the agent fails to act on
-Enable DEBUG logging in the sandbox to see the actual completion payload:
-- The sandbox is an `oh-agent-server-*` container. Set the agent SDK / litellm
-  log level to DEBUG (env `LITELLM_LOG=DEBUG` or `LOG_LEVEL=DEBUG` on the
-  sandbox spec, or via the sandbox's startup config).
-- Re-run §4 repro. Capture the raw `/chat/completions` response from the proxy.
-- **Look for:** is `tool_calls` present and well-formed? Is `finish_reason`
-  `tool_calls` or `stop`? Is the response OpenAI-schema-compliant? Does litellm
-  raise/swallow an exception turning the response into an action?
+### 4.4 What `delete_sandbox` removes — and the history guarantee
 
-### T3 — If model/proxy-specific: fix the LiteLLM proxy mapping
-- The `This model isn't mapped yet` warning means litellm has no price entry for
-  `cp/claude-sonnet-4-7`. That warning itself is benign, BUT it signals the
-  model is a custom/proxy alias. Verify the proxy advertises tool-calling
-  support for this alias and returns OpenAI-style `tool_calls`.
-- If the proxy strips/renames tool calls, fix the proxy config OR switch the
-  profile's `model` to one that round-trips tool calls correctly.
-- Add the model to litellm's `model_prices_and_context_window.json` (or set
-  `model_info` in the proxy) so the cost warning stops AND so the SDK has
-  correct capabilities metadata (some SDKs gate tool-calling on this metadata —
-  if litellm thinks the model has no tool support, it may drop tool_calls).
+`delete_sandbox` (verified) does: `container.stop()` → `container.remove()` →
+removes the **workspace volume** `openhands-workspace-<id>`. Critically:
 
-### T4 — If SDK-level: trace the agent loop stall
-- In the sandbox, find where `run:true` drives the agent step loop
-  (`openhands/sdk/agent/base.py` around the `Loaded N tools from spec` log).
-- Add trace logging around: LLM call return → response parsing → action
-  extraction → event emission. Find the exact line where execution stops after
-  the LLM returns.
-- Likely a swallowed exception or an `await` that never resolves when the
-  response has no actionable content.
+- The **workspace volume** is the sandbox's working files (the checked-out repo
+  copy etc.) — ephemeral per-sandbox state. Removing it is fine: a resumed
+  conversation re-clones/re-initializes its workspace on the fresh sandbox.
+- The **conversation events / chat history** live in the per-user conversations
+  dir (NOT in the workspace volume), so they are **untouched** by
+  `delete_sandbox`. This is the core safety property: **reaping a sandbox never
+  deletes the chat or its history.**
 
-## 6. Fix acceptance — STRICT TEST GATES (Ralph MUST satisfy ALL before "done")
+The PRD MUST add a test that asserts: after reaping a sandbox, the
+conversation's persisted events are still readable AND a subsequent resume
+starts a NEW sandbox and replays/continues the conversation. If any code path
+were found to store history INSIDE the workspace volume, that is a blocker and
+must be surfaced (it would mean delete loses history) — but per current
+architecture it does not.
 
-> **Do NOT mark this PRD complete on a trivial-prompt success.** The bug HIDES
-> behind trivial prompts. Every gate below uses a TOOL-REQUIRING prompt.
+### 4.5 Config (env + settings, with safe defaults)
 
-**GATE 1 — Tool-using turn completes end-to-end.**
-Send (via the real API path, `send-message`): *"Read the file `AGENTS.md` in the
-repo root and reply with the number of top-level `##` headings in it."* Then poll
-`GET /api/v1/conversation/{id}/events/search`. PASS requires, within 120s:
-- at least one `agent/ActionEvent` whose tool is a file read, AND
-- a final `agent/MessageEvent` containing a plausible numeric answer, AND
-- `execution_status` transitions to a finished/idle state (NOT stuck `running`).
+| Key | Default | Meaning |
+|---|---|---|
+| `OPENHANDS_SANDBOX_REAPER_ENABLED` | `true` | Master on/off for the reaper task. |
+| `OPENHANDS_SANDBOX_REAPER_IDLE_TTL_SEC` | `1800` (30 min) | Idle age past which a sandbox is reaped. |
+| `OPENHANDS_SANDBOX_REAPER_INTERVAL_SEC` | `300` (5 min) | How often the reaper task wakes. |
 
-**GATE 2 — `send-message` returns 200 (not 502) for a real turn.**
-After the fix, a single `send-message` with a tool-requiring prompt must return
-HTTP 200 within the app-server timeout. If the synchronous-blocking design is
-inherent, the fix may instead make `send-message` return 202/200 IMMEDIATELY
-(fire-and-forget) and the agent runs async — EITHER is acceptable as long as
-GATE 1 passes. Document which behavior was chosen.
+All read once at startup with safe fallbacks. `enabled=false` → the task is not
+started (byte-for-byte current behavior). A misconfigured TTL (≤0) disables
+reaping with a warning rather than reaping everything.
 
-**GATE 3 — End-to-end through the Flutter app (human-verifiable).**
-A real chat in the GoCode app, with the user's normal model, sending a message
-that requires the agent to read/edit a file, receives a real response in the
-chat UI. (Ralph should script the API-equivalent of this and ALSO leave clear
-instructions for the human to confirm in-app.)
+### 4.6 Concurrency / safety
 
-**GATE 4 — Ralph self-host loop runs ≥3 clean iters.**
-Restart the `openhands-conversation` runner against the live server. It must
-complete **at least 3 consecutive iterations** that each produce real agent
-output (file reads/edits/commits visible in events), with NO `RALPH_API_OFFLINE`
-/ persistent-502. Capture the `runner.log` + one iter's `agent.log` as evidence.
+- The reaper holds no global lock; it acts per-sandbox and tolerates a sandbox
+  disappearing mid-tick (`delete_sandbox` already returns False on NotFound).
+- It must NOT reap a sandbox that another request is mid-resume on — the
+  execution-status / last-event recency guard (§4.3) covers the common race;
+  `delete_sandbox`'s NotFound tolerance covers the rest.
+- Per-user isolation: enumeration + deletion go through the existing
+  per-user-scoped sandbox service, so the reaper acts only within the user
+  scope the service exposes (multi-user-safe by construction — assert in a test
+  that user A's reaper tick never touches user B's sandbox).
 
-**GATE 5 — No sandbox leak.**
-After the 3 clean iters, the host must have ≤ (baseline + 1) `oh-agent-server-*`
-containers (i.e. the runner reuses ONE conversation/sandbox across iters, or
-cleans up). Verify with `docker ps --filter name=agent-server | wc -l`.
+## 5. Tasks (each independently verifiable)
 
-**Evidence to attach to the completion report (docs/test-reports/):**
-- The model string each tested profile resolved to.
-- The raw LLM completion payload from T2 (redact secrets).
-- Before/after events dump for GATE 1.
-- `runner.log` excerpt for GATE 4.
-- Container count for GATE 5.
+> Backend Python edits ONLY in `.pockethands-patches/v0/...` (AGENTS.md rule 1).
+> Verify with `python3 -m py_compile` + the patch's pytest. NEVER edit backend
+> Python on the Mac outside the overlay. Pure-logic + unit tasks (unattended)
+> first; deploy/live-verify (human-credential) last.
 
-## 7. Side task — idle-sandbox reaper (multi-user scaling blocker)
+- [ ] T1 — Idle-age helper (pure logic + unit tests). Add
+  `sandbox_idle_age_seconds(sandbox, *, last_event_ts=None, now=None)` (and a
+  small resolver for the §4.2 precedence) in an overlay module under
+  `.pockethands-patches/v0/openhands/app_server/sandbox/` (alongside upstream,
+  not overriding it, unless the reaper is cleanly addable to the service). **Done
+  when:** unit tests cover all three precedence branches (event ts → docker
+  state ts → created_at) with injected timestamps; `py_compile` + pytest pass.
 
-This is what let 40 stale containers accumulate and exhaust memory. It is a
-distinct, smaller change but belongs with this work because it caused the
-secondary 502 path.
+- [ ] T2 — Reaper decision function (pure logic + unit tests). Add
+  `should_reap(sandbox, idle_age, *, ttl, execution_status)` returning bool,
+  encoding §4.2/§4.3 (reap iff idle_age ≥ ttl AND not actively executing).
+  **Done when:** tests cover: idle past TTL → reap; idle under TTL → keep;
+  execution_status running → keep regardless of age; ttl ≤ 0 → never reap.
+  `py_compile` + pytest.
 
-### 7.1 Immediate manual cleanup (ops, no code)
-```bash
-# Remove paused (idle) agent-server containers:
-docker ps --filter name=agent-server --filter status=paused -q | xargs -r docker rm -f
-# Remove ALL agent-server containers when the loop/app is idle:
-docker ps --filter name=agent-server -q | xargs -r docker rm -f
-```
+- [ ] T3 — Reaper loop task (logic + unit test with a fake service/clock). Add
+  the periodic task: enumerate via the sandbox service page-iterator, apply
+  `should_reap`, call `delete_sandbox` on winners, emit the
+  `reaper_tick: scanned=… idle=… reaped=… kept_active=… errors=…` log. Inject
+  the service + clock + sleep so the loop is testable without Docker or real
+  time. **Done when:** a unit test with a fake service (mix of fresh / idle /
+  actively-running sandboxes) asserts ONLY the idle, non-active ones get
+  `delete_sandbox`, the tick summary counts are correct, and a `delete_sandbox`
+  raising is counted as an error without aborting the tick. `py_compile`+pytest.
 
-### 7.2 Real fix (server code)
-Add an idle-sandbox reaper to the app-server: a background task that `docker rm`s
-`oh-agent-server-*` containers whose conversation has been idle for > N minutes
-(configurable, default ~30 min). One container ≈ 0.5–1 GiB; 30 GiB host →
-practical ceiling ~20–30 ACTIVE sandboxes (whether 30 conversations from one
-user or 30 users). Without a reaper, multi-user is not safe. Tie this to the
-multi-user gate in `POCKETHANDS_REMAINING_WORK_PLAN.md`.
+- [ ] T4 — Config wiring + lifespan start (logic + unit test). Read the §4.5 env
+  vars at startup; start the task only when `enabled` and `ttl > 0`. Wire into
+  the app-server lifespan next to the existing background tasks. **Done when:** a
+  test asserts the task is started with enabled+valid ttl, NOT started when
+  disabled or ttl≤0 (with a warning), and the interval/ttl are honored.
+  `py_compile` + pytest.
 
-## 8. Notes & guardrails for Ralph
+- [ ] T5 — History-preservation regression test (pytest — THE core safety
+  gate). Prove that reaping a sandbox does NOT lose conversation history:
+  create a conversation with persisted events, reap its sandbox via the reaper
+  path, then assert the events are still readable from the events store AND a
+  resume path would start a NEW sandbox (not require the old one). **Done when:**
+  the test passes and explicitly documents that history lives outside the
+  workspace volume that `delete_sandbox` removes (§4.4).
 
-- **NEVER edit backend Python on the Mac** (AGENTS.md rule 1). All server-side
-  fixes (T3/T4, §7.2) happen on WSL via overlay patches in
-  `.pockethands-patches/v0/` + an image rebuild (see deploy runbook §2.5).
-- The Mac repo holds Flutter + patch overlays only.
-- Server connection: `sshpass -p "$(cat ~/.config/openhandapp/wsl_password)" ssh
-  MVRAdmin@100.74.102.102 'wsl -d Ubuntu-24.04 --user claude -- bash -lc "<cmd>"'`
-- User JWT for API tests lives at `/home/claude/joseph-lewis-jwt.txt` on WSL.
-- Public URL: `https://oh.jeltechsolutions.com`.
-- If the network/Tailscale link to `100.74.102.102` is down (SSH timeout), the
-  host is unreachable — pause and surface that to the human rather than looping.
-- **Do NOT declare victory on a trivial prompt.** Re-read GATE 1–5.
+- [ ] T6 — Per-user isolation test (pytest). With two users each owning
+  sandboxes, assert a reaper tick scoped to user A never calls `delete_sandbox`
+  on user B's sandbox. **Done when:** the test passes and references AGENTS.md
+  rule 3.
 
+- [ ] T7 — Manual ops cleanup helper + docs (bash + doc, no server change).
+  Document the immediate manual cleanup (`docker ps --filter
+  name=agent-server --filter status=paused -q | xargs -r docker rm -f`) and add
+  it to the deploy runbook's troubleshooting section so an operator can clear a
+  backlog before the reaper is deployed. **Done when:** the runbook section
+  exists; the command is verified read-safe (only removes agent-server
+  containers).
+
+- [ ] T8 — Docs. Write `pockethands/docs/IDLE_SANDBOX_REAPER.md` documenting the
+  reaper (TTL semantics, idle determination, the history-preservation guarantee,
+  config env vars, per-user isolation, relationship to the count-based pauser).
+  **Done when:** the doc exists and cross-links this PRD + the deploy runbook.
+
+- [ ] T9 — Rebuild + deploy + live verify (HUMAN-CREDENTIAL; defer if no prod
+  access). Rebuild the overlay image per `POCKETHANDS_DEPLOY_RUNBOOK.md` §2.5
+  (new tag, never reuse), deploy, restart. Verify: (a) start a couple of
+  conversations → sandboxes appear; (b) leave them idle > TTL (or set a short
+  test TTL via env) → confirm the reaper logs a tick and the idle containers are
+  GONE (`docker ps`); (c) re-open one of the reaped conversations → it resumes,
+  history intact, a NEW sandbox container is launched; (d) confirm a
+  currently-active build is NOT reaped mid-run. **Done when:** image deployed +
+  running, reaper observed removing idle containers, history + resume verified,
+  active-sandbox-not-reaped verified, report saved to `docs/test-reports/`. If
+  prod access/JWT unavailable unattended, raise `user_blocking` + DEFER.
+
+## 6. Acceptance criteria
+
+- Idle agent-server sandboxes are automatically removed after the configurable
+  idle TTL (default 30 min); active ones are never reaped.
+- Reaping a sandbox NEVER deletes the conversation or its chat history (T5).
+- Re-opening a reaped (hours/weeks-old) conversation resumes it and launches a
+  fresh sandbox (verified T9c).
+- Per-user isolation preserved: the reaper never crosses users (T6).
+- Configurable + safely disable-able via env; disabled = today's behavior.
+- All unit/pytest tests green; backend edits confined to `.pockethands-patches/v0/`.
+
+## 7. Rollback
+
+Fully additive + env-gated. To disable: set
+`OPENHANDS_SANDBOX_REAPER_ENABLED=false` and restart (the task isn't started →
+byte-for-byte current behavior). No data migration. Standard image rollback
+(redeploy previous `:patches-vN` tag) per the runbook.
+
+## 8. Relationship to other work
+
+- This is the dedicated, correctly-scoped version of the `SIDE_IDLE_SANDBOX_REAPER`
+  task noted in `OPENHANDS_AGENT_WEDGE_FIRST_TURN_PRD_2026-06-01.md` §7. Once
+  this ships, that side-task is redundant — remove/skip it there.
+- Independent of the Oracle/Worker split and Oracle Prime (those are model-tier
+  features; this is sandbox lifecycle). No ordering dependency between them,
+  though deploying the reaper first keeps the host healthy for the others'
+  live-verify steps.
