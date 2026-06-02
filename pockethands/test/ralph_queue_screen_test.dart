@@ -138,6 +138,9 @@ Map<String, dynamic> _queueJson({
 Map<String, dynamic> _statusJson({
   bool queueHalted = false,
   String? queueHaltReason,
+  int trackerDone = 2,
+  int trackerTotal = 12,
+  int runtimeSeconds = 0,
 }) =>
     <String, dynamic>{
       'loop_id': 'openhandapp-20260520-031234',
@@ -145,8 +148,9 @@ Map<String, dynamic> _statusJson({
       'iter_current': 3,
       'iter_total_done': 2,
       'iter_total_failed': 0,
-      'tracker_done': 2,
-      'tracker_total': 12,
+      'tracker_done': trackerDone,
+      'tracker_total': trackerTotal,
+      'runtime_seconds': runtimeSeconds,
       'queue_halted': queueHalted,
       'queue_halt_reason': ?queueHaltReason,
       'queue_pending_count': 2,
@@ -616,5 +620,39 @@ void main() {
     expect(billingTop, lessThan(notifsTop));
     expect(find.byType(SnackBar), findsOneWidget);
     expect(find.textContaining('Could not save the new order'), findsOneWidget);
+  });
+
+  testWidgets(
+      'each pending row shows an ETA-to-start subtitle when /status has '
+      'tracker history', (tester) async {
+    // tracker_done=4 of 12 over 3600s → 900s/task → 8 tasks left ≈ 2h for the
+    // running PRD, plus a full-PRD offset for the 2nd pending entry.
+    await _pumpQueue(
+      tester,
+      queueJson: _queueJson(entries: _twoEntries),
+      statusJson: _statusJson(
+        trackerDone: 4,
+        trackerTotal: 12,
+        runtimeSeconds: 3600,
+      ),
+    );
+
+    // One "ETA to start:" line per pending row, with a real estimate (not
+    // the "—" no-history placeholder).
+    expect(find.textContaining('ETA to start:'), findsNWidgets(2));
+    expect(find.textContaining('ETA to start: ~'), findsNWidgets(2));
+    expect(find.text('ETA to start: —'), findsNothing);
+  });
+
+  testWidgets(
+      'pending rows still render an ETA line (—) when there is no runtime '
+      'history yet', (tester) async {
+    // Default status: tracker_total=12 but runtime_seconds=0 → not enough
+    // history, so the value is "—" but the line is still present (PRD §4.4).
+    await _pumpQueue(
+      tester,
+      queueJson: _queueJson(entries: _twoEntries),
+    );
+    expect(find.text('ETA to start: —'), findsNWidgets(2));
   });
 }

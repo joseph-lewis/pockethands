@@ -36,6 +36,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/server/server_config.dart';
+import '../features/conversations/chat_ralph_status_pill.dart'
+    show chatRalphEtaToStart;
 import '../services/file_attachment_service.dart';
 import '../services/ralph_api.dart';
 
@@ -504,6 +506,16 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
       itemCount: pending.length,
       itemBuilder: (context, index) {
         final entry = pending[index];
+        // ETA-until-start (PRD §4.4): how long until THIS pending entry's
+        // loop begins, using the running PRD's observed rate. The pending
+        // list is 0-indexed after the active PRD, which is exactly the
+        // `index` the shared `chatRalphEtaToStart` formula expects. Only
+        // shown when `/status` gave us a non-empty tracker total; the
+        // helper itself yields "—" when there's no history to extrapolate.
+        final status = _status;
+        final eta = (status != null && status.trackerTotal > 0)
+            ? chatRalphEtaToStart(status, index)
+            : null;
         return Dismissible(
           key: Key('ralph-queue-row-${entry.id}'),
           direction: DismissDirection.endToStart,
@@ -522,6 +534,7 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
             trackerCount: entry.trackerCount,
             addedAt: entry.addedAt,
             summary: entry.prdSummaryFirstLine,
+            eta: eta,
             removeKey: Key('ralph-queue-remove-${entry.id}'),
             onRemove: () => unawaited(_handleRemoveTap(entry)),
           ),
@@ -570,6 +583,7 @@ class _QueueRow extends StatelessWidget {
     required this.trackerCount,
     required this.addedAt,
     this.summary,
+    this.eta,
     this.dragIndex,
     this.onRemove,
     this.removeKey,
@@ -580,6 +594,11 @@ class _QueueRow extends StatelessWidget {
   final int? trackerCount;
   final DateTime? addedAt;
   final String? summary;
+
+  /// "ETA to start" value for this pending entry (PRD §4.4) — e.g.
+  /// `~2h 14m` or `—`. When null the screen had no `/status` data to
+  /// extrapolate from, so the line is omitted entirely.
+  final String? eta;
 
   /// When non-null, the row renders a left-side drag handle bound to this
   /// index so it can be dragged within the enclosing `ReorderableListView`.
@@ -629,6 +648,14 @@ class _QueueRow extends StatelessWidget {
                   summary!,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            if (eta != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'ETA to start: $eta',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
             Padding(

@@ -146,3 +146,13 @@
 - Files changed: pockethands/lib/screens/ralph_queue_screen.dart, pockethands/test/ralph_queue_screen_test.dart
 - Commit: (see next)
 - Notes: PRD §4.5. Shared _confirmDelete dialog ("Delete from queue?" danger-styled Remove). Swipe confirmDismiss→_confirmRemove shows dialog before POST; new trailing IconButton(remove_circle_outline) per pending row→_handleRemoveTap→same dialog→POST→_onRemoved. Active row untouched.
+
+### iter-017 @ 2026-06-02 18:36
+- Task picked: Queue screen: each row shows ETA-until-start when status data available.
+- Result: success
+- Tests: pass (20 scoped in ralph_queue_screen_test.dart, incl. 2 new ETA tests)
+- Lint: pass (flutter analyze clean on the 2 changed files)
+- Sentinel: skipped (infra: reviewer provider 401 token_invalidated, 10/10 modules failed — not a code finding; skip_if_unreachable=true → gate PASSED. runId rnjjqum6btrt2l8v0isuecji)
+- Files changed: pockethands/lib/screens/ralph_queue_screen.dart, pockethands/test/ralph_queue_screen_test.dart
+- Commit: (see next)
+- Notes: Reused existing public chatRalphEtaToStart(RalphStatus, index) helper from chat_ralph_status_pill.dart (canonical §3.5 formula) — no new network call (screen already fetches _status for queue_halted). ETA subtitle renders when _status!=null && trackerTotal>0; helper yields "—" without runtime history.
