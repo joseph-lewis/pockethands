@@ -8,10 +8,10 @@ test("VERSION is a semver-ish string", () => {
   assert.match(VERSION, /^\d+\.\d+\.\d+/);
 });
 
-test("COMMANDS lists the seven PRD §4.1 subcommands", () => {
+test("COMMANDS lists the PRD §4.1 subcommands plus config (§2.6)", () => {
   assert.deepEqual(
     [...COMMANDS],
-    ["login", "send", "test", "setup", "status", "mcp", "uninstall"],
+    ["login", "send", "test", "setup", "status", "mcp", "uninstall", "config"],
   );
 });
 

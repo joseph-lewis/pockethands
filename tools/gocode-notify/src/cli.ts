@@ -23,6 +23,7 @@ import { isAgentDriven, stdoutSink, type StepSink } from "./agent.js";
 import { serveStdio, type McpDeps } from "./mcp.js";
 import { setup, type SetupOptions } from "./setup.js";
 import { uninstall, type UninstallOptions } from "./uninstall.js";
+import { cmdConfig } from "./config.js";
 
 /** Subcommands the finished CLI will expose (see PRD §4.1). */
 export const COMMANDS = [
@@ -33,6 +34,7 @@ export const COMMANDS = [
   "status",
   "mcp",
   "uninstall",
+  "config",
 ] as const;
 
 export type Command = (typeof COMMANDS)[number];
@@ -54,6 +56,7 @@ export function printHelp(): void {
       "  status     Report credentials / server / detected runtimes",
       "  mcp        Run as an MCP server over stdio",
       "  uninstall  Remove entries this tool added",
+      "  config     Get/set Notify settings (get | set <key> <value> | pull)",
       "",
       "  -h, --help       Show this help",
       "  -v, --version    Print the version",
@@ -475,6 +478,7 @@ export async function runAsync(argv: readonly string[]): Promise<number> {
   if (cmd === "setup") return cmdSetup(argv.slice(1));
   if (cmd === "mcp") return cmdMcp(argv.slice(1));
   if (cmd === "uninstall") return cmdUninstall(argv.slice(1));
+  if (cmd === "config") return cmdConfig(argv.slice(1));
   return run(argv);
 }
 
