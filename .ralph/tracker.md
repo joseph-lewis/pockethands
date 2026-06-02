@@ -5,7 +5,7 @@
 - [x] T-S1: `notify_settings` + `notify_project_settings` models in `push/models.py` (+ `init_db` create_all). Pytest: create/upsert/isolation.
 - [x] T-S2: `_require_notify_user` dual-auth dependency (gck OR JWT → user_id). Pytest: gck path, JWT path, neither → 401, forged user_id → 422.
 - [x] T-S3: Settings schema validator (§3.4) + merge logic (global ← override). Pytest: unknown key rejected, bad enum rejected, deep-merge correctness.
-- [ ] T-S4: `GET/PUT /notify/settings`, `GET/PUT/DELETE /notify/settings/projects`, `PATCH /notify/keys/{id}`. Pytest: full isolation matrix, `extra="forbid"` → 422.
+- [x] T-S4: `GET/PUT /notify/settings`, `GET/PUT/DELETE /notify/settings/projects`, `PATCH /notify/keys/{id}`. Pytest: full isolation matrix, `extra="forbid"` → 422.
 - [ ] T-S5: Mount the routes on the REAL `app_server/app.py`. Pytest: routes reachable on the app factory.
 
 ## Milestone C — CLI auto-push + config (P1)

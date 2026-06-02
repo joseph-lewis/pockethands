@@ -32,6 +32,7 @@ identity only from the token; ``/notify/send`` takes it only from the
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import secrets
 import string
@@ -39,9 +40,9 @@ import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Literal, Optional
+from typing import Any, Literal, NamedTuple, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -49,7 +50,21 @@ from sqlalchemy.orm import Session, sessionmaker
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 
 from .dispatcher import LOOP_KIND_COPY, PushDispatcher
-from .models import AgentApiKey, PairingCode, hash_api_key
+from .models import (
+    AgentApiKey,
+    NotifyProjectSettings,
+    NotifySettings,
+    PairingCode,
+    hash_api_key,
+)
+from .notify_settings_schema import (
+    SETTINGS_VERSION,
+    NotifySettingsError,
+    default_settings,
+    deep_merge,
+    merge_settings,
+    validate_settings,
+)
 from .routes import get_dispatcher, get_session_factory
 
 
@@ -165,6 +180,64 @@ class KeyInfo(BaseModel):
     last_used_at: Optional[datetime] = None
 
 
+class GlobalSettingsPutRequest(BaseModel):
+    """Body for ``PUT /notify/settings`` — a partial settings diff (PRD §3.3).
+
+    ``settings`` is the (possibly partial) §3.4 blob; it is validated +
+    deep-merged over the stored global blob, the same semantics as
+    ``agent_settings_diff``. ``updated_by`` is an optional friendly editor label
+    (e.g. ``"cli:MacBook"``); when omitted the server stamps the auth source.
+    ``extra="forbid"`` blocks a smuggled ``user_id`` at the top level (422); the
+    inner blob's own unknown keys are rejected by the §3.4 validator (also 422).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    settings: dict[str, Any] = Field(default_factory=dict)
+    updated_by: Optional[str] = Field(default=None, max_length=32)
+
+
+class ProjectSettingsPutRequest(BaseModel):
+    """Body for ``PUT /notify/settings/projects/{repo_key}`` (PRD §3.3).
+
+    ``overrides`` is the per-repo override diff (validated + deep-merged over any
+    existing override). ``repo_label`` is the friendly ``owner/repo`` shown in
+    the app's per-project list. Same ``extra="forbid"`` isolation contract.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    overrides: dict[str, Any] = Field(default_factory=dict)
+    repo_label: Optional[str] = Field(default=None, max_length=255)
+    updated_by: Optional[str] = Field(default=None, max_length=32)
+
+
+class KeyRenameRequest(BaseModel):
+    """Body for ``PATCH /notify/keys/{id}`` — rename a connected machine."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    label: str = Field(min_length=1, max_length=255)
+
+
+class NotifySettingsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    settings: dict[str, Any]
+    updated_at: Optional[datetime] = None
+    updated_by: str = ""
+
+
+class ProjectOverrideInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    repo_key: str
+    repo_label: str
+    overrides: dict[str, Any]
+    updated_at: Optional[datetime] = None
+    updated_by: str = ""
+
+
 # --------------------------------------------------------------------------
 # Auth helpers
 # --------------------------------------------------------------------------
@@ -211,11 +284,25 @@ async def _require_api_key_user(
     return user_id
 
 
-async def _require_notify_user(
+class _NotifyIdentity(NamedTuple):
+    """The auth-resolved caller of a Notify-settings endpoint.
+
+    ``user_id`` is the only identity any handler trusts (PRD §0.4). ``source``
+    records WHICH door the caller came through — ``"cli"`` (a ``gck_`` push key)
+    or ``"app"`` (a JWT) — so writes can stamp ``updated_by`` for the app's
+    "changed from your MacBook 2m ago" surfacing (PRD §3.6) without a second
+    query. It is a display hint, never an isolation input.
+    """
+
+    user_id: str
+    source: str
+
+
+async def _require_notify_identity(
     request: Request,
     session_factory: sessionmaker[Session] = Depends(get_session_factory),
-) -> str:
-    """Resolve the caller's ``user_id`` from EITHER auth path (PRD §3.3).
+) -> _NotifyIdentity:
+    """Resolve the caller's ``user_id`` + auth source from EITHER path (PRD §3.3).
 
     The Notify-settings endpoints are editable by both the headless CLI (which
     holds a scoped ``gck_…`` push key, no JWT) and the phone app (which holds a
@@ -227,12 +314,13 @@ async def _require_notify_user(
 
     Resolution:
     - A ``Bearer gck_…`` header is unambiguously the CLI path: resolve it via
-      :func:`_resolve_api_key`. A valid key → its bound ``user_id``; an unknown
-      or revoked ``gck_`` key → 401 (we do NOT silently fall through to the JWT
-      path — a presented-but-bad key is a failed auth attempt, not "try the
-      other door"). The same generic message hides which condition failed.
-    - Otherwise fall back to the JWT: :func:`get_user_auth` → ``get_user_id()``.
-      A present identity wins; a missing one → 401.
+      :func:`_resolve_api_key`. A valid key → its bound ``user_id`` (source
+      ``"cli"``); an unknown or revoked ``gck_`` key → 401 (we do NOT silently
+      fall through to the JWT path — a presented-but-bad key is a failed auth
+      attempt, not "try the other door"). The same generic message hides which
+      condition failed.
+    - Otherwise fall back to the JWT: :func:`get_user_auth` → ``get_user_id()``
+      (source ``"app"``). A present identity wins; a missing one → 401.
 
     Tests monkeypatch ``get_user_auth`` on THIS module (same seam as
     :func:`_require_user_id`), so the JWT leg is fully controllable.
@@ -246,13 +334,25 @@ async def _require_notify_user(
             raise HTTPException(
                 status.HTTP_401_UNAUTHORIZED, "Invalid credentials"
             )
-        return user_id
+        return _NotifyIdentity(user_id=user_id, source="cli")
 
     user_auth: UserAuth = await get_user_auth(request)
     user_id = await user_auth.get_user_id()
     if not user_id:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
-    return user_id
+    return _NotifyIdentity(user_id=user_id, source="app")
+
+
+async def _require_notify_user(
+    identity: _NotifyIdentity = Depends(_require_notify_identity),
+) -> str:
+    """Resolve the caller's ``user_id`` from EITHER auth path (PRD §3.3).
+
+    Thin wrapper over :func:`_require_notify_identity` for handlers that only
+    need the ``user_id`` (the source hint is irrelevant to them). Kept as a
+    distinct dependency so existing call sites + tests are unchanged.
+    """
+    return identity.user_id
 
 
 # --------------------------------------------------------------------------
@@ -495,6 +595,173 @@ async def revoke_key(
     return {"ok": True}
 
 
+@notify_router.patch("/keys/{key_id}", response_model=KeyInfo)
+async def rename_key(
+    body: KeyRenameRequest,
+    key_id: str = Path(..., max_length=64),
+    user_id: str = Depends(_require_user_id),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+) -> KeyInfo:
+    """Rename one of the caller's connected machines (PRD §3.3).
+
+    JWT-authed (the app's "manage machines inline" setting). Scoped to the JWT
+    ``user_id`` + the (non-revoked) key ``id`` — a key owned by another user is
+    invisible to the ``WHERE user_id = :sub`` filter, so a cross-user rename
+    gets the same 404 as a non-existent key (no leak, PRD §0.4 isolation).
+    """
+    row = await asyncio.to_thread(
+        _rename_key_for_user, session_factory, user_id, key_id, body.label
+    )
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "key not found")
+    r_id, r_label, r_created, r_last_used = row
+    return KeyInfo(
+        id=r_id, label=r_label, created_at=r_created, last_used_at=r_last_used
+    )
+
+
+# --------------------------------------------------------------------------
+# Notify-settings endpoints (PRD §3.3) — dual-authed (gck OR JWT), per-user
+# isolated, ``extra="forbid"`` bodies. The settings blob is validated +
+# deep-merged via :mod:`notify_settings_schema` (the §3.4 source of truth).
+# --------------------------------------------------------------------------
+
+
+@notify_router.get("/settings", response_model=NotifySettingsResponse)
+async def get_settings(
+    repo_key: Optional[str] = Query(default=None, max_length=64),
+    repo_label: Optional[str] = Query(default=None, max_length=255),
+    identity: _NotifyIdentity = Depends(_require_notify_identity),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+) -> NotifySettingsResponse:
+    """Return the caller's MERGED settings (global ← repo override) (PRD §3.3).
+
+    When ``repo_key`` is supplied, the matching per-repo override is deep-merged
+    over the global blob; an unknown ``repo_key`` is upserted (with its
+    ``repo_label``) so the app can list repos the CLI has touched. The returned
+    blob is canonical (every §3.4 field filled from defaults).
+    """
+    merged, updated_at, updated_by = await asyncio.to_thread(
+        _read_merged_settings,
+        session_factory,
+        identity.user_id,
+        repo_key,
+        repo_label,
+        identity.source,
+    )
+    return NotifySettingsResponse(
+        settings=merged, updated_at=updated_at, updated_by=updated_by
+    )
+
+
+@notify_router.put("/settings", response_model=NotifySettingsResponse)
+async def put_settings(
+    body: GlobalSettingsPutRequest,
+    identity: _NotifyIdentity = Depends(_require_notify_identity),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+) -> NotifySettingsResponse:
+    """Patch the caller's GLOBAL settings blob (partial deep-merge) (PRD §3.3).
+
+    The supplied diff is validated against the §3.4 schema (unknown key / bad
+    enum / malformed value → 422) then deep-merged over the stored blob. Returns
+    the canonical merged result so the editor always gets canonical state back.
+    """
+    try:
+        validated = validate_settings(body.settings)
+    except NotifySettingsError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+    updated_by = body.updated_by or identity.source
+    merged, updated_at = await asyncio.to_thread(
+        _write_global_settings,
+        session_factory,
+        identity.user_id,
+        validated,
+        updated_by,
+    )
+    return NotifySettingsResponse(
+        settings=merged, updated_at=updated_at, updated_by=updated_by
+    )
+
+
+@notify_router.get(
+    "/settings/projects", response_model=list[ProjectOverrideInfo]
+)
+async def list_project_settings(
+    identity: _NotifyIdentity = Depends(_require_notify_identity),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+) -> list[ProjectOverrideInfo]:
+    """List the caller's per-repo override blobs (PRD §3.3 — app per-project UI)."""
+    rows = await asyncio.to_thread(
+        _list_project_overrides, session_factory, identity.user_id
+    )
+    return [
+        ProjectOverrideInfo(
+            repo_key=r_key,
+            repo_label=r_label,
+            overrides=r_overrides,
+            updated_at=r_updated_at,
+            updated_by=r_updated_by,
+        )
+        for (r_key, r_label, r_overrides, r_updated_at, r_updated_by) in rows
+    ]
+
+
+@notify_router.put(
+    "/settings/projects/{repo_key}", response_model=ProjectOverrideInfo
+)
+async def put_project_settings(
+    body: ProjectSettingsPutRequest,
+    repo_key: str = Path(..., max_length=64),
+    identity: _NotifyIdentity = Depends(_require_notify_identity),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+) -> ProjectOverrideInfo:
+    """Upsert a per-repo override blob for ``repo_key`` (PRD §3.3).
+
+    The override diff is validated against the §3.4 schema (422 on violation)
+    then deep-merged over any existing override for this ``(user_id, repo_key)``.
+    """
+    try:
+        validated = validate_settings(body.overrides)
+    except NotifySettingsError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+    updated_by = body.updated_by or identity.source
+    r_key, r_label, r_overrides, r_updated_at = await asyncio.to_thread(
+        _upsert_project_override,
+        session_factory,
+        identity.user_id,
+        repo_key,
+        body.repo_label,
+        validated,
+        updated_by,
+    )
+    return ProjectOverrideInfo(
+        repo_key=r_key,
+        repo_label=r_label,
+        overrides=r_overrides,
+        updated_at=r_updated_at,
+        updated_by=updated_by,
+    )
+
+
+@notify_router.delete("/settings/projects/{repo_key}")
+async def delete_project_settings(
+    repo_key: str = Path(..., max_length=64),
+    identity: _NotifyIdentity = Depends(_require_notify_identity),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+) -> dict:
+    """Remove the caller's per-repo override (revert to global) (PRD §3.3).
+
+    Scoped to ``(user_id, repo_key)`` — another user's override is invisible, so
+    a cross-user delete gets the same 404 as a non-existent override (no leak).
+    """
+    deleted = await asyncio.to_thread(
+        _delete_project_override, session_factory, identity.user_id, repo_key
+    )
+    if not deleted:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "override not found")
+    return {"ok": True}
+
+
 # --------------------------------------------------------------------------
 # Sync DB helpers (run via asyncio.to_thread — same pattern as routes.py so the
 # event loop never blocks on SQLite disk I/O).
@@ -661,18 +928,247 @@ def _revoke_key_for_user(
             return True
 
 
+def _rename_key_for_user(
+    session_factory: sessionmaker[Session],
+    user_id: str,
+    key_id: str,
+    label: str,
+) -> Optional[tuple[str, str, datetime, Optional[datetime]]]:
+    """Rename the ``(user_id, id)`` non-revoked key; return its info or None.
+
+    A key owned by another user (or already revoked, or non-existent) is
+    invisible to the ``user_id`` filter, so the route maps a miss to a generic
+    404 (no leak of whether the key exists for someone else — PRD §0.4).
+    """
+    with session_factory() as session:
+        with session.begin():
+            row = session.scalars(
+                select(AgentApiKey).where(
+                    AgentApiKey.user_id == user_id,
+                    AgentApiKey.id == key_id,
+                    AgentApiKey.revoked_at.is_(None),
+                )
+            ).first()
+            if row is None:
+                return None
+            row.label = label
+            return (row.id, row.label, row.created_at, row.last_used_at)
+
+
+# --------------------------------------------------------------------------
+# Notify-settings DB helpers (PRD §3.3) — every query filters by the
+# auth-resolved ``user_id``; a client can never address another user's row.
+# --------------------------------------------------------------------------
+
+
+def _loads_blob(raw: Optional[str]) -> dict[str, Any]:
+    """Parse a stored JSON blob into a dict; tolerate empty/corrupt rows as {}.
+
+    Stored blobs are always written by this module (already-validated dicts), so
+    corruption should never happen — but a defensive empty-dict keeps a read
+    from 500-ing on a hand-edited DB.
+    """
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _read_merged_settings(
+    session_factory: sessionmaker[Session],
+    user_id: str,
+    repo_key: Optional[str],
+    repo_label: Optional[str],
+    source: str,
+) -> tuple[dict[str, Any], Optional[datetime], str]:
+    """Return ``(merged_canonical_blob, global_updated_at, global_updated_by)``.
+
+    Fills missing fields from the §3.4 defaults, then deep-merges the per-repo
+    override (if ``repo_key`` is given and a row exists). An unknown ``repo_key``
+    is upserted with its ``repo_label`` (empty overrides) so the app can list
+    repos the CLI has touched (PRD §3.3); an existing row's label is refreshed
+    when a new ``repo_label`` is supplied.
+    """
+    now = _utcnow()
+    with session_factory() as session:
+        with session.begin():
+            g = session.get(NotifySettings, user_id)
+            stored_global = _loads_blob(g.settings_json) if g else {}
+            g_updated_at = _as_aware(g.updated_at) if g else None
+            g_updated_by = g.updated_by if g else ""
+            override: dict[str, Any] = {}
+            if repo_key:
+                row = session.get(NotifyProjectSettings, (user_id, repo_key))
+                if row is None:
+                    session.add(
+                        NotifyProjectSettings(
+                            user_id=user_id,
+                            repo_key=repo_key,
+                            repo_label=repo_label or repo_key,
+                            overrides_json="{}",
+                            updated_at=now,
+                            updated_by=source,
+                        )
+                    )
+                else:
+                    override = _loads_blob(row.overrides_json)
+                    if repo_label and row.repo_label != repo_label:
+                        row.repo_label = repo_label
+                        row.updated_at = now
+                        row.updated_by = source
+    effective_global = deep_merge(default_settings(), stored_global)
+    merged = merge_settings(effective_global, override)
+    merged["version"] = SETTINGS_VERSION
+    return merged, g_updated_at, g_updated_by
+
+
+def _write_global_settings(
+    session_factory: sessionmaker[Session],
+    user_id: str,
+    validated_diff: dict[str, Any],
+    updated_by: str,
+) -> tuple[dict[str, Any], datetime]:
+    """Deep-merge ``validated_diff`` into the stored global blob; upsert the row.
+
+    Returns ``(merged_canonical_blob, updated_at)``. Only the user-set keys are
+    persisted (the diff merged over what was stored, NOT over the defaults) so
+    the §3.4 defaults can evolve without rewriting every stored row.
+    """
+    now = _utcnow()
+    with session_factory() as session:
+        with session.begin():
+            row = session.get(NotifySettings, user_id)
+            stored = _loads_blob(row.settings_json) if row else {}
+            new_stored = deep_merge(stored, validated_diff)
+            blob_json = json.dumps(new_stored)
+            if row is None:
+                session.add(
+                    NotifySettings(
+                        user_id=user_id,
+                        settings_json=blob_json,
+                        updated_at=now,
+                        updated_by=updated_by,
+                    )
+                )
+            else:
+                row.settings_json = blob_json
+                row.updated_at = now
+                row.updated_by = updated_by
+    merged = deep_merge(default_settings(), new_stored)
+    merged["version"] = SETTINGS_VERSION
+    return merged, now
+
+
+def _list_project_overrides(
+    session_factory: sessionmaker[Session], user_id: str
+) -> list[tuple[str, str, dict[str, Any], Optional[datetime], str]]:
+    """Return ``(repo_key, repo_label, overrides, updated_at, updated_by)`` rows."""
+    with session_factory() as session:
+        rows = session.scalars(
+            select(NotifyProjectSettings).where(
+                NotifyProjectSettings.user_id == user_id
+            )
+        ).all()
+        return [
+            (
+                r.repo_key,
+                r.repo_label,
+                _loads_blob(r.overrides_json),
+                _as_aware(r.updated_at),
+                r.updated_by,
+            )
+            for r in rows
+        ]
+
+
+def _upsert_project_override(
+    session_factory: sessionmaker[Session],
+    user_id: str,
+    repo_key: str,
+    repo_label: Optional[str],
+    validated_diff: dict[str, Any],
+    updated_by: str,
+) -> tuple[str, str, dict[str, Any], datetime]:
+    """Deep-merge ``validated_diff`` into the ``(user_id, repo_key)`` override.
+
+    Creates the row if absent (label defaults to ``repo_key``); otherwise merges
+    the diff over the existing override and refreshes the label when supplied.
+    Returns ``(repo_key, repo_label, merged_overrides, updated_at)``.
+    """
+    now = _utcnow()
+    with session_factory() as session:
+        with session.begin():
+            row = session.get(NotifyProjectSettings, (user_id, repo_key))
+            if row is None:
+                merged = deep_merge({}, validated_diff)
+                label = repo_label or repo_key
+                session.add(
+                    NotifyProjectSettings(
+                        user_id=user_id,
+                        repo_key=repo_key,
+                        repo_label=label,
+                        overrides_json=json.dumps(merged),
+                        updated_at=now,
+                        updated_by=updated_by,
+                    )
+                )
+            else:
+                merged = deep_merge(
+                    _loads_blob(row.overrides_json), validated_diff
+                )
+                row.overrides_json = json.dumps(merged)
+                if repo_label:
+                    row.repo_label = repo_label
+                label = row.repo_label
+                row.updated_at = now
+                row.updated_by = updated_by
+    return repo_key, label, merged, now
+
+
+def _delete_project_override(
+    session_factory: sessionmaker[Session], user_id: str, repo_key: str
+) -> bool:
+    """Delete the ``(user_id, repo_key)`` override; True on hit, False on miss.
+
+    Another user's override is invisible to the ``user_id`` filter, so a
+    cross-user delete is a clean miss (404) — never touches their row.
+    """
+    with session_factory() as session:
+        with session.begin():
+            row = session.get(NotifyProjectSettings, (user_id, repo_key))
+            if row is None:
+                return False
+            session.delete(row)
+            return True
+
+
 __all__ = [
     "notify_router",
     "_require_notify_user",
+    "_require_notify_identity",
     "PairStartResponse",
     "PairClaimRequest",
     "PairClaimResponse",
     "NotifySendRequest",
     "NotifySendResponse",
     "KeyInfo",
+    "GlobalSettingsPutRequest",
+    "ProjectSettingsPutRequest",
+    "KeyRenameRequest",
+    "NotifySettingsResponse",
+    "ProjectOverrideInfo",
     "pair_start",
     "pair_claim",
     "notify_send",
     "list_keys",
     "revoke_key",
+    "rename_key",
+    "get_settings",
+    "put_settings",
+    "list_project_settings",
+    "put_project_settings",
+    "delete_project_settings",
 ]

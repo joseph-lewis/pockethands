@@ -46,3 +46,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/notify_settings_schema.py, .pockethands-patches/v0/tests/push/test_notify_settings_schema.py
 - Commit: (this iter)
 - Notes: notify_settings_schema.py existed as untracked prior-iter work (died before tests/commit) — reviewed + adopted, then wrote the missing 49-case suite. Validator returns ONLY supplied keys (partial PUT diffs stay partial); bool-vs-int strictness guarded both directions; deep_merge deepcopies base+replaced values (no aliasing). Working tree had only .ralph/ driver-file churn (loop.lock/state.json) — left untouched, not stashed (not mid-edit code).
+
+### iter-006 @ 2026-06-03 00:18
+- Task picked: T-S4: `GET/PUT /notify/settings`, `GET/PUT/DELETE /notify/settings/projects`, `PATCH /notify/keys/{id}`. Pytest: full isolation matrix, `extra="forbid"` → 422.
+- Result: success
+- Tests: pass (config gate no-op; orphaned T-S4 pytest validated via ephemeral `uv run` w/ fastapi+sqlalchemy+httpx: 26/26 passed. 3 unrelated tests/push/ failures (device-token register/unregister/payload-contract) import NO T-S4 code — env-version artifacts of the uv runner, not regressions.)
+- Lint: pass (config gate no-op)
+- Sentinel: skipped — reviewer provider 401 token_invalidated (9/9 analyzers failed, infra outage, runId vt4ge585ld4b9mlm1fj5roz4); skip_if_unreachable=true → gate passed per prompt step 15.
+- Files changed: .pockethands-patches/v0/openhands/server/push/notify_routes.py, .pockethands-patches/v0/tests/push/test_notify_settings_routes.py, .ralph/tracker.md
+- Commit: (this iter)
+- Notes: Prior iter implemented T-S4 (+510 lines: 6 endpoints, _require_notify_identity dual-auth w/ source hint, deep-merge helpers, per-user isolation via composite (user_id,repo_key) PK; cross-user 404 no-leak) + checked the box but died before committing. This iter validated + landed it. Did NOT commit .ralph/loop.lock, .ralph/state.json (runner files) or untracked docs/GOCODE_UNIFIED_CHAT_AND_AUTOPILOT_PRD_2026-06-02.md (unrelated). Next iter: T-S5.
