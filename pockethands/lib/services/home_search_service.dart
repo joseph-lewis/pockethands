@@ -14,6 +14,10 @@
 
 import 'dart:math' as math;
 
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+
+import '../core/api/api_client.dart';
 import '../features/projects/app_conversation.dart';
 import '../features/projects/repository.dart';
 
@@ -109,6 +113,121 @@ List<AppConversation> fuzzyFilterChats(
     return cmp != 0 ? cmp : a.$2.compareTo(b.$2);
   });
   return [for (final e in scored) e.$3];
+}
+
+/// Outcome of an AI-fallback search call (GOCODE_HOME_UX §3.3–§3.4).
+///
+/// [id] is the matched **conversation id** (chat search) or repository
+/// **`full_name`** (repo search), or `null` when the LLM reported no
+/// match. [confidence] is the server's 0.0–1.0 score (clamped). The
+/// client never throws on an AI failure — a failed / unreachable / empty
+/// call collapses to [HomeAiSearchResult.none] so the search surface can
+/// fall through to its no-results handling (a later tracker task).
+@immutable
+class HomeAiSearchResult {
+  const HomeAiSearchResult({this.id, this.confidence = 0});
+
+  /// Matched id (conversation id or repo full_name), or null for no match.
+  final String? id;
+
+  /// Server confidence 0.0–1.0.
+  final double confidence;
+
+  /// True when the LLM returned a usable match.
+  bool get hasMatch => id != null && id!.trim().isNotEmpty;
+
+  /// The canonical "no match / call failed" value.
+  static const HomeAiSearchResult none = HomeAiSearchResult();
+}
+
+/// Dio-backed client for the two AI-fallback search endpoints
+/// (GOCODE_HOME_UX §3.3 conversations, §3.4 repositories). The home
+/// search bar calls these ONLY after local fuzzy search returns zero
+/// matches and the debounce window elapses (§3.1) — they are never on the
+/// keystroke hot path.
+///
+/// Both calls are best-effort: any non-2xx, malformed body, timeout, or
+/// transport error resolves to [HomeAiSearchResult.none] rather than
+/// throwing, mirroring the server contract ("On any LLM error: returns
+/// null … Never 500", §4.1).
+class HomeSearchService {
+  HomeSearchService({required Dio dio}) : _dio = dio;
+
+  final Dio _dio;
+
+  /// `GET /api/v1/conversations/ai-search?q=…` (§3.3). Returns the best
+  /// matching conversation id + confidence, or [HomeAiSearchResult.none].
+  Future<HomeAiSearchResult> aiSearchChats({
+    required String baseUrl,
+    required String query,
+    CancelToken? cancelToken,
+  }) {
+    return _aiSearch(
+      baseUrl: baseUrl,
+      path: '/api/v1/conversations/ai-search',
+      idKey: 'conversation_id',
+      query: query,
+      cancelToken: cancelToken,
+    );
+  }
+
+  /// `GET /api/v1/repositories/ai-search?q=…` (§3.4). Returns the best
+  /// matching repo `full_name` + confidence, or [HomeAiSearchResult.none].
+  Future<HomeAiSearchResult> aiSearchRepos({
+    required String baseUrl,
+    required String query,
+    CancelToken? cancelToken,
+  }) {
+    return _aiSearch(
+      baseUrl: baseUrl,
+      path: '/api/v1/repositories/ai-search',
+      idKey: 'full_name',
+      query: query,
+      cancelToken: cancelToken,
+    );
+  }
+
+  Future<HomeAiSearchResult> _aiSearch({
+    required String baseUrl,
+    required String path,
+    required String idKey,
+    required String query,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) return HomeAiSearchResult.none;
+    final q = query.trim();
+    if (q.isEmpty) return HomeAiSearchResult.none;
+    try {
+      final response = await _dio.get<dynamic>(
+        '$normalized$path',
+        queryParameters: {'q': q},
+        cancelToken: cancelToken,
+        options: Options(
+          // Inspect the status code ourselves; any non-2xx → no match.
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 5),
+          // §4.1 caps the server-side LLM call at 8s; give the transport a
+          // little headroom on top so a slow-but-valid reply still lands.
+          receiveTimeout: const Duration(seconds: 10),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code < 200 || code >= 300) return HomeAiSearchResult.none;
+      final data = response.data;
+      if (data is! Map) return HomeAiSearchResult.none;
+      final rawId = data[idKey];
+      final rawConf = data['confidence'];
+      final id =
+          rawId is String && rawId.trim().isNotEmpty ? rawId.trim() : null;
+      final confidence =
+          rawConf is num ? rawConf.toDouble().clamp(0.0, 1.0) : 0.0;
+      return HomeAiSearchResult(id: id, confidence: confidence);
+    } catch (_) {
+      // Best-effort: never surface a network/parse error to the UI.
+      return HomeAiSearchResult.none;
+    }
+  }
 }
 
 /// Local fuzzy filter over [repos] (GOCODE_HOME_UX §3.2 — match against

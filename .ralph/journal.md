@@ -76,3 +76,13 @@
 - Files changed: pockethands/lib/services/home_search_service.dart (new), pockethands/lib/features/home/home_search_bar.dart (new), pockethands/lib/features/home/home_body.dart, pockethands/lib/features/home/home_screen.dart, pockethands/test/home_search_test.dart (new)
 - Commit: (see below)
 - Notes: LOCAL fuzzy layer only (AI fallback §3.3-§3.4, chips §3.6, no-results snackbar §3.5 are later tracker tasks — deliberately omitted). fuzzyScore = max(whole-query-substring→1.0, token-overlap matched/max(q,t) with startsWith/substring token match), threshold 0.4. fuzzyFilterChats(title+selectedRepository) / fuzzyFilterRepos(fullName+name+description), score-desc stable sort. HomeSearchBar publishes homeSearchQueryProvider; pinned in HomeScreen chrome Column (NOT inside HomeBody — first attempt put it in HomeBody and shrank the ListView viewport so the collapsible "Show less" button fell outside the lazy cache extent, breaking 2 existing tests; moved up so HomeBody keeps full height). HomeBody swaps _HomeContent→_SearchResults on non-empty query. Left .ralph/ driver runtime state untouched; scoped commit to task files.
+
+### iter-007 @ 2026-06-02 19:40
+- Task picked: AI search triggers after 600ms debounce when local results are 0.
+- Result: success
+- Tests: pass (flutter test test/home_ai_search_test.dart test/home_search_test.dart --timeout=60s — 15/15, +4 new)
+- Lint: pass (flutter analyze on 4 touched files — No issues found)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated, 10/10 modules failed — infra outage; skip_if_unreachable=true → gate passed; runId hc11dovy2py1uz9vegozpug7)
+- Files changed: pockethands/lib/features/home/home_body.dart, pockethands/lib/services/home_search_service.dart, pockethands/lib/features/home/home_search_service_provider.dart (new), pockethands/test/home_ai_search_test.dart (new)
+- Commit: (see below)
+- Notes: _SearchResults → ConsumerStatefulWidget. When local fuzzy results are 0 AND query.trim().length>=3, arms a 600ms Timer (in didChangeDependencies/didUpdateWidget, not build); on fire calls HomeSearchService.aiSearchChats+aiSearchRepos in parallel, shows "Searching with AI…" shimmer, renders confident match in "AI suggested" section. Debounce restarts per keystroke; timer cancelled on dispose; staleness guards (!mounted || _aiTarget!=q) before setState. New HomeSearchService is best-effort (any non-2xx/malformed/timeout/error → HomeAiSearchResult.none, never throws). SCOPE: trigger only — auto-navigate (§3.3) + no-results red snackbar (§3.5) deferred to next tracker tasks. Left .ralph/ driver runtime state untouched; scoped commit to task files.

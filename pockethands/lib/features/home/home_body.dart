@@ -20,6 +20,8 @@
 // Both panes share a single pull-to-refresh that re-fetches chats and
 // repos together.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -39,6 +41,7 @@ import '../settings/linked_providers/linked_provider.dart';
 import '../settings/linked_providers/linked_providers_controller.dart';
 import 'home_recents_expanded.dart';
 import 'home_search_bar.dart';
+import 'home_search_service_provider.dart';
 
 /// How many recent chats to pull for the top pane. Plenty to fill the
 /// ~50%-height list on any phone without paging.
@@ -49,6 +52,16 @@ const int kHomeRecentChatsLimit = 25;
 /// [ProjectListScreen]. Keeps the home projects section glanceable instead of
 /// growing unbounded.
 const int kHomeProjectsCap = 8;
+
+/// GOCODE_HOME_UX §3.1: the AI-search fallback only fires once the query is
+/// at least this many characters long (avoids burning a network round-trip
+/// on a one- or two-letter prefix that the user is still typing).
+const int kHomeAiSearchMinChars = 3;
+
+/// GOCODE_HOME_UX §3.1/§3.3: how long the local results must stay empty
+/// before the AI fallback fires. Restarts on every keystroke, so the call
+/// only goes out once the user pauses typing.
+const Duration kHomeAiSearchDebounce = Duration(milliseconds: 600);
 
 /// The "resume your work" home body. Lives below the [FirstSignInBanner]
 /// in [HomeScreen].
@@ -125,11 +138,15 @@ class HomeBody extends ConsumerWidget {
 /// [_RecentChatRow] / [_ProjectRow] rows as the normal home so a tapped
 /// result navigates identically.
 ///
-/// Scope note: this is the LOCAL layer only. The AI fallback (§3.3–§3.4)
-/// and its no-results snackbar (§3.5) are later tracker tasks, so an empty
-/// local match here renders a quiet inline placeholder rather than firing
-/// a network call or a red snackbar.
-class _SearchResults extends StatelessWidget {
+/// Scope note: this layer ships the LOCAL fuzzy results PLUS the AI-search
+/// *trigger* (§3.3): when local search returns zero matches and the query is
+/// at least [kHomeAiSearchMinChars] long, a [kHomeAiSearchDebounce] timer
+/// fires the AI fallback (`HomeSearchService.aiSearch*`) and the result is
+/// rendered in an "AI suggested" section. The auto-navigate-on-confident-
+/// match behaviour (§3.3) and the no-results red snackbar (§3.5) are
+/// separate later tracker tasks — for now a confident AI match is shown as a
+/// tappable row and a no-match still renders the quiet inline placeholder.
+class _SearchResults extends ConsumerStatefulWidget {
   const _SearchResults({
     required this.chatsAsync,
     required this.reposAsync,
@@ -141,29 +158,109 @@ class _SearchResults extends StatelessWidget {
   final String query;
 
   @override
-  Widget build(BuildContext context) {
-    final chats =
-        fuzzyFilterChats(query, _HomeContent._chatsFrom(chatsAsync));
-    final repos =
-        fuzzyFilterRepos(query, _HomeContent._reposFrom(reposAsync));
-    final now = DateTime.now();
+  ConsumerState<_SearchResults> createState() => _SearchResultsState();
+}
 
-    if (chats.isEmpty && repos.isEmpty) {
-      final scheme = Theme.of(context).colorScheme;
-      return ListView(
-        key: const ValueKey('home-search-results'),
-        physics: const AlwaysScrollableScrollPhysics(),
-        children: [
-          const SizedBox(height: 48),
-          Center(
-            child: Text(
-              'No matches for "$query"',
-              style: TextStyle(color: scheme.onSurfaceVariant),
-            ),
-          ),
-        ],
-      );
+/// Phase of the AI fallback for the [_SearchResultsState._aiTarget] query.
+enum _AiPhase { idle, debouncing, loading, done }
+
+class _SearchResultsState extends ConsumerState<_SearchResults> {
+  Timer? _debounce;
+
+  /// The query the AI fallback is currently handling (debouncing / loading /
+  /// done). Null when no AI search is in flight for the visible query — e.g.
+  /// local matches exist, or the query is too short.
+  String? _aiTarget;
+  _AiPhase _phase = _AiPhase.idle;
+  HomeAiSearchResult _aiChat = HomeAiSearchResult.none;
+  HomeAiSearchResult _aiRepo = HomeAiSearchResult.none;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _evaluate();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SearchResults oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _evaluate();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    super.dispose();
+  }
+
+  List<AppConversation> get _localChats =>
+      fuzzyFilterChats(widget.query, _HomeContent._chatsFrom(widget.chatsAsync));
+
+  List<Repository> get _localRepos =>
+      fuzzyFilterRepos(widget.query, _HomeContent._reposFrom(widget.reposAsync));
+
+  /// Decide whether the AI fallback should (re)arm for the current query.
+  /// Called from [didChangeDependencies]/[didUpdateWidget] (NOT [build]), so
+  /// the field mutations are picked up by the build that always follows —
+  /// no `setState` needed here. The async timer callback does its own
+  /// `setState` once it lands.
+  void _evaluate() {
+    final q = widget.query.trim();
+    final qualifies = _localChats.isEmpty &&
+        _localRepos.isEmpty &&
+        q.length >= kHomeAiSearchMinChars;
+
+    if (!qualifies) {
+      // Local matches appeared (or the query got too short) → stand down.
+      _debounce?.cancel();
+      _debounce = null;
+      _aiTarget = null;
+      _phase = _AiPhase.idle;
+      _aiChat = HomeAiSearchResult.none;
+      _aiRepo = HomeAiSearchResult.none;
+      return;
     }
+
+    // Already debouncing / loading / done for exactly this query → leave it.
+    if (_aiTarget == widget.query) return;
+
+    // New qualifying query → restart the debounce window.
+    _debounce?.cancel();
+    _aiTarget = widget.query;
+    _phase = _AiPhase.debouncing;
+    _aiChat = HomeAiSearchResult.none;
+    _aiRepo = HomeAiSearchResult.none;
+    _debounce = Timer(kHomeAiSearchDebounce, () => _runAiSearch(widget.query));
+  }
+
+  Future<void> _runAiSearch(String q) async {
+    if (!mounted || _aiTarget != q) return;
+    setState(() => _phase = _AiPhase.loading);
+
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final service = ref.read(homeSearchServiceProvider);
+    // Chat + repo fallbacks run together — the unified results list shows
+    // whichever the LLM is confident about (§3.3/§3.4).
+    final results = await Future.wait([
+      service.aiSearchChats(baseUrl: baseUrl, query: q),
+      service.aiSearchRepos(baseUrl: baseUrl, query: q),
+    ]);
+
+    // Bail if the query moved on (or we were disposed) while in flight.
+    if (!mounted || _aiTarget != q) return;
+    setState(() {
+      _aiChat = results[0];
+      _aiRepo = results[1];
+      _phase = _AiPhase.done;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final chats = _localChats;
+    final repos = _localRepos;
+    final now = DateTime.now();
+    final hasLocal = chats.isNotEmpty || repos.isNotEmpty;
 
     final children = <Widget>[];
     if (chats.isNotEmpty) {
@@ -184,12 +281,107 @@ class _SearchResults extends StatelessWidget {
       }
     }
 
+    if (!hasLocal) {
+      children.addAll(_aiChildren(context, now));
+    }
+
     return ListView(
       key: const ValueKey('home-search-results'),
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.only(bottom: 16),
       children: children,
     );
+  }
+
+  /// The AI-fallback portion of the results, shown only when there are no
+  /// local matches. Drives the four phases: too-short query / no AI →
+  /// inline "No matches"; debouncing or loading → the "Searching with AI…"
+  /// shimmer row; done with a match → an "AI suggested" section; done with
+  /// no match → the inline "No matches" placeholder.
+  List<Widget> _aiChildren(BuildContext context, DateTime now) {
+    final scheme = Theme.of(context).colorScheme;
+    final isForThisQuery = _aiTarget == widget.query;
+
+    Widget noMatch() => Padding(
+          key: const ValueKey('home-search-no-match'),
+          padding: const EdgeInsets.only(top: 48),
+          child: Center(
+            child: Text(
+              'No matches for "${widget.query}"',
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+          ),
+        );
+
+    if (!isForThisQuery) {
+      // Query too short for the AI fallback → nothing to wait on.
+      return [noMatch()];
+    }
+
+    switch (_phase) {
+      case _AiPhase.idle:
+        return [noMatch()];
+      case _AiPhase.debouncing:
+      case _AiPhase.loading:
+        return [
+          ListTile(
+            key: const ValueKey('home-search-ai-loading'),
+            leading: const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            title: const Text('Searching with AI…'),
+            textColor: scheme.onSurfaceVariant,
+          ),
+        ];
+      case _AiPhase.done:
+        final rows = <Widget>[];
+        final chat = _aiChat.hasMatch
+            ? _resolveAiChat(_aiChat.id!)
+            : null;
+        final repo = _aiRepo.hasMatch
+            ? _resolveAiRepo(_aiRepo.id!)
+            : null;
+        if (chat == null && repo == null) {
+          return [noMatch()];
+        }
+        rows.add(
+          const _SectionHeader(
+            icon: Icons.auto_awesome,
+            label: 'AI suggested',
+          ),
+        );
+        if (chat != null) {
+          rows.add(_RecentChatRow(conv: chat, now: now));
+        }
+        if (repo != null) {
+          if (chat != null) rows.add(const Divider(height: 1));
+          rows.add(_ProjectRow(repo: repo));
+        }
+        return rows;
+    }
+  }
+
+  /// Resolve an AI-matched conversation id against the loaded recent chats so
+  /// the row renders with its real title/status; falls back to a minimal
+  /// conversation (id only) when it isn't in the loaded window — the row
+  /// still navigates to the right [ChatScreen].
+  AppConversation _resolveAiChat(String id) {
+    for (final c in _HomeContent._chatsFrom(widget.chatsAsync)) {
+      if (c.id == id) return c;
+    }
+    return AppConversation(id: id, title: id);
+  }
+
+  /// Resolve an AI-matched repo `full_name` against the loaded repos so the
+  /// row carries the right provider/visibility; falls back to a minimal
+  /// [Repository] (full_name only) when it isn't in the loaded window.
+  Repository _resolveAiRepo(String fullName) {
+    for (final r in _HomeContent._reposFrom(widget.reposAsync)) {
+      if (r.fullName == fullName) return r;
+    }
+    return Repository(fullName: fullName);
   }
 }
 
