@@ -26,7 +26,7 @@
 - [x] T-A5: Connected machines inline (rename + revoke) + per-project overrides screen. Widget tests.
 - [x] T-A6: Discoverability: promote/rename hub section, home-screen card/chip, route registration. Widget tests for the hub + home affordance.
 - [x] T-A7: Chat app-bar branch chip + branch picker bottom sheet (wire `/git/branches/search`, free-text fallback, muted-when-off state). Widget tests incl. off-state deep-link.
-- [ ] FOLLOW-UP (T-A7): plumb the conversation's stable `repo_key`/`repo_label`/`repo_full_name` into `ChatBranchChip` (chat_screen.dart) so the chip reads/writes the PER-REPO `auto_push.default_branch` override (PRD §2.5/§5.3) instead of the global default. The chip already accepts these params — the chat screen currently passes none because conversation→repo identity isn't fetched yet.
+- [x] FOLLOW-UP (T-A7): plumb the conversation's stable `repo_key`/`repo_label`/`repo_full_name` into `ChatBranchChip` (chat_screen.dart) so the chip reads/writes the PER-REPO `auto_push.default_branch` override (PRD §2.5/§5.3) instead of the global default. The chip already accepts these params — the chat screen currently passes none because conversation→repo identity isn't fetched yet.
 
 ## Milestone P2 — Server sandbox auto-push
 

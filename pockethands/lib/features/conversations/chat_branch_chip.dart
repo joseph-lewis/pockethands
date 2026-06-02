@@ -81,6 +81,20 @@ class _ChatBranchChipState extends ConsumerState<ChatBranchChip> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
+  @override
+  void didUpdateWidget(covariant ChatBranchChip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The conversation's stable repo identity is fetched ASYNCHRONOUSLY by the
+    // chat screen and arrives AFTER the chip first mounts (repoKey null →
+    // resolved). When it changes, reload so the chip reflects the PER-REPO
+    // override instead of the global default (T-A7 follow-up).
+    if (oldWidget.repoKey != widget.repoKey ||
+        oldWidget.repoLabel != widget.repoLabel ||
+        oldWidget.repoFullName != widget.repoFullName) {
+      _load();
+    }
+  }
+
   Future<void> _load() async {
     final service = ref.read(notifySettingsServiceProvider);
     final baseUrl = ref.read(serverConfigProvider).baseUrl;

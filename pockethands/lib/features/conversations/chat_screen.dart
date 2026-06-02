@@ -76,6 +76,7 @@ import 'model_badge.dart';
 import 'pending_messages_service.dart';
 import 'question_card.dart';
 import 'ralph_composer_status_strip.dart';
+import 'repo_identity.dart';
 import 'ralph_prd_sheet.dart';
 import '../../services/ralph_api.dart';
 import 'sandbox_actions_service.dart';
@@ -500,6 +501,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final isRalph =
         ref.watch(composerModeControllerProvider(conversationId)) ==
             ComposerMode.ralph;
+    // Conversation → stable repo identity for the auto-push branch chip
+    // (GOCODE_NOTIFY PRD §2.5 / §5.3 / T-A7 follow-up). Resolves asynchronously
+    // (one `/app-conversations/search` match-by-id); null while loading or when
+    // the conversation has no repo → the chip falls back to GLOBAL settings.
+    final repoIdentity =
+        ref.watch(conversationRepoIdentityProvider(conversationId)).valueOrNull;
     final scaffold = Scaffold(
       appBar: AppBar(
         title: Text(
@@ -519,7 +526,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           // auto-push is on, or deep-link to Notify settings when it's off.
           // Hidden when unauthorized, matching the other app-bar actions.
           if (!s.unauthorized)
-            ChatBranchChip(conversationId: conversationId),
+            ChatBranchChip(
+              conversationId: conversationId,
+              repoKey: repoIdentity?.repoKey,
+              repoLabel: repoIdentity?.repoLabel,
+              repoFullName: repoIdentity?.repoFullName,
+              gitProvider: repoIdentity?.gitProvider,
+            ),
           // Agent ⇄ Ralph composer-mode toggle (PRD §3.1, tracker T02).
           // Sits immediately LEFT of the model badge. Hidden when the
           // session is unauthorized, matching the badge / overflow menu.

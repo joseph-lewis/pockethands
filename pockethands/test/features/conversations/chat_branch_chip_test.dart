@@ -35,6 +35,11 @@ class _FakeNotifyService extends NotifySettingsService {
   _FakeNotifyService() : super(dio: Dio());
 
   NotifySettingsLoad getResult = _settings(enabled: false);
+
+  /// When set, a [getSettings] call carrying a non-null [repoKey] returns this
+  /// instead of [getResult] — models the per-repo override the chip should pick
+  /// up once the conversation's repo identity resolves (T-A7 follow-up).
+  NotifySettingsLoad? repoGetResult;
   NotifySettingsLoad updateResult = _settings(enabled: true);
   ProjectOverrideWrite putResult = const ProjectOverrideWriteOk(
     NotifyProjectOverride(repoKey: '', repoLabel: ''),
@@ -51,7 +56,9 @@ class _FakeNotifyService extends NotifySettingsService {
     String? repoLabel,
     CancelToken? cancelToken,
   }) async =>
-      getResult;
+      (repoKey != null && repoKey.isNotEmpty && repoGetResult != null)
+          ? repoGetResult!
+          : getResult;
 
   @override
   Future<NotifySettingsLoad> updateSettings({
@@ -261,6 +268,62 @@ void main() {
     });
     expect(notify.repoPuts, isEmpty);
     expect(find.text('dev'), findsOneWidget);
+  });
+
+  testWidgets(
+      'reloads to the per-repo override when repo identity resolves '
+      '(repoKey null → set)', (tester) async {
+    // Global default is branch "dev"; the per-repo override (picked up once
+    // repoKey is supplied) is branch "release". The chip mounts with repoKey
+    // null (global) then rebuilds with repoKey="rk1" — didUpdateWidget reloads.
+    final notify = _FakeNotifyService()
+      ..getResult = _settings(enabled: true, branch: 'dev')
+      ..repoGetResult = _settings(enabled: true, branch: 'release');
+    final branches = _FakeBranchesService();
+
+    final keyNotifier = ValueNotifier<String?>(null);
+    addTearDown(keyNotifier.dispose);
+
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[
+          notifySettingsServiceProvider.overrideWithValue(notify),
+          gitBranchesServiceProvider.overrideWithValue(branches),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            appBar: AppBar(
+              actions: [
+                ValueListenableBuilder<String?>(
+                  valueListenable: keyNotifier,
+                  builder: (context, repoKey, child) => ChatBranchChip(
+                    conversationId: 'c1',
+                    repoKey: repoKey,
+                    repoLabel: repoKey == null ? null : 'octo/app',
+                    repoFullName: repoKey == null ? null : 'octo/app',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Initially global → "dev".
+    expect(find.text('dev'), findsOneWidget);
+
+    // Identity resolves → repoKey set → chip reloads the per-repo override.
+    keyNotifier.value = 'rk1';
+    await tester.pumpAndSettle();
+    expect(find.text('release'), findsOneWidget);
+    expect(find.text('dev'), findsNothing);
   });
 
   testWidgets('use current branch clears the override (default_branch null)',
