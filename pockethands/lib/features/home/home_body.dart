@@ -156,8 +156,9 @@ class HomeBody extends ConsumerWidget {
 /// (`confidence >= kHomeAiConfidentThreshold`) the row is shown AND a cancel
 /// toast appears that auto-navigates to it after [kHomeAiAutoNavigateDelay]
 /// (§3.3) — tapping "Cancel" aborts the jump. A lower-confidence match
-/// (0.3–0.5) is shown as a tappable row only. The no-results red snackbar
-/// (§3.5) is a separate later tracker task.
+/// (0.3–0.5) is shown as a tappable row only. When neither local nor AI
+/// search finds anything, a red no-results snackbar carrying the query text
+/// is shown (§3.5, [_maybeShowNoResultsSnackBar]).
 class _SearchResults extends ConsumerStatefulWidget {
   const _SearchResults({
     required this.chatsAsync,
@@ -278,6 +279,36 @@ class _SearchResultsState extends ConsumerState<_SearchResults> {
     // cancellable delay. Scheduled here (the one-shot moment the result
     // lands) rather than in build so a rebuild never re-arms it.
     _maybeScheduleAutoNav();
+    // GOCODE_HOME_UX §3.5: when neither local fuzzy nor the AI fallback found
+    // anything, surface the red no-results snackbar. Same one-shot moment as
+    // the auto-nav, so a rebuild never re-fires it.
+    _maybeShowNoResultsSnackBar();
+  }
+
+  /// GOCODE_HOME_UX §3.5: the no-results red snackbar. Fires once, from
+  /// [_runAiSearch] (the one-shot moment the AI result lands) when BOTH the
+  /// local fuzzy search AND the AI fallback turned up nothing for the current
+  /// query — local is guaranteed empty on the AI path, so the only extra test
+  /// is that neither the chat nor the repo AI result matched. No-op when the
+  /// AI surfaced any match (it's shown as a tappable "AI suggested" row
+  /// instead).
+  void _maybeShowNoResultsSnackBar() {
+    if (!mounted) return;
+    if (_aiChat.hasMatch || _aiRepo.hasMatch) return;
+    final scheme = Theme.of(context).colorScheme;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          key: const ValueKey('home-search-no-results-snackbar'),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: scheme.error,
+          content: Text(
+            'No results found for "${widget.query}"',
+            style: TextStyle(color: scheme.onError),
+          ),
+        ),
+      );
   }
 
   /// Cancel any pending auto-navigate and dismiss its cancel toast.

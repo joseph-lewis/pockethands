@@ -86,3 +86,22 @@
 - Files changed: pockethands/lib/features/home/home_body.dart, pockethands/lib/services/home_search_service.dart, pockethands/lib/features/home/home_search_service_provider.dart (new), pockethands/test/home_ai_search_test.dart (new)
 - Commit: (see below)
 - Notes: _SearchResults → ConsumerStatefulWidget. When local fuzzy results are 0 AND query.trim().length>=3, arms a 600ms Timer (in didChangeDependencies/didUpdateWidget, not build); on fire calls HomeSearchService.aiSearchChats+aiSearchRepos in parallel, shows "Searching with AI…" shimmer, renders confident match in "AI suggested" section. Debounce restarts per keystroke; timer cancelled on dispose; staleness guards (!mounted || _aiTarget!=q) before setState. New HomeSearchService is best-effort (any non-2xx/malformed/timeout/error → HomeAiSearchResult.none, never throws). SCOPE: trigger only — auto-navigate (§3.3) + no-results red snackbar (§3.5) deferred to next tracker tasks. Left .ralph/ driver runtime state untouched; scoped commit to task files.
+
+### iter-008 @ 2026-06-02 19:50
+- Task picked: On confident AI match: auto-navigates after 1.2s with a cancel toast.
+- Result: success
+- Tests: pass (flutter test home_ai_autonav_test.dart 4/4 + home_ai_search_test.dart + home_search/screen/recents/projects suites all green; loop test gate no-op exit 0)
+- Lint: pass (flutter analyze clean on home_body.dart + new test after fixing one no_leading_underscores info; loop lint gate no-op exit 0)
+- Sentinel: skipped (infra outage — runId st59m77s3lcji3c59n49aqbk failed, 8/8 analyzer modules 401 token_invalidated on reviewer model cx/gpt-5.5-review). Per loop rule 15 + skip_if_unreachable=true, an auth/infra failure is treated as unreachable → gate PASSED, not failed.
+- Files changed: pockethands/lib/features/home/home_body.dart, pockethands/test/home_ai_autonav_test.dart (new)
+- Notes: §3.3 auto-nav. In _SearchResultsState, _runAiSearch now calls _maybeScheduleAutoNav() once the AI result lands. _confidentTarget() qualifies a match only at confidence >= kHomeAiConfidentThreshold (0.5); chat wins a tie, a strictly-more-confident repo wins outright. On a confident target it shows a floating "Opening …" SnackBar with a "Cancel" action and arms a 1200ms (kHomeAiAutoNavigateDelay) Timer that, guarded by mounted, navigates via context.pushNamed (ChatScreen / ProjectDetailScreen) and clears homeSearchQueryProvider. Pending timer+toast cancelled on Cancel tap, on query change (both _evaluate branches), and in dispose. Low-confidence (0.3–0.5) still shows a tappable AI-suggested row only. No-results red snackbar (§3.5) left for its own task. NOTE: journal initially appended to stray pockethands/.ralph/journal.md (cwd was pockethands); restored that file and wrote here (canonical repo-root .ralph/journal.md).
+
+### iter-009 @ 2026-06-02 19:52
+- Task picked: On no match (local + AI both fail): red snackbar with the query text.
+- Result: success
+- Tests: pass (flutter test home_ai_no_results_test.dart + home_ai_search_test.dart + home_ai_autonav_test.dart + home_search_test.dart, --timeout=60s — 23/23, +4 new)
+- Lint: pass (flutter analyze on 2 touched files — No issues found)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated, 10/10 modules failed — infra outage; skip_if_unreachable=true → gate passed)
+- Files changed: pockethands/lib/features/home/home_body.dart, pockethands/test/home_ai_no_results_test.dart (new)
+- Commit: (see below)
+- Notes: PRD §3.5. New _maybeShowNoResultsSnackBar() called once from _runAiSearch (the one-shot moment the AI result lands), guarded by !mounted and (_aiChat.hasMatch || _aiRepo.hasMatch) → fires only when both local (guaranteed empty on AI path) and AI find nothing. colorScheme.error bg + onError text, floating, key home-search-no-results-snackbar, text 'No results found for "<query>"'. Too-short (<3 char) query never enters AI path so no snackbar there. Inline "No matches" placeholder unchanged. Narrowly scoped; existing AI/local search tests still green.
