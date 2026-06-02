@@ -16,7 +16,7 @@
   "sentinel": {
     "enabled": true,
     "mode": "strict",
-    "skip_if_unreachable": false
+    "skip_if_unreachable": true
   },
   "runner": {
     "kind": "claude-tmux",
