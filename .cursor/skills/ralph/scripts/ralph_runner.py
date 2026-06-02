@@ -350,7 +350,73 @@ def _make_ssl_context(insecure: bool) -> ssl.SSLContext | None:
     return ctx
 
 
-def chat_complete(
+# --------------------------------------------------------------------------- #
+# Reliability — exponential-backoff retry + automatic model failover
+# (Oracle Prime PRD §4.8.1 / §4.8.2, T6c).
+#
+# Two DISTINCT problems handled here, both shared by the worker/oracle/Prime
+# calls because they all go through this one HTTP seam:
+#   §4.8.1 retry   — a transient 429 (rate-limit, has Retry-After) or 5xx must NOT
+#                    count as a hard failure; back off and retry the SAME model.
+#   §4.8.2 failover — a dead-pool 429 ("no live workers for model", NO Retry-After)
+#                    means THIS model's worker pool is down; retrying it is futile,
+#                    so after exhausting its per-model retry budget, advance to the
+#                    next sibling in `fallback_models` (same key, same base-url).
+#
+# Discrimination (PRD §4.8.2 table — do NOT failover on the wrong signal):
+#   429 + Retry-After          → retry, NEVER failover (rate-limit, will recover)
+#   429 "no live workers"      → retry per-model budget, THEN failover (pool down)
+#   5xx                        → retry, NEVER failover (transient, not model-specific)
+#   401/403/4xx (non-429)      → NEVER retry, NEVER failover (permanent / same key)
+#   network fault (DNS/refused)→ NEVER retry, NEVER failover (hits all models)
+# --------------------------------------------------------------------------- #
+
+RETRY_MAX_ATTEMPTS = 4      # per-model transient-retry budget (§4.8.1)
+RETRY_BACKOFF_CAP_SEC = 30  # exponential backoff ceiling
+
+
+class ChatHTTPError(RuntimeError):
+    """An HTTP error response from the chat endpoint (status + body captured)."""
+
+    def __init__(self, status: int, body: str, retry_after: str | None = None) -> None:
+        self.status = status
+        self.body = body
+        self.retry_after = retry_after
+        # Keep the legacy message shape so callers that string-match the body
+        # (e.g. the temperature-deprecation retry in run_agent) still work.
+        super().__init__(f"HTTP {status} from endpoint: {body}")
+
+
+class ChatNetworkError(RuntimeError):
+    """A network-layer failure (DNS / connection refused / timeout)."""
+
+    def __init__(self, reason: Any) -> None:
+        self.reason = reason
+        super().__init__(f"Network error reaching endpoint: {reason}")
+
+
+def _backoff_sleep(seconds: float) -> None:
+    """Indirection point so tests can monkeypatch the sleep to a no-op."""
+    time.sleep(seconds)
+
+
+def _retry_delay(retry_after: str | None, attempt: int) -> float:
+    """Honor a Retry-After header when present; else exponential backoff
+    (2s, 4s, 8s, …) capped at RETRY_BACKOFF_CAP_SEC."""
+    if retry_after is not None:
+        try:
+            return min(float(retry_after), float(RETRY_BACKOFF_CAP_SEC))
+        except (TypeError, ValueError):
+            pass
+    return float(min(2 ** attempt, RETRY_BACKOFF_CAP_SEC))
+
+
+def _is_dead_pool(body: str) -> bool:
+    """A 429 whose body says the model's worker pool is empty (§4.8.2)."""
+    return "no live workers" in (body or "").lower()
+
+
+def _chat_complete_once(
     endpoint: str,
     api_key: str,
     model: str,
@@ -360,7 +426,9 @@ def chat_complete(
     temperature: float,
     insecure: bool,
 ) -> dict[str, Any]:
-    """Make ONE non-streaming Chat Completions API call. Returns parsed JSON."""
+    """Make ONE non-streaming Chat Completions API call. Returns parsed JSON.
+    Raises ChatHTTPError on an HTTP error status, ChatNetworkError on a network
+    fault — so the retry/failover layer can discriminate by signal."""
     payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
@@ -388,9 +456,79 @@ def chat_complete(
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         err_body = e.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {e.code} from endpoint: {err_body}") from None
+        retry_after = None
+        try:
+            retry_after = e.headers.get("Retry-After")
+        except Exception:
+            retry_after = None
+        raise ChatHTTPError(e.code, err_body, retry_after) from None
     except urllib.error.URLError as e:
-        raise RuntimeError(f"Network error reaching endpoint: {e.reason}") from None
+        raise ChatNetworkError(e.reason) from None
+
+
+def chat_complete(
+    endpoint: str,
+    api_key: str,
+    model: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    max_tokens: int,
+    temperature: float,
+    insecure: bool,
+    fallback_models: list[str] | None = None,
+    max_retries: int = RETRY_MAX_ATTEMPTS,
+) -> dict[str, Any]:
+    """Chat Completions call WITH transient-retry (§4.8.1) + model failover
+    (§4.8.2). Tries `[model] + fallback_models` in order; each model gets its own
+    retry budget. Returns the first successful response. A request that succeeds
+    after retries is a SUCCESS (no exception) — only an exhausted try-list raises,
+    so the driver counts at most ONE failure no matter how many models/retries
+    were attempted. Network faults and permanent (auth/bad-request) errors bubble
+    up immediately without failover."""
+    try_list = [model] + [m for m in (fallback_models or []) if m and m.strip()]
+    last_exc: Exception | None = None
+
+    for idx, m in enumerate(try_list):
+        is_last_model = idx == len(try_list) - 1
+        attempt = 0
+        while True:
+            try:
+                return _chat_complete_once(
+                    endpoint, api_key, m, messages, tools, max_tokens, temperature, insecure
+                )
+            except ChatNetworkError:
+                # Network faults hit every model equally — never retry, never
+                # failover (PRD §4.8.2). Bubble up immediately = one failure.
+                raise
+            except ChatHTTPError as e:
+                last_exc = e
+                retryable = e.status == 429 or 500 <= e.status <= 599
+                if not retryable:
+                    # 401/403/400/other 4xx — permanent; never retry/failover.
+                    raise
+                dead_pool = (
+                    e.status == 429 and e.retry_after is None and _is_dead_pool(e.body)
+                )
+                attempt += 1
+                if attempt <= max_retries:
+                    Log.info(
+                        f"transient HTTP {e.status} from '{m}' "
+                        f"(retry {attempt}/{max_retries}, dead_pool={dead_pool})"
+                    )
+                    _backoff_sleep(_retry_delay(e.retry_after, attempt))
+                    continue
+                # Per-model budget exhausted. Failover ONLY on a dead-pool 429 and
+                # only if a sibling remains; plain rate-limit / 5xx do NOT failover.
+                if dead_pool and not is_last_model:
+                    Log.info(f"model '{m}' dead pool — failing over to next sibling")
+                    break  # advance to the next model in try_list
+                raise  # no failover applicable, or no siblings left
+
+    # try_list is never empty (always has the primary), so a break can only happen
+    # when a sibling follows; this is reached only if the list somehow drained.
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("chat_complete: empty model try-list")
 
 
 # --------------------------------------------------------------------------- #
@@ -414,6 +552,7 @@ def run_agent(
     temperature: float,
     insecure: bool,
     env_passthrough: dict[str, str],
+    fallback_models: list[str] | None = None,
 ) -> int:
     """Run the tool-calling loop. Returns process exit code."""
     # Build the system message: re-state the agent's purpose + env. The user's
@@ -455,6 +594,7 @@ def run_agent(
                 max_tokens=max_tokens,
                 temperature=temperature,
                 insecure=insecure,
+                fallback_models=fallback_models,
             )
         except Exception as e:
             err_str = str(e)
@@ -471,6 +611,7 @@ def run_agent(
                         max_tokens=max_tokens,
                         temperature=-1.0,  # signal: omit field
                         insecure=insecure,
+                        fallback_models=fallback_models,
                     )
                     # Stick with no-temp for the rest of the loop.
                     temperature = -1.0
@@ -491,6 +632,7 @@ def run_agent(
                         max_tokens=max_tokens,
                         temperature=temperature,
                         insecure=insecure,
+                        fallback_models=fallback_models,
                     )
                 except Exception as e2:
                     Log.err(f"API retry also failed at round {round_num}: {e2}")
@@ -622,6 +764,12 @@ def main() -> int:
     p.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     p.add_argument("--temperature", type=float, default=DEFAULT_TEMPERATURE)
     p.add_argument("--insecure", action="store_true", help="Accept self-signed TLS.")
+    p.add_argument(
+        "--fallback-models",
+        default=os.environ.get("RALPH_FALLBACK_MODELS", ""),
+        help="CSV of sibling model strings tried (in order) when the primary "
+        "exhausts its retry budget on a dead-pool 429 (Oracle Prime PRD §4.8.2).",
+    )
     p.add_argument("--verbose", action="store_true")
     args = p.parse_args()
 
@@ -650,7 +798,10 @@ def main() -> int:
 
     Log.info(f"workspace={workspace}")
     Log.info(f"endpoint={args.endpoint} model={args.model} insecure={insecure}")
+    fallback_models = [m.strip() for m in (args.fallback_models or "").split(",") if m.strip()]
     Log.info(f"max_rounds={args.max_rounds} max_tokens={args.max_tokens}")
+    if fallback_models:
+        Log.info(f"fallback_models={fallback_models}")
 
     return run_agent(
         prompt=prompt,
@@ -663,6 +814,7 @@ def main() -> int:
         temperature=args.temperature,
         insecure=insecure,
         env_passthrough=env_passthrough,
+        fallback_models=fallback_models,
     )
 
 

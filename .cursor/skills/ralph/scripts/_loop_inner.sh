@@ -334,6 +334,55 @@ loop_level_action() {
   return 0
 }
 
+# ---------------------------------------------------------------------------
+# Model-failover plumbing — Oracle Prime PRD §4.8.2 Part C (T6c).
+#
+# Each tier (worker / oracle / Prime) carries its own `fallback_models` JSON
+# array in config. The runner consumes a CSV via --fallback-models and uses it
+# for the dead-pool-429 failover try-list (§4.8.2). The driver's job here is the
+# JSON-array → CSV conversion and picking the RIGHT tier for the current iter.
+# Pure functions, defined in the lib-seam region so the script test can source
+# and assert them without spawning a runner.
+
+# fallback_models_csv <config> <dotted.path>: read a JSON array at the given
+# config path and echo its elements as a comma-joined CSV. Missing key, null,
+# non-array, or empty array → echo "" (no flag value). Blank elements dropped.
+fallback_models_csv() {
+  local cfg="$1" path="$2"
+  [[ -f "$cfg" ]] || { echo ""; return 0; }
+  python3 -c "
+import json, sys
+try:
+    data = json.load(open('$cfg'))
+except Exception:
+    print(''); sys.exit(0)
+for k in '''$path'''.split('.'):
+    if isinstance(data, dict):
+        data = data.get(k)
+    else:
+        data = None
+    if data is None:
+        break
+if isinstance(data, list):
+    print(','.join(str(x).strip() for x in data if str(x).strip()))
+else:
+    print('')
+" 2>/dev/null || echo ""
+}
+
+# iter_fallback_csv: the fallback CSV for THIS iteration's runner invocation.
+# A loop-level Prime RESCUE iter (PRIME_ITER_REASON set) runs under the Prime
+# profile, so it uses the oracle_prime tier's siblings; a normal worker iter
+# uses the runner (Worker) tier's siblings. The oracle tier is plumbed
+# separately where the oracle subprocess is spawned (§4.8.2 Part C).
+iter_fallback_csv() {
+  if [[ -n "${PRIME_ITER_REASON:-}" ]]; then
+    fallback_models_csv "$CONFIG" oracle_prime.fallback_models
+  else
+    fallback_models_csv "$CONFIG" runner.fallback_models
+  fi
+}
+
 # Library mode: source for the functions above WITHOUT running the loop body
 # (used by tests/scripts/test_loop_spiral_detection.sh and
 # tests/scripts/test_loop_prime_rescue.sh). Mirrors the RALPH_OH_RUNNER_LIB seam
@@ -616,6 +665,12 @@ run_one_iter() {
     model_arg="cp/claude-opus-4-7"
   fi
 
+  # §4.8.2 Part C: per-tier dead-pool-429 failover siblings as CSV. Empty for
+  # configs without fallback_models (pre-feature) → an empty --fallback-models
+  # the runner treats as "no siblings", so this is byte-for-byte safe.
+  local fallback_csv
+  fallback_csv="$(iter_fallback_csv)"
+
   local agent_pid
   case "$RUNNER_KIND" in
     python)
@@ -627,6 +682,7 @@ run_one_iter() {
           --model "$model_arg" \
           --max-rounds "$RUNNER_MAX_ROUNDS" \
           --max-tokens "$RUNNER_MAX_TOKENS" \
+          --fallback-models "$fallback_csv" \
           --verbose \
           > "$ITER_LOG" 2>&1 &
       agent_pid=$!
@@ -675,6 +731,7 @@ run_one_iter() {
           --model "$model_arg" \
           --max-rounds "$RUNNER_MAX_ROUNDS" \
           --max-tokens "$RUNNER_MAX_TOKENS" \
+          --fallback-models "$fallback_csv" \
           --verbose \
           > "$ITER_LOG" 2>&1 &
       agent_pid=$!
