@@ -146,3 +146,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/services/ralph_supervisor.py, .pockethands-patches/v0/tests/ralph/test_ralph_supervisor.py
 - Commit: pending
 - Notes: Mirrored oracle plumbing exactly — _resolve_ralph_profiles now returns (worker,oracle,prime), null prime omits the flag so ralph_init.sh (T3) applies §4.5 prime→oracle→worker→active fallback. T1 read_user_oracle_prime_profile + T3 --oracle-prime-model-override already present. Left driver-owned .ralph state files unstashed.
+
+### iter-014 @ 2026-06-02 21:46
+- Task picked: T10 — Guardrails: tell the Worker it'll be rescued (add Oracle Prime takeover/handback cooperation note to ralph_init.sh's guardrail scaffold)
+- Result: success
+- Tests: pass (configured test gate no-op exit 0; docs/template edit only, no executable code changed)
+- Lint: pass (configured lint gate no-op exit 0; bash -n ralph_init.sh exit 0)
+- Sentinel: skipped (infra 401 token_invalidated — reviewer cx/gpt-5.5-review auth invalidated, 8/8 modules failed; skip_if_unreachable=true → gate passed per prompt step 15; runId fdua4u80bbiny8u84va5w0pf)
+- Files changed: .cursor/skills/ralph/templates/guardrails.md.tmpl, .ralph/guardrails.md
+- Commit: pending
+- Notes: ralph_init.sh's guardrail scaffold is `cp guardrails.md.tmpl .ralph/guardrails.md`, so the note lives in the template (satisfies "new projects' guardrails.md contains the note"). No auto-sync from template→existing projects exists, so I also added the same note to THIS project's .ralph/guardrails.md (satisfies "an existing-project run picks it up on next iter"). Note covers both altitudes: in-iter takeover briefing (act as Prime, emit RALPH_PRIME_HANDBACK) + loop-level rescue, plus the resume briefing (follow Prime's fix, do not undo it). Left driver-owned .ralph state files (loop.lock/queue.json/state.json) unstashed — live driver churn, not orphaned code.
