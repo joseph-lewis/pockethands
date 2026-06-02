@@ -1,901 +1,816 @@
+# GOCODE_NOTIFY_ENHANCEMENT — Auto-Push-on-Stop, Two-Way Settings Sync & a Sleek Notify Settings Surface
+
+> Extend the existing **GoCode Notify** product (the free phone-notification
+> bridge for Cursor / Claude Code / OpenCode / Ralph-Homer loops) with three
+> tightly-related capabilities:
+>
+> 1. **Auto-push-to-git after every prompt finishes** — an opt-in stop-hook
+>    behaviour that `git add` + `git commit` (with an **AI-generated** commit
+>    message describing what just changed) + `git push` to a user-chosen
+>    branch, on BOTH the dev machine (Cursor/Claude stop hook) AND server-side
+>    sandbox conversations driven from the phone app.
+> 2. **Two-way settings sync** — change a Notify setting from the phone app OR
+>    from the dev machine (CLI / MCP), and it propagates to the server and to
+>    every other linked machine + device. One source of truth (server), many
+>    editors.
+> 3. **A first-class, sleek Notify settings surface in the app** — Notify is a
+>    core feature of the GoCode brand now, so it must be easy to find (not
+>    buried), pleasant to use, and cover the settings that matter without
+>    overwhelming the user.
+>
+> Strategic purpose: deepen the free utility that markets the paid GoCode app.
+> Auto-push-with-AI-commit-messages is a genuinely sticky, share-worthy feature;
+> the polished settings surface is what converts a one-line install into a
+> retained user.
+
 ---
-tags: [project-doc, openhandapp, gocode, ralph, oracle, oracle-prime, llm-profiles, isolation, prd]
-date: 2026-06-02
-status: planned
----
 
-# PocketHands / GoCode — Ralph **Oracle Prime** (mid-iteration model takeover) (PRD)
+## 0. Context the implementing agent MUST read first
 
-## 1. Summary
+This PRD is written to be executed by a **fresh-context Ralph iteration** that
+has never seen the conversation that produced it. Everything you need is here.
+Read §0.1–§0.6 fully before writing any code.
 
-This PRD adds a **third model tier** to the server-side (WSL OpenHands) Ralph
-loop, on top of the already-shipped **Worker + Oracle** split
-(`POCKETHANDS_RALPH_ORACLE_WORKER_SPLIT_PRD_2026-06-01.md`).
+### 0.1 What already exists (do NOT rebuild it)
 
-The three tiers, after this PRD:
+GoCode Notify is **already shipped and substantial.** The base product PRD is
+`docs/GOCODE_NOTIFY_MCP_PRD_2026-05-31.md` — read it for the full architecture.
+The pieces you are EXTENDING:
 
-| Tier | When it runs | What it does | Default |
-|---|---|---|---|
-| **Worker** | Every iteration | Does the bulk coding (cheap/fast model). | = user's active profile |
-| **Oracle** | *Between* iterations, on an escalated question / hang | Answers questions & decides "task too big / defer" (advisory; no code). | = Worker |
-| **Oracle Prime** | When the Worker **spirals** — at EITHER altitude (see below) | **Takes over** (same sandbox/files/shell/MCP for in-iter; or drives a whole rescue iteration for loop-level), surgically fixes the blocker, then **hands control back** to the Worker. | = Oracle |
-
-### Two spiral altitudes — Prime must detect BOTH (added 2026-06-02)
-
-Spirals exist at **multiple altitudes, and you need a detector at each.** The
-original cut of this PRD only covered the *in-iteration* altitude. That is
-necessary but **not sufficient** — it is completely blind to the worse,
-more expensive failure mode we actually hit in production.
-
-| Altitude | What it is | Who can see it | Detector |
-|---|---|---|---|
-| **In-iteration** (rounds) | Worker calls the **same tool on the same target 3 rounds in a row** *within one iteration*. | The runner's **event-stream poll** of a single conversation. | §4.1 (existing) |
-| **Loop-level** (iterations) | The **same task fails the same way iteration after iteration** — each iter looks clean (reads files, runs a build, build fails, iter ends normally; no tool repeated 3× *within* the iter), but the task makes **zero progress across iterations** and the next fresh iter repeats the exact same doomed approach. | ONLY the **driver loop** (`_loop_inner.sh`), which is the layer that tracks tasks across iterations. | **§4.6 (NEW — this update)** |
-
-**Why loop-level matters (real incident):** a weak local worker spent ~50
-iterations over many hours trying to build a Flutter app. Every single
-iteration looked clean and ended normally — no in-iter spiral ever fired —
-yet **0 of N tasks completed** because the spiral spanned *iterations*, not
-rounds. The worker never grasped that the command itself was fundamentally
-wrong (the app is a **Shorebird** project, so raw `flutter build/run` can't
-resolve its engine — only `shorebird release android` works), and it lacked
-the long-horizon reasoning to step back and reconsider its whole approach
-across iterations. An in-iteration detector can NEVER catch this; only a
-loop-level detector at the driver altitude can.
-
-This is the **server-side sibling** of the Mac-side **Homer Oracle Prime**
-shipped 2026-06-02 (`~/.cursor/skills/homer/ORACLE_PRIME.md`). The CONCEPT is
-identical — *cheap worker does the bulk; a strong model surgically fixes only
-the stuck part, then hands back* — but the MECHANISM is architecturally
-different and MUST NOT be copied verbatim (see §3).
-
-**Net effect for the user:** clicking into the Ralph models area of LLM Settings
-now offers **three** independent picks — Oracle Prime, Oracle, and Worker — each
-with a short in-UI description, each independently changeable, **all defaulting
-to the user's normal default model** (everything is "same as Worker" until the
-user changes it). And the loop self-heals: when the cheap Worker gets stuck and
-spirals 3×, Oracle Prime swoops in *inside the same per-user isolated container*,
-breaks the blocker, and hands back — no human needed.
-
-## 2. Why now
-
-- **Empirical:** the Worker/Oracle split helps with *escalated questions*, but
-  the most expensive failure mode is the Worker **spiralling silently** —
-  repeating the same failing action without ever raising a question. The Oracle
-  (advisory) can't fix that because the Worker often can't *act* on advice it
-  doesn't understand. Homer hit exactly this (2026-06-01 Flutter/Gradle
-  engine-hash incident: 40+ rounds, ~90 min wasted on a blocker a strong model
-  solves in two steps). Oracle Prime closes the gap by having the strong model
-  *do* the stuck part rather than *advise* on it.
-- **Two altitudes:** the in-iteration detector alone is NOT enough. A separate,
-  worse failure mode — a weak worker repeating the same doomed approach across
-  ~50 *iterations* (each individually clean) with 0 tasks completed — is invisible
-  to in-iter detection and only visible at the driver/loop altitude. This update
-  adds the loop-level detector + single-shot rescue (§4.6) so Prime catches BOTH.
-- **Smart, not timer-based:** both triggers are purely **content-driven evidence
-  of a genuine stall** — never timers or quotas. In-iter fires only on three
-  identical actions back-to-back (vary the command slightly → counter resets);
-  loop-level fires only when a task makes zero progress across iterations (check
-  the task off, or even just have a different task become first-unchecked →
-  counter resets). A **strong** worker therefore essentially NEVER triggers Prime
-  (it reads the error, forms a new hypothesis, makes incremental progress or
-  raises a question) — the detectors are a few string comparisons per round with
-  zero meaningful cost and simply never activate. Prime earns its keep with
-  **cheap/local workers** that have good throughput but weak long-horizon
-  reasoning — exactly the models that tunnel-vision on the statistically-obvious
-  fix and repeat it. Recommended config: **cheap local Worker + strong hosted
-  Oracle/Prime, Prime ON** — bulk work stays cheap and local; the strong model is
-  summoned only for the handful of blockers the local model spirals on (minutes of
-  hosted tokens instead of hours of a stuck loop).
-- **Cost:** Prime only activates on a spiral (rare), runs a hard-capped number
-  of rounds, then hands back to the cheap Worker — so it adds strong-model spend
-  only at the exact moments it pays for itself.
-- **Trust + autonomy:** users get a frontier-model "rescue" tier that keeps an
-  overnight loop moving instead of burning the iteration budget in a loop.
-
-## 3. Architecture mapping — Homer (Mac) → Ralph/OpenHands (WSL server)
-
-> **Read this before writing any code.** Homer and Ralph diverge hard here.
-> Copy the *algorithm*, not the *implementation*.
-
-### 3.1 Homer's mechanism (what we are PORTING, not copying)
-
-Homer (`homer_runner.py`) runs a **single in-process Python tool-call loop**.
-"Oracle Prime" there is an **in-process model swap**: it changes the
-`active_model/endpoint/api_key` used by the next `chat_complete()` call, adds a
-`handback` tool, injects a takeover briefing, and on `handback()` (or a
-`prime_max_rounds` backstop) swaps back. Same `messages`, same `tools`, same
-`mcp_manager` throughout — only the API destination changes.
-
-### 3.2 Ralph/OpenHands' mechanism (what we ACTUALLY build)
-
-Ralph's `openhands-conversation` runner does **NOT** own the tool loop. Each
-iteration is a **user-turn into a per-user OpenHands conversation** that runs
-inside the user's **JWT-isolated Docker sandbox** on the WSL server. The agent
-loop, tools, shell, files, and MCP all live **server-side in the container** —
-the Mac-side runner only POSTs the turn and polls events.
-
-The OpenHands-native equivalent of Homer's in-process swap already exists:
-
-> **`POST /api/v1/app-conversations/{conversation_id}/switch_profile`**
-> (request body `{ "profile_name": "<name>" }`, see
-> `.pockethands-patches/v0/openhands/app_server/app_conversation/app_conversation_models.py::SwitchProfileRequest`
-> and the `switch_conversation_profile` handler in `app_conversation_router.py`).
-
-This switches a **running** conversation's LLM to another saved profile —
-in-place, same conversation, same sandbox, same tools/files/shell/MCP. That is
-*exactly* Homer's "swap the active model but keep everything else" — but done
-server-side, natively, inside the isolated container.
-
-**So Oracle Prime on Ralph = spiral-detect on the Mac-side runner → call
-`switch_profile(Prime)` → let the SAME conversation run under the Prime profile
-for up to N rounds → call `switch_profile(Worker)` to hand back.** No new tool
-surface inside the sandbox; no `handback` tool needed (the *runner* decides
-handback, driven by event-stream signals, because the runner — not the sandbox
-agent — owns the orchestration in this architecture).
-
-### 3.3 Isolation — UNCHANGED and non-negotiable (AGENTS.md rule 3)
-
-- Worker, Oracle, and Oracle Prime **all run under the same user's JWT** and the
-  **same per-user Docker sandbox**. Switching profiles changes only *which LLM*
-  the user's own conversation talks to — never the identity, never the sandbox,
-  never another user's anything.
-- Two users NEVER share a sandbox / profile / conversation / spiral-counter.
-- The profile names are resolved per-user (the profiles list is already
-  per-user-namespaced server-side); a user can only select their OWN profiles.
-- The user JWT is the SAME throughout and is NEVER logged (reuse existing
-  redaction discipline).
-
-### 3.4 Why `switch_profile`, not "create a Prime conversation"
-
-A separate Prime conversation would NOT share the Worker's files/shell/MCP
-state mid-iteration — it would lose the in-progress work. The whole point of
-Prime is to continue the SAME conversation from where the Worker got stuck.
-`switch_profile` preserves the conversation transcript + sandbox state, so Prime
-sees everything the Worker did and the Worker resumes seeing everything Prime
-did. (This mirrors Homer keeping the same `messages`/`mcp_manager`.)
-
-## 4. Design — spiral detection, takeover, handback (server-side adaptation)
-
-### 4.1 Who detects the spiral?
-
-In Homer the runner owns the tool loop, so it counts tool signatures directly.
-In Ralph the **agent tool loop is inside the sandbox**, and the Mac-side runner
-sees it only via the **event stream** it already polls
-(`GET /api/v1/conversation/{id}/events/search`, parsed from `.items`). So the
-**runner derives the spiral signal from the event stream** it is already
-reading every poll — no new server endpoint required for detection.
-
-**Spiral signature (per agent action event):**
-- File tools (`str_replace_editor` / read / write / view) → `key = (tool, path)`
-- Shell / bash execute → `key = (tool, first 80 chars of the command)`
-- Other tools → `key = (tool, stable_arg)` where a stable identifying arg exists;
-  otherwise the action is NOT counted (avoid false positives).
-
-If the **same signature** appears `spiral_threshold` (default **3**) agent
-action events **in a row** with **no successful state change between them**
-(no new file written successfully, no passing command, no new distinct tool),
-the runner declares a spiral. Threshold 3 (not 2) so a legitimate
-edit-twice-in-a-row never trips it (same rationale as Homer).
-
-> Implementation note: the runner already parses events each poll. Add a small
-> rolling-window signature tracker in `ralph_runner_openhands.sh`'s poll loop
-> (`oh_poll_loop`). It is pure bash string bookkeeping over events already
-> fetched — no extra API calls for detection.
-
-### 4.2 Takeover (the swap)
-
-On a declared spiral, the runner:
-
-1. Calls `POST /api/v1/app-conversations/{conv_id}/switch_profile` with
-   `{ "profile_name": "<oracle_prime_profile_name>" }`. (Resolution §4.5.)
-2. **Sends a takeover-briefing user-turn** into the SAME conversation
-   (`send-message`, `run:true`) telling the now-stronger model: *you are now in
-   control of this conversation; the worker was stuck repeating `<signature>`;
-   find the REAL root cause (a flag/env/different command — not another identical
-   edit); make the fix; verify it; then output the sentinel
-   `RALPH_PRIME_HANDBACK: <one-line summary>` when the blocker is resolved.*
-3. Records `prime_active=true`, `prime_start_round=<n>`, and **suspends spiral
-   detection** while Prime drives (Prime is the *response* to the spiral and may
-   legitimately repeat a diagnostic command — same as Homer).
-
-The conversation, sandbox, files, shell, and MCP are all unchanged — only the
-profile (hence the model/endpoint/api-key, resolved server-side from the saved
-profile) changes for subsequent turns.
-
-### 4.3 Handback (return control)
-
-Prime returns control one of two ways:
-
-- **Explicit (primary):** Prime emits `RALPH_PRIME_HANDBACK: <summary>` in an
-  agent message (the runner parses it from the event stream, exactly like it
-  parses other RALPH_* sentinels). The runner then:
-  1. `switch_profile` back to the **Worker** profile,
-  2. sends a **resume-briefing** user-turn for the Worker (what Prime changed +
-     the next concrete step),
-  3. resets the spiral counter and re-enables detection.
-- **Backstop (safety):** if Prime runs `prime_max_rounds` (default **12**) agent
-  action rounds without emitting the handback sentinel, the runner FORCE-hands
-  back (same `switch_profile(Worker)` + resume briefing). This caps Prime's
-  token spend per takeover so a misbehaving Prime can never run unbounded — the
-  direct analogue of Homer's `prime_max_rounds`.
-
-After handback the Worker continues the iteration normally; the spiral counter
-is reset so it won't instantly re-trigger on the next identical-looking action.
-
-### 4.4 Disabled / fallback behaviour (backward compatible)
-
-- `oracle_prime.enabled = false` (or no Prime profile resolves) → on a spiral
-  the runner falls back to the **existing lightweight advisory** (inject a
-  "you're spiralling, reconsider your approach" user-turn) — i.e. exactly the
-  pre-Prime behaviour. Nothing else changes.
-- If `switch_profile` returns an error (e.g. 409 sandbox not RUNNING, 404
-  profile) → the runner logs it, falls back to the advisory, and does NOT crash
-  the iter. A failed takeover must degrade gracefully, never abort the loop.
-
-### 4.5 Profile resolution / fallbacks
-
-A third per-user `LlmProfile` NAME, stored alongside the worker + oracle fields:
-
-| Setting key (`agent_settings`) | Meaning | Default |
+| Layer | Path | Language |
 |---|---|---|
-| `default_ralph_runner_profile` | Worker profile (existing) | null = active profile |
-| `default_ralph_oracle_profile` | Oracle profile (existing) | null = Worker |
-| `default_ralph_oracle_prime_profile` | **Oracle Prime profile (NEW)** | null = **Oracle** (which itself falls back to Worker) |
+| CLI + MCP server (`@gocode/notify`) | `tools/gocode-notify/src/` | Node / TypeScript (ESM, zero runtime deps except `@modelcontextprotocol/sdk`) |
+| Server pairing + send + key mgmt | `.pockethands-patches/v0/openhands/server/push/notify_routes.py` | Python (FastAPI) |
+| Server DB models | `.pockethands-patches/v0/openhands/server/push/models.py` | Python (SQLAlchemy → `~/.openhands/push.db`) |
+| FCM fan-out | `.pockethands-patches/v0/openhands/server/push/dispatcher.py` | Python |
+| Flutter pairing UI | `pockethands/lib/features/settings/connect_agent/` | Dart |
+| Flutter app settings sync | `pockethands/lib/features/settings/system_prompt/settings_service.dart` | Dart |
 
-> **Oracle Prime model** = `default_ralph_oracle_prime_profile` if set, else
-> `default_ralph_oracle_profile` if set, else `default_ralph_runner_profile` if
-> set, else the user's active profile.
+Key facts about the existing code you MUST honour:
 
-So with NOTHING configured, all three tiers are the user's single default model
-— **"all default by default"** exactly as requested — and Prime simply takes
-over with the same model (still useful: it gets a fresh, focused takeover
-briefing and a clean rounds budget). A user who wants real escalation sets Prime
-to a stronger model (e.g. Opus 4.8). Each tier is independently selectable.
+- **The CLI funnels EVERY trigger through one `send()`** (`tools/gocode-notify/src/send.ts`)
+  → `POST /api/v1/notify/send`, authenticated by a scoped `gck_…` Bearer key
+  resolved server-side to the bound `user_id`. **A client NEVER supplies a
+  user_id** (`extra="forbid"` on every schema — per-user isolation, base PRD §0.4).
+- **Stop hooks are written by the installer** into `~/.cursor/hooks.json`
+  (`cursor.ts`, `CURSOR_STOP_COMMAND`) and `~/.claude/settings.json`
+  (`claude.ts`, `CLAUDE_HOOK_COMMANDS`). They shell out to
+  `gocode-notify send … || true` — the `|| true` guarantees a slow/failed
+  push can NEVER block the agent's turn (base PRD §4.4).
+- **Local config lives in `~/.gocode/`** (`creds.ts`): `credentials` (secret,
+  chmod 600 — `{api_key, server, user_id, label}`) and `config.json`
+  (non-secret prefs, round-trips unknown keys).
+- **Notification behaviour is currently hard-wired.** There are NO settings
+  for thresholds, per-kind toggles, quiet hours, or git. The only "gate" today
+  is a 30s server-side dedupe window. Everything in this PRD is net-new
+  settings + one net-new client behaviour (git push).
+- **There is currently NO notify-settings GUI/TUI/API.** Users re-run
+  `setup`/`login` to pair, and revoke from the app. This PRD adds the settings
+  surface + sync.
+- **Server settings sync uses `agent_settings_diff`.** The app reads
+  `GET /api/v1/settings` and writes `POST /api/v1/settings` with body
+  `{"agent_settings_diff": {"<field>": <value>}}` (a partial deep-merge,
+  per-user, keyed by GitHub `user_id`). This is the pattern `memory_enabled`,
+  `default_ralph_runner_profile`, `oracle_escalation_mode` all use — see
+  `settings_service.dart` `updateField()`. **Notify settings will live in a
+  dedicated server store (NOT `agent_settings`) — see §3 for why.**
 
-### 4.6 Loop-level (cross-iteration) spiral detection + rescue (NEW — REQUIRED)
+### 0.2 Hard repo rules (from AGENTS.md — non-negotiable)
 
-> This is the second altitude from §1. It is detected and dispatched by the
-> **driver loop** (`_loop_inner.sh`), NOT the in-conversation runner — because
-> only the driver tracks tasks across iterations. It is a SEPARATE trigger from
-> §4.1; both must ship.
+- **Never edit backend Python files in the live tree on the Mac.** All server
+  changes are **overlay patches** under `.pockethands-patches/v0/…`, applied
+  WSL-side per the deploy runbook rebuild flow. The Mac repo holds Flutter +
+  TypeScript CLI + patch overlays only.
+- **Never commit secrets.** No service-account JSON, `.env`, `*.key`, tokens.
+- **Per-user isolation is non-negotiable.** A user's API key/JWT may only ever
+  read/write/send to that user's own data. Enforce server-side from the
+  key→user (or JWT→user) binding; never trust a client-supplied user id.
+- **The CLI stays zero-dependency** (Node built-ins + `@modelcontextprotocol/sdk`
+  only). No new npm deps. Git is invoked via `child_process` (built-in);
+  no `simple-git`, no `isomorphic-git`.
+- **Commit before walking away** — every Ralph iter auto-commits.
 
-**Signals the driver already tracks (reuse, don't reinvent):**
-- `same_task_hang_count` — how many consecutive iterations **hung** on the same
-  first-unchecked task.
-- `consecutive_failures` — how many consecutive iterations **failed** outright
-  (same first-unchecked task).
+### 0.3 The two distinct "auto-push" surfaces (read this or you'll build the wrong thing)
 
-Both are already maintained by the driver as part of its hang/failure handling.
-We **hook both** as the loop-level spiral signal.
+There are TWO completely separate git contexts, and this PRD covers BOTH
+(the human chose "both"):
 
-**Trigger:** when EITHER `same_task_hang_count` OR `consecutive_failures` reaches
-`oracle_prime.loop_fail_limit` (**default 3**) **on the same task** — the driver
-dispatches a **loop-level Prime rescue** *before* it would otherwise give up and
-auto-skip / oracle-escalate the task. (`loop_fail_limit` falls back to the
-existing `same_task_hang_limit` when unset, so projects whose config predates this
-feature get loop-level Prime automatically with **zero migration** — BUT see the
-ordering fix in §4.6.1: with Prime enabled, the fallback must not let a lower
-auto-skip threshold pre-empt Prime.)
+| Surface | Where git lives | Trigger | Who runs `git push` |
+|---|---|---|---|
+| **(P1) Dev-machine push** | The local repo Cursor/Claude is editing on the user's computer | The Cursor `stop` / Claude `Stop` hook | `gocode-notify` CLI (Node, on the dev machine) |
+| **(P2) Sandbox push** | The per-user server-side OpenHands sandbox repo (when the user drives an agent from the **phone app**) | The end of a server-side conversation turn | The server (Python), inside the user's JWT-isolated sandbox |
 
-**Counter semantics (exact):** the relevant counter increments AFTER each
-iteration's outcome is recorded, and THEN the gate checks `count >= loop_fail_limit`.
-So with the default `3`, Prime intercepts **only after the 3rd consecutive
-failed/hung attempt on the same task finishes, right before a 4th would start** —
-i.e. the cheap Worker gets THREE genuine attempts, then Prime gets one rescue.
+They share the SAME user-facing settings (enable/disable, target branch,
+branch-guard, AI-commit-message preference) but have **different execution
+engines**. Build P1 in the TypeScript CLI and P2 in the server overlay; both
+read the same per-user Notify settings from the server (§3).
 
-**How the loop-level rescue works mechanically:**
-1. The driver sets a **one-shot** `PRIME_ITER_REASON` (a non-empty string naming
-   the stuck task + why) and **re-runs the same iteration number** — but this
-   time with the **Prime profile as the Worker from round 1**, not the cheap
-   model. (Mechanically: the driver tells the runner to start this iteration
-   already switched to the Prime profile — via `switch_profile(prime)` before the
-   first turn, or by passing the prime profile as the iteration's active profile
-   — so Prime drives the WHOLE iteration, not a mid-iteration takeover.)
-2. The iteration prompt gets a **prepended rescue briefing**: *"You are a stronger
-   model called in to break a loop-level spiral. The cheap worker has repeated the
-   same approach on this task across multiple iterations and it is almost certainly
-   WRONG. Diagnose the REAL blocker (it may be the whole approach/command, not a
-   file edit — e.g. the project needs a different build tool entirely), fix it so
-   the task GENUINELY passes, and append a durable lesson to `guardrails.md` so the
-   cheap worker does not re-spiral on the same thing."*
-3. Prime drives that whole iteration with full tool access (shell, file edits,
-   MCP) inside the same per-user sandbox. When it finishes the task normally,
-   control returns to the cheap Worker for the NEXT task.
-4. **At most ONCE per stuck task.** The driver records the stuck task text in
-   `prime_rescue_attempted_for`. If Prime ALSO fails that task, the loop falls
-   through to its normal auto-skip / oracle-escalation path. This single-shot
-   guarantee is what makes it non-fragile: **no Prime-on-Prime spiral**, and the
-   cost is bounded to **exactly one strong-model iteration per genuine deadlock.**
+### 0.4 Why the AI commit message is generated locally (P1) — "for free"
 
-**Relationship to in-iter Prime (§4.1–4.3):** loop-level Prime runs Prime as the
-WHOLE-iteration worker (because there is no in-progress conversation turn to
-"take over" — the previous iters already ended). In-iter Prime takes over *mid*
-conversation. They are complementary detectors at different altitudes, sharing
-the same Prime profile + the same `prime_max_rounds` round cap *within* the
-rescue iteration.
+The user wants AI-written commit messages "for free" (no extra paid API call).
+The cheap, correct answer for **P1 (dev machine)** is to **reuse the coding
+agent's own credentials/model that are already configured on that machine**:
 
-### 4.6.1 CRITICAL ORDERING FIX — auto-skip must NOT pre-empt Prime
+- Cursor and Claude Code both have a configured model + creds locally. The
+  stop hook fires AFTER the agent has finished — we can ask the *same* runtime
+  (or its CLI) to summarise the staged diff into a commit message, OR shell to
+  a small local model if the user has one.
+- This is "free" because it reuses creds the user already pays for; GoCode
+  spends nothing.
+- **Deterministic fallback is MANDATORY.** If no local model/creds are
+  resolvable, OR the summary call times out (hard 8s cap), fall back to a
+  structured deterministic message built from `git diff --stat` +
+  changed-file list + branch + agent source. The push must NEVER block or
+  fail because the AI summary was unavailable. See §2.3 for the exact
+  resolution chain and fallback template.
 
-> This is a must-fix correctness requirement, not an optimization. Get the order
-> wrong and Prime silently never fires.
+For **P2 (server sandbox)** the server already has the user's **active LLM
+profile** — use it directly to summarise the sandbox diff (the user is already
+paying for that model). Same deterministic fallback applies.
 
-The driver has a pre-existing **auto-skip** path gated on
-`loop.same_task_hang_limit` (when a task hangs that many times, the driver gives
-up and skips it). If `same_task_hang_limit` is **lower** than
-`oracle_prime.loop_fail_limit` (e.g. `2 < 3`), the **auto-skip pre-empts Prime**
-— the task gets skipped on the 2nd hang and Prime (which only fires at the 3rd)
-**never gets its shot**. The same hazard exists on the FAIL path vs the hard-pause
-limit.
+### 0.5 Safety posture (the human chose the conservative defaults)
 
-**Required fix in `_loop_inner.sh`:**
+Auto-push is destructive-ish (it pushes code automatically). Therefore:
 
-1. **Suppress auto-skip until Prime has had its attempt** (when Prime is enabled).
-   Compute a guard and AND it into the existing auto-skip condition:
-   ```sh
-   # auto-skip is allowed only if Prime can't / already did intervene
-   auto_skip_allowed=$( prime_disabled || prime_already_tried_this_task )
-   if (( hang_count >= same_task_hang_limit )) && [[ "$auto_skip_allowed" == true ]]; then
-       # ... existing auto-skip ...
-   fi
-   ```
-   where `prime_disabled` = `oracle_prime.enabled` is false (or no prime profile
-   resolves), and `prime_already_tried_this_task` = the stuck task text is already
-   in `prime_rescue_attempted_for`. This guarantees the order:
-   **3 cheap-Worker attempts → 1 Prime rescue → (only if Prime ALSO fails) auto-skip.**
+- **OFF by default.** Auto-push is opt-in, per the human's choice. A freshly
+  paired machine does NOT auto-push until the user enables it.
+- **Explicit first-time confirmation.** The first time auto-push is enabled
+  (from app or CLI), the user sees a clear confirmation explaining what it
+  does, that it pushes after every turn, and the target branch.
+- **Branch guard (default ON).** Even when auto-push is enabled, NEVER
+  auto-push to `main`/`master` unless the user has *separately* toggled
+  "allow auto-push to protected branches". The default target is the current
+  feature/dev branch; pushing to a protected branch requires an explicit
+  second opt-in. This protects users from auto-shipping to production.
+- **No force-push, ever.** Auto-push is a plain `git push` (fast-forward).
+  If the push is rejected (non-FF, e.g. remote moved), DO NOT force — log it,
+  send an `error`-kind notification ("auto-push failed: needs manual pull"),
+  and stop. Never `git push --force` under any circumstance.
+- **Never block the agent.** All git work in P1 is wrapped so a failure or
+  timeout exits 0 (same contract as `send`). A failed push must never wedge
+  Cursor/Claude.
 
-2. **Order the gates on BOTH paths.** The loop-level Prime gate
-   (`same_task_hang_count >= loop_fail_limit` OR `consecutive_failures >=
-   loop_fail_limit`) MUST be evaluated **before** any auto-skip,
-   oracle-auto-escalate, or hard-pause check — on the hang path AND the fail path.
-   Concretely: Prime-gate check first; only if Prime is disabled/already-tried do
-   the auto-skip / escalate / hard-pause branches run.
+### 0.6 Decisions locked by the human (do not relitigate)
 
-3. **Keep the hard-pause limit above `loop_fail_limit`.** The hard-pause threshold
-   `MAX_CONSECUTIVE_FAILURES` (default **5**) MUST be **> `loop_fail_limit`**
-   (3) so the loop doesn't pause-on-failures before Prime gets its rescue.
-   A startup assertion/clamp: if `MAX_CONSECUTIVE_FAILURES <= loop_fail_limit`
-   when Prime is enabled, log a warning and treat `MAX_CONSECUTIVE_FAILURES` as
-   `loop_fail_limit + 1` for that run (never let the hard-pause swallow Prime's
-   turn).
+| # | Decision | Choice |
+|---|---|---|
+| D1 | Auto-push surface | **Both** P1 (dev-machine stop hook) AND P2 (server sandbox) |
+| D2 | AI commit message generation | **Reuse the local agent/LLM creds already on the machine** (P1); server uses the **active LLM profile** (P2); deterministic fallback mandatory both ways |
+| D3 | Branch indicator location | **Chat-screen app bar** — a branch chip/icon, always visible, tap → branch picker bottom sheet |
+| D4 | Auto-push default | **OFF, explicit opt-in, first-time confirmation** + branch guard (D-extra) |
+| D5 | Extra settings to build | **Quiet hours**, **per-kind toggles**, **min-duration threshold**, **prominent test-push + health**, **rename/manage machines inline**, **per-project/per-repo overrides** |
 
-**Invariant to test:** with `same_task_hang_limit=2`, `loop_fail_limit=3`,
-`MAX_CONSECUTIVE_FAILURES=5`, Prime enabled → a task that always hangs produces
-exactly: hang, hang, hang → **Prime rescue dispatched** → (if Prime fails) hang →
-auto-skip. Auto-skip must NOT happen at hang #2. The fallback case
-(`loop_fail_limit` unset → falls back to `same_task_hang_limit`) must STILL apply
-this guard so the fallback can't make auto-skip and Prime collide.
+---
 
-### 4.7 Fragility safeguards (make it safe to leave always-on)
+## 1. End-to-end architecture (after this PRD lands)
 
-These are REQUIRED — they are what let `oracle_prime.enabled=true` ship as the
-default without risk:
-
-1. **`PRIME_ITER_REASON` is a one-iteration override.** It is **cleared at the
-   top of the outcome dispatch every single iteration**, so a normal iteration can
-   NEVER accidentally inherit it and run as Prime. (Set right before the rescue
-   re-run, consumed once, cleared.)
-2. **In-iter spiral flags are NOT passed during a loop-level Prime iteration.**
-   Prime is already the worker for that whole iter — there is nothing to "take
-   over" to, so §4.1 detection is suppressed for the rescue iteration (prevents a
-   nonsensical takeover-during-takeover).
-3. **`loop_fail_limit` falls back to `same_task_hang_limit` when unset** — config
-   that predates this feature gets loop-level Prime with zero migration. **BUT**
-   the §4.6.1 ordering guard still applies in the fallback case: auto-skip is
-   suppressed until Prime has attempted the task, so a low `same_task_hang_limit`
-   can never pre-empt Prime when Prime is enabled.
-4. **Master kill switch:** if `oracle_prime.enabled=false`, the ENTIRE loop-level
-   gate is skipped and the driver behaves exactly as it did before (hang/fail →
-   advisory → auto-skip/oracle). Byte-for-byte pre-Prime behaviour.
-5. **Single-shot per task** (`prime_rescue_attempted_for`) — see §4.6.4. Prime is
-   never dispatched twice for the same stuck task.
-
-### 4.8 Reliability — retry + automatic model failover (dead-pool survival)
-
-Two complementary mechanisms; BOTH are required. They are **distinct problems**:
-retry handles a *temporarily unavailable* server; failover handles a *dead worker
-pool for this model* that retry alone cannot fix (retrying the same dead model N
-times just exhausts the budget and pauses the loop).
-
-#### 4.8.1 Exponential-backoff retry for transient errors
-
-**Problem:** transient `429` / `5xx` errors from the oracle/Prime endpoint were
-counting as HARD failures, incrementing `consecutive_failures` and pausing the
-whole loop overnight on a momentary rate-limit.
-
-Add **exponential-backoff retry (honoring `Retry-After`)** directly in the
-runner's HTTP layer (the same curl/HTTP seam the oracle and Prime calls go
-through):
-
-- Retry on `429` and `5xx` (NOT on `4xx` other than 429 — those are real errors
-  that would fail identically on retry).
-- Honor a `Retry-After` header when present; otherwise exponential backoff
-  (e.g. 2s, 4s, 8s, capped) with a small bounded retry count (e.g. 4).
-- A request that succeeds after retries is a SUCCESS — it MUST NOT increment
-  `consecutive_failures`. Only after the retry budget is exhausted does it count
-  as a failure.
-- Applies to BOTH the oracle call and every Prime call (in-iter and loop-level),
-  since they share the HTTP layer.
-
-#### 4.8.2 Automatic model failover (dead-worker-pool survival)
-
-**Problem:** if the oracle/Prime model variant (e.g. a `-high`/extended-thinking
-or `-opus` variant) routes to a backend account whose **worker pool dies**, the
-server returns `HTTP 429 "no live workers for model"`. Retrying the same dead
-model N times just exhausts the retry budget and pauses the loop — even though a
-**sibling model** (same family, different account/pool) has live workers.
-
-This is SEPARATE from §4.8.1: §4.8.1 handles a temporarily slow server; §4.8.2
-handles a model-specific pool outage where the right fix is to try a DIFFERENT
-model, not the same one again.
-
-**Fix — three-part, all in `ralph_runner_openhands.sh` + config:**
-
-**Part A — Runner: try-list with per-model retry budgets.** In the
-`chat_completion` (oracle/Prime HTTP call) function, add a `fallback_models` list
-param. Build an **ordered try-list**: `[primary_model] + fallback_models`. Give
-each model its OWN transient-retry budget (§4.8.1). When the primary exhausts its
-retry budget on a transient/pool-down signal (429 specifically — NOT on `4xx`
-auth/bad-request, which would fail identically on sibling models), **advance to
-the next model in the list** and rebuild the request with it. Return the first
-successful response. Bubble up permanent errors (auth, bad-request) immediately
-without advancing. Skip model failover on **network faults** (connection refused,
-DNS failure) — they hit all models equally and failover won't help.
-
-**Part B — Config: `fallback_models` list per tier.** Add `fallback_models: []`
-to the `runner`, `oracle`, and `oracle_prime` blocks (see §6 config update).
-Populate the **hosted tiers** with sibling model strings (same family, different
-cost/pool — e.g. `["cp/claude-sonnet-4-6", "cp/haiku"]`); leave **local-only
-workers** empty (no sibling makes sense). The runner reads this array per-tier and
-passes it when calling oracle or Prime.
-
-**Part C — Driver: plumb the list.** The loop driver (`_loop_inner.sh`) reads
-the per-tier `fallback_models` JSON array from config → converts to CSV → passes
-as `--fallback-models <csv>` to the runner on the worker, oracle, AND prime
-invocations (the runner already parses its own config for the primary model; this
-adds the fallback list for the retry layer).
-
-**Model-variant preference note:** prefer the **plain model name** over
-`-high`/`-extended-thinking` variants for the oracle/Prime **primary** unless the
-specific variant's account pool is confirmed to have live workers. The `-high`
-variants often route to a separate, less-provisioned account pool — exactly the
-failure mode this failover is designed to recover from. If you want extended
-thinking, put the plain name FIRST (primary) and the `-high` variant LAST (fallback,
-so it's tried only when the plain pool is also down):
-```jsonc
-// oracle primary:  "cp/claude-opus-4-8"        (well-provisioned plain pool)
-// oracle fallback: ["cp/claude-opus-4-8-high",  (try extended-thinking second)
-//                   "cp/claude-sonnet-4-6"]     (lighter sibling, last resort)
+```
+┌──────────────── USER'S DEV MACHINE (P1) ────────────────┐
+│ Cursor / Claude Code / OpenCode                          │
+│   stop hook → gocode-notify send …                       │
+│                 │                                        │
+│                 ├─(NEW) if auto-push ON for this repo:    │
+│                 │     gocode-notify push-on-stop          │
+│                 │       → git add -A                      │
+│                 │       → AI commit msg (local model)     │
+│                 │         or deterministic fallback       │
+│                 │       → git commit                      │
+│                 │       → git push <branch> (FF only)     │
+│                 │       → send(kind=finished, body=msg)   │
+│                 │                                        │
+│   reads ~/.gocode/{credentials,config.json}              │
+│   (NEW) gocode-notify config get|set  ⇄  server          │
+└──────────────────────────────┬───────────────────────────┘
+                                │ HTTPS (gck_ key)
+   ┌────────────────────────────┘
+   ▼
+GoCode server (oh.jeltechsolutions.com)
+  (EXISTING) POST /api/v1/notify/{pair/start,pair/claim,send}
+  (EXISTING) GET/DELETE /api/v1/notify/keys
+  (NEW)  GET  /api/v1/notify/settings           ← read merged settings (CLI: gck key; app: JWT)
+  (NEW)  PUT  /api/v1/notify/settings           ← write settings (CLI or app)
+  (NEW)  GET  /api/v1/notify/settings/projects  ← per-project overrides
+  (NEW)  PUT  /api/v1/notify/settings/projects/{repo_key}
+  (NEW)  notify_settings table  (per-user, source of truth)
+  (NEW)  PATCH /api/v1/notify/keys/{id}         ← rename a machine label
+  └─ P2: end-of-sandbox-turn hook reads notify_settings,
+         does the same git flow inside the user's sandbox.
+                                │ FCM
+                                ▼
+                          📱 GoCode app
+   (NEW) Notify settings screen — reads/writes the SAME /notify/settings
+   (NEW) chat app-bar branch chip — reads/writes target branch
 ```
 
-**Failure signal discrimination (critical — do NOT failover on these):**
-| Signal | Failover? | Why |
+The **server `notify_settings` table is the single source of truth.** The app
+edits it over JWT; the CLI edits it over the `gck_` key; both read the merged
+result. Other linked machines pick up changes on their next `send` (which
+piggy-backs a settings refresh) or via an explicit `gocode-notify config pull`.
+
+---
+
+## 2. P1 — Dev-machine auto-push (TypeScript CLI)
+
+### 2.1 New CLI command: `gocode-notify push-on-stop`
+
+Add a new subcommand to `tools/gocode-notify/src/cli.ts` `COMMANDS` and a new
+module `tools/gocode-notify/src/push.ts`. Signature:
+
+```
+gocode-notify push-on-stop [--source cursor|claude_code|opencode]
+                           [--cwd <dir>]        # repo root; defaults to $PWD
+                           [--dry-run]          # print what it WOULD do, no git writes
+                           [--server URL]
+                           [--agent-driven]
+```
+
+Behaviour (ALL steps best-effort, ALWAYS exit 0 — never block the turn):
+
+1. **Resolve settings.** Read merged Notify settings for this repo (§3):
+   `GET /api/v1/notify/settings` keyed by the `gck_` key, plus any
+   per-project override for this repo's `repo_key` (see §2.5). Cache the
+   result in `~/.gocode/config.json` under `notify_settings` with a short TTL
+   (default 60s) so the hot path doesn't always round-trip the network; if the
+   network is down, use the cached copy; if no cache, treat auto-push as OFF
+   (fail-safe).
+2. **Gate.** If `auto_push.enabled !== true` for this repo → exit 0 (no-op).
+3. **Verify git repo.** `git rev-parse --is-inside-work-tree`. If not a repo,
+   or git missing → log + exit 0.
+4. **Determine branch** (§2.4). Apply the branch guard (§0.5): if the resolved
+   branch is protected and `allow_protected !== true` → log "skipped: protected
+   branch", send NO push, exit 0.
+5. **Stage.** `git add -A`. If nothing staged (clean tree) → exit 0 (nothing
+   to commit; do not send a spurious notification).
+6. **Compose commit message** (§2.3).
+7. **Commit.** `git commit -m "<msg>"` (no `--amend`, no hooks bypass unless
+   the user set `skip_git_hooks`, which defaults false).
+8. **Push.** `git push <remote> <branch>` (FF only — never `--force`). On
+   non-FF rejection → send `kind=error` body "auto-push rejected (remote moved);
+   pull + retry", exit 0.
+9. **Notify.** On success, `send({kind: "finished", title, body, source,
+   project, dedupe_key})` where `body` includes the commit summary + branch +
+   short SHA. Reuse the existing `send()` path so dedupe/outbox/logging all
+   apply unchanged.
+
+### 2.2 Wiring the hook (do NOT double-fire notifications)
+
+The hook today is `gocode-notify send --kind finished …`. We must NOT end up
+sending two pushes (one from `send`, one from `push-on-stop`). The rule:
+
+- When auto-push is **enabled for the repo**, `push-on-stop` OWNS the
+  end-of-turn notification (it sends after the commit, with the commit summary
+  in the body). The plain `send` hook must be suppressed for that turn.
+- When auto-push is **disabled**, the plain `send` hook fires as it does today.
+
+Implementation: change the installed hook command (`cursor.ts`
+`CURSOR_STOP_COMMAND`, `claude.ts` `CLAUDE_HOOK_COMMANDS` Stop entry) to call a
+single dispatcher that decides:
+
+```sh
+gocode-notify on-stop --source cursor --dedupe-key cursor-stop || true
+```
+
+New `on-stop` command logic: resolve settings → if `auto_push.enabled` for this
+repo, run the `push-on-stop` flow (which sends its own notification); else run
+the existing `send --kind finished` flow. This keeps it to ONE hook entry, one
+notification per turn, and stays backward-compatible (existing installs upgrade
+their hook on next `setup`/`--force`). Keep `send`, `test`, `push-on-stop` as
+independently-callable commands for power users + tests. The `uninstall`
+markers must be updated to match the new `on-stop` command string while STILL
+matching the old `send --source cursor` string (so old installs uninstall
+cleanly) — match by the stable `["gocode-notify", "--source cursor"]` /
+`["gocode-notify", "--source claude_code"]` token pairs, which both old and new
+commands contain.
+
+### 2.3 AI commit-message generation (local, "free") + deterministic fallback
+
+New module `tools/gocode-notify/src/commit_message.ts`. Function
+`composeCommitMessage({ stagedDiff, statSummary, branch, source, settings })`.
+
+**Resolution chain (first that works wins, 8s hard cap total):**
+
+1. **`commit_message.mode === "deterministic"`** → skip AI entirely, use the
+   template below. (User opted out of AI.)
+2. **Local agent CLI summariser** (when `mode` is `ai` or `auto`): if a local
+   summariser command is configured/detected, pipe it the diff and read back a
+   one-line subject + optional body. Detection order:
+   - `settings.commit_message.command` (explicit user-provided command, e.g.
+     `"claude -p"`, `"cursor-agent --print"`, `"ollama run llama3.2"`) — run it
+     with the diff on stdin and a fixed prompt prefix.
+   - Auto-detect from `--source`: if `claude_code`, try `claude` on PATH; if
+     `cursor`, try `cursor-agent` on PATH; else try `ollama` if present.
+   - The prompt: *"Write a concise git commit message (imperative subject ≤ 72
+     chars, optional 1–3 line body) describing these staged changes. Output ONLY
+     the message."* Pass `git diff --staged` (truncated to a configurable byte
+     cap, default 60 KB, to keep it cheap) + `git diff --staged --stat`.
+3. **Deterministic fallback** (always available, used if 1/2 fail or time out):
+
+```
+<type>: <N> file(s) changed on <branch>
+
+<stat block: up to 10 "path | +A -D" lines, then "...and M more">
+
+Auto-committed by GoCode Notify (source: <source>).
+```
+
+where `<type>` is inferred cheaply from the changed paths (`docs:` if all under
+docs/`*.md`; `test:` if all under test dirs; `chore:` for config/lockfiles;
+else `feat:`). This must be deterministic and dependency-free.
+
+**Important:** sanitise AI output — strip code fences, leading "Here is…"
+preambles, and clamp the subject line length. If the AI returns empty/garbage,
+use the fallback. The commit message is passed to `git commit -m` via a temp
+file (`-F`) to safely handle multi-line bodies and quotes.
+
+### 2.4 Branch resolution
+
+The effective push branch is resolved in this order:
+
+1. **Per-project override** for this repo's `repo_key` (§2.5), if the user set
+   one in the app/CLI (`auto_push.branch`).
+2. Else the **global default branch** setting (`auto_push.default_branch`), if
+   set and that branch exists locally.
+3. Else the **current checked-out branch** (`git rev-parse --abbrev-ref HEAD`).
+
+Never auto-create branches. If a configured branch doesn't exist locally, fall
+back to the current branch and note it in the notification body. Apply the
+protected-branch guard AFTER resolution (§0.5).
+
+### 2.5 `repo_key` — stable per-repo identity
+
+Per-project overrides + the app's branch picker need a stable key for "this
+repo" that BOTH the dev machine and the app agree on. Define:
+
+```
+repo_key = sha256( normalize(git remote get-url origin) )[:16]
+```
+
+normalised by lowercasing, stripping `.git`, and canonicalising
+`git@github.com:owner/repo` ↔ `https://github.com/owner/repo` to the same
+`github.com/owner/repo` form. If there is no `origin` remote, fall back to
+`local:<basename of repo root>` (clearly marked as machine-local, not
+syncable across machines). The CLI sends `repo_key` + a human `repo_label`
+(the `owner/repo` or basename) with settings reads/writes so the app can show
+a friendly per-repo list.
+
+### 2.6 `gocode-notify config` command (CLI-side settings editor)
+
+New subcommand so users can change settings from the terminal (the human
+explicitly wants this editable from the dev machine, not only the app):
+
+```
+gocode-notify config get [--repo]                 # print merged settings (JSON or pretty)
+gocode-notify config set <key> <value> [--repo]   # write one setting → server
+gocode-notify config pull                          # force-refresh local cache from server
+```
+
+- `config set auto_push.enabled true` → `PUT /api/v1/notify/settings`.
+- `config set auto_push.branch dev --repo` → per-project override for the
+  current repo's `repo_key`.
+- `config set quiet_hours "23:00-07:00"`, `config set min_duration_seconds 30`,
+  `config set kinds.error false`, etc.
+- Writes go to the server (source of truth) AND update the local cache so the
+  next stop-hook is immediate. Validate keys against a known schema; reject
+  unknown keys with a helpful error listing valid keys.
+- This is the "MCP gui / terminal for settings" the human asked about: the CLI
+  IS the dev-machine settings editor. (We are NOT building a separate Electron
+  GUI — the CLI `config` command + the phone app together cover it.)
+
+---
+
+## 3. Server — Notify settings store + sync API (overlay patch, Python)
+
+### 3.1 Why a dedicated store (not `agent_settings`)
+
+Notify settings are edited by the **headless CLI** which authenticates with a
+`gck_` push-only key, NOT a JWT. The existing `/api/v1/settings` endpoint is
+JWT-only and is the agent/LLM settings surface. Mixing push-key-writable fields
+into `agent_settings` would either (a) force the CLI to hold a JWT (it can't)
+or (b) widen the `gck_` key's scope dangerously. So Notify settings get their
+**own table + endpoints** in the push subsystem, writable by EITHER auth path,
+but scoped to exactly the bound user.
+
+### 3.2 New table: `notify_settings` (in `push/models.py`)
+
+Add alongside the existing `device_tokens` / `pairing_codes` / `agent_api_keys`
+tables (same `Base`, same `~/.openhands/push.db`, created via the existing
+`init_db()` `create_all`). Columns:
+
+```
+notify_settings
+  user_id            String(255)  PK   # github:<id> — one row per user (global settings)
+  settings_json      Text              # the global Notify settings blob (see §3.4)
+  updated_at         DateTime(tz)
+  updated_by         String(32)        # 'app' | 'cli:<label>' — for "last changed from" UI
+
+notify_project_settings
+  user_id            String(255)       # owner
+  repo_key           String(64)        # §2.5 stable key
+  repo_label         String(255)       # friendly owner/repo or basename
+  overrides_json     Text              # ONLY the keys that override the global blob
+  updated_at         DateTime(tz)
+  updated_by         String(32)
+  PRIMARY KEY (user_id, repo_key)
+  INDEX (user_id)
+```
+
+Per-user isolation: every query filters by the auth-resolved `user_id`. The
+`gck_` path resolves `user_id` from `key_hash` (existing
+`_require_api_key_user`); the JWT path resolves from the token (existing
+`get_user_auth`). A client can never address another user's row.
+
+### 3.3 New endpoints (in `notify_routes.py`)
+
+All accept EITHER a `gck_` Bearer key OR a JWT (add a small dual-auth dependency
+`_require_notify_user` that tries the `gck_` key first, then falls back to
+`get_user_auth`; both resolve to a `user_id`). All request bodies are
+`extra="forbid"` (no smuggled `user_id`).
+
+| Method + path | Auth | Purpose |
 |---|---|---|
-| `429` "no live workers for model" | ✅ Yes, after per-model retry budget | Pool down, sibling may be up |
-| `429` rate-limit (has `Retry-After`) | ❌ No — retry §4.8.1 first | Momentary, same account will recover |
-| `5xx` (server error, transient) | ❌ No — retry §4.8.1 first | Transient, not model-specific |
-| `401` / `403` auth failure | ❌ Never | Sibling models use same key; failover pointless |
-| `400` bad request | ❌ Never | Request is malformed; sibling won't fix it |
-| Network fault (DNS/refused) | ❌ Never | All models unreachable; failover pointless |
+| `GET /api/v1/notify/settings?repo_key=…&repo_label=…` | gck OR JWT | Return the user's **merged** settings (global ← project override for `repo_key` if supplied). Upserts the project label if `repo_key` is new (so the app can list repos the CLI has touched). |
+| `PUT /api/v1/notify/settings` | gck OR JWT | Replace/patch the **global** settings blob (partial deep-merge, same semantics as `agent_settings_diff`). Stamps `updated_by`. |
+| `GET /api/v1/notify/settings/projects` | gck OR JWT | List the user's per-repo overrides (for the app's per-project UI). |
+| `PUT /api/v1/notify/settings/projects/{repo_key}` | gck OR JWT | Upsert a per-repo override blob. |
+| `DELETE /api/v1/notify/settings/projects/{repo_key}` | gck OR JWT | Remove a per-repo override (revert to global). |
+| `PATCH /api/v1/notify/keys/{id}` | JWT | Rename a connected machine's `label` (the "manage machines inline" setting). 404 if not owned by the caller. |
 
-Discriminate by checking the response body for "no live workers" before deciding
-to advance vs retry (a plain 429 with `Retry-After` is a rate-limit, not a dead
-pool, and should go through §4.8.1 backoff first).
+Validate the settings blob server-side against a JSON schema (reject unknown
+top-level keys, bad enum values, malformed time windows). Return the validated
+merged blob so the editor always gets canonical state back.
 
-## 5. Flutter UI (GoCode app) — the three-picker "Ralph loop models" group
+### 3.4 The canonical Notify settings schema (ONE source of truth)
 
-On `llm_profiles_screen.dart`, the existing "Ralph loop models" group currently
-renders TWO tiles (Worker + Oracle). Add a THIRD tile so the group reads, top to
-bottom (strongest/last-resort first is fine, but keep Worker visually primary):
-
-1. **Worker model** — `default_ralph_runner_profile`
-   Subtitle (short): *"Does the everyday coding in each loop step. Pick a
-   fast/cheap model — this runs the most."*
-2. **Oracle model (overseer)** — `default_ralph_oracle_profile`
-   Subtitle: *"Answers the loop's tough questions and decides when a task is too
-   big. Runs occasionally between steps. 'Same as Worker' to reuse it."*
-3. **Oracle Prime model (rescuer)** — `default_ralph_oracle_prime_profile` (NEW)
-   Subtitle: *"Steps in only when the Worker gets stuck repeating itself — takes
-   over, fixes the blocker, then hands back. Rare but powerful; pick your
-   strongest model. 'Same as Oracle' to reuse it."*
-
-**UX rules (keep it clean, not clunky):**
-- All three pickers list the SAME per-user `LlmProfile` set (reuse the existing
-  profiles provider).
-- Worker picker top option: "Use my default model" (writes null).
-- Oracle picker top option: "Same as Worker" (writes null).
-- Oracle Prime picker top option: "Same as Oracle" (writes null).
-- One short helper line under the group (NOT three): *"Tip: a cheap Worker does
-  the bulk; Oracle and Oracle Prime only kick in when needed, so they cost
-  little but keep the loop unstuck."*
-- Each tile shows the resolved model as a small caption when set to a real
-  profile, and a muted "(inherits …)" caption when null — so the user can see
-  the effective model without opening the picker. Keep captions one line.
-
-### 5.1 Settings service (`settings_service.dart`)
-
-- Add `default_ralph_oracle_prime_profile` to `UserSettings` (parse + the SAME
-  forgiving normalize as the other two: non-empty trimmed string wins, else
-  null).
-- Add an `updateField`-style writer that PUTs
-  `{ agent_settings_diff: { default_ralph_oracle_prime_profile: <name|null> } }`.
-- Expose the field on the `UserSettings` model alongside worker + oracle.
-
-## 6. Config (server-side runner) — the `oracle_prime` block
-
-In `.ralph/config.json` `runner.openhands` (and the template
-`.cursor/skills/ralph/templates/config.json.tmpl`), add:
+Define this once, server-side, and mirror it in the TS CLI (`settings.ts`) and
+the Flutter app (`notify_settings.dart`). Keep it small and obvious:
 
 ```jsonc
-// --- WORKER tier ---
-"runner": {
-  // ... existing fields ...
-  "fallback_models": []         // ordered fallback model strings tried when the primary
-                                // exhausts its retry budget on a dead-pool 429 (§4.8.2).
-                                // Local-only workers: leave empty. Hosted: list siblings,
-                                // e.g. ["cp/claude-sonnet-4-6", "cp/haiku"]. Each sibling
-                                // gets its own transient-retry budget before advancing.
-},
-
-// --- ORACLE tier ---
-"oracle": {
-  // ... existing fields ...
-  "fallback_models": ["cp/claude-sonnet-4-6", "cp/haiku"]
-                                // prefer the PLAIN primary name (e.g. "cp/claude-opus-4-8")
-                                // over -high/-extended-thinking variants for the primary.
-                                // Put -high variants LAST in fallback if you want them at all.
-},
-
-// --- ORACLE PRIME tier ---
-"oracle_prime": {
-  "enabled": true,
-  "spiral_threshold": 3,        // IN-ITER: identical agent-action rounds before takeover (min 2)
-  "loop_fail_limit": 3,         // LOOP-LEVEL: consecutive same-task hangs/fails before rescue
-                                //   semantics: counter increments AFTER each iter's outcome is
-                                //   recorded, THEN the gate checks count >= loop_fail_limit, so 3
-                                //   = Prime intercepts only after the 3rd consecutive failed/hung
-                                //   attempt on the SAME task finishes, right before a 4th starts.
-                                //   (falls back to same_task_hang_limit when unset/null)
-  "prime_max_rounds": 12,       // hard cap on Prime rounds per takeover/rescue (force-handback)
-  "profile_name": null,         // resolved per §4.5: prime → oracle → worker → active
-  "fallback_models": ["cp/claude-sonnet-4-6", "cp/haiku"]
-                                // same failover logic as oracle; sibling list for dead-pool 429
+{
+  "version": 1,
+  "kinds": {                      // per-kind toggles (D5)
+    "finished": true,
+    "error": true,
+    "awaiting_input": true,
+    "loop_completed": true,
+    "loop_halted": true
+  },
+  "min_duration_seconds": 0,      // 0 = notify always; else only if turn ran ≥ N s (D5)
+  "quiet_hours": {                // DND window (D5); null = off
+    "enabled": false,
+    "start": "23:00",            // local wall-clock, 24h
+    "end": "07:00",
+    "tz": "America/Chicago"      // IANA tz; client sends its tz, server stores it
+  },
+  "auto_push": {                  // §0.5 safety posture
+    "enabled": false,            // OFF by default (D4)
+    "default_branch": null,      // null = use current checked-out branch
+    "allow_protected": false,    // block main/master unless true (branch guard)
+    "remote": "origin",
+    "skip_git_hooks": false
+  },
+  "commit_message": {
+    "mode": "auto",              // "auto" | "ai" | "deterministic"
+    "command": null,             // optional explicit local summariser command
+    "max_diff_bytes": 61440
+  }
 }
 ```
 
-- `spiral_threshold` drives the **in-iteration** detector (§4.1); `loop_fail_limit`
-  drives the **loop-level** detector (§4.6). Both share `profile_name` +
-  `prime_max_rounds`.
-- `fallback_models` is per-tier (§4.8.2); each tier's list is independent. The
-  driver reads each tier's array → CSV → passes as `--fallback-models` when
-  invoking the runner for that tier.
-- The driver tracks `PRIME_ITER_REASON` (one-shot, cleared every iter top) and
-  `prime_rescue_attempted_for` (single-shot-per-task guard) in its loop state —
-  see §4.6/§4.7. These are ephemeral loop state, not persisted across users.
+Per-repo override blobs contain only the subset of keys that differ (most
+commonly `auto_push.enabled` + `auto_push.branch`). Merge = deep-merge of the
+override over the global blob.
 
-- `profile_name` is persisted by `ralph_init.sh` from the resolved value (§4.5)
-  the same way `oracle_profile_name` already is.
-- `oracle_prime_conversation_id` is NOT a separate id — Prime drives the SAME
-  worker conversation (that is the whole point), so there is no new conversation
-  id to persist. The runner tracks `prime_active` / `prime_start_round` in memory
-  for the duration of an iter only.
+### 3.5 How "min_duration" is measured
 
-## 7. Hard isolation + safety requirements (non-negotiable)
+The CLI can't easily know turn duration from a stop hook alone. Measure it
+client-side: on the FIRST tool/turn signal (or simply when the hook process
+starts vs. a recorded "turn start"), the CLI records a timestamp in
+`~/.gocode/config.json` per `(source, session)`; the stop hook computes
+`now - start`. If no start timestamp is available (cold), treat duration as
+unknown and **send anyway** (fail-open — never silently drop the user's first
+notification). For P2 the server already tracks conversation turn timing — use
+it directly. Document this approximation in code comments.
 
-1. `default_ralph_oracle_prime_profile` is stored in the SAME per-user
-   `settings.json` under `agent_settings`, reusing the EXISTING generic
-   `_read_user_profile_field` / `_write_user_profile_field` plumbing in
-   `ralph_runner_profile.py` (add a `PRIME_FIELD` constant + thin
-   `read_user_oracle_prime_profile` / `write_user_oracle_prime_profile`
-   wrappers — do NOT duplicate path/normalize/atomic-write logic). Same
-   path-traversal guard (`\A[a-z]+:[0-9]+\Z`), same atomic write.
-2. Worker / Oracle / Prime fields are mutually independent — writing one never
-   clobbers the others (the existing `set_profile_in_settings` already guarantees
-   this; a test must assert all THREE coexist).
-3. The takeover JWT is the user's own JWT — never another user's, never a
-   service token. NEVER logged.
-4. A user can only select their OWN profiles (per-user-namespaced; picker shows
-   only the caller's profiles).
-5. Prime profile, like the others, is validated at use; an unknown/deleted Prime
-   profile falls back per §4.5 and NEVER crashes the loop (degrade to advisory if
-   nothing resolves).
-6. `prime_max_rounds` is a HARD cap — Prime can never run unbounded. A failed or
-   erroring `switch_profile` degrades to the advisory, never aborts the iter.
-7. Spiral detection state (BOTH altitudes) is per-conversation/per-loop (hence
-   per-user) and lives only in the runner/driver process for the active loop —
-   never shared, never persisted across users. `PRIME_ITER_REASON` and
-   `prime_rescue_attempted_for` are per-loop ephemeral state.
-8. **Loop-level Prime is single-shot per stuck task** (`prime_rescue_attempted_for`)
-   and **`PRIME_ITER_REASON` is cleared at the top of every iteration's outcome
-   dispatch** — together these guarantee no Prime-on-Prime spiral and that a
-   normal iteration can never accidentally run as Prime (§4.7).
-9. **Transient 429/5xx must NOT pause the loop** — the retry layer (§4.8.1)
-   absorbs them; only an exhausted retry budget (after §4.8.2 failover) counts as
-   a failure. A rate-limit blip or dead pool is never a "hard failure" while
-   sibling models exist.
-10. **Failover is model-only — never a credential swap.** The `fallback_models`
-    list contains only MODEL STRINGS (e.g. `"cp/claude-sonnet-4-6"`), not keys or
-    endpoints. The runner uses the SAME API key / base-url for all fallbacks in a
-    tier (they are siblings on the same bridge — different model names, same
-    auth). Do NOT add per-fallback key fields; this is not a multi-account
-    credential system. NEVER log the API key during failover. Per-user isolation is
-    unchanged: the fallback models run under the same user's JWT + sandbox as the
-    primary (§3.3).
+### 3.6 Two-way sync semantics (the heart of the feature)
 
-## 8. Tasks (each independently verifiable)
+- **Source of truth:** `notify_settings` (server). Every editor writes here.
+- **App → server:** immediate `PUT` on toggle (optimistic UI + revert on error,
+  same pattern as `memory_screen.dart`).
+- **CLI → server:** immediate `PUT` on `config set`.
+- **server → other devices/machines:**
+  - The **app** re-reads on screen focus + pull-to-refresh (and optionally via
+    an FCM data-message "settings_changed" ping — nice-to-have, see §8).
+  - Each **dev machine** refreshes its local settings cache on every `send`
+    (piggy-backed — the `send` response includes a settings `etag`/`updated_at`;
+    if changed, the CLI re-pulls) and on explicit `config pull`. The 60s TTL
+    cache (§2.1) bounds staleness on the hot path.
+- **"Last changed from" surfacing:** `updated_by` lets the app show
+  *"Auto-push enabled — changed from your MacBook 2m ago"* for trust + clarity.
 
-> Pure-logic + unit/script-test tasks (runnable unattended) first; deploy /
-> live-verify (human-credential) last. Backend Python edits happen ONLY in
-> `.pockethands-patches/v0/...` (AGENTS.md rule 1); verify with
-> `python3 -m py_compile` + the patch's pytest. Bash changes in
-> `.cursor/skills/ralph/scripts/`. NEVER edit backend Python on the Mac outside
-> the overlay.
+---
 
-- [ ] T1 — Server setting accessor (pure logic + unit tests). In
-  `.pockethands-patches/v0/openhands/app_server/ralph_runner_profile.py` add a
-  `PRIME_FIELD = "default_ralph_oracle_prime_profile"` constant + thin
-  `read_user_oracle_prime_profile` / `write_user_oracle_prime_profile` wrappers
-  delegating to the EXISTING generic `_read_user_profile_field` /
-  `_write_user_profile_field`. Extend `project_ralph_profiles_get_response` to
-  surface the prime field too. **Done when:** new accessors exist, worker/oracle
-  unchanged, `py_compile` passes, and
-  `tests/settings/test_default_ralph_runner_profile_setting.py` is extended to
-  cover: set/get prime, blank→null, prime independent of worker AND oracle
-  (all three coexist), path-traversal rejection.
+## 4. P2 — Server-side sandbox auto-push (overlay patch, Python)
 
-- [ ] T2 — Surface prime on GET/PUT settings (pure logic + unit tests). Ensure
-  `default_ralph_oracle_prime_profile` is accepted in the `agent_settings_diff`
-  deep-merge on PUT (preserving siblings) and surfaced to the TOP LEVEL of GET
-  `/settings`. **Done when:** a unit test asserts PUT
-  `{agent_settings_diff:{default_ralph_oracle_prime_profile:"opus"}}` round-trips
-  through GET as top-level `default_ralph_oracle_prime_profile:"opus"`, blank
-  reads back null, and worker+oracle values are untouched. `py_compile`+pytest.
+When the user drives an agent from the **phone app**, the work happens in their
+per-user OpenHands sandbox, not on a dev machine. P2 mirrors P1 inside the
+sandbox.
 
-- [ ] T3 — Prime resolution + failover config scaffold (script test). In
-  `ralph_init.sh` / config scaffold, persist the full `oracle_prime` block
-  (`enabled`/`spiral_threshold`/`loop_fail_limit`/`prime_max_rounds`/`profile_name`/
-  `fallback_models`), resolving `profile_name` per §4.5. Also scaffold
-  `fallback_models: []` on the `runner` and `oracle` blocks. Set these defaults in
-  BOTH the per-project `.ralph/config.json` AND the global
-  `.cursor/skills/ralph/templates/config.json.tmpl` so new projects inherit them.
-  **Done when:** a script test asserts: `oracle_prime.profile_name` resolves
-  correctly (prime→oracle→worker→active chain); all three tiers have an explicit
-  `fallback_models` key (empty list by default); both config sources carry the
-  full block; and the `-high`/extended-thinking variant guidance (§4.8.2 note) is
-  reflected by the default primary profile being the plain name, not `-high`.
+- **Trigger:** the end of a server-side conversation turn (hook into the same
+  place the existing `loop_completed`/`finished` notification fires, or the
+  conversation-turn-complete lifecycle). Find the existing turn-completion
+  hook used by the push subsystem and extend it.
+- **Gate:** read the user's `notify_settings` (global + the sandbox repo's
+  `repo_key` override). If `auto_push.enabled` is false for that repo → no-op.
+- **Git flow:** identical sequence to §2.1 steps 3–9, executed inside the
+  sandbox working copy, using the sandbox's git identity. Honour the same
+  branch guard + FF-only + no-force rules.
+- **Commit message:** use the user's **active LLM profile** (already loaded for
+  the conversation) to summarise the sandbox diff; deterministic fallback on
+  failure/timeout (§2.3 template). The user already pays for that model → free.
+- **Isolation:** strictly inside the user's sandbox; never touches another
+  user's repo. Reuse the existing per-user sandbox isolation guarantees.
+- **Notification:** the existing push fires with the commit summary in the body
+  (do not double-send).
 
-- [ ] T4 — Spiral detection in the poll loop (bash + script test). In
-  `ralph_runner_openhands.sh` `oh_poll_loop`, add the rolling signature tracker
-  (§4.1) over events already fetched. Emit an internal "spiral declared" signal
-  at `spiral_threshold`. **Done when:** a script test feeds a synthetic event
-  sequence (3 identical `(tool,key)` action events) via the existing
-  `RALPH_OH_CURL_BIN`/fixture seam and asserts a spiral is declared at the 3rd,
-  but NOT for 2-in-a-row nor for 3 with a distinct action interleaved. `bash -n`.
+P2 is lower priority than P1 (most users will hit P1 first via Cursor/Claude),
+but it's in scope because the human chose "both". If sandbox turn-completion
+hooks don't yet exist cleanly, P2 may be split into a follow-up task — see §9
+DEFERRED handling — but the settings schema + server store (§3) MUST land so
+P2 can be wired without rework.
 
-- [ ] T5 — Takeover + handback via `switch_profile` (bash + script test). On a
-  declared spiral with `oracle_prime.enabled` and a resolved prime profile: call
-  `switch_profile(prime)`, send the takeover briefing, suspend detection; on
-  parsing `RALPH_PRIME_HANDBACK:` OR hitting `prime_max_rounds`, call
-  `switch_profile(worker)`, send the resume briefing, reset the counter. **Done
-  when:** a script test (curl double) asserts the takeover POST carries the PRIME
-  profile, the handback POST carries the WORKER profile, the briefings are sent
-  in order, and the max-rounds backstop fires a forced handback. Errors from
-  `switch_profile` degrade to the advisory (asserted). `bash -n` clean.
+---
 
-- [ ] T6 — Disabled / fallback parity (script test). With
-  `oracle_prime.enabled=false` OR no prime profile resolvable, a spiral (EITHER
-  altitude) injects the EXISTING advisory / takes the pre-Prime path and NEVER
-  calls `switch_profile` and NEVER dispatches a loop-level rescue. **Done when:** a
-  script test asserts zero `switch_profile` calls, zero rescue dispatches, and the
-  pre-Prime behaviour is byte-for-byte preserved when disabled.
+## 5. Flutter app — sleek, discoverable Notify settings surface
 
-- [ ] T6a — **Loop-level spiral detection + threshold + config** (bash + script
-  test). In `_loop_inner.sh`, hook the existing `same_task_hang_count` /
-  `consecutive_failures` signals with **increment-AFTER-outcome, then check
-  `count >= loop_fail_limit`** semantics (§4.6): when EITHER reaches
-  `oracle_prime.loop_fail_limit` (**default 3**, falling back to
-  `same_task_hang_limit` when unset) **on the same first-unchecked task text**,
-  declare a loop-level spiral. Set `loop_fail_limit: 3` in BOTH the per-project
-  `.ralph/config.json` scaffold (via `ralph_init.sh`) AND the global
-  `.cursor/skills/ralph/templates/config.json.tmpl` so new projects inherit it.
-  **Done when:** a script test asserts a loop-level spiral is declared exactly at
-  the 3rd consecutive same-task hang/fail (NOT at the 2nd), the counter resets when
-  a DIFFERENT task becomes first-unchecked or the task line is checked off, both
-  config sources carry `loop_fail_limit: 3`, and the fallback (unset → uses
-  `same_task_hang_limit`) holds. `bash -n` clean.
+GoCode Notify is a **core brand feature** now. It must be easy to find, pleasant
+to use, and cover the right settings without overwhelming. Follow the app's
+existing Material 3 patterns (see `settings_service.dart`, `memory_screen.dart`,
+`llm_profiles_screen.dart`, `connect_agent/`). **No new design system** — reuse
+`ListTile` / `SwitchListTile` / `RadioListTile` and the `showModalBottomSheet`
+picker pattern from `_showLlmProfilePicker`.
 
-- [ ] T6b — **Loop-level Prime rescue dispatch** (bash + script test). On a
-  declared loop-level spiral with `oracle_prime.enabled` + a resolved prime
-  profile: set the one-shot `PRIME_ITER_REASON`, re-run the same iteration number
-  with the **Prime profile as the worker from round 1** + the prepended rescue
-  briefing (§4.6), capped by `prime_max_rounds`; record the stuck task in
-  `prime_rescue_attempted_for` so it is **dispatched at most once per task**. On
-  success, control returns to the cheap Worker for the next task; on Prime failure,
-  fall through to the normal auto-skip/oracle path. **Done when:** a script test
-  asserts: (a) the rescue iteration runs under the PRIME profile with the rescue
-  briefing prepended; (b) it is dispatched at most ONCE for the same stuck task
-  (a second consecutive failure does NOT re-dispatch — falls through); (c)
-  `PRIME_ITER_REASON` is CLEARED at the top of the next outcome dispatch so a
-  normal iter never inherits it; (d) in-iter spiral flags are NOT passed during the
-  rescue iteration. `bash -n` clean.
+### 5.1 Discoverability (don't make users dig)
 
-- [ ] T6b2 — **CRITICAL ordering: auto-skip / hard-pause must not pre-empt Prime**
-  (bash + script test). Implement §4.6.1 in `_loop_inner.sh`: (a) compute
-  `auto_skip_allowed = (prime_disabled OR prime_already_tried_this_task)` and AND
-  it into the existing auto-skip condition so auto-skip is suppressed until Prime
-  has had its attempt; (b) evaluate the loop-level Prime gate BEFORE auto-skip,
-  oracle-auto-escalate, and hard-pause on BOTH the hang path and the fail path;
-  (c) when Prime is enabled, ensure `MAX_CONSECUTIVE_FAILURES > loop_fail_limit`
-  (warn + clamp to `loop_fail_limit + 1` otherwise). **Done when:** a script test
-  with `same_task_hang_limit=2`, `loop_fail_limit=3`, `MAX_CONSECUTIVE_FAILURES=5`,
-  Prime enabled asserts the exact order **hang, hang, hang → Prime rescue → (Prime
-  fails) → auto-skip** — and specifically that auto-skip does NOT fire at hang #2;
-  the fail path asserts the Prime gate sits before oracle-escalate/hard-pause; the
-  clamp test asserts a misconfigured `MAX_CONSECUTIVE_FAILURES <= loop_fail_limit`
-  is warned + clamped so Prime still fires; and with Prime DISABLED the original
-  auto-skip-at-`same_task_hang_limit` behaviour is byte-for-byte preserved.
-  `bash -n` clean.
+- **Promote Notify to the top of Settings.** In `settings_hub_screen.dart`,
+  rename the existing `Notifications` `_Section` to **"GoCode Notify"** and move
+  it to the TOP (above "Profile & Account") OR add a prominent pinned card. It
+  must be the first thing a user sees when they open Settings.
+- **Home-screen entry point.** Add a compact, dismissible-but-recurring
+  affordance on the home screen for users who primarily use the Notify feature:
+  - If the user has 0 connected agents → a "Set up phone notifications" card
+    (CTA → Connect screen). Reuse the existing `push_permission_banner.dart`
+    style.
+  - If they have ≥1 connected agent → a small "Notify" status chip in the home
+    app bar (next to the existing gear) that deep-links to the new Notify
+    settings screen. Subtle, not nagging.
+- **Keep it shallow.** The Notify settings screen is reachable in ONE tap from
+  the hub and from the home chip.
 
-- [ ] T6c — **Retry (§4.8.1) + automatic model failover (§4.8.2)** (bash/py +
-  unit tests — two sub-concerns, one task, test both). (a) **Retry:** add
-  exponential-backoff retry (honoring `Retry-After`; retry on 429 + 5xx only;
-  bounded count) to the runner's HTTP seam shared by oracle + Prime calls. A
-  request that succeeds after retries is a SUCCESS and MUST NOT increment
-  `consecutive_failures`; only an exhausted budget counts as a failure. (b)
-  **Failover:** add `fallback_models` list param to the `chat_completion` function;
-  build the ordered try-list `[primary] + fallbacks`; give each model its OWN
-  per-model retry budget; when the primary exhausts its budget on a dead-pool `429`
-  ("no live workers for model" in the response body — NOT on a `Retry-After` 429
-  or any `4xx` or network fault), advance to the next sibling model and rebuild the
-  request; bubble permanent errors immediately without advancing; skip failover on
-  network faults. The driver reads `fallback_models` JSON array from config → CSV
-  → passes as `--fallback-models` to the runner on ALL three tier invocations
-  (worker, oracle, Prime). **Done when:** unit/script tests assert: (i) a 429 with
-  `Retry-After` → backoff-retry, NO failover; (ii) a 429 "no live workers" (no
-  `Retry-After`) exhausts per-model budget → advances to next fallback, which
-  returns 200 → overall success, zero `consecutive_failures` increment; (iii) a
-  `401` is NOT retried AND NOT failed-over; (iv) a network fault is NOT failed-over;
-  (v) all three fallbacks exhausted → exactly one failure count. `bash -n` / pytest
-  clean. Also assert the driver correctly passes the right tier's `fallback_models`
-  array as `--fallback-models` to each runner invocation.
+### 5.2 New screen: `NotifySettingsScreen`
 
-- [ ] T7 — Flutter settings service (Dart + unit tests). Add
-  `default_ralph_oracle_prime_profile` to `UserSettings` (parse + normalize) and
-  an `updateField` writer. **Done when:** `flutter analyze` clean for the file
-  and a unit test (extend `test/features/settings/settings_service_test.dart`)
-  covers parse + write + null, mirroring worker/oracle.
+`pockethands/lib/features/settings/notify/notify_settings_screen.dart`
+(+ `notify_settings_service.dart`, `notify_settings_controller.dart`,
+`notify_settings.dart` model mirroring §3.4). Register the route in `app.dart`;
+add a `_SettingsRow` "GoCode Notify" in the promoted section.
 
-- [ ] T8 — Flutter UI: third picker (Dart + widget test). In
-  `llm_profiles_screen.dart` add the "Oracle Prime model (rescuer)" tile with a
-  "Same as Oracle" (null) top option + the §5 subtitle and the single group
-  helper line; show the resolved/inherited caption per tile. **Done when:**
-  `flutter analyze` clean; a widget test (extend
-  `test/features/settings/llm_profiles/default_ralph_runner_profile_tile_test.dart`
-  or add a sibling) asserts all THREE tiles render, the prime picker offers
-  "Same as Oracle", selecting a profile writes its name, "Same as Oracle" writes
-  null, and the three pickers are independent.
+Layout (a single scroll, grouped with `_SectionHeader`s — concise subtitles,
+not walls of text):
 
-- [ ] T9 — Supervisor plumbs the prime profile (pytest, server-side).
-  `ralph_supervisor.py::start_loop` reads all THREE settings for the JWT's user
-  and passes the prime through to `ralph_init.sh` (new
-  `--oracle-prime-model-override`), defaulting per §4.5. **Done when:**
-  `test_ralph_supervisor.py` asserts the init argv carries all three overrides
-  when all set, falls back correctly when prime/oracle are null, and never
-  crashes on an unknown prime profile (falls back). `py_compile`+pytest.
+1. **Status header** — a card showing: paired? (X machines connected),
+   server reachable?, push permission granted? With a prominent
+   **"Send test push"** `FilledButton.icon` (reuse the `/notify/send` test
+   flow / existing `_SendTestPushRow`) and a green/amber/red health dot.
+2. **Auto-push to git** (the headline new feature):
+   - `SwitchListTile` "Auto-push after every prompt" (global default). First
+     enable → a confirmation `AlertDialog` explaining behaviour + branch +
+     "this pushes code automatically after every agent turn".
+   - When ON, reveal:
+     - **Default branch** `ListTile` → branch picker bottom sheet (free-text +
+       "use current branch" option; for repos the app knows via `repo_key`,
+       offer recent branches). Subtitle shows the resolved branch.
+     - `SwitchListTile` "Allow auto-push to main/master" (branch guard, default
+       OFF) with a warning-styled subtitle.
+     - **Commit messages** `ListTile` → picker: *AI (use your local model)* /
+       *Auto (AI with fallback)* / *Plain summary*. One-line description each.
+   - **Per-project overrides** `ListTile` → `NotifyProjectOverridesScreen`
+     listing repos (`repo_label`) with their per-repo auto-push + branch; tap
+     to edit; swipe/menu to remove (revert to global).
+3. **What gets notified**:
+   - Per-kind `SwitchListTile`s: Finished / Error / Needs you (awaiting_input) /
+     Loop completed / Loop halted. Friendly labels + tiny descriptions.
+   - **Minimum duration** `ListTile` → picker (Off / 15s / 30s / 1m / 2m /
+     5m / custom). Subtitle: "Only notify if the agent ran at least this long."
+4. **Quiet hours**:
+   - `SwitchListTile` "Quiet hours". When ON: start/end `TimePicker` tiles +
+     a tz line (defaults to device tz). Subtitle explains pushes are silenced
+     in the window (still delivered to the app's history).
+5. **Connected machines**:
+   - Inline list (reuse `connected_agents_screen.dart`) with **rename**
+     (`PATCH /notify/keys/{id}`) via an edit pencil → text dialog, plus revoke.
+   - "Connect another machine" → existing Connect screen.
+6. **Footer**: "Last changed from <updated_by> <relative time>", a link to the
+   one-line install command (copyable `npx @gocode/notify@latest setup`), and a
+   subtle link to docs.
 
-- [ ] T10 — Guardrails: tell the Worker it'll be rescued (bash + template). In
-  `ralph_init.sh`'s guardrail scaffold, add a short "Oracle Prime will take over
-  if you spiral 3× — when you see a takeover/resume briefing, follow it" note so
-  the Worker cooperates with handback. **Done when:** new projects' `guardrails.md`
-  contains the note; an existing-project run picks it up on next iter.
+Every interactive widget gets a `ValueKey('notify-…')` for tests. Use
+optimistic updates + revert-on-error + SnackBars exactly like
+`memory_screen.dart` / the Ralph profile tiles.
 
-- [ ] T11 — Docs. Write `pockethands/docs/RALPH_ORACLE_PRIME.md` documenting the
-  three-tier model, `switch_profile` mechanism, **BOTH spiral altitudes**
-  (in-iteration §4.1 + loop-level §4.6), the single-shot rescue + safeguards
-  (§4.7), the 429/5xx retry fix (§4.8), handback + backstop, resolution/fallbacks,
-  isolation guarantees, and the Homer parallel. Include the multi-altitude framing
-  + the Shorebird real-incident example. Cross-link the Homer `ORACLE_PRIME.md`,
-  the Oracle/Worker split doc, and this PRD. **Done when:** the doc exists, covers
-  both altitudes, and cross-links all three.
+### 5.3 Chat app-bar branch chip (D3)
 
-- [ ] T12 — Rebuild + deploy + live verify (HUMAN-CREDENTIAL; defer if no prod
-  access). Rebuild the overlay image per
-  `pockethands/docs/POCKETHANDS_DEPLOY_RUNBOOK.md` §2.5 (new tag, never reuse),
-  deploy, restart. On a phone: set Worker=cheap, Oracle=mid, Oracle Prime=Opus.
-  Verify BOTH altitudes live:
-  - **In-iteration:** a task crafted so the cheap Worker repeats the same action
-    3× within one iter → a `switch_profile` to Prime fires mid-iteration, Prime
-    resolves it + emits `RALPH_PRIME_HANDBACK:`, `switch_profile` back to Worker —
-    all inside the SAME conversation / SAME per-user sandbox.
-  - **Loop-level (the key new case):** a task crafted so each iteration looks
-    clean but the task never advances across iterations (e.g. a Shorebird-style
-    project where the worker keeps running `flutter build` when only
-    `shorebird release android` works) → after `loop_fail_limit` (default 3)
-    consecutive same-task hangs/fails — i.e. 3 cheap-Worker attempts, with
-    auto-skip NOT firing earlier — a loop-level Prime RESCUE iteration runs under
-    the Prime profile from round 1 with the rescue briefing, Prime diagnoses the
-    real blocker
-    (wrong command, not a file edit), makes the task genuinely pass, and appends a
-    lesson to `guardrails.md`; confirm it is dispatched **at most once** for that
-    task, and that `PRIME_ITER_REASON` does not leak into the next normal iter.
-  - **Reliability:** confirm a simulated 429 from the oracle/Prime endpoint is
-    retried (not counted as a hard failure that pauses the loop).
-  Confirm a second user's loop is entirely unaffected (no shared spiral state /
-  sandbox / counters at EITHER altitude). **Done when:** image deployed + running,
-  BOTH the in-iter takeover→handback cycle AND the loop-level rescue verified live
-  in one user's isolated container, single-shot-per-task + no-leak confirmed,
-  429-retry confirmed, isolation from a second user confirmed, report saved to
-  `docs/test-reports/`. If prod access/JWT is unavailable unattended, raise
-  `user_blocking` and DEFER.
+The human wants the active push branch **always visible in the chat window**,
+tappable to change, showing all branches in a sleek dropdown.
 
-## 9. Acceptance criteria
+- In the chat screen app bar (`pockethands/lib/features/conversations/…` —
+  find the chat `AppBar`/header), add a compact **branch chip**: a small pill
+  with a `Icons.call_split` (branch) icon + the branch name, truncated. Place
+  it where it's glanceable but not crowding the title (e.g. a subtitle row or a
+  trailing chip).
+- Tap → `showModalBottomSheet` branch picker:
+  - Header "Push branch for this repo".
+  - A searchable list of branches. **Reuse the deferred
+    `/git/branches/search` endpoint** the codebase already references (see
+    `new_chat_screen.dart`'s header comment about deferring the branch
+    dropdown) — wire it now. If that endpoint isn't available for the active
+    conversation's repo, fall back to a free-text field + "use current branch".
+  - Selecting a branch writes the per-repo `auto_push.branch` override (§3.3)
+    for that conversation's `repo_key`, and updates the chip immediately.
+- The chip reflects the **resolved** branch (per-repo override → global default
+  → current). If auto-push is OFF for the repo, the chip is shown in a muted
+  style with a tooltip "Auto-push is off — tap to configure", deep-linking to
+  the Notify settings screen. This keeps the indicator meaningful without
+  implying auto-push is happening when it isn't.
+- Sleek/elegant: rounded pill, themed `colorScheme.secondaryContainer`, subtle
+  elevation, animated branch-name change. Picker rows use the check/radio
+  pattern from `_showLlmProfilePicker`.
 
-- LLM Settings shows THREE independent Ralph model pickers (Worker, Oracle,
-  Oracle Prime), each with a short clear description, each independently
-  changeable, all defaulting to the user's normal default model ("all default by
-  default"). Worker→Oracle→Prime fallback chain works (§4.5).
-- **In-iteration spiral:** when the Worker repeats the same action 3× in a row,
-  Oracle Prime takes over the SAME conversation via `switch_profile`, fixes the
-  blocker, and hands back (explicit sentinel OR `prime_max_rounds` backstop), all
-  inside the user's isolated container.
-- **Loop-level spiral (REQUIRED, new):** when the same task hangs/fails
-  `loop_fail_limit` (**default 3**) iterations in a row with zero progress, the
-  driver dispatches a single-shot Prime RESCUE iteration (Prime as worker from
-  round 1 + rescue briefing + durable `guardrails.md` lesson) BEFORE auto-skipping
-  the task — at most once per stuck task, with `PRIME_ITER_REASON` cleared every
-  iteration so it never leaks into a normal iter.
-- **Ordering invariant (REQUIRED):** with Prime enabled the exact order is
-  **3 cheap-Worker attempts → 1 Prime rescue → (only if Prime also fails)
-  auto-skip**. Auto-skip is suppressed until Prime has attempted the task, the
-  Prime gate sits before auto-skip/oracle-escalate/hard-pause on both the hang and
-  fail paths, and `MAX_CONSECUTIVE_FAILURES (default 5) > loop_fail_limit (3)` so
-  the hard-pause never swallows Prime's turn. With Prime disabled, the original
-  auto-skip behaviour is byte-for-byte preserved.
-- **Reliability — retry + failover (§4.8):** transient 429/5xx are retried with
-  backoff (honoring `Retry-After`) and do NOT pause the loop. A dead-pool 429 ("no
-  live workers for model") triggers automatic failover to the next sibling in
-  `fallback_models` (model-only, same key, same sandbox, same user JWT) — the loop
-  survives a dead model pool without pausing. Auth/network faults are never
-  failed-over. Plain primary model names are preferred over `-high` variants unless
-  the variant's pool is confirmed provisioned.
-- With Prime disabled or unresolvable, a spiral at EITHER altitude degrades to the
-  existing advisory / pre-Prime path — byte-for-byte. A failed `switch_profile` or
-  rescue never aborts the loop.
-- Per-user isolation is preserved: Worker/Oracle/Prime all run under the same
-  user JWT + sandbox; two users never share a sandbox, profile, conversation, or
-  spiral counter.
-- All unit/script/widget tests green; `flutter analyze` clean; backend
-  `py_compile` + pytest green. Backend edits confined to `.pockethands-patches/v0/`.
+---
 
-## 10. Rollback
+## 6. Tasks / milestones (build in this order)
 
-The prime field is additive + optional. To disable: ship a client build that
-hides the prime picker (worker+oracle tiles unchanged) and/or set
-`oracle_prime.enabled=false` server-side (spirals fall back to the advisory =
-pre-Prime behaviour). No data migration; standard "redeploy previous
-`:patches-vN` tag" image rollback per the runbook.
+Each task is independently testable + committable. Prefer TDD: write the test,
+then the code. Run `flutter analyze` + `flutter test` (Flutter) and the CLI
+test suite (TS) before each commit. Server overlays get pytest under
+`.pockethands-patches/v0/tests/`.
 
-## 11. Relationship to Homer (Mac)
+**Milestone S — Server settings store + API (foundation; unblocks everything):**
+- **T-S1** `notify_settings` + `notify_project_settings` models in
+  `push/models.py` (+ `init_db` create_all). Pytest: create/upsert/isolation.
+- **T-S2** `_require_notify_user` dual-auth dependency (gck OR JWT → user_id).
+  Pytest: gck path, JWT path, neither → 401, forged user_id → 422.
+- **T-S3** Settings schema validator (§3.4) + merge logic (global ← override).
+  Pytest: unknown key rejected, bad enum rejected, deep-merge correctness.
+- **T-S4** `GET/PUT /notify/settings`, `GET/PUT/DELETE /notify/settings/projects`,
+  `PATCH /notify/keys/{id}`. Pytest: full isolation matrix (user A cannot
+  read/write/rename user B's rows/keys), `extra="forbid"` → 422.
+- **T-S5** Mount the routes on the REAL `app_server/app.py` (NOT the deprecated
+  shim — base PRD §0.3 gap #1). Pytest: routes reachable on the app factory.
 
-Homer shipped Oracle Prime on 2026-06-02 (`~/.cursor/skills/homer/ORACLE_PRIME.md`):
-an in-process model swap in `homer_runner.py` with a `handback` tool and
-`prime_max_rounds` backstop. The CONCEPT is identical (cheap worker does the
-bulk; a strong model surgically fixes the stuck part on a spiral-of-3, then hands
-back; hard rounds cap). The MECHANISM differs and MUST stay different: Homer
-swaps the active endpoint inside its own Python loop (single-user Mac); GoCode/WSL
-Ralph calls the OpenHands-native `switch_profile` on a per-user, JWT-isolated
-server-side conversation, with the Mac-side runner detecting the spiral from the
-event stream and driving handback (the runner, not the sandbox agent, owns
-orchestration here). Keep them conceptually in sync; do not copy Homer's
-in-process swap or `handback`-tool shape into the server.
+**Milestone C — CLI auto-push + config (P1):**
+- **T-C1** `commit_message.ts`: deterministic fallback template + path-based
+  `<type>` inference. Unit tests (no network, no git — pure function over a
+  diff/stat fixture).
+- **T-C2** `commit_message.ts`: local-summariser resolution chain + sanitiser +
+  8s cap + fallback. Tests with an injected fake summariser command.
+- **T-C3** `push.ts` `push-on-stop`: git flow (inject a fake `git` runner) —
+  gate-off no-op, clean-tree no-op, branch guard, FF push, non-FF → error
+  notification, never-force, always-exit-0. Tests stub git + `send`.
+- **T-C4** `repo_key` derivation (§2.5) + normalisation. Unit tests for
+  ssh/https equivalence + no-origin fallback.
+- **T-C5** `config.ts` `config get|set|pull` → server; local cache + 60s TTL;
+  key validation. Tests stub fetch + fs.
+- **T-C6** `on-stop` dispatcher + rewire Cursor/Claude hooks (`cursor.ts`,
+  `claude.ts`) + update uninstall markers to match old AND new command strings.
+  Tests: idempotent install, single notification per turn, clean uninstall of
+  both old and new installs.
 
-**Both got the multi-altitude upgrade (2026-06-02).** Homer's loop-level spiral
-detector hooks `same_task_hang_count` / `consecutive_failures` in its driver,
-sets a one-shot `PRIME_ITER_REASON`, re-runs the same iteration with Prime as the
-worker from round 1 (+ rescue briefing + `guardrails.md` lesson), single-shot per
-task via `prime_rescue_attempted_for`, and added 429/5xx backoff retry in its HTTP
-layer. This PRD ports that SAME loop-level algorithm into Ralph's `_loop_inner.sh`
-driver (§4.6–4.8) — same signals, same one-shot/single-shot safeguards, same retry
-intent — adapted to Ralph's per-user/JWT/`switch_profile` architecture. Keep the
-loop-level algorithm conceptually in sync with Homer; keep the *mechanism*
-(driver-level state + how the rescue iteration is launched) adapted to Ralph.
+**Milestone A — Flutter Notify settings surface:**
+- **T-A1** `notify_settings.dart` model (mirror §3.4) + `notify_settings_service.dart`
+  (GET/PUT, projects, rename key). Tests: parse forgiving JSON, partial writes.
+- **T-A2** `notify_settings_controller.dart` (StateNotifier, optimistic + revert).
+- **T-A3** `NotifySettingsScreen` — status header, auto-push group (+ first-enable
+  confirm dialog + branch guard warning), commit-message picker. Widget tests.
+- **T-A4** What-gets-notified (per-kind + min-duration) + quiet-hours group.
+  Widget tests incl. time pickers.
+- **T-A5** Connected machines inline (rename + revoke) + per-project overrides
+  screen. Widget tests.
+- **T-A6** Discoverability: promote/rename the hub section, home-screen
+  card/chip, route registration. Widget tests for the hub + home affordance.
+- **T-A7** Chat app-bar branch chip + branch picker bottom sheet (wire
+  `/git/branches/search`, free-text fallback, muted-when-off state). Widget
+  tests incl. the off-state deep-link.
+
+**Milestone P2 — Server sandbox auto-push:**
+- **T-P1** Locate/define the sandbox turn-completion hook; gate on
+  `notify_settings`; run the §2.1 git flow inside the sandbox. Pytest with a
+  fake git + a temp repo; isolation test (user A's push never touches user B).
+- **T-P2** Server commit-message generation via the active LLM profile +
+  deterministic fallback. Pytest with a stubbed LLM client.
+
+**Milestone D — Docs + deploy:**
+- **T-D1** `/docs` summary `GOCODE_NOTIFY_AUTO_PUSH_AND_SYNC.md` (architecture,
+  the two surfaces, settings schema, safety posture).
+- **T-D2** Update `tools/gocode-notify/README.md` (new commands, auto-push,
+  config) + `pockethands/docs/POCKETHANDS_DEPLOY_RUNBOOK.md` (new endpoints,
+  rebuild flow for the overlay, new Dockerfile version bump if needed).
+- **T-D3** Joseph manual-smoke runbook: enable auto-push on a test repo from the
+  app → finish a Cursor turn → verify commit + push + phone notification with
+  AI message; flip a setting from CLI → verify it shows in the app; flip from
+  app → verify the next dev-machine turn honours it.
+
+## 7. Acceptance criteria (definition of done)
+
+- **AC-1** Auto-push is OFF by default; enabling it (app or CLI) requires a
+  first-time confirmation; a Cursor/Claude turn with staged changes then
+  produces a commit (AI message or deterministic fallback) + a FF push to the
+  resolved branch + ONE phone notification carrying the commit summary.
+- **AC-2** With auto-push OFF, behaviour is byte-identical to today (one
+  `finished` notification per turn, no git writes). No regression.
+- **AC-3** The push NEVER force-pushes; a non-FF rejection yields an `error`
+  notification and a clean exit 0 (agent never blocked). Protected branches are
+  never auto-pushed unless `allow_protected` is explicitly true.
+- **AC-4** Changing any Notify setting from the app updates the server and is
+  honoured by the dev machine on its next turn (within the 60s cache TTL or
+  immediately after `config pull`); changing from the CLI shows up in the app
+  on refresh. `updated_by` is surfaced.
+- **AC-5** The AI commit message uses local creds (P1) / the active LLM profile
+  (P2) and costs GoCode nothing; if unavailable/timeout, the deterministic
+  fallback is used and the push still succeeds.
+- **AC-6** Per-user isolation holds across ALL new endpoints + the sandbox push
+  (verified by an A/B two-user test): no user can read, write, rename, or
+  push on behalf of another.
+- **AC-7** The Notify settings surface is reachable in ONE tap from the hub
+  (promoted to the top) AND from a home-screen affordance; the chat branch chip
+  is always visible and edits the per-repo branch.
+- **AC-8** Per-kind toggles, min-duration, and quiet hours all measurably gate
+  notifications (a muted kind / sub-threshold turn / quiet-hours window produces
+  no push, verified end-to-end).
+- **AC-9** `flutter analyze` clean; full Flutter test suite green; CLI test
+  suite green; server pytest green. Sentinel review pass (0 Critical) on the
+  consolidated diff.
+
+## 8. Nice-to-haves (only if time remains; never block ACs)
+
+- FCM **data-message** "settings_changed" ping so the app refreshes live
+  without a manual pull.
+- A `gocode-notify config` interactive TUI (single-screen toggles) — optional;
+  the flag-based `config set` is the required surface.
+- "Undo last auto-push" affordance (revert the last auto-commit) — risky;
+  defer unless trivial.
+- Commit-message style presets (conventional-commits vs. freeform).
+
+## 9. Testing, verification & DEFERRED handling
+
+- Backend changes are **overlay patches** — you cannot run the live server on
+  the Mac. Write pytest against the overlay modules (import + FastAPI TestClient
+  with dependency overrides, exactly like the existing
+  `.pockethands-patches/v0/tests/` suites). Real-server verification is a
+  Joseph manual-smoke step (T-D3), DEFERRED to a human with WSL access.
+- CLI git logic is tested with an **injected git runner** + temp repos; do not
+  shell to real `git` in unit tests (use a fake), but DO add one integration
+  test that runs against a throwaway temp git repo to prove the real command
+  strings work.
+- If P2 (sandbox push) turn-completion hooks prove to need upstream OpenHands
+  changes that can't be done as an overlay, mark T-P1/T-P2 **DEFERRED** with a
+  precise note of the exact hook needed + the runbook param, and ensure the
+  settings store (Milestone S) still lands fully so P2 is a pure follow-up.
+  Follow the repo's established DEFERRED convention (oracle-answered, documented
+  in the tracker + a Joseph runbook).
+- Never weaken per-user isolation to make a test pass. If isolation can't be
+  proven for a path, that path is not done.
+
+## 10. Out of scope (do NOT build)
+
+- A separate desktop/Electron GUI for the MCP (the CLI `config` command + the
+  phone app cover settings editing — §2.6).
+- Multi-remote / monorepo split-push, submodule handling, PR creation.
+- Force-push, history rewriting, rebase, or any non-FF git operation.
+- Changing the existing pairing / `gck_` key / FCM transport mechanics.
+- Editing backend Python in the live tree (overlay patches only).
+- Widening the `gck_` key scope beyond push + notify-settings read/write for
+  the bound user.
+
+---
+
+## 11. Quick file map for the implementing agent
+
+| Build | Path |
+|---|---|
+| CLI auto-push | `tools/gocode-notify/src/push.ts` (new) |
+| CLI commit msg | `tools/gocode-notify/src/commit_message.ts` (new) |
+| CLI config cmd | `tools/gocode-notify/src/config.ts` (new) |
+| CLI settings schema | `tools/gocode-notify/src/settings.ts` (new, mirror §3.4) |
+| CLI hook rewire | `tools/gocode-notify/src/cursor.ts`, `claude.ts`, `cli.ts` |
+| Server store | `.pockethands-patches/v0/openhands/server/push/models.py` |
+| Server API | `.pockethands-patches/v0/openhands/server/push/notify_routes.py` |
+| Server mount | `.pockethands-patches/v0/openhands/app_server/app.py` |
+| Server sandbox push (P2) | new module under `.pockethands-patches/v0/openhands/server/push/` |
+| App model+service | `pockethands/lib/features/settings/notify/` (new) |
+| App screen | `pockethands/lib/features/settings/notify/notify_settings_screen.dart` (new) |
+| App hub promo | `pockethands/lib/features/settings/settings_hub/settings_hub_screen.dart` |
+| App home affordance | `pockethands/lib/features/home/` |
+| App chat branch chip | `pockethands/lib/features/conversations/` (chat app bar) |
+| Route registration | `pockethands/lib/app.dart` |
+
+Read the base PRD `docs/GOCODE_NOTIFY_MCP_PRD_2026-05-31.md` and AGENTS.md
+before starting. When in doubt about isolation, fail closed.

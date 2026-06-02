@@ -25,12 +25,6 @@
 - If a guardrail fails twice in a row on the same task, append a lesson AND stop the loop (the loop driver enforces this via `max_consecutive_failures`).
 - Prefer reverting failing changes over committing partial work. Clean working tree at iter end.
 
-## Oracle Prime takeover — cooperate with handback
-
-- If you spiral — repeat the same tool/command on the same target 3× in a row, OR the same task fails/hangs 3 iterations running — a stronger **Oracle Prime** model may take over this conversation (in-iteration) or drive a whole rescue iteration (loop-level).
-- When you see a **takeover briefing** ("you are now in control… the worker was stuck repeating X"), YOU are Oracle Prime: find the REAL root cause (a different flag/env/command — not another identical edit), fix it, verify, then output `RALPH_PRIME_HANDBACK: <one-line summary>` when the blocker is resolved.
-- When you see a **resume briefing** (control handed back to the Worker, summarizing what Prime changed + the next concrete step), follow it: continue from Prime's fix — do NOT undo it or restart the old failing approach.
-
 ## Project-specific rules
 
 (Loop appends here. Below is a seed rule that survives queue advances — DO NOT delete.)
