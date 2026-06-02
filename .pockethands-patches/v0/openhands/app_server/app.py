@@ -422,6 +422,19 @@ app.include_router(push_router)
 from openhands.server.push.notify_routes import notify_router
 app.include_router(notify_router)
 
+# PocketHands GOCODE Project Settings — per-project + global settings endpoints
+# (GoCode Project Settings PRD §4.2). Mounts the six endpoint groups under
+# /api/v1/project-settings on the LIVE app_server (mirrors the notify_router
+# precedent directly above). The §3 blob (llm/git_publish/push) is stored in the
+# per-user project_settings tables; the `notify` sub-object is DELEGATED to the
+# Notify store/validator (single source of truth — no fork). Same shared
+# process-wide session factory (`get_session_factory` from
+# openhands.server.push.routes) as the push + notify routers, so no extra
+# lifespan wiring is needed. Per-user isolation: identity comes from the
+# auth-resolved user_id only (gck_ key OR JWT), bodies are `extra="forbid"`.
+from openhands.server.push.project_settings_routes import project_settings_router
+app.include_router(project_settings_router)
+
 # PocketHands Part 2 Phase API — per-user MCP opt-in endpoints (T-AP2-API1..6).
 # `opt_ins_router` mounts the /api/users/me/mcp_opt_ins/{...} toggle / DBMCP /
 # restore surface (PRD §6.3–§6.5); `admin_state_router` mounts the read-only

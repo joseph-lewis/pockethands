@@ -36,3 +36,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/models.py, .pockethands-patches/v0/openhands/server/push/project_settings_store.py, .pockethands-patches/v0/tests/push/test_project_settings_store.py
 - Commit: (see below)
 - Notes: Two new SQLite tables in push.db (ProjectSettings global per-user; ProjectSettingsOverride per (user_id,repo_key)) + DB-helper module mirroring notify_routes. DECISION: task line says both "FileSettingsStore root" AND "mirror Notify storage" — chose the SQLite-table mirror (additive, consistent with Notify, reversible). Ported repo_key normalisation (normalizeRemoteUrl + sha256[:16]) from TS repo_key.ts to Python so ssh/https forms derive identical keys. Store stores precomputed key as-is, like Notify.
+
+### iter-003 @ 2026-06-03 09:55
+- Task picked: Add the 6 `/api/v1/project-settings*` endpoints (§4.2), delegating the `notify` sub-object to the existing Notify store/validator (no duplication); per-user isolation, `extra="forbid"`; mount on app factory; pytest isolation matrix + overridden-vs-inherited flags
+- Result: success
+- Tests: pass (`.venv-ralph/bin/python -m pytest tests/push/test_project_settings_routes.py` → 20 passed; siblings notify-settings-routes + project-settings schema/store + app-factory-wiring + notify-isolation → 112 passed, 2 pre-existing skips; configured no-op gate exit 0)
+- Lint: skipped (no lint cmd configured — echo no-op exit 0)
+- Sentinel: skipped (infra: reviewer model `cx/gpt-5.5-review` returned 401 token_invalidated, 8/8 analyzers failed — not a code finding; skip_if_unreachable=true → gate passed; runId atyacn4wcdktlw8z093e0q1r)
+- Files changed: .pockethands-patches/v0/openhands/server/push/project_settings_routes.py, .pockethands-patches/v0/openhands/app_server/app.py, .pockethands-patches/v0/tests/push/test_project_settings_routes.py
+- Commit: (see below)
+- Notes: New router mirrors notify_routes (extra="forbid" bodies, asyncio.to_thread workers, dual gck/JWT auth via _require_notify_identity). `notify` split out of every blob and routed to the Notify store helpers (no fork); GET effective composes project store + a pure side-effect-free notify read; `overridden` returns dotted leaf paths incl `notify.*`. DECISIONS: (1) project-settings GET never upserts a Notify row (pure read); (2) DELETE reverts BOTH PS + delegated notify override (404 only if neither); (3) projects LIST enumerates repos with a PS override and folds in their notify override, notify-only repos use the dedicated /notify endpoint.
