@@ -17,7 +17,7 @@
 - [x] Pill is absent / shimmer when no loop / first poll in flight.
 - [x] Pill refreshes every 2 min (testable via `TestWidgetsFlutterBinding` fake timers) and on app-resume.
 - [x] Queue screen: pending entries are drag-reorderable.
-- [ ] Queue screen: active entry is NOT draggable (no drag handle, pinned top).
+- [x] Queue screen: active entry is NOT draggable (no drag handle, pinned top).
 - [ ] Queue screen: dragging calls `POST /ralph/queue/reorder`; server reject rolls back with snackbar.
 - [ ] Queue screen: swipe OR ✕ icon both show confirm dialog before delete.
 - [ ] Queue screen: each row shows ETA-until-start when status data available.

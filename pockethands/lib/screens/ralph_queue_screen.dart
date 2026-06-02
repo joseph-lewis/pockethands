@@ -160,21 +160,45 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
     unawaited(_load());
   }
 
+  // ── Active / pending split ──────────────────────────────────────
+
+  /// The currently-running PRD, if the server tagged one `status:
+  /// "active"`. It is pinned at the top of the screen and is NEVER
+  /// draggable (PRD §4.2 / §7 constraint 4).
+  RalphQueueEntry? get _activeEntry {
+    for (final e in _entries) {
+      if (e.status == 'active') return e;
+    }
+    return null;
+  }
+
+  /// Everything that is NOT the active entry — the rows that live inside
+  /// the reorderable list.
+  List<RalphQueueEntry> get _pendingEntries =>
+      _entries.where((e) => e.status != 'active').toList(growable: false);
+
   // ── Reorder ─────────────────────────────────────────────────────
 
-  /// `ReorderableListView.onReorder` for the pending list. Reorders
-  /// `_entries` locally for a snappy, optimistic UX (PRD §4.2). Server
-  /// persistence (`POST /ralph/queue/reorder`) + rollback is a separate
-  /// task; this iter only makes the pending rows drag-reorderable.
+  /// `ReorderableListView.onReorder` for the PENDING list. The active
+  /// entry is rendered outside the list, so the indices here address the
+  /// pending sublist only; we reorder that sublist and rebuild `_entries`
+  /// keeping the active entry pinned first (PRD §4.2). Reorders locally
+  /// for a snappy, optimistic UX. Server persistence (`POST
+  /// /ralph/queue/reorder`) + rollback is a separate task.
   void _handleReorder(int oldIndex, int newIndex) {
     setState(() {
-      final reordered = List<RalphQueueEntry>.of(_entries);
+      final active =
+          _entries.where((e) => e.status == 'active').toList(growable: true);
+      final pending =
+          _entries.where((e) => e.status != 'active').toList(growable: true);
       // ReorderableListView reports `newIndex` as the slot the item is
       // dropped *before*; account for the gap left by removing it.
       if (newIndex > oldIndex) newIndex -= 1;
-      final moved = reordered.removeAt(oldIndex);
-      reordered.insert(newIndex, moved);
-      _entries = List<RalphQueueEntry>.unmodifiable(reordered);
+      final moved = pending.removeAt(oldIndex);
+      pending.insert(newIndex, moved);
+      _entries = List<RalphQueueEntry>.unmodifiable(
+        <RalphQueueEntry>[...active, ...pending],
+      );
     });
   }
 
@@ -316,17 +340,19 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
     }
     final halted = _status?.queueHalted ?? false;
     final running = queue.activeLoopStatus == 'running';
+    final active = _activeEntry;
+    final pending = _pendingEntries;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         if (halted)
           _QueueHaltedBanner(reason: _status?.queueHaltReason),
-        if (running && _entries.isNotEmpty)
-          _NextUpStrip(title: _entryTitle(_entries.first)),
+        if (running && pending.isNotEmpty)
+          _NextUpStrip(title: _entryTitle(pending.first)),
         Expanded(
-          child: _entries.isEmpty
+          child: (active == null && pending.isEmpty)
               ? _buildEmptyState(context)
-              : _buildList(context),
+              : _buildList(context, active, pending),
         ),
       ],
     );
@@ -362,21 +388,52 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
     );
   }
 
-  Widget _buildList(BuildContext context) {
-    // Pending entries are drag-reorderable (PRD §4.2). A custom
-    // `ReorderableDragStartListener` handle on the LEFT of each row drives
-    // the drag (the default whole-row long-press is disabled so the
-    // Dismissible swipe still works), and the visible position number
-    // follows the live drag order rather than the now-stale server value.
+  Widget _buildList(
+    BuildContext context,
+    RalphQueueEntry? active,
+    List<RalphQueueEntry> pending,
+  ) {
+    // The active (currently-running) PRD is pinned at the top as a
+    // non-draggable, non-dismissible card with a lock icon — it can never
+    // be reordered or removed via this screen (PRD §4.2 / §7 constraint 4).
+    // Only the PENDING entries below it are drag-reorderable.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (active != null)
+          _ActiveQueueRow(
+            title: _entryTitle(active),
+            trackerCount: active.trackerCount,
+            addedAt: active.addedAt,
+            summary: active.prdSummaryFirstLine,
+          ),
+        Expanded(
+          child: pending.isEmpty
+              ? _buildPendingEmptyState(context)
+              : _buildPendingList(context, pending),
+        ),
+      ],
+    );
+  }
+
+  /// The drag-reorderable list of pending entries (PRD §4.2). A custom
+  /// `ReorderableDragStartListener` handle on the LEFT of each row drives
+  /// the drag (the default whole-row long-press is disabled so the
+  /// Dismissible swipe still works), and the visible position number
+  /// follows the live drag order rather than the now-stale server value.
+  Widget _buildPendingList(
+    BuildContext context,
+    List<RalphQueueEntry> pending,
+  ) {
     return ReorderableListView.builder(
       key: const Key('ralph-queue-list'),
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(vertical: 8),
       buildDefaultDragHandles: false,
       onReorder: _handleReorder,
-      itemCount: _entries.length,
+      itemCount: pending.length,
       itemBuilder: (context, index) {
-        final entry = _entries[index];
+        final entry = pending[index];
         return Dismissible(
           key: Key('ralph-queue-row-${entry.id}'),
           direction: DismissDirection.endToStart,
@@ -398,6 +455,26 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
           ),
         );
       },
+    );
+  }
+
+  /// Shown when the active PRD is pinned but there are no pending entries
+  /// queued behind it — a scrollable so the RefreshIndicator still works.
+  Widget _buildPendingEmptyState(BuildContext context) {
+    return ListView(
+      key: const Key('ralph-queue-pending-empty'),
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 48),
+          child: Text(
+            'No PRDs queued behind the running loop. Tap "+ Add PRD" to '
+            'line up the next one.',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+      ],
     );
   }
 
@@ -459,6 +536,83 @@ class _QueueRow extends StatelessWidget {
           ],
         ),
         title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            if (summary != null && summary!.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  summary!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '$tracker • added ${_fmtTimestamp(addedAt)}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Active (running) row ───────────────────────────────────────────
+
+/// The currently-running PRD, pinned at the top of the queue screen. It
+/// carries a lock icon instead of a drag handle / position number and is
+/// NOT wrapped in a `Dismissible` or `ReorderableListView` — it can be
+/// neither reordered nor swiped away (PRD §4.2 / §7 constraint 4).
+class _ActiveQueueRow extends StatelessWidget {
+  const _ActiveQueueRow({
+    required this.title,
+    this.trackerCount,
+    this.addedAt,
+    this.summary,
+  });
+
+  final String title;
+  final int? trackerCount;
+  final DateTime? addedAt;
+  final String? summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tracker = trackerCount == null
+        ? 'tracker count unknown'
+        : '$trackerCount task${trackerCount == 1 ? '' : 's'}';
+    return Card(
+      key: const Key('ralph-queue-active-row'),
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      color: scheme.surfaceContainerHighest,
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: scheme.primaryContainer,
+          child: Icon(Icons.lock_outline, color: scheme.onPrimaryContainer),
+        ),
+        title: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Chip(
+              label: const Text('Running'),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ],
+        ),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[

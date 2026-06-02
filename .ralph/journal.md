@@ -116,3 +116,13 @@
 - Files changed: pockethands/lib/screens/ralph_queue_screen.dart, pockethands/test/ralph_queue_screen_test.dart
 - Commit: (see next)
 - Notes: PRD §4.2. Converted the pending-PRD ListView.builder to ReorderableListView.builder with buildDefaultDragHandles:false + a custom left-side ReorderableDragStartListener(Icons.drag_handle) per row so the existing Dismissible end-to-start swipe keeps working. _handleReorder reorders local _entries optimistically (standard newIndex-- adjustment); visible position avatar now follows live drag order (index+1). Scoped OUT (separate later checkboxes): pinning/excluding the active entry from reorder, and persisting via POST /ralph/queue/reorder w/ server-reject rollback. New tests assert the list is a ReorderableListView, has one drag handle per row, and onReorder(0,2) moves the row + renumbers.
+
+### iter-014 @ 2026-06-02 18:19
+- Task picked: Queue screen: active entry is NOT draggable (no drag handle, pinned top).
+- Result: success
+- Tests: pass (scoped: ralph_queue_screen_test.dart — 15 tests, +2 new, All tests passed)
+- Lint: pass (flutter analyze on changed files: No issues found)
+- Sentinel: unreachable (infra: reviewer cx/gpt-5.5-review 401 token_invalidated, 10/10 modules failed — not a code finding; skip_if_unreachable=true → gate PASSED) runId mghpavg2dpvdhse74i4p7eye
+- Files changed: pockethands/lib/screens/ralph_queue_screen.dart, pockethands/test/ralph_queue_screen_test.dart
+- Commit: (see next)
+- Notes: Split _entries into active (status=='active') vs pending. Active PRD now renders as a pinned, non-draggable, non-Dismissible Card (_ActiveQueueRow, lock icon + "Running" chip) ABOVE the ReorderableListView; only pending entries are inside the list. _handleReorder rebuilt to address the pending sublist and keep active pinned first. "Next up" strip now references pending.first not _entries.first. Added _buildPendingEmptyState for active-present-but-no-pending edge case.

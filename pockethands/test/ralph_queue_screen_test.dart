@@ -107,6 +107,7 @@ Map<String, dynamic> _entryJson({
   required String title,
   int trackerCount = 12,
   int position = 1,
+  String status = 'pending',
 }) =>
     <String, dynamic>{
       'id': id,
@@ -115,7 +116,7 @@ Map<String, dynamic> _entryJson({
       'prd_summary_first_line': 'Summary line for $title.',
       'tracker_count': trackerCount,
       'added_at': '2026-05-20T14:50:00Z',
-      'status': 'pending',
+      'status': status,
       'init_args': <String>[],
       'position': position,
     };
@@ -379,6 +380,89 @@ void main() {
     // ReorderableDragStartListener.
     expect(find.byIcon(Icons.drag_handle), findsNWidgets(2));
     expect(find.byType(ReorderableDragStartListener), findsNWidgets(2));
+  });
+
+  testWidgets(
+      'active entry is pinned at the top and is NOT draggable', (tester) async {
+    final entries = <Map<String, dynamic>>[
+      _entryJson(
+          id: 'q-0-active',
+          title: 'Currently running PRD',
+          status: 'active',
+          position: 0),
+      _entryJson(
+          id: 'q-1-billing', title: 'Stripe billing webhooks', position: 1),
+      _entryJson(
+          id: 'q-2-notifs',
+          title: 'Push notifications via FCM',
+          trackerCount: 8,
+          position: 2),
+    ];
+    await _pumpQueue(tester, queueJson: _queueJson(entries: entries));
+
+    // The active PRD renders as its own pinned card with a lock icon.
+    expect(find.byKey(const Key('ralph-queue-active-row')), findsOneWidget);
+    expect(find.text('Currently running PRD'), findsOneWidget);
+    expect(find.byIcon(Icons.lock_outline), findsOneWidget);
+
+    // Only the two PENDING rows are draggable — the active row has no
+    // drag handle.
+    expect(find.byIcon(Icons.drag_handle), findsNWidgets(2));
+    expect(find.byType(ReorderableDragStartListener), findsNWidgets(2));
+
+    // The active entry is NOT inside the ReorderableListView (so it can
+    // never be reordered) and is rendered above it.
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('ralph-queue-list')),
+        matching: find.text('Currently running PRD'),
+      ),
+      findsNothing,
+    );
+    final activeTop =
+        tester.getTopLeft(find.byKey(const Key('ralph-queue-active-row'))).dy;
+    final listTop =
+        tester.getTopLeft(find.byKey(const Key('ralph-queue-list'))).dy;
+    expect(activeTop, lessThan(listTop));
+
+    // Pending entries renumber from 1 (the active row shows no number).
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+  });
+
+  testWidgets('reorder keeps the active entry pinned first', (tester) async {
+    final entries = <Map<String, dynamic>>[
+      _entryJson(
+          id: 'q-0-active',
+          title: 'Currently running PRD',
+          status: 'active',
+          position: 0),
+      _entryJson(
+          id: 'q-1-billing', title: 'Stripe billing webhooks', position: 1),
+      _entryJson(
+          id: 'q-2-notifs',
+          title: 'Push notifications via FCM',
+          trackerCount: 8,
+          position: 2),
+    ];
+    await _pumpQueue(tester, queueJson: _queueJson(entries: entries));
+
+    // Reorder the two pending rows; indices address the pending sublist.
+    final list = tester.widget<ReorderableListView>(
+      find.byKey(const Key('ralph-queue-list')),
+    );
+    list.onReorder(0, 2);
+    await tester.pumpAndSettle();
+
+    // Active stays pinned above both pending rows after the reorder.
+    final activeTop =
+        tester.getTopLeft(find.byKey(const Key('ralph-queue-active-row'))).dy;
+    final notifsTop =
+        tester.getTopLeft(find.text('Push notifications via FCM')).dy;
+    final billingTop =
+        tester.getTopLeft(find.text('Stripe billing webhooks')).dy;
+    expect(activeTop, lessThan(notifsTop));
+    expect(notifsTop, lessThan(billingTop));
   });
 
   testWidgets('dragging a pending row reorders the list optimistically',
