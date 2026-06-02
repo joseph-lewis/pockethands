@@ -1,0 +1,26 @@
+# PocketHands v41 — 2026-06-02. OPENHANDS_AGENT_WEDGE PRD §7.2 / tracker
+# SIDE_IDLE_SANDBOX_REAPER: adds the idle agent-server sandbox reaper — the
+# multi-user scaling blocker that let 40 stale oh-agent-server-* containers
+# accumulate and exhaust host memory (PRD §2.1). OpenHands pauses idle sandboxes
+# but never removes them; this background task docker-rm's agent-server
+# containers continuously non-running past a configurable idle window.
+#
+# Builds FROM v40 and adds exactly two files (purely additive — app.py is the
+# byte-identical v40 base plus one new flag-gated lifespan block):
+#   - openhands/app_server/sandbox/idle_sandbox_reaper.py (NEW): the reaper
+#       module (reap_idle_sandboxes tick + _reaper_loop, no-raise contract,
+#       in-memory first-seen-idle clock, env-resolved interval/idle window).
+#   - openhands/app_server/app.py: a new lifespan gated on the
+#       OH_SANDBOX_REAPER_ENABLED kill-switch (DEFAULT "0" → dark, zero
+#       behaviour change on restart; flip to "1" to enable).
+FROM pockethands-openhands:e3d9abf-patches-v40
+
+COPY patches/v0/openhands/app_server/sandbox/idle_sandbox_reaper.py /app/openhands/app_server/sandbox/idle_sandbox_reaper.py
+COPY patches/v0/openhands/app_server/sandbox/idle_sandbox_reaper.py /app/.pockethands-patches/v0/openhands/app_server/sandbox/idle_sandbox_reaper.py
+COPY patches/v0/openhands/app_server/app.py /app/openhands/app_server/app.py
+COPY patches/v0/openhands/app_server/app.py /app/.pockethands-patches/v0/openhands/app_server/app.py
+RUN find /app/openhands/app_server/sandbox /app/openhands/app_server -maxdepth 1 -name __pycache__ -type d -prune -exec rm -rf {} + || true
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v41"
+LABEL pockethands.deploy.date="2026-06-02"
+LABEL pockethands.deploy.batch="side-idle-sandbox-reaper (PRD §7.2, dark-by-default OH_SANDBOX_REAPER_ENABLED)"

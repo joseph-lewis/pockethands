@@ -144,6 +144,52 @@ if os.getenv('OH_MEMPALACE_AUTOMINE_ENABLED', '0') == '1':
     lifespans.append(_per_user_mining_lifespan)
 
 
+# PocketHands OPENHANDS_AGENT_WEDGE PRD §7.2 — idle agent-server sandbox reaper
+# lifespan (SIDE_IDLE_SANDBOX_REAPER). ROOT CAUSE (PRD §2.1): OpenHands pauses
+# idle sandboxes but never removes them, so paused/exited oh-agent-server-*
+# containers accumulate (40 stale containers → 557 MiB free of 30 GiB) — the
+# multi-user scaling blocker. This mounts the missing periodic reaper as a REAL
+# lifespan (the SAME bug-class as the reconciler/automine blocks above:
+# Starlette silently never invokes @app.on_event handlers under a custom
+# lifespan=). The loop every OH_SANDBOX_REAPER_INTERVAL_SECONDS removes
+# agent-server containers continuously non-running for > OH_SANDBOX_REAPER_-
+# IDLE_SECONDS; a running sandbox is never touched. DARK BY DEFAULT: gated on
+# the NEW OH_SANDBOX_REAPER_ENABLED kill-switch (default "0"), exactly like the
+# reconciler/automine flags — inert (no task spawned, no container removed) and
+# zero behaviour change until the deploy flips it to "1".
+if os.getenv('OH_SANDBOX_REAPER_ENABLED', '0') == '1':
+    import asyncio
+
+    from openhands.app_server.sandbox.idle_sandbox_reaper import (
+        REAPER_TASK_KEY,
+        _reaper_loop,
+        resolve_idle_seconds,
+        resolve_interval_seconds,
+    )
+
+    @contextlib.asynccontextmanager
+    async def _idle_sandbox_reaper_lifespan(app):
+        task = asyncio.create_task(
+            _reaper_loop(
+                interval_seconds=resolve_interval_seconds(),
+                idle_seconds=resolve_idle_seconds(),
+            ),
+            name='oh-idle-sandbox-reaper',
+        )
+        setattr(app.state, REAPER_TASK_KEY, task)
+        logger.info('idle sandbox reaper task spawned (name=%s)', task.get_name())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            setattr(app.state, REAPER_TASK_KEY, None)
+            logger.info('idle sandbox reaper task cancelled')
+
+    lifespans.append(_idle_sandbox_reaper_lifespan)
+
+
 # PocketHands Phase 6 — FCM PushDispatcher + agent-state-change hook lifespan
 # (notifications PRD §Phase 6 / §2.2 / §2.4). The device-token ENDPOINTS are
 # mounted further down (push_router, ~L195), but the process-wide PushDispatcher,
