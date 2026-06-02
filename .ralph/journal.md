@@ -26,3 +26,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/models.py, .pockethands-patches/v0/tests/push/test_models_notify_settings.py
 - Commit: (this iter)
 - Notes: Added NotifySettings (PK user_id) + NotifyProjectSettings (composite PK user_id,repo_key) per §3.2; JSON stored as opaque Text; explicit user_id Index (not index=True) to dodge dup-CREATE-INDEX guardrail.
+
+### iter-002 @ 2026-06-02 23:55
+- Task picked: T-S2: `_require_notify_user` dual-auth dependency (gck OR JWT → user_id). Pytest: gck path, JWT path, neither → 401, forged user_id → 422.
+- Result: success
+- Tests: pass (config gate no-op; new pytest test_notify_routes_dual_auth.py: 9 passed under .venv-ralph w/ fastapi 0.136.1; 3 push-suite failures are PRE-EXISTING on HEAD — verified by stashing my edit — in test_payload_contract/test_routes_isolation/test_token_cleanup, unrelated to T-S2)
+- Lint: pass (config gate no-op; removed unused `select` import from test)
+- Sentinel: unreachable — reviewer provider 401 token_invalidated (8/8 analyzers failed, infra outage, NOT a code finding); skip_if_unreachable=true → gate passed per prompt step 15. runId n2quyjq4whg9tri699adimwx.
+- Files changed: .pockethands-patches/v0/openhands/server/push/notify_routes.py, .pockethands-patches/v0/tests/push/test_notify_routes_dual_auth.py
+- Commit: (this iter)
+- Notes: gck-key-first then JWT fallback; presented-but-bad gck key → 401 (no silent fall-through to JWT). Identity only from key→user binding or JWT; body user_id smuggle → 422 via extra="forbid". Mirrors _require_user_id/_require_api_key_user test seams.

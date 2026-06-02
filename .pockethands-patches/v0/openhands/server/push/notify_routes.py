@@ -211,6 +211,50 @@ async def _require_api_key_user(
     return user_id
 
 
+async def _require_notify_user(
+    request: Request,
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+) -> str:
+    """Resolve the caller's ``user_id`` from EITHER auth path (PRD §3.3).
+
+    The Notify-settings endpoints are editable by both the headless CLI (which
+    holds a scoped ``gck_…`` push key, no JWT) and the phone app (which holds a
+    JWT, no push key). This dual-auth dependency tries the ``gck_`` key FIRST,
+    then falls back to the OpenHands ``UserAuth`` JWT, and resolves to exactly
+    the bound ``user_id`` either way — never a body-supplied id (every request
+    schema stays ``extra="forbid"``, so a smuggled ``user_id`` is a 422 before
+    the handler runs, and is never read here regardless).
+
+    Resolution:
+    - A ``Bearer gck_…`` header is unambiguously the CLI path: resolve it via
+      :func:`_resolve_api_key`. A valid key → its bound ``user_id``; an unknown
+      or revoked ``gck_`` key → 401 (we do NOT silently fall through to the JWT
+      path — a presented-but-bad key is a failed auth attempt, not "try the
+      other door"). The same generic message hides which condition failed.
+    - Otherwise fall back to the JWT: :func:`get_user_auth` → ``get_user_id()``.
+      A present identity wins; a missing one → 401.
+
+    Tests monkeypatch ``get_user_auth`` on THIS module (same seam as
+    :func:`_require_user_id`), so the JWT leg is fully controllable.
+    """
+    header = request.headers.get("authorization") or ""
+    scheme, _, token = header.partition(" ")
+    token = token.strip()
+    if scheme.lower() == "bearer" and token.startswith(_API_KEY_PREFIX):
+        user_id = await asyncio.to_thread(_resolve_api_key, session_factory, token)
+        if user_id is None:
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED, "Invalid credentials"
+            )
+        return user_id
+
+    user_auth: UserAuth = await get_user_auth(request)
+    user_id = await user_auth.get_user_id()
+    if not user_id:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
+    return user_id
+
+
 # --------------------------------------------------------------------------
 # In-memory rate-limit + dedupe state (per-process; cheap and good enough for
 # the brute-force/double-fire defenses the PRD calls for — §3.2).
@@ -619,6 +663,7 @@ def _revoke_key_for_user(
 
 __all__ = [
     "notify_router",
+    "_require_notify_user",
     "PairStartResponse",
     "PairClaimRequest",
     "PairClaimResponse",
