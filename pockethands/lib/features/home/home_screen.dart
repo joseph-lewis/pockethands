@@ -38,6 +38,7 @@ import '../settings/settings_hub/settings_hub_screen.dart';
 import 'home_body.dart';
 import 'home_greeting_card.dart';
 import 'home_search_bar.dart';
+import 'notify_home_affordance.dart';
 
 /// How often the status pill re-probes the server while the home
 /// screen is foregrounded. Lightweight (a single GET) — kept long
@@ -162,6 +163,14 @@ class HomeScreen extends ConsumerWidget {
         // logo can be swapped in one place. Never ellipsized.
         title: const GoCodeWordmark(height: 26),
         actions: [
+          // GOCODE_NOTIFY_ENHANCEMENT §5.1 (T-A6): a subtle "Notify" chip that
+          // deep-links to the Notify settings screen — shown ONLY once the
+          // user has ≥1 connected agent (it self-hides otherwise, so it never
+          // crowds the bar before there's anything to manage).
+          const Padding(
+            padding: EdgeInsets.only(right: 4),
+            child: Center(child: NotifyHomeChip()),
+          ),
           // GOCODE_HOME_UX §2.2/§2.4: the Projects IconButton moved out of
           // the AppBar and into the bottom NavigationBar below. Settings
           // stays here (one tap to settings is still good) alongside the
@@ -194,6 +203,12 @@ class HomeScreen extends ConsumerWidget {
           // was denied. Collapses to nothing otherwise, so it sits
           // unconditionally beneath the first-sign-in banner.
           PushPermissionBanner(),
+          // GOCODE_NOTIFY_ENHANCEMENT §5.1 (T-A6): the "set up phone
+          // notifications" funnel card — shown ONLY when the user has 0
+          // connected agents (collapses to nothing once paired, or while the
+          // count is still loading/errored). Mirrors PushPermissionBanner's
+          // self-hiding MaterialBanner style.
+          NotifyHomeSetupCard(),
           // GOCODE_HOME_UX §2.3: the "start of session" greeting header —
           // time-of-day greeting + active chat / project counts. Sits
           // above the work area and recomputes on each visit. Decorative

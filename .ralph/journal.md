@@ -176,3 +176,13 @@
 - Files changed: pockethands/lib/features/settings/notify/notify_settings_screen.dart, pockethands/lib/features/settings/notify/notify_project_overrides_screen.dart (new), pockethands/test/features/settings/notify/notify_settings_screen_test.dart, pockethands/test/features/settings/notify/notify_project_overrides_screen_test.dart (new)
 - Commit: (this iter)
 - Notes: Added _ConnectedMachinesGroup (list via ConnectAgentService.listKeys, inline rename via NotifySettingsService.renameKey, revoke via revokeKey, "connect another" tile) + new NotifyProjectOverridesScreen (list/edit/remove per-repo overrides). Rename dialog + override editor are StatefulWidgets owning their TextEditingController (focus-scope guardrail 2026-06-03). Updated existing screen test _pump to also override connectAgentServiceProvider so the new section's load doesn't construct authenticatedDioProvider. Renamed _OverrideRow/_ProjectOverrideEditor field 'override'→'entry' (it shadowed the @override annotation → analyzer error). Services pre-existed (T-A1); this task is UI-only wiring.
+
+### iter-019 @ 2026-06-03 01:50
+- Task picked: T-A6: Discoverability: promote/rename hub section, home-screen card/chip, route registration. Widget tests for the hub + home affordance.
+- Result: success
+- Tests: pass (config gate no-op; ran flutter analyze [6 items, no issues] + scoped flutter test: 18 widget tests passed; regenerated 6 hub golden PNGs via --update-goldens for the intentional layout change, re-ran golden test green)
+- Lint: pass (config gate no-op; flutter analyze clean)
+- Sentinel: unreachable — reviewer provider 401 token_invalidated (12/12 analyzers failed, infra outage, NOT a code finding); skip_if_unreachable=true → gate passed per prompt step 15.
+- Files changed: pockethands/lib/app.dart, pockethands/lib/features/home/home_screen.dart, pockethands/lib/features/home/notify_home_affordance.dart (new), pockethands/lib/features/settings/settings_hub/settings_hub_screen.dart, pockethands/test/features/home/notify_home_affordance_test.dart (new), pockethands/test/features/settings/settings_hub/settings_hub_notify_promo_test.dart (new), 6 hub golden PNGs
+- Commit: (this iter)
+- Notes: Promoted Notify section to top of hub + renamed "GoCode Notify" + added first-class settings row; new connectedAgentCountProvider gates NotifyHomeSetupCard (0 agents) vs NotifyHomeChip (>=1), both self-hide on loading/error; registered NotifySettingsScreen + NotifyProjectOverridesScreen routes in app.dart.

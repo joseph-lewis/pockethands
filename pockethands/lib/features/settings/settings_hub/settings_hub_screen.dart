@@ -62,6 +62,7 @@ import '../mcp/mcp_global_screen.dart';
 import '../mcp_admin_service.dart';
 import '../mcp_catalog/mcp_catalog_screen.dart';
 import '../memory/memory_screen.dart';
+import '../notify/notify_settings_screen.dart';
 import '../rules/rules_global_screen.dart';
 import '../server/server_settings_screen.dart';
 import '../system_prompt/system_prompt_screen.dart';
@@ -84,29 +85,21 @@ const double _kTwoColumnBreakpoint = 768;
 /// §AC-7. The two-column layout balances these across columns by row count,
 /// so each section stays self-contained (never split across a column break).
 const List<_Section> _kSections = [
+  // GOCODE_NOTIFY_ENHANCEMENT PRD §5.1 (T-A6) — Notify is a core brand feature
+  // now, so its section is PROMOTED to the very top of the hub (above "Profile
+  // & Account") and renamed "GoCode Notify". The first row is the new
+  // first-class Notify settings surface (NotifySettingsScreen); the pairing
+  // CTA + connected-agents management stay beneath it.
   _Section(
-    label: 'Profile & Account',
+    label: 'GoCode Notify',
     rows: [
       _SettingsRow(
-        icon: Icons.link,
-        title: 'Linked Providers',
-        subtitle: 'GitHub + GitLab account linking',
-        routeName: LinkedProvidersScreen.routeName,
+        icon: Icons.notifications_active_outlined,
+        title: 'GoCode Notify',
+        subtitle: 'Auto-push, quiet hours, what gets notified',
+        routeName: NotifySettingsScreen.routeName,
       ),
-      // Sign out of the active account. Revokes the session server-side
-      // (best-effort) + clears local secure storage, then flips the
-      // in-memory auth state to null so the GoRouter redirect bounces the
-      // user back to /onboarding. Lets the user log out without
-      // uninstalling. See [_LogoutRow].
-      _LogoutRow(),
-    ],
-  ),
-  // GOCODE_NOTIFY PRD §6.1/§6.4 — the marketing-funnel CTA. Placed high in
-  // the hub (right after the account section) so "Connect a coding agent" is
-  // a prominent destination, per the PRD's "ideally a prominent CTA" note.
-  _Section(
-    label: 'Notifications',
-    rows: [
+      // GOCODE_NOTIFY PRD §6.1/§6.4 — the marketing-funnel CTA.
       _SettingsRow(
         icon: Icons.phonelink_ring_outlined,
         title: 'Connect a coding agent',
@@ -122,6 +115,23 @@ const List<_Section> _kSections = [
         subtitle: 'See and revoke the agents linked to your phone',
         routeName: ConnectedAgentsScreen.routeName,
       ),
+    ],
+  ),
+  _Section(
+    label: 'Profile & Account',
+    rows: [
+      _SettingsRow(
+        icon: Icons.link,
+        title: 'Linked Providers',
+        subtitle: 'GitHub + GitLab account linking',
+        routeName: LinkedProvidersScreen.routeName,
+      ),
+      // Sign out of the active account. Revokes the session server-side
+      // (best-effort) + clears local secure storage, then flips the
+      // in-memory auth state to null so the GoRouter redirect bounces the
+      // user back to /onboarding. Lets the user log out without
+      // uninstalling. See [_LogoutRow].
+      _LogoutRow(),
     ],
   ),
   _Section(

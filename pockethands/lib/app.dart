@@ -56,6 +56,8 @@ import 'features/settings/mcp/mcp_paste_import_screen.dart';
 import 'features/settings/mcp/mcp_request_form_screen.dart';
 import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
 import 'features/settings/memory/memory_screen.dart';
+import 'features/settings/notify/notify_project_overrides_screen.dart';
+import 'features/settings/notify/notify_settings_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
 import 'features/settings/rules/rules_paste_import_screen.dart';
 import 'features/settings/rules/rules_project_screen.dart';
@@ -392,6 +394,22 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: ConnectedAgentsScreen.routePath,
         name: ConnectedAgentsScreen.routeName,
         builder: (context, state) => const ConnectedAgentsScreen(),
+      ),
+      GoRoute(
+        // GOCODE_NOTIFY_ENHANCEMENT PRD §5.2 (T-A6) — the first-class GoCode
+        // Notify settings surface. Reached in one tap from the promoted
+        // "GoCode Notify" hub section and from the home-screen Notify chip.
+        path: NotifySettingsScreen.routePath,
+        name: NotifySettingsScreen.routeName,
+        builder: (context, state) => const NotifySettingsScreen(),
+      ),
+      GoRoute(
+        // GOCODE_NOTIFY_ENHANCEMENT PRD §5.2 (T-A5/T-A6) — per-repo auto-push
+        // overrides. Reachable by name now that the route is registered (the
+        // Notify settings screen still pushes it via MaterialPageRoute too).
+        path: NotifyProjectOverridesScreen.routePath,
+        name: NotifyProjectOverridesScreen.routeName,
+        builder: (context, state) => const NotifyProjectOverridesScreen(),
       ),
       GoRoute(
         // T-AP-D3 (PRD §7) — wires the AgentConfigSyncScreen route so
