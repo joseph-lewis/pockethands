@@ -706,17 +706,41 @@ if [[ "$final_status" == "running" ]]; then
 fi
 say "Loop finished. Status: $final_status. Tasks: $checked / $((unchecked + checked)). Iters run: $iter. Questions raised: $(json_get "$STATE" questions_raised)."
 
-# Phase 7: clean loop-end notifications. Only when the tracker is genuinely
-# complete (no unchecked boxes) — a MAX_ITER / paused / aborted exit is NOT a
-# completion. This is also the REAL queue-advance inspection point: per
-# ralph_init.sh's end-of-loop-hook note, queue.json is examined here (the
-# referenced ralph_archive_and_advance.sh does not exist). If pending PRDs
-# remain, the queue advances to the next one → ralph_advanced, on top of THIS
-# PRD's ralph_completed.
+# Phase 7: clean loop-end notifications + queue advance.
+# Only fires when the tracker is genuinely complete (no unchecked boxes) —
+# a MAX_ITER / paused / aborted exit does NOT trigger this.
 if (( unchecked == 0 )) && [[ "$final_status" == "completed" || "$final_status" == "finished" ]]; then
   ralph_notify ralph_completed "all $checked tasks complete"
-  queue_pending="$(ralph_queue_pending_count)"
-  if [[ "$queue_pending" =~ ^[0-9]+$ ]] && (( queue_pending > 0 )); then
-    ralph_notify ralph_advanced "queue advancing — $queue_pending PRD(s) remaining"
+
+  # Real queue-advance: call ralph_archive_and_advance.sh which:
+  #   1. Marks current queue entry "completed" in queue.json
+  #   2. Archives .ralph/ to .ralph-<slug>/
+  #   3. Initialises the next PRD's .ralph/ from the queue
+  #   4. Spawns a fresh ralph_run.sh via double-fork (survives parent death)
+  # Without this call, the notification fires but nothing actually advances.
+  ADVANCE_SCRIPT="$SCRIPT_DIR/ralph_archive_and_advance.sh"
+  if [[ -x "$ADVANCE_SCRIPT" ]]; then
+    queue_pending="$(ralph_queue_pending_count)"
+    if [[ "$queue_pending" =~ ^[0-9]+$ ]] && (( queue_pending > 0 )); then
+      say "Queue has $queue_pending pending PRD(s) — calling archive_and_advance..."
+      # Run synchronously so we can capture its exit code. It double-forks
+      # the new ralph_run.sh internally, so it returns quickly (~5s).
+      if bash "$ADVANCE_SCRIPT" --project-root "$PROJECT_ROOT"; then
+        ralph_notify ralph_advanced "queue advancing — $queue_pending PRD(s) remaining"
+        say "Queue advance succeeded. New loop spawned."
+      else
+        say "WARNING: ralph_archive_and_advance.sh exited non-zero (code $?). Queue may not have advanced." >&2
+        say "  Inspect: $PROJECT_ROOT/.ralph/iterations/queue-advance-spawn.log" >&2
+      fi
+    else
+      say "Queue empty — no advance needed."
+    fi
+  else
+    # Script missing — emit the old-style notification only (degraded mode).
+    say "WARNING: $ADVANCE_SCRIPT not found — queue advance skipped (notification only)." >&2
+    queue_pending="$(ralph_queue_pending_count)"
+    if [[ "$queue_pending" =~ ^[0-9]+$ ]] && (( queue_pending > 0 )); then
+      ralph_notify ralph_advanced "queue advancing — $queue_pending PRD(s) remaining (MANUAL ADVANCE REQUIRED)"
+    fi
   fi
 fi
