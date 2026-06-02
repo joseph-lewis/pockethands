@@ -636,6 +636,19 @@ oh_main() {
   OH_PRIME_ACTIVE=0
   OH_PRIME_ROUNDS=0
 
+  # Loop-level Prime RESCUE (§4.6 / §4.7.2, T6b). When the driver dispatches a
+  # single-shot loop-level rescue it exports OH_RESCUE_PROFILE — start THIS
+  # conversation under the Prime profile from round 1, and SUPPRESS in-iter
+  # takeover detection (Prime is ALREADY the worker, so there is nothing to "take
+  # over" to — a takeover-during-takeover would be nonsensical). A no-op when
+  # unset, so the normal worker path is byte-for-byte unchanged.
+  OH_RESCUE_PROFILE="${OH_RESCUE_PROFILE:-}"
+  if [[ -n "$OH_RESCUE_PROFILE" && "$OH_RESCUE_PROFILE" != "null" ]]; then
+    log "loop-level Prime RESCUE: starting under profile '$OH_RESCUE_PROFILE'; in-iter detection suppressed"
+    prof="$OH_RESCUE_PROFILE"
+    OH_PRIME_ENABLED="false"
+  fi
+
   # Resolve the JWT via the configured env var name (bash-3.2-safe indirection).
   if [[ ! "$jwt_env" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
     echo "RALPH_BLOCKED: invalid jwt_env name in config"; return 0

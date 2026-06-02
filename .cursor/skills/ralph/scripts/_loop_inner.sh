@@ -86,9 +86,144 @@ loop_spiral_track() {
   return 1
 }
 
+# ---------------------------------------------------------------------------
+# Loop-level Prime RESCUE dispatch — Oracle Prime PRD §4.6 / §4.7 (T6b).
+#
+# T6a (above) DECLARES the loop-level spiral (LOOP_SPIRAL_DECLARED). T6b CONSUMES
+# that signal: on a declared spiral with Prime enabled + a resolved Prime profile,
+# the driver dispatches a SINGLE-SHOT rescue — it re-runs the SAME iteration
+# number with the Prime profile as the worker from round 1 (+ a prepended rescue
+# briefing), recorded in PRIME_RESCUE_ATTEMPTED_FOR so it fires AT MOST ONCE per
+# task. The one-shot PRIME_ITER_REASON is cleared at the top of every iteration's
+# outcome dispatch so a NORMAL iter can never inherit it and run as Prime (§4.7.1).
+# In-iter takeover detection is suppressed during the rescue (§4.7.2 — Prime is
+# ALREADY the worker, so there is nothing to "take over" to).
+#
+# NOTE on ordering: the strict gate ordering vs auto-skip / hard-pause (the Prime
+# gate must sit BEFORE auto-skip so a low same_task_hang_limit can't pre-empt
+# Prime) is §4.6.1 / T6b2. T6b adds only the dispatch mechanism; it is fully
+# enabled-gated (loop_prime_enabled) so a Prime-disabled run stays byte-for-byte
+# pre-Prime (§4.4 / §4.7.4).
+
+# resolve_prime_profile_name: echo the resolved Prime profile NAME from config
+# (oracle_prime.profile_name — persisted by ralph_init per §4.5's
+# prime→oracle→worker→active chain). Empty when null/blank → "no prime profile
+# resolvable" → the rescue degrades to the pre-Prime path (§4.4 / §4.6).
+resolve_prime_profile_name() {
+  local v
+  v="$(json_get "$CONFIG" oracle_prime.profile_name)"
+  case "$v" in ""|null|None|NULL) echo "" ;; *) echo "$v" ;; esac
+}
+
+# loop_prime_profile_resolvable: 0-exit iff a non-empty Prime profile resolves.
+loop_prime_profile_resolvable() {
+  [[ -n "$(resolve_prime_profile_name)" ]]
+}
+
+# prime_rescue_attempted_has <task>: 0-exit iff a loop-level Prime rescue has
+# ALREADY been dispatched for this exact task text (single-shot guard, §4.6.4 /
+# §4.7.5 — no Prime-on-Prime spiral; one strong-model iteration per deadlock).
+prime_rescue_attempted_has() {
+  local task="$1" line
+  while IFS= read -r line; do
+    [[ "$line" == "$task" ]] && return 0
+  done <<EOF
+$PRIME_RESCUE_ATTEMPTED_FOR
+EOF
+  return 1
+}
+
+# prime_rescue_attempted_add <task>: record that Prime has rescued this task (so a
+# second consecutive failure on the same task does NOT re-dispatch — it falls
+# through to the normal auto-skip/oracle path).
+prime_rescue_attempted_add() {
+  local task="$1"
+  prime_rescue_attempted_has "$task" && return 0
+  if [[ -z "$PRIME_RESCUE_ATTEMPTED_FOR" ]]; then
+    PRIME_RESCUE_ATTEMPTED_FOR="$task"
+  else
+    PRIME_RESCUE_ATTEMPTED_FOR="$PRIME_RESCUE_ATTEMPTED_FOR"$'\n'"$task"
+  fi
+}
+
+# loop_prime_rescue_should_dispatch <task>: the loop-level rescue GATE (pure
+# decision, no side effects). Return 0 (dispatch a single-shot Prime rescue) iff
+# ALL hold:
+#   - a loop-level spiral was declared this iter (LOOP_SPIRAL_DECLARED==1)
+#   - Prime is enabled (master kill switch §4.7.4)
+#   - a Prime profile resolves (§4.5)
+#   - Prime has NOT already attempted THIS task (single-shot, §4.6.4)
+# Any miss → return 1 → pre-Prime path (advisory / auto-skip / oracle).
+loop_prime_rescue_should_dispatch() {
+  local task="$1"
+  [[ "${LOOP_SPIRAL_DECLARED:-0}" == "1" ]] || return 1
+  loop_prime_enabled || return 1
+  loop_prime_profile_resolvable || return 1
+  prime_rescue_attempted_has "$task" && return 1
+  return 0
+}
+
+# prime_clear_iter_reason: clear the one-shot rescue override (§4.7.1). Called at
+# the TOP of every iteration's outcome dispatch so a NORMAL iteration can never
+# inherit a stale PRIME_ITER_REASON and accidentally run under the Prime profile.
+prime_clear_iter_reason() { PRIME_ITER_REASON=""; }
+
+# prime_rescue_briefing <task> <reason>: echo the rescue briefing prepended to the
+# rescue iteration's prompt (§4.6 step 2). Tells the stronger model it was called
+# to break a LOOP-LEVEL spiral: diagnose the REAL blocker (often the whole
+# approach/command, not a file edit), make the task GENUINELY pass, and append a
+# durable guardrails.md lesson so the cheap worker won't re-spiral on the same thing.
+prime_rescue_briefing() {
+  local task="$1" reason="$2"
+  cat <<EOF
+# ⟳ ORACLE PRIME — LOOP-LEVEL RESCUE (you are a stronger model)
+
+You are a stronger model called in to break a **loop-level spiral**. The cheap
+worker has repeated the same approach on this task across multiple iterations and
+it is almost certainly WRONG.
+
+- Stuck task: ${task:-unknown}
+- Why Prime was summoned: ${reason:-repeated same-task hang/fail across iterations}
+
+Diagnose the REAL blocker — it may be the whole approach/command, not a file edit
+(e.g. the project needs a different build tool entirely). Fix it so the task
+GENUINELY passes its gates, and append a durable lesson to \`.ralph/guardrails.md\`
+so the cheap worker does not re-spiral on the same thing. Then follow the normal
+iteration instructions below.
+
+---
+EOF
+}
+
+# prime_apply_rescue_to_prompt <prompt_file> <task> <reason>: prepend the rescue
+# briefing to an already-built per-iter prompt file (§4.6 step 2). One call per
+# rescue iter.
+prime_apply_rescue_to_prompt() {
+  local prompt_file="$1" task="$2" reason="$3" tmp
+  tmp="$(mktemp -t ralph-OpenHandApp-prime-rescue.XXXXXX)" || return 1
+  { prime_rescue_briefing "$task" "$reason"; cat "$prompt_file"; } >"$tmp"
+  mv "$tmp" "$prompt_file"
+}
+
+# prime_rescue_runner_env: echo the extra runner ENV (one VAR=VAL per line) for an
+# iteration, derived from PRIME_ITER_REASON. During a rescue iter:
+#   OH_RESCUE_PROFILE=<prime>  → the runner starts the conversation under the Prime
+#                                profile from round 1 (§4.6 step 1).
+#   OH_PRIME_ENABLED=false     → suppress IN-ITER takeover detection (§4.7.2 — no
+#                                takeover-during-takeover; Prime is already worker).
+# Emits NOTHING for a normal iter, so the worker invocation is byte-for-byte
+# unchanged (no in-iter spiral flags passed) and the rescue carries no flag that
+# would arm an in-iter takeover.
+prime_rescue_runner_env() {
+  [[ -n "${PRIME_ITER_REASON:-}" ]] || return 0
+  printf 'OH_RESCUE_PROFILE=%s\n' "$(resolve_prime_profile_name)"
+  printf 'OH_PRIME_ENABLED=%s\n'  "false"
+}
+
 # Library mode: source for the functions above WITHOUT running the loop body
-# (used by tests/scripts/test_loop_spiral_detection.sh). Mirrors the
-# RALPH_OH_RUNNER_LIB seam in ralph_runner_openhands.sh.
+# (used by tests/scripts/test_loop_spiral_detection.sh and
+# tests/scripts/test_loop_prime_rescue.sh). Mirrors the RALPH_OH_RUNNER_LIB seam
+# in ralph_runner_openhands.sh.
 if [[ "${RALPH_LOOP_INNER_LIB:-0}" == "1" ]]; then
   return 0 2>/dev/null || exit 0
 fi
@@ -334,6 +469,22 @@ run_one_iter() {
     cat "$LOOP_BODY_SRC"
   } > "$prompt_file"
 
+  # Loop-level Prime RESCUE (§4.6 / §4.7, T6b). When the driver set the one-shot
+  # PRIME_ITER_REASON for THIS iteration, it is a single-shot Prime rescue: prepend
+  # the rescue briefing so the stronger model knows it is breaking a cross-iteration
+  # spiral, and (for the openhands runner) start the conversation under the Prime
+  # profile from round 1 with IN-ITER takeover detection suppressed (§4.7.2). The
+  # rescue env comes from the single source of truth prime_rescue_runner_env(); it
+  # is EMPTY for a normal iter so the worker invocation is byte-for-byte unchanged.
+  local -a PRIME_ENV=()
+  if [[ -n "${PRIME_ITER_REASON:-}" ]]; then
+    local rescue_task _pl
+    rescue_task="$(grep -nE '^\s*-\s*\[\s*\]' "$TRACKER" | head -1 | sed 's/^[0-9]*://' || true)"
+    prime_apply_rescue_to_prompt "$prompt_file" "$rescue_task" "$PRIME_ITER_REASON" || true
+    while IFS= read -r _pl; do [[ -n "$_pl" ]] && PRIME_ENV+=( "$_pl" ); done < <(prime_rescue_runner_env)
+    say "  ⟳ Oracle Prime RESCUE iter $iter_num under profile '$(resolve_prime_profile_name)' (in-iter detection suppressed): ${PRIME_ITER_REASON}"
+  fi
+
   # Spawn the runner. Dispatch on runner.kind:
   #   - "python":     ralph_runner.py against OpenAI-compatible endpoint (9router/AI2)
   #   - "claude-tmux": ralph_runner_claude.sh driving Claude Code in tmux (full MCP access)
@@ -389,7 +540,9 @@ run_one_iter() {
       # JWT named by runner.openhands.jwt_env). Same prompt-file/marker/exit
       # contract as the other runners, so the watchdog below is unchanged.
       [[ -x "$RUNNER_OH" ]] || { warn "openhands-conversation runner missing/non-exec: $RUNNER_OH"; ITER_HUNG=1; return; }
-      "$RUNNER_OH" \
+      # PRIME_ENV is the loop-level Prime rescue env (§4.6, T6b) — empty for a
+      # normal iter, so `env` runs the runner with no extra vars (a no-op).
+      env ${PRIME_ENV[@]+"${PRIME_ENV[@]}"} "$RUNNER_OH" \
         --prompt-file "$prompt_file" \
         --workspace "$PROJECT_ROOT" \
         --idle-timeout-sec "$OH_IDLE_TIMEOUT" \
@@ -547,10 +700,23 @@ LOOP_SPIRAL_HANG_COUNT=0
 LOOP_SPIRAL_FAIL_COUNT=0
 LOOP_SPIRAL_DECLARED=0
 
+# Loop-level Prime RESCUE state (§4.6 / §4.7, T6b). PRIME_ITER_REASON is the
+# one-shot rescue override (cleared at the top of every iter — §4.7.1);
+# PRIME_RESCUE_ATTEMPTED_FOR is the single-shot-per-task guard (newline-delimited
+# task texts — §4.6.4). Ephemeral per-loop state, never persisted across users.
+PRIME_ITER_REASON=""
+PRIME_RESCUE_ATTEMPTED_FOR=""
+
 say "Background loop started (pid $$)"
 
 while (( iter < MAX_ITER )); do
   iter=$((iter + 1))
+
+  # §4.7.1: clear the one-shot Prime rescue override at the TOP of every
+  # iteration's outcome dispatch so a NORMAL iter can never inherit a stale
+  # PRIME_ITER_REASON and accidentally run under the Prime profile. The rescue
+  # block below RE-sets it (transiently) only when it dispatches a rescue.
+  prime_clear_iter_reason
 
   if [[ -f "$STOP_FILE" ]]; then
     say "STOP file detected. Exiting cleanly."
@@ -590,8 +756,29 @@ while (( iter < MAX_ITER )); do
     esac
     # Call directly (NOT in a subshell) so the rolling counters persist.
     if loop_spiral_track "$lvl_outcome" "$lvl_task" "$lvl_limit"; then
-      say "  ⟳ loop-level spiral declared on task: ${lvl_task:-unknown} (hang=$LOOP_SPIRAL_HANG_COUNT fail=$LOOP_SPIRAL_FAIL_COUNT limit=$lvl_limit). Prime rescue dispatch lands in T6b."
+      say "  ⟳ loop-level spiral declared on task: ${lvl_task:-unknown} (hang=$LOOP_SPIRAL_HANG_COUNT fail=$LOOP_SPIRAL_FAIL_COUNT limit=$lvl_limit)"
     fi
+  fi
+
+  # --- Loop-level Prime RESCUE dispatch (§4.6 / §4.7, T6b) ----------------
+  # Consume the declared spiral: on a single-shot-eligible rescue (gate below),
+  # set the one-shot PRIME_ITER_REASON, record the task in
+  # PRIME_RESCUE_ATTEMPTED_FOR (so it fires AT MOST ONCE per task), and RE-RUN the
+  # SAME iteration number under the Prime profile from round 1 (the rescue briefing
+  # + Prime profile env are applied by run_one_iter via PRIME_ITER_REASON). After
+  # the rescue, ITER_MARKER reflects the RESCUE outcome — so the case dispatch
+  # below acts on what Prime did. On Prime failure the single-shot guard prevents
+  # re-dispatch and the loop falls through to the normal auto-skip/oracle path.
+  # NOTE: the strict ordering vs auto-skip/hard-pause (Prime gate FIRST) is T6b2.
+  if loop_prime_rescue_should_dispatch "$lvl_task"; then
+    prime_rescue_attempted_add "$lvl_task"
+    PRIME_ITER_REASON="loop-level spiral on the same first-unchecked task across iterations (hang=$LOOP_SPIRAL_HANG_COUNT fail=$LOOP_SPIRAL_FAIL_COUNT, limit=${lvl_limit:-3}); the cheap worker's approach is almost certainly wrong"
+    say "  ⟳ dispatching SINGLE-SHOT loop-level Prime rescue for: ${lvl_task:-unknown}"
+    ralph_notify ralph_halted "iter $iter: loop-level spiral — dispatching Oracle Prime rescue for ${lvl_task:-unknown}"
+    run_one_iter "$iter"   # re-run under Prime (PRIME_ITER_REASON consumed by run_one_iter)
+    json_set "$STATE" "total_iters_run" "$iter"
+    # Signal consumed; the rolling detector re-evaluates fresh next iteration.
+    LOOP_SPIRAL_DECLARED=0
   fi
 
   case "$ITER_MARKER" in
