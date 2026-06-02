@@ -76,6 +76,18 @@ class UserSettings(BaseModel):
     # rather than relying on ``extra="allow"``.
     default_ralph_oracle_profile: Optional[str] = None
 
+    # NEW (POCKETHANDS_RALPH_ORACLE_PRIME PRD §4.5, T2) — the user's chosen
+    # ORACLE PRIME LlmProfile name (the strongest tier that TAKES OVER on a
+    # spiral, then hands back). Surfaced to the TOP LEVEL of the GET ``/settings``
+    # response exactly like the sibling worker + oracle fields above. ``None`` (or
+    # blank) means "fall back to the oracle profile" (which itself falls back to
+    # the worker, §4.5) — so with nothing set all three tiers resolve to the
+    # user's active profile. Like the worker/oracle fields, the live read/write
+    # path is the dict-native ``app_server.ralph_runner_profile`` accessor
+    # (``PRIME_FIELD``); this declaration just makes the field an explicit part of
+    # the response schema rather than relying on ``extra="allow"``.
+    default_ralph_oracle_prime_profile: Optional[str] = None
+
     # NEW (this PRD) — the user's chosen Sentinel-review LlmProfile name.
     default_sentinel_review_profile: Optional[str] = None
     # NEW (this PRD) — last sync result for the chip.

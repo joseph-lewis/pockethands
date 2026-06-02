@@ -449,6 +449,91 @@ def test_t2_combined_projection_tolerates_empty_settings():
     }
 
 
+def test_t2_prime_put_diff_round_trips_to_top_level_get():
+    """Tracker T2 exit criterion for the PRIME field: a PUT
+    ``{agent_settings_diff:{default_ralph_oracle_prime_profile:"opus"}}``
+    round-trips through GET as a TOP-LEVEL ``default_ralph_oracle_prime_profile``,
+    and the worker + oracle siblings are untouched by the prime PUT."""
+    # Start from a realistic stored blob that ALREADY has worker + oracle set,
+    # so we can prove the prime PUT leaves both untouched (T2 "worker+oracle
+    # values are untouched").
+    stored = {
+        "agent_settings": {
+            "model": "claude-opus-4-7",
+            "mcp_config": {"servers": [{"name": "sentinel"}]},
+            FIELD: "cheap-worker",
+            ORACLE_FIELD: "mid-oracle",
+        }
+    }
+
+    # PUT {agent_settings_diff: {default_ralph_oracle_prime_profile: "opus"}}.
+    put_body = settings_diff_for_profile("opus", PRIME_FIELD)
+    assert put_body == {PRIME_FIELD: "opus"}
+    _apply_put_diff(stored, put_body)
+
+    # GET projects the prime field to the TOP LEVEL of the response.
+    response = project_ralph_profiles_get_response(stored)
+    assert response[PRIME_FIELD] == "opus"
+    # The worker + oracle fields are untouched by the prime PUT.
+    assert response[FIELD] == "cheap-worker"
+    assert response[ORACLE_FIELD] == "mid-oracle"
+    # Unrelated siblings in agent_settings were never clobbered either.
+    assert stored["agent_settings"]["model"] == "claude-opus-4-7"
+    assert stored["agent_settings"]["mcp_config"]["servers"][0]["name"] == "sentinel"
+
+
+def test_t2_prime_blank_put_reads_back_null_top_level():
+    """A blank prime PUT normalizes to null on disk and surfaces as a top-level
+    null on GET, without disturbing the worker/oracle siblings."""
+    stored = {
+        "agent_settings": {
+            FIELD: "cheap-worker",
+            ORACLE_FIELD: "mid-oracle",
+            PRIME_FIELD: "opus",
+        }
+    }
+    # PUT a blank value → normalized to null in the diff and on disk.
+    _apply_put_diff(stored, settings_diff_for_profile("   ", PRIME_FIELD))
+    assert stored["agent_settings"][PRIME_FIELD] is None
+    # GET surfaces it as a top-level null; worker/oracle untouched.
+    response = project_ralph_profiles_get_response(stored)
+    assert response[PRIME_FIELD] is None
+    assert response[FIELD] == "cheap-worker"
+    assert response[ORACLE_FIELD] == "mid-oracle"
+
+
+def test_t2_schema_surfaces_prime_field_top_level():
+    """The overlay response schema (``server.settings.schema.UserSettings``)
+    declares the prime field at the TOP LEVEL exactly like the worker + oracle
+    fields, defaulting to None and round-tripping with siblings untouched."""
+    pytest.importorskip("pydantic")
+    from openhands.server.settings.schema import UserSettings
+
+    # Default → None, beside the worker + oracle fields.
+    s = UserSettings()
+    assert s.default_ralph_oracle_prime_profile is None
+    assert s.default_ralph_oracle_profile is None
+    assert s.default_ralph_runner_profile is None
+
+    # A populated round-trip surfaces the prime field and never drops the
+    # worker/oracle siblings or upstream ``extra="allow"`` keys.
+    raw = {
+        "model": "claude-opus-4-7",
+        "default_ralph_runner_profile": "cheap-worker",
+        "default_ralph_oracle_profile": "mid-oracle",
+        "default_ralph_oracle_prime_profile": "strong-prime",
+    }
+    again = UserSettings.model_validate(UserSettings.model_validate(raw).model_dump())
+    assert again.default_ralph_oracle_prime_profile == "strong-prime"
+    assert again.default_ralph_oracle_profile == "mid-oracle"
+    assert again.default_ralph_runner_profile == "cheap-worker"
+    dumped = again.model_dump()
+    assert dumped["default_ralph_oracle_prime_profile"] == "strong-prime"
+    assert dumped["default_ralph_oracle_profile"] == "mid-oracle"
+    assert dumped["default_ralph_runner_profile"] == "cheap-worker"
+    assert dumped["model"] == "claude-opus-4-7"  # extra="allow" sibling survives
+
+
 def test_t2_schema_surfaces_oracle_field_top_level():
     """The overlay response schema (``server.settings.schema.UserSettings``)
     declares the oracle field at the TOP LEVEL exactly like the worker field,
