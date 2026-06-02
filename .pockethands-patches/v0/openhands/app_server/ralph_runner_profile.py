@@ -67,6 +67,15 @@ FIELD = "default_ralph_runner_profile"
 #: to the worker profile" (§4.2) — today's behaviour exactly.
 ORACLE_FIELD = "default_ralph_oracle_profile"
 
+#: The ORACLE PRIME profile (ORACLE_PRIME PRD §4.5) — the (typically strongest)
+#: model that TAKES OVER when the worker spirals at either altitude (in-iter or
+#: loop-level), surgically fixes the blocker, then hands back. Stored in the SAME
+#: per-user ``agent_settings`` blob, with the SAME normalization, path-traversal
+#: guard, and atomic write. ``None`` (or blank) means "fall back to the oracle
+#: profile" (which itself falls back to the worker, §4.5) — so with nothing set
+#: all three tiers resolve to the user's active profile.
+PRIME_FIELD = "default_ralph_oracle_prime_profile"
+
 #: Per-user state tree — mirror ``provider_token_store`` so both stores resolve
 #: the SAME ``~/.openhands/users/<user_id>`` dir. ``OPENHANDS_USERS_DIR`` lets
 #: the container deploy point at the persisted ``/.openhands/users`` volume;
@@ -198,16 +207,19 @@ def project_get_settings_response(settings: Any, field: str = FIELD) -> dict:
 
 
 def project_ralph_profiles_get_response(settings: Any) -> dict:
-    """Surface BOTH Ralph profile fields (worker + oracle) to the TOP LEVEL of
-    the ``GET /settings`` response in one slice — the projection the settings-
-    response overlay splices in so the Flutter client reads each at
+    """Surface ALL THREE Ralph profile fields (worker + oracle + oracle prime) to
+    the TOP LEVEL of the ``GET /settings`` response in one slice — the projection
+    the settings-response overlay splices in so the Flutter client reads each at
     ``raw['default_ralph_runner_profile']`` / ``raw['default_ralph_oracle_profile']``
-    (ORACLE_WORKER PRD §4.1 / tracker T2). Oracle ``None`` means "same as worker"
-    (§4.2); the client/runner applies that fallback — the wire stays honest
-    (``null`` = unset), never pre-resolving the oracle to the worker value here."""
+    / ``raw['default_ralph_oracle_prime_profile']`` (ORACLE_WORKER PRD §4.1 +
+    ORACLE_PRIME PRD §4.5 / tracker T1–T2). Oracle ``None`` means "same as worker"
+    and prime ``None`` means "same as oracle" (§4.5); the client/runner applies
+    those fallbacks — the wire stays honest (``null`` = unset), never pre-resolving
+    a tier to a parent value here."""
     return {
         **project_get_settings_response(settings, FIELD),
         **project_get_settings_response(settings, ORACLE_FIELD),
+        **project_get_settings_response(settings, PRIME_FIELD),
     }
 
 
@@ -318,4 +330,28 @@ def write_user_oracle_profile(
     path-traversal guard + atomic write + per-user isolation as the worker."""
     return _write_user_profile_field(
         user_id, ORACLE_FIELD, value, users_root=users_root
+    )
+
+
+def read_user_oracle_prime_profile(
+    user_id: str, *, users_root: str | Path | None = None
+) -> str | None:
+    """GET the ORACLE PRIME profile (ORACLE_PRIME PRD §4.5) — the model the loop's
+    spiral-rescue arm takes over with. Returns the normalized profile name, or
+    ``None`` when unset / blank (caller then falls back to the oracle profile, and
+    in turn the worker, §4.5). Same path-traversal guard + per-user isolation as
+    the worker/oracle reads."""
+    return _read_user_profile_field(user_id, PRIME_FIELD, users_root=users_root)
+
+
+def write_user_oracle_prime_profile(
+    user_id: str, value: Any, *, users_root: str | Path | None = None
+) -> str | None:
+    """PUT the ORACLE PRIME profile — apply ``{agent_settings_diff:
+    {PRIME_FIELD: value}}`` to the user's ``settings.json`` via read-modify-write,
+    preserving ALL other keys (the worker AND oracle fields included, so all three
+    stay independent). Returns the stored (normalized) value. Same path-traversal
+    guard + atomic write + per-user isolation as the worker/oracle."""
+    return _write_user_profile_field(
+        user_id, PRIME_FIELD, value, users_root=users_root
     )
