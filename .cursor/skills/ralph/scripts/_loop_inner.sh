@@ -220,6 +220,120 @@ prime_rescue_runner_env() {
   printf 'OH_PRIME_ENABLED=%s\n'  "false"
 }
 
+# ---------------------------------------------------------------------------
+# CRITICAL ordering — auto-skip / hard-pause must NOT pre-empt Prime
+# (Oracle Prime PRD §4.6.1, T6b2).
+#
+# The driver's pre-existing "give up on a stuck task" paths (auto-skip on the hang
+# path, oracle-auto-escalate + hard-pause on the fail path) are gated on thresholds
+# (loop.same_task_hang_limit, MAX_CONSECUTIVE_FAILURES) that can be LOWER than
+# oracle_prime.loop_fail_limit. If a give-up path fires first, the loop-level Prime
+# rescue (which only fires at loop_fail_limit) NEVER gets its shot. §4.6.1 fixes the
+# ordering so the order is always: N cheap-Worker attempts → 1 Prime rescue →
+# (only if Prime ALSO fails) auto-skip/escalate. These are pure decision helpers so
+# the unit test can exercise the ordering without running the loop body.
+
+# resolve_same_task_hang_limit: echo the auto-skip hang threshold from config
+# (loop.same_task_hang_limit if a positive int; else default 2). This is the
+# pre-Prime "give up after N hangs on the same task" knob — left UNCHANGED in
+# meaning; §4.6.1 only AND-guards it so it can't pre-empt Prime.
+resolve_same_task_hang_limit() {
+  local v
+  v="$(json_get "$CONFIG" loop.same_task_hang_limit)"
+  if [[ "$v" =~ ^[0-9]+$ ]]; then echo "$v"; return 0; fi
+  echo 2
+}
+
+# prime_can_intervene <task>: 0-exit iff Prime is STILL able to rescue this exact
+# task — i.e. Prime is enabled (master kill switch), a Prime profile resolves, AND
+# Prime has NOT already attempted this task (single-shot). The inverse of "prime is
+# disabled OR prime already tried this task" from §4.6.1.
+prime_can_intervene() {
+  local task="$1"
+  loop_prime_enabled || return 1
+  loop_prime_profile_resolvable || return 1
+  prime_rescue_attempted_has "$task" && return 1
+  return 0
+}
+
+# auto_skip_allowed <task>: 0-exit iff the auto-skip / give-up path is ALLOWED to
+# fire — i.e. Prime can NOT intervene (disabled, no resolvable profile, OR already
+# tried this task). This is the §4.6.1 guard ANDed into the existing auto-skip
+# condition: auto-skip is SUPPRESSED until Prime has had its rescue attempt. When
+# Prime is disabled this collapses to "always allowed" → the original pre-Prime
+# auto-skip-at-same_task_hang_limit behaviour, byte-for-byte.
+#   auto_skip_allowed = (prime_disabled OR prime_already_tried_this_task)
+#                     = NOT prime_can_intervene
+auto_skip_allowed() {
+  local task="$1"
+  prime_can_intervene "$task" && return 1
+  return 0
+}
+
+# clamp_max_consecutive_failures <max> <fail_limit>: echo the effective hard-pause
+# threshold (§4.6.1 (c)). The hard-pause threshold MUST stay ABOVE loop_fail_limit
+# so the loop never pauses-on-failures before Prime gets its rescue. When Prime is
+# ENABLED and max <= fail_limit, echo fail_limit+1 (clamped); otherwise echo max
+# unchanged. PURE — the caller logs the warning when the value changes.
+clamp_max_consecutive_failures() {
+  local max="$1" fail_limit="$2"
+  [[ "$max" =~ ^[0-9]+$ ]] || { echo "$max"; return 0; }
+  [[ "$fail_limit" =~ ^[0-9]+$ ]] || { echo "$max"; return 0; }
+  if loop_prime_enabled && (( max <= fail_limit )); then
+    echo $(( fail_limit + 1 ))
+  else
+    echo "$max"
+  fi
+}
+
+# loop_level_action <outcome> <task> <hang_limit> <fail_limit>: the SINGLE ordered
+# loop-level gate (§4.6.1 (b)). Updates the rolling same-task tracker, then
+# evaluates the give-up gates in the REQUIRED order — the loop-level Prime rescue
+# gate FIRST, auto-skip ONLY after — and sets the LOOP_LEVEL_ACTION global to
+# exactly one word:
+#   prime_rescue : a loop-level spiral was declared AND Prime can still intervene
+#                  (enabled + resolvable + not-yet-tried this task). The driver
+#                  re-runs the SAME iter under the Prime profile.
+#   auto_skip    : Prime can NOT intervene (disabled / no profile / already tried)
+#                  AND the same-task HANG streak has reached same_task_hang_limit.
+#                  Only reachable AFTER Prime has had its shot (or with Prime off,
+#                  where it is the unchanged pre-Prime auto-skip).
+#   none         : neither give-up gate fires this iter → the driver falls through
+#                  to its normal per-marker handling (oracle / hard-pause etc).
+# MUST be called DIRECTLY (never inside a command-substitution subshell) so the
+# rolling LOOP_SPIRAL_* counter increments persist — read the result off the
+# LOOP_LEVEL_ACTION global, exactly like loop_spiral_track / LOOP_SPIRAL_DECLARED.
+loop_level_action() {
+  local outcome="$1" task="$2" hang_limit="$3" fail_limit="$4"
+  [[ "$hang_limit" =~ ^[0-9]+$ ]] || hang_limit=2
+  [[ "$fail_limit" =~ ^[0-9]+$ ]] || fail_limit=3
+  LOOP_LEVEL_ACTION=none
+
+  # Update the rolling same-task hang/fail counters + the loop-level spiral signal
+  # (T6a). Called directly so the increments land in the shared globals.
+  loop_spiral_track "$outcome" "$task" "$fail_limit" || true
+
+  # GATE 1 (FIRST — §4.6.1 (b)): loop-level Prime rescue. Sits BEFORE auto-skip so
+  # a lower same_task_hang_limit can never pre-empt Prime.
+  if loop_prime_rescue_should_dispatch "$task"; then
+    LOOP_LEVEL_ACTION=prime_rescue
+    return 0
+  fi
+
+  # GATE 2: auto-skip — only on the HANG path, only once the same-task hang streak
+  # reaches same_task_hang_limit, AND only when auto-skip is allowed (Prime can't /
+  # already-did intervene). The auto_skip_allowed guard is what keeps a low
+  # same_task_hang_limit from firing before Prime at hang #2 (§4.6.1 (a)).
+  if [[ "$outcome" == hang ]] \
+     && (( LOOP_SPIRAL_HANG_COUNT >= hang_limit )) \
+     && auto_skip_allowed "$task"; then
+    LOOP_LEVEL_ACTION=auto_skip
+    return 0
+  fi
+
+  return 0
+}
+
 # Library mode: source for the functions above WITHOUT running the loop body
 # (used by tests/scripts/test_loop_spiral_detection.sh and
 # tests/scripts/test_loop_prime_rescue.sh). Mirrors the RALPH_OH_RUNNER_LIB seam
@@ -707,6 +821,25 @@ LOOP_SPIRAL_DECLARED=0
 PRIME_ITER_REASON=""
 PRIME_RESCUE_ATTEMPTED_FOR=""
 
+# Loop-level ordering decision (§4.6.1, T6b2). Set by loop_level_action() each
+# iter to prime_rescue | auto_skip | none — the ordered give-up gate that keeps
+# auto-skip / hard-pause from pre-empting the Prime rescue.
+LOOP_LEVEL_ACTION=none
+
+# §4.6.1 (c): keep the hard-pause threshold ABOVE loop_fail_limit when Prime is
+# enabled, so the hard-pause (MAX_CONSECUTIVE_FAILURES) can NEVER swallow Prime's
+# rescue turn. A misconfigured MAX_CONSECUTIVE_FAILURES <= loop_fail_limit is
+# warned + clamped to loop_fail_limit + 1 for this run (config is never rewritten).
+if loop_prime_enabled; then
+  _lvl_fail_limit="$(resolve_loop_fail_limit)"
+  _clamped_max="$(clamp_max_consecutive_failures "$MAX_CONSECUTIVE_FAILURES" "$_lvl_fail_limit")"
+  if [[ "$_clamped_max" != "$MAX_CONSECUTIVE_FAILURES" ]]; then
+    warn "Oracle Prime enabled but MAX_CONSECUTIVE_FAILURES=$MAX_CONSECUTIVE_FAILURES <= loop_fail_limit=$_lvl_fail_limit — clamping to $_clamped_max so the hard-pause can't pre-empt Prime (§4.6.1)."
+    MAX_CONSECUTIVE_FAILURES="$_clamped_max"
+  fi
+  unset _lvl_fail_limit _clamped_max
+fi
+
 say "Background loop started (pid $$)"
 
 while (( iter < MAX_ITER )); do
@@ -740,45 +873,79 @@ while (( iter < MAX_ITER )); do
   run_one_iter "$iter"
   json_set "$STATE" "total_iters_run" "$iter"
 
-  # --- Loop-level spiral detection (§4.6, T6a) — DETECTION ONLY ------------
-  # Master kill switch (§4.7): the entire gate is skipped when Prime is
-  # disabled, so the driver behaves byte-for-byte as it did pre-Prime. The
-  # single-shot Prime RESCUE dispatch (consuming LOOP_SPIRAL_DECLARED) lands in
-  # T6b/T6b2; here we only update the rolling tracker and emit the signal.
+  # --- Loop-level ordered give-up gate (§4.6 / §4.6.1, T6a+T6b+T6b2) -------
+  # Master kill switch (§4.7): the entire block is skipped when Prime is disabled,
+  # so the driver behaves byte-for-byte as it did pre-Prime. When enabled,
+  # loop_level_action() updates the rolling same-task tracker (T6a) and returns the
+  # ORDERED decision (T6b2): the loop-level Prime rescue gate is evaluated FIRST,
+  # auto-skip ONLY after — so a low same_task_hang_limit can never pre-empt Prime.
   LOOP_SPIRAL_DECLARED=0
+  LOOP_LEVEL_ACTION=none
   if loop_prime_enabled; then
     lvl_task="$(grep -nE '^\s*-\s*\[\s*\]' "$TRACKER" | head -1 | sed 's/^[0-9]*://' || true)"
     lvl_limit="$(resolve_loop_fail_limit)"
+    lvl_hang_limit="$(resolve_same_task_hang_limit)"
     case "$ITER_MARKER" in
       RALPH_ITER_OK)   lvl_outcome=ok ;;
       RALPH_ITER_FAIL) lvl_outcome=fail ;;
       *)               [[ "$ITER_HUNG" -eq 1 ]] && lvl_outcome=hang || lvl_outcome=other ;;
     esac
-    # Call directly (NOT in a subshell) so the rolling counters persist.
-    if loop_spiral_track "$lvl_outcome" "$lvl_task" "$lvl_limit"; then
+    # Call DIRECTLY (NOT in a subshell) so the rolling counters + LOOP_LEVEL_ACTION
+    # persist. Read the ordered decision off LOOP_LEVEL_ACTION below.
+    loop_level_action "$lvl_outcome" "$lvl_task" "$lvl_hang_limit" "$lvl_limit"
+    [[ "$LOOP_SPIRAL_DECLARED" == "1" ]] && \
       say "  ⟳ loop-level spiral declared on task: ${lvl_task:-unknown} (hang=$LOOP_SPIRAL_HANG_COUNT fail=$LOOP_SPIRAL_FAIL_COUNT limit=$lvl_limit)"
-    fi
-  fi
 
-  # --- Loop-level Prime RESCUE dispatch (§4.6 / §4.7, T6b) ----------------
-  # Consume the declared spiral: on a single-shot-eligible rescue (gate below),
-  # set the one-shot PRIME_ITER_REASON, record the task in
-  # PRIME_RESCUE_ATTEMPTED_FOR (so it fires AT MOST ONCE per task), and RE-RUN the
-  # SAME iteration number under the Prime profile from round 1 (the rescue briefing
-  # + Prime profile env are applied by run_one_iter via PRIME_ITER_REASON). After
-  # the rescue, ITER_MARKER reflects the RESCUE outcome — so the case dispatch
-  # below acts on what Prime did. On Prime failure the single-shot guard prevents
-  # re-dispatch and the loop falls through to the normal auto-skip/oracle path.
-  # NOTE: the strict ordering vs auto-skip/hard-pause (Prime gate FIRST) is T6b2.
-  if loop_prime_rescue_should_dispatch "$lvl_task"; then
-    prime_rescue_attempted_add "$lvl_task"
-    PRIME_ITER_REASON="loop-level spiral on the same first-unchecked task across iterations (hang=$LOOP_SPIRAL_HANG_COUNT fail=$LOOP_SPIRAL_FAIL_COUNT, limit=${lvl_limit:-3}); the cheap worker's approach is almost certainly wrong"
-    say "  ⟳ dispatching SINGLE-SHOT loop-level Prime rescue for: ${lvl_task:-unknown}"
-    ralph_notify ralph_halted "iter $iter: loop-level spiral — dispatching Oracle Prime rescue for ${lvl_task:-unknown}"
-    run_one_iter "$iter"   # re-run under Prime (PRIME_ITER_REASON consumed by run_one_iter)
-    json_set "$STATE" "total_iters_run" "$iter"
-    # Signal consumed; the rolling detector re-evaluates fresh next iteration.
-    LOOP_SPIRAL_DECLARED=0
+    # GATE 1 (FIRST): loop-level Prime RESCUE dispatch (§4.6 / §4.7, T6b). On a
+    # single-shot-eligible rescue, set the one-shot PRIME_ITER_REASON, record the
+    # task in PRIME_RESCUE_ATTEMPTED_FOR (so it fires AT MOST ONCE per task), and
+    # RE-RUN the SAME iteration number under the Prime profile from round 1 (the
+    # rescue briefing + Prime profile env are applied by run_one_iter via
+    # PRIME_ITER_REASON). After the rescue, ITER_MARKER reflects the RESCUE outcome.
+    # On Prime failure the single-shot guard prevents re-dispatch and the NEXT iter's
+    # loop_level_action falls through to auto-skip (Prime can no longer intervene).
+    if [[ "$LOOP_LEVEL_ACTION" == "prime_rescue" ]]; then
+      prime_rescue_attempted_add "$lvl_task"
+      PRIME_ITER_REASON="loop-level spiral on the same first-unchecked task across iterations (hang=$LOOP_SPIRAL_HANG_COUNT fail=$LOOP_SPIRAL_FAIL_COUNT, limit=${lvl_limit:-3}); the cheap worker's approach is almost certainly wrong"
+      say "  ⟳ dispatching SINGLE-SHOT loop-level Prime rescue for: ${lvl_task:-unknown}"
+      ralph_notify ralph_halted "iter $iter: loop-level spiral — dispatching Oracle Prime rescue for ${lvl_task:-unknown}"
+      run_one_iter "$iter"   # re-run under Prime (PRIME_ITER_REASON consumed by run_one_iter)
+      json_set "$STATE" "total_iters_run" "$iter"
+      LOOP_SPIRAL_DECLARED=0  # signal consumed; re-evaluate fresh next iteration
+
+    # GATE 2 (only AFTER Prime had its shot, §4.6.1): auto-skip the genuinely-stuck
+    # task. Reached only when auto_skip_allowed (Prime disabled / no profile / already
+    # tried) AND the same-task hang streak hit same_task_hang_limit. Flip the first
+    # unchecked box to [x] with a note, append a FOLLOW-UP so the work isn't lost,
+    # and reset the counters so the next iter starts on a fresh task.
+    elif [[ "$LOOP_LEVEL_ACTION" == "auto_skip" ]]; then
+      warn "  ⏭  iter $iter hung on the SAME task ${LOOP_SPIRAL_HANG_COUNT}× — auto-skipping (Oracle Prime already attempted it and could not unblock)."
+      warn "     Task: ${lvl_task:-unknown}"
+      ralph_notify ralph_halted "iter $iter: auto-skip after Prime rescue failed — ${lvl_task:-unknown}"
+      skip_note="<!-- auto-skipped $(timestamp) after ${LOOP_SPIRAL_HANG_COUNT} same-task hangs (Oracle Prime rescue exhausted) — see .ralph/journal.md and FOLLOW-UP below -->"
+      perl -i -pe '
+        if (!$done && s/^(\s*-\s*)\[\s*\](\s+)(.+)$/$1\[x\]$2$3 '"$skip_note"'/) { $done = 1; }
+      ' "$TRACKER" 2>/dev/null || true
+      followup_text="- [ ] FOLLOW-UP (auto-added by Ralph $(date -u +%Y-%m-%d)): re-attempt task auto-skipped after ${LOOP_SPIRAL_HANG_COUNT} hangs + a Prime rescue. Original task: $(printf '%s' "$lvl_task" | sed 's/^[[:space:]]*-[[:space:]]*\[[[:space:]]*x\?[[:space:]]*\][[:space:]]*//')"
+      awk -v note="$skip_note" -v insert="$followup_text" '
+        { print } $0 ~ note && !ins { print insert; ins = 1 }
+      ' "$TRACKER" > "$TRACKER.tmp" 2>/dev/null && mv "$TRACKER.tmp" "$TRACKER"
+      {
+        echo ""
+        echo "## Auto-skip $(timestamp) — iter $iter"
+        echo "After ${LOOP_SPIRAL_HANG_COUNT} same-task hangs AND an exhausted Oracle Prime rescue, the loop runner auto-skipped this task and added a FOLLOW-UP item. Task was:"
+        echo ""
+        echo "> ${lvl_task:-unknown}"
+      } >> .ralph/journal.md 2>/dev/null || true
+      LOOP_SPIRAL_TASK=""; LOOP_SPIRAL_HANG_COUNT=0; LOOP_SPIRAL_FAIL_COUNT=0; LOOP_SPIRAL_DECLARED=0
+      consecutive_failures=0
+      json_set "$STATE" "consecutive_failures" "0"
+      read -r unchecked checked <<<"$(count_tasks "$TRACKER")"
+      json_set "$STATE" "completed_tasks" "$checked"
+      say "    auto-skip done; advancing to next task. ($checked done / $((unchecked + checked)) total)"
+      sleep "$MIN_SECONDS"
+      continue
+    fi
   fi
 
   case "$ITER_MARKER" in
