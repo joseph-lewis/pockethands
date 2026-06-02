@@ -19,6 +19,27 @@
       "added_at": "2026-06-02T13:13:29Z",
       "status": "pending",
       "init_args": []
+    },
+    {
+      "id": "q-1780411210-GOCODE_PROJECT_SETTINGS_PRD_2026-06-02",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/GOCODE_PROJECT_SETTINGS_PRD_2026-06-02.md",
+      "added_at": "2026-06-02T14:40:10Z",
+      "status": "pending",
+      "init_args": []
+    },
+    {
+      "id": "q-1780411220-GOCODE_UNIFIED_CHAT_AND_AUTOPILOT_PRD_2026-06-02",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/GOCODE_UNIFIED_CHAT_AND_AUTOPILOT_PRD_2026-06-02.md",
+      "added_at": "2026-06-02T14:40:20Z",
+      "status": "pending",
+      "init_args": []
+    },
+    {
+      "id": "q-1780411220-GOCODE_NOTIFY_PULL_BEFORE_PUSH_AND_AI_SOLVE_PRD_2026-06-02",
+      "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/GOCODE_NOTIFY_PULL_BEFORE_PUSH_AND_AI_SOLVE_PRD_2026-06-02.md",
+      "added_at": "2026-06-02T14:40:20Z",
+      "status": "pending",
+      "init_args": []
     }
   ]
 }

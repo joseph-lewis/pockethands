@@ -30,7 +30,7 @@
 
 ## Milestone P2 — Server sandbox auto-push
 
-- [ ] T-P1: Locate/define sandbox turn-completion hook; gate on `notify_settings`; run §2.1 git flow inside sandbox. Pytest with fake git + temp repo; isolation test.
+- [x] T-P1: Locate/define sandbox turn-completion hook; gate on `notify_settings`; run §2.1 git flow inside sandbox. Pytest with fake git + temp repo; isolation test.
 - [ ] T-P2: Server commit-message generation via active LLM profile + deterministic fallback. Pytest with stubbed LLM client.
 
 ## Milestone D — Docs + deploy
