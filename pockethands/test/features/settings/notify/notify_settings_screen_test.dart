@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:pockethands/features/settings/connect_agent/connect_agent_service.dart';
 import 'package:pockethands/features/settings/notify/notify_settings.dart';
 import 'package:pockethands/features/settings/notify/notify_settings_screen.dart';
 import 'package:pockethands/features/settings/notify/notify_settings_service.dart';
@@ -34,6 +35,13 @@ class _FakeNotifyService extends NotifySettingsService {
     NotifySettingsResult(settings: NotifySettings.defaults()),
   );
   final List<Map<String, dynamic>> sentDiffs = <Map<String, dynamic>>[];
+
+  /// Result each [renameKey] returns; the requested (id, label) pairs are
+  /// recorded so the connected-machines tests can assert the PATCH.
+  RenameKeyResult renameResult =
+      const RenameKeyOk(NotifyKey(id: '', label: ''));
+  final List<({String id, String label})> renamed =
+      <({String id, String label})>[];
 
   @override
   Future<NotifySettingsLoad> getSettings({
@@ -54,6 +62,45 @@ class _FakeNotifyService extends NotifySettingsService {
     sentDiffs.add(diff);
     return updateResult;
   }
+
+  @override
+  Future<RenameKeyResult> renameKey({
+    required String baseUrl,
+    required String id,
+    required String label,
+    CancelToken? cancelToken,
+  }) async {
+    renamed.add((id: id, label: label));
+    return renameResult;
+  }
+}
+
+/// In-memory `ConnectAgentService` for the connected-machines section (T-A5):
+/// returns canned key lists and records revokes. Renames go through the
+/// [NotifySettingsService.renameKey] fake below.
+class _FakeConnectAgentService extends ConnectAgentService {
+  _FakeConnectAgentService() : super(dio: Dio());
+
+  ListKeysResult listResult = const ListKeysOk(<ConnectedAgent>[]);
+  RevokeKeyResult revokeResult = const RevokeKeyOk();
+  final List<String> revokedIds = <String>[];
+
+  @override
+  Future<ListKeysResult> listKeys({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async =>
+      listResult;
+
+  @override
+  Future<RevokeKeyResult> revokeKey({
+    required String baseUrl,
+    required String id,
+    CancelToken? cancelToken,
+  }) async {
+    revokedIds.add(id);
+    return revokeResult;
+  }
 }
 
 NotifySettingsLoadOk _ok(
@@ -70,7 +117,11 @@ NotifySettingsLoadOk _ok(
   );
 }
 
-Future<void> _pump(WidgetTester tester, _FakeNotifyService fake) async {
+Future<void> _pump(
+  WidgetTester tester,
+  _FakeNotifyService fake, {
+  _FakeConnectAgentService? connect,
+}) async {
   // A tall surface so the whole single-scroll screen (now several groups deep)
   // is laid out without any item falling outside the ListView's cache extent —
   // otherwise off-screen tiles aren't built and `find.byKey` returns nothing.
@@ -82,6 +133,8 @@ Future<void> _pump(WidgetTester tester, _FakeNotifyService fake) async {
     ProviderScope(
       overrides: <Override>[
         notifySettingsServiceProvider.overrideWithValue(fake),
+        connectAgentServiceProvider
+            .overrideWithValue(connect ?? _FakeConnectAgentService()),
       ],
       child: const MaterialApp(home: NotifySettingsScreen()),
     ),
@@ -437,5 +490,129 @@ void main() {
     final footer = tester.widget<Text>(
         find.byKey(const ValueKey('notify-changed-from')));
     expect(footer.data, contains('MacBook'));
+  });
+
+  // ------------------------------------------------------------------------
+  // T-A5: Connected machines inline (rename + revoke) + the per-project
+  // overrides entry tile.
+  // ------------------------------------------------------------------------
+
+  testWidgets('connected machines: renders one row per key + connect tile',
+      (tester) async {
+    final connect = _FakeConnectAgentService()
+      ..listResult = const ListKeysOk(<ConnectedAgent>[
+        ConnectedAgent(id: 'm1', label: 'MacBook — Cursor'),
+        ConnectedAgent(id: 'm2', label: 'Linux box — Claude'),
+      ]);
+    await _pump(tester, _FakeNotifyService(), connect: connect);
+
+    expect(find.byKey(const ValueKey('notify-machine-m1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('notify-machine-m2')), findsOneWidget);
+    expect(find.text('MacBook — Cursor'), findsOneWidget);
+    expect(find.byKey(const ValueKey('notify-connect-another-tile')),
+        findsOneWidget);
+  });
+
+  testWidgets('connected machines: empty list still shows the connect tile',
+      (tester) async {
+    await _pump(tester, _FakeNotifyService());
+
+    expect(find.byKey(const ValueKey('notify-machines-empty')), findsOneWidget);
+    expect(find.byKey(const ValueKey('notify-connect-another-tile')),
+        findsOneWidget);
+  });
+
+  testWidgets('rename: editing a machine PATCHes the new label and updates row',
+      (tester) async {
+    final fake = _FakeNotifyService()
+      ..renameResult =
+          const RenameKeyOk(NotifyKey(id: 'm1', label: 'Work laptop'));
+    final connect = _FakeConnectAgentService()
+      ..listResult = const ListKeysOk(<ConnectedAgent>[
+        ConnectedAgent(id: 'm1', label: 'MacBook — Cursor'),
+      ]);
+    await _pump(tester, fake, connect: connect);
+
+    await tester.tap(find.byKey(const ValueKey('notify-machine-rename-m1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('notify-machine-rename-dialog')),
+        findsOneWidget);
+
+    await tester.enterText(
+        find.byKey(const ValueKey('notify-machine-rename-field')),
+        'Work laptop');
+    await tester.tap(find.byKey(const ValueKey('notify-machine-rename-save')));
+    await tester.pumpAndSettle();
+
+    expect(fake.renamed.single, (id: 'm1', label: 'Work laptop'));
+    expect(find.text('Work laptop'), findsOneWidget);
+    expect(find.text('MacBook — Cursor'), findsNothing);
+  });
+
+  testWidgets('rename: an unchanged label does NOT PATCH', (tester) async {
+    final fake = _FakeNotifyService();
+    final connect = _FakeConnectAgentService()
+      ..listResult = const ListKeysOk(<ConnectedAgent>[
+        ConnectedAgent(id: 'm1', label: 'MacBook — Cursor'),
+      ]);
+    await _pump(tester, fake, connect: connect);
+
+    await tester.tap(find.byKey(const ValueKey('notify-machine-rename-m1')));
+    await tester.pumpAndSettle();
+    // Save without changing the text.
+    await tester.tap(find.byKey(const ValueKey('notify-machine-rename-save')));
+    await tester.pumpAndSettle();
+
+    expect(fake.renamed, isEmpty);
+  });
+
+  testWidgets('revoke: confirming DELETEs the key and removes the row',
+      (tester) async {
+    final connect = _FakeConnectAgentService()
+      ..listResult = const ListKeysOk(<ConnectedAgent>[
+        ConnectedAgent(id: 'm1', label: 'MacBook — Cursor'),
+        ConnectedAgent(id: 'm2', label: 'Linux box — Claude'),
+      ]);
+    await _pump(tester, _FakeNotifyService(), connect: connect);
+
+    await tester.tap(find.byKey(const ValueKey('notify-machine-revoke-m1')));
+    await tester.pumpAndSettle();
+    await tester
+        .tap(find.byKey(const ValueKey('notify-machine-revoke-confirm')));
+    await tester.pumpAndSettle();
+
+    expect(connect.revokedIds, <String>['m1']);
+    expect(find.text('MacBook — Cursor'), findsNothing);
+    expect(find.text('Linux box — Claude'), findsOneWidget);
+  });
+
+  testWidgets('revoke: cancelling does NOT DELETE', (tester) async {
+    final connect = _FakeConnectAgentService()
+      ..listResult = const ListKeysOk(<ConnectedAgent>[
+        ConnectedAgent(id: 'm1', label: 'MacBook — Cursor'),
+      ]);
+    await _pump(tester, _FakeNotifyService(), connect: connect);
+
+    await tester.tap(find.byKey(const ValueKey('notify-machine-revoke-m1')));
+    await tester.pumpAndSettle();
+    await tester
+        .tap(find.byKey(const ValueKey('notify-machine-revoke-cancel')));
+    await tester.pumpAndSettle();
+
+    expect(connect.revokedIds, isEmpty);
+    expect(find.text('MacBook — Cursor'), findsOneWidget);
+  });
+
+  testWidgets('per-project overrides tile shows when auto-push is ON',
+      (tester) async {
+    final fake = _FakeNotifyService()
+      ..getResult = _ok(
+        NotifySettings.defaults().copyWith(
+          autoPush: const AutoPushSettings(enabled: true),
+        ),
+      );
+    await _pump(tester, fake);
+
+    expect(find.byKey(const ValueKey('notify-overrides-tile')), findsOneWidget);
   });
 }

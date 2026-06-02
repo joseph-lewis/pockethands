@@ -166,3 +166,13 @@
 - Files changed: pockethands/lib/features/settings/notify/notify_settings_screen.dart, pockethands/test/features/settings/notify/notify_settings_screen_test.dart
 - Commit: (this iter)
 - Notes: Pure UI on existing T-A2 setters. Added _WhatGetsNotifiedGroup (5 kind toggles + min-duration bottom-sheet picker w/ StatefulWidget Custom dialog per the 2026-06-03 controller-dispose guardrail) and _QuietHoursGroup (master toggle + start/end showTimePicker + read-only tz). Shared test _pump now sets a 1400x4000 surface so lower ListView items render within cache extent (was breaking pre-existing footer/error-banner finds).
+
+### iter-018 @ 2026-06-03 01:50
+- Task picked: T-A5: Connected machines inline (rename + revoke) + per-project overrides screen. Widget tests.
+- Result: success
+- Tests: pass (flutter test scoped to the two notify test files: 31/31)
+- Lint: pass (flutter analyze lib+test notify/: No issues found)
+- Sentinel: unreachable — reviewer provider 401 token_invalidated (10/10 analyzers failed, infra outage, NOT a code finding); skip_if_unreachable=true → gate passed per prompt step 15.
+- Files changed: pockethands/lib/features/settings/notify/notify_settings_screen.dart, pockethands/lib/features/settings/notify/notify_project_overrides_screen.dart (new), pockethands/test/features/settings/notify/notify_settings_screen_test.dart, pockethands/test/features/settings/notify/notify_project_overrides_screen_test.dart (new)
+- Commit: (this iter)
+- Notes: Added _ConnectedMachinesGroup (list via ConnectAgentService.listKeys, inline rename via NotifySettingsService.renameKey, revoke via revokeKey, "connect another" tile) + new NotifyProjectOverridesScreen (list/edit/remove per-repo overrides). Rename dialog + override editor are StatefulWidgets owning their TextEditingController (focus-scope guardrail 2026-06-03). Updated existing screen test _pump to also override connectAgentServiceProvider so the new section's load doesn't construct authenticatedDioProvider. Renamed _OverrideRow/_ProjectOverrideEditor field 'override'→'entry' (it shadowed the @override annotation → analyzer error). Services pre-existed (T-A1); this task is UI-only wiring.

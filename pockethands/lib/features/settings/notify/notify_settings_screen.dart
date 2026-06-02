@@ -27,8 +27,12 @@ import '../../../core/api/api_client.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/server/server_config.dart';
 import '../../../services/push_notification_service.dart';
+import '../connect_agent/connect_agent_screen.dart';
+import '../connect_agent/connect_agent_service.dart';
+import 'notify_project_overrides_screen.dart';
 import 'notify_settings.dart';
 import 'notify_settings_controller.dart';
+import 'notify_settings_service.dart';
 
 /// The GoCode Notify settings screen (PRD §5.2). Built incrementally across
 /// T-A3..T-A7; this file owns the status header + auto-push group.
@@ -83,6 +87,8 @@ class _NotifySettingsScreenState extends ConsumerState<NotifySettingsScreen> {
                   _WhatGetsNotifiedGroup(state: state, controller: controller),
                   const _SectionHeader('Quiet hours'),
                   _QuietHoursGroup(state: state, controller: controller),
+                  const _SectionHeader('Connected machines'),
+                  const _ConnectedMachinesGroup(),
                   if (state.unauthorized || state.lastError != null)
                     _MessageBanner(
                       message: state.unauthorized
@@ -294,6 +300,21 @@ class _AutoPushGroup extends StatelessWidget {
             trailing: const Icon(Icons.chevron_right),
             enabled: !state.saving,
             onTap: () => _pickCommitMode(context),
+          ),
+          ListTile(
+            key: const ValueKey('notify-overrides-tile'),
+            leading: const Icon(Icons.folder_outlined),
+            title: const Text('Per-project overrides'),
+            subtitle: const Text(
+              'Use different auto-push settings for specific repos.',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            enabled: !state.saving,
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const NotifyProjectOverridesScreen(),
+              ),
+            ),
           ),
         ],
       ],
@@ -862,6 +883,378 @@ class _QuietHoursGroup extends StatelessWidget {
       }
     }
     return raw;
+  }
+}
+
+// --------------------------------------------------------------------------
+// 5. Connected machines (rename inline + revoke)
+// --------------------------------------------------------------------------
+
+enum _MachinesStatus { loading, ready, error }
+
+/// Connected-machines group (PRD §5.2 item 5): an inline list of the account's
+/// connected agents (`GET /notify/keys`) with an inline RENAME pencil
+/// (`PATCH /notify/keys/{id}`) and a REVOKE button (`DELETE /notify/keys/{id}`),
+/// plus a "Connect another machine" entry into the existing pairing screen.
+///
+/// Renames go through [NotifySettingsService.renameKey]; list + revoke reuse the
+/// existing [ConnectAgentService] (same endpoints the standalone "Connected
+/// agents" screen drives). Per-user isolation holds server-side via the JWT;
+/// the client never supplies a `user_id` (PRD §0.4).
+class _ConnectedMachinesGroup extends ConsumerStatefulWidget {
+  const _ConnectedMachinesGroup();
+
+  @override
+  ConsumerState<_ConnectedMachinesGroup> createState() =>
+      _ConnectedMachinesGroupState();
+}
+
+class _ConnectedMachinesGroupState
+    extends ConsumerState<_ConnectedMachinesGroup> {
+  _MachinesStatus _status = _MachinesStatus.loading;
+  List<ConnectedAgent> _machines = const [];
+  String? _errorMessage;
+
+  /// Ids currently mid-write (rename or revoke) — disables the row's actions and
+  /// shows a spinner so a double-tap can't fire two requests.
+  final Set<String> _busy = {};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _status = _MachinesStatus.loading;
+      _errorMessage = null;
+    });
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final result =
+        await ref.read(connectAgentServiceProvider).listKeys(baseUrl: baseUrl);
+    if (!mounted) return;
+    switch (result) {
+      case ListKeysOk(:final agents):
+        setState(() {
+          _machines = agents;
+          _status = _MachinesStatus.ready;
+        });
+      case ListKeysUnauthorized():
+        setState(() {
+          _status = _MachinesStatus.error;
+          _errorMessage = 'Your session has expired. Please sign in again.';
+        });
+      case ListKeysError(:final message):
+        setState(() {
+          _status = _MachinesStatus.error;
+          _errorMessage = message;
+        });
+    }
+  }
+
+  Future<void> _rename(ConnectedAgent machine) async {
+    final newLabel = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _RenameMachineDialog(initial: machine.label),
+    );
+    if (newLabel == null || !mounted) return;
+    final trimmed = newLabel.trim();
+    if (trimmed.isEmpty || trimmed == machine.label) return;
+
+    setState(() => _busy.add(machine.id));
+    final messenger = ScaffoldMessenger.of(context);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final result = await ref.read(notifySettingsServiceProvider).renameKey(
+          baseUrl: baseUrl,
+          id: machine.id,
+          label: trimmed,
+        );
+    if (!mounted) return;
+    setState(() => _busy.remove(machine.id));
+
+    switch (result) {
+      case RenameKeyOk(:final key):
+        setState(() {
+          _machines = [
+            for (final m in _machines)
+              if (m.id == machine.id)
+                ConnectedAgent(
+                  id: m.id,
+                  label: key.label,
+                  createdAt: m.createdAt,
+                  lastUsedAt: m.lastUsedAt,
+                )
+              else
+                m,
+          ];
+        });
+        messenger.showSnackBar(
+          SnackBar(content: Text('Renamed to "${key.label}"')),
+        );
+      case RenameKeyNotFound():
+        messenger.showSnackBar(
+          const SnackBar(content: Text('That machine no longer exists.')),
+        );
+      case RenameKeyUnauthorized():
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Your session has expired. Please sign in again.'),
+          ),
+        );
+      case RenameKeyError(:final message):
+        messenger.showSnackBar(
+          SnackBar(content: Text('Could not rename: $message')),
+        );
+    }
+  }
+
+  Future<void> _revoke(ConnectedAgent machine) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const ValueKey('notify-machine-revoke-dialog'),
+        title: const Text('Revoke this machine?'),
+        content: Text(
+          '"${machine.label}" will stop being able to send notifications to '
+          'your phone. You can reconnect it any time.',
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('notify-machine-revoke-cancel'),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('notify-machine-revoke-confirm'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Revoke'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _busy.add(machine.id));
+    final messenger = ScaffoldMessenger.of(context);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final result = await ref
+        .read(connectAgentServiceProvider)
+        .revokeKey(baseUrl: baseUrl, id: machine.id);
+    if (!mounted) return;
+    setState(() => _busy.remove(machine.id));
+
+    switch (result) {
+      case RevokeKeyOk():
+        setState(() {
+          _machines = [
+            for (final m in _machines)
+              if (m.id != machine.id) m,
+          ];
+        });
+        messenger.showSnackBar(
+          SnackBar(content: Text('Revoked "${machine.label}"')),
+        );
+      case RevokeKeyUnauthorized():
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Your session has expired. Please sign in again.'),
+          ),
+        );
+      case RevokeKeyError(:final message):
+        messenger.showSnackBar(
+          SnackBar(content: Text('Could not revoke: $message')),
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final connectTile = ListTile(
+      key: const ValueKey('notify-connect-another-tile'),
+      leading: const Icon(Icons.add_link),
+      title: const Text('Connect another machine'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () =>
+          Navigator.of(context).pushNamed(ConnectAgentScreen.routePath),
+    );
+
+    return switch (_status) {
+      _MachinesStatus.loading => const Padding(
+          key: ValueKey('notify-machines-loading'),
+          padding: EdgeInsets.symmetric(vertical: 16),
+          child: Center(
+            child: SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+        ),
+      _MachinesStatus.error => Column(
+          children: [
+            ListTile(
+              key: const ValueKey('notify-machines-error'),
+              leading: Icon(
+                Icons.error_outline,
+                color: Theme.of(context).colorScheme.error,
+              ),
+              title: Text(_errorMessage ?? 'Could not load connected machines.'),
+              trailing: TextButton(
+                key: const ValueKey('notify-machines-retry'),
+                onPressed: _load,
+                child: const Text('Retry'),
+              ),
+            ),
+            connectTile,
+          ],
+        ),
+      _MachinesStatus.ready => Column(
+          children: [
+            if (_machines.isEmpty)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'No machines connected yet.',
+                    key: ValueKey('notify-machines-empty'),
+                  ),
+                ),
+              )
+            else
+              for (final machine in _machines)
+                _MachineRow(
+                  machine: machine,
+                  busy: _busy.contains(machine.id),
+                  onRename: () => _rename(machine),
+                  onRevoke: () => _revoke(machine),
+                ),
+            connectTile,
+          ],
+        ),
+    };
+  }
+}
+
+/// One connected-machine row: label + last-used/added subtitle, a rename pencil
+/// and a revoke button (or a spinner while a write is in flight).
+class _MachineRow extends StatelessWidget {
+  const _MachineRow({
+    required this.machine,
+    required this.busy,
+    required this.onRename,
+    required this.onRevoke,
+  });
+
+  final ConnectedAgent machine;
+  final bool busy;
+  final VoidCallback onRename;
+  final VoidCallback onRevoke;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListTile(
+      key: ValueKey('notify-machine-${machine.id}'),
+      leading: const Icon(Icons.smart_toy_outlined),
+      title: Text(machine.label),
+      subtitle: Text(_subtitle(), style: theme.textTheme.bodySmall),
+      trailing: busy
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  key: ValueKey('notify-machine-rename-${machine.id}'),
+                  tooltip: 'Rename',
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: onRename,
+                ),
+                TextButton(
+                  key: ValueKey('notify-machine-revoke-${machine.id}'),
+                  onPressed: onRevoke,
+                  style: TextButton.styleFrom(
+                    foregroundColor: theme.colorScheme.error,
+                  ),
+                  child: const Text('Revoke'),
+                ),
+              ],
+            ),
+    );
+  }
+
+  /// `Last used … · Added …` — omits parts the server didn't send.
+  String _subtitle() {
+    final parts = <String>[];
+    parts.add(machine.lastUsedAt != null
+        ? 'Last used ${_ago(machine.lastUsedAt!)}'
+        : 'Never used');
+    if (machine.createdAt != null) parts.add('Added ${_ago(machine.createdAt!)}');
+    return parts.join(' · ');
+  }
+
+  static String _ago(DateTime when) {
+    final diff = DateTime.now().difference(when);
+    if (diff.isNegative || diff.inMinutes < 1) return 'just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
+}
+
+/// Inline rename dialog for a connected machine. A [StatefulWidget] so it owns
+/// and disposes its own [TextEditingController] (disposing inline after the
+/// dialog pops races the exit animation and corrupts the focus scope —
+/// guardrail 2026-06-03).
+class _RenameMachineDialog extends StatefulWidget {
+  const _RenameMachineDialog({required this.initial});
+  final String initial;
+
+  @override
+  State<_RenameMachineDialog> createState() => _RenameMachineDialogState();
+}
+
+class _RenameMachineDialogState extends State<_RenameMachineDialog> {
+  late final TextEditingController _field =
+      TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      key: const ValueKey('notify-machine-rename-dialog'),
+      title: const Text('Rename machine'),
+      content: TextField(
+        key: const ValueKey('notify-machine-rename-field'),
+        controller: _field,
+        decoration: const InputDecoration(
+          labelText: 'Name',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('notify-machine-rename-cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('notify-machine-rename-save'),
+          onPressed: () => Navigator.of(context).pop(_field.text),
+          child: const Text('Save'),
+        ),
+      ],
+    );
   }
 }
 
