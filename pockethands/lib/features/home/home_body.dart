@@ -33,10 +33,12 @@ import '../projects/project_detail_screen.dart';
 import '../projects/project_list_screen.dart';
 import '../projects/repository.dart';
 import '../../screens/ralph_dashboard_screen.dart';
+import '../../services/home_search_service.dart';
 import '../../widgets/ralph_status_tile.dart';
 import '../settings/linked_providers/linked_provider.dart';
 import '../settings/linked_providers/linked_providers_controller.dart';
 import 'home_recents_expanded.dart';
+import 'home_search_bar.dart';
 
 /// How many recent chats to pull for the top pane. Plenty to fill the
 /// ~50%-height list on any phone without paging.
@@ -87,6 +89,21 @@ class HomeBody extends ConsumerWidget {
       ]);
     }
 
+    // GOCODE_HOME_UX §3.1: the [HomeSearchBar] is pinned in [HomeScreen]'s
+    // chrome Column (above this body), so it stays put while the results
+    // scroll. HomeBody just watches the shared query: while it's non-empty
+    // the body swaps the normal "recent chats + projects" content for the
+    // locally fuzzy-filtered results ([_SearchResults]); clearing the query
+    // restores the normal content (and its pull-to-refresh).
+    final query = ref.watch(homeSearchQueryProvider);
+    if (query.trim().isNotEmpty) {
+      return _SearchResults(
+        chatsAsync: chatsAsync,
+        reposAsync: reposAsync,
+        query: query,
+      );
+    }
+
     return RefreshIndicator(
       onRefresh: refresh,
       child: _HomeContent(
@@ -98,6 +115,82 @@ class HomeBody extends ConsumerWidget {
     );
   }
 
+}
+
+/// GOCODE_HOME_UX §3.1–§3.2: the locally fuzzy-filtered search results,
+/// shown in place of the normal home content while the search query is
+/// non-empty. Chats and projects are filtered independently
+/// ([fuzzyFilterChats] / [fuzzyFilterRepos]) and rendered in a single
+/// scroll under "Chats" / "Projects" section headers — reusing the same
+/// [_RecentChatRow] / [_ProjectRow] rows as the normal home so a tapped
+/// result navigates identically.
+///
+/// Scope note: this is the LOCAL layer only. The AI fallback (§3.3–§3.4)
+/// and its no-results snackbar (§3.5) are later tracker tasks, so an empty
+/// local match here renders a quiet inline placeholder rather than firing
+/// a network call or a red snackbar.
+class _SearchResults extends StatelessWidget {
+  const _SearchResults({
+    required this.chatsAsync,
+    required this.reposAsync,
+    required this.query,
+  });
+
+  final AsyncValue<AppConversationsResult> chatsAsync;
+  final AsyncValue<GitRepositoriesResult> reposAsync;
+  final String query;
+
+  @override
+  Widget build(BuildContext context) {
+    final chats =
+        fuzzyFilterChats(query, _HomeContent._chatsFrom(chatsAsync));
+    final repos =
+        fuzzyFilterRepos(query, _HomeContent._reposFrom(reposAsync));
+    final now = DateTime.now();
+
+    if (chats.isEmpty && repos.isEmpty) {
+      final scheme = Theme.of(context).colorScheme;
+      return ListView(
+        key: const ValueKey('home-search-results'),
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          const SizedBox(height: 48),
+          Center(
+            child: Text(
+              'No matches for "$query"',
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+          ),
+        ],
+      );
+    }
+
+    final children = <Widget>[];
+    if (chats.isNotEmpty) {
+      children.add(const _SectionHeader(icon: Icons.history, label: 'Chats'));
+      for (var i = 0; i < chats.length; i++) {
+        if (i > 0) children.add(const Divider(height: 1));
+        children.add(_RecentChatRow(conv: chats[i], now: now));
+      }
+    }
+    if (repos.isNotEmpty) {
+      if (children.isNotEmpty) children.add(const Divider(height: 1));
+      children.add(
+        const _SectionHeader(icon: Icons.folder_outlined, label: 'Projects'),
+      );
+      for (var i = 0; i < repos.length; i++) {
+        if (i > 0) children.add(const Divider(height: 1));
+        children.add(_ProjectRow(repo: repos[i]));
+      }
+    }
+
+    return ListView(
+      key: const ValueKey('home-search-results'),
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.only(bottom: 16),
+      children: children,
+    );
+  }
 }
 
 /// Build the provider list to fan repo search out across. Uses the

@@ -37,6 +37,7 @@ import '../projects/project_list_screen.dart';
 import '../settings/settings_hub/settings_hub_screen.dart';
 import 'home_body.dart';
 import 'home_greeting_card.dart';
+import 'home_search_bar.dart';
 
 /// How often the status pill re-probes the server while the home
 /// screen is foregrounded. Lightweight (a single GET) — kept long
@@ -204,6 +205,11 @@ class HomeScreen extends ConsumerWidget {
           // whenever no loop is running — so it only takes vertical space
           // while a Ralph loop is actually live.
           HomeRalphStrip(),
+          // GOCODE_HOME_UX §3.1: the search bar — pinned here in the screen
+          // chrome (above the scrollable body) so it stays put while results
+          // scroll. Typing publishes to `homeSearchQueryProvider`, which
+          // HomeBody watches to swap in the locally fuzzy-filtered results.
+          HomeSearchBar(),
           Expanded(child: HomeBody()),
         ],
       ),

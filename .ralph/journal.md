@@ -66,3 +66,13 @@
 - Files changed: pockethands/lib/features/home/home_body.dart, pockethands/test/home_projects_cap_test.dart (new)
 - Commit: (see below)
 - Notes: Added kHomeProjectsCap=8. Both home project paths (_RecentAndProjects._projectChildren chats-present + _ProjectsPane._projectsBody no-chats) now cap at 8 rows and append a new _BrowseAllProjectsRow ("Browse all N projects →", N=full count, key home-projects-browse-all) that pushes ProjectListScreen. Already a single full scroll (not 50% Expanded) since iter-004, so no height-constraint work needed — only the 8-cap. Rewrote no-chats path from ListView.separated → plain ListView w/ explicit Divider children to allow footer row (kept home-projects-list key). Tests use a tall 1200x3000 viewport so lazy ListView builds all rows. Left .ralph/ driver runtime state untouched; scoped commit to task files.
+
+### iter-006 @ 2026-06-02 19:30
+- Task picked: Typing in the search bar filters chats AND projects locally (fuzzy). - "busminder driver" returns a project named "driver-busminder-flutter". - "bug" returns chats with "bug" in the title.
+- Result: success
+- Tests: pass (flutter test home_search_test + home_screen_test + home_recents_collapsible_test + home_projects_cap_test --timeout=60s — 48/48, +11 new)
+- Lint: pass (dart analyze on 5 touched files — No issues found)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated, 8/8 modules failed — infra outage; skip_if_unreachable=true → gate passed)
+- Files changed: pockethands/lib/services/home_search_service.dart (new), pockethands/lib/features/home/home_search_bar.dart (new), pockethands/lib/features/home/home_body.dart, pockethands/lib/features/home/home_screen.dart, pockethands/test/home_search_test.dart (new)
+- Commit: (see below)
+- Notes: LOCAL fuzzy layer only (AI fallback §3.3-§3.4, chips §3.6, no-results snackbar §3.5 are later tracker tasks — deliberately omitted). fuzzyScore = max(whole-query-substring→1.0, token-overlap matched/max(q,t) with startsWith/substring token match), threshold 0.4. fuzzyFilterChats(title+selectedRepository) / fuzzyFilterRepos(fullName+name+description), score-desc stable sort. HomeSearchBar publishes homeSearchQueryProvider; pinned in HomeScreen chrome Column (NOT inside HomeBody — first attempt put it in HomeBody and shrank the ListView viewport so the collapsible "Show less" button fell outside the lazy cache extent, breaking 2 existing tests; moved up so HomeBody keeps full height). HomeBody swaps _HomeContent→_SearchResults on non-empty query. Left .ralph/ driver runtime state untouched; scoped commit to task files.
