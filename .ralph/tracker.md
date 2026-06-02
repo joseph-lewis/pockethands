@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] Add `project_settings_schema.py` (§3 schema: `version`, `llm`, `git_publish`, `push`; `notify` delegated to the Notify schema) with a validator (reject unknown keys / bad enums) + `effective_project_settings(global, override)` deep-merge. Pytest: defaults, deep-merge correctness, unknown-key/bad-enum rejection.
+- [x] Add `project_settings_schema.py` (§3 schema: `version`, `llm`, `git_publish`, `push`; `notify` delegated to the Notify schema) with a validator (reject unknown keys / bad enums) + `effective_project_settings(global, override)` deep-merge. Pytest: defaults, deep-merge correctness, unknown-key/bad-enum rejection.
 - [ ] Add the per-project settings store (global blob + per-repo overrides keyed by normalised `repo_key`, reusing the Notify `repo_key` normalisation) on the per-user `FileSettingsStore` root. Pytest: upsert/read/delete, ssh/https repo_key equivalence, per-user isolation.
 - [ ] Add the 6 `/api/v1/project-settings*` endpoints (§4.2), delegating the `notify` sub-object to the existing Notify store/validator (no duplication). Per-user isolation, `extra="forbid"`. Mount on the app factory. Pytest: full isolation matrix, effective-merge endpoint returns overridden-vs-inherited flags.
 - [ ] Add `project_settings_model.dart` (§3 mirror, forgiving parse) + `project_settings_service.dart` (effective read, global + per-repo writes). Unit tests: parse partial/forgiving JSON, partial writes, inherit-vs-override flags.
