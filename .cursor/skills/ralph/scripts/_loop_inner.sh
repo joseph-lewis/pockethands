@@ -12,6 +12,88 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=_common.sh
 source "$SCRIPT_DIR/_common.sh"
 
+# ---------------------------------------------------------------------------
+# Loop-level (cross-iteration) spiral detection — Oracle Prime PRD §4.6 (T6a).
+#
+# DETECTION ONLY. This task adds the rolling same-task hang/fail tracker and the
+# "spiral declared" signal. The actual single-shot Prime RESCUE dispatch lands in
+# T6b/T6b2 — so this code deliberately contains NO rescue dispatch (no profile
+# switch, no PRIME_ITER_REASON), keeping the driver byte-for-byte pre-Prime when
+# Prime is disabled (§4.7 master kill switch).
+#
+# Defined up here (before the env-var-dependent loop body) so the unit test can
+# source this file with RALPH_LOOP_INNER_LIB=1 to exercise the pure functions
+# without running the loop.
+
+# resolve_loop_fail_limit: echo the effective loop-level threshold.
+# oracle_prime.loop_fail_limit if a positive int; else fall back to the existing
+# loop.same_task_hang_limit (zero-migration for pre-Prime configs); else 3.
+resolve_loop_fail_limit() {
+  local v
+  v="$(json_get "$CONFIG" oracle_prime.loop_fail_limit)"
+  if [[ "$v" =~ ^[0-9]+$ ]]; then echo "$v"; return 0; fi
+  v="$(json_get "$CONFIG" loop.same_task_hang_limit)"
+  if [[ "$v" =~ ^[0-9]+$ ]]; then echo "$v"; return 0; fi
+  echo 3
+}
+
+# loop_prime_enabled: 0-exit iff oracle_prime.enabled is truthy (master kill
+# switch). Note _common.sh's json_get prints Python's repr, so a JSON `true`
+# arrives as "True" — accept the common truthy spellings.
+loop_prime_enabled() {
+  local v
+  v="$(json_get "$CONFIG" oracle_prime.enabled)"
+  case "$v" in true|True|TRUE|1) return 0 ;; *) return 1 ;; esac
+}
+
+# loop_spiral_track <outcome> <task_text> <limit>
+# Rolling same-task hang/fail tracker with increment-AFTER-outcome semantics:
+# the relevant counter is bumped, THEN checked against the limit — so with the
+# default limit 3 a spiral is declared only after the 3rd consecutive same-task
+# hang/fail finishes (the cheap Worker gets three genuine attempts first).
+#   outcome   : hang | fail | ok | other
+#   task_text : current first-unchecked tracker line (verbatim)
+#   limit     : effective loop_fail_limit (already resolved w/ fallback)
+# Shares state via globals so the driver and the unit test drive the same logic
+# WITHOUT a subshell (a command-substitution call would lose the increments):
+#   LOOP_SPIRAL_TASK LOOP_SPIRAL_HANG_COUNT LOOP_SPIRAL_FAIL_COUNT
+# Counters reset when the bound task changes (a DIFFERENT task became
+# first-unchecked, or the previous one was checked off → new line) or on an OK
+# outcome (genuine progress). Sets LOOP_SPIRAL_DECLARED=1 and returns 0 iff a
+# loop-level spiral is declared on THIS call; else clears it and returns 1.
+loop_spiral_track() {
+  local outcome="$1" task="$2" limit="$3"
+  [[ "$limit" =~ ^[0-9]+$ ]] || limit=3
+  LOOP_SPIRAL_DECLARED=0
+
+  if [[ "$task" != "$LOOP_SPIRAL_TASK" ]]; then
+    LOOP_SPIRAL_TASK="$task"
+    LOOP_SPIRAL_HANG_COUNT=0
+    LOOP_SPIRAL_FAIL_COUNT=0
+  fi
+
+  case "$outcome" in
+    hang) LOOP_SPIRAL_HANG_COUNT=$((LOOP_SPIRAL_HANG_COUNT + 1)) ;;
+    fail) LOOP_SPIRAL_FAIL_COUNT=$((LOOP_SPIRAL_FAIL_COUNT + 1)) ;;
+    ok)   LOOP_SPIRAL_HANG_COUNT=0; LOOP_SPIRAL_FAIL_COUNT=0; return 1 ;;
+    *)    : ;;  # 'other' (agent-raised question / blocked) — no increment, no reset
+  esac
+
+  if (( LOOP_SPIRAL_HANG_COUNT >= limit || LOOP_SPIRAL_FAIL_COUNT >= limit )); then
+    LOOP_SPIRAL_DECLARED=1
+    return 0
+  fi
+  return 1
+}
+
+# Library mode: source for the functions above WITHOUT running the loop body
+# (used by tests/scripts/test_loop_spiral_detection.sh). Mirrors the
+# RALPH_OH_RUNNER_LIB seam in ralph_runner_openhands.sh.
+if [[ "${RALPH_LOOP_INNER_LIB:-0}" == "1" ]]; then
+  return 0 2>/dev/null || exit 0
+fi
+# ---------------------------------------------------------------------------
+
 cd "$PROJECT_ROOT"
 
 LOOP_BODY_SRC="$RALPH_PROMPTS/loop_body.md"
@@ -458,6 +540,13 @@ fi
 consecutive_failures=0
 iter=0
 
+# Loop-level spiral tracker state (§4.6, T6a). Bound to the first-unchecked task
+# text; reset when that task changes or is checked off. See loop_spiral_track().
+LOOP_SPIRAL_TASK=""
+LOOP_SPIRAL_HANG_COUNT=0
+LOOP_SPIRAL_FAIL_COUNT=0
+LOOP_SPIRAL_DECLARED=0
+
 say "Background loop started (pid $$)"
 
 while (( iter < MAX_ITER )); do
@@ -484,6 +573,26 @@ while (( iter < MAX_ITER )); do
 
   run_one_iter "$iter"
   json_set "$STATE" "total_iters_run" "$iter"
+
+  # --- Loop-level spiral detection (§4.6, T6a) — DETECTION ONLY ------------
+  # Master kill switch (§4.7): the entire gate is skipped when Prime is
+  # disabled, so the driver behaves byte-for-byte as it did pre-Prime. The
+  # single-shot Prime RESCUE dispatch (consuming LOOP_SPIRAL_DECLARED) lands in
+  # T6b/T6b2; here we only update the rolling tracker and emit the signal.
+  LOOP_SPIRAL_DECLARED=0
+  if loop_prime_enabled; then
+    lvl_task="$(grep -nE '^\s*-\s*\[\s*\]' "$TRACKER" | head -1 | sed 's/^[0-9]*://' || true)"
+    lvl_limit="$(resolve_loop_fail_limit)"
+    case "$ITER_MARKER" in
+      RALPH_ITER_OK)   lvl_outcome=ok ;;
+      RALPH_ITER_FAIL) lvl_outcome=fail ;;
+      *)               [[ "$ITER_HUNG" -eq 1 ]] && lvl_outcome=hang || lvl_outcome=other ;;
+    esac
+    # Call directly (NOT in a subshell) so the rolling counters persist.
+    if loop_spiral_track "$lvl_outcome" "$lvl_task" "$lvl_limit"; then
+      say "  ⟳ loop-level spiral declared on task: ${lvl_task:-unknown} (hang=$LOOP_SPIRAL_HANG_COUNT fail=$LOOP_SPIRAL_FAIL_COUNT limit=$lvl_limit). Prime rescue dispatch lands in T6b."
+    fi
+  fi
 
   case "$ITER_MARKER" in
     RALPH_ITER_OK)
