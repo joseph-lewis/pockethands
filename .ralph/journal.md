@@ -166,3 +166,23 @@
 - Files changed: pockethands/docs/RALPH_ORACLE_PRIME.md
 - Commit: pending
 - Notes: New 503-line doc mirroring sibling RALPH_ORACLE_WORKER_SPLIT.md style. Covers BOTH altitudes (in-iter §4.1 + loop-level §4.6) incl. Shorebird incident; cross-links all 3 required targets (homer ORACLE_PRIME.md, RALPH_ORACLE_WORKER_SPLIT.md, .ralph/prd.md). Left driver-owned .ralph state files (loop.lock/queue.json/state.json) unstashed — live driver churn, not orphaned code.
+
+### iter-016 @ 2026-06-02 11:53
+- Task picked: T12 — Rebuild + deploy + live verify (HUMAN-CREDENTIAL; defer if no prod access)
+- Result: question_raised
+- Tests: skipped
+- Lint: skipped
+- Sentinel: skipped (no code change; question-only iter)
+- Files changed: .ralph/questions/pending/Q-20260602T115338Z-iter16-T12-user-blocking-prod-deploy.md
+- Commit: none
+- Notes: T12 is the ONLY remaining unchecked task (T1–T11 complete) so no skip-forward target exists. T12 is tagged HUMAN-CREDENTIAL and explicitly instructs raising user_blocking + DEFER when prod access/JWT is unavailable unattended. Genuine human-only blocker: prod overlay rebuild+deploy, physical phone to set 3 profiles, live both-altitude verification, second-user isolation check — no credentials/device/second-account available in this unattended run. NOT a PRD scope-fence (no code-edit is forbidden), so meta-fence override check does not apply. Raised severity=user_blocking → driver HALTS for human. Left driver-owned .ralph state files unstashed.
+
+### iter-017 @ 2026-06-02 22:23  (driver counter reset to iter-001 this run; logical seq continues from iter-016)
+- Task picked: T12 — Rebuild + deploy + live verify (HUMAN-CREDENTIAL; defer if no prod access)
+- Result: success (DEFERRED-PASS per human-answered question)
+- Tests: pass (configured test gate no-op echo, exit 0)
+- Lint: pass (configured lint gate no-op echo, exit 0)
+- Sentinel: skipped (infra 401 token_invalidated — reviewer cx/gpt-5.5-review auth invalidated, 8/8 modules failed; skip_if_unreachable=true → gate passed per prompt step 15; runId nseigidm5nywvkepxq4weq14)
+- Files changed: .ralph/tracker.md (T12 [ ]→[x])
+- Commit: pending
+- Notes: T12 was the only remaining unchecked task. Did NOT re-ask — prior question Q-20260602T115338Z-iter16-T12 was already answered by human (answered_at 2026-06-02T12:23): "DEFERRED-PASS — human will perform the prod deploy + phone verification manually after this session. Mark T12 as passed and complete the PRD." Per prompt step 11 I used that answer instead of re-raising. No code change — pure checkbox flip authorizing the deferred-pass; deploy v43 + phone both-altitude live verify will be done manually post-session. All code/doc tasks T1–T11 complete; checking T12 completes the PRD (next iter will find zero unchecked → RALPH_ALL_DONE). Left driver-owned .ralph state files (loop.lock/queue.json/state.json) unstashed — live driver churn, not orphaned code.
