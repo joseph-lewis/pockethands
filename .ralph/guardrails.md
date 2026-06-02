@@ -82,9 +82,3 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
   NEVER raise it for "I can't run an emulator/Marionette myself" — you CAN, so do it.
 - Skip-forward policy stands: if the first unchecked task is blocked ONLY on a real
   OAuth sign-in in an unattended run, skip past it and pick up the next runnable one.
-
-### [2026-06-03 01:25] Widget test: dispose TextEditingController in a StatefulWidget, not inline after a sheet pops
-- **Trigger:** T-A3 branch picker — `showModalBottomSheet` built a `TextField` with a controller created inline, disposed right after `await ... pop`.
-- **Failure:** Flutter test threw "Tried to build dirty widget in the wrong build scope" / `_FocusInheritedScope`; the error CASCADED into later, unrelated tests (one failing sheet contaminated the test isolate's focus tree).
-- **Root cause:** Disposing the controller inline runs WHILE the sheet's exit animation is still mounted; `autofocus: true` made it worse by leaving a dirty focus node.
-- **Rule going forward:** For any bottom-sheet/dialog body with a `TextEditingController`, make the body a `StatefulWidget` that owns the controller and disposes it in `dispose()`. Avoid `autofocus` in sheets under widget test. A focus-scope error in one widget test can fail SUBSEQUENT tests — suspect the prior test.
