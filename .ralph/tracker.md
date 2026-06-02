@@ -8,7 +8,7 @@
 
 <!-- TASKS_START -->
 - [x] Cold-launch chat that was in Ralph mode → orange chrome visible on the FIRST frame, no flicker.
-- [ ] Kill app while in ralph-mode chat → relaunch → same chat → still orange.
+- [x] Kill app while in ralph-mode chat → relaunch → same chat → still orange.
 - [ ] Chat-page pill appears when `GET /ralph/status` returns a running/paused loop for this project's `projectId`.
 - [ ] Pill shows correct `%` and `+N queued` badge.
 - [ ] Tapping pill opens expanded sheet with ETA, elapsed time, queue list.

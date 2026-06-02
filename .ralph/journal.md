@@ -26,3 +26,13 @@
 - Files changed: pockethands/lib/features/conversations/composer_mode.dart, pockethands/lib/main.dart, pockethands/test/features/conversations/composer_mode_test.dart, pockethands/test/features/conversations/ralph_mode_prewarm_test.dart
 - Commit: (see next)
 - Notes: warm-sandbox §12 orange theming already landed (f2e0a5a) → only F-A1 boot pre-warm needed. Added frame-0 pre-warm cache + loadAll() + startup warm in main.dart; controller seeds frame-0 from cache (read-and-clear, setMode doesn't write → no test leakage).
+
+### iter-002 @ 2026-06-02 17:10
+- Task picked: Kill app while in ralph-mode chat → relaunch → same chat → still orange.
+- Result: success
+- Tests: pass (scoped: ralph_mode_kill_relaunch_test.dart — 1 widget test, All tests passed)
+- Lint: pass (flutter analyze on changed file: No issues found)
+- Sentinel: skipped (infra: reviewer provider cx/gpt-5.5-review 401 token_invalidated, 11/11 modules failed — not a code finding; skip_if_unreachable=true → gate PASSED)
+- Files changed: pockethands/test/features/conversations/ralph_mode_kill_relaunch_test.dart
+- Commit: (see next)
+- Notes: Production kill+relaunch chain already exists (iter-001: setMode→shared_prefs persists; main() prewarmAllComposerModes() loadAll on every launch; controller seeds frame-0). Test-only iter proving it. Store load() wedged + loadAll() resolves isolates persisted-store→relaunch-prewarm→frame-0 as sole orange driver. KILL modeled by pumping bare SizedBox to force ProviderScope/AutoDispose-controller teardown — a same-typed root pump REUSES the live container (old ralph controller survives), discovered+fixed mid-iter. Non-vacuity guard: relaunch-without-prewarm asserts base theme.
