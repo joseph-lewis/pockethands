@@ -7,21 +7,18 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [x] Cold-launch chat that was in Ralph mode → orange chrome visible on the FIRST frame, no flicker.
-- [x] Kill app while in ralph-mode chat → relaunch → same chat → still orange.
-- [x] Chat-page pill appears when `GET /ralph/status` returns a running/paused loop for this project's `projectId`.
-- [x] Pill shows correct `%` and `+N queued` badge.
-- [x] Tapping pill opens expanded sheet with ETA, elapsed time, queue list.
-- [x] Sheet "Manage queue →" navigates to `RalphQueueScreen`.
-- [x] Sheet "Stop loop" shows confirm dialog; confirming stops the loop.
-- [x] Pill is absent / shimmer when no loop / first poll in flight.
-- [x] Pill refreshes every 2 min (testable via `TestWidgetsFlutterBinding` fake timers) and on app-resume.
-- [x] Queue screen: pending entries are drag-reorderable.
-- [x] Queue screen: active entry is NOT draggable (no drag handle, pinned top).
-- [x] Queue screen: dragging calls `POST /ralph/queue/reorder`; server reject rolls back with snackbar.
-- [x] Queue screen: swipe OR ✕ icon both show confirm dialog before delete.
-- [x] Queue screen: each row shows ETA-until-start when status data available.
-- [x] `flutter analyze` clean; `flutter test` green.
+- [ ] Home screen has a `NavigationBar` with Home / Projects / Ralph / Settings tabs. Projects IconButton is gone from the app bar.
+- [ ] Greeting card shows time-of-day greeting + active chat count + project count. Updates on each page visit.
+- [ ] `RalphStatusTile` appears between greeting and chats when a loop is running; absent (zero height) otherwise.
+- [ ] Recent chats section shows 5 items by default; "Show N more" expands to all. Collapsed/expanded state persists across app restarts.
+- [ ] Projects section is a full scrollable list (not height-constrained to 50%); shows 8 items with a "Browse all" button if more exist.
+- [ ] Typing in the search bar filters chats AND projects locally (fuzzy). - "busminder driver" returns a project named "driver-busminder-flutter". - "bug" returns chats with "bug" in the title.
+- [ ] AI search triggers after 600ms debounce when local results are 0.
+- [ ] On confident AI match: auto-navigates after 1.2s with a cancel toast.
+- [ ] On no match (local + AI both fail): red snackbar with the query text.
+- [ ] Filter chips allow narrowing search to chats-only or projects-only.
+- [ ] `flutter analyze` clean; `flutter test` green.
+- [ ] No regression in the existing navigation (ChatScreen, ProjectDetail, Settings, onboarding).
 <!-- TASKS_END -->
 
 ## When all boxes are checked

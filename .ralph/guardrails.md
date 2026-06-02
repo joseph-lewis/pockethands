@@ -82,9 +82,3 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
   NEVER raise it for "I can't run an emulator/Marionette myself" — you CAN, so do it.
 - Skip-forward policy stands: if the first unchecked task is blocked ONLY on a real
   OAuth sign-in in an unattended run, skip past it and pick up the next runnable one.
-
-### [2026-06-02 17:10] Widget "kill+relaunch" tests: tear the tree to SizedBox between launches
-- **Trigger:** iter-002 test simulating app kill→relaunch (ComposerMode persistence → frame-0 orange).
-- **Failure:** the post-"kill" relaunch stayed orange even with the frame-0 cache wiped + a wedged store load().
-- **Root cause:** `pumpWidget` with the SAME root runtime type (`ProviderScope`→`GoCodeApp`) REUSES the live element + ProviderContainer, so the old AutoDispose controller (still `ralph`) survived — no real kill happened.
-- **Rule going forward:** to simulate a process kill in a widget test, `await tester.pumpWidget(const SizedBox()); await tester.pumpAndSettle();` between launches to force the old ProviderScope/container to dispose, THEN pump the fresh harness.
