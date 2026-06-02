@@ -11,6 +11,7 @@ with injected timestamps, so no real Docker / no real clock is needed.
     pytest tests/sandbox/test_sandbox_reaper.py -q
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 from enum import Enum
@@ -19,6 +20,10 @@ from openhands.app_server.sandbox.sandbox_reaper import (
     DOCKER_STATE_TS_ATTR,
     IdleAgeSource,
     IdleReference,
+    ReaperTickSummary,
+    SandboxActivity,
+    reaper_loop,
+    reaper_tick,
     resolve_idle_reference,
     sandbox_idle_age_seconds,
     should_reap,
@@ -256,3 +261,295 @@ def test_never_reap_when_idle_age_unknown():
 def test_never_reap_when_idle_age_unknown_even_if_running_status_absent():
     sb = _FakeSandbox()
     assert should_reap(sb, None, ttl=_TTL, execution_status='idle') is False
+
+
+# ===========================================================================
+# T3 — the periodic reaper loop task (§4.1: enumerate → decide → delete → log)
+# ===========================================================================
+#
+# Drive the async loop/tick with asyncio.run() inside sync test functions so no
+# pytest-asyncio plugin is required (the rest of the suite is plain-sync too).
+
+
+class _FakePage:
+    """Stand-in for SandboxPage (only ``items`` + ``next_page_id``)."""
+
+    def __init__(self, items, next_page_id=None):
+        self.items = items
+        self.next_page_id = next_page_id
+
+
+class _IdSandbox(_FakeSandbox):
+    """A _FakeSandbox that also carries an ``id`` (== container name)."""
+
+    def __init__(self, sandbox_id, **kwargs):
+        super().__init__(**kwargs)
+        self.id = sandbox_id
+
+
+class _FakeService:
+    """Fake sandbox service: serves fixed pages and records delete calls.
+
+    ``pages`` is a list of (items, next_page_id); ``search_sandboxes`` maps the
+    integer ``page_id`` to an index. ``deleter`` (optional) overrides the delete
+    result per id (return a bool, or raise to simulate a docker error).
+    """
+
+    def __init__(self, pages, *, deleter=None):
+        self._pages = pages
+        self._deleter = deleter
+        self.deleted = []
+        self.search_calls = 0
+
+    async def search_sandboxes(self, page_id=None, limit=100):
+        self.search_calls += 1
+        idx = 0 if page_id is None else int(page_id)
+        items, next_page_id = self._pages[idx]
+        return _FakePage(items, next_page_id)
+
+    async def delete_sandbox(self, sandbox_id):
+        if self._deleter is not None:
+            result = self._deleter(sandbox_id)  # may raise
+            if result:
+                self.deleted.append(sandbox_id)
+            return result
+        self.deleted.append(sandbox_id)
+        return True
+
+
+def _probe_from(status_by_id=None, event_ts_by_id=None):
+    """Build an async activity_probe backed by per-id dicts."""
+    status_by_id = status_by_id or {}
+    event_ts_by_id = event_ts_by_id or {}
+
+    async def _probe(sandbox):
+        return SandboxActivity(
+            last_event_ts=event_ts_by_id.get(sandbox.id),
+            execution_status=status_by_id.get(sandbox.id),
+        )
+
+    return _probe
+
+
+# --- only idle, non-active sandboxes are reaped; counts are correct ---------
+
+
+def test_tick_reaps_only_idle_nonactive_and_counts():
+    fresh = _IdSandbox('oh-fresh', created_at=_NOW - timedelta(minutes=5))
+    idle = _IdSandbox('oh-idle', created_at=_NOW - timedelta(minutes=60))
+    active = _IdSandbox('oh-active', created_at=_NOW - timedelta(minutes=90))
+    idle2 = _IdSandbox('oh-idle2', created_at=_NOW - timedelta(minutes=120))
+
+    service = _FakeService([([fresh, idle, active, idle2], None)])
+    probe = _probe_from(status_by_id={'oh-active': _ExecStatus.RUNNING})
+
+    summary = asyncio.run(
+        reaper_tick(service, ttl=_TTL, now=_NOW, activity_probe=probe)
+    )
+
+    # Only the two genuinely-idle, non-active sandboxes are deleted.
+    assert service.deleted == ['oh-idle', 'oh-idle2']
+    assert summary.scanned == 4
+    assert summary.idle == 3  # idle, active, idle2 are all past the TTL
+    assert summary.reaped == 2
+    assert summary.kept_active == 1  # active is past TTL but running → kept
+    assert summary.errors == 0
+    assert summary.reaped_ids == ['oh-idle', 'oh-idle2']
+
+
+# --- a delete that raises is counted as an error WITHOUT aborting the tick --
+
+
+def test_tick_delete_error_is_counted_and_tick_continues():
+    idle_a = _IdSandbox('oh-a', created_at=_NOW - timedelta(minutes=60))
+    idle_b = _IdSandbox('oh-b', created_at=_NOW - timedelta(minutes=60))
+
+    def deleter(sandbox_id):
+        if sandbox_id == 'oh-a':
+            raise RuntimeError('docker daemon hiccup')
+        return True
+
+    service = _FakeService([([idle_a, idle_b], None)], deleter=deleter)
+
+    summary = asyncio.run(reaper_tick(service, ttl=_TTL, now=_NOW))
+
+    # oh-a raised, but the tick still went on to delete oh-b.
+    assert service.deleted == ['oh-b']
+    assert summary.scanned == 2
+    assert summary.idle == 2
+    assert summary.reaped == 1
+    assert summary.errors == 1
+    assert summary.error_ids == ['oh-a']
+
+
+# --- delete returning False (already gone, §4.6) is benign, not an error -----
+
+
+def test_tick_delete_returns_false_is_not_an_error():
+    idle = _IdSandbox('oh-gone', created_at=_NOW - timedelta(minutes=60))
+    service = _FakeService([([idle], None)], deleter=lambda _id: False)
+
+    summary = asyncio.run(reaper_tick(service, ttl=_TTL, now=_NOW))
+
+    assert service.deleted == []  # nothing recorded — delete reported gone
+    assert summary.idle == 1
+    assert summary.reaped == 0
+    assert summary.errors == 0
+
+
+# --- the page-iterator is followed to exhaustion via next_page_id -----------
+
+
+def test_tick_follows_pagination():
+    p0 = _IdSandbox('oh-p0', created_at=_NOW - timedelta(minutes=60))
+    p1 = _IdSandbox('oh-p1', created_at=_NOW - timedelta(minutes=60))
+    # Page 0 → next_page_id '1'; page 1 → terminal.
+    service = _FakeService([([p0], '1'), ([p1], None)])
+
+    summary = asyncio.run(reaper_tick(service, ttl=_TTL, now=_NOW))
+
+    assert service.search_calls == 2
+    assert summary.scanned == 2
+    assert service.deleted == ['oh-p0', 'oh-p1']
+
+
+# --- ttl <= 0 disables reaping entirely (§4.5) ------------------------------
+
+
+def test_tick_ttl_zero_reaps_nothing():
+    idle = _IdSandbox('oh-x', created_at=_NOW - timedelta(hours=10))
+    service = _FakeService([([idle], None)])
+
+    summary = asyncio.run(reaper_tick(service, ttl=0, now=_NOW))
+
+    assert service.deleted == []
+    assert summary.idle == 0
+    assert summary.reaped == 0
+
+
+# --- a probe that raises is counted as an error, tick continues -------------
+
+
+def test_tick_probe_error_counted_and_tick_continues():
+    a = _IdSandbox('oh-pa', created_at=_NOW - timedelta(minutes=60))
+    b = _IdSandbox('oh-pb', created_at=_NOW - timedelta(minutes=60))
+    service = _FakeService([([a, b], None)])
+
+    async def probe(sandbox):
+        if sandbox.id == 'oh-pa':
+            raise RuntimeError('events store unreachable')
+        return SandboxActivity()
+
+    summary = asyncio.run(
+        reaper_tick(service, ttl=_TTL, now=_NOW, activity_probe=probe)
+    )
+
+    assert summary.scanned == 2
+    assert summary.errors == 1
+    assert summary.error_ids == ['oh-pa']
+    assert service.deleted == ['oh-pb']  # the good one still reaped
+
+
+# --- summary formats to the greppable §4.1 tick line ------------------------
+
+
+def test_summary_format_line():
+    summary = ReaperTickSummary(
+        scanned=7, idle=3, reaped=2, kept_active=1, errors=1
+    )
+    assert (
+        summary.format()
+        == 'reaper_tick: scanned=7 idle=3 reaped=2 kept_active=1 errors=1'
+    )
+
+
+# --- the loop runs ticks then sleeps; cancellation unwinds clean ------------
+
+
+class _StopLoop(Exception):
+    """Sentinel raised by the injected sleep to end a bounded test loop."""
+
+
+def test_loop_runs_ticks_then_sleeps_until_stopped():
+    idle = _IdSandbox('oh-loop', created_at=_NOW - timedelta(minutes=60))
+    service = _FakeService([([idle], None)])
+    sleeps = []
+
+    async def fake_sleep(interval):
+        sleeps.append(interval)
+        if len(sleeps) >= 2:  # let exactly two ticks run, then stop
+            raise _StopLoop
+
+    async def run():
+        try:
+            await reaper_loop(
+                service,
+                ttl=_TTL,
+                interval=300,
+                now_fn=lambda: _NOW,
+                sleep=fake_sleep,
+            )
+        except _StopLoop:
+            pass
+
+    asyncio.run(run())
+
+    assert sleeps == [300, 300]
+    # Two ticks each reaped the one idle sandbox (stateless fake → re-deleted).
+    assert service.deleted == ['oh-loop', 'oh-loop']
+
+
+def test_loop_continues_after_a_tick_raises():
+    idle = _IdSandbox('oh-resilient', created_at=_NOW - timedelta(minutes=60))
+    state = {'calls': 0}
+
+    class _FlakyService(_FakeService):
+        async def search_sandboxes(self, page_id=None, limit=100):
+            state['calls'] += 1
+            if state['calls'] == 1:
+                raise RuntimeError('service down this tick')
+            return await super().search_sandboxes(page_id=page_id, limit=limit)
+
+    service = _FlakyService([([idle], None)])
+    sleeps = []
+
+    async def fake_sleep(interval):
+        sleeps.append(interval)
+        if len(sleeps) >= 2:  # tick1 (raised) + tick2 (ok), then stop
+            raise _StopLoop
+
+    async def run():
+        try:
+            await reaper_loop(
+                service,
+                ttl=_TTL,
+                interval=60,
+                now_fn=lambda: _NOW,
+                sleep=fake_sleep,
+            )
+        except _StopLoop:
+            pass
+
+    asyncio.run(run())
+
+    # First tick raised but the loop survived and the second tick reaped.
+    assert len(sleeps) == 2
+    assert service.deleted == ['oh-resilient']
+
+
+def test_loop_cancellation_propagates():
+    service = _FakeService([([], None)])
+
+    async def run():
+        task = asyncio.ensure_future(
+            reaper_loop(service, ttl=_TTL, interval=300, now_fn=lambda: _NOW)
+        )
+        await asyncio.sleep(0)  # let the loop start + run its first tick
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            return 'cancelled'
+        return 'not-cancelled'
+
+    assert asyncio.run(run()) == 'cancelled'

@@ -46,3 +46,13 @@
 - Files changed: .pockethands-patches/v0/openhands/app_server/sandbox/sandbox_reaper.py, .pockethands-patches/v0/tests/sandbox/test_sandbox_reaper.py
 - Commit: (see next)
 - Notes: Added `should_reap` + private `_is_actively_executing` normaliser to the canonical T1 module (sandbox_reaper.py). Fail-safe: keeps when ttl<=0, idle_age None, or status=='running' (any of enum/.value/dotted-repr/bare-string forms); reaps only idle_age>=ttl & non-executing. Found + stash-cleared a stray uncommitted duplicate (ttl_sandbox_reaper.py) left by iter-001's concurrent observer — environment had already removed it; built on the committed sandbox_reaper.py, not the dup.
+
+### iter-003 @ 2026-06-02 14:11
+- Task picked: T3 — Reaper loop task (logic + unit test with a fake service/clock). Periodic task: enumerate via page-iterator, apply should_reap, delete_sandbox winners, emit reaper_tick log; inject service/clock/sleep.
+- Result: success
+- Tests: pass (31/31 pytest scoped to tests/sandbox/test_sandbox_reaper.py — 9 T1 + 12 T2 + 10 new T3; py_compile clean)
+- Lint: skipped (no lint cmd configured; configured echo gate exit 0)
+- Sentinel: skipped — infra outage (reviewer provider cx/gpt-5.5-review 401 token_invalidated, 8/8 analyzers failed; runId f2sjobc0bipdcqb9ac1szepr). skip_if_unreachable=true → gate passed per step 15.
+- Files changed: .pockethands-patches/v0/openhands/app_server/sandbox/sandbox_reaper.py, .pockethands-patches/v0/tests/sandbox/test_sandbox_reaper.py
+- Commit: (see next)
+- Notes: Added reaper_tick + reaper_loop + SandboxActivity + ReaperTickSummary to canonical sandbox_reaper.py. _iter_sandboxes follows next_page_id with anti-infinite-loop guard. No-raise per sandbox (probe/delete raise → errors, tick continues); delete_sandbox False (already-gone §4.6) is benign, not an error; loop survives a raising tick and re-raises CancelledError clean. All externals (service/clock/sleep/probe) injected; tests use asyncio.run() (no pytest-asyncio). Real events-store probe wiring deferred to T4. Verified single live OpenHandApp iter (tmux ralph-iter-003 only; iter-004 is a different project) — no shared-index race; scoped commit to my files only, did NOT touch driver loop.lock/state.json.
