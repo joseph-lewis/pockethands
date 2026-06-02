@@ -136,3 +136,13 @@
 - Files changed: pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart, pockethands/test/features/settings/llm_profiles/default_ralph_runner_profile_tile_test.dart
 - Commit: pending
 - Notes: Pure mirror of the existing Worker/Oracle tiles (same StateNotifier + shared _showLlmProfilePicker). New tile binds default_ralph_oracle_prime_profile (T7 field), key default-ralph-oracle-prime-profile, keyPrefix oracle-prime-profile-pick, top row "Same as Oracle"→null, resolved/inherited captions. Left driver-owned .ralph state files unstashed.
+
+### iter-013 @ 2026-06-02 21:41
+- Task picked: T9 — Supervisor plumbs the prime profile (start_loop reads all THREE settings + new --oracle-prime-model-override)
+- Result: success
+- Tests: pass (64 passed — tests/ralph/test_ralph_supervisor.py; +8 new T9 prime cases)
+- Lint: pass (py_compile OK both files; configured lint gate no-op exit 0)
+- Sentinel: unreachable (infra 401 token_invalidated — reviewer cx/gpt-5.5-review auth invalidated, 8/8 modules failed; skip_if_unreachable=true → gate passed per prompt step 15; runId q5ouz0vdd0k1g7mfugulx2dq)
+- Files changed: .pockethands-patches/v0/openhands/server/services/ralph_supervisor.py, .pockethands-patches/v0/tests/ralph/test_ralph_supervisor.py
+- Commit: pending
+- Notes: Mirrored oracle plumbing exactly — _resolve_ralph_profiles now returns (worker,oracle,prime), null prime omits the flag so ralph_init.sh (T3) applies §4.5 prime→oracle→worker→active fallback. T1 read_user_oracle_prime_profile + T3 --oracle-prime-model-override already present. Left driver-owned .ralph state files unstashed.

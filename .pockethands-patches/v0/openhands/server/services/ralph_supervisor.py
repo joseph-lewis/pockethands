@@ -603,6 +603,7 @@ class RalphSupervisor:
         branch_suffix: Optional[str] = None,
         model_override: Optional[str] = None,
         oracle_model_override: Optional[str] = None,
+        oracle_prime_model_override: Optional[str] = None,
         max_iter: Optional[int] = None,
         hang_overrides: Optional[dict[str, int]] = None,
         init_args: Optional[Sequence[str]] = None,
@@ -631,16 +632,19 @@ class RalphSupervisor:
         It is NEVER written to disk and NEVER logged. Required when the
         effective runner kind is ``openhands-conversation``.
 
-        ``user_id`` (the JWT ``sub``) lets the supervisor read the caller's two
+        ``user_id`` (the JWT ``sub``) lets the supervisor read the caller's three
         per-user Ralph LlmProfile settings and plumb them into ``ralph_init.sh``
-        (ORACLE_WORKER PRD §4.2 / tracker T9): the WORKER profile via the existing
-        ``--model-override`` (an explicit ``model_override`` wins, else
-        ``default_ralph_runner_profile``) and the ORACLE profile via the new
+        (ORACLE_WORKER PRD §4.2 + ORACLE_PRIME PRD §4.5 / tracker T9): the WORKER
+        profile via the existing ``--model-override`` (an explicit ``model_override``
+        wins, else ``default_ralph_runner_profile``), the ORACLE profile via
         ``--oracle-model-override`` (explicit ``oracle_model_override`` wins, else
-        ``default_ralph_oracle_profile``). When the oracle setting is ``null`` no
-        ``--oracle-model-override`` is passed — ``ralph_init.sh`` then applies the
-        §4.2 fallback (oracle → worker → active) itself, so the wire stays honest.
-        Reading settings is best-effort: any error (missing/corrupt file,
+        ``default_ralph_oracle_profile``), and the ORACLE PRIME profile via the new
+        ``--oracle-prime-model-override`` (explicit ``oracle_prime_model_override``
+        wins, else ``default_ralph_oracle_prime_profile``). When the oracle or prime
+        setting is ``null`` the corresponding flag is omitted — ``ralph_init.sh``
+        then applies the fallback itself (oracle → worker → active for the oracle,
+        prime → oracle → worker → active for prime per §4.5), so the wire stays
+        honest. Reading settings is best-effort: any error (missing/corrupt file,
         malformed ``user_id``, unknown profile name) resolves to ``None`` and the
         loop still starts — an unknown profile falls back at loop start, it never
         crashes here (PRD §7.4).
@@ -665,8 +669,8 @@ class RalphSupervisor:
         prd_path = workspace / _safe_basename(prd_filename)
         prd_path.write_text(prd_markdown, encoding='utf-8')
 
-        worker_profile, oracle_profile = self._resolve_ralph_profiles(
-            user_id, model_override, oracle_model_override
+        worker_profile, oracle_profile, prime_profile = self._resolve_ralph_profiles(
+            user_id, model_override, oracle_model_override, oracle_prime_model_override
         )
         init_argv = self._build_init_argv(
             workspace,
@@ -677,6 +681,7 @@ class RalphSupervisor:
             init_args,
             effective_kind,
             oracle_profile,
+            prime_profile,
         )
         init_result = self._run_command(init_argv, workspace, _INIT_TIMEOUT_SEC)
         if init_result.returncode != 0:
@@ -716,8 +721,9 @@ class RalphSupervisor:
         user_id: Optional[str],
         model_override: Optional[str],
         oracle_model_override: Optional[str],
-    ) -> tuple[Optional[str], Optional[str]]:
-        """Resolve the (worker, oracle) LlmProfile names for ``ralph_init.sh``.
+        oracle_prime_model_override: Optional[str] = None,
+    ) -> tuple[Optional[str], Optional[str], Optional[str]]:
+        """Resolve the (worker, oracle, prime) LlmProfile names for ``ralph_init.sh``.
 
         WORKER  = explicit ``model_override`` → the user's
                   ``default_ralph_runner_profile`` → ``None`` (init falls back to
@@ -727,6 +733,11 @@ class RalphSupervisor:
                   override`` is then omitted and ``ralph_init.sh`` applies the
                   §4.2 oracle→worker→active fallback itself; ``None`` means "same
                   as worker", never pre-resolved on the wire).
+        PRIME   = explicit ``oracle_prime_model_override`` → the user's
+                  ``default_ralph_oracle_prime_profile`` → ``None`` (``--oracle-
+                  prime-model-override`` is then omitted and ``ralph_init.sh``
+                  applies the §4.5 prime→oracle→worker→active fallback itself;
+                  ``None`` means "same as oracle", never pre-resolved on the wire).
 
         Reading the per-user settings is best-effort: any error (missing/corrupt
         ``settings.json``, malformed ``user_id``, an unknown profile name) resolves
@@ -735,10 +746,12 @@ class RalphSupervisor:
         """
         worker = model_override
         oracle = oracle_model_override
-        if user_id and (worker is None or oracle is None):
+        prime = oracle_prime_model_override
+        if user_id and (worker is None or oracle is None or prime is None):
             try:
                 from openhands.app_server.ralph_runner_profile import (
                     read_user_default_profile,
+                    read_user_oracle_prime_profile,
                     read_user_oracle_profile,
                 )
 
@@ -750,9 +763,13 @@ class RalphSupervisor:
                     oracle = read_user_oracle_profile(
                         user_id, users_root=self._users_root
                     )
+                if prime is None:
+                    prime = read_user_oracle_prime_profile(
+                        user_id, users_root=self._users_root
+                    )
             except Exception:  # pragma: no cover - defensive; never block start
                 pass
-        return worker, oracle
+        return worker, oracle, prime
 
     def _build_init_argv(
         self,
@@ -764,6 +781,7 @@ class RalphSupervisor:
         init_args: Optional[Sequence[str]],
         runner_kind: Optional[str] = None,
         oracle_model_override: Optional[str] = None,
+        oracle_prime_model_override: Optional[str] = None,
     ) -> list[str]:
         argv = [
             str(self.scripts_dir / 'ralph_init.sh'),
@@ -778,6 +796,8 @@ class RalphSupervisor:
             argv += ['--model-override', model_override]
         if oracle_model_override:
             argv += ['--oracle-model-override', oracle_model_override]
+        if oracle_prime_model_override:
+            argv += ['--oracle-prime-model-override', oracle_prime_model_override]
         if max_iter is not None:
             argv += ['--max-iter', str(int(max_iter))]
         if runner_kind:
@@ -875,6 +895,9 @@ class RalphSupervisor:
                         branch_suffix=request.get('branch_suffix'),
                         model_override=request.get('model_override'),
                         oracle_model_override=request.get('oracle_model_override'),
+                        oracle_prime_model_override=request.get(
+                            'oracle_prime_model_override'
+                        ),
                         max_iter=request.get('max_iter'),
                         hang_overrides=request.get('hang_overrides'),
                         init_args=request.get('init_args'),

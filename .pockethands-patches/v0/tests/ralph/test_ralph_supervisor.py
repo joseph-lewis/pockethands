@@ -604,10 +604,10 @@ _UNSET = object()
 
 
 def _write_user_settings(
-    users_root: Path, user_id: str, *, worker=_UNSET, oracle=_UNSET
+    users_root: Path, user_id: str, *, worker=_UNSET, oracle=_UNSET, prime=_UNSET
 ) -> None:
     """Write a per-user settings.json under `users_root/<user_id>/` with the
-    worker/oracle Ralph profile fields (omitted entirely when left `_UNSET`).
+    worker/oracle/prime Ralph profile fields (omitted entirely when left `_UNSET`).
 
     Mirrors the storage shape `ralph_runner_profile` reads (the `agent_settings`
     blob), so the supervisor's settings reads resolve against a test-isolated
@@ -617,6 +617,8 @@ def _write_user_settings(
         agent_settings['default_ralph_runner_profile'] = worker
     if oracle is not _UNSET:
         agent_settings['default_ralph_oracle_profile'] = oracle
+    if prime is not _UNSET:
+        agent_settings['default_ralph_oracle_prime_profile'] = prime
     path = users_root / user_id / 'settings.json'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({'agent_settings': agent_settings}), encoding='utf-8')
@@ -742,6 +744,217 @@ def test_start_loop_no_user_id_passes_no_profile_overrides(tmp_path):
     init_argv = runner.calls[0]
     assert '--model-override' not in init_argv
     assert '--oracle-model-override' not in init_argv
+
+
+def test_start_loop_plumbs_all_three_profiles_when_all_set(tmp_path):
+    """T9 (ORACLE_PRIME §4.5): with all THREE per-user settings set, the init argv
+    carries the worker via --model-override, the oracle via --oracle-model-override,
+    AND the prime via the new --oracle-prime-model-override."""
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    users_root = tmp_path / 'users'
+    _write_user_settings(
+        users_root, 'github:42',
+        worker='cheap-worker', oracle='mid-oracle', prime='opus-prime',
+    )
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner, users_root=users_root)
+
+    status = sup.start_loop(
+        'p', prd_markdown='- [ ] x', oh_jwt='jwt-abc', user_id='github:42'
+    )
+
+    init_argv = runner.calls[0]
+    assert init_argv[init_argv.index('--model-override') + 1] == 'cheap-worker'
+    assert (
+        init_argv[init_argv.index('--oracle-model-override') + 1] == 'mid-oracle'
+    )
+    assert (
+        init_argv[init_argv.index('--oracle-prime-model-override') + 1]
+        == 'opus-prime'
+    )
+    assert status['status'] == 'running'
+
+
+def test_start_loop_omits_prime_override_when_prime_null(tmp_path):
+    """T9 (§4.5): a null prime setting yields NO --oracle-prime-model-override —
+    ralph_init.sh applies the prime→oracle→worker fallback itself, so the wire
+    stays honest. The oracle override (set) still rides along."""
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    users_root = tmp_path / 'users'
+    _write_user_settings(
+        users_root, 'github:42',
+        worker='cheap-worker', oracle='mid-oracle', prime=None,
+    )
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner, users_root=users_root)
+
+    sup.start_loop(
+        'p', prd_markdown='- [ ] x', oh_jwt='jwt-abc', user_id='github:42'
+    )
+
+    init_argv = runner.calls[0]
+    assert init_argv[init_argv.index('--oracle-model-override') + 1] == 'mid-oracle'
+    assert '--oracle-prime-model-override' not in init_argv
+
+
+def test_start_loop_omits_oracle_and_prime_when_both_null(tmp_path):
+    """T9 (§4.5): with worker set but oracle AND prime null, only --model-override
+    is emitted — both downstream tiers fall back inside ralph_init.sh."""
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    users_root = tmp_path / 'users'
+    _write_user_settings(
+        users_root, 'github:42', worker='cheap-worker', oracle=None, prime=None
+    )
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner, users_root=users_root)
+
+    sup.start_loop(
+        'p', prd_markdown='- [ ] x', oh_jwt='jwt-abc', user_id='github:42'
+    )
+
+    init_argv = runner.calls[0]
+    assert init_argv[init_argv.index('--model-override') + 1] == 'cheap-worker'
+    assert '--oracle-model-override' not in init_argv
+    assert '--oracle-prime-model-override' not in init_argv
+
+
+def test_start_loop_prime_independent_of_oracle(tmp_path):
+    """T9 (§4.5 / §7.2): the prime field is independent — a prime set while the
+    oracle is null still emits --oracle-prime-model-override (and omits oracle)."""
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    users_root = tmp_path / 'users'
+    _write_user_settings(
+        users_root, 'github:42', worker='cheap-worker', oracle=None, prime='opus-prime'
+    )
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner, users_root=users_root)
+
+    sup.start_loop(
+        'p', prd_markdown='- [ ] x', oh_jwt='jwt-abc', user_id='github:42'
+    )
+
+    init_argv = runner.calls[0]
+    assert '--oracle-model-override' not in init_argv
+    assert (
+        init_argv[init_argv.index('--oracle-prime-model-override') + 1]
+        == 'opus-prime'
+    )
+
+
+def test_start_loop_unknown_prime_profile_does_not_crash(tmp_path):
+    """T9 (PRD §7.4 / §7.5): a prime setting naming a profile that doesn't exist is
+    passed through verbatim — the supervisor never validates profiles (the runner
+    falls back at loop start per §4.5). start_loop MUST still succeed."""
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    users_root = tmp_path / 'users'
+    _write_user_settings(
+        users_root, 'github:42',
+        worker='cheap-worker', oracle='mid-oracle', prime='ghost-prime-xyz',
+    )
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner, users_root=users_root)
+
+    status = sup.start_loop(
+        'p', prd_markdown='- [ ] x', oh_jwt='jwt-abc', user_id='github:42'
+    )
+
+    assert status['status'] == 'running'
+    init_argv = runner.calls[0]
+    assert (
+        init_argv[init_argv.index('--oracle-prime-model-override') + 1]
+        == 'ghost-prime-xyz'
+    )
+
+
+def test_start_loop_explicit_prime_override_wins_over_settings(tmp_path):
+    """T9: an explicit oracle_prime_model_override takes precedence over the
+    per-user default_ralph_oracle_prime_profile setting (caller intent wins)."""
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    users_root = tmp_path / 'users'
+    _write_user_settings(
+        users_root, 'github:42',
+        worker='settings-worker', oracle='settings-oracle', prime='settings-prime',
+    )
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner, users_root=users_root)
+
+    sup.start_loop(
+        'p', prd_markdown='- [ ] x', oh_jwt='jwt-abc', user_id='github:42',
+        model_override='explicit-worker',
+        oracle_model_override='explicit-oracle',
+        oracle_prime_model_override='explicit-prime',
+    )
+
+    init_argv = runner.calls[0]
+    assert init_argv[init_argv.index('--model-override') + 1] == 'explicit-worker'
+    assert (
+        init_argv[init_argv.index('--oracle-model-override') + 1]
+        == 'explicit-oracle'
+    )
+    assert (
+        init_argv[init_argv.index('--oracle-prime-model-override') + 1]
+        == 'explicit-prime'
+    )
+
+
+def test_start_loop_no_user_id_passes_no_prime_override(tmp_path):
+    """T9 backward-compat: with no user_id and no explicit overrides, the prime
+    flag is not emitted (identical to pre-T9 behaviour)."""
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner)
+
+    sup.start_loop('p', prd_markdown='- [ ] x', oh_jwt='jwt-abc')
+
+    init_argv = runner.calls[0]
+    assert '--oracle-prime-model-override' not in init_argv
+
+
+def test_handle_request_start_forwards_prime_override(tmp_path):
+    """T9: the Unix-socket 'start' op forwards oracle_prime_model_override through
+    to start_loop so the REST router can plumb an explicit prime profile."""
+    root = tmp_path / 'projects'
+    _make_project(root, 'p')
+    runner = FakeRunner()
+    runner.script('ralph_init.sh', CommandResult(0), side_effect=_init_side_effect)
+    runner.script('ralph_run.sh', CommandResult(0))
+    sup = RalphSupervisor(root, command_runner=runner)
+
+    resp = sup.handle_request({
+        'op': 'start',
+        'project_id': 'p',
+        'prd_markdown': '- [ ] x',
+        'oh_jwt': 'jwt-abc',
+        'oracle_prime_model_override': 'wire-prime',
+    })
+
+    assert resp['ok'] is True
+    init_argv = runner.calls[0]
+    assert (
+        init_argv[init_argv.index('--oracle-prime-model-override') + 1]
+        == 'wire-prime'
+    )
 
 
 def test_start_loop_sanitises_traversal_filename(tmp_path):
