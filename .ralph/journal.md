@@ -244,3 +244,13 @@
 - Files changed: tools/gocode-notify/README.md, pockethands/docs/POCKETHANDS_DEPLOY_RUNBOOK.md
 - Commit: (this iter)
 - Notes: Docs-only. README: new "Auto-push to git (opt-in)" + "Settings sync — config command" sections, on-stop dispatcher note, config valid-key table (mirrors KEY_SPECS in settings.ts), Layout rows for push/commit_message/config/settings.ts. Verified vs shipped cli.ts that the callable cmd is `on-stop --dry-run` (NOT a standalone push-on-stop) and wrote the docs to the SHIPPED surface, not the PRD's aspirational name. Runbook: new section documenting the six /api/v1/notify endpoints (vs notify_routes.py), two new push.db tables via init_db create_all (no migration), NO new env vars (sandbox push gated only by per-user auto_push.enabled — sandbox_push.py has no env gate), overlay rebuild flow modeled on checked-in Dockerfile.v41 + build/redeploy scripts (DOCKER_CONFIG={} guard, import smoke, POCKETHANDS_IMAGE bump, systemctl restart, boot verify), rollback notes.
+
+### iter-026 @ 2026-06-03 02:50
+- Task picked: T-D3: Joseph manual-smoke runbook: enable auto-push on a test repo from the app → finish a Cursor turn → verify commit + push + phone notification with AI message; flip a setting from CLI → verify it shows in the app; flip from app → verify the next dev-machine turn honours it.
+- Result: success
+- Tests: pass (config gate no-op)
+- Lint: pass (config gate no-op)
+- Sentinel: unreachable — reviewer provider 401 token_invalidated (8/8 analyzers failed, infra outage, NOT a code finding); skip_if_unreachable=true → gate passed per prompt step 15.
+- Files changed: docs/test-reports/2026-06-03-gocode-notify-autopush-joseph-smoke-runbook.md
+- Commit: (this iter)
+- Notes: Docs-only. T-D3 deliverable is the runbook itself; live run is DEFERRED to a human with WSL access per PRD §9. Runbook has 3 scenarios (S1 app-enable→Cursor turn→commit+push+1 notification; S2 CLI flip→app; S3 app flip→dev-machine TTL/pull) + negative checks, each mapped to AC-1..AC-5. Grounded in T-D1 arch doc + gocode-notify README command surface.
