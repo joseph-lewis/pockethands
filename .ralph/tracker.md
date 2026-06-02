@@ -18,7 +18,7 @@
 - [x] On no match (local + AI both fail): red snackbar with the query text.
 - [x] Filter chips allow narrowing search to chats-only or projects-only.
 - [x] `flutter analyze` clean; `flutter test` green.
-- [ ] No regression in the existing navigation (ChatScreen, ProjectDetail, Settings, onboarding).
+- [x] No regression in the existing navigation (ChatScreen, ProjectDetail, Settings, onboarding).
 <!-- TASKS_END -->
 
 ## When all boxes are checked
