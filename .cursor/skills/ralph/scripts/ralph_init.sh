@@ -88,6 +88,30 @@ if [[ -n "$RUNNER_KIND" ]]; then
   esac
 fi
 
+# If no --runner-kind was passed, inherit from the existing .ralph/config.json
+# (if it exists and is non-empty). This prevents queue auto-advance from silently
+# downgrading to the template default (python) when init_args didn't carry the flag.
+# The sniff happens BEFORE any filesystem mutation so git stash doesn't hide the file.
+if [[ -z "$RUNNER_KIND" ]]; then
+  _EXISTING_CFG="$PROJECT_ROOT/.ralph/config.json"
+  if [[ -s "$_EXISTING_CFG" ]]; then
+    _SNIFFED="$(python3 -c "
+import json, sys
+try:
+    c = json.load(open(sys.argv[1]))
+    k = c.get('runner', {}).get('kind', '')
+    if k in ('claude-tmux', 'python', 'openhands-conversation'):
+        print(k)
+except Exception:
+    pass
+" "$_EXISTING_CFG" 2>/dev/null || true)"
+    if [[ -n "$_SNIFFED" ]]; then
+      RUNNER_KIND="$_SNIFFED"
+      warn "No --runner-kind passed; inherited '$RUNNER_KIND' from existing .ralph/config.json"
+    fi
+  fi
+fi
+
 [[ -n "$PRD_PATH" ]] || die "PRD path is required. See --help."
 [[ -f "$PRD_PATH" ]] || die "PRD not found: $PRD_PATH"
 

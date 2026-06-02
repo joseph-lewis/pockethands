@@ -6,35 +6,60 @@
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_RALPH_ORACLE_WORKER_SPLIT_PRD_2026-06-01.md",
       "added_at": "2026-06-01T02:29:11Z",
       "status": "completed",
-      "init_args": []
+      "init_args": [
+        "--runner-kind",
+        "claude-tmux",
+        "--max-iter",
+        "10000"
+      ]
     },
     {
       "id": "q-1780331754-POCKETHANDS_IDLE_SANDBOX_REAPER_PRD_2026-06-02",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_IDLE_SANDBOX_REAPER_PRD_2026-06-02.md",
       "added_at": "2026-06-01T16:35:54Z",
-      "status": "pending",
-      "init_args": []
+      "status": "active",
+      "init_args": [
+        "--runner-kind",
+        "claude-tmux",
+        "--max-iter",
+        "10000"
+      ]
     },
     {
       "id": "q-1780331754-RALPH_CHAT_QUEUE_STATUS_UX_PRD_2026-06-01",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/RALPH_CHAT_QUEUE_STATUS_UX_PRD_2026-06-01.md",
       "added_at": "2026-06-01T16:35:54Z",
       "status": "pending",
-      "init_args": []
+      "init_args": [
+        "--runner-kind",
+        "claude-tmux",
+        "--max-iter",
+        "10000"
+      ]
     },
     {
       "id": "q-1780331754-GOCODE_HOME_UX_OVERHAUL_PRD_2026-06-01",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/GOCODE_HOME_UX_OVERHAUL_PRD_2026-06-01.md",
       "added_at": "2026-06-01T16:35:54Z",
       "status": "pending",
-      "init_args": []
+      "init_args": [
+        "--runner-kind",
+        "claude-tmux",
+        "--max-iter",
+        "10000"
+      ]
     },
     {
       "id": "q-1780331754-POCKETHANDS_RALPH_ORACLE_PRIME_PRD_2026-06-02",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_RALPH_ORACLE_PRIME_PRD_2026-06-02.md",
       "added_at": "2026-06-01T16:35:54Z",
       "status": "pending",
-      "init_args": []
+      "init_args": [
+        "--runner-kind",
+        "claude-tmux",
+        "--max-iter",
+        "10000"
+      ]
     }
   ]
 }
