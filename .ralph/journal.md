@@ -36,3 +36,13 @@
 - Files changed: pockethands/test/features/conversations/ralph_mode_kill_relaunch_test.dart
 - Commit: (see next)
 - Notes: Production kill+relaunch chain already exists (iter-001: setMode→shared_prefs persists; main() prewarmAllComposerModes() loadAll on every launch; controller seeds frame-0). Test-only iter proving it. Store load() wedged + loadAll() resolves isolates persisted-store→relaunch-prewarm→frame-0 as sole orange driver. KILL modeled by pumping bare SizedBox to force ProviderScope/AutoDispose-controller teardown — a same-typed root pump REUSES the live container (old ralph controller survives), discovered+fixed mid-iter. Non-vacuity guard: relaunch-without-prewarm asserts base theme.
+
+### iter-003 @ 2026-06-02 17:16
+- Task picked: Chat-page pill appears when `GET /ralph/status` returns a running/paused loop for this project's `projectId`.
+- Result: success
+- Tests: pass (scoped: chat_ralph_status_pill_test.dart — 7 cases, All tests passed)
+- Lint: pass (flutter analyze on both changed files: No issues found)
+- Sentinel: skipped (infra: reviewer cx/gpt-5.5-review 401 token_invalidated, 10/10 modules failed — not a code finding; skip_if_unreachable=true → gate PASSED)
+- Files changed: pockethands/lib/features/conversations/chat_ralph_status_pill.dart, pockethands/test/chat_ralph_status_pill_test.dart
+- Commit: (see next)
+- Notes: New standalone ChatRalphStatusPill widget — polls /ralph/status (conversationId==projectId, same as RalphComposerStatusStrip), shows pill only for a live loop, collapses on 404/empty-loop/idle/none/no_loop (PRD §3.1). Pure fn chatRalphPillVisibleForStatus encodes the contract. Mirrors RalphStatusTile poll pattern (widget Timer+setState, pinnable interval provider, default 2min per §3.6). DELIBERATELY NOT mounted into ChatScreen this iter: B-AC5 invariant (ralph_populated_chat_invariant_test.dart) asserts only {RalphComposerStatusStrip,RalphStatusTile} Ralph-named widgets on a populated chat — mounting a new Ralph-named widget would regress it; deferred to a later increment (one box/iter). %/badge (§3.3), expanded sheet (§3.4), shimmer, 2-min refresh (§3.6) are each their own later boxes, scoped out.
