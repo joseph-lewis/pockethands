@@ -36,5 +36,5 @@
 ## Milestone D — Docs + deploy
 
 - [x] T-D1: `/docs` summary `GOCODE_NOTIFY_AUTO_PUSH_AND_SYNC.md` (architecture, two surfaces, settings schema, safety posture).
-- [ ] T-D2: Update `tools/gocode-notify/README.md` (new commands, auto-push, config) + `pockethands/docs/POCKETHANDS_DEPLOY_RUNBOOK.md` (new endpoints, rebuild flow).
+- [x] T-D2: Update `tools/gocode-notify/README.md` (new commands, auto-push, config) + `pockethands/docs/POCKETHANDS_DEPLOY_RUNBOOK.md` (new endpoints, rebuild flow).
 - [ ] T-D3: Joseph manual-smoke runbook: enable auto-push on test repo from app → finish Cursor turn → verify commit + push + phone notification with AI message; flip setting from CLI → verify in app; flip from app → verify next dev-machine turn honours it.

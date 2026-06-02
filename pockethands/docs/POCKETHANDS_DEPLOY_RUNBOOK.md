@@ -84,6 +84,126 @@ and require admin auth (same admin allowlist as the sibling
 
 ---
 
+## GoCode Notify — settings store + auto-push (overlay)
+
+The **GoCode Notify enhancement** (`GOCODE_NOTIFY_ENHANCEMENT_PRD_2026-06-02`)
+adds a per-user **Notify settings store** on the overlay server plus a
+**server-side sandbox auto-push** path (P2). The dev-machine push (P1) is the
+zero-dependency TypeScript CLI in `tools/gocode-notify/` and needs no server
+deploy — see that package's
+[`README.md`](../../tools/gocode-notify/README.md) and the architecture summary
+[`docs/GOCODE_NOTIFY_AUTO_PUSH_AND_SYNC.md`](../../docs/GOCODE_NOTIFY_AUTO_PUSH_AND_SYNC.md).
+This section covers only the **server overlay** an operator must redeploy.
+
+### New endpoints
+
+All mount under the existing `notify_router`
+(`APIRouter(prefix="/api/v1/notify")`) on the **live `app_server` app factory**
+(`openhands/app_server/app.py`, alongside the existing pairing/send/keys routes).
+Each accepts **either** a `gck_` push key **or** a JWT (dual-auth
+`_require_notify_user`), and every request body is `extra="forbid"` — a client
+can never smuggle a `user_id`. All queries are scoped to the auth-resolved user
+(per-user isolation, non-negotiable).
+
+| Method + path | Auth | Purpose |
+|---|---|---|
+| `GET /api/v1/notify/settings?repo_key=…&repo_label=…` | gck OR JWT | Return the user's **merged** settings (global ← per-repo override). Upserts the repo label if `repo_key` is new. |
+| `PUT /api/v1/notify/settings` | gck OR JWT | Partial deep-merge into the user's **global** settings blob. Stamps `updated_by`. |
+| `GET /api/v1/notify/settings/projects` | gck OR JWT | List the user's per-repo overrides. |
+| `PUT /api/v1/notify/settings/projects/{repo_key}` | gck OR JWT | Upsert a per-repo override blob. |
+| `DELETE /api/v1/notify/settings/projects/{repo_key}` | gck OR JWT | Remove a per-repo override (revert to global). |
+| `PATCH /api/v1/notify/keys/{id}` | JWT | Rename a connected machine's `label`; `404` if not owned by the caller. |
+
+### New DB tables (no migration tool needed)
+
+Two tables are added to the existing push DB (`~/.openhands/push.db`,
+SQLAlchemy `Base`), created by the existing `init_db()` `create_all` on boot —
+**no Alembic/migration step**, no data backfill:
+
+- `notify_settings` — one row per user (`user_id` PK), the global settings blob.
+- `notify_project_settings` — `(user_id, repo_key)` PK, per-repo override blobs.
+
+`create_all` is additive (it only creates missing tables), so a redeploy onto an
+existing `push.db` is safe and idempotent. **Rollback note:** rolling the image
+back to a pre-Notify-settings tag leaves these two tables in `push.db` unused and
+harmless — no down-migration is required.
+
+### Environment variables
+
+**None.** Auto-push is gated entirely by the per-user `auto_push.enabled`
+setting (default **false** — OFF), not by a server-side flag or env var. The
+sandbox-push (P2) turn-completion hook no-ops for any user who hasn't enabled
+auto-push for that repo, so a redeploy is behaviourally inert until a user opts
+in from the app or CLI. There is no kill-switch env var to set or document.
+
+### Overlay files in this batch
+
+Purely additive / overlay-replacement files under `patches/v0/openhands/`:
+
+- `server/push/models.py` — adds `NotifySettings` + `NotifyProjectSettings`.
+- `server/push/notify_routes.py` — adds the six endpoints above + dual-auth dep.
+- `server/push/notify_settings_schema.py` — canonical schema validator + merge.
+- `server/push/sandbox_push.py` (NEW) — P2 sandbox turn-completion git flow.
+- `server/push/sandbox_commit_message.py` (NEW) — P2 commit message via the
+  user's active LLM profile + deterministic fallback.
+- `app_server/app.py` — `notify_router` is already mounted here (gap-#1 close);
+  no change is needed beyond confirming the include is present.
+
+### Rebuild flow (WSL host, per AGENTS.md — overlay only, never the live tree)
+
+Follow the same layered-image pattern as every prior batch (e.g. `Dockerfile.v41`
+builds `FROM …-v40`). Bump to the **next** version tag (latest checked-in is
+`e3d9abf-patches-v41`; this batch is the next free integer, e.g.
+`e3d9abf-patches-v42` — confirm the highest existing tag first).
+
+1. **Author `Dockerfile.v<N>`** in `.pockethands-patches/v0/`, `FROM` the current
+   live tag, `COPY`-ing only this batch's changed files into both `/app/openhands/…`
+   and the in-image `/app/.pockethands-patches/v0/openhands/…` mirror, then
+   `LABEL pockethands.deploy.version="e3d9abf-patches-v<N>"`.
+2. **Build the new tag** on the WSL host (preserving prior tags as rollback). Use
+   the `DOCKER_CONFIG={}` guard so `docker-credential-desktop.exe` isn't invoked
+   over non-interactive SSH:
+   ```sh
+   cd /home/claude/openhands-build/current
+   TMPDC=$(mktemp -d); echo '{}' > "$TMPDC/config.json"
+   DOCKER_CONFIG="$TMPDC" docker build -f Dockerfile.v<N> \
+     -t pockethands-openhands:e3d9abf-patches-v<N> .
+   ```
+3. **In-container import smoke (mandatory).** A bad overlay must fail here, not on
+   the live server:
+   ```sh
+   docker run --rm --entrypoint python pockethands-openhands:e3d9abf-patches-v<N> \
+     -c 'from openhands.app_server.app import app; print("IMPORTS_OK")'
+   ```
+4. **Flip the running image** and restart. The image tag lives in
+   `/home/claude/openhands-app.env` as `POCKETHANDS_IMAGE=`; back it up first
+   (rollback source), `sed` it to the new tag, then:
+   ```sh
+   systemctl --user restart openhands-app
+   ```
+5. **Verify boot health:** `systemctl --user is-active openhands-app` is `active`,
+   the running image matches the new tag, and `journalctl --user -u openhands-app
+   --since "2 minutes ago"` shows `Application startup complete` with zero
+   `Traceback`/`ImportError`. Then probe a new route, e.g.
+   `GET /api/v1/notify/settings` with a valid `gck_` key, returns the merged blob.
+
+> **No Dockerfile base bump beyond the standard +1 layer** is required: this batch
+> adds Python overlay files only (no new system packages, no new pip deps — the
+> CLI's zero-dep rule has no server analogue here). If a future Notify batch needs
+> a new pip dependency, add it in that batch's `Dockerfile.v<N>` `RUN pip install`
+> layer and note it here.
+
+### Rollback
+
+- **Bad boot / route regression:** set `POCKETHANDS_IMAGE=` back to the previous
+  tag in `/home/claude/openhands-app.env` (from the `.bak-*` backup) and
+  `systemctl --user restart openhands-app`. The two new `push.db` tables are
+  left in place and ignored by the older image (see the DB note above).
+- **Auto-push misbehaving for a user:** no rollback needed — the user (or you,
+  via their CLI/app) sets `auto_push.enabled false`; the sandbox hook no-ops.
+
+---
+
 ## Troubleshooting
 
 ### Stale paused agent-server sandboxes piling up (host memory exhaustion)

@@ -13,6 +13,8 @@ waiting for you**, **errors out**, or when an overnight **loop completes / halts
 - [Install — two equally-supported paths](#install--two-equally-supported-paths)
 - [Pairing — step by step](#pairing--step-by-step)
 - [The three triggers](#the-three-triggers)
+- [Auto-push to git (opt-in)](#auto-push-to-git-opt-in)
+- [Settings sync — the `config` command](#settings-sync--the-config-command)
 - [Ralph/Homer opt-in snippet (trigger C)](#ralphhomer-opt-in-snippet-trigger-c)
 - [Troubleshooting](#troubleshooting)
 - [Develop](#develop)
@@ -115,6 +117,143 @@ The installed rule/skill tells the agent **not** to call the MCP tool for
 done/idle/error pings — those are owned by the deterministic hook (A), so you
 never get double-pinged.
 
+> **Under the hood (since auto-push landed):** the runtime hook (A) no longer
+> shells straight to `send`. It now calls a single end-of-turn **dispatcher**,
+> `gocode-notify on-stop --source <runtime> || true`, which decides per repo:
+> if auto-push is enabled for this repo it runs the push flow (and sends ONE
+> notification carrying the commit summary); otherwise it sends the ordinary
+> `finished` ping exactly as before. One hook entry, one notification per turn.
+> Existing installs upgrade their hook automatically on the next
+> `setup`/`setup --force`. `send` and `test` remain callable on their own for
+> scripts and power users.
+
+## Auto-push to git (opt-in)
+
+GoCode Notify can **auto-commit and push your work after every agent turn** —
+with an **AI-written commit message** describing what just changed — so an
+overnight Cursor/Claude/Ralph session lands as a tidy series of pushed commits
+and your phone tells you each time, commit summary included.
+
+It is **OFF by default** and deliberately conservative (see the safety posture
+below). The full design lives in
+[`docs/GOCODE_NOTIFY_AUTO_PUSH_AND_SYNC.md`](../../docs/GOCODE_NOTIFY_AUTO_PUSH_AND_SYNC.md).
+
+### Enable it
+
+From the **GoCode app** (Settings → **GoCode Notify** → *Auto-push after every
+prompt*; a first-enable dialog explains the behaviour), or from the terminal:
+
+```bash
+# Turn auto-push on for ALL repos (global default):
+gocode-notify config set auto_push.enabled true
+
+# Or scope it to just the current repo:
+gocode-notify config set auto_push.enabled true --repo
+```
+
+Either editor writes to the server (the single source of truth); the change is
+picked up by every linked machine on its next turn (within the 60s settings
+cache, or immediately after `gocode-notify config pull`).
+
+### What happens on each turn (when enabled)
+
+The `on-stop` dispatcher runs this best-effort push flow (it **always exits 0**
+so a git hiccup can never block or fail your agent's turn):
+
+1. Resolve the merged Notify settings for this repo (cached ~60s).
+2. If `auto_push.enabled` is not true for the repo → no-op (plain ping).
+3. Verify it's a git repo; resolve the target branch (per-repo override →
+   global default → current checked-out branch).
+4. **Branch guard:** never push to `main`/`master` unless you have separately
+   set `auto_push.allow_protected true`. Protected + not allowed → skip, no push.
+5. `git add -A`; if the tree is clean → exit 0 (no spurious notification).
+6. Compose the commit message (AI, with deterministic fallback — see below).
+7. `git commit` then `git push <remote> <branch>` — **fast-forward only, never
+   `--force`.** A non-FF rejection sends an `error` notification ("auto-push
+   rejected — pull + retry") and exits 0.
+8. Send ONE `finished` push whose body carries the commit summary, branch, and
+   short SHA.
+
+### The AI commit message (free) + deterministic fallback
+
+The commit subject/body is summarised **using credentials you already have on
+the machine** — so it costs GoCode nothing. Resolution chain (first that works
+wins, hard **8s** cap):
+
+1. `commit_message.mode = "deterministic"` → skip AI, use the template below.
+2. Otherwise an explicit `commit_message.command` (e.g. `"claude -p"`,
+   `"cursor-agent --print"`, `"ollama run llama3.2"`) — the staged diff is
+   piped in on stdin with a fixed prompt; output is sanitised (code fences /
+   "Here is…" preambles stripped, subject clamped to ≤72 chars).
+3. Auto-detect from `--source`: `claude` on PATH for Claude Code, `cursor-agent`
+   for Cursor, else `ollama` if present.
+4. **Deterministic fallback** (always available — used if the above fail or time
+   out): `<type>: <N> file(s) changed on <branch>` + a `git diff --stat` block,
+   where `<type>` is inferred from the changed paths (`docs:`/`test:`/`chore:`/
+   `feat:`). The push **never** fails because the AI summary was unavailable.
+
+### Try it without writing anything
+
+```bash
+# Print exactly what the end-of-turn dispatcher WOULD do (no git writes, no push):
+gocode-notify on-stop --dry-run
+```
+
+### Safety posture (conservative defaults)
+
+- **OFF by default**, opt-in, with a first-time confirmation in the app.
+- **Branch guard ON:** `main`/`master` are never auto-pushed unless
+  `auto_push.allow_protected` is explicitly true.
+- **No force-push, ever** — plain fast-forward `git push`; non-FF → error
+  notification, no rewrite.
+- **Never blocks the agent** — every step is best-effort and exits 0, the same
+  contract as `send`.
+
+## Settings sync — the `config` command
+
+Notify behaviour used to be hard-wired; now it's a small set of **per-user
+settings stored on the server** and editable from either the phone app or the
+terminal. Whatever you change in one place propagates to the other (and to your
+other linked machines).
+
+```bash
+gocode-notify config get [--repo]                 # print the merged settings (JSON/pretty)
+gocode-notify config set <key> <value> [--repo]   # validate, write to server, refresh cache
+gocode-notify config pull                          # force-refresh the local cache from server
+```
+
+- `--repo` scopes a read or write to the **current repo's** per-project
+  override (keyed by a stable `repo_key` derived from the `origin` remote)
+  instead of your global defaults. Per-repo overrides deep-merge over the global
+  blob.
+- Writes go to the server **and** update the local cache so the next stop-hook
+  is immediate. Unknown keys are rejected with the list of valid keys.
+
+Valid keys (mirror of the canonical schema):
+
+| Key | Type | Meaning |
+|---|---|---|
+| `kinds.finished` / `kinds.error` / `kinds.awaiting_input` / `kinds.loop_completed` / `kinds.loop_halted` | bool | Per-kind notification toggles |
+| `min_duration_seconds` | int ≥ 0 | Only notify if the turn ran ≥ N seconds (0 = always) |
+| `quiet_hours.enabled` / `quiet_hours.start` / `quiet_hours.end` / `quiet_hours.tz` | bool / `HH:MM` / `HH:MM` / IANA tz | Do-not-disturb window |
+| `auto_push.enabled` | bool | Master auto-push switch (OFF by default) |
+| `auto_push.default_branch` | string \| null | Global default push branch (null = current branch) |
+| `auto_push.branch` | string \| null | **`--repo` only** — per-repo push branch override |
+| `auto_push.allow_protected` | bool | Permit auto-push to `main`/`master` (default false) |
+| `auto_push.remote` | string | Git remote to push to (default `origin`) |
+| `auto_push.skip_git_hooks` | bool | Pass `--no-verify` to the auto-commit (default false) |
+| `commit_message.mode` | `auto` \| `ai` \| `deterministic` | Commit-message strategy |
+| `commit_message.command` | string \| null | Explicit local summariser command |
+| `commit_message.max_diff_bytes` | int > 0 | Diff byte cap fed to the summariser (default 61440) |
+
+```bash
+# Examples
+gocode-notify config set quiet_hours "23:00-07:00"     # shorthand: enable + set window
+gocode-notify config set min_duration_seconds 30
+gocode-notify config set kinds.error false
+gocode-notify config set auto_push.branch dev --repo   # push this repo to "dev"
+```
+
 ## Ralph/Homer opt-in snippet (trigger C)
 
 For power users running a loop **they control** (this repo's `ralph`/`homer`
@@ -183,9 +322,13 @@ Zero runtime dependencies beyond the MCP SDK (Node built-in `fetch`/`fs`/
 
 | Path | Purpose |
 |---|---|
-| `src/cli.ts` | `gocode-notify` bin entrypoint + command dispatcher |
+| `src/cli.ts` | `gocode-notify` bin entrypoint + command dispatcher (incl. `on-stop`, `config`) |
 | `src/setup.ts` | Installer orchestration (pair → detect → write configs) |
-| `src/claude.ts` / `src/cursor.ts` | Per-client config writers (hooks + MCP + rule/skill) |
+| `src/claude.ts` / `src/cursor.ts` | Per-client config writers (hooks + MCP + rule/skill); hooks call the `on-stop` dispatcher |
 | `src/send.ts` / `src/login.ts` / `src/mcp.ts` | Core send, pairing, and MCP server |
+| `src/push.ts` | Auto-push flow behind the `on-stop` dispatcher — git add/commit/push, FF-only |
+| `src/commit_message.ts` | AI commit-message resolution chain + deterministic fallback |
+| `src/config.ts` | `config get\|set\|pull` — the dev-machine settings editor (server-synced) |
+| `src/settings.ts` | Canonical Notify settings schema + valid-key specs (mirrors the server + app) |
 | `snippets/ralph-homer.sh` | Opt-in loop completion/halt snippet (trigger C) |
 | `test/` | `node:test` smoke + unit tests |

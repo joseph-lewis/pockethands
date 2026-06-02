@@ -234,3 +234,13 @@
 - Files changed: docs/GOCODE_NOTIFY_AUTO_PUSH_AND_SYNC.md
 - Commit: (this iter)
 - Notes: Pure docs addition (397 lines). Architecture diagram + P1/P2 two-surface table + AI-commit/fallback chain + branch resolution/repo_key + safety posture + canonical §3.4 schema + two-way sync + app surfaces + file map. All grounded in .ralph/prd.md; cross-links base PRD + feature doc. No code/config touched.
+
+### iter-025 @ 2026-06-03 02:42
+- Task picked: T-D2: Update `tools/gocode-notify/README.md` (new commands, auto-push, config) + `pockethands/docs/POCKETHANDS_DEPLOY_RUNBOOK.md` (new endpoints, rebuild flow).
+- Result: success
+- Tests: pass (no test cmd configured → exit 0)
+- Lint: pass (no lint cmd configured → exit 0)
+- Sentinel: unreachable — reviewer provider 401 token_invalidated (8/8 analyzers failed, infra outage, NOT a code finding); skip_if_unreachable=true → gate passed per prompt step 15. runId rkcplmiyjb5lqf6nkcn09d0u.
+- Files changed: tools/gocode-notify/README.md, pockethands/docs/POCKETHANDS_DEPLOY_RUNBOOK.md
+- Commit: (this iter)
+- Notes: Docs-only. README: new "Auto-push to git (opt-in)" + "Settings sync — config command" sections, on-stop dispatcher note, config valid-key table (mirrors KEY_SPECS in settings.ts), Layout rows for push/commit_message/config/settings.ts. Verified vs shipped cli.ts that the callable cmd is `on-stop --dry-run` (NOT a standalone push-on-stop) and wrote the docs to the SHIPPED surface, not the PRD's aspirational name. Runbook: new section documenting the six /api/v1/notify endpoints (vs notify_routes.py), two new push.db tables via init_db create_all (no migration), NO new env vars (sandbox push gated only by per-user auto_push.enabled — sandbox_push.py has no env gate), overlay rebuild flow modeled on checked-in Dockerfile.v41 + build/redeploy scripts (DOCKER_CONFIG={} guard, import smoke, POCKETHANDS_IMAGE bump, systemctl restart, boot verify), rollback notes.
