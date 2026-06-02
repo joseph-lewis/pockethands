@@ -56,3 +56,13 @@
 - Files changed: pockethands/lib/features/home/home_recents_expanded.dart (new), pockethands/lib/features/home/home_body.dart, pockethands/test/home_recents_collapsible_test.dart (new)
 - Commit: (see below)
 - Notes: New home_recents_expanded.dart — StateNotifier-backed persisted bool flag (prefs key `home.recents_expanded`, default false=collapsed) behind a swappable HomeRecentsExpandedStore (Prefs + InMemory), mirroring composer_mode.dart/onboarding_completion_store.dart (immediate-flip setter + best-effort async bootstrap that won't clobber an explicit user choice → restores expanded across app restarts). home_body.dart: replaced the rigid 50/50 Expanded split (both-panes branch ONLY) with a single scrollable ListView; new _RecentAndProjects ConsumerWidget shows the 5 most-recent chats collapsed (kHomeRecentsCollapsedCount=5) with a header chevron + "Show N more"/"Show less" button when >5; projects render inline below via _projectChildren. Removed now-dead _RecentChatsPane. Stayed narrowly scoped — the Projects full-list + 8-item cap is the NEXT tracker task, deliberately untouched; no-chats branch + _ProjectsPane(fillHeight:true) unchanged. Left .ralph/ driver runtime state (loop.lock/queue.json/state.json) untouched; scoped commit to task files.
+
+### iter-005 @ 2026-06-02 19:25
+- Task picked: Projects section is a full scrollable list (not height-constrained to 50%); shows 8 items with a "Browse all" button if more exist.
+- Result: success
+- Tests: pass (flutter test test/home_projects_cap_test.dart — 4/4 new; test/home_screen_test.dart + test/home_recents_collapsible_test.dart — 33 green, no regression)
+- Lint: pass (flutter analyze on touched files — No issues found)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated, 10/10 modules failed — infra outage; skip_if_unreachable=true → gate passed; runId nevzup1fw33a5djfq5qk380d)
+- Files changed: pockethands/lib/features/home/home_body.dart, pockethands/test/home_projects_cap_test.dart (new)
+- Commit: (see below)
+- Notes: Added kHomeProjectsCap=8. Both home project paths (_RecentAndProjects._projectChildren chats-present + _ProjectsPane._projectsBody no-chats) now cap at 8 rows and append a new _BrowseAllProjectsRow ("Browse all N projects →", N=full count, key home-projects-browse-all) that pushes ProjectListScreen. Already a single full scroll (not 50% Expanded) since iter-004, so no height-constraint work needed — only the 8-cap. Rewrote no-chats path from ListView.separated → plain ListView w/ explicit Divider children to allow footer row (kept home-projects-list key). Tests use a tall 1200x3000 viewport so lazy ListView builds all rows. Left .ralph/ driver runtime state untouched; scoped commit to task files.

@@ -42,6 +42,12 @@ import 'home_recents_expanded.dart';
 /// ~50%-height list on any phone without paging.
 const int kHomeRecentChatsLimit = 25;
 
+/// GOCODE_HOME_UX §2.6: the home page renders at most this many projects.
+/// When there are more, a "Browse all N projects →" row links to the full
+/// [ProjectListScreen]. Keeps the home projects section glanceable instead of
+/// growing unbounded.
+const int kHomeProjectsCap = 8;
+
 /// The "resume your work" home body. Lives below the [FirstSignInBanner]
 /// in [HomeScreen].
 class HomeBody extends ConsumerWidget {
@@ -447,10 +453,18 @@ class _RecentAndProjects extends ConsumerWidget {
         ),
       ];
     }
+    // GOCODE_HOME_UX §2.6: cap the home projects section at
+    // [kHomeProjectsCap]; if there are more, append a "Browse all N
+    // projects →" row that opens the full list.
+    final visible = repos.take(kHomeProjectsCap).toList();
     final rows = <Widget>[];
-    for (var i = 0; i < repos.length; i++) {
+    for (var i = 0; i < visible.length; i++) {
       if (i > 0) rows.add(const Divider(height: 1));
-      rows.add(_ProjectRow(repo: repos[i]));
+      rows.add(_ProjectRow(repo: visible[i]));
+    }
+    if (repos.length > kHomeProjectsCap) {
+      rows.add(const Divider(height: 1));
+      rows.add(_BrowseAllProjectsRow(total: repos.length));
     }
     return rows;
   }
@@ -618,13 +632,23 @@ class _ProjectsPane extends StatelessWidget {
         ],
       );
     }
-    return ListView.separated(
+    // GOCODE_HOME_UX §2.6: same 8-item cap + "Browse all N projects →" row
+    // as the chats-present layout, so the no-chats home stays consistent.
+    final visible = repos.take(kHomeProjectsCap).toList();
+    final children = <Widget>[];
+    for (var i = 0; i < visible.length; i++) {
+      if (i > 0) children.add(const Divider(height: 1));
+      children.add(_ProjectRow(repo: visible[i]));
+    }
+    if (repos.length > kHomeProjectsCap) {
+      children.add(const Divider(height: 1));
+      children.add(_BrowseAllProjectsRow(total: repos.length));
+    }
+    return ListView(
       key: const ValueKey('home-projects-list'),
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.only(bottom: 16),
-      itemCount: repos.length,
-      separatorBuilder: (_, _) => const Divider(height: 1),
-      itemBuilder: (context, i) => _ProjectRow(repo: repos[i]),
+      children: children,
     );
   }
 }
@@ -667,6 +691,34 @@ class _ProjectRow extends StatelessWidget {
           'gitProvider': repo.gitProvider,
         },
       ),
+    );
+  }
+}
+
+/// GOCODE_HOME_UX §2.6: the "Browse all N projects →" row shown at the
+/// bottom of the home projects section when there are more than
+/// [kHomeProjectsCap] projects. Opens the full [ProjectListScreen].
+class _BrowseAllProjectsRow extends StatelessWidget {
+  const _BrowseAllProjectsRow({required this.total});
+
+  /// Total number of projects (the full count, not the capped 8).
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListTile(
+      key: const ValueKey('home-projects-browse-all'),
+      leading: Icon(Icons.apps_outlined, color: scheme.primary),
+      title: Text(
+        'Browse all $total projects',
+        style: TextStyle(
+          fontWeight: FontWeight.w600,
+          color: scheme.primary,
+        ),
+      ),
+      trailing: Icon(Icons.arrow_forward, color: scheme.primary),
+      onTap: () => context.pushNamed(ProjectListScreen.routeName),
     );
   }
 }
