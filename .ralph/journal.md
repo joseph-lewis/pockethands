@@ -96,3 +96,13 @@
 - Files changed: pockethands/lib/features/conversations/chat_ralph_status_pill.dart, pockethands/test/chat_ralph_status_pill_test.dart
 - Commit: (see next)
 - Notes: PRD §3.1 loading state. Before this iter the pill rendered SizedBox.shrink() BOTH while the first /ralph/status poll was in flight AND when there was no loop — so the in-flight case showed a blank gap (PRD §3.1 "NEVER shows a blank gap"). Added a _firstPollComplete flag set true once the first poll RESOLVES (success/404/transient error). build(): live loop → pill; first poll still in flight (_firstPollComplete==false) → new _ShimmerPill skeleton keyed chat-ralph-status-pill-skeleton; first poll resolved w/ no live loop → SizedBox.shrink(). Skeleton is DELIBERATELY STATIC (no infinitely-repeating animation) to avoid pumpAndSettle hangs — presence asserted via a deferred-Completer adapter + bare pump() while the future is pending. Transient (non-404) first-poll error also marks complete so a persistently-failing endpoint can't shimmer forever. Scoped out (later boxes): 2-min refresh §3.6, ChatScreen Stack mount §3.2.
+
+### iter-012 @ 2026-06-02 18:09
+- Task picked: Pill refreshes every 2 min (testable via `TestWidgetsFlutterBinding` fake timers) and on app-resume.
+- Result: success
+- Tests: pass (scoped: chat_ralph_status_pill_test.dart — 39 tests incl. 2 new refresh tests, All tests passed)
+- Lint: pass (flutter analyze on both changed files: No issues found)
+- Sentinel: skipped (infra: reviewer cx/gpt-5.5-review 401 token_invalidated, 10/10 modules failed — not a code finding; skip_if_unreachable=true → gate PASSED, runId bansnxopblbdut8ifxbk430q)
+- Files changed: pockethands/lib/features/conversations/chat_ralph_status_pill.dart, pockethands/test/chat_ralph_status_pill_test.dart
+- Commit: (see next)
+- Notes: Periodic Timer.periodic(2-min via chatRalphStatusPillPollIntervalProvider) already existed from a prior iter — only the app-resume re-poll was missing. Mixed WidgetsBindingObserver into the State (add/removeObserver in initState/dispose), re-poll only on AppLifecycleState.resumed. Fixed stale header/provider comments that listed §3.6 as an un-shipped scope cut. Fake-timer test pumps two 2-min intervals (status hits 1→2→3); app-resume test drives handleAppLifecycleStateChanged(paused→resumed), asserting paused does NOT poll (1→1) and resumed does (→2). _poll logic untouched.

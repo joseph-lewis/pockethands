@@ -15,7 +15,7 @@
 - [x] Sheet "Manage queue →" navigates to `RalphQueueScreen`.
 - [x] Sheet "Stop loop" shows confirm dialog; confirming stops the loop.
 - [x] Pill is absent / shimmer when no loop / first poll in flight.
-- [ ] Pill refreshes every 2 min (testable via `TestWidgetsFlutterBinding` fake timers) and on app-resume.
+- [x] Pill refreshes every 2 min (testable via `TestWidgetsFlutterBinding` fake timers) and on app-resume.
 - [ ] Queue screen: pending entries are drag-reorderable.
 - [ ] Queue screen: active entry is NOT draggable (no drag handle, pinned top).
 - [ ] Queue screen: dragging calls `POST /ralph/queue/reorder`; server reject rolls back with snackbar.

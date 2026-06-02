@@ -49,6 +49,10 @@ class _FakeAdapter implements HttpClientAdapter {
         (r) => r.uri.path.endsWith(suffix) && r.method == method,
       );
 
+  int count(String suffix, String method) => requests
+      .where((r) => r.uri.path.endsWith(suffix) && r.method == method)
+      .length;
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -366,6 +370,81 @@ void main() {
     await _pumpPill(tester, statusBody: _statusJson());
     expect(find.byKey(ChatRalphStatusPill.skeletonKey), findsNothing);
     expect(find.byKey(ChatRalphStatusPill.pillKey), findsOneWidget);
+  });
+
+  // ── §3.6 auto-refresh — "Pill refreshes every 2 min (fake timers) and
+  //    on app-resume" ────────────────────────────────────────────────────
+
+  testWidgets('refresh: periodic timer re-polls /ralph/status each interval '
+      '(fake timers)', (tester) async {
+    final adapter = _FakeAdapter()
+      ..on('/ralph/status', _Reply.json(200, _statusJson()));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[
+          authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+          // A real (short) cadence so advancing the fake clock fires the
+          // periodic timer; mirrors the 2-minute production default.
+          chatRalphStatusPillPollIntervalProvider
+              .overrideWithValue(const Duration(minutes: 2)),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: ChatRalphStatusPill(conversationId: 'openhandapp'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // Mount fired exactly one status poll.
+    expect(adapter.count('/ralph/status', 'GET'), 1);
+
+    // Advance the fake clock one full interval → the periodic timer fires a
+    // second poll.
+    await tester.pump(const Duration(minutes: 2));
+    await tester.pumpAndSettle();
+    expect(adapter.count('/ralph/status', 'GET'), 2);
+
+    // A second interval → a third poll. Proves it is *periodic*, not a
+    // one-shot timer.
+    await tester.pump(const Duration(minutes: 2));
+    await tester.pumpAndSettle();
+    expect(adapter.count('/ralph/status', 'GET'), 3);
+  });
+
+  testWidgets('refresh: app returning to the foreground re-polls /ralph/status',
+      (tester) async {
+    final adapter = _FakeAdapter()
+      ..on('/ralph/status', _Reply.json(200, _statusJson()));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[
+          authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+          // Pin the periodic timer to "never" so the only polls in this
+          // test are the mount poll and the app-resume poll.
+          chatRalphStatusPillPollIntervalProvider
+              .overrideWithValue(const Duration(days: 1)),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: ChatRalphStatusPill(conversationId: 'openhandapp'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(adapter.count('/ralph/status', 'GET'), 1);
+
+    // Backgrounding the app must NOT poll (only `resumed` triggers a fetch).
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pumpAndSettle();
+    expect(adapter.count('/ralph/status', 'GET'), 1,
+        reason: 'paused must not trigger a poll');
+
+    // Returning to the foreground fires a fresh poll (PRD §3.6).
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(adapter.count('/ralph/status', 'GET'), 2);
   });
 
   // ── §3.4 expanded sheet — "Tapping pill opens expanded sheet with

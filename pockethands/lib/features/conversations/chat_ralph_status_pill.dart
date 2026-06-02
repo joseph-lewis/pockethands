@@ -33,11 +33,19 @@
 // skeleton in its place rather than a blank gap, then resolves to either
 // the live pill or nothing once that first poll lands.
 //
+// This iteration ALSO ships the auto-refresh behaviour (§3.6): the pill
+// re-polls `GET /ralph/status` (+ the cached `/ralph/queue`) on a periodic
+// timer — the cadence comes from [chatRalphStatusPillPollIntervalProvider]
+// (2 minutes by default) — AND every time the app returns to the foreground
+// (via [WidgetsBindingObserver.didChangeAppLifecycleState] on
+// `AppLifecycleState.resumed`). Both paths funnel through the same `_poll`
+// used on mount, so a loop that started / advanced / finished while the
+// chat was idle or backgrounded is reflected without a manual reload.
+//
 // Deliberate scope cuts (each is its own later §3 tracker box — DO NOT
 // add them here without the corresponding checkbox):
 //   - The expanded sheet's "Open dashboard →" action button (§3.4
 //     Section 3) — not yet a tracker box.
-//   - The 2-minute periodic refresh + app-resume re-poll (§3.6).
 //   - Wiring the pill into the ChatScreen Stack (§3.2) — done once the
 //     banner's behaviour is fully built, to keep each increment small
 //     and regression-free.
@@ -57,12 +65,12 @@ import '../../core/server/server_config.dart';
 import '../../screens/ralph_queue_screen.dart';
 import '../../services/ralph_api.dart';
 
-/// How often [ChatRalphStatusPill] re-polls `GET /ralph/status`.
-/// Provider-scoped so widget tests can pin it to "effectively never"
-/// and observe only the initial poll. PRD §3.6 specifies a 2-minute
-/// cadence for the chat-page banner (the periodic timer itself is a
-/// later §3 tracker box; this provider just fixes the default now so
-/// the cadence has one source of truth).
+/// How often [ChatRalphStatusPill] re-polls `GET /ralph/status` on its
+/// periodic timer (PRD §3.6: a 2-minute cadence for the chat-page banner).
+/// Provider-scoped so widget tests can either pin it to "effectively never"
+/// (observe only the initial poll, no ticks racing the harness) or to a
+/// short interval and advance the fake clock to assert the periodic re-poll
+/// fires. One source of truth for the cadence.
 final chatRalphStatusPillPollIntervalProvider =
     Provider<Duration>((_) => const Duration(minutes: 2));
 
@@ -192,7 +200,8 @@ class ChatRalphStatusPill extends ConsumerStatefulWidget {
       _ChatRalphStatusPillState();
 }
 
-class _ChatRalphStatusPillState extends ConsumerState<ChatRalphStatusPill> {
+class _ChatRalphStatusPillState extends ConsumerState<ChatRalphStatusPill>
+    with WidgetsBindingObserver {
   Timer? _timer;
   RalphStatus? _status;
 
@@ -212,6 +221,10 @@ class _ChatRalphStatusPillState extends ConsumerState<ChatRalphStatusPill> {
   @override
   void initState() {
     super.initState();
+    // Re-poll when the app returns to the foreground (PRD §3.6). The
+    // observer is registered before the first poll so a `resumed` event
+    // that lands while the initial poll is still in flight is still honoured.
+    WidgetsBinding.instance.addObserver(this);
     final interval = ref.read(chatRalphStatusPillPollIntervalProvider);
     _timer = Timer.periodic(interval, (_) => unawaited(_poll()));
     unawaited(_poll());
@@ -219,9 +232,23 @@ class _ChatRalphStatusPillState extends ConsumerState<ChatRalphStatusPill> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _timer = null;
     super.dispose();
+  }
+
+  /// Re-poll on app-resume (PRD §3.6): when the chat screen comes back to
+  /// the foreground, fetch a fresh `/ralph/status` immediately rather than
+  /// waiting up to a full [chatRalphStatusPillPollIntervalProvider] interval
+  /// for the next periodic tick. Only `resumed` triggers a poll — the other
+  /// lifecycle phases (`inactive` / `paused` / `detached` / `hidden`) are
+  /// ignored so backgrounding the app does not fire a wasted request.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_poll());
+    }
   }
 
   Future<void> _poll() async {
