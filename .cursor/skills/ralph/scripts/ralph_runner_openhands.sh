@@ -47,6 +47,41 @@ OH_JWT=""
 OH_VERBOSE=0
 OH_CURL_TIMEOUT="${OH_CURL_TIMEOUT:-60}"
 
+# -------- Oracle Prime in-iter spiral detection state (PRD §4.1, T4) --------
+# The runner derives the spiral signal from the event stream it already polls —
+# no new server endpoint. A "spiral" is the SAME agent-action signature seen
+# OH_SPIRAL_THRESHOLD action events in a row (no distinct action between). T4
+# detects + raises the signal; takeover/handback (T5) consumes OH_SPIRAL_DECLARED.
+OH_SPIRAL_THRESHOLD="${OH_SPIRAL_THRESHOLD:-3}"   # in-iter rounds before a spiral (min 2)
+OH_SPIRAL_LAST_SIG=""        # last countable action signature seen
+OH_SPIRAL_COUNT=0            # consecutive repeats of OH_SPIRAL_LAST_SIG
+OH_SPIRAL_DECLARED=0         # 1 once a spiral has been declared this iter
+OH_SPIRAL_SEEN_IDS=""        # processed event ids (poll-overlap dedup guard)
+OH_PRIME_ACTIVE=0            # 1 while Prime drives (detection suspended — T5)
+OH_SOH=$'\001'               # field delimiter between event id and signature
+
+# jq projection: for each agent ActionEvent emit "<id>\001<tool>|<key>" in
+# arrival order. Signature per §4.1: file tools → (tool, path); shell → (tool,
+# first 80 chars of command); other tools → (tool, stable arg) if one exists,
+# else the action is dropped (NOT counted — avoid false positives). Observation,
+# message, error and non-agent events are ignored.
+OH_SPIRAL_JQ='
+  (.items // .events // [])[]
+  | select((.source // "") == "agent" and (.kind // "") == "ActionEvent")
+  | ((.tool_name // .tool // "") | tostring) as $tool
+  | (.action // .args // {}) as $a
+  | (
+      if ($tool | ascii_downcase | test("bash|shell|exec|run|cmd")) then
+        (($a.command // $a.cmd // "") | tostring | .[0:80])
+      elif ($tool | ascii_downcase | test("editor|file|read|write|view|edit|str_replace")) then
+        (($a.path // $a.file // "") | tostring)
+      else
+        (($a.path // $a.command // $a.url // $a.query // "") | tostring)
+      end
+    ) as $key
+  | select($tool != "" and $key != "")
+  | ((.id // .event_id // "") | tostring) + "" + $tool + "|" + $key'
+
 # Anchored marker regex. Markers must be on their OWN line, as the LAST
 # non-empty line of the assistant output. Includes the RALPH_ORACLE_* family
 # (the oracle reuses this same runner — PRD §9.1).
@@ -278,6 +313,62 @@ oh_send_message() {
   return 0
 }
 
+# -------- Oracle Prime in-iter spiral detection (PRD §4.1, T4) --------
+# oh_event_signature <event_json>: echo the spiral signature "tool|key" for a
+# single agent ActionEvent, or empty if it is not a countable action. Pure —
+# does not touch the rolling tracker. Mirrors OH_SPIRAL_JQ but drops the id field.
+oh_event_signature() {
+  local ev="$1"
+  printf '{"items":[%s]}' "$ev" \
+    | jq -r "$OH_SPIRAL_JQ" 2>/dev/null \
+    | head -n1 \
+    | sed "s/^[^$OH_SOH]*$OH_SOH//"
+}
+
+# oh_spiral_reset: clear the rolling tracker. Called after a takeover/handback
+# (T5) and at the start of an iter so a fresh conversation starts clean.
+oh_spiral_reset() {
+  OH_SPIRAL_LAST_SIG=""
+  OH_SPIRAL_COUNT=0
+  OH_SPIRAL_DECLARED=0
+  OH_SPIRAL_SEEN_IDS=""
+}
+
+# oh_spiral_feed <events_json>: fold a fetched events blob into the rolling
+# same-signature tracker, processing agent ActionEvents in arrival order. The
+# instant one signature reaches OH_SPIRAL_THRESHOLD in a row (with no distinct
+# action between — a distinct signature resets the run, exactly the "no
+# successful state change between them" rule of §4.1), set OH_SPIRAL_DECLARED=1
+# and return 0. Otherwise return 1. Idempotent per event id, so the poll loop's
+# inclusive `timestamp__gte` re-fetch can never double-count a boundary event.
+oh_spiral_feed() {
+  local events="$1" line eid sig
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    eid="${line%%$OH_SOH*}"
+    sig="${line#*$OH_SOH}"
+    # Dedup already-processed events (poll-overlap guard); skip only when id known.
+    if [[ -n "$eid" ]]; then
+      case "$OH_SPIRAL_SEEN_IDS" in
+        *"$OH_SOH$eid$OH_SOH"*) continue ;;
+      esac
+      OH_SPIRAL_SEEN_IDS="${OH_SPIRAL_SEEN_IDS}$OH_SOH$eid$OH_SOH"
+    fi
+    if [[ "$sig" == "$OH_SPIRAL_LAST_SIG" ]]; then
+      OH_SPIRAL_COUNT=$(( OH_SPIRAL_COUNT + 1 ))
+    else
+      OH_SPIRAL_LAST_SIG="$sig"
+      OH_SPIRAL_COUNT=1
+    fi
+    if (( OH_SPIRAL_COUNT >= OH_SPIRAL_THRESHOLD )); then
+      OH_SPIRAL_DECLARED=1
+      log "in-iter spiral declared: signature repeated ${OH_SPIRAL_COUNT}x (>= ${OH_SPIRAL_THRESHOLD})"
+      return 0
+    fi
+  done < <(printf '%s' "$events" | jq -r "$OH_SPIRAL_JQ" 2>/dev/null)
+  return 1
+}
+
 # -------- Poll the event stream until a marker / error / timeout --------
 oh_poll_loop() {
   local base="$1" conv_id="$2" poll="$3" idle_timeout="$4" total_timeout="$5"
@@ -324,6 +415,14 @@ oh_poll_loop() {
       maxts="$(printf '%s' "$events" | jq -r '[(.items // .events // [])[].timestamp // empty] | max // empty' 2>/dev/null)"
       [[ -n "$maxts" && "$maxts" != "null" ]] && last_iso="$maxts"
 
+      # Oracle Prime in-iter spiral detection (§4.1). T4 detects + raises the
+      # internal signal only; the switch_profile takeover/handback is wired in
+      # T5. Detection is suspended while Prime itself drives (OH_PRIME_ACTIVE),
+      # since Prime may legitimately repeat a diagnostic command.
+      if [[ "${OH_PRIME_ACTIVE:-0}" != "1" && "$OH_SPIRAL_DECLARED" != "1" ]]; then
+        oh_spiral_feed "$events" || true
+      fi
+
       if marker="$(oh_detect_marker "$assistant_buf")"; then
         echo "$marker"; return 0
       fi
@@ -367,6 +466,14 @@ oh_main() {
   sys_suffix="$(jq -r '.runner.openhands.system_message_suffix // empty' "$CONFIG")"
   state_file="$WORKSPACE/.ralph/state.json"
   [[ "$poll" =~ ^[0-9]+$ ]] || poll=2
+
+  # In-iter spiral threshold (§4.1/§6). Default 3; clamp to a min of 2 so an
+  # edit-twice-in-a-row never trips it. Absent on configs that predate Oracle
+  # Prime — the // 3 default covers them with zero migration.
+  OH_SPIRAL_THRESHOLD="$(jq -r '.oracle_prime.spiral_threshold // 3' "$CONFIG" 2>/dev/null)"
+  [[ "$OH_SPIRAL_THRESHOLD" =~ ^[0-9]+$ ]] || OH_SPIRAL_THRESHOLD=3
+  (( OH_SPIRAL_THRESHOLD < 2 )) && OH_SPIRAL_THRESHOLD=2
+  oh_spiral_reset
 
   # Resolve the JWT via the configured env var name (bash-3.2-safe indirection).
   if [[ ! "$jwt_env" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then

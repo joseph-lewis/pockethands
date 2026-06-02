@@ -46,3 +46,13 @@
 - Files changed: .cursor/skills/ralph/templates/config.json.tmpl, .cursor/skills/ralph/scripts/ralph_init.sh, .cursor/skills/ralph/scripts/tests/test_oracle_prime_config_scaffold.sh
 - Commit: pending
 - Notes: Added oracle_prime block + runner/oracle fallback_models:[] to the template; threaded --oracle-prime-model-override through init and resolve oracle_prime.profile_name per §4.5 by reusing already-resolved oh.oracle_profile_name. Did NOT touch this repo's own .ralph/config.json (hard rule + claude-tmux/generic loop has no openhands block — feature inapplicable here); "both config sources" = template file + init-generated per-project config, both verified by the script test. Left driver-owned .ralph state files (loop.lock/queue.json/state.json) unstashed — live driver churn.
+
+### iter-004 @ 2026-06-02 20:33
+- Task picked: T4 — Spiral detection in the poll loop (bash + script test)
+- Result: success
+- Tests: pass (new scripts/tests/test_oracle_prime_spiral_detection.sh — PASS=14 FAIL=0; T3 scaffold test still PASS=32 FAIL=0; configured no-op test gate exit 0)
+- Lint: pass (bash -n clean on ralph_runner_openhands.sh + the new test; configured no-op lint gate exit 0)
+- Sentinel: unreachable (infra 401 token_invalidated — reviewer cx/gpt-5.5-review auth invalidated, 8/8 modules failed; skip_if_unreachable=true → gate passed per prompt step 15)
+- Files changed: .cursor/skills/ralph/scripts/ralph_runner_openhands.sh, .cursor/skills/ralph/scripts/tests/test_oracle_prime_spiral_detection.sh
+- Commit: pending
+- Notes: §4.1 in-iter detector — OH_SPIRAL_JQ projects agent ActionEvents to "<id>\001<tool>|<key>" (file→path, shell→cmd[:80], other→stable arg else dropped); oh_spiral_feed folds a fetched events blob into a rolling consecutive-same-sig counter, declares at threshold (default 3, clamped min 2 from oracle_prime.spiral_threshold), resets on a distinct sig, idempotent per event id (poll-overlap guard). Detect+signal only — wired into oh_poll_loop suspended while OH_PRIME_ACTIVE; takeover/handback deferred to T5, so marker/exit behaviour unchanged. Left driver-owned .ralph state files (loop.lock/queue.json/state.json) unstashed — live driver churn.
