@@ -32,7 +32,8 @@ import 'package:pockethands/features/settings/llm_profiles/llm_profiles_screen.d
 import 'package:pockethands/features/settings/system_prompt/settings_service.dart';
 
 class _FakeSettingsService extends SettingsService {
-  _FakeSettingsService({this.initial, this.oracleInitial}) : super(dio: Dio());
+  _FakeSettingsService({this.initial, this.oracleInitial, this.primeInitial})
+      : super(dio: Dio());
 
   /// Value `GET /settings` reports for `default_ralph_runner_profile`.
   final String? initial;
@@ -40,6 +41,10 @@ class _FakeSettingsService extends SettingsService {
   /// Value `GET /settings` reports for `default_ralph_oracle_profile`
   /// (oracle-split §5.1). Null = "Same as worker".
   final String? oracleInitial;
+
+  /// Value `GET /settings` reports for `default_ralph_oracle_prime_profile`
+  /// (Oracle-Prime §5). Null = "Same as Oracle".
+  final String? primeInitial;
 
   /// Records every updateField call so tests can assert the write.
   final List<({String field, Object? value})> updates =
@@ -57,6 +62,7 @@ class _FakeSettingsService extends SettingsService {
       UserSettings(
         defaultRalphRunnerProfile: initial,
         defaultRalphOracleProfile: oracleInitial,
+        defaultRalphOraclePrimeProfile: primeInitial,
       ),
     );
   }
@@ -380,6 +386,220 @@ void main() {
         find.text('Same as worker — the oracle reuses your worker model'),
         findsOneWidget,
       );
+    });
+  });
+
+  // ── Oracle-Prime PRD §5 (T8): the worker + oracle tiles are now joined by a
+  // THIRD "Oracle Prime model (rescuer)" tile bound to
+  // `default_ralph_oracle_prime_profile`. Its picker's top row is "Same as
+  // Oracle" (writes null), not "Use my active profile" / "Same as worker". The
+  // three pickers are independent — each writes its own field.
+  group('DefaultRalphOraclePrimeProfileTile', () {
+    testWidgets('T8-P1: all THREE tiles render, with the prime subtitle and the '
+        'single group helper, when all are unset', (tester) async {
+      await tester.pumpWidget(
+        _harness(
+          settings: _FakeSettingsService(
+            initial: null,
+            oracleInitial: null,
+            primeInitial: null,
+          ),
+          profiles: _FakeProfilesService(_twoProfiles),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // All three tiles present.
+      expect(
+        find.byKey(const ValueKey('default-ralph-runner-profile')),
+        findsOneWidget,
+      );
+      expect(find.text('Ralph worker model'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('default-ralph-oracle-profile')),
+        findsOneWidget,
+      );
+      expect(find.text('Ralph oracle model (overseer)'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('default-ralph-oracle-prime-profile')),
+        findsOneWidget,
+      );
+      expect(find.text('Oracle Prime model (rescuer)'), findsOneWidget);
+
+      // Prime subtitle reads the "Same as Oracle" copy when unset.
+      expect(
+        find.text('Same as Oracle — Oracle Prime reuses your oracle model'),
+        findsOneWidget,
+      );
+
+      // There is exactly ONE group helper line (not one per tile).
+      expect(
+        find.byKey(const ValueKey('ralph-loop-models-helper')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('T8-P2: tapping the prime tile opens a sheet whose top row is '
+        '"Same as Oracle" (not "Use my active profile"/"Same as worker") plus '
+        'every profile', (tester) async {
+      await tester.pumpWidget(
+        _harness(
+          settings: _FakeSettingsService(primeInitial: 'opus'),
+          profiles: _FakeProfilesService(_twoProfiles, active: 'haiku'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Subtitle reflects the current prime value.
+      expect(find.text('Currently: opus'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-oracle-prime-profile')),
+      );
+      await tester.pumpAndSettle();
+
+      // The prime picker offers "Same as Oracle" (§5), NOT the other tiles'
+      // top-row labels, and lists both profiles under the prime key namespace.
+      expect(
+        find.byKey(const ValueKey('oracle-prime-profile-pick-active')),
+        findsOneWidget,
+      );
+      expect(find.text('Same as Oracle'), findsOneWidget);
+      expect(find.text('Use my active profile'), findsNothing);
+      expect(find.text('Same as worker'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('oracle-prime-profile-pick-opus')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('oracle-prime-profile-pick-haiku')),
+        findsOneWidget,
+      );
+
+      // The currently-selected prime profile ('opus') is the only checked row.
+      final checkedTile = find.ancestor(
+        of: find.byIcon(Icons.check),
+        matching:
+            find.byKey(const ValueKey('oracle-prime-profile-pick-opus')),
+      );
+      expect(checkedTile, findsOneWidget);
+    });
+
+    testWidgets('T8-P3: picking a profile writes '
+        'default_ralph_oracle_prime_profile with its name and re-renders the '
+        'subtitle', (tester) async {
+      final settings = _FakeSettingsService(primeInitial: null);
+      await tester.pumpWidget(
+        _harness(
+          settings: settings,
+          profiles: _FakeProfilesService(_twoProfiles, active: 'haiku'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-oracle-prime-profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('oracle-prime-profile-pick-opus')),
+      );
+      await tester.pumpAndSettle();
+
+      // The write targeted the PRIME field with the picked name.
+      expect(settings.updates, hasLength(1));
+      expect(
+        settings.updates.single.field,
+        'default_ralph_oracle_prime_profile',
+      );
+      expect(settings.updates.single.value, 'opus');
+
+      // Subtitle updated optimistically.
+      expect(find.text('Currently: opus'), findsOneWidget);
+    });
+
+    testWidgets('T8-P4: picking "Same as Oracle" writes null and the subtitle '
+        'reverts to the "Same as Oracle" copy', (tester) async {
+      final settings = _FakeSettingsService(primeInitial: 'opus');
+      await tester.pumpWidget(
+        _harness(
+          settings: settings,
+          profiles: _FakeProfilesService(_twoProfiles, active: 'haiku'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-oracle-prime-profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('oracle-prime-profile-pick-active')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(settings.updates, hasLength(1));
+      expect(
+        settings.updates.single.field,
+        'default_ralph_oracle_prime_profile',
+      );
+      expect(settings.updates.single.value, isNull);
+
+      expect(
+        find.text('Same as Oracle — Oracle Prime reuses your oracle model'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('T8-P5: the three pickers are independent — each writes only '
+        'its own field', (tester) async {
+      final settings = _FakeSettingsService(
+        initial: null,
+        oracleInitial: null,
+        primeInitial: null,
+      );
+      await tester.pumpWidget(
+        _harness(
+          settings: settings,
+          profiles: _FakeProfilesService(_twoProfiles, active: 'haiku'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Worker → haiku.
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-runner-profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ralph-profile-pick-haiku')));
+      await tester.pumpAndSettle();
+
+      // Oracle → opus.
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-oracle-profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('oracle-profile-pick-opus')));
+      await tester.pumpAndSettle();
+
+      // Prime → opus.
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-oracle-prime-profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('oracle-prime-profile-pick-opus')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(settings.updates, hasLength(3));
+      expect(settings.updates[0],
+          (field: 'default_ralph_runner_profile', value: 'haiku'));
+      expect(settings.updates[1],
+          (field: 'default_ralph_oracle_profile', value: 'opus'));
+      expect(settings.updates[2],
+          (field: 'default_ralph_oracle_prime_profile', value: 'opus'));
     });
   });
 }

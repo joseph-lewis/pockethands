@@ -126,3 +126,13 @@
 - Files changed: pockethands/lib/features/settings/system_prompt/settings_service.dart, pockethands/test/features/settings/settings_service_test.dart
 - Commit: pending
 - Notes: Mirrored the oracle field exactly (forgiving normalize: non-empty trimmed wins else null). No new bespoke writer — generic updateField already PUTs {agent_settings_diff:{field:value}} with null verbatim. Added 6 getSettings + 2 updateField tests; asserted all three tiers coexist independently. Left driver-owned .ralph state files unstashed.
+
+### iter-012 @ 2026-06-02 21:36
+- Task picked: T8 — Flutter UI: third picker (Oracle Prime model (rescuer) tile + "Same as Oracle" null + §5 subtitle + widget test)
+- Result: success
+- Tests: pass (flutter test default_ralph_runner_profile_tile_test.dart → 13/13 incl. 5 new T8-P prime tests; configured test gate no-op exit 0)
+- Lint: pass (flutter analyze on both touched files → No issues found; configured lint gate no-op exit 0)
+- Sentinel: skipped (infra 401 token_invalidated — reviewer cx/gpt-5.5-review auth invalidated, 10/10 modules failed; skip_if_unreachable=true → gate passed per prompt step 15; runId kwbbcay2g9mw0ekkxsyfo2mj)
+- Files changed: pockethands/lib/features/settings/llm_profiles/llm_profiles_screen.dart, pockethands/test/features/settings/llm_profiles/default_ralph_runner_profile_tile_test.dart
+- Commit: pending
+- Notes: Pure mirror of the existing Worker/Oracle tiles (same StateNotifier + shared _showLlmProfilePicker). New tile binds default_ralph_oracle_prime_profile (T7 field), key default-ralph-oracle-prime-profile, keyPrefix oracle-prime-profile-pick, top row "Same as Oracle"→null, resolved/inherited captions. Left driver-owned .ralph state files unstashed.

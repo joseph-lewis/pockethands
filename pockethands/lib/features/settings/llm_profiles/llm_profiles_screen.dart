@@ -401,6 +401,129 @@ final ralphOracleProfileControllerProvider = StateNotifierProvider.autoDispose<
   return c;
 });
 
+// ─── "Oracle Prime model (rescuer)" tile (Oracle-Prime PRD §5) ────────
+//
+// Third sibling in the "Ralph loop models" group. Picks which LlmProfile the
+// loop's ORACLE PRIME uses — the last-resort rescuer that takes over when the
+// worker gets stuck repeating itself, fixes the blocker, then hands back.
+// Reads/writes the new `default_ralph_oracle_prime_profile` field via
+// [SettingsService]. Null = "Same as Oracle" — the runner falls back to the
+// oracle profile (which itself falls back to the worker) per §4.5.
+
+@immutable
+class RalphOraclePrimeProfileState {
+  const RalphOraclePrimeProfileState({
+    this.isLoading = false,
+    this.selectedProfile,
+    this.unauthorized = false,
+    this.lastError,
+  });
+
+  /// True while `GET /settings` is in flight.
+  final bool isLoading;
+
+  /// The user's chosen oracle-prime profile name, or null = "Same as Oracle"
+  /// (§5 / §4.5 fallback chain).
+  final String? selectedProfile;
+
+  /// 401/403 observed on the last call.
+  final bool unauthorized;
+
+  /// Most recent error message (null after a successful read/write).
+  final String? lastError;
+
+  RalphOraclePrimeProfileState copyWith({
+    bool? isLoading,
+    String? selectedProfile,
+    bool clearSelectedProfile = false,
+    bool? unauthorized,
+    String? lastError,
+    bool clearError = false,
+  }) {
+    return RalphOraclePrimeProfileState(
+      isLoading: isLoading ?? this.isLoading,
+      selectedProfile: clearSelectedProfile
+          ? null
+          : (selectedProfile ?? this.selectedProfile),
+      unauthorized: unauthorized ?? this.unauthorized,
+      lastError: clearError ? null : (lastError ?? this.lastError),
+    );
+  }
+}
+
+class RalphOraclePrimeProfileController
+    extends StateNotifier<RalphOraclePrimeProfileState> {
+  RalphOraclePrimeProfileController({required Ref ref})
+      : _ref = ref,
+        super(const RalphOraclePrimeProfileState(isLoading: true));
+
+  final Ref _ref;
+
+  /// (Re)read `default_ralph_oracle_prime_profile` off `GET /settings`.
+  Future<void> refresh() async {
+    state = state.copyWith(isLoading: true, clearError: true);
+    final service = _ref.read(settingsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.getSettings(baseUrl: baseUrl);
+    if (!mounted) return;
+    switch (result) {
+      case GetSettingsOk(:final settings):
+        state = state.copyWith(
+          isLoading: false,
+          selectedProfile: settings.defaultRalphOraclePrimeProfile,
+          clearSelectedProfile:
+              settings.defaultRalphOraclePrimeProfile == null,
+          unauthorized: false,
+        );
+      case GetSettingsUnauthorized():
+        state = state.copyWith(
+          isLoading: false,
+          unauthorized: true,
+          lastError: 'Your session expired. Please sign in again.',
+        );
+      case GetSettingsError(:final message):
+        state = state.copyWith(isLoading: false, lastError: message);
+    }
+  }
+
+  /// Persist the picked profile (null = "Same as Oracle", §5).
+  /// Returns the typed result so the tile can drive its SnackBar.
+  Future<SaveSettingsResult> pick(String? profileName) async {
+    final service = _ref.read(settingsServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.updateField(
+      'default_ralph_oracle_prime_profile',
+      profileName,
+      baseUrl: baseUrl,
+    );
+    if (!mounted) return result;
+    switch (result) {
+      case SaveSettingsOk():
+        // Optimistic local update — the server merged the single field.
+        state = state.copyWith(
+          selectedProfile: profileName,
+          clearSelectedProfile: profileName == null,
+          unauthorized: false,
+          clearError: true,
+        );
+      case SaveSettingsUnauthorized():
+        state = state.copyWith(unauthorized: true);
+      case SaveSettingsError(:final message):
+        state = state.copyWith(lastError: message);
+    }
+    return result;
+  }
+}
+
+final ralphOraclePrimeProfileControllerProvider = StateNotifierProvider
+    .autoDispose<RalphOraclePrimeProfileController,
+        RalphOraclePrimeProfileState>((ref) {
+  final c = RalphOraclePrimeProfileController(ref: ref);
+  // ignore: discarded_futures
+  c.refresh();
+  return c;
+});
+
 /// What [_showLlmProfilePicker] returns when the user taps a row. Shared by
 /// the "Default Ralph Wiggums Loop Model" and "Default Sentinel Review Model"
 /// tiles — both converge on the same picker (SENTINEL_MULTI_TENANT §7.1).
@@ -620,6 +743,88 @@ class DefaultRalphOracleProfileTile extends ConsumerWidget {
               profileName == null
                   ? 'Oracle will use the same model as the worker'
                   : 'Oracle will use $profileName',
+            ),
+          ),
+        );
+      case SaveSettingsUnauthorized():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Your session expired. Please sign in again.'),
+          ),
+        );
+      case SaveSettingsError(:final message):
+        messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+}
+
+/// The "Oracle Prime model (rescuer)" tile (Oracle-Prime PRD §5). Third sibling
+/// in the "Ralph loop models" group; binds the new
+/// `default_ralph_oracle_prime_profile` field. The picker's top row is "Same as
+/// Oracle" (writes null), not "Use my active profile" — null means Oracle Prime
+/// reuses the oracle model per the §4.5 fallback chain.
+class DefaultRalphOraclePrimeProfileTile extends ConsumerWidget {
+  const DefaultRalphOraclePrimeProfileTile({super.key});
+
+  /// The oracle-prime tile label (Oracle-Prime PRD §5).
+  static const String label = 'Oracle Prime model (rescuer)';
+
+  /// Helper text shown under the picker header (§5 subtitle).
+  static const String helperText =
+      'Steps in only when the Worker gets stuck repeating itself — takes over, '
+      "fixes the blocker, then hands back. Rare but powerful; pick your "
+      "strongest model. 'Same as Oracle' to reuse it.";
+
+  /// The top picker row that clears the setting back to null (§5).
+  static const String sameAsOracleLabel = 'Same as Oracle';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(ralphOraclePrimeProfileControllerProvider);
+    final selected = state.selectedProfile;
+    return ListTile(
+      key: const ValueKey('default-ralph-oracle-prime-profile'),
+      leading: const Icon(Icons.shield_moon_outlined),
+      title: const Text(label),
+      subtitle: Text(
+        selected == null
+            ? 'Same as Oracle — Oracle Prime reuses your oracle model'
+            : 'Currently: $selected',
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _pickOraclePrimeProfile(context, ref),
+    );
+  }
+
+  Future<void> _pickOraclePrimeProfile(
+      BuildContext context, WidgetRef ref) async {
+    final profiles = ref.read(profilesListControllerProvider).profiles;
+    final current =
+        ref.read(ralphOraclePrimeProfileControllerProvider).selectedProfile;
+    final pick = await _showLlmProfilePicker(
+      context,
+      profiles: profiles,
+      current: current,
+      label: label,
+      helperText: helperText,
+      keyPrefix: 'oracle-prime-profile-pick',
+      activeRowLabel: sameAsOracleLabel,
+    );
+    if (pick == null || !context.mounted) return;
+    final profileName = pick.useActive ? null : pick.name;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final r = await ref
+        .read(ralphOraclePrimeProfileControllerProvider.notifier)
+        .pick(profileName);
+    if (!context.mounted) return;
+    switch (r) {
+      case SaveSettingsOk():
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              profileName == null
+                  ? 'Oracle Prime will use the same model as the oracle'
+                  : 'Oracle Prime will use $profileName',
             ),
           ),
         );
@@ -937,12 +1142,15 @@ class LlmProfilesScreen extends ConsumerWidget {
       ),
       body: Column(
         children: [
-          // Oracle-split PRD §5.1 — the "Ralph loop models" group sits above
-          // the profile list, visible in every state (loading/empty/list).
-          // Worker tile picks the bulk-coding model; the oracle tile picks the
-          // (typically stronger) overseer model. §5.3 helper copy below both.
+          // Oracle-split PRD §5.1 / Oracle-Prime §5 — the "Ralph loop models"
+          // group sits above the profile list, visible in every state
+          // (loading/empty/list). Worker tile picks the bulk-coding model; the
+          // oracle tile picks the (typically stronger) overseer model; the
+          // oracle-prime tile picks the last-resort rescuer. §5.3 helper copy
+          // below all three.
           const DefaultRalphRunnerProfileTile(),
           const DefaultRalphOracleProfileTile(),
+          const DefaultRalphOraclePrimeProfileTile(),
           const _RalphLoopModelsHelper(),
           const Divider(height: 1),
           // SENTINEL_MULTI_TENANT §7.1 — the Sentinel review-model picker
