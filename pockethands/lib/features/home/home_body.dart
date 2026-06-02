@@ -33,6 +33,7 @@ import '../projects/project_detail_screen.dart';
 import '../projects/project_list_screen.dart';
 import '../projects/repository.dart';
 import '../../screens/ralph_dashboard_screen.dart';
+import '../../widgets/ralph_status_tile.dart';
 import '../settings/linked_providers/linked_provider.dart';
 import '../settings/linked_providers/linked_providers_controller.dart';
 
@@ -110,6 +111,75 @@ List<String> homeLinkedProviderKinds(WidgetRef ref) {
     if (k.isNotEmpty && !kinds.contains(k)) kinds.add(k);
   }
   return kinds.isEmpty ? const ['github'] : kinds;
+}
+
+/// The conversation whose Ralph loop the home status strip should track:
+/// the most-recently-updated chat (newest `lastUpdatedAt`; rows without a
+/// timestamp rank last). Returns `null` when there are no chats — there is
+/// then no project context to poll, so the strip renders nothing at all.
+///
+/// GOCODE_HOME_UX §7 step 4: "use the conversationId of the most-recently-
+/// active chat as the projectId if available; otherwise omit the tile
+/// entirely (no blank space)."
+String? mostRecentChatProjectId(List<AppConversation> chats) {
+  AppConversation? best;
+  for (final c in chats) {
+    if (best == null) {
+      best = c;
+      continue;
+    }
+    final ct = c.lastUpdatedAt;
+    if (ct == null) continue;
+    final bt = best.lastUpdatedAt;
+    if (bt == null || ct.isAfter(bt)) best = c;
+  }
+  return best?.id;
+}
+
+/// GOCODE_HOME_UX §2.7: the Ralph status strip on the home screen.
+///
+/// Drops the existing [RalphStatusTile] between the greeting card and the
+/// "Recent chats" section. It resolves the tile's `projectId` to the
+/// most-recently-active conversation id ([mostRecentChatProjectId]) read
+/// from the SAME value-equal chats query [HomeBody] / `HomeGreetingCard`
+/// already watch — so it shares the cached result and adds no extra fetch.
+///
+/// Visibility (tracker §2.7 — "appears between greeting and chats when a
+/// loop is running; absent (zero height) otherwise"):
+///   - No chats → no project context → the strip renders `SizedBox.shrink()`.
+///   - A chat exists but its project has no running loop → [RalphStatusTile]
+///     self-collapses to `SizedBox.shrink()` (server 404 / idle status).
+///   - A loop is running → the compact tile shows, between greeting + chats.
+class HomeRalphStrip extends ConsumerWidget {
+  const HomeRalphStrip({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final baseUrl = ref.watch(serverConfigProvider).baseUrl;
+    // SAME query object HomeBody builds → same cached provider instance.
+    final chatsAsync = ref.watch(
+      appConversationsSearchProvider(
+        AppConversationsQuery(baseUrl: baseUrl, limit: kHomeRecentChatsLimit),
+      ),
+    );
+    final chats = switch (chatsAsync.valueOrNull) {
+      final AppConversationsOk ok => ok.items,
+      _ => const <AppConversation>[],
+    };
+    final projectId = mostRecentChatProjectId(chats);
+    if (projectId == null) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+      child: RalphStatusTile(
+        projectId: projectId,
+        onTap: () => context.pushNamed(
+          RalphDashboardScreen.routeName,
+          pathParameters: {'projectId': projectId},
+        ),
+      ),
+    );
+  }
 }
 
 /// Lays out the two panes from the resolved (or still-loading) async

@@ -22,10 +22,13 @@ import 'package:pockethands/core/api/api_client.dart';
 import 'package:pockethands/core/auth/account.dart';
 import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
+import 'package:pockethands/features/home/home_body.dart';
 import 'package:pockethands/features/home/home_greeting_card.dart';
 import 'package:pockethands/features/home/home_screen.dart';
 import 'package:pockethands/features/projects/app_conversation.dart';
+import 'package:pockethands/features/projects/app_conversations_service.dart';
 import 'package:pockethands/features/projects/project_list_screen.dart';
+import 'package:pockethands/widgets/ralph_status_tile.dart';
 
 class _StubApiClient extends ApiClient {
   _StubApiClient(this._result);
@@ -417,4 +420,172 @@ void main() {
       expect(activeChatCount(const <AppConversation>[]), 0);
     });
   });
+
+  // GOCODE_HOME_UX §2.7 (tracker T03): the Ralph status strip sits between
+  // the greeting card and the recent chats — visible only while a loop is
+  // running, absent (zero height) otherwise.
+  group('mostRecentChatProjectId (§2.7)', () {
+    AppConversation conv(String id, {DateTime? at}) =>
+        AppConversation(id: id, title: id, lastUpdatedAt: at);
+
+    test('returns null when there are no chats', () {
+      expect(mostRecentChatProjectId(const <AppConversation>[]), isNull);
+    });
+
+    test('picks the chat with the newest lastUpdatedAt', () {
+      final chats = [
+        conv('old', at: DateTime.utc(2026, 1, 1)),
+        conv('newest', at: DateTime.utc(2026, 6, 2)),
+        conv('mid', at: DateTime.utc(2026, 3, 15)),
+      ];
+      expect(mostRecentChatProjectId(chats), 'newest');
+    });
+
+    test('a chat with a timestamp beats timestamp-less rows', () {
+      final chats = [
+        conv('no-ts'),
+        conv('has-ts', at: DateTime.utc(2026, 5, 1)),
+      ];
+      expect(mostRecentChatProjectId(chats), 'has-ts');
+    });
+
+    test('falls back to the first row when none carry a timestamp', () {
+      final chats = [conv('first'), conv('second')];
+      expect(mostRecentChatProjectId(chats), 'first');
+    });
+  });
+
+  group('HomeRalphStrip rendering (§2.7)', () {
+    AppConversationsResult oneChat() => AppConversationsOk(<AppConversation>[
+          AppConversation(
+            id: 'conv-1',
+            title: 'auth refactor',
+            lastUpdatedAt: DateTime.utc(2026, 6, 1),
+          ),
+        ]);
+
+    Future<void> pumpStrip(
+      WidgetTester tester, {
+      required AppConversationsResult chats,
+      required _RalphReply statusReply,
+    }) async {
+      final adapter = _RalphStatusAdapter(statusReply);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appConversationsSearchProvider
+                .overrideWith((ref, q) async => chats),
+            authenticatedDioProvider
+                .overrideWithValue(Dio()..httpClientAdapter = adapter),
+            // Pin the tile's poll to "effectively never" — observe only the
+            // initial poll, no timer ticks racing the harness.
+            ralphStatusTilePollIntervalProvider
+                .overrideWithValue(const Duration(days: 1)),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: HomeRalphStrip()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // The tile mounts LATE (only after the chats future resolves), so its
+      // first poll's Dio response settles a zero-duration timer right at the
+      // pumpAndSettle boundary. One more pump flushes it before teardown's
+      // pending-timer invariant check (the days-long periodic poll timer is
+      // cancelled in dispose() and is tolerated meanwhile).
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('shows the tile when the most-recent chat has a running loop',
+        (tester) async {
+      await pumpStrip(
+        tester,
+        chats: oneChat(),
+        statusReply: _RalphReply.json(200, _runningStatusJson),
+      );
+      expect(find.byKey(RalphStatusTile.tileKey), findsOneWidget);
+    });
+
+    testWidgets('renders nothing when there are no chats (no project context)',
+        (tester) async {
+      await pumpStrip(
+        tester,
+        chats: AppConversationsOk(const <AppConversation>[]),
+        statusReply: _RalphReply.json(200, _runningStatusJson),
+      );
+      expect(find.byKey(RalphStatusTile.tileKey), findsNothing);
+    });
+
+    testWidgets('hides the tile when the chat has no running loop (404)',
+        (tester) async {
+      await pumpStrip(
+        tester,
+        chats: oneChat(),
+        statusReply: _RalphReply.json(
+          404,
+          const <String, Object>{'detail': 'no active loop'},
+        ),
+      );
+      expect(find.byKey(RalphStatusTile.tileKey), findsNothing);
+    });
+  });
+}
+
+// ─── Ralph /status fixtures + adapter for the §2.7 strip tests ──────────
+
+const Map<String, dynamic> _runningStatusJson = <String, dynamic>{
+  'loop_id': 'openhandapp-20260601-000000',
+  'status': 'running',
+  'iter_current': 4,
+  'iter_total_done': 3,
+  'iter_total_failed': 0,
+  'tracker_done': 3,
+  'tracker_total': 12,
+  'started_at': '2026-06-01T00:00:00.000Z',
+  'last_commit_sha': 'abc1234',
+  'last_commit_msg': 'wire the strip',
+  'runtime_seconds': 600,
+  'queue_pending_count': 0,
+};
+
+class _RalphReply {
+  _RalphReply.json(this.statusCode, Object body)
+      : bytes = utf8.encode(jsonEncode(body));
+  final int statusCode;
+  final List<int> bytes;
+}
+
+/// Returns [reply] for any `/ralph/status` GET and a benign `[]` for
+/// everything else (so the strip's own chat fetch — if not overridden —
+/// settles to empty instead of throwing flutter_test's HTTP 400).
+class _RalphStatusAdapter implements HttpClientAdapter {
+  _RalphStatusAdapter(this._reply);
+  final _RalphReply _reply;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    if (options.uri.path.endsWith('/ralph/status')) {
+      return ResponseBody.fromBytes(
+        _reply.bytes,
+        _reply.statusCode,
+        headers: const {
+          Headers.contentTypeHeader: ['application/json'],
+        },
+      );
+    }
+    return ResponseBody.fromBytes(
+      utf8.encode('[]'),
+      200,
+      headers: const {
+        Headers.contentTypeHeader: ['application/json'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }

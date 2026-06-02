@@ -198,6 +198,12 @@ class HomeScreen extends ConsumerWidget {
           // above the work area and recomputes on each visit. Decorative
           // (no tap target); self-hides while signed out.
           HomeGreetingCard(),
+          // GOCODE_HOME_UX §2.7: the Ralph status strip sits between the
+          // greeting card and the "Recent chats" section. It tracks the
+          // most-recently-active chat's loop and self-hides (zero height)
+          // whenever no loop is running — so it only takes vertical space
+          // while a Ralph loop is actually live.
+          HomeRalphStrip(),
           Expanded(child: HomeBody()),
         ],
       ),

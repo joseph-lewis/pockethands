@@ -9,7 +9,7 @@
 <!-- TASKS_START -->
 - [x] Home screen has a `NavigationBar` with Home / Projects / Ralph / Settings tabs. Projects IconButton is gone from the app bar.
 - [x] Greeting card shows time-of-day greeting + active chat count + project count. Updates on each page visit.
-- [ ] `RalphStatusTile` appears between greeting and chats when a loop is running; absent (zero height) otherwise.
+- [x] `RalphStatusTile` appears between greeting and chats when a loop is running; absent (zero height) otherwise.
 - [ ] Recent chats section shows 5 items by default; "Show N more" expands to all. Collapsed/expanded state persists across app restarts.
 - [ ] Projects section is a full scrollable list (not height-constrained to 50%); shows 8 items with a "Browse all" button if more exist.
 - [ ] Typing in the search bar filters chats AND projects locally (fuzzy). - "busminder driver" returns a project named "driver-busminder-flutter". - "bug" returns chats with "bug" in the title.
