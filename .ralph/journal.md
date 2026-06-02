@@ -56,3 +56,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/notify_routes.py, .pockethands-patches/v0/tests/push/test_notify_settings_routes.py, .ralph/tracker.md
 - Commit: (this iter)
 - Notes: Prior iter implemented T-S4 (+510 lines: 6 endpoints, _require_notify_identity dual-auth w/ source hint, deep-merge helpers, per-user isolation via composite (user_id,repo_key) PK; cross-user 404 no-leak) + checked the box but died before committing. This iter validated + landed it. Did NOT commit .ralph/loop.lock, .ralph/state.json (runner files) or untracked docs/GOCODE_UNIFIED_CHAT_AND_AUTOPILOT_PRD_2026-06-02.md (unrelated). Next iter: T-S5.
+
+### iter-007 @ 2026-06-03 00:30
+- Task picked: T-S5: Mount the routes on the REAL `app_server/app.py`. Pytest: routes reachable on the app factory.
+- Result: success
+- Tests: pass (config gate no-op; new pytest tests/push/test_app_factory_wiring.py via ephemeral `uv run` w/ fastapi+sqlalchemy+httpx: 9 passed, 2 skipped. The 2 skips are importorskip('openhands.app_server.app') in-container tests — full OpenHands pkg can't import on Mac (`v1_router` unknown location), identical to the pre-existing test_live_app_server_app_mounts_push_router; they run in the rebuilt container.)
+- Lint: pass (config gate no-op)
+- Sentinel: skipped — reviewer provider 401 token_invalidated (9/9 analyzers failed, infra outage, NOT a code finding); skip_if_unreachable=true → gate passed per prompt step 15. runId otehe24xohc0qu96y1nsk5ba.
+- Files changed: .pockethands-patches/v0/tests/push/test_app_factory_wiring.py, .ralph/tracker.md
+- Commit: (this iter)
+- Notes: notify_router (prefix /api/v1/notify) was ALREADY mounted on the live app_server/app.py back in iter-022 (base gocode-notify PRD §0.3 gap #1, app.py L422-423). The T-S4 settings endpoints were added to that SAME router object, so they're already served — NO app.py edit needed/made (kept scope minimal). T-S5's remaining deliverable was the missing reachability pytest: the prior wiring test only covered the push device-token endpoints. Added a prefix guard + an include-based test asserting all four §3.3 settings paths (GET/PUT /settings, GET /settings/projects, PUT/DELETE /settings/projects/{repo_key}, PATCH /keys/{key_id}) + methods mount via the exact include the factory does, plus an importorskip-guarded real-app-factory assertion (mirrors the sibling push test). Test-only diff; no production code changed.

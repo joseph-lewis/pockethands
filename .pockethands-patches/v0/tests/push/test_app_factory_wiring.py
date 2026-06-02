@@ -52,12 +52,20 @@ from openhands.server.push import hooks as hooks_mod  # noqa: E402
 from openhands.server.push import models as models_mod  # noqa: E402
 from openhands.server.push import routes as routes_mod  # noqa: E402
 from openhands.server.push.dispatcher import PushDispatcher  # noqa: E402
+from openhands.server.push.notify_routes import notify_router  # noqa: E402
 from openhands.server.push.routes import push_router  # noqa: E402
 
 
 # The two endpoints Phase 6 mounts on the live app_server app.
 _DEVICE_TOKENS_PATH = "/api/v1/push/device-tokens"
 _DEVICE_TOKENS_TEST_PATH = "/api/v1/push/device-tokens/test"
+
+# GOCODE_NOTIFY_ENHANCEMENT §3.3 / T-S5: the Notify settings-sync endpoints
+# (added to the already-mounted ``notify_router``) the app factory must serve.
+_NOTIFY_SETTINGS_PATH = "/api/v1/notify/settings"
+_NOTIFY_PROJECTS_PATH = "/api/v1/notify/settings/projects"
+_NOTIFY_PROJECT_KEY_PATH = "/api/v1/notify/settings/projects/{repo_key}"
+_NOTIFY_KEYS_KEY_PATH = "/api/v1/notify/keys/{key_id}"
 
 # Surfaces hooks.register() may bind to (see push/hooks.py register()).
 _KNOWN_SURFACES = {
@@ -327,3 +335,67 @@ def test_invalid_service_account_json_degrades_does_not_crash(tmp_path):
 
     assert built["config"].fcm_enabled is False
     assert built["dispatcher"].fcm_enabled is False
+
+
+# --------------------------------------------------------------------------
+# 4. GOCODE_NOTIFY_ENHANCEMENT T-S5 — Notify settings-sync routes are
+#    reachable on the app factory.
+#
+#    ``notify_router`` itself was already mounted on the live ``app_server``
+#    app (``app.include_router(notify_router)``) when the base gocode-notify
+#    pairing/send endpoints landed. T-S4 added the §3.3 settings-sync
+#    endpoints to that SAME router, so the include the app factory already
+#    performs serves them too. These tests pin that contract: the new
+#    settings/projects/keys-rename paths must appear on the real app factory,
+#    not just on an ad-hoc TestClient app.
+# --------------------------------------------------------------------------
+
+
+def _route_methods_by_path(app) -> dict:
+    """Map each mounted route path → the set of HTTP methods it serves."""
+    by_path: dict = {}
+    for route in app.routes:
+        path = getattr(route, "path", None)
+        if path is None:
+            continue
+        by_path.setdefault(path, set()).update(getattr(route, "methods", set()) or set())
+    return by_path
+
+
+def test_notify_router_prefix_is_api_v1_notify():
+    """Guards against a prefix regression on the settings-bearing router."""
+    assert notify_router.prefix == "/api/v1/notify"
+
+
+def test_notify_router_include_mounts_settings_endpoints():
+    """The exact include the app factory does (``include_router(notify_router)``)
+    mounts every §3.3 settings-sync path with its expected methods."""
+    app = FastAPI()
+    app.include_router(notify_router)
+
+    by_path = _route_methods_by_path(app)
+
+    # GET + PUT on the global settings blob.
+    assert {"GET", "PUT"} <= by_path.get(_NOTIFY_SETTINGS_PATH, set())
+    # GET the per-project override list.
+    assert "GET" in by_path.get(_NOTIFY_PROJECTS_PATH, set())
+    # PUT + DELETE a single per-project override.
+    assert {"PUT", "DELETE"} <= by_path.get(_NOTIFY_PROJECT_KEY_PATH, set())
+    # PATCH renames a connected machine's label.
+    assert "PATCH" in by_path.get(_NOTIFY_KEYS_KEY_PATH, set())
+
+
+def test_live_app_server_app_mounts_notify_settings_routes():
+    """Faithful in-container check: the REAL app_server app serves the new
+    Notify settings-sync endpoints (T-S5 acceptance).
+
+    Skips on a host that can't import the full OpenHands package; runs in the
+    rebuilt container."""
+    app_module = pytest.importorskip("openhands.app_server.app")
+    app = app_module.app
+    by_path = _route_methods_by_path(app)
+
+    assert {"GET", "PUT"} <= by_path.get(_NOTIFY_SETTINGS_PATH, set())
+    assert "GET" in by_path.get(_NOTIFY_PROJECTS_PATH, set())
+    assert {"PUT", "DELETE"} <= by_path.get(_NOTIFY_PROJECT_KEY_PATH, set())
+    assert "PATCH" in by_path.get(_NOTIFY_KEYS_KEY_PATH, set())
