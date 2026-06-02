@@ -7,9 +7,18 @@ import assert from "node:assert/strict";
 
 import {
   buildDeterministicMessage,
+  composeCommitMessage,
+  defaultCommandExists,
   inferCommitType,
   parseNumstat,
+  resolveSummariserCommand,
+  sanitiseAiMessage,
+  truncateDiff,
+  COMMIT_PROMPT,
+  SUBJECT_MAX,
+  type ComposeCommitMessageInput,
   type FileStat,
+  type SummariserInvocation,
 } from "../src/commit_message.js";
 
 // ── parseNumstat ───────────────────────────────────────────────────────────
@@ -149,4 +158,228 @@ test("buildDeterministicMessage is deterministic (same input → same output)", 
     source: "cursor",
   };
   assert.equal(buildDeterministicMessage(input), buildDeterministicMessage(input));
+});
+
+// ── sanitiseAiMessage (T-C2) ───────────────────────────────────────────────
+
+test("sanitiseAiMessage strips a wrapping ```code fence```", () => {
+  const raw = "```\nfeat: add widget\n\nbody line\n```";
+  assert.equal(sanitiseAiMessage(raw), "feat: add widget\n\nbody line");
+});
+
+test("sanitiseAiMessage strips a ```language fence and inner fences", () => {
+  const raw = "```text\nfix: handle null branch\n```";
+  assert.equal(sanitiseAiMessage(raw), "fix: handle null branch");
+});
+
+test("sanitiseAiMessage drops a leading 'Here is…' preamble line", () => {
+  assert.equal(
+    sanitiseAiMessage("Here is the commit message:\n\nfeat: add push gate"),
+    "feat: add push gate",
+  );
+  assert.equal(sanitiseAiMessage("Sure! feat: tidy up\n"), "feat: tidy up");
+});
+
+test("sanitiseAiMessage strips an inline 'Commit message:' subject prefix", () => {
+  assert.equal(sanitiseAiMessage("Commit message: chore: bump deps"), "chore: bump deps");
+});
+
+test("sanitiseAiMessage clamps the subject to SUBJECT_MAX chars", () => {
+  const longSubject = "feat: " + "x".repeat(120);
+  const out = sanitiseAiMessage(longSubject);
+  const subject = out.split("\n")[0];
+  assert.equal(subject.length, SUBJECT_MAX);
+  assert.ok(longSubject.startsWith(subject));
+});
+
+test("sanitiseAiMessage returns '' for empty/whitespace/fence-only garbage", () => {
+  assert.equal(sanitiseAiMessage(""), "");
+  assert.equal(sanitiseAiMessage("   \n\n  "), "");
+  assert.equal(sanitiseAiMessage("```\n```"), "");
+});
+
+// ── truncateDiff (T-C2) ────────────────────────────────────────────────────
+
+test("truncateDiff passes through diffs within the byte cap", () => {
+  const diff = "a".repeat(100);
+  assert.equal(truncateDiff(diff, 200), diff);
+});
+
+test("truncateDiff cuts over-cap diffs and appends a marker", () => {
+  const out = truncateDiff("b".repeat(500), 50);
+  assert.ok(out.startsWith("b".repeat(50)));
+  assert.match(out, /\[diff truncated at 50 bytes\]$/);
+});
+
+// ── resolveSummariserCommand (T-C2) ────────────────────────────────────────
+
+test("resolveSummariserCommand: explicit settings.command wins over auto-detect", () => {
+  const cmd = resolveSummariserCommand(
+    { command: "ollama run llama3.2" },
+    "claude_code",
+    () => true, // even though claude is "on PATH", explicit wins
+  );
+  assert.equal(cmd, "ollama run llama3.2");
+});
+
+test("resolveSummariserCommand: auto-detect claude for claude_code source", () => {
+  assert.equal(
+    resolveSummariserCommand({}, "claude_code", (b) => b === "claude"),
+    "claude -p",
+  );
+});
+
+test("resolveSummariserCommand: auto-detect cursor-agent for cursor source", () => {
+  assert.equal(
+    resolveSummariserCommand({}, "cursor", (b) => b === "cursor-agent"),
+    "cursor-agent --print",
+  );
+});
+
+test("resolveSummariserCommand: falls back to ollama when present", () => {
+  assert.equal(
+    resolveSummariserCommand({}, "opencode", (b) => b === "ollama"),
+    "ollama run llama3.2",
+  );
+});
+
+test("resolveSummariserCommand: null when nothing is configured or on PATH", () => {
+  assert.equal(resolveSummariserCommand({}, "cursor", () => false), null);
+  assert.equal(resolveSummariserCommand({ command: "   " }, "cursor", () => false), null);
+});
+
+// ── composeCommitMessage (T-C2) ────────────────────────────────────────────
+
+const FILES: FileStat[] = [{ path: "src/push.ts", added: 10, deleted: 1 }];
+
+function baseInput(over: Partial<ComposeCommitMessageInput> = {}): ComposeCommitMessageInput {
+  return {
+    files: FILES,
+    stagedDiff: "diff --git a/src/push.ts b/src/push.ts\n+pushed",
+    statSummary: " src/push.ts | 11 +++++++++++",
+    branch: "dev",
+    source: "cursor",
+    ...over,
+  };
+}
+
+test("composeCommitMessage: mode=deterministic skips AI entirely", async () => {
+  let called = false;
+  const res = await composeCommitMessage(baseInput({ settings: { mode: "deterministic" } }), {
+    runSummariser: async () => {
+      called = true;
+      return "feat: should never run";
+    },
+    commandExists: () => true,
+  });
+  assert.equal(called, false);
+  assert.equal(res.generator, "deterministic");
+  assert.match(res.message, /^feat: 1 file changed on dev\n/);
+});
+
+test("composeCommitMessage: uses a clean AI summary (sanitised) when available", async () => {
+  const res = await composeCommitMessage(baseInput({ settings: { command: "fake-ai" } }), {
+    runSummariser: async () => "```\nfeat: wire push-on-stop gate\n```",
+    commandExists: () => true,
+  });
+  assert.equal(res.generator, "ai");
+  assert.equal(res.message, "feat: wire push-on-stop gate");
+});
+
+test("composeCommitMessage: the fake summariser receives prompt + stat + diff on stdin", async () => {
+  let seen: SummariserInvocation | null = null;
+  await composeCommitMessage(baseInput({ settings: { command: "fake-ai" } }), {
+    runSummariser: async (inv) => {
+      seen = inv;
+      return "feat: ok";
+    },
+    commandExists: () => true,
+  });
+  const inv = seen as SummariserInvocation | null;
+  assert.ok(inv);
+  assert.equal(inv!.command, "fake-ai");
+  assert.ok(inv!.input.startsWith(COMMIT_PROMPT));
+  assert.match(inv!.input, /src\/push\.ts \| 11/);
+  assert.match(inv!.input, /diff --git a\/src\/push\.ts/);
+});
+
+test("composeCommitMessage: max_diff_bytes truncates the diff sent to the summariser", async () => {
+  let seen: SummariserInvocation | null = null;
+  const bigDiff = "z".repeat(5000);
+  await composeCommitMessage(
+    baseInput({ stagedDiff: bigDiff, settings: { command: "fake-ai", max_diff_bytes: 100 } }),
+    {
+      runSummariser: async (inv) => {
+        seen = inv;
+        return "feat: ok";
+      },
+      commandExists: () => true,
+    },
+  );
+  const inv = seen as SummariserInvocation | null;
+  assert.ok(inv);
+  assert.match(inv!.input, /\[diff truncated at 100 bytes\]/);
+});
+
+test("composeCommitMessage: runner error falls back to deterministic", async () => {
+  const res = await composeCommitMessage(baseInput({ settings: { command: "fake-ai" } }), {
+    runSummariser: async () => {
+      throw new Error("boom");
+    },
+    commandExists: () => true,
+  });
+  assert.equal(res.generator, "deterministic");
+  assert.match(res.message, /^feat: 1 file changed on dev\n/);
+});
+
+test("composeCommitMessage: empty/garbage AI output falls back to deterministic", async () => {
+  const res = await composeCommitMessage(baseInput({ settings: { command: "fake-ai" } }), {
+    runSummariser: async () => "```\n```",
+    commandExists: () => true,
+  });
+  assert.equal(res.generator, "deterministic");
+});
+
+test("composeCommitMessage: no resolvable command falls back to deterministic", async () => {
+  let called = false;
+  const res = await composeCommitMessage(baseInput(), {
+    runSummariser: async () => {
+      called = true;
+      return "feat: nope";
+    },
+    commandExists: () => false, // nothing on PATH, no explicit command
+  });
+  assert.equal(called, false);
+  assert.equal(res.generator, "deterministic");
+});
+
+test("composeCommitMessage: the 8s hard cap aborts a hung summariser → fallback", async () => {
+  const res = await composeCommitMessage(baseInput({ settings: { command: "fake-ai" } }), {
+    timeoutMs: 20,
+    commandExists: () => true,
+    // A runner that only settles when the abort signal fires (i.e. never on its own).
+    runSummariser: ({ signal }) =>
+      new Promise<string>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      }),
+  });
+  assert.equal(res.generator, "deterministic");
+  assert.match(res.message, /^feat: 1 file changed on dev\n/);
+});
+
+test("composeCommitMessage never rejects (total over all inputs)", async () => {
+  const res = await composeCommitMessage(
+    baseInput({ files: [], settings: { mode: "deterministic" } }),
+  );
+  assert.equal(res.generator, "deterministic");
+  assert.match(res.message, /^feat: 0 files changed on dev\n/);
+});
+
+// ── defaultCommandExists (T-C2) ────────────────────────────────────────────
+
+test("defaultCommandExists finds a known PATH binary and rejects a bogus one", () => {
+  // `node` is necessarily on PATH here (the test runner is node). A random name
+  // with no path separator must not resolve.
+  assert.equal(defaultCommandExists("node"), true);
+  assert.equal(defaultCommandExists("definitely-not-a-real-binary-xyz123"), false);
 });
