@@ -233,6 +233,80 @@ class NotifyProjectSettings(Base):
         )
 
 
+class ProjectSettings(Base):
+    """Per-user GLOBAL project-settings blob (GoCode Project Settings PRD §4.1).
+
+    The general (non-Notify) sibling of :class:`NotifySettings`: one row per
+    user (``user_id`` PK) holding the canonical §3 blob (``llm`` /
+    ``git_publish`` / ``push``; ``notify`` is owned by the Notify store and is
+    NOT duplicated here). ``settings_json`` stays an opaque JSON blob so the §3
+    schema can evolve without a migration (there is no alembic in this overlay).
+    Validation + merge live in ``project_settings_schema`` + the store/route
+    layer, never in the model. Per-user isolation (PRD §A7): every query filters
+    by the auth-resolved ``user_id``; a client never supplies it.
+    """
+
+    __tablename__ = "project_settings"
+
+    user_id = Column(String(255), primary_key=True)
+    settings_json = Column(Text, nullable=False, default="{}")
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+    updated_by = Column(String(32), nullable=False, default="")
+
+    def __repr__(self) -> str:
+        return (
+            f"<ProjectSettings user_id={self.user_id!r} "
+            f"updated_by={self.updated_by!r} updated_at={self.updated_at!r}>"
+        )
+
+
+class ProjectSettingsOverride(Base):
+    """Per-repo OVERRIDE blob layered over a user's global project settings.
+
+    PRD §4.1: keyed by ``(user_id, repo_key)`` (the §3 schema mirror of
+    :class:`NotifyProjectSettings`). ``overrides_json`` holds ONLY the keys that
+    differ from the global blob; the effective settings are a deep-merge of this
+    over the global blob (``effective_project_settings``). ``repo_key`` is the
+    same stable 16-hex identity the Notify store uses — the ssh/https clone forms
+    of one repo derive an IDENTICAL key, so they address the SAME override row.
+    Per-user isolation: the composite PK + explicit ``user_id`` index scope every
+    lookup to the bound user.
+    """
+
+    __tablename__ = "project_settings_overrides"
+
+    # Composite PK (user_id, repo_key). `user_id` is NOT declared index=True
+    # here — the explicit Index below is its sole declaration, so create_all
+    # never emits two CREATE INDEX stmts for the same name (guardrails
+    # 2026-06-01: duplicate index → "index already exists" under SQLAlchemy 2.0).
+    user_id = Column(String(255), primary_key=True)
+    repo_key = Column(String(64), primary_key=True)
+    repo_label = Column(String(255), nullable=False, default="")
+    overrides_json = Column(Text, nullable=False, default="{}")
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+    updated_by = Column(String(32), nullable=False, default="")
+
+    __table_args__ = (
+        Index("ix_project_settings_overrides_user_id", "user_id"),
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<ProjectSettingsOverride user_id={self.user_id!r} "
+            f"repo_key={self.repo_key!r} repo_label={self.repo_label!r}>"
+        )
+
+
 def hash_api_key(plaintext: str) -> str:
     """Return the lowercase hex SHA-256 of a plaintext `gck_…` API key.
 
@@ -267,8 +341,10 @@ def init_db(engine: Engine) -> None:
 
     Covers `device_tokens` (FCM fan-out) plus the gocode-notify pairing tables
     `pairing_codes` and `agent_api_keys` (PRD §3.1) and the Notify settings
-    store `notify_settings` + `notify_project_settings` (PRD §3.2). Listing the
-    tables explicitly keeps `create_all` scoped to this package's `Base`.
+    store `notify_settings` + `notify_project_settings` (PRD §3.2), and the
+    general project-settings store `project_settings` + `project_settings_overrides`
+    (GoCode Project Settings PRD §4.1). Listing the tables explicitly keeps
+    `create_all` scoped to this package's `Base`.
     """
     Base.metadata.create_all(
         engine,
@@ -278,6 +354,8 @@ def init_db(engine: Engine) -> None:
             AgentApiKey.__table__,
             NotifySettings.__table__,
             NotifyProjectSettings.__table__,
+            ProjectSettings.__table__,
+            ProjectSettingsOverride.__table__,
         ],
     )
 
@@ -293,6 +371,8 @@ __all__ = [
     "AgentApiKey",
     "NotifySettings",
     "NotifyProjectSettings",
+    "ProjectSettings",
+    "ProjectSettingsOverride",
     "hash_api_key",
     "DEFAULT_DB_PATH",
     "make_engine",
