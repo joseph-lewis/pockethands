@@ -56,3 +56,13 @@
 - Files changed: .pockethands-patches/v0/openhands/app_server/sandbox/sandbox_reaper.py, .pockethands-patches/v0/tests/sandbox/test_sandbox_reaper.py
 - Commit: (see next)
 - Notes: Added reaper_tick + reaper_loop + SandboxActivity + ReaperTickSummary to canonical sandbox_reaper.py. _iter_sandboxes follows next_page_id with anti-infinite-loop guard. No-raise per sandbox (probe/delete raise → errors, tick continues); delete_sandbox False (already-gone §4.6) is benign, not an error; loop survives a raising tick and re-raises CancelledError clean. All externals (service/clock/sleep/probe) injected; tests use asyncio.run() (no pytest-asyncio). Real events-store probe wiring deferred to T4. Verified single live OpenHandApp iter (tmux ralph-iter-003 only; iter-004 is a different project) — no shared-index race; scoped commit to my files only, did NOT touch driver loop.lock/state.json.
+
+### iter-004 @ 2026-06-02 14:25
+- Task picked: T4 — Config wiring + lifespan start (logic + unit test). §4.5 env vars; start only when enabled & ttl>0; wire into app-server lifespan.
+- Result: success
+- Tests: pass (44/44 pytest tests/sandbox/test_sandbox_reaper.py on Mac — 14 new T4 tests; py_compile clean for sandbox_reaper.py, test, and app.py)
+- Lint: skipped (no lint cmd configured)
+- Sentinel: unreachable (reviewer cx/gpt-5.5-review 401 token_invalidated, 8/8 analyzers failed — infra outage, runId kgvarvhxkb6dk3sr4hj5s8qi; skip_if_unreachable=true → gate passed per step 15)
+- Files changed: .pockethands-patches/v0/openhands/app_server/sandbox/sandbox_reaper.py, .pockethands-patches/v0/openhands/app_server/app.py, .pockethands-patches/v0/tests/sandbox/test_sandbox_reaper.py
+- Commit: (see next)
+- Notes: CONCURRENCY RE-CHECK (per [2026-06-02 14:06] guardrail): exactly ONE OpenHandApp iter live (iter-004=me); the other tmux session (ralph-iter-006) is a DIFFERENT project (claude-pty-bridge) — not a conflict. loop.lock PID 72830 alive = OpenHandApp driver. The iter-001 pending user_blocking question (Q-20260602T040624Z) is now STALE: the loop ran single-threaded after it and T1/T2/T3 committed serially — left in pending/ untouched (housekeeping for the human, not my file to resolve). Design choice (noted, reversible via injectable service_acquirer): default service is admin-scoped (bare InjectorState(), no per-user ctx) so the host-health reaper enumerates all idle sandboxes, consistent with the existing docker-status side-reaper; per-user scoping (§4.6/T6) can be substituted later. Lifespan is fail-safe (boot never crashes) + lazy-imports openhands so the module stays stdlib-only for Mac tests. Committed only task files + tracker/journal/guardrails; left driver-managed loop.lock/state.json out of the commit.

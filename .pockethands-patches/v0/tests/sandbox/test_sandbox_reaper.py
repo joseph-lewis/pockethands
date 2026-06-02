@@ -16,17 +16,33 @@ from datetime import datetime, timedelta, timezone
 
 from enum import Enum
 
+import logging
+
 from openhands.app_server.sandbox.sandbox_reaper import (
+    DEFAULT_REAPER_ENABLED,
+    DEFAULT_REAPER_IDLE_TTL_SEC,
+    DEFAULT_REAPER_INTERVAL_SEC,
     DOCKER_STATE_TS_ATTR,
+    ENABLED_ENV,
+    IDLE_TTL_ENV,
+    INTERVAL_ENV,
+    REAPER_TASK_NAME,
     IdleAgeSource,
     IdleReference,
+    ReaperConfig,
     ReaperTickSummary,
     SandboxActivity,
+    maybe_start_reaper_task,
     reaper_loop,
     reaper_tick,
     resolve_idle_reference,
+    resolve_reaper_config,
+    resolve_reaper_enabled,
+    resolve_reaper_idle_ttl_sec,
+    resolve_reaper_interval_sec,
     sandbox_idle_age_seconds,
     should_reap,
+    should_start_reaper,
 )
 
 
@@ -553,3 +569,184 @@ def test_loop_cancellation_propagates():
         return 'not-cancelled'
 
     assert asyncio.run(run()) == 'cancelled'
+
+
+# ===========================================================================
+# T4 — config wiring (§4.5 env) + lifespan start decision
+# ===========================================================================
+
+
+class _SpawnRecorder:
+    """Fake ``create_task``: records the coroutine + name, returns a sentinel."""
+
+    def __init__(self):
+        self.coro = None
+        self.name = None
+        self.task = object()
+
+    def create_task(self, coro, name=None):
+        self.coro = coro
+        self.name = name
+        return self.task
+
+
+def _capture_loop_factory():
+    """Fake ``loop_coro_factory`` capturing the args ``maybe_start_reaper_task``
+    would hand ``reaper_loop`` — so no real coroutine is ever created."""
+    captured = {}
+
+    def factory(service, **kwargs):
+        captured['service'] = service
+        captured.update(kwargs)
+        return 'LOOP_CORO'
+
+    return captured, factory
+
+
+# --- enabled + valid ttl → task started, ttl/interval honored ---------------
+
+
+def test_maybe_start_when_enabled_and_valid_ttl():
+    rec = _SpawnRecorder()
+    captured, factory = _capture_loop_factory()
+    cfg = ReaperConfig(enabled=True, idle_ttl_sec=1800.0, interval_sec=300.0)
+
+    task = maybe_start_reaper_task(
+        config=cfg,
+        service='SVC',
+        create_task=rec.create_task,
+        loop_coro_factory=factory,
+    )
+
+    assert task is rec.task
+    assert rec.coro == 'LOOP_CORO'
+    assert rec.name == REAPER_TASK_NAME
+    assert captured['service'] == 'SVC'
+    # The configured TTL + interval are passed straight through to the loop.
+    assert captured['ttl'] == 1800.0
+    assert captured['interval'] == 300.0
+
+
+# --- disabled → task NOT started --------------------------------------------
+
+
+def test_maybe_start_not_started_when_disabled():
+    rec = _SpawnRecorder()
+    captured, factory = _capture_loop_factory()
+    cfg = ReaperConfig(enabled=False, idle_ttl_sec=1800.0, interval_sec=300.0)
+
+    task = maybe_start_reaper_task(
+        config=cfg,
+        service='SVC',
+        create_task=rec.create_task,
+        loop_coro_factory=factory,
+    )
+
+    assert task is None
+    assert rec.coro is None
+    assert captured == {}
+
+
+# --- ttl <= 0 → task NOT started, with a warning (§4.5) ---------------------
+
+
+def test_maybe_start_not_started_when_ttl_zero_warns(caplog):
+    rec = _SpawnRecorder()
+    captured, factory = _capture_loop_factory()
+    cfg = ReaperConfig(enabled=True, idle_ttl_sec=0.0, interval_sec=300.0)
+
+    with caplog.at_level(logging.WARNING):
+        task = maybe_start_reaper_task(
+            config=cfg,
+            service='SVC',
+            create_task=rec.create_task,
+            loop_coro_factory=factory,
+        )
+
+    assert task is None
+    assert rec.coro is None
+    assert any(IDLE_TTL_ENV in r.getMessage() for r in caplog.records)
+
+
+def test_maybe_start_not_started_when_ttl_negative():
+    cfg = ReaperConfig(enabled=True, idle_ttl_sec=-5.0, interval_sec=300.0)
+    assert (
+        maybe_start_reaper_task(
+            config=cfg, service='SVC', create_task=lambda *a, **k: 'T'
+        )
+        is None
+    )
+
+
+# --- should_start_reaper truth table ----------------------------------------
+
+
+def test_should_start_reaper_truth_table():
+    assert should_start_reaper(ReaperConfig(True, 1800.0, 300.0)) is True
+    assert should_start_reaper(ReaperConfig(False, 1800.0, 300.0)) is False
+    assert should_start_reaper(ReaperConfig(True, 0.0, 300.0)) is False
+    assert should_start_reaper(ReaperConfig(True, -1.0, 300.0)) is False
+
+
+# --- §4.5 config resolution from env ----------------------------------------
+
+
+def test_resolve_config_defaults_when_env_absent(monkeypatch):
+    for name in (ENABLED_ENV, IDLE_TTL_ENV, INTERVAL_ENV):
+        monkeypatch.delenv(name, raising=False)
+    cfg = resolve_reaper_config()
+    assert cfg == ReaperConfig(
+        DEFAULT_REAPER_ENABLED,
+        DEFAULT_REAPER_IDLE_TTL_SEC,
+        DEFAULT_REAPER_INTERVAL_SEC,
+    )
+    # PRD §4.5: the reaper is ON by default.
+    assert cfg.enabled is True
+    assert cfg.idle_ttl_sec == 1800.0
+    assert cfg.interval_sec == 300.0
+
+
+def test_resolve_config_reads_env(monkeypatch):
+    monkeypatch.setenv(ENABLED_ENV, 'false')
+    monkeypatch.setenv(IDLE_TTL_ENV, '60')
+    monkeypatch.setenv(INTERVAL_ENV, '15')
+    assert resolve_reaper_config() == ReaperConfig(False, 60.0, 15.0)
+
+
+def test_resolve_enabled_truthy_and_falsy(monkeypatch):
+    for v in ('1', 'true', 'TRUE', 'yes', 'on'):
+        monkeypatch.setenv(ENABLED_ENV, v)
+        assert resolve_reaper_enabled() is True
+    for v in ('0', 'false', 'no', 'off'):
+        monkeypatch.setenv(ENABLED_ENV, v)
+        assert resolve_reaper_enabled() is False
+
+
+def test_resolve_enabled_unrecognised_falls_back(monkeypatch):
+    monkeypatch.setenv(ENABLED_ENV, 'maybe')
+    assert resolve_reaper_enabled() is DEFAULT_REAPER_ENABLED
+
+
+def test_resolve_ttl_invalid_falls_back_to_default(monkeypatch):
+    monkeypatch.setenv(IDLE_TTL_ENV, 'not-a-number')
+    assert resolve_reaper_idle_ttl_sec() == DEFAULT_REAPER_IDLE_TTL_SEC
+
+
+def test_resolve_ttl_nonpositive_passed_through(monkeypatch):
+    # A <= 0 TTL is passed through verbatim so should_start_reaper disables the
+    # reaper with a warning rather than reaping everything (§4.5).
+    monkeypatch.setenv(IDLE_TTL_ENV, '0')
+    assert resolve_reaper_idle_ttl_sec() == 0.0
+    monkeypatch.setenv(IDLE_TTL_ENV, '-30')
+    assert resolve_reaper_idle_ttl_sec() == -30.0
+
+
+def test_resolve_interval_nonpositive_falls_back(monkeypatch):
+    # A non-positive sweep interval is meaningless → default with a warning.
+    monkeypatch.setenv(INTERVAL_ENV, '0')
+    assert resolve_reaper_interval_sec() == DEFAULT_REAPER_INTERVAL_SEC
+
+
+def test_resolve_interval_invalid_falls_back(monkeypatch):
+    monkeypatch.setenv(INTERVAL_ENV, 'soon')
+    assert resolve_reaper_interval_sec() == DEFAULT_REAPER_INTERVAL_SEC

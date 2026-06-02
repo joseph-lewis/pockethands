@@ -190,6 +190,30 @@ if os.getenv('OH_SANDBOX_REAPER_ENABLED', '0') == '1':
     lifespans.append(_idle_sandbox_reaper_lifespan)
 
 
+# PocketHands IDLE_SANDBOX_REAPER PRD §4 — TTL/idle SERVICE-based sandbox reaper
+# lifespan (T4: config wiring + lifespan start). This is the dedicated,
+# correctly-scoped reaper of the *Idle-Sandbox Reaper (TTL cleanup,
+# history-preserving)* PRD: it enumerates sandboxes via the sandbox service's
+# ``search_sandboxes`` page-iterator and removes the long-idle, non-executing
+# ones via ``delete_sandbox`` (which drops only the per-sandbox workspace volume
+# — chat history lives elsewhere and is untouched, §4.4). It is SEPARATE from the
+# docker-status ``idle_sandbox_reaper`` above (PRD §8) and coexists with it.
+#
+# ENABLED BY DEFAULT (PRD §4.5: OPENHANDS_SANDBOX_REAPER_ENABLED default "true");
+# the lifespan SELF-GATES on enabled + a positive TTL and is FAIL-SAFE — a
+# missing TTL/service or any wiring fault degrades to a logged warning and the
+# server boots normally (the reaper just doesn't run). To disable: set
+# OPENHANDS_SANDBOX_REAPER_ENABLED=false (§7 rollback → byte-for-byte current
+# behavior). Distinct env names (OPENHANDS_SANDBOX_REAPER_*) avoid clashing with
+# the side-reaper's OH_SANDBOX_REAPER_* config. Mounted unconditionally — the
+# gating + service acquisition all live inside reaper_lifespan, which lazy-imports
+# its openhands deps so this import stays cheap and stdlib-clean.
+from openhands.app_server.sandbox.sandbox_reaper import (
+    reaper_lifespan as _ttl_sandbox_reaper_lifespan,
+)
+lifespans.append(_ttl_sandbox_reaper_lifespan)
+
+
 # PocketHands Phase 6 — FCM PushDispatcher + agent-state-change hook lifespan
 # (notifications PRD §Phase 6 / §2.2 / §2.4). The device-token ENDPOINTS are
 # mounted further down (push_router, ~L195), but the process-wide PushDispatcher,

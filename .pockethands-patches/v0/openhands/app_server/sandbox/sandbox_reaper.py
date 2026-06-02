@@ -38,7 +38,9 @@ idle-age logic is unit-testable with injected timestamps and no real Docker.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -413,3 +415,261 @@ async def reaper_loop(
     except asyncio.CancelledError:
         log.info('idle sandbox reaper (TTL) loop cancelled')
         raise
+
+
+# ===========================================================================
+# T4 — config wiring (§4.5 env vars) + app-server lifespan start
+# ===========================================================================
+#
+# Reads the three §4.5 env vars ONCE at startup and starts the §4.1 reaper task
+# only when it is enabled AND the idle TTL is positive. A misconfigured TTL
+# (<= 0) disables reaping with a warning rather than reaping everything (§4.5).
+# The env names are intentionally DISTINCT from the older docker-status
+# side-reaper (``idle_sandbox_reaper.py``'s ``OH_SANDBOX_REAPER_*``) so the two
+# coexist without clashing config.
+#
+# The config resolvers + the start decision (``maybe_start_reaper_task``) are
+# pure / injectable so this is unit-testable with no asyncio loop, no Docker,
+# and no real service — only the thin ``reaper_lifespan`` glue touches openhands
+# internals, and it does so via LAZY imports so the module stays stdlib-only and
+# importable on the Mac for the test suite.
+
+# §4.5 env var names.
+ENABLED_ENV = 'OPENHANDS_SANDBOX_REAPER_ENABLED'
+IDLE_TTL_ENV = 'OPENHANDS_SANDBOX_REAPER_IDLE_TTL_SEC'
+INTERVAL_ENV = 'OPENHANDS_SANDBOX_REAPER_INTERVAL_SEC'
+
+# §4.5 defaults.
+DEFAULT_REAPER_ENABLED = True  # master on/off, default on (§4.5)
+DEFAULT_REAPER_IDLE_TTL_SEC = 1800.0  # 30 min idle TTL
+DEFAULT_REAPER_INTERVAL_SEC = 300.0  # 5 min sweep period
+
+# asyncio task name + the app.state attr a shutdown hook cancels by.
+REAPER_TASK_NAME = 'oh-idle-sandbox-reaper-ttl'
+REAPER_TASK_KEY = '_oh_sandbox_reaper_ttl_task'
+
+_TRUTHY = frozenset({'1', 'true', 'yes', 'on'})
+_FALSY = frozenset({'0', 'false', 'no', 'off'})
+
+
+def resolve_reaper_enabled() -> bool:
+    """Resolve ``OPENHANDS_SANDBOX_REAPER_ENABLED`` (§4.5). Unset/blank →
+    default (on); unrecognised value → default with a warning."""
+    raw = os.getenv(ENABLED_ENV)
+    if raw is None or not raw.strip():
+        return DEFAULT_REAPER_ENABLED
+    token = raw.strip().lower()
+    if token in _TRUTHY:
+        return True
+    if token in _FALSY:
+        return False
+    _logger.warning(
+        'idle sandbox reaper (TTL): unrecognised %s=%r; using default %s',
+        ENABLED_ENV,
+        raw,
+        DEFAULT_REAPER_ENABLED,
+    )
+    return DEFAULT_REAPER_ENABLED
+
+
+def _resolve_float_env(name: str, default: float) -> float:
+    """Parse a float env var; unset/blank or non-numeric → ``default`` (the
+    latter with a warning). The value is returned AS-IS otherwise — the caller
+    decides what a non-positive value means."""
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        _logger.warning(
+            'idle sandbox reaper (TTL): invalid %s=%r; using default %s',
+            name,
+            raw,
+            default,
+        )
+        return default
+
+
+def resolve_reaper_idle_ttl_sec() -> float:
+    """Resolve ``OPENHANDS_SANDBOX_REAPER_IDLE_TTL_SEC`` (§4.5).
+
+    A non-positive value is passed through verbatim (NOT replaced by the
+    default) so ``should_start_reaper`` can disable the reaper with a warning —
+    a misconfigured TTL must DISABLE reaping, never reap everything (§4.5).
+    """
+    return _resolve_float_env(IDLE_TTL_ENV, DEFAULT_REAPER_IDLE_TTL_SEC)
+
+
+def resolve_reaper_interval_sec() -> float:
+    """Resolve ``OPENHANDS_SANDBOX_REAPER_INTERVAL_SEC`` (§4.5). A non-positive
+    interval is meaningless for the loop's ``sleep`` so it falls back to the
+    default with a warning."""
+    value = _resolve_float_env(INTERVAL_ENV, DEFAULT_REAPER_INTERVAL_SEC)
+    if value <= 0:
+        _logger.warning(
+            'idle sandbox reaper (TTL): non-positive %s=%s; using default %s',
+            INTERVAL_ENV,
+            value,
+            DEFAULT_REAPER_INTERVAL_SEC,
+        )
+        return DEFAULT_REAPER_INTERVAL_SEC
+    return value
+
+
+@dataclass(frozen=True)
+class ReaperConfig:
+    """The §4.5 reaper config resolved once at startup."""
+
+    enabled: bool
+    idle_ttl_sec: float
+    interval_sec: float
+
+
+def resolve_reaper_config() -> ReaperConfig:
+    """Resolve all three §4.5 env vars into a ``ReaperConfig`` (read once)."""
+    return ReaperConfig(
+        enabled=resolve_reaper_enabled(),
+        idle_ttl_sec=resolve_reaper_idle_ttl_sec(),
+        interval_sec=resolve_reaper_interval_sec(),
+    )
+
+
+def should_start_reaper(
+    config: ReaperConfig, *, logger: logging.Logger | None = None
+) -> bool:
+    """Whether the reaper task should be started: enabled AND ``ttl > 0`` (§4.5).
+
+    Logs an info note when disabled and a WARNING when enabled-but-misconfigured
+    (``ttl <= 0``) — the latter is the §4.5 'disable rather than reap everything'
+    safety case.
+    """
+    log = logger or _logger
+    if not config.enabled:
+        log.info(
+            'idle sandbox reaper (TTL) disabled via %s; not starting', ENABLED_ENV
+        )
+        return False
+    if config.idle_ttl_sec <= 0:
+        log.warning(
+            'idle sandbox reaper (TTL): %s=%s is non-positive; reaper NOT '
+            'started (set a positive TTL to enable)',
+            IDLE_TTL_ENV,
+            config.idle_ttl_sec,
+        )
+        return False
+    return True
+
+
+def maybe_start_reaper_task(
+    *,
+    config: ReaperConfig,
+    service,
+    activity_probe=None,
+    now_fn=None,
+    sleep=None,
+    page_limit: int = DEFAULT_REAPER_PAGE_LIMIT,
+    create_task=None,
+    loop_coro_factory=None,
+    logger: logging.Logger | None = None,
+):
+    """Start the §4.1 reaper loop as a task when ``should_start_reaper`` (§4.5).
+
+    Returns the created task, or ``None`` when the reaper is disabled / TTL is
+    non-positive. ``create_task`` (default ``asyncio.create_task``) and
+    ``loop_coro_factory`` (default ``reaper_loop``) are injectable so the start
+    decision — and that the configured TTL/interval are passed through — can be
+    asserted in a unit test with no real asyncio loop and no real service.
+    """
+    log = logger or _logger
+    if not should_start_reaper(config, logger=log):
+        return None
+    spawn = create_task or asyncio.create_task
+    make_loop = loop_coro_factory or reaper_loop
+    coro = make_loop(
+        service,
+        ttl=config.idle_ttl_sec,
+        interval=config.interval_sec,
+        activity_probe=activity_probe,
+        now_fn=now_fn,
+        sleep=sleep,
+        page_limit=page_limit,
+        logger=log,
+    )
+    task = spawn(coro, name=REAPER_TASK_NAME)
+    log.info(
+        'idle sandbox reaper (TTL) task spawned (name=%s ttl=%ss interval=%ss)',
+        REAPER_TASK_NAME,
+        config.idle_ttl_sec,
+        config.interval_sec,
+    )
+    return task
+
+
+def _default_sandbox_service_cm():
+    """Admin-scoped sandbox service async-context-manager for the background
+    reaper (§4.1). Lazy openhands imports keep this module stdlib-only so the
+    unit tests run on the Mac. A bare ``InjectorState()`` (no per-request user
+    context) yields the admin/internal service — the same no-user path the
+    docker service's ``inject`` documents — so the host-health reaper enumerates
+    every idle sandbox, consistent with the existing docker-status side-reaper.
+    """
+    from openhands.app_server.config import get_sandbox_service
+    from openhands.app_server.services.injector import InjectorState
+
+    return get_sandbox_service(InjectorState())
+
+
+@contextlib.asynccontextmanager
+async def reaper_lifespan(app, *, service_acquirer=None):
+    """FastAPI lifespan that starts the §4.1 TTL reaper when enabled (§4.5).
+
+    Wired into the app-server lifespan list next to the other background tasks
+    (reconciler / automine / docker-status side-reaper). Self-gating: when
+    disabled or the TTL is non-positive it yields without spawning anything
+    (byte-for-byte current behavior — §7 rollback). FAIL-SAFE: any error while
+    acquiring the service / spawning the task is logged and swallowed so a wiring
+    fault can never crash server boot (mirrors the FCM lifespan); the reaper is
+    a best-effort host-health task, never a boot blocker. The task (and the
+    service CM) are cancelled / closed on shutdown.
+
+    ``service_acquirer`` (default ``_default_sandbox_service_cm``) returns the
+    async-CM that yields the sandbox service — injectable for tests.
+    """
+    config = resolve_reaper_config()
+    if not should_start_reaper(config):
+        yield
+        return
+
+    task = None
+    service_cm = None
+    try:
+        acquire = service_acquirer or _default_sandbox_service_cm
+        service_cm = acquire()
+        service = await service_cm.__aenter__()
+        task = maybe_start_reaper_task(config=config, service=service)
+        if task is not None:
+            setattr(app.state, REAPER_TASK_KEY, task)
+    except Exception:  # noqa: BLE001 — boot must NEVER crash on reaper wiring
+        _logger.exception(
+            'idle sandbox reaper (TTL) failed to start; continuing without it '
+            '(server boot unaffected)'
+        )
+        if service_cm is not None:
+            with contextlib.suppress(Exception):
+                await service_cm.__aexit__(None, None, None)
+            service_cm = None
+        task = None
+
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            setattr(app.state, REAPER_TASK_KEY, None)
+            _logger.info('idle sandbox reaper (TTL) task cancelled')
+        if service_cm is not None:
+            with contextlib.suppress(Exception):
+                await service_cm.__aexit__(None, None, None)
