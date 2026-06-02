@@ -18,7 +18,30 @@ The three tiers, after this PRD:
 |---|---|---|---|
 | **Worker** | Every iteration | Does the bulk coding (cheap/fast model). | = user's active profile |
 | **Oracle** | *Between* iterations, on an escalated question / hang | Answers questions & decides "task too big / defer" (advisory; no code). | = Worker |
-| **Oracle Prime** | *Mid*-iteration, when the Worker **spirals** (same action 3× in a row) | **Takes over the same conversation** (same sandbox, files, shell, MCP), surgically fixes the blocker, then **hands control back** to the Worker. | = Oracle |
+| **Oracle Prime** | When the Worker **spirals** — at EITHER altitude (see below) | **Takes over** (same sandbox/files/shell/MCP for in-iter; or drives a whole rescue iteration for loop-level), surgically fixes the blocker, then **hands control back** to the Worker. | = Oracle |
+
+### Two spiral altitudes — Prime must detect BOTH (added 2026-06-02)
+
+Spirals exist at **multiple altitudes, and you need a detector at each.** The
+original cut of this PRD only covered the *in-iteration* altitude. That is
+necessary but **not sufficient** — it is completely blind to the worse,
+more expensive failure mode we actually hit in production.
+
+| Altitude | What it is | Who can see it | Detector |
+|---|---|---|---|
+| **In-iteration** (rounds) | Worker calls the **same tool on the same target 3 rounds in a row** *within one iteration*. | The runner's **event-stream poll** of a single conversation. | §4.1 (existing) |
+| **Loop-level** (iterations) | The **same task fails the same way iteration after iteration** — each iter looks clean (reads files, runs a build, build fails, iter ends normally; no tool repeated 3× *within* the iter), but the task makes **zero progress across iterations** and the next fresh iter repeats the exact same doomed approach. | ONLY the **driver loop** (`_loop_inner.sh`), which is the layer that tracks tasks across iterations. | **§4.6 (NEW — this update)** |
+
+**Why loop-level matters (real incident):** a weak local worker spent ~50
+iterations over many hours trying to build a Flutter app. Every single
+iteration looked clean and ended normally — no in-iter spiral ever fired —
+yet **0 of N tasks completed** because the spiral spanned *iterations*, not
+rounds. The worker never grasped that the command itself was fundamentally
+wrong (the app is a **Shorebird** project, so raw `flutter build/run` can't
+resolve its engine — only `shorebird release android` works), and it lacked
+the long-horizon reasoning to step back and reconsider its whole approach
+across iterations. An in-iteration detector can NEVER catch this; only a
+loop-level detector at the driver altitude can.
 
 This is the **server-side sibling** of the Mac-side **Homer Oracle Prime**
 shipped 2026-06-02 (`~/.cursor/skills/homer/ORACLE_PRIME.md`). The CONCEPT is
@@ -44,6 +67,26 @@ breaks the blocker, and hands back — no human needed.
   engine-hash incident: 40+ rounds, ~90 min wasted on a blocker a strong model
   solves in two steps). Oracle Prime closes the gap by having the strong model
   *do* the stuck part rather than *advise* on it.
+- **Two altitudes:** the in-iteration detector alone is NOT enough. A separate,
+  worse failure mode — a weak worker repeating the same doomed approach across
+  ~50 *iterations* (each individually clean) with 0 tasks completed — is invisible
+  to in-iter detection and only visible at the driver/loop altitude. This update
+  adds the loop-level detector + single-shot rescue (§4.6) so Prime catches BOTH.
+- **Smart, not timer-based:** both triggers are purely **content-driven evidence
+  of a genuine stall** — never timers or quotas. In-iter fires only on three
+  identical actions back-to-back (vary the command slightly → counter resets);
+  loop-level fires only when a task makes zero progress across iterations (check
+  the task off, or even just have a different task become first-unchecked →
+  counter resets). A **strong** worker therefore essentially NEVER triggers Prime
+  (it reads the error, forms a new hypothesis, makes incremental progress or
+  raises a question) — the detectors are a few string comparisons per round with
+  zero meaningful cost and simply never activate. Prime earns its keep with
+  **cheap/local workers** that have good throughput but weak long-horizon
+  reasoning — exactly the models that tunnel-vision on the statistically-obvious
+  fix and repeat it. Recommended config: **cheap local Worker + strong hosted
+  Oracle/Prime, Prime ON** — bulk work stays cheap and local; the strong model is
+  summoned only for the handful of blockers the local model spirals on (minutes of
+  hosted tokens instead of hours of a stuck loop).
 - **Cost:** Prime only activates on a spiral (rare), runs a hard-capped number
   of rounds, then hands back to the cheap Worker — so it adds strong-model spend
   only at the exact moments it pays for itself.
@@ -210,6 +253,101 @@ over with the same model (still useful: it gets a fresh, focused takeover
 briefing and a clean rounds budget). A user who wants real escalation sets Prime
 to a stronger model (e.g. Opus 4.8). Each tier is independently selectable.
 
+### 4.6 Loop-level (cross-iteration) spiral detection + rescue (NEW — REQUIRED)
+
+> This is the second altitude from §1. It is detected and dispatched by the
+> **driver loop** (`_loop_inner.sh`), NOT the in-conversation runner — because
+> only the driver tracks tasks across iterations. It is a SEPARATE trigger from
+> §4.1; both must ship.
+
+**Signals the driver already tracks (reuse, don't reinvent):**
+- `same_task_hang_count` — how many consecutive iterations **hung** on the same
+  first-unchecked task.
+- `consecutive_failures` — how many consecutive iterations **failed** outright
+  (same first-unchecked task).
+
+Both are already maintained by the driver as part of its hang/failure handling.
+We **hook both** as the loop-level spiral signal.
+
+**Trigger:** when EITHER `same_task_hang_count` OR `consecutive_failures` reaches
+`oracle_prime.loop_fail_limit` (**default 2**) **on the same task** — i.e. the
+exact same first-unchecked task text has produced two consecutive
+hangs-or-failures with zero progress — the driver dispatches a **loop-level
+Prime rescue** *before* it would otherwise give up and auto-skip / oracle-escalate
+the task. (`loop_fail_limit` falls back to the existing `same_task_hang_limit`
+when unset, so projects whose config predates this feature get loop-level Prime
+automatically with **zero migration**.)
+
+**How the loop-level rescue works mechanically:**
+1. The driver sets a **one-shot** `PRIME_ITER_REASON` (a non-empty string naming
+   the stuck task + why) and **re-runs the same iteration number** — but this
+   time with the **Prime profile as the Worker from round 1**, not the cheap
+   model. (Mechanically: the driver tells the runner to start this iteration
+   already switched to the Prime profile — via `switch_profile(prime)` before the
+   first turn, or by passing the prime profile as the iteration's active profile
+   — so Prime drives the WHOLE iteration, not a mid-iteration takeover.)
+2. The iteration prompt gets a **prepended rescue briefing**: *"You are a stronger
+   model called in to break a loop-level spiral. The cheap worker has repeated the
+   same approach on this task across multiple iterations and it is almost certainly
+   WRONG. Diagnose the REAL blocker (it may be the whole approach/command, not a
+   file edit — e.g. the project needs a different build tool entirely), fix it so
+   the task GENUINELY passes, and append a durable lesson to `guardrails.md` so the
+   cheap worker does not re-spiral on the same thing."*
+3. Prime drives that whole iteration with full tool access (shell, file edits,
+   MCP) inside the same per-user sandbox. When it finishes the task normally,
+   control returns to the cheap Worker for the NEXT task.
+4. **At most ONCE per stuck task.** The driver records the stuck task text in
+   `prime_rescue_attempted_for`. If Prime ALSO fails that task, the loop falls
+   through to its normal auto-skip / oracle-escalation path. This single-shot
+   guarantee is what makes it non-fragile: **no Prime-on-Prime spiral**, and the
+   cost is bounded to **exactly one strong-model iteration per genuine deadlock.**
+
+**Relationship to in-iter Prime (§4.1–4.3):** loop-level Prime runs Prime as the
+WHOLE-iteration worker (because there is no in-progress conversation turn to
+"take over" — the previous iters already ended). In-iter Prime takes over *mid*
+conversation. They are complementary detectors at different altitudes, sharing
+the same Prime profile + the same `prime_max_rounds` round cap *within* the
+rescue iteration.
+
+### 4.7 Fragility safeguards (make it safe to leave always-on)
+
+These are REQUIRED — they are what let `oracle_prime.enabled=true` ship as the
+default without risk:
+
+1. **`PRIME_ITER_REASON` is a one-iteration override.** It is **cleared at the
+   top of the outcome dispatch every single iteration**, so a normal iteration can
+   NEVER accidentally inherit it and run as Prime. (Set right before the rescue
+   re-run, consumed once, cleared.)
+2. **In-iter spiral flags are NOT passed during a loop-level Prime iteration.**
+   Prime is already the worker for that whole iter — there is nothing to "take
+   over" to, so §4.1 detection is suppressed for the rescue iteration (prevents a
+   nonsensical takeover-during-takeover).
+3. **`loop_fail_limit` falls back to `same_task_hang_limit` when unset** — config
+   that predates this feature gets loop-level Prime with zero migration.
+4. **Master kill switch:** if `oracle_prime.enabled=false`, the ENTIRE loop-level
+   gate is skipped and the driver behaves exactly as it did before (hang/fail →
+   advisory → auto-skip/oracle). Byte-for-byte pre-Prime behaviour.
+5. **Single-shot per task** (`prime_rescue_attempted_for`) — see §4.6.4. Prime is
+   never dispatched twice for the same stuck task.
+
+### 4.8 Reliability fix — retry transient oracle/Prime HTTP errors (REQUIRED)
+
+A related reliability bug was found during this work and MUST be fixed as part of
+this PRD: **transient `429` / `5xx` errors from the hosted oracle/Prime endpoint
+were counting as HARD failures**, incrementing `consecutive_failures` and pausing
+the whole loop overnight on what was really a momentary rate-limit. Add
+**exponential-backoff retry (honoring `Retry-After`)** directly in the runner's
+HTTP layer (the same curl/HTTP seam the oracle and Prime calls go through):
+
+- Retry on `429` and `5xx` (NOT on `4xx` other than 429 — those are real errors).
+- Honor a `Retry-After` header when present; otherwise exponential backoff
+  (e.g. 2s, 4s, 8s, capped) with a small bounded retry count (e.g. 4).
+- A request that succeeds after retries is a SUCCESS — it must NOT increment
+  `consecutive_failures`. Only after the retry budget is exhausted does it count
+  as a failure.
+- This benefits BOTH the oracle call and every Prime call (in-iter and
+  loop-level), since they share the HTTP layer.
+
 ## 5. Flutter UI (GoCode app) — the three-picker "Ralph loop models" group
 
 On `llm_profiles_screen.dart`, the existing "Ralph loop models" group currently
@@ -257,11 +395,20 @@ In `.ralph/config.json` `runner.openhands` (and the template
 ```jsonc
 "oracle_prime": {
   "enabled": true,
-  "spiral_threshold": 3,        // identical agent-action rounds before takeover (min 2)
-  "prime_max_rounds": 12,       // hard cap on Prime rounds per takeover (force-handback)
+  "spiral_threshold": 3,        // IN-ITER: identical agent-action rounds before takeover (min 2)
+  "loop_fail_limit": 2,         // LOOP-LEVEL: consecutive same-task hangs/fails before rescue
+                                //   (falls back to same_task_hang_limit when unset/null)
+  "prime_max_rounds": 12,       // hard cap on Prime rounds per takeover/rescue (force-handback)
   "profile_name": null          // resolved per §4.5: prime → oracle → worker → active
 }
 ```
+
+- `spiral_threshold` drives the **in-iteration** detector (§4.1); `loop_fail_limit`
+  drives the **loop-level** detector (§4.6). Both share `profile_name` +
+  `prime_max_rounds`.
+- The driver tracks `PRIME_ITER_REASON` (one-shot, cleared every iter top) and
+  `prime_rescue_attempted_for` (single-shot-per-task guard) in its loop state —
+  see §4.6/§4.7. These are ephemeral loop state, not persisted across users.
 
 - `profile_name` is persisted by `ralph_init.sh` from the resolved value (§4.5)
   the same way `oracle_profile_name` already is.
@@ -291,9 +438,17 @@ In `.ralph/config.json` `runner.openhands` (and the template
    nothing resolves).
 6. `prime_max_rounds` is a HARD cap — Prime can never run unbounded. A failed or
    erroring `switch_profile` degrades to the advisory, never aborts the iter.
-7. Spiral detection state is per-conversation (hence per-user, per-loop) and
-   lives only in the runner process for the active iter — never shared, never
-   persisted across users.
+7. Spiral detection state (BOTH altitudes) is per-conversation/per-loop (hence
+   per-user) and lives only in the runner/driver process for the active loop —
+   never shared, never persisted across users. `PRIME_ITER_REASON` and
+   `prime_rescue_attempted_for` are per-loop ephemeral state.
+8. **Loop-level Prime is single-shot per stuck task** (`prime_rescue_attempted_for`)
+   and **`PRIME_ITER_REASON` is cleared at the top of every iteration's outcome
+   dispatch** — together these guarantee no Prime-on-Prime spiral and that a
+   normal iteration can never accidentally run as Prime (§4.7).
+9. **Transient 429/5xx must NOT pause the loop** — the retry layer (§4.8) absorbs
+   them; only an exhausted retry budget counts as a failure. A rate-limit blip is
+   never a "hard failure".
 
 ## 8. Tasks (each independently verifiable)
 
@@ -351,10 +506,46 @@ In `.ralph/config.json` `runner.openhands` (and the template
   `switch_profile` degrade to the advisory (asserted). `bash -n` clean.
 
 - [ ] T6 — Disabled / fallback parity (script test). With
-  `oracle_prime.enabled=false` OR no prime profile resolvable, a spiral injects
-  the EXISTING advisory and NEVER calls `switch_profile`. **Done when:** a script
-  test asserts zero `switch_profile` calls and the advisory user-turn is sent —
-  byte-for-byte the pre-Prime behaviour.
+  `oracle_prime.enabled=false` OR no prime profile resolvable, a spiral (EITHER
+  altitude) injects the EXISTING advisory / takes the pre-Prime path and NEVER
+  calls `switch_profile` and NEVER dispatches a loop-level rescue. **Done when:** a
+  script test asserts zero `switch_profile` calls, zero rescue dispatches, and the
+  pre-Prime behaviour is byte-for-byte preserved when disabled.
+
+- [ ] T6a — **Loop-level spiral detection** in the driver (bash + script test).
+  In `_loop_inner.sh`, hook the existing `same_task_hang_count` /
+  `consecutive_failures` signals: when EITHER reaches `oracle_prime.loop_fail_limit`
+  (falling back to `same_task_hang_limit` when unset) **on the same first-unchecked
+  task text**, declare a loop-level spiral — BEFORE the existing auto-skip /
+  oracle-escalation path. **Done when:** a script test drives the driver's
+  outcome-dispatch with a synthetic sequence (same task hangs/fails twice) and
+  asserts a loop-level spiral is declared at the limit, NOT at limit-1, and the
+  counter resets when a DIFFERENT task becomes first-unchecked or the task line is
+  checked off. `bash -n` clean.
+
+- [ ] T6b — **Loop-level Prime rescue dispatch** (bash + script test). On a
+  declared loop-level spiral with `oracle_prime.enabled` + a resolved prime
+  profile: set the one-shot `PRIME_ITER_REASON`, re-run the same iteration number
+  with the **Prime profile as the worker from round 1** + the prepended rescue
+  briefing (§4.6), capped by `prime_max_rounds`; record the stuck task in
+  `prime_rescue_attempted_for` so it is **dispatched at most once per task**. On
+  success, control returns to the cheap Worker for the next task; on Prime failure,
+  fall through to the normal auto-skip/oracle path. **Done when:** a script test
+  asserts: (a) the rescue iteration runs under the PRIME profile with the rescue
+  briefing prepended; (b) it is dispatched at most ONCE for the same stuck task
+  (a second consecutive failure does NOT re-dispatch — falls through); (c)
+  `PRIME_ITER_REASON` is CLEARED at the top of the next outcome dispatch so a
+  normal iter never inherits it; (d) in-iter spiral flags are NOT passed during the
+  rescue iteration. `bash -n` clean.
+
+- [ ] T6c — **Transient 429/5xx retry in the HTTP layer** (bash/py + unit test).
+  Add exponential-backoff retry (honoring `Retry-After`; retry on 429 + 5xx only;
+  bounded count) to the runner's HTTP seam shared by the oracle + Prime calls
+  (§4.8). A request that succeeds after retries is a SUCCESS and must NOT increment
+  `consecutive_failures`; only an exhausted budget counts as a failure. **Done
+  when:** a unit/script test (curl/HTTP double) asserts: a 429 then 200 → one
+  success, zero failure increments; `Retry-After` is honored when present; a 4xx
+  (non-429) is NOT retried; an exhausted budget counts as exactly one failure.
 
 - [ ] T7 — Flutter settings service (Dart + unit tests). Add
   `default_ralph_oracle_prime_profile` to `UserSettings` (parse + normalize) and
@@ -387,26 +578,41 @@ In `.ralph/config.json` `runner.openhands` (and the template
   contains the note; an existing-project run picks it up on next iter.
 
 - [ ] T11 — Docs. Write `pockethands/docs/RALPH_ORACLE_PRIME.md` documenting the
-  three-tier model, `switch_profile` mechanism, spiral detection, handback +
-  backstop, resolution/fallbacks, isolation guarantees, and the Homer parallel.
-  Cross-link the Homer `ORACLE_PRIME.md`, the Oracle/Worker split doc, and this
-  PRD. **Done when:** the doc exists and cross-links all three.
+  three-tier model, `switch_profile` mechanism, **BOTH spiral altitudes**
+  (in-iteration §4.1 + loop-level §4.6), the single-shot rescue + safeguards
+  (§4.7), the 429/5xx retry fix (§4.8), handback + backstop, resolution/fallbacks,
+  isolation guarantees, and the Homer parallel. Include the multi-altitude framing
+  + the Shorebird real-incident example. Cross-link the Homer `ORACLE_PRIME.md`,
+  the Oracle/Worker split doc, and this PRD. **Done when:** the doc exists, covers
+  both altitudes, and cross-links all three.
 
 - [ ] T12 — Rebuild + deploy + live verify (HUMAN-CREDENTIAL; defer if no prod
   access). Rebuild the overlay image per
   `pockethands/docs/POCKETHANDS_DEPLOY_RUNBOOK.md` §2.5 (new tag, never reuse),
   deploy, restart. On a phone: set Worker=cheap, Oracle=mid, Oracle Prime=Opus.
-  Start a Ralph loop on a task crafted to make the cheap Worker spiral (e.g. a
-  blocker whose real fix is a CLI flag, not a file edit). **Verify via server
-  logs:** the conversation runs under the Worker profile, then after 3 identical
-  actions a `switch_profile` to the Prime profile fires mid-iteration, Prime
-  resolves the blocker and emits `RALPH_PRIME_HANDBACK:`, a `switch_profile` back
-  to Worker fires, and the loop continues — all inside the SAME conversation /
-  the SAME per-user sandbox. Confirm a second user's loop is entirely unaffected
-  (no shared spiral state / sandbox). **Done when:** image deployed + running,
-  the takeover→handback cycle verified live in one user's isolated container,
-  isolation from a second user confirmed, report saved to `docs/test-reports/`.
-  If prod access/JWT is unavailable unattended, raise `user_blocking` and DEFER.
+  Verify BOTH altitudes live:
+  - **In-iteration:** a task crafted so the cheap Worker repeats the same action
+    3× within one iter → a `switch_profile` to Prime fires mid-iteration, Prime
+    resolves it + emits `RALPH_PRIME_HANDBACK:`, `switch_profile` back to Worker —
+    all inside the SAME conversation / SAME per-user sandbox.
+  - **Loop-level (the key new case):** a task crafted so each iteration looks
+    clean but the task never advances across iterations (e.g. a Shorebird-style
+    project where the worker keeps running `flutter build` when only
+    `shorebird release android` works) → after `loop_fail_limit` consecutive
+    same-task hangs/fails, a loop-level Prime RESCUE iteration runs under the Prime
+    profile from round 1 with the rescue briefing, Prime diagnoses the real blocker
+    (wrong command, not a file edit), makes the task genuinely pass, and appends a
+    lesson to `guardrails.md`; confirm it is dispatched **at most once** for that
+    task, and that `PRIME_ITER_REASON` does not leak into the next normal iter.
+  - **Reliability:** confirm a simulated 429 from the oracle/Prime endpoint is
+    retried (not counted as a hard failure that pauses the loop).
+  Confirm a second user's loop is entirely unaffected (no shared spiral state /
+  sandbox / counters at EITHER altitude). **Done when:** image deployed + running,
+  BOTH the in-iter takeover→handback cycle AND the loop-level rescue verified live
+  in one user's isolated container, single-shot-per-task + no-leak confirmed,
+  429-retry confirmed, isolation from a second user confirmed, report saved to
+  `docs/test-reports/`. If prod access/JWT is unavailable unattended, raise
+  `user_blocking` and DEFER.
 
 ## 9. Acceptance criteria
 
@@ -414,13 +620,22 @@ In `.ralph/config.json` `runner.openhands` (and the template
   Oracle Prime), each with a short clear description, each independently
   changeable, all defaulting to the user's normal default model ("all default by
   default"). Worker→Oracle→Prime fallback chain works (§4.5).
-- When the Worker spirals (same action 3× in a row), Oracle Prime takes over the
-  SAME conversation via `switch_profile`, fixes the blocker, and hands back to
-  the Worker (explicit sentinel OR `prime_max_rounds` backstop), all inside the
-  user's isolated container.
-- With Prime disabled or unresolvable, a spiral degrades to the existing advisory
-  — byte-for-byte pre-Prime behaviour. A failed `switch_profile` never aborts the
-  loop.
+- **In-iteration spiral:** when the Worker repeats the same action 3× in a row,
+  Oracle Prime takes over the SAME conversation via `switch_profile`, fixes the
+  blocker, and hands back (explicit sentinel OR `prime_max_rounds` backstop), all
+  inside the user's isolated container.
+- **Loop-level spiral (REQUIRED, new):** when the same task hangs/fails
+  `loop_fail_limit` iterations in a row with zero progress, the driver dispatches
+  a single-shot Prime RESCUE iteration (Prime as worker from round 1 + rescue
+  briefing + durable `guardrails.md` lesson) BEFORE auto-skipping the task — at
+  most once per stuck task, with `PRIME_ITER_REASON` cleared every iteration so it
+  never leaks into a normal iter.
+- **Reliability:** transient 429/5xx from the oracle/Prime endpoint are retried
+  with backoff (honoring `Retry-After`) and do NOT pause the loop; only an
+  exhausted retry budget counts as a failure.
+- With Prime disabled or unresolvable, a spiral at EITHER altitude degrades to the
+  existing advisory / pre-Prime path — byte-for-byte. A failed `switch_profile` or
+  rescue never aborts the loop.
 - Per-user isolation is preserved: Worker/Oracle/Prime all run under the same
   user JWT + sandbox; two users never share a sandbox, profile, conversation, or
   spiral counter.
@@ -448,3 +663,14 @@ server-side conversation, with the Mac-side runner detecting the spiral from the
 event stream and driving handback (the runner, not the sandbox agent, owns
 orchestration here). Keep them conceptually in sync; do not copy Homer's
 in-process swap or `handback`-tool shape into the server.
+
+**Both got the multi-altitude upgrade (2026-06-02).** Homer's loop-level spiral
+detector hooks `same_task_hang_count` / `consecutive_failures` in its driver,
+sets a one-shot `PRIME_ITER_REASON`, re-runs the same iteration with Prime as the
+worker from round 1 (+ rescue briefing + `guardrails.md` lesson), single-shot per
+task via `prime_rescue_attempted_for`, and added 429/5xx backoff retry in its HTTP
+layer. This PRD ports that SAME loop-level algorithm into Ralph's `_loop_inner.sh`
+driver (§4.6–4.8) — same signals, same one-shot/single-shot safeguards, same retry
+intent — adapted to Ralph's per-user/JWT/`switch_profile` architecture. Keep the
+loop-level algorithm conceptually in sync with Homer; keep the *mechanism*
+(driver-level state + how the rescue iteration is launched) adapted to Ralph.
