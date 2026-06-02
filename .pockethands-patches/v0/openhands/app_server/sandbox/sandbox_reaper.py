@@ -127,3 +127,73 @@ def sandbox_idle_age_seconds(
     current = _as_aware_utc(now) if now is not None else datetime.now(timezone.utc)
     age = (current - reference.timestamp).total_seconds()
     return age if age > 0.0 else 0.0
+
+
+# Canonical wire kind for an in-flight agent turn (§4.3). The conversation's
+# ``execution_status`` may surface as the ``ConversationExecutionStatus`` enum,
+# a dotted enum repr (``"ConversationExecutionStatus.RUNNING"``), or a bare
+# string — all normalise to this token.
+RUNNING_EXECUTION_STATUS = 'running'
+
+
+def _is_actively_executing(execution_status) -> bool:
+    """§4.3: is the conversation mid-turn (so its sandbox must NOT be reaped)?
+
+    ``execution_status`` shapes vary across OpenHands surfaces — the
+    ``ConversationExecutionStatus`` enum, its ``.value``, a dotted enum repr, or
+    a bare string. Normalise like ``push.hooks._canonical_kind`` (prefer
+    ``.value``, strip any dotted enum prefix, lowercase) and match
+    ``"running"``. Anything unrecognised — ``None`` / idle / paused / finished /
+    error — is treated as NOT executing (those are reapable when idle).
+    """
+    if execution_status is None:
+        return False
+    text = getattr(execution_status, 'value', None)
+    if not isinstance(text, str):
+        text = str(execution_status)
+    text = text.strip()
+    if not text:
+        return False
+    if '.' in text:
+        text = text.rsplit('.', 1)[-1]
+    return text.replace('-', '_').lower() == RUNNING_EXECUTION_STATUS
+
+
+def should_reap(
+    sandbox,
+    idle_age: float | None,
+    *,
+    ttl: float,
+    execution_status=None,
+) -> bool:
+    """Decide whether ``sandbox`` should be reaped, encoding §4.2/§4.3.
+
+    Reap **iff** the sandbox has been idle for at least ``ttl`` seconds AND it is
+    not actively executing an agent turn. The function is fail-safe: every
+    ambiguous or guarded case returns ``False`` (keep), so the only path to
+    ``True`` is an unambiguously idle, non-executing sandbox.
+
+    Keep (return ``False``) when:
+      * ``ttl <= 0`` — reaping disabled / misconfigured (§4.5); never reap.
+      * ``idle_age is None`` — idle age could not be resolved (§4.2 fail-safe);
+        an unknowable sandbox is never reaped.
+      * actively executing (``execution_status`` is ``running``, §4.3) —
+        regardless of age; guards a slow-but-still-working build.
+      * ``idle_age < ttl`` — not idle long enough yet.
+
+    Args:
+      sandbox: the ``SandboxInfo`` (accepted for symmetry with the rest of the
+        reaper API and for future per-sandbox guards; the v1 decision needs only
+        the scalar inputs).
+      idle_age: seconds since last activity, as returned by
+        ``sandbox_idle_age_seconds`` (``None`` when unresolvable).
+      ttl: idle-age threshold in seconds (``OPENHANDS_SANDBOX_REAPER_IDLE_TTL_SEC``).
+      execution_status: the conversation's current execution status (§4.3).
+    """
+    if ttl <= 0:
+        return False
+    if idle_age is None:
+        return False
+    if _is_actively_executing(execution_status):
+        return False
+    return idle_age >= ttl

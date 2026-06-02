@@ -13,12 +13,15 @@ with injected timestamps, so no real Docker / no real clock is needed.
 
 from datetime import datetime, timedelta, timezone
 
+from enum import Enum
+
 from openhands.app_server.sandbox.sandbox_reaper import (
     DOCKER_STATE_TS_ATTR,
     IdleAgeSource,
     IdleReference,
     resolve_idle_reference,
     sandbox_idle_age_seconds,
+    should_reap,
 )
 
 
@@ -153,3 +156,103 @@ def test_now_defaults_to_current_utc():
     age = sandbox_idle_age_seconds(sb, last_event_ts=recent)
     assert age is not None
     assert 590 <= age <= 615
+
+
+# ===========================================================================
+# T2 — should_reap decision function (§4.2 / §4.3)
+# ===========================================================================
+
+_TTL = 1800.0  # 30 min, the §4.5 default idle TTL
+
+
+class _ExecStatus(str, Enum):
+    """Stand-in for ConversationExecutionStatus (a str-enum in the SDK)."""
+
+    RUNNING = 'running'
+    IDLE = 'idle'
+    PAUSED = 'paused'
+    FINISHED = 'finished'
+
+
+# --- idle past TTL → reap ---------------------------------------------------
+
+
+def test_reap_when_idle_past_ttl():
+    sb = _FakeSandbox()
+    assert should_reap(sb, _TTL + 1, ttl=_TTL) is True
+
+
+def test_reap_when_idle_exactly_at_ttl():
+    # Boundary: idle_age == ttl is "at least ttl" → reap (>= semantics, §4.1).
+    sb = _FakeSandbox()
+    assert should_reap(sb, _TTL, ttl=_TTL) is True
+
+
+# --- idle under TTL → keep --------------------------------------------------
+
+
+def test_keep_when_idle_under_ttl():
+    sb = _FakeSandbox()
+    assert should_reap(sb, _TTL - 1, ttl=_TTL) is False
+
+
+# --- execution_status running → keep regardless of age (§4.3) ---------------
+
+
+def test_keep_when_running_even_if_idle_past_ttl():
+    sb = _FakeSandbox()
+    # Hugely idle, but a turn is in flight → never reap.
+    assert should_reap(sb, _TTL * 100, ttl=_TTL, execution_status=_ExecStatus.RUNNING) is False
+
+
+def test_keep_when_running_as_bare_string():
+    sb = _FakeSandbox()
+    assert should_reap(sb, _TTL * 100, ttl=_TTL, execution_status='running') is False
+
+
+def test_keep_when_running_as_dotted_enum_repr():
+    # Some surfaces stringify as "ConversationExecutionStatus.RUNNING".
+    sb = _FakeSandbox()
+    assert (
+        should_reap(
+            sb, _TTL * 100, ttl=_TTL, execution_status='ConversationExecutionStatus.RUNNING'
+        )
+        is False
+    )
+
+
+def test_reap_when_status_is_idle_and_past_ttl():
+    # A non-running status does not block reaping of a long-idle sandbox.
+    sb = _FakeSandbox()
+    assert should_reap(sb, _TTL + 1, ttl=_TTL, execution_status=_ExecStatus.IDLE) is True
+
+
+def test_reap_when_status_none_and_past_ttl():
+    sb = _FakeSandbox()
+    assert should_reap(sb, _TTL + 1, ttl=_TTL, execution_status=None) is True
+
+
+# --- ttl <= 0 → never reap (§4.5 misconfig disables reaping) ----------------
+
+
+def test_never_reap_when_ttl_zero():
+    sb = _FakeSandbox()
+    assert should_reap(sb, _TTL * 1000, ttl=0) is False
+
+
+def test_never_reap_when_ttl_negative():
+    sb = _FakeSandbox()
+    assert should_reap(sb, _TTL * 1000, ttl=-5) is False
+
+
+# --- unresolvable idle_age (None) → never reap (§4.2 fail-safe) -------------
+
+
+def test_never_reap_when_idle_age_unknown():
+    sb = _FakeSandbox()
+    assert should_reap(sb, None, ttl=_TTL) is False
+
+
+def test_never_reap_when_idle_age_unknown_even_if_running_status_absent():
+    sb = _FakeSandbox()
+    assert should_reap(sb, None, ttl=_TTL, execution_status='idle') is False
