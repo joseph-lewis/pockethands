@@ -43,8 +43,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
+import '../../screens/ralph_queue_screen.dart';
 import '../../services/ralph_api.dart';
 
 /// How often [ChatRalphStatusPill] re-polls `GET /ralph/status`.
@@ -253,7 +255,11 @@ class _ChatRalphStatusPillState extends ConsumerState<ChatRalphStatusPill> {
       isScrollControlled: true,
       showDragHandle: true,
       isDismissible: true,
-      builder: (_) => _ExpandedSheet(status: status, queue: _queue),
+      builder: (_) => _ExpandedSheet(
+        status: status,
+        queue: _queue,
+        conversationId: widget.conversationId,
+      ),
     );
   }
 
@@ -402,23 +408,54 @@ Color _statusDotColor(String status) {
 ///
 /// This iteration ships Section 1 (Current run — progress, % complete,
 /// ETA-to-finish, total elapsed, last commit) and Section 2 (Queue — a
-/// read-only list of pending entries with per-entry ETA-until-start). It
+/// read-only list of pending entries with per-entry ETA-until-start, plus
+/// the "Manage queue →" button that opens the full [RalphQueueScreen]). It
 /// renders ONLY the data already cached by the pill's poll — opening the
 /// sheet never fires a request (PRD §3.4 "cached; not re-fetched just to
 /// open the sheet").
 ///
-/// Section 3's action buttons ("Open dashboard →", "Manage queue →",
-/// "Stop loop") are deliberately NOT here — each is its own later tracker
-/// box (see this file's header).
+/// Section 3's remaining action buttons ("Open dashboard →", "Stop loop")
+/// are deliberately NOT here — each is its own later tracker box (see this
+/// file's header).
 class _ExpandedSheet extends StatelessWidget {
-  const _ExpandedSheet({required this.status, this.queue});
+  const _ExpandedSheet({
+    required this.status,
+    required this.conversationId,
+    this.queue,
+  });
 
   final RalphStatus status;
   final RalphQueue? queue;
 
+  /// The conversation whose Ralph loop this sheet describes. On the
+  /// Pockethands side the conversation id IS the Ralph project id, so it
+  /// is forwarded verbatim as `projectId` when navigating to the queue
+  /// screen (PRD §5 / Task D — "passing the conversation's projectId").
+  final String conversationId;
+
   /// Stable key for the rendered sheet — used by widget tests to assert
   /// the sheet opened on tap.
   static const Key sheetKey = ValueKey('chat-ralph-status-sheet');
+
+  /// Stable key for the "Manage queue →" button (PRD §3.4 Section 2) so
+  /// widget tests can find + tap it.
+  static const Key manageQueueButtonKey =
+      ValueKey('chat-ralph-sheet-manage-queue');
+
+  /// Opens the full [RalphQueueScreen] for this conversation's project
+  /// (PRD §3.4 Section 2 / Task D §5). The sheet is closed first so the
+  /// queue screen pushes onto the chat route (not on top of the modal),
+  /// and `back` from the queue returns to the chat. `projectId` is the
+  /// conversation id verbatim — the same convention as
+  /// [RalphComposerStatusStrip]'s dashboard/stream navigation.
+  void _openQueue(BuildContext context) {
+    final router = GoRouter.of(context);
+    Navigator.of(context).pop();
+    router.pushNamed(
+      RalphQueueScreen.routeName,
+      pathParameters: <String, String>{'projectId': conversationId},
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -515,6 +552,19 @@ class _ExpandedSheet extends StatelessWidget {
                     for (var i = 0; i < pending.length; i++)
                       _QueueSheetRow(status: s, entry: pending[i], index: i),
                   ],
+                ),
+                // "Manage queue →" — opens the full RalphQueueScreen
+                // (PRD §3.4 Section 2 / Task D §5). Only present with the
+                // queue section, i.e. when there are pending entries.
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: _ExpandedSheet.manageQueueButtonKey,
+                    onPressed: () => _openQueue(context),
+                    icon: const Icon(Icons.arrow_forward, size: 18),
+                    label: const Text('Manage queue'),
+                  ),
                 ),
               ],
             ],

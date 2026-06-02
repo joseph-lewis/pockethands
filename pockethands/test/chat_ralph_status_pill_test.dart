@@ -21,9 +21,11 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 
 import 'package:pockethands/core/api/api_client.dart';
 import 'package:pockethands/features/conversations/chat_ralph_status_pill.dart';
+import 'package:pockethands/screens/ralph_queue_screen.dart';
 import 'package:pockethands/services/ralph_api.dart';
 
 // ─── Scripted fake HTTP adapter (mirrors ralph_status_tile_test) ─────
@@ -145,6 +147,62 @@ Future<_FakeAdapter> _pumpPill(
   );
   await tester.pumpAndSettle();
   return adapter;
+}
+
+/// A sentinel key the test's stub queue route renders so the navigation
+/// can be asserted without standing up the real [RalphQueueScreen] (which
+/// would fire its own server polls on mount).
+const Key _queueRouteSentinel = ValueKey('test-queue-route-sentinel');
+
+/// Pumps the pill inside a `GoRouter` whose `RalphQueueScreen` route is
+/// stubbed with a sentinel — so the "Manage queue →" navigation (PRD §3.4
+/// Section 2 / Task D §5) can be exercised end-to-end.
+Future<GoRouter> _pumpPillRouted(
+  WidgetTester tester, {
+  required Object statusBody,
+  Object? queueBody,
+}) async {
+  final adapter = _FakeAdapter()
+    ..on('/ralph/status', _Reply.json(200, statusBody));
+  if (queueBody != null) {
+    adapter.on('/ralph/queue', _Reply.json(200, queueBody));
+  }
+  final router = GoRouter(
+    initialLocation: '/',
+    routes: <RouteBase>[
+      GoRoute(
+        path: '/',
+        builder: (context, state) => const Scaffold(
+          body: ChatRalphStatusPill(conversationId: 'openhandapp'),
+        ),
+      ),
+      GoRoute(
+        path: RalphQueueScreen.routePath,
+        name: RalphQueueScreen.routeName,
+        builder: (context, state) {
+          final projectId = state.pathParameters['projectId'] ?? '';
+          return Scaffold(
+            body: Center(
+              key: _queueRouteSentinel,
+              child: Text('queue:$projectId'),
+            ),
+          );
+        },
+      ),
+    ],
+  );
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: <Override>[
+        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+        chatRalphStatusPillPollIntervalProvider
+            .overrideWithValue(const Duration(days: 1)),
+      ],
+      child: MaterialApp.router(routerConfig: router),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return router;
 }
 
 void main() {
@@ -269,6 +327,62 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('chat-ralph-sheet-queue-list')), findsNothing);
+  });
+
+  // ── §3.4 Section 2 / Task D §5 — "Manage queue →" navigation ──────────
+
+  testWidgets('sheet: "Manage queue →" button is present when the queue is '
+      'non-empty', (tester) async {
+    await _pumpPillRouted(
+      tester,
+      statusBody: _statusJson(queuePendingCount: 2),
+      queueBody: _queueJson(pending: 2),
+    );
+
+    await tester.tap(find.byKey(ChatRalphStatusPill.pillKey));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('chat-ralph-sheet-manage-queue')), findsOneWidget);
+    expect(find.text('Manage queue'), findsOneWidget);
+  });
+
+  testWidgets('sheet: "Manage queue →" button is absent when the queue is '
+      'empty', (tester) async {
+    await _pumpPillRouted(tester, statusBody: _statusJson());
+
+    await tester.tap(find.byKey(ChatRalphStatusPill.pillKey));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('chat-ralph-sheet-manage-queue')), findsNothing);
+  });
+
+  testWidgets('sheet: tapping "Manage queue →" navigates to RalphQueueScreen '
+      'with the conversation id as projectId', (tester) async {
+    final router = await _pumpPillRouted(
+      tester,
+      statusBody: _statusJson(queuePendingCount: 2),
+      queueBody: _queueJson(pending: 2),
+    );
+
+    await tester.tap(find.byKey(ChatRalphStatusPill.pillKey));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('chat-ralph-sheet-manage-queue')));
+    await tester.pumpAndSettle();
+
+    // The stub queue route rendered (sheet closed, queue screen pushed),
+    // and the conversation id was forwarded verbatim as projectId — the
+    // sentinel's "queue:openhandapp" text proves both the route name and
+    // the path parameter resolved correctly.
+    expect(find.byKey(_queueRouteSentinel), findsOneWidget);
+    expect(find.text('queue:openhandapp'), findsOneWidget);
+    // The RalphQueueScreen route is on top of the stack.
+    expect(
+      router.routerDelegate.currentConfiguration.last.matchedLocation,
+      '/ralph/queue/openhandapp',
+    );
+    // The expanded sheet is gone — navigation closed it first.
+    expect(find.byKey(const Key('chat-ralph-status-sheet')), findsNothing);
   });
 
   group('chatRalphFmtDuration', () {

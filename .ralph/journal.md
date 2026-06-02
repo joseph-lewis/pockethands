@@ -66,3 +66,13 @@
 - Files changed: pockethands/lib/features/conversations/chat_ralph_status_pill.dart, pockethands/test/chat_ralph_status_pill_test.dart
 - Commit: (see next)
 - Notes: PRD §3.4 Sections 1–2 only. Pill now best-effort-polls GET /ralph/queue and caches RalphQueue so _ExpandedSheet renders the queue list with NO request on open (§3.4 "cached; not re-fetched"); queue-fetch errors swallowed, never hide a live pill. Tappable pill (Material+InkWell, whole pill) → showModalBottomSheet. Added pure §3.5 helpers (chatRalphFmtDuration/RemainingSeconds/EtaToFinish/AvgSecondsPerPrd/EtaToStart). OUT of scope (later boxes): sheet "Manage queue →"/"Stop loop"/"Open dashboard" buttons, shimmer, 2-min refresh, ChatScreen Stack wiring.
+
+### iter-009 @ 2026-06-02 17:55
+- Task picked: Sheet "Manage queue →" navigates to `RalphQueueScreen`.
+- Result: success
+- Tests: pass (29 in chat_ralph_status_pill_test.dart; +3 new nav tests)
+- Lint: pass (flutter analyze clean on 2 changed files)
+- Sentinel: skipped (infra: reviewer provider 401 token_invalidated, 10/10 modules failed — not a code finding; skip_if_unreachable=true → gate PASSED; runId ht9rnq2qd6ednkj745zwq5ye)
+- Files changed: pockethands/lib/features/conversations/chat_ralph_status_pill.dart, pockethands/test/chat_ralph_status_pill_test.dart
+- Commit: (see next)
+- Notes: Added "Manage queue" TextButton to expanded sheet Section 2 (only when queue non-empty). Taps close sheet (Navigator.pop) then GoRouter.pushNamed(RalphQueueScreen.routeName, projectId=conversationId). Chose pushNamed over PRD §5's goNamed for back-stack parity with sibling RalphComposerStatusStrip (keeps chat reachable via back) — reversible default, not raising a question.
