@@ -66,3 +66,13 @@
 - Files changed: .cursor/skills/ralph/scripts/ralph_runner_openhands.sh, .cursor/skills/ralph/scripts/tests/test_oracle_prime_takeover_handback.sh
 - Commit: pending
 - Notes: §4.2-4.4 in-iter takeover/handback — oh_switch_profile (native switch_profile POST, never a terminal marker), oh_prime_takeover (switch→prime + briefing, suspend detection; switch error degrades to advisory + returns 1), oh_prime_handback (switch→worker + resume briefing + reset), oh_prime_check_handback (parse RALPH_PRIME_HANDBACK: — in-band, not terminal), oh_prime_note_rounds/should_backstop (prime_max_rounds forced handback). Wired into oh_poll_loop; oh_main captures Worker profile NAME before prof→model resolution (switch_profile needs a name) + reads oracle_prime.enabled/profile_name/prime_max_rounds. Disabled-parity gate exists but its dedicated assertions are T6. New payloads jq -nc (compact, single-line wire body). Left driver-owned .ralph state files unstashed — live driver churn.
+
+### iter-006 @ 2026-06-02 20:46
+- Task picked: T6 — Disabled / fallback parity (script test)
+- Result: success
+- Tests: pass (new scripts/tests/test_oracle_prime_disabled_parity.sh — PASS=19 FAIL=0; configured no-op test gate exit 0)
+- Lint: pass (bash -n clean on the new test + the unchanged ralph_runner_openhands.sh; configured no-op lint gate exit 0)
+- Sentinel: unreachable (infra 401 token_invalidated — reviewer cx/gpt-5.5-review auth invalidated, 9/9 modules failed; skip_if_unreachable=true → gate passed per prompt step 15)
+- Files changed: .cursor/skills/ralph/scripts/tests/test_oracle_prime_disabled_parity.sh
+- Commit: pending
+- Notes: Test-only iter — in-iter disabled-parity production code already shipped in T4/T5 (oh_prime_on_spiral routes to oh_prime_advisory when OH_PRIME_ENABLED!=true OR profile empty/'null'). New curl-double script test asserts §4.4/§4.7 parity: enabled=false / profile-empty / profile-'null' / full-event-feed → advisory only, ZERO switch_profile POSTs, OH_PRIME_ACTIVE stays 0, advisory text byte-for-byte == pre-Prime EXPECT_ADVISORY, tracker reset after advisory. Sanity-contrast (enabled+resolved DOES post switch_profile) keeps the zero-assertions non-vacuous. Forward-stable driver guard: _loop_inner.sh has zero UNGATED loop-level Prime rescue (switch_profile/PRIME_ITER_REASON) today — loop-level rescue lands enabled-gated in T6a/T6b/T6b2. Left driver-owned .ralph state files (loop.lock/queue.json/state.json) unstashed — live driver churn, not task work.
