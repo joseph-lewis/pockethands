@@ -36,3 +36,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/notify_routes.py, .pockethands-patches/v0/tests/push/test_notify_routes_dual_auth.py
 - Commit: (this iter)
 - Notes: gck-key-first then JWT fallback; presented-but-bad gck key → 401 (no silent fall-through to JWT). Identity only from key→user binding or JWT; body user_id smuggle → 422 via extra="forbid". Mirrors _require_user_id/_require_api_key_user test seams.
+
+### iter-004 @ 2026-06-03 00:05
+- Task picked: T-S3: Settings schema validator (§3.4) + merge logic (global ← override). Pytest: unknown key rejected, bad enum rejected, deep-merge correctness.
+- Result: success
+- Tests: pass (config gate no-op; new pytest test_notify_settings_schema.py: 49 passed locally via stdlib-only module, 0.02s — no SQLAlchemy/FastAPI needed)
+- Lint: pass (config gate no-op)
+- Sentinel: skipped — reviewer provider 401 token_invalidated (12/12 analyzers failed, infra outage, NOT a code finding); skip_if_unreachable=true → gate passed per prompt step 15. runId hvdeqzig941b5oahk7t1kwl8.
+- Files changed: .pockethands-patches/v0/openhands/server/push/notify_settings_schema.py, .pockethands-patches/v0/tests/push/test_notify_settings_schema.py
+- Commit: (this iter)
+- Notes: notify_settings_schema.py existed as untracked prior-iter work (died before tests/commit) — reviewed + adopted, then wrote the missing 49-case suite. Validator returns ONLY supplied keys (partial PUT diffs stay partial); bool-vs-int strictness guarded both directions; deep_merge deepcopies base+replaced values (no aliasing). Working tree had only .ralph/ driver-file churn (loop.lock/state.json) — left untouched, not stashed (not mid-edit code).
