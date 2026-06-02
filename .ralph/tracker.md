@@ -13,7 +13,7 @@
 - [x] Pill shows correct `%` and `+N queued` badge.
 - [x] Tapping pill opens expanded sheet with ETA, elapsed time, queue list.
 - [x] Sheet "Manage queue →" navigates to `RalphQueueScreen`.
-- [ ] Sheet "Stop loop" shows confirm dialog; confirming stops the loop.
+- [x] Sheet "Stop loop" shows confirm dialog; confirming stops the loop.
 - [ ] Pill is absent / shimmer when no loop / first poll in flight.
 - [ ] Pill refreshes every 2 min (testable via `TestWidgetsFlutterBinding` fake timers) and on app-resume.
 - [ ] Queue screen: pending entries are drag-reorderable.

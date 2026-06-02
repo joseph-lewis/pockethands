@@ -76,3 +76,13 @@
 - Files changed: pockethands/lib/features/conversations/chat_ralph_status_pill.dart, pockethands/test/chat_ralph_status_pill_test.dart
 - Commit: (see next)
 - Notes: Added "Manage queue" TextButton to expanded sheet Section 2 (only when queue non-empty). Taps close sheet (Navigator.pop) then GoRouter.pushNamed(RalphQueueScreen.routeName, projectId=conversationId). Chose pushNamed over PRD §5's goNamed for back-stack parity with sibling RalphComposerStatusStrip (keeps chat reachable via back) — reversible default, not raising a question.
+
+### iter-010 @ 2026-06-02 18:02
+- Task picked: Sheet "Stop loop" shows confirm dialog; confirming stops the loop.
+- Result: success
+- Tests: pass (scoped: chat_ralph_status_pill_test.dart — 34 tests, +5 new stop-loop cases; All tests passed)
+- Lint: pass (flutter analyze on both changed files: No issues found)
+- Sentinel: skipped (infra: reviewer cx/gpt-5.5-review 401 token_invalidated, 10/10 modules failed — not a code finding; skip_if_unreachable=true → gate PASSED; runId o6xj6tq3mv9uwz350mho0kcu)
+- Files changed: pockethands/lib/features/conversations/chat_ralph_status_pill.dart, pockethands/test/chat_ralph_status_pill_test.dart
+- Commit: (see next)
+- Notes: PRD §3.4 Section 3 "Stop loop". Converted _ExpandedSheet StatelessWidget→ConsumerStatefulWidget (needs WidgetRef for api.stop + a _stopping in-flight flag to block double-tap). Added a keyed "Stop loop" TextButton.icon (always present — acts on the current run, not the queue). Tap → AlertDialog mirroring RalphDashboardScreen._confirmStop verbatim ("Stop this Ralph loop?" + same body); only on confirm calls api.stop(projectId=conversationId). Success: pop sheet + confirming snackbar. Failure (RalphApiException): keep sheet open + error snackbar + re-enable button. Navigator+ScaffoldMessenger captured before any await (use_build_context_synchronously clean). Distinct keys for the sheet button (chat-ralph-sheet-stop-loop) vs the dialog confirm (chat-ralph-sheet-stop-loop-confirm) so tests disambiguate the two "Stop loop" labels. Scoped out: "Open dashboard →" button (not a tracker box).

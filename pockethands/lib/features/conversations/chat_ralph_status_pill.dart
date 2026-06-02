@@ -22,12 +22,16 @@
 // poll and does NOT fire its own request (PRD §3.4 "cached; not
 // re-fetched just to open the sheet").
 //
+// This iteration ALSO ships the expanded sheet's "Stop loop" action
+// (§3.4 Section 3): a button at the bottom of the sheet that opens the
+// SAME confirmation dialog as the dashboard's stop button and, on
+// confirm, calls `POST /ralph/stop`. On success the sheet closes with a
+// confirming snackbar; on failure it stays open with an error snackbar.
+//
 // Deliberate scope cuts (each is its own later §3 tracker box — DO NOT
 // add them here without the corresponding checkbox):
-//   - The collapsed `%` + "+N queued" badge content (§3.3).
-//   - The expanded sheet's action buttons — "Manage queue →" (§3.4
-//     Section 2 / Task D) and "Stop loop" (§3.4 Section 3) — each its
-//     own later tracker box.
+//   - The expanded sheet's "Open dashboard →" action button (§3.4
+//     Section 3) — not yet a tracker box.
 //   - The loading shimmer for the first in-flight poll (§3.1).
 //   - The 2-minute periodic refresh + app-resume re-poll (§3.6).
 //   - Wiring the pill into the ChatScreen Stack (§3.2) — done once the
@@ -407,17 +411,21 @@ Color _statusDotColor(String status) {
 /// The expanded status sheet shown when the pill is tapped (PRD §3.4).
 ///
 /// This iteration ships Section 1 (Current run — progress, % complete,
-/// ETA-to-finish, total elapsed, last commit) and Section 2 (Queue — a
+/// ETA-to-finish, total elapsed, last commit), Section 2 (Queue — a
 /// read-only list of pending entries with per-entry ETA-until-start, plus
-/// the "Manage queue →" button that opens the full [RalphQueueScreen]). It
-/// renders ONLY the data already cached by the pill's poll — opening the
-/// sheet never fires a request (PRD §3.4 "cached; not re-fetched just to
-/// open the sheet").
+/// the "Manage queue →" button that opens the full [RalphQueueScreen]),
+/// and Section 3's "Stop loop" action (a confirm dialog → `POST
+/// /ralph/stop`). It renders ONLY the data already cached by the pill's
+/// poll — opening the sheet never fires a request (PRD §3.4 "cached; not
+/// re-fetched just to open the sheet").
 ///
-/// Section 3's remaining action buttons ("Open dashboard →", "Stop loop")
-/// are deliberately NOT here — each is its own later tracker box (see this
-/// file's header).
-class _ExpandedSheet extends StatelessWidget {
+/// Section 3's remaining "Open dashboard →" action button is deliberately
+/// NOT here — it is not yet a tracker box (see this file's header).
+///
+/// A [ConsumerStatefulWidget] (not stateless) because the "Stop loop"
+/// action needs a [WidgetRef] to call [RalphApi.stop] and local state to
+/// disable the button while the request is in flight.
+class _ExpandedSheet extends ConsumerStatefulWidget {
   const _ExpandedSheet({
     required this.status,
     required this.conversationId,
@@ -430,7 +438,8 @@ class _ExpandedSheet extends StatelessWidget {
   /// The conversation whose Ralph loop this sheet describes. On the
   /// Pockethands side the conversation id IS the Ralph project id, so it
   /// is forwarded verbatim as `projectId` when navigating to the queue
-  /// screen (PRD §5 / Task D — "passing the conversation's projectId").
+  /// screen (PRD §5 / Task D — "passing the conversation's projectId") and
+  /// when calling `POST /ralph/stop` (PRD §3.4 Section 3).
   final String conversationId;
 
   /// Stable key for the rendered sheet — used by widget tests to assert
@@ -441,6 +450,25 @@ class _ExpandedSheet extends StatelessWidget {
   /// widget tests can find + tap it.
   static const Key manageQueueButtonKey =
       ValueKey('chat-ralph-sheet-manage-queue');
+
+  /// Stable key for the "Stop loop" button (PRD §3.4 Section 3) so widget
+  /// tests can find + tap it without colliding with the "Stop loop" text
+  /// on the confirmation dialog's confirm action.
+  static const Key stopLoopButtonKey = ValueKey('chat-ralph-sheet-stop-loop');
+
+  /// Stable key for the confirmation dialog's confirm ("Stop loop") action
+  /// so tests can tap *through* the confirm without ambiguity.
+  static const Key stopLoopConfirmKey =
+      ValueKey('chat-ralph-sheet-stop-loop-confirm');
+
+  @override
+  ConsumerState<_ExpandedSheet> createState() => _ExpandedSheetState();
+}
+
+class _ExpandedSheetState extends ConsumerState<_ExpandedSheet> {
+  /// True while a `POST /ralph/stop` request is in flight — disables the
+  /// "Stop loop" button so a double-tap can't fire two stop requests.
+  bool _stopping = false;
 
   /// Opens the full [RalphQueueScreen] for this conversation's project
   /// (PRD §3.4 Section 2 / Task D §5). The sheet is closed first so the
@@ -453,14 +481,68 @@ class _ExpandedSheet extends StatelessWidget {
     Navigator.of(context).pop();
     router.pushNamed(
       RalphQueueScreen.routeName,
-      pathParameters: <String, String>{'projectId': conversationId},
+      pathParameters: <String, String>{'projectId': widget.conversationId},
     );
+  }
+
+  /// "Stop loop" (PRD §3.4 Section 3). Shows the SAME confirmation dialog
+  /// as the dashboard's stop button ([RalphDashboardScreen._confirmStop]),
+  /// then — only if confirmed — calls `POST /ralph/stop`. On success the
+  /// sheet closes and a snackbar confirms; on failure the sheet stays open
+  /// with an error snackbar so the user can retry. The button is disabled
+  /// while the request is in flight.
+  Future<void> _confirmStop(BuildContext context) async {
+    // Capture the Navigator + app-level messenger up front so neither
+    // BuildContext is touched after an await (the sheet's context is torn
+    // down when we pop it on success).
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Stop this Ralph loop?'),
+        content: const Text(
+          'The loop finishes the current iteration, then exits. '
+          'Queued PRDs will not auto-advance.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: _ExpandedSheet.stopLoopConfirmKey,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Stop loop'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _stopping = true);
+    final api = ref.read(ralphApiProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    try {
+      await api.stop(baseUrl: baseUrl, projectId: widget.conversationId);
+      if (!mounted) return;
+      navigator.pop();
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Stop requested — loop will exit soon.')),
+      );
+    } on RalphApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _stopping = false);
+      messenger.showSnackBar(
+        SnackBar(content: Text('Could not stop the loop: ${e.message}')),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final s = status;
+    final s = widget.status;
+    final queue = widget.queue;
     final pending = (queue?.entries ?? const <RalphQueueEntry>[])
         .where((e) => e.status == 'pending')
         .toList(growable: false);
@@ -474,7 +556,7 @@ class _ExpandedSheet extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
           child: Column(
-            key: sheetKey,
+            key: _ExpandedSheet.sheetKey,
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
@@ -567,6 +649,28 @@ class _ExpandedSheet extends StatelessWidget {
                   ),
                 ),
               ],
+              // ── Section 3 — Actions ──────────────────────────────────
+              // "Stop loop" (PRD §3.4 Section 3): same confirm dialog as
+              // the dashboard, then POST /ralph/stop. Always present (it
+              // acts on the current run, not the queue). Disabled while a
+              // stop request is in flight.
+              const SizedBox(height: 20),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: _ExpandedSheet.stopLoopButtonKey,
+                  onPressed: _stopping ? null : () => _confirmStop(context),
+                  icon: Icon(
+                    Icons.stop_circle_outlined,
+                    size: 18,
+                    color: theme.colorScheme.error,
+                  ),
+                  label: Text(
+                    'Stop loop',
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ),
+              ),
             ],
           ),
         ),

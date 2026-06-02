@@ -385,6 +385,114 @@ void main() {
     expect(find.byKey(const Key('chat-ralph-status-sheet')), findsNothing);
   });
 
+  // ── §3.4 Section 3 — "Stop loop" confirm + POST /ralph/stop ──────────
+
+  testWidgets('sheet: "Stop loop" button is present even when the queue is '
+      'empty (it acts on the current run)', (tester) async {
+    await _pumpPill(tester, statusBody: _statusJson());
+
+    await tester.tap(find.byKey(ChatRalphStatusPill.pillKey));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('chat-ralph-sheet-stop-loop')), findsOneWidget);
+  });
+
+  testWidgets('sheet: tapping "Stop loop" shows the confirmation dialog',
+      (tester) async {
+    await _pumpPill(tester, statusBody: _statusJson());
+
+    await tester.tap(find.byKey(ChatRalphStatusPill.pillKey));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('chat-ralph-sheet-stop-loop')));
+    await tester.pumpAndSettle();
+
+    // The dashboard's confirm dialog copy — same wording (PRD §3.4 §3).
+    expect(find.text('Stop this Ralph loop?'), findsOneWidget);
+    expect(find.byKey(const Key('chat-ralph-sheet-stop-loop-confirm')),
+        findsOneWidget);
+  });
+
+  testWidgets('sheet: cancelling the confirm dialog does NOT call /ralph/stop '
+      'and leaves the sheet open', (tester) async {
+    final adapter = await _pumpPill(tester, statusBody: _statusJson());
+
+    await tester.tap(find.byKey(ChatRalphStatusPill.pillKey));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('chat-ralph-sheet-stop-loop')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(adapter.hit('/ralph/stop', 'POST'), isFalse);
+    // The sheet is still open after cancelling.
+    expect(find.byKey(const Key('chat-ralph-status-sheet')), findsOneWidget);
+  });
+
+  testWidgets('sheet: confirming "Stop loop" calls POST /ralph/stop, closes '
+      'the sheet, and shows a snackbar', (tester) async {
+    final adapter = await _pumpPill(tester, statusBody: _statusJson());
+
+    await tester.tap(find.byKey(ChatRalphStatusPill.pillKey));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('chat-ralph-sheet-stop-loop')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('chat-ralph-sheet-stop-loop-confirm')));
+    await tester.pumpAndSettle();
+
+    expect(adapter.hit('/ralph/stop', 'POST'), isTrue);
+    // The stop request carried this conversation's id as project_id.
+    final stopReq = adapter.requests.firstWhere(
+      (r) => r.uri.path.endsWith('/ralph/stop') && r.method == 'POST',
+    );
+    expect((stopReq.data as Map)['project_id'], 'openhandapp');
+    // The sheet closed on success.
+    expect(find.byKey(const Key('chat-ralph-status-sheet')), findsNothing);
+    // A confirming snackbar appeared.
+    expect(find.text('Stop requested — loop will exit soon.'), findsOneWidget);
+  });
+
+  testWidgets('sheet: a failed stop keeps the sheet open and shows an error '
+      'snackbar', (tester) async {
+    final adapter = _FakeAdapter()
+      ..on('/ralph/status', _Reply.json(200, _statusJson()))
+      ..on('/ralph/stop',
+          _Reply.json(500, const <String, dynamic>{'detail': 'boom'}));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[
+          authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+          chatRalphStatusPillPollIntervalProvider
+              .overrideWithValue(const Duration(days: 1)),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: ChatRalphStatusPill(conversationId: 'openhandapp'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(ChatRalphStatusPill.pillKey));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('chat-ralph-sheet-stop-loop')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('chat-ralph-sheet-stop-loop-confirm')));
+    await tester.pumpAndSettle();
+
+    expect(adapter.hit('/ralph/stop', 'POST'), isTrue);
+    // The sheet stays open so the user can retry.
+    expect(find.byKey(const Key('chat-ralph-status-sheet')), findsOneWidget);
+    expect(find.textContaining('Could not stop the loop'), findsOneWidget);
+  });
+
   group('chatRalphFmtDuration', () {
     test('compact h/m/s, no seconds once past an hour', () {
       expect(chatRalphFmtDuration(0), '0s');
