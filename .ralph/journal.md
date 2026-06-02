@@ -106,3 +106,13 @@
 - Files changed: pockethands/lib/features/conversations/chat_ralph_status_pill.dart, pockethands/test/chat_ralph_status_pill_test.dart
 - Commit: (see next)
 - Notes: Periodic Timer.periodic(2-min via chatRalphStatusPillPollIntervalProvider) already existed from a prior iter — only the app-resume re-poll was missing. Mixed WidgetsBindingObserver into the State (add/removeObserver in initState/dispose), re-poll only on AppLifecycleState.resumed. Fixed stale header/provider comments that listed §3.6 as an un-shipped scope cut. Fake-timer test pumps two 2-min intervals (status hits 1→2→3); app-resume test drives handleAppLifecycleStateChanged(paused→resumed), asserting paused does NOT poll (1→1) and resumed does (→2). _poll logic untouched.
+
+### iter-013 @ 2026-06-02 18:14
+- Task picked: Queue screen: pending entries are drag-reorderable.
+- Result: success
+- Tests: pass (scoped: ralph_queue_screen_test.dart — 12 tests incl. 2 new reorder tests, All tests passed)
+- Lint: pass (flutter analyze on changed screen file: No issues found)
+- Sentinel: skipped (infra: reviewer cx/gpt-5.5-review 401 token_invalidated, 10/10 modules failed — not a code finding; skip_if_unreachable=true → gate PASSED, runId w217kbu8n08puxnqv6ca1ev8)
+- Files changed: pockethands/lib/screens/ralph_queue_screen.dart, pockethands/test/ralph_queue_screen_test.dart
+- Commit: (see next)
+- Notes: PRD §4.2. Converted the pending-PRD ListView.builder to ReorderableListView.builder with buildDefaultDragHandles:false + a custom left-side ReorderableDragStartListener(Icons.drag_handle) per row so the existing Dismissible end-to-start swipe keeps working. _handleReorder reorders local _entries optimistically (standard newIndex-- adjustment); visible position avatar now follows live drag order (index+1). Scoped OUT (separate later checkboxes): pinning/excluding the active entry from reorder, and persisting via POST /ralph/queue/reorder w/ server-reject rollback. New tests assert the list is a ReorderableListView, has one drag handle per row, and onReorder(0,2) moves the row + renumbers.

@@ -160,6 +160,24 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
     unawaited(_load());
   }
 
+  // ── Reorder ─────────────────────────────────────────────────────
+
+  /// `ReorderableListView.onReorder` for the pending list. Reorders
+  /// `_entries` locally for a snappy, optimistic UX (PRD §4.2). Server
+  /// persistence (`POST /ralph/queue/reorder`) + rollback is a separate
+  /// task; this iter only makes the pending rows drag-reorderable.
+  void _handleReorder(int oldIndex, int newIndex) {
+    setState(() {
+      final reordered = List<RalphQueueEntry>.of(_entries);
+      // ReorderableListView reports `newIndex` as the slot the item is
+      // dropped *before*; account for the gap left by removing it.
+      if (newIndex > oldIndex) newIndex -= 1;
+      final moved = reordered.removeAt(oldIndex);
+      reordered.insert(newIndex, moved);
+      _entries = List<RalphQueueEntry>.unmodifiable(reordered);
+    });
+  }
+
   // ── Add ─────────────────────────────────────────────────────────
 
   Future<void> _handleAddPrd() async {
@@ -345,10 +363,17 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
   }
 
   Widget _buildList(BuildContext context) {
-    return ListView.builder(
+    // Pending entries are drag-reorderable (PRD §4.2). A custom
+    // `ReorderableDragStartListener` handle on the LEFT of each row drives
+    // the drag (the default whole-row long-press is disabled so the
+    // Dismissible swipe still works), and the visible position number
+    // follows the live drag order rather than the now-stale server value.
+    return ReorderableListView.builder(
       key: const Key('ralph-queue-list'),
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(vertical: 8),
+      buildDefaultDragHandles: false,
+      onReorder: _handleReorder,
       itemCount: _entries.length,
       itemBuilder: (context, index) {
         final entry = _entries[index];
@@ -364,7 +389,8 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
           confirmDismiss: (_) => _confirmRemove(entry),
           onDismissed: (_) => _onRemoved(entry),
           child: _QueueRow(
-            position: entry.position ?? index + 1,
+            dragIndex: index,
+            position: index + 1,
             title: _entryTitle(entry),
             trackerCount: entry.trackerCount,
             addedAt: entry.addedAt,
@@ -395,6 +421,7 @@ class _QueueRow extends StatelessWidget {
     required this.trackerCount,
     required this.addedAt,
     this.summary,
+    this.dragIndex,
   });
 
   final int position;
@@ -402,6 +429,10 @@ class _QueueRow extends StatelessWidget {
   final int? trackerCount;
   final DateTime? addedAt;
   final String? summary;
+
+  /// When non-null, the row renders a left-side drag handle bound to this
+  /// index so it can be dragged within the enclosing `ReorderableListView`.
+  final int? dragIndex;
 
   @override
   Widget build(BuildContext context) {
@@ -411,7 +442,22 @@ class _QueueRow extends StatelessWidget {
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       child: ListTile(
-        leading: CircleAvatar(child: Text('$position')),
+        leading: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (dragIndex != null) ...<Widget>[
+              ReorderableDragStartListener(
+                index: dragIndex!,
+                child: Icon(
+                  Icons.drag_handle,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            CircleAvatar(child: Text('$position')),
+          ],
+        ),
         title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

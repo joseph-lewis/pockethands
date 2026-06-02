@@ -358,4 +358,58 @@ void main() {
     expect(find.byKey(const Key('ralph-queue-error')), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
   });
+
+  testWidgets('pending list is a ReorderableListView with a drag handle '
+      'per row', (tester) async {
+    await _pumpQueue(
+      tester,
+      queueJson: _queueJson(entries: _twoEntries),
+    );
+
+    // The list is reorderable (not a plain ListView)…
+    expect(
+      find.byKey(const Key('ralph-queue-list')),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget(find.byKey(const Key('ralph-queue-list'))),
+      isA<ReorderableListView>(),
+    );
+    // …and every pending row carries a drag handle bound to a
+    // ReorderableDragStartListener.
+    expect(find.byIcon(Icons.drag_handle), findsNWidgets(2));
+    expect(find.byType(ReorderableDragStartListener), findsNWidgets(2));
+  });
+
+  testWidgets('dragging a pending row reorders the list optimistically',
+      (tester) async {
+    await _pumpQueue(
+      tester,
+      queueJson: _queueJson(entries: _twoEntries),
+    );
+
+    // Sanity: row 1 is the billing PRD, row 2 the notifs PRD.
+    expect(find.text('Stripe billing webhooks'), findsOneWidget);
+    expect(find.text('Push notifications via FCM'), findsOneWidget);
+
+    // Invoke the reorder callback directly (moving index 0 below index 1)
+    // — the gesture plumbing of ReorderableListView is exercised by the
+    // framework's own tests; here we assert our handler reorders.
+    final list = tester.widget<ReorderableListView>(
+      find.byKey(const Key('ralph-queue-list')),
+    );
+    list.onReorder(0, 2);
+    await tester.pumpAndSettle();
+
+    // The notifs PRD now precedes the billing PRD on screen.
+    final billingTop = tester
+        .getTopLeft(find.text('Stripe billing webhooks'))
+        .dy;
+    final notifsTop =
+        tester.getTopLeft(find.text('Push notifications via FCM')).dy;
+    expect(notifsTop, lessThan(billingTop));
+    // Positions renumber to follow the live drag order.
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+  });
 }
