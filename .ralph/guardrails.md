@@ -82,9 +82,3 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
   NEVER raise it for "I can't run an emulator/Marionette myself" — you CAN, so do it.
 - Skip-forward policy stands: if the first unchecked task is blocked ONLY on a real
   OAuth sign-in in an unattended run, skip past it and pick up the next runnable one.
-
-### [2026-06-02 14:06] Runaway multi-spawn — concurrent iters share one git index
-- **Trigger:** iter-001 implementing T1 (idle-sandbox reaper helper).
-- **Failure:** 3 live tmux iterations (iter-001/002/003) ran at once on the SAME branch + working tree + git index; `.ralph/loop.lock` was DELETED at session start so iterations were not serialized. Two agents built the identical T1 (`ttl_sandbox_reaper.py` vs `sandbox_reaper.py`); both co-staged in the shared index; staged files mutated under me between consecutive git commands.
-- **Root cause:** missing/stale loop.lock + watchdog respawn (see `watchdog-revive-*.log`) let the driver spawn overlapping iterations against one shared repo.
-- **Rule going forward:** At iter start, verify exactly ONE live ralph iter owns this workspace (`tmux ls`, check `.ralph/loop.lock` PID is alive and matches you). If you detect another concurrent iter on the same branch/tree, do NOT commit (shared index = corruption/race) — revert only your own files, raise a `user_blocking` question, exit RALPH_QUESTION. Never run a broad `git checkout -- .` in a shared tree.
