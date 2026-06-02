@@ -1,14 +1,14 @@
 {
   "version": 1,
-  "started_at": "2026-06-02T08:47:43Z",
+  "started_at": "2026-06-02T10:11:46Z",
   "last_iter_at": null,
   "current_iter": 0,
   "total_iters_run": 0,
   "consecutive_failures": 0,
   "completed_tasks": 0,
-  "total_tasks": 12,
+  "total_tasks": 16,
   "status": "initialized",
   "last_pid": null,
   "stop_requested": false,
-  "running_prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/GOCODE_HOME_UX_OVERHAUL_PRD_2026-06-01.md"
+  "running_prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_RALPH_ORACLE_PRIME_PRD_2026-06-02.md"
 }
