@@ -32,6 +32,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     create_engine,
 )
@@ -156,6 +157,82 @@ class AgentApiKey(Base):
         )
 
 
+class NotifySettings(Base):
+    """Per-user GLOBAL Notify settings blob (gocode-notify PRD §3.2).
+
+    One row per user — `user_id` is the PK so the global settings are a simple
+    upsert keyed by the auth-resolved user. `settings_json` is the opaque JSON
+    blob defined by the canonical schema (PRD §3.4); the model deliberately
+    does NOT decompose it into columns so the schema can evolve without a
+    migration (there is no alembic in this overlay — see module docstring).
+    Validation + merge live in the route/validator layer (T-S3), not here.
+
+    `updated_by` records the editing surface ('app' | 'cli:<label>') so the
+    app can surface "Auto-push enabled — changed from your MacBook 2m ago"
+    (PRD §3.6). Per-user isolation (PRD §0.4): every query filters by the
+    auth-resolved `user_id`; a client never supplies it.
+    """
+
+    __tablename__ = "notify_settings"
+
+    user_id = Column(String(255), primary_key=True)
+    settings_json = Column(Text, nullable=False, default="{}")
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+    updated_by = Column(String(32), nullable=False, default="")
+
+    def __repr__(self) -> str:
+        return (
+            f"<NotifySettings user_id={self.user_id!r} "
+            f"updated_by={self.updated_by!r} updated_at={self.updated_at!r}>"
+        )
+
+
+class NotifyProjectSettings(Base):
+    """Per-repo OVERRIDE blob layered over a user's global Notify settings.
+
+    PRD §3.2 / §2.5: keyed by `(user_id, repo_key)` so a user can hold one
+    override row per repo. `overrides_json` stores ONLY the keys that differ
+    from the global blob (most commonly `auto_push.enabled` + `auto_push.branch`);
+    the effective settings are a deep-merge of this over the global blob (T-S3).
+    `repo_label` is the friendly `owner/repo` (or `local:<basename>`) used by the
+    app's per-project list. Per-user isolation: the composite PK + the explicit
+    `user_id` index guarantee every lookup is scoped to the bound user.
+    """
+
+    __tablename__ = "notify_project_settings"
+
+    # Composite PK (user_id, repo_key). `user_id` is NOT declared index=True
+    # here — the explicit Index below is its sole declaration, so create_all
+    # never emits two CREATE INDEX stmts for the same name (guardrails
+    # 2026-06-01: duplicate index → "index already exists" under SQLAlchemy 2.0).
+    user_id = Column(String(255), primary_key=True)
+    repo_key = Column(String(64), primary_key=True)
+    repo_label = Column(String(255), nullable=False, default="")
+    overrides_json = Column(Text, nullable=False, default="{}")
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+    updated_by = Column(String(32), nullable=False, default="")
+
+    __table_args__ = (
+        Index("ix_notify_project_settings_user_id", "user_id"),
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<NotifyProjectSettings user_id={self.user_id!r} "
+            f"repo_key={self.repo_key!r} repo_label={self.repo_label!r}>"
+        )
+
+
 def hash_api_key(plaintext: str) -> str:
     """Return the lowercase hex SHA-256 of a plaintext `gck_…` API key.
 
@@ -189,8 +266,9 @@ def init_db(engine: Engine) -> None:
     """Create the push tables if they don't exist (idempotent).
 
     Covers `device_tokens` (FCM fan-out) plus the gocode-notify pairing tables
-    `pairing_codes` and `agent_api_keys` (PRD §3.1). Listing the tables
-    explicitly keeps `create_all` scoped to this package's `Base`.
+    `pairing_codes` and `agent_api_keys` (PRD §3.1) and the Notify settings
+    store `notify_settings` + `notify_project_settings` (PRD §3.2). Listing the
+    tables explicitly keeps `create_all` scoped to this package's `Base`.
     """
     Base.metadata.create_all(
         engine,
@@ -198,6 +276,8 @@ def init_db(engine: Engine) -> None:
             DeviceToken.__table__,
             PairingCode.__table__,
             AgentApiKey.__table__,
+            NotifySettings.__table__,
+            NotifyProjectSettings.__table__,
         ],
     )
 
@@ -211,6 +291,8 @@ __all__ = [
     "DeviceToken",
     "PairingCode",
     "AgentApiKey",
+    "NotifySettings",
+    "NotifyProjectSettings",
     "hash_api_key",
     "DEFAULT_DB_PATH",
     "make_engine",
