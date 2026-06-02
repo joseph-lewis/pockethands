@@ -36,6 +36,7 @@ import '../../screens/ralph_dashboard_screen.dart';
 import '../../widgets/ralph_status_tile.dart';
 import '../settings/linked_providers/linked_provider.dart';
 import '../settings/linked_providers/linked_providers_controller.dart';
+import 'home_recents_expanded.dart';
 
 /// How many recent chats to pull for the top pane. Plenty to fill the
 /// ~50%-height list on any phone without paging.
@@ -233,22 +234,14 @@ class _HomeContent extends StatelessWidget {
       );
     }
 
-    // Both panes: recent chats on top (~50%), projects below (~50%).
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: _RecentChatsPane(chats: chats),
-        ),
-        const Divider(height: 1),
-        Expanded(
-          child: _ProjectsPane(
-            repos: orderedRepos,
-            loading: reposLoading,
-            fillHeight: false,
-          ),
-        ),
-      ],
+    // Both panes in a SINGLE scrollable column (GOCODE_HOME_UX §2.5): the
+    // "Recent chats" section is collapsible (5 by default, expandable to
+    // all), and the projects list follows below. Replaces the old rigid
+    // 50/50 `Expanded` split so a few chats no longer waste half the screen.
+    return _RecentAndProjects(
+      chats: chats,
+      repos: orderedRepos,
+      reposLoading: reposLoading,
     );
   }
 
@@ -317,36 +310,149 @@ class _HomeContent extends StatelessWidget {
   }
 }
 
-/// Top pane — recent chats across all projects, newest first.
-class _RecentChatsPane extends StatelessWidget {
-  const _RecentChatsPane({required this.chats});
+/// The single-scroll "recent chats + projects" body (GOCODE_HOME_UX §2.5).
+///
+/// Recent chats render at the top as a COLLAPSIBLE section: the
+/// [kHomeRecentsCollapsedCount] most-recent chats by default, expandable to
+/// all of them via a header chevron or the "Show N more" button. The
+/// collapsed/expanded choice is persisted across app restarts via
+/// [homeRecentsExpandedControllerProvider] (prefs key
+/// `home.recents_expanded`). Projects follow below in the same scroll.
+class _RecentAndProjects extends ConsumerWidget {
+  const _RecentAndProjects({
+    required this.chats,
+    required this.repos,
+    required this.reposLoading,
+  });
+
+  /// Recent chats, already sorted newest-first by [_HomeContent].
   final List<AppConversation> chats;
+  final List<Repository> repos;
+  final bool reposLoading;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const _SectionHeader(
-          icon: Icons.history,
-          label: 'Recent chats',
-        ),
-        Expanded(
-          child: ListView.separated(
-            key: const ValueKey('home-recent-chats-list'),
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.only(bottom: 8),
-            itemCount: chats.length,
-            separatorBuilder: (_, _) => const Divider(height: 1),
-            itemBuilder: (context, i) {
-              final conv = chats[i];
-              return _RecentChatRow(conv: conv, now: now);
-            },
+    final expanded = ref.watch(homeRecentsExpandedControllerProvider);
+    final canToggle = chats.length > kHomeRecentsCollapsedCount;
+    final showAll = expanded || !canToggle;
+    final visibleChats =
+        showAll ? chats : chats.take(kHomeRecentsCollapsedCount).toList();
+
+    void toggle() =>
+        ref.read(homeRecentsExpandedControllerProvider.notifier).toggle();
+
+    final children = <Widget>[
+      // Recent chats header — carries the total count in parens and (when
+      // there are more than the collapsed cap) a chevron toggle.
+      _SectionHeader(
+        icon: Icons.history,
+        label: 'Recent chats (${chats.length})',
+        trailing: canToggle
+            ? IconButton(
+                key: const ValueKey('home-recents-toggle'),
+                icon: Icon(
+                  expanded ? Icons.expand_less : Icons.expand_more,
+                ),
+                tooltip: expanded ? 'Collapse' : 'Expand',
+                visualDensity: VisualDensity.compact,
+                onPressed: toggle,
+              )
+            : null,
+      ),
+    ];
+
+    for (var i = 0; i < visibleChats.length; i++) {
+      if (i > 0) children.add(const Divider(height: 1));
+      children.add(_RecentChatRow(conv: visibleChats[i], now: now));
+    }
+
+    // "Show N more" / "Show less" — the alternative affordance to the header
+    // chevron (PRD §2.5). Only present when there are more than the cap.
+    if (canToggle) {
+      final remaining = chats.length - kHomeRecentsCollapsedCount;
+      children.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const ValueKey('home-recents-show-more'),
+              onPressed: toggle,
+              icon: Icon(
+                expanded ? Icons.expand_less : Icons.expand_more,
+                size: 18,
+              ),
+              label: Text(expanded ? 'Show less' : 'Show $remaining more'),
+            ),
           ),
         ),
-      ],
+      );
+    }
+
+    children.add(const Divider(height: 1));
+
+    // Projects section (kept in the same scroll; the dedicated full-list
+    // treatment + 8-item cap is a later tracker task).
+    children.add(
+      _SectionHeader(
+        icon: Icons.folder_outlined,
+        label: 'Projects',
+        trailing: TextButton(
+          onPressed: () => context.pushNamed(ProjectListScreen.routeName),
+          child: const Text('Browse all'),
+        ),
+      ),
     );
+    children.addAll(_projectChildren(context, repos, reposLoading));
+
+    return ListView(
+      key: const ValueKey('home-scroll'),
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.only(bottom: 16),
+      children: children,
+    );
+  }
+
+  /// Project rows (or the loading / empty placeholder) rendered as inline
+  /// children of the outer scroll — never a nested scrollable.
+  List<Widget> _projectChildren(
+    BuildContext context,
+    List<Repository> repos,
+    bool loading,
+  ) {
+    if (repos.isEmpty && loading) {
+      return const [
+        SizedBox(height: 60),
+        Center(child: CircularProgressIndicator()),
+      ];
+    }
+    if (repos.isEmpty) {
+      final scheme = Theme.of(context).colorScheme;
+      return [
+        const SizedBox(height: 48),
+        Center(
+          child: Text(
+            'No projects found.',
+            style: TextStyle(color: scheme.onSurfaceVariant),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Center(
+          child: FilledButton.tonalIcon(
+            onPressed: () => context.pushNamed(ProjectListScreen.routeName),
+            icon: const Icon(Icons.search),
+            label: const Text('Browse projects'),
+          ),
+        ),
+      ];
+    }
+    final rows = <Widget>[];
+    for (var i = 0; i < repos.length; i++) {
+      if (i > 0) rows.add(const Divider(height: 1));
+      rows.add(_ProjectRow(repo: repos[i]));
+    }
+    return rows;
   }
 }
 
