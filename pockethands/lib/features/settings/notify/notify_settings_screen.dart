@@ -79,6 +79,10 @@ class _NotifySettingsScreenState extends ConsumerState<NotifySettingsScreen> {
                     ),
                   const _SectionHeader('Auto-push to git'),
                   _AutoPushGroup(state: state, controller: controller),
+                  const _SectionHeader('What gets notified'),
+                  _WhatGetsNotifiedGroup(state: state, controller: controller),
+                  const _SectionHeader('Quiet hours'),
+                  _QuietHoursGroup(state: state, controller: controller),
                   if (state.unauthorized || state.lastError != null)
                     _MessageBanner(
                       message: state.unauthorized
@@ -488,6 +492,376 @@ class _BranchSheetState extends State<_BranchSheet> {
         ],
       ),
     );
+  }
+}
+
+// --------------------------------------------------------------------------
+// 3. What gets notified (per-kind toggles + minimum duration)
+// --------------------------------------------------------------------------
+
+/// One per-notification-kind row plus its label/description. Order matches the
+/// PRD §5.2 list (Finished / Error / Needs you / Loop completed / Loop halted).
+class _KindRow {
+  const _KindRow({
+    required this.jsonKey,
+    required this.title,
+    required this.description,
+    required this.value,
+    required this.apply,
+  });
+
+  /// The snake_case key inside the `kinds` block (drives the ValueKey).
+  final String jsonKey;
+  final String title;
+  final String description;
+  final bool value;
+
+  /// Returns the toggles block with THIS kind flipped to [next].
+  final NotifyKindToggles Function(NotifyKindToggles current, bool next) apply;
+}
+
+/// "What gets notified" group (PRD §5.2 item 3): five per-kind toggles and a
+/// minimum-duration picker. Each kind toggle persists the FULL `kinds` block
+/// (self-contained group — see [NotifySettingsController.setKinds]); the diff is
+/// the whole block, not a single leaf, so the five flags stay internally
+/// consistent.
+class _WhatGetsNotifiedGroup extends StatelessWidget {
+  const _WhatGetsNotifiedGroup({required this.state, required this.controller});
+
+  final NotifySettingsState state;
+  final NotifySettingsController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final kinds = state.settings.kinds;
+    final rows = <_KindRow>[
+      _KindRow(
+        jsonKey: 'finished',
+        title: 'Finished',
+        description: 'When an agent turn completes.',
+        value: kinds.finished,
+        apply: (c, v) => c.copyWith(finished: v),
+      ),
+      _KindRow(
+        jsonKey: 'error',
+        title: 'Error',
+        description: 'When something fails (including a rejected auto-push).',
+        value: kinds.error,
+        apply: (c, v) => c.copyWith(error: v),
+      ),
+      _KindRow(
+        jsonKey: 'awaiting_input',
+        title: 'Needs you',
+        description: 'When the agent is waiting on your input.',
+        value: kinds.awaitingInput,
+        apply: (c, v) => c.copyWith(awaitingInput: v),
+      ),
+      _KindRow(
+        jsonKey: 'loop_completed',
+        title: 'Loop completed',
+        description: 'When an autonomous loop finishes all its work.',
+        value: kinds.loopCompleted,
+        apply: (c, v) => c.copyWith(loopCompleted: v),
+      ),
+      _KindRow(
+        jsonKey: 'loop_halted',
+        title: 'Loop halted',
+        description: 'When a loop stops early and needs attention.',
+        value: kinds.loopHalted,
+        apply: (c, v) => c.copyWith(loopHalted: v),
+      ),
+    ];
+
+    return Column(
+      children: [
+        for (final row in rows)
+          SwitchListTile(
+            key: ValueKey('notify-kind-${row.jsonKey}'),
+            title: Text(row.title),
+            subtitle: Text(row.description),
+            value: row.value,
+            onChanged: state.saving
+                ? null
+                : (v) => controller.setKinds(row.apply(kinds, v)),
+          ),
+        ListTile(
+          key: const ValueKey('notify-min-duration-tile'),
+          leading: const Icon(Icons.timer_outlined),
+          title: const Text('Minimum duration'),
+          subtitle: Text(_minDurationSubtitle(state.settings.minDurationSeconds)),
+          trailing: const Icon(Icons.chevron_right),
+          enabled: !state.saving,
+          onTap: () => _pickMinDuration(context),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _pickMinDuration(BuildContext context) async {
+    final selected = await showModalBottomSheet<int>(
+      context: context,
+      builder: (ctx) {
+        final current = state.settings.minDurationSeconds;
+        return SafeArea(
+          child: Column(
+            key: const ValueKey('notify-min-duration-sheet'),
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Only notify if the agent ran at least this long.',
+                  ),
+                ),
+              ),
+              for (final option in _kMinDurationPresets)
+                ListTile(
+                  key: ValueKey('notify-min-duration-${option.seconds}'),
+                  title: Text(_minDurationLabel(option.seconds)),
+                  trailing: option.seconds == current
+                      ? const Icon(Icons.check, color: Colors.green)
+                      : null,
+                  onTap: () => Navigator.of(ctx).pop(option.seconds),
+                ),
+              ListTile(
+                key: const ValueKey('notify-min-duration-custom'),
+                title: const Text('Custom…'),
+                onTap: () => Navigator.of(ctx).pop(-1),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (selected == null) return;
+    if (selected == -1) {
+      if (!context.mounted) return;
+      await _pickCustomMinDuration(context);
+      return;
+    }
+    await controller.setMinDurationSeconds(selected);
+  }
+
+  Future<void> _pickCustomMinDuration(BuildContext context) async {
+    final seconds = await showDialog<int>(
+      context: context,
+      builder: (ctx) => const _CustomDurationDialog(),
+    );
+    if (seconds == null) return;
+    await controller.setMinDurationSeconds(seconds);
+  }
+
+  /// One-line subtitle for the min-duration tile.
+  static String _minDurationSubtitle(int seconds) {
+    if (seconds <= 0) return 'Always notify';
+    return 'At least ${_minDurationLabel(seconds)}';
+  }
+
+  /// "Off" / "15s" / "1m" / "1m 30s" for a given duration in seconds.
+  static String _minDurationLabel(int seconds) {
+    if (seconds <= 0) return 'Off';
+    if (seconds < 60) return '${seconds}s';
+    final m = seconds ~/ 60;
+    final s = seconds % 60;
+    return s == 0 ? '${m}m' : '${m}m ${s}s';
+  }
+}
+
+/// A min-duration preset entry (seconds + the menu order is the list order).
+class _MinDurationPreset {
+  const _MinDurationPreset(this.seconds);
+  final int seconds;
+}
+
+const List<_MinDurationPreset> _kMinDurationPresets = <_MinDurationPreset>[
+  _MinDurationPreset(0),
+  _MinDurationPreset(15),
+  _MinDurationPreset(30),
+  _MinDurationPreset(60),
+  _MinDurationPreset(120),
+  _MinDurationPreset(300),
+];
+
+/// Custom min-duration entry dialog. A [StatefulWidget] so it owns and disposes
+/// its own [TextEditingController] (disposing inline after the dialog pops races
+/// the exit animation and corrupts the focus scope — guardrail 2026-06-03).
+class _CustomDurationDialog extends StatefulWidget {
+  const _CustomDurationDialog();
+
+  @override
+  State<_CustomDurationDialog> createState() => _CustomDurationDialogState();
+}
+
+class _CustomDurationDialogState extends State<_CustomDurationDialog> {
+  final TextEditingController _field = TextEditingController();
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      key: const ValueKey('notify-min-duration-custom-dialog'),
+      title: const Text('Custom minimum duration'),
+      content: TextField(
+        key: const ValueKey('notify-min-duration-custom-field'),
+        controller: _field,
+        keyboardType: TextInputType.number,
+        decoration: const InputDecoration(
+          labelText: 'Seconds',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('notify-min-duration-custom-cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('notify-min-duration-custom-save'),
+          onPressed: () {
+            final parsed = int.tryParse(_field.text.trim());
+            Navigator.of(context).pop(parsed == null || parsed < 0 ? 0 : parsed);
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+// --------------------------------------------------------------------------
+// 4. Quiet hours
+// --------------------------------------------------------------------------
+
+/// Quiet-hours group (PRD §5.2 item 4): a master switch and, when ON, start/end
+/// time pickers + a tz line. Pushes are silenced inside the window (still
+/// delivered to the app's history). The whole `quiet_hours` block is persisted
+/// at once via [NotifySettingsController.setQuietHours] so start/end/tz stay
+/// internally consistent.
+class _QuietHoursGroup extends StatelessWidget {
+  const _QuietHoursGroup({required this.state, required this.controller});
+
+  final NotifySettingsState state;
+  final NotifySettingsController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final quiet = state.settings.quietHours;
+
+    return Column(
+      children: [
+        SwitchListTile(
+          key: const ValueKey('notify-quiet-hours-switch'),
+          secondary: const Icon(Icons.bedtime_outlined),
+          title: const Text('Quiet hours'),
+          subtitle: const Text(
+            'Silence pushes during this window. They still appear in the app.',
+          ),
+          value: quiet.enabled,
+          onChanged: state.saving
+              ? null
+              : (v) => controller.setQuietHoursEnabled(v),
+        ),
+        if (quiet.enabled) ...[
+          ListTile(
+            key: const ValueKey('notify-quiet-start-tile'),
+            leading: const Icon(Icons.nightlight_outlined),
+            title: const Text('Start'),
+            subtitle: Text(_prettyTime(quiet.start)),
+            trailing: const Icon(Icons.chevron_right),
+            enabled: !state.saving,
+            onTap: () => _pickTime(context, isStart: true),
+          ),
+          ListTile(
+            key: const ValueKey('notify-quiet-end-tile'),
+            leading: const Icon(Icons.wb_sunny_outlined),
+            title: const Text('End'),
+            subtitle: Text(_prettyTime(quiet.end)),
+            trailing: const Icon(Icons.chevron_right),
+            enabled: !state.saving,
+            onTap: () => _pickTime(context, isStart: false),
+          ),
+          ListTile(
+            key: const ValueKey('notify-quiet-tz-tile'),
+            leading: const Icon(Icons.public),
+            title: const Text('Time zone'),
+            subtitle: Text(quiet.tz),
+            enabled: false,
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Times are in the device’s local time zone.',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _pickTime(BuildContext context, {required bool isStart}) async {
+    final quiet = state.settings.quietHours;
+    final initial = _parseTime(isStart ? quiet.start : quiet.end);
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: initial,
+    );
+    if (picked == null) return;
+    final formatted = _formatTime(picked);
+    final next = isStart
+        ? quiet.copyWith(start: formatted)
+        : quiet.copyWith(end: formatted);
+    await controller.setQuietHours(next);
+  }
+
+  /// Parse a stored "HH:mm" into a [TimeOfDay], tolerating a malformed value by
+  /// falling back to midnight (the raw string is what's persisted, untouched,
+  /// until the user actually picks a new time).
+  static TimeOfDay _parseTime(String raw) {
+    final parts = raw.split(':');
+    if (parts.length == 2) {
+      final h = int.tryParse(parts[0].trim());
+      final m = int.tryParse(parts[1].trim());
+      if (h != null && m != null && h >= 0 && h < 24 && m >= 0 && m < 60) {
+        return TimeOfDay(hour: h, minute: m);
+      }
+    }
+    return const TimeOfDay(hour: 0, minute: 0);
+  }
+
+  /// Format a [TimeOfDay] as zero-padded 24h "HH:mm" (the schema's wire form).
+  static String _formatTime(TimeOfDay t) {
+    final h = t.hour.toString().padLeft(2, '0');
+    final m = t.minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  /// A human-friendly rendering of a stored "HH:mm" for the tile subtitle. Keeps
+  /// the raw string if it can't be parsed (forgiving, mirrors the model).
+  static String _prettyTime(String raw) {
+    final parts = raw.split(':');
+    if (parts.length == 2) {
+      final h = int.tryParse(parts[0].trim());
+      final m = int.tryParse(parts[1].trim());
+      if (h != null && m != null && h >= 0 && h < 24 && m >= 0 && m < 60) {
+        final period = h < 12 ? 'AM' : 'PM';
+        final hour12 = h % 12 == 0 ? 12 : h % 12;
+        return '$hour12:${m.toString().padLeft(2, '0')} $period';
+      }
+    }
+    return raw;
   }
 }
 

@@ -71,6 +71,13 @@ NotifySettingsLoadOk _ok(
 }
 
 Future<void> _pump(WidgetTester tester, _FakeNotifyService fake) async {
+  // A tall surface so the whole single-scroll screen (now several groups deep)
+  // is laid out without any item falling outside the ListView's cache extent —
+  // otherwise off-screen tiles aren't built and `find.byKey` returns nothing.
+  tester.view.physicalSize = const Size(1400, 4000);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -264,6 +271,150 @@ void main() {
     expect(fake.sentDiffs.single, <String, dynamic>{
       'commit_message': <String, dynamic>{'mode': 'deterministic'},
     });
+  });
+
+  // ------------------------------------------------------------------------
+  // T-A4: What gets notified (per-kind + min-duration) + quiet hours.
+  // ------------------------------------------------------------------------
+
+  testWidgets('what-gets-notified renders all five kind toggles',
+      (tester) async {
+    final fake = _FakeNotifyService();
+    await _pump(tester, fake);
+
+    for (final k in <String>[
+      'finished',
+      'error',
+      'awaiting_input',
+      'loop_completed',
+      'loop_halted',
+    ]) {
+      expect(find.byKey(ValueKey('notify-kind-$k')), findsOneWidget,
+          reason: 'kind toggle $k should render');
+    }
+    // Defaults: every kind on.
+    final finished = tester.widget<SwitchListTile>(
+        find.byKey(const ValueKey('notify-kind-finished')));
+    expect(finished.value, true);
+  });
+
+  testWidgets('toggling a kind PUTs the FULL kinds block with that flag flipped',
+      (tester) async {
+    final fake = _FakeNotifyService();
+    await _pump(tester, fake);
+
+    await tester.tap(find.byKey(const ValueKey('notify-kind-finished')));
+    await tester.pumpAndSettle();
+
+    // A single self-contained kinds diff (all five flags, finished now false).
+    expect(fake.sentDiffs.single, <String, dynamic>{
+      'kinds': <String, dynamic>{
+        'finished': false,
+        'error': true,
+        'awaiting_input': true,
+        'loop_completed': true,
+        'loop_halted': true,
+      },
+    });
+  });
+
+  testWidgets('min-duration tile opens the picker and a preset sends the leaf',
+      (tester) async {
+    final fake = _FakeNotifyService();
+    await _pump(tester, fake);
+
+    await tester.tap(find.byKey(const ValueKey('notify-min-duration-tile')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('notify-min-duration-sheet')),
+        findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('notify-min-duration-30')));
+    await tester.pumpAndSettle();
+
+    expect(fake.sentDiffs.single, <String, dynamic>{
+      'min_duration_seconds': 30,
+    });
+  });
+
+  testWidgets('min-duration custom dialog parses and sends the entered seconds',
+      (tester) async {
+    final fake = _FakeNotifyService();
+    await _pump(tester, fake);
+
+    await tester.tap(find.byKey(const ValueKey('notify-min-duration-tile')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('notify-min-duration-custom')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('notify-min-duration-custom-dialog')),
+        findsOneWidget);
+    await tester.enterText(
+        find.byKey(const ValueKey('notify-min-duration-custom-field')), '45');
+    await tester.tap(find.byKey(const ValueKey('notify-min-duration-custom-save')));
+    await tester.pumpAndSettle();
+
+    expect(fake.sentDiffs.single, <String, dynamic>{
+      'min_duration_seconds': 45,
+    });
+  });
+
+  testWidgets('quiet hours: off by default, time tiles hidden', (tester) async {
+    final fake = _FakeNotifyService();
+    await _pump(tester, fake);
+
+    final sw = tester.widget<SwitchListTile>(
+        find.byKey(const ValueKey('notify-quiet-hours-switch')));
+    expect(sw.value, false);
+    expect(find.byKey(const ValueKey('notify-quiet-start-tile')), findsNothing);
+    expect(find.byKey(const ValueKey('notify-quiet-end-tile')), findsNothing);
+  });
+
+  testWidgets('enabling quiet hours PUTs the enabled leaf and reveals the tiles',
+      (tester) async {
+    final fake = _FakeNotifyService()
+      ..updateResult = _ok(
+        NotifySettings.defaults().copyWith(
+          quietHours: const QuietHours(enabled: true),
+        ),
+      );
+    await _pump(tester, fake);
+
+    await tester.tap(find.byKey(const ValueKey('notify-quiet-hours-switch')));
+    await tester.pumpAndSettle();
+
+    expect(fake.sentDiffs.single, <String, dynamic>{
+      'quiet_hours': <String, dynamic>{'enabled': true},
+    });
+    expect(
+        find.byKey(const ValueKey('notify-quiet-start-tile')), findsOneWidget);
+    expect(find.byKey(const ValueKey('notify-quiet-end-tile')), findsOneWidget);
+    expect(find.byKey(const ValueKey('notify-quiet-tz-tile')), findsOneWidget);
+  });
+
+  testWidgets('start time picker: confirming PUTs the full quiet_hours block',
+      (tester) async {
+    final fake = _FakeNotifyService()
+      ..getResult = _ok(
+        NotifySettings.defaults().copyWith(
+          quietHours: const QuietHours(enabled: true),
+        ),
+      );
+    await _pump(tester, fake);
+
+    await tester.tap(find.byKey(const ValueKey('notify-quiet-start-tile')));
+    await tester.pumpAndSettle();
+
+    // The time picker is showing; confirm at the initial time (23:00 default).
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+
+    expect(fake.sentDiffs, hasLength(1));
+    final diff = fake.sentDiffs.single;
+    expect(diff.containsKey('quiet_hours'), true);
+    final qh = diff['quiet_hours'] as Map<String, dynamic>;
+    expect(qh['start'], '23:00');
+    expect(qh['end'], '07:00');
+    expect(qh['enabled'], true);
   });
 
   testWidgets('unauthorized load shows the error banner', (tester) async {

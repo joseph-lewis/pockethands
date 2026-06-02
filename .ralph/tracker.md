@@ -22,7 +22,7 @@
 - [x] T-A1: `notify_settings.dart` model (mirror §3.4) + `notify_settings_service.dart` (GET/PUT, projects, rename key). Tests: parse forgiving JSON, partial writes.
 - [x] T-A2: `notify_settings_controller.dart` (StateNotifier, optimistic + revert).
 - [x] T-A3: `NotifySettingsScreen` — status header, auto-push group (+ first-enable confirm dialog + branch guard warning), commit-message picker. Widget tests.
-- [ ] T-A4: What-gets-notified (per-kind + min-duration) + quiet-hours group. Widget tests incl. time pickers.
+- [x] T-A4: What-gets-notified (per-kind + min-duration) + quiet-hours group. Widget tests incl. time pickers.
 - [ ] T-A5: Connected machines inline (rename + revoke) + per-project overrides screen. Widget tests.
 - [ ] T-A6: Discoverability: promote/rename hub section, home-screen card/chip, route registration. Widget tests for the hub + home affordance.
 - [ ] T-A7: Chat app-bar branch chip + branch picker bottom sheet (wire `/git/branches/search`, free-text fallback, muted-when-off state). Widget tests incl. off-state deep-link.
