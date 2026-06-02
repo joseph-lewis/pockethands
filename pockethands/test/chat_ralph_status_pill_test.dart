@@ -87,13 +87,15 @@ Dio _fakeDio(_FakeAdapter adapter) {
 Map<String, dynamic> _statusJson({
   String status = 'running',
   int queuePendingCount = 0,
+  int trackerDone = 13,
+  int trackerTotal = 20,
 }) =>
     <String, dynamic>{
       'loop_id': 'openhandapp-20260520-031234',
       'status': status,
       'iter_current': 13,
-      'tracker_done': 13,
-      'tracker_total': 20,
+      'tracker_done': trackerDone,
+      'tracker_total': trackerTotal,
       'runtime_seconds': 15780,
       'queue_pending_count': queuePendingCount,
     };
@@ -134,6 +136,35 @@ void main() {
     expect(find.byKey(ChatRalphStatusPill.pillKey), findsOneWidget);
     expect(find.byKey(const Key('chat-ralph-status-pill-label')),
         findsOneWidget);
+  });
+
+  testWidgets('label: shows "Ralph 65%" for trackerDone=13/trackerTotal=20',
+      (tester) async {
+    await _pumpPill(tester, statusBody: _statusJson());
+    expect(find.text('Ralph 65%'), findsOneWidget);
+  });
+
+  testWidgets('label: shows "Ralph —%" when trackerTotal is 0',
+      (tester) async {
+    await _pumpPill(
+      tester,
+      statusBody: _statusJson(trackerDone: 0, trackerTotal: 0),
+    );
+    expect(find.text('Ralph —%'), findsOneWidget);
+  });
+
+  testWidgets('badge: shows "+2 queued" when queuePendingCount=2',
+      (tester) async {
+    await _pumpPill(tester, statusBody: _statusJson(queuePendingCount: 2));
+    expect(find.byKey(const Key('chat-ralph-status-pill-queued-badge')),
+        findsOneWidget);
+    expect(find.text('+2 queued'), findsOneWidget);
+  });
+
+  testWidgets('badge: absent when queuePendingCount=0', (tester) async {
+    await _pumpPill(tester, statusBody: _statusJson());
+    expect(find.byKey(const Key('chat-ralph-status-pill-queued-badge')),
+        findsNothing);
   });
 
   testWidgets('paused_question: a paused loop still surfaces the pill',
@@ -189,6 +220,37 @@ void main() {
       ]) {
         expect(chatRalphPillVisibleForStatus(mk(s)), isTrue, reason: s);
       }
+    });
+  });
+
+  group('chatRalphPillLabel', () {
+    RalphStatus mk({required int done, required int total}) =>
+        RalphStatus.fromJson(<String, dynamic>{
+          'loop_id': 'loop-1',
+          'status': 'running',
+          'tracker_done': done,
+          'tracker_total': total,
+        });
+
+    test('rounds (trackerDone / trackerTotal) to a whole percent', () {
+      expect(chatRalphPillLabel(mk(done: 13, total: 20)), 'Ralph 65%');
+      expect(chatRalphPillLabel(mk(done: 1, total: 3)), 'Ralph 33%');
+      expect(chatRalphPillLabel(mk(done: 2, total: 3)), 'Ralph 67%');
+    });
+
+    test('degrades to "Ralph —%" when trackerTotal <= 0', () {
+      expect(chatRalphPillLabel(mk(done: 0, total: 0)), 'Ralph —%');
+      expect(chatRalphPillLabel(mk(done: 5, total: 0)), 'Ralph —%');
+    });
+
+    test('0% and 100% endpoints render', () {
+      expect(chatRalphPillLabel(mk(done: 0, total: 20)), 'Ralph 0%');
+      expect(chatRalphPillLabel(mk(done: 20, total: 20)), 'Ralph 100%');
+    });
+
+    test('clamps an out-of-bounds payload into [0, 100]', () {
+      expect(chatRalphPillLabel(mk(done: -3, total: 20)), 'Ralph 0%');
+      expect(chatRalphPillLabel(mk(done: 25, total: 20)), 'Ralph 100%');
     });
   });
 }

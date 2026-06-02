@@ -46,3 +46,13 @@
 - Files changed: pockethands/lib/features/conversations/chat_ralph_status_pill.dart, pockethands/test/chat_ralph_status_pill_test.dart
 - Commit: (see next)
 - Notes: New standalone ChatRalphStatusPill widget — polls /ralph/status (conversationId==projectId, same as RalphComposerStatusStrip), shows pill only for a live loop, collapses on 404/empty-loop/idle/none/no_loop (PRD §3.1). Pure fn chatRalphPillVisibleForStatus encodes the contract. Mirrors RalphStatusTile poll pattern (widget Timer+setState, pinnable interval provider, default 2min per §3.6). DELIBERATELY NOT mounted into ChatScreen this iter: B-AC5 invariant (ralph_populated_chat_invariant_test.dart) asserts only {RalphComposerStatusStrip,RalphStatusTile} Ralph-named widgets on a populated chat — mounting a new Ralph-named widget would regress it; deferred to a later increment (one box/iter). %/badge (§3.3), expanded sheet (§3.4), shimmer, 2-min refresh (§3.6) are each their own later boxes, scoped out.
+
+### iter-004 @ 2026-06-02 17:24
+- Task picked: Pill shows correct `%` and `+N queued` badge.
+- Result: success
+- Tests: pass (scoped: chat_ralph_status_pill_test.dart — 16 cases, All tests passed)
+- Lint: pass (flutter analyze on changed file + test: No issues found)
+- Sentinel: skipped (infra: reviewer cx/gpt-5.5-review 401 token_invalidated, 10/10 modules failed — not a code finding; skip_if_unreachable=true → gate PASSED; runId l85gtqhvsf9nh2sgoilwjds9)
+- Files changed: pockethands/lib/features/conversations/chat_ralph_status_pill.dart, pockethands/test/chat_ralph_status_pill_test.dart
+- Commit: (see next)
+- Notes: PRD §3.3 collapsed-pill content. Label now "Ralph NN%" via pure chatRalphPillLabel() = (trackerDone/trackerTotal*100).round(); degrades to "Ralph —%" when trackerTotal<=0; defensively clamps done into [0,100]. "+N queued" badge rendered only when queuePendingCount>0, mirroring the tile's private _QueuedBadge (secondaryContainer chip). Existing label key preserved so iter-003 visibility tests still pass. Scoped out (later boxes): expanded sheet §3.4, shimmer §3.1, 2-min refresh §3.6, ChatScreen mount §3.2 (B-AC5 invariant guard).

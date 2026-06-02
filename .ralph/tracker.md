@@ -10,7 +10,7 @@
 - [x] Cold-launch chat that was in Ralph mode → orange chrome visible on the FIRST frame, no flicker.
 - [x] Kill app while in ralph-mode chat → relaunch → same chat → still orange.
 - [x] Chat-page pill appears when `GET /ralph/status` returns a running/paused loop for this project's `projectId`.
-- [ ] Pill shows correct `%` and `+N queued` badge.
+- [x] Pill shows correct `%` and `+N queued` badge.
 - [ ] Tapping pill opens expanded sheet with ETA, elapsed time, queue list.
 - [ ] Sheet "Manage queue →" navigates to `RalphQueueScreen`.
 - [ ] Sheet "Stop loop" shows confirm dialog; confirming stops the loop.

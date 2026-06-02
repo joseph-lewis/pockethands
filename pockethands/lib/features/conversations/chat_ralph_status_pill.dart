@@ -65,6 +65,22 @@ bool chatRalphPillVisibleForStatus(RalphStatus? s) {
   return !idle.contains(s.status);
 }
 
+/// The collapsed pill's leading label (PRD §3.3): `Ralph NN%` where the
+/// percent is `(trackerDone / trackerTotal * 100).round()`. When the
+/// tracker total is not yet known (`trackerTotal <= 0`) the percent is
+/// undefined, so the label degrades to the spec's `Ralph —%` rather than
+/// dividing by zero. A negative/over-100 `trackerDone` is clamped to the
+/// `[0, 100]` range so a transient out-of-bounds server payload can never
+/// render a nonsensical percentage.
+///
+/// Pure top-level function so the label contract is unit-testable without
+/// the widget.
+String chatRalphPillLabel(RalphStatus s) {
+  if (s.trackerTotal <= 0) return 'Ralph —%';
+  final pct = (s.trackerDone / s.trackerTotal * 100).round().clamp(0, 100);
+  return 'Ralph $pct%';
+}
+
 /// Collapsible chat-page Ralph/queue status banner for one conversation.
 class ChatRalphStatusPill extends ConsumerStatefulWidget {
   const ChatRalphStatusPill({super.key, required this.conversationId});
@@ -137,9 +153,11 @@ class _ChatRalphStatusPillState extends ConsumerState<ChatRalphStatusPill> {
 }
 
 /// The unobtrusive collapsed pill anchored above the composer (PRD §3.3).
-/// This iteration renders the status dot + a "Ralph" label + a tappable
-/// chevron — enough to satisfy the "pill appears" contract. The `%`
-/// completion text and "+N queued" badge are a later §3 box.
+/// Renders the status dot + a "Ralph NN%" label + (when the queue has
+/// pending entries) a "+N queued" badge + a tappable chevron. The percent
+/// label degrades to "Ralph —%" when the tracker total is unknown
+/// (see [chatRalphPillLabel]). The expanded bottom sheet (§3.4) is a
+/// later §3 box.
 class _CollapsedPill extends StatelessWidget {
   const _CollapsedPill({required this.status});
 
@@ -148,6 +166,7 @@ class _CollapsedPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final queued = status.queuePendingCount;
     return Container(
       key: ChatRalphStatusPill.pillKey,
       height: 32,
@@ -169,11 +188,17 @@ class _CollapsedPill extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          const Text(
-            'Ralph',
-            key: Key('chat-ralph-status-pill-label'),
-            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+          Text(
+            chatRalphPillLabel(status),
+            key: const Key('chat-ralph-status-pill-label'),
+            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
           ),
+          // "+N queued" badge — only when there are pending entries
+          // (PRD §3.3: "Only shown when queuePendingCount > 0").
+          if (queued > 0) ...<Widget>[
+            const SizedBox(width: 8),
+            _QueuedBadge(count: queued),
+          ],
           const SizedBox(width: 6),
           Icon(
             Icons.chevron_right,
@@ -181,6 +206,37 @@ class _CollapsedPill extends StatelessWidget {
             color: scheme.outline,
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// A subtle "+N queued" chip. Mirrors `_QueuedBadge` in
+/// `ralph_status_tile.dart` (PRD §3.3: "Same style as `_QueuedBadge`")
+/// rather than importing it — that widget is private to the tile, and
+/// this pill stays narrowly scoped without refactoring its siblings.
+class _QueuedBadge extends StatelessWidget {
+  const _QueuedBadge({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const Key('chat-ralph-status-pill-queued-badge'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: scheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        '+$count queued',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: scheme.onSecondaryContainer,
+        ),
       ),
     );
   }
