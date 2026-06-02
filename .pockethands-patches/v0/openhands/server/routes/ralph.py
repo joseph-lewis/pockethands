@@ -21,6 +21,7 @@ microagents drive:
     POST /api/v1/ralph/queue/add    — enqueue a PRD (base64)
     POST /api/v1/ralph/queue/remove — drop one entry by position or id
     POST /api/v1/ralph/queue/clear  — empty the queue
+    POST /api/v1/ralph/queue/reorder — reorder pending entries (active pinned)
     GET  /api/v1/ralph/review       — list archives, or report on one
 
 The router is a thin adapter: `start`/`status`/`progress`/`stream`/`stop`
@@ -278,6 +279,11 @@ class QueueAddRequest(BaseModel):
 class QueueRemoveRequest(BaseModel):
     project_id: str
     target: str  # 1-based position OR full entry id
+
+
+class QueueReorderRequest(BaseModel):
+    project_id: str
+    ordered_ids: list[str]  # the new order of the PENDING entry ids
 
 
 class ProjectRequest(BaseModel):
@@ -1182,6 +1188,73 @@ async def ralph_queue_clear(
     queue['entries'] = []
     _write_queue(ralph_dir, queue)
     return {'project_id': body.project_id, 'cleared': cleared}
+
+
+@ralph_router.post('/queue/reorder')
+async def ralph_queue_reorder(
+    request: Request,
+    body: QueueReorderRequest,
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+) -> dict:
+    """Reorder the PENDING queue entries (PRD §4.3 `/queue/reorder`).
+
+    The active (currently-running) PRD is pinned first and can never be
+    reordered — a `ordered_ids` list that names an `active` entry is a 400
+    (PRD §7 constraint 4). Pending entries are rewritten to match the
+    client's order; the active entry stays first/unchanged. Any pending id
+    the client omitted keeps its relative order after the named ones, so a
+    partial list never silently drops a PRD. The full updated queue is
+    returned in the same shape as `GET /queue`.
+    """
+    await _require_permission(request, 'ralph:queue:write')
+    workspace = _require_workspace(supervisor, body.project_id)
+    ralph_dir = workspace / '.ralph'
+    queue = _read_queue(ralph_dir)
+    entries = queue['entries']
+
+    active = [e for e in entries if e.get('status') == 'active']
+    pending = [e for e in entries if e.get('status') != 'active']
+    active_ids = {e.get('id') for e in active}
+
+    # The active PRD is never reorderable (PRD §7 constraint 4).
+    if any(oid in active_ids for oid in body.ordered_ids):
+        raise HTTPException(
+            400,
+            {
+                'reason': 'cannot_reorder_active',
+                'detail': 'the active PRD cannot be reordered',
+            },
+        )
+
+    pending_by_id = {e.get('id'): e for e in pending}
+    reordered: list[dict] = []
+    seen: set = set()
+    for oid in body.ordered_ids:
+        entry = pending_by_id.get(oid)
+        if entry is not None and oid not in seen:
+            reordered.append(entry)
+            seen.add(oid)
+    # Preserve any pending entry the client omitted (defensive — never drop).
+    for entry in pending:
+        if entry.get('id') not in seen:
+            reordered.append(entry)
+
+    queue['entries'] = [*active, *reordered]
+    _write_queue(ralph_dir, queue)
+
+    state = _read_json(ralph_dir / 'state.json') or {}
+    return {
+        'project_id': body.project_id,
+        'queue_file': str(ralph_dir / 'queue.json'),
+        'version': queue['version'],
+        'entries': [
+            _enrich_entry(entry, idx + 1)
+            for idx, entry in enumerate(queue['entries'])
+        ],
+        'active_loop_id': state.get('loop_id'),
+        'active_loop_status': state.get('status'),
+        'auto_advance_enabled': True,
+    }
 
 
 @ralph_router.get('/review')

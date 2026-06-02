@@ -183,9 +183,11 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
   /// entry is rendered outside the list, so the indices here address the
   /// pending sublist only; we reorder that sublist and rebuild `_entries`
   /// keeping the active entry pinned first (PRD §4.2). Reorders locally
-  /// for a snappy, optimistic UX. Server persistence (`POST
-  /// /ralph/queue/reorder`) + rollback is a separate task.
+  /// for a snappy, optimistic UX, then persists via `POST
+  /// /ralph/queue/reorder` — a server reject rolls back to the prior order
+  /// and surfaces a snackbar (PRD §4.2).
   void _handleReorder(int oldIndex, int newIndex) {
+    final previous = _entries;
     setState(() {
       final active =
           _entries.where((e) => e.status == 'active').toList(growable: true);
@@ -200,6 +202,31 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
         <RalphQueueEntry>[...active, ...pending],
       );
     });
+    unawaited(_persistReorder(previous));
+  }
+
+  /// Persists the optimistic reorder via `POST /ralph/queue/reorder`. On
+  /// success the local optimistic order already matches what the server
+  /// stored, so we leave it untouched; on a server reject we roll the local
+  /// list back to [previous] and surface a snackbar (PRD §4.2 "server reject
+  /// rolls back with snackbar"). The active entry is never sent — only the
+  /// pending ids, in their new front-to-back order.
+  Future<void> _persistReorder(List<RalphQueueEntry> previous) async {
+    final api = ref.read(ralphApiProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final orderedIds =
+        _pendingEntries.map((e) => e.id).toList(growable: false);
+    try {
+      await api.queueReorder(
+        baseUrl: baseUrl,
+        projectId: widget.projectId,
+        orderedIds: orderedIds,
+      );
+    } on RalphApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _entries = previous);
+      _snack('Could not save the new order: ${e.message}');
+    }
   }
 
   // ── Add ─────────────────────────────────────────────────────────

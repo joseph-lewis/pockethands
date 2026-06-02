@@ -2035,6 +2035,24 @@ class RalphApi {
     return _intOr(_map(data)?['cleared'], 0);
   }
 
+  /// `POST /ralph/queue/reorder` — persist a new order for the PENDING
+  /// queue entries (PRD §4.3). [orderedIds] is the new front-to-back order
+  /// of the pending entry ids; the active PRD is pinned server-side and
+  /// must NOT appear in the list (the server 400s if it does). Returns the
+  /// full updated queue, same shape as [queueList].
+  Future<RalphQueue> queueReorder({
+    required String baseUrl,
+    required String projectId,
+    required List<String> orderedIds,
+  }) async {
+    final data = await _post('$_prefix/queue/reorder', baseUrl,
+        <String, dynamic>{
+          'project_id': projectId,
+          'ordered_ids': orderedIds,
+        });
+    return RalphQueue.fromJson(data);
+  }
+
   /// `GET /ralph/review` — with [archive] omitted, returns the archive
   /// list; with [archive] set, returns that archive's progress report.
   Future<RalphReviewResult> review({

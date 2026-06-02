@@ -126,3 +126,13 @@
 - Files changed: pockethands/lib/screens/ralph_queue_screen.dart, pockethands/test/ralph_queue_screen_test.dart
 - Commit: (see next)
 - Notes: Split _entries into active (status=='active') vs pending. Active PRD now renders as a pinned, non-draggable, non-Dismissible Card (_ActiveQueueRow, lock icon + "Running" chip) ABOVE the ReorderableListView; only pending entries are inside the list. _handleReorder rebuilt to address the pending sublist and keep active pinned first. "Next up" strip now references pending.first not _entries.first. Added _buildPendingEmptyState for active-present-but-no-pending edge case.
+
+### iter-015 @ 2026-06-02 18:30
+- Task picked: Queue screen: dragging calls `POST /ralph/queue/reorder`; server reject rolls back with snackbar.
+- Result: success
+- Tests: pass (scoped: ralph_queue_screen_test.dart — 16 tests, +2 new reorder-network tests, All tests passed; server pytest module skips on Mac — no fastapi — runs in deployed image; py_compile OK)
+- Lint: pass (flutter analyze on changed Dart files: No issues found)
+- Sentinel: unreachable (infra: reviewer cx/gpt-5.5-review 401 token_invalidated, 8/8 modules failed — not a code finding; skip_if_unreachable=true → gate PASSED) runId qq0d7tyxfvkpu4chirwnflcx
+- Files changed: .pockethands-patches/v0/openhands/server/routes/ralph.py, .pockethands-patches/v0/tests/ralph/test_ralph_routes.py, pockethands/lib/services/ralph_api.dart, pockethands/lib/screens/ralph_queue_screen.dart, pockethands/test/ralph_queue_screen_test.dart
+- Commit: (see next)
+- Notes: PRD §4.2/§4.3. Wired the existing optimistic _handleReorder to persist: captures previous _entries, then unawaited _persistReorder sends pending ids in new order via new RalphApi.queueReorder → POST /ralph/queue/reorder; on RalphApiException rolls _entries back to previous + snackbar ("Could not save the new order"). On success keeps optimistic order (no server-response adopt → avoids dropping the pinned active row). New server overlay route ralph_queue_reorder: JWT-auth (ralph:queue:write), 400 reason=cannot_reorder_active if ordered_ids names the active entry (§7 constraint 4), preserves omitted pending ids defensively, returns GET /queue shape. 3 server pytests + 2 widget tests added.

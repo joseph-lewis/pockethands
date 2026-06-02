@@ -553,6 +553,97 @@ def test_queue_add_writes_prd_inside_queue_dir(tmp_path, monkeypatch):
     assert prd_path.resolve().is_relative_to(prds_dir.resolve())
 
 
+def test_queue_reorder_rewrites_pending_order(tmp_path, monkeypatch):
+    """`/queue/reorder` rewrites the pending order to match `ordered_ids`."""
+    sup = _make_supervisor(tmp_path)
+    _make_project(sup.projects_root, 'p')
+    client = _make_client(monkeypatch, sup)
+
+    ids = []
+    for name in ('billing', 'notifications', 'analytics'):
+        resp = client.post(
+            '/api/v1/ralph/queue/add',
+            json={
+                'project_id': 'p',
+                'prd_markdown': _b64(f'# {name.title()}\n\n- [ ] T1 — {name}\n'),
+                'prd_filename': f'{name}-prd.md',
+            },
+        )
+        assert resp.status_code == 200
+        ids.append(resp.json()['id'])
+
+    # Reverse the order: analytics, notifications, billing.
+    new_order = [ids[2], ids[1], ids[0]]
+    resp = client.post(
+        '/api/v1/ralph/queue/reorder',
+        json={'project_id': 'p', 'ordered_ids': new_order},
+    )
+    assert resp.status_code == 200
+    entries = resp.json()['entries']
+    assert [e['id'] for e in entries] == new_order
+    assert [e['position'] for e in entries] == [1, 2, 3]
+
+    # The new order is persisted — a fresh list reflects it.
+    resp = client.get('/api/v1/ralph/queue', params={'project_id': 'p'})
+    assert [e['id'] for e in resp.json()['entries']] == new_order
+
+
+def test_queue_reorder_omitted_ids_keep_trailing_order(tmp_path, monkeypatch):
+    """A partial `ordered_ids` never drops a PRD — omitted ids stay last."""
+    sup = _make_supervisor(tmp_path)
+    _make_project(sup.projects_root, 'p')
+    client = _make_client(monkeypatch, sup)
+
+    ids = []
+    for name in ('a', 'b', 'c'):
+        resp = client.post(
+            '/api/v1/ralph/queue/add',
+            json={
+                'project_id': 'p',
+                'prd_markdown': _b64(f'# {name}\n\n- [ ] T1\n'),
+                'prd_filename': f'{name}.md',
+            },
+        )
+        ids.append(resp.json()['id'])
+
+    # Only name the last entry first; the rest keep their relative order.
+    resp = client.post(
+        '/api/v1/ralph/queue/reorder',
+        json={'project_id': 'p', 'ordered_ids': [ids[2]]},
+    )
+    assert resp.status_code == 200
+    assert [e['id'] for e in resp.json()['entries']] == [ids[2], ids[0], ids[1]]
+
+
+def test_queue_reorder_rejects_active_entry(tmp_path, monkeypatch):
+    """Naming the active PRD in `ordered_ids` is a 400 (PRD §7 constraint 4)."""
+    sup = _make_supervisor(tmp_path)
+    workspace = _make_project(sup.projects_root, 'p')
+    client = _make_client(monkeypatch, sup)
+
+    # Seed a queue with one active + one pending entry directly.
+    queue_file = workspace / '.ralph' / 'queue.json'
+    queue_file.write_text(
+        json.dumps(
+            {
+                'version': 1,
+                'entries': [
+                    {'id': 'q-active', 'prd_path': '', 'status': 'active'},
+                    {'id': 'q-pending', 'prd_path': '', 'status': 'pending'},
+                ],
+            }
+        ),
+        encoding='utf-8',
+    )
+
+    resp = client.post(
+        '/api/v1/ralph/queue/reorder',
+        json={'project_id': 'p', 'ordered_ids': ['q-active', 'q-pending']},
+    )
+    assert resp.status_code == 400
+    assert resp.json()['detail']['reason'] == 'cannot_reorder_active'
+
+
 # --------------------------------------------------------------------------
 # /review
 # --------------------------------------------------------------------------

@@ -165,6 +165,7 @@ Future<_FakeAdapter> _pumpQueue(
   WidgetTester tester, {
   required Map<String, dynamic> queueJson,
   int queueStatusCode = 200,
+  int reorderStatusCode = 200,
   Map<String, dynamic>? statusJson,
   FileAttachmentService? picker,
 }) async {
@@ -179,6 +180,17 @@ Future<_FakeAdapter> _pumpQueue(
         }))
     ..on('/ralph/queue/clear',
         _Reply.json(200, const <String, Object>{'cleared': 2}))
+    ..on(
+        '/ralph/queue/reorder',
+        _Reply.json(
+          reorderStatusCode,
+          reorderStatusCode == 200
+              ? queueJson
+              : const <String, dynamic>{
+                  'reason': 'cannot_reorder_active',
+                  'detail': 'the active PRD cannot be reordered',
+                },
+        ))
     ..on('/ralph/queue', _Reply.json(queueStatusCode, queueJson))
     ..on('/ralph/status',
         _Reply.json(200, statusJson ?? _statusJson()));
@@ -495,5 +507,61 @@ void main() {
     // Positions renumber to follow the live drag order.
     expect(find.text('1'), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
+  });
+
+  testWidgets('dragging POSTs /ralph/queue/reorder with the new pending order',
+      (tester) async {
+    final adapter = await _pumpQueue(
+      tester,
+      queueJson: _queueJson(entries: _twoEntries),
+    );
+
+    final list = tester.widget<ReorderableListView>(
+      find.byKey(const Key('ralph-queue-list')),
+    );
+    // Move billing (index 0) below notifs (index 1).
+    list.onReorder(0, 2);
+    await tester.pumpAndSettle();
+
+    expect(adapter.hit('/ralph/queue/reorder', 'POST'), isTrue);
+    // The body carries the pending ids in their NEW front-to-back order.
+    final req = adapter.requests.lastWhere(
+      (r) => r.uri.path.endsWith('/ralph/queue/reorder'),
+    );
+    final body = req.data as Map<String, dynamic>;
+    expect(body['project_id'], 'openhandapp');
+    expect(body['ordered_ids'], <String>['q-2-notifs', 'q-1-billing']);
+  });
+
+  testWidgets('a server reorder reject rolls the list back and snackbars',
+      (tester) async {
+    await _pumpQueue(
+      tester,
+      queueJson: _queueJson(entries: _twoEntries),
+      reorderStatusCode: 400,
+    );
+
+    final list = tester.widget<ReorderableListView>(
+      find.byKey(const Key('ralph-queue-list')),
+    );
+    // Optimistically move billing below notifs…
+    list.onReorder(0, 2);
+    await tester.pump(); // apply the optimistic setState
+    final notifsTopOptimistic =
+        tester.getTopLeft(find.text('Push notifications via FCM')).dy;
+    final billingTopOptimistic =
+        tester.getTopLeft(find.text('Stripe billing webhooks')).dy;
+    expect(notifsTopOptimistic, lessThan(billingTopOptimistic));
+
+    // …the server rejects, so the screen rolls back to the original order
+    // (billing first) and shows a snackbar.
+    await tester.pumpAndSettle();
+    final billingTop =
+        tester.getTopLeft(find.text('Stripe billing webhooks')).dy;
+    final notifsTop =
+        tester.getTopLeft(find.text('Push notifications via FCM')).dy;
+    expect(billingTop, lessThan(notifsTop));
+    expect(find.byType(SnackBar), findsOneWidget);
+    expect(find.textContaining('Could not save the new order'), findsOneWidget);
   });
 }
