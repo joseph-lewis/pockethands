@@ -21,7 +21,7 @@
 - [x] Queue screen: dragging calls `POST /ralph/queue/reorder`; server reject rolls back with snackbar.
 - [x] Queue screen: swipe OR ✕ icon both show confirm dialog before delete.
 - [x] Queue screen: each row shows ETA-until-start when status data available.
-- [ ] `flutter analyze` clean; `flutter test` green.
+- [x] `flutter analyze` clean; `flutter test` green.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
