@@ -57,6 +57,64 @@ const String kComposerModeKeyPrefix = 'composer_mode.';
 String composerModeKeyForConversation(String conversationId) =>
     'mode:${conversationId.trim()}';
 
+// ---------------------------------------------------------------------------
+// Frame-0 pre-warm (PRD §2.1, F-A1)
+// ---------------------------------------------------------------------------
+//
+// `ComposerModeController._bootstrap()` is async fire-and-forget: the widget
+// tree first renders with the `agent` default, then the persisted `ralph` flips
+// in once the prefs read resolves — a one-frame agent→orange flicker on a
+// cold-launched Ralph chat. The store API is async (prefs are), so we cannot
+// read the persisted value synchronously during the controller's construction.
+//
+// The fix: a tiny process-wide cache the app warms BEFORE the chat route
+// builds (from prefs, at startup — see [prewarmAllComposerModes]). The
+// controller consumes its entry synchronously in its constructor, so its very
+// first state is already the persisted mode and frame 0 is correct with no
+// flip. The cache is read-AND-cleared on consumption so a value can never leak
+// into a later, unrelated controller for the same conversation; `setMode` does
+// NOT write here (only the explicit warm does), so unit tests that never warm
+// see an empty cache and keep defaulting to `agent`.
+final Map<String, ComposerMode> _prewarmedModes = <String, ComposerMode>{};
+
+/// Pre-warm the frame-0 initial mode for [conversationId]. Storing
+/// [ComposerMode.agent] is a no-op (agent is already the default initial
+/// state). Intended for the navigation/startup layer; consumed once by the
+/// next [ComposerModeController] built for this conversation.
+void prewarmComposerMode(String conversationId, ComposerMode mode) {
+  final key = composerModeKeyForConversation(conversationId);
+  if (mode == ComposerMode.agent) {
+    _prewarmedModes.remove(key);
+    return;
+  }
+  _prewarmedModes[key] = mode;
+}
+
+/// Read-and-clear the pre-warmed mode for [key] (the logical
+/// `mode:<id>` key). Returns null when nothing was warmed.
+ComposerMode? _consumePrewarmedMode(String key) => _prewarmedModes.remove(key);
+
+/// Warm the frame-0 cache from every persisted non-agent mode in [store].
+/// Call once at app startup, before the first chat route can build, so a
+/// cold-launched Ralph chat renders orange on frame 0 (F-A1). Best-effort: a
+/// store read failure leaves the cache untouched and the chat falls back to the
+/// (flicker-prone but correct) async [ComposerModeController._bootstrap].
+Future<void> prewarmAllComposerModes(ComposerModeStore store) async {
+  Map<String, ComposerMode> all;
+  try {
+    all = await store.loadAll();
+  } catch (_) {
+    return;
+  }
+  all.forEach((logicalKey, mode) {
+    if (mode != ComposerMode.agent) _prewarmedModes[logicalKey] = mode;
+  });
+}
+
+/// Test hook: clear the frame-0 pre-warm cache between tests.
+@visibleForTesting
+void resetPrewarmedComposerModesForTest() => _prewarmedModes.clear();
+
 /// Minimal persistence surface. Tests swap the `shared_preferences`-backed
 /// implementation for [InMemoryComposerModeStore]. Mirrors
 /// `ComposerDraftStore`.
@@ -69,6 +127,16 @@ abstract class ComposerModeStore {
   /// DELETES the key instead of writing the default, so we never accumulate
   /// redundant entries — an absent key already reads back as `agent`.
   Future<void> save(String key, ComposerMode mode);
+
+  /// Bulk-read every persisted mode, keyed by the same logical key
+  /// [composerModeKeyForConversation] produces (`mode:<id>`). Powers the
+  /// startup pre-warm ([prewarmAllComposerModes]) so a cold-launched chat that
+  /// was in Ralph mode renders the orange chrome on its FIRST frame instead of
+  /// flickering agent→ralph once the async [load] resolves (PRD §2.1, F-A1).
+  /// Entries that read back as [ComposerMode.agent] MAY be omitted — agent is
+  /// already the controller's default initial state, so there is nothing to
+  /// pre-warm.
+  Future<Map<String, ComposerMode>> loadAll();
 }
 
 /// Production store backed by `shared_preferences`.
@@ -91,6 +159,21 @@ class PrefsComposerModeStore implements ComposerModeStore {
       return;
     }
     await prefs.setString(_full(key), mode.storageValue);
+  }
+
+  @override
+  Future<Map<String, ComposerMode>> loadAll() async {
+    final prefs = await SharedPreferences.getInstance();
+    final out = <String, ComposerMode>{};
+    for (final fullKey in prefs.getKeys()) {
+      if (!fullKey.startsWith(kComposerModeKeyPrefix)) continue;
+      final logicalKey = fullKey.substring(kComposerModeKeyPrefix.length);
+      final mode = ComposerMode.fromStorageValue(prefs.getString(fullKey));
+      // Skip the default — agent is already the seeded initial state.
+      if (mode == ComposerMode.agent) continue;
+      out[logicalKey] = mode;
+    }
+    return out;
   }
 }
 
@@ -117,6 +200,13 @@ class InMemoryComposerModeStore implements ComposerModeStore {
     }
     _data[key] = mode;
   }
+
+  @override
+  Future<Map<String, ComposerMode>> loadAll() async {
+    // `_data` is already keyed by the logical key and only holds non-agent
+    // entries (save() deletes on agent), so a copy is the bulk view.
+    return Map<String, ComposerMode>.from(_data);
+  }
 }
 
 /// Injectable store provider. Tests override with an
@@ -126,10 +216,12 @@ final composerModeStoreProvider = Provider<ComposerModeStore>(
 );
 
 /// Controller owning one conversation's composer mode. The in-memory state
-/// starts at [ComposerMode.agent] (the safe default that renders on the first
-/// frame) and is reconciled with the persisted value on the next tick via
-/// [_bootstrap]. [setMode] flips the in-memory state immediately (so the UI is
-/// responsive) and persists transactionally.
+/// starts at the frame-0 pre-warmed value if one was warmed for this
+/// conversation ([prewarmComposerMode] / [prewarmAllComposerModes]), else at
+/// [ComposerMode.agent] (the safe default). Either way it is then reconciled
+/// with the persisted value on the next tick via [_bootstrap]. [setMode] flips
+/// the in-memory state immediately (so the UI is responsive) and persists
+/// transactionally.
 ///
 /// Why StateNotifier + family (not a plain StateProvider): mode is
 /// per-conversation, persisted, and has a side-effecting setter — the same
@@ -140,7 +232,13 @@ class ComposerModeController extends StateNotifier<ComposerMode> {
     required String conversationId,
   })  : _store = store,
         _key = composerModeKeyForConversation(conversationId),
-        super(ComposerMode.agent) {
+        // Seed frame 0 from the pre-warmed value (read-and-clear) so a
+        // cold-launched Ralph chat is orange on its first build, not after the
+        // async _bootstrap flips it (F-A1). Falls back to the agent default.
+        super(_consumePrewarmedMode(
+              composerModeKeyForConversation(conversationId),
+            ) ??
+            ComposerMode.agent) {
     _bootstrap();
   }
 

@@ -35,6 +35,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:marionette_flutter/marionette_flutter.dart';
 
 import 'app.dart';
+import 'features/conversations/composer_mode.dart';
 import 'firebase_options.dart';
 import 'services/firebase_push_notification_service.dart';
 import 'services/push_notification_service.dart';
@@ -62,6 +63,14 @@ Future<void> main() async {
   // OpenHands server overlay shipped under .pockethands-patches/v0/.
   // See docs/THIRD_PARTY_LICENSES.md for the master attribution file.
   _registerThirdPartyLicenses();
+
+  // Frame-0 pre-warm (PRD §2.1, F-A1): load every persisted composer mode into
+  // the in-memory cache BEFORE the first chat route can build, so a
+  // cold-launched conversation that was in Ralph mode renders the orange chrome
+  // on its first frame with no agent→orange flicker. Best-effort — the helper
+  // swallows any prefs read failure and the chat falls back to the async
+  // bootstrap.
+  await prewarmAllComposerModes(const PrefsComposerModeStore());
 
   final List<Override> firebaseOverrides = await _initializeFirebase();
 

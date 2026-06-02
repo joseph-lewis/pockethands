@@ -170,6 +170,79 @@ void main() {
       expect(store.peek('mode:conv-9'), isNull);
     });
 
+    test('a pre-warmed ralph seeds the controller on its FIRST sync read '
+        '(frame 0, no bootstrap tick needed)', () {
+      // F-A1: the navigation/startup layer pre-warmed this conversation's
+      // persisted mode. The controller must seed frame-0 state from it — the
+      // very first synchronous read (no awaits, no timers) is already ralph,
+      // unlike the bootstrap path above where the first read is the agent
+      // default. This is the no-flicker guarantee.
+      addTearDown(resetPrewarmedComposerModesForTest);
+      prewarmComposerMode('conv-pw', ComposerMode.ralph);
+      final container = makeContainer(InMemoryComposerModeStore());
+      addTearDown(container.dispose);
+      expect(
+        container.read(composerModeControllerProvider('conv-pw')),
+        ComposerMode.ralph,
+      );
+    });
+
+    test('the pre-warm cache is consumed once — a second controller for the '
+        'same conversation falls back to the default', () {
+      addTearDown(resetPrewarmedComposerModesForTest);
+      prewarmComposerMode('conv-pw', ComposerMode.ralph);
+
+      final c1 = makeContainer(InMemoryComposerModeStore());
+      addTearDown(c1.dispose);
+      expect(
+        c1.read(composerModeControllerProvider('conv-pw')),
+        ComposerMode.ralph,
+      );
+
+      // Fresh container = fresh controller; the cache entry was cleared on
+      // first consumption, so it can't leak into an unrelated controller.
+      final c2 = makeContainer(InMemoryComposerModeStore());
+      addTearDown(c2.dispose);
+      expect(
+        c2.read(composerModeControllerProvider('conv-pw')),
+        ComposerMode.agent,
+      );
+    });
+
+    test('prewarmAllComposerModes warms ralph entries (and skips agent) so '
+        'frame-0 reads match the persisted store', () async {
+      addTearDown(resetPrewarmedComposerModesForTest);
+      final store = InMemoryComposerModeStore({
+        composerModeKeyForConversation('ralphy'): ComposerMode.ralph,
+      });
+      await prewarmAllComposerModes(store);
+
+      final container = makeContainer(store);
+      addTearDown(container.dispose);
+      // Pre-warmed → frame-0 ralph.
+      expect(
+        container.read(composerModeControllerProvider('ralphy')),
+        ComposerMode.ralph,
+      );
+      // Never persisted / never warmed → frame-0 agent default.
+      expect(
+        container.read(composerModeControllerProvider('agenty')),
+        ComposerMode.agent,
+      );
+    });
+
+    test('prewarmAllComposerModes swallows a store failure and leaves the '
+        'cache empty', () async {
+      addTearDown(resetPrewarmedComposerModesForTest);
+      await prewarmAllComposerModes(_ThrowingComposerModeStore());
+      final container = makeContainer(InMemoryComposerModeStore());
+      addTearDown(container.dispose);
+      expect(
+        container.read(composerModeControllerProvider('conv-1')),
+        ComposerMode.agent,
+      );
+    });
+
     test('bootstrap swallows a store load failure and keeps the default',
         () async {
       final container = ProviderContainer(
@@ -200,4 +273,8 @@ class _ThrowingComposerModeStore implements ComposerModeStore {
 
   @override
   Future<void> save(String key, ComposerMode mode) async {}
+
+  @override
+  Future<Map<String, ComposerMode>> loadAll() async =>
+      throw StateError('prefs unavailable');
 }
