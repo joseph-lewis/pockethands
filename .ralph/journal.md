@@ -86,3 +86,13 @@
 - Files changed: pockethands/lib/features/conversations/chat_ralph_status_pill.dart, pockethands/test/chat_ralph_status_pill_test.dart
 - Commit: (see next)
 - Notes: PRD §3.4 Section 3 "Stop loop". Converted _ExpandedSheet StatelessWidget→ConsumerStatefulWidget (needs WidgetRef for api.stop + a _stopping in-flight flag to block double-tap). Added a keyed "Stop loop" TextButton.icon (always present — acts on the current run, not the queue). Tap → AlertDialog mirroring RalphDashboardScreen._confirmStop verbatim ("Stop this Ralph loop?" + same body); only on confirm calls api.stop(projectId=conversationId). Success: pop sheet + confirming snackbar. Failure (RalphApiException): keep sheet open + error snackbar + re-enable button. Navigator+ScaffoldMessenger captured before any await (use_build_context_synchronously clean). Distinct keys for the sheet button (chat-ralph-sheet-stop-loop) vs the dialog confirm (chat-ralph-sheet-stop-loop-confirm) so tests disambiguate the two "Stop loop" labels. Scoped out: "Open dashboard →" button (not a tracker box).
+
+### iter-011 @ 2026-06-02 18:10
+- Task picked: Pill is absent / shimmer when no loop / first poll in flight.
+- Result: success
+- Tests: pass (scoped: chat_ralph_status_pill_test.dart — 37 tests, +3 new shimmer cases; All tests passed)
+- Lint: pass (flutter analyze on both changed files: No issues found)
+- Sentinel: skipped (infra: reviewer cx/gpt-5.5-review 401 token_invalidated, 10/10 modules failed — not a code finding; skip_if_unreachable=true → gate PASSED; runId slkoxwit88btizav7ajmyw9c)
+- Files changed: pockethands/lib/features/conversations/chat_ralph_status_pill.dart, pockethands/test/chat_ralph_status_pill_test.dart
+- Commit: (see next)
+- Notes: PRD §3.1 loading state. Before this iter the pill rendered SizedBox.shrink() BOTH while the first /ralph/status poll was in flight AND when there was no loop — so the in-flight case showed a blank gap (PRD §3.1 "NEVER shows a blank gap"). Added a _firstPollComplete flag set true once the first poll RESOLVES (success/404/transient error). build(): live loop → pill; first poll still in flight (_firstPollComplete==false) → new _ShimmerPill skeleton keyed chat-ralph-status-pill-skeleton; first poll resolved w/ no live loop → SizedBox.shrink(). Skeleton is DELIBERATELY STATIC (no infinitely-repeating animation) to avoid pumpAndSettle hangs — presence asserted via a deferred-Completer adapter + bare pump() while the future is pending. Transient (non-404) first-poll error also marks complete so a persistently-failing endpoint can't shimmer forever. Scoped out (later boxes): 2-min refresh §3.6, ChatScreen Stack mount §3.2.

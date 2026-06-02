@@ -15,6 +15,7 @@
 // `_FakeAdapter`, a day-long poll interval so `pumpAndSettle` only fires
 // the initial poll).
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -79,6 +80,45 @@ class _FakeAdapter implements HttpClientAdapter {
 }
 
 Dio _fakeDio(_FakeAdapter adapter) {
+  final dio = Dio();
+  dio.httpClientAdapter = adapter;
+  return dio;
+}
+
+/// An adapter whose `/ralph/status` reply is gated on a [Completer] so a
+/// test can observe the pill's loading skeleton WHILE the first poll is in
+/// flight (PRD §3.1), then resolve the poll and assert the resolved state.
+/// Any other endpoint (e.g. `/ralph/queue`) resolves immediately empty.
+class _DeferredStatusAdapter implements HttpClientAdapter {
+  _DeferredStatusAdapter(this._statusReply);
+
+  final Future<_Reply> _statusReply;
+  final List<RequestOptions> requests = <RequestOptions>[];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    final reply = options.uri.path.endsWith('/ralph/status')
+        ? await _statusReply
+        : _Reply.json(200, const <String, Object>{});
+    return ResponseBody.fromBytes(
+      reply.bytes,
+      reply.statusCode,
+      headers: <String, List<String>>{
+        Headers.contentTypeHeader: <String>['application/json'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+Dio _fakeDioFrom(HttpClientAdapter adapter) {
   final dio = Dio();
   dio.httpClientAdapter = adapter;
   return dio;
@@ -271,6 +311,61 @@ void main() {
       (tester) async {
     await _pumpPill(tester, statusBody: _statusJson(status: 'idle'));
     expect(find.byKey(ChatRalphStatusPill.pillKey), findsNothing);
+  });
+
+  // ── §3.1 loading state — "Pill is absent / shimmer when no loop / first
+  //    poll in flight" ─────────────────────────────────────────────────
+
+  testWidgets('shimmer: shows the loading skeleton (not a blank gap, not the '
+      'pill) while the first /status poll is in flight', (tester) async {
+    final completer = Completer<_Reply>();
+    final adapter = _DeferredStatusAdapter(completer.future);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[
+          authenticatedDioProvider.overrideWithValue(_fakeDioFrom(adapter)),
+          chatRalphStatusPillPollIntervalProvider
+              .overrideWithValue(const Duration(days: 1)),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: ChatRalphStatusPill(conversationId: 'openhandapp'),
+          ),
+        ),
+      ),
+    );
+    // One frame: the poll fired in initState but its future is still
+    // pending — so we should see the skeleton, NOT the pill.
+    await tester.pump();
+    expect(find.byKey(ChatRalphStatusPill.skeletonKey), findsOneWidget);
+    expect(find.byKey(ChatRalphStatusPill.pillKey), findsNothing);
+
+    // Resolve the in-flight poll → the skeleton is replaced by the pill.
+    completer.complete(_Reply.json(200, _statusJson()));
+    await tester.pumpAndSettle();
+    expect(find.byKey(ChatRalphStatusPill.skeletonKey), findsNothing);
+    expect(find.byKey(ChatRalphStatusPill.pillKey), findsOneWidget);
+  });
+
+  testWidgets('shimmer: a first poll that resolves to no loop (404) leaves '
+      'neither skeleton nor pill — fully absent', (tester) async {
+    await _pumpPill(
+      tester,
+      statusBody: const <String, dynamic>{'detail': 'no active loop'},
+      statusCode: 404,
+    );
+    // The first poll has resolved with no live loop: the skeleton is gone
+    // and the pill is absent (PRD §3.1 "auto-hidden … when there is no
+    // active Ralph loop").
+    expect(find.byKey(ChatRalphStatusPill.skeletonKey), findsNothing);
+    expect(find.byKey(ChatRalphStatusPill.pillKey), findsNothing);
+  });
+
+  testWidgets('shimmer: a resolved running loop shows no leftover skeleton',
+      (tester) async {
+    await _pumpPill(tester, statusBody: _statusJson());
+    expect(find.byKey(ChatRalphStatusPill.skeletonKey), findsNothing);
+    expect(find.byKey(ChatRalphStatusPill.pillKey), findsOneWidget);
   });
 
   // ── §3.4 expanded sheet — "Tapping pill opens expanded sheet with

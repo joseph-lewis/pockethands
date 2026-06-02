@@ -28,11 +28,15 @@
 // confirm, calls `POST /ralph/stop`. On success the sheet closes with a
 // confirming snackbar; on failure it stays open with an error snackbar.
 //
+// This iteration ALSO ships the loading skeleton (§3.1): while the FIRST
+// `/ralph/status` poll is in flight the pill renders a subtle, non-animated
+// skeleton in its place rather than a blank gap, then resolves to either
+// the live pill or nothing once that first poll lands.
+//
 // Deliberate scope cuts (each is its own later §3 tracker box — DO NOT
 // add them here without the corresponding checkbox):
 //   - The expanded sheet's "Open dashboard →" action button (§3.4
 //     Section 3) — not yet a tracker box.
-//   - The loading shimmer for the first in-flight poll (§3.1).
 //   - The 2-minute periodic refresh + app-resume re-poll (§3.6).
 //   - Wiring the pill into the ChatScreen Stack (§3.2) — done once the
 //     banner's behaviour is fully built, to keep each increment small
@@ -172,6 +176,12 @@ class ChatRalphStatusPill extends ConsumerStatefulWidget {
   /// and widget tests to assert presence / absence.
   static const Key pillKey = ValueKey('chat-ralph-status-pill');
 
+  /// Stable key for the loading skeleton shown while the first
+  /// `GET /ralph/status` poll is in flight (PRD §3.1). Lets host layouts
+  /// and widget tests assert the "subtle skeleton, never a blank gap"
+  /// loading state distinctly from the live pill.
+  static const Key skeletonKey = ValueKey('chat-ralph-status-pill-skeleton');
+
   /// The conversation whose Ralph loop this pill tracks. On the
   /// Pockethands side the conversation id IS the Ralph project id, so it
   /// is forwarded verbatim as `projectId` to every Ralph API call.
@@ -185,6 +195,13 @@ class ChatRalphStatusPill extends ConsumerStatefulWidget {
 class _ChatRalphStatusPillState extends ConsumerState<ChatRalphStatusPill> {
   Timer? _timer;
   RalphStatus? _status;
+
+  /// False until the FIRST `/ralph/status` poll resolves (success, 404, or
+  /// transient error). While false the pill renders a loading skeleton; once
+  /// true a `null`/idle `_status` collapses the pill entirely. This is what
+  /// distinguishes "first poll in flight → show skeleton" from "no loop →
+  /// absent" (PRD §3.1) — both otherwise have a `null` `_status`.
+  bool _firstPollComplete = false;
 
   /// Most recent `GET /ralph/queue` result, cached so the expanded sheet
   /// (§3.4 Section 2) can render the queue list WITHOUT firing its own
@@ -217,7 +234,10 @@ class _ChatRalphStatusPillState extends ConsumerState<ChatRalphStatusPill> {
         projectId: widget.conversationId,
       );
       if (!mounted) return;
-      setState(() => _status = s);
+      setState(() {
+        _status = s;
+        _firstPollComplete = true;
+      });
     } on RalphApiException catch (e) {
       if (!mounted) return;
       // A 404 is authoritative: the server has no loop for this
@@ -227,11 +247,20 @@ class _ChatRalphStatusPillState extends ConsumerState<ChatRalphStatusPill> {
       // keep the last known status so the pill doesn't flicker away
       // mid-poll. If we never saw a loop, `_status` is already null →
       // the pill stays collapsed.
+      //
+      // Either way the first poll has now RESOLVED, so we stop showing the
+      // loading skeleton (PRD §3.1: the skeleton is shown only "while the
+      // first poll is in flight"). A persistently failing endpoint must not
+      // shimmer forever — it collapses to nothing once the first attempt
+      // returns.
       if (e.statusCode == 404) {
         setState(() {
           _status = null;
           _queue = null;
+          _firstPollComplete = true;
         });
+      } else {
+        setState(() => _firstPollComplete = true);
       }
     }
     // Best-effort queue fetch so the expanded sheet (§3.4 Section 2) has a
@@ -270,10 +299,70 @@ class _ChatRalphStatusPillState extends ConsumerState<ChatRalphStatusPill> {
   @override
   Widget build(BuildContext context) {
     final s = _status;
-    if (!chatRalphPillVisibleForStatus(s)) return const SizedBox.shrink();
-    return _CollapsedPill(
-      status: s!,
-      onTap: () => _openExpandedSheet(context, s),
+    if (chatRalphPillVisibleForStatus(s)) {
+      return _CollapsedPill(
+        status: s!,
+        onTap: () => _openExpandedSheet(context, s),
+      );
+    }
+    // First poll still in flight → a subtle skeleton in place of the pill
+    // so the section is visible but clearly loading (PRD §3.1: "NEVER shows
+    // a blank gap").
+    if (!_firstPollComplete) return const _ShimmerPill();
+    // First poll resolved with no live loop → collapse entirely.
+    return const SizedBox.shrink();
+  }
+}
+
+/// A non-animated loading skeleton rendered in place of the collapsed pill
+/// while the FIRST `GET /ralph/status` poll is still in flight (PRD §3.1
+/// "while the first poll is in flight, shows a subtle shimmer/skeleton
+/// version of the pill … NEVER shows a blank gap"). It mirrors the
+/// collapsed pill's shape (32dp tall, radius-16, same surface tint) with
+/// muted placeholder bars where the status dot and label go.
+///
+/// Deliberately STATIC — no infinitely-repeating animation — so widget
+/// tests that `pumpAndSettle` after a poll resolves never hang waiting for
+/// an animation that never settles (a documented Ralph hang hazard). The
+/// skeleton's presence is asserted via [ChatRalphStatusPill.skeletonKey]
+/// while the poll future is still pending.
+class _ShimmerPill extends StatelessWidget {
+  const _ShimmerPill();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final placeholder = scheme.onSurfaceVariant.withValues(alpha: 0.18);
+    return Container(
+      key: ChatRalphStatusPill.skeletonKey,
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.95),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: placeholder,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            width: 56,
+            height: 10,
+            decoration: BoxDecoration(
+              color: placeholder,
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
