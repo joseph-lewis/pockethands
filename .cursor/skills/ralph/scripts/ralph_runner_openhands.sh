@@ -60,6 +60,19 @@ OH_SPIRAL_SEEN_IDS=""        # processed event ids (poll-overlap dedup guard)
 OH_PRIME_ACTIVE=0            # 1 while Prime drives (detection suspended — T5)
 OH_SOH=$'\001'               # field delimiter between event id and signature
 
+# -------- Oracle Prime takeover/handback state (PRD §4.2/§4.3, T5) --------
+# On a declared spiral, the runner switches the SAME conversation's profile to
+# the resolved Prime profile (switch_profile), injects a takeover briefing, and
+# suspends detection while Prime drives. Prime returns control by emitting the
+# RALPH_PRIME_HANDBACK: sentinel OR by hitting the prime_max_rounds backstop —
+# either way the runner switches back to the Worker profile + injects a resume
+# briefing. A failed switch_profile degrades to the pre-Prime advisory (§4.4).
+OH_PRIME_ENABLED="${OH_PRIME_ENABLED:-false}"     # oracle_prime.enabled (gate)
+OH_PRIME_PROFILE="${OH_PRIME_PROFILE:-}"          # resolved Prime profile NAME (§4.5)
+OH_WORKER_PROFILE="${OH_WORKER_PROFILE:-}"        # Worker profile NAME (for handback)
+OH_PRIME_MAX_ROUNDS="${OH_PRIME_MAX_ROUNDS:-12}"  # hard rounds cap per takeover (§4.3)
+OH_PRIME_ROUNDS=0                                  # action rounds counted while Prime drives
+
 # jq projection: for each agent ActionEvent emit "<id>\001<tool>|<key>" in
 # arrival order. Signature per §4.1: file tools → (tool, path); shell → (tool,
 # first 80 chars of command); other tools → (tool, stable arg) if one exists,
@@ -369,6 +382,128 @@ oh_spiral_feed() {
   return 1
 }
 
+# -------- Oracle Prime takeover / handback (PRD §4.2/§4.3, T5) --------
+# Markers parsed in-band (NOT terminal markers — they must not end the iter).
+OH_HANDBACK_RE='RALPH_PRIME_HANDBACK:'
+
+# oh_switch_profile <base> <conv_id> <profile>: POST the native switch_profile
+# endpoint to repoint the RUNNING conversation's LLM at a saved profile (same
+# conversation/sandbox/files/shell/MCP — only the model changes, PRD §3.2/§4.2).
+# Returns 0 on 2xx, non-zero otherwise. NEVER emits a terminal marker — a failed
+# switch must degrade to the advisory, never abort the iter (§4.4/§7.6).
+oh_switch_profile() {
+  local base="$1" conv_id="$2" profile="$3" payload
+  payload="$(jq -nc --arg p "$profile" '{profile_name:$p}')"
+  if ! oh_curl POST "$base/api/v1/app-conversations/$conv_id/switch_profile" "$payload"; then
+    log "switch_profile curl error (profile=$profile)"; return 1
+  fi
+  if [[ "$OH_HTTP_STATUS" =~ ^2 ]]; then
+    log "switch_profile -> $profile OK"; return 0
+  fi
+  log "switch_profile -> $profile HTTP $OH_HTTP_STATUS"; return 1
+}
+
+# oh_post_turn <base> <conv_id> <text>: send a plain user-turn (briefing /
+# advisory) into the conversation with run:true. Soft — logs + returns non-zero
+# on failure, never emits a terminal marker.
+oh_post_turn() {
+  local base="$1" conv_id="$2" text="$3" payload
+  payload="$(jq -nc --arg t "$text" '{role:"user", content:[{type:"text",text:$t}], run:true}')"
+  if ! oh_curl POST "$base/api/v1/app-conversations/$conv_id/send-message" "$payload"; then
+    log "post-turn curl error"; return 1
+  fi
+  [[ "$OH_HTTP_STATUS" =~ ^2 ]] && return 0
+  log "post-turn HTTP $OH_HTTP_STATUS"; return 1
+}
+
+# oh_prime_advisory <base> <conv_id> <signature>: the pre-Prime lightweight
+# advisory (§4.4) — inject a "you're spiralling, reconsider" user-turn, then
+# reset the tracker so we advise once per spiral, not every poll.
+oh_prime_advisory() {
+  local base="$1" conv_id="$2" sig="$3" msg
+  msg="You appear to be repeating the same action ($sig) without making progress. Stop and reconsider your whole approach: the real fix is most likely a DIFFERENT command, flag, or environment change — not another identical attempt."
+  oh_post_turn "$base" "$conv_id" "$msg" || true
+  oh_spiral_reset
+}
+
+# oh_prime_takeover <base> <conv_id> <prime_profile> <signature>: switch the
+# conversation to the Prime profile, inject the takeover briefing, suspend
+# detection. On a switch_profile error, degrade to the advisory (§4.4) and
+# return 1. On success return 0 with OH_PRIME_ACTIVE=1.
+oh_prime_takeover() {
+  local base="$1" conv_id="$2" prime="$3" sig="$4" briefing
+  if ! oh_switch_profile "$base" "$conv_id" "$prime"; then
+    log "takeover switch_profile failed — degrading to advisory"
+    oh_prime_advisory "$base" "$conv_id" "$sig"
+    return 1
+  fi
+  briefing="You are now in control of this conversation. The previous (cheaper) worker model spiralled — it repeated the same action ($sig) ${OH_SPIRAL_THRESHOLD}+ times with no progress. Find the REAL root cause: it is almost certainly a different command/flag/env or a wholly different approach, NOT another identical edit. Make the fix, verify it, and only then output the sentinel on its own line: RALPH_PRIME_HANDBACK: <one-line summary of what you fixed>."
+  oh_post_turn "$base" "$conv_id" "$briefing" || true
+  OH_PRIME_ACTIVE=1
+  OH_PRIME_ROUNDS=0
+  OH_SPIRAL_DECLARED=0
+  log "Oracle Prime takeover: switched to '$prime'; in-iter detection suspended"
+  return 0
+}
+
+# oh_prime_handback <base> <conv_id> <worker_profile> <reason>: switch back to
+# the Worker profile, inject the resume briefing, reset the spiral tracker, and
+# re-enable detection. A failed switch is logged but does NOT abort (§4.4).
+oh_prime_handback() {
+  local base="$1" conv_id="$2" worker="$3" reason="$4" briefing
+  oh_switch_profile "$base" "$conv_id" "$worker" \
+    || log "handback switch_profile failed (continuing; next turn still under prime)"
+  briefing="Oracle Prime has handed control back to you. What changed: ${reason}. You are the worker again — continue this iteration from here with the next concrete step toward finishing the task."
+  oh_post_turn "$base" "$conv_id" "$briefing" || true
+  OH_PRIME_ACTIVE=0
+  OH_PRIME_ROUNDS=0
+  oh_spiral_reset
+  log "Oracle Prime handback: switched back to '$worker'; in-iter detection re-enabled"
+  return 0
+}
+
+# oh_prime_on_spiral <base> <conv_id> <signature>: decide what to do when a
+# spiral is declared. Takeover when Prime is enabled AND a Prime profile
+# resolves; otherwise the pre-Prime advisory. (Disabled-parity is covered by T6.)
+oh_prime_on_spiral() {
+  local base="$1" conv_id="$2" sig="$3"
+  if [[ "$OH_PRIME_ENABLED" == "true" && -n "$OH_PRIME_PROFILE" && "$OH_PRIME_PROFILE" != "null" ]]; then
+    oh_prime_takeover "$base" "$conv_id" "$OH_PRIME_PROFILE" "$sig" || true
+  else
+    log "spiral declared but Prime disabled/unresolved — advisory fallback"
+    oh_prime_advisory "$base" "$conv_id" "$sig"
+  fi
+}
+
+# oh_prime_check_handback <assistant_text>: echo the handback summary + return 0
+# iff the text contains the RALPH_PRIME_HANDBACK: sentinel; else return 1. Unlike
+# the terminal markers, this may appear mid-message and does NOT end the iter.
+oh_prime_check_handback() {
+  local text="$1" line
+  line="$(printf '%s' "$text" | grep -E "$OH_HANDBACK_RE" | tail -n1)"
+  [[ -z "$line" ]] && return 1
+  printf '%s\n' "$(printf '%s' "$line" | sed -E 's/.*RALPH_PRIME_HANDBACK:[[:space:]]*//')"
+  return 0
+}
+
+# oh_prime_note_rounds <events_json>: add the count of countable agent action
+# events in a fetched blob to OH_PRIME_ROUNDS (backstop accounting, §4.3). Reuses
+# OH_SPIRAL_JQ so "rounds" means the same agent-action events the detector sees.
+oh_prime_note_rounds() {
+  local events="$1" n
+  n="$(printf '%s' "$events" | jq -r "$OH_SPIRAL_JQ" 2>/dev/null | grep -c .)"
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  OH_PRIME_ROUNDS=$(( OH_PRIME_ROUNDS + n ))
+}
+
+# oh_prime_should_backstop: return 0 iff Prime is driving AND has run its hard
+# rounds cap without emitting the handback sentinel → force a handback (§4.3).
+oh_prime_should_backstop() {
+  [[ "${OH_PRIME_ACTIVE:-0}" == "1" ]] || return 1
+  (( OH_PRIME_ROUNDS >= OH_PRIME_MAX_ROUNDS )) && return 0
+  return 1
+}
+
 # -------- Poll the event stream until a marker / error / timeout --------
 oh_poll_loop() {
   local base="$1" conv_id="$2" poll="$3" idle_timeout="$4" total_timeout="$5"
@@ -415,12 +550,25 @@ oh_poll_loop() {
       maxts="$(printf '%s' "$events" | jq -r '[(.items // .events // [])[].timestamp // empty] | max // empty' 2>/dev/null)"
       [[ -n "$maxts" && "$maxts" != "null" ]] && last_iso="$maxts"
 
-      # Oracle Prime in-iter spiral detection (§4.1). T4 detects + raises the
-      # internal signal only; the switch_profile takeover/handback is wired in
-      # T5. Detection is suspended while Prime itself drives (OH_PRIME_ACTIVE),
-      # since Prime may legitimately repeat a diagnostic command.
-      if [[ "${OH_PRIME_ACTIVE:-0}" != "1" && "$OH_SPIRAL_DECLARED" != "1" ]]; then
-        oh_spiral_feed "$events" || true
+      # Oracle Prime in-iter spiral handling (§4.1–4.3). T4 detects the spiral;
+      # T5 acts on it: takeover via switch_profile, then handback on the
+      # RALPH_PRIME_HANDBACK: sentinel or the prime_max_rounds backstop.
+      if [[ "${OH_PRIME_ACTIVE:-0}" == "1" ]]; then
+        # Prime is driving: detection is suspended (Prime may legitimately repeat
+        # a diagnostic command). Account rounds, then watch for an explicit
+        # handback or the max-rounds backstop.
+        oh_prime_note_rounds "$events"
+        local hb=""
+        if [[ -n "$new_text" ]] && hb="$(oh_prime_check_handback "$new_text")"; then
+          oh_prime_handback "$base" "$conv_id" "$OH_WORKER_PROFILE" "$hb"
+        elif oh_prime_should_backstop; then
+          oh_prime_handback "$base" "$conv_id" "$OH_WORKER_PROFILE" \
+            "max-rounds backstop (${OH_PRIME_MAX_ROUNDS} rounds) — Prime did not emit a handback sentinel"
+        fi
+      elif [[ "$OH_SPIRAL_DECLARED" != "1" ]]; then
+        if oh_spiral_feed "$events"; then
+          oh_prime_on_spiral "$base" "$conv_id" "$OH_SPIRAL_LAST_SIG"
+        fi
       fi
 
       if marker="$(oh_detect_marker "$assistant_buf")"; then
@@ -474,6 +622,19 @@ oh_main() {
   [[ "$OH_SPIRAL_THRESHOLD" =~ ^[0-9]+$ ]] || OH_SPIRAL_THRESHOLD=3
   (( OH_SPIRAL_THRESHOLD < 2 )) && OH_SPIRAL_THRESHOLD=2
   oh_spiral_reset
+
+  # Oracle Prime takeover/handback config (§4.2/§4.3/§6, T5). Capture the Worker
+  # profile NAME NOW — `prof` is resolved to a full model string below, but
+  # switch_profile takes a saved profile NAME, not a model id. The Prime profile
+  # is resolved per §4.5 by the supervisor/init and persisted as profile_name.
+  OH_WORKER_PROFILE="$prof"
+  OH_PRIME_ENABLED="$(jq -r '.oracle_prime.enabled // false' "$CONFIG" 2>/dev/null)"
+  [[ "$OH_PRIME_ENABLED" == "true" ]] || OH_PRIME_ENABLED="false"
+  OH_PRIME_PROFILE="$(jq -r '.oracle_prime.profile_name // empty' "$CONFIG" 2>/dev/null)"
+  OH_PRIME_MAX_ROUNDS="$(jq -r '.oracle_prime.prime_max_rounds // 12' "$CONFIG" 2>/dev/null)"
+  [[ "$OH_PRIME_MAX_ROUNDS" =~ ^[0-9]+$ ]] || OH_PRIME_MAX_ROUNDS=12
+  OH_PRIME_ACTIVE=0
+  OH_PRIME_ROUNDS=0
 
   # Resolve the JWT via the configured env var name (bash-3.2-safe indirection).
   if [[ ! "$jwt_env" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then

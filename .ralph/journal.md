@@ -56,3 +56,13 @@
 - Files changed: .cursor/skills/ralph/scripts/ralph_runner_openhands.sh, .cursor/skills/ralph/scripts/tests/test_oracle_prime_spiral_detection.sh
 - Commit: pending
 - Notes: §4.1 in-iter detector — OH_SPIRAL_JQ projects agent ActionEvents to "<id>\001<tool>|<key>" (file→path, shell→cmd[:80], other→stable arg else dropped); oh_spiral_feed folds a fetched events blob into a rolling consecutive-same-sig counter, declares at threshold (default 3, clamped min 2 from oracle_prime.spiral_threshold), resets on a distinct sig, idempotent per event id (poll-overlap guard). Detect+signal only — wired into oh_poll_loop suspended while OH_PRIME_ACTIVE; takeover/handback deferred to T5, so marker/exit behaviour unchanged. Left driver-owned .ralph state files (loop.lock/queue.json/state.json) unstashed — live driver churn.
+
+### iter-005 @ 2026-06-02 20:40
+- Task picked: T5 — Takeover + handback via switch_profile (bash + script test)
+- Result: success
+- Tests: pass (new scripts/tests/test_oracle_prime_takeover_handback.sh — PASS=22 FAIL=0; T4 spiral test still PASS=14 FAIL=0; configured no-op test gate exit 0)
+- Lint: pass (bash -n clean on ralph_runner_openhands.sh + the new test; configured no-op lint gate exit 0)
+- Sentinel: unreachable (infra 401 token_invalidated — reviewer cx/gpt-5.5-review auth invalidated, 8/8 modules failed; skip_if_unreachable=true → gate passed per prompt step 15)
+- Files changed: .cursor/skills/ralph/scripts/ralph_runner_openhands.sh, .cursor/skills/ralph/scripts/tests/test_oracle_prime_takeover_handback.sh
+- Commit: pending
+- Notes: §4.2-4.4 in-iter takeover/handback — oh_switch_profile (native switch_profile POST, never a terminal marker), oh_prime_takeover (switch→prime + briefing, suspend detection; switch error degrades to advisory + returns 1), oh_prime_handback (switch→worker + resume briefing + reset), oh_prime_check_handback (parse RALPH_PRIME_HANDBACK: — in-band, not terminal), oh_prime_note_rounds/should_backstop (prime_max_rounds forced handback). Wired into oh_poll_loop; oh_main captures Worker profile NAME before prof→model resolution (switch_profile needs a name) + reads oracle_prime.enabled/profile_name/prime_max_rounds. Disabled-parity gate exists but its dedicated assertions are T6. New payloads jq -nc (compact, single-line wire body). Left driver-owned .ralph state files unstashed — live driver churn.
