@@ -14,7 +14,7 @@
 - [x] Projects section is a full scrollable list (not height-constrained to 50%); shows 8 items with a "Browse all" button if more exist.
 - [x] Typing in the search bar filters chats AND projects locally (fuzzy). - "busminder driver" returns a project named "driver-busminder-flutter". - "bug" returns chats with "bug" in the title.
 - [x] AI search triggers after 600ms debounce when local results are 0.
-- [ ] On confident AI match: auto-navigates after 1.2s with a cancel toast.
+- [x] On confident AI match: auto-navigates after 1.2s with a cancel toast.
 - [ ] On no match (local + AI both fail): red snackbar with the query text.
 - [ ] Filter chips allow narrowing search to chats-only or projects-only.
 - [ ] `flutter analyze` clean; `flutter test` green.

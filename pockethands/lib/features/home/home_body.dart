@@ -63,6 +63,16 @@ const int kHomeAiSearchMinChars = 3;
 /// only goes out once the user pauses typing.
 const Duration kHomeAiSearchDebounce = Duration(milliseconds: 600);
 
+/// GOCODE_HOME_UX §3.3: an AI match at or above this confidence is treated
+/// as "confident" — the matched chat/project auto-navigates after
+/// [kHomeAiAutoNavigateDelay]. A match below it (down to 0.3) is still shown
+/// in the "AI suggested" section but requires a manual tap (no auto-nav).
+const double kHomeAiConfidentThreshold = 0.5;
+
+/// GOCODE_HOME_UX §3.3: how long the cancel toast stays up before a confident
+/// AI match auto-navigates. Tapping "Cancel" on the toast aborts the jump.
+const Duration kHomeAiAutoNavigateDelay = Duration(milliseconds: 1200);
+
 /// The "resume your work" home body. Lives below the [FirstSignInBanner]
 /// in [HomeScreen].
 class HomeBody extends ConsumerWidget {
@@ -142,10 +152,12 @@ class HomeBody extends ConsumerWidget {
 /// *trigger* (§3.3): when local search returns zero matches and the query is
 /// at least [kHomeAiSearchMinChars] long, a [kHomeAiSearchDebounce] timer
 /// fires the AI fallback (`HomeSearchService.aiSearch*`) and the result is
-/// rendered in an "AI suggested" section. The auto-navigate-on-confident-
-/// match behaviour (§3.3) and the no-results red snackbar (§3.5) are
-/// separate later tracker tasks — for now a confident AI match is shown as a
-/// tappable row and a no-match still renders the quiet inline placeholder.
+/// rendered in an "AI suggested" section. On a **confident** match
+/// (`confidence >= kHomeAiConfidentThreshold`) the row is shown AND a cancel
+/// toast appears that auto-navigates to it after [kHomeAiAutoNavigateDelay]
+/// (§3.3) — tapping "Cancel" aborts the jump. A lower-confidence match
+/// (0.3–0.5) is shown as a tappable row only. The no-results red snackbar
+/// (§3.5) is a separate later tracker task.
 class _SearchResults extends ConsumerStatefulWidget {
   const _SearchResults({
     required this.chatsAsync,
@@ -166,6 +178,11 @@ enum _AiPhase { idle, debouncing, loading, done }
 
 class _SearchResultsState extends ConsumerState<_SearchResults> {
   Timer? _debounce;
+
+  /// Pending auto-navigate to a confident AI match (§3.3). Non-null only
+  /// while the cancel toast is up; cancelled when the query changes, when
+  /// the user taps "Cancel", or on dispose.
+  Timer? _autoNav;
 
   /// The query the AI fallback is currently handling (debouncing / loading /
   /// done). Null when no AI search is in flight for the visible query — e.g.
@@ -190,6 +207,7 @@ class _SearchResultsState extends ConsumerState<_SearchResults> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _autoNav?.cancel();
     super.dispose();
   }
 
@@ -214,6 +232,7 @@ class _SearchResultsState extends ConsumerState<_SearchResults> {
       // Local matches appeared (or the query got too short) → stand down.
       _debounce?.cancel();
       _debounce = null;
+      _cancelAutoNav();
       _aiTarget = null;
       _phase = _AiPhase.idle;
       _aiChat = HomeAiSearchResult.none;
@@ -224,8 +243,10 @@ class _SearchResultsState extends ConsumerState<_SearchResults> {
     // Already debouncing / loading / done for exactly this query → leave it.
     if (_aiTarget == widget.query) return;
 
-    // New qualifying query → restart the debounce window.
+    // New qualifying query → restart the debounce window (and drop any cancel
+    // toast / pending auto-nav left over from the previous query).
     _debounce?.cancel();
+    _cancelAutoNav();
     _aiTarget = widget.query;
     _phase = _AiPhase.debouncing;
     _aiChat = HomeAiSearchResult.none;
@@ -252,6 +273,87 @@ class _SearchResultsState extends ConsumerState<_SearchResults> {
       _aiChat = results[0];
       _aiRepo = results[1];
       _phase = _AiPhase.done;
+    });
+    // GOCODE_HOME_UX §3.3: a confident match auto-navigates after a short,
+    // cancellable delay. Scheduled here (the one-shot moment the result
+    // lands) rather than in build so a rebuild never re-arms it.
+    _maybeScheduleAutoNav();
+  }
+
+  /// Cancel any pending auto-navigate and dismiss its cancel toast.
+  void _cancelAutoNav() {
+    if (_autoNav == null) return;
+    _autoNav!.cancel();
+    _autoNav = null;
+    if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
+  }
+
+  /// The confident AI match to auto-navigate to (GOCODE_HOME_UX §3.3), or
+  /// null when neither the chat nor the repo result clears
+  /// [kHomeAiConfidentThreshold]. Chat wins a tie; a strictly more confident
+  /// repo wins outright.
+  ({String label, void Function(BuildContext) go})? _confidentTarget() {
+    final chatOk =
+        _aiChat.hasMatch && _aiChat.confidence >= kHomeAiConfidentThreshold;
+    final repoOk =
+        _aiRepo.hasMatch && _aiRepo.confidence >= kHomeAiConfidentThreshold;
+    if (!chatOk && !repoOk) return null;
+
+    final preferRepo =
+        repoOk && (!chatOk || _aiRepo.confidence > _aiChat.confidence);
+    if (preferRepo) {
+      final repo = _resolveAiRepo(_aiRepo.id!);
+      return (
+        label: repo.fullName,
+        go: (ctx) => ctx.pushNamed(
+          ProjectDetailScreen.routeName,
+          queryParameters: {
+            'repo': repo.fullName,
+            'gitProvider': repo.gitProvider,
+          },
+        ),
+      );
+    }
+    final chat = _resolveAiChat(_aiChat.id!);
+    return (
+      label: chat.title,
+      go: (ctx) => ctx.pushNamed(
+        ChatScreen.routeName,
+        pathParameters: {'id': chat.id},
+      ),
+    );
+  }
+
+  /// Show the "Opening … — Cancel" toast and arm the auto-navigate timer
+  /// for a confident AI match. No-op when there is no confident match.
+  void _maybeScheduleAutoNav() {
+    final target = _confidentTarget();
+    if (target == null) return;
+
+    _autoNav?.cancel();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          key: const ValueKey('home-search-autonav-toast'),
+          behavior: SnackBarBehavior.floating,
+          duration: kHomeAiAutoNavigateDelay,
+          content: Text('Opening "${target.label}"…'),
+          action: SnackBarAction(
+            label: 'Cancel',
+            onPressed: _cancelAutoNav,
+          ),
+        ),
+      );
+
+    _autoNav = Timer(kHomeAiAutoNavigateDelay, () {
+      if (!mounted) return;
+      _autoNav = null;
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      target.go(context);
+      // Clearing the query restores the normal home content behind the
+      // pushed screen, so the device back button lands on a clean home.
+      ref.read(homeSearchQueryProvider.notifier).state = '';
     });
   }
 
