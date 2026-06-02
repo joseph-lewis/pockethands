@@ -1,0 +1,22 @@
+# v42 — Idle Sandbox Reaper PRD (POCKETHANDS_IDLE_SANDBOX_REAPER_PRD_2026-06-02).
+# Deploys T1-T8: sandbox_reaper.py (TTL/idle/history-preserving service-based
+# reaper), app.py lifespan wiring (reaper_lifespan unconditionally mounted,
+# self-gated on OPENHANDS_SANDBOX_REAPER_ENABLED default "true" + positive TTL),
+# and the full test suite (unit + history-preservation + per-user-isolation).
+# FROM :patches-v41. Each COPY doubled: runtime /app + forensics mirror.
+FROM pockethands-openhands:e3d9abf-patches-v41
+
+# app.py — adds TTL sandbox reaper lifespan mount (§4.5, reaper_lifespan)
+COPY patches/v0/openhands/app_server/app.py /app/openhands/app_server/app.py
+COPY patches/v0/openhands/app_server/app.py /app/.pockethands-patches/v0/openhands/app_server/app.py
+
+# sandbox_reaper.py — new module: sandbox_idle_age_seconds, should_reap,
+#   reaper_lifespan, periodic reaper loop (§4.1-§4.5)
+COPY patches/v0/openhands/app_server/sandbox/sandbox_reaper.py /app/openhands/app_server/sandbox/sandbox_reaper.py
+COPY patches/v0/openhands/app_server/sandbox/sandbox_reaper.py /app/.pockethands-patches/v0/openhands/app_server/sandbox/sandbox_reaper.py
+
+# tests — unit + history-preservation + per-user-isolation (T3/T5/T6)
+COPY patches/v0/tests/sandbox/ /app/tests/sandbox/
+COPY patches/v0/tests/sandbox/ /app/.pockethands-patches/v0/tests/sandbox/
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v42"
