@@ -224,3 +224,13 @@
 - Sentinel: unreachable (run lr7wnue2cn10gixvv742ysld: 9/9 analyzers failed w/ 401 token_invalidated from reviewer provider cx/gpt-5.5-review — INFRA outage, not a code finding; skip_if_unreachable=true → gate passed per prompt §15)
 - Files changed: .pockethands-patches/v0/openhands/server/push/sandbox_commit_message.py (new), .pockethands-patches/v0/openhands/server/push/sandbox_push.py, .pockethands-patches/v0/tests/push/test_sandbox_commit_message.py (new)
 - Notes: New module sandbox_commit_message.py = server (P2) mirror of CLI commit_message.ts T-C2. Injectable LLMSummariser seam (Callable[[str],str], stubbed in tests). sanitise_ai_message/truncate_diff/build_prompt/try_ai_summary mirror the CLI sanitiser+8s-cap+fallback. build_llm_composer(summarise,git,settings,timeout_s) returns a CommitComposer plugged into T-P1's existing seam: fetches `git diff --staged`+`--stat` via the SAME injected GitRunner, prompts under an 8s hard cap (ThreadPoolExecutor.result(timeout); shutdown wait=False so over-budget never blocks the turn), falls back to deterministic on EVERY failure (mode==deterministic / empty / exception / timeout); never raises. Wired into on_sandbox_turn_complete via new optional llm_summarise param (lazy import avoids module cycle; explicit compose still wins). Per-user isolation inherited (git bound to user's work_dir, LLM is user's own profile). New tests deliberately avoid SQLAlchemy (inject settings= into the hook) so they don't hit the module-level importorskip the rest of the push suite uses.
+
+### iter-024 @ 2026-06-03 02:34
+- Task picked: T-D1: `/docs` summary `GOCODE_NOTIFY_AUTO_PUSH_AND_SYNC.md` (architecture, two surfaces, settings schema, safety posture).
+- Result: success
+- Tests: pass (no test cmd configured → exit 0)
+- Lint: pass (no lint cmd configured → exit 0)
+- Sentinel: unreachable — reviewer provider 401 token_invalidated (8/8 analyzers failed, infra outage, NOT a code finding); skip_if_unreachable=true → gate passed per prompt step 15. runId ptsbhgi3tb4zxegoqnacx75s.
+- Files changed: docs/GOCODE_NOTIFY_AUTO_PUSH_AND_SYNC.md
+- Commit: (this iter)
+- Notes: Pure docs addition (397 lines). Architecture diagram + P1/P2 two-surface table + AI-commit/fallback chain + branch resolution/repo_key + safety posture + canonical §3.4 schema + two-way sync + app surfaces + file map. All grounded in .ralph/prd.md; cross-links base PRD + feature doc. No code/config touched.
