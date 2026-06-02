@@ -60,7 +60,7 @@ class HomeBody extends ConsumerWidget {
     // Projects: fan out across every linked provider so GitHub + GitLab
     // repos both show. Falls back to GitHub-only before the linked list
     // resolves.
-    final providers = _linkedProviderKinds(ref);
+    final providers = homeLinkedProviderKinds(ref);
     final reposQuery = GitRepositoriesAllProvidersQuery(
       baseUrl: baseUrl,
       providers: providers,
@@ -90,19 +90,26 @@ class HomeBody extends ConsumerWidget {
     );
   }
 
-  /// Build the provider list to fan repo search out across. Uses the
-  /// linked-providers list when resolved; otherwise GitHub-only (the
-  /// always-present provider once signed in).
-  static List<String> _linkedProviderKinds(WidgetRef ref) {
-    final linked = ref.watch(linkedProvidersControllerProvider).valueOrNull;
-    if (linked == null || linked.isEmpty) return const ['github'];
-    final kinds = <String>[];
-    for (final LinkedProvider p in linked) {
-      final k = p.kind.trim().toLowerCase();
-      if (k.isNotEmpty && !kinds.contains(k)) kinds.add(k);
-    }
-    return kinds.isEmpty ? const ['github'] : kinds;
+}
+
+/// Build the provider list to fan repo search out across. Uses the
+/// linked-providers list when resolved; otherwise GitHub-only (the
+/// always-present provider once signed in).
+///
+/// Public (and top-level) so other home surfaces — e.g. the greeting
+/// card's project count (GOCODE_HOME_UX §2.3) — can build the SAME
+/// [GitRepositoriesAllProvidersQuery]. Because that query is value-equal,
+/// watching an identical one shares the cached provider instance instead
+/// of firing a second repo fetch.
+List<String> homeLinkedProviderKinds(WidgetRef ref) {
+  final linked = ref.watch(linkedProvidersControllerProvider).valueOrNull;
+  if (linked == null || linked.isEmpty) return const ['github'];
+  final kinds = <String>[];
+  for (final LinkedProvider p in linked) {
+    final k = p.kind.trim().toLowerCase();
+    if (k.isNotEmpty && !kinds.contains(k)) kinds.add(k);
   }
+  return kinds.isEmpty ? const ['github'] : kinds;
 }
 
 /// Lays out the two panes from the resolved (or still-loading) async

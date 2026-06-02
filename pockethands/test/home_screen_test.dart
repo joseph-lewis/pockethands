@@ -22,7 +22,9 @@ import 'package:pockethands/core/api/api_client.dart';
 import 'package:pockethands/core/auth/account.dart';
 import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
+import 'package:pockethands/features/home/home_greeting_card.dart';
 import 'package:pockethands/features/home/home_screen.dart';
+import 'package:pockethands/features/projects/app_conversation.dart';
 import 'package:pockethands/features/projects/project_list_screen.dart';
 
 class _StubApiClient extends ApiClient {
@@ -133,6 +135,39 @@ void main() {
       expect(find.text('No chats yet'), findsOneWidget);
       // The pill actually ran the probe.
       expect(api.callCount, greaterThanOrEqualTo(1));
+    });
+
+    // GOCODE_HOME_UX §2.3 (tracker T02): the greeting header card shows a
+    // time-of-day greeting with the account handle and a count subline.
+    // The empty harness resolves to 0 chats / 0 projects, so we assert on
+    // the handle + the (deterministic) count subline rather than the
+    // time-dependent greeting word.
+    testWidgets(
+        'greeting card shows the account handle and the chat/project counts',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final api = _StubApiClient(
+        const PingResult(ok: true, statusCode: 200),
+      );
+      await tester.pumpWidget(
+        _harness(store: store, apiClient: api, dio: _stubDio()),
+      );
+      await tester.pumpAndSettle();
+
+      // The card is present.
+      expect(find.byKey(const ValueKey('home-greeting-card')), findsOneWidget);
+
+      // Headline carries the active account's handle (login: octocat).
+      final headline = find.byWidgetPredicate(
+        (w) => w is Text && (w.data?.contains('@octocat') ?? false),
+      );
+      expect(headline, findsOneWidget,
+          reason: 'greeting must include the @handle');
+
+      // Subline: with the empty JSON stub there are no active chats and no
+      // projects, so the counts read 0 / 0 (singular noun for 0? no — plural).
+      expect(find.text('0 chats active  ·  0 projects'), findsOneWidget);
     });
 
     // T-FR-3 (PRD §2; AC-2): the empty state must expose a primary
@@ -339,6 +374,47 @@ void main() {
 
     test('returns null when the user id is not a GitHub numeric id', () {
       expect(githubAvatarUrl('gitlab:42'), isNull);
+    });
+  });
+
+  // GOCODE_HOME_UX §2.3 — the greeting card's pure helpers.
+  group('greeting helpers', () {
+    test('greetingForHour buckets the 24h clock per §2.3', () {
+      // 5–11 → morning.
+      for (final h in const [5, 8, 11]) {
+        expect(greetingForHour(h), 'Good morning', reason: 'hour $h');
+      }
+      // 12–17 → afternoon.
+      for (final h in const [12, 15, 17]) {
+        expect(greetingForHour(h), 'Good afternoon', reason: 'hour $h');
+      }
+      // 18–23 and 0–4 → evening.
+      for (final h in const [18, 21, 23, 0, 3, 4]) {
+        expect(greetingForHour(h), 'Good evening', reason: 'hour $h');
+      }
+    });
+
+    test('greetingEmojiForHour pairs the emoji with the same buckets', () {
+      expect(greetingEmojiForHour(8), '☀️');
+      expect(greetingEmojiForHour(15), '🌤️');
+      expect(greetingEmojiForHour(22), '🌙');
+      expect(greetingEmojiForHour(2), '🌙');
+    });
+
+    test('activeChatCount counts only running + awaitingInput', () {
+      AppConversation conv(AppConversationStatus s) =>
+          AppConversation(id: 's', title: 't', status: s);
+      final chats = [
+        conv(AppConversationStatus.running),
+        conv(AppConversationStatus.awaitingInput),
+        conv(AppConversationStatus.idle),
+        conv(AppConversationStatus.paused),
+        conv(AppConversationStatus.done),
+        conv(AppConversationStatus.error),
+        conv(AppConversationStatus.unknown),
+      ];
+      expect(activeChatCount(chats), 2);
+      expect(activeChatCount(const <AppConversation>[]), 0);
     });
   });
 }

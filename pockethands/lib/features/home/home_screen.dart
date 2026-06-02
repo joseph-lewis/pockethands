@@ -36,6 +36,7 @@ import '../onboarding/first_sign_in_banner.dart';
 import '../projects/project_list_screen.dart';
 import '../settings/settings_hub/settings_hub_screen.dart';
 import 'home_body.dart';
+import 'home_greeting_card.dart';
 
 /// How often the status pill re-probes the server while the home
 /// screen is foregrounded. Lightweight (a single GET) — kept long
@@ -192,6 +193,11 @@ class HomeScreen extends ConsumerWidget {
           // was denied. Collapses to nothing otherwise, so it sits
           // unconditionally beneath the first-sign-in banner.
           PushPermissionBanner(),
+          // GOCODE_HOME_UX §2.3: the "start of session" greeting header —
+          // time-of-day greeting + active chat / project counts. Sits
+          // above the work area and recomputes on each visit. Decorative
+          // (no tap target); self-hides while signed out.
+          HomeGreetingCard(),
           Expanded(child: HomeBody()),
         ],
       ),

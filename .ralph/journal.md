@@ -26,3 +26,13 @@
 - Files changed: pockethands/lib/features/home/home_screen.dart, pockethands/test/home_screen_test.dart
 - Commit: (see below)
 - Notes: NavigationBar with 4 tabs; Home=persistent body, Projects/Ralph/Settings=pushed routes (selectedIndex stays 0). Ralph tab → ActiveRunsScreen (no per-project context on home yet; richer picker is a later PRD step). Left .ralph/ driver runtime state (loop.lock/queue.json/state.json) untouched; scoped commit to task files only.
+
+### iter-002 @ 2026-06-02 18:55
+- Task picked: Greeting card shows time-of-day greeting + active chat count + project count. Updates on each page visit.
+- Result: success
+- Tests: pass (flutter test test/home_screen_test.dart --timeout=60s — 18/18, +4 new)
+- Lint: pass (flutter analyze on 4 touched files — No issues found)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated, 10/10 modules failed — infra outage; skip_if_unreachable=true → gate passed)
+- Files changed: pockethands/lib/features/home/home_greeting_card.dart (new), pockethands/lib/features/home/home_screen.dart, pockethands/lib/features/home/home_body.dart, pockethands/test/home_screen_test.dart
+- Commit: (see below)
+- Notes: New HomeGreetingCard (primaryContainer, ~72dp, decorative). Top-level pure helpers greetingForHour/greetingEmojiForHour (buckets 5-11/12-17/18-4) + activeChatCount (running+awaitingInput). Counts reuse HomeBody's value-equal chat/repo queries → shared Riverpod cache, no double fetch (promoted _linkedProviderKinds → public homeLinkedProviderKinds). DateTime.now().hour recomputed each build ⇒ updates on each page visit. Stayed narrowly scoped (no layout overhaul — later tracker tasks). Left .ralph/ driver runtime state untouched; scoped commit to task files.
