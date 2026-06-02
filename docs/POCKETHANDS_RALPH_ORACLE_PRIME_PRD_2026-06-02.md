@@ -270,13 +270,19 @@ Both are already maintained by the driver as part of its hang/failure handling.
 We **hook both** as the loop-level spiral signal.
 
 **Trigger:** when EITHER `same_task_hang_count` OR `consecutive_failures` reaches
-`oracle_prime.loop_fail_limit` (**default 2**) **on the same task** — i.e. the
-exact same first-unchecked task text has produced two consecutive
-hangs-or-failures with zero progress — the driver dispatches a **loop-level
-Prime rescue** *before* it would otherwise give up and auto-skip / oracle-escalate
-the task. (`loop_fail_limit` falls back to the existing `same_task_hang_limit`
-when unset, so projects whose config predates this feature get loop-level Prime
-automatically with **zero migration**.)
+`oracle_prime.loop_fail_limit` (**default 3**) **on the same task** — the driver
+dispatches a **loop-level Prime rescue** *before* it would otherwise give up and
+auto-skip / oracle-escalate the task. (`loop_fail_limit` falls back to the
+existing `same_task_hang_limit` when unset, so projects whose config predates this
+feature get loop-level Prime automatically with **zero migration** — BUT see the
+ordering fix in §4.6.1: with Prime enabled, the fallback must not let a lower
+auto-skip threshold pre-empt Prime.)
+
+**Counter semantics (exact):** the relevant counter increments AFTER each
+iteration's outcome is recorded, and THEN the gate checks `count >= loop_fail_limit`.
+So with the default `3`, Prime intercepts **only after the 3rd consecutive
+failed/hung attempt on the same task finishes, right before a 4th would start** —
+i.e. the cheap Worker gets THREE genuine attempts, then Prime gets one rescue.
 
 **How the loop-level rescue works mechanically:**
 1. The driver sets a **one-shot** `PRIME_ITER_REASON` (a non-empty string naming
@@ -309,6 +315,57 @@ conversation. They are complementary detectors at different altitudes, sharing
 the same Prime profile + the same `prime_max_rounds` round cap *within* the
 rescue iteration.
 
+### 4.6.1 CRITICAL ORDERING FIX — auto-skip must NOT pre-empt Prime
+
+> This is a must-fix correctness requirement, not an optimization. Get the order
+> wrong and Prime silently never fires.
+
+The driver has a pre-existing **auto-skip** path gated on
+`loop.same_task_hang_limit` (when a task hangs that many times, the driver gives
+up and skips it). If `same_task_hang_limit` is **lower** than
+`oracle_prime.loop_fail_limit` (e.g. `2 < 3`), the **auto-skip pre-empts Prime**
+— the task gets skipped on the 2nd hang and Prime (which only fires at the 3rd)
+**never gets its shot**. The same hazard exists on the FAIL path vs the hard-pause
+limit.
+
+**Required fix in `_loop_inner.sh`:**
+
+1. **Suppress auto-skip until Prime has had its attempt** (when Prime is enabled).
+   Compute a guard and AND it into the existing auto-skip condition:
+   ```sh
+   # auto-skip is allowed only if Prime can't / already did intervene
+   auto_skip_allowed=$( prime_disabled || prime_already_tried_this_task )
+   if (( hang_count >= same_task_hang_limit )) && [[ "$auto_skip_allowed" == true ]]; then
+       # ... existing auto-skip ...
+   fi
+   ```
+   where `prime_disabled` = `oracle_prime.enabled` is false (or no prime profile
+   resolves), and `prime_already_tried_this_task` = the stuck task text is already
+   in `prime_rescue_attempted_for`. This guarantees the order:
+   **3 cheap-Worker attempts → 1 Prime rescue → (only if Prime ALSO fails) auto-skip.**
+
+2. **Order the gates on BOTH paths.** The loop-level Prime gate
+   (`same_task_hang_count >= loop_fail_limit` OR `consecutive_failures >=
+   loop_fail_limit`) MUST be evaluated **before** any auto-skip,
+   oracle-auto-escalate, or hard-pause check — on the hang path AND the fail path.
+   Concretely: Prime-gate check first; only if Prime is disabled/already-tried do
+   the auto-skip / escalate / hard-pause branches run.
+
+3. **Keep the hard-pause limit above `loop_fail_limit`.** The hard-pause threshold
+   `MAX_CONSECUTIVE_FAILURES` (default **5**) MUST be **> `loop_fail_limit`**
+   (3) so the loop doesn't pause-on-failures before Prime gets its rescue.
+   A startup assertion/clamp: if `MAX_CONSECUTIVE_FAILURES <= loop_fail_limit`
+   when Prime is enabled, log a warning and treat `MAX_CONSECUTIVE_FAILURES` as
+   `loop_fail_limit + 1` for that run (never let the hard-pause swallow Prime's
+   turn).
+
+**Invariant to test:** with `same_task_hang_limit=2`, `loop_fail_limit=3`,
+`MAX_CONSECUTIVE_FAILURES=5`, Prime enabled → a task that always hangs produces
+exactly: hang, hang, hang → **Prime rescue dispatched** → (if Prime fails) hang →
+auto-skip. Auto-skip must NOT happen at hang #2. The fallback case
+(`loop_fail_limit` unset → falls back to `same_task_hang_limit`) must STILL apply
+this guard so the fallback can't make auto-skip and Prime collide.
+
 ### 4.7 Fragility safeguards (make it safe to leave always-on)
 
 These are REQUIRED — they are what let `oracle_prime.enabled=true` ship as the
@@ -323,7 +380,10 @@ default without risk:
    over" to, so §4.1 detection is suppressed for the rescue iteration (prevents a
    nonsensical takeover-during-takeover).
 3. **`loop_fail_limit` falls back to `same_task_hang_limit` when unset** — config
-   that predates this feature gets loop-level Prime with zero migration.
+   that predates this feature gets loop-level Prime with zero migration. **BUT**
+   the §4.6.1 ordering guard still applies in the fallback case: auto-skip is
+   suppressed until Prime has attempted the task, so a low `same_task_hang_limit`
+   can never pre-empt Prime when Prime is enabled.
 4. **Master kill switch:** if `oracle_prime.enabled=false`, the ENTIRE loop-level
    gate is skipped and the driver behaves exactly as it did before (hang/fail →
    advisory → auto-skip/oracle). Byte-for-byte pre-Prime behaviour.
@@ -396,7 +456,11 @@ In `.ralph/config.json` `runner.openhands` (and the template
 "oracle_prime": {
   "enabled": true,
   "spiral_threshold": 3,        // IN-ITER: identical agent-action rounds before takeover (min 2)
-  "loop_fail_limit": 2,         // LOOP-LEVEL: consecutive same-task hangs/fails before rescue
+  "loop_fail_limit": 3,         // LOOP-LEVEL: consecutive same-task hangs/fails before rescue
+                                //   semantics: counter increments AFTER each iter's outcome is
+                                //   recorded, THEN the gate checks count >= loop_fail_limit, so 3
+                                //   = Prime intercepts only after the 3rd consecutive failed/hung
+                                //   attempt on the SAME task finishes, right before a 4th starts.
                                 //   (falls back to same_task_hang_limit when unset/null)
   "prime_max_rounds": 12,       // hard cap on Prime rounds per takeover/rescue (force-handback)
   "profile_name": null          // resolved per §4.5: prime → oracle → worker → active
@@ -512,16 +576,20 @@ In `.ralph/config.json` `runner.openhands` (and the template
   script test asserts zero `switch_profile` calls, zero rescue dispatches, and the
   pre-Prime behaviour is byte-for-byte preserved when disabled.
 
-- [ ] T6a — **Loop-level spiral detection** in the driver (bash + script test).
-  In `_loop_inner.sh`, hook the existing `same_task_hang_count` /
-  `consecutive_failures` signals: when EITHER reaches `oracle_prime.loop_fail_limit`
-  (falling back to `same_task_hang_limit` when unset) **on the same first-unchecked
-  task text**, declare a loop-level spiral — BEFORE the existing auto-skip /
-  oracle-escalation path. **Done when:** a script test drives the driver's
-  outcome-dispatch with a synthetic sequence (same task hangs/fails twice) and
-  asserts a loop-level spiral is declared at the limit, NOT at limit-1, and the
-  counter resets when a DIFFERENT task becomes first-unchecked or the task line is
-  checked off. `bash -n` clean.
+- [ ] T6a — **Loop-level spiral detection + threshold + config** (bash + script
+  test). In `_loop_inner.sh`, hook the existing `same_task_hang_count` /
+  `consecutive_failures` signals with **increment-AFTER-outcome, then check
+  `count >= loop_fail_limit`** semantics (§4.6): when EITHER reaches
+  `oracle_prime.loop_fail_limit` (**default 3**, falling back to
+  `same_task_hang_limit` when unset) **on the same first-unchecked task text**,
+  declare a loop-level spiral. Set `loop_fail_limit: 3` in BOTH the per-project
+  `.ralph/config.json` scaffold (via `ralph_init.sh`) AND the global
+  `.cursor/skills/ralph/templates/config.json.tmpl` so new projects inherit it.
+  **Done when:** a script test asserts a loop-level spiral is declared exactly at
+  the 3rd consecutive same-task hang/fail (NOT at the 2nd), the counter resets when
+  a DIFFERENT task becomes first-unchecked or the task line is checked off, both
+  config sources carry `loop_fail_limit: 3`, and the fallback (unset → uses
+  `same_task_hang_limit`) holds. `bash -n` clean.
 
 - [ ] T6b — **Loop-level Prime rescue dispatch** (bash + script test). On a
   declared loop-level spiral with `oracle_prime.enabled` + a resolved prime
@@ -537,6 +605,23 @@ In `.ralph/config.json` `runner.openhands` (and the template
   `PRIME_ITER_REASON` is CLEARED at the top of the next outcome dispatch so a
   normal iter never inherits it; (d) in-iter spiral flags are NOT passed during the
   rescue iteration. `bash -n` clean.
+
+- [ ] T6b2 — **CRITICAL ordering: auto-skip / hard-pause must not pre-empt Prime**
+  (bash + script test). Implement §4.6.1 in `_loop_inner.sh`: (a) compute
+  `auto_skip_allowed = (prime_disabled OR prime_already_tried_this_task)` and AND
+  it into the existing auto-skip condition so auto-skip is suppressed until Prime
+  has had its attempt; (b) evaluate the loop-level Prime gate BEFORE auto-skip,
+  oracle-auto-escalate, and hard-pause on BOTH the hang path and the fail path;
+  (c) when Prime is enabled, ensure `MAX_CONSECUTIVE_FAILURES > loop_fail_limit`
+  (warn + clamp to `loop_fail_limit + 1` otherwise). **Done when:** a script test
+  with `same_task_hang_limit=2`, `loop_fail_limit=3`, `MAX_CONSECUTIVE_FAILURES=5`,
+  Prime enabled asserts the exact order **hang, hang, hang → Prime rescue → (Prime
+  fails) → auto-skip** — and specifically that auto-skip does NOT fire at hang #2;
+  the fail path asserts the Prime gate sits before oracle-escalate/hard-pause; the
+  clamp test asserts a misconfigured `MAX_CONSECUTIVE_FAILURES <= loop_fail_limit`
+  is warned + clamped so Prime still fires; and with Prime DISABLED the original
+  auto-skip-at-`same_task_hang_limit` behaviour is byte-for-byte preserved.
+  `bash -n` clean.
 
 - [ ] T6c — **Transient 429/5xx retry in the HTTP layer** (bash/py + unit test).
   Add exponential-backoff retry (honoring `Retry-After`; retry on 429 + 5xx only;
@@ -598,9 +683,11 @@ In `.ralph/config.json` `runner.openhands` (and the template
   - **Loop-level (the key new case):** a task crafted so each iteration looks
     clean but the task never advances across iterations (e.g. a Shorebird-style
     project where the worker keeps running `flutter build` when only
-    `shorebird release android` works) → after `loop_fail_limit` consecutive
-    same-task hangs/fails, a loop-level Prime RESCUE iteration runs under the Prime
-    profile from round 1 with the rescue briefing, Prime diagnoses the real blocker
+    `shorebird release android` works) → after `loop_fail_limit` (default 3)
+    consecutive same-task hangs/fails — i.e. 3 cheap-Worker attempts, with
+    auto-skip NOT firing earlier — a loop-level Prime RESCUE iteration runs under
+    the Prime profile from round 1 with the rescue briefing, Prime diagnoses the
+    real blocker
     (wrong command, not a file edit), makes the task genuinely pass, and appends a
     lesson to `guardrails.md`; confirm it is dispatched **at most once** for that
     task, and that `PRIME_ITER_REASON` does not leak into the next normal iter.
@@ -625,11 +712,18 @@ In `.ralph/config.json` `runner.openhands` (and the template
   blocker, and hands back (explicit sentinel OR `prime_max_rounds` backstop), all
   inside the user's isolated container.
 - **Loop-level spiral (REQUIRED, new):** when the same task hangs/fails
-  `loop_fail_limit` iterations in a row with zero progress, the driver dispatches
-  a single-shot Prime RESCUE iteration (Prime as worker from round 1 + rescue
-  briefing + durable `guardrails.md` lesson) BEFORE auto-skipping the task — at
-  most once per stuck task, with `PRIME_ITER_REASON` cleared every iteration so it
-  never leaks into a normal iter.
+  `loop_fail_limit` (**default 3**) iterations in a row with zero progress, the
+  driver dispatches a single-shot Prime RESCUE iteration (Prime as worker from
+  round 1 + rescue briefing + durable `guardrails.md` lesson) BEFORE auto-skipping
+  the task — at most once per stuck task, with `PRIME_ITER_REASON` cleared every
+  iteration so it never leaks into a normal iter.
+- **Ordering invariant (REQUIRED):** with Prime enabled the exact order is
+  **3 cheap-Worker attempts → 1 Prime rescue → (only if Prime also fails)
+  auto-skip**. Auto-skip is suppressed until Prime has attempted the task, the
+  Prime gate sits before auto-skip/oracle-escalate/hard-pause on both the hang and
+  fail paths, and `MAX_CONSECUTIVE_FAILURES (default 5) > loop_fail_limit (3)` so
+  the hard-pause never swallows Prime's turn. With Prime disabled, the original
+  auto-skip behaviour is byte-for-byte preserved.
 - **Reliability:** transient 429/5xx from the oracle/Prime endpoint are retried
   with backoff (honoring `Retry-After`) and do NOT pause the loop; only an
   exhausted retry budget counts as a failure.
