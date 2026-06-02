@@ -156,3 +156,13 @@
 - Files changed: .cursor/skills/ralph/templates/guardrails.md.tmpl, .ralph/guardrails.md
 - Commit: pending
 - Notes: ralph_init.sh's guardrail scaffold is `cp guardrails.md.tmpl .ralph/guardrails.md`, so the note lives in the template (satisfies "new projects' guardrails.md contains the note"). No auto-sync from template→existing projects exists, so I also added the same note to THIS project's .ralph/guardrails.md (satisfies "an existing-project run picks it up on next iter"). Note covers both altitudes: in-iter takeover briefing (act as Prime, emit RALPH_PRIME_HANDBACK) + loop-level rescue, plus the resume briefing (follow Prime's fix, do not undo it). Left driver-owned .ralph state files (loop.lock/queue.json/state.json) unstashed — live driver churn, not orphaned code.
+
+### iter-015 @ 2026-06-02 21:52
+- Task picked: T11 — Docs. Write pockethands/docs/RALPH_ORACLE_PRIME.md (three-tier model, switch_profile, both spiral altitudes, safeguards, retry/failover, isolation, Homer parallel)
+- Result: success
+- Tests: skipped (configured test gate is no-op echo, exit 0 — docs-only project)
+- Lint: skipped (configured lint gate is no-op echo, exit 0)
+- Sentinel: unreachable (infra 401 token_invalidated — reviewer cx/gpt-5.5-review auth invalidated, 8/8 modules failed; skip_if_unreachable=true → gate passed per prompt step 15)
+- Files changed: pockethands/docs/RALPH_ORACLE_PRIME.md
+- Commit: pending
+- Notes: New 503-line doc mirroring sibling RALPH_ORACLE_WORKER_SPLIT.md style. Covers BOTH altitudes (in-iter §4.1 + loop-level §4.6) incl. Shorebird incident; cross-links all 3 required targets (homer ORACLE_PRIME.md, RALPH_ORACLE_WORKER_SPLIT.md, .ralph/prd.md). Left driver-owned .ralph state files (loop.lock/queue.json/state.json) unstashed — live driver churn, not orphaned code.
