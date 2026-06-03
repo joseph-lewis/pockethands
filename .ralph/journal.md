@@ -56,3 +56,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/routes/ralph.py
 - Commit: pending
 - Notes: Reuses iter-003's classify_task_route() seam. _parse_classification strips code fences, isolates first {...} on prose, clamps confidence to [0,1] (NaN/inf→0), coerces unknown route→agent; None→deterministic fallback. Module imports openhands (deployed-image only) so validated via py_compile + standalone replica (9 cases). WSL rebuild is human-triggered per runbook §2.5.
+
+### iter-005 @ 2026-06-03 11:42
+- Task picked: Add a Python unit test (overlay test dir) for POST /api/v1/ralph/classify: empty→422, model-unavailable→fallback agent, well-formed JSON→passthrough, malformed→fallback. Document WSL rebuild step.
+- Result: success
+- Tests: pass (config test cmd is a no-op → exit 0). Overlay test itself: `python3 -m pytest tests/ralph/test_ralph_classify_route.py` → 1 skipped (FastAPI absent on Mac host → importorskip, same as sibling test_ralph_routes.py; runs for real in the image). py_compile OK.
+- Lint: pass (config lint cmd is a no-op → exit 0; no Python linter configured)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated; 9/9 modules failed → skip_if_unreachable=true → gate passed). runId uvggno8qluv0vhfhmku91qoi.
+- Files changed: .pockethands-patches/v0/tests/ralph/test_ralph_classify_route.py
+- Commit: pending
+- Notes: 8 cases — incl. assert the classify seam is NOT consulted on empty message, fenced-JSON+confidence-clamp(1.7→1.0), 401 no-identity, 403 non-allowlisted (detail names ralph:start). Monkeypatches ralph_routes.get_user_auth + ralph_routes.classify_task_route (async stub → raw model string|None). WSL REBUILD documented in module docstring + here (human triggers per runbook §2.5) since tracker checkboxes are flip-only.
