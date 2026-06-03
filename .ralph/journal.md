@@ -46,3 +46,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/project_settings_routes.py, .pockethands-patches/v0/openhands/app_server/app.py, .pockethands-patches/v0/tests/push/test_project_settings_routes.py
 - Commit: (see below)
 - Notes: New router mirrors notify_routes (extra="forbid" bodies, asyncio.to_thread workers, dual gck/JWT auth via _require_notify_identity). `notify` split out of every blob and routed to the Notify store helpers (no fork); GET effective composes project store + a pure side-effect-free notify read; `overridden` returns dotted leaf paths incl `notify.*`. DECISIONS: (1) project-settings GET never upserts a Notify row (pure read); (2) DELETE reverts BOTH PS + delegated notify override (404 only if neither); (3) projects LIST enumerates repos with a PS override and folds in their notify override, notify-only repos use the dedicated /notify endpoint.
+
+### iter-004 @ 2026-06-03 10:05
+- Task picked: Add `project_settings_model.dart` (§3 mirror, forgiving parse) + `project_settings_service.dart` (effective read, global + per-repo writes); unit tests parse partial/forgiving JSON, partial writes, inherit-vs-override flags
+- Result: success
+- Tests: pass (scoped: `flutter test test/features/settings/project_settings/project_settings_test.dart` → 24 passed; configured no-op gate exit 0)
+- Lint: pass (`flutter analyze lib/features/settings/project_settings/ test/features/settings/project_settings/` → No issues found; configured no-op gate exit 0)
+- Sentinel: skipped (infra: reviewer model `cx/gpt-5.5-review` returned 401 token_invalidated, 8/8 analyzers failed — not a code finding; skip_if_unreachable=true → gate passed; runId bt5g7xm3hfdmhh5dmyzmgyuf)
+- Files changed: pockethands/lib/features/settings/project_settings/project_settings_model.dart, pockethands/lib/features/settings/project_settings/project_settings_service.dart, pockethands/test/features/settings/project_settings/project_settings_test.dart
+- Commit: (see below)
+- Notes: Dart app-side mirror of the iter-001 server §3 schema. `notify` sub-object REUSES the existing NotifySettings type from notify_settings.dart (not forked, PRD NG3). Forgiving parse + sealed Ok/Unauthorized/Error result pattern mirror the Notify model/service. Service covers all 6 §4.2 endpoints; getEffectiveSettings exposes the overridden dotted-path set via isOverridden() for inherit-vs-override flags. Test note: dio's CapturingAdapter receives the request body as a raw Map (not pre-serialised String) in this dio version — added `_decodeBody` to normalise either form. No server/live files touched.
