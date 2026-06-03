@@ -61,6 +61,7 @@ from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 from openhands.server.auth.permissions import require_ralph_permission
 from openhands.server.routes.ralph_synthesis import (
     build_fallback_prd,
+    classify_task_route,
     synthesize_prd_markdown,
 )
 from openhands.server.services.ralph_supervisor import (
@@ -258,6 +259,17 @@ class SynthesizeRequest(BaseModel):
     selected_repository: Optional[str] = None
 
 
+class ClassifyRequest(BaseModel):
+    # POCKETHANDS_RALPH_MODE §4.1: classify ONE chat message as `agent` (a small
+    # task → one normal turn) vs `autopilot` (a big job → an autonomous loop).
+    # Mirrors `SynthesizeRequest`'s shape: `conversation_id` correlates the call
+    # back to the originating chat, `selected_repository` (optional) gives the
+    # classifier target context.
+    message: str
+    conversation_id: str
+    selected_repository: Optional[str] = None
+
+
 class StopRequest(BaseModel):
     project_id: str
     graceful: bool = True
@@ -357,6 +369,82 @@ def _require_checkboxes(markdown: str) -> None:
 def _first_h1(markdown: str) -> Optional[str]:
     match = _H1_RE.search(markdown)
     return match.group(1).strip() if match else None
+
+
+#: The deterministic classify reply when the model seam is unavailable / the
+#: reply is unparseable (PRD §4.1): a low-confidence `agent` route so the send
+#: degrades to a plain agent turn. NEVER a 5xx.
+_CLASSIFY_FALLBACK: dict[str, Any] = {
+    'route': 'agent',
+    'confidence': 0.0,
+    'reason': 'classifier unavailable',
+    'source': 'fallback',
+}
+
+#: The two valid routes the classifier may return; anything else coerces to
+#: `agent` (PRD §4.2 "coerce unknown `route` → agent").
+_VALID_CLASSIFY_ROUTES = frozenset({'agent', 'autopilot'})
+
+#: Strips a wrapping markdown code fence (``` or ```json … ```) from a model
+#: reply so a fenced JSON object still parses (PRD §4.2 "strip code fences").
+_CODE_FENCE_RE = re.compile(
+    r'\A\s*```(?:json)?\s*(.*?)\s*```\s*\Z', re.DOTALL | re.IGNORECASE
+)
+
+
+def _clamp_confidence(value: Any) -> float:
+    """Coerce a model `confidence` to a float in [0, 1] (PRD §4.2 clamp).
+
+    Non-numeric / NaN / infinite values degrade to ``0.0`` so a malformed
+    confidence never escapes the [0, 1] contract.
+    """
+    try:
+        conf = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if conf != conf or conf in (float('inf'), float('-inf')):  # NaN / inf
+        return 0.0
+    return max(0.0, min(1.0, conf))
+
+
+def _parse_classification(raw: Optional[str]) -> Optional[dict]:
+    """Defensively parse the classifier model reply into the §4.1 200 shape.
+
+    Strips a wrapping ```json code fence, isolates the first ``{…}`` span if the
+    model added prose, ``json.loads`` it, clamps ``confidence`` to [0, 1], and
+    coerces an unknown ``route`` to ``agent``. Returns ``None`` on ANY failure
+    (empty / non-string input, non-JSON, non-object) so the caller emits the
+    deterministic fallback. NEVER raises — classification must never 5xx.
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip()
+    fence = _CODE_FENCE_RE.match(text)
+    if fence:
+        text = fence.group(1).strip()
+    if not text.startswith('{'):
+        start = text.find('{')
+        end = text.rfind('}')
+        if start == -1 or end <= start:
+            return None
+        text = text[start : end + 1]
+    try:
+        obj = json.loads(text)
+    except (json.JSONDecodeError, ValueError):
+        return None
+    if not isinstance(obj, dict):
+        return None
+    route = obj.get('route')
+    if route not in _VALID_CLASSIFY_ROUTES:
+        route = 'agent'
+    reason = obj.get('reason')
+    reason = reason.strip() if isinstance(reason, str) and reason.strip() else ''
+    return {
+        'route': route,
+        'confidence': _clamp_confidence(obj.get('confidence')),
+        'reason': reason,
+        'source': 'llm',
+    }
 
 
 def _slugify(value: str) -> str:
@@ -777,6 +865,59 @@ async def ralph_synthesize(
         'runner_kind': runner_kind,
         'status': status,
     }
+
+
+@ralph_router.post('/classify')
+async def ralph_classify(
+    request: Request,
+    body: ClassifyRequest,
+) -> dict:
+    """Classify ONE chat message: `agent` (small task) vs `autopilot` (big job).
+
+    PRD §4. The Flutter send path runs the cheap Stage-1 Dart heuristics first
+    and only calls this endpoint for the ambiguous middle band; this is Stage-2,
+    a single tightly-bounded LLM turn using the caller's own active LLM profile
+    (the model key lives server-side, per-user, never in the app — §4.3, same as
+    `/synthesize`).
+
+    Contract (§4.1): an empty/whitespace `message` is a ``422 empty_message``
+    (mirrors `/synthesize`). On a successful classification it returns
+    ``{route, confidence, reason, source:"llm"}``; on ANY model failure (no
+    upstream machinery, no settings, model/credential error, timeout, or an
+    unparseable reply) it degrades to the deterministic low-confidence `agent`
+    fallback ``{route:"agent", confidence:0.0, reason:"classifier unavailable",
+    source:"fallback"}``. It NEVER returns 5xx for a model failure — a broken
+    classifier must silently fall back to a plain agent turn, not break the send.
+    """
+    user_id = await _require_permission(request, 'ralph:start')
+
+    message = (body.message or '').strip()
+    if not message:
+        raise HTTPException(
+            422,
+            {'reason': 'empty_message', 'detail': 'message must be non-empty'},
+        )
+
+    raw = await classify_task_route(
+        user_id,
+        message,
+        conversation_id=body.conversation_id,
+        selected_repository=body.selected_repository,
+    )
+    parsed = _parse_classification(raw)
+    if parsed is None:
+        # The degraded path still returns 200, so without this log a broken user
+        # LLM profile / prompt drift would be invisible (mirrors the synthesize
+        # observability pattern, §4.2). No secrets: the message is not logged.
+        logger.info(
+            'ralph classify used deterministic fallback '
+            '(reason=%s, conversation_id=%s, has_repo=%s)',
+            'llm_unavailable_or_empty' if not raw else 'llm_unparseable',
+            body.conversation_id,
+            body.selected_repository is not None,
+        )
+        return dict(_CLASSIFY_FALLBACK)
+    return parsed
 
 
 @ralph_router.get('/status')

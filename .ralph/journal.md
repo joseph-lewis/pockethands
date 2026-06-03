@@ -46,3 +46,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/routes/ralph_synthesis.py, .pockethands-patches/v0/openhands/server/routes/ralph_classify_prompt.md
 - Commit: pending
 - Notes: Mac-side OVERLAY edit only — human triggers WSL rebuild per runbook §2.5. classify_task_route returns the raw model string (Optional[str]); defensive JSON parse + clamp lives in the NEXT task (ralph.py route). Mirrors synth seam: guarded imports, off-thread llm.completion under asyncio.wait_for, _extract_content reuse.
+
+### iter-004 @ 2026-06-03 11:42
+- Task picked: Add `POST /api/v1/ralph/classify` to `.pockethands-patches/v0/openhands/server/routes/ralph.py` (auth `ralph:start`, defensive JSON parse + clamp, 422 empty_message, fallback agent route, info-log, never 5xx).
+- Result: success
+- Tests: skipped (config test cmd is a no-op; the pytest is the NEXT tracker task — overlay test dir)
+- Lint: skipped (config lint cmd is a no-op; `python3 -m py_compile` passes)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated; 9/9 modules failed → skip_if_unreachable=true → gate passed)
+- Files changed: .pockethands-patches/v0/openhands/server/routes/ralph.py
+- Commit: pending
+- Notes: Reuses iter-003's classify_task_route() seam. _parse_classification strips code fences, isolates first {...} on prose, clamps confidence to [0,1] (NaN/inf→0), coerces unknown route→agent; None→deterministic fallback. Module imports openhands (deployed-image only) so validated via py_compile + standalone replica (9 cases). WSL rebuild is human-triggered per runbook §2.5.
