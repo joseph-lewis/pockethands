@@ -50,6 +50,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
+import '../../services/autopilot_classifier_api.dart';
 import '../../services/clipboard_image_service.dart';
 import '../../services/file_attachment_service.dart';
 import '../../services/image_attachment_service.dart';
@@ -63,6 +64,7 @@ import '../settings/rules/rules_project_screen.dart';
 import '../share_intake/share_intake_screen.dart';
 import 'answer_round_service.dart';
 import 'at_autocomplete_controller.dart';
+import 'autopilot_routing.dart';
 import 'chat_branch_chip.dart';
 import 'composer_draft_store.dart';
 import 'composer_mode.dart';
@@ -1372,6 +1374,91 @@ class _RalphDraftingBubble extends StatelessWidget {
   }
 }
 
+/// Interim inline suggestion chip (PRD §3.4) shown above the composer when the
+/// auto-router lands on [AutopilotRoute.autopilotSuggest] (a borderline big
+/// job). "Run on Autopilot" starts the loop; "Just chat" sends a normal turn.
+///
+/// Kept private and minimal here so the §3 routing is wired end-to-end now.
+/// Phase 4 replaces this with the dedicated `autopilot_suggestion_chip.dart`
+/// widget (+ per-conversation soft-bias so it stops suggesting after "Just
+/// chat"); the stable key `autopilot-suggestion-chip` carries across that swap.
+class _AutopilotSuggestionChipInline extends StatelessWidget {
+  const _AutopilotSuggestionChipInline({
+    required this.reason,
+    required this.onRunAutopilot,
+    required this.onJustChat,
+  });
+
+  /// The classifier's short reason, shown beneath the prompt copy.
+  final String reason;
+  final VoidCallback onRunAutopilot;
+  final VoidCallback onJustChat;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      key: const ValueKey('autopilot-suggestion-chip'),
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(Icons.bolt, size: 18, color: scheme.primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    "Looks like a bigger job. Run it on Autopilot so it keeps "
+                    "working until it's done?",
+                    style: TextStyle(color: scheme.onSurface),
+                  ),
+                ),
+              ],
+            ),
+            if (reason.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4, left: 24),
+                child: Text(
+                  reason,
+                  style: TextStyle(
+                    color: scheme.onSurfaceVariant,
+                    fontStyle: FontStyle.italic,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            const SizedBox(height: 4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: <Widget>[
+                TextButton(
+                  key: const ValueKey('autopilot-suggestion-just-chat'),
+                  onPressed: onJustChat,
+                  child: const Text('Just chat'),
+                ),
+                const SizedBox(width: 4),
+                FilledButton(
+                  key: const ValueKey('autopilot-suggestion-run'),
+                  onPressed: onRunAutopilot,
+                  child: const Text('Run on Autopilot'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Sticky composer at the bottom of the chat. Multi-line text field
 /// + send button. See file-header comment for scope.
 class Composer extends ConsumerStatefulWidget {
@@ -1390,6 +1477,20 @@ class _ComposerState extends ConsumerState<Composer> {
   /// True while a Ralph-mode `synthesize` round-trip is in flight. Drives the
   /// inline "Drafting a plan…" bubble above the composer (PRD §3.2 step 2).
   bool _drafting = false;
+
+  /// True while the Stage-2 auto-routing classifier round-trip is in flight
+  /// (PRD §3.1 / R3). Drives the subtle send-affordance spinner so a send that
+  /// is being classified looks like it's working — never blocks beyond the 12s
+  /// client cap, then resolves.
+  bool _classifying = false;
+
+  /// Non-null when the auto-router landed on [AutopilotRoute.autopilotSuggest]
+  /// (a borderline big job, PRD §3.4) — holds the classifier's short reason and
+  /// drives the inline suggestion chip above the composer. The send is held
+  /// until the user taps "Run on Autopilot" or "Just chat". Phase 4 replaces the
+  /// interim inline chip with the dedicated `autopilot_suggestion_chip.dart`
+  /// widget (+ per-conversation soft-bias).
+  String? _pendingSuggestionReason;
 
   /// Stable per-conversation draft key. Unsent text is persisted under this
   /// key (Issue 4) so it survives chat-switching / app-close.
@@ -1453,10 +1554,10 @@ class _ComposerState extends ConsumerState<Composer> {
     final notifier =
         ref.read(composerControllerProvider(widget.conversationId).notifier);
 
-    // Ralph slash-command interception (PRD §6.2 "Option A", T-RP-K2):
-    // `/ralph*` commands bypass the normal conversation send and route
-    // straight to the Ralph REST API. Non-command text falls through
-    // unchanged.
+    // Slash-command interception (PRD §6.2 "Option A", §3.1): `/ralph*` (and,
+    // once Phase 6 lands, `/autopilot*` / `/auto*`) commands bypass the
+    // auto-router and route straight to the Autopilot REST API. Non-command
+    // text falls through to the hybrid auto-router below.
     final composerText =
         ref.read(composerControllerProvider(widget.conversationId)).text;
     final slash = SlashCommandParser.parse(composerText);
@@ -1465,19 +1566,70 @@ class _ComposerState extends ConsumerState<Composer> {
       return;
     }
 
-    // T03 — read the CURRENT per-conversation composer mode at send-time
-    // (a fresh `ref.read`, not a value captured when the composer was built)
-    // so a mid-conversation Agent⇄Ralph switch takes effect on the very next
-    // send. Agent mode keeps the normal turn; Ralph mode routes to the
-    // synthesis flow (wired in Phase 3).
-    final mode =
-        ref.read(composerModeControllerProvider(widget.conversationId));
-    switch (composerSendActionForMode(mode)) {
-      case ComposerSendAction.agentSend:
+    // Hybrid auto-route on send (PRD §3): a pure Stage-1 heuristic decides
+    // most messages instantly; only when it can't, one bounded Stage-2 LLM
+    // classification turn runs and the two fold into the §3.2 confidence→
+    // outcome mapping. The resolved route is one of three (§3):
+    //   - `agent`           → today's normal turn-by-turn send.
+    //   - `autopilotAuto`   → auto-fire the loop + an Undo snackbar (§3.3).
+    //   - `autopilotSuggest`→ hold the send and surface the §3.4 chip.
+    final (AutopilotRoute route, String reason) =
+        await _resolveAutopilotRoute(composerText);
+    if (!mounted) return;
+
+    switch (route) {
+      case AutopilotRoute.agent:
         await _sendAgentTurn(notifier);
-      case ComposerSendAction.ralphSynthesize:
-        await _sendRalphMode();
+      case AutopilotRoute.autopilotAuto:
+        await _autoFireAutopilot(composerText.trim());
+      case AutopilotRoute.autopilotSuggest:
+        // Borderline big job — surface the §3.4 suggestion chip and do NOT send
+        // yet; the user's tap on the chip ("Run on Autopilot" / "Just chat")
+        // resolves it.
+        setState(() => _pendingSuggestionReason = reason);
     }
+  }
+
+  /// Runs the §3 hybrid auto-router for [message] and returns the resolved
+  /// [AutopilotRoute] plus a short reason (for the §3.4 chip).
+  ///
+  /// Stage 1 is the pure, instant local heuristic ([classifyHeuristically]).
+  /// When it short-circuits (`skipLlm`) its route is used directly. Otherwise we
+  /// run the Stage-2 classifier (`POST /api/v1/ralph/classify`) — which NEVER
+  /// throws, degrading to a fail-safe `agent` verdict on any error (PRD §3.1 /
+  /// A9) — and fold the two via [resolveRoute] using the §3.2 thresholds.
+  Future<(AutopilotRoute, String)> _resolveAutopilotRoute(
+      String message) async {
+    final heuristic = classifyHeuristically(message);
+    if (heuristic.skipLlm) {
+      return (heuristic.provisionalRoute, heuristic.reason);
+    }
+
+    // Subtle send-affordance spinner while the bounded classifier turn runs
+    // (PRD §3.1 / R3). The client cap is 12s; on timeout/error it degrades.
+    setState(() => _classifying = true);
+    AutopilotClassification classification;
+    try {
+      final api = ref.read(autopilotClassifierApiProvider);
+      final baseUrl = ref.read(serverConfigProvider).baseUrl;
+      classification = await api.classify(
+        baseUrl: baseUrl,
+        message: message,
+        conversationId: widget.conversationId,
+      );
+    } finally {
+      if (mounted) setState(() => _classifying = false);
+    }
+
+    final route = resolveRoute(
+      llmRoute: classification.route,
+      confidence: classification.confidence,
+      heuristic: heuristic,
+    );
+    final reason = classification.reason.isNotEmpty
+        ? classification.reason
+        : heuristic.reason;
+    return (route, reason);
   }
 
   /// The normal turn-by-turn send (Agent mode). Posts the message, then on
@@ -1495,19 +1647,22 @@ class _ComposerState extends ConsumerState<Composer> {
     }
   }
 
-  /// Ralph-mode send (PRD §3.2, Phase 3): a plain request is turned into a
-  /// checkbox PRD and an autonomous Ralph loop is auto-started — it does NOT
-  /// go through [SendMessageService].
+  /// Start the autonomous Autopilot loop (PRD §3.2, formerly `_sendRalphMode`):
+  /// a plain request is turned into a checkbox PRD and an autonomous loop is
+  /// auto-started — it does NOT go through [SendMessageService]. This is the
+  /// shared body behind the auto-fire route (§3.2 `autopilot_auto`), the §3.4
+  /// "Run on Autopilot" chip action, and the §3.5 manual override; logic is
+  /// kept here, not duplicated.
   ///
   /// Flow: drop the user's request in as an optimistic bubble, show an inline
   /// "Drafting a plan…" indicator, then call [RalphApi.synthesize]. On success
-  /// the loop is already running, so the composer Ralph status strip surfaces
-  /// itself on its next poll and a "View PRD" affordance (snackbar action +
-  /// the strip button) reveals the synthesized PRD on demand — never
+  /// the loop is already running, so the composer Autopilot status strip
+  /// surfaces itself on its next poll and a "View PRD" affordance (snackbar
+  /// action + the strip button) reveals the synthesized PRD on demand — never
   /// unprompted. If the synthesis turn asked clarifying questions instead, the
   /// inline question card arrives via the normal event poll (Phase 2 widget).
   /// On failure the composer text is restored so nothing is lost.
-  Future<void> _sendRalphMode() async {
+  Future<void> _startAutopilot() async {
     final text = ref
         .read(composerControllerProvider(widget.conversationId))
         .text
@@ -1588,6 +1743,54 @@ class _ComposerState extends ConsumerState<Composer> {
     } finally {
       if (mounted) setState(() => _drafting = false);
     }
+  }
+
+  /// Auto-fire path (PRD §3.2 `autopilot_auto`, §3.3): start the loop right away
+  /// for a very-high-confidence big job (so the magical case is fast), then show
+  /// the non-blocking "Building this on Autopilot — Undo" snackbar so even the
+  /// auto-fire is recoverable in one tap (anti-hijack, G5). [message] is the
+  /// original request, restored to the composer on Undo. Phase 4 owns the
+  /// canonical Undo polish (timing/copy); this wires the §3.3 guarantee now.
+  Future<void> _autoFireAutopilot(String message) async {
+    await _startAutopilot();
+    if (!mounted) return;
+    _showAutopilotUndoSnackbar(message);
+  }
+
+  /// The §3.3 "Building this on Autopilot — Undo" snackbar (~8s). Tapping Undo
+  /// force-stops the just-started loop and restores [message] to the composer.
+  void _showAutopilotUndoSnackbar(String message) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+      content: const Text('Building this on Autopilot'),
+      duration: const Duration(seconds: 8),
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => unawaited(_undoAutopilot(message)),
+      ),
+    ));
+  }
+
+  /// Undo the auto-fire (§3.3): force-stop the loop for this conversation and
+  /// restore [message] into the composer so the user can resend as plain chat.
+  /// Best-effort — a stop failure (the loop may have already finished) still
+  /// restores the text.
+  Future<void> _undoAutopilot(String message) async {
+    final api = ref.read(ralphApiProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    try {
+      await api.stop(
+        baseUrl: baseUrl,
+        projectId: widget.conversationId,
+        graceful: false, // force — anti-hijack (§3.3).
+      );
+    } on RalphApiException {
+      // Loop may already have stopped; still restore the message below.
+    }
+    if (!mounted) return;
+    _textController.text = message;
+    ref
+        .read(composerControllerProvider(widget.conversationId).notifier)
+        .updateText(message);
   }
 
   /// Dispatches a parsed `/ralph*` command to the Ralph API and
@@ -1855,6 +2058,24 @@ class _ComposerState extends ConsumerState<Composer> {
             // PRD §3.2 step 2 — inline "Drafting a plan…" indicator while a
             // Ralph-mode synthesize round-trip is in flight.
             if (_drafting) const _RalphDraftingBubble(),
+            // PRD §3.4 — inline suggestion chip for the borderline auto-route
+            // (`autopilotSuggest`). Held above the composer until the user taps
+            // "Run on Autopilot" or "Just chat".
+            if (_pendingSuggestionReason != null)
+              _AutopilotSuggestionChipInline(
+                reason: _pendingSuggestionReason!,
+                onRunAutopilot: () {
+                  setState(() => _pendingSuggestionReason = null);
+                  unawaited(_startAutopilot());
+                },
+                onJustChat: () {
+                  final notifier = ref.read(
+                      composerControllerProvider(widget.conversationId)
+                          .notifier);
+                  setState(() => _pendingSuggestionReason = null);
+                  unawaited(_sendAgentTurn(notifier));
+                },
+              ),
             // PRD §3.1 — compact inline Ralph status strip. Shown only when
             // Ralph mode is active for this conversation (the strip then
             // self-gates on a live loop, collapsing when none is running). In
@@ -2035,7 +2256,10 @@ class _ComposerState extends ConsumerState<Composer> {
                 SizedBox(
                   width: 48,
                   height: 48,
-                  child: state.isSending
+                  // PRD §3.1 — the spinner also covers the in-flight Stage-2
+                  // classifier round-trip (`_classifying`), so a send that's
+                  // being auto-routed looks like it's working.
+                  child: (state.isSending || _classifying)
                       ? const Center(
                           child: SizedBox(
                             width: 20,
