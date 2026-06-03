@@ -36,3 +36,13 @@
 - Files changed: tools/gocode-notify/src/setup.ts, tools/gocode-notify/src/uninstall.ts, tools/gocode-notify/test/{claude,setup,uninstall}.test.ts
 - Commit: <pending>
 - Notes: Routed OpenCode → writeOpenCodeConfig in defaultConfigWriter and appended uninstallOpenCodeConfig to defaultUninstallers. Wiring necessarily invalidated 3 pre-existing tests that asserted the old 2-runtime/OpenCode-pending behavior — updated them (uninstall dispatcher now 3 runtimes; pending-fall-through tests retargeted to a hypothetical "Future Runtime"; detectStub generalized). Positive OpenCode install/uninstall coverage is T-OC3, kept out of scope.
+
+### iter-003 @ 2026-06-03 15:38
+- Task picked: T-OC3 — tests (mirror `cursor.test.ts` / `claude.test.ts`).
+- Result: success
+- Tests: pass (no-op echo gate; package suite 299/299 via `node --test`; `tsc --noEmit` clean)
+- Lint: pass (no-op echo gate; tsc serves as type gate)
+- Sentinel: skipped (infra 401 token_invalidated — reviewer model `cx/gpt-5.5-review` returned HTTP 401, 9/9 analyzer modules failed; skip_if_unreachable=true → gate passes per prompt §15; runId sevq567iol5n2aor1iaozr3r)
+- Files changed: tools/gocode-notify/test/opencode.test.ts (new)
+- Commit: <pending>
+- Notes: opencode.test.ts was found pre-existing-but-untracked in the working tree (left by a prior iter); verified it compiles + all 299 tests green, then committed it under T-OC3. Coverage matches spec: fresh-install shape + plugin contents, MERGE preserve (user mcp server + top-level keys), byte-identical idempotency, surgical uninstall (marker-checked plugin removal, user file untouched), empty-mcp-object drop, no-op + idempotent uninstall, malformed-json-as-write-failure (no clobber), defaultConfigWriter routing, and the setup() all-three-runtimes integration test (real detector + real defaultConfigWriter, temp HOME). Tests-only, no source change. dist/ is gitignored (not committed).

@@ -1,0 +1,278 @@
+// Tests for the OpenCode config writer (PRD §0 Phase 0, T-OC1/T-OC2/T-OC3). All
+// run against a fresh temp HOME so we never touch the real ~/.config/opencode.
+// Cover: fresh install (mcp entry + session.idle plugin), MERGE (preserve the
+// user's own mcp servers + unrelated top-level keys), idempotency (re-run does
+// not duplicate), surgical uninstall (remove exactly ours), and a malformed
+// opencode.json surfacing as a write failure (no clobber). A final setup() test
+// asserts all three runtimes (Claude + Cursor + OpenCode) get configured in one
+// run when all three fixture dirs exist.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  writeOpenCodeConfig,
+  uninstallOpenCodeConfig,
+  opencodeConfigPath,
+  opencodePluginPath,
+  OPENCODE_RUNTIME_NAME,
+  OPENCODE_MCP_ENTRY,
+  OPENCODE_STOP_COMMAND,
+  MCP_SERVER_NAME,
+} from "../src/opencode.js";
+import { defaultConfigWriter, setup } from "../src/setup.js";
+import { writeCredentials, type Credentials } from "../src/creds.js";
+import { claudeSettingsPath } from "../src/claude.js";
+import { cursorHooksPath } from "../src/cursor.js";
+import type { RuntimeStatus } from "../src/detect.js";
+import type { LoginOptions, LoginResult } from "../src/login.js";
+
+async function tempHome(): Promise<{ home: string }> {
+  return { home: await fs.mkdtemp(path.join(os.tmpdir(), "gocode-opencode-")) };
+}
+
+async function readJson(p: string): Promise<Record<string, any>> {
+  return JSON.parse(await fs.readFile(p, "utf8"));
+}
+
+async function exists(p: string): Promise<boolean> {
+  try {
+    await fs.stat(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// A runtime with an empty configPath so the writer resolves the dir from HOME —
+// keeping it in lockstep with uninstall (which also resolves from HOME).
+const opencodeRuntime: RuntimeStatus = {
+  name: OPENCODE_RUNTIME_NAME,
+  detected: true,
+  configPath: "",
+  configWritten: false,
+};
+
+test("fresh install writes the mcp entry (OpenCode shape) and the session.idle plugin", async () => {
+  const home = await tempHome();
+  const r = await writeOpenCodeConfig(opencodeRuntime, home);
+
+  assert.equal(r.runtime, OPENCODE_RUNTIME_NAME);
+  assert.equal(r.skipped, false);
+  assert.notEqual(r.failed, true);
+
+  const configFile = await opencodeConfigPath(undefined, home);
+  const pluginFile = await opencodePluginPath(undefined, home);
+  assert.deepEqual(r.written, [configFile, pluginFile]);
+
+  // opencode.json carries our entry in OpenCode's distinct shape: a `type`,
+  // a single `command` ARRAY (binary + args), and `enabled`.
+  const config = await readJson(configFile);
+  assert.deepEqual(config.mcp[MCP_SERVER_NAME], {
+    type: "local",
+    command: ["npx", "-y", "@trygocode/notify", "mcp"],
+    enabled: true,
+  });
+  // It must NOT use the Claude/Cursor `{ command, args }` shape (the deepEqual
+  // above already proves the exact key set — no `args`).
+  assert.equal("args" in config.mcp[MCP_SERVER_NAME], false);
+
+  // The plugin subscribes to session.idle and fires `on-stop --source opencode`.
+  const plugin = await fs.readFile(pluginFile, "utf8");
+  assert.match(plugin, /session\.idle/);
+  assert.match(plugin, /on-stop --source opencode/);
+  assert.ok(plugin.includes(OPENCODE_STOP_COMMAND), "plugin shells out to the stop command");
+  assert.match(plugin, /\|\| true/, "command is fire-and-forget");
+});
+
+test("MERGE preserves the user's existing mcp servers and unrelated top-level keys", async () => {
+  const home = await tempHome();
+  const configFile = await opencodeConfigPath(undefined, home);
+  await fs.mkdir(path.dirname(configFile), { recursive: true });
+  await fs.writeFile(
+    configFile,
+    JSON.stringify({
+      $schema: "https://opencode.ai/config.json",
+      theme: "tokyonight",
+      mcp: {
+        "user-server": { type: "local", command: ["user-cmd"], enabled: true },
+      },
+    }),
+  );
+
+  await writeOpenCodeConfig(opencodeRuntime, home);
+
+  const config = await readJson(configFile);
+  assert.equal(config.$schema, "https://opencode.ai/config.json", "unrelated key preserved");
+  assert.equal(config.theme, "tokyonight", "unrelated key preserved");
+  assert.deepEqual(
+    config.mcp["user-server"],
+    { type: "local", command: ["user-cmd"], enabled: true },
+    "user's own mcp server preserved",
+  );
+  assert.ok(config.mcp[MCP_SERVER_NAME], "our mcp entry added alongside the user's");
+});
+
+test("install is idempotent: re-running does not duplicate our entries", async () => {
+  const home = await tempHome();
+  const configFile = await opencodeConfigPath(undefined, home);
+  const pluginFile = await opencodePluginPath(undefined, home);
+
+  await writeOpenCodeConfig(opencodeRuntime, home);
+  const config1 = await readJson(configFile);
+  const plugin1 = await fs.readFile(pluginFile, "utf8");
+  await writeOpenCodeConfig(opencodeRuntime, home);
+  const config2 = await readJson(configFile);
+  const plugin2 = await fs.readFile(pluginFile, "utf8");
+
+  assert.deepEqual(config2, config1, "opencode.json byte-identical after re-run");
+  assert.equal(plugin2, plugin1, "plugin byte-identical after re-run");
+  assert.equal(Object.keys(config2.mcp).length, 1, "exactly one mcp server (ours)");
+});
+
+test("uninstall removes EXACTLY our mcp entry and our plugin file, preserving the user's", async () => {
+  const home = await tempHome();
+  const configFile = await opencodeConfigPath(undefined, home);
+  const pluginFile = await opencodePluginPath(undefined, home);
+  await fs.mkdir(path.dirname(configFile), { recursive: true });
+  await fs.writeFile(
+    configFile,
+    JSON.stringify({
+      theme: "tokyonight",
+      mcp: { "user-server": { type: "local", command: ["user-cmd"], enabled: true } },
+    }),
+  );
+  // A user-authored plugin file that must NOT be touched.
+  const userPlugin = path.join(path.dirname(pluginFile), "user-plugin.js");
+  await fs.mkdir(path.dirname(pluginFile), { recursive: true });
+  await fs.writeFile(userPlugin, "export const Mine = async () => ({});\n");
+
+  await writeOpenCodeConfig(opencodeRuntime, home);
+  assert.ok(await exists(pluginFile), "our plugin written");
+
+  const u = await uninstallOpenCodeConfig(home);
+  assert.ok(u.removed.includes(configFile), "opencode.json edited");
+  assert.ok(u.removed.includes(pluginFile), "our plugin removed");
+
+  const config = await readJson(configFile);
+  assert.equal(config.mcp[MCP_SERVER_NAME], undefined, "our mcp entry removed");
+  assert.deepEqual(
+    config.mcp["user-server"],
+    { type: "local", command: ["user-cmd"], enabled: true },
+    "user's mcp server survives",
+  );
+  assert.equal(config.theme, "tokyonight", "unrelated key preserved");
+
+  assert.equal(await exists(pluginFile), false, "our plugin file gone");
+  assert.ok(await exists(userPlugin), "user's plugin file untouched");
+});
+
+test("uninstall of a config that held ONLY our mcp entry drops the mcp object", async () => {
+  const home = await tempHome();
+  const configFile = await opencodeConfigPath(undefined, home);
+  await writeOpenCodeConfig(opencodeRuntime, home); // only our entry exists
+  await uninstallOpenCodeConfig(home);
+
+  const config = await readJson(configFile);
+  assert.equal(config.mcp, undefined, "empty mcp object removed");
+});
+
+test("uninstall is a clean no-op when nothing was installed", async () => {
+  const home = await tempHome();
+  const u = await uninstallOpenCodeConfig(home);
+  assert.deepEqual(u.removed, []);
+  assert.notEqual(u.failed, true);
+  assert.match(u.detail, /no gocode-notify entries/);
+});
+
+test("uninstall is idempotent (second run finds nothing left to remove)", async () => {
+  const home = await tempHome();
+  await writeOpenCodeConfig(opencodeRuntime, home);
+  await uninstallOpenCodeConfig(home);
+  const second = await uninstallOpenCodeConfig(home);
+  assert.deepEqual(second.removed, []);
+});
+
+test("a malformed opencode.json surfaces as a write failure (no clobber)", async () => {
+  const home = await tempHome();
+  const configFile = await opencodeConfigPath(undefined, home);
+  await fs.mkdir(path.dirname(configFile), { recursive: true });
+  await fs.writeFile(configFile, "{not valid json");
+
+  const r = await writeOpenCodeConfig(opencodeRuntime, home);
+  assert.equal(r.failed, true);
+  assert.deepEqual(r.written, [], "nothing written when the parse fails");
+  // The user's (broken) file is left untouched rather than overwritten.
+  assert.equal(await fs.readFile(configFile, "utf8"), "{not valid json");
+});
+
+test("defaultConfigWriter routes OpenCode to writeOpenCodeConfig", async () => {
+  const home = await tempHome();
+  const r = await defaultConfigWriter(opencodeRuntime, home);
+  assert.equal(r.runtime, OPENCODE_RUNTIME_NAME);
+  assert.equal(r.skipped, false);
+  assert.ok(r.written.length >= 2, "opencode.json + plugin written");
+  assert.ok(await exists(await opencodeConfigPath(undefined, home)));
+  assert.ok(await exists(await opencodePluginPath(undefined, home)));
+});
+
+// ── setup() integration: all three runtimes configured in one run ────────────
+
+function spyPair(result: LoginResult): {
+  impl: (o: LoginOptions) => Promise<LoginResult>;
+} {
+  return { impl: async () => result };
+}
+
+const okPair: LoginResult = {
+  ok: true,
+  credentials: {
+    api_key: "gck_freshkey000000000000000000000",
+    server: "https://oh.jeltechsolutions.com",
+    user_id: "github:999",
+    label: "fresh",
+  },
+};
+
+test("setup() configures Claude + Cursor + OpenCode when all three dirs exist", async () => {
+  const home = await tempHome();
+  // Pre-pair so setup skips the network, and create the three runtime dirs so the
+  // REAL detector finds all three (no detect stub — exercise the real wiring).
+  const creds: Credentials = {
+    api_key: "gck_testkey0000000000000000000000",
+    server: "https://creds.invalid",
+    user_id: "github:123",
+    label: "test",
+  };
+  await writeCredentials(creds, home);
+  await fs.mkdir(path.join(home.home, ".claude"), { recursive: true });
+  await fs.mkdir(path.join(home.home, ".cursor"), { recursive: true });
+  await fs.mkdir(path.join(home.home, ".config", "opencode"), { recursive: true });
+
+  const result = await setup({
+    home: home.home,
+    pairImpl: spyPair(okPair).impl,
+    // no detectImpl, no writeConfig → real detector + real defaultConfigWriter.
+  });
+
+  assert.equal(result.ok, true);
+  const configured = result.configs.filter((c) => !c.failed && !c.skipped).map((c) => c.runtime);
+  for (const name of ["Claude Code", "Cursor", OPENCODE_RUNTIME_NAME]) {
+    assert.ok(configured.includes(name), `${name} configured in one setup() run`);
+  }
+
+  // All three runtimes actually wrote their config files under the temp HOME.
+  assert.ok(await exists(claudeSettingsPath(home)), "Claude settings.json written");
+  assert.ok(await exists(cursorHooksPath(home)), "Cursor hooks.json written");
+  const opencodeConfig = await readJson(await opencodeConfigPath(undefined, home));
+  assert.ok(opencodeConfig.mcp[MCP_SERVER_NAME], "OpenCode mcp.gocode-notify written");
+  assert.ok(await exists(await opencodePluginPath(undefined, home)), "OpenCode plugin written");
+});
+
+// Reference OPENCODE_MCP_ENTRY so a drift in its shape is caught at compile time.
+test("OPENCODE_MCP_ENTRY is the documented OpenCode shape", () => {
+  assert.equal(OPENCODE_MCP_ENTRY.type, "local");
+  assert.deepEqual([...OPENCODE_MCP_ENTRY.command], ["npx", "-y", "@trygocode/notify", "mcp"]);
+  assert.equal(OPENCODE_MCP_ENTRY.enabled, true);
+});
