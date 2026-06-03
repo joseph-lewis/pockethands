@@ -76,13 +76,61 @@ images, THEN migrate.
      endpoint) that alerts when the socket disappears.
    - Save image `.tar` snapshots on every successful rebuild.
 
+## What we actually did (2026-06-04) — auto-recovery, NOT a native-dockerd swap
+
+After the Docker Desktop restart revived the engine, deeper inspection showed
+the full stack is **tightly wired into Docker Desktop's engine**: openhands-app
+mounts `/var/run/docker.sock` to spawn **per-user sandbox containers** (Docker-
+in-Docker), all images + the `oh-mcp` network + `host.docker.internal` gateway
+live in Desktop's engine. A native-dockerd swap is therefore a multi-hour,
+whole-server-down-if-it-fails migration (the two engines also fight over
+`/var/run/docker.sock`). The REAL bug was that **nothing auto-recovered** when
+the engine wedged. So we fixed *that* instead — low risk, zero downtime:
+
+1. **Image `.tar` backups** (`/home/claude/image-backups/`) — `docker save` of the
+   running prod image (v42), the sandbox runtime (1.22.1), and the 3 MCP images.
+   Run as a transient `systemd-run --user` unit so it can't be orphaned. This is
+   the recovery artifact whose absence trapped us before.
+2. **WSL engine watchdog** (`/home/claude/bin/docker-engine-watchdog.sh` +
+   `docker-engine-watchdog.{service,timer}`, user systemd, every 60 s). On a dead
+   `docker ps` it (a) tries `DockerCli.exe -SwitchLinuxEngine`, then (b) a full
+   `Docker Desktop.exe` kill+relaunch, then (c) nudges openhands-app. Happy path
+   logs nothing and exits 0. `Linger=yes` → runs without a login, survives reboot.
+3. **openhands-app unit hardening** — `RestartSec` 10 s → 30 s (less crash-loop
+   spam) and `StartLimitIntervalSec=0` (never permanently gives up, so it always
+   recovers once Docker is back, instead of silently crash-looping forever).
+
+The repo-tracked copies of the watchdog + units live in
+`server-infra/docker-reliability/`.
+
+### Why this is enough for the first tester cohort
+
+- The engine now self-heals within ~60 s of a wedge — no more multi-hour 502s.
+- The sandbox reaper (`OPENHANDS_SANDBOX_REAPER_ENABLED=true`, idle TTL 3600 s,
+  sweep 300 s) stops idle per-user sandboxes from piling up.
+- Host: 16 cores / 30 GiB RAM / 937 GB disk free → comfortable for ~6–8
+  *concurrent active* testers (10 total signed-in is fine; rarely all active at
+  once). Bump RAM if you expect 10 simultaneous heavy sessions.
+- Signin is gated by `OPENHANDS_ALLOWED_GITHUB_LOGINS` — **add each tester's
+  GitHub login there** before they can sign in (AGENTS.md rule 3).
+
+## The native-dockerd migration (still the long-term ideal — deferred)
+
+Now that `.tar` image backups exist, a future planned maintenance window can do
+the full native-dockerd swap cleanly (install docker-ce as a systemd service →
+`docker load` the tars → re-create `oh-mcp` network → cut the unit's socket over
+→ verify per-user sandbox spawning). Deferred because it's whole-server-down-if-
+it-fails and shouldn't run mid-testing. The watchdog makes Docker Desktop
+reliable enough that this is no longer urgent.
+
 ## Status
 
 - ✅ Root cause identified + documented.
-- ✅ Native-dockerd feasibility confirmed (systemd + passwordless sudo present).
-- ⏸ Blocked on a one-time Docker Desktop restart (human) before the migration
-  can proceed without rebuilding the whole image chain.
-- ⏸ Mac Ralph paused on T7 until the server is back.
+- ✅ Image `.tar` backups created (recovery artifact gap closed).
+- ✅ Engine watchdog deployed + active (60 s, survives reboot via linger).
+- ✅ openhands-app unit hardened (backoff + never-give-up).
+- ✅ Server verified HTTP 200 throughout; zero downtime.
+- ⏭ Native-dockerd migration deferred to a planned maintenance window.
 
 ## Key facts
 

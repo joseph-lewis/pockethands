@@ -1,0 +1,8 @@
+[Unit]
+Description=Docker Desktop engine watchdog (auto-recover dead socket for openhands-app)
+After=default.target
+
+[Service]
+Type=oneshot
+ExecStart=/home/claude/bin/docker-engine-watchdog.sh
+TimeoutStartSec=300

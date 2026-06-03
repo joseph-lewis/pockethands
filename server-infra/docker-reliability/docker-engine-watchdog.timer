@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the Docker engine watchdog every minute
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=60
+AccuracySec=15s
+Unit=docker-engine-watchdog.service
+
+[Install]
+WantedBy=timers.target
