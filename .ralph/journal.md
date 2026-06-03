@@ -66,3 +66,23 @@
 - Files changed: tools/gocode-notify/src/push.ts, tools/gocode-notify/test/push.test.ts
 - Commit: <pending>
 - Notes: Inserted PRD §3 between commit (step 7) and push (step 8): fetch → isFastForwardPossible (merge-base --is-ancestor; code 1=diverged, 0/128=FF) → on divergence `pull --rebase --autostash` → clean refreshes short SHA + falls through to plain FF push; conflict collects unmerged files (diff --diff-filter=U), `rebase --abort` (autostash restores), NO push, error-class conflict signal, new outcome `conflict-aborted` (exit 0). Gate `auto_push.pull_before_push` default true; ===false opts back to FF-only. Never --force, never -X theirs/ours. DECISION: emitted the conflict as kind:"error" (PRD §4 says git_conflict IS error-class) rather than adding a `git_conflict` kind to send.ts NOTIFY_KINDS — that schema + deep-link payload + conversation_id are the later Phase 2/3 tasks; using "error" now avoids preempting them and is reversible. CLI has no conversation_id (dev-machine context) so no deep-link payload here. fetch failure (offline/new branch) falls through to the existing plain push. Server-sandbox parity is the next (separate) task.
+
+### iter-006 @ 2026-06-03 15:53
+- Task picked: Extend the server sandbox push (Notify T-P1) with the §3 pull-before-push flow + conflict persist/enqueue.
+- Result: question_raised
+- Tests: skipped (no code written this iter)
+- Lint: skipped
+- Sentinel: skipped (no diff to review)
+- Files changed: none by me (left tree untouched). Pending question file added.
+- Commit: none
+- Notes: DUPLICATE-LOOP COLLISION. Two iter-006 tmux sessions on this repo/branch (ralph-iter-006-8636=me @15:48:44; ralph-iter-006-92428=sibling @15:46:12, PID 92671). Sibling is ACTIVELY writing sandbox_push.py (mtime advancing) implementing my exact task, and also touched notify_settings_schema.py (a different task). My first Edit failed "File has been modified since read". Halting WITHOUT stash/checkout/commit so I don't clobber the live writer or double-commit. Raised user_blocking Q-20260603T055316Z-iter6-duplicate-loop-collision.md → human must kill the duplicate runner (single-flight per branch). Did NOT run `git checkout -- .` (the dirty files are the sibling's in-flight work, not mine).
+
+### iter-006 @ 2026-06-03 15:58
+- Task picked: Extend the server sandbox push (Notify T-P1) with the §3 pull-before-push flow + persist conversation_conflict / enqueue git_conflict on conflict.
+- Result: success
+- Tests: pass (no-op echo gate; targeted pytest 103/103 — tests/push/test_sandbox_push.py + test_notify_settings_schema.py; ruff clean on changed files)
+- Lint: pass (no-op echo gate; ruff 0.15.14 "All checks passed!" on the 3 changed .py files)
+- Sentinel: skipped (infra 401 token_invalidated — reviewer model `cx/gpt-5.5-review` auth invalidated, 8/8 analyzer modules failed; skip_if_unreachable=true → gate passes per prompt §15; runId bwkgesochz3a6u6bd92drmrm)
+- Files changed: .pockethands-patches/v0/openhands/server/push/sandbox_push.py, .pockethands-patches/v0/openhands/server/push/notify_settings_schema.py, .pockethands-patches/v0/tests/push/test_sandbox_push.py, .pockethands-patches/v0/tests/push/test_notify_settings_schema.py
+- Commit: <pending>
+- Notes: Mirrored CLI push.ts §3 (iter-005) into maybe_auto_push as step 7.5 between commit and push: fetch → is_fast_forward_possible (merge-base --is-ancestor; 1=diverged) → on divergence `pull --rebase --autostash`; clean rebase refreshes short SHA + falls through to FF push; conflict collects unmerged files (diff --name-only --diff-filter=U), `rebase --abort` (autostash restores tree), NO push, new outcome `conflict-aborted`. Added `auto_push.pull_before_push` (default true) to notify_settings_schema defaults+validation (incl. its shape test). Never --force, never -X theirs/ours. DECISION (mirrors iter-005): the §4 "persist conversation_conflict + enqueue git_conflict push" landed as INJECTABLE SEAMS on on_sandbox_turn_complete (persist_conflict / enqueue_conflict_push callbacks + frozen ConflictInfo{conversation_id,user_id,repo_key,branch,remote,conflicting_files}; best-effort, raising seam swallowed, default logged no-op) rather than building the concrete persistence model + git_conflict push KIND now — those are explicitly the NEXT tracker task (and would be a hard-to-reverse DB-schema/wire-contract change); the seam is the stable plug-in point. Added _extract_conversation_id mirroring hooks.py. 3 pre-existing unrelated failures (test_payload_contract/test_routes_isolation/test_token_cleanup — SQLite PK reuse) verified to reproduce with my changes stashed.

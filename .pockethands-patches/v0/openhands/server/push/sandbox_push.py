@@ -278,6 +278,12 @@ class SandboxPushResult:
     message: Optional[str] = None
     generator: Optional[str] = None
     detail: Optional[str] = None
+    # The push remote (resolved at step 4). Surfaced so the turn hook can build
+    # the §4 conflict record / git_conflict signal without re-resolving it.
+    remote: Optional[str] = None
+    # Unmerged files reported by git on a ``conflict-aborted`` outcome (PRD §3
+    # step 3b). Empty list if git reported none; ``None`` on every other outcome.
+    conflicting_files: Optional[list[str]] = None
     # The commit summary the EXISTING state-change push should carry in its body
     # so we never double-send our own notification (PRD §4). Set only on a push.
     notification_title: Optional[str] = None
@@ -291,6 +297,9 @@ class SandboxPushResult:
 #   "clean-tree"                nothing staged after `git add -A`
 #   "commit-failed"             `git commit` returned non-zero
 #   "push-rejected"             push rejected (non-FF / any failure)
+#   "conflict-aborted"          remote moved; pull --rebase hit a conflict → rebase
+#                               aborted (tree restored), NOT pushed, conflict
+#                               persisted + git_conflict push enqueued (PRD §3/§4)
 #   "pushed"                    success: committed + fast-forward pushed
 #   "dry-run"                   resolved + reported, no git writes
 
@@ -350,6 +359,27 @@ def _first_line(text: str) -> str:
         if line.strip():
             return line.strip()
     return ""
+
+
+def is_fast_forward_possible(git: GitRunner, remote: str, branch: str) -> bool:
+    """After a ``git fetch``, decide whether a plain (fast-forward) push is
+    possible: true when the remote-tracking ref ``<remote>/<branch>`` is an
+    ancestor of (or equal to) HEAD — i.e. we already have everything the remote
+    has. False ONLY when the remote has commits we don't (a non-FF push). A
+    missing remote ref (brand-new branch fetch didn't create) counts as
+    FF-possible. Mirrors ``push.ts`` ``isFastForwardPossible`` exactly.
+    """
+    ancestor = git(["merge-base", "--is-ancestor", f"{remote}/{branch}", "HEAD"])
+    # 0   → remote is an ancestor of HEAD (or equal) → FF push OK.
+    # 1   → remote has diverged → non-FF → must `pull --rebase` first.
+    # 128 → unknown ref (new branch) → nothing to rebase onto → treat as FF.
+    return ancestor.code != 1
+
+
+def parse_conflict_files(stdout: str) -> list[str]:
+    """Parse the unmerged-file list from ``git diff --name-only --diff-filter=U``.
+    Mirrors ``push.ts`` ``parseConflictFiles``."""
+    return [line.strip() for line in stdout.split("\n") if line.strip()]
 
 
 def maybe_auto_push(
@@ -438,6 +468,52 @@ def maybe_auto_push(
             _remove_commit_file(commit_file)
 
         sha = git(["rev-parse", "--short", "HEAD"]).stdout.strip() or None
+
+        # ── Step 7.5 (PRD §3): pull-before-push. Default ON; opt out with
+        #    `auto_push.pull_before_push: false` (FF-only, the Notify-original
+        #    behaviour). Runs AFTER the commit so any local work is already a
+        #    commit being rebased atop the remote. Mirrors `push.ts` step 7.5. ──
+        if auto_push.get("pull_before_push") is not False:
+            # Learn the remote state. A fetch failure (offline / brand-new
+            # branch) falls through to the plain push, which still handles a
+            # non-FF rejection safely.
+            fetched = git(["fetch", remote, branch])
+            if fetched.code == 0 and not is_fast_forward_possible(git, remote, branch):
+                # Remote moved — a plain push would be non-FF. Rebase our commit
+                # atop it. NEVER auto-resolve (-X theirs/ours) — that loses work;
+                # reasoned resolution is AI-Solve's job (PRD §5), user-initiated.
+                pulled = git(["pull", "--rebase", "--autostash", remote, branch])
+                if pulled.code != 0:
+                    # A REAL conflict (or pull failure): RESTORE the tree
+                    # byte-for-byte and do NOT push. `--autostash` restores any
+                    # stray changes on abort (PRD §3 step 3b).
+                    conflicting = parse_conflict_files(
+                        git(["diff", "--name-only", "--diff-filter=U"]).stdout
+                    )
+                    git(["rebase", "--abort"])
+                    file_list = ", ".join(conflicting) if conflicting else "remote changes"
+                    n = len(conflicting) or "remote"
+                    body = (
+                        f"{branch} — remote changed; rebase conflicts in {n} "
+                        "file(s). Pull + resolve (or use AI-Solve)."
+                    )
+                    return SandboxPushResult(
+                        outcome="conflict-aborted",
+                        branch=branch,
+                        remote=remote,
+                        sha=sha,
+                        message=message,
+                        generator=generator,
+                        conflicting_files=conflicting,
+                        detail=f"rebase conflict aborted; not pushed ({file_list})",
+                        # Carried for the turn hook to shape the §4 git_conflict
+                        # push (an error-class, deep-linked notification).
+                        notification_title="Push needs a merge",
+                        notification_body=body,
+                    )
+                # Clean rebase: our commit now sits atop the remote → an FF push
+                # works. The rebase rewrote HEAD, so refresh the short SHA.
+                sha = git(["rev-parse", "--short", "HEAD"]).stdout.strip() or sha
 
         # ── Step 8: fast-forward push. NEVER --force. ──
         pushed = git(["push", remote, branch])
@@ -582,6 +658,47 @@ def _extract_repo_key(session: Any) -> Optional[str]:
     return str(value) if value else None
 
 
+def _extract_conversation_id(session: Any) -> Optional[str]:
+    """Best-effort pull a conversation id out of the session object.
+
+    Mirrors ``hooks.py`` ``_extract_conversation_id`` so the §4 conflict record
+    keys off the SAME conversation identity the existing state-change push uses
+    (the deep-link target, PRD §4)."""
+    for attr in ("conversation_id", "sid", "session_id", "id"):
+        value = getattr(session, attr, None)
+        if value:
+            return str(value)
+    return None
+
+
+@dataclass(frozen=True)
+class ConflictInfo:
+    """The §4 conflict signal handed to the persistence + push-enqueue seams when
+    a sandbox auto-push aborts on a rebase conflict (PRD §3 step 3b → §4).
+
+    Carries exactly the fields the §4 ``conversation_conflict`` record and the
+    ``git_conflict`` deep-link payload need
+    (``{conversation_id, repo_key, branch, remote, conflicting_files[]}``) plus
+    the resolved ``user_id`` for per-user isolation. The concrete persistence
+    model + the ``git_conflict`` push KIND are a later task; this is the stable
+    seam they plug into (mirrors the CLI, which emits the conflict via its
+    injected ``send``)."""
+
+    conversation_id: Optional[str]
+    user_id: str
+    repo_key: Optional[str]
+    branch: Optional[str]
+    remote: Optional[str]
+    conflicting_files: tuple[str, ...]
+
+
+# The §4 seams (injected with fakes in tests; the real ``conversation_conflict``
+# persistence + ``git_conflict`` dispatcher wire into these in a later task).
+# Both are best-effort: a seam that raises is swallowed (PRD §4 "never block").
+ConflictPersister = Callable[["ConflictInfo"], None]
+ConflictPushEnqueuer = Callable[["ConflictInfo"], None]
+
+
 @dataclass
 class SandboxTurnHookResult:
     """What :func:`on_sandbox_turn_complete` did — returned for observability and
@@ -590,6 +707,32 @@ class SandboxTurnHookResult:
     ran: bool = False
     skipped_reason: Optional[str] = None
     push: Optional[SandboxPushResult] = None
+    # The §4 conflict signal, set ONLY on a ``conflict-aborted`` push (after the
+    # persist + enqueue seams ran). None on every other outcome.
+    conflict: Optional[ConflictInfo] = None
+
+
+def _run_conflict_seam(
+    seam: Optional[Callable[["ConflictInfo"], None]],
+    info: "ConflictInfo",
+    name: str,
+) -> None:
+    """Invoke a §4 conflict seam best-effort. An unwired seam logs (so the
+    conflict is still observable via the returned result); a raising seam is
+    swallowed so a persistence/dispatch fault never blocks the turn (PRD §4)."""
+    if seam is None:
+        logger.info(
+            "sandbox_push: %s seam not wired — conflict captured in result only "
+            "(conversation_id=%r files=%s)",
+            name,
+            info.conversation_id,
+            list(info.conflicting_files),
+        )
+        return
+    try:
+        seam(info)
+    except Exception:  # noqa: BLE001 — a seam fault must never block the turn
+        logger.warning("sandbox_push: %s seam raised — suppressed", name, exc_info=True)
 
 
 def on_sandbox_turn_complete(
@@ -600,6 +743,8 @@ def on_sandbox_turn_complete(
     compose: Optional[CommitComposer] = None,
     settings: Optional[dict[str, Any]] = None,
     llm_summarise: Optional[Callable[[str], str]] = None,
+    persist_conflict: Optional[ConflictPersister] = None,
+    enqueue_conflict_push: Optional[ConflictPushEnqueuer] = None,
 ) -> SandboxTurnHookResult:
     """The sandbox turn-completion hook (PRD §4 trigger).
 
@@ -682,7 +827,26 @@ def on_sandbox_turn_complete(
                     "sandbox_push: could not stamp push body onto session", exc_info=True
                 )
 
-        return SandboxTurnHookResult(ran=True, push=result)
+        # On a conflict-aborted push (PRD §3 step 3b → §4): build the conflict
+        # signal and hand it to the persistence + push-enqueue seams. We do NOT
+        # stamp the state-change push here — the conflict is its OWN error-class,
+        # deep-linked `git_conflict` push (enqueued via the seam), not the
+        # `finished` notification (PRD §4). The concrete `conversation_conflict`
+        # model + `git_conflict` kind wire into these seams in a later task.
+        conflict: Optional[ConflictInfo] = None
+        if result.outcome == "conflict-aborted":
+            conflict = ConflictInfo(
+                conversation_id=_extract_conversation_id(session),
+                user_id=user_id,
+                repo_key=repo_key,
+                branch=result.branch,
+                remote=result.remote,
+                conflicting_files=tuple(result.conflicting_files or ()),
+            )
+            _run_conflict_seam(persist_conflict, conflict, "persist_conflict")
+            _run_conflict_seam(enqueue_conflict_push, conflict, "enqueue_conflict_push")
+
+        return SandboxTurnHookResult(ran=True, push=result, conflict=conflict)
     except Exception as exc:  # noqa: BLE001 — last-line defence per PRD §4/§5.7
         logger.warning(
             "sandbox_push: on_sandbox_turn_complete raised — suppressing: %s",
@@ -704,9 +868,14 @@ __all__ = [
     "PROTECTED_BRANCHES",
     "is_protected_branch",
     "resolve_branch",
+    "is_fast_forward_possible",
+    "parse_conflict_files",
     "SandboxPushResult",
     "maybe_auto_push",
     "load_merged_settings",
+    "ConflictInfo",
+    "ConflictPersister",
+    "ConflictPushEnqueuer",
     "SandboxTurnHookResult",
     "on_sandbox_turn_complete",
 ]

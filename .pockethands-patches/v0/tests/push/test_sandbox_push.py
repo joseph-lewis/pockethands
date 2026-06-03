@@ -21,16 +21,19 @@ from pathlib import Path
 import pytest
 
 from openhands.server.push.sandbox_push import (
+    ConflictInfo,
     FileStat,
     GitResult,
     SandboxPushResult,
     build_deterministic_message,
     infer_commit_type,
+    is_fast_forward_possible,
     is_protected_branch,
     load_merged_settings,
     make_git_runner,
     maybe_auto_push,
     on_sandbox_turn_complete,
+    parse_conflict_files,
     parse_numstat,
     resolve_branch,
 )
@@ -45,7 +48,14 @@ class FakeGit:
     """Maps a git subcommand (first arg) to a canned :class:`GitResult` and
     records every invocation's argv. ``rev-parse`` is special-cased by its
     second arg so the same fake can answer is-inside-work-tree, abbrev-ref,
-    --verify, and --short HEAD distinctly."""
+    --verify, and --short HEAD distinctly.
+
+    The §3 pull-before-push subcommands are special-cased too (their canonical
+    git names carry hyphens that can't be kwarg keys): ``fetch`` → ``fetch``,
+    ``merge-base --is-ancestor`` → ``merge_base`` (DEFAULT code 0 = FF possible,
+    so the pre-§3 happy-path fakes are unaffected), ``pull`` → ``pull``,
+    ``rebase`` → ``rebase``, ``diff --name-only --diff-filter=U`` →
+    ``conflict_files``."""
 
     def __init__(self, **canned: GitResult):
         self.canned = canned
@@ -66,6 +76,18 @@ class FakeGit:
                 return self.canned.get("short_sha", GitResult(0, "abc1234\n"))
         if sub == "diff" and "--numstat" in argv:
             return self.canned.get("numstat", GitResult(0, "", ""))
+        if sub == "diff" and "--diff-filter=U" in argv:
+            return self.canned.get("conflict_files", GitResult(0, "", ""))
+        if sub == "fetch":
+            return self.canned.get("fetch", GitResult(0, "", ""))
+        if sub == "merge-base":
+            # DEFAULT 0 → remote is an ancestor of HEAD → FF push possible (no
+            # pull needed). Script code 1 to force the divergent rebase path.
+            return self.canned.get("merge_base", GitResult(0, "", ""))
+        if sub == "pull":
+            return self.canned.get("pull", GitResult(0, "", ""))
+        if sub == "rebase":
+            return self.canned.get("rebase", GitResult(0, "", ""))
         return self.canned.get(sub, GitResult(0, "", ""))
 
     def ran(self, *prefix) -> bool:
@@ -296,6 +318,154 @@ def test_flow_never_raises_on_runner_exception():
 
 
 # --------------------------------------------------------------------------
+# PRD §3 pull-before-push flow (fetch → FF push OR pull --rebase → push;
+# conflict → rebase --abort + no push). Mirrors the CLI push.ts matrix.
+# --------------------------------------------------------------------------
+
+
+def test_ff_still_works_with_pull_before_push_on():
+    # Remote has NOT moved (merge-base --is-ancestor → 0 = FF possible): the
+    # flow fetches, sees FF is fine, and pushes WITHOUT a pull/rebase.
+    git = FakeGit(
+        numstat=GitResult(0, "1\t0\tfile.py\n"),
+        merge_base=GitResult(0, ""),  # remote is an ancestor of HEAD → FF
+        push=GitResult(0, ""),
+    )
+    res = maybe_auto_push(settings=_enabled(), work_dir="/x", git=git)
+    assert res.outcome == "pushed"
+    assert git.ran("fetch", "origin", "feature-x")
+    assert not git.ran("pull", "--rebase", "--autostash", "origin", "feature-x")
+    assert not git.ran("rebase", "--abort")
+    assert git.ran("push", "origin", "feature-x")
+
+
+def test_remote_moved_clean_rebase_then_pushes():
+    # Remote moved (merge-base → 1 = diverged) but the rebase is CLEAN → the
+    # flow pulls --rebase --autostash, refreshes the SHA, then pushes.
+    git = FakeGit(
+        numstat=GitResult(0, "1\t0\tfile.py\n"),
+        merge_base=GitResult(1, ""),  # diverged → must pull --rebase
+        pull=GitResult(0, ""),  # clean rebase
+        short_sha=GitResult(0, "rebased1\n"),
+        push=GitResult(0, ""),
+    )
+    res = maybe_auto_push(settings=_enabled(), work_dir="/x", git=git)
+    assert res.outcome == "pushed"
+    assert git.ran("pull", "--rebase", "--autostash", "origin", "feature-x")
+    assert not git.ran("rebase", "--abort")
+    assert git.ran("push", "origin", "feature-x")
+    # The SHA the notification carries is the post-rebase HEAD.
+    assert res.sha == "rebased1"
+
+
+def test_remote_moved_conflict_aborts_no_push():
+    # Remote moved AND the rebase hits a conflict → abort (tree restored),
+    # NEVER push, surface the conflicting files, and still return cleanly
+    # (the caller maps every result to exit 0).
+    git = FakeGit(
+        numstat=GitResult(0, "1\t0\tfile.py\n"),
+        merge_base=GitResult(1, ""),  # diverged
+        pull=GitResult(1, "", "CONFLICT (content): Merge conflict in app.py"),
+        conflict_files=GitResult(0, "app.py\nlib/util.py\n"),
+        push=GitResult(0, ""),  # would succeed — but must NOT be reached
+    )
+    res = maybe_auto_push(settings=_enabled(), work_dir="/x", git=git)
+    assert res.outcome == "conflict-aborted"
+    assert res.branch == "feature-x"
+    assert res.remote == "origin"
+    assert res.conflicting_files == ["app.py", "lib/util.py"]
+    # Tree restored, nothing pushed.
+    assert git.ran("rebase", "--abort")
+    assert not git.ran("push", "origin", "feature-x")
+    assert not git.ran("push")
+    # Carries copy for the §4 git_conflict push.
+    assert res.notification_title == "Push needs a merge"
+    assert "remote changed" in (res.notification_body or "")
+
+
+def test_conflict_path_never_force_pushes():
+    git = FakeGit(
+        numstat=GitResult(0, "1\t0\tfile.py\n"),
+        merge_base=GitResult(1, ""),
+        pull=GitResult(1, "", "CONFLICT"),
+        conflict_files=GitResult(0, "app.py\n"),
+    )
+    maybe_auto_push(settings=_enabled(), work_dir="/x", git=git)
+    flat = [tok for call in git.calls for tok in call]
+    assert "--force" not in flat
+    assert "-f" not in flat
+    assert "--force-with-lease" not in flat
+    # And NEVER an auto-resolution strategy (PRD §3 "Never -X theirs/ours").
+    assert "-X" not in flat
+    assert "theirs" not in flat and "ours" not in flat
+
+
+def test_conflict_with_no_reported_files_still_aborts():
+    # git can report a conflict via the pull exit code yet list no unmerged
+    # paths (e.g. an autostash-restore failure); still abort + no push.
+    git = FakeGit(
+        numstat=GitResult(0, "1\t0\tfile.py\n"),
+        merge_base=GitResult(1, ""),
+        pull=GitResult(1, "", "could not apply"),
+        conflict_files=GitResult(0, "\n"),
+    )
+    res = maybe_auto_push(settings=_enabled(), work_dir="/x", git=git)
+    assert res.outcome == "conflict-aborted"
+    assert res.conflicting_files == []
+    assert git.ran("rebase", "--abort")
+    assert not git.ran("push")
+
+
+def test_pull_before_push_false_is_ff_only():
+    # Opt-out: no fetch / merge-base / pull at all — straight to the plain push
+    # (the Notify-original behaviour). A non-FF rejection still just errors.
+    git = FakeGit(
+        numstat=GitResult(0, "1\t0\tfile.py\n"),
+        push=GitResult(0, ""),
+    )
+    res = maybe_auto_push(
+        settings=_enabled(pull_before_push=False), work_dir="/x", git=git
+    )
+    assert res.outcome == "pushed"
+    assert not git.ran("fetch")
+    assert not git.ran("merge-base")
+    assert not git.ran("pull")
+    assert git.ran("push", "origin", "feature-x")
+
+
+def test_fetch_failure_falls_through_to_plain_push():
+    # An offline / brand-new-branch fetch failure must not block the push: the
+    # flow falls through to the plain (still-safe, non-FF-aware) push.
+    git = FakeGit(
+        numstat=GitResult(0, "1\t0\tfile.py\n"),
+        fetch=GitResult(1, "", "fatal: could not read from remote"),
+        push=GitResult(0, ""),
+    )
+    res = maybe_auto_push(settings=_enabled(), work_dir="/x", git=git)
+    assert res.outcome == "pushed"
+    assert git.ran("fetch", "origin", "feature-x")
+    # fetch failed → never attempted a pull/rebase.
+    assert not git.ran("pull")
+    assert git.ran("push", "origin", "feature-x")
+
+
+def test_is_fast_forward_possible_semantics():
+    # 1 → diverged → NOT FF; 0/128 → FF possible. Mirrors push.ts.
+    assert is_fast_forward_possible(FakeGit(merge_base=GitResult(0, "")), "origin", "b")
+    assert not is_fast_forward_possible(
+        FakeGit(merge_base=GitResult(1, "")), "origin", "b"
+    )
+    assert is_fast_forward_possible(
+        FakeGit(merge_base=GitResult(128, "", "unknown ref")), "origin", "b"
+    )
+
+
+def test_parse_conflict_files_trims_and_drops_blanks():
+    assert parse_conflict_files("a.py\n\n  b/c.py  \n") == ["a.py", "b/c.py"]
+    assert parse_conflict_files("") == []
+
+
+# --------------------------------------------------------------------------
 # Deterministic message + helpers
 # --------------------------------------------------------------------------
 
@@ -413,6 +583,76 @@ def test_integration_clean_tree_no_op(tmp_path):
         settings=_enabled(), work_dir=str(work), git=make_git_runner(str(work))
     )
     assert res.outcome == "clean-tree"
+
+
+@pytest.mark.skipif(not _has_git(), reason="git not available")
+def test_integration_real_repo_conflict_aborts_and_restores(tmp_path):
+    # Two clones of one bare remote race: clone B pushes a change to a line,
+    # clone A commits a CONFLICTING change to the same line. A's auto-push must
+    # fetch, detect divergence, hit the rebase conflict, ABORT (tree restored,
+    # A's commit intact), and push NOTHING — proving the real command strings
+    # work end-to-end (PRD §3 A2: clean abort, no lost commits).
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+
+    def _clone(name: str) -> Path:
+        d = tmp_path / name
+        subprocess.run(
+            ["git", "clone", str(remote), str(d)], check=True, capture_output=True
+        )
+        _git(d, "config", "user.email", "ralph@example.com")
+        _git(d, "config", "user.name", "Ralph")
+        return d
+
+    seed = _clone("seed")
+    _git(seed, "checkout", "-b", "feature-x")
+    (seed / "conflict.txt").write_text("base line\n")
+    _git(seed, "add", "-A")
+    _git(seed, "commit", "-m", "seed")
+    _git(seed, "push", "-u", "origin", "feature-x")
+
+    work_a = _clone("work_a")
+    _git(work_a, "checkout", "feature-x")
+    work_b = _clone("work_b")
+    _git(work_b, "checkout", "feature-x")
+
+    # B advances the remote on the contested line.
+    (work_b / "conflict.txt").write_text("remote wins\n")
+    _git(work_b, "add", "-A")
+    _git(work_b, "commit", "-m", "remote change")
+    _git(work_b, "push", "origin", "feature-x")
+
+    # A has an uncommitted, conflicting change to the same line.
+    (work_a / "conflict.txt").write_text("local wins\n")
+    head_before = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=work_a, capture_output=True, text=True
+    ).stdout.strip()
+
+    res = maybe_auto_push(
+        settings=_enabled(), work_dir=str(work_a), git=make_git_runner(str(work_a))
+    )
+    assert res.outcome == "conflict-aborted"
+    assert "conflict.txt" in (res.conflicting_files or [])
+
+    # The tree is clean (rebase aborted) and A's commit is intact — nothing lost.
+    status = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=work_a, capture_output=True, text=True
+    ).stdout
+    assert "rebase" not in status.lower()
+    head_after = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=work_a, capture_output=True, text=True
+    ).stdout.strip()
+    # A's auto-commit landed locally (HEAD moved once for the commit); the
+    # rebase abort left it as the tip — and it was NOT pushed to the remote.
+    assert head_after != head_before
+    remote_log = subprocess.run(
+        ["git", "log", "--oneline", "feature-x"],
+        cwd=remote,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert "remote change" in remote_log
+    assert "local wins" not in remote_log
 
 
 # --------------------------------------------------------------------------
@@ -596,3 +836,139 @@ def test_sandbox_push_result_is_frozen_dataclass():
     r = SandboxPushResult(outcome="pushed", branch="dev")
     with pytest.raises(Exception):
         r.outcome = "x"  # type: ignore[misc]
+
+
+# --------------------------------------------------------------------------
+# Turn-completion hook — §3/§4 conflict: persist record + enqueue git_conflict
+# --------------------------------------------------------------------------
+
+
+def _conflicting_git():
+    """A fake git that drives maybe_auto_push to a `conflict-aborted` outcome."""
+    return FakeGit(
+        abbrev_ref=GitResult(0, "feature-x\n"),
+        numstat=GitResult(0, "1\t0\tfile.py\n"),
+        short_sha=GitResult(0, "abc1234\n"),
+        merge_base=GitResult(1, ""),  # remote diverged
+        pull=GitResult(1, "", "CONFLICT (content): Merge conflict in app.py"),
+        conflict_files=GitResult(0, "app.py\nlib/util.py\n"),
+        push=GitResult(0, ""),  # must NOT be reached
+    )
+
+
+def test_hook_persists_conflict_and_enqueues_push_on_conflict(tmp_path):
+    factory = _factory(tmp_path)
+    _set_global(factory, "github:1", '{"auto_push": {"enabled": true}}')
+    session = FakeSession(
+        user_id="github:1",
+        work_dir="/sandbox/repo",
+        conversation_id="conv-42",
+        repo_key="repo-abc",
+    )
+    persisted: list[ConflictInfo] = []
+    enqueued: list[ConflictInfo] = []
+
+    res = on_sandbox_turn_complete(
+        session,
+        factory,
+        git=_conflicting_git(),
+        persist_conflict=persisted.append,
+        enqueue_conflict_push=enqueued.append,
+    )
+
+    assert res.ran is True
+    assert res.push is not None and res.push.outcome == "conflict-aborted"
+    # BOTH §4 seams fired exactly once with the full conflict signal.
+    assert len(persisted) == 1 and len(enqueued) == 1
+    info = persisted[0]
+    assert info is enqueued[0] is res.conflict
+    assert info.conversation_id == "conv-42"
+    assert info.user_id == "github:1"
+    assert info.repo_key == "repo-abc"
+    assert info.branch == "feature-x"
+    assert info.remote == "origin"
+    assert info.conflicting_files == ("app.py", "lib/util.py")
+    # A conflict is NOT a `finished` push — it must NOT stamp the state-change push.
+    assert not hasattr(session, "push_body")
+
+
+def test_hook_conflict_seams_are_optional_and_result_still_carries_signal(tmp_path):
+    # With no seams wired (the state before the later persistence/enqueue task),
+    # the hook still completes and surfaces the conflict on the result.
+    factory = _factory(tmp_path)
+    session = FakeSession(user_id="github:1", work_dir="/sandbox/repo", conversation_id="c1")
+    res = on_sandbox_turn_complete(
+        session,
+        factory,
+        git=_conflicting_git(),
+        settings={"auto_push": {"enabled": True}},
+    )
+    assert res.push.outcome == "conflict-aborted"
+    assert res.conflict is not None
+    assert res.conflict.conflicting_files == ("app.py", "lib/util.py")
+
+
+def test_hook_conflict_seam_exception_never_blocks_turn(tmp_path):
+    factory = _factory(tmp_path)
+    session = FakeSession(user_id="github:1", work_dir="/sandbox/repo", conversation_id="c1")
+
+    def boom(_info):
+        raise RuntimeError("persistence down")
+
+    # A raising persist seam is swallowed; the enqueue seam still runs.
+    enqueued: list[ConflictInfo] = []
+    res = on_sandbox_turn_complete(
+        session,
+        factory,
+        git=_conflicting_git(),
+        settings={"auto_push": {"enabled": True}},
+        persist_conflict=boom,
+        enqueue_conflict_push=enqueued.append,
+    )
+    assert res.ran is True
+    assert res.push.outcome == "conflict-aborted"
+    assert len(enqueued) == 1
+
+
+def test_hook_conflict_uses_completing_users_identity(tmp_path):
+    # Isolation: user A enabled auto-push, but the turn belongs to user B. The
+    # conflict signal must carry B's identity, never A's (PRD §0.4 / AC-6).
+    factory = _factory(tmp_path)
+    _set_global(factory, "github:A", '{"auto_push": {"enabled": true}}')
+    session_b = FakeSession(
+        user_id="github:B", work_dir="/sandbox/b-repo", conversation_id="conv-b"
+    )
+    persisted: list[ConflictInfo] = []
+    res = on_sandbox_turn_complete(
+        session_b,
+        factory,
+        git=_conflicting_git(),
+        settings={"auto_push": {"enabled": True}},
+        persist_conflict=persisted.append,
+    )
+    assert res.push.outcome == "conflict-aborted"
+    assert len(persisted) == 1
+    assert persisted[0].user_id == "github:B"
+    assert persisted[0].conversation_id == "conv-b"
+
+
+def test_hook_no_conflict_seam_on_normal_push(tmp_path):
+    # The seams fire ONLY on conflict — a clean push must not call them.
+    factory = _factory(tmp_path)
+    session = FakeSession(user_id="github:1", work_dir="/sandbox/repo", conversation_id="c1")
+    git = FakeGit(
+        numstat=GitResult(0, "1\t0\tfile.py\n"),
+        merge_base=GitResult(0, ""),  # FF possible → no pull, no conflict
+        push=GitResult(0, ""),
+    )
+    persisted: list[ConflictInfo] = []
+    res = on_sandbox_turn_complete(
+        session,
+        factory,
+        git=git,
+        settings={"auto_push": {"enabled": True}},
+        persist_conflict=persisted.append,
+    )
+    assert res.push.outcome == "pushed"
+    assert persisted == []
+    assert res.conflict is None

@@ -90,6 +90,7 @@ def default_settings() -> dict[str, Any]:
             "allow_protected": False,
             "remote": "origin",
             "skip_git_hooks": False,
+            "pull_before_push": True,
         },
         "commit_message": {
             "mode": "auto",
@@ -167,7 +168,14 @@ def _validate_quiet_hours(value: Any) -> dict[str, Any]:
 def _validate_auto_push(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise NotifySettingsError(f"auto_push must be an object, got {type(value).__name__}")
-    allowed = ("enabled", "default_branch", "allow_protected", "remote", "skip_git_hooks")
+    allowed = (
+        "enabled",
+        "default_branch",
+        "allow_protected",
+        "remote",
+        "skip_git_hooks",
+        "pull_before_push",
+    )
     _reject_unknown(value, allowed, "auto_push")
     out: dict[str, Any] = {}
     if "enabled" in value:
@@ -183,6 +191,10 @@ def _validate_auto_push(value: Any) -> dict[str, Any]:
         out["remote"] = remote
     if "skip_git_hooks" in value:
         out["skip_git_hooks"] = _check_bool(value["skip_git_hooks"], "auto_push.skip_git_hooks")
+    if "pull_before_push" in value:
+        out["pull_before_push"] = _check_bool(
+            value["pull_before_push"], "auto_push.pull_before_push"
+        )
     return out
 
 

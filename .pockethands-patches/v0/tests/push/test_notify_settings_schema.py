@@ -59,6 +59,7 @@ def test_default_settings_matches_schema_shape():
         "allow_protected": False,
         "remote": "origin",
         "skip_git_hooks": False,
+        "pull_before_push": True,
     }
     assert d["commit_message"] == {
         "mode": "auto",
