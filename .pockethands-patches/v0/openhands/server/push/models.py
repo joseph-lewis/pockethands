@@ -307,6 +307,73 @@ class ProjectSettingsOverride(Base):
         )
 
 
+# The conversation-conflict lifecycle states (gocode-notify Pull-Before-Push +
+# AI-Solve PRD §4). ``open`` = a real rebase conflict was aborted and a deep-link
+# notification was sent; ``resolving`` = AI-Solve is working it; ``resolved`` =
+# the AI pushed a confident merge; ``acknowledged`` = the user dismissed the
+# banner to resolve manually. The route layer validates transitions; the GET
+# surface treats ``open``/``resolving``/``resolved`` as live and ``acknowledged``
+# as cleared (banner gone).
+CONFLICT_STATUS_OPEN = "open"
+CONFLICT_STATUS_RESOLVING = "resolving"
+CONFLICT_STATUS_RESOLVED = "resolved"
+CONFLICT_STATUS_ACKNOWLEDGED = "acknowledged"
+CONFLICT_STATUSES = (
+    CONFLICT_STATUS_OPEN,
+    CONFLICT_STATUS_RESOLVING,
+    CONFLICT_STATUS_RESOLVED,
+    CONFLICT_STATUS_ACKNOWLEDGED,
+)
+
+
+class ConversationConflict(Base):
+    """A persisted push-blocking git conflict for one conversation (PRD §4).
+
+    When the sandbox auto-push aborts on a real rebase conflict (PRD §3 step 3b),
+    we persist exactly the fields the §4 deep-link notification + the in-chat
+    conflict banner need so the banner survives an app restart and the cold
+    deep-link works:
+    ``{conversation_id, branch, remote, conflicting_files[], created_at, status}``
+    plus the resolved ``user_id`` (per-user isolation — every query filters by it,
+    a client never supplies it) and the stable ``repo_key`` the app/CLI agreed on.
+
+    ``conversation_id`` is the PK so there is at most ONE conflict record per
+    conversation — re-aborting the same conversation's push UPSERTS this row
+    (deduped on the record, PRD §R5) rather than piling up duplicates.
+    ``conflicting_files_json`` stores the file list as a JSON array (no alembic in
+    this overlay — see module docstring; a JSON column keeps the shape free to
+    evolve). ``status`` walks :data:`CONFLICT_STATUSES`.
+    """
+
+    __tablename__ = "conversation_conflicts"
+
+    conversation_id = Column(String(255), primary_key=True)
+    user_id = Column(String(255), nullable=False, index=True)
+    repo_key = Column(String(64), nullable=True)
+    branch = Column(String(255), nullable=True)
+    remote = Column(String(255), nullable=True)
+    conflicting_files_json = Column(Text, nullable=False, default="[]")
+    status = Column(String(16), nullable=False, default=CONFLICT_STATUS_OPEN)
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<ConversationConflict conversation_id={self.conversation_id!r} "
+            f"user_id={self.user_id!r} status={self.status!r} "
+            f"branch={self.branch!r}>"
+        )
+
+
 def hash_api_key(plaintext: str) -> str:
     """Return the lowercase hex SHA-256 of a plaintext `gck_…` API key.
 
@@ -356,6 +423,7 @@ def init_db(engine: Engine) -> None:
             NotifyProjectSettings.__table__,
             ProjectSettings.__table__,
             ProjectSettingsOverride.__table__,
+            ConversationConflict.__table__,
         ],
     )
 
@@ -373,6 +441,12 @@ __all__ = [
     "NotifyProjectSettings",
     "ProjectSettings",
     "ProjectSettingsOverride",
+    "ConversationConflict",
+    "CONFLICT_STATUSES",
+    "CONFLICT_STATUS_OPEN",
+    "CONFLICT_STATUS_RESOLVING",
+    "CONFLICT_STATUS_RESOLVED",
+    "CONFLICT_STATUS_ACKNOWLEDGED",
     "hash_api_key",
     "DEFAULT_DB_PATH",
     "make_engine",

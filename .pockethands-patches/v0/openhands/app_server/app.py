@@ -435,6 +435,18 @@ app.include_router(push_router)
 from openhands.server.push.notify_routes import notify_router
 app.include_router(notify_router)
 
+# PocketHands GOCODE_NOTIFY Pull-Before-Push + AI-Solve — the conversation
+# git-conflict surface (PRD §6/§7). Mounts GET /api/v1/git/conflict +
+# POST /api/v1/git/conflict/acknowledge on the LIVE app_server (mirrors the
+# notify_router precedent directly above). Shares the SAME process-wide session
+# factory (`get_session_factory` from openhands.server.push.routes) the push +
+# notify routers already bind, so no extra lifespan wiring is needed. Per-user
+# isolation: identity comes from the auth-resolved user_id only (gck_ key OR
+# JWT) via the shared `_require_notify_user` dependency; bodies are
+# `extra="forbid"`. The §5 AI-Solve endpoint is a later task, not mounted here.
+from openhands.server.push.conflict_routes import conflict_router
+app.include_router(conflict_router)
+
 # PocketHands GOCODE Project Settings — per-project + global settings endpoints
 # (GoCode Project Settings PRD §4.2). Mounts the six endpoint groups under
 # /api/v1/project-settings on the LIVE app_server (mirrors the notify_router

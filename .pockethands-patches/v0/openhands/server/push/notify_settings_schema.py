@@ -42,14 +42,20 @@ __all__ = [
 # a breaking change that the app + CLI mirrors must track.
 SETTINGS_VERSION = 1
 
-# The five push kinds that own per-kind toggles (PRD §3.4 / §0.4). Kept in sync
+# The push kinds that own per-kind toggles (PRD §3.4 / §0.4). Kept in sync
 # with ``NotifyKind`` in ``notify_routes.py`` — same wire contract.
+# ``git_conflict`` (Pull-Before-Push + AI-Solve PRD §4) is an error-class event
+# (push blocked by a remote conflict). It gets its own per-kind toggle here so a
+# user can silence it, and — like every other kind — it honours quiet_hours via
+# the shared schema; being error-class it should bypass min_duration (a conflict
+# is always worth surfacing), a classification the dispatcher/client enforces.
 _KIND_KEYS = (
     "finished",
     "error",
     "awaiting_input",
     "loop_completed",
     "loop_halted",
+    "git_conflict",
 )
 
 # commit_message.mode enum (PRD §2.3 resolution chain).

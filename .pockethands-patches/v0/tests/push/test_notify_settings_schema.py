@@ -45,6 +45,7 @@ def test_default_settings_matches_schema_shape():
         "awaiting_input": True,
         "loop_completed": True,
         "loop_halted": True,
+        "git_conflict": True,
     }
     assert d["min_duration_seconds"] == 0
     assert d["quiet_hours"] == {

@@ -49,7 +49,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 
-from .dispatcher import LOOP_KIND_COPY, PushDispatcher
+from .dispatcher import CONFLICT_KIND_COPY, LOOP_KIND_COPY, PushDispatcher
 from .models import (
     AgentApiKey,
     NotifyProjectSettings,
@@ -117,6 +117,7 @@ _DEFAULT_TITLES: dict[str, str] = {
     "error": "Agent hit an error",
     "awaiting_input": "Agent needs you",
     **{kind: title for kind, (title, _body) in LOOP_KIND_COPY.items()},
+    **{kind: title for kind, (title, _body) in CONFLICT_KIND_COPY.items()},
 }
 
 

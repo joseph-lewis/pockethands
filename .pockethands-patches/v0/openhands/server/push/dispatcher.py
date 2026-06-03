@@ -108,10 +108,32 @@ LOOP_KIND_COPY: dict[str, tuple[str, str]] = {
     ),
 }
 
+# gocode-notify conflict kind (Pull-Before-Push + AI-Solve PRD §4). Emitted
+# server-side (NOT by the CLI ``/notify/send`` — it is enqueued by the sandbox
+# auto-push conflict seam) when a remote conflict aborts the push. It is an
+# ERROR-CLASS event: it should bypass the user's ``min_duration_seconds`` (a
+# blocked push is always worth surfacing) while still honouring quiet hours.
+# Kept OUT of ``CANONICAL_KINDS`` (that set stays pinned to the §1 chat-state
+# wire contract) but inside ``ACCEPTED_KINDS`` so the unified push path relays
+# it. The Flutter decoder derives the chat deep-link from ``(kind, payload)``.
+CONFLICT_KINDS: frozenset[str] = frozenset({"git_conflict"})
+
+# Default notification copy for the conflict kind (PRD §4). Title is fixed; the
+# body is templated per-conflict by the enqueuer (``<repo> · <branch> — remote
+# changed. Tap to resolve.``) so this is the fallback when no body is supplied.
+CONFLICT_KIND_COPY: dict[str, tuple[str, str]] = {
+    "git_conflict": (
+        "Push needs a merge",
+        "Remote changed — tap to resolve the conflict.",
+    ),
+}
+
 # Every kind ``send_for_event`` will relay to the FCM wire. Aliases (``done``,
 # ``errored``, …) are in NONE of these sets and so still raise — the
 # no-aliases-on-the-wire contract is preserved.
-ACCEPTED_KINDS: frozenset[str] = CANONICAL_KINDS | RALPH_KINDS | LOOP_KINDS
+ACCEPTED_KINDS: frozenset[str] = (
+    CANONICAL_KINDS | RALPH_KINDS | LOOP_KINDS | CONFLICT_KINDS
+)
 
 # Topic naming convention shared with the client subscription code
 # (``FirebasePushNotificationService.subscribeToConversation``).
@@ -409,6 +431,8 @@ class PushDispatcher:
 __all__ = [
     "ACCEPTED_KINDS",
     "CANONICAL_KINDS",
+    "CONFLICT_KINDS",
+    "CONFLICT_KIND_COPY",
     "DEFAULT_BACKOFF_SCHEDULE_S",
     "DEFAULT_MAX_ATTEMPTS",
     "LOOP_KINDS",
