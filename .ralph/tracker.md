@@ -16,7 +16,7 @@
 - [x] Wire the Notify section to route to the Notify PRD's `NotifySettingsScreen` scoped to the repo (do NOT rebuild Notify UI); add the Phone-notifications `push.*` toggles + quiet hours. Widget tests for the push toggles. Degrade gracefully if the Notify screen isn't present yet (show a "coming soon"/disabled row, never crash).
 - [x] Add entry points: "Project settings" row on `project_detail_screen.dart` (per-repo) + "Project defaults (global)" row in `settings_hub_screen.dart` (global mode) + route registration. Widget tests for both entry points opening the right scope.
 - [x] `/docs` summary `GOCODE_PROJECT_SETTINGS_SUMMARY.md` (schema, scopes, effective-merge, the git-publish defaults PRD B reads, the notify-vs-push distinction). Update the deploy runbook with the new endpoints + WSL rebuild note.
-- [ ] Final gate: `flutter analyze` clean + `flutter test` green across `pockethands/`; the effective-settings endpoint returns correct merged values for a repo with and without an override; PRD B's documented fallback keys (`git_publish.default_branch`, `git_publish.mode`, `git_publish.auto_on_finish`) are present and readable via `GET /api/v1/project-settings?repo_key=…`.
+- [x] Final gate: `flutter analyze` clean + `flutter test` green across `pockethands/`; the effective-settings endpoint returns correct merged values for a repo with and without an override; PRD B's documented fallback keys (`git_publish.default_branch`, `git_publish.mode`, `git_publish.auto_on_finish`) are present and readable via `GET /api/v1/project-settings?repo_key=…`.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
