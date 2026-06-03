@@ -126,3 +126,23 @@
 - Files changed: pockethands/lib/features/conversations/chat_screen.dart, pockethands/lib/features/conversations/autopilot_loop_active.dart (new), DELETED pockethands/lib/features/conversations/composer_mode_toggle.dart + test/features/conversations/composer_mode_toggle_test.dart
 - Commit: pending
 - Notes: New autopilotLoopActiveProvider (StreamProvider.autoDispose.family) polls /ralph/status via shared cadence + ralphStripVisibleForStatus predicate; re-keys orange chrome + _ChatEmpty + status-strip mount off "loop live", not the removed ComposerMode.ralph flag. iter-009 guardrail HIT: reverted an unauthored orphaned half-impl (conversationAutopilotActiveProvider StateProvider in ralph_theme.dart that nothing set/read). Remaining toggle-referencing tests (ralph_routes_test, ralph_agent_mode_regression_test, ralph_brand_color_test) + composer_mode.dart fate are explicitly Phase 5 task 2.
+
+### iter-011 @ 2026-06-03 12:30
+- Task picked: Remove `ComposerModeToggle` from chat_screen.dart AppBar; delete composer_mode_toggle.dart + its tests; re-key orange Autopilot chrome off "loop active for this conversation" (§6.4).
+- Result: question_raised (user_blocking — HALT requested)
+- Tests: skipped (halted before gates)
+- Lint: skipped (halted before gates)
+- Sentinel: skipped (halted before gates; running it would add a 3rd concurrent editor)
+- Files changed: none committed. .ralph/questions/pending/Q-20260603T023021Z-iter11-duplicate-concurrent-loops.md (new question only).
+- Commit: none
+- Notes: DUPLICATE CONCURRENT LOOPS. `pgrep -fl _loop_inner.sh` shows TWO driver groups (88493/88498 and 88578/88584) both on branch ralph/20260603-112327; two live `claude --chrome` iters (3941@12:20, 15375@12:22). The OTHER iteration is implementing THIS same checkbox: it deleted the toggle + test, edited chat_screen.dart, created autopilot_loop_active.dart (StreamProvider.autoDispose.family loop-active), and REVERTED my ralph_theme.dart edit (conversationAutopilotActiveProvider) back to HEAD within ~2min. Working tree is now 100% the other iter's in-flight work — none of mine remains, so I did NOT run `git checkout -- .` (it would corrupt the live concurrent iteration). Deliberately did not commit (index race + duplicate provider) and did not raise `blocking` (oracle = 3rd concurrent claude on same branch). Raised user_blocking so a human kills one duplicate loop → exactly one driver per branch → resume. Reinforces the iter-009 guardrail.
+
+### iter-012 @ 2026-06-03 13:10
+- Task picked: Decide `composer_mode.dart`'s fate; ensure NO dead imports / unused providers; `flutter analyze` clean; rewrite/delete the toggle widget tests so the suite passes. (Prompt header said iter-001 after a state reset; using iter-012 to continue the monotonic commit/journal sequence.)
+- Result: success
+- Tests: pass (modified ralph_brand_color_test 4/4; configured test/lint gates exit 0; did NOT run full suite per guardrail rule 6)
+- Lint: pass (full-project `flutter analyze`: No issues found! 3.6s)
+- Sentinel: unreachable (reviewer provider cx/gpt-5.5-review 401 token_invalidated; 10/10 modules failed → skip_if_unreachable=true → gate passed)
+- Files changed: DELETED composer_mode.dart + 9 toggle/mode tests (composer_mode_test, composer_send_mode_test, ralph_live_retheme_test, ralph_mode_prewarm_test, ralph_send_mode_strip_test, ralph_mode_kill_relaunch_test, ralph_agent_mode_regression_test, ralph_empty_state_test, ralph_populated_chat_invariant_test); EDITED chat_screen.dart (dropped dead import + ComposerSendAction/composerSendActionForMode), main.dart (dropped import + prewarmAllComposerModes call), ralph_brand_color_test.dart (removed already-deleted composer_mode_toggle.dart from its source-scan list).
+- Commit: pending
+- Notes: DECISION = DELETE. After iter-011 re-keyed retheme/empty-state off autopilotLoopActiveProvider, NO lib/ code referenced ComposerModeController/composerModeStoreProvider/composerModeControllerProvider (grep-verified); soft-bias uses autopilotSuggestSoftBiasProvider. Keeping would leave unused providers + dead code (forbidden by task). PRD §6.3 authorizes deletion when nothing references the controller. The 9 deleted tests covered the removed toggle-driven retheme (PRD §12.x Deliverable B). ralph_brand_color_test kept — its kRalphOrange invariants still hold; only its stale composer_mode_toggle.dart path (already deleted iter-011) needed removing. Added a FOLLOW-UP tracker line to re-add loop-active retheme/empty-state widget coverage (iter-011 added none). Only pure-comment historical ComposerMode references remain (autopilot_loop_active.dart, ralph_theme.dart, home_recents_expanded.dart) — not dead imports/providers, left to avoid scope drift.

@@ -69,7 +69,6 @@ import 'autopilot_routing.dart';
 import 'autopilot_suggestion_chip.dart';
 import 'chat_branch_chip.dart';
 import 'composer_draft_store.dart';
-import 'composer_mode.dart';
 import 'ralph_theme.dart';
 import 'event.dart';
 import 'events_service.dart';
@@ -1317,27 +1316,6 @@ class ComposerState {
 /// surfaces in widget tests directly; tests drive the sheet rows
 /// by their `ValueKey`s.
 enum _AttachSource { camera, gallery, file, clipboard, autopilot }
-
-/// What a composer send should do, decided purely from the active
-/// [ComposerMode] (PRD §3.1/§3.2, tracker T03).
-///
-///  - [agentSend]  — the normal turn-by-turn send (today's behavior).
-///  - [ralphSynthesize] — Ralph mode: a plain request becomes a checkbox
-///    PRD and an autonomous loop auto-starts via `RalphApi.synthesize`
-///    (Phase 3, `_sendRalphMode`).
-enum ComposerSendAction { agentSend, ralphSynthesize }
-
-/// Map the active composer [mode] to the send action `_send()` should take.
-/// Kept as a pure top-level function so the mid-conversation switch contract
-/// (T03) is unit-testable without standing up the whole composer widget.
-ComposerSendAction composerSendActionForMode(ComposerMode mode) {
-  switch (mode) {
-    case ComposerMode.agent:
-      return ComposerSendAction.agentSend;
-    case ComposerMode.ralph:
-      return ComposerSendAction.ralphSynthesize;
-  }
-}
 
 /// Canonical copy + timing for the §3.3 auto-fire "Undo" snackbar. Centralized
 /// here (Phase 4) so the message, the ~8s window, and the action label have a

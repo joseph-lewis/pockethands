@@ -25,7 +25,6 @@ void main() {
   // placeholder and the `_RalphDraftingBubble` live inside chat_screen.dart.
   const chatPageSources = <String>[
     'lib/features/conversations/chat_screen.dart',
-    'lib/features/conversations/composer_mode_toggle.dart',
     'lib/features/conversations/ralph_composer_status_strip.dart',
   ];
 
