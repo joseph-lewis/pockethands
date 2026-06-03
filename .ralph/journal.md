@@ -65,3 +65,13 @@
 - Sentinel: unreachable — infra outage (reviewer provider cx/gpt-5.5-review returned 401 token_invalidated, 8/8 analyzers failed, runId j8o5r00kuvcgc2rluyqxm65z). Per config skip_if_unreachable=true this passes the gate (best-effort second opinion).
 - Files changed: .cursor/skills/ralph/scripts/ralph_runner_openhands.sh, tests/scripts/test_context_overflow_classification.sh
 - Notes: Added pure oh_extract_error_text + oh_error_marker mirroring the T4 oh_idle_marker pattern. Context-overflow signatures (PRD §4.2) → specific "RALPH_BLOCKED: context too long for model <model>" marker; HTTP-400+context is an AND-rule; bare 400 / generic 503 stay RALPH_API_OFFLINE (regression intact, NG1: no truncation/summarization). Threaded resolved model as new 6th param to oh_poll_loop (empty/null → "the configured model"). Pre-existing dirty .ralph/state.json stashed at iter start ("ralph-iter-stash"), left recoverable.
+
+### iter-008 @ 2026-06-03 22:46
+- Task picked: T6 — Driver: persist last_block_reason into state.json.
+- Result: success
+- Tests: pass (config test cmd is a no-op echo; bash -n SYNTAX_OK; inline functional verification of the snippet ran 5 cases — empty-fallback/context-overflow/zero-toolcall/quotes+backslash/multi-line-last — all valid JSON with the correct full reason string + other state.json fields preserved)
+- Lint: pass (config lint is a no-op echo; bash -n clean on _loop_inner.sh)
+- Sentinel: unreachable — infra outage (reviewer provider cx/gpt-5.5-review returned 401 token_invalidated, 8/8 analyzers failed, runId vq3nn6qqgy4zsrkw7y38fet2). Per config skip_if_unreachable=true this passes the gate (best-effort second opinion).
+- Files changed: .cursor/skills/ralph/scripts/_loop_inner.sh, .ralph/tracker.md
+- Commit: (this iter)
+- Notes: PRD §4.3 — in the RALPH_BLOCKED) case of the main dispatch, re-grep $ITER_LOG (global from run_one_iter) for the FULL `RALPH_BLOCKED:<message>` line (bare $ITER_MARKER token loses the message), fall back to "RALPH_BLOCKED", cap 500 chars, write last_block_reason via a python3 call reading the value from env vars — NOT json_set, whose `'''$value'''` source interpolation mangles quotes/backslashes (verified: json_set leaks wrapping quotes on a value containing `"`). Best-effort (2>/dev/null || warn) so it can't crash the driver under set -euo pipefail. Completes the chain: T2 reads/forwards last_block_reason via /ralph/status + push; this writes it. No test in tracker for T6 and the logic is inline in a case (not a function) so no isolated unit test added — avoided extracting-a-function refactor as scope drift. Pre-existing dirty .ralph/state.json (driver bookkeeping current_iter 6→8) stashed at iter start ("ralph-iter-stash"), left recoverable; not part of this commit.

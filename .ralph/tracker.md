@@ -12,7 +12,7 @@
 - [x] **T3** — Flutter: probe call + blocking dialog on Worker/Prime tiles + `_force` flag + non-blocking warning on Oracle tile; populate `DiscoveredModel.contextWindow`. Widget tests.
 - [x] **T4** — Runner: zero-tool-call wedge detector in `oh_poll_loop`. Test.
 - [x] **T5** — Runner: context-overflow ErrorEvent classification. Test.
-- [ ] **T6** — Driver: persist `last_block_reason` into `state.json`.
+- [x] **T6** — Driver: persist `last_block_reason` into `state.json`.
 - [ ] **T7** — Deploy overlay → new image tag → WSL → LIVE probe verification (Sonnet vs Opus) → completion report in `docs/test-reports/`.
 <!-- TASKS_END -->
 

@@ -1372,6 +1372,28 @@ EOF3
       break
       ;;
     RALPH_BLOCKED)
+      # PRD §4.3 / T6 — persist the FULL block-reason marker into state.json so the
+      # human sees the SPECIFIC cause (e.g. "context too long for model X", "model
+      # emitted a reply but no tool call (not agentic-capable?)") on the dashboard /
+      # push / morning report, not a generic "paused". The bare token in $ITER_MARKER
+      # ("RALPH_BLOCKED") loses the message, so re-extract the full line from the iter
+      # log. Falls back to the bare marker if the log has no message (e.g. an early
+      # in-driver BLOCKED with no runner output).
+      block_reason_line="$(grep -oE 'RALPH_BLOCKED:[^\r]*' "$ITER_LOG" 2>/dev/null | tail -1 || true)"
+      [[ -z "$block_reason_line" ]] && block_reason_line="RALPH_BLOCKED"
+      # Write via env-var (NOT json_set string interpolation) so a reason containing
+      # quotes/backslashes can't corrupt the JSON or the python source. Capped at 500
+      # chars. Best-effort: a write failure must not crash the driver.
+      RALPH_BLOCK_REASON="$block_reason_line" RALPH_BLOCK_STATE="$STATE" python3 -c '
+import json, os
+state = os.environ["RALPH_BLOCK_STATE"]
+reason = os.environ["RALPH_BLOCK_REASON"][:500]
+with open(state) as f:
+    data = json.load(f)
+data["last_block_reason"] = reason
+with open(state, "w") as f:
+    json.dump(data, f, indent=2)
+' 2>/dev/null || warn "  (could not persist last_block_reason to state.json)"
       # Convert BLOCKED into a question — oracle decides whether to skip the task or halt.
       # EXCEPTION: if the first unchecked task is marked "User-blocking" in the tracker,
       # we know up front no oracle answer can unblock it — halt and wait for a human.
