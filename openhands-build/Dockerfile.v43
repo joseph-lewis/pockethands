@@ -1,0 +1,31 @@
+# v43 — Agentic-Capability Gate + Context-Overflow Clarity PRD
+#   (PRD — Ralph/Autopilot Agentic-Capability Gate, 2026-06-03).
+# Deploys T1 + T2 server overlay on top of v42:
+#   T1: routes/llm_capability.py — POST /api/v1/llm-profiles/{name}/capability-probe
+#       (key-safe response, reason enum, optional context_window capture).
+#   T2: app.py mounts llm_capability_router; last_block_reason carried through
+#       push/ralph_events.py + routes/ralph.py + services/ralph_supervisor.py
+#       (read/forward side) and surfaced on /api/v1/ralph/status.
+# FROM :patches-v42 (idle-sandbox-reaper image). Each COPY doubled: runtime /app
+# + forensics mirror under /app/.pockethands-patches/v0.
+FROM pockethands-openhands:e3d9abf-patches-v42
+
+# T1 — NEW capability-probe router
+COPY patches/v0/openhands/server/routes/llm_capability.py /app/openhands/server/routes/llm_capability.py
+COPY patches/v0/openhands/server/routes/llm_capability.py /app/.pockethands-patches/v0/openhands/server/routes/llm_capability.py
+
+# T2 — app.py mounts the new router (superset of v42's reaper-lifespan app.py)
+COPY patches/v0/openhands/app_server/app.py /app/openhands/app_server/app.py
+COPY patches/v0/openhands/app_server/app.py /app/.pockethands-patches/v0/openhands/app_server/app.py
+
+# T2 — last_block_reason carried through push + ralph routes + supervisor
+COPY patches/v0/openhands/server/push/ralph_events.py /app/openhands/server/push/ralph_events.py
+COPY patches/v0/openhands/server/push/ralph_events.py /app/.pockethands-patches/v0/openhands/server/push/ralph_events.py
+
+COPY patches/v0/openhands/server/routes/ralph.py /app/openhands/server/routes/ralph.py
+COPY patches/v0/openhands/server/routes/ralph.py /app/.pockethands-patches/v0/openhands/server/routes/ralph.py
+
+COPY patches/v0/openhands/server/services/ralph_supervisor.py /app/openhands/server/services/ralph_supervisor.py
+COPY patches/v0/openhands/server/services/ralph_supervisor.py /app/.pockethands-patches/v0/openhands/server/services/ralph_supervisor.py
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v43"
