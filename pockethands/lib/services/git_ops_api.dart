@@ -286,6 +286,127 @@ class GitPullRequestResult {
   }
 }
 
+// ─── Conflict models (PRD §4 / §6 / §7) ─────────────────────────────
+
+/// DateTime parse that tolerates a null / non-string / unparseable value.
+DateTime? _dateTime(Object? v) =>
+    v is String && v.isNotEmpty ? DateTime.tryParse(v) : null;
+
+/// The four lifecycle states of a [GitConflictRecord] (PRD §4/§6).
+///
+/// `open` — both actions offered; `resolving` — AI-Solve in flight (spinner,
+/// AI-Solve disabled); `resolved` — pushed, banner clears; `acknowledged` —
+/// the user opted to resolve manually, banner clears. Mirrors the server's
+/// `conversation_conflict.status` (`conflict_routes.py`).
+enum GitConflictStatus {
+  open,
+  resolving,
+  resolved,
+  acknowledged,
+  unknown;
+
+  /// Maps the server's status token to this enum; unknown tokens → [unknown]
+  /// (treated as cleared by the banner, so a future server status never
+  /// renders a half-broken card).
+  static GitConflictStatus parse(Object? v) {
+    switch (v) {
+      case 'open':
+        return GitConflictStatus.open;
+      case 'resolving':
+        return GitConflictStatus.resolving;
+      case 'resolved':
+        return GitConflictStatus.resolved;
+      case 'acknowledged':
+        return GitConflictStatus.acknowledged;
+      default:
+        return GitConflictStatus.unknown;
+    }
+  }
+}
+
+/// The persisted `conversation_conflict` record (PRD §4) as the banner consumes
+/// it — returned by `GET /conflict` (unwrapped from the `{conflict}` envelope)
+/// and by `POST /conflict/acknowledge`.
+@immutable
+class GitConflictRecord {
+  const GitConflictRecord({
+    required this.conversationId,
+    required this.status,
+    this.repoKey,
+    this.branch,
+    this.remote,
+    this.conflictingFiles = const <String>[],
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  final String conversationId;
+  final GitConflictStatus status;
+  final String? repoKey;
+  final String? branch;
+  final String? remote;
+  final List<String> conflictingFiles;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  int get fileCount => conflictingFiles.length;
+
+  factory GitConflictRecord.fromJson(Object? raw) {
+    final m = _map(raw);
+    return GitConflictRecord(
+      conversationId: _strOr(m?['conversation_id'], ''),
+      status: GitConflictStatus.parse(m?['status']),
+      repoKey: _str(m?['repo_key']),
+      branch: _str(m?['branch']),
+      remote: _str(m?['remote']),
+      conflictingFiles: _stringList(m?['conflicting_files']),
+      createdAt: _dateTime(m?['created_at']),
+      updatedAt: _dateTime(m?['updated_at']),
+    );
+  }
+}
+
+/// Result of `POST /ai-resolve-conflict` (PRD §5.2 / §7) — mirrors the server's
+/// `AiResolveResponse`. `outcome` is `resolved` (merged + pushed), `resolving`
+/// (the AI asked a question; the merge is left in progress, awaiting the user in
+/// chat), or `open` (aborted/failed — tree restored, nothing pushed).
+@immutable
+class GitAiResolveResult {
+  const GitAiResolveResult({
+    required this.outcome,
+    this.pushed = false,
+    this.aborted = false,
+    this.branch = '',
+    this.remote = 'origin',
+    this.marker,
+    this.detail = '',
+    this.conflictingFiles = const <String>[],
+  });
+
+  final String outcome;
+  final bool pushed;
+  final bool aborted;
+  final String branch;
+  final String remote;
+  final String? marker;
+  final String detail;
+  final List<String> conflictingFiles;
+
+  factory GitAiResolveResult.fromJson(Object? raw) {
+    final m = _map(raw);
+    return GitAiResolveResult(
+      outcome: _strOr(m?['outcome'], 'open'),
+      pushed: _boolOr(m?['pushed'], false),
+      aborted: _boolOr(m?['aborted'], false),
+      branch: _strOr(m?['branch'], ''),
+      remote: _strOr(m?['remote'], 'origin'),
+      marker: _str(m?['marker']),
+      detail: _strOr(m?['detail'], ''),
+      conflictingFiles: _stringList(m?['conflicting_files']),
+    );
+  }
+}
+
 // ─── Client ─────────────────────────────────────────────────────────
 
 /// Typed client for the 6 `/api/v1/git/*` endpoints. Inject a `Dio` carrying the
@@ -389,6 +510,53 @@ class GitOpsApi {
       'query': ?query,
     });
     return _stringList(_map(data)?['branches']);
+  }
+
+  // ── Conflict surface (PRD §6/§7 — pull-before-push + AI-Solve) ──────
+
+  /// `GET /conflict` — the live (non-acknowledged) conflict record for the
+  /// conversation, or `null` when there is none (PRD §7). The banner mounts only
+  /// when this returns a record with an `open`/`resolving`/`resolved` status.
+  Future<GitConflictRecord?> getConflict({
+    required String baseUrl,
+    required String conversationId,
+  }) async {
+    final data = await _get('$_base/conflict', baseUrl, query: <String, dynamic>{
+      'conversation_id': conversationId,
+    });
+    final conflict = _map(data)?['conflict'];
+    return conflict == null ? null : GitConflictRecord.fromJson(conflict);
+  }
+
+  /// `POST /conflict/acknowledge` — mark the conflict `acknowledged` so the user
+  /// resolves it manually; the banner clears (PRD §6). Returns the updated record.
+  Future<GitConflictRecord> acknowledgeConflict({
+    required String baseUrl,
+    required String conversationId,
+  }) async {
+    final data =
+        await _post('$_base/conflict/acknowledge', baseUrl, <String, dynamic>{
+      'conversation_id': conversationId,
+    });
+    return GitConflictRecord.fromJson(data);
+  }
+
+  /// `POST /ai-resolve-conflict` — run the §5.2 AI-Solve flow: re-create the
+  /// merge, drive the conversation's AI to resolve with no code loss, push on a
+  /// confident resolution (never force), abort on any failure/timeout (PRD §7).
+  Future<GitAiResolveResult> aiResolveConflict({
+    required String baseUrl,
+    required String conversationId,
+    required String branch,
+    String? remote,
+  }) async {
+    final data =
+        await _post('$_base/ai-resolve-conflict', baseUrl, <String, dynamic>{
+      'conversation_id': conversationId,
+      'branch': branch,
+      'remote': ?remote,
+    });
+    return GitAiResolveResult.fromJson(data);
   }
 
   // ── HTTP plumbing ───────────────────────────────────────────────────

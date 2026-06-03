@@ -70,6 +70,7 @@ import 'autopilot_suggestion_chip.dart';
 import 'chat_branch_chip.dart';
 import 'composer_draft_store.dart';
 import 'git_bar_host.dart';
+import 'git_conflict_banner.dart';
 import 'ralph_theme.dart';
 import 'event.dart';
 import 'events_service.dart';
@@ -586,6 +587,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 key: const ValueKey('chat-pending-bar'),
                 conversationId: conversationId,
               ),
+            // Pull-before-push conflict banner (PRD §6): when the auto-push
+            // flow aborted on a real conflict it persisted a record and
+            // deep-linked here. Mounts above the git bar with Acknowledge /
+            // AI-Solve when an open/resolving conflict exists; self-clears
+            // (renders nothing) when there is none.
+            if (!s.unauthorized)
+              GitConflictBannerHost(conversationId: conversationId),
             // PRD §11.1/§11.6 — the collapsible git bar sits below the message
             // list and above the composer: Pull/Push always (when a repo is
             // attached), Review & Merge once an Autopilot loop has finished. It
