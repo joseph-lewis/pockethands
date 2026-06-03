@@ -69,6 +69,7 @@ import 'autopilot_routing.dart';
 import 'autopilot_suggestion_chip.dart';
 import 'chat_branch_chip.dart';
 import 'composer_draft_store.dart';
+import 'git_bar_host.dart';
 import 'ralph_theme.dart';
 import 'event.dart';
 import 'events_service.dart';
@@ -585,6 +586,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 key: const ValueKey('chat-pending-bar'),
                 conversationId: conversationId,
               ),
+            // PRD §11.1/§11.6 — the collapsible git bar sits below the message
+            // list and above the composer: Pull/Push always (when a repo is
+            // attached), Review & Merge once an Autopilot loop has finished. It
+            // also wires auto-publish-on-finish (§11.6). Collapses while the
+            // user types (driven by [composerActiveProvider]).
+            if (!s.unauthorized)
+              GitBarHost(conversationId: conversationId),
             if (!s.unauthorized)
               Composer(conversationId: conversationId),
           ],
@@ -1409,6 +1417,18 @@ class _ComposerState extends ConsumerState<Composer> {
   late final TextEditingController _textController;
   late final FocusNode _focusNode;
 
+  /// Drives the git bar's collapse-on-typing (PRD §11.1): publishes `true` while
+  /// the composer is focused OR holds text, `false` when idle/empty, to
+  /// [composerActiveProvider]. [GitBarHost] (mounted above the composer at the
+  /// chat-screen level) reads it. Updated from a [_focusNode] listener and the
+  /// text field's `onChanged`.
+  void _syncComposerActive() {
+    if (!mounted) return;
+    final active = _focusNode.hasFocus || _textController.text.isNotEmpty;
+    final ctrl = ref.read(composerActiveProvider(widget.conversationId).notifier);
+    if (ctrl.state != active) ctrl.state = active;
+  }
+
   /// True while a Ralph-mode `synthesize` round-trip is in flight. Drives the
   /// inline "Drafting a plan…" bubble above the composer (PRD §3.2 step 2).
   bool _drafting = false;
@@ -1439,6 +1459,9 @@ class _ComposerState extends ConsumerState<Composer> {
       text: ref.read(composerControllerProvider(widget.conversationId)).text,
     );
     _focusNode = FocusNode();
+    // PRD §11.1 — the git bar collapses while the composer is focused; keep the
+    // shared [_composerActive] signal in sync with focus changes.
+    _focusNode.addListener(_syncComposerActive);
     // Issue 4 — restore any locally-persisted draft for this conversation.
     // Only seed it when the in-memory composer is still empty (the controller
     // is `autoDispose`, so re-entering a chat starts blank). Pushed to a
@@ -1455,6 +1478,7 @@ class _ComposerState extends ConsumerState<Composer> {
       ref
           .read(composerControllerProvider(widget.conversationId).notifier)
           .updateText(draft);
+      _syncComposerActive();
     });
     // M7 tracker line: "Share-sheet target for images (see §7.8)".
     // Drain any images staged by the share-intake flow into the
@@ -1480,6 +1504,7 @@ class _ComposerState extends ConsumerState<Composer> {
 
   @override
   void dispose() {
+    _focusNode.removeListener(_syncComposerActive);
     _textController.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -2196,6 +2221,9 @@ class _ComposerState extends ConsumerState<Composer> {
                       unawaited(
                         ref.read(composerDraftStoreProvider).save(_draftKey, v),
                       );
+                      // PRD §11.1 — keep the git bar's collapse-on-typing
+                      // signal current as the user types / clears the field.
+                      _syncComposerActive();
                       // PRD §7.8 "@ autocomplete" — drive trigger
                       // detection off every keystroke; the controller
                       // will (re-)evaluate visibility + query and

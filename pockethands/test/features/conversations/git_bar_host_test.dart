@@ -1,0 +1,247 @@
+// Widget tests for [GitBarHost] — the chat-screen git-bar wiring + auto-publish
+// on loop finish (PRD §11.6, §11.8 "Wire chat_screen.dart").
+//
+// These pin down the acceptance criteria for the wiring task:
+//   - the bar mounts above the composer (Pull/Push live when a repo is attached);
+//   - auto-publish OFF → a finished loop only surfaces the explicit Review &
+//     Merge affordance (nothing lands without a tap, §11.6);
+//   - auto-publish ON → a finished loop auto-merges & pushes and notifies (§11.6);
+//   - a failed auto-publish surfaces an error notification AND keeps the explicit
+//     Review & Merge affordance (never silently lose work, §11.6).
+//
+// A fake [GitOpsApi] (subclassed; its `Dio` is never used) records the calls and
+// returns canned results, and a controllable loop-active stream drives the
+// active → finished transition the host listens for.
+
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:pockethands/features/conversations/autopilot_loop_active.dart';
+import 'package:pockethands/features/conversations/git_bar.dart';
+import 'package:pockethands/features/conversations/git_bar_host.dart';
+import 'package:pockethands/features/conversations/repo_identity.dart';
+import 'package:pockethands/features/settings/project_settings/project_settings_model.dart';
+import 'package:pockethands/services/git_ops_api.dart';
+
+const String _cid = 'conv-1';
+
+const ChatRepoIdentity _repo = ChatRepoIdentity(
+  repoKey: 'k0',
+  repoLabel: 'owner/repo',
+  repoFullName: 'owner/repo',
+  gitProvider: 'github',
+);
+
+/// Records calls + returns canned results. Optionally throws to exercise the
+/// failure path. The `Dio` is required by the superclass but never used (every
+/// method is overridden without calling `super`).
+class _FakeGitOpsApi extends GitOpsApi {
+  _FakeGitOpsApi({this.failMerge = false}) : super(dio: Dio());
+
+  final bool failMerge;
+  int mergeCalls = 0;
+  int prCalls = 0;
+  String? mergedTarget;
+
+  @override
+  Future<List<String>> branchesSearch({
+    required String baseUrl,
+    required String conversationId,
+    String? query,
+  }) async {
+    return <String>['main', 'ralph/20260603-090000', 'ralph/20260603-112327'];
+  }
+
+  @override
+  Future<GitDiffSummary> diff({
+    required String baseUrl,
+    required String conversationId,
+    String? sourceBranch,
+    String? targetBranch,
+  }) async {
+    return GitDiffSummary(
+      sourceBranch: sourceBranch,
+      targetBranch: targetBranch,
+      commitCount: 3,
+      insertions: 10,
+      deletions: 2,
+      files: const <GitFileDelta>[GitFileDelta(path: 'a.dart', added: 10)],
+    );
+  }
+
+  @override
+  Future<GitMergeResult> merge({
+    required String baseUrl,
+    required String conversationId,
+    required String sourceBranch,
+    required String targetBranch,
+  }) async {
+    mergeCalls++;
+    mergedTarget = targetBranch;
+    if (failMerge) {
+      throw const GitOpException(409, 'Remote moved — Pull first.',
+          reason: 'non_fast_forward');
+    }
+    return GitMergeResult(
+      sourceBranch: sourceBranch,
+      targetBranch: targetBranch,
+      sha: 'abc123',
+      remote: 'origin',
+    );
+  }
+
+  @override
+  Future<GitPullRequestResult> pullRequest({
+    required String baseUrl,
+    required String conversationId,
+    required String sourceBranch,
+    required String targetBranch,
+    String? title,
+    String? body,
+  }) async {
+    prCalls++;
+    return GitPullRequestResult(
+      url: 'https://example.com/pr/1',
+      sourceBranch: sourceBranch,
+      targetBranch: targetBranch,
+      provider: 'github',
+    );
+  }
+}
+
+Widget _host() => const MaterialApp(
+      home: Scaffold(
+        body: GitBarHost(conversationId: _cid),
+      ),
+    );
+
+ProviderScope _scope({
+  required _FakeGitOpsApi api,
+  required Stream<bool> loopActive,
+  required GitPublishSettings settings,
+}) {
+  return ProviderScope(
+    overrides: <Override>[
+      gitOpsApiProvider.overrideWithValue(api),
+      conversationRepoIdentityProvider
+          .overrideWith((ref, id) async => _repo),
+      chatGitPublishSettingsProvider.overrideWith((ref, id) async => settings),
+      autopilotLoopActiveProvider.overrideWith((ref, id) => loopActive),
+    ],
+    child: _host(),
+  );
+}
+
+void main() {
+  group('GitBarHost', () {
+    testWidgets('mounts the git bar with live Pull/Push when a repo is attached',
+        (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+
+      await tester.pumpWidget(_scope(
+        api: _FakeGitOpsApi(),
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(),
+      ));
+      await tester.pump(); // resolve repo-identity future
+
+      expect(find.byKey(kChatGitBarKey), findsOneWidget);
+      expect(find.byKey(kGitBarPullKey), findsOneWidget);
+      expect(find.byKey(kGitBarPushKey), findsOneWidget);
+      // No loop has finished yet → Review & Merge hidden.
+      expect(find.byKey(kGitBarReviewMergeKey), findsNothing);
+    });
+
+    testWidgets(
+        'auto-publish OFF: a finished loop shows Review & Merge, does NOT merge',
+        (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+      final api = _FakeGitOpsApi();
+
+      await tester.pumpWidget(_scope(
+        api: api,
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(), // autoOnFinish = false
+      ));
+      await tester.pump();
+
+      // Loop runs, then finishes.
+      controller.add(true);
+      await tester.pump();
+      controller.add(false);
+      await tester.pump();
+      await tester.pump();
+
+      // Explicit affordance appears; nothing was published.
+      expect(find.byKey(kGitBarReviewMergeKey), findsOneWidget);
+      expect(api.mergeCalls, 0);
+      expect(api.prCalls, 0);
+    });
+
+    testWidgets(
+        'auto-publish ON: a finished loop merges & pushes and notifies',
+        (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+      final api = _FakeGitOpsApi();
+
+      await tester.pumpWidget(_scope(
+        api: api,
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(autoOnFinish: true),
+      ));
+      await tester.pump();
+
+      controller.add(true);
+      await tester.pump();
+      controller.add(false);
+      await tester.pump(); // fire _onLoopFinished → _autoPublish
+      await tester.pump(); // resolve branchesSearch + merge futures
+      await tester.pump();
+
+      expect(api.mergeCalls, 1);
+      expect(api.mergedTarget, 'main'); // default target fallback
+      // Auto-merge used the LATEST ralph/* branch as source.
+      // Success notification surfaced.
+      expect(
+        find.textContaining('merged to main'),
+        findsOneWidget,
+      );
+      // The affordance stays available for later self-merge.
+      expect(find.byKey(kGitBarReviewMergeKey), findsOneWidget);
+    });
+
+    testWidgets(
+        'auto-publish ON failure: error notification + Review & Merge stays',
+        (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+      final api = _FakeGitOpsApi(failMerge: true);
+
+      await tester.pumpWidget(_scope(
+        api: api,
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(autoOnFinish: true),
+      ));
+      await tester.pump();
+
+      controller.add(true);
+      await tester.pump();
+      controller.add(false);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      expect(api.mergeCalls, 1);
+      expect(find.textContaining('Auto-publish failed'), findsOneWidget);
+      // Explicit affordance remains so work is never silently lost.
+      expect(find.byKey(kGitBarReviewMergeKey), findsOneWidget);
+    });
+  });
+}

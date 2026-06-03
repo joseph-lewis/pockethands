@@ -226,3 +226,14 @@
 - Files changed: pockethands/lib/features/conversations/review_merge_sheet.dart, pockethands/test/features/conversations/review_merge_sheet_test.dart
 - Commit: pending
 - Notes: Purely presentational (mirrors git_bar.dart) — no network calls; chat-screen wiring injects GitOpsApi in the Phase-9 task. MergeSheetMode (mergePush|createPr) picks primary FilledButton vs secondary OutlinedButton. Dropdown picker over injected branches with current target always in the item set; free-text TextField fallback when branches empty (/git/branches/search 404 path). _retarget dedups + fires onTargetBranchChanged for §11.5 write-through.
+
+### iter-010 @ 2026-06-03 14:30
+- Task picked: Wire `chat_screen.dart`: mount the git bar; read `git_publish.*` from settings; implement auto-publish-on-finish (§11.6) + notify; widget/integration tests (OFF vs ON vs failure).
+- Result: success
+- Tests: pass (new git_bar_host_test.dart 4/4; flutter analyze clean on touched files; verified existing ChatScreen-based composer/file_picker/optimistic tests have IDENTICAL pass/fail counts with vs without my change — their failures are pre-existing, not introduced here)
+- Lint: pass (flutter analyze: No issues found, 3 items)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated; 12/12 modules failed → skip_if_unreachable=true → gate passed)
+- Files changed: pockethands/lib/features/conversations/chat_screen.dart, pockethands/lib/features/conversations/git_bar_host.dart (new), pockethands/test/features/conversations/git_bar_host_test.dart (new)
+- Commit: pending
+- Notes: New GitBarHost mounts GitBar between message list and composer; collapse-on-typing moved to composerActiveProvider (composer writes it) so isolated Composer tests don't pull in git-bar network. chatGitPublishSettingsProvider resolves repo identity → effective project settings, defaults to §11 fallback (target=main, merge_push, auto_on_finish OFF) so unknown posture never auto-publishes. Auto-publish keys off autopilotLoopActiveProvider active→finished; OFF=affordance only, ON=merge&push/PR per git_publish.mode + SnackBar; failure=error SnackBar + affordance kept. Source=latest ralph/* from branches/search. Branch guard + FF-only/never-force enforced server-side. Phone push is server-side Stop hook (PushNotificationService is receive-only); in-app surface is the SnackBar.
+- Recovery note: an errant `git stash push` (wrong CWD path) caused `git stash pop` to drop+apply another branch's init-stash (stash sha ac0de599, file test_ralph_classify.py). Restored it with `git stash store` and removed the file from my tree — no work lost, my commit is clean.
