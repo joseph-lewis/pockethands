@@ -26,3 +26,13 @@
 - Files changed: tools/gocode-notify/src/opencode.ts (new)
 - Commit: <pending>
 - Notes: Phase-0 task, independent of the Notify hard-dependency. Step-3 on-demand rule SKIPPED gracefully (OpenCode has no auto-loaded standalone rule file; only shared AGENTS.md which we must not clobber) — spec permits "else skip gracefully". Wiring into setup.ts is T-OC2; tests T-OC3; out of scope this iter.
+
+### iter-002 @ 2026-06-03 15:24
+- Task picked: T-OC2 — wire it into `setup.ts`.
+- Result: success
+- Tests: pass (no-op echo gate; package suite 288/288 via `node --test`; `tsc --noEmit` clean)
+- Lint: pass (no-op echo gate; tsc serves as type gate)
+- Sentinel: skipped (infra 403 — reviewer model provider `cx/gpt-5.5-review` returned HTTP 403, 8/8 analyzer modules failed; skip_if_unreachable=true → gate passes per prompt §15; runId pq07nfyyb7x7zs2cxuxjkjql)
+- Files changed: tools/gocode-notify/src/setup.ts, tools/gocode-notify/src/uninstall.ts, tools/gocode-notify/test/{claude,setup,uninstall}.test.ts
+- Commit: <pending>
+- Notes: Routed OpenCode → writeOpenCodeConfig in defaultConfigWriter and appended uninstallOpenCodeConfig to defaultUninstallers. Wiring necessarily invalidated 3 pre-existing tests that asserted the old 2-runtime/OpenCode-pending behavior — updated them (uninstall dispatcher now 3 runtimes; pending-fall-through tests retargeted to a hypothetical "Future Runtime"; detectStub generalized). Positive OpenCode install/uninstall coverage is T-OC3, kept out of scope.

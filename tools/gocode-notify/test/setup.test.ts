@@ -55,7 +55,9 @@ const okPair: LoginResult = {
 
 /** A detector stub returning the given runtimes verbatim. */
 function detectStub(...detected: string[]): (o?: { home?: string }) => Promise<RuntimeStatus[]> {
-  const all = ["Claude Code", "Cursor", "OpenCode"];
+  // Base runtimes plus any extra names the caller asked for (e.g. a hypothetical
+  // future runtime with no dedicated writer), de-duplicated.
+  const all = [...new Set(["Claude Code", "Cursor", "OpenCode", ...detected])];
   return async () =>
     all.map((name) => ({
       name,
@@ -189,9 +191,10 @@ test("the default config writer reports a runtime without a writer as pending", 
     home: home.home,
     pairCode: "123456",
     pairImpl: spyPair(okPair).impl,
-    // OpenCode's writer has not landed yet → defaultConfigWriter falls through to
-    // pendingConfigWriter (Claude Code and Cursor, by contrast, route to real writers).
-    detectImpl: detectStub("OpenCode"),
+    // A hypothetical future runtime with no dedicated writer → defaultConfigWriter
+    // falls through to pendingConfigWriter. (Claude Code, Cursor and OpenCode, by
+    // contrast, all route to real writers.)
+    detectImpl: detectStub("Future Runtime"),
     // no writeConfig → defaultConfigWriter
   });
   assert.equal(result.configs.length, 1);

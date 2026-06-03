@@ -256,18 +256,24 @@ test("a malformed settings.json fails gracefully (no clobber, failed:true)", asy
   assert.equal(await fs.readFile(claudeSettingsPath(home), "utf8"), "{not valid json");
 });
 
-test("defaultConfigWriter routes Claude Code to writeClaudeConfig, others to pending", async () => {
+test("defaultConfigWriter routes Claude Code to writeClaudeConfig, unknown runtimes to pending", async () => {
   const home = await tempHome();
   const claude = await defaultConfigWriter(claudeRuntime, home);
   assert.equal(claude.skipped, false);
   assert.ok(claude.written.length >= 2);
   assert.ok(await exists(claudeSettingsPath(home)));
 
-  // OpenCode's writer has not landed yet → still routes to pending.
+  // OpenCode now has a real writer → routes there (no longer pending).
   const opencode: RuntimeStatus = { name: "OpenCode", detected: true, configPath: "", configWritten: false };
-  const pending = await defaultConfigWriter(opencode, home);
+  const oc = await defaultConfigWriter(opencode, home);
+  assert.equal(oc.skipped, false, "OpenCode routes to its real writer");
+  assert.ok(oc.written.length >= 2, "OpenCode wrote opencode.json + plugin");
+
+  // A hypothetical future runtime with no dedicated writer still falls through.
+  const future: RuntimeStatus = { name: "Future Runtime", detected: true, configPath: "", configWritten: false };
+  const pending = await defaultConfigWriter(future, home);
   assert.equal(pending.skipped, true);
   assert.deepEqual(pending.written, []);
   // Sanity: pendingConfigWriter still behaves as before.
-  assert.equal((await pendingConfigWriter(opencode, home)).skipped, true);
+  assert.equal((await pendingConfigWriter(future, home)).skipped, true);
 });

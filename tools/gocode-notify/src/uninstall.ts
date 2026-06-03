@@ -29,6 +29,7 @@ import {
   type UninstallResult,
 } from "./claude.js";
 import { uninstallCursorConfig, CURSOR_RUNTIME_NAME } from "./cursor.js";
+import { uninstallOpenCodeConfig, OPENCODE_RUNTIME_NAME } from "./opencode.js";
 import type { StepLine } from "./agent.js";
 
 /** Removes one runtime's gocode-notify entries. Must never throw. */
@@ -55,8 +56,9 @@ export interface UninstallSummary {
 /** Inputs to {@link uninstall}. */
 export interface UninstallOptions extends PathOpts {
   /**
-   * Injectable per-runtime uninstallers (defaults to Claude Code + Cursor). Lets
-   * tests stub the runtime layer; production uses {@link defaultUninstallers}.
+   * Injectable per-runtime uninstallers (defaults to Claude Code + Cursor +
+   * OpenCode). Lets tests stub the runtime layer; production uses
+   * {@link defaultUninstallers}.
    */
   uninstallers?: ReadonlyArray<{ runtime: string; run: RuntimeUninstaller }>;
 }
@@ -68,6 +70,7 @@ export const defaultUninstallers: ReadonlyArray<{
 }> = [
   { runtime: CLAUDE_RUNTIME_NAME, run: uninstallClaudeConfig },
   { runtime: CURSOR_RUNTIME_NAME, run: uninstallCursorConfig },
+  { runtime: OPENCODE_RUNTIME_NAME, run: uninstallOpenCodeConfig },
 ];
 
 /**

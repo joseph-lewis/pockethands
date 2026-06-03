@@ -23,6 +23,7 @@ import {
   CURSOR_RUNTIME_NAME,
   MCP_SERVER_NAME,
 } from "../src/cursor.js";
+import { OPENCODE_RUNTIME_NAME } from "../src/opencode.js";
 import { writeCredentials, credentialsPath } from "../src/creds.js";
 import { formatStep, type StepLine } from "../src/agent.js";
 import type { RuntimeStatus } from "../src/detect.js";
@@ -86,10 +87,10 @@ test("uninstall removes EXACTLY our entries across both runtimes — no collater
 
   const result = await uninstall(home);
   assert.equal(result.ok, true);
-  assert.equal(result.runtimes.length, 2, "ran both runtimes");
+  assert.equal(result.runtimes.length, 3, "ran all runtimes");
   assert.deepEqual(
     result.runtimes.map((r) => r.runtime),
-    [CLAUDE_RUNTIME_NAME, CURSOR_RUNTIME_NAME],
+    [CLAUDE_RUNTIME_NAME, CURSOR_RUNTIME_NAME, OPENCODE_RUNTIME_NAME],
   );
 
   // Aggregated removed paths include each runtime's touched files.
@@ -165,10 +166,10 @@ test("uninstall reports ok:false when a runtime uninstaller fails", async () => 
   assert.equal(result.steps.find((s) => s.step === "uninstall:Fine")?.ok, true);
 });
 
-test("defaultUninstallers cover exactly Claude Code + Cursor in order", () => {
+test("defaultUninstallers cover exactly Claude Code + Cursor + OpenCode in order", () => {
   assert.deepEqual(
     defaultUninstallers.map((u) => u.runtime),
-    [CLAUDE_RUNTIME_NAME, CURSOR_RUNTIME_NAME],
+    [CLAUDE_RUNTIME_NAME, CURSOR_RUNTIME_NAME, OPENCODE_RUNTIME_NAME],
   );
 });
 

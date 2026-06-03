@@ -25,6 +25,7 @@ import { readCredentials, type Credentials, type PathOpts } from "./creds.js";
 import { detectRuntimes, type RuntimeStatus } from "./status.js";
 import { writeClaudeConfig, CLAUDE_RUNTIME_NAME } from "./claude.js";
 import { writeCursorConfig, CURSOR_RUNTIME_NAME } from "./cursor.js";
+import { writeOpenCodeConfig, OPENCODE_RUNTIME_NAME } from "./opencode.js";
 import type { StepLine } from "./agent.js";
 
 /** Outcome of writing one runtime's configuration (hooks / rule / MCP entry). */
@@ -53,9 +54,11 @@ export type RuntimeConfigWriter = (
 ) => Promise<ConfigWriteResult>;
 
 /**
- * Default config writer: reports the detected runtime as pending. Replaced by
- * the Claude Code / Cursor config-writer tasks (which register real writers via
- * {@link SetupOptions.writeConfig}). Writing nothing is fully idempotent.
+ * Default config writer: reports the detected runtime as pending. Used as the
+ * fall-through for any future runtime whose dedicated writer has not landed yet.
+ * All currently-supported runtimes (Claude Code / Cursor / OpenCode) have real
+ * writers wired in {@link defaultConfigWriter}. Writing nothing is fully
+ * idempotent.
  */
 export const pendingConfigWriter: RuntimeConfigWriter = async (runtime) => ({
   runtime: runtime.name,
@@ -66,14 +69,15 @@ export const pendingConfigWriter: RuntimeConfigWriter = async (runtime) => ({
 
 /**
  * The default config writer used in production: routes each detected runtime to
- * its dedicated writer. Claude Code is wired to {@link writeClaudeConfig} and
- * Cursor to {@link writeCursorConfig}; runtimes whose writer has not landed yet
- * (OpenCode) fall through to {@link pendingConfigWriter} (a no-op, fully
- * idempotent).
+ * its dedicated writer. Claude Code → {@link writeClaudeConfig}, Cursor →
+ * {@link writeCursorConfig}, OpenCode → {@link writeOpenCodeConfig}. Any future
+ * runtime without a writer falls through to {@link pendingConfigWriter} (a
+ * no-op, fully idempotent).
  */
 export const defaultConfigWriter: RuntimeConfigWriter = async (runtime, opts) => {
   if (runtime.name === CLAUDE_RUNTIME_NAME) return writeClaudeConfig(runtime, opts);
   if (runtime.name === CURSOR_RUNTIME_NAME) return writeCursorConfig(runtime, opts);
+  if (runtime.name === OPENCODE_RUNTIME_NAME) return writeOpenCodeConfig(runtime, opts);
   return pendingConfigWriter(runtime, opts);
 };
 
