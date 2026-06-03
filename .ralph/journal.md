@@ -206,3 +206,13 @@
 - Files changed: pockethands/lib/services/git_ops_api.dart, pockethands/test/services/git_ops_api_test.dart
 - Commit: pending
 - Notes: Mirrors RalphApi/AutopilotClassifierApi conventions; baseUrl-per-call, authenticatedDioProvider. GitOpException.userMessage maps server {reason,detail} (PRD §11.7) tokens to friendly text, falls back to detail. Models match git_ops_flow.py response shapes exactly. Purely additive.
+
+### iter-008 @ 2026-06-03 14:10
+- Task picked: Add `pockethands/lib/features/conversations/git_bar.dart` (key `chat-git-bar`): Pull+Push always; Review&Merge gated on a mergeable `ralph/*` branch; collapse-on-typing; widget tests.
+- Result: success
+- Tests: pass (`flutter test test/features/conversations/git_bar_test.dart --timeout=30s` → 5/5 passed: collapse-on-typing, Review&Merge gating, muted no-repo, busy-disabled, callbacks-fire)
+- Lint: pass (flutter analyze on the 2 new files: No issues found)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated; 10/10 modules failed → skip_if_unreachable=true → gate passed)
+- Files changed: pockethands/lib/features/conversations/git_bar.dart, pockethands/test/features/conversations/git_bar_test.dart
+- Commit: pending
+- Notes: Presentational StatelessWidget mirroring autopilot_suggestion_chip/manual_autopilot_action — no state, no network, callbacks wired by chat_screen later (Phase-9 wiring task). collapse-on-typing driven by a ValueListenable<bool> composerActive (§11.8). pockethands tree was otherwise clean (no concurrent clobbering this iter).
