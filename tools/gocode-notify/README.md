@@ -1,4 +1,4 @@
-# @gocode/notify
+# @trygocode/notify
 
 Free phone notifications for any coding agent — **Cursor, Claude Code, OpenCode,
 or any Ralph/Homer loop** — delivered to your phone via the
@@ -30,7 +30,7 @@ settings; safe to re-run).
 ### Path 1 — paste a one-liner into your terminal
 
 ```bash
-npx @gocode/notify@latest setup
+npx @trygocode/notify@latest setup
 ```
 
 This runs the interactive installer: it prompts for the 6-digit pairing code
@@ -51,9 +51,9 @@ step so the agent can verify each one:
 
 ```
 Install GoCode phone notifications for this machine. Run:
-  npx @gocode/notify@latest setup --agent-driven --pair-code <CODE>
+  npx @trygocode/notify@latest setup --agent-driven --pair-code <CODE>
 Then confirm the hooks and MCP server were written, and run
-  npx @gocode/notify@latest test
+  npx @trygocode/notify@latest test
 to send a test push to my phone. Report whether the test push arrived.
 ```
 
@@ -70,17 +70,17 @@ agent action, and you can revoke it from the app at any time.
 
 1. **In the GoCode app**, open **Settings → "Connect a coding agent"**. The app
    shows a large 6-digit code (valid 10 minutes), a copyable
-   `npx @gocode/notify login --code 123456` line, and a 10:00 countdown. Tap
+   `npx @trygocode/notify login --code 123456` line, and a 10:00 countdown. Tap
    **"Generate new code"** if it expires.
-2. **On the machine**, either run the full installer (`npx @gocode/notify@latest
+2. **On the machine**, either run the full installer (`npx @trygocode/notify@latest
    setup`, which pairs *and* writes your agent configs) or just pair on its own:
 
    ```bash
    # Interactive — prompts for the code:
-   npx @gocode/notify@latest login
+   npx @trygocode/notify@latest login
 
    # Or pass it directly (and optionally label this machine):
-   npx @gocode/notify@latest login --code 123456 --label "MacBook Pro — Cursor"
+   npx @trygocode/notify@latest login --code 123456 --label "MacBook Pro — Cursor"
    ```
 3. The CLI calls the server's `pair/claim` endpoint, receives the API key **once**,
    and writes it to `~/.gocode/credentials` (chmod `600`). The app flips to a
@@ -88,7 +88,7 @@ agent action, and you can revoke it from the app at any time.
 4. **Verify the round-trip** with a real push to your phone:
 
    ```bash
-   npx @gocode/notify@latest test
+   npx @trygocode/notify@latest test
    ```
 
    A "GoCode test" notification should arrive on your paired device. If it
@@ -291,7 +291,7 @@ been written. Most issues below are diagnosable from that output.
 | **Double pings** (two notifications per event) | The agent is calling the `gocode_notify` MCP tool *and* the runtime hook is firing. Re-run `setup` so the anti-double-ping rule/skill is installed; it tells the agent not to notify for automatic done/idle/error events. |
 | **Hook doesn't fire** in Cursor / Claude Code | Re-run `setup` and check `status` shows "config written" for that runtime. Restart the agent app so it reloads `~/.cursor/hooks.json` / `~/.claude/settings.json`. The hooks are merged, never clobbered — your existing hooks are preserved. |
 | **Pushes queue up while offline** then arrive later | Expected. Sends made while the server is unreachable are enqueued to `~/.gocode/outbox/` (size-capped, drop-oldest) and flushed best-effort on the next `send`. A missed "done" ping is acceptable; a blocked agent is not. |
-| **`npx @gocode/notify` can't find the package** | Until it's published to npm, run from a local tarball: `npm pack` in `tools/gocode-notify/`, then `npx ./gocode-notify-*.tgz <command>`. See [`docs/GOCODE_NOTIFY_MANUAL_STEPS.md`](../../docs/GOCODE_NOTIFY_MANUAL_STEPS.md). |
+| **`npx @trygocode/notify` can't find the package** | Until it's published to npm, run from a local tarball: `npm pack` in `tools/gocode-notify/`, then `npx ./gocode-notify-*.tgz <command>`. See [`docs/GOCODE_NOTIFY_MANUAL_STEPS.md`](../../docs/GOCODE_NOTIFY_MANUAL_STEPS.md). |
 | **Want it gone** | `gocode-notify uninstall` removes exactly the hook/MCP/rule entries this tool added (nothing else). Delete `~/.gocode/` to also drop the stored credentials, and revoke the key from the app's **"Connected agents"** screen. |
 
 **Logs & files.** Failures are appended to `~/.gocode/notify.log` (size-capped,
