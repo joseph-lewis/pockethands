@@ -1,0 +1,749 @@
+// The Project Settings surface (GoCode Project Settings PRD §5.2 / Phase-3).
+//
+// This iteration builds the TOP of the single-scroll screen — the two
+// foundational groups the PRD's acceptance criteria turn on:
+//   1. Models       — the five per-project default-LLM overrides (default model,
+//      Default Autopilot Model, oracle, oracle-prime, sentinel). Each writes the
+//      matching `llm.*` override; a blank value clears it back to "inherit
+//      global".
+//   2. Git publishing — the git-publish defaults PRD B reads: a default-branch
+//      picker, the publish-mode segmented control (Merge & push [default] vs
+//      Create PR), the auto-publish switch (OFF by default, gated by a
+//      first-enable confirmation that explains it pushes code automatically),
+//      and the protected-branch guard switch (OFF by default).
+//
+// The Notify section + Phone-notifications push toggles (next Phase-3 task) and
+// the entry-point rows / route registration (the task after) slot in BELOW the
+// git-publishing group — the screen is intentionally left open for them, exactly
+// as `notify_settings_screen.dart` was staged across T-A3..T-A7.
+//
+// Scope-aware: constructed with a `repoKey` it edits that repo's EFFECTIVE
+// (merged `global ← override`) view and renders an "Inheriting global · Override"
+// affordance per field; constructed without one it edits the GLOBAL defaults
+// blob (no inherit chips — global IS the source). All writes flow through
+// [ProjectSettingsController] (Phase-2) with optimistic + revert semantics, so
+// every control feels instant and never lies about the stored value. The screen
+// never supplies a `user_id` (per-user isolation, PRD §A7). Reuse the app's
+// Material 3 primitives (`SwitchListTile`, `SegmentedButton`, `ListTile`,
+// `showModalBottomSheet`) — no new design system (PRD §5).
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'project_settings_controller.dart';
+import 'project_settings_model.dart';
+
+/// The Project Settings screen (PRD §5.2). Opened per-repo (pass [repoKey] +
+/// optional [repoLabel]) for the effective override view, or with no repo for
+/// the global defaults. Built incrementally across Phase 3; this file owns the
+/// Models + Git-publishing groups.
+class ProjectSettingsScreen extends ConsumerStatefulWidget {
+  const ProjectSettingsScreen({super.key, this.repoKey, this.repoLabel});
+
+  /// The repo this screen edits, or `null` for the GLOBAL defaults scope.
+  final String? repoKey;
+
+  /// A human label (e.g. `owner/repo`) for the app bar + override metadata.
+  final String? repoLabel;
+
+  static const String routePath = '/settings/project';
+  static const String routeName = 'projectSettings';
+
+  @override
+  ConsumerState<ProjectSettingsScreen> createState() =>
+      _ProjectSettingsScreenState();
+}
+
+class _ProjectSettingsScreenState extends ConsumerState<ProjectSettingsScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // Defer the first load to after the first frame so the controller's state
+    // change doesn't fire during build (same pattern as notify_settings).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(projectSettingsControllerProvider.notifier).refresh(
+            repoKey: widget.repoKey,
+            repoLabel: widget.repoLabel,
+          );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(projectSettingsControllerProvider);
+    final controller = ref.read(projectSettingsControllerProvider.notifier);
+    final isProject = widget.repoKey != null;
+    final title = isProject
+        ? (widget.repoLabel?.trim().isNotEmpty == true
+            ? widget.repoLabel!.trim()
+            : 'Project settings')
+        : 'Project defaults';
+
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: state.isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: () => controller.refresh(),
+              child: ListView(
+                key: const ValueKey('project-settings-list'),
+                padding: const EdgeInsets.only(bottom: 32),
+                children: [
+                  if (isProject) _ScopeBanner(state: state),
+                  if (state.saving)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16),
+                      child: LinearProgressIndicator(
+                        key: ValueKey('project-settings-saving-indicator'),
+                      ),
+                    ),
+                  const _SectionHeader('Models'),
+                  _ModelsGroup(state: state, controller: controller),
+                  const _SectionHeader('Git publishing'),
+                  _GitPublishingGroup(state: state, controller: controller),
+                  if (state.unauthorized || state.lastError != null)
+                    _MessageBanner(
+                      message: state.unauthorized
+                          ? 'Your session expired. Please sign in again.'
+                          : state.lastError!,
+                    ),
+                ],
+              ),
+            ),
+    );
+  }
+}
+
+// --------------------------------------------------------------------------
+// Per-project scope banner + revert
+// --------------------------------------------------------------------------
+
+/// In per-project mode: a banner explaining the inherit/override model and — when
+/// at least one field is overridden — a "Revert all to global" action that drops
+/// the WHOLE per-repo override (PRD §5.2 "revert clears the override"; the only
+/// server-side revert is the whole-override DELETE, [revertToGlobal]).
+class _ScopeBanner extends StatelessWidget {
+  const _ScopeBanner({required this.state});
+
+  final ProjectSettingsState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final hasOverride = state.overridden.isNotEmpty;
+    return Card(
+      key: const ValueKey('project-settings-scope-banner'),
+      margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'These settings override the global defaults for this project. '
+              'Fields you haven’t changed inherit the global value.',
+              style: theme.textTheme.bodyMedium,
+            ),
+            if (hasOverride) ...[
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const ValueKey('project-settings-revert-button'),
+                  icon: const Icon(Icons.settings_backup_restore),
+                  label: const Text('Revert all to global'),
+                  onPressed:
+                      state.saving ? null : () => _confirmRevert(context),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmRevert(BuildContext context) async {
+    final container = ProviderScope.containerOf(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const ValueKey('project-settings-revert-dialog'),
+        title: const Text('Revert to global defaults?'),
+        content: const Text(
+          'This clears every override for this project, so it goes back to '
+          'following your global project defaults. You can override fields '
+          'again at any time.',
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('project-settings-revert-cancel'),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('project-settings-revert-confirm'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Revert'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await container
+          .read(projectSettingsControllerProvider.notifier)
+          .revertToGlobal();
+    }
+  }
+}
+
+/// The "Inheriting global · Override" affordance shown beside a field in
+/// per-project mode. Renders a compact chip: an outlined "Inheriting global" when
+/// the field is NOT overridden, or a filled "Override" when it is. Hidden
+/// entirely in global mode (global IS the source — nothing to inherit from).
+class _InheritChip extends StatelessWidget {
+  const _InheritChip({required this.state, required this.path});
+
+  final ProjectSettingsState state;
+
+  /// The dotted leaf path (e.g. `git_publish.mode`) this chip reflects.
+  final String path;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!state.isProjectScope) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final overridden = state.isOverridden(path);
+    final key = ValueKey('project-settings-chip-$path');
+    if (overridden) {
+      return Chip(
+        key: key,
+        label: const Text('Override'),
+        visualDensity: VisualDensity.compact,
+        backgroundColor: theme.colorScheme.primaryContainer,
+        labelStyle: TextStyle(color: theme.colorScheme.onPrimaryContainer),
+        side: BorderSide.none,
+      );
+    }
+    return Chip(
+      key: key,
+      label: const Text('Inheriting global'),
+      visualDensity: VisualDensity.compact,
+      labelStyle: theme.textTheme.bodySmall,
+    );
+  }
+}
+
+// --------------------------------------------------------------------------
+// 1. Models — per-project default-LLM overrides
+// --------------------------------------------------------------------------
+
+/// One Models row: the field label/description, the currently-selected profile
+/// name (or "Inherit global default"), the value, and the setter to apply a new
+/// profile name (or null to clear → inherit).
+class _ModelRow {
+  const _ModelRow({
+    required this.path,
+    required this.title,
+    required this.description,
+    required this.value,
+    required this.apply,
+  });
+
+  /// Dotted leaf path inside the `llm` block (drives the ValueKey + chip).
+  final String path;
+  final String title;
+  final String description;
+
+  /// The profile name override, or null = inherit the global value.
+  final String? value;
+
+  /// Persists a new profile name (trimmed) or null = clear the override.
+  final Future<void> Function(String? profile) apply;
+}
+
+/// Models group (PRD §5.2 "Models"): the five per-project default-LLM overrides.
+/// Each row opens a profile entry sheet; a concrete name writes the `llm.*`
+/// override, "Inherit global" clears it. Reuses the app's `llm_profiles` naming
+/// (profile names) — the rich searchable picker can be swapped in later without
+/// changing the controller contract (it already takes a `String? profile`).
+class _ModelsGroup extends StatelessWidget {
+  const _ModelsGroup({required this.state, required this.controller});
+
+  final ProjectSettingsState state;
+  final ProjectSettingsController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final llm = state.settings.llm;
+    final rows = <_ModelRow>[
+      _ModelRow(
+        path: 'llm.default_profile',
+        title: 'Default model',
+        description: 'The model used for everyday chat in this project.',
+        value: llm.defaultProfile,
+        apply: controller.setDefaultProfile,
+      ),
+      _ModelRow(
+        path: 'llm.default_autopilot_profile',
+        title: 'Default Autopilot Model',
+        description: 'The model that drives Autopilot loops here.',
+        value: llm.defaultAutopilotProfile,
+        apply: controller.setDefaultAutopilotProfile,
+      ),
+      _ModelRow(
+        path: 'llm.autopilot_oracle_profile',
+        title: 'Autopilot oracle',
+        description: 'Answers the loop’s blocking questions.',
+        value: llm.autopilotOracleProfile,
+        apply: controller.setAutopilotOracleProfile,
+      ),
+      _ModelRow(
+        path: 'llm.autopilot_oracle_prime_profile',
+        title: 'Oracle prime',
+        description: 'The escalation oracle for harder calls.',
+        value: llm.autopilotOraclePrimeProfile,
+        apply: controller.setAutopilotOraclePrimeProfile,
+      ),
+      _ModelRow(
+        path: 'llm.sentinel_review_profile',
+        title: 'Sentinel review',
+        description: 'The model that reviews each change.',
+        value: llm.sentinelReviewProfile,
+        apply: controller.setSentinelReviewProfile,
+      ),
+    ];
+
+    return Column(
+      children: [
+        for (final row in rows)
+          ListTile(
+            key: ValueKey('project-settings-${row.path}'),
+            leading: const Icon(Icons.psychology_outlined),
+            title: Text(row.title),
+            subtitle: Text(
+              (row.value == null || row.value!.trim().isEmpty)
+                  ? 'Inherit global default'
+                  : row.value!.trim(),
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _InheritChip(state: state, path: row.path),
+                const SizedBox(width: 4),
+                const Icon(Icons.chevron_right),
+              ],
+            ),
+            enabled: !state.saving,
+            onTap: () => _editProfile(context, row),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _editProfile(BuildContext context, _ModelRow row) async {
+    final result = await showModalBottomSheet<_ProfileChoice>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => _ProfileSheet(title: row.title, initial: row.value ?? ''),
+    );
+    if (result == null) return;
+    await row.apply(result.clear ? null : result.profile);
+  }
+}
+
+/// Result of the profile entry sheet — a chosen profile name, or an explicit
+/// "inherit global" (clears the override to JSON null).
+class _ProfileChoice {
+  const _ProfileChoice({this.profile = '', this.clear = false});
+  final String profile;
+  final bool clear;
+}
+
+/// Profile entry bottom-sheet body. A [StatefulWidget] so it owns and disposes
+/// its own [TextEditingController] cleanly (disposing inline after the sheet pops
+/// races the exit animation and corrupts the focus scope — guardrail 2026-06-03).
+class _ProfileSheet extends StatefulWidget {
+  const _ProfileSheet({required this.title, required this.initial});
+  final String title;
+  final String initial;
+
+  @override
+  State<_ProfileSheet> createState() => _ProfileSheetState();
+}
+
+class _ProfileSheetState extends State<_ProfileSheet> {
+  late final TextEditingController _field =
+      TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 16,
+        right: 16,
+        top: 16,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(widget.title, style: theme.textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text(
+            'Enter an LLM profile name, or inherit the global default.',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            key: const ValueKey('project-settings-profile-field'),
+            controller: _field,
+            decoration: const InputDecoration(
+              labelText: 'Profile name',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              TextButton(
+                key: const ValueKey('project-settings-profile-inherit'),
+                onPressed: () => Navigator.of(context)
+                    .pop(const _ProfileChoice(clear: true)),
+                child: const Text('Inherit global'),
+              ),
+              const Spacer(),
+              FilledButton(
+                key: const ValueKey('project-settings-profile-save'),
+                onPressed: () => Navigator.of(context)
+                    .pop(_ProfileChoice(profile: _field.text)),
+                child: const Text('Save'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// --------------------------------------------------------------------------
+// 2. Git publishing — the defaults PRD B reads
+// --------------------------------------------------------------------------
+
+/// Git-publishing group (PRD §5.2 "Git publishing"): default-branch picker,
+/// publish-mode segmented control (Merge & push default vs Create PR), the
+/// auto-publish switch (OFF default, first-enable confirm), and the
+/// protected-branch guard switch (OFF default).
+class _GitPublishingGroup extends StatelessWidget {
+  const _GitPublishingGroup({required this.state, required this.controller});
+
+  final ProjectSettingsState state;
+  final ProjectSettingsController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final git = state.settings.gitPublish;
+    final branchLabel =
+        (git.defaultBranch == null || git.defaultBranch!.trim().isEmpty)
+            ? 'Current branch'
+            : git.defaultBranch!.trim();
+
+    return Column(
+      children: [
+        // --- Default target branch ---
+        ListTile(
+          key: const ValueKey('project-settings-branch-tile'),
+          leading: const Icon(Icons.call_split),
+          title: const Text('Default branch'),
+          subtitle: Text(branchLabel),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _InheritChip(state: state, path: 'git_publish.default_branch'),
+              const SizedBox(width: 4),
+              const Icon(Icons.chevron_right),
+            ],
+          ),
+          enabled: !state.saving,
+          onTap: () => _pickBranch(context),
+        ),
+        // --- Publish mode (segmented) ---
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text('Publish mode', style: theme.textTheme.bodyLarge),
+              ),
+              _InheritChip(state: state, path: 'git_publish.mode'),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: SegmentedButton<GitPublishMode>(
+              key: const ValueKey('project-settings-publish-mode-segmented'),
+              segments: const [
+                ButtonSegment<GitPublishMode>(
+                  value: GitPublishMode.mergePush,
+                  icon: Icon(Icons.merge_type),
+                  label: Text('Merge & push'),
+                ),
+                ButtonSegment<GitPublishMode>(
+                  value: GitPublishMode.createPr,
+                  icon: Icon(Icons.compare_arrows),
+                  label: Text('Create PR'),
+                ),
+              ],
+              selected: <GitPublishMode>{git.mode},
+              onSelectionChanged: state.saving
+                  ? null
+                  : (sel) => controller.setPublishMode(sel.first),
+            ),
+          ),
+        ),
+        // --- Auto-publish when Autopilot finishes (first-enable confirm) ---
+        SwitchListTile(
+          key: const ValueKey('project-settings-autopublish-switch'),
+          secondary: const Icon(Icons.cloud_upload_outlined),
+          title: const Text('Auto-publish when Autopilot finishes'),
+          subtitle: Text(
+            git.mode == GitPublishMode.createPr
+                ? 'Open a PR automatically when an Autopilot loop finishes. '
+                    'Off by default.'
+                : 'Merge & push automatically when an Autopilot loop finishes. '
+                    'Off by default.',
+          ),
+          value: git.autoOnFinish,
+          onChanged: state.saving
+              ? null
+              : (v) => _onAutoPublishToggle(context, next: v),
+        ),
+        // --- Protected-branch guard ---
+        SwitchListTile(
+          key: const ValueKey('project-settings-allow-protected-switch'),
+          secondary:
+              Icon(Icons.shield_outlined, color: theme.colorScheme.error),
+          title: const Text('Allow publishing to protected branches'),
+          subtitle: Text(
+            'Off keeps you safe: publishing to main/master is blocked. Turn on '
+            'only if you really want to ship straight to a protected branch.',
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.error),
+          ),
+          value: git.allowProtectedBranch,
+          onChanged: state.saving
+              ? null
+              : (v) => controller.setAllowProtectedBranch(v),
+        ),
+        if (state.isProjectScope)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Row(
+              children: [
+                _InheritChip(
+                    state: state, path: 'git_publish.auto_on_finish'),
+                const SizedBox(width: 8),
+                _InheritChip(
+                    state: state, path: 'git_publish.allow_protected_branch'),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Turning OFF persists immediately; turning ON shows the first-enable
+  /// confirmation (PRD §5.2 — "first-enable confirm dialog explaining it pushes
+  /// code automatically") and only persists if the user confirms.
+  Future<void> _onAutoPublishToggle(
+    BuildContext context, {
+    required bool next,
+  }) async {
+    if (!next) {
+      await controller.setAutoOnFinish(false);
+      return;
+    }
+    final isPr = state.settings.gitPublish.mode == GitPublishMode.createPr;
+    final action = isPr
+        ? 'open a pull request with your changes'
+        : 'commit, merge, and push your changes';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const ValueKey('project-settings-confirm-enable-dialog'),
+        title: const Text('Turn on auto-publish?'),
+        content: Text(
+          'When an Autopilot loop finishes here, GoCode will $action '
+          'automatically — without asking first.\n\n'
+          'Protected branches stay blocked unless you allow them, and you can '
+          'turn this off any time.',
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('project-settings-confirm-enable-cancel'),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('project-settings-confirm-enable-confirm'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Turn on'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await controller.setAutoOnFinish(true);
+    }
+  }
+
+  Future<void> _pickBranch(BuildContext context) async {
+    final result = await showModalBottomSheet<_BranchChoice>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => _BranchSheet(
+        initial: state.settings.gitPublish.defaultBranch ?? '',
+      ),
+    );
+    if (result == null) return;
+    await controller.setDefaultBranch(result.clear ? null : result.branch);
+  }
+}
+
+/// Result of the branch picker bottom sheet — a chosen branch name or an explicit
+/// "use current" (clears the override to JSON null = repo HEAD branch).
+class _BranchChoice {
+  const _BranchChoice({this.branch = '', this.clear = false});
+  final String branch;
+  final bool clear;
+}
+
+/// Branch picker bottom-sheet body. A [StatefulWidget] so it owns and disposes
+/// its own [TextEditingController] cleanly (disposing inline after the sheet pops
+/// races the exit animation and corrupts the focus scope — guardrail 2026-06-03).
+class _BranchSheet extends StatefulWidget {
+  const _BranchSheet({required this.initial});
+  final String initial;
+
+  @override
+  State<_BranchSheet> createState() => _BranchSheetState();
+}
+
+class _BranchSheetState extends State<_BranchSheet> {
+  late final TextEditingController _field =
+      TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 16,
+        right: 16,
+        top: 16,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Default branch', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text(
+            'Leave blank to publish to whatever branch is checked out.',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            key: const ValueKey('project-settings-branch-field'),
+            controller: _field,
+            decoration: const InputDecoration(
+              labelText: 'Branch name',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              TextButton(
+                key: const ValueKey('project-settings-branch-use-current'),
+                onPressed: () =>
+                    Navigator.of(context).pop(const _BranchChoice(clear: true)),
+                child: const Text('Use current branch'),
+              ),
+              const Spacer(),
+              FilledButton(
+                key: const ValueKey('project-settings-branch-save'),
+                onPressed: () => Navigator.of(context)
+                    .pop(_BranchChoice(branch: _field.text)),
+                child: const Text('Save'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// --------------------------------------------------------------------------
+// Shared bits
+// --------------------------------------------------------------------------
+
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader(this.title);
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+      child: Text(
+        title,
+        style: theme.textTheme.titleSmall?.copyWith(
+          color: theme.colorScheme.primary,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageBanner extends StatelessWidget {
+  const _MessageBanner({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Text(
+        message,
+        key: const ValueKey('project-settings-error-banner'),
+        style: theme.textTheme.bodyMedium
+            ?.copyWith(color: theme.colorScheme.error),
+      ),
+    );
+  }
+}
