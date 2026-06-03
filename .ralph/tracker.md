@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] **T1** — Server: `routes/llm_capability.py` probe endpoint + key-safe response + `reason` enum + optional `context_window` capture. Unit tests.
+- [x] **T1** — Server: `routes/llm_capability.py` probe endpoint + key-safe response + `reason` enum + optional `context_window` capture. Unit tests.
 - [ ] **T2** — Server: mount router in `app.py`; carry `last_block_reason` through `ralph_events.py` + `routes/ralph.py` + `/ralph/status`.
 - [ ] **T3** — Flutter: probe call + blocking dialog on Worker/Prime tiles + `_force` flag + non-blocking warning on Oracle tile; populate `DiscoveredModel.contextWindow`. Widget tests.
 - [ ] **T4** — Runner: zero-tool-call wedge detector in `oh_poll_loop`. Test.
