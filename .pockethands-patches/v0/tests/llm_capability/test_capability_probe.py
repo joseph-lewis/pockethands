@@ -186,6 +186,37 @@ def test_context_window_none_when_absent():
 
 
 # --------------------------------------------------------------------------
+# read-timeout resolution (FOLLOW-UP T1: configurable, default raised to 30s)
+# --------------------------------------------------------------------------
+
+
+def test_probe_timeout_default_is_30s():
+    # The old 8.0s ceiling was too tight for reasoning-Opus via the cp/ proxy.
+    assert cap._DEFAULT_PROBE_TIMEOUT_SEC == 30.0
+
+
+def test_probe_timeout_reads_env_override(monkeypatch):
+    monkeypatch.setenv(cap._PROBE_TIMEOUT_ENV, '45')
+    assert cap._probe_timeout_sec() == 45.0
+
+
+def test_probe_timeout_falls_back_on_garbage_env(monkeypatch):
+    monkeypatch.setenv(cap._PROBE_TIMEOUT_ENV, 'not-a-number')
+    assert cap._probe_timeout_sec() == cap._DEFAULT_PROBE_TIMEOUT_SEC
+
+
+def test_probe_timeout_clamps_below_floor(monkeypatch):
+    # Sub-1s values are clamped back to the default to avoid spurious timeouts.
+    monkeypatch.setenv(cap._PROBE_TIMEOUT_ENV, '0.1')
+    assert cap._probe_timeout_sec() == cap._DEFAULT_PROBE_TIMEOUT_SEC
+
+
+def test_probe_timeout_unset_uses_default(monkeypatch):
+    monkeypatch.delenv(cap._PROBE_TIMEOUT_ENV, raising=False)
+    assert cap._probe_timeout_sec() == 30.0
+
+
+# --------------------------------------------------------------------------
 # key-safety (GATE 1: api_key never in response; sent only as bearer header)
 # --------------------------------------------------------------------------
 

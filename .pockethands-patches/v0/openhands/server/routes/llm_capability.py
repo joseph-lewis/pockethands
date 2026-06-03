@@ -28,6 +28,7 @@ file (T1) is the endpoint + key-safe response + ``reason`` enum + optional
 from __future__ import annotations
 
 import logging
+import os
 import time
 from typing import Any, Optional
 
@@ -38,6 +39,29 @@ from openhands.app_server import ralph_runner_profile as rrp
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 
 logger = logging.getLogger(__name__)
+
+#: Hard wall-clock cap on the single capability-probe ``/chat/completions``
+#: round-trip. The original ``8.0`` ceiling was too tight for reasoning-Opus via
+#: the ``cp/`` proxy: opus lands ~7.4s and was flaky at the 8s edge, and
+#: ``*-xhigh`` reasoning variants always overran it → mislabelled
+#: ``provider_error`` (see
+#: ``docs/test-reports/2026-06-04-T7-capability-probe-deploy-v43-live-verify.md``
+#: finding #2). Default raised to 30s, env-overridable for slower self-hosted
+#: models, clamped to a 1.0s floor (mirrors
+#: ``ralph_synthesis._synth_timeout_sec``).
+_PROBE_TIMEOUT_ENV = 'POCKETHANDS_CAPABILITY_PROBE_TIMEOUT_SEC'
+_DEFAULT_PROBE_TIMEOUT_SEC = 30.0
+
+
+def _probe_timeout_sec() -> float:
+    """Resolve the probe read-timeout (seconds) from env, with a clamped floor."""
+    try:
+        val = float(
+            os.environ.get(_PROBE_TIMEOUT_ENV, _DEFAULT_PROBE_TIMEOUT_SEC)
+        )
+    except (TypeError, ValueError):
+        return _DEFAULT_PROBE_TIMEOUT_SEC
+    return val if val >= 1.0 else _DEFAULT_PROBE_TIMEOUT_SEC
 
 llm_capability_router = APIRouter(
     prefix='/api/v1/llm-profiles', tags=['llm-capability']
@@ -320,7 +344,7 @@ async def probe_model(
     base_url: Optional[str],
     api_key: Optional[str],
     *,
-    timeout_s: float = 8.0,
+    timeout_s: Optional[float] = None,
     connect_timeout_s: float = 5.0,
     transport: Any = None,
 ) -> dict:
@@ -331,6 +355,11 @@ async def probe_model(
     ``httpx.MockTransport`` for tests; ``None`` uses httpx's default in
     production. The ``api_key`` is sent ONLY as the upstream bearer token and is
     never returned in (or derivable from) the result dict.
+
+    ``timeout_s`` of ``None`` (the default) resolves the read timeout from
+    :func:`_probe_timeout_sec` (env ``POCKETHANDS_CAPABILITY_PROBE_TIMEOUT_SEC``,
+    default 30s) so slow reasoning models aren't mislabelled ``provider_error``;
+    pass an explicit float to override (tests do this).
     """
     import httpx  # local import: httpx runs in the OpenHands container, not on the Mac test shell
 
@@ -367,7 +396,10 @@ async def probe_model(
     if api_key:
         headers['Authorization'] = f'Bearer {api_key}'
 
-    timeout = httpx.Timeout(timeout_s, connect=connect_timeout_s)
+    effective_timeout_s = (
+        timeout_s if timeout_s is not None else _probe_timeout_sec()
+    )
+    timeout = httpx.Timeout(effective_timeout_s, connect=connect_timeout_s)
     started = time.monotonic()
     try:
         async with httpx.AsyncClient(

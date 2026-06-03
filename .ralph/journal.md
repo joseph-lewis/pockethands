@@ -95,3 +95,13 @@
 - Files changed: openhands-build/Dockerfile.v43 (new), docs/test-reports/2026-06-04-T7-capability-probe-deploy-v43-live-verify.md (new), .ralph/tracker.md (T7 [x] + 2 follow-ups)
 - Commit: 6c97e9a
 - Notes: Blocker from iter-009 (dead Docker engine) was RESOLVED by human (answered Q PROCEED; engine restarted, watchdog added). Deployed T1+T2 server overlay as :v43 FROM the running :v42. CRITICAL: Mac overlay app.py/ralph.py/ralph_supervisor.py have diverged AHEAD of the image across unrelated PRDs (git_ops/conflict/project_settings/oracle_prime modules absent in :v42) — a naive wholesale-copy crashed the live server 502 ~2min; rolled back to :v42 (recovered), then redeployed the 3 shared files surgically = v42-image base + ONLY this PRD's in-scope hunks (verified via diff). ralph_events.py used Mac version (100% in-scope). Smoke-tested image before restarting live unit. GATE 6 PASS-half + key-safety verified live; Sonnet→FAIL deferred (no Sonnet profile in account, can't create unattended w/o proxy api_key — key-safe; covered by T1 unit tests). Finding: probe timeout_s=8.0 too tight for reasoning-Opus (opus ~7.4s, flaky; xhigh always times out) → follow-up. All 7 PRD tasks now checked; next iter sees zero unchecked → RALPH_ALL_DONE (the 2 follow-ups are non-PRD enhancements).
+
+### iter-011 @ 2026-06-04 01:06
+- Task picked: FOLLOW-UP (T1-scope): raise the server-side capability-probe read timeout (timeout_s=8.0 too tight for reasoning-Opus via cp/ proxy)
+- Result: success
+- Tests: pass (config test cmd is a no-op echo; real pytest skips on Mac shell — httpx/fastapi absent by design, runs in container. py_compile clean; _probe_timeout_sec logic verified standalone: 30/45/garbage→30/0.1→30)
+- Lint: pass (config lint is a no-op echo; py_compile clean on both files)
+- Sentinel: pass (verdict pass_with_warnings, runId iiu7ptsk3opyo9tfxdc85uaa; 1 low finding only, no Critical)
+- Files changed: server/routes/llm_capability.py, tests/llm_capability/test_capability_probe.py
+- Commit: (this iter)
+- Notes: Made probe read-timeout configurable via env POCKETHANDS_CAPABILITY_PROBE_TIMEOUT_SEC, default raised 8.0→30.0s, clamped to 1.0s floor — mirrors ralph_synthesis._synth_timeout_sec pattern. probe_model timeout_s default 8.0→None (resolves from helper; explicit float still overrides). Sentinel low finding: invalid/clamped env falls back silently with no log signal — kept consistent with _synth_timeout_sec (also silent), not adding a log to stay in scope; noted for a possible future observability follow-up. connect_timeout_s unchanged at 5.0.
