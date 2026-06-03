@@ -12,386 +12,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=_common.sh
 source "$SCRIPT_DIR/_common.sh"
 
-# ---------------------------------------------------------------------------
-# Loop-level (cross-iteration) spiral detection — Oracle Prime PRD §4.6 (T6a).
-#
-# DETECTION ONLY. This task adds the rolling same-task hang/fail tracker and the
-# "spiral declared" signal. The actual single-shot Prime RESCUE dispatch lands in
-# T6b/T6b2 — so this code deliberately contains NO rescue dispatch (no profile
-# switch, no PRIME_ITER_REASON), keeping the driver byte-for-byte pre-Prime when
-# Prime is disabled (§4.7 master kill switch).
-#
-# Defined up here (before the env-var-dependent loop body) so the unit test can
-# source this file with RALPH_LOOP_INNER_LIB=1 to exercise the pure functions
-# without running the loop.
-
-# resolve_loop_fail_limit: echo the effective loop-level threshold.
-# oracle_prime.loop_fail_limit if a positive int; else fall back to the existing
-# loop.same_task_hang_limit (zero-migration for pre-Prime configs); else 3.
-resolve_loop_fail_limit() {
-  local v
-  v="$(json_get "$CONFIG" oracle_prime.loop_fail_limit)"
-  if [[ "$v" =~ ^[0-9]+$ ]]; then echo "$v"; return 0; fi
-  v="$(json_get "$CONFIG" loop.same_task_hang_limit)"
-  if [[ "$v" =~ ^[0-9]+$ ]]; then echo "$v"; return 0; fi
-  echo 3
-}
-
-# loop_prime_enabled: 0-exit iff oracle_prime.enabled is truthy (master kill
-# switch). Note _common.sh's json_get prints Python's repr, so a JSON `true`
-# arrives as "True" — accept the common truthy spellings.
-loop_prime_enabled() {
-  local v
-  v="$(json_get "$CONFIG" oracle_prime.enabled)"
-  case "$v" in true|True|TRUE|1) return 0 ;; *) return 1 ;; esac
-}
-
-# loop_spiral_track <outcome> <task_text> <limit>
-# Rolling same-task hang/fail tracker with increment-AFTER-outcome semantics:
-# the relevant counter is bumped, THEN checked against the limit — so with the
-# default limit 3 a spiral is declared only after the 3rd consecutive same-task
-# hang/fail finishes (the cheap Worker gets three genuine attempts first).
-#   outcome   : hang | fail | ok | other
-#   task_text : current first-unchecked tracker line (verbatim)
-#   limit     : effective loop_fail_limit (already resolved w/ fallback)
-# Shares state via globals so the driver and the unit test drive the same logic
-# WITHOUT a subshell (a command-substitution call would lose the increments):
-#   LOOP_SPIRAL_TASK LOOP_SPIRAL_HANG_COUNT LOOP_SPIRAL_FAIL_COUNT
-# Counters reset when the bound task changes (a DIFFERENT task became
-# first-unchecked, or the previous one was checked off → new line) or on an OK
-# outcome (genuine progress). Sets LOOP_SPIRAL_DECLARED=1 and returns 0 iff a
-# loop-level spiral is declared on THIS call; else clears it and returns 1.
-loop_spiral_track() {
-  local outcome="$1" task="$2" limit="$3"
-  [[ "$limit" =~ ^[0-9]+$ ]] || limit=3
-  LOOP_SPIRAL_DECLARED=0
-
-  if [[ "$task" != "$LOOP_SPIRAL_TASK" ]]; then
-    LOOP_SPIRAL_TASK="$task"
-    LOOP_SPIRAL_HANG_COUNT=0
-    LOOP_SPIRAL_FAIL_COUNT=0
-  fi
-
-  case "$outcome" in
-    hang) LOOP_SPIRAL_HANG_COUNT=$((LOOP_SPIRAL_HANG_COUNT + 1)) ;;
-    fail) LOOP_SPIRAL_FAIL_COUNT=$((LOOP_SPIRAL_FAIL_COUNT + 1)) ;;
-    ok)   LOOP_SPIRAL_HANG_COUNT=0; LOOP_SPIRAL_FAIL_COUNT=0; return 1 ;;
-    *)    : ;;  # 'other' (agent-raised question / blocked) — no increment, no reset
-  esac
-
-  if (( LOOP_SPIRAL_HANG_COUNT >= limit || LOOP_SPIRAL_FAIL_COUNT >= limit )); then
-    LOOP_SPIRAL_DECLARED=1
-    return 0
-  fi
-  return 1
-}
-
-# ---------------------------------------------------------------------------
-# Loop-level Prime RESCUE dispatch — Oracle Prime PRD §4.6 / §4.7 (T6b).
-#
-# T6a (above) DECLARES the loop-level spiral (LOOP_SPIRAL_DECLARED). T6b CONSUMES
-# that signal: on a declared spiral with Prime enabled + a resolved Prime profile,
-# the driver dispatches a SINGLE-SHOT rescue — it re-runs the SAME iteration
-# number with the Prime profile as the worker from round 1 (+ a prepended rescue
-# briefing), recorded in PRIME_RESCUE_ATTEMPTED_FOR so it fires AT MOST ONCE per
-# task. The one-shot PRIME_ITER_REASON is cleared at the top of every iteration's
-# outcome dispatch so a NORMAL iter can never inherit it and run as Prime (§4.7.1).
-# In-iter takeover detection is suppressed during the rescue (§4.7.2 — Prime is
-# ALREADY the worker, so there is nothing to "take over" to).
-#
-# NOTE on ordering: the strict gate ordering vs auto-skip / hard-pause (the Prime
-# gate must sit BEFORE auto-skip so a low same_task_hang_limit can't pre-empt
-# Prime) is §4.6.1 / T6b2. T6b adds only the dispatch mechanism; it is fully
-# enabled-gated (loop_prime_enabled) so a Prime-disabled run stays byte-for-byte
-# pre-Prime (§4.4 / §4.7.4).
-
-# resolve_prime_profile_name: echo the resolved Prime profile NAME from config
-# (oracle_prime.profile_name — persisted by ralph_init per §4.5's
-# prime→oracle→worker→active chain). Empty when null/blank → "no prime profile
-# resolvable" → the rescue degrades to the pre-Prime path (§4.4 / §4.6).
-resolve_prime_profile_name() {
-  local v
-  v="$(json_get "$CONFIG" oracle_prime.profile_name)"
-  case "$v" in ""|null|None|NULL) echo "" ;; *) echo "$v" ;; esac
-}
-
-# loop_prime_profile_resolvable: 0-exit iff a non-empty Prime profile resolves.
-loop_prime_profile_resolvable() {
-  [[ -n "$(resolve_prime_profile_name)" ]]
-}
-
-# prime_rescue_attempted_has <task>: 0-exit iff a loop-level Prime rescue has
-# ALREADY been dispatched for this exact task text (single-shot guard, §4.6.4 /
-# §4.7.5 — no Prime-on-Prime spiral; one strong-model iteration per deadlock).
-prime_rescue_attempted_has() {
-  local task="$1" line
-  while IFS= read -r line; do
-    [[ "$line" == "$task" ]] && return 0
-  done <<EOF
-$PRIME_RESCUE_ATTEMPTED_FOR
-EOF
-  return 1
-}
-
-# prime_rescue_attempted_add <task>: record that Prime has rescued this task (so a
-# second consecutive failure on the same task does NOT re-dispatch — it falls
-# through to the normal auto-skip/oracle path).
-prime_rescue_attempted_add() {
-  local task="$1"
-  prime_rescue_attempted_has "$task" && return 0
-  if [[ -z "$PRIME_RESCUE_ATTEMPTED_FOR" ]]; then
-    PRIME_RESCUE_ATTEMPTED_FOR="$task"
-  else
-    PRIME_RESCUE_ATTEMPTED_FOR="$PRIME_RESCUE_ATTEMPTED_FOR"$'\n'"$task"
-  fi
-}
-
-# loop_prime_rescue_should_dispatch <task>: the loop-level rescue GATE (pure
-# decision, no side effects). Return 0 (dispatch a single-shot Prime rescue) iff
-# ALL hold:
-#   - a loop-level spiral was declared this iter (LOOP_SPIRAL_DECLARED==1)
-#   - Prime is enabled (master kill switch §4.7.4)
-#   - a Prime profile resolves (§4.5)
-#   - Prime has NOT already attempted THIS task (single-shot, §4.6.4)
-# Any miss → return 1 → pre-Prime path (advisory / auto-skip / oracle).
-loop_prime_rescue_should_dispatch() {
-  local task="$1"
-  [[ "${LOOP_SPIRAL_DECLARED:-0}" == "1" ]] || return 1
-  loop_prime_enabled || return 1
-  loop_prime_profile_resolvable || return 1
-  prime_rescue_attempted_has "$task" && return 1
-  return 0
-}
-
-# prime_clear_iter_reason: clear the one-shot rescue override (§4.7.1). Called at
-# the TOP of every iteration's outcome dispatch so a NORMAL iteration can never
-# inherit a stale PRIME_ITER_REASON and accidentally run under the Prime profile.
-prime_clear_iter_reason() { PRIME_ITER_REASON=""; }
-
-# prime_rescue_briefing <task> <reason>: echo the rescue briefing prepended to the
-# rescue iteration's prompt (§4.6 step 2). Tells the stronger model it was called
-# to break a LOOP-LEVEL spiral: diagnose the REAL blocker (often the whole
-# approach/command, not a file edit), make the task GENUINELY pass, and append a
-# durable guardrails.md lesson so the cheap worker won't re-spiral on the same thing.
-prime_rescue_briefing() {
-  local task="$1" reason="$2"
-  cat <<EOF
-# ⟳ ORACLE PRIME — LOOP-LEVEL RESCUE (you are a stronger model)
-
-You are a stronger model called in to break a **loop-level spiral**. The cheap
-worker has repeated the same approach on this task across multiple iterations and
-it is almost certainly WRONG.
-
-- Stuck task: ${task:-unknown}
-- Why Prime was summoned: ${reason:-repeated same-task hang/fail across iterations}
-
-Diagnose the REAL blocker — it may be the whole approach/command, not a file edit
-(e.g. the project needs a different build tool entirely). Fix it so the task
-GENUINELY passes its gates, and append a durable lesson to \`.ralph/guardrails.md\`
-so the cheap worker does not re-spiral on the same thing. Then follow the normal
-iteration instructions below.
-
----
-EOF
-}
-
-# prime_apply_rescue_to_prompt <prompt_file> <task> <reason>: prepend the rescue
-# briefing to an already-built per-iter prompt file (§4.6 step 2). One call per
-# rescue iter.
-prime_apply_rescue_to_prompt() {
-  local prompt_file="$1" task="$2" reason="$3" tmp
-  tmp="$(mktemp -t ralph-OpenHandApp-prime-rescue.XXXXXX)" || return 1
-  { prime_rescue_briefing "$task" "$reason"; cat "$prompt_file"; } >"$tmp"
-  mv "$tmp" "$prompt_file"
-}
-
-# prime_rescue_runner_env: echo the extra runner ENV (one VAR=VAL per line) for an
-# iteration, derived from PRIME_ITER_REASON. During a rescue iter:
-#   OH_RESCUE_PROFILE=<prime>  → the runner starts the conversation under the Prime
-#                                profile from round 1 (§4.6 step 1).
-#   OH_PRIME_ENABLED=false     → suppress IN-ITER takeover detection (§4.7.2 — no
-#                                takeover-during-takeover; Prime is already worker).
-# Emits NOTHING for a normal iter, so the worker invocation is byte-for-byte
-# unchanged (no in-iter spiral flags passed) and the rescue carries no flag that
-# would arm an in-iter takeover.
-prime_rescue_runner_env() {
-  [[ -n "${PRIME_ITER_REASON:-}" ]] || return 0
-  printf 'OH_RESCUE_PROFILE=%s\n' "$(resolve_prime_profile_name)"
-  printf 'OH_PRIME_ENABLED=%s\n'  "false"
-}
-
-# ---------------------------------------------------------------------------
-# CRITICAL ordering — auto-skip / hard-pause must NOT pre-empt Prime
-# (Oracle Prime PRD §4.6.1, T6b2).
-#
-# The driver's pre-existing "give up on a stuck task" paths (auto-skip on the hang
-# path, oracle-auto-escalate + hard-pause on the fail path) are gated on thresholds
-# (loop.same_task_hang_limit, MAX_CONSECUTIVE_FAILURES) that can be LOWER than
-# oracle_prime.loop_fail_limit. If a give-up path fires first, the loop-level Prime
-# rescue (which only fires at loop_fail_limit) NEVER gets its shot. §4.6.1 fixes the
-# ordering so the order is always: N cheap-Worker attempts → 1 Prime rescue →
-# (only if Prime ALSO fails) auto-skip/escalate. These are pure decision helpers so
-# the unit test can exercise the ordering without running the loop body.
-
-# resolve_same_task_hang_limit: echo the auto-skip hang threshold from config
-# (loop.same_task_hang_limit if a positive int; else default 2). This is the
-# pre-Prime "give up after N hangs on the same task" knob — left UNCHANGED in
-# meaning; §4.6.1 only AND-guards it so it can't pre-empt Prime.
-resolve_same_task_hang_limit() {
-  local v
-  v="$(json_get "$CONFIG" loop.same_task_hang_limit)"
-  if [[ "$v" =~ ^[0-9]+$ ]]; then echo "$v"; return 0; fi
-  echo 2
-}
-
-# prime_can_intervene <task>: 0-exit iff Prime is STILL able to rescue this exact
-# task — i.e. Prime is enabled (master kill switch), a Prime profile resolves, AND
-# Prime has NOT already attempted this task (single-shot). The inverse of "prime is
-# disabled OR prime already tried this task" from §4.6.1.
-prime_can_intervene() {
-  local task="$1"
-  loop_prime_enabled || return 1
-  loop_prime_profile_resolvable || return 1
-  prime_rescue_attempted_has "$task" && return 1
-  return 0
-}
-
-# auto_skip_allowed <task>: 0-exit iff the auto-skip / give-up path is ALLOWED to
-# fire — i.e. Prime can NOT intervene (disabled, no resolvable profile, OR already
-# tried this task). This is the §4.6.1 guard ANDed into the existing auto-skip
-# condition: auto-skip is SUPPRESSED until Prime has had its rescue attempt. When
-# Prime is disabled this collapses to "always allowed" → the original pre-Prime
-# auto-skip-at-same_task_hang_limit behaviour, byte-for-byte.
-#   auto_skip_allowed = (prime_disabled OR prime_already_tried_this_task)
-#                     = NOT prime_can_intervene
-auto_skip_allowed() {
-  local task="$1"
-  prime_can_intervene "$task" && return 1
-  return 0
-}
-
-# clamp_max_consecutive_failures <max> <fail_limit>: echo the effective hard-pause
-# threshold (§4.6.1 (c)). The hard-pause threshold MUST stay ABOVE loop_fail_limit
-# so the loop never pauses-on-failures before Prime gets its rescue. When Prime is
-# ENABLED and max <= fail_limit, echo fail_limit+1 (clamped); otherwise echo max
-# unchanged. PURE — the caller logs the warning when the value changes.
-clamp_max_consecutive_failures() {
-  local max="$1" fail_limit="$2"
-  [[ "$max" =~ ^[0-9]+$ ]] || { echo "$max"; return 0; }
-  [[ "$fail_limit" =~ ^[0-9]+$ ]] || { echo "$max"; return 0; }
-  if loop_prime_enabled && (( max <= fail_limit )); then
-    echo $(( fail_limit + 1 ))
-  else
-    echo "$max"
-  fi
-}
-
-# loop_level_action <outcome> <task> <hang_limit> <fail_limit>: the SINGLE ordered
-# loop-level gate (§4.6.1 (b)). Updates the rolling same-task tracker, then
-# evaluates the give-up gates in the REQUIRED order — the loop-level Prime rescue
-# gate FIRST, auto-skip ONLY after — and sets the LOOP_LEVEL_ACTION global to
-# exactly one word:
-#   prime_rescue : a loop-level spiral was declared AND Prime can still intervene
-#                  (enabled + resolvable + not-yet-tried this task). The driver
-#                  re-runs the SAME iter under the Prime profile.
-#   auto_skip    : Prime can NOT intervene (disabled / no profile / already tried)
-#                  AND the same-task HANG streak has reached same_task_hang_limit.
-#                  Only reachable AFTER Prime has had its shot (or with Prime off,
-#                  where it is the unchanged pre-Prime auto-skip).
-#   none         : neither give-up gate fires this iter → the driver falls through
-#                  to its normal per-marker handling (oracle / hard-pause etc).
-# MUST be called DIRECTLY (never inside a command-substitution subshell) so the
-# rolling LOOP_SPIRAL_* counter increments persist — read the result off the
-# LOOP_LEVEL_ACTION global, exactly like loop_spiral_track / LOOP_SPIRAL_DECLARED.
-loop_level_action() {
-  local outcome="$1" task="$2" hang_limit="$3" fail_limit="$4"
-  [[ "$hang_limit" =~ ^[0-9]+$ ]] || hang_limit=2
-  [[ "$fail_limit" =~ ^[0-9]+$ ]] || fail_limit=3
-  LOOP_LEVEL_ACTION=none
-
-  # Update the rolling same-task hang/fail counters + the loop-level spiral signal
-  # (T6a). Called directly so the increments land in the shared globals.
-  loop_spiral_track "$outcome" "$task" "$fail_limit" || true
-
-  # GATE 1 (FIRST — §4.6.1 (b)): loop-level Prime rescue. Sits BEFORE auto-skip so
-  # a lower same_task_hang_limit can never pre-empt Prime.
-  if loop_prime_rescue_should_dispatch "$task"; then
-    LOOP_LEVEL_ACTION=prime_rescue
-    return 0
-  fi
-
-  # GATE 2: auto-skip — only on the HANG path, only once the same-task hang streak
-  # reaches same_task_hang_limit, AND only when auto-skip is allowed (Prime can't /
-  # already-did intervene). The auto_skip_allowed guard is what keeps a low
-  # same_task_hang_limit from firing before Prime at hang #2 (§4.6.1 (a)).
-  if [[ "$outcome" == hang ]] \
-     && (( LOOP_SPIRAL_HANG_COUNT >= hang_limit )) \
-     && auto_skip_allowed "$task"; then
-    LOOP_LEVEL_ACTION=auto_skip
-    return 0
-  fi
-
-  return 0
-}
-
-# ---------------------------------------------------------------------------
-# Model-failover plumbing — Oracle Prime PRD §4.8.2 Part C (T6c).
-#
-# Each tier (worker / oracle / Prime) carries its own `fallback_models` JSON
-# array in config. The runner consumes a CSV via --fallback-models and uses it
-# for the dead-pool-429 failover try-list (§4.8.2). The driver's job here is the
-# JSON-array → CSV conversion and picking the RIGHT tier for the current iter.
-# Pure functions, defined in the lib-seam region so the script test can source
-# and assert them without spawning a runner.
-
-# fallback_models_csv <config> <dotted.path>: read a JSON array at the given
-# config path and echo its elements as a comma-joined CSV. Missing key, null,
-# non-array, or empty array → echo "" (no flag value). Blank elements dropped.
-fallback_models_csv() {
-  local cfg="$1" path="$2"
-  [[ -f "$cfg" ]] || { echo ""; return 0; }
-  python3 -c "
-import json, sys
-try:
-    data = json.load(open('$cfg'))
-except Exception:
-    print(''); sys.exit(0)
-for k in '''$path'''.split('.'):
-    if isinstance(data, dict):
-        data = data.get(k)
-    else:
-        data = None
-    if data is None:
-        break
-if isinstance(data, list):
-    print(','.join(str(x).strip() for x in data if str(x).strip()))
-else:
-    print('')
-" 2>/dev/null || echo ""
-}
-
-# iter_fallback_csv: the fallback CSV for THIS iteration's runner invocation.
-# A loop-level Prime RESCUE iter (PRIME_ITER_REASON set) runs under the Prime
-# profile, so it uses the oracle_prime tier's siblings; a normal worker iter
-# uses the runner (Worker) tier's siblings. The oracle tier is plumbed
-# separately where the oracle subprocess is spawned (§4.8.2 Part C).
-iter_fallback_csv() {
-  if [[ -n "${PRIME_ITER_REASON:-}" ]]; then
-    fallback_models_csv "$CONFIG" oracle_prime.fallback_models
-  else
-    fallback_models_csv "$CONFIG" runner.fallback_models
-  fi
-}
-
-# Library mode: source for the functions above WITHOUT running the loop body
-# (used by tests/scripts/test_loop_spiral_detection.sh and
-# tests/scripts/test_loop_prime_rescue.sh). Mirrors the RALPH_OH_RUNNER_LIB seam
-# in ralph_runner_openhands.sh.
-if [[ "${RALPH_LOOP_INNER_LIB:-0}" == "1" ]]; then
-  return 0 2>/dev/null || exit 0
-fi
-# ---------------------------------------------------------------------------
-
 cd "$PROJECT_ROOT"
 
 LOOP_BODY_SRC="$RALPH_PROMPTS/loop_body.md"
@@ -474,6 +94,50 @@ refresh_hang_tunables() {
 }
 refresh_hang_tunables  # initial read at startup
 
+# ──────────────────────────────────────────────────────────────────────────────
+# Quota / rate-limit handling (2026-06-03). A quota block (Claude Max session
+# limit, "currently overloaded", OpenAI/endpoint 429) is NOT a failure — it is a
+# "come back later" signal, identical to the box being offline for a few hours.
+# It must NEVER increment consecutive_failures or trip paused_max_failures, and
+# it must NEVER waste an iteration number. The loop sleeps and retries the SAME
+# task indefinitely until quota returns, then resumes exactly where it left off.
+#
+# Before this fix the runner exited on a quota banner with no RALPH_* marker, the
+# loop fell through to the `*)` default case, counted it as a failure, and after
+# MAX_CONSECUTIVE_FAILURES (5) paused with `paused_max_failures` — wasting hours
+# of would-be work overnight. This is the offline-retry behaviour the runner
+# always intended (it references `_iter_log_indicates_quota_blocked()` in its
+# comments) but which was never actually implemented on the loop side.
+#
+# Fingerprints cover every runner kind:
+#   - claude-tmux : the QUOTA_FAST_FAIL marker + Claude Max banner text
+#   - python / openhands : HTTP 429 / rate_limit / quota / insufficient_quota
+QUOTA_BLOCK_RE='QUOTA_FAST_FAIL|hit your session limit|session limit · resets|/usage-credits to finish|Claude is currently overloaded|currently overloaded|rate.?limit|rate_limit_error|insufficient_quota|HTTP 429|"?status"?:\s*429|Too Many Requests|quota.*exceeded|exceeded your current quota'
+
+# Backoff between quota retries (seconds). Tunable live via
+# config.json → loop.quota_backoff_seconds. Default 300s (5 min): long enough to
+# not hammer the endpoint, short enough to resume promptly after a reset. There
+# is NO retry cap — the loop waits as long as it takes, exactly like an outage.
+quota_backoff_seconds() {
+  local v
+  v="$(json_get "$CONFIG" loop.quota_backoff_seconds)"
+  [[ "$v" =~ ^[0-9]+$ ]] && echo "$v" || echo 300
+}
+
+# Returns 0 if the just-finished iter log shows a quota/rate-limit block AND the
+# iter produced no successful RALPH_* completion marker (so a real iter that
+# merely *mentioned* the word "quota" in passing is not misclassified).
+_iter_log_indicates_quota_blocked() {
+  local log="$1"
+  [[ -f "$log" ]] || return 1
+  # A clean completion marker means the iter actually finished its work — never
+  # treat that as a quota block even if the word appears somewhere in the log.
+  if grep -qE 'RALPH_(ITER_OK|ALL_DONE|QUESTION|BLOCKED|WRONG_BRANCH)' "$log" 2>/dev/null; then
+    return 1
+  fi
+  grep -qiE "$QUOTA_BLOCK_RE" "$log" 2>/dev/null
+}
+
 # Default shell-timeout floor (T12). Read from loop.default_shell_timeout_sec
 # (default 600 — the same 300→600 bump Homer made: long builds/installs need
 # headroom so a timeout means "give it more time", not "the command is broken").
@@ -554,7 +218,7 @@ fi
 RALPH_NOTIFY_PROJECT_ID="$(json_get "$CONFIG" runner.openhands.conversation_id)"
 
 # ralph_notify <event> [detail]
-#   event  : ralph_question | ralph_halted | ralph_completed | ralph_advanced
+#   event  : ralph_question | ralph_halted | ralph_completed | ralph_advanced | ralph_waiting
 #   detail : optional short free-text reason/summary (sent as a JSON string)
 ralph_notify() {
   local event="$1"
@@ -632,22 +296,6 @@ run_one_iter() {
     cat "$LOOP_BODY_SRC"
   } > "$prompt_file"
 
-  # Loop-level Prime RESCUE (§4.6 / §4.7, T6b). When the driver set the one-shot
-  # PRIME_ITER_REASON for THIS iteration, it is a single-shot Prime rescue: prepend
-  # the rescue briefing so the stronger model knows it is breaking a cross-iteration
-  # spiral, and (for the openhands runner) start the conversation under the Prime
-  # profile from round 1 with IN-ITER takeover detection suppressed (§4.7.2). The
-  # rescue env comes from the single source of truth prime_rescue_runner_env(); it
-  # is EMPTY for a normal iter so the worker invocation is byte-for-byte unchanged.
-  local -a PRIME_ENV=()
-  if [[ -n "${PRIME_ITER_REASON:-}" ]]; then
-    local rescue_task _pl
-    rescue_task="$(grep -nE '^\s*-\s*\[\s*\]' "$TRACKER" | head -1 | sed 's/^[0-9]*://' || true)"
-    prime_apply_rescue_to_prompt "$prompt_file" "$rescue_task" "$PRIME_ITER_REASON" || true
-    while IFS= read -r _pl; do [[ -n "$_pl" ]] && PRIME_ENV+=( "$_pl" ); done < <(prime_rescue_runner_env)
-    say "  ⟳ Oracle Prime RESCUE iter $iter_num under profile '$(resolve_prime_profile_name)' (in-iter detection suppressed): ${PRIME_ITER_REASON}"
-  fi
-
   # Spawn the runner. Dispatch on runner.kind:
   #   - "python":     ralph_runner.py against OpenAI-compatible endpoint (9router/AI2)
   #   - "claude-tmux": ralph_runner_claude.sh driving Claude Code in tmux (full MCP access)
@@ -665,12 +313,6 @@ run_one_iter() {
     model_arg="cp/claude-opus-4-7"
   fi
 
-  # §4.8.2 Part C: per-tier dead-pool-429 failover siblings as CSV. Empty for
-  # configs without fallback_models (pre-feature) → an empty --fallback-models
-  # the runner treats as "no siblings", so this is byte-for-byte safe.
-  local fallback_csv
-  fallback_csv="$(iter_fallback_csv)"
-
   local agent_pid
   case "$RUNNER_KIND" in
     python)
@@ -682,7 +324,6 @@ run_one_iter() {
           --model "$model_arg" \
           --max-rounds "$RUNNER_MAX_ROUNDS" \
           --max-tokens "$RUNNER_MAX_TOKENS" \
-          --fallback-models "$fallback_csv" \
           --verbose \
           > "$ITER_LOG" 2>&1 &
       agent_pid=$!
@@ -710,9 +351,7 @@ run_one_iter() {
       # JWT named by runner.openhands.jwt_env). Same prompt-file/marker/exit
       # contract as the other runners, so the watchdog below is unchanged.
       [[ -x "$RUNNER_OH" ]] || { warn "openhands-conversation runner missing/non-exec: $RUNNER_OH"; ITER_HUNG=1; return; }
-      # PRIME_ENV is the loop-level Prime rescue env (§4.6, T6b) — empty for a
-      # normal iter, so `env` runs the runner with no extra vars (a no-op).
-      env ${PRIME_ENV[@]+"${PRIME_ENV[@]}"} "$RUNNER_OH" \
+      "$RUNNER_OH" \
         --prompt-file "$prompt_file" \
         --workspace "$PROJECT_ROOT" \
         --idle-timeout-sec "$OH_IDLE_TIMEOUT" \
@@ -731,7 +370,6 @@ run_one_iter() {
           --model "$model_arg" \
           --max-rounds "$RUNNER_MAX_ROUNDS" \
           --max-tokens "$RUNNER_MAX_TOKENS" \
-          --fallback-models "$fallback_csv" \
           --verbose \
           > "$ITER_LOG" 2>&1 &
       agent_pid=$!
@@ -864,49 +502,10 @@ fi
 consecutive_failures=0
 iter=0
 
-# Loop-level spiral tracker state (§4.6, T6a). Bound to the first-unchecked task
-# text; reset when that task changes or is checked off. See loop_spiral_track().
-LOOP_SPIRAL_TASK=""
-LOOP_SPIRAL_HANG_COUNT=0
-LOOP_SPIRAL_FAIL_COUNT=0
-LOOP_SPIRAL_DECLARED=0
-
-# Loop-level Prime RESCUE state (§4.6 / §4.7, T6b). PRIME_ITER_REASON is the
-# one-shot rescue override (cleared at the top of every iter — §4.7.1);
-# PRIME_RESCUE_ATTEMPTED_FOR is the single-shot-per-task guard (newline-delimited
-# task texts — §4.6.4). Ephemeral per-loop state, never persisted across users.
-PRIME_ITER_REASON=""
-PRIME_RESCUE_ATTEMPTED_FOR=""
-
-# Loop-level ordering decision (§4.6.1, T6b2). Set by loop_level_action() each
-# iter to prime_rescue | auto_skip | none — the ordered give-up gate that keeps
-# auto-skip / hard-pause from pre-empting the Prime rescue.
-LOOP_LEVEL_ACTION=none
-
-# §4.6.1 (c): keep the hard-pause threshold ABOVE loop_fail_limit when Prime is
-# enabled, so the hard-pause (MAX_CONSECUTIVE_FAILURES) can NEVER swallow Prime's
-# rescue turn. A misconfigured MAX_CONSECUTIVE_FAILURES <= loop_fail_limit is
-# warned + clamped to loop_fail_limit + 1 for this run (config is never rewritten).
-if loop_prime_enabled; then
-  _lvl_fail_limit="$(resolve_loop_fail_limit)"
-  _clamped_max="$(clamp_max_consecutive_failures "$MAX_CONSECUTIVE_FAILURES" "$_lvl_fail_limit")"
-  if [[ "$_clamped_max" != "$MAX_CONSECUTIVE_FAILURES" ]]; then
-    warn "Oracle Prime enabled but MAX_CONSECUTIVE_FAILURES=$MAX_CONSECUTIVE_FAILURES <= loop_fail_limit=$_lvl_fail_limit — clamping to $_clamped_max so the hard-pause can't pre-empt Prime (§4.6.1)."
-    MAX_CONSECUTIVE_FAILURES="$_clamped_max"
-  fi
-  unset _lvl_fail_limit _clamped_max
-fi
-
 say "Background loop started (pid $$)"
 
 while (( iter < MAX_ITER )); do
   iter=$((iter + 1))
-
-  # §4.7.1: clear the one-shot Prime rescue override at the TOP of every
-  # iteration's outcome dispatch so a NORMAL iter can never inherit a stale
-  # PRIME_ITER_REASON and accidentally run under the Prime profile. The rescue
-  # block below RE-sets it (transiently) only when it dispatches a rescue.
-  prime_clear_iter_reason
 
   if [[ -f "$STOP_FILE" ]]; then
     say "STOP file detected. Exiting cleanly."
@@ -928,82 +527,28 @@ while (( iter < MAX_ITER )); do
   json_set "$STATE" "last_iter_at" "\"$(timestamp)\""
 
   run_one_iter "$iter"
-  json_set "$STATE" "total_iters_run" "$iter"
 
-  # --- Loop-level ordered give-up gate (§4.6 / §4.6.1, T6a+T6b+T6b2) -------
-  # Master kill switch (§4.7): the entire block is skipped when Prime is disabled,
-  # so the driver behaves byte-for-byte as it did pre-Prime. When enabled,
-  # loop_level_action() updates the rolling same-task tracker (T6a) and returns the
-  # ORDERED decision (T6b2): the loop-level Prime rescue gate is evaluated FIRST,
-  # auto-skip ONLY after — so a low same_task_hang_limit can never pre-empt Prime.
-  LOOP_SPIRAL_DECLARED=0
-  LOOP_LEVEL_ACTION=none
-  if loop_prime_enabled; then
-    lvl_task="$(grep -nE '^\s*-\s*\[\s*\]' "$TRACKER" | head -1 | sed 's/^[0-9]*://' || true)"
-    lvl_limit="$(resolve_loop_fail_limit)"
-    lvl_hang_limit="$(resolve_same_task_hang_limit)"
-    case "$ITER_MARKER" in
-      RALPH_ITER_OK)   lvl_outcome=ok ;;
-      RALPH_ITER_FAIL) lvl_outcome=fail ;;
-      *)               [[ "$ITER_HUNG" -eq 1 ]] && lvl_outcome=hang || lvl_outcome=other ;;
-    esac
-    # Call DIRECTLY (NOT in a subshell) so the rolling counters + LOOP_LEVEL_ACTION
-    # persist. Read the ordered decision off LOOP_LEVEL_ACTION below.
-    loop_level_action "$lvl_outcome" "$lvl_task" "$lvl_hang_limit" "$lvl_limit"
-    [[ "$LOOP_SPIRAL_DECLARED" == "1" ]] && \
-      say "  ⟳ loop-level spiral declared on task: ${lvl_task:-unknown} (hang=$LOOP_SPIRAL_HANG_COUNT fail=$LOOP_SPIRAL_FAIL_COUNT limit=$lvl_limit)"
-
-    # GATE 1 (FIRST): loop-level Prime RESCUE dispatch (§4.6 / §4.7, T6b). On a
-    # single-shot-eligible rescue, set the one-shot PRIME_ITER_REASON, record the
-    # task in PRIME_RESCUE_ATTEMPTED_FOR (so it fires AT MOST ONCE per task), and
-    # RE-RUN the SAME iteration number under the Prime profile from round 1 (the
-    # rescue briefing + Prime profile env are applied by run_one_iter via
-    # PRIME_ITER_REASON). After the rescue, ITER_MARKER reflects the RESCUE outcome.
-    # On Prime failure the single-shot guard prevents re-dispatch and the NEXT iter's
-    # loop_level_action falls through to auto-skip (Prime can no longer intervene).
-    if [[ "$LOOP_LEVEL_ACTION" == "prime_rescue" ]]; then
-      prime_rescue_attempted_add "$lvl_task"
-      PRIME_ITER_REASON="loop-level spiral on the same first-unchecked task across iterations (hang=$LOOP_SPIRAL_HANG_COUNT fail=$LOOP_SPIRAL_FAIL_COUNT, limit=${lvl_limit:-3}); the cheap worker's approach is almost certainly wrong"
-      say "  ⟳ dispatching SINGLE-SHOT loop-level Prime rescue for: ${lvl_task:-unknown}"
-      ralph_notify ralph_halted "iter $iter: loop-level spiral — dispatching Oracle Prime rescue for ${lvl_task:-unknown}"
-      run_one_iter "$iter"   # re-run under Prime (PRIME_ITER_REASON consumed by run_one_iter)
-      json_set "$STATE" "total_iters_run" "$iter"
-      LOOP_SPIRAL_DECLARED=0  # signal consumed; re-evaluate fresh next iteration
-
-    # GATE 2 (only AFTER Prime had its shot, §4.6.1): auto-skip the genuinely-stuck
-    # task. Reached only when auto_skip_allowed (Prime disabled / no profile / already
-    # tried) AND the same-task hang streak hit same_task_hang_limit. Flip the first
-    # unchecked box to [x] with a note, append a FOLLOW-UP so the work isn't lost,
-    # and reset the counters so the next iter starts on a fresh task.
-    elif [[ "$LOOP_LEVEL_ACTION" == "auto_skip" ]]; then
-      warn "  ⏭  iter $iter hung on the SAME task ${LOOP_SPIRAL_HANG_COUNT}× — auto-skipping (Oracle Prime already attempted it and could not unblock)."
-      warn "     Task: ${lvl_task:-unknown}"
-      ralph_notify ralph_halted "iter $iter: auto-skip after Prime rescue failed — ${lvl_task:-unknown}"
-      skip_note="<!-- auto-skipped $(timestamp) after ${LOOP_SPIRAL_HANG_COUNT} same-task hangs (Oracle Prime rescue exhausted) — see .ralph/journal.md and FOLLOW-UP below -->"
-      perl -i -pe '
-        if (!$done && s/^(\s*-\s*)\[\s*\](\s+)(.+)$/$1\[x\]$2$3 '"$skip_note"'/) { $done = 1; }
-      ' "$TRACKER" 2>/dev/null || true
-      followup_text="- [ ] FOLLOW-UP (auto-added by Ralph $(date -u +%Y-%m-%d)): re-attempt task auto-skipped after ${LOOP_SPIRAL_HANG_COUNT} hangs + a Prime rescue. Original task: $(printf '%s' "$lvl_task" | sed 's/^[[:space:]]*-[[:space:]]*\[[[:space:]]*x\?[[:space:]]*\][[:space:]]*//')"
-      awk -v note="$skip_note" -v insert="$followup_text" '
-        { print } $0 ~ note && !ins { print insert; ins = 1 }
-      ' "$TRACKER" > "$TRACKER.tmp" 2>/dev/null && mv "$TRACKER.tmp" "$TRACKER"
-      {
-        echo ""
-        echo "## Auto-skip $(timestamp) — iter $iter"
-        echo "After ${LOOP_SPIRAL_HANG_COUNT} same-task hangs AND an exhausted Oracle Prime rescue, the loop runner auto-skipped this task and added a FOLLOW-UP item. Task was:"
-        echo ""
-        echo "> ${lvl_task:-unknown}"
-      } >> .ralph/journal.md 2>/dev/null || true
-      LOOP_SPIRAL_TASK=""; LOOP_SPIRAL_HANG_COUNT=0; LOOP_SPIRAL_FAIL_COUNT=0; LOOP_SPIRAL_DECLARED=0
-      consecutive_failures=0
-      json_set "$STATE" "consecutive_failures" "0"
-      read -r unchecked checked <<<"$(count_tasks "$TRACKER")"
-      json_set "$STATE" "completed_tasks" "$checked"
-      say "    auto-skip done; advancing to next task. ($checked done / $((unchecked + checked)) total)"
-      sleep "$MIN_SECONDS"
-      continue
-    fi
+  # ── Quota / rate-limit guard ────────────────────────────────────────────────
+  # MUST run BEFORE total_iters_run is bumped and BEFORE the marker `case`, so a
+  # quota block neither wastes an iteration number nor counts as a failure. A
+  # quota block is an outage, not an error: sleep, then retry the SAME task.
+  # Indefinite — no cap, no failure increment, never paused_max_failures.
+  if _iter_log_indicates_quota_blocked "$ITER_LOG"; then
+    _qb="$(quota_backoff_seconds)"
+    warn "  ⏳ iter $iter hit a QUOTA / rate-limit block (not a failure). Sleeping ${_qb}s, then retrying the SAME task. consecutive_failures unchanged ($consecutive_failures)."
+    json_set "$STATE" "status" "waiting_on_quota"
+    json_set "$STATE" "last_quota_block_at" "\"$(timestamp)\""
+    # Phase 7: tell the user the loop is waiting on quota (not halted/failed).
+    ralph_notify ralph_waiting "iter $iter waiting on quota/rate-limit — will auto-resume when available" 2>/dev/null || true
+    # Roll the iter counter back so the SAME task gets a fresh attempt and we
+    # don't burn through MAX_ITER on retries. Then sleep and re-enter the loop.
+    iter=$((iter - 1))
+    sleep "$_qb"
+    json_set "$STATE" "status" "running"
+    continue
   fi
+
+  json_set "$STATE" "total_iters_run" "$iter"
 
   case "$ITER_MARKER" in
     RALPH_ITER_OK)

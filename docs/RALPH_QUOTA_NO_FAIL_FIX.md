@@ -1,0 +1,198 @@
+---
+tags: [project-doc, openhandapp, ralph, reliability, quota]
+date: 2026-06-03
+status: complete
+---
+# Ralph — Quota / Rate-Limit Blocks Never Count As Failures
+
+## Summary
+
+A quota / rate-limit block (Claude Max session limit, "currently overloaded",
+OpenAI/endpoint HTTP 429, `insufficient_quota`) is **not a failure** — it is a
+"come back later" signal, exactly like the box being offline for a few hours.
+Before this fix, Ralph's main loop counted each quota-blocked iteration as a
+**consecutive failure** and, after 5 in a row, halted the whole run with
+`status: paused_max_failures`. On 2026-06-03 this wasted ~4 hours of overnight
+runtime: the loop burned its 5 "failures" in ~85 seconds the moment it hit the
+Claude Max session limit, then sat paused for hours while quota was available
+again.
+
+The loop now treats a quota block like an outage: it **sleeps and retries the
+SAME task indefinitely**, never incrementing the failure counter, never tripping
+`paused_max_failures`, and never wasting an iteration number. When quota returns
+the loop resumes exactly where it left off.
+
+## The Bug (root cause)
+
+The quota path was **half-implemented**. The runner side was correct; the loop
+side never finished the contract.
+
+1. **Runner side (correct).** `ralph_runner_claude.sh` detects the Claude Max
+   banner mid-iter via `QUOTA_FINGERPRINT_RE`, prints a `QUOTA_FAST_FAIL` line,
+   and `exit 124`. Its own comments say the outer loop is supposed to
+   "reclassify to RALPH_API_OFFLINE, sleep 60s, and try again — the standard
+   offline-retry behavior … indefinite retry, no upper bound." It even
+   references a function named `_iter_log_indicates_quota_blocked()`.
+
+2. **Loop side (missing).** `_loop_inner.sh` **never implemented** that
+   reclassification. `run_one_iter()` ignores the runner's exit code entirely —
+   it only `grep`s the iter log for a `RALPH_*` marker. A quota block produces
+   **no** `RALPH_*` marker, so:
+   - `marker` is empty,
+   - `ITER_HUNG` is 0 (the runner exited on its own; the watchdog didn't kill
+     it), so no hang-question is synthesized,
+   - the code falls through to `marker="RALPH_UNKNOWN"`.
+
+3. **The fatal default case.** Back in the main loop, `RALPH_UNKNOWN` matches the
+   `*)` catch-all in the marker `case`, which does:
+   ```bash
+   consecutive_failures=$((consecutive_failures + 1))
+   ...
+   if (( consecutive_failures >= MAX_CONSECUTIVE_FAILURES )); then
+     json_set "$STATE" "status" "paused_max_failures"
+     break
+   fi
+   ```
+   So every quota-blocked iter counted as a failure, and 5 of them halted the
+   run. Because quota fast-fail is *fast* (~10–17s/iter), all 5 happened in
+   under two minutes — the loop paused almost instantly and stayed paused.
+
+## The Fix
+
+A **quota guard** in `_loop_inner.sh`, evaluated **before** the iter counter is
+bumped and **before** the marker `case`:
+
+```bash
+run_one_iter "$iter"
+
+if _iter_log_indicates_quota_blocked "$ITER_LOG"; then
+  _qb="$(quota_backoff_seconds)"            # default 300s, tunable
+  warn "  ⏳ iter $iter hit a QUOTA / rate-limit block (not a failure). Sleeping ${_qb}s, then retrying the SAME task. consecutive_failures unchanged ($consecutive_failures)."
+  json_set "$STATE" "status" "waiting_on_quota"
+  json_set "$STATE" "last_quota_block_at" "\"$(timestamp)\""
+  ralph_notify ralph_waiting "iter $iter waiting on quota/rate-limit — will auto-resume when available"
+  iter=$((iter - 1))                        # roll back so the SAME task retries
+  sleep "$_qb"
+  json_set "$STATE" "status" "running"
+  continue                                  # re-enter loop; no failure counted
+fi
+
+json_set "$STATE" "total_iters_run" "$iter"
+case "$ITER_MARKER" in
+  ...
+```
+
+Key properties:
+
+- **Never a failure.** `consecutive_failures` is left untouched — it can never
+  reach `MAX_CONSECUTIVE_FAILURES` from quota blocks, so `paused_max_failures`
+  can never fire on a quota block.
+- **Never wastes an iter.** `iter=$((iter - 1))` rolls the counter back so the
+  same tracker task gets a fresh attempt and we don't burn `MAX_ITER` on retries.
+- **Indefinite.** There is no retry cap. The loop waits as long as the quota
+  window lasts (could be minutes or hours) and auto-resumes — identical to how a
+  multi-hour network outage would be ridden out.
+- **Visible.** `status` is set to `waiting_on_quota` (with `last_quota_block_at`)
+  so `/ralph-progress` and the app show the real reason instead of a scary
+  "paused/failed" state. A best-effort `ralph_waiting` push notification is sent.
+
+## The Detector
+
+`_iter_log_indicates_quota_blocked()` returns 0 (blocked) only when the iter log
+shows a quota/rate-limit fingerprint **and** the iter produced no successful
+`RALPH_*` completion marker — so a real iter that merely *mentions* the word
+"quota" in passing (e.g. while editing quota-handling code and finishing with
+`RALPH_ITER_OK`) is never misclassified:
+
+```bash
+_iter_log_indicates_quota_blocked() {
+  local log="$1"
+  [[ -f "$log" ]] || return 1
+  # A clean completion marker means the iter actually finished — never a block.
+  if grep -qE 'RALPH_(ITER_OK|ALL_DONE|QUESTION|BLOCKED|WRONG_BRANCH)' "$log"; then
+    return 1
+  fi
+  grep -qiE "$QUOTA_BLOCK_RE" "$log"
+}
+```
+
+### Fingerprints (`QUOTA_BLOCK_RE`) — covers every runner kind
+
+| Runner | Fingerprints matched |
+|---|---|
+| `claude-tmux` | `QUOTA_FAST_FAIL`, `hit your session limit`, `session limit · resets`, `/usage-credits to finish`, `Claude is currently overloaded`, `currently overloaded` |
+| `python` / `openhands-conversation` | `rate.?limit`, `rate_limit_error`, `insufficient_quota`, `HTTP 429`, `"status": 429`, `Too Many Requests`, `quota … exceeded`, `exceeded your current quota` |
+
+## Tunable
+
+```jsonc
+// .ralph/config.json
+{
+  "loop": {
+    "quota_backoff_seconds": 300   // default; how long to sleep between quota retries
+  }
+}
+```
+
+Re-read live from `config.json` on every iteration via `quota_backoff_seconds()`,
+so you can edit it mid-run without a restart. Default **300s (5 min)** — long
+enough not to hammer the endpoint, short enough to resume promptly after a reset.
+
+## New / changed states
+
+| state.json field | meaning |
+|---|---|
+| `status: waiting_on_quota` | Loop is asleep waiting for quota; will auto-resume. **Not** an error. |
+| `last_quota_block_at` | ISO timestamp of the most recent quota block. |
+
+`/ralph-progress` renders `waiting_on_quota` as an informational ⏳ line
+("sleeping and will auto-resume … no failure counted, nothing to do"), not as a
+🔴 attention item.
+
+## Files Changed (global + project-local copies kept in sync)
+
+- `~/.cursor/skills/ralph/scripts/_loop_inner.sh` — quota detector
+  (`_iter_log_indicates_quota_blocked`), `QUOTA_BLOCK_RE`,
+  `quota_backoff_seconds()`, and the pre-`case` quota guard.
+- `~/.cursor/skills/ralph-progress/scripts/report.sh` — `waiting_on_quota`
+  informational attention line.
+- `OpenHandApp/.cursor/skills/ralph/scripts/_loop_inner.sh` — synced copy.
+- `OpenHandApp/.cursor/skills/ralph-progress/scripts/report.sh` — synced copy.
+
+The fix is **global** (in `~/.cursor/skills/…`) so it applies to **every project's
+Ralph loop**, not just OpenHandApp.
+
+## Testing / Verification
+
+- 7-case unit test of `_iter_log_indicates_quota_blocked` (all PASS): claude
+  quota fast-fail, claude overloaded, OpenAI 429, `insufficient_quota`, real-work
+  log that merely mentions "quota" + `RALPH_ITER_OK` (→ not blocked), a normal
+  `RALPH_ITER_FAIL` (→ not blocked, handled by the real failure path), and an
+  unknown non-quota exit (→ not blocked).
+- `bash -n` syntax check on both `_loop_inner.sh` and `report.sh`, global +
+  project-local.
+
+## Operational Note — Live Loops
+
+`_loop_inner.sh` is sourced once at supervisor launch; a **running** loop keeps
+the old in-memory behaviour until its next (re)start. The fix takes effect for:
+- any loop started/restarted after this change, and
+- the next queue-advance spawn.
+
+If a long-running loop is mid-flight when you apply this, restart it once
+(`ralph_stop.sh` → `ralph_run.sh --unlimited`) to pick up the new quota handling.
+
+## Why This Matters
+
+Overnight autonomy is the whole point of Ralph. A quota window is the single most
+common "transient unavailability" event for a Claude Max / hosted-endpoint loop,
+and it was the one event guaranteed to silently kill a run. With this fix a quota
+block is now indistinguishable from a network blip: the loop waits it out and
+resumes, so a Claude Max session-limit reset (or an endpoint 429 storm) in the
+middle of the night no longer wastes hours of would-be work.
+
+## Related
+
+- `docs/RALPH_QUEUE_REPOP_BUG_FIX.md` — the queue state-machine fix (different
+  bug, same "don't silently waste an overnight run" theme).
+- `AGENTS.md` rule 5/6 — Ralph state-file fragility and the queue state machine.
