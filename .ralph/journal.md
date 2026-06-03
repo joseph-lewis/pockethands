@@ -216,3 +216,13 @@
 - Files changed: pockethands/lib/features/conversations/git_bar.dart, pockethands/test/features/conversations/git_bar_test.dart
 - Commit: pending
 - Notes: Presentational StatelessWidget mirroring autopilot_suggestion_chip/manual_autopilot_action — no state, no network, callbacks wired by chat_screen later (Phase-9 wiring task). collapse-on-typing driven by a ValueListenable<bool> composerActive (§11.8). pockethands tree was otherwise clean (no concurrent clobbering this iter).
+
+### iter-009 @ 2026-06-03 14:15
+- Task picked: Add `pockethands/lib/features/conversations/review_merge_sheet.dart`: header + commit count + changed-files summary (/git/diff) + target-branch picker (§11.5) + side-by-side Merge & push (default) and Create PR (secondary); widget test both actions + retarget + remember-on-change.
+- Result: success
+- Tests: pass (6 widget tests; `flutter test <file> --timeout=30s` → All tests passed!)
+- Lint: pass (flutter analyze on both new files: No issues found)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated; 10/10 modules failed → skip_if_unreachable=true → gate passed; runId ll2n6wl2gki8bqc17xdhkqz4)
+- Files changed: pockethands/lib/features/conversations/review_merge_sheet.dart, pockethands/test/features/conversations/review_merge_sheet_test.dart
+- Commit: pending
+- Notes: Purely presentational (mirrors git_bar.dart) — no network calls; chat-screen wiring injects GitOpsApi in the Phase-9 task. MergeSheetMode (mergePush|createPr) picks primary FilledButton vs secondary OutlinedButton. Dropdown picker over injected branches with current target always in the item set; free-text TextField fallback when branches empty (/git/branches/search 404 path). _retarget dedups + fires onTargetBranchChanged for §11.5 write-through.
