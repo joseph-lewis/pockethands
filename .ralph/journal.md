@@ -66,3 +66,13 @@
 - Files changed: .pockethands-patches/v0/tests/ralph/test_ralph_classify_route.py
 - Commit: pending
 - Notes: 8 cases — incl. assert the classify seam is NOT consulted on empty message, fenced-JSON+confidence-clamp(1.7→1.0), 401 no-identity, 403 non-allowlisted (detail names ralph:start). Monkeypatches ralph_routes.get_user_auth + ralph_routes.classify_task_route (async stub → raw model string|None). WSL REBUILD documented in module docstring + here (human triggers per runbook §2.5) since tracker checkboxes are flip-only.
+
+### iter-006 @ 2026-06-03 11:48
+- Task picked: Add typed classifier client `classify(...)` (autopilot_classifier_api.dart) → AutopilotClassification, 12s timeout, safe fallback (route agent) on any error. Unit-test JSON parse + error→fallback.
+- Result: success
+- Tests: pass (`flutter test test/services/autopilot_classifier_api_test.dart --timeout=60s` → 13/13 All tests passed!). Config test cmd is a no-op → exit 0.
+- Lint: pass (`flutter analyze` on both new files → No issues found! Config lint cmd is a no-op → exit 0.)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated; 10/10 modules failed → skip_if_unreachable=true → gate passed). runId xkfa6xy6lezxqtt8mqgljcou.
+- Files changed: pockethands/lib/services/autopilot_classifier_api.dart, pockethands/test/services/autopilot_classifier_api_test.dart
+- Commit: pending
+- Notes: New file per §6.1 primary suggestion. classify() NEVER throws (PRD §3.1/A9): unconfigured baseUrl, non-2xx, transport/timeout, malformed-body all degrade to AutopilotClassification.fallback (route agent, c=0, source "fallback") — deliberately unlike RalphApi which raises. fromJson coerces unknown/empty route→agent, clamps confidence [0,1], string-confidence tolerant. Test harness copies the HttpClientAdapter fake from whoami_service_test.dart (no new deps). At iter start: stashed a stray staged duplicate `test_ralph_classify.py` (iter-005 committed `test_ralph_classify_route.py`) via path-scoped `git stash push` — recoverable, not part of this task.
