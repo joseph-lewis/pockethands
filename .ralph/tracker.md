@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] Create `pockethands/lib/features/conversations/autopilot_routing.dart` with `AutopilotRoute`, `AutopilotRoutingThresholds` (autoFire 0.90, suggestFloor 0.60), `AutopilotHeuristicResult`, `classifyHeuristically(message)` (§3.1), and `resolveRoute(...)` (§3.2). No Flutter/network imports.
+- [x] Create `pockethands/lib/features/conversations/autopilot_routing.dart` with `AutopilotRoute`, `AutopilotRoutingThresholds` (autoFire 0.90, suggestFloor 0.60), `AutopilotHeuristicResult`, `classifyHeuristically(message)` (§3.1), and `resolveRoute(...)` (§3.2). No Flutter/network imports.
 - [ ] Add `test/features/conversations/autopilot_routing_test.dart` covering: hard-agent short messages, questions, single-file edits, strong-autopilot keywords (overnight/e2e/marionette/playwright/build-the-whole), multi-item checklists, and every confidence→outcome boundary (0.59, 0.60, 0.89, 0.90). All pass with `flutter test`.
 - [ ] Add `classify_task_route()` + `ralph_classify_prompt.md` asset + `_FALLBACK_CLASSIFY_PROMPT` to `.pockethands-patches/v0/openhands/server/routes/ralph_synthesis.py`, mirroring `synthesize_prd_markdown()` (guarded imports, off-thread `llm.completion()`, `POCKETHANDS_RALPH_CLASSIFY_TIMEOUT_SEC` default 12.0 floor 1.0, returns `None` on any failure).
 - [ ] Add `POST /api/v1/ralph/classify` to `.pockethands-patches/v0/openhands/server/routes/ralph.py` (auth `ralph:start`, body `{message, conversation_id, selected_repository?}`, defensive JSON parse + clamp, `422 empty_message`, fallback `{route:"agent",confidence:0,source:"fallback"}` on any model failure, info-log on fallback). NEVER 5xx for model errors.
