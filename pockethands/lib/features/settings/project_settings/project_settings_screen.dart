@@ -12,10 +12,19 @@
 //      first-enable confirmation that explains it pushes code automatically),
 //      and the protected-branch guard switch (OFF by default).
 //
-// The Notify section + Phone-notifications push toggles (next Phase-3 task) and
-// the entry-point rows / route registration (the task after) slot in BELOW the
-// git-publishing group — the screen is intentionally left open for them, exactly
-// as `notify_settings_screen.dart` was staged across T-A3..T-A7.
+//   3. Notify (auto-push / stop hook) — a single row that routes to the Notify
+//      PRD's `NotifySettingsScreen` (single source of truth; we do NOT rebuild
+//      that UI, PRD §5.2 / NG3). If the Notify route isn't wired yet (older
+//      build / no router in a test harness) the row degrades to a disabled
+//      "coming soon" tile rather than crashing.
+//   4. Phone notifications — the `push.*` Firebase toggles (Autopilot finished/
+//      halted/asked-a-question, chat reply) plus an optional quiet-hours window
+//      (`push.quiet_hours == null` = off). These are DISTINCT from Notify: Notify
+//      is the dev-machine git stop-hook; push is app-side phone pings (PRD §3).
+//
+// The entry-point rows / route registration (the next Phase-3 task) slot in via
+// `project_detail_screen.dart` + the Settings Hub — this screen is reached, not
+// self-registering.
 //
 // Scope-aware: constructed with a `repoKey` it edits that repo's EFFECTIVE
 // (merged `global ← override`) view and renders an "Inheriting global · Override"
@@ -29,7 +38,9 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../notify/notify_settings_screen.dart';
 import 'project_settings_controller.dart';
 import 'project_settings_model.dart';
 
@@ -101,6 +112,11 @@ class _ProjectSettingsScreenState extends ConsumerState<ProjectSettingsScreen> {
                   _ModelsGroup(state: state, controller: controller),
                   const _SectionHeader('Git publishing'),
                   _GitPublishingGroup(state: state, controller: controller),
+                  const _SectionHeader('Notify (auto-push / stop hook)'),
+                  const _NotifyGroup(),
+                  const _SectionHeader('Phone notifications'),
+                  _PhoneNotificationsGroup(
+                      state: state, controller: controller),
                   if (state.unauthorized || state.lastError != null)
                     _MessageBanner(
                       message: state.unauthorized
@@ -702,6 +718,268 @@ class _BranchSheetState extends State<_BranchSheet> {
         ],
       ),
     );
+  }
+}
+
+// --------------------------------------------------------------------------
+// 3. Notify (auto-push / stop hook) — route to the Notify PRD's surface
+// --------------------------------------------------------------------------
+
+/// Notify group (PRD §5.2 "Notify (auto-push / stop hook)"): a single row that
+/// routes to the Notify PRD's [NotifySettingsScreen] — the single source of
+/// truth for auto-push / stop-hook settings, which we deliberately do NOT
+/// rebuild here (PRD §5.2 / NG3).
+///
+/// Graceful degradation (PRD §5.2 — "degrade gracefully if the Notify screen
+/// isn't present yet … never crash"): navigation goes through go_router by
+/// name. If there's no router in scope (a plain-`MaterialApp` test harness) or
+/// the Notify route isn't registered (an older build where the Notify PRD hasn't
+/// shipped), the row renders as a DISABLED "coming soon" tile instead of a live
+/// link — so a tap can never throw an unknown-route error.
+class _NotifyGroup extends StatelessWidget {
+  const _NotifyGroup();
+
+  @override
+  Widget build(BuildContext context) {
+    // The Notify route is compile-time present (imported) and registered in
+    // `app.dart`, so the only "not present" case in practice is a context with
+    // no go_router in scope (a plain-`MaterialApp` test harness). Detecting that
+    // — rather than calling `context.pushNamed` blind — keeps a tap from ever
+    // throwing an unknown-route assertion.
+    final available = GoRouter.maybeOf(context) != null;
+
+    if (!available) {
+      return const ListTile(
+        key: ValueKey('project-settings-notify-tile'),
+        leading: Icon(Icons.notifications_off_outlined),
+        title: Text('GoCode Notify'),
+        subtitle: Text('Auto-push & stop-hook settings — coming soon'),
+        enabled: false,
+      );
+    }
+
+    return ListTile(
+      key: const ValueKey('project-settings-notify-tile'),
+      leading: const Icon(Icons.notifications_active_outlined),
+      title: const Text('GoCode Notify'),
+      subtitle: const Text('Auto-push, quiet hours, what gets notified'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => context.pushNamed(NotifySettingsScreen.routeName),
+    );
+  }
+}
+
+// --------------------------------------------------------------------------
+// 4. Phone notifications — the push.* Firebase toggles + quiet hours
+// --------------------------------------------------------------------------
+
+/// Phone-notifications group (PRD §5.2 "Phone notifications"): the four `push.*`
+/// event toggles (Autopilot finished/halted/asked-a-question, chat reply) plus
+/// an optional quiet-hours window. These are app-side Firebase pings, DISTINCT
+/// from the Notify stop-hook above (PRD §3 "Why notify and push are separate").
+///
+/// `push.quiet_hours == null` IS the disabled state, so the quiet-hours switch
+/// toggles between `null` and a default [PushQuietHours]; when on, the start/end
+/// tiles edit the window (the device-local time zone is shown, not edited).
+class _PhoneNotificationsGroup extends StatelessWidget {
+  const _PhoneNotificationsGroup({
+    required this.state,
+    required this.controller,
+  });
+
+  final ProjectSettingsState state;
+  final ProjectSettingsController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final push = state.settings.push;
+    final quiet = push.quietHours;
+
+    Widget toggle({
+      required String keySuffix,
+      required IconData icon,
+      required String title,
+      required String subtitle,
+      required bool value,
+      required Future<void> Function(bool) onChanged,
+    }) {
+      return SwitchListTile(
+        key: ValueKey('project-settings-push-$keySuffix-switch'),
+        secondary: Icon(icon),
+        title: Text(title),
+        subtitle: Text(subtitle),
+        isThreeLine: false,
+        value: value,
+        onChanged: state.saving ? null : (v) => onChanged(v),
+      );
+    }
+
+    return Column(
+      children: [
+        toggle(
+          keySuffix: 'autopilot-finished',
+          icon: Icons.check_circle_outline,
+          title: 'Autopilot finished',
+          subtitle: 'Ping my phone when an Autopilot loop finishes.',
+          value: push.autopilotFinished,
+          onChanged: controller.setPushAutopilotFinished,
+        ),
+        toggle(
+          keySuffix: 'autopilot-halted',
+          icon: Icons.pause_circle_outline,
+          title: 'Autopilot halted',
+          subtitle: 'Ping me if a loop halts or hits an error.',
+          value: push.autopilotHalted,
+          onChanged: controller.setPushAutopilotHalted,
+        ),
+        toggle(
+          keySuffix: 'autopilot-question',
+          icon: Icons.help_outline,
+          title: 'Autopilot asked a question',
+          subtitle: 'Ping me when a loop needs an answer to continue.',
+          value: push.autopilotQuestion,
+          onChanged: controller.setPushAutopilotQuestion,
+        ),
+        toggle(
+          keySuffix: 'chat-reply',
+          icon: Icons.chat_bubble_outline,
+          title: 'Chat reply',
+          subtitle: 'Ping me when a chat reply arrives.',
+          value: push.chatReply,
+          onChanged: controller.setPushChatReply,
+        ),
+        // Per-project inherit/override chips for the four push leaves.
+        if (state.isProjectScope)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                _InheritChip(state: state, path: 'push.autopilot_finished'),
+                _InheritChip(state: state, path: 'push.autopilot_halted'),
+                _InheritChip(state: state, path: 'push.autopilot_question'),
+                _InheritChip(state: state, path: 'push.chat_reply'),
+              ],
+            ),
+          ),
+        // Quiet hours (null = off).
+        SwitchListTile(
+          key: const ValueKey('project-settings-push-quiet-switch'),
+          secondary: const Icon(Icons.bedtime_outlined),
+          title: const Text('Quiet hours'),
+          subtitle: const Text(
+            'Hold phone pings during this window. They still appear in the app.',
+          ),
+          value: quiet != null,
+          onChanged: state.saving
+              ? null
+              : (v) => controller
+                  .setPushQuietHours(v ? const PushQuietHours() : null),
+        ),
+        if (quiet != null) ...[
+          ListTile(
+            key: const ValueKey('project-settings-push-quiet-start-tile'),
+            leading: const Icon(Icons.nightlight_outlined),
+            title: const Text('Start'),
+            subtitle: Text(_prettyTime(quiet.start)),
+            trailing: const Icon(Icons.chevron_right),
+            enabled: !state.saving,
+            onTap: () => _pickTime(context, quiet, isStart: true),
+          ),
+          ListTile(
+            key: const ValueKey('project-settings-push-quiet-end-tile'),
+            leading: const Icon(Icons.wb_sunny_outlined),
+            title: const Text('End'),
+            subtitle: Text(_prettyTime(quiet.end)),
+            trailing: const Icon(Icons.chevron_right),
+            enabled: !state.saving,
+            onTap: () => _pickTime(context, quiet, isStart: false),
+          ),
+          ListTile(
+            key: const ValueKey('project-settings-push-quiet-tz-tile'),
+            leading: const Icon(Icons.public),
+            title: const Text('Time zone'),
+            subtitle: Text(quiet.tz),
+            enabled: false,
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Times are in the device’s local time zone.',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          ),
+        ],
+        if (state.isProjectScope)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: _InheritChip(state: state, path: 'push.quiet_hours'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _pickTime(
+    BuildContext context,
+    PushQuietHours quiet, {
+    required bool isStart,
+  }) async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: _parseTime(isStart ? quiet.start : quiet.end),
+    );
+    if (picked == null) return;
+    final formatted = _formatTime(picked);
+    final next = isStart
+        ? quiet.copyWith(start: formatted)
+        : quiet.copyWith(end: formatted);
+    await controller.setPushQuietHours(next);
+  }
+
+  /// Parse a stored "HH:mm" into a [TimeOfDay], tolerating a malformed value by
+  /// falling back to midnight (the raw string stays persisted untouched until
+  /// the user picks a new time — mirrors the model's forgiving contract).
+  static TimeOfDay _parseTime(String raw) {
+    final parts = raw.split(':');
+    if (parts.length == 2) {
+      final h = int.tryParse(parts[0].trim());
+      final m = int.tryParse(parts[1].trim());
+      if (h != null && m != null && h >= 0 && h < 24 && m >= 0 && m < 60) {
+        return TimeOfDay(hour: h, minute: m);
+      }
+    }
+    return const TimeOfDay(hour: 0, minute: 0);
+  }
+
+  /// Format a [TimeOfDay] as zero-padded 24h "HH:mm" (the schema's wire form).
+  static String _formatTime(TimeOfDay t) {
+    final h = t.hour.toString().padLeft(2, '0');
+    final m = t.minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  /// Human-friendly rendering of a stored "HH:mm" for a tile subtitle; keeps the
+  /// raw string if it can't be parsed (forgiving, mirrors the model).
+  static String _prettyTime(String raw) {
+    final parts = raw.split(':');
+    if (parts.length == 2) {
+      final h = int.tryParse(parts[0].trim());
+      final m = int.tryParse(parts[1].trim());
+      if (h != null && m != null && h >= 0 && h < 24 && m >= 0 && m < 60) {
+        final period = h < 12 ? 'AM' : 'PM';
+        final hour12 = h % 12 == 0 ? 12 : h % 12;
+        return '$hour12:${m.toString().padLeft(2, '0')} $period';
+      }
+    }
+    return raw;
   }
 }
 

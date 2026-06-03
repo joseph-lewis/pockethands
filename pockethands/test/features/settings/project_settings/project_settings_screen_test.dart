@@ -293,4 +293,115 @@ void main() {
           findsNothing);
     });
   });
+
+  group('phone notifications (push.*) toggles', () {
+    testWidgets('default posture — all four event toggles ON, quiet hours OFF',
+        (tester) async {
+      final fake = _FakeService();
+      await _pumpScreen(tester, fake);
+
+      for (final key in const <String>[
+        'project-settings-push-autopilot-finished-switch',
+        'project-settings-push-autopilot-halted-switch',
+        'project-settings-push-autopilot-question-switch',
+        'project-settings-push-chat-reply-switch',
+      ]) {
+        final sw = tester.widget<SwitchListTile>(find.byKey(ValueKey(key)));
+        expect(sw.value, true, reason: '$key should default ON');
+      }
+
+      final quiet = tester.widget<SwitchListTile>(
+        find.byKey(const ValueKey('project-settings-push-quiet-switch')),
+      );
+      expect(quiet.value, false);
+      // No window tiles while quiet hours are off.
+      expect(find.byKey(const ValueKey('project-settings-push-quiet-start-tile')),
+          findsNothing);
+    });
+
+    testWidgets('toggling a push event OFF persists exactly the leaf diff',
+        (tester) async {
+      final fake = _FakeService();
+      fake.putGlobalResult = GlobalSettingsLoadOk(GlobalProjectSettings(
+        settings: ProjectSettings.defaults().copyWith(
+          push: const PushSettings(autopilotFinished: false),
+        ),
+      ));
+      await _pumpScreen(tester, fake);
+
+      await tester.tap(find.byKey(
+          const ValueKey('project-settings-push-autopilot-finished-switch')));
+      await tester.pumpAndSettle();
+
+      expect(fake.sentDiffs.single, <String, dynamic>{
+        'push': <String, dynamic>{'autopilot_finished': false},
+      });
+      final sw = tester.widget<SwitchListTile>(find.byKey(
+          const ValueKey('project-settings-push-autopilot-finished-switch')));
+      expect(sw.value, false);
+    });
+
+    testWidgets('enabling quiet hours sends a full default window block',
+        (tester) async {
+      final fake = _FakeService();
+      fake.putGlobalResult = GlobalSettingsLoadOk(GlobalProjectSettings(
+        settings: ProjectSettings.defaults().copyWith(
+          push: const PushSettings(quietHours: PushQuietHours()),
+        ),
+      ));
+      await _pumpScreen(tester, fake);
+
+      await tester.tap(find
+          .byKey(const ValueKey('project-settings-push-quiet-switch')));
+      await tester.pumpAndSettle();
+
+      final diff = fake.sentDiffs.single;
+      final pushDiff = diff['push'] as Map<String, dynamic>;
+      expect(pushDiff['quiet_hours'], isA<Map<String, dynamic>>());
+      // The window tiles are now visible.
+      expect(find.byKey(const ValueKey('project-settings-push-quiet-start-tile')),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('project-settings-push-quiet-end-tile')),
+          findsOneWidget);
+    });
+
+    testWidgets('per-project: a changed push leaf shows the Override chip',
+        (tester) async {
+      final fake = _FakeService();
+      await _pumpScreen(tester, fake, repoKey: 'abc123', repoLabel: 'owner/repo');
+
+      // Inherited initially.
+      final chip = tester.widget<Chip>(find.byKey(
+          const ValueKey('project-settings-chip-push.autopilot_finished')));
+      expect((chip.label as Text).data, 'Inheriting global');
+
+      await tester.tap(find.byKey(
+          const ValueKey('project-settings-push-autopilot-finished-switch')));
+      await tester.pumpAndSettle();
+
+      final after = tester.widget<Chip>(find.byKey(
+          const ValueKey('project-settings-chip-push.autopilot_finished')));
+      expect((after.label as Text).data, 'Override');
+      expect(fake.sentDiffs.single, <String, dynamic>{
+        'push': <String, dynamic>{'autopilot_finished': false},
+      });
+    });
+  });
+
+  group('Notify section', () {
+    testWidgets(
+        'degrades to a disabled "coming soon" row when no router is in scope',
+        (tester) async {
+      // The default harness wraps the screen in a plain MaterialApp (no
+      // go_router), so the Notify row must render disabled rather than crash.
+      final fake = _FakeService();
+      await _pumpScreen(tester, fake);
+
+      final tile = tester.widget<ListTile>(
+        find.byKey(const ValueKey('project-settings-notify-tile')),
+      );
+      expect(tile.enabled, false);
+      expect(tile.onTap, isNull);
+    });
+  });
 }
