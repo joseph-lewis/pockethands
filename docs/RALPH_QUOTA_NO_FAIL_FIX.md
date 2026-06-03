@@ -245,3 +245,76 @@ WSL's indefinite **network-offline** retry (`_wait_for_api` / `RALPH_API_OFFLINE
 avoid a large risky merge mid-run): align the Mac `_loop_inner.sh` to the WSL
 1462-line version (or vice-versa) so both hosts share one source of truth for
 transient-unavailability handling.
+
+## Follow-up (same day): Unified `_loop_inner.sh` — one source of truth
+
+After the quota fix, we unified the divergent Mac and WSL loop bodies into a
+single superset deployed identically to all hosts (user-requested).
+
+### Why they had diverged
+
+The Mac (`claude-tmux`) and WSL (`openhands-conversation`) copies of
+`_loop_inner.sh` had drifted in **both** directions since 2026-05-25 — neither
+was a clean superset:
+
+| Feature | Mac (before) | WSL (before) |
+|---|---|---|
+| Quota no-fail retry | ✅ (simple, added earlier today) | ✅ (richer: 2-pass detector + reset-hint + forensic dump) |
+| Network-offline indefinite retry (`_wait_for_api`/`RALPH_API_OFFLINE`) | ❌ | ✅ |
+| Phone push notifications (`ralph_notify`) | ✅ (×9 call sites) | ❌ |
+| Smart-extension watchdog | ✅ | ✅ |
+| Queue auto-advance | ✅ | ✅ |
+| Runner kinds (python/claude-tmux/openhands-conversation) | ✅ | ✅ |
+
+### The merge
+
+- **Base:** the WSL 1462-line version (has offline-retry + the richer quota
+  detector). It is already runner-agnostic — it dispatches on `runner.kind` and
+  still supports `claude-tmux`; helpers come from `_common.sh`; no hardcoded
+  `/home/claude` paths; the network-probe URL defaults to `api.anthropic.com`
+  and is overridable via `loop.network.check_url`.
+- **Ported in:** the Mac's `ralph_notify` function (env block + definition) plus
+  5 lifecycle call sites — `ralph_completed` (tasks done / ALL_DONE),
+  `ralph_waiting` (quota block), `ralph_halted` (3-consecutive-failure
+  escalation), and `ralph_question` (question raised). All best-effort
+  (`2>/dev/null || true`) so a push can never break the loop.
+- **Result:** a 1523-line file, **sha256 `57fdcf57…`**, deployed byte-identical
+  to: Mac project-local (`.cursor/skills/ralph/scripts/`), Mac global
+  (`~/.cursor/skills/ralph/scripts/`), and WSL
+  (`/home/claude/openhands-ralph/bin/`). `bash -n` clean everywhere.
+
+### Single source of truth — the caveat answered
+
+The PTY-vs-endpoint difference lives entirely in the separate
+`ralph_runner_*.sh` files (`ralph_runner_claude.sh` for tmux/PTY,
+`ralph_runner_openhands.sh` for the OpenHands endpoint), **not** in
+`_loop_inner.sh`. The loop only cares about the shared prompt-file / exit-marker
+contract. So one `_loop_inner.sh` can drive all runner kinds with **no caveats**
+— which is exactly what we now have.
+
+### Deploy mechanics + a rule-5 gotcha we hit
+
+- WSL has no working scp subsystem from the Mac bridge; the file was transferred
+  by chunked base64 over the SSH→`wsl` bridge with per-chunk size verification,
+  then decoded on WSL and **sha256-verified equal** before swapping in (backup
+  kept as `_loop_inner.sh.bak-premerge-<ts>`).
+- **Rule-5 incident (and recovery):** restarting the Mac loop ran
+  `ralph_run.sh`, whose git stash/branch dance **stashed the uncommitted
+  merged project-local file**, reverting the working tree to the old 811-line
+  committed version. The *global* `~/.cursor` copy (untracked) survived and is
+  what the running loop actually executes, so the live loop was never affected.
+  Recovery: restored project-local from the known-good global copy and
+  **committed immediately** (`ae660db`) so the next stash/pop can't revert it,
+  then dropped the now-redundant stash. This is precisely the
+  "commit overlay/script edits BEFORE any Ralph operation" discipline in
+  `AGENTS.md` rules 5/6.
+
+### Verification
+
+- All four locations (Mac project, Mac global, WSL, git `HEAD`) byte-identical
+  at sha256 `57fdcf57…`.
+- Mac loop restarted on the merged file and **resumed cleanly** — tracker showed
+  "4 unchecked, 3 done" (the 3 completed tasks preserved), iter-006 progressing,
+  `consecutive_failures: 0`, no false offline/quota triggers.
+- WSL had no active loop (project in `awaiting_human`); the merged file is in
+  place for its next start.
