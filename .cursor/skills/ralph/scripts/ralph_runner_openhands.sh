@@ -504,16 +504,65 @@ oh_prime_should_backstop() {
   return 1
 }
 
+# -------- Zero-tool-call wedge detector (PRD §4.1, T4) --------
+# oh_count_actions <events_json>: number of countable agent ActionEvents in a
+# fetched blob. Reuses OH_SPIRAL_JQ so "action" means exactly what the spiral
+# detector counts (file/shell/url-bearing tool calls). Pure — no I/O.
+oh_count_actions() {
+  local n
+  n="$(printf '%s' "$1" | jq -r "$OH_SPIRAL_JQ" 2>/dev/null | grep -c .)"
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  printf '%s\n' "$n"
+}
+
+# oh_count_agent_messages <events_json>: number of assistant MessageEvents (text
+# replies) from the agent in a fetched blob. Mirrors the new_text selection in
+# oh_poll_loop but counts the EVENTS, not the text chunks. Pure — no I/O.
+oh_count_agent_messages() {
+  local n
+  n="$(printf '%s' "$1" | jq -r '
+    (.items // .events // [])[]
+    | select((.source // "") == "agent" and (.kind // "") == "MessageEvent")
+    | select((.llm_message.role // "") == "assistant")
+    | 1' 2>/dev/null | grep -c .)"
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  printf '%s\n' "$n"
+}
+
+# oh_idle_marker <action_count> <message_count>: classify WHY the idle timeout
+# fired (PRD §4.1). If the turn produced >=1 assistant MessageEvent but ZERO
+# countable agent ActionEvents, that is the non-tool-caller wedge signature
+# (model replied with prose, never tool-called) → emit the specific marker so
+# the failure is legible instead of a generic "idle timeout". ZERO of BOTH (or
+# any actions at all) → keep the generic "idle timeout": that is a genuine
+# hang/network case, not a capability problem. Pure — no I/O.
+oh_idle_marker() {
+  local actions="${1:-0}" messages="${2:-0}"
+  [[ "$actions"  =~ ^[0-9]+$ ]] || actions=0
+  [[ "$messages" =~ ^[0-9]+$ ]] || messages=0
+  if (( actions == 0 && messages > 0 )); then
+    printf '%s\n' "RALPH_BLOCKED: model emitted a reply but no tool call (not agentic-capable?) — see capability probe"
+  else
+    printf '%s\n' "RALPH_BLOCKED: idle timeout"
+  fi
+}
+
 # -------- Poll the event stream until a marker / error / timeout --------
 oh_poll_loop() {
   local base="$1" conv_id="$2" poll="$3" idle_timeout="$4" total_timeout="$5"
   local start_ts idle_at now events count new_text maxts marker assistant_buf=""
+  # §4.1 wedge accounting: cumulative over THIS turn (one poll loop = one turn).
+  local oh_actions_seen=0 oh_messages_seen=0
   start_ts="$(date +%s)"; idle_at="$start_ts"
   local last_iso; last_iso="$(oh_now_iso)"
   while :; do
     now="$(date +%s)"
     if (( now - start_ts > total_timeout )); then echo "RALPH_BLOCKED: total timeout"; return 0; fi
-    if (( now - idle_at  > idle_timeout  )); then echo "RALPH_BLOCKED: idle timeout";  return 0; fi
+    # §4.1: at idle timeout, classify the wedge — prose-without-tool-call gets a
+    # specific "not agentic-capable" marker; a true no-output hang stays generic.
+    if (( now - idle_at  > idle_timeout  )); then
+      oh_idle_marker "$oh_actions_seen" "$oh_messages_seen"; return 0
+    fi
 
     if ! oh_curl GET "$base/api/v1/conversation/$conv_id/events/search?sort_order=TIMESTAMP&limit=100&timestamp__gte=$last_iso" ""; then
       echo "RALPH_API_OFFLINE: events poll curl failed"; return 0
@@ -527,6 +576,12 @@ oh_poll_loop() {
 
     if (( count > 0 )); then
       idle_at="$(date +%s)"
+
+      # §4.1 wedge accounting: tally agent ActionEvents + assistant MessageEvents
+      # seen so far this turn, so the idle-timeout branch can tell "replied but
+      # never tool-called" (non-tool-caller wedge) from a true no-output hang.
+      oh_actions_seen=$(( oh_actions_seen + $(oh_count_actions "$events") ))
+      oh_messages_seen=$(( oh_messages_seen + $(oh_count_agent_messages "$events") ))
 
       # Error events: kind=ErrorEvent classify as transient → API offline.
       if printf '%s' "$events" | jq -e '(.items // .events // [])[] | select(.kind=="ErrorEvent")' >/dev/null 2>&1; then

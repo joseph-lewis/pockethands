@@ -46,3 +46,13 @@
 - Files changed: lib/.../llm_profiles/capability_probe_service.dart (new), lib/.../llm_profiles/llm_profiles_screen.dart, lib/.../llm_profiles/model_discovery_service.dart, test/llm_profiles_screen_test.dart
 - Commit: (this iter)
 - Notes: New probe client hits T1 endpoint via authenticated Dio; sealed Ok/Unreachable outcome. Hard-fail reasons {no_tool_call, refused, context_too_small, unauthorized} block Worker+Prime via dialog (Cancel keeps old value / Use anyway writes field + _force=true); provider_error + any transport/404(undeployed)/timeout → soft, never blocks/hangs (critical: T7 deploys endpoint AFTER this ships, so until then every probe is 404→soft). Oracle warns-only via non-blocking SnackBar then saves. Tiles converted ConsumerWidget→ConsumerStatefulWidget for the _probing spinner. DiscoveredModel.contextWindow now populated from context_window/context_length/max_context_length/max_input_tokens (+nested model_info) and Google inputTokenLimit; warning-copy only (NG4).
+
+### iter-006 @ 2026-06-03 22:30
+- Task picked: T4 — Runner: zero-tool-call wedge detector in oh_poll_loop. Test.
+- Result: success
+- Tests: pass (new tests/scripts/test_loop_zero_toolcall_detection.sh → 18/18 green; config test cmd is a no-op echo)
+- Lint: pass (config lint is a no-op echo; bash -n clean on the runner)
+- Sentinel: skipped — infra outage (reviewer provider cx/gpt-5.5-review returned 401 token_invalidated, 8/8 analyzers failed, runId dmnbeh0eh65bhy77q47u7uhz). Per config skip_if_unreachable=true this passes the gate (best-effort second opinion).
+- Files changed: .cursor/skills/ralph/scripts/ralph_runner_openhands.sh, tests/scripts/test_loop_zero_toolcall_detection.sh
+- Commit: (this iter)
+- Notes: PRD §4.1 — added 3 pure helpers (oh_count_actions reuses OH_SPIRAL_JQ; oh_count_agent_messages mirrors the new_text selection; oh_idle_marker = the decision) + 2 cumulative counters in oh_poll_loop, wired ONLY into the idle-timeout exit. actions==0 && messages>0 → "not agentic-capable" marker; else generic "idle timeout". Regression-checked test_ralph_runner_openhands.sh: T-B3/T-B7 fail IDENTICALLY on the pristine pre-change runner (event-schema drift, pre-existing — NOT my regression); T-B6 idle-timeout still passes. CONCURRENCY NOTE: this repo has 114 stashes + active git churn — my start-of-iter "ralph-iter-006-stash" of a pre-existing uncommitted _loop_inner.sh edit AND the untracked _loop_inner.sh.bak-premerge file were both dropped by a concurrent process mid-iter (parallel-loop hazard). _loop_inner.sh is now clean at HEAD; that change was driver-owned, outside T4 scope. Did NOT touch loop.lock/state.json (driver runtime). Context-overflow ErrorEvent classification is T5 (next), not done here.
