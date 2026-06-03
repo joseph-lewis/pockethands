@@ -56,3 +56,13 @@
 - Files changed: pockethands/lib/features/settings/project_settings/project_settings_model.dart, pockethands/lib/features/settings/project_settings/project_settings_service.dart, pockethands/test/features/settings/project_settings/project_settings_test.dart
 - Commit: (see below)
 - Notes: Dart app-side mirror of the iter-001 server §3 schema. `notify` sub-object REUSES the existing NotifySettings type from notify_settings.dart (not forked, PRD NG3). Forgiving parse + sealed Ok/Unauthorized/Error result pattern mirror the Notify model/service. Service covers all 6 §4.2 endpoints; getEffectiveSettings exposes the overridden dotted-path set via isOverridden() for inherit-vs-override flags. Test note: dio's CapturingAdapter receives the request body as a raw Map (not pre-serialised String) in this dio version — added `_decodeBody` to normalise either form. No server/live files touched.
+
+### iter-005 @ 2026-06-03 10:10
+- Task picked: Add `project_settings_controller.dart` (StateNotifier, optimistic + revert). Unit tests for optimistic write + revert on failure.
+- Result: success
+- Tests: pass (scoped: `flutter test test/features/settings/project_settings/project_settings_controller_test.dart` → 21 passed; configured no-op gate exit 0)
+- Lint: pass (`flutter analyze` on the 2 touched files → No issues found; configured no-op gate exit 0)
+- Sentinel: unreachable (infra: reviewer model `cx/gpt-5.5-review` 401 token_invalidated, 10/10 analyzers failed — not a code finding; skip_if_unreachable=true → gate passed)
+- Files changed: pockethands/lib/features/settings/project_settings/project_settings_controller.dart, pockethands/test/features/settings/project_settings/project_settings_controller_test.dart
+- Commit: (see below)
+- Notes: StateNotifier over BOTH scopes — GLOBAL (PUT …/global, adopt server blob) and PER-PROJECT (PUT …/projects/{key} delta, keep optimistic effective + fold leaf into `overridden`, adopt override-row metadata). Mirrors notify controller optimistic+revert; failure/401 restores prior settings+overridden+metadata. `revertToGlobal()` = DELETE override then re-read effective. Setters for git_publish/push/llm with minimal leaf diffs.
