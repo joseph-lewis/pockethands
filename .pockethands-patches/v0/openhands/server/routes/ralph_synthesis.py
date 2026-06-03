@@ -45,6 +45,23 @@ def _synth_timeout_sec() -> float:
         return _DEFAULT_SYNTH_TIMEOUT_SEC
     return val if val >= 1.0 else _DEFAULT_SYNTH_TIMEOUT_SEC
 
+#: Hard wall-clock cap on the classification LLM call (§3.1 Stage 2 / §4.2). The
+#: classifier runs on the send path, so it must degrade to the Stage-1 heuristic
+#: quickly rather than hold the request open. Default 12.0s, env-overridable,
+#: clamped to a 1.0s floor (mirrors `_synth_timeout_sec`).
+_CLASSIFY_TIMEOUT_ENV = 'POCKETHANDS_RALPH_CLASSIFY_TIMEOUT_SEC'
+_DEFAULT_CLASSIFY_TIMEOUT_SEC = 12.0
+
+
+def _classify_timeout_sec() -> float:
+    try:
+        val = float(
+            os.environ.get(_CLASSIFY_TIMEOUT_ENV, _DEFAULT_CLASSIFY_TIMEOUT_SEC)
+        )
+    except (TypeError, ValueError):
+        return _DEFAULT_CLASSIFY_TIMEOUT_SEC
+    return val if val >= 1.0 else _DEFAULT_CLASSIFY_TIMEOUT_SEC
+
 #: Matches an unchecked tracker checkbox — kept local (rather than importing
 #: from `ralph.py`) so this module has no inbound dependency on the router and
 #: stays import-light for unit tests.
@@ -109,6 +126,65 @@ def _load_synthesis_system_prompt() -> str:
 
 #: Resolved synthesis instruction (asset if present, else inline fallback).
 SYNTHESIS_SYSTEM_PROMPT = _load_synthesis_system_prompt()
+
+
+#: Compact inline fallback classification instruction. Used ONLY when the richer
+#: overlay prompt asset (`ralph_classify_prompt.md`, loaded below) cannot be
+#: read — so the seam stays import-light and the unit tests pass without the
+#: deployed image. The full instruction (definitions + few-shot examples, incl.
+#: the marionette/playwright nuance) lives in the markdown asset.
+_FALLBACK_CLASSIFY_PROMPT = (
+    'You are a fast router for a coding assistant. Read ONE developer chat '
+    'message and decide whether it should run as a single normal agent turn '
+    '("agent", a small task) or as an autonomous, multi-step build loop '
+    '("autopilot", a big job). Output ONLY a single JSON object on one line — '
+    'no preamble, no commentary, no code fence — with exactly these keys: '
+    '{"route": "agent" | "autopilot", "confidence": 0.0-1.0, '
+    '"reason": "<= 12 words"}. `confidence` is your confidence in [0,1] that '
+    'the message is an AUTOPILOT big job; a small task is route "agent" with a '
+    'LOW confidence. BIG jobs: building/migrating a whole feature or codebase, '
+    'refactoring/testing across many files, explicit "overnight"/"keep going '
+    'until it passes"/"loop" intent, or a full e2e/QA sweep (marionette/'
+    'playwright across the app). SMALL tasks: questions, single-file or '
+    'single-symbol edits, one short concrete change, or running ONE existing '
+    'test once. A FULL QA sweep is autopilot; running ONE existing test once '
+    'is agent.'
+)
+
+#: The overlay prompt asset that is the single source of truth for the
+#: classification system prompt. Co-located with this module so the deployed
+#: image ships it alongside the route.
+_CLASSIFY_PROMPT_ASSET = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), 'ralph_classify_prompt.md'
+)
+
+
+def _load_classify_system_prompt() -> str:
+    """Read the overlay classify prompt asset; fall back to the inline default.
+
+    Pure-ish (reads one bundled file at import time). Any read error degrades to
+    ``_FALLBACK_CLASSIFY_PROMPT`` so the seam never fails to import.
+    """
+    try:
+        with open(_CLASSIFY_PROMPT_ASSET, encoding='utf-8') as fh:
+            raw = fh.read()
+    except Exception:  # noqa: BLE001 — OSError (missing/perm) OR UnicodeDecodeError
+        # WARNING (not debug): a missing/corrupt asset silently degrades to the
+        # compact fallback, which lacks the few-shot examples — a packaging slip
+        # must be visible in logs, not swallowed.
+        logger.warning(
+            'classify prompt asset unreadable (%s); using inline fallback '
+            '(few-shot examples reduced) — check packaging',
+            _CLASSIFY_PROMPT_ASSET,
+            exc_info=True,
+        )
+        return _FALLBACK_CLASSIFY_PROMPT
+    body = _LEADING_HTML_COMMENT_RE.sub('', raw).strip()
+    return body or _FALLBACK_CLASSIFY_PROMPT
+
+
+#: Resolved classification instruction (asset if present, else inline fallback).
+CLASSIFY_SYSTEM_PROMPT = _load_classify_system_prompt()
 
 
 def _derive_title(message: str) -> str:
@@ -252,10 +328,89 @@ async def synthesize_prd_markdown(
         return None
 
 
+def build_classification_messages(
+    message: str, selected_repository: Optional[str] = None
+) -> list[dict[str, str]]:
+    """Build the chat messages for the classification turn (system + user)."""
+    user_parts = [f'Message:\n{(message or "").strip()}']
+    if selected_repository:
+        user_parts.append(f'\nTarget repository: {selected_repository}')
+    user_parts.append('\nClassify it now (JSON object only).')
+    return [
+        {'role': 'system', 'content': CLASSIFY_SYSTEM_PROMPT},
+        {'role': 'user', 'content': ''.join(user_parts)},
+    ]
+
+
+async def classify_task_route(
+    user_id: str,
+    message: str,
+    *,
+    conversation_id: Optional[str] = None,
+    selected_repository: Optional[str] = None,
+) -> Optional[str]:
+    """Run the classification turn with the user's active LLM profile.
+
+    Returns the model's raw response text (expected to be a strict JSON object
+    `{route, confidence, reason}`) on success, or `None` on ANY failure (no
+    upstream OpenHands in this process, no settings file, model/credential
+    error, empty output, timeout). The caller (`ralph.py`) parses the JSON
+    defensively and degrades to the `agent`/`fallback` route on `None` or an
+    unparseable body — classification NEVER blocks the send.
+
+    Mirrors `synthesize_prd_markdown()`: every concrete import is guarded so the
+    overlay imports cleanly without upstream, and the model call runs off the
+    event loop under a hard wall-clock cap.
+    """
+    try:  # noqa: SIM105 — concrete machinery only exists in the deployed image
+        from openhands.app_server.settings.file_settings_store import (
+            FileSettingsStore,
+        )
+        from openhands.llm.llm import LLM
+    except Exception:  # noqa: BLE001 — seam absent → caller falls back to agent
+        logger.debug(
+            'task classify LLM machinery unavailable; caller falls back to agent',
+            exc_info=True,
+        )
+        return None
+
+    try:
+        store = await FileSettingsStore.get_instance(user_id)
+        settings = await store.load()
+        if settings is None:
+            return None
+        llm_config = settings.agent_settings.llm
+        llm = LLM(config=llm_config)
+        messages = build_classification_messages(message, selected_repository)
+        # `LLM.completion` is a synchronous litellm wrapper — run off the loop,
+        # under a hard timeout so a hung provider degrades to the heuristic
+        # fallback instead of holding the send open until an outer proxy timeout.
+        response = await asyncio.wait_for(
+            asyncio.to_thread(llm.completion, messages=messages),
+            timeout=_classify_timeout_sec(),
+        )
+        return _extract_content(response)
+    except asyncio.TimeoutError:
+        logger.warning(
+            'task classify turn timed out after %.0fs; caller falls back to agent',
+            _classify_timeout_sec(),
+        )
+        return None
+    except Exception:  # noqa: BLE001 — any model/settings error → fallback
+        logger.warning(
+            'task classify turn failed for user; caller falls back to agent',
+            exc_info=True,
+        )
+        return None
+
+
 __all__ = [
     'SYNTHESIS_SYSTEM_PROMPT',
+    'CLASSIFY_SYSTEM_PROMPT',
     'build_synthesis_messages',
+    'build_classification_messages',
     'build_fallback_prd',
     'has_checkboxes',
     'synthesize_prd_markdown',
+    'classify_task_route',
 ]

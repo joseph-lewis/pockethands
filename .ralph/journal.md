@@ -36,3 +36,13 @@
 - Files changed: pockethands/test/features/conversations/autopilot_routing_test.dart
 - Commit: pending
 - Notes: Test-only. One initial RED (a message contained "loop", a big-job keyword) confirmed tests exercise real logic; fixed by changing the message. Boundary tests use a neutral defer-heuristic so resolveRoute decides purely on confidence.
+
+### iter-003 @ 2026-06-03 11:40
+- Task picked: Add `classify_task_route()` + `ralph_classify_prompt.md` asset + `_FALLBACK_CLASSIFY_PROMPT` to `.pockethands-patches/v0/openhands/server/routes/ralph_synthesis.py`, mirroring `synthesize_prd_markdown()`.
+- Result: success
+- Tests: skipped (config test cmd is a no-op; Python overlay unit test is the Phase-2 task three rows down). Manual: py_compile OK; module imports w/o upstream; timeout default 12.0/floor 1.0/override verified; classify_task_route→None when upstream absent.
+- Lint: skipped (config lint cmd is a no-op; no Python linter configured)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated; 13/13 modules failed → skip_if_unreachable=true → gate passed)
+- Files changed: .pockethands-patches/v0/openhands/server/routes/ralph_synthesis.py, .pockethands-patches/v0/openhands/server/routes/ralph_classify_prompt.md
+- Commit: pending
+- Notes: Mac-side OVERLAY edit only — human triggers WSL rebuild per runbook §2.5. classify_task_route returns the raw model string (Optional[str]); defensive JSON parse + clamp lives in the NEXT task (ralph.py route). Mirrors synth seam: guarded imports, off-thread llm.completion under asyncio.wait_for, _extract_content reuse.
