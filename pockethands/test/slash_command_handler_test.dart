@@ -286,6 +286,86 @@ void main() {
     });
   });
 
+  // ── /autopilot + /auto family (PRD §5.1) ──────────────────────────
+
+  group('SlashCommandParser.parse — /autopilot + /auto family', () {
+    void parsesAs(String text, SlashCommandKind kind, {String args = ''}) {
+      final p = SlashCommandParser.parse(text);
+      expect(p, isNotNull, reason: '"$text" should parse');
+      expect(p!.kind, kind, reason: '"$text" → $kind');
+      expect(p.args, args, reason: '"$text" args');
+    }
+
+    test('/autopilot <text> parses to start', () {
+      parsesAs('/autopilot build the auth refactor', SlashCommandKind.start,
+          args: 'build the auth refactor');
+      expect(SlashCommandParser.parse('/autopilot build it')!.command,
+          'autopilot');
+    });
+
+    test('/auto <text> parses to start', () {
+      parsesAs('/auto build the auth refactor', SlashCommandKind.start,
+          args: 'build the auth refactor');
+      expect(
+          SlashCommandParser.parse('/auto build it')!.command, 'auto');
+    });
+
+    test('/ralph <text> still parses to start (hidden back-compat)', () {
+      parsesAs('/ralph build the auth refactor', SlashCommandKind.start,
+          args: 'build the auth refactor');
+      expect(SlashCommandParser.parse('/ralph build it')!.command, 'ralph');
+    });
+
+    test('the full /autopilot* family maps to the right kinds', () {
+      parsesAs('/autopilot', SlashCommandKind.start);
+      parsesAs('/autopilot-status', SlashCommandKind.status);
+      parsesAs('/autopilot-progress', SlashCommandKind.progress);
+      parsesAs('/autopilot-stream', SlashCommandKind.stream);
+      parsesAs('/autopilot-tail', SlashCommandKind.stream);
+      parsesAs('/autopilot-watch', SlashCommandKind.stream);
+      parsesAs('/autopilot-live', SlashCommandKind.stream);
+      parsesAs('/autopilot-stop', SlashCommandKind.stop);
+      parsesAs('/autopilot-answer', SlashCommandKind.answer);
+      parsesAs('/autopilot-queue', SlashCommandKind.queueList);
+      parsesAs('/autopilot-queue-list', SlashCommandKind.queueList);
+      parsesAs('/autopilot-queue-add', SlashCommandKind.queueAdd);
+      parsesAs('/autopilot-queue-remove', SlashCommandKind.queueRemove);
+      parsesAs('/autopilot-queue-clear', SlashCommandKind.queueClear);
+      parsesAs('/autopilot-review', SlashCommandKind.review);
+    });
+
+    test('longest-first ordering resolves /autopilot-queue-add correctly', () {
+      // `/autopilot-queue-add` must not parse as `/autopilot-queue` + "add",
+      // nor `/autopilot-status` as `/autopilot` + "-status", nor `/auto` as
+      // a prefix of `/autopilot`.
+      expect(SlashCommandParser.parse('/autopilot-queue-add')!.command,
+          'autopilot-queue-add');
+      expect(SlashCommandParser.parse('/autopilot-queue-add')!.kind,
+          SlashCommandKind.queueAdd);
+      expect(SlashCommandParser.parse('/autopilot-queue-add')!.args, '');
+      expect(SlashCommandParser.parse('/autopilot-status')!.command,
+          'autopilot-status');
+      expect(
+          SlashCommandParser.parse('/autopilot')!.command, 'autopilot');
+      expect(SlashCommandParser.parse('/auto')!.command, 'auto');
+    });
+
+    test('/autopilot and /auto are case-insensitive', () {
+      parsesAs('/AUTOPILOT', SlashCommandKind.start);
+      parsesAs('/Auto', SlashCommandKind.start);
+      parsesAs('/Autopilot-Queue-Add', SlashCommandKind.queueAdd);
+      expect(SlashCommandParser.parse('/AUTOPILOT-STATUS')!.command,
+          'autopilot-status');
+    });
+
+    test('/auto* (besides bare /auto) is not a recognised command', () {
+      // `auto` is only the bare start alias — `/auto-status` etc. were
+      // never defined, so they fall through to the normal chat path.
+      expect(SlashCommandParser.parse('/auto-status'), isNull);
+      expect(SlashCommandParser.parse('/autopilotxyz'), isNull);
+    });
+  });
+
   // ── Dispatch → correct endpoint ───────────────────────────────────
 
   group('SlashCommandHandler.dispatch — endpoint routing', () {
@@ -300,6 +380,18 @@ void main() {
       expect(result, isA<SlashCommandSuccess>());
       expect((result as SlashCommandSuccess).message,
           contains('ralph/20260522-auth'));
+    });
+
+    test('/autopilot and /auto (with PRD) → POST /ralph/start', () async {
+      for (final cmd in <String>['/autopilot build it', '/auto build it']) {
+        final adapter = _happyAdapter();
+        final result = await _dispatch(adapter, cmd, attachment: _prd);
+        expect(adapter.lastRequest.method, 'POST', reason: cmd);
+        expect(adapter.lastRequest.uri.path, '/api/v1/ralph/start',
+            reason: cmd);
+        expect(adapter.lastBodyJson['branch_suffix'], 'build-it', reason: cmd);
+        expect(result, isA<SlashCommandSuccess>(), reason: cmd);
+      }
     });
 
     test('/ralph without a PRD → SlashCommandNeedsPrd, no HTTP call',

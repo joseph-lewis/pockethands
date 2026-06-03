@@ -156,3 +156,13 @@
 - Files changed: pockethands/lib/services/slash_command_handler.dart
 - Commit: pending
 - Notes: Added full `autopilot*` token family + `/auto` to _tokens (longest-first) and _kinds, each mapped to the SAME SlashCommandKind as its `ralph*` counterpart. All `ralph*` tokens retained as hidden back-compat aliases (parse identically, unadvertised). `command` field still keeps the typed token so callers know which alias was used. Updated the two user-facing Usage hint strings (/ralph-answer, /ralph-queue-remove → /autopilot-*) and the header doc surface. Identifiers, wire endpoints (/ralph/*), RalphApi + SlashCommandKind unchanged. Existing 28 parse/dispatch tests still pass unchanged (e.g. /ralphify, /ralph-unknown still → null via the `$`-anchored pattern). Product-name "Ralph" display strings in success/feedback messages intentionally LEFT for the dedicated §5.2 rename task (next tracker items) to keep this change scoped to the command-token surface. New /autopilot* token tests are the explicit NEXT tracker task.
+
+### iter-014 @ 2026-06-03 13:25
+- Task picked: Add/extend `slash_command_handler` tests: `/autopilot <text>` and `/auto <text>` parse to `start`; `/ralph <text>` still parses to `start` (back-compat); the longest-first ordering still resolves `/autopilot-queue-add` correctly. (Prompt header iter dir is iter-003 after a state reset; using iter-014 to continue the monotonic commit/journal sequence — last was iter-013.)
+- Result: success
+- Tests: pass (flutter test test/slash_command_handler_test.dart --timeout=30s → 36/36 All tests passed; configured test gate no-op exits 0; did NOT run full suite per guardrail rule 6)
+- Lint: pass (flutter analyze test/slash_command_handler_test.dart → No issues found; configured lint no-op exits 0)
+- Sentinel: unreachable (reviewer provider cx/gpt-5.5-review 401 token_invalidated; 11/11 modules failed → skip_if_unreachable=true → gate passed; runId cvwzild3gc615btytqcr29yl)
+- Files changed: pockethands/test/slash_command_handler_test.dart
+- Commit: pending
+- Notes: Test-only, no production code touched. Added a new parser group "SlashCommandParser.parse — /autopilot + /auto family" covering: /autopilot <text> + /auto <text> → start (and the `command` field carries the typed token), /ralph <text> → start (hidden back-compat), the full /autopilot* family → correct kinds, longest-first ordering resolving /autopilot-queue-add (not /autopilot-queue + "add"), case-insensitivity, and negatives (/auto-status, /autopilotxyz → null — `auto` is only the bare start alias). Added one dispatch test asserting /autopilot + /auto (with PRD) route to POST /ralph/start with branch_suffix=build-it. All 36 tests (8 new) green; prior 28 unchanged.
