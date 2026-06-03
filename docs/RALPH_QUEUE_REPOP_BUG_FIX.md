@@ -321,6 +321,73 @@ child, no amount of WSL-side cleverness gets us a running Android.
 `bootstrap_v2.sh`, `adb_fix.sh`, `adb_fix2.sh`) cleaned up on WSL. No
 orphan adb/emulator/cmd/powershell processes left. Ports free.
 
+## Follow-up: archive-before-clobber guard (2026-06-04) — the "stranded active" gap
+
+### The incident
+
+`POCKETHANDS_RALPH_ORACLE_PRIME_PRD_2026-06-02` was found stuck `status="active"`
+in `.ralph/queue.json` on **every branch including `main`**, despite the PRD being
+fully shipped (T1–T11, commits `iter-003`..`iter-015`, deliverable
+`pockethands/docs/RALPH_ORACLE_PRIME.md`). It had **no archive dir at all** —
+not even a `stopped` one.
+
+### Root cause (distinct from the 2026-05-25 re-pop bug)
+
+The 2026-05-25 fix guards the **queue-advance** path (`_loop_inner.sh` end-of-loop
+hook + `archive_and_advance.sh` self-heal/safety-net/cross-run-repop-guard). But
+ORACLE_PRIME never reached that path: its loop was **killed before
+`archive_and_advance` ran**, and then the *next* PRD
+(`AGENTIC_CAPABILITY_GATE_2026-06-03`) was started by **re-running `ralph_init.sh`
+directly — a queue BYPASS**. `ralph_init.sh` does `git stash` + new branch + writes
+a fresh `.ralph/`, **overwriting the previous loop's `.ralph/` without archiving
+it**. So ORACLE_PRIME's completion was never recorded, and its `active` queue
+entry rode forward (queue.json is git-tracked) on every subsequent branch.
+
+Risk was actually **low** (the advance selector only pops `pending`, so an `active`
+entry won't auto-re-run) but it was permanent cruft + a latent landmine, and the
+existing cross-run repop guard couldn't see it (not in the `completed`-only
+shipped-set; status `active` not `pending`).
+
+### The fix — `ralph_init.sh` archive-before-clobber guard
+
+Two coordinated blocks added to `ralph_init.sh` (global + project-local + WSL):
+
+1. **Snapshot** (before the branch switch): capture the existing `.ralph/`'s
+   `running_prd_path` + whether its tracker is fully ticked (`PREV_RALPH_DONE`).
+2. **Act** (just before `.ralph/` is overwritten): if the previous loop shipped
+   all tasks but is about to be clobbered (and it's a *different* PRD than the one
+   being initialised), (a) flip its `queue.json` entry `active|pending → completed`
+   with provenance, and (b) `cp -a .ralph .ralph-<slug>-clobber-<ts>` so its
+   journal/tracker/logs are preserved.
+
+This makes it **impossible** for a queue-bypass `ralph_init.sh` to strand a
+completed PRD as `active` again — the completion is recorded + archived before the
+clobber.
+
+### Recovery applied for ORACLE_PRIME
+
+Marked its live `queue.json` entry `completed` with provenance
+(`completed_by: manual-recovery-2026-06-04`) — **not** re-pended (rule 6). The next
+genuine `pending` entry (`GOCODE_NOTIFY_ENHANCEMENT`) is what auto-advance will pop
+when the current T7 loop finishes.
+
+### Verification
+
+- `bash -n` clean on all three copies (Mac global, Mac project-local, WSL);
+  byte-identical Mac global ↔ project-local (sha `742d5b4a…`).
+- End-to-end functional smoke test on **both** Mac and WSL: seeded a fake
+  completed-but-`active` loop, ran `ralph_init.sh` with a new PRD →
+  old entry flipped to `completed`, new entry stayed `pending`, archive created.
+
+### Key files
+
+| File | Change |
+|---|---|
+| `~/.cursor/skills/ralph/scripts/ralph_init.sh` | Archive-before-clobber guard (snapshot + act) |
+| `.cursor/skills/ralph/scripts/ralph_init.sh` (project-local) | Synced byte-identical |
+| `/home/claude/openhands-ralph/bin/ralph_init.sh` (WSL) | Same guard patched in; backup `*.bak-clobber-*` |
+| `.ralph/queue.json` | ORACLE_PRIME entry healed `active → completed` w/ provenance |
+
 ## Lineage / Related Docs
 
 - `pockethands/docs/FCM_FIREBASE_SETUP.md` — client-side FCM (May 22 + May 24 reconstruction)

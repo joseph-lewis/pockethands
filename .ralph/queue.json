@@ -5,13 +5,16 @@
       "id": "q-1780331754-POCKETHANDS_RALPH_ORACLE_PRIME_PRD_2026-06-02",
       "prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_RALPH_ORACLE_PRIME_PRD_2026-06-02.md",
       "added_at": "2026-06-01T16:35:54Z",
-      "status": "active",
+      "status": "completed",
       "init_args": [
         "--runner-kind",
         "claude-tmux",
         "--max-iter",
         "10000"
-      ]
+      ],
+      "completed_at": "2026-06-03T14:56:59Z",
+      "completed_by": "manual-recovery-2026-06-04",
+      "completion_note": "Shipped T1-T11 (commits iter-003..iter-015, deliverable pockethands/docs/RALPH_ORACLE_PRIME.md). Loop was killed before archive_and_advance ran, freezing the entry 'active'. Marked completed per RALPH_QUEUE_REPOP_BUG_FIX.md recovery; NOT re-pended (rule 6)."
     },
     {
       "id": "q-1780406009-GOCODE_NOTIFY_ENHANCEMENT_PRD_2026-06-02",

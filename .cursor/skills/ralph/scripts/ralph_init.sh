@@ -24,11 +24,6 @@
 #                           worker setting → active) and written to
 #                           runner.openhands.oracle_profile_name. Blank ⇒ oracle reuses the
 #                           worker profile (today's single-model behaviour).
-#   --oracle-prime-model-override <m>  the user's ORACLE PRIME LlmProfile name. When
-#                           runner-kind is openhands-conversation, resolved per PRD §4.5
-#                           (prime → oracle → worker → active) and written to
-#                           config.oracle_prime.profile_name. Blank ⇒ Prime reuses the
-#                           resolved oracle profile (which itself falls back to worker).
 #   --max-iter <N>          folds into config.json.loop.max_iter (caps the loop)
 #   --runner-kind <kind>    one of: claude-tmux | python | openhands-conversation.
 #                           Rewrites runner.kind in the generated config.json. When
@@ -54,7 +49,6 @@ BRANCH=""
 BRANCH_SUFFIX=""
 MODEL_OVERRIDE=""
 ORACLE_MODEL_OVERRIDE=""
-ORACLE_PRIME_MODEL_OVERRIDE=""
 MAX_ITER=""
 RUNNER_KIND=""
 
@@ -78,7 +72,6 @@ while [[ $# -gt 0 ]]; do
     --branch-suffix) BRANCH_SUFFIX="$2"; shift 2 ;;
     --model-override) MODEL_OVERRIDE="$2"; shift 2 ;;
     --oracle-model-override) ORACLE_MODEL_OVERRIDE="$2"; shift 2 ;;
-    --oracle-prime-model-override) ORACLE_PRIME_MODEL_OVERRIDE="$2"; shift 2 ;;
     --max-iter) MAX_ITER="$2"; shift 2 ;;
     --runner-kind) RUNNER_KIND="$2"; shift 2 ;;
     -h|--help) usage ;;
@@ -193,6 +186,36 @@ if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   git -c user.email=ralph@local -c user.name=ralph commit -q --allow-empty -m "ralph: initial empty commit" || true
 fi
 
+# --- Archive-before-clobber guard (2026-06-04 fix) ------------------------
+# ROOT CAUSE this fixes: when a NEW PRD is started by re-running ralph_init.sh
+# directly (i.e. the queue is BYPASSED — a human/agent runs init instead of
+# letting archive_and_advance.sh advance the queue), the existing `.ralph/` of
+# the PREVIOUS loop is silently overwritten below (mkdir + template render).
+# If that previous loop had already COMPLETED its PRD but was killed before
+# archive_and_advance.sh ran (so its queue entry was never flipped active->
+# completed), its entry stays "active" FOREVER — stranded cruft that pollutes
+# the queue and (in the worst case) is a re-run landmine. This is exactly how
+# POCKETHANDS_RALPH_ORACLE_PRIME_PRD got stuck "active" on every branch.
+#
+# Fix: BEFORE we clobber `.ralph/`, snapshot the previous loop's identity and,
+# if its work shipped (all tracker boxes ticked) but it was never archived,
+# (a) archive the old `.ralph/` to `.ralph-<slug>/` and (b) mark its queue.json
+# entry status=completed (with provenance) so it can never strand as "active".
+# Captured here — BEFORE the branch switch/stash below touches the working tree.
+PREV_RALPH_PRD=""
+PREV_RALPH_DONE="no"
+if [[ -f ".ralph/state.json" && -f ".ralph/tracker.md" ]]; then
+  PREV_RALPH_PRD="$(python3 -c "import json;print(json.load(open('.ralph/state.json')).get('running_prd_path','') or '')" 2>/dev/null || echo "")"
+  # "Done" = tracker has at least one task and zero unchecked boxes.
+  PREV_RALPH_DONE="$(python3 -c "
+import re,sys
+t=open('.ralph/tracker.md').read()
+checked=len(re.findall(r'^\s*-\s*\[x\]', t, re.M|re.I))
+unchecked=len(re.findall(r'^\s*-\s*\[ \]', t, re.M))
+print('yes' if (checked>0 and unchecked==0) else 'no')
+" 2>/dev/null || echo "no")"
+fi
+
 CURRENT_BRANCH="$(git branch --show-current 2>/dev/null || echo "")"
 if [[ -z "$BRANCH" ]]; then
   # Auto-create a ralph branch.
@@ -217,6 +240,50 @@ if [[ "$CURRENT_BRANCH" != "$BRANCH" ]]; then
     git checkout "$BRANCH" -q
   else
     git checkout -b "$BRANCH" -q
+  fi
+fi
+
+# --- Archive-before-clobber guard: act on the snapshot taken above ---------
+# If the previous loop SHIPPED its PRD (all boxes ticked) but is about to be
+# silently overwritten by this init, archive it + flip its queue entry to
+# completed so it never strands as "active". Only fires on a queue-BYPASS init
+# (the normal archive_and_advance path already handles archiving); here it's a
+# safety net for the manual/direct-init case. Skips if the previous PRD is the
+# SAME one we're (re)initialising (that's a deliberate re-init, not a clobber).
+if [[ "$PREV_RALPH_DONE" == "yes" && -n "$PREV_RALPH_PRD" && -d ".ralph" && "$PREV_RALPH_PRD" != "$PRD_ABS" ]]; then
+  _prev_slug="$(printf '%s' "$(basename "$PREV_RALPH_PRD" .md)" | tr '[:upper:]' '[:lower:]' | sed 's|[^a-z0-9]|-|g' | sed 's/--*/-/g' | cut -c1-60)"
+  _prev_archive=".ralph-${_prev_slug}-clobber-$(date +%Y%m%d-%H%M%S)"
+  warn "Archive-before-clobber: previous loop ($(basename "$PREV_RALPH_PRD")) shipped all tasks but was never archived."
+  # (a) Flip the matching queue.json entry active/pending -> completed (with
+  #     provenance) BEFORE we move .ralph aside, so the carried-forward queue
+  #     (queue.json is git-tracked → survives the branch switch) is correct.
+  if [[ -f ".ralph/queue.json" ]]; then
+    python3 - "$PREV_RALPH_PRD" <<'PYEOF' || warn "  (queue self-heal skipped — non-fatal)"
+import json,sys,datetime
+prd=sys.argv[1]
+p=".ralph/queue.json"
+try:
+    d=json.load(open(p))
+except Exception:
+    sys.exit(0)
+changed=False
+for e in d.get("entries",[]):
+    if e.get("prd_path")==prd and e.get("status") in ("active","pending"):
+        e["status"]="completed"
+        e["completed_at"]=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        e["completed_by"]="ralph_init-archive-before-clobber"
+        e["completion_note"]="Auto-healed: previous loop shipped all tracker tasks but was killed before archive_and_advance ran; flagged completed by ralph_init clobber-guard to prevent stranding as 'active'."
+        changed=True
+if changed:
+    json.dump(d,open(p,"w"),indent=2)
+    print("  queue entry self-healed -> completed:", prd, file=sys.stderr)
+PYEOF
+  fi
+  # (b) Archive the old .ralph/ so its journal/tracker/logs are preserved.
+  if cp -a ".ralph" "$_prev_archive" 2>/dev/null; then
+    say "  Archived previous completed loop -> $_prev_archive"
+  else
+    warn "  (archive copy failed — non-fatal; proceeding)"
   fi
 fi
 
@@ -345,10 +412,10 @@ json_set .ralph/state.json "running_prd_path" "\"$PRD_ABS_ESC\""
 # so the oracle arm can target a stronger model than the bulk worker iters. The template
 # already carries the runner.openhands sub-block defaults (base_url / jwt_env / timeouts /
 # oracle_conversation_id); we only need to flip the kind and stamp the profile names here.
-if [[ -n "$MAX_ITER" || -n "$MODEL_OVERRIDE" || -n "$ORACLE_MODEL_OVERRIDE" || -n "$ORACLE_PRIME_MODEL_OVERRIDE" || -n "$RUNNER_KIND" ]]; then
-  python3 - .ralph/config.json "$MAX_ITER" "$MODEL_OVERRIDE" "$RUNNER_KIND" "$ORACLE_MODEL_OVERRIDE" "$ORACLE_PRIME_MODEL_OVERRIDE" <<'PYEOF'
+if [[ -n "$MAX_ITER" || -n "$MODEL_OVERRIDE" || -n "$ORACLE_MODEL_OVERRIDE" || -n "$RUNNER_KIND" ]]; then
+  python3 - .ralph/config.json "$MAX_ITER" "$MODEL_OVERRIDE" "$RUNNER_KIND" "$ORACLE_MODEL_OVERRIDE" <<'PYEOF'
 import json, sys
-cfg_path, max_iter_s, model_override, runner_kind, oracle_override, oracle_prime_override = sys.argv[1:]
+cfg_path, max_iter_s, model_override, runner_kind, oracle_override = sys.argv[1:]
 with open(cfg_path) as f:
     cfg = json.load(f)
 
@@ -382,16 +449,6 @@ if runner_kind:
             oh['oracle_profile_name'] = worker_profile
         # A fresh loop has no oracle conversation yet; preserve any template default.
         oh.setdefault('oracle_conversation_id', None)
-        # Oracle Prime profile resolution (PRD §4.5): prime → oracle → worker → active.
-        # oh['oracle_profile_name'] already encodes "oracle if set, else worker
-        # (else '' = active)", so the chain collapses to: prime override if set,
-        # else the already-resolved oracle profile. Stamped into the TOP-LEVEL
-        # oracle_prime block (the in-iter + loop-level Prime tier reads it there).
-        prime_cfg = cfg.setdefault('oracle_prime', {})
-        if oracle_prime_override and oracle_prime_override.strip():
-            prime_cfg['profile_name'] = oracle_prime_override.strip()
-        else:
-            prime_cfg['profile_name'] = oh.get('oracle_profile_name') or ''
 
 with open(cfg_path, 'w') as f:
     json.dump(cfg, f, indent=2)
