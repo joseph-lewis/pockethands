@@ -56,3 +56,12 @@
 - Files changed: .cursor/skills/ralph/scripts/ralph_runner_openhands.sh, tests/scripts/test_loop_zero_toolcall_detection.sh
 - Commit: (this iter)
 - Notes: PRD §4.1 — added 3 pure helpers (oh_count_actions reuses OH_SPIRAL_JQ; oh_count_agent_messages mirrors the new_text selection; oh_idle_marker = the decision) + 2 cumulative counters in oh_poll_loop, wired ONLY into the idle-timeout exit. actions==0 && messages>0 → "not agentic-capable" marker; else generic "idle timeout". Regression-checked test_ralph_runner_openhands.sh: T-B3/T-B7 fail IDENTICALLY on the pristine pre-change runner (event-schema drift, pre-existing — NOT my regression); T-B6 idle-timeout still passes. CONCURRENCY NOTE: this repo has 114 stashes + active git churn — my start-of-iter "ralph-iter-006-stash" of a pre-existing uncommitted _loop_inner.sh edit AND the untracked _loop_inner.sh.bak-premerge file were both dropped by a concurrent process mid-iter (parallel-loop hazard). _loop_inner.sh is now clean at HEAD; that change was driver-owned, outside T4 scope. Did NOT touch loop.lock/state.json (driver runtime). Context-overflow ErrorEvent classification is T5 (next), not done here.
+
+### iter-007 @ 2026-06-03 22:45
+- Task picked: T5 — Runner: context-overflow ErrorEvent classification. Test.
+- Result: success
+- Tests: pass (test_context_overflow_classification.sh 28/28 green; T4 regression test_loop_zero_toolcall_detection.sh 18/18 green; config test cmd is a no-op echo)
+- Lint: pass (config lint is a no-op echo; bash -n clean on ralph_runner_openhands.sh)
+- Sentinel: unreachable — infra outage (reviewer provider cx/gpt-5.5-review returned 401 token_invalidated, 8/8 analyzers failed, runId j8o5r00kuvcgc2rluyqxm65z). Per config skip_if_unreachable=true this passes the gate (best-effort second opinion).
+- Files changed: .cursor/skills/ralph/scripts/ralph_runner_openhands.sh, tests/scripts/test_context_overflow_classification.sh
+- Notes: Added pure oh_extract_error_text + oh_error_marker mirroring the T4 oh_idle_marker pattern. Context-overflow signatures (PRD §4.2) → specific "RALPH_BLOCKED: context too long for model <model>" marker; HTTP-400+context is an AND-rule; bare 400 / generic 503 stay RALPH_API_OFFLINE (regression intact, NG1: no truncation/summarization). Threaded resolved model as new 6th param to oh_poll_loop (empty/null → "the configured model"). Pre-existing dirty .ralph/state.json stashed at iter start ("ralph-iter-stash"), left recoverable.

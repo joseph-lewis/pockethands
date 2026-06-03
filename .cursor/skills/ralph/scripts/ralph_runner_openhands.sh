@@ -547,9 +547,43 @@ oh_idle_marker() {
   fi
 }
 
+# -------- Context-overflow ErrorEvent classification (PRD §4.2, T5) --------
+# Context-window-overflow signatures, matched case-insensitively as substrings
+# against the ErrorEvent body (PRD §4.2). All-lowercase here because the
+# classifier lowercases the body before matching.
+OH_CTX_OVERFLOW_RE='maximum context length|context_length_exceeded|context window|too many tokens|prompt is too long|reduce the length'
+
+# oh_extract_error_text <events_json>: dump every ErrorEvent item from a fetched
+# blob as compact JSON, one per line. We match signatures against the WHOLE
+# event object (not a single guessed field) so the classification is robust to
+# schema variation in where the provider error text lands. Pure — no I/O.
+oh_extract_error_text() {
+  printf '%s' "$1" | jq -c '
+    (.items // .events // [])[] | select((.kind // "") == "ErrorEvent")' 2>/dev/null
+}
+
+# oh_error_marker <error_text> <model>: classify an ErrorEvent body. A
+# context-window-overflow signature → a specific, human-readable RALPH_BLOCKED
+# marker (PRD §4.2). NO truncation, NO summarization (NG1) — we only message it.
+# Everything else stays the generic retryable RALPH_API_OFFLINE marker so the
+# existing transient-retry behaviour is unchanged (regression intact). The
+# HTTP-400+context case is matched as "contains 400 AND contains context".
+# Pure — no I/O.
+oh_error_marker() {
+  local text="${1:-}" model="${2:-}" lc
+  [[ -n "$model" && "$model" != "null" ]] || model="the configured model"
+  lc="$(printf '%s' "$text" | tr '[:upper:]' '[:lower:]')"
+  if printf '%s' "$lc" | grep -Eq "$OH_CTX_OVERFLOW_RE" \
+     || { printf '%s' "$lc" | grep -q '400' && printf '%s' "$lc" | grep -q 'context'; }; then
+    printf '%s\n' "RALPH_BLOCKED: context too long for model $model — the system prompt + rules + history exceeded its context window"
+  else
+    printf '%s\n' "RALPH_API_OFFLINE: ErrorEvent in stream"
+  fi
+}
+
 # -------- Poll the event stream until a marker / error / timeout --------
 oh_poll_loop() {
-  local base="$1" conv_id="$2" poll="$3" idle_timeout="$4" total_timeout="$5"
+  local base="$1" conv_id="$2" poll="$3" idle_timeout="$4" total_timeout="$5" model="${6:-}"
   local start_ts idle_at now events count new_text maxts marker assistant_buf=""
   # §4.1 wedge accounting: cumulative over THIS turn (one poll loop = one turn).
   local oh_actions_seen=0 oh_messages_seen=0
@@ -583,9 +617,11 @@ oh_poll_loop() {
       oh_actions_seen=$(( oh_actions_seen + $(oh_count_actions "$events") ))
       oh_messages_seen=$(( oh_messages_seen + $(oh_count_agent_messages "$events") ))
 
-      # Error events: kind=ErrorEvent classify as transient → API offline.
+      # Error events: a context-window-overflow body gets a SPECIFIC, legible
+      # RALPH_BLOCKED marker (PRD §4.2, T5); any other ErrorEvent stays the
+      # generic transient RALPH_API_OFFLINE the driver already retries.
       if printf '%s' "$events" | jq -e '(.items // .events // [])[] | select(.kind=="ErrorEvent")' >/dev/null 2>&1; then
-        echo "RALPH_API_OFFLINE: ErrorEvent in stream"; return 0
+        oh_error_marker "$(oh_extract_error_text "$events")" "$model"; return 0
       fi
 
       # Stream assistant text from MessageEvent (source=agent, llm_message.role=assistant).
@@ -770,7 +806,7 @@ print(m)
     fi
   fi
 
-  oh_poll_loop "$base" "$conv_id" "$poll" "$IDLE_TIMEOUT" "$TOTAL_TIMEOUT"
+  oh_poll_loop "$base" "$conv_id" "$poll" "$IDLE_TIMEOUT" "$TOTAL_TIMEOUT" "$prof"
   return 0
 }
 
