@@ -7,6 +7,11 @@
 > and the base product is documented in
 > [`GOCODE_NOTIFY_MCP_PRD_2026-05-31.md`](./GOCODE_NOTIFY_MCP_PRD_2026-05-31.md)
 > and [`GOCODE_NOTIFY_FEATURE.md`](./GOCODE_NOTIFY_FEATURE.md).
+>
+> **Follow-on:** the non-FF rejection path described in §6 ("auto-push failed:
+> needs manual pull") is superseded by the **safe pull-before-push + AI-Solve**
+> flow — see
+> [`GOCODE_NOTIFY_PULL_BEFORE_PUSH_AND_AI_SOLVE.md`](./GOCODE_NOTIFY_PULL_BEFORE_PUSH_AND_AI_SOLVE.md).
 
 ---
 
@@ -239,7 +244,10 @@ Auto-push is destructive-ish, so the defaults are deliberately conservative:
   default target is the current feature/dev branch.
 - **No force-push, ever.** Auto-push is a plain FF `git push`. A non-FF
   rejection sends an `error`-kind notification ("auto-push failed: needs manual
-  pull") and stops — never `git push --force`.
+  pull") and stops — never `git push --force`. (The follow-on **pull-before-push
+  + AI-Solve** feature replaces this dead-end with a safe `pull --rebase
+  --autostash` retry and a deep-link conflict-resolution flow — see
+  [`GOCODE_NOTIFY_PULL_BEFORE_PUSH_AND_AI_SOLVE.md`](./GOCODE_NOTIFY_PULL_BEFORE_PUSH_AND_AI_SOLVE.md).)
 - **Never block the agent.** All P1 git work is wrapped so a failure or timeout
   exits 0, same contract as `send`. A failed push must never wedge Cursor/Claude.
 - **Per-user isolation is non-negotiable.** Every server query filters by the

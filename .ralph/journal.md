@@ -135,3 +135,13 @@
 - Files changed: pockethands/lib/services/push_notification_service.dart, pockethands/lib/services/firebase_push_notification_service.dart, pockethands/test/push_notification_git_conflict_decoder_test.dart (new), pockethands/test/push_notification_service_test.dart
 - Commit: <pending>
 - Notes: Added `gitConflict` enum value + `git_conflict`/`gitconflict` decode case; routes via the existing default chat path so the already-mounted GitConflictBannerHost surfaces the banner. No new routing branch needed — routing to the conversation IS what shows the banner; PRD §9 foreground suppression intentionally still applies. Bumped enum-count guard test 9→10.
+
+### iter-012 @ 2026-06-03 16:52
+- Task picked: `/docs` summary `GOCODE_NOTIFY_PULL_BEFORE_PUSH_AND_AI_SOLVE.md` (safe git flow, abort-safety, AI-Solve no-loss + question-on-uncertainty, endpoints). Update deploy runbook + Notify docs (cross-reference).
+- Result: success
+- Tests: pass (no-op echo gate; docs-only change)
+- Lint: pass (no-op echo gate)
+- Sentinel: unreachable (infra 401 token_invalidated — reviewer provider auth invalidated, 8/8 modules failed; skip_if_unreachable=true → gate passes per prompt §15)
+- Files changed: docs/GOCODE_NOTIFY_PULL_BEFORE_PUSH_AND_AI_SOLVE.md (new), docs/GOCODE_NOTIFY_AUTO_PUSH_AND_SYNC.md
+- Commit: <pending>
+- Notes: Deploy-runbook deliverable handled as an in-repo §7 addendum inside the summary doc (the authoritative master runbook is /Users/bigsms/notes/openhandapp/POCKETHANDS_DEPLOY_RUNBOOK.md, outside the repo) — matches the established GOCODE_PROJECT_SETTINGS_SUMMARY.md §7 pattern. All paths/symbols/endpoints/constants verified against real source before writing.
