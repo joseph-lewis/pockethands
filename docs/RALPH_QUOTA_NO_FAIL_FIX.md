@@ -196,3 +196,52 @@ middle of the night no longer wastes hours of would-be work.
 - `docs/RALPH_QUEUE_REPOP_BUG_FIX.md` — the queue state-machine fix (different
   bug, same "don't silently waste an overnight run" theme).
 - `AGENTS.md` rule 5/6 — Ralph state-file fragility and the queue state machine.
+
+## WSL Server-Side Ralph (GoCode / openhands-conversation) — Already Protected
+
+**Question:** does the WSL Windows-server Ralph (the server-managed
+`openhands-conversation` loops, e.g. GoCode) need this same fix?
+
+**Answer: No — it was already protected, and more thoroughly than the Mac.**
+
+Investigation (2026-06-03):
+
+- The server-side `ralph_supervisor.py` (overlay) is only a thin manager: it runs
+  `ralph_init.sh` then spawns `ralph_run.sh --unlimited`. **The actual iteration
+  loop on WSL is the same bash `_loop_inner.sh`**, vendored to
+  `/home/claude/openhands-ralph/bin/` (per audit `T-RP-J6.5`), just with
+  `runner.kind: openhands-conversation`.
+- The **WSL copy of `_loop_inner.sh` is 1462 lines** vs the Mac's ~580 — it is a
+  substantially newer version. It already contains a full quota-aware watchdog,
+  built 2026-05-25 (see the `_loop_inner.sh.bak-quota-*` backups in the WSL bin):
+  - `_iter_log_indicates_quota_blocked()` — a 2-pass detector (Pass A: verbatim
+    Claude TUI banners; Pass B: HTTP error envelope `401/403/429/529` +
+    quota-shaped keyword `rate_limit` / `quota exceeded` / `insufficient_quota` /
+    `too many requests` / `tokens remaining: 0`). This covers the
+    `openhands-conversation` runner's endpoint errors (429 / rate-limit) too.
+  - `_iter_log_quota_reset_hint()` — parses the reset time from the log.
+  - A post-iter guard that **reclassifies any quota-blocked iter to
+    `RALPH_API_OFFLINE`**, writes a forensic `quota_detection.log`, and
+    auto-resolves any hang-synthesized question.
+  - The `RALPH_API_OFFLINE` case handler: **does NOT bump `consecutive_failures`,
+    rolls the iter counter back, and the next loop pass calls `_wait_for_api`**
+    which sleeps `loop.network.retry_interval_sec` (60s) and waits
+    **indefinitely** until the API/endpoint is reachable again.
+- Live check: the supervisor systemd unit is `active`; the one server project
+  (`openhandapp`) was in `awaiting_human` with `consecutive_failures: 0` — a clean
+  deliberate halt, not a quota-pause. Nothing was wrongly stuck.
+
+**Net:** a usage/quota-limit event on the GoCode/OpenHands server loop already
+keeps retrying forever and resumes when quota returns. The WSL box does **not**
+hit the 4-hours-wasted bug and needs **no redeploy** for this.
+
+### The real gap was the opposite direction
+
+The richer quota+network-offline handling was built on **WSL** and never
+back-ported to the **Mac** `~/.cursor/skills/`. Today's Mac fix closes the quota
+half of that gap with a simpler equivalent. The Mac copy still **lacks** the
+WSL's indefinite **network-offline** retry (`_wait_for_api` / `RALPH_API_OFFLINE`)
+— a separate, pre-existing divergence. Recommended follow-up (not done here to
+avoid a large risky merge mid-run): align the Mac `_loop_inner.sh` to the WSL
+1462-line version (or vice-versa) so both hosts share one source of truth for
+transient-unavailability handling.
