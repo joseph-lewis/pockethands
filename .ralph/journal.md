@@ -46,3 +46,13 @@
 - Files changed: tools/gocode-notify/test/opencode.test.ts (new)
 - Commit: <pending>
 - Notes: opencode.test.ts was found pre-existing-but-untracked in the working tree (left by a prior iter); verified it compiles + all 299 tests green, then committed it under T-OC3. Coverage matches spec: fresh-install shape + plugin contents, MERGE preserve (user mcp server + top-level keys), byte-identical idempotency, surgical uninstall (marker-checked plugin removal, user file untouched), empty-mcp-object drop, no-op + idempotent uninstall, malformed-json-as-write-failure (no clobber), defaultConfigWriter routing, and the setup() all-three-runtimes integration test (real detector + real defaultConfigWriter, temp HOME). Tests-only, no source change. dist/ is gitignored (not committed).
+
+### iter-004 @ 2026-06-03 15:42
+- Task picked: T-OC4 — docs.
+- Result: success
+- Tests: pass (no-op echo gate; README-snippet suite 4/4 re-run after edit; `npm run build` clean)
+- Lint: pass (no-op echo gate)
+- Sentinel: skipped (infra 401 token_invalidated — reviewer model `cx/gpt-5.5-review` auth invalidated, 8/8 analyzer modules failed; skip_if_unreachable=true → gate passes per prompt §15; runId qb0c5uywcws5ixdjcndpgxic)
+- Files changed: tools/gocode-notify/README.md
+- Commit: <pending>
+- Notes: README already listed OpenCode in title/description/install + package.json description already enumerates it (no change needed there). Added the missing OpenCode `session.idle` mechanism to the "three triggers" table row A, a one-line blockquote documenting the plugin (~/.config/opencode/plugin/gocode-notify.js → on-stop --source opencode), the troubleshooting "hook doesn't fire" row, and the Layout table (src/opencode.ts). No "Claude + Cursor only" wording remained to remove. A linter race briefly reverted edits mid-iter; re-verified all four landed before commit.
