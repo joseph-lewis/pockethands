@@ -96,3 +96,13 @@
 - Files changed: pockethands/lib/features/conversations/autopilot_suggestion_chip.dart (new), pockethands/lib/features/conversations/chat_screen.dart, pockethands/test/features/conversations/autopilot_suggestion_chip_test.dart (new)
 - Commit: pending
 - Notes: Extracted iter-007's interim inline `_AutopilotSuggestionChipInline` into the dedicated public `AutopilotSuggestionChip` (§6.1: Stateless; reason/onRunAutopilot/onJustChat; default super.key = ValueKey('autopilot-suggestion-chip'); exported button keys kAutopilotSuggestionRunKey/JustChatKey). chat_screen imports+mounts it; deleted the inline class. Soft-bias: new session-scoped in-memory `autopilotSuggestSoftBiasProvider` (StateProvider.family<bool,String>, NOT autoDispose/persisted, keyed by conversationId, §6.2 — no toggle resurrection). "Just chat" sets it true; `_resolveAutopilotRoute` downgrades a borderline `autopilotSuggest`→`agent` while set ("stop nagging"); auto-fire ≥0.90 path left untouched. FOLLOW-UPS still owned by later phases: §3.3 canonical Undo polish, §3.5 manual override, Phase 5 toggle removal.
+
+### iter-009 @ 2026-06-03 12:10
+- Task picked: Implement the auto-fire Undo snackbar (§3.3): "Building this on Autopilot — Undo" (~8s); Undo calls RalphApi.stop(force) + restores message to composer.
+- Result: success
+- Tests: pass (autopilot_undo_snackbar + ralph_send_mode_strip + ralph_agent_mode_regression + composer_send_mode + autopilot_routing: All tests passed! +38)
+- Lint: pass (flutter analyze on chat_screen.dart + new test: No issues found)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated; 10/10 modules failed → skip_if_unreachable=true → gate passed)
+- Files changed: pockethands/lib/features/conversations/chat_screen.dart, pockethands/test/features/conversations/autopilot_undo_snackbar_test.dart
+- Commit: pending
+- Notes: §3.3 was wired in iter-007 with a TODO to own "canonical polish" in Phase 4. Centralized copy/timing into kAutopilotUndoMessage/Duration/ActionLabel + pure buildAutopilotUndoSnackBar() builder; refactored _showAutopilotUndoSnackbar to use it; added focused test. CONCURRENCY ANOMALY: working tree also contained _startAutopilot->Future<bool> + showReadySnackbar + _autoFireAutopilot gating changes I did NOT author (file was at HEAD when I Read it; changes appeared after). A concurrent/prior iter-009 agent wrote them; mtime stable, no active writer. Reviewed them: coherent + on-task (no Undo offered for a loop that never started), compile clean, all related tests green → committed the combined result.

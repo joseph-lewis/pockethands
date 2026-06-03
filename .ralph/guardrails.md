@@ -82,3 +82,9 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
   NEVER raise it for "I can't run an emulator/Marionette myself" — you CAN, so do it.
 - Skip-forward policy stands: if the first unchecked task is blocked ONLY on a real
   OAuth sign-in in an unattended run, skip past it and pick up the next runnable one.
+
+### [2026-06-03 12:10] Concurrent edits to a working file mid-iter (iter-009)
+- **Trigger:** Phase-4 Undo-snackbar task; I Read chat_screen.dart (at HEAD), made 2 edits.
+- **Failure:** `git diff HEAD` later showed _startAutopilot->bool changes I never authored — the file changed under me after my Read (likely a concurrent/prior iter-009 agent).
+- **Root cause:** Two agents touched the same file; the session-start `git status` snapshot was stale and I trusted it instead of probing.
+- **Rule going forward:** At iter start ALWAYS run `git status --porcelain` yourself (don't trust the snapshot). After editing, re-`git diff HEAD` and reconcile any unauthored hunks before committing — verify they compile + pass tests, or stash/revert them.

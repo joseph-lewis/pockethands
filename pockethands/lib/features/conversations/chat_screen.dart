@@ -1335,6 +1335,29 @@ ComposerSendAction composerSendActionForMode(ComposerMode mode) {
   }
 }
 
+/// Canonical copy + timing for the §3.3 auto-fire "Undo" snackbar. Centralized
+/// here (Phase 4) so the message, the ~8s window, and the action label have a
+/// single source of truth and the §3.3 guarantee is unit-testable.
+const String kAutopilotUndoMessage = 'Building this on Autopilot';
+const Duration kAutopilotUndoDuration = Duration(seconds: 8);
+const String kAutopilotUndoActionLabel = 'Undo';
+
+/// Builds the §3.3 "Building this on Autopilot — Undo" snackbar shown right
+/// after the auto-fire path starts a loop. Tapping the action runs [onUndo]
+/// (force-stop the loop + restore the original message to the composer). Kept as
+/// a pure top-level builder so the canonical copy/timing can be verified without
+/// standing up the whole chat widget tree.
+SnackBar buildAutopilotUndoSnackBar({required VoidCallback onUndo}) {
+  return SnackBar(
+    content: const Text(kAutopilotUndoMessage),
+    duration: kAutopilotUndoDuration,
+    action: SnackBarAction(
+      label: kAutopilotUndoActionLabel,
+      onPressed: onUndo,
+    ),
+  );
+}
+
 /// Inline "Drafting a plan…" indicator shown above the composer while a
 /// Ralph-mode `synthesize` round-trip is in flight (PRD §3.2 step 2). Stable
 /// key so widget tests can assert it appears/disappears across the call.
@@ -1600,12 +1623,19 @@ class _ComposerState extends ConsumerState<Composer> {
   /// unprompted. If the synthesis turn asked clarifying questions instead, the
   /// inline question card arrives via the normal event poll (Phase 2 widget).
   /// On failure the composer text is restored so nothing is lost.
-  Future<void> _startAutopilot() async {
+  ///
+  /// Returns `true` only when the autonomous loop actually started (synthesis
+  /// succeeded and did NOT stop to ask clarifying questions). The auto-fire
+  /// path (§3.3) gates its "Building this on Autopilot — Undo" snackbar on this
+  /// so it never offers an Undo for a loop that isn't running. Pass
+  /// [showReadySnackbar] `false` to suppress the "Plan ready — View PRD"
+  /// success snackbar (the auto-fire path shows the Undo snackbar instead).
+  Future<bool> _startAutopilot({bool showReadySnackbar = true}) async {
     final text = ref
         .read(composerControllerProvider(widget.conversationId))
         .text
         .trim();
-    if (text.isEmpty) return;
+    if (text.isEmpty) return false;
 
     final chatNotifier =
         ref.read(chatEventsControllerProvider(widget.conversationId).notifier);
@@ -1627,7 +1657,7 @@ class _ComposerState extends ConsumerState<Composer> {
         message: text,
         conversationId: widget.conversationId,
       );
-      if (!mounted) return;
+      if (!mounted) return false;
       // Guard a malformed 2xx: the server always returns a non-empty PRD on
       // success (it falls back to a deterministic checkbox PRD), so an empty
       // body means the response was unexpected. Treat it as a failure rather
@@ -1647,10 +1677,17 @@ class _ComposerState extends ConsumerState<Composer> {
         messenger?.showSnackBar(const SnackBar(
           content: Text('A couple of quick questions before I build the plan.'),
         ));
-      } else {
-        // Loop is auto-started. Offer an immediate "View PRD" without
-        // showing the PRD unprompted (PRD §3.2 step 4) — it opens the
-        // markdown sheet from the in-hand text.
+        // The loop has NOT started — it's waiting on answers — so the auto-fire
+        // caller must not offer a §3.3 Undo for a loop that isn't running.
+        return false;
+      }
+      // Loop is auto-started. Offer an immediate "View PRD" without
+      // showing the PRD unprompted (PRD §3.2 step 4) — it opens the
+      // markdown sheet from the in-hand text. The auto-fire path (§3.3)
+      // suppresses this success snackbar so its own "Building this on
+      // Autopilot — Undo" snackbar is the sole receipt; the chip/manual
+      // paths keep the "View PRD" affordance.
+      if (showReadySnackbar) {
         messenger?.showSnackBar(SnackBar(
           content: const Text('Plan ready — building it autonomously now.'),
           action: SnackBarAction(
@@ -1666,8 +1703,9 @@ class _ComposerState extends ConsumerState<Composer> {
           ),
         ));
       }
+      return true;
     } on RalphApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       // Drop the optimistic bubble and put the text back so the user can
       // retry / switch to Agent without retyping.
       chatNotifier.removeOptimistic(optimisticId);
@@ -1678,6 +1716,7 @@ class _ComposerState extends ConsumerState<Composer> {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text('Could not draft a plan: ${e.message}')),
       );
+      return false;
     } finally {
       if (mounted) setState(() => _drafting = false);
     }
@@ -1687,25 +1726,29 @@ class _ComposerState extends ConsumerState<Composer> {
   /// for a very-high-confidence big job (so the magical case is fast), then show
   /// the non-blocking "Building this on Autopilot — Undo" snackbar so even the
   /// auto-fire is recoverable in one tap (anti-hijack, G5). [message] is the
-  /// original request, restored to the composer on Undo. Phase 4 owns the
-  /// canonical Undo polish (timing/copy); this wires the §3.3 guarantee now.
+  /// original request, restored to the composer on Undo.
+  ///
+  /// The Undo snackbar is shown ONLY when the loop actually started — if
+  /// synthesis failed (its own error snackbar already shows and the text is
+  /// restored) or stopped to ask clarifying questions, there is no running loop
+  /// to undo, so we stay quiet. The success snackbar is suppressed
+  /// (`showReadySnackbar: false`) so the §3.3 Undo snackbar is the sole receipt.
   Future<void> _autoFireAutopilot(String message) async {
-    await _startAutopilot();
-    if (!mounted) return;
+    final started = await _startAutopilot(showReadySnackbar: false);
+    if (!mounted || !started) return;
     _showAutopilotUndoSnackbar(message);
   }
 
   /// The §3.3 "Building this on Autopilot — Undo" snackbar (~8s). Tapping Undo
   /// force-stops the just-started loop and restores [message] to the composer.
+  /// Copy/timing live in [buildAutopilotUndoSnackBar] (canonical source of
+  /// truth).
   void _showAutopilotUndoSnackbar(String message) {
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-      content: const Text('Building this on Autopilot'),
-      duration: const Duration(seconds: 8),
-      action: SnackBarAction(
-        label: 'Undo',
-        onPressed: () => unawaited(_undoAutopilot(message)),
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      buildAutopilotUndoSnackBar(
+        onUndo: () => unawaited(_undoAutopilot(message)),
       ),
-    ));
+    );
   }
 
   /// Undo the auto-fire (§3.3): force-stop the loop for this conversation and
