@@ -369,6 +369,107 @@ test("branch resolution: configured branch missing locally → fall back to curr
   assert.match(res.detail ?? "", /not found locally/);
 });
 
+// ── pull-before-push (PRD §3) ────────────────────────────────────────────────
+
+test("FF still works: remote unchanged → fetch, no pull, plain push", async () => {
+  const git = fakeGit(
+    healthyRepo({ "merge-base --is-ancestor origin/feature/x HEAD": { code: 0 } }),
+  );
+  const send = fakeSend();
+  const res = await pushOnStop(baseOpts(git.runner, { sendImpl: send.fn }));
+  assert.equal(res.outcome, "pushed");
+  // it DID fetch to learn the remote state…
+  assert.ok(git.calls.some((c) => c.join(" ") === "fetch origin feature/x"));
+  // …but the remote is an ancestor of HEAD, so NO pull was needed.
+  assert.ok(!git.calls.some((c) => c[0] === "pull"), "no pull when FF is already possible");
+  assert.deepEqual(git.calls.find((c) => c[0] === "push"), ["push", "origin", "feature/x"]);
+  assert.equal(send.calls.length, 1);
+  assert.equal(send.calls[0].kind, "finished");
+  assertNeverForced(git.calls);
+});
+
+test("remote moved → pull --rebase --autostash, clean rebase, then FF push", async () => {
+  const git = fakeGit(
+    healthyRepo({
+      "merge-base --is-ancestor origin/feature/x HEAD": { code: 1 }, // remote diverged
+      // pull --rebase --autostash succeeds (default code 0)
+    }),
+  );
+  const send = fakeSend();
+  const res = await pushOnStop(baseOpts(git.runner, { sendImpl: send.fn }));
+  assert.equal(res.outcome, "pushed");
+  assert.ok(git.calls.some((c) => c.join(" ") === "fetch origin feature/x"));
+  assert.ok(
+    git.calls.some((c) => c.join(" ") === "pull --rebase --autostash origin feature/x"),
+    "pulled with --rebase --autostash before pushing",
+  );
+  assert.deepEqual(git.calls.find((c) => c[0] === "push"), ["push", "origin", "feature/x"]);
+  // success → one finished notification, never a conflict signal
+  assert.equal(send.calls.length, 1);
+  assert.equal(send.calls[0].kind, "finished");
+  assert.ok(!git.calls.some((c) => c.join(" ") === "rebase --abort"), "no abort on a clean rebase");
+  assertNeverForced(git.calls);
+});
+
+test("remote moved → rebase conflict → abort, signal, NO push, exit-0 outcome", async () => {
+  const git = fakeGit(
+    healthyRepo({
+      "merge-base --is-ancestor origin/feature/x HEAD": { code: 1 },
+      "pull --rebase --autostash origin feature/x": {
+        code: 1,
+        stderr: "CONFLICT (content): Merge conflict in src/a.ts\n",
+      },
+      "diff --name-only --diff-filter=U": { stdout: "src/a.ts\nsrc/b.ts\n" },
+    }),
+  );
+  const send = fakeSend();
+  const res = await pushOnStop(baseOpts(git.runner, { sendImpl: send.fn }));
+
+  assert.equal(res.outcome, "conflict-aborted");
+  assert.deepEqual(res.conflictingFiles, ["src/a.ts", "src/b.ts"]);
+  // aborted the rebase to restore the tree byte-for-byte…
+  assert.ok(git.calls.some((c) => c.join(" ") === "rebase --abort"), "aborted the rebase");
+  // …and NEVER pushed.
+  assert.ok(!git.calls.some((c) => c[0] === "push"), "must not push after a conflict");
+  // emitted exactly ONE error-class conflict signal.
+  assert.equal(send.calls.length, 1);
+  assert.equal(send.calls[0].kind, "error");
+  assert.match(send.calls[0].title ?? "", /merge/i);
+  assertNeverForced(git.calls);
+});
+
+test("pull_before_push:false → no fetch/pull, plain FF push (opt-out)", async () => {
+  const git = fakeGit(healthyRepo());
+  const send = fakeSend();
+  const res = await pushOnStop(
+    baseOpts(git.runner, {
+      sendImpl: send.fn,
+      settings: { auto_push: { enabled: true, pull_before_push: false } },
+    }),
+  );
+  assert.equal(res.outcome, "pushed");
+  assert.ok(!git.calls.some((c) => c[0] === "fetch"), "no fetch when pull_before_push is off");
+  assert.ok(!git.calls.some((c) => c[0] === "pull"), "no pull when pull_before_push is off");
+  assert.deepEqual(git.calls.find((c) => c[0] === "push"), ["push", "origin", "feature/x"]);
+  assertNeverForced(git.calls);
+});
+
+test("fetch failure (offline/new branch) → falls through to a plain push", async () => {
+  const git = fakeGit(
+    healthyRepo({
+      "fetch origin feature/x": { code: 1, stderr: "fatal: couldn't find remote ref\n" },
+    }),
+  );
+  const send = fakeSend();
+  const res = await pushOnStop(baseOpts(git.runner, { sendImpl: send.fn }));
+  assert.equal(res.outcome, "pushed");
+  // fetch was attempted, but a failure must NOT block the push…
+  assert.ok(git.calls.some((c) => c[0] === "fetch"));
+  assert.ok(!git.calls.some((c) => c[0] === "pull"), "no pull when fetch failed");
+  assert.deepEqual(git.calls.find((c) => c[0] === "push"), ["push", "origin", "feature/x"]);
+  assertNeverForced(git.calls);
+});
+
 // ── deterministic mode skips the AI-only diff fetches ────────────────────────
 
 test("deterministic mode: does not fetch the full staged diff", async () => {

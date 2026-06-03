@@ -52,6 +52,12 @@ export interface AutoPushSettings {
   remote?: string;
   /** Pass `--no-verify` to commit when true (PRD §2.1 step 7). Default false. */
   skip_git_hooks?: boolean;
+  /**
+   * Pull-before-push escape hatch (PRD §3.1, NG1). Default **true** — part of
+   * safe auto-push. Set to exactly `false` to opt back into FF-only behaviour
+   * (no `fetch` / `pull --rebase` step; a non-FF push just errors as before).
+   */
+  pull_before_push?: boolean;
 }
 
 /** The merged Notify settings slice this flow reads (resolution upstream, T-C5). */
@@ -88,6 +94,7 @@ export type PushOutcome =
   | "clean-tree" // nothing staged after `git add -A`
   | "commit-failed" // `git commit` returned non-zero (e.g. a pre-commit hook)
   | "push-rejected" // push rejected (non-FF / any failure) → error notification sent
+  | "conflict-aborted" // remote moved; pull --rebase hit a conflict → aborted (tree restored), NOT pushed, git_conflict signal sent
   | "pushed" // success: committed + pushed + ONE finished notification sent
   | "dry-run"; // --dry-run: resolved + reported, no git writes, no send
 
@@ -104,6 +111,8 @@ export interface PushResult {
   generator?: ComposeResult["generator"];
   /** True when a notification was delivered (2xx). */
   notified?: boolean;
+  /** Unmerged files reported by git on a `conflict-aborted` outcome (PRD §3 step 3b). */
+  conflictingFiles?: string[];
   /** Human-readable note (skips, fallbacks, failures) — also written to the log. */
   detail?: string;
 }
@@ -348,7 +357,61 @@ export async function pushOnStop(opts: PushOnStopOptions = {}): Promise<PushResu
       await removeCommitFile(file).catch(() => {});
     }
 
-    const sha = (await git(["rev-parse", "--short", "HEAD"])).stdout.trim() || undefined;
+    let sha = (await git(["rev-parse", "--short", "HEAD"])).stdout.trim() || undefined;
+
+    // ── Step 7.5 (PRD §3): pull-before-push. Default ON; opt out with
+    //    `auto_push.pull_before_push: false` (FF-only). Runs AFTER the commit so
+    //    any local work is already a commit being rebased atop the remote. ──
+    if (autoPush.pull_before_push !== false) {
+      // Learn the remote state. A fetch failure (offline / brand-new branch)
+      // falls through to the plain push, which still handles non-FF safely.
+      const fetched = await git(["fetch", remote, branch]);
+      if (fetched.code === 0 && !(await isFastForwardPossible(git, remote, branch))) {
+        // Remote moved — a plain push would be non-FF. Rebase our commit atop it.
+        const pulled = await git(["pull", "--rebase", "--autostash", remote, branch]);
+        if (pulled.code !== 0) {
+          // A REAL conflict (or pull failure): RESTORE the tree byte-for-byte and
+          // do NOT push. `--autostash` restores any stray changes on abort. We
+          // NEVER auto-resolve (-X theirs/ours) — that loses work; reasoned
+          // resolution is AI-Solve's job (PRD §5), user-initiated only.
+          const conflicting = parseConflictFiles(
+            (await git(["diff", "--name-only", "--diff-filter=U"])).stdout,
+          );
+          await git(["rebase", "--abort"]);
+          const fileList = conflicting.length ? conflicting.join(", ") : "remote changes";
+          await logLine(
+            `pull --rebase hit a conflict on ${remote} ${branch} — aborted (tree restored), not pushing; conflicts: ${fileList}`,
+          );
+          // PRD §4: git_conflict is an error-class signal. The dedicated
+          // `git_conflict` push kind + deep-link payload arrive in a later phase;
+          // here we alert via an error notification (never block, exit 0).
+          const conflictRes = await sendImpl({
+            kind: "error",
+            title: "Push needs a merge",
+            body: `${branch} — remote changed; rebase conflicts in ${
+              conflicting.length || "remote"
+            } file(s). Pull + resolve (or use AI-Solve).`,
+            source,
+            project: opts.project,
+            dedupe_key: opts.dedupeKey,
+          });
+          return {
+            outcome: "conflict-aborted",
+            branch,
+            sha,
+            message: composed.message,
+            generator: composed.generator,
+            notified: conflictRes.ok,
+            conflictingFiles: conflicting,
+            detail: `rebase conflict aborted; not pushed (${fileList})`,
+          };
+        }
+        // Clean rebase: our commit now sits atop the remote → an FF push works.
+        // The rebase rewrote HEAD, so refresh the short SHA for the notification.
+        sha = (await git(["rev-parse", "--short", "HEAD"])).stdout.trim() || sha;
+        await logLine(`pulled remote changes (rebase clean) on ${remote} ${branch} — pushing`);
+      }
+    }
 
     // ── Step 8: fast-forward push. NEVER --force. ──
     const pushed = await git(["push", remote, branch]);
@@ -404,6 +467,33 @@ export async function pushOnStop(opts: PushOnStopOptions = {}): Promise<PushResu
     await logLine(`unexpected error — treated as no-op: ${err instanceof Error ? err.message : String(err)}`);
     return { outcome: "disabled", detail: "unexpected error" };
   }
+}
+
+/**
+ * After a `git fetch`, decide whether a plain (fast-forward) push is possible:
+ * true when the remote-tracking ref `<remote>/<branch>` is an ancestor of (or
+ * equal to) HEAD — i.e. we already have everything the remote has. False ONLY
+ * when the remote has commits we don't (a non-FF push). A missing remote ref
+ * (brand-new branch that fetch didn't create) counts as FF-possible.
+ */
+export async function isFastForwardPossible(
+  git: GitRunner,
+  remote: string,
+  branch: string,
+): Promise<boolean> {
+  const ancestor = await git(["merge-base", "--is-ancestor", `${remote}/${branch}`, "HEAD"]);
+  // 0   → remote is an ancestor of HEAD (or equal) → FF push OK.
+  // 1   → remote has diverged → non-FF → must `pull --rebase` first.
+  // 128 → unknown ref (new branch) → nothing to rebase onto → treat as FF.
+  return ancestor.code !== 1;
+}
+
+/** Parse the unmerged-file list from `git diff --name-only --diff-filter=U`. */
+export function parseConflictFiles(stdout: string): string[] {
+  return stdout
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
 }
 
 /** True when git's push stderr signals a non-fast-forward / rejected push. */

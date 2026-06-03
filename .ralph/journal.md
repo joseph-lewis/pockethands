@@ -56,3 +56,13 @@
 - Files changed: tools/gocode-notify/README.md
 - Commit: <pending>
 - Notes: README already listed OpenCode in title/description/install + package.json description already enumerates it (no change needed there). Added the missing OpenCode `session.idle` mechanism to the "three triggers" table row A, a one-line blockquote documenting the plugin (~/.config/opencode/plugin/gocode-notify.js → on-stop --source opencode), the troubleshooting "hook doesn't fire" row, and the Layout table (src/opencode.ts). No "Claude + Cursor only" wording remained to remove. A linter race briefly reverted edits mid-iter; re-verified all four landed before commit.
+
+### iter-005 @ 2026-06-03 15:50
+- Task picked: Extend CLI `push.ts` `push-on-stop` with the §3 pull-before-push flow + `auto_push.pull_before_push` gate.
+- Result: success
+- Tests: pass (no-op echo gate; push suite 26/26; package suite 304/304 via `node --test`; `tsc --noEmit` clean)
+- Lint: pass (no-op echo gate; tsc serves as type gate)
+- Sentinel: skipped (infra 401 token_invalidated — reviewer model `cx/gpt-5.5-review` auth invalidated, 8/8 analyzer modules failed; skip_if_unreachable=true → gate passes per prompt §15; runId pgygy4d9gbsbwy9s6tu2himv)
+- Files changed: tools/gocode-notify/src/push.ts, tools/gocode-notify/test/push.test.ts
+- Commit: <pending>
+- Notes: Inserted PRD §3 between commit (step 7) and push (step 8): fetch → isFastForwardPossible (merge-base --is-ancestor; code 1=diverged, 0/128=FF) → on divergence `pull --rebase --autostash` → clean refreshes short SHA + falls through to plain FF push; conflict collects unmerged files (diff --diff-filter=U), `rebase --abort` (autostash restores), NO push, error-class conflict signal, new outcome `conflict-aborted` (exit 0). Gate `auto_push.pull_before_push` default true; ===false opts back to FF-only. Never --force, never -X theirs/ours. DECISION: emitted the conflict as kind:"error" (PRD §4 says git_conflict IS error-class) rather than adding a `git_conflict` kind to send.ts NOTIFY_KINDS — that schema + deep-link payload + conversation_id are the later Phase 2/3 tasks; using "error" now avoids preempting them and is reversible. CLI has no conversation_id (dev-machine context) so no deep-link payload here. fetch failure (offline/new branch) falls through to the existing plain push. Server-sandbox parity is the next (separate) task.
