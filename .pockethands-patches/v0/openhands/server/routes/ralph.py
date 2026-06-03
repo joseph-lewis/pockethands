@@ -309,8 +309,11 @@ class NotifyRequest(BaseModel):
     (``ralph_question`` / ``ralph_halted`` / ``ralph_completed`` /
     ``ralph_advanced``); ``project_id`` is the loop (== conversation id, §3.1);
     ``detail`` is an optional free-text body override (halt reason / question
-    text). A ``user_id`` is NEVER accepted here — the acting identity is the JWT
-    ``sub`` ONLY (``extra='forbid'`` blocks any smuggled identity field).
+    text). ``last_block_reason`` is the optional ``RALPH_BLOCKED:`` marker the
+    loop carries from its ``state.json`` (capability-probe PRD §4.3) so a halt
+    push / the ``/notify`` response surface the SPECIFIC pause reason. A
+    ``user_id`` is NEVER accepted here — the acting identity is the JWT ``sub``
+    ONLY (``extra='forbid'`` blocks any smuggled identity field).
     """
 
     model_config = {'extra': 'forbid'}
@@ -318,6 +321,7 @@ class NotifyRequest(BaseModel):
     event: str
     project_id: str
     detail: Optional[str] = None
+    last_block_reason: Optional[str] = None
 
 
 # --------------------------------------------------------------------------
@@ -1195,6 +1199,7 @@ async def ralph_notify(
         user_id=user_id,
         project_id=body.project_id,
         detail=body.detail,
+        last_block_reason=body.last_block_reason,
     )
     return {'ok': True, **result.as_log_dict()}
 

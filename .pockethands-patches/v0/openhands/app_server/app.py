@@ -379,6 +379,16 @@ app.include_router(transcription_router)
 from openhands.server.routes.oracle import oracle_router
 app.include_router(oracle_router)
 
+# PocketHands Agentic-Capability Gate (capability-probe PRD §3.2 / T2). Mounts
+# POST /api/v1/llm-profiles/{profile_name}/capability-probe on the LIVE
+# app_server (mirrors the oracle_router precedent above). The pre-flight probe
+# asks a profile's model to make ONE tool call so the Flutter LLM-Profiles
+# screen can BLOCK assigning a non-tool-calling model to an agentic Worker /
+# Oracle-Prime role. JWT-gated via the per-user AuthUserContext; it reads the
+# caller's own profile from settings.json and NEVER returns the api_key.
+from openhands.server.routes.llm_capability import llm_capability_router
+app.include_router(llm_capability_router)
+
 # PocketHands Phase 5 — Ralph in-loop escalation presence signal (PRD §3.4).
 # Mounts POST/GET /api/v1/presence/heartbeat on the LIVE app_server (mirrors the
 # oracle_router precedent above). The Flutter client beats while foregrounded;

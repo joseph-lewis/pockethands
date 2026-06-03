@@ -110,6 +110,7 @@ class RalphEventResult:
     send_attempted: bool
     successes: int
     degraded_reason: Optional[str] = None
+    last_block_reason: Optional[str] = None
 
     def as_log_dict(self) -> dict[str, Any]:
         return {
@@ -120,12 +121,26 @@ class RalphEventResult:
             "send_attempted": self.send_attempted,
             "successes": self.successes,
             "degraded_reason": self.degraded_reason,
+            "last_block_reason": self.last_block_reason,
         }
 
 
-def _title_and_body(kind: str, detail: Optional[str]) -> tuple[str, str]:
+def _title_and_body(
+    kind: str,
+    detail: Optional[str],
+    last_block_reason: Optional[str] = None,
+) -> tuple[str, str]:
     title = _DEFAULT_TITLES[kind]
-    body = detail.strip() if detail and detail.strip() else _DEFAULT_BODIES[kind]
+    # Body precedence: an explicit free-text ``detail`` always wins; otherwise a
+    # halt carries its specific ``last_block_reason`` (capability-probe PRD §4.3
+    # — so the tray shows "context too long for cp/claude-…" instead of the
+    # generic "Your loop stopped"); otherwise the per-kind default.
+    if detail and detail.strip():
+        body = detail.strip()
+    elif kind == RALPH_HALTED and last_block_reason and last_block_reason.strip():
+        body = last_block_reason.strip()
+    else:
+        body = _DEFAULT_BODIES[kind]
     return title, body
 
 
@@ -136,6 +151,7 @@ async def send_ralph_event(
     user_id: str,
     project_id: str,
     detail: Optional[str] = None,
+    last_block_reason: Optional[str] = None,
 ) -> RalphEventResult:
     """Fan out one Ralph loop event to the owning user's devices (best-effort).
 
@@ -156,6 +172,12 @@ async def send_ralph_event(
         The ralph project id == originating ``conversation_id`` (PRD §3.1).
     detail:
         Optional free-text body override (e.g. the halt reason / question text).
+    last_block_reason:
+        Optional ``RALPH_BLOCKED:`` marker string carried from the loop's
+        ``state.json`` (capability-probe PRD §4.3). For a ``ralph_halted`` event
+        it becomes the push body when no explicit ``detail`` override was given,
+        and is always surfaced on the result (and thus the ``/notify`` response)
+        so the dashboard shows the SPECIFIC pause reason.
 
     Returns
     -------
@@ -175,7 +197,7 @@ async def send_ralph_event(
 
     conversation_id = project_id
     link = deep_link_for(conversation_id)
-    title, body = _title_and_body(kind, detail)
+    title, body = _title_and_body(kind, detail, last_block_reason)
 
     successes = 0
     send_attempted = False
@@ -214,6 +236,7 @@ async def send_ralph_event(
         send_attempted=send_attempted,
         successes=successes,
         degraded_reason=degraded_reason,
+        last_block_reason=last_block_reason,
     )
 
     # One structured observability line per event (user-blocking path). A

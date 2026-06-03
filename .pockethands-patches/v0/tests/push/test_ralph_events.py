@@ -313,3 +313,104 @@ def test_fcm_disabled_degrades_to_noop(tmp_path):
     # Still reports the canonical deep-link even on the degraded path.
     assert result.deep_link == 'oh://conversations/conv-1'
     assert fcm.calls == []
+
+
+# --------------------------------------------------------------------------
+# 5. last_block_reason (capability-probe PRD §4.3 / T2) — carried to the halt
+#    body + surfaced on the result/log dict for the dashboard.
+# --------------------------------------------------------------------------
+
+
+def test_last_block_reason_becomes_halt_body_and_is_surfaced(tmp_path):
+    """A halt's `last_block_reason` becomes the push body and rides the result.
+
+    When no explicit `detail` override is given, a `ralph_halted` event uses the
+    `RALPH_BLOCKED:` marker as the tray body (so the user sees the SPECIFIC
+    reason, not the generic "Your loop stopped"). The marker is also surfaced on
+    the `RalphEventResult` / `as_log_dict()` so the `/notify` response + the
+    dashboard show it.
+    """
+    session_factory = _make_session_factory(tmp_path)
+    _seed_tokens(session_factory, user_id='alice', tokens=[('tok-A', 'android')])
+
+    fcm = _RecordingFCMClient()
+    dispatcher = _make_dispatcher(session_factory, fcm)
+
+    reason = (
+        'RALPH_BLOCKED: context too long for cp/claude-sonnet-4-7 — the system '
+        'prompt + rules + history exceeded its context window'
+    )
+    result = asyncio.run(
+        send_ralph_event(
+            dispatcher,
+            kind=RALPH_HALTED,
+            user_id='alice',
+            project_id='conv-1',
+            last_block_reason=reason,
+        )
+    )
+
+    assert result.last_block_reason == reason
+    assert result.as_log_dict()['last_block_reason'] == reason
+    # The specific reason rode through as the FCM notification body.
+    bodies = {m['notification']['body'] for m in fcm.calls if 'notification' in m}
+    assert reason in bodies
+
+
+def test_explicit_detail_overrides_last_block_reason_for_halt_body(tmp_path):
+    """An explicit `detail` still wins over `last_block_reason` for the body.
+
+    `last_block_reason` is only a fallback body source for a halt; a caller that
+    passes an explicit `detail` keeps full control of the tray copy, while the
+    marker is still surfaced on the result for the dashboard.
+    """
+    session_factory = _make_session_factory(tmp_path)
+    _seed_tokens(session_factory, user_id='alice', tokens=[('tok-A', 'android')])
+
+    fcm = _RecordingFCMClient()
+    dispatcher = _make_dispatcher(session_factory, fcm)
+
+    result = asyncio.run(
+        send_ralph_event(
+            dispatcher,
+            kind=RALPH_HALTED,
+            user_id='alice',
+            project_id='conv-1',
+            detail='Custom halt copy',
+            last_block_reason='RALPH_BLOCKED: model emitted no tool call',
+        )
+    )
+
+    # detail wins for the body; the block reason is still surfaced on the result.
+    assert result.last_block_reason == 'RALPH_BLOCKED: model emitted no tool call'
+    bodies = {m['notification']['body'] for m in fcm.calls if 'notification' in m}
+    assert bodies == {'Custom halt copy'}
+
+
+def test_last_block_reason_does_not_override_non_halt_body(tmp_path):
+    """`last_block_reason` only drives the body for a halt, not other kinds.
+
+    A `ralph_completed`/`ralph_question` event keeps its own default body even if
+    a stale `last_block_reason` is threaded through; the marker is still recorded
+    on the result for observability.
+    """
+    session_factory = _make_session_factory(tmp_path)
+    _seed_tokens(session_factory, user_id='alice', tokens=[('tok-A', 'android')])
+
+    fcm = _RecordingFCMClient()
+    dispatcher = _make_dispatcher(session_factory, fcm)
+
+    result = asyncio.run(
+        send_ralph_event(
+            dispatcher,
+            kind=RALPH_COMPLETED,
+            user_id='alice',
+            project_id='conv-1',
+            last_block_reason='RALPH_BLOCKED: stale',
+        )
+    )
+
+    assert result.last_block_reason == 'RALPH_BLOCKED: stale'
+    bodies = {m['notification']['body'] for m in fcm.calls if 'notification' in m}
+    # The completed default body, NOT the block reason.
+    assert bodies == {'All tasks finished — tap to review.'}

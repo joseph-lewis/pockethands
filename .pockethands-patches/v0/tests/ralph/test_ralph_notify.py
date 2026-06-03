@@ -208,6 +208,35 @@ def test_owner_can_notify_returns_200_and_sends(tmp_path, monkeypatch):
     assert call['body'] == 'all tasks done'  # detail overrides the default body
 
 
+def test_notify_carries_last_block_reason_to_halt_body_and_payload(tmp_path, monkeypatch):
+    """`/notify` threads `last_block_reason` to the halt body + response (PRD §4.3/T2).
+
+    A `ralph_halted` notify carrying the `RALPH_BLOCKED:` marker (and no explicit
+    `detail`) uses the marker as the push body so the tray shows the SPECIFIC
+    reason, and echoes it in the response payload for the dashboard.
+    """
+    root = tmp_path / 'projects'
+    _make_project(root, 'conv-1', owner='alice')
+    disp = _FakeDispatcher(successes=2)
+    client = _make_client(monkeypatch, root, user_id='alice', dispatcher=disp)
+
+    reason = 'RALPH_BLOCKED: model emitted a reply but no tool call (not agentic-capable?)'
+    resp = client.post(
+        '/api/v1/ralph/notify',
+        json={
+            'event': 'ralph_halted',
+            'project_id': 'conv-1',
+            'last_block_reason': reason,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload['last_block_reason'] == reason
+    # No explicit detail → the block reason becomes the dispatcher body.
+    assert len(disp.calls) == 1
+    assert disp.calls[0]['body'] == reason
+
+
 def test_isolation_other_user_cannot_notify_foreign_project(tmp_path, monkeypatch):
     """User B (allow-listed) cannot notify user A's project → 403, no send."""
     root = tmp_path / 'projects'

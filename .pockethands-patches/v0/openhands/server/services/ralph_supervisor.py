@@ -463,6 +463,11 @@ class RalphSupervisor:
             'queue_halted': queue_halted,
             'queue_halt_reason': status if queue_halted else None,
             'last_error': state.get('last_error'),
+            # Capability-probe PRD §4.3 / T2: the most recent ``RALPH_BLOCKED:``
+            # marker the driver persists into state.json (T6), so the dashboard
+            # shows the SPECIFIC pause reason ("context too long for cp/claude-…")
+            # rather than a bare "paused". ``None`` until a block has occurred.
+            'last_block_reason': state.get('last_block_reason'),
         }
         payload.update(iter_fields)
         return payload

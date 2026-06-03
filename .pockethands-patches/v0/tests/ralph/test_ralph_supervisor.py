@@ -307,6 +307,38 @@ def test_get_status_queue_halted_flag(tmp_path, status_value, expect_halted):
         assert status['queue_halt_reason'] is None
 
 
+def test_get_status_carries_last_block_reason(tmp_path):
+    """`/status` surfaces the driver-persisted `last_block_reason` (PRD §4.3/T2).
+
+    The capability-probe PRD has the loop driver (T6) persist the most recent
+    `RALPH_BLOCKED:` marker into `state.json` as `last_block_reason`; `get_status`
+    must echo it verbatim so the dashboard shows the SPECIFIC pause reason.
+    """
+    root = tmp_path / 'projects'
+    ws = _make_project(root, 'p')
+    reason = (
+        'RALPH_BLOCKED: context too long for cp/claude-sonnet-4-7 — the system '
+        'prompt + rules + history exceeded its context window'
+    )
+    _write_json(
+        ws / '.ralph' / 'state.json',
+        {'status': 'awaiting_human', 'last_block_reason': reason},
+    )
+    sup = RalphSupervisor(root)
+    status = sup.get_status('p')
+    assert status['last_block_reason'] == reason
+
+
+def test_get_status_last_block_reason_absent_is_none(tmp_path):
+    """No block has occurred → `last_block_reason` is None (not missing/KeyError)."""
+    root = tmp_path / 'projects'
+    ws = _make_project(root, 'p')
+    _write_json(ws / '.ralph' / 'state.json', {'status': 'running'})
+    sup = RalphSupervisor(root)
+    status = sup.get_status('p')
+    assert status['last_block_reason'] is None
+
+
 # --------------------------------------------------------------------------
 # run_report
 # --------------------------------------------------------------------------
