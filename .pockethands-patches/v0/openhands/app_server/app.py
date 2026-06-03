@@ -388,6 +388,19 @@ app.include_router(oracle_router)
 from openhands.server.routes.presence import presence_router
 app.include_router(presence_router)
 
+# PocketHands Unified Chat + Autopilot — git operations endpoints (PRD §11.7).
+# Mounts the six additive /api/v1/git/* routes (pull / push / diff / merge /
+# pull-request / branches/search) on the LIVE app_server (mirrors the
+# presence_router/oracle_router precedent above) — NOT the deprecated
+# server/app.py shim. Each operates inside the caller's JWT-isolated sandbox for
+# the request's conversation_id, resolved through the configure_git_ops seam
+# (mirrors routes/ralph.py's configure_supervisor): the resolver + the real
+# GitHub/GitLab PR opener are bound at integration time. JWT-gated via
+# get_user_auth (same per-user JWT as conversations); every write endpoint
+# enforces the protected-branch guard and never force-pushes.
+from openhands.server.routes.git_ops import git_ops_router
+app.include_router(git_ops_router)
+
 # PocketHands Phase 6 — FCM push device-token endpoints (notifications PRD §Phase 6).
 # Mounts POST /api/v1/push/device-tokens + /api/v1/push/device-tokens/test on the
 # LIVE app_server (mirrors the transcription_router/oracle_router precedent above) —

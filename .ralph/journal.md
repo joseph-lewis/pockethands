@@ -186,3 +186,13 @@
 - Files changed: pockethands/test/chat_ralph_status_pill_test.dart, .../llm_profiles/default_ralph_runner_profile_tile_test.dart, pockethands/test/ralph_dashboard_screen_test.dart, pockethands/test/ralph_progress_screen_test.dart, pockethands/test/ralph_status_tile_test.dart
 - Commit: pending
 - Notes: iter-004 renamed lib display strings but left tests asserting old "Ralph" copy → 14 reds. Updated test assertions/descriptions to renamed strings ('Autopilot NN%', 'Default Autopilot Model', 'Autopilot oracle model (overseer)', 'Stop this Autopilot loop?', 'Autopilot report/archive/running/finished/awaiting...'). No production code touched. Remaining lib "Ralph" hits are only comments + class-name identifiers + toString() debug bodies (excluded by §5.2).
+
+### iter-006 @ 2026-06-03 13:55
+- Task picked: Add the 6 `/api/v1/git/*` endpoints (§11.7) as an additive overlay router (new `git_ops.py`): pull/push/diff/merge/pull-request/branches/search; branch guard + structured {reason,detail} errors; mount on app factory; pytest with fake git runner + temp repo + isolation test.
+- Result: success
+- Tests: pass (cd .pockethands-patches/v0 && pytest tests/git_ops/ -q → 28 passed, 1 skipped; route module importorskip'd fastapi, absent on Mac → runs in CI/image)
+- Lint: pass (project lint cmd is a no-op; py_compile of all 4 .py files OK)
+- Sentinel: skipped (reviewer provider 401 token_invalidated; 12/12 analyzer modules failed → infra outage → skip_if_unreachable=true → gate passed)
+- Files changed: .pockethands-patches/v0/openhands/server/routes/git_ops.py, .../routes/git_ops_flow.py, .../app_server/app.py, tests/git_ops/{conftest,test_git_ops_flow,test_git_ops_routes,test_git_ops_isolation}.py
+- Commit: pending
+- Notes: Split pure flow (git_ops_flow.py, zero web imports — testable on FastAPI-less Mac) from thin router (git_ops.py), mirroring ralph_synthesis.py/routes/ralph.py. Injected GitRunner seam (mirrors push/sandbox_push.py); FF-only push (test asserts no --force ever), protected-branch guard (env escape hatch), ref-injection guard (rejects leading '-'/'..'), merge-conflict → `merge --abort`, PR via configurable open_pr seam (default unconfigured → structured 503). Per-conversation isolation via configure_git_ops resolver seam (mirrors configure_supervisor). Mounted after presence_router in the LIVE app_server/app.py. Follow-up tasks T17-T22 (Flutter client, git_bar, review_merge_sheet, chat wiring) remain.
