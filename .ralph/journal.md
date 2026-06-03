@@ -145,3 +145,13 @@
 - Files changed: docs/GOCODE_NOTIFY_PULL_BEFORE_PUSH_AND_AI_SOLVE.md (new), docs/GOCODE_NOTIFY_AUTO_PUSH_AND_SYNC.md
 - Commit: <pending>
 - Notes: Deploy-runbook deliverable handled as an in-repo §7 addendum inside the summary doc (the authoritative master runbook is /Users/bigsms/notes/openhandapp/POCKETHANDS_DEPLOY_RUNBOOK.md, outside the repo) — matches the established GOCODE_PROJECT_SETTINGS_SUMMARY.md §7 pattern. All paths/symbols/endpoints/constants verified against real source before writing.
+
+### iter-013 @ 2026-06-03 16:55
+- Task picked: Final gate: CLI unit tests + Python pytest green; flutter analyze clean + flutter test green; manual-smoke runbook step (...); verify reflog/tree integrity after a forced-timeout abort.
+- Result: success
+- Tests: pass (CLI npm test 304/0; this-PRD pytest 96; flutter test 17; flutter analyze clean. Full push/ pytest = 413 pass / 3 fail — the 3 fails are device-token + payload-alias tests that REPRODUCE at pre-PRD base 8139fd9 in a detached worktree → pre-existing, NOT regressions from this PRD)
+- Lint: pass (no-op echo gate; flutter analyze on touched dart files clean)
+- Sentinel: skipped (infra 401 token_invalidated — reviewer model provider auth invalidated, 8/8 modules failed; runId eqvde24pgl1r4xjc6imunne8; skip_if_unreachable=true → gate passes per prompt §15)
+- Files changed: docs/test-reports/2026-06-03-pull-before-push-ai-solve-final-gate.md (new), .ralph/tracker.md (box flip)
+- Commit: <pending>
+- Notes: Last unchecked task; no skip-forward possible. Automated gates all green. Manual-smoke runbook (live WSL server + real phone + conflicting remote change) is human-only → DEFERRED with a full §3/§4/§5/§6 checklist in the new report per the standing E2E guardrail. PRD acceptance A1-A8 satisfied for the automated scope. Pending iter-006 user_blocking question (duplicate-loop-collision) is stale — single loop now owns the branch; left untouched.

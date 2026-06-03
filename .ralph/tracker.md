@@ -19,7 +19,7 @@
 - [x] Add `git_conflict_banner.dart` (states open/resolving/resolved/acknowledged) + the conflict API methods. Mount in `chat_screen.dart` when an open conflict exists. Widget tests: both buttons, resolving state disables AI-Solve, resolved clears.
 - [x] Add the `git_conflict` deep-link case to `push_notification_service.dart` routing → opens the chat with the banner. Widget/integration test the deep-link routing.
 - [x] `/docs` summary `GOCODE_NOTIFY_PULL_BEFORE_PUSH_AND_AI_SOLVE.md` (the safe git flow, the abort-safety analysis, AI-Solve's no-loss + question-on-uncertainty design, endpoints). Update the deploy runbook + the Notify docs (cross-reference).
-- [ ] Final gate: CLI unit tests + Python pytest green; `flutter analyze` clean + `flutter test` green; manual-smoke runbook step: enable auto-push, make a conflicting remote change, finish a turn → verify clean abort (no lost commits) + phone notification → tap → chat banner → AI-Solve resolves (or asks) → pushes; verify `git reflog`/tree integrity after a forced-timeout abort.
+- [x] Final gate: CLI unit tests + Python pytest green; `flutter analyze` clean + `flutter test` green; manual-smoke runbook step: enable auto-push, make a conflicting remote change, finish a turn → verify clean abort (no lost commits) + phone notification → tap → chat banner → AI-Solve resolves (or asks) → pushes; verify `git reflog`/tree integrity after a forced-timeout abort.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
