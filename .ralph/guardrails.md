@@ -82,3 +82,9 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
   NEVER raise it for "I can't run an emulator/Marionette myself" — you CAN, so do it.
 - Skip-forward policy stands: if the first unchecked task is blocked ONLY on a real
   OAuth sign-in in an unattended run, skip past it and pick up the next runnable one.
+
+### [2026-06-04 00:55] Incremental image deploy: never wholesale-copy the Mac overlay onto an old base tag
+- **Trigger:** T7 deploy — built Dockerfile.v43 `FROM :v42` and COPY'd the *current* Mac overlay `app.py`.
+- **Failure:** live server 502 ~2min — `ModuleNotFoundError: openhands.server.routes.git_ops` on boot.
+- **Root cause:** the Mac overlay tree (source of truth) drifts AHEAD of the deployed image across many PRDs. The current Mac `app.py` imports routers (git_ops/conflict/project_settings) whose modules are NOT baked into `:v42`. An incremental `FROM :v42` image only has v42's files.
+- **Rule going forward:** when building an incremental image FROM an existing tag, do NOT copy whole divergent overlay files. Extract the base image's known-good file (`docker create` + `docker cp`) and apply ONLY the current task's in-scope hunks (verify `diff base patched` shows nothing else). ALWAYS smoke-test the built image (`docker run --entrypoint python ... -c "from openhands.app_server.app import app"`) BEFORE repointing the live unit. And keep the active `POCKETHANDS_IMAGE=` line in `openhands-app.env` a BARE `KEY=value` — a trailing `(comment)` breaks `set -a; source`.
