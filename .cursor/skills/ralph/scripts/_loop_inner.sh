@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# _loop_inner.sh — the actual loop body, invoked by ralph_run.sh's background nohup
+# _loop_inner.sh — the actual loop body, invoked by ${PFX}_run.sh's background nohup
 # (so it has all the env vars it needs without re-parsing flags).
 #
 # Required env: PROJECT_ROOT MAX_ITER MODEL MAX_CONSECUTIVE_FAILURES MIN_SECONDS
 #               CURRENT_BRANCH PROJECT_NAME CURSOR_AGENT LOG_DIR CONFIG STATE
-#               TRACKER STOP_FILE RALPH_PROMPTS
+#               TRACKER STOP_FILE HOMER_PROMPTS
 
 set -uo pipefail
 
@@ -25,39 +25,60 @@ set +e
 cd "$PROJECT_ROOT"
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Push notifications (ralph_notify) — ported from the Mac claude-tmux loop so the
-# unified single-source loop keeps phone push notifications on BOTH hosts.
-# Sends a best-effort POST to the OpenHands /api/v1/ralph/notify endpoint with the
-# project id + a short free-text detail (the schema's `detail` is a STRING).
-#
-# Reuses the openhands-runner credential block exactly like
-# ralph_answer_question.sh: base_url from config, JWT from $RALPH_OH_JWT (else
-# config), project_id == the originating conversation id. This is BEST-EFFORT —
-# a missing JWT/base_url/project_id, no curl, an unreachable server, or any
-# non-2xx response is logged and ignored; a push NEVER breaks or stalls the
-# loop. The JWT is NEVER echoed to the loop log (curl body is discarded).
-RALPH_NOTIFY_BASE_URL="$(json_get "$CONFIG" runner.openhands.base_url)"
-RALPH_NOTIFY_JWT="${RALPH_OH_JWT:-}"
-if [[ -z "$RALPH_NOTIFY_JWT" || "$RALPH_NOTIFY_JWT" == "null" ]]; then
-  RALPH_NOTIFY_JWT="$(json_get "$CONFIG" runner.openhands.jwt)"
+# UNIFIED SINGLE-SOURCE LOOP (2026-06-03) — ralph + homer + autopilot share THIS
+# exact file. The only thing that differs per install is the skill-folder name,
+# from which we auto-detect a prefix (PFX). Everything else — markers, sibling
+# script names, the prompt-dir env var, auto-commit identity, restart hints — is
+# derived from PFX so the file is byte-identical in homer/, ralph/ (mac proj +
+# global) and the WSL bin. Behaviour is selected ONLY by the project's own
+# config.json: each tool sets just the keys it uses; the other tool's blocks are
+# inert no-ops (e.g. a Ralph config has no oracle_prime.* → Prime stays off; a
+# Homer config has no runner.openhands.* → push-notify stays a silent no-op).
+# ──────────────────────────────────────────────────────────────────────────────
+case "$SCRIPT_DIR" in
+  */homer/scripts|*/homer)        PFX="homer"; PFX_UC="HOMER" ;;
+  */ralph/scripts|*/ralph)        PFX="ralph"; PFX_UC="RALPH" ;;
+  */openhands-ralph/bin|*/openhands-ralph/*) PFX="ralph"; PFX_UC="RALPH" ;;  # WSL/AutoPilot install
+  *)                              PFX="ralph"; PFX_UC="RALPH" ;;  # safe default: ralph
+esac
+# Prompt dir is exported by <pfx>_run.sh as RALPH_PROMPTS or HOMER_PROMPTS.
+_prompts_var="${PFX_UC}_PROMPTS"
+PROMPTS_DIR="${!_prompts_var:-}"
+_apikey_var="${PFX_UC}_API_KEY"   # bare-fallback env var name for the runner key
+if [[ -z "$PROMPTS_DIR" ]]; then
+  # Fallback: prompts live next to this script's skill folder.
+  PROMPTS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)/prompts"
 fi
-RALPH_NOTIFY_PROJECT_ID="$(json_get "$CONFIG" runner.openhands.conversation_id)"
 
-# ralph_notify <event> [detail]
-#   event  : ralph_question | ralph_halted | ralph_completed | ralph_advanced | ralph_waiting
-#   detail : optional short free-text reason/summary (sent as a JSON string)
-ralph_notify() {
+# ──────────────────────────────────────────────────────────────────────────────
+# Push notifications (push_notify) — phone push for lifecycle events. Best-effort
+# POST to the OpenHands /api/v1/ralph/notify endpoint with the project id + a
+# short free-text detail. Credentials come from runner.openhands.* (base_url,
+# jwt / $<PFX_UC>_OH_JWT, conversation_id). A missing JWT/base_url/project_id, no
+# curl, an unreachable server, or any non-2xx is logged and ignored — a push
+# NEVER breaks or stalls the loop. The JWT is NEVER echoed (curl body discarded).
+# Homer configs have no runner.openhands.* block, so this is a silent no-op there.
+_ohjwt_var="${PFX_UC}_OH_JWT"
+NOTIFY_BASE_URL="$(json_get "$CONFIG" runner.openhands.base_url)"
+NOTIFY_JWT="${!_ohjwt_var:-}"
+if [[ -z "$NOTIFY_JWT" || "$NOTIFY_JWT" == "null" ]]; then
+  NOTIFY_JWT="$(json_get "$CONFIG" runner.openhands.jwt)"
+fi
+NOTIFY_PROJECT_ID="$(json_get "$CONFIG" runner.openhands.conversation_id)"
+
+# push_notify <event> [detail]
+#   event : ralph_question | ralph_halted | ralph_completed | ralph_advanced | ralph_waiting
+push_notify() {
   local event="$1"
   local detail="${2:-}"
   command -v curl >/dev/null 2>&1 || return 0
-  if [[ -z "$RALPH_NOTIFY_BASE_URL" || "$RALPH_NOTIFY_BASE_URL" == "null" \
-     || -z "$RALPH_NOTIFY_JWT" || "$RALPH_NOTIFY_JWT" == "null" \
-     || -z "$RALPH_NOTIFY_PROJECT_ID" || "$RALPH_NOTIFY_PROJECT_ID" == "null" ]]; then
-    say "push notify ($event): base_url/JWT/project_id not configured — no-op"
+  if [[ -z "$NOTIFY_BASE_URL" || "$NOTIFY_BASE_URL" == "null" \
+     || -z "$NOTIFY_JWT" || "$NOTIFY_JWT" == "null" \
+     || -z "$NOTIFY_PROJECT_ID" || "$NOTIFY_PROJECT_ID" == "null" ]]; then
     return 0
   fi
   local payload
-  payload="$(EVENT="$event" PID="$RALPH_NOTIFY_PROJECT_ID" DETAIL="$detail" python3 -c '
+  payload="$(EVENT="$event" PID="$NOTIFY_PROJECT_ID" DETAIL="$detail" python3 -c '
 import json, os
 body = {"event": os.environ["EVENT"], "project_id": os.environ["PID"]}
 d = os.environ.get("DETAIL", "")
@@ -68,8 +89,8 @@ print(json.dumps(body))
   [[ -z "$payload" ]] && return 0
   local code
   code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -X POST \
-    "$RALPH_NOTIFY_BASE_URL/api/v1/ralph/notify" \
-    -H "Authorization: Bearer $RALPH_NOTIFY_JWT" \
+    "$NOTIFY_BASE_URL/api/v1/ralph/notify" \
+    -H "Authorization: Bearer $NOTIFY_JWT" \
     -H 'Content-Type: application/json' \
     -d "$payload" 2>/dev/null || echo 000)"
   if [[ "$code" =~ ^2 ]]; then
@@ -80,69 +101,165 @@ print(json.dumps(body))
   return 0
 }
 
-LOOP_BODY_SRC="$RALPH_PROMPTS/loop_body.md"
+LOOP_BODY_SRC="$PROMPTS_DIR/loop_body.md"
 
-# Runner config — dispatch between Python (OpenAI-compatible endpoint) and
-# Claude (interactive in tmux with MCP access). runner.kind switches between
-# them; the contract (prompt-file, exit markers, exit codes) is identical so
-# the rest of this script doesn't care which one ran.
+# Runner config — Homer has exactly ONE runner: the self-contained OpenAI-
+# compatible tool-using agent (homer_runner.py). runner.kind is accepted for
+# forward-compat but only "openai" (preferred) and "python" (legacy alias) are
+# recognized; anything else falls through to the same openai path with a warn.
 RUNNER_KIND="$(json_get "$CONFIG" runner.kind)"
-[[ -z "$RUNNER_KIND" || "$RUNNER_KIND" == "null" ]] && RUNNER_KIND="python"
+[[ -z "$RUNNER_KIND" || "$RUNNER_KIND" == "null" ]] && RUNNER_KIND="openai"
 
-RUNNER_PY="$SCRIPT_DIR/ralph_runner.py"
-RUNNER_CLAUDE="$SCRIPT_DIR/ralph_runner_claude.sh"
-RUNNER_OH="$SCRIPT_DIR/ralph_runner_openhands.sh"
+RUNNER_PY="$SCRIPT_DIR/${PFX}_runner.py"
+# Sibling runners for the non-openai runner kinds (present only in ralph's
+# skill folder; harmless to reference — only invoked when RUNNER_KIND selects them).
+RUNNER_CLAUDE="$SCRIPT_DIR/${PFX}_runner_claude.sh"
+RUNNER_OH="$SCRIPT_DIR/${PFX}_runner_openhands.sh"
 
-# Python-runner config (only relevant when RUNNER_KIND=python)
-ENDPOINT="$(json_get "$CONFIG" runner.endpoint)"
-[[ -z "$ENDPOINT" || "$ENDPOINT" == "null" ]] && ENDPOINT="https://localhost:20128/v1"
-API_KEY_ENV_VAR="$(json_get "$CONFIG" runner.api_key_env)"
-[[ -z "$API_KEY_ENV_VAR" || "$API_KEY_ENV_VAR" == "null" ]] && API_KEY_ENV_VAR="RALPH_API_KEY"
-API_KEY="${!API_KEY_ENV_VAR:-}"
-[[ -z "$API_KEY" ]] && API_KEY="${RALPH_API_KEY:-}"
-if [[ "$RUNNER_KIND" == "python" && -z "$API_KEY" ]]; then
-  warn "No API key found in env var '$API_KEY_ENV_VAR' or RALPH_API_KEY. Python iterations will fail."
-fi
-RUNNER_MAX_ROUNDS="$(json_get "$CONFIG" runner.max_rounds)"
-[[ "$RUNNER_MAX_ROUNDS" =~ ^[0-9]+$ ]] || RUNNER_MAX_ROUNDS=60
-RUNNER_MAX_TOKENS="$(json_get "$CONFIG" runner.max_tokens)"
-[[ "$RUNNER_MAX_TOKENS" =~ ^[0-9]+$ ]] || RUNNER_MAX_TOKENS=8192
-
-# Claude-tmux runner config (only relevant when RUNNER_KIND=claude-tmux)
+# Claude-tmux runner config (only relevant when RUNNER_KIND=claude-tmux).
 CLAUDE_IDLE_TIMEOUT="$(json_get "$CONFIG" runner.claude_idle_timeout_sec)"
 [[ "$CLAUDE_IDLE_TIMEOUT" =~ ^[0-9]+$ ]] || CLAUDE_IDLE_TIMEOUT=300
 CLAUDE_TOTAL_TIMEOUT="$(json_get "$CONFIG" runner.claude_total_timeout_sec)"
 [[ "$CLAUDE_TOTAL_TIMEOUT" =~ ^[0-9]+$ ]] || CLAUDE_TOTAL_TIMEOUT=1800
 CLAUDE_PANE_SIZE="$(json_get "$CONFIG" runner.claude_pane_size)"
 [[ -z "$CLAUDE_PANE_SIZE" || "$CLAUDE_PANE_SIZE" == "null" ]] && CLAUDE_PANE_SIZE="220x60"
-# ON by default: pass --chrome to claude so Ralph always has the Claude for
-# Chrome extension available (real browser with your logins/cookies/extensions).
-# Claude itself decides whether to USE the browser per task — having the flag
-# on just means "the capability is available if needed". If the extension isn't
-# installed/signed in, claude prints a warning and proceeds without browser
-# access (no crash). Opt out by setting runner.claude_use_chrome: false (e.g.
-# for CI environments without Chrome).
 CLAUDE_USE_CHROME_RAW="$(json_get "$CONFIG" runner.claude_use_chrome)"
 case "$CLAUDE_USE_CHROME_RAW" in
   false|False|FALSE|0) CLAUDE_USE_CHROME=0 ;;
-  *)                   CLAUDE_USE_CHROME=1 ;;   # default ON (includes null/missing/true)
+  *)                   CLAUDE_USE_CHROME=1 ;;   # default ON (null/missing/true)
 esac
 
 # OpenHands-conversation runner config (only relevant when
-# RUNNER_KIND=openhands-conversation). Timeouts mirror the CLAUDE_* reads but
-# come from the runner.openhands sub-block. This runner needs only curl + jq;
-# it uses NO claude binary, NO tmux, and NO Anthropic credentials — it
-# authenticates to the user's OpenHands server with the JWT named by
-# runner.openhands.jwt_env.
+# RUNNER_KIND=openhands-conversation).
 OH_IDLE_TIMEOUT="$(json_get "$CONFIG" runner.openhands.idle_timeout_sec)"
 [[ "$OH_IDLE_TIMEOUT" =~ ^[0-9]+$ ]] || OH_IDLE_TIMEOUT=300
 OH_TOTAL_TIMEOUT="$(json_get "$CONFIG" runner.openhands.total_timeout_sec)"
 [[ "$OH_TOTAL_TIMEOUT" =~ ^[0-9]+$ ]] || OH_TOTAL_TIMEOUT=1800
 
+
+# OpenAI-compatible endpoint config.
+ENDPOINT="$(json_get "$CONFIG" runner.endpoint)"
+[[ -z "$ENDPOINT" || "$ENDPOINT" == "null" ]] && ENDPOINT="http://localhost:11434/v1"
+API_KEY_ENV_VAR="$(json_get "$CONFIG" runner.api_key_env)"
+[[ -z "$API_KEY_ENV_VAR" || "$API_KEY_ENV_VAR" == "null" ]] && API_KEY_ENV_VAR="${PFX_UC}_API_KEY"
+API_KEY="${!API_KEY_ENV_VAR:-}"
+[[ -z "$API_KEY" ]] && API_KEY="${!_apikey_var:-}"
+if [[ -z "$API_KEY" ]]; then
+  # Local servers (Ollama/LM Studio) ignore the key but the runner still sends
+  # one, so default to a harmless placeholder rather than failing the loop.
+  case "$ENDPOINT" in
+    *localhost*|*127.0.0.1*|*0.0.0.0*) API_KEY="local" ;;
+    *) warn "No API key in env var '$API_KEY_ENV_VAR' or ${PFX_UC}_API_KEY. Hosted-endpoint iterations will fail. Export it or use a local endpoint." ;;
+  esac
+fi
+RUNNER_MAX_ROUNDS="$(json_get "$CONFIG" runner.max_rounds)"
+[[ "$RUNNER_MAX_ROUNDS" =~ ^[0-9]+$ ]] || RUNNER_MAX_ROUNDS=60
+RUNNER_MAX_TOKENS="$(json_get "$CONFIG" runner.max_tokens)"
+[[ "$RUNNER_MAX_TOKENS" =~ ^[0-9]+$ ]] || RUNNER_MAX_TOKENS=8192
+RUNNER_TEMPERATURE="$(json_get "$CONFIG" runner.temperature)"
+[[ "$RUNNER_TEMPERATURE" =~ ^-?[0-9.]+$ ]] || RUNNER_TEMPERATURE="-1"
+# Insecure TLS: explicit config flag OR auto for localhost/127.0.0.1 https.
+RUNNER_INSECURE_RAW="$(json_get "$CONFIG" runner.insecure_tls)"
+case "$RUNNER_INSECURE_RAW" in
+  true|True|TRUE|1) RUNNER_INSECURE=1 ;;
+  *)                RUNNER_INSECURE=0 ;;
+esac
+
+# MCP (Model Context Protocol) — optional. When runner.mcp.enabled is true AND
+# runner.mcp.servers is a non-empty list, the runner spawns those stdio MCP
+# servers and exposes their tools to the model IN ADDITION to the built-in six.
+# This is what lets a local model do Marionette/Playwright E2E + other MCP work.
+# We pass the project's own config.json as --mcp-config; homer_mcp.py reads the
+# runner.mcp.servers list out of it. Empty/absent/disabled → no flag → pure
+# code loop (identical to legacy behaviour).
+RUNNER_MCP_ENABLED_RAW="$(json_get "$CONFIG" runner.mcp.enabled)"
+RUNNER_MCP_SERVER_COUNT="$(python3 -c "
+import json,sys
+try:
+    cfg=json.load(open('$CONFIG'))
+    s=cfg.get('runner',{}).get('mcp',{}).get('servers',[])
+    print(len([x for x in s if isinstance(x,dict) and x.get('enabled',True)]) if isinstance(s,list) else 0)
+except Exception:
+    print(0)
+" 2>/dev/null || echo 0)"
+RUNNER_MCP_CONFIG=""
+case "$RUNNER_MCP_ENABLED_RAW" in
+  true|True|TRUE|1)
+    if [[ "$RUNNER_MCP_SERVER_COUNT" =~ ^[0-9]+$ ]] && (( RUNNER_MCP_SERVER_COUNT > 0 )); then
+      RUNNER_MCP_CONFIG="$CONFIG"
+      say "MCP enabled: $RUNNER_MCP_SERVER_COUNT server(s) will be exposed to the model each iter."
+    else
+      warn "runner.mcp.enabled=true but no enabled servers in runner.mcp.servers — running without MCP."
+    fi
+    ;;
+esac
+
+# PROJECT CONTEXT — optional. When runner.context.enabled is true, the runner
+# loads this project's AGENTS.md/CLAUDE.md/.cursor/rules/etc. and prepends them
+# to the model's system message (the same ambient guidance Claude Code
+# auto-loads for Ralph). Scoped to THIS project only. Empty → no context load.
+RUNNER_CONTEXT_ENABLED_RAW="$(json_get "$CONFIG" runner.context.enabled)"
+RUNNER_CONTEXT_CONFIG=""
+case "$RUNNER_CONTEXT_ENABLED_RAW" in
+  true|True|TRUE|1)
+    RUNNER_CONTEXT_CONFIG="$CONFIG"
+    say "Project-context loading enabled: this repo's rules/AGENTS.md/CLAUDE.md will be injected each iter."
+    ;;
+esac
+
+# ---------------------------------------------------------------------------
+# Oracle Prime resolution (2026-06-02) — mid-iteration model takeover on spiral.
+# When the in-process spiral detector in homer_runner.py sees the same (tool,arg)
+# repeated oracle_prime.spiral_threshold rounds in a row, it SWAPS the model to a
+# stronger "Oracle Prime" model that takes over the SAME conversation/tools/MCP
+# and breaks the blocker, then hands back to the cheap worker. These vars are
+# passed to the runner as --prime-* flags. Resolution is null-safe: any field
+# left null in config falls back to the worker's value (so a local-only setup
+# with Prime on the same endpoint still works).
+# ---------------------------------------------------------------------------
+PRIME_ENABLED_RAW="$(json_get "$CONFIG" oracle_prime.enabled)"
+PRIME_ENABLED=0
+case "$PRIME_ENABLED_RAW" in true|True|TRUE|1) PRIME_ENABLED=1 ;; esac
+
+PRIME_MODEL=""
+PRIME_ENDPOINT=""
+PRIME_API_KEY=""
+PRIME_THRESHOLD=3
+PRIME_MAX_ROUNDS=12
+PRIME_INSECURE=0
+if [[ "$PRIME_ENABLED" -eq 1 ]]; then
+  # Model: oracle_prime.model → oracle.model → loop.oracle_model → runner.model.
+  PRIME_MODEL="$(json_get "$CONFIG" oracle_prime.model)"
+  [[ -z "$PRIME_MODEL" || "$PRIME_MODEL" == "null" ]] && PRIME_MODEL="$(json_get "$CONFIG" oracle.model)"
+  [[ -z "$PRIME_MODEL" || "$PRIME_MODEL" == "null" ]] && PRIME_MODEL="$(json_get "$CONFIG" loop.oracle_model)"
+  [[ -z "$PRIME_MODEL" || "$PRIME_MODEL" == "null" ]] && PRIME_MODEL="$(json_get "$CONFIG" runner.model)"
+
+  # Endpoint: oracle_prime.endpoint → oracle.endpoint → runner.endpoint (the worker's).
+  PRIME_ENDPOINT="$(json_get "$CONFIG" oracle_prime.endpoint)"
+  [[ -z "$PRIME_ENDPOINT" || "$PRIME_ENDPOINT" == "null" ]] && PRIME_ENDPOINT="$(json_get "$CONFIG" oracle.endpoint)"
+  [[ -z "$PRIME_ENDPOINT" || "$PRIME_ENDPOINT" == "null" ]] && PRIME_ENDPOINT="$ENDPOINT"
+
+  # API key: resolve oracle_prime.api_key_env → oracle.api_key_env → worker's key.
+  _prime_key_env="$(json_get "$CONFIG" oracle_prime.api_key_env)"
+  [[ -z "$_prime_key_env" || "$_prime_key_env" == "null" ]] && _prime_key_env="$(json_get "$CONFIG" oracle.api_key_env)"
+  if [[ -n "$_prime_key_env" && "$_prime_key_env" != "null" ]]; then
+    PRIME_API_KEY="${!_prime_key_env:-}"
+  fi
+  # Fall back to the worker key when Prime shares the worker's endpoint or named no key.
+  [[ -z "$PRIME_API_KEY" ]] && PRIME_API_KEY="$API_KEY"
+
+  _pt="$(json_get "$CONFIG" oracle_prime.spiral_threshold)";  [[ "$_pt" =~ ^[0-9]+$ ]] && PRIME_THRESHOLD="$_pt"
+  _pm="$(json_get "$CONFIG" oracle_prime.prime_max_rounds)";  [[ "$_pm" =~ ^[0-9]+$ ]] && PRIME_MAX_ROUNDS="$_pm"
+
+  case "$PRIME_ENDPOINT" in https://localhost*|https://127.0.0.1*|https://0.0.0.0*) PRIME_INSECURE=1 ;; esac
+
+  say "Oracle Prime ENABLED: model='$PRIME_MODEL' endpoint='$PRIME_ENDPOINT' threshold=$PRIME_THRESHOLD max_rounds=$PRIME_MAX_ROUNDS"
+fi
+
 # Hang detection tunables (overridable via config).
 # NOTE: these are initial defaults — the actual values used per-iter are
 # re-read from config.json inside run_one_iter() so you can edit
-# .ralph/config.json mid-loop and have the new values take effect on the
+# .${PFX}/config.json mid-loop and have the new values take effect on the
 # very next iteration (no restart needed). See refresh_hang_tunables()
 # below.
 HANG_TIMEOUT_SEC=1800
@@ -166,19 +283,37 @@ HANG_PRODUCTIVE_EXTEND_SEC=1200
 HANG_MAX_EXTENSIONS=3
 
 # Network-resilience tunables (loop.network.*). These let the loop survive
-# arbitrary-length internet outages: before every iter we probe the Anthropic
-# API (or whatever check_url is configured), and if it's unreachable we sleep
+# arbitrary-length outages: before every iter we probe the configured endpoint
+# (or loop.network.check_url if set), and if it's unreachable we sleep
 # `retry_interval_sec` and re-probe — indefinitely, until either:
-#   1. The API becomes reachable again (loop continues normally), OR
-#   2. The user touches .ralph/STOP (graceful stop honored mid-wait), OR
+#   1. The endpoint becomes reachable again (loop continues normally), OR
+#   2. The user touches .${PFX}/STOP (graceful stop honored mid-wait), OR
 #   3. The driver process is killed (kill -9, machine shutdown, etc.)
-# There is NO max-wait cap — overnight outages must not kill the loop.
-NET_CHECK_URL="https://api.anthropic.com/"
+# There is NO max-wait cap — overnight outages / a sleeping local server must
+# not kill the loop.
+
+# Derive a probe URL (scheme://host[:port]/) from an endpoint like
+# "http://localhost:11434/v1". Falls back to the endpoint itself if parsing
+# fails. This is what we probe when loop.network.check_url is left empty.
+_derive_check_url() {
+  local ep="$1"
+  python3 - "$ep" <<'PY' 2>/dev/null || echo "$ep"
+import sys
+from urllib.parse import urlparse
+u = urlparse(sys.argv[1])
+if u.scheme and u.netloc:
+    print(f"{u.scheme}://{u.netloc}/")
+else:
+    print(sys.argv[1])
+PY
+}
+
+NET_CHECK_URL="$(_derive_check_url "$ENDPOINT")"
 NET_CHECK_TIMEOUT_SEC=5
 NET_RETRY_INTERVAL_SEC=60
 
 # Re-read hang + network tunables from config (called at the start of each
-# iter so .ralph/config.json edits are picked up live).
+# iter so .${PFX}/config.json edits are picked up live).
 refresh_hang_tunables() {
   local v
   v="$(json_get "$CONFIG" loop.hang_timeout_seconds)"
@@ -197,7 +332,11 @@ refresh_hang_tunables() {
   v="$(json_get "$CONFIG" loop.hang_max_extensions)"
   [[ "$v" =~ ^[0-9]+$ ]] && HANG_MAX_EXTENSIONS="$v" || HANG_MAX_EXTENSIONS=3
   v="$(json_get "$CONFIG" loop.network.check_url)"
-  [[ -n "$v" && "$v" != "null" ]] && NET_CHECK_URL="$v" || NET_CHECK_URL="https://api.anthropic.com/"
+  if [[ -n "$v" && "$v" != "null" ]]; then
+    NET_CHECK_URL="$v"
+  else
+    NET_CHECK_URL="$(_derive_check_url "$ENDPOINT")"
+  fi
   v="$(json_get "$CONFIG" loop.network.check_timeout_sec)"
   [[ "$v" =~ ^[0-9]+$ ]] && NET_CHECK_TIMEOUT_SEC="$v" || NET_CHECK_TIMEOUT_SEC=5
   v="$(json_get "$CONFIG" loop.network.retry_interval_sec)"
@@ -212,9 +351,15 @@ refresh_hang_tunables  # initial read at startup
 # offline; anything else (including non-2xx HTTP) as online.
 _api_reachable() {
   local code
-  # -s silent, -o discard body, -I HEAD, -w prints just the curl exit code via empty body.
-  # We only care about curl's exit code, not the HTTP status.
-  curl -sS -o /dev/null --head --max-time "$NET_CHECK_TIMEOUT_SEC" "$NET_CHECK_URL" >/dev/null 2>&1
+  # -s silent, -o discard body, --head HEAD. We only care about curl's exit
+  # code, not the HTTP status. For local/self-signed https endpoints add -k so
+  # a self-signed cert doesn't read as "offline".
+  local insecure_probe=()
+  case "$NET_CHECK_URL" in
+    https://localhost*|https://127.0.0.1*|https://0.0.0.0*) insecure_probe=(-k) ;;
+  esac
+  [[ "${RUNNER_INSECURE:-0}" -eq 1 ]] && insecure_probe=(-k)
+  curl -sS ${insecure_probe[@]+"${insecure_probe[@]}"} -o /dev/null --head --max-time "$NET_CHECK_TIMEOUT_SEC" "$NET_CHECK_URL" >/dev/null 2>&1
   code=$?
   case "$code" in
     0)     return 0 ;;                       # got an HTTP response — online
@@ -239,8 +384,9 @@ _wait_for_api() {
   started_at=$(date +%s)
   warn "Network probe failed: $NET_CHECK_URL unreachable. Waiting ${NET_RETRY_INTERVAL_SEC}s between retries (indefinite)."
   json_set "$STATE" "status" "waiting_for_network"
+  push_notify ralph_waiting "endpoint unreachable (network/quota) — waiting, will auto-resume when available" 2>/dev/null || true
   while true; do
-    # Honor STOP file mid-wait so the user can still ralph_stop.sh.
+    # Honor STOP file mid-wait so the user can still ${PFX}_stop.sh.
     if [[ -f "$STOP_FILE" ]]; then
       warn "STOP detected while waiting for network. Exiting wait."
       json_set "$STATE" "status" "stopped"
@@ -262,11 +408,11 @@ _wait_for_api() {
 
 # Scan an iter's agent.log for API-error fingerprints. Returns 0 if the log
 # contains evidence the agent died because of network issues (so the iter
-# should be classified RALPH_API_OFFLINE, NOT a failure). Returns 1 otherwise.
+# should be classified ${PFX_UC}_API_OFFLINE, NOT a failure). Returns 1 otherwise.
 _iter_log_indicates_api_offline() {
   local log_file="$1"
   [[ -f "$log_file" ]] || return 1
-  # Patterns Claude CLI emits when it can't reach api.anthropic.com.
+  # Patterns the runner / underlying SDK emits when it can't reach the endpoint.
   # Anchored loosely so we catch variants (e.g. "Unable to connect to API").
   grep -qiE 'FailedToOpenSocket|ConnectionRefused|Unable to connect to API|ENETDOWN|ENETUNREACH|getaddrinfo ENOTFOUND|Could not resolve host|API Error.*[Cc]onnection' "$log_file"
 }
@@ -274,7 +420,7 @@ _iter_log_indicates_api_offline() {
 # Scan an iter's agent.log for Claude-Max-quota / session-limit / quota-style
 # fingerprints. Returns 0 if the iter died because the user hit a quota,
 # rate-limit, overloaded API, or auth-related block that's expected to self-
-# heal via a sleep-and-retry (i.e. transient, like RALPH_API_OFFLINE). Returns
+# heal via a sleep-and-retry (i.e. transient, like ${PFX_UC}_API_OFFLINE). Returns
 # 1 otherwise. No consecutive-failure penalty when this returns 0.
 #
 # Design (2026-05-25 v2 — broadened but with prose-immunity):
@@ -320,7 +466,7 @@ _iter_log_indicates_api_offline() {
 # won't match because there's no JSON error envelope or stack trace.
 #
 # If you trip a false positive: add a NEGATIVE test case to
-# ~/.cursor/skills/ralph/tests/quota_regex_test.sh and tighten the anchors.
+# ~/.cursor/skills/homer/tests/quota_regex_test.sh and tighten the anchors.
 # If you miss a real quota event: add the new wording to Pass A (preferred)
 # or to the Pass-B keyword list.
 _iter_log_indicates_quota_blocked() {
@@ -358,15 +504,15 @@ _iter_log_quota_reset_hint() {
     | sed -E 's/^resets[[:space:]]+(at[[:space:]]+)?//'
 }
 
-QUESTIONS_DIR=".ralph/questions"
+QUESTIONS_DIR=".${PFX}/questions"
 mkdir -p "$QUESTIONS_DIR/pending" "$QUESTIONS_DIR/answered" "$QUESTIONS_DIR/resolved" "$QUESTIONS_DIR/logs"
 
 # Defensive helper — git doesn't track empty dirs, so a `git pull` or `git checkout`
 # during a long-running loop can silently delete these. Every place that writes a
 # question file must call this first, otherwise the heredoc `cat > "$q_file"` will
 # fail with "No such file or directory" and the entire driver process crashes.
-# (Bug observed 2026-05-21 on genesisind ralph loop iter 25: hang_detector wrote to
-# .ralph/questions/pending/Q-...md but the directory had been deleted by auto-git-sync
+# (Bug observed 2026-05-21 on genesisind homer loop iter 25: hang_detector wrote to
+# .${PFX}/questions/pending/Q-...md but the directory had been deleted by auto-git-sync
 # pulling from origin where empty dirs don't exist. Whole loop driver exited.)
 ensure_questions_dirs() {
   mkdir -p "$QUESTIONS_DIR/pending" "$QUESTIONS_DIR/answered" "$QUESTIONS_DIR/resolved" "$QUESTIONS_DIR/logs"
@@ -385,24 +531,66 @@ run_one_iter() {
   ITER_HUNG=0
 
   # Re-read hang tunables from config — supports live-editing
-  # .ralph/config.json mid-loop without a restart.
+  # .${PFX}/config.json mid-loop without a restart.
   refresh_hang_tunables
 
+  # Detect a loop-level Prime iter early (needed both for the prompt addendum
+  # and for the model/endpoint override further down). Depends only on globals.
+  local prime_iter_active=0
+  if [[ -n "${PRIME_ITER_REASON:-}" && "${PRIME_ENABLED:-0}" -eq 1 ]]; then
+    prime_iter_active=1
+  fi
+
   {
-    echo "# Ralph iteration $iter_num — $(ts_human)"
+    echo "# Homer iteration $iter_num — $(ts_human)"
     echo "# Project: $PROJECT_NAME"
     echo "# Branch: $CURRENT_BRANCH"
     echo "# Iteration log dir: $iter_dir"
     echo ""
     cat "$LOOP_BODY_SRC"
+    # Loop-level Oracle Prime rescue briefing. Prepended context so the strong
+    # model knows WHY it was called and what the cheap worker kept failing at.
+    if [[ "$prime_iter_active" -eq 1 ]]; then
+      echo ""
+      echo "---"
+      echo ""
+      echo "## ⭐ ORACLE PRIME RESCUE ITERATION — read this FIRST"
+      echo ""
+      echo "You are **Oracle Prime**, a stronger model, taking over because the cheap worker"
+      echo "model has been **failing the same task iteration after iteration** without making"
+      echo "real progress (a loop-level spiral). Reason this rescue fired:"
+      echo ""
+      echo "> ${PRIME_ITER_REASON}"
+      echo ""
+      echo "Your job for THIS iteration:"
+      echo ""
+      echo "1. **Diagnose the real blocker.** Read the last 2-3 iters' \`agent.log\` in"
+      echo "   \`.${PFX}/iterations/\`, the bottom of \`.${PFX}/journal.md\`, and the bottom of"
+      echo "   \`.${PFX}/guardrails.md\`. The cheap worker's repeated approach is almost"
+      echo "   certainly wrong — do NOT just repeat it harder."
+      echo "2. **Fix the actual problem** with your stronger reasoning. Make the concrete edits,"
+      echo "   run the build/test, and get the task to genuinely PASS (tests + lint green, or"
+      echo "   the task's real acceptance criteria met)."
+      echo "3. **Record a durable lesson.** Append a short, specific lesson to the bottom of"
+      echo "   \`.${PFX}/guardrails.md\` (a fenced \`### [date] LESSON\` block) describing the"
+      echo "   correct approach, so the cheap worker doesn't re-spiral on the same thing."
+      echo "4. **Hand back.** Once the task genuinely passes, finish normally (${PFX_UC}_ITER_DONE)."
+      echo "   The loop returns control to the cheap worker for the next task. You do NOT need to"
+      echo "   solve every remaining task — just break THIS deadlock and leave a clear trail."
+      echo ""
+      echo "You have full tool access (shell, MCP, file edits). Be decisive and concrete."
+      echo ""
+      echo "---"
+      echo ""
+    fi
   } > "$prompt_file"
 
-  # Spawn the runner. Dispatch on runner.kind:
-  #   - "python":     ralph_runner.py against OpenAI-compatible endpoint (9router/AI2)
-  #   - "claude-tmux": ralph_runner_claude.sh driving Claude Code in tmux (full MCP access)
+  # Spawn the runner. Homer has a single runner: the OpenAI-compatible
+  # tool-using agent (homer_runner.py). It talks to runner.endpoint with
+  # runner.model and the key from $API_KEY_ENV_VAR over http:// or https://.
   : > "$ITER_LOG"
 
-  # Model resolution priority: --model flag (MODEL env) → runner.model → loop.default_model → cp/claude-opus-4-7.
+  # Model resolution priority: --model flag (MODEL env) → runner.model → loop.default_model.
   local model_arg="$MODEL"
   if [[ -z "$model_arg" || "$model_arg" == "auto" ]]; then
     model_arg="$(json_get "$CONFIG" runner.model)"
@@ -411,20 +599,121 @@ run_one_iter() {
     model_arg="$(json_get "$CONFIG" loop.default_model)"
   fi
   if [[ -z "$model_arg" || "$model_arg" == "null" || "$model_arg" == "auto" ]]; then
-    model_arg="cp/claude-opus-4-7"
+    warn "No model configured (runner.model / loop.default_model both empty). Iter will likely fail."
+    model_arg="gpt-4o"
   fi
 
+  # Fallback models (2026-06-02): comma-separated sibling models the runner
+  # tries when `model_arg` exhausts its 429 retry budget (its account/worker
+  # pool is DOWN, not a transient blip). Resolves runner.fallback_models →
+  # loop.fallback_models. Stored as a JSON array in config; flatten to CSV.
+  # This is what makes the loop survive a single model variant going workerless
+  # (the 2026-06-02 cp/claude-sonnet-4-6-high 'no live workers' incident) —
+  # instead of hard-failing, the runner reaches for a healthy sibling model.
+  local iter_fallback_csv=""
+  iter_fallback_csv="$(json_get_csv "$CONFIG" runner.fallback_models 2>/dev/null)"
+  [[ -z "$iter_fallback_csv" ]] && iter_fallback_csv="$(json_get_csv "$CONFIG" loop.fallback_models 2>/dev/null)"
+
+  # ---------------------------------------------------------------------- #
+  # LOOP-LEVEL ORACLE PRIME TAKEOVER
+  # When the loop detects a higher-order spiral (the SAME task failing iter
+  # after iter — see PRIME_ITER_REASON set at the consecutive-failure /
+  # same-task-hang escalation points below), it runs THIS ENTIRE ITERATION
+  # with the strong Prime model as the worker, from round 1. This is distinct
+  # from the in-iter Prime takeover (which fires on a same-tool×3 spiral
+  # WITHIN one iter). Loop-level Prime fixes the case where the cheap worker
+  # ends each iter "cleanly" but never actually makes progress on the task.
+  # The override is for ONE iter only; PRIME_ITER_REASON is cleared by the
+  # caller after the iter runs, handing control back to the cheap worker.
+  # prime_iter_active was computed at the top of run_one_iter (used for the
+  # prompt addendum). Here we apply the model/endpoint/key override.
+  local iter_endpoint="$ENDPOINT"
+  local iter_api_key="$API_KEY"
+  local iter_insecure="$RUNNER_INSECURE"
+  if [[ "$prime_iter_active" -eq 1 ]]; then
+    say "  ⭐ LOOP-LEVEL ORACLE PRIME: running iter $iter_num with Prime model '$PRIME_MODEL' (reason: $PRIME_ITER_REASON)"
+    model_arg="$PRIME_MODEL"
+    iter_endpoint="$PRIME_ENDPOINT"
+    iter_api_key="$PRIME_API_KEY"
+    iter_insecure="${PRIME_INSECURE:-0}"
+  fi
+
+
+  # Insecure-TLS decision: explicit flag OR auto for localhost https.
+  # Uses iter_insecure (Prime's value during a loop-level Prime iter).
+  local insecure_flag=()
+  if [[ "$iter_insecure" -eq 1 ]]; then
+    insecure_flag=(--insecure)
+  fi
+  # (homer_runner.py also auto-enables insecure for localhost/127.0.0.1 itself,
+  #  so http:// and self-signed-localhost https:// both Just Work.)
+
+  # MCP flag: pass the project config so the runner can spawn MCP servers and
+  # expose their tools to the model. Empty when MCP is disabled/absent → the
+  # runner gets no --mcp-config and runs with just its six built-in tools.
+  local mcp_flag=()
+  if [[ -n "$RUNNER_MCP_CONFIG" ]]; then
+    mcp_flag=(--mcp-config "$RUNNER_MCP_CONFIG")
+  fi
+
+  # Project-context flag: load this repo's rules/guides when enabled.
+  local context_flag=()
+  if [[ -n "$RUNNER_CONTEXT_CONFIG" ]]; then
+    context_flag=(--context-config "$RUNNER_CONTEXT_CONFIG")
+  fi
+
+  # Oracle Prime flags: enable mid-iteration model takeover on spiral. Only
+  # passed when oracle_prime.enabled=true. The runner stays 100% backward
+  # compatible when these are absent (no takeover, just the advisory injection).
+  # During a LOOP-LEVEL Prime iter (prime_iter_active=1) we do NOT pass the
+  # in-iter spiral flags: Prime is already the worker, so there's nothing to
+  # "take over" to — the in-iter mechanism would be a no-op / confusing.
+  local prime_flags=()
+  if [[ "${PRIME_ENABLED:-0}" -eq 1 && "$prime_iter_active" -eq 0 ]]; then
+    prime_flags=(
+      --prime-model "$PRIME_MODEL"
+      --prime-endpoint "$PRIME_ENDPOINT"
+      --prime-api-key "$PRIME_API_KEY"
+      --prime-spiral-threshold "$PRIME_THRESHOLD"
+      --prime-max-rounds "$PRIME_MAX_ROUNDS"
+    )
+    [[ "${PRIME_INSECURE:-0}" -eq 1 ]] && prime_flags+=(--prime-insecure)
+  fi
+
+  # Model-failover flag: pass the resolved fallback CSV so the runner can switch
+  # to a healthy sibling model if the primary's worker pool 429s out.
+  local fallback_flag=()
+  if [[ -n "$iter_fallback_csv" ]]; then
+    fallback_flag=(--fallback-models "$iter_fallback_csv")
+  fi
+
+  # ── UNIFIED RUNNER DISPATCH ──────────────────────────────────────────────
+  # openai|python  → the self-contained OpenAI-compatible tool-using agent
+  #                  (<pfx>_runner.py) with Homer's full flag set (insecure /
+  #                  MCP / project-context / Oracle-Prime / fallback-models).
+  #                  This drives local models, hosted models, AND Claude exposed
+  #                  via an OpenAI-compatible bridge URL — the "3 endpoints" path.
+  # claude-tmux    → drives Claude Code interactively in tmux (Mac/Anthropic).
+  # openhands-conversation → drives the user's per-user OpenHands conversation.
+  # default        → unknown kind ⇒ fall back to the openai/python agent.
   local agent_pid
   case "$RUNNER_KIND" in
-    python)
-      RALPH_API_KEY="$API_KEY" \
+    openai|python)
+      env "${PFX_UC}_API_KEY=$iter_api_key" \
         python3 "$RUNNER_PY" \
           --prompt-file "$prompt_file" \
           --workspace "$PROJECT_ROOT" \
-          --endpoint "$ENDPOINT" \
+          --endpoint "$iter_endpoint" \
           --model "$model_arg" \
+          --api-key "$iter_api_key" \
           --max-rounds "$RUNNER_MAX_ROUNDS" \
           --max-tokens "$RUNNER_MAX_TOKENS" \
+          --temperature "$RUNNER_TEMPERATURE" \
+          ${insecure_flag[@]+"${insecure_flag[@]}"} \
+          ${mcp_flag[@]+"${mcp_flag[@]}"} \
+          ${context_flag[@]+"${context_flag[@]}"} \
+          ${prime_flags[@]+"${prime_flags[@]}"} \
+          ${fallback_flag[@]+"${fallback_flag[@]}"} \
           --verbose \
           > "$ITER_LOG" 2>&1 &
       agent_pid=$!
@@ -432,14 +721,11 @@ run_one_iter() {
     claude-tmux)
       # Claude runner ignores --model (uses Claude Max sub directly via the CLI default).
       [[ -x "$RUNNER_CLAUDE" ]] || { warn "claude-tmux runner missing/non-exec: $RUNNER_CLAUDE"; ITER_HUNG=1; return; }
-      chrome_flag=()
-      [[ "$CLAUDE_USE_CHROME" -eq 1 ]] && chrome_flag=(--chrome)
-      # Smart-extension (2026-05-22): the runner's own total-timeout must be
-      # >= the outer max budget (HANG_MAX_TOTAL_SEC) + a small buffer so the
-      # outer watchdog (which can extend on proof of productivity) always
-      # fires before the runner's hard backstop. If config explicitly sets
-      # runner.claude_total_timeout_sec > HANG_MAX_TOTAL_SEC, respect that.
-      local effective_runner_total="$CLAUDE_TOTAL_TIMEOUT"
+      local chrome_flag=()
+      [[ "${CLAUDE_USE_CHROME:-1}" -eq 1 ]] && chrome_flag=(--chrome)
+      # Smart-extension: the runner's own total-timeout must outlast the outer
+      # (extendable) watchdog ceiling so the outer watchdog always fires first.
+      local effective_runner_total="${CLAUDE_TOTAL_TIMEOUT:-1800}"
       local outer_max_plus_buffer=$((HANG_MAX_TOTAL_SEC + 120))
       if (( effective_runner_total < outer_max_plus_buffer )); then
         effective_runner_total="$outer_max_plus_buffer"
@@ -447,25 +733,17 @@ run_one_iter() {
       "$RUNNER_CLAUDE" \
         --prompt-file "$prompt_file" \
         --workspace "$PROJECT_ROOT" \
-        --idle-timeout-sec "$CLAUDE_IDLE_TIMEOUT" \
+        --idle-timeout-sec "${CLAUDE_IDLE_TIMEOUT:-300}" \
         --total-timeout-sec "$effective_runner_total" \
-        --pane-size "$CLAUDE_PANE_SIZE" \
+        --pane-size "${CLAUDE_PANE_SIZE:-220x60}" \
         "${chrome_flag[@]}" \
         --verbose \
         > "$ITER_LOG" 2>&1 &
       agent_pid=$!
       ;;
     openhands-conversation)
-      # OpenHands-conversation runner: drives the iter through the user's
-      # per-user OpenHands conversation over curl + jq. No claude binary, no
-      # tmux, no Anthropic credentials (the runner authenticates with the
-      # JWT named by runner.openhands.jwt_env). Same prompt-file/marker/exit
-      # contract as the other runners, so the watchdog below is unchanged.
       [[ -x "$RUNNER_OH" ]] || { warn "openhands-conversation runner missing/non-exec: $RUNNER_OH"; ITER_HUNG=1; return; }
-      # Same smart-extension rule as claude-tmux: the runner's hard backstop
-      # must outlast the outer (extendable) watchdog ceiling so the outer
-      # watchdog always fires first on proof-of-productivity extensions.
-      local oh_effective_total="$OH_TOTAL_TIMEOUT"
+      local oh_effective_total="${OH_TOTAL_TIMEOUT:-1800}"
       local oh_outer_max_plus_buffer=$((HANG_MAX_TOTAL_SEC + 120))
       if (( oh_effective_total < oh_outer_max_plus_buffer )); then
         oh_effective_total="$oh_outer_max_plus_buffer"
@@ -473,22 +751,29 @@ run_one_iter() {
       "$RUNNER_OH" \
         --prompt-file "$prompt_file" \
         --workspace "$PROJECT_ROOT" \
-        --idle-timeout-sec "$OH_IDLE_TIMEOUT" \
+        --idle-timeout-sec "${OH_IDLE_TIMEOUT:-300}" \
         --total-timeout-sec "$oh_effective_total" \
         --verbose \
         > "$ITER_LOG" 2>&1 &
       agent_pid=$!
       ;;
     *)
-      warn "unknown runner.kind '$RUNNER_KIND' — defaulting to python"
-      RALPH_API_KEY="$API_KEY" \
+      warn "unknown runner.kind '$RUNNER_KIND' — defaulting to the openai/python agent"
+      env "${PFX_UC}_API_KEY=$iter_api_key" \
         python3 "$RUNNER_PY" \
           --prompt-file "$prompt_file" \
           --workspace "$PROJECT_ROOT" \
-          --endpoint "$ENDPOINT" \
+          --endpoint "$iter_endpoint" \
           --model "$model_arg" \
+          --api-key "$iter_api_key" \
           --max-rounds "$RUNNER_MAX_ROUNDS" \
           --max-tokens "$RUNNER_MAX_TOKENS" \
+          --temperature "$RUNNER_TEMPERATURE" \
+          ${insecure_flag[@]+"${insecure_flag[@]}"} \
+          ${mcp_flag[@]+"${mcp_flag[@]}"} \
+          ${context_flag[@]+"${context_flag[@]}"} \
+          ${prime_flags[@]+"${prime_flags[@]}"} \
+          ${fallback_flag[@]+"${fallback_flag[@]}"} \
           --verbose \
           > "$ITER_LOG" 2>&1 &
       agent_pid=$!
@@ -612,10 +897,13 @@ run_one_iter() {
 
   # Determine marker. Priority:
   #   1. Explicit marker in log.
-  #   2. If hung: synthesize a question file and return RALPH_QUESTION.
+  #   2. If hung: synthesize a question file and return ${PFX_UC}_QUESTION.
   #   3. UNKNOWN otherwise.
   local marker
-  marker="$(grep -oE 'RALPH_(ITER_OK|ITER_FAIL|ALL_DONE|WRONG_BRANCH|BLOCKED|QUESTION)' "$ITER_LOG" | tail -1 || true)"
+  marker="$(grep -oE '(RALPH|HOMER)_(ITER_OK|ITER_FAIL|ALL_DONE|WRONG_BRANCH|BLOCKED|QUESTION)' "$ITER_LOG" | tail -1 || true)"
+  # Normalize whatever prefix the agent printed to THIS install's prefix so
+  # every downstream comparison can stay literal ${PFX_UC}_...
+  [[ -n "$marker" ]] && marker="${PFX_UC}_${marker#*_}"
 
   if [[ -z "$marker" && "$ITER_HUNG" -eq 1 ]]; then
     # Synthesize a question file so the oracle can handle it.
@@ -638,7 +926,7 @@ run_one_iter() {
       local prev_marker_file="$prev_dir/exit_marker.txt"
       [[ -f "$prev_marker_file" ]] || continue
       prev_marker="$(cat "$prev_marker_file" 2>/dev/null || true)"
-      [[ "$prev_marker" != "RALPH_QUESTION" ]] && continue
+      [[ "$prev_marker" != "${PFX_UC}_QUESTION" ]] && continue
       # Find the question file synthesized by that iter and check its task line.
       local prev_q
       prev_q="$(ls "$QUESTIONS_DIR/pending/Q-"*"iter${i}-hung.md" "$QUESTIONS_DIR/answered/Q-"*"iter${i}-hung.md" 2>/dev/null | head -1)"
@@ -672,7 +960,7 @@ run_one_iter() {
         fi
         hang_headline="Iteration $iter_num was KILLED at ${current_total_limit}s (hard cap; soft ceiling was HANG_TIMEOUT_SEC=$HANG_TIMEOUT_SEC).${ext_note} Final log size was $last_size bytes; check it before assuming the agent was stuck."
         hang_diagnosis="This is NOT a classic 'agent stuck waiting' hang. The most common causes are: (a) the task involves a long-running operation that simply doesn't fit in $current_total_limit seconds even after extensions (large SCP / SSH file transfer over slow link, big Docker image build, long test suite, multi-GB tar/extract); (b) the agent took a wrong-but-busy path (e.g. retrying a failing command in a loop) — check agent.log tail to distinguish. Restarting the same task without changing strategy will almost certainly fail the same way."
-        hang_options="1. **CHUNK the task** — split the tracker line into N sub-steps (e.g. STEP A / STEP B / STEP C) so each iter does ONE step within budget. This is the right answer when the work itself is too big for one iter (long SCP, big build, etc.). Edit tracker.md to insert the sub-tasks before the existing line, then resume — the next iter picks up STEP A.\n2. **INCREASE the budget** — temporarily raise \`loop.hang_timeout_seconds\` AND \`runner.claude_total_timeout_sec\` in \`.ralph/config.json\` for the next few iters (e.g. 3600 instead of 1800). Use this when the work genuinely needs to be atomic (a database migration that must not be interrupted).\n3. **CHECK FOR PARTIAL PROGRESS** — the agent may have actually completed the meaningful work but ran out of time before writing the marker. Inspect: did the SCP / build / migration complete on the remote side? If yes, you can manually check the tracker box and skip ahead.\n4. **GUARDRAIL the strategy** — if the agent kept retrying a failing operation (e.g. SCP failing then re-running), append a guardrail lesson about what to do differently."
+        hang_options="1. **CHUNK the task** — split the tracker line into N sub-steps (e.g. STEP A / STEP B / STEP C) so each iter does ONE step within budget. This is the right answer when the work itself is too big for one iter (long SCP, big build, etc.). Edit tracker.md to insert the sub-tasks before the existing line, then resume — the next iter picks up STEP A.\n2. **INCREASE the budget** — temporarily raise \`loop.hang_timeout_seconds\` AND \`runner.claude_total_timeout_sec\` in \`.${PFX}/config.json\` for the next few iters (e.g. 3600 instead of 1800). Use this when the work genuinely needs to be atomic (a database migration that must not be interrupted).\n3. **CHECK FOR PARTIAL PROGRESS** — the agent may have actually completed the meaningful work but ran out of time before writing the marker. Inspect: did the SCP / build / migration complete on the remote side? If yes, you can manually check the tracker box and skip ahead.\n4. **GUARDRAIL the strategy** — if the agent kept retrying a failing operation (e.g. SCP failing then re-running), append a guardrail lesson about what to do differently."
         hang_default="Option 1 (chunk) — almost always the right call for a total-timeout. Restarting the same atomic step is the wrong move; the oracle's job is to recognise the work is too big and split it."
         ;;
       interactive_prompt)
@@ -736,10 +1024,10 @@ $hang_default
 EOF
     say "Hang detected ($hang_reason); synthesized question file: $q_file"
     [[ "$repeat_count" -ge 2 ]] && warn "  REPEAT-PATTERN: this task has hung $((repeat_count + 1)) times in a row — oracle should chunk, not retry."
-    marker="RALPH_QUESTION"
+    marker="${PFX_UC}_QUESTION"
   fi
 
-  [[ -z "$marker" ]] && marker="RALPH_UNKNOWN"
+  [[ -z "$marker" ]] && marker="${PFX_UC}_UNKNOWN"
   echo "$marker" > "$iter_dir/exit_marker.txt"
   ITER_MARKER="$marker"
 }
@@ -766,10 +1054,24 @@ same_task_hang_count=0
 SAME_TASK_HANG_LIMIT="$(json_get "$CONFIG" loop.same_task_hang_limit 2>/dev/null)"
 [[ "$SAME_TASK_HANG_LIMIT" =~ ^[0-9]+$ ]] || SAME_TASK_HANG_LIMIT=2
 
+# --- Loop-level Oracle Prime rescue state (2026-06-02) ---
+# PRIME_ITER_REASON: when non-empty, the NEXT iter runs with the Prime model as
+#   the worker (see run_one_iter). Cleared after that iter completes.
+# prime_rescue_attempted_for: the task text Prime was last dispatched to rescue,
+#   so we try Prime at most ONCE per stuck task (no Prime-on-Prime spiral). If
+#   Prime also fails the same task, we fall through to the normal auto-skip.
+# LOOP_PRIME_FAIL_LIMIT: how many same-task hangs/failures before Prime is
+#   dispatched. Default = SAME_TASK_HANG_LIMIT (try Prime right before we'd
+#   otherwise auto-skip), configurable via oracle_prime.loop_fail_limit.
+PRIME_ITER_REASON=""
+prime_rescue_attempted_for=""
+LOOP_PRIME_FAIL_LIMIT="$(json_get "$CONFIG" oracle_prime.loop_fail_limit 2>/dev/null)"
+[[ "$LOOP_PRIME_FAIL_LIMIT" =~ ^[0-9]+$ ]] || LOOP_PRIME_FAIL_LIMIT="$SAME_TASK_HANG_LIMIT"
+
 # Resume iter numbering across restarts.
 # If we're resuming a previously-crashed loop, pick up where it left off so we don't
 # clobber the iter-NNN/ audit trail of completed work. The watchdog (Patch 5) hits
-# this code path automatically; manual restarts via ralph_run.sh too.
+# this code path automatically; manual restarts via ${PFX}_run.sh too.
 #
 # Source of truth: max(state.json.current_iter, highest iter-NNN dir on disk).
 # Both are checked because state.json could be ahead if a crash truncated logs,
@@ -804,8 +1106,8 @@ say "Background loop started (pid $$)"
 
 # DRIVER CRASH GUARD
 # ------------------
-# History (2026-05-21): both genesisind and OpenHandApp Ralph loops crashed when
-# `_loop_inner.sh` tried to write a hang-question into `.ralph/questions/pending/`
+# History (2026-05-21): both genesisind and OpenHandApp Homer loops crashed when
+# `_loop_inner.sh` tried to write a hang-question into `.${PFX}/questions/pending/`
 # but the directory had been deleted (likely by git pull --rebase during auto-git-sync,
 # since git doesn't track empty dirs). The heredoc write failed with "No such file or
 # directory" and downstream logic (ls of the missing dir, oracle call with no input)
@@ -822,7 +1124,7 @@ say "Background loop started (pid $$)"
 #
 # Result: the driver itself can only die from SIGKILL, OOM, or kernel-level events.
 # No bash error inside iter handling can kill it again. For SIGKILL-class deaths
-# the ralph-watchdog launchd job (~/Library/LaunchAgents/com.bigsms.ralph-watchdog.plist)
+# the homer-watchdog launchd job (~/Library/LaunchAgents/com.bigsms.${PFX}-watchdog.plist)
 # detects the dead PID and revives the loop within 60s.
 
 trap 'on_driver_signal SIGINT' INT
@@ -835,9 +1137,9 @@ on_driver_signal() {
   exit 0
 }
 on_driver_exit() {
-  # Always release the project-scoped lock so the next ralph_run.sh (or the
+  # Always release the project-scoped lock so the next ${PFX}_run.sh (or the
   # watchdog) can re-acquire without warning. This runs even on bash errors.
-  rm -f ".ralph/loop.lock" 2>/dev/null || true
+  rm -f ".${PFX}/loop.lock" 2>/dev/null || true
 }
 
 while (( iter < MAX_ITER )); do
@@ -850,7 +1152,7 @@ while (( iter < MAX_ITER )); do
     break
   fi
 
-  # Refresh config-driven tunables so live edits to .ralph/config.json
+  # Refresh config-driven tunables so live edits to .${PFX}/config.json
   # (including network knobs) take effect at the top of every iter.
   refresh_hang_tunables
 
@@ -869,7 +1171,6 @@ while (( iter < MAX_ITER )); do
   read -r unchecked checked <<<"$(count_tasks "$TRACKER")"
   if (( unchecked == 0 )); then
     say "All tracker tasks complete ($checked done). Exiting."
-    ralph_notify ralph_completed "all $checked tasks complete" 2>/dev/null || true
     json_set "$STATE" "status" "completed"
     json_set "$STATE" "completed_tasks" "$checked"
     break
@@ -884,42 +1185,41 @@ while (( iter < MAX_ITER )); do
   # continue rather than letting the bash error kill the driver.
   ITER_MARKER=""
   if ! run_one_iter "$iter"; then
-    warn "  ⚠ run_one_iter returned non-zero for iter $iter — treating as RALPH_UNKNOWN, continuing."
-    ITER_MARKER="${ITER_MARKER:-RALPH_UNKNOWN}"
+    warn "  ⚠ run_one_iter returned non-zero for iter $iter — treating as ${PFX_UC}_UNKNOWN, continuing."
+    ITER_MARKER="${ITER_MARKER:-${PFX_UC}_UNKNOWN}"
   fi
   # Force a marker if run_one_iter completed but left ITER_MARKER unset.
-  : "${ITER_MARKER:=RALPH_UNKNOWN}"
+  : "${ITER_MARKER:=${PFX_UC}_UNKNOWN}"
   json_set "$STATE" "total_iters_run" "$iter" 2>/dev/null || true
 
   # POST-ITER NETWORK CHECK — if the iter exited unrecognized AND its log
   # has API-error fingerprints, the agent died because of a mid-iter network
-  # drop. Reclassify as RALPH_API_OFFLINE so we don't count it as a failure.
-  if [[ "$ITER_MARKER" == "RALPH_UNKNOWN" ]] && _iter_log_indicates_api_offline "$ITER_LOG"; then
-    warn "  ⚠ iter $iter exit log shows API-error pattern — reclassifying RALPH_UNKNOWN → RALPH_API_OFFLINE."
-    ITER_MARKER="RALPH_API_OFFLINE"
+  # drop. Reclassify as ${PFX_UC}_API_OFFLINE so we don't count it as a failure.
+  if [[ "$ITER_MARKER" == "${PFX_UC}_UNKNOWN" ]] && _iter_log_indicates_api_offline "$ITER_LOG"; then
+    warn "  ⚠ iter $iter exit log shows API-error pattern — reclassifying ${PFX_UC}_UNKNOWN → ${PFX_UC}_API_OFFLINE."
+    ITER_MARKER="${PFX_UC}_API_OFFLINE"
     echo "$ITER_MARKER" > "$LOG_DIR/iter-$(printf '%03d' "$iter")/exit_marker.txt"
   fi
 
   # POST-ITER QUOTA CHECK (2026-05-25) — Claude Max session-limit detection.
   # Iters that hit the user's Claude Max subscription quota window manifest
   # as idle_stall (pane goes unchanged because Claude can't reason) or as
-  # RALPH_QUESTION (the hang-detector synthesized a question file from the
+  # ${PFX_UC}_QUESTION (the hang-detector synthesized a question file from the
   # idle stall). Both are wrong classifications — the work didn't fail, it's
   # just waiting for the quota window to reset. We reclassify to
-  # RALPH_API_OFFLINE so it doesn't count against consecutive_failures, and
+  # ${PFX_UC}_API_OFFLINE so it doesn't count against consecutive_failures, and
   # also dismiss any auto-synthesized question file the hang-detector wrote
   # so the oracle isn't asked to answer a non-question.
   #
   # Bumps state.json.quota_blocks_observed so the progress report can
   # surface "loop hit quota N times this run". See
-  # ~/.cursor/skills/ralph/docs/RALPH_QUOTA_AWARE_WATCHDOG.md for design.
-  if [[ "$ITER_MARKER" != "RALPH_ITER_OK" \
-        && "$ITER_MARKER" != "RALPH_ALL_DONE" \
-        && "$ITER_MARKER" != "RALPH_API_OFFLINE" ]] \
+  # ~/.cursor/skills/${PFX}/docs/${PFX_UC}_QUOTA_AWARE_WATCHDOG.md for design.
+  if [[ "$ITER_MARKER" != "${PFX_UC}_ITER_OK" \
+        && "$ITER_MARKER" != "${PFX_UC}_ALL_DONE" \
+        && "$ITER_MARKER" != "${PFX_UC}_API_OFFLINE" ]] \
      && _iter_log_indicates_quota_blocked "$ITER_LOG"; then
     quota_hint="$(_iter_log_quota_reset_hint "$ITER_LOG")"
-    warn "  ⚠ iter $iter exit log shows Claude-Max session-limit pattern — reclassifying $ITER_MARKER → RALPH_API_OFFLINE."
-    ralph_notify ralph_waiting "iter $iter hit quota/rate-limit — sleeping, will auto-resume when available" 2>/dev/null || true
+    warn "  ⚠ iter $iter exit log shows Claude-Max session-limit pattern — reclassifying $ITER_MARKER → ${PFX_UC}_API_OFFLINE."
     [[ -n "$quota_hint" ]] && warn "     Quota hint: resets $quota_hint"
 
     # ----- Forensic logging (2026-05-25) -----
@@ -929,7 +1229,7 @@ while (( iter < MAX_ITER )); do
     # verbatim TUI string, B = HTTP-code + error-envelope combo) and
     # (b) the actual matching lines from agent.log's tail. If a false
     # positive is confirmed, add the offending case to
-    # ~/.cursor/skills/ralph/tests/quota_regex_test.sh and tighten the
+    # ~/.cursor/skills/homer/tests/quota_regex_test.sh and tighten the
     # regex until the test passes.
     iter_dir="$LOG_DIR/iter-$(printf '%03d' "$iter")"
     mkdir -p "$iter_dir"
@@ -963,12 +1263,12 @@ while (( iter < MAX_ITER )); do
       echo "----- END TAIL -----"
       echo ""
       echo "## If this was a FALSE POSITIVE:"
-      echo "# 1. Add a regression test case to ~/.cursor/skills/ralph/tests/quota_regex_test.sh"
+      echo "# 1. Add a regression test case to ~/.cursor/skills/homer/tests/quota_regex_test.sh"
       echo "#    using the tail above (or a minimal repro of it) with expected=PASS."
-      echo "# 2. Re-run: bash ~/.cursor/skills/ralph/tests/quota_regex_test.sh"
+      echo "# 2. Re-run: bash ~/.cursor/skills/homer/tests/quota_regex_test.sh"
       echo "# 3. Tighten the regex in _iter_log_indicates_quota_blocked() until the new"
       echo "#    test passes AND all existing tests still pass."
-      echo "# 4. Redeploy to Mac + WSL (the patch script in ~/.cursor/skills/ralph/docs/ shows how)."
+      echo "# 4. Redeploy to Mac + WSL (the patch script in ~/.cursor/skills/${PFX}/docs/ shows how)."
     } > "$forensic_file" 2>/dev/null || warn "    (forensic dump failed to write to $forensic_file)"
     say "    Forensic dump: $forensic_file"
 
@@ -986,7 +1286,7 @@ This question file was synthesized by the hang-detector because the iter's
 pane went unchanged for HANG_STALL_SEC. Post-iter scanning detected the
 quota-block fingerprint in agent.log (\`hit your session limit\` /
 \`/usage-credits to finish\`), so the iter has been reclassified as
-RALPH_API_OFFLINE and the loop will sleep \`loop.network.retry_interval_sec\`
+${PFX_UC}_API_OFFLINE and the loop will sleep \`loop.network.retry_interval_sec\`
 seconds before retrying. No oracle action is needed.
 
 Quota hint parsed from log: ${quota_hint:-(no reset time in log)}
@@ -994,7 +1294,7 @@ EOF
       say "    Moved synthesized question $(basename "$synth_q") → answered/ (quota-resolved, no oracle action needed)."
     fi
 
-    ITER_MARKER="RALPH_API_OFFLINE"
+    ITER_MARKER="${PFX_UC}_API_OFFLINE"
     echo "$ITER_MARKER" > "$iter_dir/exit_marker.txt"
 
     # Bump the quota counter for the progress report.
@@ -1007,7 +1307,7 @@ EOF
     # Force a NET_RETRY_INTERVAL_SEC sleep BEFORE we let the iter counter
     # roll back. Otherwise we'd just spawn another Claude session
     # immediately and hit the same quota window. The standard
-    # RALPH_API_OFFLINE path below also calls _wait_for_api on the next
+    # ${PFX_UC}_API_OFFLINE path below also calls _wait_for_api on the next
     # iter top, but _api_reachable returns true (network is up — quota is
     # an application-layer issue), so we'd skip that probe. This forced
     # sleep gives the quota window time to advance.
@@ -1029,8 +1329,21 @@ EOF
   # "stuck on the same task across iters" (added 2026-05-26).
   current_first_unchecked="$(grep -nE '^\s*-\s*\[\s*\]' "$TRACKER" 2>/dev/null | head -1 | sed 's/^[0-9]*://' || true)"
 
+  # Loop-level Prime is a ONE-ITER override. Whatever just ran (Prime rescue or
+  # normal worker), clear PRIME_ITER_REASON now so the NEXT iter defaults back
+  # to the cheap worker. The Prime-gate below re-sets it only if the same task
+  # is still stuck AND Prime hasn't already had its single shot at it.
+  # We remember if THIS iter was a Prime rescue so the outcome handlers can log it.
+  if [[ -n "${PRIME_ITER_REASON:-}" ]]; then
+    LAST_ITER_WAS_PRIME=1
+    say "  ⭐ Prime rescue iter $iter complete — control returns to the cheap worker next iter."
+  else
+    LAST_ITER_WAS_PRIME=0
+  fi
+  PRIME_ITER_REASON=""
+
   case "$ITER_MARKER" in
-    RALPH_ITER_OK)
+    ${PFX_UC}_ITER_OK)
       consecutive_failures=0
       json_set "$STATE" "consecutive_failures" "0"
       same_task_hang_count=0
@@ -1041,10 +1354,10 @@ EOF
       # ----- Safety-net auto-commit (2026-05-25) -----
       # The prompt tells the agent "One commit per iter" but agents sometimes
       # forget (especially after big multi-file edits). If the working tree is
-      # dirty after a successful iter, sweep it up under a clear "ralph(auto)"
+      # dirty after a successful iter, sweep it up under a clear "homer(auto)"
       # commit message so nothing accumulates uncommitted. User explicitly
       # asked for this — they handle pushes manually but want every iter's
-      # work safely committed to the ralph branch.
+      # work safely committed to the homer branch.
       if [[ -n "$(git status --porcelain 2>/dev/null)" ]]; then
         warn "  ⚠ iter $iter ended with uncommitted changes — auto-sweeping"
         # Identify the just-completed task line for a meaningful message.
@@ -1060,21 +1373,21 @@ EOF
         _ac_task=""
         _ac_msg=""
         _ac_task="$(grep -m 1 -E '^\s*-\s*\[x\]' "$TRACKER" 2>/dev/null | head -1 | sed 's/^[[:space:]]*-[[:space:]]*\[x\][[:space:]]*//' | head -c 80 || echo "")"
-        _ac_msg="ralph(auto-iter-$(printf '%03d' "${iter:-0}")): sweep uncommitted changes"
+        _ac_msg="${PFX}(auto-iter-$(printf '%03d' "${iter:-0}")): sweep uncommitted changes"
         if [[ -n "${_ac_task:-}" ]]; then
           _ac_msg="${_ac_msg} — ${_ac_task}"
         fi
         # Use `|| true` everywhere so a single git error doesn't kill the
         # driver under pipefail.
         git add -A 2>&1 | head -3 || true
-        if git -c user.email=ralph@local -c user.name=ralph commit -q -m "${_ac_msg}" 2>&1 | head -3; then
+        if git -c user.email=${PFX}@local -c user.name=${PFX} commit -q -m "${_ac_msg}" 2>&1 | head -3; then
           say "    auto-committed: ${_ac_msg}"
         else
           warn "    auto-commit FAILED — manual inspection needed for iter ${iter:-?}"
         fi
       fi
       ;;
-    RALPH_API_OFFLINE)
+    ${PFX_UC}_API_OFFLINE)
       # Iter died because the network dropped mid-run. NOT the agent's fault.
       # Do NOT bump consecutive_failures. Do NOT count this iter against
       # MAX_ITER either — roll back the counter so the next loop pass tries
@@ -1085,18 +1398,41 @@ EOF
       # Top of the next loop iteration will call _wait_for_api before spawning
       # the next agent, so we don't burn cycles here.
       ;;
-    RALPH_ITER_FAIL)
+    ${PFX_UC}_ITER_FAIL)
       consecutive_failures=$((consecutive_failures + 1))
       json_set "$STATE" "consecutive_failures" "$consecutive_failures"
       warn "  ✗ iter $iter FAILED ($consecutive_failures / $MAX_CONSECUTIVE_FAILURES)"
+
+      # ---- LOOP-LEVEL ORACLE PRIME GATE on repeated FAILURES (2026-06-02) ----
+      # Mirror of the same-task-HANG Prime gate, but for the FAIL path: the
+      # cheap worker ran to completion but failed (tests/lint red) on the same
+      # task repeatedly. At LOOP_PRIME_FAIL_LIMIT consecutive fails on the SAME
+      # first-unchecked task, dispatch ONE Prime rescue iter before falling
+      # through to the oracle-advisory escalation. Tried once per stuck task.
+      if [[ "${PRIME_ENABLED:-0}" -eq 1 \
+            && -n "$current_first_unchecked" \
+            && "$current_first_unchecked" != "$prime_rescue_attempted_for" \
+            && $consecutive_failures -ge $LOOP_PRIME_FAIL_LIMIT ]]; then
+        say "  ⭐ LOOP-LEVEL PRIME RESCUE: cheap worker FAILED this task ${consecutive_failures}× — dispatching Prime to fix it."
+        say "     Task: $current_first_unchecked"
+        prime_rescue_attempted_for="$current_first_unchecked"
+        PRIME_ITER_REASON="The cheap worker model FAILED this task (tests/lint red, or acceptance criteria unmet) ${consecutive_failures} iterations in a row: \"$(printf '%s' "$current_first_unchecked" | head -c 200)\". Diagnose the true blocker and fix it so the task genuinely passes."
+        # Don't reset consecutive_failures fully — but give Prime room: drop it
+        # below the escalation threshold so the next (Prime) iter isn't itself
+        # treated as the 3rd-fail oracle trigger.
+        consecutive_failures=0
+        json_set "$STATE" "consecutive_failures" "0"
+        iter=$((iter - 1))
+        continue
+      fi
+
       # Autonomous-mode escalation: at 3 fails on the same task, ESCALATE to the oracle
       # by synthesizing a question. The oracle can then decide to skip the task, redesign,
       # or genuinely halt. This prevents thrashing on a single broken task overnight.
       if (( consecutive_failures == 3 )); then
         say "  ! 3 consecutive failures — synthesizing question for the oracle (auto-escalation)"
-        ralph_notify ralph_halted "iter $iter: 3 consecutive failures — escalating to oracle" 2>/dev/null || true
         ensure_questions_dirs
-        synth_q_file=".ralph/questions/pending/Q-$(date -u +%Y%m%dT%H%M%SZ)-iter${iter}-stuck.md"
+        synth_q_file=".${PFX}/questions/pending/Q-$(date -u +%Y%m%dT%H%M%SZ)-iter${iter}-stuck.md"
         first_unchecked="$(grep -nE '^\s*-\s*\[\s*\]' "$TRACKER" | head -1 | sed 's/^[0-9]*://' || true)"
         mkdir -p "$(dirname "$synth_q_file")"
         cat > "$synth_q_file" <<EOF
@@ -1115,9 +1451,9 @@ alone. The recent guardrails lessons and journal entries show what was tried.
 
 ## Context
 
-- Latest iter logs are in \`.ralph/iterations/iter-$(printf '%03d' $iter)/agent.log\`
-- Most recent guardrail lessons are at the bottom of \`.ralph/guardrails.md\`
-- Most recent journal entries are at the bottom of \`.ralph/journal.md\`
+- Latest iter logs are in \`.${PFX}/iterations/iter-$(printf '%03d' $iter)/agent.log\`
+- Most recent guardrail lessons are at the bottom of \`.${PFX}/guardrails.md\`
+- Most recent journal entries are at the bottom of \`.${PFX}/journal.md\`
 
 ## Options I considered
 
@@ -1134,7 +1470,7 @@ too broad for one iter — splitting almost always unblocks. Halt only if the ta
 is genuinely architectural and no PRD guidance applies.
 EOF
         say "    auto-question written: $synth_q_file. Invoking oracle..."
-        if bash "$SCRIPT_DIR/ralph_answer_question.sh" --project-root "$PROJECT_ROOT" >> "$LOG_DIR/runner.log" 2>&1; then
+        if bash "$SCRIPT_DIR/${PFX}_answer_question.sh" --project-root "$PROJECT_ROOT" >> "$LOG_DIR/runner.log" 2>&1; then
           say "    oracle answered the stuck-task question. Immediately retrying (no wasted iter)."
           consecutive_failures=0
           json_set "$STATE" "consecutive_failures" "0"
@@ -1142,8 +1478,7 @@ EOF
           [[ -z "$qcount" || "$qcount" == "null" ]] && qcount=0
           qcount=$((qcount + 1))
           json_set "$STATE" "questions_raised" "$qcount"
-      ralph_notify ralph_question "iter $iter raised a question" 2>/dev/null || true
-          # Same optimization as RALPH_QUESTION: retry immediately.
+          # Same optimization as ${PFX_UC}_QUESTION: retry immediately.
           iter=$((iter - 1))
           continue
         else
@@ -1152,10 +1487,12 @@ EOF
       elif (( consecutive_failures >= MAX_CONSECUTIVE_FAILURES )); then
         warn "Max consecutive failures even after oracle escalation. Pausing."
         json_set "$STATE" "status" "paused_max_failures"
+      push_notify ralph_halted "iter $iter: consecutive failures hit the cap — loop paused" 2>/dev/null || true
         break
       fi
       ;;
-    RALPH_QUESTION)
+    ${PFX_UC}_QUESTION)
+      push_notify ralph_question "iter $iter raised a question (needs a human or oracle)" 2>/dev/null || true
       # Increment questions counter, run the oracle, then continue the loop.
       qcount="$(json_get "$STATE" questions_raised)"
       [[ -z "$qcount" || "$qcount" == "null" ]] && qcount=0
@@ -1168,9 +1505,9 @@ EOF
       # oracle. The oracle has no useful answer when a human action is
       # required — looping just burns iters until the human shows up.
       # Defensive: dir might be missing if it was deleted between iters by a git
-      # pull that overwrote .ralph/. ensure_questions_dirs is idempotent and safe.
+      # pull that overwrote .${PFX}/. ensure_questions_dirs is idempotent and safe.
       ensure_questions_dirs
-      newest_pending_q="$(ls -1t .ralph/questions/pending/Q-*.md 2>/dev/null | head -1 || true)"
+      newest_pending_q="$(ls -1t .${PFX}/questions/pending/Q-*.md 2>/dev/null | head -1 || true)"
 
       # Meta-fence override detector (added 2026-05-26 — see loop_body.md §13).
       # If a question is severity:blocking AND has subtype:scope_fence_override_requested,
@@ -1190,7 +1527,7 @@ EOF
          && grep -qE '^severity:[[:space:]]*user[_-]blocking' "$newest_pending_q"; then
         warn "  ⏸ iter $iter raised a USER-BLOCKING question. Halting loop."
         warn "     Question: $newest_pending_q"
-        warn "     Resolve the blocker, then restart with: bash ~/.cursor/skills/ralph/scripts/ralph_run.sh --unlimited"
+        warn "     Resolve the blocker, then restart with: bash ~/.cursor/skills/${PFX}/scripts/${PFX}_run.sh --unlimited"
         json_set "$STATE" "status" "awaiting_human"
         json_set "$STATE" "blocked_on_question" "\"$newest_pending_q\""
         break
@@ -1213,12 +1550,62 @@ EOF
       fi
       prev_first_unchecked="$current_first_unchecked"
 
-      if (( same_task_hang_count >= SAME_TASK_HANG_LIMIT )); then
+      # ---- LOOP-LEVEL ORACLE PRIME GATE (2026-06-02) ----
+      # Before we give up and auto-skip, give the strong Prime model ONE shot at
+      # this task. The cheap worker has now hung on the SAME task
+      # LOOP_PRIME_FAIL_LIMIT times — a higher-order spiral the in-iter Prime
+      # (same-tool×3 within one iter) never catches, because each iter ends
+      # "cleanly" yet makes no progress. We dispatch a single Prime rescue iter
+      # (Prime as the worker, from round 1) and only fall through to auto-skip
+      # if Prime ALSO fails the same task. Tried at most once per stuck task.
+      if [[ "${PRIME_ENABLED:-0}" -eq 1 \
+            && -n "$current_first_unchecked" \
+            && "$current_first_unchecked" != "$prime_rescue_attempted_for" \
+            && $same_task_hang_count -ge $LOOP_PRIME_FAIL_LIMIT ]]; then
+        say "  ⭐ LOOP-LEVEL PRIME RESCUE: cheap worker hung on this task ${same_task_hang_count}× — dispatching Prime to fix it."
+        say "     Task: $current_first_unchecked"
+        prime_rescue_attempted_for="$current_first_unchecked"
+        PRIME_ITER_REASON="The cheap worker model hung/failed on this task ${same_task_hang_count} iterations in a row without making real progress: \"$(printf '%s' "$current_first_unchecked" | head -c 200)\". Diagnose the true blocker (the worker's repeated approach is wrong) and fix it."
+        # Reset the hang counter so the Prime iter gets a clean slate to be
+        # judged on. If Prime succeeds, ${PFX_UC}_ITER_OK clears everything. If
+        # Prime fails the same task again, the counter climbs back to the
+        # limit but prime_rescue_attempted_for now matches → we skip Prime and
+        # fall through to auto-skip on the subsequent hang.
+        same_task_hang_count=0
+        # Retry the SAME iter number with Prime as the worker (no wasted iter#).
+        iter=$((iter - 1))
+        # Dismiss any synthesized stuck question so the journal stays clean.
+        continue
+      fi
+      # If Prime already had its shot at this exact task and we're back here,
+      # clear PRIME_ITER_REASON so we don't keep running Prime iters forever.
+      PRIME_ITER_REASON=""
+
+      # Auto-skip gating. When Oracle Prime is ENABLED, the auto-skip must NOT
+      # fire until Prime has actually had its rescue attempt on THIS task —
+      # otherwise, with loop_fail_limit (3) > same_task_hang_limit (2), the
+      # auto-skip at 2 would pre-empt the Prime gate at 3 and Prime would never
+      # run. So: skip is allowed when Prime is disabled, OR Prime already tried
+      # this task. (When Prime is disabled this collapses to the original
+      # behaviour — auto-skip at same_task_hang_limit.)
+      prime_already_tried_this_task=0
+      if [[ -n "$prime_rescue_attempted_for" && "$prime_rescue_attempted_for" == "$current_first_unchecked" ]]; then
+        prime_already_tried_this_task=1
+      fi
+      auto_skip_allowed=0
+      if [[ "${PRIME_ENABLED:-0}" -ne 1 || "$prime_already_tried_this_task" -eq 1 ]]; then
+        auto_skip_allowed=1
+      fi
+
+      if (( same_task_hang_count >= SAME_TASK_HANG_LIMIT )) && [[ "$auto_skip_allowed" -eq 1 ]]; then
         warn "  ⏭  iter $iter hung on the SAME task ${same_task_hang_count}× in a row — auto-skipping the task."
         warn "     Task: $current_first_unchecked"
+        if [[ "$prime_already_tried_this_task" -eq 1 ]]; then
+          warn "     (Oracle Prime already attempted this task and could not unblock it — skipping.)"
+        fi
         # Flip the first unchecked line to [x] with an auto-skip note,
         # then append a FOLLOW-UP tracker line so the work isn't lost.
-        skip_note="<!-- auto-skipped $(timestamp) after ${same_task_hang_count} hangs in iters $((iter - same_task_hang_count + 1))-$iter — see .ralph/journal.md and FOLLOW-UP below -->"
+        skip_note="<!-- auto-skipped $(timestamp) after ${same_task_hang_count} hangs in iters $((iter - same_task_hang_count + 1))-$iter — see .${PFX}/journal.md and FOLLOW-UP below -->"
         # macOS sed needs an empty backup extension to work in-place.
         # Match the FIRST '- [ ]' line and flip it. perl is more reliable
         # than sed for "first match only" across BSD/GNU.
@@ -1230,7 +1617,7 @@ EOF
         # Append a FOLLOW-UP item right after the autoskipped task. We do
         # this by re-finding the line we just flipped (it now has [x] and
         # our skip_note) and inserting after it.
-        followup_text="- [ ] FOLLOW-UP (auto-added by Ralph $(date -u +%Y-%m-%d)): re-attempt task auto-skipped after ${same_task_hang_count} hangs. Original task: $(printf '%s' "$current_first_unchecked" | sed 's/^\s*-\s*\[\s*\][\s]*//')"
+        followup_text="- [ ] FOLLOW-UP (auto-added by ${PFX_UC} $(date -u +%Y-%m-%d)): re-attempt task auto-skipped after ${same_task_hang_count} hangs. Original task: $(printf '%s' "$current_first_unchecked" | sed 's/^\s*-\s*\[\s*\][\s]*//')"
         # Use awk to insert after the line containing our skip_note. The
         # skip_note is unique (timestamp) so this is safe.
         awk -v note="$skip_note" -v insert="$followup_text" '
@@ -1255,13 +1642,13 @@ is not lost.
 
 Continuing the loop on the next unchecked task.
 EOF2
-          mkdir -p .ralph/questions/answered/
-          mv "$newest_pending_q" .ralph/questions/answered/ 2>/dev/null || true
+          mkdir -p .${PFX}/questions/answered/
+          mv "$newest_pending_q" .${PFX}/questions/answered/ 2>/dev/null || true
         fi
 
         # Journal entry so the morning report surfaces this.
         ensure_questions_dirs
-        cat >> .ralph/journal.md <<EOF3 2>/dev/null || true
+        cat >> .${PFX}/journal.md <<EOF3 2>/dev/null || true
 
 ## Auto-skip $(timestamp) — iter $iter
 After $same_task_hang_count consecutive hangs on the same task, the loop runner
@@ -1269,9 +1656,9 @@ auto-skipped it and added a FOLLOW-UP item. Task was:
 
 > $current_first_unchecked
 
-Investigation: see iter logs in .ralph/iterations/iter-$(printf '%03d' $((iter - same_task_hang_count + 1)))/
+Investigation: see iter logs in .${PFX}/iterations/iter-$(printf '%03d' $((iter - same_task_hang_count + 1)))/
 through iter-$(printf '%03d' $iter)/, plus the synthesized question in
-.ralph/questions/answered/.
+.${PFX}/questions/answered/.
 EOF3
 
         # Reset counters — the next iter starts on a different task.
@@ -1292,7 +1679,7 @@ EOF3
       else
         say "  ? iter $iter raised a question (same-task hang ${same_task_hang_count}/${SAME_TASK_HANG_LIMIT}). Invoking oracle..."
       # Run the oracle. Failure here is non-fatal — we still continue (with a warn).
-      if bash "$SCRIPT_DIR/ralph_answer_question.sh" --project-root "$PROJECT_ROOT" >> "$LOG_DIR/runner.log" 2>&1; then
+      if bash "$SCRIPT_DIR/${PFX}_answer_question.sh" --project-root "$PROJECT_ROOT" >> "$LOG_DIR/runner.log" 2>&1; then
         say "    oracle answered. Immediately retrying same task (no wasted iter)."
         # Reset consecutive_failures: a question is not a failure.
         consecutive_failures=0
@@ -1308,10 +1695,10 @@ EOF3
         #   2. Missing/empty `decision:` is a malformed oracle answer; better
         #      to halt than to retry blindly.
         # The `approved` path falls through normally; the next iter will see
-        # the approved answer in .ralph/questions/answered/ and apply the fix.
+        # the approved answer in .${PFX}/questions/answered/ and apply the fix.
         if [[ "$_is_scope_fence_override" -eq 1 ]]; then
           # Find the newest answered file (the oracle moves the question there).
-          newest_answered_q="$(ls -1t .ralph/questions/answered/Q-*.md 2>/dev/null | head -1 || true)"
+          newest_answered_q="$(ls -1t .${PFX}/questions/answered/Q-*.md 2>/dev/null | head -1 || true)"
           if [[ -n "$newest_answered_q" ]]; then
             decision_line="$(grep -m1 -E '^decision:[[:space:]]*' "$newest_answered_q" 2>/dev/null || true)"
             decision_value="$(printf '%s\n' "$decision_line" | sed -E 's/^decision:[[:space:]]*//' | tr -d '[:space:]')"
@@ -1335,7 +1722,7 @@ EOF3
         # the oracle's answer, decrement iter so the while-loop's iter=$((iter+1))
         # brings us back to the same number, and `continue` to skip the end-of-loop
         # sleep. The next run_one_iter starts a fresh agent that reads the answer
-        # from .ralph/questions/answered/ as part of its normal prompt, so the
+        # from .${PFX}/questions/answered/ as part of its normal prompt, so the
         # question+answer round-trip costs ~1 oracle call (30-90s) instead of a
         # full wasted iter (~8-10 min).
         #
@@ -1360,40 +1747,18 @@ EOF3
       fi
       fi  # end of same-task auto-skip vs oracle-invocation branching
       ;;
-    RALPH_ALL_DONE)
+    ${PFX_UC}_ALL_DONE)
+      push_notify ralph_completed "iter $iter reports ALL DONE" 2>/dev/null || true
       say "  ✓ iter $iter reports ALL DONE"
-      ralph_notify ralph_completed "iter $iter reports ALL DONE" 2>/dev/null || true
       json_set "$STATE" "status" "completed"
       break
       ;;
-    RALPH_WRONG_BRANCH)
+    ${PFX_UC}_WRONG_BRANCH)
       warn "Iter $iter reports wrong branch. Aborting."
       json_set "$STATE" "status" "aborted_wrong_branch"
       break
       ;;
-    RALPH_BLOCKED)
-      # PRD §4.3 / T6 — persist the FULL block-reason marker into state.json so the
-      # human sees the SPECIFIC cause (e.g. "context too long for model X", "model
-      # emitted a reply but no tool call (not agentic-capable?)") on the dashboard /
-      # push / morning report, not a generic "paused". The bare token in $ITER_MARKER
-      # ("RALPH_BLOCKED") loses the message, so re-extract the full line from the iter
-      # log. Falls back to the bare marker if the log has no message (e.g. an early
-      # in-driver BLOCKED with no runner output).
-      block_reason_line="$(grep -oE 'RALPH_BLOCKED:[^\r]*' "$ITER_LOG" 2>/dev/null | tail -1 || true)"
-      [[ -z "$block_reason_line" ]] && block_reason_line="RALPH_BLOCKED"
-      # Write via env-var (NOT json_set string interpolation) so a reason containing
-      # quotes/backslashes can't corrupt the JSON or the python source. Capped at 500
-      # chars. Best-effort: a write failure must not crash the driver.
-      RALPH_BLOCK_REASON="$block_reason_line" RALPH_BLOCK_STATE="$STATE" python3 -c '
-import json, os
-state = os.environ["RALPH_BLOCK_STATE"]
-reason = os.environ["RALPH_BLOCK_REASON"][:500]
-with open(state) as f:
-    data = json.load(f)
-data["last_block_reason"] = reason
-with open(state, "w") as f:
-    json.dump(data, f, indent=2)
-' 2>/dev/null || warn "  (could not persist last_block_reason to state.json)"
+    ${PFX_UC}_BLOCKED)
       # Convert BLOCKED into a question — oracle decides whether to skip the task or halt.
       # EXCEPTION: if the first unchecked task is marked "User-blocking" in the tracker,
       # we know up front no oracle answer can unblock it — halt and wait for a human.
@@ -1403,14 +1768,14 @@ with open(state, "w") as f:
          || [[ "$first_unchecked" == *"USER-BLOCKING"* ]]; then
         warn "  ⏸ iter $iter reports BLOCKED on a user-blocking task. Halting loop."
         warn "     Task: $first_unchecked"
-        warn "     Resolve the blocker, then restart with: bash ~/.cursor/skills/ralph/scripts/ralph_run.sh --unlimited"
+        warn "     Resolve the blocker, then restart with: bash ~/.cursor/skills/${PFX}/scripts/${PFX}_run.sh --unlimited"
         json_set "$STATE" "status" "awaiting_human"
         json_set "$STATE" "blocked_on_task" "\"$(printf '%s' "$first_unchecked" | head -c 200 | sed 's/"/\\"/g')\""
         break
       fi
       warn "Iter $iter reports BLOCKED. Synthesizing oracle question instead of halting."
       ensure_questions_dirs
-      synth_q_file=".ralph/questions/pending/Q-$(date -u +%Y%m%dT%H%M%SZ)-iter${iter}-blocked.md"
+      synth_q_file=".${PFX}/questions/pending/Q-$(date -u +%Y%m%dT%H%M%SZ)-iter${iter}-blocked.md"
       mkdir -p "$(dirname "$synth_q_file")"
       cat > "$synth_q_file" <<EOF
 ---
@@ -1418,18 +1783,18 @@ iter: $iter
 task: ${first_unchecked:-"(unknown)"}
 asked_at: $(timestamp)
 severity: blocking
-synthesized_by: ralph_blocked_marker
+synthesized_by: ${PFX}_blocked_marker
 ---
 # Question
 
-Iter $iter exited \`RALPH_BLOCKED\` — the agent decided this task is genuinely unstartable
+Iter $iter exited \`${PFX_UC}_BLOCKED\` — the agent decided this task is genuinely unstartable
 from inside the loop's sandbox (e.g. needs external infra, credentials, manual ops). It
 left a journal entry explaining why.
 
 ## Context
 
-- Iter log: \`.ralph/iterations/iter-$(printf '%03d' $iter)/agent.log\`
-- Latest journal entries at the bottom of \`.ralph/journal.md\`
+- Iter log: \`.${PFX}/iterations/iter-$(printf '%03d' $iter)/agent.log\`
+- Latest journal entries at the bottom of \`.${PFX}/journal.md\`
 
 ## Options I considered
 
@@ -1443,7 +1808,7 @@ Option 1 (skip + flip). Per the M1 precedent, infrastructure tasks should not bl
 the Flutter loop. Only halt if NO subsequent task can make progress without this one.
 EOF
       say "    auto-question written. Invoking oracle..."
-      if bash "$SCRIPT_DIR/ralph_answer_question.sh" --project-root "$PROJECT_ROOT" >> "$LOG_DIR/runner.log" 2>&1; then
+      if bash "$SCRIPT_DIR/${PFX}_answer_question.sh" --project-root "$PROJECT_ROOT" >> "$LOG_DIR/runner.log" 2>&1; then
         say "    oracle answered the BLOCKED escalation. Immediately retrying (no wasted iter)."
         consecutive_failures=0
         json_set "$STATE" "consecutive_failures" "0"
@@ -1486,16 +1851,16 @@ say "Loop finished. Status: $final_status. Tasks: $checked / $((unchecked + chec
 
 # ----- Mark this loop's queue.json entry as completed -----
 # CRITICAL fix (2026-05-25): when a loop finishes cleanly, mark the entry in
-# .ralph/queue.json whose prd_path matches running_prd_path as status="completed".
+# .${PFX}/queue.json whose prd_path matches running_prd_path as status="completed".
 # Without this, archive_and_advance saw the entry as still "pending" and
 # re-popped the SAME PRD, spawning a redundant loop. This belt-and-suspenders
 # fix runs HERE (live queue.json) and there's a self-heal in
 # archive_and_advance.sh that runs on the archive's queue.json too — either
 # path closes the loop.
-if [[ -f ".ralph/queue.json" && -f "$STATE" ]]; then
+if [[ -f ".${PFX}/queue.json" && -f "$STATE" ]]; then
   RUNNING_PRD="$(python3 -c "import json; print(json.load(open('$STATE')).get('running_prd_path','') or '')" 2>/dev/null || echo "")"
   if [[ -n "$RUNNING_PRD" ]]; then
-    python3 - .ralph/queue.json "$RUNNING_PRD" "$final_status" <<'PY' || true
+    python3 - .${PFX}/queue.json "$RUNNING_PRD" "$final_status" <<'PY' || true
 import json, sys
 qpath, prd_abs, status = sys.argv[1:]
 # Map loop final_status -> queue entry status. completed/finished -> completed.
@@ -1520,23 +1885,23 @@ PY
   fi
 fi
 
-# ----- Queue advance: if this run completed cleanly AND there's a queued PRD, archive .ralph/ and start the next one -----
+# ----- Queue advance: if this run completed cleanly AND there's a queued PRD, archive .${PFX}/ and start the next one -----
 case "$final_status" in
   completed|finished)
-    if [[ -f ".ralph/queue.json" ]]; then
-      has_pending="$(python3 -c "import json; q=json.load(open('.ralph/queue.json')); print(any(e.get('status','pending')=='pending' for e in q.get('entries',[])))" 2>/dev/null || echo False)"
+    if [[ -f ".${PFX}/queue.json" ]]; then
+      has_pending="$(python3 -c "import json; q=json.load(open('.${PFX}/queue.json')); print(any(e.get('status','pending')=='pending' for e in q.get('entries',[])))" 2>/dev/null || echo False)"
       if [[ "$has_pending" == "True" ]]; then
         say "Queue has pending PRD(s). Archiving this run and starting the next..."
-        # The archive helper does: rename .ralph -> .ralph-<slug>, init next PRD, spawn ralph_run.sh.
+        # The archive helper does: rename .homer -> .homer-<slug>, init next PRD, spawn ${PFX}_run.sh.
         # It refuses to advance if status is not completed/finished, so this is safe.
-        bash "$SCRIPT_DIR/ralph_archive_and_advance.sh" --project-root "$PROJECT_ROOT" || warn "archive_and_advance failed; queue not advanced"
+        bash "$SCRIPT_DIR/${PFX}_archive_and_advance.sh" --project-root "$PROJECT_ROOT" || warn "archive_and_advance failed; queue not advanced"
       fi
     fi
     ;;
   *)
     # paused_max_failures, awaiting_human, killed, stopped — queue HALTED on purpose.
-    if [[ -f ".ralph/queue.json" ]]; then
-      has_pending="$(python3 -c "import json; q=json.load(open('.ralph/queue.json')); print(any(e.get('status','pending')=='pending' for e in q.get('entries',[])))" 2>/dev/null || echo False)"
+    if [[ -f ".${PFX}/queue.json" ]]; then
+      has_pending="$(python3 -c "import json; q=json.load(open('.${PFX}/queue.json')); print(any(e.get('status','pending')=='pending' for e in q.get('entries',[])))" 2>/dev/null || echo False)"
       if [[ "$has_pending" == "True" ]]; then
         say "Status is '$final_status' — queue HALTED. Resolve and restart manually to advance."
       fi
