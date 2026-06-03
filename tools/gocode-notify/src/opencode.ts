@@ -1,0 +1,328 @@
+// OpenCode config writer (PRD §0 Phase 0, T-OC1) — the installer's per-runtime
+// writer for OpenCode, at parity with `claude.ts` / `cursor.ts`. It does two
+// things, all idempotently and without clobbering the user's existing config:
+//
+//   1. MERGE our MCP server entry into `opencode.json`'s `mcp` map, using
+//      OpenCode's shape (DIFFERENT from Claude/Cursor):
+//        "gocode-notify": { "type": "local",
+//                           "command": ["npx","-y","@trygocode/notify","mcp"],
+//                           "enabled": true }
+//      `command` is a single ARRAY (binary + args), plus `type` + `enabled`.
+//   2. WRITE a `session.idle` plugin to `<config-dir>/plugin/gocode-notify.js`.
+//      OpenCode has NO stop-hook command array; instead a plugin subscribes to
+//      the `session.idle` event (the OpenCode equivalent of Cursor `stop` /
+//      Claude `Stop`) and fires the SHARED `on-stop` dispatcher:
+//        gocode-notify on-stop --source opencode --dedupe-key opencode-idle || true
+//      The child is detached + unref'd and errors are swallowed (`|| true`), so a
+//      notification/push failure can never block the session — exactly one ping
+//      per idle, in lockstep with Claude/Cursor (same `on-stop` dispatcher).
+//
+// The on-demand rule/skill (Claude SKILL.md / Cursor rule) is SKIPPED for
+// OpenCode: OpenCode has no auto-loaded standalone per-file rule mechanism (the
+// equivalent is the shared `AGENTS.md`, which we must NOT clobber), so per the
+// T-OC1 spec ("write the on-demand rule/skill if OpenCode supports one, else skip
+// gracefully") we skip it. The anti-double-ping invariant is still upheld because
+// the `session.idle` plugin owns the single automatic ping.
+//
+// MERGE, never clobber: the user's own `mcp` servers + top-level `opencode.json`
+// keys are preserved. Re-running converges (idempotent) — our `mcp` entry is
+// replaced in place (not duplicated) and the plugin file is rewritten
+// byte-identically. `uninstallOpenCodeConfig` removes EXACTLY our `mcp` entry +
+// our plugin file and nothing else (PRD §A8, the uninstall test).
+//
+// Our entries are identified by stable markers (the plugin contains both
+// `gocode-notify` and `--source opencode`) so idempotency and surgical uninstall
+// work even across version bumps to the exact command string.
+//
+// Zero runtime deps — Node built-ins only, matching the package's zero-dep rule.
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { resolveHome, type PathOpts } from "./creds.js";
+import type { RuntimeStatus } from "./detect.js";
+import type { ConfigWriteResult } from "./setup.js";
+import type { UninstallResult } from "./claude.js";
+
+/** Display name of the runtime this writer handles (matches the detector). */
+export const OPENCODE_RUNTIME_NAME = "OpenCode";
+
+/** MCP server key written into `opencode.json` `mcp`. */
+export const MCP_SERVER_NAME = "gocode-notify";
+
+/**
+ * Home-relative OpenCode config dirs, in the detector's priority order. The
+ * writer resolves to whichever the detector found (or the primary one when
+ * creating fresh). Kept in lockstep with `detect.ts`'s OpenCode `detectDirs`.
+ */
+export const OPENCODE_DETECT_DIRS = [".config/opencode", ".opencode"] as const;
+
+/** Basename of the OpenCode config file we merge into (NOT `mcp.json`). */
+export const OPENCODE_CONFIG_BASENAME = "opencode.json";
+
+/**
+ * The MCP server entry we register (PRD §0). OpenCode's shape differs from
+ * Claude/Cursor: `command` is a single ARRAY (binary + args) and there are
+ * `type` + `enabled` fields.
+ */
+export const OPENCODE_MCP_ENTRY = {
+  type: "local",
+  command: ["npx", "-y", "@trygocode/notify", "mcp"],
+  enabled: true,
+} as const;
+
+/**
+ * The shell command the `session.idle` plugin shells out to (PRD §0). Calls the
+ * shared `on-stop` DISPATCHER (NOT `send` directly): on-stop resolves settings
+ * and either runs the auto-push flow (which sends its own notification) or fires
+ * the plain `finished` ping — exactly one notification per idle, in lockstep with
+ * Claude/Cursor. Ends in `|| true` so a failure can never block the session, and
+ * carries a `--dedupe-key` so overlapping triggers coalesce server-side.
+ */
+export const OPENCODE_STOP_COMMAND =
+  "gocode-notify on-stop --source opencode --dedupe-key opencode-idle || true";
+
+/**
+ * Substrings that together identify our plugin file as OURS. Used to keep
+ * uninstall surgical: we only delete the plugin file when BOTH markers are
+ * present, so a user-authored file that happens to share the name is never
+ * removed. Present in {@link OPENCODE_PLUGIN_CONTENT}.
+ */
+const PLUGIN_MARKERS = ["gocode-notify", "--source opencode"] as const;
+
+/**
+ * The `session.idle` plugin written to `<config-dir>/plugin/gocode-notify.js`.
+ * An OpenCode plugin exports an async factory returning `{ event }`; we fire the
+ * shared `on-stop` dispatcher fire-and-forget on `session.idle`. The child is
+ * detached + unref'd with stdio ignored so it NEVER blocks the session, and any
+ * spawn error is swallowed (belt-and-braces with the command's own `|| true`).
+ */
+export const OPENCODE_PLUGIN_CONTENT = `// gocode-notify — OpenCode session.idle plugin (auto-generated by @trygocode/notify).
+// Fires exactly one fire-and-forget phone notification when an OpenCode session
+// goes idle (the OpenCode equivalent of Claude \`Stop\` / Cursor \`stop\`) by
+// shelling out to the shared gocode-notify \`on-stop\` dispatcher. It NEVER blocks
+// the session: the child is detached + unref'd, stdio ignored, errors swallowed.
+//
+// Stable markers (do not edit): gocode-notify --source opencode
+// Managed by @trygocode/notify — \`npx @trygocode/notify uninstall\` removes this file.
+import { spawn } from "node:child_process";
+
+export const GocodeNotify = async () => ({
+  event: async ({ event }) => {
+    if (!event || event.type !== "session.idle") return;
+    try {
+      const child = spawn(
+        ${JSON.stringify(OPENCODE_STOP_COMMAND)},
+        { shell: true, detached: true, stdio: "ignore" },
+      );
+      child.unref();
+    } catch {
+      // never block the session on a notification failure
+    }
+  },
+});
+`;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function errMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Resolve the OpenCode config directory. Prefers the dir the detector already
+ * settled on (`runtime.configPath`'s parent) so the writer and detector agree;
+ * otherwise probes {@link OPENCODE_DETECT_DIRS} under HOME, falling back to the
+ * primary dir when neither exists (fresh install). Never throws.
+ */
+export async function resolveOpenCodeDir(
+  runtime?: RuntimeStatus,
+  opts?: PathOpts,
+): Promise<string> {
+  if (runtime?.configPath) return path.dirname(runtime.configPath);
+  const home = resolveHome(opts);
+  for (const rel of OPENCODE_DETECT_DIRS) {
+    const dir = path.join(home, rel);
+    try {
+      await fs.stat(dir);
+      return dir;
+    } catch {
+      // keep probing
+    }
+  }
+  return path.join(home, OPENCODE_DETECT_DIRS[0]);
+}
+
+/** Absolute path to OpenCode's `opencode.json` for the resolved config dir. */
+export async function opencodeConfigPath(
+  runtime?: RuntimeStatus,
+  opts?: PathOpts,
+): Promise<string> {
+  return path.join(await resolveOpenCodeDir(runtime, opts), OPENCODE_CONFIG_BASENAME);
+}
+
+/** Absolute path to the OpenCode plugin directory (canonical singular `plugin/`). */
+export async function opencodePluginDir(
+  runtime?: RuntimeStatus,
+  opts?: PathOpts,
+): Promise<string> {
+  return path.join(await resolveOpenCodeDir(runtime, opts), "plugin");
+}
+
+/** Absolute path to our `session.idle` plugin file. */
+export async function opencodePluginPath(
+  runtime?: RuntimeStatus,
+  opts?: PathOpts,
+): Promise<string> {
+  return path.join(await opencodePluginDir(runtime, opts), "gocode-notify.js");
+}
+
+/**
+ * Read a JSON object from `file`. Returns null when the file does not exist.
+ * Throws when it exists but is not a JSON object — so we never silently clobber
+ * a file we failed to parse (the caller surfaces it as a write failure).
+ */
+async function readJsonObject(file: string): Promise<Record<string, unknown> | null> {
+  let raw: string;
+  try {
+    raw = await fs.readFile(file, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`gocode-notify: ${file} contains invalid JSON`);
+  }
+  if (!isRecord(parsed)) {
+    throw new Error(`gocode-notify: ${file} is not a JSON object`);
+  }
+  return parsed;
+}
+
+/** Write a JSON object with 2-space indent + trailing newline (matches creds). */
+async function writeJsonFile(file: string, value: unknown): Promise<void> {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, JSON.stringify(value, null, 2) + "\n");
+}
+
+/**
+ * Merge our MCP server entry into `config.mcp`, preserving the user's other
+ * `mcp` servers and top-level keys. Replaces OUR entry in place (idempotent).
+ * Mutates `config` in place. A fresh copy of the entry is written each time so
+ * the constant is never aliased into the user's config.
+ */
+function mergeMcp(config: Record<string, unknown>): void {
+  const mcp = isRecord(config.mcp) ? config.mcp : {};
+  mcp[MCP_SERVER_NAME] = {
+    type: OPENCODE_MCP_ENTRY.type,
+    command: [...OPENCODE_MCP_ENTRY.command],
+    enabled: OPENCODE_MCP_ENTRY.enabled,
+  };
+  config.mcp = mcp;
+}
+
+/** True when a plugin file's content is one we wrote (BOTH markers present). */
+function isOurPlugin(content: string): boolean {
+  return PLUGIN_MARKERS.every((m) => content.includes(m));
+}
+
+/**
+ * Install OpenCode config (PRD §0): merge the MCP entry into `opencode.json` and
+ * write the `session.idle` plugin. A {@link RuntimeConfigWriter}-shaped function —
+ * never throws; returns a {@link ConfigWriteResult}. Idempotent: re-running
+ * converges without duplicating our entries.
+ */
+export async function writeOpenCodeConfig(
+  runtime?: RuntimeStatus,
+  opts?: PathOpts,
+): Promise<ConfigWriteResult> {
+  const name = runtime?.name ?? OPENCODE_RUNTIME_NAME;
+  // Track paths as they land so a mid-way failure reports what WAS actually
+  // written rather than claiming nothing changed.
+  const written: string[] = [];
+  try {
+    const dir = await resolveOpenCodeDir(runtime, opts);
+    await fs.mkdir(dir, { recursive: true });
+
+    const configFile = path.join(dir, OPENCODE_CONFIG_BASENAME);
+    const config = (await readJsonObject(configFile)) ?? {};
+    mergeMcp(config);
+    await writeJsonFile(configFile, config);
+    written.push(configFile);
+
+    const pluginDir = path.join(dir, "plugin");
+    await fs.mkdir(pluginDir, { recursive: true });
+    const pluginFile = path.join(pluginDir, "gocode-notify.js");
+    await fs.writeFile(pluginFile, OPENCODE_PLUGIN_CONTENT);
+    written.push(pluginFile);
+
+    return {
+      runtime: name,
+      written,
+      skipped: false,
+      detail: "merged mcp.gocode-notify entry; wrote session.idle plugin (rule skipped — OpenCode has no standalone rule file)",
+    };
+  } catch (err) {
+    return {
+      runtime: name,
+      written,
+      skipped: false,
+      failed: true,
+      detail: `OpenCode config write failed: ${errMessage(err)}`,
+    };
+  }
+}
+
+/**
+ * Remove EXACTLY the entries this writer added (PRD §A8): our `mcp` entry and our
+ * plugin file. The user's own `mcp` servers, top-level `opencode.json` keys, and
+ * other plugins are preserved untouched. The plugin file is only deleted when it
+ * carries OUR markers, so a user file sharing the name is never removed.
+ * Idempotent — a second run (or a run when nothing was installed) is a clean
+ * no-op. Never throws.
+ */
+export async function uninstallOpenCodeConfig(opts?: PathOpts): Promise<UninstallResult> {
+  const removed: string[] = [];
+  try {
+    const dir = await resolveOpenCodeDir(undefined, opts);
+
+    // opencode.json — remove our mcp entry only.
+    const configFile = path.join(dir, OPENCODE_CONFIG_BASENAME);
+    const config = await readJsonObject(configFile);
+    if (config && isRecord(config.mcp) && MCP_SERVER_NAME in config.mcp) {
+      delete config.mcp[MCP_SERVER_NAME];
+      if (Object.keys(config.mcp).length === 0) delete config.mcp;
+      await writeJsonFile(configFile, config);
+      removed.push(configFile);
+    }
+
+    // plugin/gocode-notify.js — remove only OUR plugin file (marker-checked).
+    const pluginFile = path.join(dir, "plugin", "gocode-notify.js");
+    let pluginContent: string | null = null;
+    try {
+      pluginContent = await fs.readFile(pluginFile, "utf8");
+    } catch (err) {
+      // Only ENOENT means "not installed". A permission/IO error must surface as
+      // a failure, not be silently reported as a clean uninstall.
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      pluginContent = null;
+    }
+    if (pluginContent !== null && isOurPlugin(pluginContent)) {
+      await fs.rm(pluginFile, { force: true });
+      removed.push(pluginFile);
+    }
+
+    return {
+      removed,
+      detail:
+        removed.length > 0
+          ? `removed gocode-notify entries (${removed.length} path${removed.length === 1 ? "" : "s"})`
+          : "no gocode-notify entries found",
+    };
+  } catch (err) {
+    return { removed, failed: true, detail: `OpenCode uninstall failed: ${errMessage(err)}` };
+  }
+}
