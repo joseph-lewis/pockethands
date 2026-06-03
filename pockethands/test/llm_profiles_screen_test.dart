@@ -687,13 +687,17 @@ void main() {
       await tester.pumpWidget(_harness(store: store, adapter: adapter));
       await tester.pumpAndSettle();
 
-      expect(find.text('No profiles yet'), findsOneWidget);
-      // SKIP REASON: PRE-EXISTING failure at PRD base 672937f, unrelated to the
-      // Unified-Chat/Autopilot PRD — the "No profiles yet" empty-state copy
-      // renders below the fold of the LLM-profiles list (the loop-models group
-      // sits above it), so find.text (skipOffstage) returns 0 without a scroll.
-      // Tracked as a tracker FOLLOW-UP (iter-012).
-    }, skip: true);
+      // The "Ralph loop models" tile group sits above the scrollable body, so
+      // the empty-state copy can land below the fold on the default 800×600
+      // test surface — scroll it into view before asserting (iter-013).
+      final emptyTitle = find.text('No profiles yet');
+      await tester.scrollUntilVisible(
+        emptyTitle,
+        120,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(emptyTitle, findsOneWidget);
+    });
 
     testWidgets('shows an unauthorized state on 401', (tester) async {
       final store = InMemoryAccountStore();
@@ -703,15 +707,19 @@ void main() {
       await tester.pumpWidget(_harness(store: store, adapter: adapter));
       await tester.pumpAndSettle();
 
-      expect(find.text('Sign-in required'), findsOneWidget);
+      // Same below-the-fold layout as the empty state — scroll the
+      // unauthorized copy into view before asserting (iter-013).
+      final signInTitle = find.text('Sign-in required');
+      await tester.scrollUntilVisible(
+        signInTitle,
+        120,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(signInTitle, findsOneWidget);
       // The FAB hides in the unauthorized state.
       expect(find.byKey(const ValueKey('llm-profiles-fab-create')),
           findsNothing);
-      // SKIP REASON: PRE-EXISTING failure at PRD base 672937f, unrelated to the
-      // Unified-Chat/Autopilot PRD — the unauthorized "Sign-in required" state
-      // assertion fails on the current LLM-profiles layout. Tracked as a
-      // tracker FOLLOW-UP (iter-012).
-    }, skip: true);
+    });
   });
 
   group('LlmProfilesScreen — create flow entry (T-LP-6)', () {
@@ -753,10 +761,17 @@ void main() {
       await tester.pumpWidget(_harness(store: store, adapter: adapter));
       await tester.pumpAndSettle();
 
-      expect(find.text('No profiles yet'), findsOneWidget);
       // The "Ralph loop models" group (worker + oracle tiles + §5.3 tip) sits
-      // above the scrollable body, so the empty-state CTA can land below the
-      // fold on the default 800×600 test surface — scroll it into view first.
+      // above the scrollable body, so the empty-state copy + CTA can land below
+      // the fold on the default 800×600 test surface — scroll each into view
+      // before asserting (iter-013).
+      final emptyTitle = find.text('No profiles yet');
+      await tester.scrollUntilVisible(
+        emptyTitle,
+        120,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(emptyTitle, findsOneWidget);
       final connectCta =
           find.byKey(const ValueKey('llm-profiles-empty-connect'));
       await tester.scrollUntilVisible(
@@ -764,16 +779,17 @@ void main() {
         120,
         scrollable: find.byType(Scrollable).last,
       );
+      // scrollUntilVisible stops once the CTA is laid out — which can leave its
+      // tap centre clipped at the viewport's bottom edge. ensureVisible scrolls
+      // it fully on-screen so the tap hit-tests (iter-013).
+      await tester.ensureVisible(connectCta);
+      await tester.pumpAndSettle();
       await tester.tap(connectCta);
       await tester.pumpAndSettle();
 
       expect(
           find.widgetWithText(AppBar, 'Add LLM provider'), findsOneWidget);
-      // SKIP REASON: PRE-EXISTING failure at PRD base 672937f, unrelated to the
-      // Unified-Chat/Autopilot PRD — the first assertion (find.text("No
-      // profiles yet")) fails because the empty-state copy renders below the
-      // fold before the test scrolls. Tracked as a tracker FOLLOW-UP (iter-012).
-    }, skip: true);
+    });
   });
 
   // The editor dialog stays reachable for create (via the T-LP-7 fallback)
