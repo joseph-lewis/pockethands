@@ -28,6 +28,14 @@ ATTENDED=0
 FOREGROUND=0
 DRY_RUN=0
 UNLIMITED=0
+# Set when ralph_archive_and_advance.sh spawns us after a clean queue advance.
+# Purely informational today (drives a clearer startup log line) but MUST be a
+# recognised flag: the advance caller has passed it since 2026-06 and a missing
+# case here makes `die "Unknown flag"` kill the spawned loop instantly, which
+# surfaces downstream only as the opaque "queue-advance spawn produced no
+# lock/log within 60s" failed_to_start — the exact auto-advance bug this guards
+# against. Accept-and-forward future-proofs against the same class of mismatch.
+FROM_QUEUE_ADVANCE=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -38,10 +46,19 @@ while [[ $# -gt 0 ]]; do
     --attended) ATTENDED=1; shift ;;
     --foreground) FOREGROUND=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
+    --from-queue-advance) FROM_QUEUE_ADVANCE=1; shift ;;
     -h|--help) sed -n '2,18p' "${BASH_SOURCE[0]}"; exit 0 ;;
-    *) die "Unknown flag: $1" ;;
+    # Forward-compat: an UNKNOWN flag must NOT kill a queue-advance-spawned loop.
+    # Warn and ignore instead of die — a flag the advance caller adds in a newer
+    # version should never silently break auto-advance on an older ralph_run.sh.
+    --*) warn "Ignoring unknown flag: $1 (forward-compat — not fatal)"; shift ;;
+    *) die "Unknown argument: $1" ;;
   esac
 done
+
+if [[ "$FROM_QUEUE_ADVANCE" -eq 1 ]]; then
+  say "Started via queue auto-advance (--from-queue-advance)."
+fi
 
 # --unlimited = "run until tracker is fully [x] OR loop self-aborts on max consecutive failures".
 # Implemented as a very high iteration cap (10000), which is effectively unbounded for any

@@ -389,13 +389,29 @@ fi
 if [[ "$SPAWN_OK" -eq 0 ]]; then
   echo "[archive] WARN: new loop did NOT come up within 60s." >&2
   echo "[archive]   See spawn log: $SPAWN_LOG" >&2
+  # DIAGNOSTIC (2026-06-03): the opaque "no lock/log within 60s" message hid the
+  # REAL cause more than once. The grandchild (ralph_run.sh) writes its error to
+  # $SPAWN_LOG before dying — e.g. "Unknown flag: --from-queue-advance" (a
+  # caller/callee flag mismatch). Surface the spawn-log tail directly into the
+  # archive log AND into state.json so the failure is self-diagnosing.
+  SPAWN_TAIL=""
+  if [[ -s "$SPAWN_LOG" ]]; then
+    echo "[archive]   ---- last 20 lines of spawn log (the actual error is here) ----" >&2
+    tail -n 20 "$SPAWN_LOG" >&2
+    echo "[archive]   ---------------------------------------------------------------" >&2
+    SPAWN_TAIL="$(grep -v '^[[:space:]]*$' "$SPAWN_LOG" 2>/dev/null | tail -n1 || true)"
+  else
+    echo "[archive]   (spawn log is empty — the grandchild never wrote anything; check ralph_run.sh exists + is executable)" >&2
+  fi
   echo "[archive]   Mark state.json status=failed_to_start so watchdog doesn't loop-spawn." >&2
-  python3 - "$PROJECT_ROOT/.ralph/state.json" <<'PY' || true
+  python3 - "$PROJECT_ROOT/.ralph/state.json" "$SPAWN_TAIL" <<'PY' || true
 import json, sys
 p = sys.argv[1]
+spawn_tail = sys.argv[2] if len(sys.argv) > 2 else ''
 with open(p) as f: s = json.load(f)
 s['status'] = 'failed_to_start'
-s['last_error'] = 'queue-advance spawn produced no lock/log within 60s'
+base = 'queue-advance spawn produced no lock/log within 60s'
+s['last_error'] = f"{base} | spawn-log: {spawn_tail}" if spawn_tail else base
 with open(p, 'w') as f: json.dump(s, f, indent=2)
 PY
   # Do NOT exit 1 — the previous run WAS archived successfully. The user
