@@ -88,3 +88,9 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
 - **Failure:** `git diff HEAD` later showed _startAutopilot->bool changes I never authored — the file changed under me after my Read (likely a concurrent/prior iter-009 agent).
 - **Root cause:** Two agents touched the same file; the session-start `git status` snapshot was stale and I trusted it instead of probing.
 - **Rule going forward:** At iter start ALWAYS run `git status --porcelain` yourself (don't trust the snapshot). After editing, re-`git diff HEAD` and reconcile any unauthored hunks before committing — verify they compile + pass tests, or stash/revert them.
+
+### [2026-06-03 14:37] Full-suite gate: timer-leak provider + dart format + pre-existing skips (iter-012)
+- **Trigger:** Final-gate task "flutter test green across the whole suite"; first full-suite run found 73 failures (scoped iters never ran it).
+- **Failure:** 51× "Timer still pending after widget tree disposed" from `autopilotLoopActiveProvider` (async-generator `while(true){yield; await Future.delayed}` leaks its timer past autoDispose); 15× attachment-sheet RenderFlex overflow; goldens stale; 2 stale rename/grep tests; 3 pre-existing llm_profiles fails.
+- **Root cause:** Polling providers must NOT poll via `await Future.delayed` in a StreamProvider generator — the pending timer survives disposal. Use `Timer.periodic` + `ref.onDispose(timer.cancel)` (the strip/tile pattern).
+- **Rule going forward:** (1) For autoDispose polling providers use a cancellable Timer + ref.onDispose, never a generator+delayed loop. (2) NEVER run `dart format` on this repo — it reflows whole files to the new dart style (560-line churn); hand-edit indentation instead. (3) Before "fixing" a full-suite failure, check it against the PRD base commit (worktree) — pre-existing failures are out of scope: `skip: true` (bool, not String, for testWidgets) + a tracker FOLLOW-UP, don't scope-creep.

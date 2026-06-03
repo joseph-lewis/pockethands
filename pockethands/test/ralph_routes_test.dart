@@ -13,9 +13,9 @@
 //      i.e. `_handleSlashCommand`'s `StreamOpened` branch (T05) pushes
 //      `RalphStreamScreen` rather than only flashing a SnackBar.
 //
-// The toggle widget test ("default agent, switch persists") — the third leg of
-// the T08 "Tests:" item — already lives in
-// `test/features/conversations/composer_mode_toggle_test.dart` (added with T02).
+// (The Phase-1 composer mode toggle was removed in the unified-chat work; its
+// widget test was deleted along with `composer_mode_toggle.dart`. Routing is now
+// driven by the classifier/heuristics — see `autopilot_routing_test.dart`.)
 
 import 'dart:convert';
 

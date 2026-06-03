@@ -19,6 +19,8 @@
 // conversation is on screen and stops as soon as it leaves — a quiet, repo-less
 // chat polls just like the existing strip/pill do, with no manual lifecycle.
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/server/server_config.dart';
@@ -33,14 +35,23 @@ import 'ralph_composer_status_strip.dart';
 /// other transient error (network blip, 5xx, statusCode 0) keeps the last known
 /// value so the orange chrome doesn't flicker mid-poll.
 final autopilotLoopActiveProvider =
-    StreamProvider.autoDispose.family<bool, String>(
-        (ref, conversationId) async* {
+    StreamProvider.autoDispose.family<bool, String>((ref, conversationId) {
   final api = ref.watch(ralphApiProvider);
   final baseUrl = ref.watch(serverConfigProvider).baseUrl;
   final interval = ref.watch(ralphStatusTilePollIntervalProvider);
 
+  // Poll on a cancellable [Timer.periodic] cadence (mirrors the strip/tile,
+  // which use a State-owned timer cancelled in `dispose`). Driving the cadence
+  // off a real timer that `ref.onDispose` cancels — rather than an async
+  // generator suspended on `Future.delayed` — means there is NO timer left
+  // pending when the provider auto-disposes as the chat leaves the tree. The
+  // generator form leaked its in-flight `delayed` timer past disposal, tripping
+  // `!timersPending` in every widget test that mounts (and unmounts) the chat.
+  final controller = StreamController<bool>();
   var active = false;
-  while (true) {
+  Timer? timer;
+
+  Future<void> poll() async {
     try {
       final s = await api.status(baseUrl: baseUrl, projectId: conversationId);
       active = ralphStripVisibleForStatus(s);
@@ -52,7 +63,16 @@ final autopilotLoopActiveProvider =
     } catch (_) {
       // Keep the last known value on an unexpected failure.
     }
-    yield active;
-    await Future<void>.delayed(interval);
+    if (!controller.isClosed) controller.add(active);
   }
+
+  unawaited(poll());
+  timer = Timer.periodic(interval, (_) => unawaited(poll()));
+
+  ref.onDispose(() {
+    timer?.cancel();
+    unawaited(controller.close());
+  });
+
+  return controller.stream;
 });

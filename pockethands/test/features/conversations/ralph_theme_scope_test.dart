@@ -96,31 +96,33 @@ void main() {
   });
 
   test(
-      'the override is GATED on Ralph mode and wraps ChatScreen\'s own '
-      'Scaffold (Agent mode returns the bare scaffold)', () {
+      'the override is GATED on a live Autopilot loop and wraps ChatScreen\'s '
+      'own Scaffold (idle chats return the bare scaffold)', () {
     final src = libFile('lib/features/conversations/chat_screen.dart')
         .readAsStringSync();
     // Match the whole conditional, not just the pieces: the override
     // `Theme(data: ralphChatTheme(...), child: scaffold)` must be the TRUE arm
-    // of an `isRalph ? … : scaffold` ternary, and the FALSE arm must be the
-    // bare `scaffold`. This proves the recolour is (a) scoped to the locally
-    // built scaffold (the chat subtree, not the app theme) AND (b) gated on
-    // Ralph mode, so Agent-mode chats and every other screen stay unchanged.
-    // (`\s` matches across newlines via dotAll/multiLine — the ternary spans
+    // of a `loopActive ? … : scaffold` ternary, and the FALSE arm must be the
+    // bare `scaffold`. Phase 5 removed the Agent⇄Ralph toggle, so the orange is
+    // now re-keyed off `loopActive` (autopilotLoopActiveProvider, PRD §6.4) —
+    // not the old `isRalph` flag. This proves the recolour is (a) scoped to the
+    // locally built scaffold (the chat subtree, not the app theme) AND (b)
+    // gated on a live loop, so idle chats and every other screen stay
+    // unchanged. (`\s` matches across newlines via dotAll — the ternary spans
     // three lines in the source.)
     final gated = RegExp(
-      r'isRalph\s*\?\s*Theme\(\s*data:\s*ralphChatTheme\(.*?\),\s*'
+      r'loopActive\s*\?\s*Theme\(\s*data:\s*ralphChatTheme\(.*?\),\s*'
       r'child:\s*scaffold\s*\)\s*:\s*scaffold',
       dotAll: true,
     );
     expect(
       gated.hasMatch(src),
       isTrue,
-      reason: 'chat_screen.dart must return `isRalph ? Theme(data: '
+      reason: 'chat_screen.dart must return `loopActive ? Theme(data: '
           'ralphChatTheme(...), child: scaffold) : scaffold` so the orange is '
-          'scoped to the chat subtree AND gated on Ralph mode (B-AC3). An '
-          'unconditional wrap, or wrapping something other than the local '
-          'scaffold, must fail here.',
+          'scoped to the chat subtree AND gated on a live Autopilot loop '
+          '(B-AC3). An unconditional wrap, or wrapping something other than the '
+          'local scaffold, must fail here.',
     );
   });
 

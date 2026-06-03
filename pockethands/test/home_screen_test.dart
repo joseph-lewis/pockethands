@@ -220,7 +220,9 @@ void main() {
 
       final navBar = find.byType(NavigationBar);
       expect(navBar, findsOneWidget);
-      for (final label in const ['Home', 'Projects', 'Ralph', 'Settings']) {
+      // The Autopilot (formerly "Ralph") destination was renamed display-side
+      // in the unified-chat work — the route/identifier stays `ralph`.
+      for (final label in const ['Home', 'Projects', 'Autopilot', 'Settings']) {
         expect(
           find.descendant(of: navBar, matching: find.text(label)),
           findsOneWidget,

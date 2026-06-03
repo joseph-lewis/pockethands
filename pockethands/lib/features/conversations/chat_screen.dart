@@ -1857,55 +1857,64 @@ class _ComposerState extends ConsumerState<Composer> {
       context: context,
       builder: (sheetCtx) {
         return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                key: const ValueKey('composer-attach-camera'),
-                leading: Icon(Icons.photo_camera, color: scheme.primary),
-                title: const Text('Photo from camera'),
-                onTap: () =>
-                    Navigator.of(sheetCtx).pop(_AttachSource.camera),
-              ),
-              ListTile(
-                key: const ValueKey('composer-attach-gallery'),
-                leading: Icon(Icons.photo_library, color: scheme.primary),
-                title: const Text('Photo from library'),
-                onTap: () =>
-                    Navigator.of(sheetCtx).pop(_AttachSource.gallery),
-              ),
-              ListTile(
-                key: const ValueKey('composer-attach-file'),
-                leading: Icon(Icons.attach_file, color: scheme.primary),
-                title: const Text('File from device'),
-                subtitle: const Text(
-                  'Uploaded to the sandbox, path inserted as a chip',
+          // Scrollable so the sheet degrades gracefully instead of overflowing
+          // on short surfaces: PRD §3.5 (T10) added the "Run on Autopilot" row
+          // (+ Divider) below the four attachment rows, which can tip the column
+          // past the default modal-sheet max height on small viewports (a 16px
+          // bottom RenderFlex overflow). A SingleChildScrollView lets the extra
+          // row scroll into view rather than clip.
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  key: const ValueKey('composer-attach-camera'),
+                  leading: Icon(Icons.photo_camera, color: scheme.primary),
+                  title: const Text('Photo from camera'),
+                  onTap: () =>
+                      Navigator.of(sheetCtx).pop(_AttachSource.camera),
                 ),
-                onTap: () => Navigator.of(sheetCtx).pop(_AttachSource.file),
-              ),
-              // PRD §7.8 "Clipboard image paste (M7)": this row is the
-              // explicit invocation surface for reading an image off
-              // the system clipboard. Same code path as the gallery
-              // route on the controller side — both end up calling
-              // `addAttachment` with a [PickedAttachment].
-              ListTile(
-                key: const ValueKey('composer-attach-clipboard'),
-                leading: Icon(Icons.content_paste, color: scheme.primary),
-                title: const Text('Paste image from clipboard'),
-                subtitle: const Text(
-                  'Reads a copied image (PNG / JPEG / HEIC)',
+                ListTile(
+                  key: const ValueKey('composer-attach-gallery'),
+                  leading: Icon(Icons.photo_library, color: scheme.primary),
+                  title: const Text('Photo from library'),
+                  onTap: () =>
+                      Navigator.of(sheetCtx).pop(_AttachSource.gallery),
                 ),
-                onTap: () =>
-                    Navigator.of(sheetCtx).pop(_AttachSource.clipboard),
-              ),
-              // PRD §3.5 (G4) path 2: an always-on manual "Run on Autopilot"
-              // entry that bypasses the classifier and starts the loop directly.
-              const Divider(height: 1),
-              AutopilotOverflowMenuItem(
-                onRunAutopilot: () =>
-                    Navigator.of(sheetCtx).pop(_AttachSource.autopilot),
-              ),
-            ],
+                ListTile(
+                  key: const ValueKey('composer-attach-file'),
+                  leading: Icon(Icons.attach_file, color: scheme.primary),
+                  title: const Text('File from device'),
+                  subtitle: const Text(
+                    'Uploaded to the sandbox, path inserted as a chip',
+                  ),
+                  onTap: () => Navigator.of(sheetCtx).pop(_AttachSource.file),
+                ),
+                // PRD §7.8 "Clipboard image paste (M7)": this row is the
+                // explicit invocation surface for reading an image off
+                // the system clipboard. Same code path as the gallery
+                // route on the controller side — both end up calling
+                // `addAttachment` with a [PickedAttachment].
+                ListTile(
+                  key: const ValueKey('composer-attach-clipboard'),
+                  leading: Icon(Icons.content_paste, color: scheme.primary),
+                  title: const Text('Paste image from clipboard'),
+                  subtitle: const Text(
+                    'Reads a copied image (PNG / JPEG / HEIC)',
+                  ),
+                  onTap: () =>
+                      Navigator.of(sheetCtx).pop(_AttachSource.clipboard),
+                ),
+                // PRD §3.5 (G4) path 2: an always-on manual "Run on Autopilot"
+                // entry that bypasses the classifier and starts the loop
+                // directly.
+                const Divider(height: 1),
+                AutopilotOverflowMenuItem(
+                  onRunAutopilot: () =>
+                      Navigator.of(sheetCtx).pop(_AttachSource.autopilot),
+                ),
+              ],
+            ),
           ),
         );
       },
