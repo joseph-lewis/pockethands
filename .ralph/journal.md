@@ -176,3 +176,13 @@
 - Files changed: chat_ralph_status_pill.dart, chat_screen.dart, ralph_composer_status_strip.dart, home_body.dart, home_screen.dart, connect_agent_screen.dart, connected_agents_screen.dart, llm_profiles_screen.dart, settings_service.dart, ralph_archives/dashboard/progress/queue/stream_screen.dart, ralph_api.dart, slash_command_handler.dart, ralph_queue_attach_widget.dart, ralph_status_tile.dart
 - Commit: pending
 - Notes: String-literal CONTENTS only (16 files). Left toString() debug strings 'RalphStartResult(...)'/'RalphSynthesisResult(...)' (identifier/debug). Worker LLM tile → "Default Autopilot Model" (descendant of old "Default Ralph Wiggums Loop Model" tile + next-task visual check requires it); oracle tile → "Autopilot oracle model (overseer)". 'A Ralph' → 'An Autopilot' for grammar in ralph_api error strings. Existing tests asserting old strings are the NEXT task's (flutter test green) scope.
+
+### iter-005 @ 2026-06-03 13:40
+- Task picked: rg display-ish "Ralph" returns none user-facing; flutter analyze clean; flutter test green; Settings shows "Default Autopilot Model".
+- Result: success
+- Tests: pass (5 rename-affected files; 81 tests; flutter test --timeout=30s → All tests passed!)
+- Lint: pass (flutter analyze lib+test: No issues found)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated; 8/8 modules failed → skip_if_unreachable=true → gate passed)
+- Files changed: pockethands/test/chat_ralph_status_pill_test.dart, .../llm_profiles/default_ralph_runner_profile_tile_test.dart, pockethands/test/ralph_dashboard_screen_test.dart, pockethands/test/ralph_progress_screen_test.dart, pockethands/test/ralph_status_tile_test.dart
+- Commit: pending
+- Notes: iter-004 renamed lib display strings but left tests asserting old "Ralph" copy → 14 reds. Updated test assertions/descriptions to renamed strings ('Autopilot NN%', 'Default Autopilot Model', 'Autopilot oracle model (overseer)', 'Stop this Autopilot loop?', 'Autopilot report/archive/running/finished/awaiting...'). No production code touched. Remaining lib "Ralph" hits are only comments + class-name identifiers + toString() debug bodies (excluded by §5.2).

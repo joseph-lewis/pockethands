@@ -125,13 +125,13 @@ void main() {
       await tester.pumpAndSettle();
 
       // Worker tile label (oracle-split §5.1 relabel).
-      expect(find.text('Ralph worker model'), findsOneWidget);
+      expect(find.text('Default Autopilot Model'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('default-ralph-runner-profile')),
         findsOneWidget,
       );
       expect(
-        find.text('Not set — Ralph will use your active profile'),
+        find.text('Not set — Autopilot will use your active profile'),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
@@ -234,7 +234,7 @@ void main() {
       expect(settings.updates.single.value, isNull);
 
       expect(
-        find.text('Not set — Ralph will use your active profile'),
+        find.text('Not set — Autopilot will use your active profile'),
         findsOneWidget,
       );
     });
@@ -260,12 +260,12 @@ void main() {
         find.byKey(const ValueKey('default-ralph-runner-profile')),
         findsOneWidget,
       );
-      expect(find.text('Ralph worker model'), findsOneWidget);
+      expect(find.text('Default Autopilot Model'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('default-ralph-oracle-profile')),
         findsOneWidget,
       );
-      expect(find.text('Ralph oracle model (overseer)'), findsOneWidget);
+      expect(find.text('Autopilot oracle model (overseer)'), findsOneWidget);
 
       // Oracle subtitle reads the "Same as worker" copy when unset.
       expect(
@@ -414,12 +414,12 @@ void main() {
         find.byKey(const ValueKey('default-ralph-runner-profile')),
         findsOneWidget,
       );
-      expect(find.text('Ralph worker model'), findsOneWidget);
+      expect(find.text('Default Autopilot Model'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('default-ralph-oracle-profile')),
         findsOneWidget,
       );
-      expect(find.text('Ralph oracle model (overseer)'), findsOneWidget);
+      expect(find.text('Autopilot oracle model (overseer)'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('default-ralph-oracle-prime-profile')),
         findsOneWidget,

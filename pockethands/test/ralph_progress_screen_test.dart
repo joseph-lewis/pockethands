@@ -226,7 +226,7 @@ void main() {
     final adapter = await _pumpProgress(tester);
 
     expect(adapter.hit('/ralph/progress', 'GET'), isTrue);
-    expect(find.text('Ralph report: auth-refactor'), findsOneWidget);
+    expect(find.text('Autopilot report: auth-refactor'), findsOneWidget);
 
     // All section cards present.
     expect(find.byKey(const Key('ralph-progress-attention')), findsOneWidget);
@@ -321,7 +321,7 @@ void main() {
     final adapter = await _pumpProgress(tester, archiveSlug: 'auth-refactor');
     expect(adapter.hit('/ralph/review', 'GET'), isTrue);
     expect(adapter.hit('/ralph/progress', 'GET'), isFalse);
-    expect(find.text('Ralph archive: auth-refactor'), findsOneWidget);
+    expect(find.text('Autopilot archive: auth-refactor'), findsOneWidget);
     expect(find.byKey(const Key('ralph-progress-commits')), findsOneWidget);
   });
 }

@@ -260,19 +260,19 @@ void main() {
         findsOneWidget);
   });
 
-  testWidgets('label: shows "Ralph 65%" for trackerDone=13/trackerTotal=20',
+  testWidgets('label: shows "Autopilot 65%" for trackerDone=13/trackerTotal=20',
       (tester) async {
     await _pumpPill(tester, statusBody: _statusJson());
-    expect(find.text('Ralph 65%'), findsOneWidget);
+    expect(find.text('Autopilot 65%'), findsOneWidget);
   });
 
-  testWidgets('label: shows "Ralph —%" when trackerTotal is 0',
+  testWidgets('label: shows "Autopilot —%" when trackerTotal is 0',
       (tester) async {
     await _pumpPill(
       tester,
       statusBody: _statusJson(trackerDone: 0, trackerTotal: 0),
     );
-    expect(find.text('Ralph —%'), findsOneWidget);
+    expect(find.text('Autopilot —%'), findsOneWidget);
   });
 
   testWidgets('badge: shows "+2 queued" when queuePendingCount=2',
@@ -582,7 +582,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // The dashboard's confirm dialog copy — same wording (PRD §3.4 §3).
-    expect(find.text('Stop this Ralph loop?'), findsOneWidget);
+    expect(find.text('Stop this Autopilot loop?'), findsOneWidget);
     expect(find.byKey(const Key('chat-ralph-sheet-stop-loop-confirm')),
         findsOneWidget);
   });
@@ -783,24 +783,24 @@ void main() {
         });
 
     test('rounds (trackerDone / trackerTotal) to a whole percent', () {
-      expect(chatRalphPillLabel(mk(done: 13, total: 20)), 'Ralph 65%');
-      expect(chatRalphPillLabel(mk(done: 1, total: 3)), 'Ralph 33%');
-      expect(chatRalphPillLabel(mk(done: 2, total: 3)), 'Ralph 67%');
+      expect(chatRalphPillLabel(mk(done: 13, total: 20)), 'Autopilot 65%');
+      expect(chatRalphPillLabel(mk(done: 1, total: 3)), 'Autopilot 33%');
+      expect(chatRalphPillLabel(mk(done: 2, total: 3)), 'Autopilot 67%');
     });
 
-    test('degrades to "Ralph —%" when trackerTotal <= 0', () {
-      expect(chatRalphPillLabel(mk(done: 0, total: 0)), 'Ralph —%');
-      expect(chatRalphPillLabel(mk(done: 5, total: 0)), 'Ralph —%');
+    test('degrades to "Autopilot —%" when trackerTotal <= 0', () {
+      expect(chatRalphPillLabel(mk(done: 0, total: 0)), 'Autopilot —%');
+      expect(chatRalphPillLabel(mk(done: 5, total: 0)), 'Autopilot —%');
     });
 
     test('0% and 100% endpoints render', () {
-      expect(chatRalphPillLabel(mk(done: 0, total: 20)), 'Ralph 0%');
-      expect(chatRalphPillLabel(mk(done: 20, total: 20)), 'Ralph 100%');
+      expect(chatRalphPillLabel(mk(done: 0, total: 20)), 'Autopilot 0%');
+      expect(chatRalphPillLabel(mk(done: 20, total: 20)), 'Autopilot 100%');
     });
 
     test('clamps an out-of-bounds payload into [0, 100]', () {
-      expect(chatRalphPillLabel(mk(done: -3, total: 20)), 'Ralph 0%');
-      expect(chatRalphPillLabel(mk(done: 25, total: 20)), 'Ralph 100%');
+      expect(chatRalphPillLabel(mk(done: -3, total: 20)), 'Autopilot 0%');
+      expect(chatRalphPillLabel(mk(done: 25, total: 20)), 'Autopilot 100%');
     });
   });
 }

@@ -169,7 +169,7 @@ void main() {
     final adapter = await _pumpDashboard(tester, statusJson: _statusJson());
 
     expect(adapter.hit('/ralph/status', 'GET'), isTrue);
-    expect(find.text('Ralph: auth-refactor'), findsOneWidget);
+    expect(find.text('Autopilot: auth-refactor'), findsOneWidget);
     expect(find.byKey(const Key('ralph-dashboard-status-label')),
         findsOneWidget);
     expect(find.text('RUNNING'), findsOneWidget);
@@ -358,7 +358,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Confirm modal up — cancel first, no POST.
-    expect(find.text('Stop this Ralph loop?'), findsOneWidget);
+    expect(find.text('Stop this Autopilot loop?'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(adapter.hit('/ralph/stop', 'POST'), isFalse);

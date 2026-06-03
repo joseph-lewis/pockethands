@@ -141,7 +141,7 @@ void main() {
 
     expect(adapter.hit('/ralph/status', 'GET'), isTrue);
     expect(find.byKey(RalphStatusTile.tileKey), findsOneWidget);
-    expect(find.text('Ralph running on auth-refactor'), findsOneWidget);
+    expect(find.text('Autopilot running on auth-refactor'), findsOneWidget);
     // Summary line: 11/18 ✓ — iter 13 — runtime 15780s == 4h 23m.
     expect(find.text('11/18 tasks ✓ — iter 13 — 4h 23m'), findsOneWidget);
     expect(find.text('Last: "Add JWT refresh endpoint"'), findsOneWidget);
@@ -188,7 +188,7 @@ void main() {
       statusBody: _statusJson(status: 'completed'),
     );
     expect(find.byKey(RalphStatusTile.tileKey), findsOneWidget);
-    expect(find.text('Ralph finished auth-refactor'), findsOneWidget);
+    expect(find.text('Autopilot finished auth-refactor'), findsOneWidget);
   });
 
   testWidgets(
@@ -202,7 +202,7 @@ void main() {
       statusBody: _statusJson(status: 'awaiting_human'),
     );
     expect(find.byKey(RalphStatusTile.tileKey), findsOneWidget);
-    expect(find.text('Ralph awaiting you on auth-refactor'), findsOneWidget);
+    expect(find.text('Autopilot awaiting you on auth-refactor'), findsOneWidget);
   });
 
   testWidgets('tapping the tile fires onTap', (tester) async {
