@@ -1,31 +1,40 @@
-// Client-side Ralph slash-command parser + dispatcher (PRD §6.2,
-// T-RP-K2).
+// Client-side Autopilot slash-command parser + dispatcher (PRD §6.2,
+// §5.1, T-RP-K2).
 //
 // PRD §6.2 "Option A — Client-side parsing (recommended)": the chat
-// input regex-matches the finite set of `/ralph*` commands on submit
-// and routes matched commands straight to the typed [RalphApi] client
-// instead of the normal conversation send. This file is that router.
+// input regex-matches the finite set of `/autopilot*` commands on
+// submit and routes matched commands straight to the typed [RalphApi]
+// client instead of the normal conversation send. This file is that
+// router.
 //
-// Surface (PRD §6.2 regex — 12 commands + 3 stream aliases):
+// User-facing surface (PRD §5.1 — the `/autopilot*` family + `/auto`):
 //
-//   /ralph <text>            → POST  /ralph/start    (needs a PRD file)
-//   /ralph-status            → GET   /ralph/status
-//   /ralph-progress          → GET   /ralph/progress
-//   /ralph-stream            → GET   /ralph/stream  (SSE)
-//   /ralph-tail   (alias)    → GET   /ralph/stream
-//   /ralph-watch  (alias)    → GET   /ralph/stream
-//   /ralph-live   (alias)    → GET   /ralph/stream
-//   /ralph-stop [force]      → POST  /ralph/stop
-//   /ralph-answer <id> <txt> → POST  /ralph/answer
-//   /ralph-queue             → GET   /ralph/queue
-//   /ralph-queue-list        → GET   /ralph/queue
-//   /ralph-queue-add         → POST  /ralph/queue/add (needs a PRD file)
-//   /ralph-queue-remove <n>  → POST  /ralph/queue/remove
-//   /ralph-queue-clear       → POST  /ralph/queue/clear
-//   /ralph-review [<slug>]   → GET   /ralph/review
+//   /autopilot <text>            → POST  /ralph/start  (needs a PRD file)
+//   /auto <text>      (alias)    → POST  /ralph/start  (needs a PRD file)
+//   /autopilot-status            → GET   /ralph/status
+//   /autopilot-progress          → GET   /ralph/progress
+//   /autopilot-stream            → GET   /ralph/stream  (SSE)
+//   /autopilot-tail   (alias)    → GET   /ralph/stream
+//   /autopilot-watch  (alias)    → GET   /ralph/stream
+//   /autopilot-live   (alias)    → GET   /ralph/stream
+//   /autopilot-stop [force]      → POST  /ralph/stop
+//   /autopilot-answer <id> <txt> → POST  /ralph/answer
+//   /autopilot-queue             → GET   /ralph/queue
+//   /autopilot-queue-list        → GET   /ralph/queue
+//   /autopilot-queue-add         → POST  /ralph/queue/add (needs a PRD)
+//   /autopilot-queue-remove <n>  → POST  /ralph/queue/remove
+//   /autopilot-queue-clear       → POST  /ralph/queue/clear
+//   /autopilot-review [<slug>]   → GET   /ralph/review
+//
+// The legacy `/ralph*` token family (`/ralph`, `/ralph-status`, …) is
+// kept as a HIDDEN back-compat alias set: each `/ralph*` token parses
+// identically to its `/autopilot*` counterpart but is never advertised
+// in help/UI text (PRD §5.1). This protects muscle-memory, existing
+// notifications, and docs. The wire endpoints stay `/ralph/*` and the
+// internal identifiers ([RalphApi], `SlashCommandKind`) are unchanged.
 //
 // The natural-language variants ("morning report", "show me what
-// ralph is doing") are deliberately NOT matched here — per PRD §6.2
+// autopilot is doing") are deliberately NOT matched here — per PRD §6.2
 // they are the server-side microagents' job. This parser only ever
 // matches the exact `/`-prefixed token set.
 
@@ -106,9 +115,33 @@ class ParsedSlashCommand {
 class SlashCommandParser {
   SlashCommandParser._();
 
-  /// Command tokens longest-first so `/ralph-queue-add` can never be
-  /// shadowed by `/ralph-queue`, nor `/ralph-status` by `/ralph`.
+  /// Command tokens longest-first so `/autopilot-queue-add` can never be
+  /// shadowed by `/autopilot-queue`, nor `/autopilot-status` by
+  /// `/autopilot` (the `$`-anchored pattern also enforces this, but the
+  /// ordering is kept as belt-and-braces).
+  ///
+  /// The `autopilot*` family is the current user-facing surface (PRD
+  /// §5.1). The legacy `ralph*` family is kept as a HIDDEN back-compat
+  /// alias set — it parses identically but is never advertised in
+  /// help/UI text. `/auto` is the short start alias.
   static const List<String> _tokens = <String>[
+    // ── Autopilot family (current user-facing names) ──
+    'autopilot-queue-remove',
+    'autopilot-queue-clear',
+    'autopilot-queue-list',
+    'autopilot-queue-add',
+    'autopilot-queue',
+    'autopilot-status',
+    'autopilot-progress',
+    'autopilot-stream',
+    'autopilot-tail',
+    'autopilot-watch',
+    'autopilot-live',
+    'autopilot-stop',
+    'autopilot-answer',
+    'autopilot-review',
+    'autopilot',
+    // ── Ralph family (hidden back-compat aliases) ──
     'ralph-queue-remove',
     'ralph-queue-clear',
     'ralph-queue-list',
@@ -124,6 +157,8 @@ class SlashCommandParser {
     'ralph-answer',
     'ralph-review',
     'ralph',
+    // ── `/auto` — short start alias ──
+    'auto',
   ];
 
   /// `^/(<token>)(\s+<args>)?$` — case-insensitive, args may span
@@ -135,6 +170,24 @@ class SlashCommandParser {
   );
 
   static const Map<String, SlashCommandKind> _kinds = <String, SlashCommandKind>{
+    // ── Autopilot family (current user-facing names) ──
+    'autopilot': SlashCommandKind.start,
+    'auto': SlashCommandKind.start,
+    'autopilot-status': SlashCommandKind.status,
+    'autopilot-progress': SlashCommandKind.progress,
+    'autopilot-stream': SlashCommandKind.stream,
+    'autopilot-tail': SlashCommandKind.stream,
+    'autopilot-watch': SlashCommandKind.stream,
+    'autopilot-live': SlashCommandKind.stream,
+    'autopilot-stop': SlashCommandKind.stop,
+    'autopilot-answer': SlashCommandKind.answer,
+    'autopilot-queue': SlashCommandKind.queueList,
+    'autopilot-queue-list': SlashCommandKind.queueList,
+    'autopilot-queue-add': SlashCommandKind.queueAdd,
+    'autopilot-queue-remove': SlashCommandKind.queueRemove,
+    'autopilot-queue-clear': SlashCommandKind.queueClear,
+    'autopilot-review': SlashCommandKind.review,
+    // ── Ralph family (hidden back-compat aliases) ──
     'ralph': SlashCommandKind.start,
     'ralph-status': SlashCommandKind.status,
     'ralph-progress': SlashCommandKind.progress,
@@ -407,7 +460,7 @@ class SlashCommandHandler {
     final match = RegExp(r'^(\S+)\s+([\s\S]+)$').firstMatch(command.args);
     if (match == null) {
       return const SlashCommandFailure(
-        'Usage: /ralph-answer <question-id> <your answer>',
+        'Usage: /autopilot-answer <question-id> <your answer>',
         kind: SlashCommandKind.answer,
       );
     }
@@ -477,7 +530,7 @@ class SlashCommandHandler {
   ) async {
     if (command.args.isEmpty) {
       return const SlashCommandFailure(
-        'Usage: /ralph-queue-remove <position|id>',
+        'Usage: /autopilot-queue-remove <position|id>',
         kind: SlashCommandKind.queueRemove,
       );
     }
