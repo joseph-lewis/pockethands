@@ -26,3 +26,13 @@
 - Files changed: pockethands/lib/features/conversations/autopilot_routing.dart
 - Commit: pending
 - Notes: Pure-Dart, no Flutter/network imports. very-strong = >=2 distinct big-job signals (skipLlm+auto); single signal = suggest+LLM-confirm; fail-safe degrade in resolveRoute on unknown route.
+
+### iter-002 @ 2026-06-03 11:35
+- Task picked: Add `test/features/conversations/autopilot_routing_test.dart` covering hard-agent/questions/single-edits/strong keywords/checklists/confidence boundaries (0.59/0.60/0.89/0.90).
+- Result: success
+- Tests: pass (28 tests; `flutter test <file> --timeout=30s` → All tests passed!)
+- Lint: pass (flutter analyze on the new file: No issues found)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated; 11/11 modules failed → skip_if_unreachable=true → gate passed)
+- Files changed: pockethands/test/features/conversations/autopilot_routing_test.dart
+- Commit: pending
+- Notes: Test-only. One initial RED (a message contained "loop", a big-job keyword) confirmed tests exercise real logic; fixed by changing the message. Boundary tests use a neutral defer-heuristic so resolveRoute decides purely on confidence.
