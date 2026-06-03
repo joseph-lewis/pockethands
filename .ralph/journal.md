@@ -75,3 +75,13 @@
 - Files changed: .cursor/skills/ralph/scripts/_loop_inner.sh, .ralph/tracker.md
 - Commit: (this iter)
 - Notes: PRD §4.3 — in the RALPH_BLOCKED) case of the main dispatch, re-grep $ITER_LOG (global from run_one_iter) for the FULL `RALPH_BLOCKED:<message>` line (bare $ITER_MARKER token loses the message), fall back to "RALPH_BLOCKED", cap 500 chars, write last_block_reason via a python3 call reading the value from env vars — NOT json_set, whose `'''$value'''` source interpolation mangles quotes/backslashes (verified: json_set leaks wrapping quotes on a value containing `"`). Best-effort (2>/dev/null || warn) so it can't crash the driver under set -euo pipefail. Completes the chain: T2 reads/forwards last_block_reason via /ralph/status + push; this writes it. No test in tracker for T6 and the logic is inline in a case (not a function) so no isolated unit test added — avoided extracting-a-function refactor as scope drift. Pre-existing dirty .ralph/state.json (driver bookkeeping current_iter 6→8) stashed at iter start ("ralph-iter-stash"), left recoverable; not part of this commit.
+
+### iter-009 @ 2026-06-03 23:00
+- Task picked: T7 — Deploy overlay → new image tag → WSL → LIVE probe verification (Sonnet vs Opus) → completion report in docs/test-reports/.
+- Result: question_raised (user_blocking)
+- Tests: skipped (no code change — task is a live deploy/verify, blocked before any build)
+- Lint: skipped
+- Sentinel: skipped (no diff to review; blocker is infra, not code)
+- Files changed: none (only untracked diagnostics under .ralph/iterations/iter-009/ + the pending question)
+- Commit: none
+- Notes: T7 is the ONLY remaining unchecked task, so no skip-forward is possible. Live server https://oh.jeltechsolutions.com returns 502: the Docker Desktop ENGINE on the Windows host (WS2022) is wedged — GUI process running but Linux engine backend never starts, /var/run/docker.sock absent in WSL, docker fails. openhands-app systemd unit has crash-looped 1061×. SSH/sshpass into MVRAdmin@100.74.102.102 → wsl Ubuntu-24.04 --user claude works (passwordless sudo in WSL). Made ONE bounded non-destructive fix attempt: DockerCli.exe -SwitchLinuxEngine (exit 0) + 90s socket poll → still DOWN. Did NOT force-kill+relaunch Docker Desktop: a GUI launched from a non-interactive SSH session can't attach to the interactive Windows desktop session Docker Desktop needs to start its WSL2 engine, and that would likely leave it worse for the human fix. T1–T6 overlay code is committed and deploy-ready; the sole blocker is the dead Docker engine. Raised user_blocking Q-20260603T130027Z-iter9-T7-docker-engine-down.md — human must restart Docker Desktop on WS2022, then resume the loop (crash-looping unit self-heals once Docker is back).

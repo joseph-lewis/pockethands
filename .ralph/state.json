@@ -1,16 +1,17 @@
 {
   "version": 1,
   "started_at": "2026-06-03T08:07:40Z",
-  "last_iter_at": "2026-06-03T12:26:59Z",
-  "current_iter": 6,
-  "total_iters_run": 8,
+  "last_iter_at": "2026-06-03T12:52:03Z",
+  "current_iter": 9,
+  "total_iters_run": 9,
   "consecutive_failures": 0,
   "completed_tasks": 6,
   "total_tasks": 7,
-  "status": "running",
+  "status": "idle",
   "last_pid": 44741,
   "stop_requested": false,
   "running_prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/POCKETHANDS_RALPH_AGENTIC_CAPABILITY_GATE_PRD_2026-06-03.md",
-  "questions_raised": 0,
-  "last_error": null
+  "questions_raised": 1,
+  "last_error": null,
+  "blocked_on_question": null
 }
