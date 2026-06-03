@@ -237,3 +237,13 @@
 - Commit: pending
 - Notes: New GitBarHost mounts GitBar between message list and composer; collapse-on-typing moved to composerActiveProvider (composer writes it) so isolated Composer tests don't pull in git-bar network. chatGitPublishSettingsProvider resolves repo identity → effective project settings, defaults to §11 fallback (target=main, merge_push, auto_on_finish OFF) so unknown posture never auto-publishes. Auto-publish keys off autopilotLoopActiveProvider active→finished; OFF=affordance only, ON=merge&push/PR per git_publish.mode + SnackBar; failure=error SnackBar + affordance kept. Source=latest ralph/* from branches/search. Branch guard + FF-only/never-force enforced server-side. Phone push is server-side Stop hook (PushNotificationService is receive-only); in-app surface is the SnackBar.
 - Recovery note: an errant `git stash push` (wrong CWD path) caused `git stash pop` to drop+apply another branch's init-stash (stash sha ac0de599, file test_ralph_classify.py). Restored it with `git stash store` and removed the file from my tree — no work lost, my commit is clean.
+
+### iter-011 @ 2026-06-03 14:29
+- Task picked: FOLLOW-UP: re-add widget coverage for the loop-active orange chrome + `_ChatEmpty` (§6.4) — drive `autopilotLoopActiveProvider` to assert orange-when-loop-active and neutral otherwise.
+- Result: success
+- Tests: pass (flutter test test/features/conversations/chat_chrome_loop_active_test.dart → 2/2; loop test gate no-op exit 0)
+- Lint: pass (flutter analyze chat_chrome_loop_active_test.dart → No issues found; loop lint gate no-op exit 0)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated; 11/11 modules failed → skip_if_unreachable=true → gate passed; runId w3flnx2ah8286qn854x39c2z)
+- Files changed: pockethands/test/features/conversations/chat_chrome_loop_active_test.dart (new, test-only)
+- Commit: pending
+- Notes: Re-added coverage lost when composer_mode.dart's toggle-driven tests were deleted in Phase 5. New file boots the real ChatScreen via the proven chat_screen_test.dart harness (stub adapter/api/oauth, empty backlog, 1-day poll interval), overriding only autopilotLoopActiveProvider with a controllable Stream<bool> (same pattern as git_bar_host_test.dart). Two cases: loop-active → ralphChatTheme applied (colorScheme.outline == kRalphOrange) + "Autopilot mode" copy + orange autorenew icon; loop-inactive → neutral base theme (outline != kRalphOrange) + "No messages yet" + chat-bubble icon. No production code touched. NOTE: a stale secondary `pockethands/.ralph/` copy exists (iter-026 push-notify PRD) — canonical .ralph is repo root per config project_root; edited root tracker/journal only.
