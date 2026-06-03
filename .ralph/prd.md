@@ -1,816 +1,551 @@
-# GOCODE_NOTIFY_ENHANCEMENT — Auto-Push-on-Stop, Two-Way Settings Sync & a Sleek Notify Settings Surface
+<!--
+  GoCode — Unified Chat + Autopilot (Ralph rename) PRD
+  Author: human + Cursor (context-gathering session 2026-06-02)
+  Runner: intended for a claude-tmux Ralph loop on the Mac.
+  Scope: Flutter app (pockethands/) display-strings + composer routing,
+         PLUS one small server overlay endpoint (POST /api/v1/ralph/classify).
+  Wire identifiers (/api/v1/ralph/*, runner kinds, storage keys) stay `ralph`.
+  Only USER-FACING strings change to "Autopilot".
+-->
 
-> Extend the existing **GoCode Notify** product (the free phone-notification
-> bridge for Cursor / Claude Code / OpenCode / Ralph-Homer loops) with three
-> tightly-related capabilities:
+# GoCode — Unified Chat + Autopilot (Ralph Rename) PRD
+
+**Date:** 2026-06-02
+**Status:** planned
+**Scope:** `pockethands/` Flutter client (primary) + ONE additive server overlay endpoint
+**Brand precedent:** mirrors `GOCODE_REBRAND_PRD_2026-05-30.md` — rename **display strings only**, leave every wire-level identifier byte-for-byte unchanged.
+
+---
+
+## 0. TL;DR
+
+Today the chat composer has a manual **Agent ⇄ Ralph** `SegmentedButton` toggle. The user
+picks the mode by hand; "Ralph" means nothing to non-coders; and a small task can be
+accidentally fired as an autonomous loop (or a big task accidentally run as a single turn).
+
+This PRD does three things, with **zero feature loss**:
+
+1. **Remove the Agent/Ralph toggle entirely.** There is now **one chat**. It defaults to
+   normal turn-by-turn agent behaviour (because most tasks are small).
+2. **Auto-route on send (hybrid).** A cheap heuristic + a fast LLM classification turn
+   decides whether the request is a *small task* (→ normal agent turn) or a *long/big job*
+   (→ autonomous loop). **Very-high-confidence** big jobs auto-fire the loop; **borderline**
+   ones surface a one-tap suggestion chip ("This looks like a bigger job — Run on Autopilot? /
+   Just chat"). Small/ambiguous-short tasks always stay in normal chat. A user can ALWAYS
+   force a loop manually (button + `/autopilot` command) so loops never "fail to trigger
+   when wanted".
+3. **Rename "Ralph" → "Autopilot"** everywhere user-facing (Settings, queue screen, status
+   pill, composer chip, empty-state copy, slash command). Wire stays `ralph`.
+
+All existing Autopilot (Ralph) features are preserved exactly: the PRD synthesis, the
+autonomous loop, the **queue screen with reorder + per-entry ETAs**, the **status pill with
+`+N queued` badge + ETA-to-finish**, the composer status strip, the PRD sheet, the 5
+Autopilot screens, the Oracle-Prime rescue, and all slash commands. Only the *entry point*
+changes (auto-route + suggestion chip + manual button) and the *name* (Autopilot).
+
+---
+
+## 1. Background — current architecture (verified 2026-06-02)
+
+### 1.1 Mode selection (to be removed)
+- `pockethands/lib/features/conversations/composer_mode.dart` — `enum ComposerMode { agent, ralph }`,
+  default `agent`, persisted device-locally per conversation (`shared_preferences` key
+  `composer_mode.mode:<conversationId>`). Frame-0 pre-warm cache so a cold-launched Ralph
+  chat renders orange on frame 0.
+- `pockethands/lib/features/conversations/composer_mode_toggle.dart` — the `SegmentedButton`
+  widget (`kComposerModeToggleKey`), mounted in the AppBar of `chat_screen.dart`.
+
+### 1.2 Send branching (to be replaced by auto-route)
+- `chat_screen.dart` `_send()` (~line 1432): parses `/ralph*` slash commands first, then reads
+  the per-conversation `ComposerMode` and branches:
+  - `agent` → `_sendAgentTurn()` → `SendMessageService` (`/app-conversations/{id}/send-message`,
+    or `/conversations/{id}/pending-messages` when the agent is busy; local cap 10).
+  - `ralph` → `_sendRalphMode()` → `RalphApi.synthesize` → `POST /api/v1/ralph/synthesize`
+    (message → PRD → auto-start loop). Shows an optimistic bubble + "Drafting a plan…" +
+    a "Plan ready" snackbar with a "View PRD" action.
+
+### 1.3 The synthesize endpoint (reused as-is)
+- `POST /api/v1/ralph/synthesize` (`.pockethands-patches/v0/openhands/server/routes/ralph.py:681`)
+  already turns a plain message into a checkbox PRD (LLM via `ralph_synthesis.py`, deterministic
+  fallback) **and auto-starts the loop**. The new classifier does NOT replace this — it only
+  decides *whether* to call it. When we route to a loop, we call `synthesize` exactly like
+  `_sendRalphMode` does today.
+
+### 1.4 Ralph theming + features (preserved, renamed only)
+- `ralph_theme.dart` (orange chrome), `chat_ralph_status_pill.dart` (status pill + ETA formulas
+  `chatRalphEtaToFinish` / `chatRalphEtaToStart` / `chatRalphAvgSecondsPerPrd`),
+  `ralph_composer_status_strip.dart`, `ralph_queue_screen.dart` (reorder + per-entry ETAs),
+  `ralph_status_tile.dart` (`+N queued` badge), `ralph_prd_sheet.dart`, the 5 Autopilot screens
+  (`ralph_dashboard_screen.dart`, `ralph_progress_screen.dart`, `ralph_stream_screen.dart`,
+  `ralph_archives_screen.dart`, `ralph_queue_screen.dart`).
+- Slash commands: `slash_command_handler.dart` (`SlashCommandParser`, tokens `ralph`,
+  `ralph-status`, `ralph-queue*`, etc.).
+
+### 1.5 Brand precedent
+- The app already rebranded **PocketHands → GoCode** as a *display-string-only* pass
+  (`GOCODE_REBRAND_SUMMARY.md`). This PRD applies the SAME discipline to "Ralph → Autopilot":
+  user-visible text changes; wire identifiers, endpoints, storage keys, runner kinds, and
+  file names stay `ralph`.
+
+---
+
+## 2. Goals & non-goals
+
+### Goals
+- **G1.** One chat. No Agent/Ralph toggle. Default = normal agent turn.
+- **G2.** Auto-route each send: small → agent turn; big → Autopilot loop. Hybrid confidence:
+  auto-fire only on very-high confidence, else suggest with a one-tap chip.
+- **G3.** Never lose a feature. Every Autopilot capability remains reachable.
+- **G4.** Always allow a manual loop (button + `/autopilot`/`/auto` command) — loops must never
+  be impossible to trigger when the user wants one.
+- **G5.** Never hijack a small task into a loop without an explicit confirm (auto-fire only on
+  very-high confidence; everything below is suggest-then-confirm).
+- **G6.** Rename "Ralph" → "Autopilot" in ALL user-facing strings. Wire stays `ralph`.
+
+### Non-goals
+- **NG1.** No rename of `/api/v1/ralph/*`, runner kinds, `shared_preferences` keys, Dart file
+  names, class names, or provider names. (Internal `ralph` identifiers are invisible to users
+  and risky to rename — out of scope.)
+- **NG2.** No change to the autonomous loop engine, the supervisor, the queue state machine, or
+  the ETA formulas.
+- **NG3.** No change to GitHub OAuth, isolation, or MCP wiring.
+
+---
+
+## 3. The auto-routing design (hybrid)
+
+The router decides, **on send**, between three outcomes:
+
+| Outcome | When | Effect |
+|---|---|---|
+| `agent` | Default. Small/short/question/single-file/most tasks. | Normal agent turn (today's `_sendAgentTurn`). |
+| `autopilot_auto` | **Very-high-confidence** big job. | Auto-fire the loop (today's `_sendRalphMode` path) with a non-blocking "Building this on Autopilot — [Undo]" snackbar. |
+| `autopilot_suggest` | Borderline / medium-confidence big job. | Send the normal agent turn is NOT done yet — instead show an inline suggestion chip; user taps **Run on Autopilot** or **Just chat**. |
+
+### 3.1 Two-stage classification (cheap → smart)
+
+**Stage 1 — local heuristic (no network, instant).** Runs first in Dart. Produces a
+`provisionalRoute` + `provisionalConfidence` and can SHORT-CIRCUIT the LLM call:
+
+- **Hard agent (skip LLM, route `agent`):**
+  - message is a `/ralph*` / `/autopilot*` / `/auto*` slash command (already handled before routing),
+  - message length < 12 words AND no big-job keyword,
+  - message is clearly a question (starts with who/what/why/how/where/when/can/does/is/should, or ends with `?`) AND < 25 words,
+  - message references a single file/symbol edit ("rename X", "fix the typo in Y", "add a comment").
+- **Strong autopilot signal (still confirm via LLM unless very strong):** presence of any
+  big-job keyword/phrase, e.g.: `overnight`, `autonomous`, `keep going until`, `loop`,
+  `build the (whole|entire|full)`, `implement (all|every|the entire)`, `migrate the (whole|entire)`,
+  `refactor the (whole|entire|codebase)`, `end to end`, `e2e`, `test (every|all) (screen|page|flow)`,
+  `marionette`, `playwright`, `qa sweep`, `full test`, `until it (works|passes|builds)`,
+  `over the next (hour|few hours|night)`, multi-item checklists (≥3 lines starting `-`/`*`/`1.`).
+- Anything else → **defer to Stage 2**.
+
+> Note on testing tasks: the user explicitly called out that "test on marionette/playwright"
+> and similar QA sweeps are *usually* Autopilot. Those keywords are strong signals, but they
+> still pass through Stage 2 so a tiny "run the existing playwright test once" doesn't get
+> over-escalated. Stage 2's job is to catch that nuance.
+
+**Stage 2 — LLM classification turn (fast, server-side, cached model).** A NEW additive
+endpoint `POST /api/v1/ralph/classify` runs a single, tightly-bounded LLM turn using the
+caller's active LLM profile (reusing the exact guarded seam machinery in `ralph_synthesis.py`)
+and returns strict JSON:
+
+```json
+{ "route": "agent" | "autopilot", "confidence": 0.0-1.0, "reason": "<= 12 words" }
+```
+
+- Hard wall-clock cap (default 12s, env `POCKETHANDS_RALPH_CLASSIFY_TIMEOUT_SEC`). On timeout,
+  model error, or no-upstream → **degrade to the Stage-1 provisional** (fail safe: default `agent`
+  unless Stage 1 found a strong autopilot signal, in which case `autopilot_suggest`). Classification
+  NEVER blocks the user: while it runs we show a subtle inline spinner on the send affordance
+  (max the timeout), then resolve.
+
+### 3.2 Confidence → outcome mapping (the "hybrid" thresholds)
+
+Let `c` be the final confidence for **autopilot** (heuristic-strong cases may pin `c` high
+without the LLM; otherwise `c` comes from Stage 2):
+
+- `route == agent` (from LLM or heuristic) → **`agent`**. Always. No chip.
+- `route == autopilot` AND `c >= 0.90` → **`autopilot_auto`** (auto-fire + Undo snackbar).
+- `route == autopilot` AND `0.60 <= c < 0.90` → **`autopilot_suggest`** (chip).
+- `route == autopilot` AND `c < 0.60` → **`agent`** (too weak to even suggest; just chat).
+
+Thresholds are CONSTANTS in one Dart file (`autopilot_routing.dart`) so they can be tuned in
+one place. Defaults above. Document them inline.
+
+### 3.3 The Undo guarantee (anti-hijack for auto-fire)
+
+When `autopilot_auto` fires, we DO start the loop immediately (so the magical case is fast),
+but we show a persistent snackbar: **"Building this on Autopilot — Undo"** for ~8s. Tapping
+**Undo** calls `POST /api/v1/ralph/stop` (force) for that conversation and restores the message
+into the composer so the user can resend as a plain chat. This makes even the auto-fire path
+recoverable in one tap → satisfies G5 without sacrificing G2's magic.
+
+### 3.4 The suggestion chip (the borderline case)
+
+Rendered inline above the composer (NOT a modal — non-blocking). Copy:
+
+> ⚡ **Looks like a bigger job.** Run it on Autopilot so it keeps working until it's done?
+> **[ Run on Autopilot ]**  **[ Just chat ]**
+> _<reason from classifier, e.g. "multi-step build across several files">_
+
+- **Run on Autopilot** → `_startAutopilot()` (the synthesize path).
+- **Just chat** → `_sendAgentTurn()` with the original message; chip dismisses; the choice is
+  remembered for the rest of this conversation as a soft bias toward `agent` (so we stop nagging).
+- The chip auto-dismisses if the user edits/sends something else.
+
+### 3.5 Manual override (G4 — loops always reachable)
+
+Two always-on manual paths, independent of the classifier:
+
+1. **Visible affordance.** A small **"Run on Autopilot"** action in the composer overflow
+   (the `+`/attach menu or a long-press on the send button). Always available, even for a
+   one-word task. Bypasses the classifier and goes straight to `_startAutopilot()`.
+2. **Slash command.** `/autopilot <text>` and `/auto <text>` start a loop directly (route to the
+   same synthesize/start path the old `/ralph <text>` used). See §5 for the command rename.
+
+---
+
+## 4. Server: `POST /api/v1/ralph/classify` (NEW, additive)
+
+> **WSL-only rule reminder:** backend Python is edited on the WSL server, NOT the Mac. The
+> Mac repo carries the overlay under `.pockethands-patches/v0/...` and the rebuild flow in the
+> deploy runbook §2.5 ships it. This PRD's Dart work is Mac-side; the one Python file is an
+> **overlay edit** committed to `.pockethands-patches/v0/openhands/server/routes/ralph.py`
+> (+ a tiny helper in `ralph_synthesis.py`). The loop that runs this PRD on the Mac will edit
+> the overlay copy and the human will trigger the WSL rebuild — DO NOT ssh-edit live files.
+
+### 4.1 Contract
+- **Route:** `POST /api/v1/ralph/classify`, auth `ralph:start` permission (same as synthesize).
+- **Body:** `{ "message": str, "conversation_id": str, "selected_repository": str | null }`.
+- **200 response:**
+  ```json
+  { "route": "agent" | "autopilot", "confidence": 0.0, "reason": "string", "source": "llm" | "fallback" }
+  ```
+- **Errors:** `422 empty_message` (mirrors synthesize). NEVER 5xx for a model failure — degrade
+  to `{route:"agent", confidence:0.0, reason:"classifier unavailable", source:"fallback"}`.
+
+### 4.2 Implementation seam (reuse, don't reinvent)
+- Add `classify_task_route()` to `ralph_synthesis.py` alongside `synthesize_prd_markdown()`,
+  using the SAME guarded-import pattern (FileSettingsStore + LLM, all inside try/except, any
+  failure → `None`). It runs one `llm.completion()` off-thread under
+  `POCKETHANDS_RALPH_CLASSIFY_TIMEOUT_SEC` (default 12.0, floor 1.0).
+- Add a co-located prompt asset `ralph_classify_prompt.md` (next to `ralph_synthesis_prompt.md`)
+  with an inline `_FALLBACK_CLASSIFY_PROMPT`. The prompt instructs the model to return STRICT
+  JSON only, defines "big job" vs "small task", and gives few-shot examples (incl. the
+  marionette/playwright nuance: a *full* QA sweep = autopilot; running *one* existing test =
+  agent).
+- The route parses the model's JSON defensively (strip code fences, `json.loads`, clamp
+  `confidence` to [0,1], coerce unknown `route` → `agent`). Bad/unparseable → fallback.
+- Add an `info` log on the fallback path (mirrors the synthesize observability pattern) so a
+  broken user LLM profile is visible.
+
+### 4.3 Why a server endpoint (not client-only heuristics)
+The Stage-1 heuristics live in Dart and handle the obvious cases for free. The LLM stage MUST
+be server-side because the LLM profile + credentials live server-side (per-user isolation) —
+the app never holds the model key. This matches `synthesize` exactly.
+
+---
+
+## 5. Rename: "Ralph" → "Autopilot" (display strings only)
+
+**Rule:** change only strings a user can read. Leave every identifier (`ralph`, `Ralph` in
+class/var/file names, `/api/v1/ralph/*`, runner kinds, prefs keys) untouched. This is the same
+discipline that made the GoCode rebrand safe.
+
+### 5.1 Slash command rename (user-facing token only)
+In `slash_command_handler.dart`:
+- Add `autopilot`, `auto` tokens as **aliases** mapping to `SlashCommandKind.start`
+  (same as `ralph` → start). Add `autopilot-status`, `autopilot-queue`, `autopilot-stop`,
+  `autopilot-progress`, `autopilot-stream`, etc. aliases for each existing `ralph-*` token.
+- **Keep all `ralph*` tokens** as hidden back-compat aliases (parse identically, never advertised
+  in help/UI). This protects muscle-memory, existing notifications, and docs.
+- The `command` field on `ParsedSlashCommand` keeps the typed token (so we know which alias was
+  used) but **all user-facing help/hint text uses `/autopilot`**.
+- Any in-app "type `/ralph …`" hint strings → "type `/autopilot …`".
+
+### 5.2 String-map (apply each; LEFT is current user-facing text, RIGHT is new)
+This is the authoritative rename list. Search each file for the LEFT string and replace the
+**display text** only (NOT identifiers). Where a string is built from `composerModeLabel` etc.,
+update the function's returned string, not the enum case.
+
+| Where (file) | Current display text | New display text |
+|---|---|---|
+| `composer_mode_toggle.dart` `composerModeLabel` | `"Ralph"` | `"Autopilot"` (this toggle is being removed, but if any label survives, rename) |
+| `composer_mode_toggle.dart` `composerModeDescription` | `"Ralph mode: turn a request into a plan and run it autonomously"` | `"Autopilot: turn a request into a plan and run it until it's done"` |
+| `chat_ralph_status_pill.dart` | collapsed pill `"Ralph NN%"` | `"Autopilot NN%"` |
+| `chat_ralph_status_pill.dart` expanded sheet | `"Manage queue →"`, "Stop loop", any "Ralph" header | header → "Autopilot", keep "Stop", "Manage queue →" |
+| `ralph_queue_screen.dart` | screen title / "Ralph queue" / "Next up after current loop" | "Autopilot queue" / keep "Next up…" |
+| `ralph_status_tile.dart` | any "Ralph" label, `+N queued` badge tooltip | "Autopilot" |
+| `ralph_composer_status_strip.dart` | any "Ralph" label | "Autopilot" |
+| `ralph_prd_sheet.dart` | "Ralph PRD" / "Plan" headers | "Autopilot plan" / "Plan" |
+| `chat_screen.dart` `_ChatEmpty` (Ralph empty-state) | Ralph empty copy + icon caption | "Autopilot" copy |
+| `chat_screen.dart` snackbars | "Plan ready — building it autonomously now." | keep (no "Ralph"); ensure any "Ralph" text → "Autopilot" |
+| `home_screen.dart` / `home_body.dart` | any "Ralph" tile titles/subtitles | "Autopilot" |
+| `llm_profiles_screen.dart` | `"Default Ralph Wiggums Loop Model"` setting label + help | `"Default Autopilot Model"` + updated help text |
+| `settings_service.dart` | any user-facing "Ralph" copy (NOT the storage key) | "Autopilot" |
+| `connect_agent_screen.dart` / `connected_agents_screen.dart` | any "Ralph" user copy | "Autopilot" |
+| `project_detail_screen.dart` | any "Ralph" user copy | "Autopilot" |
+| `ralph_dashboard_screen.dart` / `ralph_progress_screen.dart` / `ralph_stream_screen.dart` / `ralph_archives_screen.dart` | titles/headers "Ralph …" | "Autopilot …" |
+| any "View PRD" / drafting copy | (no "Ralph") | keep |
+
+> **CRITICAL for the loop:** Before replacing, run `rg -n "Ralph" pockethands/lib` and review
+> EACH hit. Replace **display strings** (anything inside a user-visible `Text(...)`, tooltip,
+> `label:`, `title:`, snackbar, semantics label, help text). **DO NOT** replace: class names,
+> file names, provider names, variable names, comments referencing the engine, enum cases
+> (`ComposerMode.ralph`), prefs keys, or `/api/v1/ralph` paths. When unsure whether a hit is
+> user-facing, leave it and note it in the tracker.
+
+---
+
+## 6. Flutter implementation plan
+
+### 6.1 New files
+- `pockethands/lib/features/conversations/autopilot_routing.dart` — pure routing logic:
+  - `enum AutopilotRoute { agent, autopilotAuto, autopilotSuggest }`
+  - `class AutopilotRoutingThresholds` — the constants from §3.2 (`autoFire = 0.90`,
+    `suggestFloor = 0.60`).
+  - `AutopilotHeuristicResult classifyHeuristically(String message)` — pure Stage-1 (§3.1).
+    Returns `{ provisionalRoute, confidence, strong: bool, skipLlm: bool, reason }`.
+  - `AutopilotRoute resolveRoute({required String llmRoute, required double confidence, required AutopilotHeuristicResult heuristic})` — pure §3.2 mapping. Fully unit-testable, no Flutter/network.
+  - Keep ALL big-job keyword lists here as `const` so they're tunable in one place.
+- `pockethands/lib/services/autopilot_classifier_api.dart` — typed client for
+  `POST /api/v1/ralph/classify`. Method `classify({baseUrl, message, conversationId, selectedRepository})`
+  → `AutopilotClassification { route, confidence, reason, source }`. On any network/parse error
+  returns a `fallback` classification (route `agent`, confidence 0). 12s client timeout matching
+  the server cap. (May live inside `ralph_api.dart` instead — implementer's choice; keep it typed.)
+- `pockethands/lib/features/conversations/autopilot_suggestion_chip.dart` — the §3.4 inline chip
+  widget. Stateless; takes `reason`, `onRunAutopilot`, `onJustChat`. Stable key
+  `ValueKey('autopilot-suggestion-chip')`.
+
+### 6.2 Edits to `chat_screen.dart`
+- **Remove** the `ComposerModeToggle` from the AppBar actions. Remove the `isRalph`-driven
+  `Theme(...)` wrap of the whole Scaffold IF we drop per-conversation orange chrome for normal
+  chat. **Decision:** keep the orange Autopilot chrome ONLY while a loop is *active* for this
+  conversation (drive it off Autopilot status, not off the removed toggle). See §6.4.
+- Rework `_send()`:
+  1. Parse slash commands first (unchanged; now also matches `/autopilot`, `/auto`).
+  2. Run `classifyHeuristically(message)`.
+     - If `heuristic.skipLlm` → use heuristic route directly.
+     - Else call `autopilotClassifierApi.classify(...)` (show subtle send-spinner up to timeout),
+       then `resolveRoute(...)`.
+  3. Switch on the resolved `AutopilotRoute`:
+     - `agent` → `_sendAgentTurn()` (unchanged).
+     - `autopilotAuto` → `_startAutopilot()` + show the Undo snackbar (§3.3).
+     - `autopilotSuggest` → set `_pendingSuggestion = SuggestionState(message, reason)`; render
+       the chip; **do not send yet**. The user's tap resolves it.
+- Add `_startAutopilot()` = today's `_sendRalphMode()` body (synthesize path), renamed and reused
+  verbatim. Keep `_sendRalphMode` as a thin alias or rename call-sites — do NOT duplicate logic.
+- Add the "Run on Autopilot" manual action to the composer overflow / send long-press (§3.5).
+- The "Just chat" tap on the chip records a per-conversation soft bias (in-memory or reuse the
+  existing `composer_mode` store's space — but DO NOT resurrect the toggle UI) so we stop
+  suggesting for the rest of the session.
+
+### 6.3 Delete / retire
+- `composer_mode_toggle.dart` — **delete** (widget no longer mounted). Remove its tests.
+- `composer_mode.dart` — **keep the store** (it's harmless and the "Just chat" soft-bias may
+  reuse it), but the toggle/segmented UI is gone. If nothing references `ComposerModeController`
+  after the rework, delete it too and its tests. Implementer decides based on final wiring;
+  whichever path, leave NO dead `import` and NO unused provider.
+- Any test that asserts the toggle exists (`kComposerModeToggleKey`) → delete or rewrite to
+  assert the toggle is ABSENT and the chip/auto-route behaves correctly.
+
+### 6.4 Orange Autopilot chrome (preserve, re-trigger)
+Today the orange theme keys off `isRalph` (the removed toggle). Re-key it off **"is an Autopilot
+loop active for this conversation?"** — i.e. the Autopilot status pill already polls
+`/ralph/status`; when a loop is active for this conversation, apply `ralphChatTheme(...)`. This
+keeps the visual identity for live loops without a manual toggle. The status pill + composer
+status strip already render only when a loop exists, so this is a small condition change.
+
+---
+
+## 7. Tasks
+
+> Ordered so each task is independently verifiable (implement → test → verify). The loop should
+> check a box only when that task's verification passes. Dart tasks are Mac-side; the one
+> Python task is an **overlay edit** (`.pockethands-patches/v0/...`) — do NOT touch live WSL files.
+
+### Phase 1 — Pure routing logic (no UI yet)
+- [ ] Create `pockethands/lib/features/conversations/autopilot_routing.dart` with `AutopilotRoute`, `AutopilotRoutingThresholds` (autoFire 0.90, suggestFloor 0.60), `AutopilotHeuristicResult`, `classifyHeuristically(message)` (§3.1), and `resolveRoute(...)` (§3.2). No Flutter/network imports.
+- [ ] Add `test/features/conversations/autopilot_routing_test.dart` covering: hard-agent short messages, questions, single-file edits, strong-autopilot keywords (overnight/e2e/marionette/playwright/build-the-whole), multi-item checklists, and every confidence→outcome boundary (0.59, 0.60, 0.89, 0.90). All pass with `flutter test`.
+
+### Phase 2 — Server classify endpoint (overlay)
+- [ ] Add `classify_task_route()` + `ralph_classify_prompt.md` asset + `_FALLBACK_CLASSIFY_PROMPT` to `.pockethands-patches/v0/openhands/server/routes/ralph_synthesis.py`, mirroring `synthesize_prd_markdown()` (guarded imports, off-thread `llm.completion()`, `POCKETHANDS_RALPH_CLASSIFY_TIMEOUT_SEC` default 12.0 floor 1.0, returns `None` on any failure).
+- [ ] Add `POST /api/v1/ralph/classify` to `.pockethands-patches/v0/openhands/server/routes/ralph.py` (auth `ralph:start`, body `{message, conversation_id, selected_repository?}`, defensive JSON parse + clamp, `422 empty_message`, fallback `{route:"agent",confidence:0,source:"fallback"}` on any model failure, info-log on fallback). NEVER 5xx for model errors.
+- [ ] Add a Python unit test (overlay test dir) for the classify route: empty message → 422; model-unavailable → fallback agent; well-formed model JSON → passthrough; malformed model JSON → fallback. Document the WSL rebuild step in the tracker note (human triggers rebuild per runbook §2.5).
+
+### Phase 3 — Client classifier + send rework
+- [ ] Add typed classifier client `classify(...)` (in `autopilot_classifier_api.dart` or `ralph_api.dart`) → `AutopilotClassification`, with a 12s timeout and a safe `fallback` (route agent) on any error. Unit-test the JSON parse + error→fallback path.
+- [ ] Rework `chat_screen.dart` `_send()` to: parse slash commands → `classifyHeuristically` → (conditionally) `classify()` → `resolveRoute` → branch to `_sendAgentTurn` / `_startAutopilot` (+Undo) / show suggestion chip. Keep `_sendRalphMode` logic intact (rename to `_startAutopilot`, no duplication). `flutter analyze` clean.
+
+### Phase 4 — Suggestion chip + Undo + manual override
+- [ ] Create `autopilot_suggestion_chip.dart` (§3.4) and mount it above the composer when `_pendingSuggestion != null`. "Run on Autopilot" → `_startAutopilot`; "Just chat" → `_sendAgentTurn` + per-conversation soft-bias so it stops suggesting.
+- [ ] Implement the auto-fire Undo snackbar (§3.3): "Building this on Autopilot — Undo" (~8s); Undo calls `RalphApi.stop(force)` for the conversation and restores the message to the composer.
+- [ ] Add the always-on manual "Run on Autopilot" action (composer overflow menu AND/OR send-button long-press, §3.5). Bypasses the classifier. Add a widget test asserting it triggers `_startAutopilot`.
+
+### Phase 5 — Remove the toggle
+- [ ] Remove `ComposerModeToggle` from `chat_screen.dart` AppBar; delete `composer_mode_toggle.dart` and its tests. Re-key the orange Autopilot chrome off "loop active for this conversation" (§6.4), not the removed toggle.
+- [ ] Decide `composer_mode.dart`'s fate (keep store for soft-bias OR delete if unreferenced); ensure NO dead imports / unused providers. `flutter analyze` clean; rewrite/delete the toggle widget tests so the suite passes.
+
+### Phase 6 — Slash command rename
+- [ ] In `slash_command_handler.dart`: add `/autopilot` + `/auto` (+ `autopilot-status`, `autopilot-queue*`, `autopilot-stop`, `autopilot-progress`, `autopilot-stream` aliases) mapping to the same `SlashCommandKind`s; KEEP all `ralph*` tokens as hidden back-compat aliases. Update all user-facing help/hint strings to `/autopilot`.
+- [ ] Add/extend `slash_command_handler` tests: `/autopilot <text>` and `/auto <text>` parse to `start`; `/ralph <text>` still parses to `start` (back-compat); the longest-first ordering still resolves `/autopilot-queue-add` correctly.
+
+### Phase 7 — The "Ralph → Autopilot" string rename
+- [ ] Run `rg -n "Ralph" pockethands/lib` and rename ONLY user-facing display strings per the §5.2 table (status pill "Autopilot NN%", queue screen "Autopilot queue", LLM profile "Default Autopilot Model", empty-state, snackbars, home tiles, the 5 screens' titles). Do NOT touch identifiers/files/keys/endpoints/enum cases/comments.
+- [ ] `rg -n "\"Ralph|'Ralph| Ralph |>Ralph" pockethands/lib` (display-ish hits) returns no user-facing "Ralph" left; `flutter analyze` clean; `flutter test` green; visually confirm Settings shows "Default Autopilot Model".
+
+### Phase 9 — Git bar + Review/Merge/Push (§11)
+- [ ] Add the 6 `/api/v1/git/*` endpoints (§11.7) as an additive overlay router in `.pockethands-patches/v0/openhands/server/routes/` (new `git_ops.py`): `pull` (rebase --autostash), `push` (FF-only, never force), `diff`, `merge` (source→target + push), `pull-request` (push + open GitHub/GitLab PR via the user's linked OAuth token), `branches/search`. Branch guard + structured `{reason,detail}` errors. Mount on the app factory. Pytest with a fake git runner + temp repo + isolation test. (Human triggers WSL rebuild per runbook §2.5.)
+- [ ] Add typed client `pockethands/lib/services/git_ops_api.dart` for the 6 endpoints, each with a safe error path mapped to a user message. Unit-test JSON parse + error mapping.
+- [ ] Add `pockethands/lib/features/conversations/git_bar.dart` (key `chat-git-bar`): Pull + Push always; "Review & Merge" only when the conversation has a mergeable `ralph/*` Autopilot branch; collapses while the composer is focused/non-empty, expands when idle. Widget test: collapse-on-typing, Review&Merge visibility gating, muted state with no repo.
+- [ ] Add `pockethands/lib/features/conversations/review_merge_sheet.dart`: header + commit count + changed-files summary (`/git/diff`) + target-branch picker (default pre-selected from PRD C / repo default, remembers on change, §11.5) + side-by-side **Merge & push** (default) and **Create PR** (secondary) actions wired to `/git/merge` and `/git/pull-request`. Widget test both actions + branch retarget + remember-on-change.
+- [ ] Wire `chat_screen.dart`: mount the git bar; read `git_publish.mode` + default branch + `git_publish.auto_on_finish` from settings (PRD C if present, else fallbacks per §11); implement auto-publish-on-finish (§11.6) that fires Merge&push or Create PR when the loop finishes IF `auto_on_finish` is ON, respects branch guard + pull-before-push safety, and sends a phone notification on success/failure. Widget/integration test: auto-publish OFF (explicit affordance shown) vs ON (publishes + notifies); failure → explicit affordance + error notification.
+
+### Phase 8 — Final gate
+- [ ] Full `flutter analyze` clean + `flutter test` green across the whole `pockethands/` suite. No dead code, no unused imports, no references to the removed toggle. Update `docs/` with a short `GOCODE_UNIFIED_CHAT_AND_AUTOPILOT_SUMMARY.md` (what changed, files touched, the new routing thresholds, the rename map, the git-bar/merge endpoints, and the WSL-rebuild reminder for the classify + git endpoints).
+
+---
+
+## 8. Acceptance criteria
+- **A1.** No Agent/Ralph toggle anywhere in the UI. One chat.
+- **A2.** A short/question/single-file message → normal agent turn, no chip, no LLM-classify call (heuristic short-circuit).
+- **A3.** A clearly-big message ("build the whole onboarding flow and test every screen on marionette overnight") → loop auto-fires WITH an Undo snackbar.
+- **A4.** A borderline message → suggestion chip with a reason; "Run on Autopilot" starts a loop; "Just chat" sends a normal turn and stops suggesting for the session.
+- **A5.** "Run on Autopilot" manual action + `/autopilot`/`/auto` always start a loop regardless of classifier (G4).
+- **A6.** `/ralph …` still works (hidden back-compat).
+- **A7.** Every Autopilot feature still reachable: queue screen (reorder + per-entry ETAs), status pill (`+N queued` + ETA-to-finish), composer status strip, PRD sheet, all 5 screens, Oracle-Prime.
+- **A8.** No user-facing "Ralph" text remains; Settings reads "Default Autopilot Model".
+- **A9.** Classifier never blocks > timeout; on any failure it degrades to `agent` (or `suggest` if Stage-1 was strong) — never errors the send.
+- **A10.** `flutter analyze` clean, `flutter test` green.
+- **A11.** A collapsible git bar shows Pull + Push on any repo-backed chat and collapses while typing.
+- **A12.** A finished Autopilot loop shows "Review & Merge"; the sheet offers **Merge & push** (default) and **Create PR** (secondary), with a pre-selected, overridable, self-remembering target branch.
+- **A13.** With `git_publish.auto_on_finish` ON, a finished loop auto-publishes (merge&push or PR) + sends a notification; with it OFF, nothing lands without a tap. PR-opened branches can still be self-merged later via "Merge & push".
+- **A14.** No force-push anywhere; protected-branch guard respected; conflicts surface a clear error (AI-Solve resolution is PRD D).
+
+---
+
+## 9. Risks & mitigations
+- **R1 — Over-triggering loops.** Mitigated by: heuristic short-circuit to agent for short/question/single-file; LLM `suggest` (not auto) for the 0.60–0.90 band; auto-fire ONLY ≥ 0.90; Undo snackbar on auto-fire; "Just chat" soft-bias.
+- **R2 — Under-triggering (loops never fire when wanted).** Mitigated by: always-on manual "Run on Autopilot" button + `/autopilot`/`/auto` commands; strong-keyword heuristics; the suggestion chip surfaces the option even on medium confidence.
+- **R3 — Classifier latency.** Hard 12s cap; subtle spinner; degrade to heuristic on timeout. Most sends short-circuit with zero network.
+- **R4 — Rename breaks wiring.** Strict "display strings only" rule + per-hit review of `rg "Ralph"`; identifiers/endpoints/keys untouched (same safe approach as the GoCode rebrand).
+- **R5 — Editing live WSL Python.** The classify endpoint is an OVERLAY edit only; the loop must NOT ssh into WSL. Human triggers the rebuild (runbook §2.5).
+- **R6 — Removing `composer_mode` leaves dangling refs.** Phase 5 explicitly gates on `flutter analyze` clean and rewritten tests.
+
+## 10. Rollback
+- The classify endpoint is additive — disabling the client call (feature-flag the `_send` rework to always route `agent` unless slash/manual) reverts to plain chat without the loop auto-fire. The rename is cosmetic and reversible via the §5.2 map in reverse. The toggle deletion is the only non-trivial revert (restore from git history if needed).
+- The git bar / merge feature (§11–§13) is additive UI + additive endpoints — feature-flag the git bar off to revert.
+
+---
+
+## 11. Git bar + Review/Merge/Push (added 2026-06-02)
+
+> **Context:** audit on 2026-06-02 confirmed the app has NO git pull / push / merge / PR UI
+> today, and an Autopilot (Ralph) loop **only commits locally** on its `ralph/<timestamp>`
+> branch inside the server sandbox — there is no way for the user to get that work onto their
+> remote. This section closes that gap as part of the unified-chat feature.
 >
-> 1. **Auto-push-to-git after every prompt finishes** — an opt-in stop-hook
->    behaviour that `git add` + `git commit` (with an **AI-generated** commit
->    message describing what just changed) + `git push` to a user-chosen
->    branch, on BOTH the dev machine (Cursor/Claude stop hook) AND server-side
->    sandbox conversations driven from the phone app.
-> 2. **Two-way settings sync** — change a Notify setting from the phone app OR
->    from the dev machine (CLI / MCP), and it propagates to the server and to
->    every other linked machine + device. One source of truth (server), many
->    editors.
-> 3. **A first-class, sleek Notify settings surface in the app** — Notify is a
->    core feature of the GoCode brand now, so it must be easy to find (not
->    buried), pleasant to use, and cover the settings that matter without
->    overwhelming the user.
->
-> Strategic purpose: deepen the free utility that markets the paid GoCode app.
-> Auto-push-with-AI-commit-messages is a genuinely sticky, share-worthy feature;
-> the polished settings surface is what converts a one-line install into a
-> retained user.
+> **Dependency:** the per-project + global defaults this feature reads (default target branch,
+> "Create PR vs Merge & push" default, "auto-publish on loop finish" toggle) are OWNED by the
+> separate **Project Settings PRD (C)**, which is queued BEFORE this PRD. If C has shipped, read
+> those defaults from it (`GET /api/v1/settings` global + per-project override). If C is somehow
+> not present at build time, fall back to: target = repo default branch, mode = **Merge & push**
+> (Create PR OFF by default), auto-publish = OFF. Never hard-block on C.
 
----
+### 11.1 The collapsible git bar (chat page)
+A slim, elegant bar on the chat screen (above the composer, below the message list). Behaviour:
+- **Collapses while the user is typing** (composer focused / non-empty) → shrinks to a single
+  small git glyph so it's never in the way. **Expands when the composer is idle/empty.**
+- Always shows two primary actions when a repo is attached to the conversation: **Pull** and
+  **Push**. These operate on the conversation's current sandbox branch.
+- Shows a third action — **"Review & Merge"** — ONLY when the conversation has an Autopilot
+  loop branch (`ralph/<timestamp>`) with commits that are mergeable into the target branch
+  (i.e. a finished/finishable loop). Hidden otherwise so normal chats aren't cluttered.
+- Muted/disabled (with a tooltip) when there's no repo, no remote, or a git op is already
+  in flight. Never blocks the composer.
 
-## 0. Context the implementing agent MUST read first
+### 11.2 Pull
+- `Pull` → `POST /api/v1/git/pull` `{conversation_id}`. Server runs `git pull --rebase --autostash`
+  inside the sandbox on the current branch. On clean result → success snackbar + refresh.
+- On **conflict** → does NOT auto-resolve here (that's the AI-Solve flow, owned by the Notify
+  Pull-Before-Push PRD D); surface an error snackbar "Pull hit a conflict — resolve in chat" and,
+  if D has shipped, offer its **Acknowledge / AI-Solve** affordance. Keep this PRD's Pull simple:
+  clean pull or clear error. (Cross-ref PRD D §conflict.)
 
-This PRD is written to be executed by a **fresh-context Ralph iteration** that
-has never seen the conversation that produced it. Everything you need is here.
-Read §0.1–§0.6 fully before writing any code.
+### 11.3 Push
+- `Push` → `POST /api/v1/git/push` `{conversation_id, branch?}`. Server runs a plain
+  fast-forward `git push <remote> <branch>` (NEVER `--force`). `branch` defaults to the current
+  sandbox branch; the bar shows it and lets the user retarget via the §11.5 picker.
+- Non-FF rejection → error snackbar "Remote moved — Pull first." (No auto-pull here; that's D.)
 
-### 0.1 What already exists (do NOT rebuild it)
+### 11.4 Review & Merge (the Autopilot headline)
+Tapping **Review & Merge** opens a bottom sheet:
+- **Header:** "Merge Autopilot work" + the source branch (`ralph/<timestamp>`) + commit count.
+- **Optional diff preview:** a summarised changed-files list (`GET /api/v1/git/diff?conversation_id=…`
+  → files + insertions/deletions). Full per-file diff is a nice-to-have, not required for v1.
+- **Target branch row (§11.5):** pre-filled with the project default, tappable to change.
+- **Two actions side by side (per the user's decision):**
+  1. **Merge & push** (DEFAULT for most repos) → `POST /api/v1/git/merge` `{conversation_id,
+     source_branch, target_branch}` → server merges `source → target` (no-FF merge commit) and
+     pushes `target` to remote. One tap = on the remote's target branch.
+  2. **Create PR** (the safe/team option, OFF by default) → `POST /api/v1/git/pull-request`
+     `{conversation_id, source_branch, target_branch, title?, body?}` → server pushes the
+     `ralph/*` branch to remote and opens a PR (GitHub/GitLab) `source → target`. Returns the PR
+     URL (open in browser / copy). **After a PR is opened, the user can STILL press "Merge & push"
+     later to self-merge it** (the merge action is independent of whether a PR exists).
+- Which action is **primary/highlighted** is driven by the project/global default
+  (`git_publish.mode = merge_push | create_pr`, from PRD C; fallback `merge_push`). The other is
+  always present as the secondary action. So a solo-repo user taps one button to land on their
+  branch; a team-repo user defaults to PR but can still self-merge.
 
-GoCode Notify is **already shipped and substantial.** The base product PRD is
-`docs/GOCODE_NOTIFY_MCP_PRD_2026-05-31.md` — read it for the full architecture.
-The pieces you are EXTENDING:
+### 11.5 Target branch selection (per the user's decision)
+- The target branch defaults to the **project-level default branch** (PRD C), else the repo's
+  HEAD/main branch.
+- The merge sheet ALWAYS shows a **branch picker with the default already selected/highlighted**,
+  so the user can change it in one tap if needed, OR just submit with the pre-selected default in
+  one extra tap (no forced typing).
+- **When the user picks a different branch, remember it** as the new project default (write-through
+  to PRD C's per-project setting if present; else remember device-locally per repo). So: default
+  on the project level, but it self-updates on change, and is always overridable per-merge.
+- Branch list comes from `GET /api/v1/git/branches/search?conversation_id=…` (the not-yet-built
+  read-only endpoint referenced in `project_detail_screen.dart`); free-text fallback if it 404s.
 
-| Layer | Path | Language |
+### 11.6 Auto-publish on loop finish (per the user's decision)
+- DEFAULT: **explicit tap** — a finished Autopilot loop surfaces the "Review & Merge" affordance;
+  nothing lands automatically.
+- BUT a setting (owned by PRD C, both **global** and **per-project**) — `git_publish.auto_on_finish`
+  — when ON, makes a finished Autopilot loop **automatically Merge & push to the target branch**
+  (or open a PR, per `git_publish.mode`) WITHOUT a tap. This is for users who want "never lose the
+  code, pick it up on my computer anytime." Still respects the branch guard (never auto-publish to
+  a protected branch unless separately allowed, mirroring the Notify PRD's posture) and the
+  pull-before-push safety (PRD D) so an auto-publish never force-pushes or clobbers remote work.
+- When `auto_on_finish` fires, send a phone notification ("Autopilot finished — merged to `<branch>`
+  and pushed") so the user knows. On any failure (conflict / non-FF) → fall back to the explicit
+  "Review & Merge" affordance + an `error` notification (never silently lose work).
+
+### 11.7 Server endpoints (NEW, additive overlay — WSL rebuild required)
+All under `/api/v1/git` (additive; none exist today). Auth: same per-user JWT as conversations.
+Each operates inside the caller's JWT-isolated sandbox for `conversation_id`.
+
+| Endpoint | Body | Action |
 |---|---|---|
-| CLI + MCP server (`@gocode/notify`) | `tools/gocode-notify/src/` | Node / TypeScript (ESM, zero runtime deps except `@modelcontextprotocol/sdk`) |
-| Server pairing + send + key mgmt | `.pockethands-patches/v0/openhands/server/push/notify_routes.py` | Python (FastAPI) |
-| Server DB models | `.pockethands-patches/v0/openhands/server/push/models.py` | Python (SQLAlchemy → `~/.openhands/push.db`) |
-| FCM fan-out | `.pockethands-patches/v0/openhands/server/push/dispatcher.py` | Python |
-| Flutter pairing UI | `pockethands/lib/features/settings/connect_agent/` | Dart |
-| Flutter app settings sync | `pockethands/lib/features/settings/system_prompt/settings_service.dart` | Dart |
-
-Key facts about the existing code you MUST honour:
-
-- **The CLI funnels EVERY trigger through one `send()`** (`tools/gocode-notify/src/send.ts`)
-  → `POST /api/v1/notify/send`, authenticated by a scoped `gck_…` Bearer key
-  resolved server-side to the bound `user_id`. **A client NEVER supplies a
-  user_id** (`extra="forbid"` on every schema — per-user isolation, base PRD §0.4).
-- **Stop hooks are written by the installer** into `~/.cursor/hooks.json`
-  (`cursor.ts`, `CURSOR_STOP_COMMAND`) and `~/.claude/settings.json`
-  (`claude.ts`, `CLAUDE_HOOK_COMMANDS`). They shell out to
-  `gocode-notify send … || true` — the `|| true` guarantees a slow/failed
-  push can NEVER block the agent's turn (base PRD §4.4).
-- **Local config lives in `~/.gocode/`** (`creds.ts`): `credentials` (secret,
-  chmod 600 — `{api_key, server, user_id, label}`) and `config.json`
-  (non-secret prefs, round-trips unknown keys).
-- **Notification behaviour is currently hard-wired.** There are NO settings
-  for thresholds, per-kind toggles, quiet hours, or git. The only "gate" today
-  is a 30s server-side dedupe window. Everything in this PRD is net-new
-  settings + one net-new client behaviour (git push).
-- **There is currently NO notify-settings GUI/TUI/API.** Users re-run
-  `setup`/`login` to pair, and revoke from the app. This PRD adds the settings
-  surface + sync.
-- **Server settings sync uses `agent_settings_diff`.** The app reads
-  `GET /api/v1/settings` and writes `POST /api/v1/settings` with body
-  `{"agent_settings_diff": {"<field>": <value>}}` (a partial deep-merge,
-  per-user, keyed by GitHub `user_id`). This is the pattern `memory_enabled`,
-  `default_ralph_runner_profile`, `oracle_escalation_mode` all use — see
-  `settings_service.dart` `updateField()`. **Notify settings will live in a
-  dedicated server store (NOT `agent_settings`) — see §3 for why.**
-
-### 0.2 Hard repo rules (from AGENTS.md — non-negotiable)
-
-- **Never edit backend Python files in the live tree on the Mac.** All server
-  changes are **overlay patches** under `.pockethands-patches/v0/…`, applied
-  WSL-side per the deploy runbook rebuild flow. The Mac repo holds Flutter +
-  TypeScript CLI + patch overlays only.
-- **Never commit secrets.** No service-account JSON, `.env`, `*.key`, tokens.
-- **Per-user isolation is non-negotiable.** A user's API key/JWT may only ever
-  read/write/send to that user's own data. Enforce server-side from the
-  key→user (or JWT→user) binding; never trust a client-supplied user id.
-- **The CLI stays zero-dependency** (Node built-ins + `@modelcontextprotocol/sdk`
-  only). No new npm deps. Git is invoked via `child_process` (built-in);
-  no `simple-git`, no `isomorphic-git`.
-- **Commit before walking away** — every Ralph iter auto-commits.
-
-### 0.3 The two distinct "auto-push" surfaces (read this or you'll build the wrong thing)
-
-There are TWO completely separate git contexts, and this PRD covers BOTH
-(the human chose "both"):
-
-| Surface | Where git lives | Trigger | Who runs `git push` |
-|---|---|---|---|
-| **(P1) Dev-machine push** | The local repo Cursor/Claude is editing on the user's computer | The Cursor `stop` / Claude `Stop` hook | `gocode-notify` CLI (Node, on the dev machine) |
-| **(P2) Sandbox push** | The per-user server-side OpenHands sandbox repo (when the user drives an agent from the **phone app**) | The end of a server-side conversation turn | The server (Python), inside the user's JWT-isolated sandbox |
-
-They share the SAME user-facing settings (enable/disable, target branch,
-branch-guard, AI-commit-message preference) but have **different execution
-engines**. Build P1 in the TypeScript CLI and P2 in the server overlay; both
-read the same per-user Notify settings from the server (§3).
-
-### 0.4 Why the AI commit message is generated locally (P1) — "for free"
-
-The user wants AI-written commit messages "for free" (no extra paid API call).
-The cheap, correct answer for **P1 (dev machine)** is to **reuse the coding
-agent's own credentials/model that are already configured on that machine**:
-
-- Cursor and Claude Code both have a configured model + creds locally. The
-  stop hook fires AFTER the agent has finished — we can ask the *same* runtime
-  (or its CLI) to summarise the staged diff into a commit message, OR shell to
-  a small local model if the user has one.
-- This is "free" because it reuses creds the user already pays for; GoCode
-  spends nothing.
-- **Deterministic fallback is MANDATORY.** If no local model/creds are
-  resolvable, OR the summary call times out (hard 8s cap), fall back to a
-  structured deterministic message built from `git diff --stat` +
-  changed-file list + branch + agent source. The push must NEVER block or
-  fail because the AI summary was unavailable. See §2.3 for the exact
-  resolution chain and fallback template.
-
-For **P2 (server sandbox)** the server already has the user's **active LLM
-profile** — use it directly to summarise the sandbox diff (the user is already
-paying for that model). Same deterministic fallback applies.
-
-### 0.5 Safety posture (the human chose the conservative defaults)
-
-Auto-push is destructive-ish (it pushes code automatically). Therefore:
-
-- **OFF by default.** Auto-push is opt-in, per the human's choice. A freshly
-  paired machine does NOT auto-push until the user enables it.
-- **Explicit first-time confirmation.** The first time auto-push is enabled
-  (from app or CLI), the user sees a clear confirmation explaining what it
-  does, that it pushes after every turn, and the target branch.
-- **Branch guard (default ON).** Even when auto-push is enabled, NEVER
-  auto-push to `main`/`master` unless the user has *separately* toggled
-  "allow auto-push to protected branches". The default target is the current
-  feature/dev branch; pushing to a protected branch requires an explicit
-  second opt-in. This protects users from auto-shipping to production.
-- **No force-push, ever.** Auto-push is a plain `git push` (fast-forward).
-  If the push is rejected (non-FF, e.g. remote moved), DO NOT force — log it,
-  send an `error`-kind notification ("auto-push failed: needs manual pull"),
-  and stop. Never `git push --force` under any circumstance.
-- **Never block the agent.** All git work in P1 is wrapped so a failure or
-  timeout exits 0 (same contract as `send`). A failed push must never wedge
-  Cursor/Claude.
-
-### 0.6 Decisions locked by the human (do not relitigate)
-
-| # | Decision | Choice |
-|---|---|---|
-| D1 | Auto-push surface | **Both** P1 (dev-machine stop hook) AND P2 (server sandbox) |
-| D2 | AI commit message generation | **Reuse the local agent/LLM creds already on the machine** (P1); server uses the **active LLM profile** (P2); deterministic fallback mandatory both ways |
-| D3 | Branch indicator location | **Chat-screen app bar** — a branch chip/icon, always visible, tap → branch picker bottom sheet |
-| D4 | Auto-push default | **OFF, explicit opt-in, first-time confirmation** + branch guard (D-extra) |
-| D5 | Extra settings to build | **Quiet hours**, **per-kind toggles**, **min-duration threshold**, **prominent test-push + health**, **rename/manage machines inline**, **per-project/per-repo overrides** |
-
----
-
-## 1. End-to-end architecture (after this PRD lands)
-
-```
-┌──────────────── USER'S DEV MACHINE (P1) ────────────────┐
-│ Cursor / Claude Code / OpenCode                          │
-│   stop hook → gocode-notify send …                       │
-│                 │                                        │
-│                 ├─(NEW) if auto-push ON for this repo:    │
-│                 │     gocode-notify push-on-stop          │
-│                 │       → git add -A                      │
-│                 │       → AI commit msg (local model)     │
-│                 │         or deterministic fallback       │
-│                 │       → git commit                      │
-│                 │       → git push <branch> (FF only)     │
-│                 │       → send(kind=finished, body=msg)   │
-│                 │                                        │
-│   reads ~/.gocode/{credentials,config.json}              │
-│   (NEW) gocode-notify config get|set  ⇄  server          │
-└──────────────────────────────┬───────────────────────────┘
-                                │ HTTPS (gck_ key)
-   ┌────────────────────────────┘
-   ▼
-GoCode server (oh.jeltechsolutions.com)
-  (EXISTING) POST /api/v1/notify/{pair/start,pair/claim,send}
-  (EXISTING) GET/DELETE /api/v1/notify/keys
-  (NEW)  GET  /api/v1/notify/settings           ← read merged settings (CLI: gck key; app: JWT)
-  (NEW)  PUT  /api/v1/notify/settings           ← write settings (CLI or app)
-  (NEW)  GET  /api/v1/notify/settings/projects  ← per-project overrides
-  (NEW)  PUT  /api/v1/notify/settings/projects/{repo_key}
-  (NEW)  notify_settings table  (per-user, source of truth)
-  (NEW)  PATCH /api/v1/notify/keys/{id}         ← rename a machine label
-  └─ P2: end-of-sandbox-turn hook reads notify_settings,
-         does the same git flow inside the user's sandbox.
-                                │ FCM
-                                ▼
-                          📱 GoCode app
-   (NEW) Notify settings screen — reads/writes the SAME /notify/settings
-   (NEW) chat app-bar branch chip — reads/writes target branch
-```
-
-The **server `notify_settings` table is the single source of truth.** The app
-edits it over JWT; the CLI edits it over the `gck_` key; both read the merged
-result. Other linked machines pick up changes on their next `send` (which
-piggy-backs a settings refresh) or via an explicit `gocode-notify config pull`.
-
----
-
-## 2. P1 — Dev-machine auto-push (TypeScript CLI)
-
-### 2.1 New CLI command: `gocode-notify push-on-stop`
-
-Add a new subcommand to `tools/gocode-notify/src/cli.ts` `COMMANDS` and a new
-module `tools/gocode-notify/src/push.ts`. Signature:
-
-```
-gocode-notify push-on-stop [--source cursor|claude_code|opencode]
-                           [--cwd <dir>]        # repo root; defaults to $PWD
-                           [--dry-run]          # print what it WOULD do, no git writes
-                           [--server URL]
-                           [--agent-driven]
-```
-
-Behaviour (ALL steps best-effort, ALWAYS exit 0 — never block the turn):
-
-1. **Resolve settings.** Read merged Notify settings for this repo (§3):
-   `GET /api/v1/notify/settings` keyed by the `gck_` key, plus any
-   per-project override for this repo's `repo_key` (see §2.5). Cache the
-   result in `~/.gocode/config.json` under `notify_settings` with a short TTL
-   (default 60s) so the hot path doesn't always round-trip the network; if the
-   network is down, use the cached copy; if no cache, treat auto-push as OFF
-   (fail-safe).
-2. **Gate.** If `auto_push.enabled !== true` for this repo → exit 0 (no-op).
-3. **Verify git repo.** `git rev-parse --is-inside-work-tree`. If not a repo,
-   or git missing → log + exit 0.
-4. **Determine branch** (§2.4). Apply the branch guard (§0.5): if the resolved
-   branch is protected and `allow_protected !== true` → log "skipped: protected
-   branch", send NO push, exit 0.
-5. **Stage.** `git add -A`. If nothing staged (clean tree) → exit 0 (nothing
-   to commit; do not send a spurious notification).
-6. **Compose commit message** (§2.3).
-7. **Commit.** `git commit -m "<msg>"` (no `--amend`, no hooks bypass unless
-   the user set `skip_git_hooks`, which defaults false).
-8. **Push.** `git push <remote> <branch>` (FF only — never `--force`). On
-   non-FF rejection → send `kind=error` body "auto-push rejected (remote moved);
-   pull + retry", exit 0.
-9. **Notify.** On success, `send({kind: "finished", title, body, source,
-   project, dedupe_key})` where `body` includes the commit summary + branch +
-   short SHA. Reuse the existing `send()` path so dedupe/outbox/logging all
-   apply unchanged.
-
-### 2.2 Wiring the hook (do NOT double-fire notifications)
-
-The hook today is `gocode-notify send --kind finished …`. We must NOT end up
-sending two pushes (one from `send`, one from `push-on-stop`). The rule:
-
-- When auto-push is **enabled for the repo**, `push-on-stop` OWNS the
-  end-of-turn notification (it sends after the commit, with the commit summary
-  in the body). The plain `send` hook must be suppressed for that turn.
-- When auto-push is **disabled**, the plain `send` hook fires as it does today.
-
-Implementation: change the installed hook command (`cursor.ts`
-`CURSOR_STOP_COMMAND`, `claude.ts` `CLAUDE_HOOK_COMMANDS` Stop entry) to call a
-single dispatcher that decides:
-
-```sh
-gocode-notify on-stop --source cursor --dedupe-key cursor-stop || true
-```
-
-New `on-stop` command logic: resolve settings → if `auto_push.enabled` for this
-repo, run the `push-on-stop` flow (which sends its own notification); else run
-the existing `send --kind finished` flow. This keeps it to ONE hook entry, one
-notification per turn, and stays backward-compatible (existing installs upgrade
-their hook on next `setup`/`--force`). Keep `send`, `test`, `push-on-stop` as
-independently-callable commands for power users + tests. The `uninstall`
-markers must be updated to match the new `on-stop` command string while STILL
-matching the old `send --source cursor` string (so old installs uninstall
-cleanly) — match by the stable `["gocode-notify", "--source cursor"]` /
-`["gocode-notify", "--source claude_code"]` token pairs, which both old and new
-commands contain.
-
-### 2.3 AI commit-message generation (local, "free") + deterministic fallback
-
-New module `tools/gocode-notify/src/commit_message.ts`. Function
-`composeCommitMessage({ stagedDiff, statSummary, branch, source, settings })`.
-
-**Resolution chain (first that works wins, 8s hard cap total):**
-
-1. **`commit_message.mode === "deterministic"`** → skip AI entirely, use the
-   template below. (User opted out of AI.)
-2. **Local agent CLI summariser** (when `mode` is `ai` or `auto`): if a local
-   summariser command is configured/detected, pipe it the diff and read back a
-   one-line subject + optional body. Detection order:
-   - `settings.commit_message.command` (explicit user-provided command, e.g.
-     `"claude -p"`, `"cursor-agent --print"`, `"ollama run llama3.2"`) — run it
-     with the diff on stdin and a fixed prompt prefix.
-   - Auto-detect from `--source`: if `claude_code`, try `claude` on PATH; if
-     `cursor`, try `cursor-agent` on PATH; else try `ollama` if present.
-   - The prompt: *"Write a concise git commit message (imperative subject ≤ 72
-     chars, optional 1–3 line body) describing these staged changes. Output ONLY
-     the message."* Pass `git diff --staged` (truncated to a configurable byte
-     cap, default 60 KB, to keep it cheap) + `git diff --staged --stat`.
-3. **Deterministic fallback** (always available, used if 1/2 fail or time out):
-
-```
-<type>: <N> file(s) changed on <branch>
-
-<stat block: up to 10 "path | +A -D" lines, then "...and M more">
-
-Auto-committed by GoCode Notify (source: <source>).
-```
-
-where `<type>` is inferred cheaply from the changed paths (`docs:` if all under
-docs/`*.md`; `test:` if all under test dirs; `chore:` for config/lockfiles;
-else `feat:`). This must be deterministic and dependency-free.
-
-**Important:** sanitise AI output — strip code fences, leading "Here is…"
-preambles, and clamp the subject line length. If the AI returns empty/garbage,
-use the fallback. The commit message is passed to `git commit -m` via a temp
-file (`-F`) to safely handle multi-line bodies and quotes.
-
-### 2.4 Branch resolution
-
-The effective push branch is resolved in this order:
-
-1. **Per-project override** for this repo's `repo_key` (§2.5), if the user set
-   one in the app/CLI (`auto_push.branch`).
-2. Else the **global default branch** setting (`auto_push.default_branch`), if
-   set and that branch exists locally.
-3. Else the **current checked-out branch** (`git rev-parse --abbrev-ref HEAD`).
-
-Never auto-create branches. If a configured branch doesn't exist locally, fall
-back to the current branch and note it in the notification body. Apply the
-protected-branch guard AFTER resolution (§0.5).
-
-### 2.5 `repo_key` — stable per-repo identity
-
-Per-project overrides + the app's branch picker need a stable key for "this
-repo" that BOTH the dev machine and the app agree on. Define:
-
-```
-repo_key = sha256( normalize(git remote get-url origin) )[:16]
-```
-
-normalised by lowercasing, stripping `.git`, and canonicalising
-`git@github.com:owner/repo` ↔ `https://github.com/owner/repo` to the same
-`github.com/owner/repo` form. If there is no `origin` remote, fall back to
-`local:<basename of repo root>` (clearly marked as machine-local, not
-syncable across machines). The CLI sends `repo_key` + a human `repo_label`
-(the `owner/repo` or basename) with settings reads/writes so the app can show
-a friendly per-repo list.
-
-### 2.6 `gocode-notify config` command (CLI-side settings editor)
-
-New subcommand so users can change settings from the terminal (the human
-explicitly wants this editable from the dev machine, not only the app):
-
-```
-gocode-notify config get [--repo]                 # print merged settings (JSON or pretty)
-gocode-notify config set <key> <value> [--repo]   # write one setting → server
-gocode-notify config pull                          # force-refresh local cache from server
-```
-
-- `config set auto_push.enabled true` → `PUT /api/v1/notify/settings`.
-- `config set auto_push.branch dev --repo` → per-project override for the
-  current repo's `repo_key`.
-- `config set quiet_hours "23:00-07:00"`, `config set min_duration_seconds 30`,
-  `config set kinds.error false`, etc.
-- Writes go to the server (source of truth) AND update the local cache so the
-  next stop-hook is immediate. Validate keys against a known schema; reject
-  unknown keys with a helpful error listing valid keys.
-- This is the "MCP gui / terminal for settings" the human asked about: the CLI
-  IS the dev-machine settings editor. (We are NOT building a separate Electron
-  GUI — the CLI `config` command + the phone app together cover it.)
-
----
-
-## 3. Server — Notify settings store + sync API (overlay patch, Python)
-
-### 3.1 Why a dedicated store (not `agent_settings`)
-
-Notify settings are edited by the **headless CLI** which authenticates with a
-`gck_` push-only key, NOT a JWT. The existing `/api/v1/settings` endpoint is
-JWT-only and is the agent/LLM settings surface. Mixing push-key-writable fields
-into `agent_settings` would either (a) force the CLI to hold a JWT (it can't)
-or (b) widen the `gck_` key's scope dangerously. So Notify settings get their
-**own table + endpoints** in the push subsystem, writable by EITHER auth path,
-but scoped to exactly the bound user.
-
-### 3.2 New table: `notify_settings` (in `push/models.py`)
-
-Add alongside the existing `device_tokens` / `pairing_codes` / `agent_api_keys`
-tables (same `Base`, same `~/.openhands/push.db`, created via the existing
-`init_db()` `create_all`). Columns:
-
-```
-notify_settings
-  user_id            String(255)  PK   # github:<id> — one row per user (global settings)
-  settings_json      Text              # the global Notify settings blob (see §3.4)
-  updated_at         DateTime(tz)
-  updated_by         String(32)        # 'app' | 'cli:<label>' — for "last changed from" UI
-
-notify_project_settings
-  user_id            String(255)       # owner
-  repo_key           String(64)        # §2.5 stable key
-  repo_label         String(255)       # friendly owner/repo or basename
-  overrides_json     Text              # ONLY the keys that override the global blob
-  updated_at         DateTime(tz)
-  updated_by         String(32)
-  PRIMARY KEY (user_id, repo_key)
-  INDEX (user_id)
-```
-
-Per-user isolation: every query filters by the auth-resolved `user_id`. The
-`gck_` path resolves `user_id` from `key_hash` (existing
-`_require_api_key_user`); the JWT path resolves from the token (existing
-`get_user_auth`). A client can never address another user's row.
-
-### 3.3 New endpoints (in `notify_routes.py`)
-
-All accept EITHER a `gck_` Bearer key OR a JWT (add a small dual-auth dependency
-`_require_notify_user` that tries the `gck_` key first, then falls back to
-`get_user_auth`; both resolve to a `user_id`). All request bodies are
-`extra="forbid"` (no smuggled `user_id`).
-
-| Method + path | Auth | Purpose |
-|---|---|---|
-| `GET /api/v1/notify/settings?repo_key=…&repo_label=…` | gck OR JWT | Return the user's **merged** settings (global ← project override for `repo_key` if supplied). Upserts the project label if `repo_key` is new (so the app can list repos the CLI has touched). |
-| `PUT /api/v1/notify/settings` | gck OR JWT | Replace/patch the **global** settings blob (partial deep-merge, same semantics as `agent_settings_diff`). Stamps `updated_by`. |
-| `GET /api/v1/notify/settings/projects` | gck OR JWT | List the user's per-repo overrides (for the app's per-project UI). |
-| `PUT /api/v1/notify/settings/projects/{repo_key}` | gck OR JWT | Upsert a per-repo override blob. |
-| `DELETE /api/v1/notify/settings/projects/{repo_key}` | gck OR JWT | Remove a per-repo override (revert to global). |
-| `PATCH /api/v1/notify/keys/{id}` | JWT | Rename a connected machine's `label` (the "manage machines inline" setting). 404 if not owned by the caller. |
-
-Validate the settings blob server-side against a JSON schema (reject unknown
-top-level keys, bad enum values, malformed time windows). Return the validated
-merged blob so the editor always gets canonical state back.
-
-### 3.4 The canonical Notify settings schema (ONE source of truth)
-
-Define this once, server-side, and mirror it in the TS CLI (`settings.ts`) and
-the Flutter app (`notify_settings.dart`). Keep it small and obvious:
-
-```jsonc
-{
-  "version": 1,
-  "kinds": {                      // per-kind toggles (D5)
-    "finished": true,
-    "error": true,
-    "awaiting_input": true,
-    "loop_completed": true,
-    "loop_halted": true
-  },
-  "min_duration_seconds": 0,      // 0 = notify always; else only if turn ran ≥ N s (D5)
-  "quiet_hours": {                // DND window (D5); null = off
-    "enabled": false,
-    "start": "23:00",            // local wall-clock, 24h
-    "end": "07:00",
-    "tz": "America/Chicago"      // IANA tz; client sends its tz, server stores it
-  },
-  "auto_push": {                  // §0.5 safety posture
-    "enabled": false,            // OFF by default (D4)
-    "default_branch": null,      // null = use current checked-out branch
-    "allow_protected": false,    // block main/master unless true (branch guard)
-    "remote": "origin",
-    "skip_git_hooks": false
-  },
-  "commit_message": {
-    "mode": "auto",              // "auto" | "ai" | "deterministic"
-    "command": null,             // optional explicit local summariser command
-    "max_diff_bytes": 61440
-  }
-}
-```
-
-Per-repo override blobs contain only the subset of keys that differ (most
-commonly `auto_push.enabled` + `auto_push.branch`). Merge = deep-merge of the
-override over the global blob.
-
-### 3.5 How "min_duration" is measured
-
-The CLI can't easily know turn duration from a stop hook alone. Measure it
-client-side: on the FIRST tool/turn signal (or simply when the hook process
-starts vs. a recorded "turn start"), the CLI records a timestamp in
-`~/.gocode/config.json` per `(source, session)`; the stop hook computes
-`now - start`. If no start timestamp is available (cold), treat duration as
-unknown and **send anyway** (fail-open — never silently drop the user's first
-notification). For P2 the server already tracks conversation turn timing — use
-it directly. Document this approximation in code comments.
-
-### 3.6 Two-way sync semantics (the heart of the feature)
-
-- **Source of truth:** `notify_settings` (server). Every editor writes here.
-- **App → server:** immediate `PUT` on toggle (optimistic UI + revert on error,
-  same pattern as `memory_screen.dart`).
-- **CLI → server:** immediate `PUT` on `config set`.
-- **server → other devices/machines:**
-  - The **app** re-reads on screen focus + pull-to-refresh (and optionally via
-    an FCM data-message "settings_changed" ping — nice-to-have, see §8).
-  - Each **dev machine** refreshes its local settings cache on every `send`
-    (piggy-backed — the `send` response includes a settings `etag`/`updated_at`;
-    if changed, the CLI re-pulls) and on explicit `config pull`. The 60s TTL
-    cache (§2.1) bounds staleness on the hot path.
-- **"Last changed from" surfacing:** `updated_by` lets the app show
-  *"Auto-push enabled — changed from your MacBook 2m ago"* for trust + clarity.
-
----
-
-## 4. P2 — Server-side sandbox auto-push (overlay patch, Python)
-
-When the user drives an agent from the **phone app**, the work happens in their
-per-user OpenHands sandbox, not on a dev machine. P2 mirrors P1 inside the
-sandbox.
-
-- **Trigger:** the end of a server-side conversation turn (hook into the same
-  place the existing `loop_completed`/`finished` notification fires, or the
-  conversation-turn-complete lifecycle). Find the existing turn-completion
-  hook used by the push subsystem and extend it.
-- **Gate:** read the user's `notify_settings` (global + the sandbox repo's
-  `repo_key` override). If `auto_push.enabled` is false for that repo → no-op.
-- **Git flow:** identical sequence to §2.1 steps 3–9, executed inside the
-  sandbox working copy, using the sandbox's git identity. Honour the same
-  branch guard + FF-only + no-force rules.
-- **Commit message:** use the user's **active LLM profile** (already loaded for
-  the conversation) to summarise the sandbox diff; deterministic fallback on
-  failure/timeout (§2.3 template). The user already pays for that model → free.
-- **Isolation:** strictly inside the user's sandbox; never touches another
-  user's repo. Reuse the existing per-user sandbox isolation guarantees.
-- **Notification:** the existing push fires with the commit summary in the body
-  (do not double-send).
-
-P2 is lower priority than P1 (most users will hit P1 first via Cursor/Claude),
-but it's in scope because the human chose "both". If sandbox turn-completion
-hooks don't yet exist cleanly, P2 may be split into a follow-up task — see §9
-DEFERRED handling — but the settings schema + server store (§3) MUST land so
-P2 can be wired without rework.
-
----
-
-## 5. Flutter app — sleek, discoverable Notify settings surface
-
-GoCode Notify is a **core brand feature** now. It must be easy to find, pleasant
-to use, and cover the right settings without overwhelming. Follow the app's
-existing Material 3 patterns (see `settings_service.dart`, `memory_screen.dart`,
-`llm_profiles_screen.dart`, `connect_agent/`). **No new design system** — reuse
-`ListTile` / `SwitchListTile` / `RadioListTile` and the `showModalBottomSheet`
-picker pattern from `_showLlmProfilePicker`.
-
-### 5.1 Discoverability (don't make users dig)
-
-- **Promote Notify to the top of Settings.** In `settings_hub_screen.dart`,
-  rename the existing `Notifications` `_Section` to **"GoCode Notify"** and move
-  it to the TOP (above "Profile & Account") OR add a prominent pinned card. It
-  must be the first thing a user sees when they open Settings.
-- **Home-screen entry point.** Add a compact, dismissible-but-recurring
-  affordance on the home screen for users who primarily use the Notify feature:
-  - If the user has 0 connected agents → a "Set up phone notifications" card
-    (CTA → Connect screen). Reuse the existing `push_permission_banner.dart`
-    style.
-  - If they have ≥1 connected agent → a small "Notify" status chip in the home
-    app bar (next to the existing gear) that deep-links to the new Notify
-    settings screen. Subtle, not nagging.
-- **Keep it shallow.** The Notify settings screen is reachable in ONE tap from
-  the hub and from the home chip.
-
-### 5.2 New screen: `NotifySettingsScreen`
-
-`pockethands/lib/features/settings/notify/notify_settings_screen.dart`
-(+ `notify_settings_service.dart`, `notify_settings_controller.dart`,
-`notify_settings.dart` model mirroring §3.4). Register the route in `app.dart`;
-add a `_SettingsRow` "GoCode Notify" in the promoted section.
-
-Layout (a single scroll, grouped with `_SectionHeader`s — concise subtitles,
-not walls of text):
-
-1. **Status header** — a card showing: paired? (X machines connected),
-   server reachable?, push permission granted? With a prominent
-   **"Send test push"** `FilledButton.icon` (reuse the `/notify/send` test
-   flow / existing `_SendTestPushRow`) and a green/amber/red health dot.
-2. **Auto-push to git** (the headline new feature):
-   - `SwitchListTile` "Auto-push after every prompt" (global default). First
-     enable → a confirmation `AlertDialog` explaining behaviour + branch +
-     "this pushes code automatically after every agent turn".
-   - When ON, reveal:
-     - **Default branch** `ListTile` → branch picker bottom sheet (free-text +
-       "use current branch" option; for repos the app knows via `repo_key`,
-       offer recent branches). Subtitle shows the resolved branch.
-     - `SwitchListTile` "Allow auto-push to main/master" (branch guard, default
-       OFF) with a warning-styled subtitle.
-     - **Commit messages** `ListTile` → picker: *AI (use your local model)* /
-       *Auto (AI with fallback)* / *Plain summary*. One-line description each.
-   - **Per-project overrides** `ListTile` → `NotifyProjectOverridesScreen`
-     listing repos (`repo_label`) with their per-repo auto-push + branch; tap
-     to edit; swipe/menu to remove (revert to global).
-3. **What gets notified**:
-   - Per-kind `SwitchListTile`s: Finished / Error / Needs you (awaiting_input) /
-     Loop completed / Loop halted. Friendly labels + tiny descriptions.
-   - **Minimum duration** `ListTile` → picker (Off / 15s / 30s / 1m / 2m /
-     5m / custom). Subtitle: "Only notify if the agent ran at least this long."
-4. **Quiet hours**:
-   - `SwitchListTile` "Quiet hours". When ON: start/end `TimePicker` tiles +
-     a tz line (defaults to device tz). Subtitle explains pushes are silenced
-     in the window (still delivered to the app's history).
-5. **Connected machines**:
-   - Inline list (reuse `connected_agents_screen.dart`) with **rename**
-     (`PATCH /notify/keys/{id}`) via an edit pencil → text dialog, plus revoke.
-   - "Connect another machine" → existing Connect screen.
-6. **Footer**: "Last changed from <updated_by> <relative time>", a link to the
-   one-line install command (copyable `npx @gocode/notify@latest setup`), and a
-   subtle link to docs.
-
-Every interactive widget gets a `ValueKey('notify-…')` for tests. Use
-optimistic updates + revert-on-error + SnackBars exactly like
-`memory_screen.dart` / the Ralph profile tiles.
-
-### 5.3 Chat app-bar branch chip (D3)
-
-The human wants the active push branch **always visible in the chat window**,
-tappable to change, showing all branches in a sleek dropdown.
-
-- In the chat screen app bar (`pockethands/lib/features/conversations/…` —
-  find the chat `AppBar`/header), add a compact **branch chip**: a small pill
-  with a `Icons.call_split` (branch) icon + the branch name, truncated. Place
-  it where it's glanceable but not crowding the title (e.g. a subtitle row or a
-  trailing chip).
-- Tap → `showModalBottomSheet` branch picker:
-  - Header "Push branch for this repo".
-  - A searchable list of branches. **Reuse the deferred
-    `/git/branches/search` endpoint** the codebase already references (see
-    `new_chat_screen.dart`'s header comment about deferring the branch
-    dropdown) — wire it now. If that endpoint isn't available for the active
-    conversation's repo, fall back to a free-text field + "use current branch".
-  - Selecting a branch writes the per-repo `auto_push.branch` override (§3.3)
-    for that conversation's `repo_key`, and updates the chip immediately.
-- The chip reflects the **resolved** branch (per-repo override → global default
-  → current). If auto-push is OFF for the repo, the chip is shown in a muted
-  style with a tooltip "Auto-push is off — tap to configure", deep-linking to
-  the Notify settings screen. This keeps the indicator meaningful without
-  implying auto-push is happening when it isn't.
-- Sleek/elegant: rounded pill, themed `colorScheme.secondaryContainer`, subtle
-  elevation, animated branch-name change. Picker rows use the check/radio
-  pattern from `_showLlmProfilePicker`.
-
----
-
-## 6. Tasks / milestones (build in this order)
-
-Each task is independently testable + committable. Prefer TDD: write the test,
-then the code. Run `flutter analyze` + `flutter test` (Flutter) and the CLI
-test suite (TS) before each commit. Server overlays get pytest under
-`.pockethands-patches/v0/tests/`.
-
-**Milestone S — Server settings store + API (foundation; unblocks everything):**
-- **T-S1** `notify_settings` + `notify_project_settings` models in
-  `push/models.py` (+ `init_db` create_all). Pytest: create/upsert/isolation.
-- **T-S2** `_require_notify_user` dual-auth dependency (gck OR JWT → user_id).
-  Pytest: gck path, JWT path, neither → 401, forged user_id → 422.
-- **T-S3** Settings schema validator (§3.4) + merge logic (global ← override).
-  Pytest: unknown key rejected, bad enum rejected, deep-merge correctness.
-- **T-S4** `GET/PUT /notify/settings`, `GET/PUT/DELETE /notify/settings/projects`,
-  `PATCH /notify/keys/{id}`. Pytest: full isolation matrix (user A cannot
-  read/write/rename user B's rows/keys), `extra="forbid"` → 422.
-- **T-S5** Mount the routes on the REAL `app_server/app.py` (NOT the deprecated
-  shim — base PRD §0.3 gap #1). Pytest: routes reachable on the app factory.
-
-**Milestone C — CLI auto-push + config (P1):**
-- **T-C1** `commit_message.ts`: deterministic fallback template + path-based
-  `<type>` inference. Unit tests (no network, no git — pure function over a
-  diff/stat fixture).
-- **T-C2** `commit_message.ts`: local-summariser resolution chain + sanitiser +
-  8s cap + fallback. Tests with an injected fake summariser command.
-- **T-C3** `push.ts` `push-on-stop`: git flow (inject a fake `git` runner) —
-  gate-off no-op, clean-tree no-op, branch guard, FF push, non-FF → error
-  notification, never-force, always-exit-0. Tests stub git + `send`.
-- **T-C4** `repo_key` derivation (§2.5) + normalisation. Unit tests for
-  ssh/https equivalence + no-origin fallback.
-- **T-C5** `config.ts` `config get|set|pull` → server; local cache + 60s TTL;
-  key validation. Tests stub fetch + fs.
-- **T-C6** `on-stop` dispatcher + rewire Cursor/Claude hooks (`cursor.ts`,
-  `claude.ts`) + update uninstall markers to match old AND new command strings.
-  Tests: idempotent install, single notification per turn, clean uninstall of
-  both old and new installs.
-
-**Milestone A — Flutter Notify settings surface:**
-- **T-A1** `notify_settings.dart` model (mirror §3.4) + `notify_settings_service.dart`
-  (GET/PUT, projects, rename key). Tests: parse forgiving JSON, partial writes.
-- **T-A2** `notify_settings_controller.dart` (StateNotifier, optimistic + revert).
-- **T-A3** `NotifySettingsScreen` — status header, auto-push group (+ first-enable
-  confirm dialog + branch guard warning), commit-message picker. Widget tests.
-- **T-A4** What-gets-notified (per-kind + min-duration) + quiet-hours group.
-  Widget tests incl. time pickers.
-- **T-A5** Connected machines inline (rename + revoke) + per-project overrides
-  screen. Widget tests.
-- **T-A6** Discoverability: promote/rename the hub section, home-screen
-  card/chip, route registration. Widget tests for the hub + home affordance.
-- **T-A7** Chat app-bar branch chip + branch picker bottom sheet (wire
-  `/git/branches/search`, free-text fallback, muted-when-off state). Widget
-  tests incl. the off-state deep-link.
-
-**Milestone P2 — Server sandbox auto-push:**
-- **T-P1** Locate/define the sandbox turn-completion hook; gate on
-  `notify_settings`; run the §2.1 git flow inside the sandbox. Pytest with a
-  fake git + a temp repo; isolation test (user A's push never touches user B).
-- **T-P2** Server commit-message generation via the active LLM profile +
-  deterministic fallback. Pytest with a stubbed LLM client.
-
-**Milestone D — Docs + deploy:**
-- **T-D1** `/docs` summary `GOCODE_NOTIFY_AUTO_PUSH_AND_SYNC.md` (architecture,
-  the two surfaces, settings schema, safety posture).
-- **T-D2** Update `tools/gocode-notify/README.md` (new commands, auto-push,
-  config) + `pockethands/docs/POCKETHANDS_DEPLOY_RUNBOOK.md` (new endpoints,
-  rebuild flow for the overlay, new Dockerfile version bump if needed).
-- **T-D3** Joseph manual-smoke runbook: enable auto-push on a test repo from the
-  app → finish a Cursor turn → verify commit + push + phone notification with
-  AI message; flip a setting from CLI → verify it shows in the app; flip from
-  app → verify the next dev-machine turn honours it.
-
-## 7. Acceptance criteria (definition of done)
-
-- **AC-1** Auto-push is OFF by default; enabling it (app or CLI) requires a
-  first-time confirmation; a Cursor/Claude turn with staged changes then
-  produces a commit (AI message or deterministic fallback) + a FF push to the
-  resolved branch + ONE phone notification carrying the commit summary.
-- **AC-2** With auto-push OFF, behaviour is byte-identical to today (one
-  `finished` notification per turn, no git writes). No regression.
-- **AC-3** The push NEVER force-pushes; a non-FF rejection yields an `error`
-  notification and a clean exit 0 (agent never blocked). Protected branches are
-  never auto-pushed unless `allow_protected` is explicitly true.
-- **AC-4** Changing any Notify setting from the app updates the server and is
-  honoured by the dev machine on its next turn (within the 60s cache TTL or
-  immediately after `config pull`); changing from the CLI shows up in the app
-  on refresh. `updated_by` is surfaced.
-- **AC-5** The AI commit message uses local creds (P1) / the active LLM profile
-  (P2) and costs GoCode nothing; if unavailable/timeout, the deterministic
-  fallback is used and the push still succeeds.
-- **AC-6** Per-user isolation holds across ALL new endpoints + the sandbox push
-  (verified by an A/B two-user test): no user can read, write, rename, or
-  push on behalf of another.
-- **AC-7** The Notify settings surface is reachable in ONE tap from the hub
-  (promoted to the top) AND from a home-screen affordance; the chat branch chip
-  is always visible and edits the per-repo branch.
-- **AC-8** Per-kind toggles, min-duration, and quiet hours all measurably gate
-  notifications (a muted kind / sub-threshold turn / quiet-hours window produces
-  no push, verified end-to-end).
-- **AC-9** `flutter analyze` clean; full Flutter test suite green; CLI test
-  suite green; server pytest green. Sentinel review pass (0 Critical) on the
-  consolidated diff.
-
-## 8. Nice-to-haves (only if time remains; never block ACs)
-
-- FCM **data-message** "settings_changed" ping so the app refreshes live
-  without a manual pull.
-- A `gocode-notify config` interactive TUI (single-screen toggles) — optional;
-  the flag-based `config set` is the required surface.
-- "Undo last auto-push" affordance (revert the last auto-commit) — risky;
-  defer unless trivial.
-- Commit-message style presets (conventional-commits vs. freeform).
-
-## 9. Testing, verification & DEFERRED handling
-
-- Backend changes are **overlay patches** — you cannot run the live server on
-  the Mac. Write pytest against the overlay modules (import + FastAPI TestClient
-  with dependency overrides, exactly like the existing
-  `.pockethands-patches/v0/tests/` suites). Real-server verification is a
-  Joseph manual-smoke step (T-D3), DEFERRED to a human with WSL access.
-- CLI git logic is tested with an **injected git runner** + temp repos; do not
-  shell to real `git` in unit tests (use a fake), but DO add one integration
-  test that runs against a throwaway temp git repo to prove the real command
-  strings work.
-- If P2 (sandbox push) turn-completion hooks prove to need upstream OpenHands
-  changes that can't be done as an overlay, mark T-P1/T-P2 **DEFERRED** with a
-  precise note of the exact hook needed + the runbook param, and ensure the
-  settings store (Milestone S) still lands fully so P2 is a pure follow-up.
-  Follow the repo's established DEFERRED convention (oracle-answered, documented
-  in the tracker + a Joseph runbook).
-- Never weaken per-user isolation to make a test pass. If isolation can't be
-  proven for a path, that path is not done.
-
-## 10. Out of scope (do NOT build)
-
-- A separate desktop/Electron GUI for the MCP (the CLI `config` command + the
-  phone app cover settings editing — §2.6).
-- Multi-remote / monorepo split-push, submodule handling, PR creation.
-- Force-push, history rewriting, rebase, or any non-FF git operation.
-- Changing the existing pairing / `gck_` key / FCM transport mechanics.
-- Editing backend Python in the live tree (overlay patches only).
-- Widening the `gck_` key scope beyond push + notify-settings read/write for
-  the bound user.
-
----
-
-## 11. Quick file map for the implementing agent
-
-| Build | Path |
-|---|---|
-| CLI auto-push | `tools/gocode-notify/src/push.ts` (new) |
-| CLI commit msg | `tools/gocode-notify/src/commit_message.ts` (new) |
-| CLI config cmd | `tools/gocode-notify/src/config.ts` (new) |
-| CLI settings schema | `tools/gocode-notify/src/settings.ts` (new, mirror §3.4) |
-| CLI hook rewire | `tools/gocode-notify/src/cursor.ts`, `claude.ts`, `cli.ts` |
-| Server store | `.pockethands-patches/v0/openhands/server/push/models.py` |
-| Server API | `.pockethands-patches/v0/openhands/server/push/notify_routes.py` |
-| Server mount | `.pockethands-patches/v0/openhands/app_server/app.py` |
-| Server sandbox push (P2) | new module under `.pockethands-patches/v0/openhands/server/push/` |
-| App model+service | `pockethands/lib/features/settings/notify/` (new) |
-| App screen | `pockethands/lib/features/settings/notify/notify_settings_screen.dart` (new) |
-| App hub promo | `pockethands/lib/features/settings/settings_hub/settings_hub_screen.dart` |
-| App home affordance | `pockethands/lib/features/home/` |
-| App chat branch chip | `pockethands/lib/features/conversations/` (chat app bar) |
-| Route registration | `pockethands/lib/app.dart` |
-
-Read the base PRD `docs/GOCODE_NOTIFY_MCP_PRD_2026-05-31.md` and AGENTS.md
-before starting. When in doubt about isolation, fail closed.
+| `POST /api/v1/git/pull` | `{conversation_id}` | `git pull --rebase --autostash` on current branch; clean or error (no auto-resolve here). |
+| `POST /api/v1/git/push` | `{conversation_id, branch?}` | FF-only `git push`; never `--force`. |
+| `GET /api/v1/git/diff` | `?conversation_id&source_branch?&target_branch?` | Changed-files summary for the merge sheet. |
+| `POST /api/v1/git/merge` | `{conversation_id, source_branch, target_branch}` | Merge source→target (merge commit) + push target. |
+| `POST /api/v1/git/pull-request` | `{conversation_id, source_branch, target_branch, title?, body?}` | Push source branch + open GitHub/GitLab PR; return URL. |
+| `GET /api/v1/git/branches/search` | `?conversation_id&query?` | Read-only branch list for the picker (also unblocks the existing `project_detail_screen.dart` TODO). |
+
+- PR creation uses the user's existing linked-provider OAuth token (GitHub/GitLab) already on the
+  server (`github_oauth_user_auth.dart` references `/git/repositories/search` — the token exists).
+- Every write endpoint: branch guard (refuse protected-branch direct merge/push unless allowed),
+  no force-push ever, structured error JSON `{reason, detail}` the app maps to a clear message.
+
+### 11.8 Files (Flutter)
+- NEW `pockethands/lib/features/conversations/git_bar.dart` — the collapsible bar widget
+  (key `ValueKey('chat-git-bar')`), collapse-on-typing logic.
+- NEW `pockethands/lib/features/conversations/review_merge_sheet.dart` — the merge/PR bottom sheet.
+- NEW `pockethands/lib/services/git_ops_api.dart` — typed client for the 6 `/api/v1/git/*` endpoints.
+- EDIT `chat_screen.dart` — mount the git bar; show "Review & Merge" when an Autopilot loop branch
+  is mergeable; wire auto-publish-on-finish (reads PRD C settings).
