@@ -1,14 +1,14 @@
 {
   "version": 1,
-  "started_at": "2026-06-02T16:46:16Z",
+  "started_at": "2026-06-03T00:55:19Z",
   "last_iter_at": null,
   "current_iter": 0,
   "total_iters_run": 0,
   "consecutive_failures": 0,
   "completed_tasks": 0,
-  "total_tasks": 10,
+  "total_tasks": 1,
   "status": "initialized",
   "last_pid": null,
   "stop_requested": false,
-  "running_prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/GOCODE_PROJECT_SETTINGS_PRD_2026-06-02.md"
+  "running_prd_path": "/Users/bigsms/src/Projects/OpenHandApp/docs/GOCODE_NOTIFY_ENHANCEMENT_PRD_2026-06-02.md"
 }
