@@ -58,6 +58,7 @@ import 'features/settings/mcp_catalog/mcp_catalog_screen.dart';
 import 'features/settings/memory/memory_screen.dart';
 import 'features/settings/notify/notify_project_overrides_screen.dart';
 import 'features/settings/notify/notify_settings_screen.dart';
+import 'features/settings/project_settings/project_settings_screen.dart';
 import 'features/settings/rules/rules_global_screen.dart';
 import 'features/settings/rules/rules_paste_import_screen.dart';
 import 'features/settings/rules/rules_project_screen.dart';
@@ -410,6 +411,26 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: NotifyProjectOverridesScreen.routePath,
         name: NotifyProjectOverridesScreen.routeName,
         builder: (context, state) => const NotifyProjectOverridesScreen(),
+      ),
+      GoRoute(
+        // GoCode Project Settings PRD §5.1 — the Project Settings surface.
+        // Reached two ways: from a project home (`project_detail_screen.dart`)
+        // with a `repo` query param → per-repo override scope; and from the
+        // Settings Hub's "Project defaults (global)" row with no params →
+        // global defaults scope. `owner/repo` is passed as a query parameter
+        // (not a path segment) for the same reason as ProjectDetailScreen: the
+        // repo name contains a `/` that go_router would treat as a separator.
+        // An absent/empty `repo` means the GLOBAL scope (repoKey == null).
+        path: ProjectSettingsScreen.routePath,
+        name: ProjectSettingsScreen.routeName,
+        builder: (context, state) {
+          final repo = state.uri.queryParameters['repo'];
+          final label = state.uri.queryParameters['repoLabel'];
+          return ProjectSettingsScreen(
+            repoKey: (repo != null && repo.isNotEmpty) ? repo : null,
+            repoLabel: (label != null && label.isNotEmpty) ? label : null,
+          );
+        },
       ),
       GoRoute(
         // T-AP-D3 (PRD §7) — wires the AgentConfigSyncScreen route so

@@ -63,6 +63,7 @@ import '../mcp_admin_service.dart';
 import '../mcp_catalog/mcp_catalog_screen.dart';
 import '../memory/memory_screen.dart';
 import '../notify/notify_settings_screen.dart';
+import '../project_settings/project_settings_screen.dart';
 import '../rules/rules_global_screen.dart';
 import '../server/server_settings_screen.dart';
 import '../system_prompt/system_prompt_screen.dart';
@@ -151,6 +152,16 @@ const List<_Section> _kSections = [
         title: 'LLM Profiles',
         subtitle: 'Default model and per-conversation overrides',
         routeName: LlmProfilesScreen.routeName,
+      ),
+      // GoCode Project Settings PRD §5.1 — the GLOBAL entry point. Opens the
+      // same Project Settings surface with no repo scope → edits the global
+      // defaults blob (default models, git-publish defaults, notify + phone
+      // push). Per-repo overrides are reached from a project's home instead.
+      _SettingsRow(
+        icon: Icons.folder_special_outlined,
+        title: 'Project defaults (global)',
+        subtitle: 'Default models, git publishing & notifications',
+        routeName: ProjectSettingsScreen.routeName,
       ),
       _SettingsRow(
         icon: Icons.description_outlined,

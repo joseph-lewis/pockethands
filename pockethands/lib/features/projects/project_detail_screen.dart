@@ -31,6 +31,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/server/server_config.dart';
 import '../conversations/chat_screen.dart';
 import '../conversations/new_chat/new_chat_screen.dart';
+import '../settings/project_settings/project_settings_screen.dart';
 import 'app_conversation.dart';
 import 'app_conversations_service.dart';
 
@@ -81,6 +82,25 @@ class ProjectDetailScreen extends ConsumerWidget {
           fullName,
           overflow: TextOverflow.ellipsis,
         ),
+        actions: [
+          // GoCode Project Settings PRD §5.1 — per-project entry point. Opens
+          // the Project Settings surface scoped to THIS repo (effective merged
+          // view + per-field override affordance). `repo`/`repoLabel` go as
+          // query params (the repo name contains a `/`); the screen resolves
+          // them to its `repoKey`/`repoLabel`.
+          IconButton(
+            key: const ValueKey('project-detail-settings-button'),
+            icon: const Icon(Icons.tune_outlined),
+            tooltip: 'Project settings',
+            onPressed: () => GoRouter.of(context).pushNamed(
+              ProjectSettingsScreen.routeName,
+              queryParameters: {
+                'repo': fullName,
+                'repoLabel': fullName,
+              },
+            ),
+          ),
+        ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         key: const ValueKey('project-detail-new-chat-fab'),
