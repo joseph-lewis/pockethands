@@ -65,6 +65,7 @@ import '../share_intake/share_intake_screen.dart';
 import 'answer_round_service.dart';
 import 'at_autocomplete_controller.dart';
 import 'autopilot_routing.dart';
+import 'autopilot_suggestion_chip.dart';
 import 'chat_branch_chip.dart';
 import 'composer_draft_store.dart';
 import 'composer_mode.dart';
@@ -1374,90 +1375,19 @@ class _RalphDraftingBubble extends StatelessWidget {
   }
 }
 
-/// Interim inline suggestion chip (PRD §3.4) shown above the composer when the
-/// auto-router lands on [AutopilotRoute.autopilotSuggest] (a borderline big
-/// job). "Run on Autopilot" starts the loop; "Just chat" sends a normal turn.
+/// Per-conversation soft bias toward plain chat (PRD §3.4). Set to `true` once
+/// the user taps "Just chat" on an [AutopilotSuggestionChip] for a conversation;
+/// while set, the router downgrades a borderline `autopilotSuggest` verdict to a
+/// plain agent turn so we stop surfacing the chip ("stop nagging") for the rest
+/// of the session.
 ///
-/// Kept private and minimal here so the §3 routing is wired end-to-end now.
-/// Phase 4 replaces this with the dedicated `autopilot_suggestion_chip.dart`
-/// widget (+ per-conversation soft-bias so it stops suggesting after "Just
-/// chat"); the stable key `autopilot-suggestion-chip` carries across that swap.
-class _AutopilotSuggestionChipInline extends StatelessWidget {
-  const _AutopilotSuggestionChipInline({
-    required this.reason,
-    required this.onRunAutopilot,
-    required this.onJustChat,
-  });
-
-  /// The classifier's short reason, shown beneath the prompt copy.
-  final String reason;
-  final VoidCallback onRunAutopilot;
-  final VoidCallback onJustChat;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      key: const ValueKey('autopilot-suggestion-chip'),
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Icon(Icons.bolt, size: 18, color: scheme.primary),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    "Looks like a bigger job. Run it on Autopilot so it keeps "
-                    "working until it's done?",
-                    style: TextStyle(color: scheme.onSurface),
-                  ),
-                ),
-              ],
-            ),
-            if (reason.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4, left: 24),
-                child: Text(
-                  reason,
-                  style: TextStyle(
-                    color: scheme.onSurfaceVariant,
-                    fontStyle: FontStyle.italic,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-            const SizedBox(height: 4),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                TextButton(
-                  key: const ValueKey('autopilot-suggestion-just-chat'),
-                  onPressed: onJustChat,
-                  child: const Text('Just chat'),
-                ),
-                const SizedBox(width: 4),
-                FilledButton(
-                  key: const ValueKey('autopilot-suggestion-run'),
-                  onPressed: onRunAutopilot,
-                  child: const Text('Run on Autopilot'),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
+/// In-memory and session-scoped on purpose (NOT autoDispose, NOT persisted): it
+/// survives the composer remounting on navigation within a session, but a fresh
+/// app launch starts unbiased. Keyed by `conversationId` so one chat's choice
+/// never leaks into another. (§6.2 explicitly allows an in-memory soft bias and
+/// forbids resurrecting the removed Agent/Ralph toggle for this.)
+final autopilotSuggestSoftBiasProvider =
+    StateProvider.family<bool, String>((ref, conversationId) => false);
 
 /// Sticky composer at the bottom of the chat. Multi-line text field
 /// + send button. See file-header comment for scope.
@@ -1486,10 +1416,10 @@ class _ComposerState extends ConsumerState<Composer> {
 
   /// Non-null when the auto-router landed on [AutopilotRoute.autopilotSuggest]
   /// (a borderline big job, PRD §3.4) — holds the classifier's short reason and
-  /// drives the inline suggestion chip above the composer. The send is held
-  /// until the user taps "Run on Autopilot" or "Just chat". Phase 4 replaces the
-  /// interim inline chip with the dedicated `autopilot_suggestion_chip.dart`
-  /// widget (+ per-conversation soft-bias).
+  /// drives the [AutopilotSuggestionChip] above the composer. The send is held
+  /// until the user taps "Run on Autopilot" or "Just chat" ("Just chat" also
+  /// sets [autopilotSuggestSoftBiasProvider] so the chip stops suggesting for
+  /// the rest of the session).
   String? _pendingSuggestionReason;
 
   /// Stable per-conversation draft key. Unsent text is persisted under this
@@ -1621,11 +1551,19 @@ class _ComposerState extends ConsumerState<Composer> {
       if (mounted) setState(() => _classifying = false);
     }
 
-    final route = resolveRoute(
+    var route = resolveRoute(
       llmRoute: classification.route,
       confidence: classification.confidence,
       heuristic: heuristic,
     );
+    // §3.4 soft bias: once the user has chosen "Just chat" for this
+    // conversation, stop surfacing the borderline suggestion chip — downgrade a
+    // `autopilotSuggest` verdict to a plain agent turn. The auto-fire path
+    // (very-high confidence, with its own Undo) is intentionally left alone.
+    if (route == AutopilotRoute.autopilotSuggest &&
+        ref.read(autopilotSuggestSoftBiasProvider(widget.conversationId))) {
+      route = AutopilotRoute.agent;
+    }
     final reason = classification.reason.isNotEmpty
         ? classification.reason
         : heuristic.reason;
@@ -2062,7 +2000,7 @@ class _ComposerState extends ConsumerState<Composer> {
             // (`autopilotSuggest`). Held above the composer until the user taps
             // "Run on Autopilot" or "Just chat".
             if (_pendingSuggestionReason != null)
-              _AutopilotSuggestionChipInline(
+              AutopilotSuggestionChip(
                 reason: _pendingSuggestionReason!,
                 onRunAutopilot: () {
                   setState(() => _pendingSuggestionReason = null);
@@ -2072,6 +2010,13 @@ class _ComposerState extends ConsumerState<Composer> {
                   final notifier = ref.read(
                       composerControllerProvider(widget.conversationId)
                           .notifier);
+                  // §3.4 — remember the "Just chat" choice for the rest of the
+                  // session so the chip stops nagging for this conversation.
+                  ref
+                      .read(autopilotSuggestSoftBiasProvider(
+                              widget.conversationId)
+                          .notifier)
+                      .state = true;
                   setState(() => _pendingSuggestionReason = null);
                   unawaited(_sendAgentTurn(notifier));
                 },
