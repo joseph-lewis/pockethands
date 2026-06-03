@@ -420,6 +420,13 @@ PushNotificationKind? _parseKind(String raw) {
     case 'loop_halted':
     case 'loophalted':
       return PushNotificationKind.loopHalted;
+    // Auto-push pull-before-push conflict (PRD §4). Carries
+    // `{conversation_id, repo_key, branch, remote, conflicting_files[]}`;
+    // the deep-link router opens the chat where the conflict banner
+    // surfaces the Acknowledge / AI-Solve actions.
+    case 'git_conflict':
+    case 'gitconflict':
+      return PushNotificationKind.gitConflict;
     default:
       return null;
   }

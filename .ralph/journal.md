@@ -125,3 +125,13 @@
 - Files changed: pockethands/lib/services/git_ops_api.dart, pockethands/lib/features/conversations/git_conflict_banner.dart (new), pockethands/lib/features/conversations/chat_screen.dart, pockethands/test/features/conversations/git_conflict_banner_test.dart (new)
 - Commit: <pending>
 - Notes: Phase 4 Flutter UI. Conflict API methods added to git_ops_api.dart (not a new conflict_api.dart) — PRD §6 allows either; reuses the file's existing /api/v1/git/* conventions + tolerant fromJson. Banner is presentational (mirrors git_bar.dart); host mirrors git_bar_host.dart. resolving spinner forces pump() not pumpAndSettle() in that test.
+
+### iter-011 @ 2026-06-03 16:46
+- Task picked: Add the `git_conflict` deep-link case to `push_notification_service.dart` routing → opens the chat with the banner. Widget/integration test the deep-link routing.
+- Result: success
+- Tests: pass (flutter test scoped to push-notification test files → 75 passed; new file 10 passed)
+- Lint: pass (flutter analyze on 3 touched files → No issues found)
+- Sentinel: unreachable (infra 401 token_invalidated — reviewer model cx/gpt-5.5-review, 10/10 modules failed; skip_if_unreachable=true → gate passes per prompt §15)
+- Files changed: pockethands/lib/services/push_notification_service.dart, pockethands/lib/services/firebase_push_notification_service.dart, pockethands/test/push_notification_git_conflict_decoder_test.dart (new), pockethands/test/push_notification_service_test.dart
+- Commit: <pending>
+- Notes: Added `gitConflict` enum value + `git_conflict`/`gitconflict` decode case; routes via the existing default chat path so the already-mounted GitConflictBannerHost surfaces the banner. No new routing branch needed — routing to the conversation IS what shows the banner; PRD §9 foreground suppression intentionally still applies. Bumped enum-count guard test 9→10.

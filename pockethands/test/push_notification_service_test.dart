@@ -94,9 +94,9 @@ void main() {
 
     test(
         'PushNotificationKind has the 3 chat kinds + the 4 ralph_* loop kinds '
-        '+ the 2 GoCode-funnel loop_* kinds',
+        '+ the 2 GoCode-funnel loop_* kinds + the git_conflict kind',
         () {
-      expect(PushNotificationKind.values, hasLength(9));
+      expect(PushNotificationKind.values, hasLength(10));
       expect(
         PushNotificationKind.values.toSet(),
         equals({
@@ -109,6 +109,7 @@ void main() {
           PushNotificationKind.ralphAdvanced,
           PushNotificationKind.loopCompleted,
           PushNotificationKind.loopHalted,
+          PushNotificationKind.gitConflict,
         }),
       );
     });

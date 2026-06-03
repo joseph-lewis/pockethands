@@ -151,6 +151,16 @@ enum PushNotificationKind {
   /// via the default path rather than the Ralph dashboard (which is
   /// scoped to in-app OpenHands loops, not external ones).
   loopHalted,
+
+  /// The auto-push pull-before-push flow aborted on a real git conflict
+  /// (PRD §3 step 3b / §4). Server kind `git_conflict`, an error-class
+  /// event carrying `{conversation_id, repo_key, branch, remote,
+  /// conflicting_files[]}`. Routes to the EXACT chat (`conversation_id`)
+  /// via the default path — the `GitConflictBannerHost` already mounted
+  /// in `ChatScreen` fetches the persisted `conversation_conflict`
+  /// record and surfaces the Acknowledge / AI-Solve banner inline, so
+  /// no dashboard hop is needed.
+  gitConflict,
 }
 
 /// Payload shape the service hands to the listener / router. All
@@ -638,12 +648,19 @@ class _PushNotificationListenerState
     }
 
     // All other kinds — chat `finished` / `error` / `awaiting_input`
-    // (unchanged), ralph `question` / `completed` / `advanced`, and the
+    // (unchanged), ralph `question` / `completed` / `advanced`, the
     // GoCode-funnel `loop_completed` / `loop_halted` (external coding-agent
     // loops with a synthetic conversation id — no Ralph dashboard to route
-    // to, so they take the default path) — open the conversation.
+    // to, so they take the default path), and the auto-push
+    // `git_conflict` (PRD §4) — open the conversation.
     // `ralph_question`'s pending-question card renders inline there
     // (Phase 5); `ralph_completed` lands the user on the finished run.
+    // `git_conflict` opens the chat where the `GitConflictBannerHost`
+    // (already mounted in `ChatScreen`) fetches the persisted conflict
+    // record and surfaces the Acknowledge / AI-Solve banner — so simply
+    // routing to the conversation is all that's needed. Foreground
+    // suppression still applies: if the user is already in that exact
+    // chat the banner is already on screen, so there's nothing to route.
     final foregrounded = ref.read(foregroundedConversationIdProvider);
     if (foregrounded == push.conversationId) {
       // PRD §9: "Push notification fires for a chat the user is
