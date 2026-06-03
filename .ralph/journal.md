@@ -196,3 +196,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/routes/git_ops.py, .../routes/git_ops_flow.py, .../app_server/app.py, tests/git_ops/{conftest,test_git_ops_flow,test_git_ops_routes,test_git_ops_isolation}.py
 - Commit: pending
 - Notes: Split pure flow (git_ops_flow.py, zero web imports — testable on FastAPI-less Mac) from thin router (git_ops.py), mirroring ralph_synthesis.py/routes/ralph.py. Injected GitRunner seam (mirrors push/sandbox_push.py); FF-only push (test asserts no --force ever), protected-branch guard (env escape hatch), ref-injection guard (rejects leading '-'/'..'), merge-conflict → `merge --abort`, PR via configurable open_pr seam (default unconfigured → structured 503). Per-conversation isolation via configure_git_ops resolver seam (mirrors configure_supervisor). Mounted after presence_router in the LIVE app_server/app.py. Follow-up tasks T17-T22 (Flutter client, git_bar, review_merge_sheet, chat wiring) remain.
+
+### iter-007 @ 2026-06-03 14:05
+- Task picked: Add typed client `pockethands/lib/services/git_ops_api.dart` for the 6 endpoints, each with a safe error path mapped to a user message. Unit-test JSON parse + error mapping.
+- Result: success
+- Tests: pass (21 tests; `flutter test test/services/git_ops_api_test.dart --timeout=60s` → All tests passed!)
+- Lint: pass (flutter analyze on both new files: No issues found)
+- Sentinel: unreachable (reviewer provider 401 token_invalidated; 11/11 modules failed → skip_if_unreachable=true → gate passed)
+- Files changed: pockethands/lib/services/git_ops_api.dart, pockethands/test/services/git_ops_api_test.dart
+- Commit: pending
+- Notes: Mirrors RalphApi/AutopilotClassifierApi conventions; baseUrl-per-call, authenticatedDioProvider. GitOpException.userMessage maps server {reason,detail} (PRD §11.7) tokens to friendly text, falls back to detail. Models match git_ops_flow.py response shapes exactly. Purely additive.
