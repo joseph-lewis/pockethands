@@ -139,6 +139,15 @@ ACCEPTED_KINDS: frozenset[str] = (
 # (``FirebasePushNotificationService.subscribeToConversation``).
 TOPIC_PREFIX = "conversations."
 
+# Canonical ``data`` keys the wire contract owns. ``build_payload``'s
+# ``data_extra`` (used by the ``git_conflict`` deep-link push to carry
+# ``repo_key`` / ``branch`` / ``remote`` / ``conflicting_files``) is never
+# allowed to overwrite these — a structured extra cannot clobber the routing
+# fields the Flutter decoder treats as required.
+_RESERVED_DATA_KEYS: frozenset[str] = frozenset(
+    {"conversation_id", "kind", "title", "body"}
+)
+
 # Retry policy — per T-FCM-S6 acceptance criteria. "3 attempts, exponential
 # 1s/2s/4s" reads as: do 3 total send attempts, sleeping ``BACKOFF[i]`` before
 # attempt ``i+1`` on a retryable failure. With max_attempts=3 only the first
@@ -204,6 +213,7 @@ def build_payload(
     title: Optional[str],
     body: Optional[str],
     target: Mapping[str, str],
+    data_extra: Optional[Mapping[str, str]] = None,
 ) -> dict[str, Any]:
     """Return the FCM HTTP v1 ``message`` dict for one send.
 
@@ -215,6 +225,15 @@ def build_payload(
     one of ``title`` / ``body`` is set — without it the OS-rendered tray
     notification is suppressed, which matches the PRD §1 "optional
     notification block" clause.
+
+    ``data_extra`` carries structured deep-link fields beyond the §1 chat
+    contract — used by the ``git_conflict`` push (Pull-Before-Push PRD §4) to
+    ship ``repo_key`` / ``branch`` / ``remote`` / ``conflicting_files`` so the
+    notification tap can route to the exact chat with the conflict surfaced.
+    FCM ``data`` is string-only, so callers MUST pre-serialise non-string
+    values (lists → JSON strings). The reserved routing keys
+    (``conversation_id`` / ``kind`` / ``title`` / ``body``) can never be
+    overridden by an extra — a malformed extra cannot break routing.
     """
     data: dict[str, str] = {
         "conversation_id": conversation_id,
@@ -224,6 +243,11 @@ def build_payload(
         data["title"] = title
     if body is not None:
         data["body"] = body
+    if data_extra:
+        for extra_key, extra_value in data_extra.items():
+            if extra_key in _RESERVED_DATA_KEYS:
+                continue
+            data[extra_key] = extra_value
 
     message: dict[str, Any] = dict(target)
     message["data"] = data
@@ -302,6 +326,7 @@ class PushDispatcher:
         kind: str,
         title: Optional[str] = None,
         body: Optional[str] = None,
+        data_extra: Optional[Mapping[str, str]] = None,
     ) -> int:
         """Fan out one push event to a user's topic + every registered device.
 
@@ -309,6 +334,11 @@ class PushDispatcher:
         each successful direct send counts as one more). A partial failure
         (e.g. topic ok, one of two tokens 4xx) returns the partial count
         without raising. When FCM is unconfigured returns 0.
+
+        ``data_extra`` (string-only, see :func:`build_payload`) is shipped on
+        BOTH fan-out legs so a deep-link push (``git_conflict``) carries its
+        payload to every device whether it subscribed to the topic or is reached
+        directly.
         """
         if not user_id:
             raise ValueError("user_id is required")
@@ -332,6 +362,7 @@ class PushDispatcher:
             title=title,
             body=body,
             target={"topic": f"{TOPIC_PREFIX}{conversation_id}"},
+            data_extra=data_extra,
         )
         if await self._send_with_retry(topic_message, leg="topic"):
             successes += 1
@@ -344,6 +375,7 @@ class PushDispatcher:
                 title=title,
                 body=body,
                 target={"token": token},
+                data_extra=data_extra,
             )
             leg = f"token:...{token[-8:]}" if len(token) >= 8 else f"token:{token}"
             if await self._send_with_retry(direct_message, leg=leg):
