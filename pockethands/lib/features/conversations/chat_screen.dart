@@ -64,12 +64,12 @@ import '../settings/rules/rules_project_screen.dart';
 import '../share_intake/share_intake_screen.dart';
 import 'answer_round_service.dart';
 import 'at_autocomplete_controller.dart';
+import 'autopilot_loop_active.dart';
 import 'autopilot_routing.dart';
 import 'autopilot_suggestion_chip.dart';
 import 'chat_branch_chip.dart';
 import 'composer_draft_store.dart';
 import 'composer_mode.dart';
-import 'composer_mode_toggle.dart';
 import 'ralph_theme.dart';
 import 'event.dart';
 import 'events_service.dart';
@@ -496,15 +496,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget build(BuildContext context) {
     final conversationId = widget.conversationId;
     final s = ref.watch(chatEventsControllerProvider(conversationId));
-    // PRD §12 (Deliverable B): in Ralph mode, re-theme the whole chat page to
-    // Ralph's orange brand. Watching the mode provider means toggling
-    // Agent⇄Ralph re-themes instantly (B-G4). The orange is scoped to this
-    // chat subtree only (B-AC3) — wrapping the returned Scaffold in a `Theme`
-    // override recolours every widget that reads `colorScheme` (the composer
-    // OutlineInputBorder, the mode toggle, accent text) without per-widget edits.
-    final isRalph =
-        ref.watch(composerModeControllerProvider(conversationId)) ==
-            ComposerMode.ralph;
+    // PRD §6.4: re-theme the whole chat page to Autopilot's orange brand while a
+    // loop is LIVE for this conversation. The Agent⇄Autopilot toggle is gone
+    // (Phase 5), so the orange chrome is re-keyed off "is an Autopilot loop
+    // active?" instead of the removed mode flag — watching
+    // [autopilotLoopActiveProvider] means the page re-themes the moment a loop
+    // starts or finishes. The orange is scoped to this chat subtree only
+    // (B-AC3) — wrapping the returned Scaffold in a `Theme` override recolours
+    // every widget that reads `colorScheme` (the composer OutlineInputBorder,
+    // accent text) without per-widget edits.
+    final loopActive =
+        ref.watch(autopilotLoopActiveProvider(conversationId)).valueOrNull ??
+            false;
     // Conversation → stable repo identity for the auto-push branch chip
     // (GOCODE_NOTIFY PRD §2.5 / §5.3 / T-A7 follow-up). Resolves asynchronously
     // (one `/app-conversations/search` match-by-id); null while loading or when
@@ -537,11 +540,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               repoFullName: repoIdentity?.repoFullName,
               gitProvider: repoIdentity?.gitProvider,
             ),
-          // Agent ⇄ Ralph composer-mode toggle (PRD §3.1, tracker T02).
-          // Sits immediately LEFT of the model badge. Hidden when the
-          // session is unauthorized, matching the badge / overflow menu.
-          if (!s.unauthorized)
-            ComposerModeToggle(conversationId: conversationId),
+          // PRD §6.1/§6.2 + Phase 5: the manual Agent⇄Autopilot toggle is
+          // removed. Routing is now automatic on send (heuristic + classifier)
+          // with an always-on manual "Run on Autopilot" override in the
+          // composer (see ManualAutopilotAction), so no AppBar mode switch is
+          // needed.
           if (!s.unauthorized)
             ModelBadge(conversationId: conversationId),
           if (!s.unauthorized)
@@ -570,7 +573,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 onRefresh: () => ref
                     .read(chatEventsControllerProvider(conversationId).notifier)
                     .refresh(),
-                child: _body(context, s, isRalph),
+                child: _body(context, s, loopActive),
               ),
             ),
             // Pending-messages bar (PRD §4.4 + §7.4 — tracker line
@@ -589,12 +592,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ),
       ),
     );
-    return isRalph
+    return loopActive
         ? Theme(data: ralphChatTheme(Theme.of(context)), child: scaffold)
         : scaffold;
   }
 
-  Widget _body(BuildContext context, ChatEventsState s, bool isRalph) {
+  Widget _body(BuildContext context, ChatEventsState s, bool loopActive) {
     if (s.unauthorized) return const _ChatUnauthorized();
     if (s.bootstrapping) return const _ChatLoading();
     // Combine server events (already-confirmed) with any still-pending
@@ -615,7 +618,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (s.events.isEmpty && s.lastError != null) {
         return _ChatError(message: s.lastError!);
       }
-      return _ChatEmpty(isRalph: isRalph);
+      return _ChatEmpty(isRalph: loopActive);
     }
     return _MessageList(
       messages: messages,
@@ -2074,14 +2077,17 @@ class _ComposerState extends ConsumerState<Composer> {
                   unawaited(_sendAgentTurn(notifier));
                 },
               ),
-            // PRD §3.1 — compact inline Ralph status strip. Shown only when
-            // Ralph mode is active for this conversation (the strip then
-            // self-gates on a live loop, collapsing when none is running). In
-            // the default Agent mode it is not mounted at all, so it never
-            // polls.
-            if (ref.watch(composerModeControllerProvider(
-                    widget.conversationId)) ==
-                ComposerMode.ralph)
+            // PRD §3.1 / §6.4 — compact inline Autopilot status strip. The
+            // Agent⇄Autopilot toggle is gone (Phase 5), so the strip is now
+            // mounted whenever an Autopilot loop is LIVE for this conversation
+            // (keyed off [autopilotLoopActiveProvider], the same signal that
+            // drives the orange chrome). The strip still self-gates on the live
+            // status and collapses when none is running, and it is not mounted
+            // at all for a quiet chat so it never adds a second poll.
+            if (ref
+                    .watch(autopilotLoopActiveProvider(widget.conversationId))
+                    .valueOrNull ??
+                false)
               RalphComposerStatusStrip(conversationId: widget.conversationId),
             if (state.files.isNotEmpty)
               _FilePreviewRow(
