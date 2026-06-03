@@ -30,7 +30,7 @@ sshpass -p "$(cat ~/.config/openhandapp/wsl_password)" ssh MVRAdmin@100.74.102.1
 
 ## Hard-and-fast rules
 
-1. **Never edit backend Python files on the Mac.** Ralph's git-stash-pop cycle has destroyed files in the past. Server work happens on WSL only; Mac repo holds Flutter + patch overlays only.
+1. **Author backend Python overlays on the Mac (in git), then deploy to WSL.** The Mac repo is the source of truth: server-side `.py` files live as overlay copies under `.pockethands-patches/v0/openhands/…` and are baked into the Docker image at build time (deploy runbook §2.5). WSL is a deploy target, not the authoring host — this keeps a full git record so the server can be redeployed fresh anywhere if the box dies. The ONLY hard risk is uncommitted work: Ralph's git-stash-pop and queue-advance can silently discard uncommitted working-tree state, so **commit overlay edits BEFORE any Ralph operation or branch switch** (see rule 5).
 2. **Never commit secrets.** `.env`, `*.jwt`, `*.key`, `*.pem`, `GoogleService-Info.plist`, `google-services.json` are all .gitignored. If you need to share a secret across hosts, use a file at `chmod 600` and pipe contents — never echo to shell.
 3. **Per-user isolation is non-negotiable.** Two users on the same OpenHands server must NEVER see each other's chats / settings / secrets / MCP config. See `POCKETHANDS_REMAINING_WORK_PLAN.md` audits T-A1/T-A2. Don't open `OPENHANDS_ALLOWED_GITHUB_LOGINS` past `joseph-lewis` until the multi-user gate (T-D2) is empirically green.
 4. **Auth strategy is GitHub OAuth only** (`OPENHANDS_AUTH_STRATEGY=github_oauth`). JWT-paste flows are out. The OAuth callback mints a 30-day JWT with `sub: github:<numeric-id>`.
