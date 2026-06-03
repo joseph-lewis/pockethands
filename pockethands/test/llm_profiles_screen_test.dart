@@ -30,7 +30,10 @@ import 'package:pockethands/core/auth/account.dart';
 import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/features/conversations/profiles_service.dart';
+import 'package:pockethands/features/settings/llm_profiles/capability_probe_service.dart';
 import 'package:pockethands/features/settings/llm_profiles/llm_profiles_screen.dart';
+import 'package:pockethands/features/settings/llm_profiles/llm_provider.dart';
+import 'package:pockethands/features/settings/llm_profiles/model_discovery_service.dart';
 import 'package:pockethands/features/settings/llm_profiles/provider_picker_screen.dart';
 import 'package:pockethands/features/settings/llm_profiles/widgets/sentinel_sync_chip.dart';
 import 'package:pockethands/features/settings/system_prompt/settings_service.dart';
@@ -1399,4 +1402,294 @@ void main() {
       expect(find.textContaining('Synced'), findsOneWidget);
     });
   });
+
+  // ─── Capability gate (Agentic-Capability Gate PRD §3, tracker T3) ───────
+  //
+  // GATE 2: a probe-failing model is BLOCKED on the agentic Worker/Prime
+  // tiles (Cancel keeps the old value; "Use anyway" writes the field + the
+  // `_force` flag), and WARNED-but-saved on the reasoning-only Oracle tile.
+  group('LlmProfilesScreen — capability gate (T3 / PRD §3)', () {
+    // A Sonnet-class verdict: replied, no tool call → deterministic hard fail.
+    const failVerdict = CapabilityProbeOk(
+      CapabilityProbeVerdict(
+        agenticCapable: false,
+        reason: CapabilityProbeReason.modelReturnedNoToolCall,
+        model: 'cp/claude-sonnet-4-7',
+      ),
+    );
+    // An Opus-class verdict: emitted a tool call → passes.
+    const okVerdict = CapabilityProbeOk(
+      CapabilityProbeVerdict(
+        agenticCapable: true,
+        reason: CapabilityProbeReason.ok,
+        model: 'cp/claude-opus-4-8',
+      ),
+    );
+
+    Widget harness({
+      required _FakeSettingsService settings,
+      required _FakeCapabilityProbeService probe,
+    }) {
+      return ProviderScope(
+        overrides: [
+          settingsServiceProvider.overrideWithValue(settings),
+          profilesServiceProvider.overrideWithValue(
+            _FakeProfilesService(_sentinelTestProfiles, active: 'opus'),
+          ),
+          capabilityProbeServiceProvider.overrideWithValue(probe),
+        ],
+        child: const MaterialApp(home: LlmProfilesScreen()),
+      );
+    }
+
+    testWidgets(
+        'Worker pick of a probe-failing model shows the blocking dialog; '
+        'Cancel keeps the old value (no write)', (tester) async {
+      final settings = _FakeSettingsService(initial: null);
+      final probe = _FakeCapabilityProbeService(failVerdict);
+      await tester.pumpWidget(harness(settings: settings, probe: probe));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-runner-profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ralph-profile-pick-haiku')));
+      await tester.pumpAndSettle();
+
+      // Probe ran for the picked profile, and the block dialog appeared.
+      expect(probe.probed, <String>['haiku']);
+      expect(
+        find.byKey(const ValueKey('capability-block-dialog')),
+        findsOneWidget,
+      );
+
+      // Cancel → discard the pick, nothing written.
+      await tester.tap(find.byKey(const ValueKey('capability-block-cancel')));
+      await tester.pumpAndSettle();
+      expect(settings.updates, isEmpty);
+      expect(find.text('Currently: haiku'), findsNothing);
+    });
+
+    testWidgets(
+        'Worker "Use anyway (advanced)" writes the field AND sets the '
+        '_force flag', (tester) async {
+      final settings = _FakeSettingsService(initial: null);
+      final probe = _FakeCapabilityProbeService(failVerdict);
+      await tester.pumpWidget(harness(settings: settings, probe: probe));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-runner-profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ralph-profile-pick-haiku')));
+      await tester.pumpAndSettle();
+
+      await tester
+          .tap(find.byKey(const ValueKey('capability-block-use-anyway')));
+      await tester.pumpAndSettle();
+
+      // The profile field AND the sibling force flag were written (§3.6).
+      expect(settings.updates, hasLength(2));
+      expect(
+        settings.updates,
+        contains(
+          (field: 'default_ralph_runner_profile', value: 'haiku'),
+        ),
+      );
+      expect(
+        settings.updates,
+        contains(
+          (field: 'default_ralph_runner_profile_force', value: true),
+        ),
+      );
+      expect(find.text('Currently: haiku'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Worker pick of a capable model saves with no dialog and clears '
+        'the _force flag', (tester) async {
+      final settings = _FakeSettingsService(initial: null);
+      final probe = _FakeCapabilityProbeService(okVerdict);
+      await tester.pumpWidget(harness(settings: settings, probe: probe));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-runner-profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ralph-profile-pick-opus')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('capability-block-dialog')),
+        findsNothing,
+      );
+      expect(
+        settings.updates,
+        contains((field: 'default_ralph_runner_profile', value: 'opus')),
+      );
+      expect(
+        settings.updates,
+        contains(
+          (field: 'default_ralph_runner_profile_force', value: false),
+        ),
+      );
+    });
+
+    testWidgets(
+        'Oracle Prime pick of a probe-failing model is blocked just like '
+        'the Worker', (tester) async {
+      final settings = _FakeSettingsService(initial: null);
+      final probe = _FakeCapabilityProbeService(failVerdict);
+      await tester.pumpWidget(harness(settings: settings, probe: probe));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-oracle-prime-profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('oracle-prime-profile-pick-haiku')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('capability-block-dialog')),
+        findsOneWidget,
+      );
+      await tester
+          .tap(find.byKey(const ValueKey('capability-block-use-anyway')));
+      await tester.pumpAndSettle();
+      expect(
+        settings.updates,
+        contains(
+          (
+            field: 'default_ralph_oracle_prime_profile',
+            value: 'haiku'
+          ),
+        ),
+      );
+      expect(
+        settings.updates,
+        contains(
+          (
+            field: 'default_ralph_oracle_prime_profile_force',
+            value: true
+          ),
+        ),
+      );
+    });
+
+    testWidgets(
+        'Oracle pick of a probe-failing model WARNS but saves (never blocks)',
+        (tester) async {
+      final settings = _FakeSettingsService(initial: null);
+      final probe = _FakeCapabilityProbeService(failVerdict);
+      await tester.pumpWidget(harness(settings: settings, probe: probe));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-oracle-profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('oracle-profile-pick-haiku')),
+      );
+      await tester.pumpAndSettle();
+
+      // No blocking dialog (G3) ...
+      expect(
+        find.byKey(const ValueKey('capability-block-dialog')),
+        findsNothing,
+      );
+      // ... a non-blocking warning banner appeared ...
+      expect(
+        find.byKey(const ValueKey('oracle-capability-warning')),
+        findsOneWidget,
+      );
+      // ... and the save went through.
+      expect(
+        settings.updates,
+        contains((field: 'default_ralph_oracle_profile', value: 'haiku')),
+      );
+    });
+
+    testWidgets(
+        'an inconclusive probe (provider_error) does NOT block the Worker',
+        (tester) async {
+      final settings = _FakeSettingsService(initial: null);
+      final probe = _FakeCapabilityProbeService(
+        const CapabilityProbeUnreachable('server unreachable'),
+      );
+      await tester.pumpWidget(harness(settings: settings, probe: probe));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('default-ralph-runner-profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ralph-profile-pick-haiku')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('capability-block-dialog')),
+        findsNothing,
+      );
+      expect(
+        settings.updates,
+        contains(
+          (field: 'default_ralph_runner_profile', value: 'haiku'),
+        ),
+      );
+    });
+  });
+
+  // ─── DiscoveredModel.contextWindow population (PRD §3.4) ────────────────
+  group('ModelDiscoveryService.contextWindow (T3 / PRD §3.4)', () {
+    test('OpenAI-compatible rows surface a reported context window', () async {
+      final adapter = _FakeAdapter()
+        ..on('/models', 200, {
+          'data': [
+            {'id': 'gpt-5', 'context_window': 400000},
+            {
+              'id': 'litellm-model',
+              'model_info': {'max_input_tokens': 200000},
+            },
+            {'id': 'no-window'},
+          ],
+        });
+      final service = ModelDiscoveryService(dio: _fakeDio(adapter));
+      final result = await service.discover(
+        provider: LlmProvider.openai,
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'sk-test',
+      );
+      expect(result, isA<ModelDiscoveryOk>());
+      final models = (result as ModelDiscoveryOk).models;
+      expect(models[0].contextWindow, 400000);
+      expect(models[1].contextWindow, 200000);
+      expect(models[2].contextWindow, isNull);
+    });
+  });
+}
+
+/// Fake [CapabilityProbeService] returning a canned outcome and recording
+/// every probed profile name (T3 / PRD §3).
+class _FakeCapabilityProbeService extends CapabilityProbeService {
+  _FakeCapabilityProbeService(this._outcome) : super(dio: Dio());
+
+  final CapabilityProbeOutcome _outcome;
+  final List<String> probed = <String>[];
+
+  @override
+  Future<CapabilityProbeOutcome> probe({
+    required String profileName,
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    probed.add(profileName);
+    return _outcome;
+  }
 }

@@ -39,6 +39,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/server/server_config.dart';
 import '../../conversations/profiles_service.dart';
 import '../system_prompt/settings_service.dart';
+import 'capability_probe_service.dart';
 import 'provider_picker_screen.dart';
 import 'sentinel_strings.dart';
 
@@ -605,13 +606,116 @@ Future<_LlmProfilePick?> _showLlmProfilePicker(
   );
 }
 
+// ─── Capability gate (Agentic-Capability Gate PRD §3.5/§3.6, T3) ──────────
+//
+// Shared between the Worker + Oracle Prime tiles (BLOCK on a probe hard-fail)
+// and the Oracle tile (WARN only). Keeps the per-tile pick handlers thin and
+// the copy/keys in one place so the widget tests can target them.
+
+/// Human-readable body explaining WHY a model failed the agentic probe. The
+/// `unauthorized` reason gets the "fix your key" copy (§3.5); the other
+/// deterministic reasons get the "can't tool-call → would stall silently" copy
+/// (§3.6). [roleNoun] is the role the model was being assigned to, e.g.
+/// "a Worker" / "Oracle Prime".
+String _capabilityFailureBody(
+  CapabilityProbeVerdict verdict,
+  String roleNoun,
+) {
+  final model = verdict.model ?? 'This model';
+  if (verdict.reason == CapabilityProbeReason.unauthorized) {
+    return "$model couldn't be verified because the API key was rejected. "
+        'Fix the key on this profile, then try again.';
+  }
+  if (verdict.reason == CapabilityProbeReason.contextTooSmall) {
+    return "$model can't even hold the agent's system prompt — its context "
+        "window is too small to run agentic work as $roleNoun. Autopilot "
+        'would stall. Pick a model with a larger context window.';
+  }
+  // model_returned_no_tool_call / model_refused_prompt.
+  return "$model can't run agentic work — it didn't make a tool call, so it "
+      "can't reliably edit, create, or delete files as $roleNoun. Autopilot "
+      'would stall silently. Pick a tool-calling model, or use it anyway.';
+}
+
+/// Blocking dialog shown on the Worker / Oracle Prime tiles when the probe
+/// hard-fails (§3.6). Returns `true` for "Use anyway (advanced)", `false`/null
+/// for Cancel (keep the previous value).
+Future<bool?> _showAgenticCapabilityBlockDialog(
+  BuildContext context, {
+  required CapabilityProbeVerdict verdict,
+  required String roleNoun,
+}) {
+  return showDialog<bool>(
+    context: context,
+    builder: (dialogCtx) {
+      return AlertDialog(
+        key: const ValueKey('capability-block-dialog'),
+        title: const Text("This model can't run agentic work"),
+        content: Text(_capabilityFailureBody(verdict, roleNoun)),
+        actions: [
+          TextButton(
+            key: const ValueKey('capability-block-cancel'),
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            key: const ValueKey('capability-block-use-anyway'),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: const Text('Use anyway (advanced)'),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+/// Runs the pre-save probe for an AGENTIC role (Worker / Oracle Prime). On a
+/// deterministic hard-fail it shows the blocking dialog (§3.6). Returns:
+///   - `null` → CANCEL the save (user backed out of the block).
+///   - `false` → proceed, save WITHOUT the `_force` flag (capable / inconclusive).
+///   - `true` → proceed, save AND set the `_force` flag ("Use anyway").
+/// [setProbing] toggles the tile spinner. Never throws / never hangs (§3.6).
+Future<bool?> _runAgenticCapabilityGate(
+  BuildContext context,
+  WidgetRef ref, {
+  required String profileName,
+  required String roleNoun,
+  required void Function(bool) setProbing,
+}) async {
+  setProbing(true);
+  final baseUrl = ref.read(serverConfigProvider).baseUrl;
+  final outcome = await ref
+      .read(capabilityProbeServiceProvider)
+      .probe(profileName: profileName, baseUrl: baseUrl);
+  setProbing(false);
+  if (!context.mounted) return null;
+  if (outcome is CapabilityProbeOk &&
+      !outcome.verdict.agenticCapable &&
+      outcome.verdict.reason.blocksAgenticAssignment) {
+    final useAnyway = await _showAgenticCapabilityBlockDialog(
+      context,
+      verdict: outcome.verdict,
+      roleNoun: roleNoun,
+    );
+    if (!context.mounted) return null;
+    if (useAnyway != true) return null; // Cancel → keep old value
+    return true; // Use anyway → force
+  }
+  // ok / provider_error / unreachable / unknown → proceed, no force (§3.5).
+  return false;
+}
+
 /// The "Ralph worker model" tile (oracle-split PRD §5.1). This is the existing
 /// `default_ralph_runner_profile` setting — relabelled + regrouped from the old
 /// "Default Ralph Wiggums Loop Model" tile (the field/wire shape is unchanged;
 /// only the label moved). It picks the model each Ralph iteration uses to do
 /// the bulk coding work; the sibling oracle tile picks the overseer model.
-class DefaultRalphRunnerProfileTile extends ConsumerWidget {
+class DefaultRalphRunnerProfileTile extends ConsumerStatefulWidget {
   const DefaultRalphRunnerProfileTile({super.key});
+
+  /// Sibling settings flag written when the user picks a probe-failing model
+  /// via "Use anyway (advanced)" (§3.6) — suppresses the runtime re-nag.
+  static const String forceField = 'default_ralph_runner_profile_force';
 
   /// The worker tile label (oracle-split PRD §5.1).
   static const String label = 'Default Autopilot Model';
@@ -621,41 +725,90 @@ class DefaultRalphRunnerProfileTile extends ConsumerWidget {
       'The model each Autopilot loop iteration uses to do the bulk coding work.';
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DefaultRalphRunnerProfileTile> createState() =>
+      _DefaultRalphRunnerProfileTileState();
+}
+
+class _DefaultRalphRunnerProfileTileState
+    extends ConsumerState<DefaultRalphRunnerProfileTile> {
+  // True while the capability probe is in flight — shows a spinner (§3.6).
+  bool _probing = false;
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(ralphRunnerProfileControllerProvider);
     final selected = state.selectedProfile;
     return ListTile(
       key: const ValueKey('default-ralph-runner-profile'),
       leading: const Icon(Icons.smart_toy_outlined),
-      title: const Text(label),
+      title: const Text(DefaultRalphRunnerProfileTile.label),
       subtitle: Text(
         selected == null
             ? 'Not set — Autopilot will use your active profile'
             : 'Currently: $selected',
       ),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => _pickRalphProfile(context, ref),
+      trailing: _probing
+          ? const SizedBox(
+              key: ValueKey('default-ralph-runner-profile-probing'),
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.chevron_right),
+      onTap: _probing ? null : () => _pickRalphProfile(context),
     );
   }
 
-  Future<void> _pickRalphProfile(BuildContext context, WidgetRef ref) async {
+  Future<void> _pickRalphProfile(BuildContext context) async {
     final profiles = ref.read(profilesListControllerProvider).profiles;
-    final current = ref.read(ralphRunnerProfileControllerProvider).selectedProfile;
+    final current =
+        ref.read(ralphRunnerProfileControllerProvider).selectedProfile;
     final pick = await _showLlmProfilePicker(
       context,
       profiles: profiles,
       current: current,
-      label: label,
-      helperText: helperText,
+      label: DefaultRalphRunnerProfileTile.label,
+      helperText: DefaultRalphRunnerProfileTile.helperText,
       keyPrefix: 'ralph-profile-pick',
     );
     if (pick == null || !context.mounted) return;
     final profileName = pick.useActive ? null : pick.name;
+
+    // Capability gate (§3.6) — Worker is agentic, so BLOCK a probe-failing
+    // model. A null pick ("use active profile") has no concrete model to
+    // probe, so it always proceeds.
+    bool force = false;
+    if (profileName != null) {
+      final gate = await _runAgenticCapabilityGate(
+        context,
+        ref,
+        profileName: profileName,
+        roleNoun: 'a Worker',
+        setProbing: (v) {
+          if (mounted) setState(() => _probing = v);
+        },
+      );
+      if (gate == null) return; // Cancel → keep the previous value
+      force = gate;
+    }
+
+    if (!context.mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final r = await ref
         .read(ralphRunnerProfileControllerProvider.notifier)
         .pick(profileName);
     if (!context.mounted) return;
+    // Persist (or clear) the sibling force flag for a concrete pick (§3.6):
+    // set on "Use anyway", clear otherwise so a later model regression re-nags.
+    if (r is SaveSettingsOk && profileName != null) {
+      // ignore: discarded_futures
+      await ref.read(settingsServiceProvider).updateField(
+            DefaultRalphRunnerProfileTile.forceField,
+            force,
+            baseUrl: ref.read(serverConfigProvider).baseUrl,
+          );
+      if (!context.mounted) return;
+    }
     switch (r) {
       case SaveSettingsOk():
         messenger?.showSnackBar(
@@ -683,7 +836,7 @@ class DefaultRalphRunnerProfileTile extends ConsumerWidget {
 /// the worker tile; binds the new `default_ralph_oracle_profile` field. The
 /// picker's top row is "Same as worker" (writes null), not "Use my active
 /// profile" — null means the oracle reuses the worker model per §4.2.
-class DefaultRalphOracleProfileTile extends ConsumerWidget {
+class DefaultRalphOracleProfileTile extends ConsumerStatefulWidget {
   const DefaultRalphOracleProfileTile({super.key});
 
   /// The oracle tile label (oracle-split PRD §5.1).
@@ -698,24 +851,41 @@ class DefaultRalphOracleProfileTile extends ConsumerWidget {
   static const String sameAsWorkerLabel = 'Same as worker';
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DefaultRalphOracleProfileTile> createState() =>
+      _DefaultRalphOracleProfileTileState();
+}
+
+class _DefaultRalphOracleProfileTileState
+    extends ConsumerState<DefaultRalphOracleProfileTile> {
+  // True while the capability probe is in flight — shows a spinner (§3.6).
+  bool _probing = false;
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(ralphOracleProfileControllerProvider);
     final selected = state.selectedProfile;
     return ListTile(
       key: const ValueKey('default-ralph-oracle-profile'),
       leading: const Icon(Icons.psychology_outlined),
-      title: const Text(label),
+      title: const Text(DefaultRalphOracleProfileTile.label),
       subtitle: Text(
         selected == null
             ? 'Same as worker — the oracle reuses your worker model'
             : 'Currently: $selected',
       ),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => _pickOracleProfile(context, ref),
+      trailing: _probing
+          ? const SizedBox(
+              key: ValueKey('default-ralph-oracle-profile-probing'),
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.chevron_right),
+      onTap: _probing ? null : () => _pickOracleProfile(context),
     );
   }
 
-  Future<void> _pickOracleProfile(BuildContext context, WidgetRef ref) async {
+  Future<void> _pickOracleProfile(BuildContext context) async {
     final profiles = ref.read(profilesListControllerProvider).profiles;
     final current =
         ref.read(ralphOracleProfileControllerProvider).selectedProfile;
@@ -723,13 +893,36 @@ class DefaultRalphOracleProfileTile extends ConsumerWidget {
       context,
       profiles: profiles,
       current: current,
-      label: label,
-      helperText: helperText,
+      label: DefaultRalphOracleProfileTile.label,
+      helperText: DefaultRalphOracleProfileTile.helperText,
       keyPrefix: 'oracle-profile-pick',
-      activeRowLabel: sameAsWorkerLabel,
+      activeRowLabel: DefaultRalphOracleProfileTile.sameAsWorkerLabel,
     );
     if (pick == null || !context.mounted) return;
     final profileName = pick.useActive ? null : pick.name;
+
+    // Capability gate (§3.3 / G3): the Oracle only reasons, so a probe
+    // hard-fail WARNS but never blocks — the save always proceeds.
+    String? warning;
+    if (profileName != null) {
+      setState(() => _probing = true);
+      final baseUrl = ref.read(serverConfigProvider).baseUrl;
+      final outcome = await ref
+          .read(capabilityProbeServiceProvider)
+          .probe(profileName: profileName, baseUrl: baseUrl);
+      if (!mounted) return;
+      setState(() => _probing = false);
+      if (outcome is CapabilityProbeOk &&
+          !outcome.verdict.agenticCapable &&
+          outcome.verdict.reason.blocksAgenticAssignment) {
+        final model = outcome.verdict.model ?? profileName;
+        warning = "$model didn't make a tool call in the probe. That's "
+            "usually fine for the oracle (it only reasons), but it can't act "
+            'as a rescuer. Saved anyway.';
+      }
+    }
+
+    if (!context.mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final r = await ref
         .read(ralphOracleProfileControllerProvider.notifier)
@@ -737,6 +930,15 @@ class DefaultRalphOracleProfileTile extends ConsumerWidget {
     if (!context.mounted) return;
     switch (r) {
       case SaveSettingsOk():
+        // Non-blocking warning banner first (§3.6 / G3), then the confirmation.
+        if (warning != null) {
+          messenger?.showSnackBar(
+            SnackBar(
+              key: const ValueKey('oracle-capability-warning'),
+              content: Text(warning),
+            ),
+          );
+        }
         messenger?.showSnackBar(
           SnackBar(
             content: Text(
@@ -763,7 +965,7 @@ class DefaultRalphOracleProfileTile extends ConsumerWidget {
 /// `default_ralph_oracle_prime_profile` field. The picker's top row is "Same as
 /// Oracle" (writes null), not "Use my active profile" — null means Oracle Prime
 /// reuses the oracle model per the §4.5 fallback chain.
-class DefaultRalphOraclePrimeProfileTile extends ConsumerWidget {
+class DefaultRalphOraclePrimeProfileTile extends ConsumerStatefulWidget {
   const DefaultRalphOraclePrimeProfileTile({super.key});
 
   /// The oracle-prime tile label (Oracle-Prime PRD §5).
@@ -778,26 +980,46 @@ class DefaultRalphOraclePrimeProfileTile extends ConsumerWidget {
   /// The top picker row that clears the setting back to null (§5).
   static const String sameAsOracleLabel = 'Same as Oracle';
 
+  /// Sibling settings flag written when the user picks a probe-failing model
+  /// via "Use anyway (advanced)" (§3.6) — suppresses the runtime re-nag.
+  static const String forceField = 'default_ralph_oracle_prime_profile_force';
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DefaultRalphOraclePrimeProfileTile> createState() =>
+      _DefaultRalphOraclePrimeProfileTileState();
+}
+
+class _DefaultRalphOraclePrimeProfileTileState
+    extends ConsumerState<DefaultRalphOraclePrimeProfileTile> {
+  // True while the capability probe is in flight — shows a spinner (§3.6).
+  bool _probing = false;
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(ralphOraclePrimeProfileControllerProvider);
     final selected = state.selectedProfile;
     return ListTile(
       key: const ValueKey('default-ralph-oracle-prime-profile'),
       leading: const Icon(Icons.shield_moon_outlined),
-      title: const Text(label),
+      title: const Text(DefaultRalphOraclePrimeProfileTile.label),
       subtitle: Text(
         selected == null
             ? 'Same as Oracle — Oracle Prime reuses your oracle model'
             : 'Currently: $selected',
       ),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => _pickOraclePrimeProfile(context, ref),
+      trailing: _probing
+          ? const SizedBox(
+              key: ValueKey('default-ralph-oracle-prime-profile-probing'),
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.chevron_right),
+      onTap: _probing ? null : () => _pickOraclePrimeProfile(context),
     );
   }
 
-  Future<void> _pickOraclePrimeProfile(
-      BuildContext context, WidgetRef ref) async {
+  Future<void> _pickOraclePrimeProfile(BuildContext context) async {
     final profiles = ref.read(profilesListControllerProvider).profiles;
     final current =
         ref.read(ralphOraclePrimeProfileControllerProvider).selectedProfile;
@@ -805,18 +1027,46 @@ class DefaultRalphOraclePrimeProfileTile extends ConsumerWidget {
       context,
       profiles: profiles,
       current: current,
-      label: label,
-      helperText: helperText,
+      label: DefaultRalphOraclePrimeProfileTile.label,
+      helperText: DefaultRalphOraclePrimeProfileTile.helperText,
       keyPrefix: 'oracle-prime-profile-pick',
-      activeRowLabel: sameAsOracleLabel,
+      activeRowLabel: DefaultRalphOraclePrimeProfileTile.sameAsOracleLabel,
     );
     if (pick == null || !context.mounted) return;
     final profileName = pick.useActive ? null : pick.name;
+
+    // Capability gate (§3.6) — Oracle Prime temporarily ACTS as a Worker, so
+    // it is agentic: BLOCK a probe-failing model exactly like the Worker tile.
+    bool force = false;
+    if (profileName != null) {
+      final gate = await _runAgenticCapabilityGate(
+        context,
+        ref,
+        profileName: profileName,
+        roleNoun: 'Oracle Prime',
+        setProbing: (v) {
+          if (mounted) setState(() => _probing = v);
+        },
+      );
+      if (gate == null) return; // Cancel → keep the previous value
+      force = gate;
+    }
+
+    if (!context.mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final r = await ref
         .read(ralphOraclePrimeProfileControllerProvider.notifier)
         .pick(profileName);
     if (!context.mounted) return;
+    if (r is SaveSettingsOk && profileName != null) {
+      // ignore: discarded_futures
+      await ref.read(settingsServiceProvider).updateField(
+            DefaultRalphOraclePrimeProfileTile.forceField,
+            force,
+            baseUrl: ref.read(serverConfigProvider).baseUrl,
+          );
+      if (!context.mounted) return;
+    }
     switch (r) {
       case SaveSettingsOk():
         messenger?.showSnackBar(

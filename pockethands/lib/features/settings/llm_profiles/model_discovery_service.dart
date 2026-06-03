@@ -241,6 +241,10 @@ class ModelDiscoveryService {
   // ─── Parsers (return null on a shape we can't read) ────────────────
 
   /// OpenAI-compatible + Anthropic: `{ "data": [ {"id": "..."}, ... ] }`.
+  /// Populates [DiscoveredModel.contextWindow] when the row (or its nested
+  /// `model_info`, LiteLLM's shape) reports one — the capability-gate PRD §3.4
+  /// "cheap win" that finally fills the previously-dead field. Used only for
+  /// warning copy, never for client-side token math (NG4).
   static List<DiscoveredModel>? _parseOpenAiData(Object? body) {
     if (body is! Map) return null;
     final raw = body['data'];
@@ -250,11 +254,51 @@ class ModelDiscoveryService {
       if (entry is Map) {
         final id = entry['id'];
         if (id is String && id.trim().isNotEmpty) {
-          out.add(DiscoveredModel(id: id.trim()));
+          out.add(DiscoveredModel(
+            id: id.trim(),
+            contextWindow: _contextWindowFrom(entry),
+          ));
         }
       }
     }
     return out;
+  }
+
+  /// Pull a positive context-window int out of a discovery row, tolerating the
+  /// several keys providers use: top-level `context_window` /
+  /// `context_length` / `max_context_length` / `max_input_tokens`, or a nested
+  /// `model_info` map (LiteLLM). Returns null when none is present/usable.
+  static int? _contextWindowFrom(Map<Object?, Object?> entry) {
+    const keys = <String>[
+      'context_window',
+      'context_length',
+      'max_context_length',
+      'max_input_tokens',
+    ];
+    for (final key in keys) {
+      final v = _positiveInt(entry[key]);
+      if (v != null) return v;
+    }
+    final info = entry['model_info'];
+    if (info is Map) {
+      for (final key in keys) {
+        final v = _positiveInt(info[key]);
+        if (v != null) return v;
+      }
+    }
+    return null;
+  }
+
+  static int? _positiveInt(Object? value) {
+    int? n;
+    if (value is int) {
+      n = value;
+    } else if (value is num) {
+      n = value.toInt();
+    } else if (value is String) {
+      n = int.tryParse(value.trim());
+    }
+    return (n != null && n > 0) ? n : null;
   }
 
   /// Google: `{ "models": [ {"name": "models/gemini-3-pro"}, ... ] }`.
@@ -278,6 +322,8 @@ class ModelDiscoveryService {
             displayName: display is String && display.trim().isNotEmpty
                 ? display.trim()
                 : null,
+            // Google reports the window as `inputTokenLimit` (§3.4).
+            contextWindow: _positiveInt(entry['inputTokenLimit']),
           ));
         }
       }
