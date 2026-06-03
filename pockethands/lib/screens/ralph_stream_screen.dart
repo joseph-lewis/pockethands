@@ -248,7 +248,7 @@ class _RalphStreamScreenState extends ConsumerState<RalphStreamScreen>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Stop the Ralph loop?'),
+        title: const Text('Stop the Autopilot loop?'),
         content: const Text(
           'The current iter finishes, then the loop exits. The live '
           'stream will close.',
@@ -305,7 +305,7 @@ class _RalphStreamScreenState extends ConsumerState<RalphStreamScreen>
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          'Ralph live: $titleSuffix',
+          'Autopilot live: $titleSuffix',
           overflow: TextOverflow.ellipsis,
         ),
         actions: <Widget>[

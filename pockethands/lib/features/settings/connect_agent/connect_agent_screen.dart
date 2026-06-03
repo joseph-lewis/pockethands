@@ -389,7 +389,7 @@ class _CodeBody extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          'Works with Cursor, Claude Code, OpenCode, and Ralph/Homer loops.',
+          'Works with Cursor, Claude Code, OpenCode, and Autopilot/Homer loops.',
           style: theme.textTheme.bodySmall,
         ),
         const SizedBox(height: 24),

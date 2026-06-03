@@ -264,7 +264,7 @@ class _EmptyBody extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'Connect Cursor, Claude Code, OpenCode, or a Ralph/Homer loop to '
+              'Connect Cursor, Claude Code, OpenCode, or an Autopilot/Homer loop to '
               'get a phone notification when it finishes — free.',
               style: theme.textTheme.bodySmall,
               textAlign: TextAlign.center,

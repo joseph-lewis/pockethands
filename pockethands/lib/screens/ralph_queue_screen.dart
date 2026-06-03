@@ -309,7 +309,7 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
     } on RalphApiException catch (e) {
       if (!mounted) return;
       _snack(e.reason == 'no_tracker_checkboxes'
-          ? 'That PRD has no "- [ ]" task checkboxes — Ralph needs at '
+          ? 'That PRD has no "- [ ]" task checkboxes — Autopilot needs at '
               'least one.'
           : 'Could not queue the PRD: ${e.message}');
     } finally {
@@ -366,7 +366,7 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
     final titleSuffix = widget.title ?? widget.projectId;
     return Scaffold(
       appBar: AppBar(
-        title: Text('Ralph queue: $titleSuffix',
+        title: Text('Autopilot queue: $titleSuffix',
             overflow: TextOverflow.ellipsis),
         actions: <Widget>[
           IconButton(
@@ -406,7 +406,7 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
     if (queue == null) {
       return _ErrorState(
         key: const Key('ralph-queue-error'),
-        message: _error?.message ?? 'Could not load the Ralph queue.',
+        message: _error?.message ?? 'Could not load the Autopilot queue.',
         onRetry: _load,
       );
     }

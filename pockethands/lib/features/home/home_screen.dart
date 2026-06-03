@@ -267,7 +267,7 @@ class HomeScreen extends ConsumerWidget {
           NavigationDestination(
             icon: Icon(Icons.smart_toy_outlined),
             selectedIcon: Icon(Icons.smart_toy),
-            label: 'Ralph',
+            label: 'Autopilot',
           ),
           NavigationDestination(
             icon: Icon(Icons.settings_outlined),

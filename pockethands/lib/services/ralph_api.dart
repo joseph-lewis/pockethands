@@ -2220,19 +2220,19 @@ class RalphApi {
   static String _statusMessage(int code, String path) {
     switch (code) {
       case 0:
-        return 'Could not reach the Ralph server.';
+        return 'Could not reach the Autopilot server.';
       case 403:
-        return 'You do not have permission for this Ralph action.';
+        return 'You do not have permission for this Autopilot action.';
       case 404:
-        return 'No Ralph loop found for this project.';
+        return 'No Autopilot loop found for this project.';
       case 409:
-        return 'A Ralph loop is already running for this project.';
+        return 'An Autopilot loop is already running for this project.';
       case 422:
         return 'The PRD has no extractable task checkboxes.';
       case 429:
-        return 'A Ralph stream is already open for this project.';
+        return 'An Autopilot stream is already open for this project.';
       default:
-        return 'Ralph server replied with HTTP $code.';
+        return 'Autopilot server replied with HTTP $code.';
     }
   }
 

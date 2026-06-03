@@ -143,7 +143,7 @@ class _RalphArchivesScreenState extends ConsumerState<RalphArchivesScreen> {
     final titleSuffix = widget.title ?? widget.projectId;
     return Scaffold(
       appBar: AppBar(
-        title: Text('Ralph archives: $titleSuffix',
+        title: Text('Autopilot archives: $titleSuffix',
             overflow: TextOverflow.ellipsis),
         actions: <Widget>[
           IconButton(
@@ -175,7 +175,7 @@ class _RalphArchivesScreenState extends ConsumerState<RalphArchivesScreen> {
     if (archives == null) {
       return _ErrorState(
         key: const Key('ralph-archives-error'),
-        message: _error?.message ?? 'Could not load the Ralph archives.',
+        message: _error?.message ?? 'Could not load the Autopilot archives.',
         onRetry: _load,
       );
     }
@@ -213,7 +213,7 @@ class _RalphArchivesScreenState extends ConsumerState<RalphArchivesScreen> {
               ),
               const SizedBox(height: 6),
               Text(
-                'When a queued PRD finishes cleanly, Ralph archives its '
+                'When a queued PRD finishes cleanly, Autopilot archives its '
                 '.ralph/ directory here as .ralph-<slug>/ — a full audit '
                 'trail you can revisit any time.',
                 textAlign: TextAlign.center,

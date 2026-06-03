@@ -124,8 +124,8 @@ class _RalphProgressScreenState extends ConsumerState<RalphProgressScreen> {
       appBar: AppBar(
         title: Text(
           widget.archiveSlug != null
-              ? 'Ralph archive: $titleSuffix'
-              : 'Ralph report: $titleSuffix',
+              ? 'Autopilot archive: $titleSuffix'
+              : 'Autopilot report: $titleSuffix',
           overflow: TextOverflow.ellipsis,
         ),
       ),
@@ -147,7 +147,7 @@ class _RalphProgressScreenState extends ConsumerState<RalphProgressScreen> {
     if (report == null) {
       return _ErrorState(
         key: const Key('ralph-progress-error'),
-        message: _error?.message ?? 'Could not load the Ralph report.',
+        message: _error?.message ?? 'Could not load the Autopilot report.',
         onRetry: _load,
       );
     }

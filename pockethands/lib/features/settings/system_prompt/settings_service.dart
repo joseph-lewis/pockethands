@@ -74,7 +74,7 @@ enum OracleEscalationMode {
               'immediately.',
         OracleEscalationMode.async_ =>
           'Always pause the loop, send a push, and surface the question on the '
-              'Ralph dashboard to answer later.',
+              'Autopilot dashboard to answer later.',
         OracleEscalationMode.both =>
           'Ask in chat if the conversation is open, otherwise pause + push + '
               'dashboard. Never drops a question.',

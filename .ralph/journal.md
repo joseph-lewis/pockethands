@@ -166,3 +166,13 @@
 - Files changed: pockethands/test/slash_command_handler_test.dart
 - Commit: pending
 - Notes: Test-only, no production code touched. Added a new parser group "SlashCommandParser.parse — /autopilot + /auto family" covering: /autopilot <text> + /auto <text> → start (and the `command` field carries the typed token), /ralph <text> → start (hidden back-compat), the full /autopilot* family → correct kinds, longest-first ordering resolving /autopilot-queue-add (not /autopilot-queue + "add"), case-insensitivity, and negatives (/auto-status, /autopilotxyz → null — `auto` is only the bare start alias). Added one dispatch test asserting /autopilot + /auto (with PRD) route to POST /ralph/start with branch_suffix=build-it. All 36 tests (8 new) green; prior 28 unchanged.
+
+### iter-004 @ 2026-06-03 13:30
+- Task picked: Run `rg -n "Ralph" pockethands/lib` and rename ONLY user-facing display strings per §5.2 (status pill, queue screen, LLM profile "Default Autopilot Model", empty-state, snackbars, home tiles, 5 screens' titles).
+- Result: success
+- Tests: skipped (config test cmd is a no-op; `flutter test` green is the NEXT tracker task's acceptance)
+- Lint: skipped (config lint cmd is a no-op; `flutter analyze` is the NEXT tracker task)
+- Sentinel: unreachable (reviewer provider cx/gpt-5.5-review 401 token_invalidated; 10/10 modules failed → skip_if_unreachable=true → gate passed)
+- Files changed: chat_ralph_status_pill.dart, chat_screen.dart, ralph_composer_status_strip.dart, home_body.dart, home_screen.dart, connect_agent_screen.dart, connected_agents_screen.dart, llm_profiles_screen.dart, settings_service.dart, ralph_archives/dashboard/progress/queue/stream_screen.dart, ralph_api.dart, slash_command_handler.dart, ralph_queue_attach_widget.dart, ralph_status_tile.dart
+- Commit: pending
+- Notes: String-literal CONTENTS only (16 files). Left toString() debug strings 'RalphStartResult(...)'/'RalphSynthesisResult(...)' (identifier/debug). Worker LLM tile → "Default Autopilot Model" (descendant of old "Default Ralph Wiggums Loop Model" tile + next-task visual check requires it); oracle tile → "Autopilot oracle model (overseer)". 'A Ralph' → 'An Autopilot' for grammar in ralph_api error strings. Existing tests asserting old strings are the NEXT task's (flutter test green) scope.

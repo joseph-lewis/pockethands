@@ -155,7 +155,7 @@ class _RalphDashboardScreenState extends ConsumerState<RalphDashboardScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Stop this Ralph loop?'),
+        title: const Text('Stop this Autopilot loop?'),
         content: const Text(
           'The loop finishes the current iteration, then exits. '
           'Queued PRDs will not auto-advance.',
@@ -246,7 +246,7 @@ class _RalphDashboardScreenState extends ConsumerState<RalphDashboardScreen> {
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('The Ralph $what screen is not wired up yet.')),
+      SnackBar(content: Text('The Autopilot $what screen is not wired up yet.')),
     );
   }
 
@@ -255,7 +255,7 @@ class _RalphDashboardScreenState extends ConsumerState<RalphDashboardScreen> {
     final titleSuffix = widget.title ?? _status?.loopId ?? widget.projectId;
     return Scaffold(
       appBar: AppBar(
-        title: Text('Ralph: $titleSuffix', overflow: TextOverflow.ellipsis),
+        title: Text('Autopilot: $titleSuffix', overflow: TextOverflow.ellipsis),
         actions: <Widget>[
           if (_status != null && _isActive)
             TextButton.icon(
@@ -290,7 +290,7 @@ class _RalphDashboardScreenState extends ConsumerState<RalphDashboardScreen> {
     if (status == null) {
       return _ErrorState(
         key: const Key('ralph-dashboard-error'),
-        message: _error?.message ?? 'Could not load the Ralph loop.',
+        message: _error?.message ?? 'Could not load the Autopilot loop.',
         onRetry: _poll,
       );
     }

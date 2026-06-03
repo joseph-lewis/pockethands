@@ -1789,7 +1789,7 @@ class _ComposerState extends ConsumerState<Composer> {
       case SlashCommandNeedsPrd(message: final m):
         message = m;
       case SlashCommandStreamOpened():
-        message = 'Ralph stream opened.';
+        message = 'Autopilot stream opened.';
         clearField = true;
         openStream = true;
     }
@@ -2711,10 +2711,10 @@ class _ChatEmpty extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final icon = isRalph ? Icons.autorenew : Icons.chat_bubble_outline;
     final iconColor = isRalph ? kRalphOrange : scheme.onSurfaceVariant;
-    final title = isRalph ? 'Ralph mode' : 'No messages yet';
+    final title = isRalph ? 'Autopilot mode' : 'No messages yet';
     final body = isRalph
-        ? 'Describe a goal and Ralph will plan it into a PRD and build it '
-            "autonomously. Your prompts and Ralph's progress will appear here."
+        ? 'Describe a goal and Autopilot will plan it into a PRD and build it '
+            "autonomously. Your prompts and Autopilot's progress will appear here."
         : 'Waiting for the agent. New events will appear here automatically.';
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -3028,7 +3028,7 @@ class ChatOverflowMenu extends ConsumerWidget {
             dense: true,
             contentPadding: EdgeInsets.zero,
             leading: Icon(Icons.dashboard_customize_outlined),
-            title: Text('Ralph dashboard'),
+            title: Text('Autopilot dashboard'),
           ),
         ),
       ],

@@ -153,7 +153,7 @@ class _RalphStatusTileState extends ConsumerState<RalphStatusTile> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Ralph ${chrome.verb} $suffix',
+                      'Autopilot ${chrome.verb} $suffix',
                       key: const Key('ralph-status-tile-title'),
                       style: const TextStyle(fontWeight: FontWeight.w600),
                       overflow: TextOverflow.ellipsis,

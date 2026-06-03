@@ -614,11 +614,11 @@ class DefaultRalphRunnerProfileTile extends ConsumerWidget {
   const DefaultRalphRunnerProfileTile({super.key});
 
   /// The worker tile label (oracle-split PRD §5.1).
-  static const String label = 'Ralph worker model';
+  static const String label = 'Default Autopilot Model';
 
   /// Helper text shown under the picker header (§5.1).
   static const String helperText =
-      'The model each Ralph loop iteration uses to do the bulk coding work.';
+      'The model each Autopilot loop iteration uses to do the bulk coding work.';
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -630,7 +630,7 @@ class DefaultRalphRunnerProfileTile extends ConsumerWidget {
       title: const Text(label),
       subtitle: Text(
         selected == null
-            ? 'Not set — Ralph will use your active profile'
+            ? 'Not set — Autopilot will use your active profile'
             : 'Currently: $selected',
       ),
       trailing: const Icon(Icons.chevron_right),
@@ -662,8 +662,8 @@ class DefaultRalphRunnerProfileTile extends ConsumerWidget {
           SnackBar(
             content: Text(
               profileName == null
-                  ? 'Ralph will use your active profile'
-                  : 'Ralph will use $profileName',
+                  ? 'Autopilot will use your active profile'
+                  : 'Autopilot will use $profileName',
             ),
           ),
         );
@@ -687,7 +687,7 @@ class DefaultRalphOracleProfileTile extends ConsumerWidget {
   const DefaultRalphOracleProfileTile({super.key});
 
   /// The oracle tile label (oracle-split PRD §5.1).
-  static const String label = 'Ralph oracle model (overseer)';
+  static const String label = 'Autopilot oracle model (overseer)';
 
   /// Helper text shown under the picker header (§5.1).
   static const String helperText =

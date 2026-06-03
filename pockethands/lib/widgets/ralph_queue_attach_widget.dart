@@ -146,10 +146,10 @@ class RalphPrdPreview {
     if (markdown.trim().isEmpty) {
       error = 'That file is empty — pick a PRD with a title and a task list.';
     } else if (title == null) {
-      error = 'This PRD has no "# Title" heading. Ralph names the loop and '
+      error = 'This PRD has no "# Title" heading. Autopilot names the loop and '
           'its branch from the first level-1 heading — add one to the top.';
     } else if (total == 0) {
-      error = 'This PRD has no "- [ ]" task checkboxes. Ralph needs at least '
+      error = 'This PRD has no "- [ ]" task checkboxes. Autopilot needs at least '
           'one unchecked task to build.';
     }
 

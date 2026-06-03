@@ -375,7 +375,7 @@ class SlashCommandHandler {
     if (attachment == null) {
       return const SlashCommandNeedsPrd(
         SlashCommandKind.start,
-        'Attach a PRD markdown file to start a Ralph loop.',
+        'Attach a PRD markdown file to start an Autopilot loop.',
       );
     }
     final result = await _api.start(
@@ -387,7 +387,7 @@ class SlashCommandHandler {
     final eta = result.expectedCompletionEtaMin;
     return SlashCommandSuccess(
       SlashCommandKind.start,
-      'Ralph started on ${result.branch} — ${result.trackerCount} '
+      'Autopilot started on ${result.branch} — ${result.trackerCount} '
       'tasks${eta == null ? '' : ', ETA ~$eta min'}.',
     );
   }
@@ -400,7 +400,7 @@ class SlashCommandHandler {
         s.queuePendingCount > 0 ? ' (+${s.queuePendingCount} queued)' : '';
     return SlashCommandSuccess(
       SlashCommandKind.status,
-      'Ralph ${s.status} — ${s.trackerDone}/${s.trackerTotal} tasks, '
+      'Autopilot ${s.status} — ${s.trackerDone}/${s.trackerTotal} tasks, '
       'iter ${s.iterCurrent}$queued.',
     );
   }
@@ -415,7 +415,7 @@ class SlashCommandHandler {
         : ' — ${p.attentionItems.length} item(s) need attention';
     return SlashCommandSuccess(
       SlashCommandKind.progress,
-      'Ralph progress: ${p.progress.tasksDone}/${p.progress.tasksTotal} '
+      'Autopilot progress: ${p.progress.tasksDone}/${p.progress.tasksTotal} '
       'tasks, ${p.progress.itersRun} iters, ${p.commits.length} '
       'commits$attention.',
     );
@@ -443,8 +443,8 @@ class SlashCommandHandler {
     return SlashCommandSuccess(
       SlashCommandKind.stop,
       graceful
-          ? 'Stopping Ralph after the current iter finishes.'
-          : 'Ralph stopped immediately.',
+          ? 'Stopping Autopilot after the current iter finishes.'
+          : 'Autopilot stopped immediately.',
     );
   }
 
@@ -472,7 +472,7 @@ class SlashCommandHandler {
     );
     return SlashCommandSuccess(
       SlashCommandKind.answer,
-      'Answered ${match.group(1)} — Ralph will resume on the next iter.',
+      'Answered ${match.group(1)} — Autopilot will resume on the next iter.',
     );
   }
 
@@ -485,7 +485,7 @@ class SlashCommandHandler {
     if (queue.entries.isEmpty) {
       return const SlashCommandSuccess(
         SlashCommandKind.queueList,
-        'The Ralph queue is empty.',
+        'The Autopilot queue is empty.',
       );
     }
     final next = queue.entries.first;
@@ -506,7 +506,7 @@ class SlashCommandHandler {
     if (attachment == null) {
       return const SlashCommandNeedsPrd(
         SlashCommandKind.queueAdd,
-        'Attach a PRD markdown file to add it to the Ralph queue.',
+        'Attach a PRD markdown file to add it to the Autopilot queue.',
       );
     }
     final entry = await _api.queueAdd(
@@ -554,8 +554,8 @@ class SlashCommandHandler {
     return SlashCommandSuccess(
       SlashCommandKind.queueClear,
       cleared == 0
-          ? 'The Ralph queue was already empty.'
-          : 'Cleared $cleared PRD(s) from the Ralph queue.',
+          ? 'The Autopilot queue was already empty.'
+          : 'Cleared $cleared PRD(s) from the Autopilot queue.',
     );
   }
 
@@ -578,7 +578,7 @@ class SlashCommandHandler {
         if (archives.isEmpty) {
           return const SlashCommandSuccess(
             SlashCommandKind.review,
-            'No archived Ralph runs yet.',
+            'No archived Autopilot runs yet.',
           );
         }
         return SlashCommandSuccess(

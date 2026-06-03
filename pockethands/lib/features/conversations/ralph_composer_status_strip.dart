@@ -174,7 +174,7 @@ class _RalphComposerStatusStripState
       await api.stop(baseUrl: baseUrl, projectId: widget.conversationId);
       if (!mounted) return;
       messenger?.showSnackBar(
-        const SnackBar(content: Text('Stopping Ralph loop…')),
+        const SnackBar(content: Text('Stopping Autopilot loop…')),
       );
       // Refresh so the strip reflects the new (stopping/stopped) status.
       await _poll();

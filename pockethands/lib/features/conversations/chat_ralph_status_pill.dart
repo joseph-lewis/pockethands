@@ -104,9 +104,9 @@ bool chatRalphPillVisibleForStatus(RalphStatus? s) {
 /// Pure top-level function so the label contract is unit-testable without
 /// the widget.
 String chatRalphPillLabel(RalphStatus s) {
-  if (s.trackerTotal <= 0) return 'Ralph —%';
+  if (s.trackerTotal <= 0) return 'Autopilot —%';
   final pct = (s.trackerDone / s.trackerTotal * 100).round().clamp(0, 100);
-  return 'Ralph $pct%';
+  return 'Autopilot $pct%';
 }
 
 /// "4h 23m" / "23m 10s" / "10s" — compact, never shows seconds once the
@@ -616,7 +616,7 @@ class _ExpandedSheetState extends ConsumerState<_ExpandedSheet> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Stop this Ralph loop?'),
+        title: const Text('Stop this Autopilot loop?'),
         content: const Text(
           'The loop finishes the current iteration, then exits. '
           'Queued PRDs will not auto-advance.',

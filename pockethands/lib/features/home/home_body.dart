@@ -965,7 +965,7 @@ class _RecentChatRow extends StatelessWidget {
           IconButton(
             key: ValueKey('home-chat-ralph-${conv.id}'),
             icon: const Icon(Icons.dashboard_customize_outlined),
-            tooltip: 'Ralph dashboard',
+            tooltip: 'Autopilot dashboard',
             visualDensity: VisualDensity.compact,
             color: scheme.onSurfaceVariant,
             onPressed: () => context.pushNamed(
