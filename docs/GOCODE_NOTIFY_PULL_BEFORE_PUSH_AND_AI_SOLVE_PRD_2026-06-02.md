@@ -14,6 +14,8 @@
 **Status:** planned
 **Scope:** the GoCode Notify stop-hook git flow (CLI `push.ts` + server sandbox push, both from the
 Notify PRD) + a Flutter conflict-resolution affordance + a small server endpoint for AI-Solve.
+**Also (Phase 0, independent):** a real OpenCode runtime config writer so the one-liner installer
+configures Claude Code + Cursor + **OpenCode** simultaneously (today OpenCode is detected but a no-op).
 **Hard dependency:** the **GoCode Notify Enhancement PRD** must ship FIRST — this PRD modifies the
 `push.ts` / sandbox-push code that the Notify PRD creates. Do NOT start this until Notify is green.
 **Sibling:** PRD B's git bar `Pull` action delegates conflict handling to this PRD's AI-Solve flow.
@@ -253,6 +255,30 @@ Plus the conflict-record persistence (§4) and the `git_conflict` push kind (§4
 > **HARD ORDER:** do NOT begin until the GoCode Notify Enhancement PRD has shipped — Phase 1 edits
 > the `push.ts` / sandbox-push files that PRD creates. Python = overlay; human triggers WSL rebuild.
 
+### Phase 0 — OpenCode runtime config writer (one-liner installs on Claude + Cursor + OpenCode)
+
+> **Why:** the one-liner installer (`tools/gocode-notify/src/setup.ts`) already DETECTS OpenCode
+> (`~/.config/opencode` or `~/.opencode`) but its writer is a no-op stub (`pendingConfigWriter` →
+> "config writer not yet implemented"). So today only Claude Code + Cursor get configured. This phase
+> adds a real OpenCode writer so `npx @trygocode/notify setup` configures ALL THREE installed runtimes
+> simultaneously, at parity. Independent of the pull-before-push work — can ship first.
+>
+> **OpenCode integration model (verified 2026-06-03 against opencode.ai/docs):**
+> - **MCP server** → the `mcp` key in `~/.config/opencode/opencode.json`. OpenCode's shape is
+>   DIFFERENT from Claude/Cursor: `"gocode-notify": { "type": "local", "command": ["npx","-y","@trygocode/notify","mcp"], "enabled": true }`.
+>   Note `command` is a single ARRAY (binary + args), and there is a `type` + `enabled` field.
+> - **Auto-ping on turn-finished** → OpenCode has NO stop-hook command array. Instead it uses a
+>   plugin that subscribes to the **`session.idle`** event (the OpenCode equivalent of Cursor `stop` /
+>   Claude `Stop`; fired when a session goes idle). Plugins live in `~/.config/opencode/plugin/`
+>   (singular `plugin/` is canonical; `plugins/` also accepted). A plugin exports an async factory
+>   returning `{ event: async ({ event }) => { if (event.type === "session.idle") { … } } }`.
+> - **Detector** already probes both config dirs — no detector change needed.
+
+- [ ] **T-OC1 — `src/opencode.ts` writer (parity with `cursor.ts`).** Add `writeOpenCodeConfig(runtime?, opts?): Promise<ConfigWriteResult>` and `uninstallOpenCodeConfig(opts?): Promise<UninstallResult>`. It must, idempotently and MERGE-not-clobber: (1) merge our MCP entry into `opencode.json`'s `mcp` map using OpenCode's `{ type:"local", command:["npx","-y","@trygocode/notify","mcp"], enabled:true }` shape (preserve the user's other `mcp` servers + top-level keys; replace ours in place on re-run); (2) write the `session.idle` plugin to `~/.config/opencode/plugin/gocode-notify.js` that shells out to `gocode-notify on-stop --source opencode --dedupe-key opencode-idle || true` (fire-and-forget, `|| true`, never blocks; identify it with the same stable markers so uninstall is surgical); (3) write the on-demand rule/skill if OpenCode supports one (else skip gracefully). Resolve the config dir from whichever of `~/.config/opencode` / `~/.opencode` the detector found. NEVER throw — return a `ConfigWriteResult`. Reuse `buildRuleContent` + the shared `on-stop` dispatcher so behaviour stays in lockstep with Claude/Cursor. Zero runtime deps (Node built-ins only).
+- [ ] **T-OC2 — wire it into `setup.ts`.** Add `OPENCODE_RUNTIME_NAME` and route it in `defaultConfigWriter` (alongside Claude → `writeClaudeConfig`, Cursor → `writeCursorConfig`). Remove OpenCode from the `pendingConfigWriter` fall-through. Add it to the uninstall dispatcher too.
+- [ ] **T-OC3 — tests (mirror `cursor.test.ts` / `claude.test.ts`).** Against a fixture HOME: fresh install writes `opencode.json` `mcp.gocode-notify` with the correct OpenCode shape + the `plugin/gocode-notify.js` file containing the `session.idle` + `on-stop --source opencode` command; MERGE preserves a pre-existing user `mcp` server + unrelated top-level keys; re-run is idempotent (no dupes); uninstall removes EXACTLY our `mcp` entry + our plugin file and nothing else; malformed `opencode.json` surfaces as a write failure (not a clobber). Add a `setup.ts` test asserting all three runtimes (Claude+Cursor+OpenCode) configured in one `setup()` run when all three fixture dirs exist.
+- [ ] **T-OC4 — docs.** Update `tools/gocode-notify/README.md` to list OpenCode as a fully-supported runtime (remove any "Claude + Cursor only" wording), and document the `session.idle` plugin mechanism in one line. Update the package description if it enumerates runtimes.
+
 ### Phase 1 — Pull-before-push in the auto-push flows
 - [ ] Extend CLI `push.ts` `push-on-stop` with the §3 flow (`fetch` → FF push OR `pull --rebase --autostash` → push, on conflict `rebase --abort` + emit `git_conflict` signal). Inject the fake git runner; unit tests: FF-still-works, remote-moved-clean-rebase-then-push, remote-moved-conflict→abort+signal+no-push+exit0, never-force. Add `auto_push.pull_before_push` (default true) gate.
 - [ ] Extend the server sandbox push (Notify T-P1) with the same §3 flow. Pytest with fake git + temp repo: same matrix + isolation. On conflict, persist the §4 `conversation_conflict` record + enqueue the `git_conflict` push.
@@ -282,6 +308,10 @@ Plus the conflict-record persistence (§4) and the `git_conflict` push kind (§4
 - **A5.** AI-Solve resolves with no code loss in the common case; asks the user a question when not confident; pushes only after a confident, committed resolution.
 - **A6.** No force-push anywhere; no silent theirs/ours strategy; tree restored on any AI-Solve failure/timeout.
 - **A7.** CLI tests + pytest green; `flutter analyze` clean + `flutter test` green.
+- **A8.** (Phase 0) `npx @trygocode/notify setup` configures OpenCode when installed — writes the
+  `opencode.json` `mcp.gocode-notify` entry (OpenCode `{type:"local",command:[...],enabled:true}` shape)
+  + a `session.idle` plugin that fires `on-stop --source opencode`. With all three runtimes present, one
+  `setup()` run configures Claude Code + Cursor + OpenCode. Uninstall removes exactly our entries. Idempotent.
 
 ## 10. Risks & mitigations
 - **R1 — AI-Solve loses code.** Mitigated by: explicit no-loss instruction, verification gate, mandatory question-on-uncertainty, `merge --abort` on any non-OK outcome, push only after confident commit, never force.
