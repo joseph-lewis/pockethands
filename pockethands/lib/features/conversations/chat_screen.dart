@@ -74,6 +74,7 @@ import 'ralph_theme.dart';
 import 'event.dart';
 import 'events_service.dart';
 import 'file_upload_service.dart';
+import 'manual_autopilot_action.dart';
 import 'message_bubble.dart';
 import 'model_badge.dart';
 import 'pending_messages_service.dart';
@@ -1312,7 +1313,7 @@ class ComposerState {
 /// knows which downstream picker to invoke. Internal — never
 /// surfaces in widget tests directly; tests drive the sheet rows
 /// by their `ValueKey`s.
-enum _AttachSource { camera, gallery, file, clipboard }
+enum _AttachSource { camera, gallery, file, clipboard, autopilot }
 
 /// What a composer send should do, decided purely from the active
 /// [ComposerMode] (PRD §3.1/§3.2, tracker T03).
@@ -1891,6 +1892,13 @@ class _ComposerState extends ConsumerState<Composer> {
                 onTap: () =>
                     Navigator.of(sheetCtx).pop(_AttachSource.clipboard),
               ),
+              // PRD §3.5 (G4) path 2: an always-on manual "Run on Autopilot"
+              // entry that bypasses the classifier and starts the loop directly.
+              const Divider(height: 1),
+              AutopilotOverflowMenuItem(
+                onRunAutopilot: () =>
+                    Navigator.of(sheetCtx).pop(_AttachSource.autopilot),
+              ),
             ],
           ),
         );
@@ -1906,6 +1914,8 @@ class _ComposerState extends ConsumerState<Composer> {
         await _pickAndUploadFile();
       case _AttachSource.clipboard:
         await _pasteImageFromClipboard();
+      case _AttachSource.autopilot:
+        await _startAutopilot();
     }
   }
 
@@ -2247,6 +2257,11 @@ class _ComposerState extends ConsumerState<Composer> {
                   // PRD §3.1 — the spinner also covers the in-flight Stage-2
                   // classifier round-trip (`_classifying`), so a send that's
                   // being auto-routed looks like it's working.
+                  // PRD §3.5 (G4): a LONG-PRESS on the send button is an
+                  // always-on manual override that bypasses the classifier and
+                  // starts the loop directly via [_startAutopilot]. A normal tap
+                  // still runs the classifier-routed [_send]. Enabled whenever
+                  // there's something to send (canSend); inert otherwise.
                   child: (state.isSending || _classifying)
                       ? const Center(
                           child: SizedBox(
@@ -2256,11 +2271,16 @@ class _ComposerState extends ConsumerState<Composer> {
                                 CircularProgressIndicator(strokeWidth: 2),
                           ),
                         )
-                      : IconButton(
-                          key: const ValueKey('composer-send-button'),
-                          tooltip: 'Send',
-                          icon: const Icon(Icons.send),
-                          onPressed: state.canSend ? _send : null,
+                      : SendButtonAutopilotLongPress(
+                          onRunAutopilot: state.canSend
+                              ? () => unawaited(_startAutopilot())
+                              : null,
+                          child: IconButton(
+                            key: const ValueKey('composer-send-button'),
+                            tooltip: 'Send (hold to run on Autopilot)',
+                            icon: const Icon(Icons.send),
+                            onPressed: state.canSend ? _send : null,
+                          ),
                         ),
                 ),
               ],
