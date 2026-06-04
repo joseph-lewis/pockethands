@@ -183,3 +183,49 @@ final conversationRepoIdentityProvider =
     );
   },
 );
+
+/// A short, human-friendly fallback label for a conversation whose real
+/// server-side title we don't (yet) know — e.g. `"Conversation d2321"`. Mirrors
+/// the home-recents formatting so the chat AppBar reads the same as the list
+/// row the user tapped. Takes the first 5 id chars (UUIDs are opaque, so a
+/// prefix is the most recognisable handle).
+String fallbackConversationLabel(String conversationId) {
+  final id = conversationId.trim();
+  if (id.isEmpty) return 'Chat';
+  final prefix = id.length <= 5 ? id : id.substring(0, 5);
+  return 'Conversation $prefix';
+}
+
+/// Resolves the best display title for a conversation shown in the chat
+/// AppBar.
+///
+/// Reuses the same `/app-conversations/search` list as
+/// [conversationRepoIdentityProvider] (no per-id fetch surface exists) and
+/// returns the matched row's real `title`. Falls back to
+/// [fallbackConversationLabel] when the conversation isn't in the list yet
+/// (brand-new chat), the title is the generic "Untitled chat" placeholder, or
+/// the request fails — so the AppBar always shows something recognisable and
+/// never the raw `"Chat <full-uuid>"` that overflowed to "Chat d…".
+final conversationTitleProvider =
+    FutureProvider.autoDispose.family<String, String>(
+  (ref, conversationId) async {
+    final fallback = fallbackConversationLabel(conversationId);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final service = ref.read(appConversationsServiceProvider);
+    final cancelToken = CancelToken();
+    ref.onDispose(cancelToken.cancel);
+    final result = await service.search(
+      baseUrl: baseUrl,
+      cancelToken: cancelToken,
+    );
+    if (result is! AppConversationsOk) return fallback;
+    for (final c in result.items) {
+      if (c.id == conversationId) {
+        final t = c.title.trim();
+        if (t.isEmpty || t == 'Untitled chat') return fallback;
+        return t;
+      }
+    }
+    return fallback;
+  },
+);

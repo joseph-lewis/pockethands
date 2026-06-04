@@ -57,13 +57,13 @@ import '../../services/image_attachment_service.dart';
 import '../../services/push_notification_service.dart';
 import '../../services/slash_command_handler.dart';
 import '../../services/structured_questions.dart';
-import '../../screens/ralph_dashboard_screen.dart';
 import '../../screens/ralph_stream_screen.dart';
 import 'mic_button_controller.dart';
 import '../settings/rules/rules_project_screen.dart';
 import '../share_intake/share_intake_screen.dart';
 import 'answer_round_service.dart';
 import 'at_autocomplete_controller.dart';
+import 'autopilot_appbar_action.dart';
 import 'autopilot_loop_active.dart';
 import 'autopilot_routing.dart';
 import 'autopilot_suggestion_chip.dart';
@@ -517,9 +517,32 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ref.watch(conversationRepoIdentityProvider(conversationId)).valueOrNull;
     final scaffold = Scaffold(
       appBar: AppBar(
-        title: Text(
-          'Chat $conversationId',
-          overflow: TextOverflow.ellipsis,
+        // Real conversation title (e.g. "Count Top-Level Headings in
+        // AGENTS.md"), resolved from /app-conversations/search and matching the
+        // home-recents row the user tapped. The AppBar has only ~5 chars of
+        // single-line room once the branch/model/autopilot/overflow actions are
+        // laid out, so we render the title SMALLER + up to 2 LINES + ellipsis
+        // only past line 2 — the user asked to see the full name even if it has
+        // to wrap and shrink, never the old "Chat d…" 5-char clip. Falls back
+        // to "Conversation <id-prefix>" while the title loads or is unknown.
+        titleSpacing: 0,
+        title: Builder(
+          builder: (context) {
+            final title = ref
+                    .watch(conversationTitleProvider(conversationId))
+                    .valueOrNull ??
+                fallbackConversationLabel(conversationId);
+            return Text(
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              softWrap: true,
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    height: 1.1,
+                  ),
+            );
+          },
         ),
         // PRD §7.4: app-bar model badge — tap → bottom sheet of
         // saved profiles → `switch_profile`. Hidden when the
@@ -548,6 +571,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           // needed.
           if (!s.unauthorized)
             ModelBadge(conversationId: conversationId),
+          // UX fix batch 2026-06-04 (#4/#6): a circular Autopilot pill that
+          // appears ONLY while a loop is live for this conversation and opens
+          // the dashboard as a fullscreen dialog layered over the chat. This
+          // replaces the always-visible "Autopilot dashboard" overflow row,
+          // which pushed a whole route even when no loop was running.
+          if (!s.unauthorized)
+            AutopilotAppBarAction(conversationId: conversationId),
           if (!s.unauthorized)
             ChatOverflowMenu(conversationId: conversationId),
         ],
@@ -2856,7 +2886,7 @@ final chatOverflowControllerProvider = AutoDisposeStateNotifierProvider
 /// idle. Surfaced to the widget so it can disable both menu items
 /// at once and (optionally) show a tiny indicator next to the
 /// in-flight verb.
-enum ChatOverflowAction { pause, resume, viewRules, openRalphDashboard }
+enum ChatOverflowAction { pause, resume, viewRules }
 
 @immutable
 class ChatOverflowState {
@@ -3063,19 +3093,12 @@ class ChatOverflowMenu extends ConsumerWidget {
             title: Text('View rules'),
           ),
         ),
-        // Entry point into the per-conversation Ralph dashboard (PRD §6
-        // Phase 1, tracker T07). Read-only navigation — opens the loop
-        // view for this conversation (projectId == conversationId).
-        PopupMenuItem<ChatOverflowAction>(
-          key: ValueKey('chat-overflow-ralph-dashboard'),
-          value: ChatOverflowAction.openRalphDashboard,
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.dashboard_customize_outlined),
-            title: Text('Autopilot dashboard'),
-          ),
-        ),
+        // UX fix batch 2026-06-04 (#6): the "Autopilot dashboard" overflow
+        // row was removed. The dashboard is now reached via the circular
+        // Autopilot pill in the AppBar (AutopilotAppBarAction), which is
+        // shown ONLY while a loop is live and opens the dashboard as a
+        // fullscreen dialog over the chat — rather than a permanently
+        // visible menu row that pushed a route even with no loop running.
       ],
     );
   }
@@ -3093,16 +3116,6 @@ class ChatOverflowMenu extends ConsumerWidget {
       GoRouter.of(context).pushNamed(
         RulesProjectScreen.routeName,
         pathParameters: {'id': conversationId},
-      );
-      return;
-    }
-    // Read-only navigation into the Ralph dashboard for this
-    // conversation (T07). projectId == conversationId per the route
-    // convention registered in app.dart (T04).
-    if (action == ChatOverflowAction.openRalphDashboard) {
-      GoRouter.of(context).pushNamed(
-        RalphDashboardScreen.routeName,
-        pathParameters: {'projectId': conversationId},
       );
       return;
     }

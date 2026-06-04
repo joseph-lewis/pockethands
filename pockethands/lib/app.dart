@@ -499,7 +499,26 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         name: RalphDashboardScreen.routeName,
         builder: (context, state) {
           final projectId = state.pathParameters['projectId'] ?? '';
-          return RalphDashboardScreen(projectId: projectId);
+          // UX fix batch 2026-06-04 (#5): wire the dashboard's "Stream live",
+          // "View report" and queue-strip actions to their (already-registered)
+          // screens. Previously these callbacks were null, so the buttons fell
+          // through to the "…not wired up yet" snackbar even though the screens
+          // exist. All three take the same `:projectId` path segment.
+          return RalphDashboardScreen(
+            projectId: projectId,
+            onStreamLive: () => context.pushNamed(
+              RalphStreamScreen.routeName,
+              pathParameters: {'projectId': projectId},
+            ),
+            onViewReport: () => context.pushNamed(
+              RalphProgressScreen.routeName,
+              pathParameters: {'projectId': projectId},
+            ),
+            onOpenQueue: () => context.pushNamed(
+              RalphQueueScreen.routeName,
+              pathParameters: {'projectId': projectId},
+            ),
+          );
         },
       ),
       GoRoute(
@@ -672,6 +691,21 @@ class _GoCodeAppState extends ConsumerState<GoCodeApp> {
           }
         },
       );
+      // Cold-start race fix: `listenManual` only fires on auth-state
+      // TRANSITIONS that happen AFTER it attaches. When the app cold-starts
+      // already-signed-in, the auth controller can resolve to
+      // AsyncData(account) BEFORE this listener is wired (bootstrap reads the
+      // persisted JWT synchronously-enough), so no transition is observed and
+      // `onSignedIn()` — which registers the FCM device token with the server —
+      // never runs. This is why a session that was already logged in before FCM
+      // shipped showed 0 registered tokens. Fire it once eagerly here if we're
+      // ALREADY signed in at attach time; `onSignedIn()` is idempotent
+      // (`_registered` guard + idempotent server upsert), so the belt-and-braces
+      // double-call with the transition path is harmless.
+      final currentAccount = ref.read(authControllerProvider).value;
+      if (currentAccount != null) {
+        unawaited(fcmCoordinator.onSignedIn());
+      }
     }
 
     final share = ref.read(shareIntakeServiceProvider);
