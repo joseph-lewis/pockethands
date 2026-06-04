@@ -212,7 +212,15 @@ No tests referenced the removed key. 16/16 home tests pass, analyze clean.
 - **Verified:** live on emulator-5554 — overflow menu now shows only Pause
   sandbox · Resume sandbox · View rules (no "Autopilot dashboard" row).
 
-### ☐ 7. New Chat page reverted to a basic form
+### ☑ DONE 7. New Chat page reverted to a basic form
+> **DONE 2026-06-04** (bundled with #8 + #9 as the "new-chat overhaul"). The
+> new-chat launcher now opens the **real ChatScreen** (full composer: text +
+> voice/STT mic + attachments + send; project rules/settings reachable from the
+> chat AppBar overflow) instead of a 2-field form. Commits `0605f56`, `50eeb45`,
+> `9251e95`. Live-tested on emulator end-to-end (message sent, conversation
+> persisted with auto-title "Repo Overview Inquiry"). See "Session update — 2026-06-04
+> PM2 (new-chat overhaul)" at the end of this doc.
+
 - **Ask:** make new-chat reuse the normal chat page — auto default branch, change
   project settings/rules before chatting, voice/STT, photos+attachments on first
   message. We had a PRD for this and it worked once then reverted.
@@ -227,7 +235,16 @@ No tests referenced the removed key. 16/16 home tests pass, analyze clean.
   sandbox lazily on first send (ties into #8). This is the largest single item;
   may be split into sub-steps when we get to it.
 
-### ☐ 8. Warmup should happen in background while typing
+### ☑ DONE 8. Warmup should happen in background while typing
+> **DONE 2026-06-04** (client optimistic half). The client now pre-mints the
+> conversation UUID and fires stream-start in the BACKGROUND the moment the
+> launcher opens; the user types/picks-branch while the sandbox boots. A
+> non-blocking inline "Warming up your sandbox…" / "Sandbox ready" pill replaces
+> the old full-screen `_Progress` page. The first message is held and flushed on
+> READY (`_handoffFlushed` guard). Live-verified: SSE stream progressed
+> WAITING_FOR_SANDBOX→…→READY in ~28s while on the launcher. The server-side warm
+> POOL remains a deferred larger effort (not needed for the felt speed win).
+
 - **Ask:** boot the sandbox in the background as the user types the first message;
   only show "Waiting on warmup sandbox container" if they hit send while it's
   still booting. We had a PRD for this.
@@ -242,7 +259,17 @@ No tests referenced the removed key. 16/16 home tests pass, analyze clean.
   server-side warm POOL is a larger separate effort we can defer; the client
   optimistic-UI half delivers most of the felt speed. Ties into #7.
 
-### ☐ 9. "current" branch button on new chat does nothing
+### ☑ DONE 9. "current" branch button on new chat does nothing
+> **DONE 2026-06-04**. The new-chat launcher has a real branch picker chip
+> (`showNewChatBranchPicker` → `_NewChatBranchPickerSheet`, reusing
+> `gitBranchesServiceProvider`). The repo default branch is auto-resolved + the
+> chip shows the branch name + ellipsis (no more "current"). **Bonus bug found+fixed:**
+> `/git/branches/search` was returning HTTP 422 because the server declares
+> `query` as a REQUIRED param and the client omitted it on an empty query —
+> fixed in `git_branches_service.dart` to always send `query` (benefits the
+> in-chat `ChatBranchChip` too). The branch-chip null-fix in `chat_branch_chip.dart`
+> belongs to a separate concurrent session (NOT committed here).
+
 - **Ask:** tapping the branch button should list all project branches to choose
   from; show the branch name (e.g. "main") not "current", with ellipsis if long.
 - **Ground truth:** on the NEW-CHAT screen the branch is a plain `TextField`
@@ -766,3 +793,84 @@ shows "0 chats active" — clean.
 User wants a **custom notification sound** (local MP3) for the GoCode push
 channel — feasible (Android notification channel `sound` URI / bundled raw
 resource). To be built+tested next session.
+
+---
+
+## Session update — 2026-06-04 PM2 (new-chat overhaul: Issues 7+8+9)
+
+Bundled Issues 7 (real composer on new-chat), 8 (background warmup while typing),
+and 9 (real branch picker) into one coherent "new-chat overhaul", as agreed.
+
+### Architecture decision: client-minted conversation UUID
+The blocker for "open the real chat immediately" was that the chat's composer
+(voice/attachments/send) needs a real `conversationId`, which historically only
+existed once the server reported READY. Investigation of the server overlay
+(`live_status_app_conversation_service.py`) found:
+- The server already accepts a client-supplied id: `conversation_id =
+  request.conversation_id or uuid4()` (line 324), and `AppConversationStartRequest`
+  already declares `conversation_id: UUID | None`.
+- That id flows through to the sandbox working dir (`working_dir/<id>.hex`) AND
+  becomes the final `app_conversation_id`.
+
+So the client now **pre-mints a v4 UUID** (`generateConversationUuidV4`, using
+`dart:math` `Random.secure()` — no new package) and passes it on stream-start.
+Verified live: the minted id became both the sandbox suffix
+(`oh-agent-server-<id>`) and the READY `app_conversation_id`.
+
+### What changed (client)
+- **`new_chat/sandbox_warmup_controller.dart`** (new): `generateConversationUuidV4`
+  + `SandboxWarmupController` (family-keyed by id, NOT autoDispose) that runs
+  stream-start in the background reusing `newAppConversationServiceProvider` and
+  the same retry-on-transient backoff, exposing `warming` / `ready` / `failed`.
+- **`new_chat/new_chat_screen.dart`**: rewritten from the 4-phase form/progress
+  state machine into a thin **launcher** — repo header + branch picker chip +
+  first-message field. Fires warmup on default-branch resolve (and on first
+  keystroke / Open-chat). "Open chat" `pushReplacement`s to the real ChatScreen
+  with a `NewChatHandoff` in route `extra`. Added `_NewChatBranchPickerSheet` +
+  `showNewChatBranchPicker` (Issue 9). Removed the old `_Form`/`_Progress`/
+  `_ProgressIdle`/`_Unauthorized`/`_ErrorView` widgets.
+- **`chat_screen.dart`**: `ChatScreen` gained an optional `newChatHandoff`. Shows
+  a non-blocking `_WarmupPill` (warming/failed-with-retry; collapses on READY) and
+  flushes the carried first message exactly once on READY (`_handoffFlushed` guard,
+  `_flushHandoffMessage` via the same `sendMessageServiceProvider` the composer uses).
+- **`new_app_conversation_service.dart`**: `StartConversationRequest` gained
+  `conversationId` (+ `toJson` emits `conversation_id`); added `conv_id` to the
+  stream-start debug log.
+- **`git_branches_service.dart`**: always send `query` (empty = list-all) — fixes
+  the 422 (server declares `query` required).
+- **`app.dart`**: chat route reads `NewChatHandoff` from `state.extra`.
+
+### Tests
+- Removed the obsolete `NewChatScreen widget` test group (it drove the deleted
+  form/progress UI) + its dead harness helpers; kept the still-valid
+  `StartTaskUpdate.fromJson` + `NewAppConversationService.start` service tests.
+- Added `test/sandbox_warmup_controller_test.dart` (5 tests): UUID canonical-form +
+  uniqueness, warmup phase transitions, client-id forwarding, terminal failure.
+- **All 22 tests pass; `flutter analyze` clean on every changed file.**
+
+### Live emulator verification (end-to-end)
+1. New-chat launcher renders: repo card, "Default branch" chip, first-message
+   field, "Warming up your sandbox…" → "Sandbox ready", "Open chat".
+2. Background warmup SSE progressed `WAITING_FOR_SANDBOX → PREPARING_REPOSITORY →
+   RUNNING_SETUP_SCRIPT → SETTING_UP_GIT_HOOKS → IMPORTING_AGENT_CONFIG →
+   SETTING_UP_SKILLS → STARTING_CONVERSATION → READY` (~28s) while on the launcher.
+3. "Open chat" → real ChatScreen with full composer (text + mic + + attachments +
+   send) + branch chip + model chip + overflow.
+4. Sent "What is this repo" → message bubble appeared, conversation persisted with
+   auto-title **"📝 Repo Overview Inquiry"** (model `openai/cp/claude-opus-4-7`).
+5. Branch picker opens cleanly (422 gone after the fix); search field works.
+
+### Notes / caveats
+- **Sentinel** review was rate-limited (429 "usage limit reached, reset ~27m") and
+  passed through without reviewing — NON-BLOCKING, not a code defect. Re-run when
+  provider quota recovers for a real second opinion.
+- A **separate concurrent session** has uncommitted work in `chat_branch_chip.dart`
+  and added `features/ide_chats/` screens + routes in `app.dart` — those are NOT
+  part of this overhaul and were left untouched.
+- Re-login was required mid-session: freeing emulator storage needed `pm clear`,
+  which wiped the saved JWT. User re-authenticated via GitHub OAuth.
+
+### Commits
+- `0605f56` feat(new-chat): optimistic warm-while-typing overhaul (Issues 7+8+9)
+- `50eeb45` fix(git-branches): always send `query` param (fix 422)
+- `9251e95` test(new-chat): replace obsolete widget tests with warmup tests
