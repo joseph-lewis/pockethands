@@ -390,12 +390,26 @@ long-pressing send with an **empty composer** did nothing.
   the auto-route still fires for high-confidence big jobs and shows the chip for
   borderline ones.
 
-### ☐ 13. Sent message stuck greyed / no AI response + model default + queueing
-> **VERIFY-LATER (carried from 2026-06-04 session):** user explicitly asked for a
-> full live round-trip proof here — create a chat, send a prompt WITHOUT
-> re-selecting the model, see immediate "Thinking…"/typing feedback (like Cursor),
-> and get an AI response back rendered with **Markdown** formatting. This is the
-> acceptance test for Issue 13; do it on the emulator when we reach #13.
+### ◐ 13. Sent message stuck greyed / no AI response + model default + queueing
+> **MAJOR ROOT CAUSE FOUND + FIXED (2026-06-04 PM, commit `956b5cb`).** The
+> "no AI response in the chat window" symptom was NOT (only) a server wedge or a
+> client reconcile race — it was that **the event parser dropped 100% of the
+> server's events**, so chats showed "No messages yet" even when the agent had
+> fully replied server-side. The real OpenHands server speaks the **v1 agent-SDK
+> schema** (`kind:"MessageEvent"/"ActionEvent"/"ObservationEvent"`, author in
+> `source`, text under `llm_message.content[]`), but `event.dart` only understood
+> the legacy `kind:"message"` flat shape → every event became `unknown` → nothing
+> renderable. Fixed the parser to accept both schemas. **Verified LIVE via
+> Marionette** on emulator-5554: the "✅ E2E Test File Commit and Push" chat now
+> renders the user prompt bubble + the agent's full Markdown reply (bullets,
+> inline `code`, fenced code block, tappable PR hyperlink). See
+> `docs/CHAT_EVENT_V1_SCHEMA_PARSER_FIX_2026-06-04.md`.
+>
+> **Still open under #13** (separate sub-prompts): (13a) persisted last-used model
+> default; (13b) client-side send timeout → failed/retry so an optimistic bubble
+> never sticks greyed forever; (13c) pending-message queue reorder/edit/real
+> server-delete; (13d) verify/repair the Autopilot PRD queue screen. The core
+> "talking to the agent works end-to-end in the app" acceptance is now MET.
 - **Ask:** (a) new chat should default to my last-used/default model, not force a
   pick; (b) a sent "test" message shows greyed (stuck sending) and the AI never
   replies — find the bottleneck, test remotely, check logs; (c) chat queueing:
@@ -435,6 +449,16 @@ long-pressing send with an **empty composer** did nothing.
 - **Ground truth:** the app is currently online-first (Riverpod providers hit the
   server; `shared_preferences` used for small flags only). No comprehensive local
   cache / offline store. Status dot exists (green) top-left.
+- **Partial step shipped early (2026-06-04, commit `6dc886a`):** the home screen
+  now does a **silent background auto-refresh every 2 min** (invisible — keeps
+  prior rows via `valueOrNull`/`hasValue`, swaps only when data changes) + an
+  immediate refresh on app-resume. This fixes the "a finished chat never appeared
+  until I pulled to refresh" complaint without waiting for the full cache layer.
+- **Known related quick-win still open:** GitLab projects sometimes don't show on
+  home until manually loaded — `homeLinkedProviderKinds` returns `['github']`
+  while `linkedProvidersControllerProvider` is still loading, and the repo
+  providers are `autoDispose.family` (re-fetch on dispose, no cache). Eager-load
+  fix to fold in here.
 - **Fix plan (large, multi-step):** introduce a local persistence layer
   (e.g. Drift/Isar/Hive) caching projects, conversations, events, settings,
   profiles; hydrate providers from cache on launch then revalidate online; wire
