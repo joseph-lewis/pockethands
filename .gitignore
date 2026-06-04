@@ -1,18 +1,14 @@
-# === Ralph runtime state (never commit) ===
-.ralph/iterations/
-.ralph/STOP
-.ralph/state.json
-.ralph/questions/
-.ralph.flutter-done/iterations/
-.ralph.flutter-done/state.json
-# 2026-05-26 fix (archive-loss bug): without these, `git stash -u` during
-# `ralph_init.sh` would grab archived `.ralph-<slug>/` directories AND then
-# its internal `git clean` would delete them from disk. Result was silent
-# total loss of the prior run's forensic logs / pane.log / question history.
-# See scripts/ralph_archive_and_advance.sh for the matching server-side fix.
-.ralph-*/
-.ralph.*-done/
-.ralph-rescue/
+# === Ralph / Homer runtime state (never commit) ===
+# 2026-06-04: ignore ANY dir/file starting with ".ralph" or ".homer" — these are
+# ephemeral loop state (journal, queue, iteration logs, config, archives) and must
+# never enter product history. The patterns below cover the live dir, all archives
+# (.ralph-<slug>/, .ralph.<x>-done/, .ralph-rescue/) and any future variant.
+# 2026-05-26 fix (archive-loss bug): without ignoring the archive pattern,
+# `git stash -u` during `ralph_init.sh` would grab archived `.ralph-<slug>/` dirs
+# and its internal `git clean` would delete them — silent total loss of prior-run
+# forensic logs. See scripts/ralph_archive_and_advance.sh for the server-side fix.
+.ralph*
+.homer*
 
 # === Secrets / keys (NEVER commit) ===
 *.env
