@@ -329,6 +329,55 @@ void main() {
     });
   });
 
+  group('SendMessageService.isSandboxNotFoundError (reaped recovery)', () {
+    test('matches the raw "Sandbox not found" server detail', () {
+      expect(
+        SendMessageService.isSandboxNotFoundError(
+          'Sandbox not found: oh-agent-server-abc123',
+        ),
+        isTrue,
+      );
+    });
+
+    test('matches "not startable" wording too', () {
+      expect(
+        SendMessageService.isSandboxNotFoundError(
+          'Sandbox not startable: oh-agent-server-abc123',
+        ),
+        isTrue,
+      );
+    });
+
+    test('is case-insensitive', () {
+      expect(
+        SendMessageService.isSandboxNotFoundError(
+          'SANDBOX NOT FOUND for conversation 12bbea5e',
+        ),
+        isTrue,
+      );
+    });
+
+    test('does not misfire on a PAUSED sandbox (that is resume-able)', () {
+      // A paused sandbox must NOT be treated as reaped — it has a Resume path.
+      expect(
+        SendMessageService.isSandboxNotFoundError(
+          'Sandbox is PAUSED. Use POST /api/v1/sandboxes/x/resume first.',
+        ),
+        isFalse,
+      );
+    });
+
+    test('does not misfire on unrelated errors or null', () {
+      expect(SendMessageService.isSandboxNotFoundError(null), isFalse);
+      expect(SendMessageService.isSandboxNotFoundError('Server error 500'),
+          isFalse);
+      // "not found" without "sandbox" must not match (e.g. a 404 on some
+      // other resource).
+      expect(SendMessageService.isSandboxNotFoundError('Conversation not found'),
+          isFalse);
+    });
+  });
+
   group('Composer widget', () {
     testWidgets('renders inside ChatScreen with send button disabled when empty',
         (tester) async {
@@ -514,6 +563,58 @@ void main() {
         find.byKey(const ValueKey('composer-text-field')),
       );
       expect(tf.controller!.text, 'are you there?');
+    });
+
+    testWidgets(
+        'a reaped-sandbox send shows a friendly Restart prompt (NOT Resume), '
+        'preserves the typed text, and offers "Restart & continue"',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+      // The server reaped the idle sandbox → "Sandbox not found".
+      adapter.on('/send-message', 404, {
+        'detail': 'Sandbox not found: oh-agent-server-reaped-xyz',
+      });
+      // The conversation row carries a repo so warm-on-open / restart can
+      // resolve one. (Also satisfies the warm-on-open lookup.)
+      adapter.on('/app-conversations', 200, [
+        {
+          'id': 'conv-1',
+          'selected_repository': 'octocat/hello-world',
+        },
+      ]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        'still here?',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+
+      // Friendly reaped copy is shown; the raw "Sandbox not found" string and
+      // any internal id do not leak.
+      expect(find.text(kReapedSandboxMessage), findsOneWidget);
+      expect(find.textContaining('Sandbox not found'), findsNothing);
+      expect(find.textContaining('oh-agent-server'), findsNothing);
+      // The actionable button is "Restart & continue", NOT "Resume" (a reaped
+      // sandbox cannot be resumed).
+      expect(find.widgetWithText(SnackBarAction, 'Restart & continue'),
+          findsOneWidget);
+      expect(find.widgetWithText(SnackBarAction, 'Resume'), findsNothing);
+      // The typed text is preserved so the restart can re-send it.
+      final tf = tester.widget<TextField>(
+        find.byKey(const ValueKey('composer-text-field')),
+      );
+      expect(tf.controller!.text, 'still here?');
     });
 
     testWidgets('composer is hidden when the session is unauthorized',

@@ -469,7 +469,59 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             .subscribeToConversation(widget.conversationId)
             .catchError((Object _) {}),
       );
+
+      // Warm-on-open (reaped-sandbox recovery, 2026-06-05): when the user opens
+      // an EXISTING chat (no new-chat handoff), proactively re-warm its sandbox
+      // so it's hot by the time they type. The server reaps idle sandboxes after
+      // ~30 min, so a chat opened hours/days later would otherwise dead-end on
+      // the first send with "Sandbox not found". Re-running stream-start for the
+      // same conversation id find-or-creates the sandbox (re-cloning the repo;
+      // full history replays into the new agent's context) and resumes-if-paused
+      // — it's idempotent for a still-running sandbox. New chats are skipped
+      // (their warmup is already driven by the new-chat flow via the handoff).
+      if (widget.newChatHandoff == null) {
+        unawaited(_maybeWarmExistingChat());
+      }
     });
+  }
+
+  /// Best-effort proactive warmup for an already-existing conversation opened
+  /// from the list. Resolves the conversation's repo (via the same
+  /// `/app-conversations/search`-backed [conversationRepoIdentityProvider] the
+  /// branch chip uses) and kicks the idempotent [SandboxWarmupController]. No-op
+  /// when the conversation has no repo, when warmup is already in flight for
+  /// this id, or on any error — warming is an optimisation, never a hard
+  /// dependency (the first send still recovers via "Restart & continue").
+  Future<void> _maybeWarmExistingChat() async {
+    if (!mounted) return;
+    final ChatRepoIdentity? identity;
+    try {
+      identity = await ref
+          .read(conversationRepoIdentityProvider(widget.conversationId).future);
+    } catch (e) {
+      // Swallow but breadcrumb: a regression resolving the repo would otherwise
+      // look like normal UI until the first send hits a cold sandbox.
+      debugPrint('[ChatScreen] warm-on-open: repo lookup failed for '
+          '${widget.conversationId}: $e — skipping warmup');
+      return; // recovery-on-send still works
+    }
+    if (!mounted) return;
+    if (identity == null || identity.repoFullName.trim().isEmpty) {
+      debugPrint('[ChatScreen] warm-on-open: no repo for '
+          '${widget.conversationId} — skipping warmup');
+      return;
+    }
+    debugPrint('[ChatScreen] warm-on-open: warming ${widget.conversationId} '
+        '(${identity.repoFullName})');
+    // `warmUp` is guarded internally (`_started`) so calling it for a chat whose
+    // sandbox is already live just no-ops after the first invocation per id.
+    ref
+        .read(sandboxWarmupControllerProvider(widget.conversationId).notifier)
+        .warmUp(
+          conversationId: widget.conversationId,
+          selectedRepository: identity.repoFullName,
+          gitProvider: identity.gitProvider,
+        );
   }
 
   @override
@@ -845,6 +897,17 @@ class _SendOutcomeQueueFull extends SendOutcome {
 const String kPausedSandboxMessage =
     'This sandbox is paused. Resume it to keep chatting.';
 
+/// Friendly copy shown when a send fails because the conversation's sandbox
+/// was REAPED (deleted) by the server's idle TTL reaper after ~30 min of
+/// inactivity — distinct from merely paused. The "Restart & continue" SnackBar
+/// action re-warms a fresh sandbox for this conversation (re-cloning the repo,
+/// with full chat history as context) and then re-sends the held message. The
+/// raw server `Sandbox not found: <id>` string is swapped out so the user sees
+/// an actionable prompt, not an opaque error.
+const String kReapedSandboxMessage =
+    'This chat went to sleep after being idle. Restart it to continue where '
+    'you left off.';
+
 /// Family-keyed controller for the composer. Holds the text field's
 /// current value, the in-flight `isSending` flag, and any transient
 /// error. Family-keyed by conversation id so two open chats don't
@@ -1181,12 +1244,26 @@ class ComposerController extends StateNotifier<ComposerState> {
         isSending: false,
         lastError: kPausedSandboxMessage,
         isPaused: true,
+        clearReaped: true,
+      );
+    }
+    // A reaped (deleted) sandbox: the chat went idle and the server reaped it.
+    // Keep the user's typed text in the field so "Restart & continue" can
+    // re-send it once the fresh sandbox is warm (the optimistic bubble was
+    // already removed by the caller).
+    if (SendMessageService.isSandboxNotFoundError(message)) {
+      return state.copyWith(
+        isSending: false,
+        lastError: kReapedSandboxMessage,
+        isReaped: true,
+        clearPaused: true,
       );
     }
     return state.copyWith(
       isSending: false,
       lastError: message,
       clearPaused: true,
+      clearReaped: true,
     );
   }
 
@@ -1210,6 +1287,106 @@ class ComposerController extends StateNotifier<ComposerState> {
         clearPaused: true,
       );
     }
+  }
+
+  /// Recover from a REAPED sandbox (the chat went idle and the server's TTL
+  /// reaper deleted its sandbox). Unlike [resumeSandbox] — which only un-pauses
+  /// a still-existing sandbox — this RE-CREATES a fresh sandbox for the same
+  /// conversation id by re-running the stream-start flow (re-cloning the repo;
+  /// the full chat history is replayed into the new agent's context server-side,
+  /// so it "remembers" the conversation). Once the sandbox is warm we re-send
+  /// the message the user still has in the composer, so the recovery feels like
+  /// one tap rather than "restart, then retype".
+  ///
+  /// Reuses [SandboxWarmupController] (the exact same machinery the optimistic
+  /// new-chat flow uses) so the wire contract + retry/backoff stay single-
+  /// sourced. The repo + provider come from [conversationRepoIdentityProvider]
+  /// (matched off `/app-conversations/search`). If we can't resolve a repo for
+  /// the conversation we surface a clear error instead of silently failing.
+  Future<void> restartAndContinue() async {
+    if (_disposed) return;
+    // Resolve the repo this conversation is bound to so we can re-clone it into
+    // the fresh sandbox. Without a repo the server can't boot a sandbox.
+    final identity = await _ref
+        .read(conversationRepoIdentityProvider(conversationId).future)
+        .catchError((Object _) => null);
+    if (_disposed) return;
+    if (identity == null || identity.repoFullName.trim().isEmpty) {
+      debugPrint('[ChatScreen] restartAndContinue: no repo for '
+          '$conversationId — cannot restart');
+      state = state.copyWith(
+        lastError:
+            'Could not find this chat\u2019s repository to restart it. '
+            'Open the project and start a new chat instead.',
+        clearReaped: true,
+      );
+      return;
+    }
+
+    debugPrint('[ChatScreen] restartAndContinue: re-warming $conversationId '
+        '(${identity.repoFullName})');
+    // Surface a "warming" hint in the composer while the new sandbox boots.
+    state = state.copyWith(
+      isSending: true,
+      clearError: true,
+      clearReaped: true,
+    );
+
+    final warmup =
+        _ref.read(sandboxWarmupControllerProvider(conversationId).notifier);
+    // `warmUp` is idempotent per id; `retry` resets + re-fires so a second
+    // "Restart & continue" after a transient failure works. `retry` is
+    // synchronous (it sets state + fires an internal `unawaited(_attempt())`),
+    // so there is no future to await here; any boot failure surfaces via the
+    // warmup provider's `isFailed` phase, which we poll for below.
+    warmup.retry(
+      conversationId: conversationId,
+      selectedRepository: identity.repoFullName,
+      gitProvider: identity.gitProvider,
+    );
+
+    // Wait for the warmup to reach a terminal phase (ready / failed). We poll
+    // the family-keyed warmup state rather than subscribe so this stays a
+    // simple awaitable with a hard ceiling (the controller itself caps retries).
+    const maxWaits = 60; // ~60 * 1s = 60s ceiling
+    for (var i = 0; i < maxWaits; i++) {
+      if (_disposed) return;
+      final w = _ref.read(sandboxWarmupControllerProvider(conversationId));
+      if (w.isReady) break;
+      if (w.isFailed) {
+        debugPrint('[ChatScreen] restartAndContinue: warmup FAILED for '
+            '$conversationId: ${w.errorMessage}');
+        state = state.copyWith(
+          isSending: false,
+          lastError: w.errorMessage ??
+              'Could not restart this chat. Please try again.',
+          isReaped: true, // let the user tap "Restart & continue" again
+        );
+        return;
+      }
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    if (_disposed) return;
+
+    final warm = _ref.read(sandboxWarmupControllerProvider(conversationId));
+    if (!warm.isReady) {
+      debugPrint('[ChatScreen] restartAndContinue: warmup TIMEOUT (${maxWaits}s) '
+          'for $conversationId');
+      state = state.copyWith(
+        isSending: false,
+        lastError: 'Restarting is taking longer than expected. Try again.',
+        isReaped: true,
+      );
+      return;
+    }
+    debugPrint('[ChatScreen] restartAndContinue: sandbox READY for '
+        '$conversationId — re-sending held message');
+
+    // Sandbox is live again — clear the sending flag and re-send the held text
+    // (send() reads state.text, which we deliberately never cleared on the
+    // reaped error).
+    state = state.copyWith(isSending: false, clearError: true, clearReaped: true);
+    await send();
   }
 
   /// Pending-queue path. POST `/conversations/{id}/pending-messages`
@@ -1287,8 +1464,8 @@ class ComposerController extends StateNotifier<ComposerState> {
   /// Clear the last error after the UI has surfaced it. Lets us hide
   /// the SnackBar without re-shaping the state on the next keystroke.
   void clearError() {
-    if (state.lastError == null && !state.isPaused) return;
-    state = state.copyWith(clearError: true, clearPaused: true);
+    if (state.lastError == null && !state.isPaused && !state.isReaped) return;
+    state = state.copyWith(clearError: true, clearPaused: true, clearReaped: true);
   }
 
   @override
@@ -1365,6 +1542,7 @@ class ComposerState {
     this.isSending = false,
     this.lastError,
     this.isPaused = false,
+    this.isReaped = false,
     this.attachments = const <PickedAttachment>[],
     this.files = const <UploadedFile>[],
     this.isUploadingFile = false,
@@ -1387,6 +1565,13 @@ class ComposerState {
   /// user can resume the sandbox inline instead of seeing the raw
   /// server `POST .../resume` string.
   final bool isPaused;
+
+  /// True when [lastError] is the friendly "sandbox was reaped" prompt — the
+  /// conversation's sandbox was deleted by the server's idle TTL reaper. Drives
+  /// the SnackBar's "Restart & continue" action, which re-warms a fresh sandbox
+  /// for this conversation and re-sends the held message. Mutually exclusive
+  /// with [isPaused] (a reaped sandbox cannot be resumed).
+  final bool isReaped;
 
   /// Image attachments staged by the + button (PRD §6.1 / §7.4 +
   /// tracker line "+ button → image picker → image inline in
@@ -1427,6 +1612,8 @@ class ComposerState {
     bool clearError = false,
     bool? isPaused,
     bool clearPaused = false,
+    bool? isReaped,
+    bool clearReaped = false,
     List<PickedAttachment>? attachments,
     List<UploadedFile>? files,
     bool? isUploadingFile,
@@ -1436,6 +1623,7 @@ class ComposerState {
       isSending: isSending ?? this.isSending,
       lastError: clearError ? null : (lastError ?? this.lastError),
       isPaused: clearPaused ? false : (isPaused ?? this.isPaused),
+      isReaped: clearReaped ? false : (isReaped ?? this.isReaped),
       attachments: attachments ?? this.attachments,
       files: files ?? this.files,
       isUploadingFile: isUploadingFile ?? this.isUploadingFile,
@@ -2176,6 +2364,7 @@ class _ComposerState extends ConsumerState<Composer> {
     // shown it so the next keystroke doesn't re-trigger the SnackBar.
     final err = state.lastError;
     final paused = state.isPaused;
+    final reaped = state.isReaped;
     if (err != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -2184,19 +2373,32 @@ class _ComposerState extends ConsumerState<Composer> {
             .read(composerControllerProvider(widget.conversationId).notifier);
         messenger?.hideCurrentSnackBar();
         messenger?.showSnackBar(SnackBar(
+          key: reaped
+              ? const Key('composer-reaped-snackbar')
+              : (paused ? const Key('composer-paused-snackbar') : null),
           content: Text(err),
-          // Paused-sandbox sends get an actionable "Resume" button
-          // (PRD T-12) and a longer dwell so the user has time to tap.
-          duration: paused
+          // Paused- and reaped-sandbox sends get an actionable button and a
+          // longer dwell so the user has time to tap. Paused → "Resume" (un-
+          // pause the existing sandbox); reaped → "Restart & continue" (re-warm
+          // a fresh sandbox + re-send). Mutually exclusive.
+          duration: (paused || reaped)
               ? const Duration(seconds: 8)
               : const Duration(seconds: 4),
-          action: paused
+          action: reaped
               ? SnackBarAction(
-                  label: 'Resume',
-                  onPressed: notifier.resumeSandbox,
+                  label: 'Restart & continue',
+                  onPressed: notifier.restartAndContinue,
                 )
-              : null,
+              : paused
+                  ? SnackBarAction(
+                      label: 'Resume',
+                      onPressed: notifier.resumeSandbox,
+                    )
+                  : null,
         ));
+        // Clear the transient error text but PRESERVE the reaped/paused flags
+        // are already consumed (we read them above); clearError nulls lastError
+        // so the SnackBar doesn't re-trigger on the next keystroke.
         notifier.clearError();
       });
     }

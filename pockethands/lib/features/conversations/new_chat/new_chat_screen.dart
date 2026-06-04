@@ -36,6 +36,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/server/server_config.dart';
+import '../../ide_chats/continue_in_gocode.dart';
 import '../chat_screen.dart';
 import '../git_branches_service.dart';
 import 'app_conversation_start_task.dart';
@@ -405,7 +406,15 @@ class NewChatScreen extends ConsumerStatefulWidget {
     super.key,
     required this.fullName,
     this.gitProvider = 'github',
+    this.initialMessage,
   });
+
+  /// Optional pre-filled first message. Used by "Continue in GoCode" (promote an
+  /// imported IDE chat) to seed the composer with the prior transcript as
+  /// context. When null, the screen also looks at [pendingIdeSeedProvider] in
+  /// `initState` (a transient one-shot the IDE-chat screen stages before
+  /// navigating here) — so a large seed doesn't have to ride a query param.
+  final String? initialMessage;
 
   /// `owner/repo` — passed in via the route's `repo` query parameter.
   final String fullName;
@@ -445,6 +454,29 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
   @override
   void initState() {
     super.initState();
+    // Pre-fill the composer with a seed message when promoting an imported IDE
+    // chat ("Continue in GoCode"). Prefer the explicit constructor arg; else
+    // consume the transient [pendingIdeSeedProvider] one-shot and clear it so a
+    // later blank new-chat doesn't inherit a stale seed. Done in a post-frame
+    // callback because we must not mutate a provider during initState/build.
+    final explicitSeed = widget.initialMessage?.trim();
+    if (explicitSeed != null && explicitSeed.isNotEmpty) {
+      _messageController.text = explicitSeed;
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final pending = ref.read(pendingIdeSeedProvider);
+        // Only consume a seed that was staged FOR THIS repo (self-targeting
+        // one-shot) so a seed for another repo can't prefill the wrong chat.
+        if (pending != null &&
+            pending.repoFullName == widget.fullName &&
+            pending.seed.trim().isNotEmpty) {
+          _messageController.text = pending.seed.trim();
+          // Consume the one-shot so it never leaks into a later new chat.
+          ref.read(pendingIdeSeedProvider.notifier).state = null;
+        }
+      });
+    }
     // Resolve the repo default branch in the background so the picker shows a
     // real label ("main") instead of "current", then kick off optimistic
     // warmup. Done post-frame so providers are ready.

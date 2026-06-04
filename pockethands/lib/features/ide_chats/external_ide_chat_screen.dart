@@ -7,9 +7,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
 import '../../services/push_notification_service.dart' show sourceLabelFor;
+import '../conversations/new_chat/new_chat_screen.dart';
+import '../projects/git_repositories_service.dart';
+import '../projects/repository.dart';
+import 'continue_in_gocode.dart';
 import 'ide_chats_service.dart';
 
 class ExternalIdeChatScreen extends ConsumerStatefulWidget {
@@ -76,6 +81,47 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
     );
   }
 
+  /// Promote this read-only transcript into a live GoCode chat. Prompts the
+  /// user to pick a repo to run it against (the imported chat's `workspace_path`
+  /// is just a string from another machine — it has no repo the server can
+  /// clone), stages the transcript as a seed for [NewChatScreen] via
+  /// [pendingIdeSeedProvider], then navigates to the new-chat flow which boots a
+  /// real sandbox and lets the user edit/send. The new agent receives the full
+  /// transcript as its opening context, so it can pick up where they left off.
+  Future<void> _continueInGoCode(
+    BuildContext context,
+    IdeChatDetail detail,
+    String sourceLabel,
+  ) async {
+    // Capture the router BEFORE the await so we never touch a possibly-defunct
+    // BuildContext across the async gap (analyzer-clean + correct).
+    final router = GoRouter.of(context);
+    final repo = await showModalBottomSheet<Repository>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => const _RepoPickerSheet(),
+    );
+    if (repo == null || !mounted) return;
+
+    final seed = buildIdeSeedMessage(
+      sourceLabel: sourceLabel,
+      messages: detail.messages,
+      title: detail.title,
+    );
+    // Stage the seed for the NewChatScreen for THIS repo (self-targeting
+    // one-shot — only the matching repo's NewChatScreen consumes it).
+    ref.read(pendingIdeSeedProvider.notifier).state =
+        PendingIdeSeed(repoFullName: repo.fullName, seed: seed);
+
+    router.pushNamed(
+      NewChatScreen.routeName,
+      queryParameters: {
+        'repo': repo.fullName,
+        'gitProvider': repo.gitProvider,
+      },
+    );
+  }
+
   Widget _buildBody(
     BuildContext context,
     IdeChatDetailResult? result,
@@ -121,6 +167,27 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSecondaryContainer,
                   ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        // "Continue in GoCode" — promote this read-only transcript into a REAL
+        // live GoCode chat (own sandbox, full composer/voice/image) seeded with
+        // this transcript as context. NOT a literal "resume" of the IDE session
+        // (impossible — see continue_in_gocode.dart) — a new seeded chat.
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  key: const Key('ide_chat_continue_in_gocode'),
+                  icon: const Icon(Icons.play_circle_outline, size: 18),
+                  label: const Text('Continue in GoCode'),
+                  onPressed: () =>
+                      _continueInGoCode(context, detail, sourceLabel),
                 ),
               ),
             ],
@@ -315,6 +382,125 @@ class _IdeChatMarkdown extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Bottom-sheet repo picker for "Continue in GoCode". The imported transcript
+/// has no repo the server can clone (its `workspace_path` is a string from
+/// another machine), so the user picks which GoCode-visible repo the seeded
+/// chat should run against. Returns the chosen [Repository] (or null if
+/// dismissed). Reuses the same `/git/repositories/search` provider the
+/// project list uses.
+class _RepoPickerSheet extends ConsumerStatefulWidget {
+  const _RepoPickerSheet();
+
+  @override
+  ConsumerState<_RepoPickerSheet> createState() => _RepoPickerSheetState();
+}
+
+class _RepoPickerSheetState extends ConsumerState<_RepoPickerSheet> {
+  final _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final baseUrl = ref.watch(serverConfigProvider).baseUrl;
+    final reposAsync = ref.watch(
+      gitRepositoriesSearchProvider(
+        GitRepositoriesQuery(baseUrl: baseUrl, query: _query),
+      ),
+    );
+
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          top: 16,
+          bottom: 16 + MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Continue in which project?',
+                style: theme.textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              'Pick the repo to run this chat against. The imported transcript '
+              'is added as context for the agent.',
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('ide_chat_continue_repo_search'),
+              controller: _searchController,
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'Search repositories',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (v) => setState(() => _query = v),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 320,
+              child: reposAsync.when(
+                loading: () =>
+                    const Center(child: CircularProgressIndicator()),
+                error: (e, _) => Center(
+                  child: Text('Could not load repositories.\n$e',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodySmall),
+                ),
+                data: (result) {
+                  if (result is! GitRepositoriesOk) {
+                    return Center(
+                      child: Text(
+                        'Could not load repositories. Check your sign-in and '
+                        'linked providers.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    );
+                  }
+                  final items = result.items;
+                  if (items.isEmpty) {
+                    return Center(
+                      child: Text('No repositories found.',
+                          style: theme.textTheme.bodySmall),
+                    );
+                  }
+                  return ListView.builder(
+                    key: const Key('ide_chat_continue_repo_list'),
+                    itemCount: items.length,
+                    itemBuilder: (context, i) {
+                      final r = items[i];
+                      return ListTile(
+                        key: Key('ide_chat_continue_repo_${r.fullName}'),
+                        leading: const Icon(Icons.folder_outlined),
+                        title: Text(r.fullName,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(r.gitProvider),
+                        onTap: () => Navigator.of(context).pop(r),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -191,6 +191,24 @@ class SendMessageService {
     return d.contains('paused') && d.contains('resume');
   }
 
+  /// True when a send failed because the conversation's sandbox no longer
+  /// exists — it was REAPED (deleted, container + workspace volume) by the
+  /// server's idle TTL reaper after ~30 min of inactivity, NOT merely paused.
+  ///
+  /// The server raises a `SandboxError(f'Sandbox not found: {id}')` (see
+  /// `live_status_app_conversation_service.py`) which surfaces verbatim in the
+  /// send `detail`. We match on "sandbox" + "not found" (case-insensitive).
+  /// Deliberately distinct from [isPausedSandboxError]: a reaped sandbox can't
+  /// be "resumed" (there's nothing to resume) — it must be re-created/warmed
+  /// from scratch, so the composer offers a "Restart & continue" action that
+  /// re-runs stream-start for the same conversation id rather than a Resume.
+  static bool isSandboxNotFoundError(String? detail) {
+    if (detail == null) return false;
+    final d = detail.toLowerCase();
+    return d.contains('sandbox') &&
+        (d.contains('not found') || d.contains('not startable'));
+  }
+
   static String _humanize(DioException e) {
     switch (e.type) {
       case DioExceptionType.connectionTimeout:
