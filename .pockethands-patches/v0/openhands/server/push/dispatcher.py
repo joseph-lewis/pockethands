@@ -148,6 +148,47 @@ _RESERVED_DATA_KEYS: frozenset[str] = frozenset(
     {"conversation_id", "kind", "title", "body"}
 )
 
+# Per-kind status emoji prefixed onto the OS-rendered ``notification.title`` so
+# the FIRST glyph the user sees in the tray signals pass / fail / needs-you at a
+# glance (✅ green-success / ❌ red-error / ❓ question / ⚠️ halted / 🔀 conflict).
+# Applied ONLY to ``notification.title`` (what the OS draws when the app is
+# backgrounded) — the raw ``data.title`` stays emoji-free so the Flutter client's
+# own ``decorateNotificationTitle`` can build the richer in-app title without a
+# double emoji. Single source of truth: mirrors the client's ``_statusEmojiFor``.
+_STATUS_EMOJI: dict[str, str] = {
+    # success / completion → green check
+    "finished": "✅",
+    "loop_completed": "✅",
+    "ralph_completed": "✅",
+    "ralph_advanced": "✅",
+    # hard error → red cross
+    "error": "❌",
+    # waiting on the human → question mark
+    "awaiting_input": "❓",
+    "ralph_question": "❓",
+    # stopped / halted → warning
+    "loop_halted": "⚠️",
+    "ralph_halted": "⚠️",
+    # git conflict → branch glyph
+    "git_conflict": "🔀",
+}
+
+
+def _emoji_prefixed_title(kind: str, title: str) -> str:
+    """Return ``title`` with its per-kind status emoji prepended.
+
+    Idempotent-ish: if ``title`` already starts with the kind's emoji we don't
+    double it (defends against a caller that pre-decorated). Unknown kinds fall
+    through unchanged so a future kind without a mapping never crashes the send.
+    """
+    emoji = _STATUS_EMOJI.get(kind)
+    if not emoji:
+        return title
+    stripped = title.lstrip()
+    if stripped.startswith(emoji):
+        return title
+    return f"{emoji} {title}" if title else emoji
+
 # Retry policy — per T-FCM-S6 acceptance criteria. "3 attempts, exponential
 # 1s/2s/4s" reads as: do 3 total send attempts, sleeping ``BACKOFF[i]`` before
 # attempt ``i+1`` on a retryable failure. With max_attempts=3 only the first
@@ -255,7 +296,11 @@ def build_payload(
     if title is not None or body is not None:
         notification: dict[str, str] = {}
         if title is not None:
-            notification["title"] = title
+            # Prefix the OS-rendered tray title with the per-kind status emoji
+            # so the user sees ✅/❌/❓/⚠️/🔀 FIRST (pass/fail/question/halt/
+            # conflict) at a glance. data.title above stays emoji-free for the
+            # client's own decoration.
+            notification["title"] = _emoji_prefixed_title(kind, title)
         if body is not None:
             notification["body"] = body
         message["notification"] = notification
