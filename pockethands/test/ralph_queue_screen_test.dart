@@ -520,7 +520,7 @@ void main() {
     final list = tester.widget<ReorderableListView>(
       find.byKey(const Key('ralph-queue-list')),
     );
-    list.onReorder(0, 2);
+    list.onReorder!(0, 2);
     await tester.pumpAndSettle();
 
     // Active stays pinned above both pending rows after the reorder.
@@ -551,7 +551,7 @@ void main() {
     final list = tester.widget<ReorderableListView>(
       find.byKey(const Key('ralph-queue-list')),
     );
-    list.onReorder(0, 2);
+    list.onReorder!(0, 2);
     await tester.pumpAndSettle();
 
     // The notifs PRD now precedes the billing PRD on screen.
@@ -577,7 +577,7 @@ void main() {
       find.byKey(const Key('ralph-queue-list')),
     );
     // Move billing (index 0) below notifs (index 1).
-    list.onReorder(0, 2);
+    list.onReorder!(0, 2);
     await tester.pumpAndSettle();
 
     expect(adapter.hit('/ralph/queue/reorder', 'POST'), isTrue);
@@ -602,7 +602,7 @@ void main() {
       find.byKey(const Key('ralph-queue-list')),
     );
     // Optimistically move billing below notifs…
-    list.onReorder(0, 2);
+    list.onReorder!(0, 2);
     await tester.pump(); // apply the optimistic setState
     final notifsTopOptimistic =
         tester.getTopLeft(find.text('Push notifications via FCM')).dy;
