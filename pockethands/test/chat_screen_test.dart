@@ -30,6 +30,7 @@ import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/features/conversations/chat_screen.dart';
 import 'package:pockethands/features/conversations/event.dart';
 import 'package:pockethands/features/conversations/events_service.dart';
+import 'package:pockethands/features/conversations/message_bubble.dart';
 import 'package:pockethands/features/conversations/repo_identity.dart';
 import 'package:pockethands/features/conversations/status_pill.dart';
 
@@ -836,6 +837,173 @@ void main() {
           reason: 'initial poll should have fired');
       await notifier.refresh();
       expect(adapter.requests.length, greaterThan(before));
+    });
+
+    // ---- T13b: client send-timeout → Failed/Retry ----
+
+    ProviderContainer t13bContainer(_FakeAdapter adapter) {
+      final container = ProviderContainer(overrides: [
+        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+        chatEventsPollIntervalProvider
+            .overrideWithValue(const Duration(days: 1)),
+      ]);
+      addTearDown(container.dispose);
+      return container;
+    }
+
+    ChatEventsController bootController(
+      ProviderContainer container,
+      String id,
+    ) {
+      final sub = container.listen(
+        chatEventsControllerProvider(id),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+      return container.read(chatEventsControllerProvider(id).notifier);
+    }
+
+    int sendCount(_FakeAdapter adapter) => adapter.requests
+        .where((r) => r.uri.path.contains('/send-message'))
+        .length;
+
+    Map<String, Object?> userEcho(String text) => <String, Object?>{
+          'id': 'srv-$text',
+          'kind': 'message',
+          'role': 'user',
+          'timestamp': '2024-01-02T03:04:05Z',
+          'content': [
+            {'type': 'text', 'text': text},
+          ],
+        };
+
+    test('armOptimisticTimeout flips the optimistic row to sendFailed', () async {
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      final container = t13bContainer(adapter);
+      final notifier = bootController(container, 'conv-t13b-1');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final id = notifier.addOptimisticUserMessage('stuck message');
+      notifier.armOptimisticTimeout(
+        id,
+        timeout: const Duration(milliseconds: 40),
+      );
+      // Before the timeout: in-flight, not failed.
+      expect(notifier.state.optimistic.single.sendFailed, isFalse);
+
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      // After the timeout with no server echo: flipped to Failed.
+      expect(notifier.state.optimistic, hasLength(1));
+      expect(notifier.state.optimistic.single.sendFailed, isTrue);
+    });
+
+    test('reconciliation cancels the timeout (no false failure)', () async {
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      final container = t13bContainer(adapter);
+      final notifier = bootController(container, 'conv-t13b-2');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final id = notifier.addOptimisticUserMessage('echome');
+      notifier.armOptimisticTimeout(
+        id,
+        timeout: const Duration(milliseconds: 40),
+      );
+      // The next poll echoes the user message — reconcile should drop the
+      // optimistic row and cancel its armed timer.
+      adapter.reply(statusCode: 200, body: <Object>[userEcho('echome')]);
+      await notifier.refresh();
+      expect(notifier.state.optimistic, isEmpty);
+
+      // Waiting past the timeout must NOT resurrect a Failed bubble.
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(notifier.state.optimistic, isEmpty);
+    });
+
+    test('retryOptimistic re-sends exactly once and clears the failed flag',
+        () async {
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      final container = t13bContainer(adapter);
+      final notifier = bootController(container, 'conv-t13b-3');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final id = notifier.addOptimisticUserMessage('retry me');
+      notifier.armOptimisticTimeout(
+        id,
+        timeout: const Duration(milliseconds: 20),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(notifier.state.optimistic.single.sendFailed, isTrue);
+      expect(sendCount(adapter), 0, reason: 'arming alone never sends');
+
+      // Double-tap Retry before the first re-POST resolves → exactly one send.
+      final f1 = notifier.retryOptimistic(id);
+      final f2 = notifier.retryOptimistic(id);
+      await Future.wait(<Future<void>>[f1, f2]);
+
+      expect(sendCount(adapter), 1, reason: 'Retry re-enqueues exactly once');
+      // A 200 send clears the Failed flag — the bubble is in-flight again.
+      expect(notifier.state.optimistic.single.sendFailed, isFalse);
+    });
+
+    test('discardOptimistic removes a Failed bubble', () async {
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      final container = t13bContainer(adapter);
+      final notifier = bootController(container, 'conv-t13b-4');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final id = notifier.addOptimisticUserMessage('discard me');
+      notifier.armOptimisticTimeout(
+        id,
+        timeout: const Duration(milliseconds: 20),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(notifier.state.optimistic.single.sendFailed, isTrue);
+
+      notifier.discardOptimistic(id);
+      expect(notifier.state.optimistic, isEmpty);
+    });
+  });
+
+  group('MessageBubble — T13b Failed send', () {
+    testWidgets('a Failed optimistic row shows Retry + Discard', (tester) async {
+      var retried = 0;
+      var discarded = 0;
+      final event = ConversationEvent.optimisticUserMessage(
+        id: 'optimistic-x',
+        text: 'did this send?',
+      ).copyWith(sendFailed: true);
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: MessageBubble(
+            event: event,
+            onRetry: () => retried++,
+            onDiscard: () => discarded++,
+          ),
+        ),
+      ));
+
+      expect(find.text('Failed to send'), findsOneWidget);
+      expect(find.byKey(const ValueKey('optimistic-retry')), findsOneWidget);
+      expect(find.byKey(const ValueKey('optimistic-discard')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('optimistic-retry')));
+      await tester.tap(find.byKey(const ValueKey('optimistic-discard')));
+      expect(retried, 1);
+      expect(discarded, 1);
+    });
+
+    testWidgets('an in-flight optimistic row shows no Failed affordance',
+        (tester) async {
+      final event = ConversationEvent.optimisticUserMessage(
+        id: 'optimistic-y',
+        text: 'still sending',
+      );
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: MessageBubble(event: event)),
+      ));
+      expect(find.text('Failed to send'), findsNothing);
+      expect(find.byKey(const ValueKey('optimistic-retry')), findsNothing);
     });
   });
 }

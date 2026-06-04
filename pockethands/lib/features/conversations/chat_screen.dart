@@ -99,6 +99,15 @@ import 'status_pill.dart';
 /// user immediate feedback ("queue full").
 const int kPendingMessagesLimit = 10;
 
+/// T13b: how long an optimistic user bubble may stay in-flight (faded,
+/// awaiting a server echo) before the client gives up and flips it to a
+/// Failed state with Retry / Discard. The server normally echoes the
+/// canonical `kind=message` / `role=user` event within a poll or two
+/// (~2s cadence); 45s is comfortably past that while still bounding how
+/// long a silently-dropped message can sit greyed forever. Overridable
+/// in tests via [ChatEventsController.armOptimisticTimeout].
+const Duration kOptimisticSendTimeout = Duration(seconds: 45);
+
 /// Family-keyed controller. The key is the conversation id; one
 /// controller per open chat. `autoDispose` is what stops the poll
 /// when the user navigates away from this screen.
@@ -137,6 +146,19 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
   /// Monotonic counter for pending (queued) message ids. Disjoint
   /// from [_optimisticSeq] so a stray dedup never crosses streams.
   int _pendingSeq = 0;
+
+  /// T13b: per-optimistic-id send-timeout timers. Armed by the composer
+  /// after a successful POST and cancelled when the row reconciles (a
+  /// server echo arrives), is discarded, or has already failed. Keyed by
+  /// the synthesized `optimistic-…` id so each in-flight bubble times out
+  /// independently.
+  final Map<String, Timer> _optimisticTimeouts = <String, Timer>{};
+
+  /// T13b: optimistic ids whose Retry re-send is currently in flight.
+  /// Guards against a double-send when the user taps Retry twice before
+  /// the first re-POST returns (tracker: "Retry re-enqueues exactly
+  /// once").
+  final Set<String> _retrying = <String>{};
 
   /// Insert an optimistic user message bubble into the state and
   /// return its synthesized id so the composer can later remove it
@@ -224,7 +246,120 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
         if (e.id != optimisticId) e,
     ];
     if (filtered.length == current.length) return;
+    _cancelOptimisticTimeout(optimisticId);
+    _retrying.remove(optimisticId);
     state = state.copyWith(optimistic: filtered);
+  }
+
+  /// T13b — arm the client-side send timeout for an in-flight optimistic
+  /// bubble. Called by the composer right after a successful
+  /// `/send-message` POST (the row is now waiting on the events poll to
+  /// echo it back). If no matching server `kind=message` / `role=user`
+  /// event reconciles the row within [timeout] (default
+  /// [kOptimisticSendTimeout]), [_failOptimistic] flips the bubble to a
+  /// Failed state so it no longer sticks greyed forever. Re-arming an
+  /// already-armed id replaces the prior timer (the Retry path re-arms).
+  void armOptimisticTimeout(
+    String optimisticId, {
+    Duration timeout = kOptimisticSendTimeout,
+  }) {
+    if (_disposed) return;
+    _optimisticTimeouts.remove(optimisticId)?.cancel();
+    _optimisticTimeouts[optimisticId] = Timer(
+      timeout,
+      () => _failOptimistic(optimisticId),
+    );
+  }
+
+  void _cancelOptimisticTimeout(String optimisticId) {
+    _optimisticTimeouts.remove(optimisticId)?.cancel();
+  }
+
+  /// Flip the optimistic row [optimisticId] to its Failed state (T13b):
+  /// full-opacity bubble with a "Failed to send" line + Retry / Discard.
+  /// No-op if the row is gone (already reconciled / discarded) or already
+  /// failed. Cancels the timer so it never double-fires.
+  void _failOptimistic(String optimisticId) {
+    _cancelOptimisticTimeout(optimisticId);
+    if (_disposed) return;
+    final current = state.optimistic;
+    var changed = false;
+    final updated = <ConversationEvent>[
+      for (final e in current)
+        if (e.id == optimisticId && !e.sendFailed)
+          () {
+            changed = true;
+            return e.copyWith(sendFailed: true);
+          }()
+        else
+          e,
+    ];
+    if (!changed) return;
+    state = state.copyWith(optimistic: updated);
+  }
+
+  /// T13b — re-send a Failed optimistic bubble's held text. Reuses the
+  /// SAME bubble (no second row): clears its Failed flag, re-arms the
+  /// timeout, and re-POSTs via [SendMessageService]. Guarded by
+  /// [_retrying] so a double-tap enqueues the send exactly once. On a
+  /// non-OK result the bubble flips straight back to Failed.
+  Future<void> retryOptimistic(String optimisticId) async {
+    if (_disposed) return;
+    if (_retrying.contains(optimisticId)) return; // no double-send
+    final row = _findOptimistic(optimisticId);
+    if (row == null) return;
+    final text = row.text?.trim() ?? '';
+    if (text.isEmpty) return; // nothing re-sendable (image-only edge case)
+    _retrying.add(optimisticId);
+    // Visually return to the in-flight (faded) look and re-arm the timer.
+    _setOptimisticFailed(optimisticId, false);
+    armOptimisticTimeout(optimisticId);
+    final service = _ref.read(sendMessageServiceProvider);
+    final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+    final result = await service.send(
+      baseUrl: baseUrl,
+      conversationId: conversationId,
+      text: text,
+    );
+    _retrying.remove(optimisticId);
+    if (_disposed) return;
+    switch (result) {
+      case SendMessageOk():
+        // The reconcile pass will drop the bubble once the server echoes
+        // it; pull the next poll forward so that happens promptly.
+        unawaited(refresh());
+      default:
+        // Couldn't re-send — flip back to Failed so Retry stays offered.
+        _failOptimistic(optimisticId);
+    }
+  }
+
+  /// T13b — user tapped Discard on a Failed optimistic bubble: drop it
+  /// from the view (alias of [removeOptimistic], named for the UI intent).
+  void discardOptimistic(String optimisticId) => removeOptimistic(optimisticId);
+
+  ConversationEvent? _findOptimistic(String optimisticId) {
+    for (final e in state.optimistic) {
+      if (e.id == optimisticId) return e;
+    }
+    return null;
+  }
+
+  void _setOptimisticFailed(String optimisticId, bool failed) {
+    final current = state.optimistic;
+    var changed = false;
+    final updated = <ConversationEvent>[
+      for (final e in current)
+        if (e.id == optimisticId && e.sendFailed != failed)
+          () {
+            changed = true;
+            return e.copyWith(sendFailed: failed);
+          }()
+        else
+          e,
+    ];
+    if (!changed) return;
+    state = state.copyWith(optimistic: updated);
   }
 
   /// Build a multiset (bag) of trimmed server user-message texts
@@ -346,6 +481,23 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
         final reconciledOptimistic =
             _reconcileAgainstBag(state.optimistic, bag);
         final reconciledPending = _reconcileAgainstBag(state.pending, bag);
+        // T13b: a reconciled-away optimistic row means the server finally
+        // echoed it — cancel its armed send-timeout (and clear any Retry
+        // guard) so a stale timer can't flip a now-confirmed message to
+        // Failed. Surviving rows keep their timers.
+        if (_optimisticTimeouts.isNotEmpty || _retrying.isNotEmpty) {
+          final survivingIds = <String>{
+            for (final e in reconciledOptimistic) e.id,
+          };
+          final goneIds = <String>[
+            for (final id in _optimisticTimeouts.keys)
+              if (!survivingIds.contains(id)) id,
+          ];
+          for (final id in goneIds) {
+            _cancelOptimisticTimeout(id);
+          }
+          _retrying.removeWhere((id) => !survivingIds.contains(id));
+        }
         state = state.copyWith(
           events: merged,
           optimistic: reconciledOptimistic,
@@ -395,6 +547,12 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     _scheduled = null;
     _inflight?.cancel();
     _inflight = null;
+    // T13b: tear down any armed send-timeout timers so they can't fire
+    // after the controller is gone.
+    for (final t in _optimisticTimeouts.values) {
+      t.cancel();
+    }
+    _optimisticTimeouts.clear();
     super.dispose();
   }
 }
@@ -1212,6 +1370,12 @@ class ComposerController extends StateNotifier<ComposerState> {
     switch (result) {
       case SendMessageOk():
         state = const ComposerState();
+        // T13b: the POST was accepted but the bubble is still optimistic
+        // until a poll echoes it. Arm a send-timeout so that if the echo
+        // never arrives (server normalised the text / errored / polling
+        // halted) the bubble flips to Failed+Retry instead of sticking
+        // greyed forever. Reconciliation cancels this timer.
+        chatNotifier.armOptimisticTimeout(optimisticId);
         // Trigger an immediate poll so the just-sent message and the
         // agent's first reply appear without waiting for the next
         // scheduled tick. The optimistic bubble will be reconciled
@@ -3034,9 +3198,23 @@ class _MessageList extends ConsumerWidget {
                 _submitAnswerRound(ref, answer, summary),
           );
         }
+        // T13b: a Failed optimistic row gets Retry / Discard wired to the
+        // chat controller so the held text can be re-sent (without a
+        // double-send) or dropped. Ordinary rows leave the callbacks null.
+        final isFailedOptimistic = event.isOptimistic && event.sendFailed;
         return MessageBubble(
           key: ValueKey('event-${event.id}'),
           event: event,
+          onRetry: isFailedOptimistic
+              ? () => ref
+                  .read(chatEventsControllerProvider(conversationId).notifier)
+                  .retryOptimistic(event.id)
+              : null,
+          onDiscard: isFailedOptimistic
+              ? () => ref
+                  .read(chatEventsControllerProvider(conversationId).notifier)
+                  .discardOptimistic(event.id)
+              : null,
         );
       },
       separatorBuilder: (_, _) => const SizedBox(height: 8),

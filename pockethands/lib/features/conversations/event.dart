@@ -59,6 +59,7 @@ class ConversationEvent {
     this.agentState,
     this.questionRound,
     this.isOptimistic = false,
+    this.sendFailed = false,
   });
 
   /// Build a client-side "optimistic" user message — used by the
@@ -147,6 +148,47 @@ class ConversationEvent {
   /// and the events controller drops them once a matching server
   /// `kind=message` / `role=user` event lands in a poll batch.
   final bool isOptimistic;
+
+  /// True when this OPTIMISTIC row's send has been given up on by the
+  /// client-side send timeout (T13b). The composer arms a 45s timer
+  /// after a successful POST; if no matching server `kind=message` /
+  /// `role=user` echo has reconciled the row by then, the controller
+  /// flips this to true. The chat list then renders the bubble at full
+  /// opacity with a "Failed to send" line plus Retry / Discard
+  /// affordances instead of the faded in-flight look — so a message
+  /// the server silently dropped (or normalised so it never echoes)
+  /// no longer sticks greyed forever. Only ever true on optimistic
+  /// rows; server events leave it false.
+  final bool sendFailed;
+
+  /// Copy this event overriding only the supplied fields. Used by the
+  /// chat controller to flip an optimistic row's [sendFailed] state
+  /// (T13b) without rebuilding the whole event by hand.
+  ConversationEvent copyWith({
+    String? id,
+    ConversationEventKind? kind,
+    DateTime? timestamp,
+    MessageRole? role,
+    String? text,
+    List<String>? imageUrls,
+    String? agentState,
+    QuestionRound? questionRound,
+    bool? isOptimistic,
+    bool? sendFailed,
+  }) {
+    return ConversationEvent(
+      id: id ?? this.id,
+      kind: kind ?? this.kind,
+      timestamp: timestamp ?? this.timestamp,
+      role: role ?? this.role,
+      text: text ?? this.text,
+      imageUrls: imageUrls ?? this.imageUrls,
+      agentState: agentState ?? this.agentState,
+      questionRound: questionRound ?? this.questionRound,
+      isOptimistic: isOptimistic ?? this.isOptimistic,
+      sendFailed: sendFailed ?? this.sendFailed,
+    );
+  }
 
   /// Returns true when this event has something worth showing in the
   /// message list. A `message` event is renderable if it has either
@@ -432,7 +474,8 @@ class ConversationEvent {
       _listEquals(other.imageUrls, imageUrls) &&
       other.agentState == agentState &&
       other.questionRound == questionRound &&
-      other.isOptimistic == isOptimistic;
+      other.isOptimistic == isOptimistic &&
+      other.sendFailed == sendFailed;
 
   @override
   int get hashCode => Object.hash(
@@ -445,6 +488,7 @@ class ConversationEvent {
         agentState,
         questionRound,
         isOptimistic,
+        sendFailed,
       );
 
   static bool _listEquals(List<String> a, List<String> b) {

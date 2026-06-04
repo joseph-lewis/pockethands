@@ -49,9 +49,24 @@ import 'event.dart';
 /// [ConversationEvent.isRenderableMessage]); this widget never
 /// returns an empty `SizedBox`.
 class MessageBubble extends StatelessWidget {
-  const MessageBubble({super.key, required this.event});
+  const MessageBubble({
+    super.key,
+    required this.event,
+    this.onRetry,
+    this.onDiscard,
+  });
 
   final ConversationEvent event;
+
+  /// T13b — invoked when the user taps Retry on a Failed optimistic
+  /// bubble ([event.sendFailed] true). Null for ordinary rows; when null
+  /// the Failed affordance row is not shown even if [event.sendFailed] is
+  /// set (e.g. in a preview that can't re-send).
+  final VoidCallback? onRetry;
+
+  /// T13b — invoked when the user taps Discard on a Failed optimistic
+  /// bubble. Null for ordinary rows.
+  final VoidCallback? onDiscard;
 
   @override
   Widget build(BuildContext context) {
@@ -116,6 +131,21 @@ class MessageBubble extends StatelessWidget {
       ),
     );
 
+    // T13b — a Failed optimistic send (client timeout elapsed with no
+    // server echo) renders at FULL opacity with a "Failed to send" line
+    // plus Retry / Discard, so a silently-dropped message is recoverable
+    // instead of stuck greyed forever. The affordance only shows when the
+    // caller wired the callbacks (the live chat list does; a bare preview
+    // may not).
+    if (event.isOptimistic && event.sendFailed && onRetry != null) {
+      return _FailedSend(
+        bubble: bubble,
+        alignment: alignment,
+        onRetry: onRetry!,
+        onDiscard: onDiscard,
+      );
+    }
+
     // Pending optimistic bubbles render at 60% opacity so the user
     // can tell their message hasn't been confirmed by the server
     // yet (PRD §7.4 tracker "Optimistic UI"). The exact value is
@@ -125,6 +155,75 @@ class MessageBubble extends StatelessWidget {
       return Opacity(opacity: 0.6, child: bubble);
     }
     return bubble;
+  }
+}
+
+/// T13b — wraps a Failed optimistic bubble with a "Failed to send" line
+/// and Retry / Discard buttons, aligned to the same edge as the bubble
+/// (user messages are right-aligned). Stateless: all send/retry state
+/// lives on the chat controller.
+class _FailedSend extends StatelessWidget {
+  const _FailedSend({
+    required this.bubble,
+    required this.alignment,
+    required this.onRetry,
+    this.onDiscard,
+  });
+
+  final Widget bubble;
+  final Alignment alignment;
+  final VoidCallback onRetry;
+  final VoidCallback? onDiscard;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isRight = alignment == Alignment.centerRight;
+    return Column(
+      crossAxisAlignment:
+          isRight ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      children: <Widget>[
+        bubble,
+        const SizedBox(height: 4),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(Icons.error_outline, size: 14, color: scheme.error),
+            const SizedBox(width: 4),
+            Text(
+              'Failed to send',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: scheme.error),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              key: const ValueKey('optimistic-retry'),
+              onPressed: onRetry,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text('Retry'),
+            ),
+            if (onDiscard != null)
+              TextButton(
+                key: const ValueKey('optimistic-discard'),
+                onPressed: onDiscard,
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  foregroundColor: scheme.onSurfaceVariant,
+                ),
+                child: const Text('Discard'),
+              ),
+          ],
+        ),
+      ],
+    );
   }
 }
 
