@@ -9,6 +9,16 @@
 # packages, and plugins designed to encourage good coding practices.
 include: package:flutter_lints/flutter.yaml
 
+analyzer:
+  # `build/` is generated, gitignored output — never hand-edited source. A
+  # recent iOS build populated `build/ios/SourcePackages/` with a vendored
+  # third-party package's own Dart test/example files, which `flutter analyze`
+  # reported as 70+ errors, failing the whole lint gate. Excluding the
+  # generated tree (the conventional Flutter analyzer config) scopes the gate
+  # to real source.
+  exclude:
+    - build/**
+
 linter:
   # The lint rules applied to this project can be customized in the
   # section below to disable rules from the `package:flutter_lints/flutter.yaml`

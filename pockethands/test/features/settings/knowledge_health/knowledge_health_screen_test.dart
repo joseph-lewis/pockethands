@@ -20,6 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pockethands/features/settings/knowledge_health/knowledge_health_screen.dart';
 import 'package:pockethands/features/settings/knowledge_health/knowledge_health_service.dart';
 import 'package:pockethands/features/settings/knowledge_health/knowledge_health_strings.dart';
+import 'package:pockethands/features/settings/system_prompt/settings_service.dart';
 
 /// Returns a fixed result instead of hitting the network — the controller
 /// reads this through the overridden provider on its auto-refresh.
@@ -36,16 +37,48 @@ class _FakeService extends KnowledgeHealthService {
       _result;
 }
 
+/// Thin fake for the Memory toggle card (T17) — the card now renders on the
+/// Health screen, so its controller's `GET /settings` must be faked too or
+/// the screen would hit the real network.
+class _FakeSettingsService extends SettingsService {
+  _FakeSettingsService({this.initialMemoryEnabled = true}) : super(dio: Dio());
+
+  final bool initialMemoryEnabled;
+  final List<({String field, Object? value})> updates =
+      <({String field, Object? value})>[];
+
+  @override
+  Future<GetSettingsResult> getSettings({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async =>
+      GetSettingsOk(UserSettings(memoryEnabled: initialMemoryEnabled));
+
+  @override
+  Future<SaveSettingsResult> updateField(
+    String field,
+    Object? value, {
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    updates.add((field: field, value: value));
+    return const SaveSettingsOk();
+  }
+}
+
 Future<void> _pumpScreen(
   WidgetTester tester,
-  KnowledgeHealthReport report,
-) async {
+  KnowledgeHealthReport report, {
+  SettingsService? settings,
+}) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         knowledgeHealthServiceProvider.overrideWithValue(
           _FakeService(KnowledgeHealthOk(report)),
         ),
+        settingsServiceProvider
+            .overrideWithValue(settings ?? _FakeSettingsService()),
       ],
       child: const MaterialApp(home: KnowledgeHealthScreen()),
     ),
@@ -71,6 +104,7 @@ Future<void> _pumpPushedScreen(
         knowledgeHealthServiceProvider.overrideWithValue(
           _FakeService(KnowledgeHealthOk(report)),
         ),
+        settingsServiceProvider.overrideWithValue(_FakeSettingsService()),
       ],
       child: MaterialApp(
         home: Scaffold(
@@ -255,6 +289,36 @@ void main() {
         findsOneWidget);
     expect(find.text(KnowledgeHealthStrings.obsidianInfoParagraph2),
         findsOneWidget);
+  });
+
+  testWidgets('T17: the Memory switch renders on the Health screen',
+      (tester) async {
+    await _pumpScreen(tester, _minimalReport());
+
+    // The single Memory toggle (moved off its standalone hub entry) is
+    // present as the screen's top control.
+    expect(find.byKey(const Key('memoryEnabledSwitch')), findsOneWidget);
+    final sw = tester.widget<SwitchListTile>(
+      find.byKey(const Key('memoryEnabledSwitch')),
+    );
+    expect(sw.value, isTrue);
+    // The two stores it governs still render below it.
+    expect(find.text('Obsidian'), findsOneWidget);
+    expect(find.text('MemPalace'), findsOneWidget);
+  });
+
+  testWidgets('T17: toggling the Memory switch persists via the controller',
+      (tester) async {
+    final settings = _FakeSettingsService(initialMemoryEnabled: true);
+    await _pumpScreen(tester, _minimalReport(), settings: settings);
+
+    await tester.tap(find.byKey(const Key('memoryEnabledSwitch')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(settings.updates, hasLength(1));
+    expect(settings.updates.single.field, 'memory_enabled');
+    expect(settings.updates.single.value, isFalse);
   });
 
   testWidgets(

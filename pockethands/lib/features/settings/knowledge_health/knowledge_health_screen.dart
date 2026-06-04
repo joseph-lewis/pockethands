@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/server/server_config.dart';
+import '../memory/memory_screen.dart';
 import 'knowledge_health_service.dart';
 import 'knowledge_health_strings.dart';
 
@@ -249,63 +250,64 @@ class KnowledgeHealthScreen extends ConsumerWidget {
     final state = ref.watch(knowledgeHealthControllerProvider);
     final ctrl = ref.read(knowledgeHealthControllerProvider.notifier);
 
-    Widget body;
+    // The Memory toggle (T17) always renders at the top — it's the single
+    // related control for the two knowledge stores shown below, so it stays
+    // visible regardless of whether the health report loaded.
+    final children = <Widget>[
+      const _MemoryToggleCard(),
+      const SizedBox(height: 8),
+      const Divider(height: 1),
+      const SizedBox(height: 16),
+    ];
+
     if (state.isLoading && state.report == null) {
-      body = ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        children: const [
-          SizedBox(height: 120),
-          Center(child: CircularProgressIndicator()),
-          SizedBox(height: 16),
-          Center(child: Text('Loading…')),
-        ],
-      );
+      children.addAll(const [
+        SizedBox(height: 80),
+        Center(child: CircularProgressIndicator()),
+        SizedBox(height: 16),
+        Center(child: Text('Loading…')),
+      ]);
     } else if (state.unauthorized) {
-      body = ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        children: const [SizedBox(height: 96), _Unauthorized()],
-      );
+      children.addAll(const [SizedBox(height: 64), _Unauthorized()]);
     } else if (state.report == null) {
-      body = ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (state.error != null) _ErrorBanner(message: state.error!),
-        ],
-      );
+      if (state.error != null) {
+        children.add(_ErrorBanner(message: state.error!));
+      }
     } else {
       final report = state.report!;
-      body = ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(16),
-        children: [
-          const _HeaderBlurb(),
+      children.addAll([
+        const _HeaderBlurb(),
+        const SizedBox(height: 16),
+        _ObsidianCard(health: report.obsidian),
+        const SizedBox(height: 12),
+        _MemPalaceCard(health: report.mempalace),
+        const SizedBox(height: 16),
+        _CheckedAtRow(checkedIso: report.checkedIso),
+        if (state.error != null) ...[
           const SizedBox(height: 16),
-          _ObsidianCard(health: report.obsidian),
-          const SizedBox(height: 12),
-          _MemPalaceCard(health: report.mempalace),
-          const SizedBox(height: 16),
-          _CheckedAtRow(checkedIso: report.checkedIso),
-          if (state.error != null) ...[
-            const SizedBox(height: 16),
-            _ErrorBanner(message: state.error!),
-          ],
-          const SizedBox(height: 24),
-          FilledButton.icon(
-            key: const ValueKey('knowledge-health-refresh'),
-            onPressed: state.isLoading ? null : ctrl.refresh,
-            icon: state.isLoading
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.refresh),
-            label: Text(state.isLoading ? 'Refreshing…' : 'Refresh'),
-          ),
+          _ErrorBanner(message: state.error!),
         ],
-      );
+        const SizedBox(height: 24),
+        FilledButton.icon(
+          key: const ValueKey('knowledge-health-refresh'),
+          onPressed: state.isLoading ? null : ctrl.refresh,
+          icon: state.isLoading
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.refresh),
+          label: Text(state.isLoading ? 'Refreshing…' : 'Refresh'),
+        ),
+      ]);
     }
+
+    final body = ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(16),
+      children: children,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -327,6 +329,62 @@ class KnowledgeHealthScreen extends ConsumerWidget {
 }
 
 // ─── Sub-widgets ──────────────────────────────────────────────────
+
+/// The single Memory toggle (T17) — moved here from the standalone Memory
+/// hub entry so it sits next to the two stores it controls. Reuses the
+/// existing [memorySettingControllerProvider] wiring verbatim, so the
+/// server-side `memory_enabled` persistence is unchanged.
+class _MemoryToggleCard extends ConsumerWidget {
+  const _MemoryToggleCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(memorySettingControllerProvider);
+    final controller = ref.read(memorySettingControllerProvider.notifier);
+    final theme = Theme.of(context);
+    return Card(
+      key: const ValueKey('knowledge-health-memory'),
+      margin: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SwitchListTile(
+            key: const Key('memoryEnabledSwitch'),
+            secondary: const Icon(Icons.psychology_outlined),
+            title: const Text('Memory'),
+            subtitle: const Text(
+              'Let the GoCode agent use your private memory (recommended). '
+              'The agent recalls past work and saves important notes '
+              'automatically — backed by the two stores below.',
+            ),
+            value: state.enabled,
+            // Disabled while the initial load or a write is in flight so a
+            // rapid tap can't race the persisted value.
+            onChanged: state.isLoading || state.saving
+                ? null
+                : (v) => controller.setEnabled(v),
+          ),
+          if (state.saving)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: LinearProgressIndicator(),
+            ),
+          if (state.unauthorized || state.lastError != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Text(
+                state.unauthorized
+                    ? 'Your session expired. Please sign in again.'
+                    : state.lastError!,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: theme.colorScheme.error),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
 
 class _HeaderBlurb extends StatelessWidget {
   const _HeaderBlurb();

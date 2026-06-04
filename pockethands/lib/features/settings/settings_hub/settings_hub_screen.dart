@@ -59,7 +59,6 @@ import '../llm_profiles/llm_profiles_screen.dart';
 import '../mcp/mcp_global_screen.dart';
 import '../mcp_admin_service.dart';
 import '../mcp_catalog/mcp_catalog_screen.dart';
-import '../memory/memory_screen.dart';
 import '../notify/notify_settings_screen.dart';
 import '../project_settings/project_settings_screen.dart';
 import '../rules/rules_global_screen.dart';
@@ -179,20 +178,16 @@ const List<_Section> _kSections = [
   _Section(
     label: 'Knowledge',
     rows: [
+      // T17 — the single Memory toggle (T-8 / Issue #9b) now lives INSIDE
+      // Knowledge Store Health as its top control, since it's the one switch
+      // that governs the two stores this screen reports on. The standalone
+      // "Memory" hub entry was removed to avoid a duplicate control; the
+      // /settings/memory route is kept for any existing deep links.
       _SettingsRow(
         icon: Icons.health_and_safety_outlined,
         title: 'Knowledge Store Health',
-        subtitle: 'Obsidian + MemPalace reachability & freshness',
+        subtitle: 'Memory toggle · Obsidian + MemPalace reachability',
         routeName: KnowledgeHealthScreen.routeName,
-      ),
-      // T-8 (Issue #9b) — the single Memory toggle (server-side per-user,
-      // survives reinstall). Drives both the managed memory rule and the
-      // obsidian/mempalace MCP provisioning.
-      _SettingsRow(
-        icon: Icons.psychology_outlined,
-        title: 'Memory',
-        subtitle: 'Let the agent recall past work & save notes',
-        routeName: MemoryScreen.routeName,
       ),
     ],
   ),
