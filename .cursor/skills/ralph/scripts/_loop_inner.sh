@@ -1522,6 +1522,55 @@ EOF
         say "     Question: $newest_pending_q"
       fi
 
+      # Testing-deferral detector (added 2026-06-04 — see loop_body.md §14).
+      # A user_blocking question whose ONLY blocker is a TEST / VERIFICATION step
+      # that needs human/key-safe setup (e.g. "run the LIVE probe once a real X
+      # profile exists") must NOT halt the queue. The non-test work of the PRD is
+      # already shipped; the test is honestly recorded as a documented deferral
+      # and the loop COMPLETES so the queue auto-advances to the next PRD.
+      #
+      # CONSERVATIVE allowlist (kept deliberately small): a question qualifies
+      # ONLY if it carries BOTH an explicit `defer_ok: true` marker AND a
+      # `defer_category:` in {testing, verification, live_test, live-test, e2e,
+      # probe}. The agent sets these per loop_body.md §14. No keyword guessing —
+      # the marker is the contract, so the allowlist grows one explicit category
+      # at a time. Anything else still halts as a genuine user_blocking blocker.
+      _is_test_deferral=0
+      if [[ "$_is_scope_fence_override" -eq 0 ]] \
+         && [[ -n "$newest_pending_q" ]] \
+         && grep -qE '^severity:[[:space:]]*user[_-]blocking' "$newest_pending_q" \
+         && grep -qE '^defer_ok:[[:space:]]*true[[:space:]]*$' "$newest_pending_q" \
+         && grep -qiE '^defer_category:[[:space:]]*(testing|verification|live[_-]?test|e2e|probe)[[:space:]]*$' "$newest_pending_q"; then
+        _is_test_deferral=1
+      fi
+
+      if [[ "$_is_test_deferral" -eq 1 ]]; then
+        # Record the deferral durably so the morning report + humans can see it,
+        # then COMPLETE the PRD (queue advances). We do NOT check the tracker box
+        # — the task stays unchecked & honestly documented as deferred.
+        ensure_questions_dirs
+        _defer_log=".${PFX}/deferrals.md"
+        _defer_task="$(grep -E '^task:' "$newest_pending_q" 2>/dev/null | head -1 | sed 's/^task:[[:space:]]*//' || true)"
+        {
+          echo ""
+          echo "## Deferred (testing) — iter $iter — $(timestamp)"
+          echo "- PRD: $(json_get "$STATE" running_prd_path)"
+          echo "- Task: ${_defer_task:-"(unknown)"}"
+          echo "- Question file: $newest_pending_q"
+          echo "- Reason: testing/verification blocker needs human/key-safe setup; non-test work shipped. Auto-advancing queue per loop_body.md §14."
+        } >> "$_defer_log" 2>/dev/null || true
+        # Move the question out of pending so it doesn't re-trigger next run.
+        mkdir -p ".${PFX}/questions/deferred" 2>/dev/null || true
+        mv "$newest_pending_q" ".${PFX}/questions/deferred/" 2>/dev/null || true
+        warn "  ⤼ iter $iter raised a TESTING-DEFERRAL user_blocking question."
+        warn "     Recorded in $_defer_log and COMPLETING this PRD so the queue advances."
+        warn "     (Testing blockers never halt queue progression — loop_body.md §14.)"
+        push_notify ralph_advanced "iter $iter deferred a testing-only blocker; advancing queue" 2>/dev/null || true
+        json_set "$STATE" "status" "completed"
+        json_set "$STATE" "last_deferral" "\"$_defer_task\""
+        break
+      fi
+
       if [[ "$_is_scope_fence_override" -eq 0 ]] \
          && [[ -n "$newest_pending_q" ]] \
          && grep -qE '^severity:[[:space:]]*user[_-]blocking' "$newest_pending_q"; then
