@@ -531,7 +531,7 @@ void main() {
     });
 
     testWidgets(
-        'tapping × on a pending chip removes it from the local view',
+        'tapping × on a pending chip removes it (T13c real delete)',
         (tester) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
@@ -574,7 +574,7 @@ void main() {
       // chip.
       final closeFinder = find.descendant(
         of: find.byKey(const ValueKey('chat-pending-bar')),
-        matching: find.byTooltip('Remove from view (server may still deliver)'),
+        matching: find.byTooltip('Delete from queue'),
       );
       expect(closeFinder, findsNWidgets(2));
       await tester.tap(closeFinder.first);
@@ -640,6 +640,131 @@ void main() {
         find.byKey(const ValueKey('composer-text-field')),
       );
       expect(tf.controller!.text, 'eleven');
+    });
+  });
+
+  group('T13c pending queue mutations (edit + real delete)', () {
+    Future<void> queueMsg(WidgetTester tester, String text) async {
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        text,
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('tapping a chip opens the edit dialog and saves new text',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await queueMsg(tester, 'first');
+      await queueMsg(tester, 'second');
+      expect(find.text('2 queued — agent is busy'), findsOneWidget);
+
+      // Tap the first chip's text to open the edit dialog.
+      await tester.tap(find.text('first'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('chat-pending-edit-field')),
+          findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('chat-pending-edit-field')),
+        'first edited',
+      );
+      await tester.tap(find.byKey(const ValueKey('chat-pending-edit-save')));
+      await tester.pumpAndSettle();
+
+      // Chip now shows the edited text; old text is gone.
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-pending-bar')),
+          matching: find.text('first edited'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('first'), findsNothing);
+      // Still two queued (edit doesn't change the count).
+      expect(find.text('2 queued — agent is busy'), findsOneWidget);
+    });
+
+    testWidgets(
+        'tapping × re-syncs the server (DELETE + re-add survivors) so the '
+        'deleted message is not delivered', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      await queueMsg(tester, 'gone');
+      await queueMsg(tester, 'stay');
+
+      final closeFinder = find.descendant(
+        of: find.byKey(const ValueKey('chat-pending-bar')),
+        matching: find.byTooltip('Delete from queue'),
+      );
+      await tester.tap(closeFinder.first);
+      await tester.pumpAndSettle();
+
+      // Local mirror: only 'stay' remains.
+      expect(find.text('1 queued — agent is busy'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-pending-bar')),
+          matching: find.text('gone'),
+        ),
+        findsNothing,
+      );
+
+      // Server re-sync: a DELETE on the collection fired...
+      final deletes = adapter.requests
+          .where((r) =>
+              r.method == 'DELETE' &&
+              r.uri.path.endsWith('/pending-messages'))
+          .toList();
+      expect(deletes, isNotEmpty,
+          reason: 'real delete must clear the server queue');
+      // ...and the survivor was re-added (POST after the DELETE).
+      final lastDeleteIdx = adapter.requests.lastIndexWhere(
+        (r) => r.method == 'DELETE',
+      );
+      final reAdds = adapter.bodies
+          .asMap()
+          .entries
+          .where((e) =>
+              e.key > lastDeleteIdx &&
+              adapter.requests[e.key].method == 'POST');
+      final reAddedTexts = reAdds
+          .map((e) => ((e.value.asJson as Map)['content'] as List).first)
+          .map((c) => (c as Map)['text'])
+          .toList();
+      expect(reAddedTexts, contains('stay'));
+      expect(reAddedTexts, isNot(contains('gone')));
     });
   });
 }

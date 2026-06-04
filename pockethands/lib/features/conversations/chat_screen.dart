@@ -80,6 +80,7 @@ import 'manual_autopilot_action.dart';
 import 'message_bubble.dart';
 import 'model_badge.dart';
 import 'pending_messages_service.dart';
+import 'pending_queue_ops.dart';
 import 'question_card.dart';
 import 'ralph_composer_status_strip.dart';
 import 'repo_identity.dart';
@@ -233,6 +234,114 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     ];
     if (filtered.length == current.length) return;
     state = state.copyWith(pending: filtered);
+  }
+
+  // ===================================================================
+  // T13c — pending queue: reorder + edit + real delete.
+  //
+  // The on-screen `pending` list is the source of truth for queue
+  // order/text; the server drains in insert order. The server exposes
+  // no per-message DELETE/PATCH/reorder, so every user mutation here
+  // (1) updates the local mirror immediately for snappy UX, then
+  // (2) best-effort re-syncs the server via clear + re-add of the
+  // survivors in the new order/text ([_resyncServerQueue]). If the
+  // server lacks the DELETE route the re-sync degrades to local-only
+  // (the documented gap) instead of duplicating messages.
+  // ===================================================================
+
+  /// True while a server re-sync is in flight; [_resyncDirty] coalesces
+  /// rapid mutations (e.g. drag then edit) into a single trailing
+  /// re-sync so we never interleave a clear with a half-finished
+  /// re-add.
+  bool _resyncInFlight = false;
+  bool _resyncDirty = false;
+
+  /// Reorder the queue: move the chip at [oldIndex] to [newIndex].
+  /// Indices follow the ReorderableListView.onReorder convention
+  /// (newIndex is the pre-removal insertion slot); we apply the
+  /// standard adjustment before delegating to the pure helper.
+  void reorderPending(int oldIndex, int newIndex) {
+    final current = state.pending;
+    if (oldIndex < 0 || oldIndex >= current.length) return;
+    var to = newIndex;
+    if (to > oldIndex) to -= 1;
+    if (to == oldIndex) return;
+    state = state.copyWith(
+      pending: PendingQueueOps.move(current, oldIndex, to),
+    );
+    unawaited(_resyncServerQueue());
+  }
+
+  /// Edit the text of the queued row [pendingId] in place. A blank
+  /// edit is ignored (deletion is its own explicit action).
+  void editPending(String pendingId, String newText) {
+    final current = state.pending;
+    final updated = PendingQueueOps.editText(current, pendingId, newText);
+    if (identical(updated, current)) return;
+    state = state.copyWith(pending: updated);
+    unawaited(_resyncServerQueue());
+  }
+
+  /// User-intent delete of a queued row: drop it from the local mirror
+  /// AND re-sync the server so it does NOT get delivered later (T13c
+  /// acceptance: "delete one and confirm it does NOT later get
+  /// delivered"). Distinct from [removePending], which is the silent
+  /// local-only removal used by the composer's enqueue-failure paths.
+  void deletePending(String pendingId) {
+    final current = state.pending;
+    final filtered = PendingQueueOps.removeById(current, pendingId);
+    if (identical(filtered, current)) return;
+    state = state.copyWith(pending: filtered);
+    unawaited(_resyncServerQueue());
+  }
+
+  /// Best-effort: clear the server's pending queue then re-add the
+  /// current local survivors in order, so the server's delivery order
+  /// matches the on-screen order after a reorder/edit/delete. Coalesces
+  /// concurrent calls. If the server has no DELETE route
+  /// ([ClearPendingMessagesUnsupported]) we leave the server untouched
+  /// and keep the local mirror as the UX truth (documented gap) — we
+  /// must NOT re-add on top of an un-cleared queue or we'd duplicate.
+  Future<void> _resyncServerQueue() async {
+    if (_disposed) return;
+    _resyncDirty = true;
+    if (_resyncInFlight) return;
+    _resyncInFlight = true;
+    try {
+      final service = _ref.read(pendingMessagesServiceProvider);
+      final baseUrl = _ref.read(serverConfigProvider).baseUrl;
+      while (_resyncDirty) {
+        _resyncDirty = false;
+        final texts = PendingQueueOps.sendTexts(state.pending);
+        final cleared = await service.clearAll(
+          baseUrl: baseUrl,
+          conversationId: conversationId,
+        );
+        if (_disposed) return;
+        if (cleared is! ClearPendingMessagesOk) {
+          // Server can't clear (no route / auth / error) — degrade to a
+          // local-only mirror rather than risk duplicating messages.
+          return;
+        }
+        for (final t in texts) {
+          if (_disposed) return;
+          await service.enqueue(
+            baseUrl: baseUrl,
+            conversationId: conversationId,
+            text: t,
+          );
+          if (_disposed) return;
+        }
+      }
+    } catch (e) {
+      // Best-effort re-sync: clearAll/enqueue already map every failure
+      // to a typed result and don't throw, but guard anyway so this
+      // unawaited future can never surface an uncaught async error.
+      // The local mirror stays as the UX truth (documented gap).
+      debugPrint('[ChatScreen] pending-queue resync failed: $e');
+    } finally {
+      _resyncInFlight = false;
+    }
   }
 
   /// Remove a previously-added optimistic message by its synthesized
@@ -3035,18 +3144,21 @@ class _FilePreviewRow extends StatelessWidget {
 //      - Horizontal scroll of queued bubbles with × buttons
 //      - 'N queued — agent is busy'"
 //
-// Behaviour:
+// Behaviour (T13c — reorder + edit + real delete):
 //   - Renders directly above the composer, hidden when
 //     `ChatEventsState.pending` is empty.
 //   - Header text reflects the count and pluralizes correctly.
-//   - Each pending row is a small chip with the message text and an
-//     × IconButton that calls
-//     `ChatEventsController.removePending(id)`.
-//   - The × is a CLIENT-SIDE remove only — PRD §4.4 documents only
-//     POST for the pending-messages endpoint. The chip's tooltip
-//     surfaces this caveat so users know cancel-after-queue is
-//     best-effort. A future server release that adds DELETE can be
-//     wired here without changing the public Composer contract.
+//   - Chips live in a horizontal ReorderableListView: drag the handle
+//     to reorder (changes delivery order, since the server drains in
+//     queue order).
+//   - Tap a chip to EDIT its text in a dialog
+//     (`ChatEventsController.editPending`).
+//   - The × button DELETES the chip (`deletePending`): it drops from
+//     the local mirror AND re-syncs the server (clear + re-add the
+//     survivors) so a deleted message is not delivered later. If the
+//     deployed server lacks the DELETE route the re-sync degrades to a
+//     local-only mirror (documented gap) — see
+//     `pending_messages_service.dart`.
 
 class PendingMessagesBar extends ConsumerWidget {
   const PendingMessagesBar({super.key, required this.conversationId});
@@ -3061,6 +3173,8 @@ class PendingMessagesBar extends ConsumerWidget {
     if (pending.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final notifier =
+        ref.read(chatEventsControllerProvider(conversationId).notifier);
 
     final headerLabel = pending.length == 1
         ? '1 queued — agent is busy'
@@ -3081,36 +3195,50 @@ class PendingMessagesBar extends ConsumerWidget {
                   color: scheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 6),
-                Text(
-                  headerLabel,
-                  key: const ValueKey('chat-pending-header'),
-                  style: textTheme.labelMedium?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
+                Expanded(
+                  child: Text(
+                    headerLabel,
+                    key: const ValueKey('chat-pending-header'),
+                    style: textTheme.labelMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
+                if (pending.length > 1)
+                  Text(
+                    'drag to reorder · tap to edit',
+                    key: const ValueKey('chat-pending-hint'),
+                    style: textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                    ),
+                  ),
               ],
             ),
             const SizedBox(height: 6),
             SizedBox(
-              height: 40,
-              child: ListView.separated(
+              height: 48,
+              child: ReorderableListView.builder(
                 scrollDirection: Axis.horizontal,
+                buildDefaultDragHandles: false,
+                itemCount: pending.length,
+                onReorder: notifier.reorderPending,
+                proxyDecorator: (child, index, animation) => Material(
+                  color: Colors.transparent,
+                  elevation: 4,
+                  child: child,
+                ),
                 itemBuilder: (context, i) {
                   final row = pending[i];
                   return _PendingChip(
                     key: ValueKey('chat-pending-chip-${row.id}'),
+                    index: i,
                     text: row.text ?? '',
-                    onRemove: () {
-                      ref
-                          .read(chatEventsControllerProvider(conversationId)
-                              .notifier)
-                          .removePending(row.id);
-                    },
+                    onRemove: () => notifier.deletePending(row.id),
+                    onEdit: (newText) =>
+                        notifier.editPending(row.id, newText),
                   );
                 },
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemCount: pending.length,
               ),
             ),
           ],
@@ -3121,50 +3249,148 @@ class PendingMessagesBar extends ConsumerWidget {
 }
 
 class _PendingChip extends StatelessWidget {
-  const _PendingChip({super.key, required this.text, required this.onRemove});
+  const _PendingChip({
+    super.key,
+    required this.index,
+    required this.text,
+    required this.onRemove,
+    required this.onEdit,
+  });
 
+  /// Position in the queue — needed by [ReorderableDragStartListener]
+  /// so the drag handle knows which item it moves.
+  final int index;
   final String text;
   final VoidCallback onRemove;
+  final ValueChanged<String> onEdit;
+
+  Future<void> _openEditDialog(BuildContext context) async {
+    // The dialog owns its TextEditingController (a StatefulWidget) so
+    // the controller outlives the dialog's exit animation and is
+    // disposed exactly once in its own State.dispose — disposing it
+    // here in a `finally` would tear it down mid-dismiss and throw
+    // "used after being disposed".
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _EditPendingDialog(initialText: text),
+    );
+    if (result != null && result.trim().isNotEmpty) {
+      onEdit(result);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    return Container(
-      constraints: const BoxConstraints(maxWidth: 240),
-      decoration: BoxDecoration(
-        color: scheme.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: scheme.outlineVariant),
-      ),
-      padding: const EdgeInsets.only(left: 12, right: 4),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            child: Opacity(
-              opacity: 0.7,
-              child: Text(
-                text,
-                style: textTheme.bodySmall,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 260),
+        decoration: BoxDecoration(
+          color: scheme.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: scheme.outlineVariant),
+        ),
+        padding: const EdgeInsets.only(left: 4, right: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Drag handle to reorder the queue (delivery order).
+            ReorderableDragStartListener(
+              index: index,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Icon(
+                  Icons.drag_indicator,
+                  size: 18,
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
             ),
-          ),
-          IconButton(
-            // PRD §4.4 documents POST only — no server-side DELETE.
-            // Tapping × removes the chip from local view, but the
-            // server may still deliver the message to the agent.
-            // Surfaced via tooltip so the user is not surprised.
-            tooltip: 'Remove from view (server may still deliver)',
-            icon: const Icon(Icons.close, size: 16),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            onPressed: onRemove,
-          ),
-        ],
+            Flexible(
+              child: InkWell(
+                // Tap to edit the queued text.
+                onTap: () => _openEditDialog(context),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 8,
+                  ),
+                  child: Opacity(
+                    opacity: 0.85,
+                    child: Text(
+                      text,
+                      style: textTheme.bodySmall,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            IconButton(
+              // T13c: a real delete — drops locally AND re-syncs the
+              // server so the message is not delivered later.
+              tooltip: 'Delete from queue',
+              icon: const Icon(Icons.close, size: 16),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              onPressed: onRemove,
+            ),
+          ],
+        ),
       ),
+    );
+  }
+}
+
+/// Edit dialog for a queued message (T13c). A StatefulWidget so it owns
+/// its [TextEditingController] and disposes it exactly once, after the
+/// dialog's exit animation completes. Pops the edited text (or null on
+/// cancel).
+class _EditPendingDialog extends StatefulWidget {
+  const _EditPendingDialog({required this.initialText});
+
+  final String initialText;
+
+  @override
+  State<_EditPendingDialog> createState() => _EditPendingDialogState();
+}
+
+class _EditPendingDialogState extends State<_EditPendingDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initialText);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Edit queued message'),
+      content: TextField(
+        key: const ValueKey('chat-pending-edit-field'),
+        controller: _controller,
+        autofocus: true,
+        minLines: 1,
+        maxLines: 5,
+        decoration: const InputDecoration(hintText: 'Message text'),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('chat-pending-edit-save'),
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }

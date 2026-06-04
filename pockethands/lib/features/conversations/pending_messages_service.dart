@@ -17,16 +17,22 @@
 // When the agent is idle / awaiting input, the composer keeps using
 // the existing `/send-message` path (see `send_message_service.dart`).
 //
+// T13c — reorder / edit / real delete:
+//   The server exposes no per-message DELETE / PATCH / reorder, but it
+//   DOES expose a conversation-level clear
+//   (`delete_messages_for_conversation`). [clearAll] wires the
+//   `DELETE /pending-messages` collection route; the chat controller
+//   keeps a local mirror as the source of truth and re-syncs the
+//   server on every mutation by clearing then re-adding the survivors
+//   in the new order/text (PRD §T13c). If the deployed server lacks
+//   the DELETE route, [clearAll] returns
+//   [ClearPendingMessagesUnsupported] and the controller degrades to a
+//   local-only mirror (the documented gap) rather than duplicating
+//   messages.
+//
 // Deliberate scope cuts (NOT in this task — explicit per tracker
 // order):
 //   - Image / file content parts: M7.
-//   - Server-side cancel of a queued message: the PRD documents
-//     POST only. The × button in the Pending bar performs a
-//     client-side removal from the visible list; the server may
-//     still deliver the message (see comments in
-//     `chat_screen.dart`). If a real DELETE endpoint surfaces in a
-//     future OpenHands release, wire it here as `cancel(...)`
-//     without changing the public Composer contract.
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -60,6 +66,44 @@ class EnqueuePendingMessageFull extends EnqueuePendingMessageResult {
 
 class EnqueuePendingMessageError extends EnqueuePendingMessageResult {
   const EnqueuePendingMessageError(this.message);
+  final String message;
+}
+
+/// Outcome of [PendingMessagesService.clearAll] — the "clear" half of
+/// the T13c reorder/edit/delete strategy. The server documents no
+/// per-message DELETE / PATCH / reorder, but it DOES expose a
+/// conversation-level clear (`delete_messages_for_conversation` in
+/// `app_server/pending_messages/pending_message_service.py`). T13c
+/// keeps a local mirror as the source of truth for queue order/text
+/// and, on every mutation, re-syncs the server by clearing then
+/// re-adding the survivors in the new order (PRD §T13c: "if reorder/
+/// edit can be done by delete+re-add against existing endpoints, do
+/// that"). [ClearPendingMessagesUnsupported] flags a server that lacks
+/// the DELETE route so the caller can degrade to local-only (the
+/// documented gap) instead of duplicating messages by re-adding on top
+/// of an un-cleared queue.
+sealed class ClearPendingMessagesResult {
+  const ClearPendingMessagesResult();
+}
+
+class ClearPendingMessagesOk extends ClearPendingMessagesResult {
+  const ClearPendingMessagesOk();
+}
+
+class ClearPendingMessagesUnauthorized extends ClearPendingMessagesResult {
+  const ClearPendingMessagesUnauthorized();
+}
+
+/// 404 / 405 — the deployed server build has no DELETE route for the
+/// pending-messages collection. The caller MUST NOT re-add survivors
+/// (that would duplicate the still-present server queue); it degrades
+/// to a local-only mirror and surfaces the gap.
+class ClearPendingMessagesUnsupported extends ClearPendingMessagesResult {
+  const ClearPendingMessagesUnsupported();
+}
+
+class ClearPendingMessagesError extends ClearPendingMessagesResult {
+  const ClearPendingMessagesError(this.message);
   final String message;
 }
 
@@ -143,6 +187,65 @@ class PendingMessagesService {
       return EnqueuePendingMessageError(_humanize(e));
     } catch (e) {
       return EnqueuePendingMessageError(e.toString());
+    }
+  }
+
+  /// Hits `DELETE /api/v1/conversations/{id}/pending-messages`
+  /// (T13c). Clears the WHOLE pending queue for the conversation —
+  /// the server exposes no per-message delete, so reorder/edit/delete
+  /// are implemented client-side by clearing then re-adding survivors
+  /// in the desired order via [enqueue].
+  ///
+  /// Returns [ClearPendingMessagesUnsupported] on 404/405 so the
+  /// caller can avoid re-adding on top of an un-cleared server queue
+  /// (which would duplicate messages) and degrade to a local mirror.
+  Future<ClearPendingMessagesResult> clearAll({
+    required String baseUrl,
+    required String conversationId,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const ClearPendingMessagesError('Server URL is not configured.');
+    }
+    final id = conversationId.trim();
+    if (id.isEmpty) {
+      return const ClearPendingMessagesError('Conversation id is empty.');
+    }
+    final url = '$normalized/api/v1/conversations/$id/pending-messages';
+    try {
+      final response = await _dio.delete<dynamic>(
+        url,
+        cancelToken: cancelToken,
+        options: Options(
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 30),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) {
+        return const ClearPendingMessagesUnauthorized();
+      }
+      // 404 (no route) / 405 (method not allowed on the collection) —
+      // this server build predates the clear endpoint. Degrade.
+      if (code == 404 || code == 405) {
+        return const ClearPendingMessagesUnsupported();
+      }
+      if (code < 200 || code >= 300) {
+        return ClearPendingMessagesError(
+          _extractServerMessage(response.data) ??
+              'Server replied with HTTP $code.',
+        );
+      }
+      return const ClearPendingMessagesOk();
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        return const ClearPendingMessagesError('Clear cancelled.');
+      }
+      return ClearPendingMessagesError(_humanize(e));
+    } catch (e) {
+      return ClearPendingMessagesError(e.toString());
     }
   }
 
