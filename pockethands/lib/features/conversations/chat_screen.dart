@@ -623,9 +623,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         // the same rule — no point letting the user fire actions
         // that will 401 immediately.
         actions: [
-          // Auto-push target-branch chip (GOCODE_NOTIFY PRD §5.3 / D3 / T-A7).
-          // Always-visible push-branch indicator; tap → branch picker when
-          // auto-push is on, or deep-link to Notify settings when it's off.
+          // Branch chip (Issue 9 + GOCODE_NOTIFY PRD §5.3 / D3 / T-A7).
+          // Always-visible branch indicator; tapping ALWAYS opens the branch
+          // picker (lists every branch the server can see for this repo and
+          // lets the user switch). The auto-push state is shown as a banner
+          // inside the picker, with a shortcut to the full Notify settings.
           // Hidden when unauthorized, matching the other app-bar actions.
           if (!s.unauthorized)
             ChatBranchChip(

@@ -110,13 +110,21 @@ class GitBranchesService {
   }
 
   /// Accept a bare array of strings, an array of `{name|branch}` objects, or a
-  /// `{ "branches": [...] }` envelope (forgiving, mirrors `_parseOverrides`).
-  /// Blank names are dropped and order is preserved.
+  /// `{ "branches": [...] }` / `{ "items": [...] }` envelope (forgiving, mirrors
+  /// `_parseOverrides`). Blank names are dropped and order is preserved.
+  ///
+  /// The deployed OpenHands `/git/branches/search` returns the paginated
+  /// `{"items": [{"name": …, "commit_sha": …}], "next_page_id": …}` shape — so
+  /// `items` MUST be handled here, otherwise every branch silently drops and the
+  /// picker shows only the free-text fallback even though the server returned a
+  /// full list. (Verified live 2026-06-04: gocode-sync returned 2 branches under
+  /// `items` that the old parser discarded.)
   static List<String> _parseBranches(Object? data) {
     final list = switch (data) {
       List<dynamic> l => l,
       Map<String, dynamic> m when m['branches'] is List =>
         m['branches'] as List,
+      Map<String, dynamic> m when m['items'] is List => m['items'] as List,
       _ => const <dynamic>[],
     };
     final out = <String>[];

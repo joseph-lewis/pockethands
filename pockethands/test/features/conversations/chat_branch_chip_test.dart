@@ -15,6 +15,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 
 import 'package:pockethands/features/conversations/chat_branch_chip.dart';
 import 'package:pockethands/features/conversations/git_branches_service.dart';
@@ -109,26 +110,21 @@ Future<void> _pump(
   required _FakeNotifyService notify,
   required _FakeBranchesService branches,
   ChatBranchChip? chip,
-  GlobalKey<NavigatorState>? navKey,
 }) async {
   tester.view.physicalSize = const Size(1200, 2400);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(
-    ProviderScope(
-      overrides: <Override>[
-        notifySettingsServiceProvider.overrideWithValue(notify),
-        gitBranchesServiceProvider.overrideWithValue(branches),
-      ],
-      child: MaterialApp(
-        navigatorKey: navKey,
-        routes: <String, WidgetBuilder>{
-          '/settings/notify': (_) => const Scaffold(
-                body: Text('NOTIFY SETTINGS PAGE'),
-              ),
-        },
-        home: Scaffold(
+  // The chip deep-links to Notify settings via go_router's
+  // `context.pushNamed('notifySettings')`, so the harness must provide a real
+  // GoRouter (a classic Navigator routes table can't satisfy a named go_router
+  // push and throws "No GoRouter found in context").
+  final router = GoRouter(
+    initialLocation: '/',
+    routes: [
+      GoRoute(
+        path: '/',
+        builder: (context, state) => Scaffold(
           appBar: AppBar(
             actions: [
               chip ?? const ChatBranchChip(conversationId: 'c1'),
@@ -136,6 +132,21 @@ Future<void> _pump(
           ),
         ),
       ),
+      GoRoute(
+        path: '/settings/notify',
+        name: 'notifySettings',
+        builder: (context, state) =>
+            const Scaffold(body: Text('NOTIFY SETTINGS PAGE')),
+      ),
+    ],
+  );
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: <Override>[
+        notifySettingsServiceProvider.overrideWithValue(notify),
+        gitBranchesServiceProvider.overrideWithValue(branches),
+      ],
+      child: MaterialApp.router(routerConfig: router),
     ),
   );
   await tester.pumpAndSettle();
@@ -167,17 +178,14 @@ void main() {
     expect(find.text('current'), findsOneWidget);
   });
 
-  testWidgets('OFF state is muted and deep-links to Notify settings',
-      (tester) async {
-    final navKey = GlobalKey<NavigatorState>();
+  testWidgets(
+      'OFF state is muted but STILL opens the branch picker (Issue 9) '
+      'with an auto-push-off banner', (tester) async {
     final notify = _FakeNotifyService()
       ..getResult = _settings(enabled: false, branch: 'main');
-    await _pump(
-      tester,
-      notify: notify,
-      branches: _FakeBranchesService(),
-      navKey: navKey,
-    );
+    final branches = _FakeBranchesService()
+      ..result = const GitBranchesOk(<String>['main', 'dev']);
+    await _pump(tester, notify: notify, branches: branches);
 
     expect(find.byKey(const ValueKey('chat-branch-chip-off-tooltip')),
         findsOneWidget);
@@ -185,9 +193,33 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('chat-branch-chip')));
     await tester.pumpAndSettle();
 
-    // Deep-linked to the Notify settings route; the picker never opened.
+    // Issue 9: the picker opens (it does NOT dump the user into Notify
+    // Settings). The auto-push-off explainer banner is shown so the OFF state
+    // is still clear, and a "Notify settings" shortcut is available inside.
+    expect(find.byKey(const ValueKey('chat-branch-search-field')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey('chat-branch-autopush-banner')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey('chat-branch-open-notify-settings')),
+        findsOneWidget);
+    // Did not navigate away.
+    expect(find.text('NOTIFY SETTINGS PAGE'), findsNothing);
+  });
+
+  testWidgets(
+      'the in-sheet "Notify settings" shortcut deep-links to Notify settings',
+      (tester) async {
+    final notify = _FakeNotifyService()
+      ..getResult = _settings(enabled: false, branch: 'main');
+    await _pump(tester, notify: notify, branches: _FakeBranchesService());
+
+    await tester.tap(find.byKey(const ValueKey('chat-branch-chip')));
+    await tester.pumpAndSettle();
+    await tester
+        .tap(find.byKey(const ValueKey('chat-branch-open-notify-settings')));
+    await tester.pumpAndSettle();
+
     expect(find.text('NOTIFY SETTINGS PAGE'), findsOneWidget);
-    expect(find.byKey(const ValueKey('chat-branch-search-field')), findsNothing);
   });
 
   testWidgets('ON tap opens the picker listing searched branches',

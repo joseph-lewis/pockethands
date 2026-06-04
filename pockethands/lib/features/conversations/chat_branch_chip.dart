@@ -31,6 +31,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
 import '../settings/notify/notify_settings_screen.dart';
@@ -127,11 +128,12 @@ class _ChatBranchChipState extends ConsumerState<ChatBranchChip> {
   }
 
   Future<void> _onTap() async {
-    // OFF state: the chip is a shortcut to configuration, not an editor.
-    if (!_autoPushEnabled) {
-      Navigator.of(context).pushNamed(NotifySettingsScreen.routePath);
-      return;
-    }
+    // Issue 9: tapping the branch chip ALWAYS opens the branch picker — it lists
+    // every branch the server can see for this repo and lets the user switch.
+    // (Previously, when auto-push was OFF the chip deep-linked to Notify
+    // Settings, which felt broken — "the branch button just opens Notify
+    // Settings". The auto-push toggle + notify-settings shortcut now live INSIDE
+    // the picker sheet so the chip's primary job is branch selection.)
     final choice = await showModalBottomSheet<_BranchChoice>(
       context: context,
       isScrollControlled: true,
@@ -140,9 +142,16 @@ class _ChatBranchChipState extends ConsumerState<ChatBranchChip> {
         repository: widget.repoFullName ?? '',
         gitProvider: widget.gitProvider,
         initial: _branch,
+        autoPushEnabled: _autoPushEnabled,
       ),
     );
     if (choice == null || !mounted) return;
+    // The sheet can ask us to open the full Notify settings screen (e.g. to
+    // toggle auto-push on/off or set the rich per-project notify config).
+    if (choice.openNotifySettings) {
+      context.pushNamed(NotifySettingsScreen.routeName);
+      return;
+    }
     await _persist(choice);
   }
 
@@ -261,7 +270,8 @@ class _ChatBranchChipState extends ConsumerState<ChatBranchChip> {
         child: muted
             ? Tooltip(
                 key: const ValueKey('chat-branch-chip-off-tooltip'),
-                message: 'Auto-push is off — tap to configure',
+                message: 'Branch: tap to view & switch branches '
+                    '(auto-push is off)',
                 child: chip,
               )
             : chip,
@@ -270,12 +280,19 @@ class _ChatBranchChipState extends ConsumerState<ChatBranchChip> {
   }
 }
 
-/// Result of the branch picker — a chosen branch name, or `clear` for "use the
-/// current checked-out branch" (persisted as JSON `null`).
+/// Result of the branch picker — a chosen branch name, `clear` for "use the
+/// current checked-out branch" (persisted as JSON `null`), or
+/// `openNotifySettings` to bounce the caller to the full Notify settings screen
+/// (e.g. to flip auto-push on/off).
 class _BranchChoice {
-  const _BranchChoice({this.branch = '', this.clear = false});
+  const _BranchChoice({
+    this.branch = '',
+    this.clear = false,
+    this.openNotifySettings = false,
+  });
   final String branch;
   final bool clear;
+  final bool openNotifySettings;
 }
 
 /// Branch picker bottom-sheet body. A [StatefulWidget] so it owns and disposes
@@ -290,11 +307,17 @@ class _BranchPickerSheet extends ConsumerStatefulWidget {
     required this.repository,
     required this.gitProvider,
     required this.initial,
+    this.autoPushEnabled = false,
   });
 
   final String repository;
   final String? gitProvider;
   final String? initial;
+
+  /// Whether auto-push is currently enabled — drives the explainer banner at
+  /// the top of the sheet (so the user understands whether the branch they pick
+  /// will actually be pushed to, or just remembered for when they enable it).
+  final bool autoPushEnabled;
 
   @override
   ConsumerState<_BranchPickerSheet> createState() => _BranchPickerSheetState();
@@ -373,12 +396,59 @@ class _BranchPickerSheetState extends ConsumerState<_BranchPickerSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Push branch for this repo',
-              style: theme.textTheme.titleMedium),
+          Row(
+            children: [
+              Expanded(
+                child: Text('Branch for this repo',
+                    style: theme.textTheme.titleMedium),
+              ),
+              TextButton.icon(
+                key: const ValueKey('chat-branch-open-notify-settings'),
+                icon: const Icon(Icons.tune, size: 18),
+                label: const Text('Notify settings'),
+                onPressed: () => Navigator.of(context)
+                    .pop(const _BranchChoice(openNotifySettings: true)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          // Make the auto-push state explicit so picking a branch never feels
+          // like a no-op when auto-push happens to be off.
+          Container(
+            key: const ValueKey('chat-branch-autopush-banner'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: widget.autoPushEnabled
+                  ? theme.colorScheme.secondaryContainer
+                  : theme.colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  widget.autoPushEnabled
+                      ? Icons.cloud_upload_outlined
+                      : Icons.cloud_off_outlined,
+                  size: 18,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.autoPushEnabled
+                        ? 'Auto-push is ON. The branch you pick is where commits '
+                            'land after each chat.'
+                        : 'Auto-push is OFF. You can still set the target branch '
+                            'here — turn auto-push on in Notify settings to use it.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 4),
           Text(
-            'Selecting a branch sets where auto-push commits land. Leave it on '
-            '“current” to follow whatever branch is checked out.',
+            'Leave it on “current” to follow whatever branch is checked out.',
             style: theme.textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
