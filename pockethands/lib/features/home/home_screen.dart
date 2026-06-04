@@ -32,7 +32,6 @@ import '../../core/server/server_config.dart';
 import '../../core/widgets/gocode_wordmark.dart';
 import '../../services/push_permission_banner.dart';
 import '../active_runs/active_runs_screen.dart';
-import '../onboarding/first_sign_in_banner.dart';
 import '../projects/project_list_screen.dart';
 import '../settings/settings_hub/settings_hub_screen.dart';
 import 'home_body.dart';
@@ -193,11 +192,17 @@ class HomeScreen extends ConsumerWidget {
       // so it can be included unconditionally above the body.
       // The "resume your work" home: recent chats across all projects on
       // top (~50%, hidden when there are none) and the project list
-      // below. See `home_body.dart`. The first-sign-in banner stays
-      // pinned above it (collapses to nothing once dismissed/decayed).
+      // below. See `home_body.dart`.
+      //
+      // UX fix batch 2026-06-04: the first-sign-in "Want to use Obsidian,
+      // Sentinel, or test apps in a browser? Tap Settings → Global MCPs" nudge
+      // was REMOVED from the home body — it added clutter at the top of the
+      // list and the same MCP opt-in is discoverable from Settings → Global
+      // MCPs directly. The FirstSignInBanner widget + its controller still
+      // exist (global_mcps_screen still calls markMcpOptedIn()), but nothing
+      // mounts the banner anymore so it never renders.
       body: const Column(
         children: [
-          FirstSignInBanner(),
           // Phase 7: "notifications are off, tap to enable" nudge,
           // shown only after a sign-in whose POST_NOTIFICATIONS prompt
           // was denied. Collapses to nothing otherwise, so it sits
