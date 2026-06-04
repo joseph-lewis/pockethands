@@ -81,7 +81,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.widgetWithText(AppBar, 'Active runs'), findsOneWidget);
-      expect(find.text('Nothing running'), findsOneWidget);
+      expect(find.text('No active runs'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

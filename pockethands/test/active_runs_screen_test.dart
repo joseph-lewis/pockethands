@@ -303,7 +303,73 @@ void main() {
       final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
       await tester.pumpWidget(_harness(store: store, adapter: adapter));
       await tester.pumpAndSettle();
-      expect(find.text('Nothing running'), findsOneWidget);
+      expect(find.text('No active runs'), findsOneWidget);
+      expect(
+        find.textContaining('Start a chat or an Autopilot loop'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+        'row renders title, repo, model and relative time without overflow',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final now = DateTime.utc(2024, 1, 2, 10, 0, 0);
+      // Deliberately long repo + model + title so the old Row-of-Texts
+      // subtitle would overflow horizontally. The restyled single
+      // ellipsised line must not throw a RenderFlex overflow.
+      final adapter = _FakeAdapter(
+        statusCode: 200,
+        body: <Map<String, Object?>>[
+          {
+            'id': 'conv-1',
+            'title': 'A very long conversation title that would not fit '
+                'on a single narrow row without ellipsizing nicely',
+            'status': 'running',
+            'model': 'claude-opus-4-7-extended-context-preview',
+            'selected_repository':
+                'some-very-long-org-name/an-even-longer-repository-name-here',
+            'updated_at': '2024-01-02T09:55:00Z',
+          },
+        ],
+      );
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        now: now,
+      ));
+      await tester.pumpAndSettle();
+
+      // Title + status + repo + relative time are all present.
+      expect(
+        find.textContaining('A very long conversation title'),
+        findsOneWidget,
+      );
+      expect(find.text('Running'), findsOneWidget);
+      expect(
+        find.textContaining('some-very-long-org-name'),
+        findsOneWidget,
+      );
+      // Relative time (rendered via the meta line) shows up.
+      expect(find.textContaining('5m ago'), findsOneWidget);
+      // No RenderFlex overflow (or any other) was thrown while laying out
+      // the row — the whole point of the restyle.
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('app bar clarifies this surface is "running now"',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      await tester.pumpWidget(_harness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Active runs'), findsOneWidget);
+      expect(
+        find.widgetWithText(AppBar, 'Running now · auto-refreshing'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('shows the unauthorized state on a 401', (tester) async {

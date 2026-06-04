@@ -219,9 +219,26 @@ class ActiveRunsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(activeRunsControllerProvider);
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Active runs'),
+        // Two-line title so this surface reads as "what's live right now",
+        // distinct from Home's "all chats" history list.
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Active runs'),
+            Text(
+              'Running now · auto-refreshing',
+              style: text.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w400,
+              ),
+            ),
+          ],
+        ),
         bottom: state.isRefreshing
             ? const PreferredSize(
                 preferredSize: Size.fromHeight(2),
@@ -274,9 +291,11 @@ class _ActiveRunsList extends ConsumerWidget {
         final conv = items[i];
         return ListTile(
           key: ValueKey('active-run-row-${conv.id}'),
+          isThreeLine: true,
           leading: _StatusDot(status: conv.status),
           title: Text(
             conv.title,
+            maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
@@ -373,35 +392,49 @@ class _ActiveRunSubtitle extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final parts = <Widget>[];
-    parts.add(Text(
-      _statusLabel(conv.status),
-      style: text.bodySmall?.copyWith(
-        color: _statusColor(conv.status, scheme),
-        fontWeight: FontWeight.w600,
-      ),
-    ));
-    if (conv.selectedRepository != null) {
-      parts.add(Text(
-        ' · ${conv.selectedRepository}',
-        style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-      ));
+
+    // Secondary metadata (repo · model · relative time) collapsed into a
+    // single ellipsised line. The old layout was a `Row` of unbounded
+    // `Text` widgets, which overflowed horizontally (visible text overlap)
+    // whenever a repo path + model name + timestamp were longer than the
+    // row width. A single ellipsised line can never overflow.
+    final meta = <String>[];
+    final repo = conv.selectedRepository;
+    if (repo != null && repo.trim().isNotEmpty) {
+      meta.add(repo);
     }
-    if (conv.model != null) {
-      parts.add(Text(
-        ' · ${conv.model}',
-        style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-      ));
+    final model = conv.model;
+    if (model != null && model.trim().isNotEmpty) {
+      meta.add(model);
     }
     if (conv.lastUpdatedAt != null) {
-      parts.add(Text(
-        ' · ${_relativeTime(conv.lastUpdatedAt!, now)}',
-        style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-      ));
+      meta.add(_relativeTime(conv.lastUpdatedAt!, now));
     }
-    return Row(
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
-      children: parts,
+      children: [
+        const SizedBox(height: 2),
+        Text(
+          _statusLabel(conv.status),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: text.bodySmall?.copyWith(
+            color: _statusColor(conv.status, scheme),
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        if (meta.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            meta.join(' · '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -511,13 +544,14 @@ class _ActiveRunsEmpty extends StatelessWidget {
         Icon(Icons.bedtime_outlined,
             size: 64, color: scheme.onSurfaceVariant),
         const SizedBox(height: 12),
-        Center(child: Text('Nothing running', style: text.titleMedium)),
+        Center(child: Text('No active runs', style: text.titleMedium)),
         const SizedBox(height: 4),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 32),
           child: Text(
-            'Start a chat to keep your fingers warm. '
-            'This list polls automatically while it is open.',
+            'Start a chat or an Autopilot loop to see it here. '
+            "This list shows what's running right now and refreshes "
+            'automatically while it is open.',
             style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             textAlign: TextAlign.center,
           ),
