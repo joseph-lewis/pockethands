@@ -106,3 +106,13 @@
 - Files changed: lib/services/push_notification_service.dart, test/push_notification_service_test.dart
 - Commit: (this iter)
 - Notes: Engineering deliverable = clearer stub fallback copy. Replaced the generic "Push notifications are not available on this device." with named const kStubPushUnavailableMessage that explains push needs Firebase which isn't configured on this build/device (the actionable "why" when main()._initializeFirebase falls back to the stub). Single source of truth — both notify_settings_screen + settings_hub_screen surface result.message in !result.ok. Added stub-message assertion + a stub-only invariant test (decodeTestPushResponse never returns the stub copy; 200 decode → null message). The real FirebasePushNotificationService is wired in main() on Android (duplicate-app recovery path); live "delivered to N≥1 + banner" was already proven this session per the task note — this iter improved + tested the fall-back code path it asked for. Client-only Dart, no server change.
+
+### iter-036 @ 2026-06-05 04:10
+- Task picked: T16 — Agent Config Sync: surface the real error, fix repo_path, clarify copy.
+- Result: success
+- Tests: pass (scoped: agent_config_sync_screen_test.dart 13/13, agent_config_sync_service_test.dart 13/13)
+- Lint: pass (scoped: agent_config_sync_screen.dart + its test — No issues found)
+- Sentinel: unreachable (ANALYZER_NO_REPO_ACCESS — repo not bind-mounted in Sentinel container; infra failure, skip_if_unreachable=true → passed per prompt §15/§221)
+- Files changed: lib/features/settings/agent_config_sync/agent_config_sync_screen.dart, test/agent_config_sync_screen_test.dart
+- Commit: (this iter)
+- Notes: T16(a) error-expand + (b) Dismiss were ALREADY implemented (commits 0f937aa/b0bd175/7d9a2aa); repo_path auto-fill already resolves a valid path client-side (992e47c) so NO server change needed. Genuine gap was (c): _HeaderBlurb didn't clarify single-repo import. Narrow copy fix — now states "the ONE repo cloned into your active chat — not a scan of all your GitHub/GitLab repos". Added 2 widget tests (clarified copy present; Errors collapsible expands to reveal verbatim error text, offstage→findable after tap). Client-only; no `### Needs server redeploy` note required.

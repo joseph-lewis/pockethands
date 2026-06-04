@@ -629,10 +629,10 @@ class _HeaderBlurb extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Text(
-      'Imports portable rules/skills/MCP from the cloned repo\'s '
-      '.cursor/, .claude/, and .openhands/microagents/ into your '
-      'GoCode workspace. Dedup by filename — never '
-      'overwrites.',
+      'Imports portable rules/skills/MCP from the configs '
+      '(.cursor/, .claude/, .openhands/microagents/) of the ONE repo '
+      'cloned into your active chat — not a scan of all your '
+      'GitHub/GitLab repos. Dedup by filename — never overwrites.',
       style: theme.textTheme.bodyMedium
           ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
     );

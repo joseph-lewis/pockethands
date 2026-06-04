@@ -626,6 +626,86 @@ void main() {
       expect(syncSvc.syncCalls, 0);
     },
   );
+
+  // ─── T16: clarified copy + error-row-expands-to-detail ───────────
+
+  testWidgets(
+    'header copy clarifies the import is from the ONE attached repo, '
+    'not a cross-repo scan of all remote repos (T16)',
+    (tester) async {
+      // The always-visible header blurb must spell out that this imports
+      // from the single repo cloned into the active chat — NOT a scan of
+      // every GitHub/GitLab repo the user has — so "0 rules synced" reads
+      // as "this repo has no rules", not "the scan is broken".
+      final conversations =
+          _FakeAppConversationsService(const AppConversationsOk(<AppConversation>[]));
+      final syncSvc = _FakeAgentConfigSyncService();
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('not a scan of all your'),
+        findsOneWidget,
+        reason: 'header must clarify single-repo import, not a cross-repo scan',
+      );
+      expect(find.textContaining('ONE repo'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'the Errors collapsible expands to reveal the actual error text (T16)',
+    (tester) async {
+      // The "Errors: N" tile is collapsed by default — its detail rows are
+      // offstage. Tapping it must reveal the verbatim server error string
+      // (not just the count), which is the whole point of T16(a).
+      final conversations =
+          _FakeAppConversationsService(const AppConversationsOk(<AppConversation>[]));
+      const errorText = 'repo_path /workspace/project does not exist';
+      final syncSvc = _FakeAgentConfigSyncService(
+        lastSyncResult: const LastSyncStatusOk(
+          AgentConfigSyncResult(
+            syncedRules: 0,
+            syncedSkills: 0,
+            syncedMcpServers: 0,
+            skippedDuplicates: 0,
+            skippedNonPortable: 0,
+            errors: [errorText],
+            timestampIso: '2026-05-27T17:00:00Z',
+          ),
+        ),
+      );
+
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_wrap(
+        convsService: conversations,
+        syncService: syncSvc,
+      ));
+      await tester.pumpAndSettle();
+
+      // Collapsed: the detail row is offstage, so the default (skipOffstage)
+      // finder must NOT see the error text yet.
+      expect(find.text(errorText), findsNothing);
+
+      // Expand the collapsible.
+      await tester.tap(find.text('Errors: 1'));
+      await tester.pumpAndSettle();
+
+      // Now the actual server message is visible.
+      expect(
+        find.text(errorText),
+        findsOneWidget,
+        reason: 'expanding the Errors tile must show the real error detail',
+      );
+    },
+  );
 }
 
 // ── A second fake that lets us delay resolution to test race conditions.
