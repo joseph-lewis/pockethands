@@ -5,6 +5,7 @@
 // live chat (the PRD is explicit that true "resume" is out of scope).
 
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/server/server_config.dart';
@@ -181,13 +182,12 @@ class _MessageBubble extends StatelessWidget {
               borderRadius: BorderRadius.circular(12),
             ),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            // Render the verbatim markdown as selectable text. (We deliberately
-            // do not depend on a markdown widget here to keep the viewer
-            // dependency-light; the content is preserved verbatim.)
-            child: SelectableText(
-              message.content,
-              style: theme.textTheme.bodyMedium?.copyWith(color: fg),
-            ),
+            // Render the synced markdown with full formatting (headings, bold,
+            // fenced code blocks, lists, links) — at parity with the live chat
+            // bubble (`message_bubble.dart`). The content is still preserved
+            // verbatim by the server; this only changes how it's DISPLAYED.
+            // `selectable: true` so users can long-press to copy a snippet.
+            child: _IdeChatMarkdown(text: message.content, textColor: fg),
           ),
         ],
       ),
@@ -207,6 +207,115 @@ class _MessageBubble extends StatelessWidget {
       default:
         return role;
     }
+  }
+}
+
+/// Markdown renderer for a synced IDE chat message. Mirrors the live-chat
+/// renderer (`message_bubble.dart`'s `_MarkdownBody`) so a synced Claude /
+/// Cursor / OpenCode conversation reads identically to a native one:
+/// headings, **bold**, *italic*, fenced ```code``` blocks, inline `code`,
+/// lists, blockquotes and links all render. The text stays selectable so the
+/// user can long-press to copy a snippet. The synced content is preserved
+/// verbatim on the server — this widget only governs DISPLAY.
+class _IdeChatMarkdown extends StatelessWidget {
+  const _IdeChatMarkdown({required this.text, required this.textColor});
+
+  final String text;
+  final Color textColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final base = theme.textTheme.bodyMedium ??
+        const TextStyle(fontSize: 14, height: 1.4);
+    final bodyStyle = base.copyWith(color: textColor);
+
+    final codeBg = scheme.surfaceContainerHigh;
+    final codeFg = scheme.onSurface;
+    const monoFamilies = <String>['Menlo', 'monospace'];
+
+    final codeStyle = bodyStyle.copyWith(
+      fontFamilyFallback: monoFamilies,
+      fontSize: (base.fontSize ?? 14) - 1,
+      color: codeFg,
+    );
+
+    final style = MarkdownStyleSheet.fromTheme(theme).copyWith(
+      p: bodyStyle,
+      h1: bodyStyle.copyWith(
+          fontSize: (base.fontSize ?? 14) + 6, fontWeight: FontWeight.bold),
+      h2: bodyStyle.copyWith(
+          fontSize: (base.fontSize ?? 14) + 4, fontWeight: FontWeight.bold),
+      h3: bodyStyle.copyWith(
+          fontSize: (base.fontSize ?? 14) + 2, fontWeight: FontWeight.bold),
+      h4: bodyStyle.copyWith(fontWeight: FontWeight.bold),
+      h5: bodyStyle.copyWith(fontWeight: FontWeight.bold),
+      h6: bodyStyle.copyWith(fontWeight: FontWeight.bold),
+      em: bodyStyle.copyWith(fontStyle: FontStyle.italic),
+      strong: bodyStyle.copyWith(fontWeight: FontWeight.bold),
+      blockquote: bodyStyle.copyWith(color: textColor.withValues(alpha: 0.85)),
+      a: bodyStyle.copyWith(
+        color: scheme.primary,
+        decoration: TextDecoration.underline,
+      ),
+      listBullet: bodyStyle,
+      code: codeStyle,
+      codeblockDecoration: BoxDecoration(
+        color: codeBg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      codeblockPadding: const EdgeInsets.all(10),
+      pPadding: EdgeInsets.zero,
+    );
+
+    return MarkdownBody(
+      data: text.isEmpty ? ' ' : text,
+      selectable: true,
+      shrinkWrap: true,
+      fitContent: true,
+      styleSheet: style,
+      // SECURITY: synced transcripts are UNTRUSTED content from the user's IDE.
+      // A markdown image (`![x](https://tracker/pixel.png)`) would otherwise be
+      // auto-fetched on view, leaking the viewer's IP/device as a tracking
+      // beacon. We refuse to make any outbound request: render a neutral inline
+      // placeholder for every image instead of loading it. (Links are still
+      // shown as text + only open on explicit tap, so they're not a beacon.)
+      sizedImageBuilder: (config) {
+        final theme = Theme.of(context);
+        final alt = config.alt;
+        final title = config.title;
+        final label = (alt != null && alt.trim().isNotEmpty)
+            ? alt.trim()
+            : (title != null && title.trim().isNotEmpty
+                ? title.trim()
+                : 'image');
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.image_not_supported_outlined,
+                  size: 16, color: theme.colorScheme.onSurfaceVariant),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  '[$label]',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 }
 

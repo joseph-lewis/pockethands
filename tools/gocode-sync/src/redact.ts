@@ -26,33 +26,52 @@ const MASK = "«redacted»";
  * secret shape so we don't shred ordinary prose/code. Order matters only for
  * readability; all are applied.
  */
-const SECRET_PATTERNS: ReadonlyArray<RegExp> = [
-  // Common API-key / token prefixes followed by a long token body.
-  /\b(sk-[A-Za-z0-9]{16,})\b/g, // OpenAI-style
-  /\b(gsk_[A-Za-z0-9]{16,})\b/g,
-  /\b(ghp_[A-Za-z0-9]{20,})\b/g, // GitHub PAT
-  /\b(gho_[A-Za-z0-9]{20,})\b/g, // GitHub OAuth
-  /\b(github_pat_[A-Za-z0-9_]{20,})\b/g,
-  /\b(xox[baprs]-[A-Za-z0-9-]{10,})\b/g, // Slack
-  /\b(AKIA[0-9A-Z]{16})\b/g, // AWS access key id
-  /\b(gck_[A-Za-z0-9]{16,})\b/g, // GoCode api-key shape — never echo our own
-  // `Authorization: Bearer <token>` headers.
-  /\b(Bearer\s+[A-Za-z0-9._\-]{16,})/gi,
-  // `key="..."` / `token: ...` style assignments with a long-ish value.
-  /\b((?:api[_-]?key|secret|password|passwd|token)\s*[:=]\s*)(["']?)([^\s"']{8,})\2/gi,
+/**
+ * Single-token secret patterns: the ENTIRE match is the secret and is replaced
+ * wholesale by {@link MASK}. No capture groups are consulted (relying on
+ * `String.prototype.replace` callback positional args is fragile — the offset
+ * and full-string args sit right after the capture groups and have previously
+ * been misread as a "group", leaking the token). We mask the whole match here,
+ * so there is nothing to get wrong.
+ */
+const TOKEN_PATTERNS: ReadonlyArray<RegExp> = [
+  /\bsk-[A-Za-z0-9]{16,}\b/g, // OpenAI-style
+  /\bgsk_[A-Za-z0-9]{16,}\b/g,
+  /\bghp_[A-Za-z0-9]{20,}\b/g, // GitHub PAT
+  /\bgho_[A-Za-z0-9]{20,}\b/g, // GitHub OAuth
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, // Slack
+  /\bAKIA[0-9A-Z]{16}\b/g, // AWS access key id
+  /\bgck_[A-Za-z0-9]{16,}\b/g, // GoCode api-key shape — never echo our own
+  /\bBearer\s+[A-Za-z0-9._\-]{16,}/gi, // Authorization: Bearer <token>
 ];
+
+/**
+ * Assignment pattern: `key = "value"` / `token: value` etc. Here we KEEP the
+ * `key=` prefix (and optional quote) for readability and mask only the value.
+ * Uses NAMED capture groups so the substitution never depends on positional
+ * args — `$<prefix>`, `$<quote>` are unambiguous and immune to the offset/string
+ * args that follow the groups in a replace callback.
+ */
+const ASSIGNMENT_PATTERN =
+  /(?<prefix>\b(?:api[_-]?key|secret|password|passwd|token)\s*[:=]\s*)(?<quote>["']?)(?<value>[^\s"']{8,})\k<quote>/gi;
 
 /** Redact secrets in a single string. Never throws; returns the masked copy. */
 export function redactString(text: string): string {
   let out = text;
-  for (const re of SECRET_PATTERNS) {
-    out = out.replace(re, (_match, p1, p2, p3) => {
-      // For the key=value pattern (3 groups) keep the `key=` prefix + quote.
-      if (typeof p3 === "string") return `${p1}${p2}${MASK}${p2}`;
-      // For the simple-token patterns, mask the whole match.
-      return MASK;
-    });
+  // Whole-match token patterns — mask the entire match, no group arithmetic.
+  for (const re of TOKEN_PATTERNS) {
+    out = out.replace(re, MASK);
   }
+  // Assignment pattern — keep `key=`+quote, mask only the value, via NAMED groups.
+  out = out.replace(ASSIGNMENT_PATTERN, (...args) => {
+    const groups = args[args.length - 1] as
+      | { prefix?: string; quote?: string }
+      | undefined;
+    const prefix = groups?.prefix ?? "";
+    const quote = groups?.quote ?? "";
+    return `${prefix}${quote}${MASK}${quote}`;
+  });
   return out;
 }
 

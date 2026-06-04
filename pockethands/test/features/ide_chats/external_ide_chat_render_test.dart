@@ -1,0 +1,103 @@
+// Widget test for ExternalIdeChatScreen's message rendering.
+//
+// REGRESSION GUARD (2026-06-04): synced IDE chat messages MUST render as
+// formatted Markdown (headings, **bold**, fenced ```code``` blocks, lists) —
+// NOT as a raw `SelectableText` dump of the markdown source. The screen
+// previously showed `SelectableText(message.content)`, which displayed literal
+// `**bold**` / `# heading` / triple-backtick markers to the user. This test
+// pins the rich-render behaviour so it can never silently regress.
+//
+// It overrides `ideChatsServiceProvider` with a fake that returns a known
+// transcript and asserts: (a) a `MarkdownBody` widget is present (proving the
+// markdown renderer is used), and (b) the raw markdown control characters are
+// NOT shown verbatim anywhere on screen.
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pockethands/features/ide_chats/external_ide_chat_screen.dart';
+import 'package:pockethands/features/ide_chats/ide_chats_service.dart';
+
+/// A fake service that returns a fixed, markdown-rich transcript regardless of
+/// arguments — no Dio / network involved.
+class _FakeIdeChatsService extends IdeChatsService {
+  _FakeIdeChatsService(this._detail) : super(dio: Dio());
+
+  final IdeChatDetail _detail;
+
+  @override
+  Future<IdeChatDetailResult> getChat({
+    required String baseUrl,
+    required String externalChatId,
+    CancelToken? cancelToken,
+  }) async {
+    return IdeChatDetailOk(_detail);
+  }
+}
+
+void main() {
+  testWidgets(
+    'synced IDE chat renders markdown (MarkdownBody), not raw SelectableText',
+    (tester) async {
+      const richMarkdown = '# Heading One\n\n'
+          'Some **bold** and *italic* text with `inline code`.\n\n'
+          '```dart\nvoid main() => print("hello");\n```\n\n'
+          '- bullet one\n- bullet two\n\n'
+          // A remote image — must NOT be auto-fetched (tracking-beacon guard).
+          '![tracker](https://attacker.example/pixel.png)';
+
+      final detail = IdeChatDetail(
+        externalChatId: 'test123',
+        source: 'opencode',
+        status: 'finished',
+        messages: const [
+          IdeChatMessage(role: 'user', content: 'Make a hello world in dart'),
+          IdeChatMessage(role: 'assistant', content: richMarkdown),
+        ],
+        title: 'Hello world chat',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ideChatsServiceProvider.overrideWithValue(
+              _FakeIdeChatsService(detail),
+            ),
+          ],
+          child: const MaterialApp(
+            home: ExternalIdeChatScreen(externalChatId: 'test123'),
+          ),
+        ),
+      );
+      // Let the async _load() complete + rebuild.
+      await tester.pumpAndSettle();
+
+      // (a) The markdown renderer is actually used.
+      expect(
+        find.byType(MarkdownBody),
+        findsWidgets,
+        reason: 'assistant message must render via MarkdownBody, not raw text',
+      );
+
+      // (b) Raw markdown control sequences must NOT appear as literal on-screen
+      // text. flutter_markdown strips `**`, `#`, and the code fence markers.
+      expect(find.textContaining('**bold**'), findsNothing,
+          reason: 'bold markers should be rendered, not shown literally');
+      expect(find.textContaining('# Heading One'), findsNothing,
+          reason: 'heading markers should be rendered, not shown literally');
+      expect(find.textContaining('```dart'), findsNothing,
+          reason: 'code-fence markers should be rendered, not shown literally');
+
+      // (c) SECURITY: a remote markdown image must NOT be auto-loaded (no
+      // tracking-beacon network fetch). We render a neutral placeholder instead:
+      // assert there is NO Image widget in the tree, and the placeholder icon
+      // (image_not_supported_outlined) IS present.
+      expect(find.byType(Image), findsNothing,
+          reason: 'untrusted synced images must not be network-loaded on view');
+      expect(find.byIcon(Icons.image_not_supported_outlined), findsOneWidget,
+          reason: 'image should render as a safe inline placeholder');
+    },
+  );
+}
