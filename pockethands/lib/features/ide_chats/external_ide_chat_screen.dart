@@ -14,6 +14,7 @@ import '../../services/push_notification_service.dart' show sourceLabelFor;
 import '../conversations/new_chat/new_chat_screen.dart';
 import '../projects/git_repositories_service.dart';
 import '../projects/repository.dart';
+import '../settings/linked_providers/linked_providers_controller.dart';
 import 'continue_in_gocode.dart';
 import 'ide_chats_service.dart';
 
@@ -413,11 +414,38 @@ class _RepoPickerSheetState extends ConsumerState<_RepoPickerSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final baseUrl = ref.watch(serverConfigProvider).baseUrl;
-    final reposAsync = ref.watch(
-      gitRepositoriesSearchProvider(
-        GitRepositoriesQuery(baseUrl: baseUrl, query: _query),
-      ),
+    // The OpenHands V1 `/git/repositories/search` endpoint declares `provider`
+    // as a REQUIRED query param (omitting it returns 422 Unprocessable Entity),
+    // so we must always scope the search to a concrete provider — exactly as
+    // ProjectListScreen does. When GitLab is also linked we fan out across both
+    // providers (resilient: one provider failing doesn't blank the list);
+    // otherwise we pin to GitHub. This sheet previously sent `provider: null`,
+    // which 422'd and surfaced a misleading "check your sign-in" error even
+    // though the Projects tab loaded the same repos fine.
+    final gitlabLinked =
+        ref.watch(linkedProvidersControllerProvider).maybeWhen(
+      data: (providers) => providers.any((p) => p.kind == 'gitlab'),
+      orElse: () => false,
     );
+    final reposAsync = gitlabLinked
+        ? ref.watch(
+            gitRepositoriesAllProvidersSearchProvider(
+              GitRepositoriesAllProvidersQuery(
+                baseUrl: baseUrl,
+                providers: const ['github', 'gitlab'],
+                query: _query,
+              ),
+            ),
+          )
+        : ref.watch(
+            gitRepositoriesSearchProvider(
+              GitRepositoriesQuery(
+                baseUrl: baseUrl,
+                query: _query,
+                provider: 'github',
+              ),
+            ),
+          );
 
     return SafeArea(
       child: Padding(
