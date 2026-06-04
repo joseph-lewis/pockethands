@@ -76,6 +76,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../app.dart';
 
@@ -715,8 +716,10 @@ PushTestResult decodeTestPushResponse(int statusCode, Object? data) {
 /// emit:
 ///   1. If the payload's conversation matches
 ///      [foregroundedConversationIdProvider], suppress (PRD §9).
-///   2. Otherwise `goRouterProvider.goNamed(ChatScreen.routeName, ...)`
-///      to open the chat.
+///   2. Otherwise deep-link via [_deepLinkPush] — reset the stack to Home
+///      then PUSH the target (chat / dashboard / ide-chat) on top, so the
+///      deep-linked screen always has a back button and the device back
+///      gesture returns Home instead of exiting the app.
 ///
 /// The widget renders [child] unchanged; it's a pure side-effect
 /// host. Mount it once at the root of the app tree.
@@ -741,6 +744,30 @@ class _PushNotificationListenerState
     _sub = service.incomingMessages.listen(_onPush);
   }
 
+  /// Deep-link to [routeName] in a way that ALWAYS leaves a back affordance.
+  ///
+  /// ROOT-CAUSE FIX (2026-06-04): every deep-link used to call
+  /// `router.goNamed(...)`, but go_router's `go`/`goNamed` *replaces* the
+  /// entire navigation stack. So tapping a push (or the app processing one on
+  /// resume) landed the user on a chat / dashboard with **no back button**,
+  /// and the device back gesture then **exited the app** (empty stack). The
+  /// user hit exactly this — "opened a chat page with no back button, pressed
+  /// back and it closed the app".
+  ///
+  /// The fix: reset the stack to Home first (`go(home)`), then `push` the
+  /// target on top. Home is cheap to (re)build and is the universal safe
+  /// landing, so the target now always has Home underneath it → a real back
+  /// button that returns Home, and the device back gesture can never exit the
+  /// app from a deep-linked screen.
+  void _deepLinkPush(
+    GoRouter router,
+    String routeName, {
+    Map<String, String> pathParameters = const {},
+  }) {
+    router.goNamed(kHomeRouteName);
+    router.pushNamed(routeName, pathParameters: pathParameters);
+  }
+
   void _onPush(PushNotification push) {
     if (!mounted) return;
     final router = ref.read(goRouterProvider);
@@ -751,7 +778,8 @@ class _PushNotificationListenerState
     // foreground-suppression (keyed on the *chat* conversation id)
     // does not apply — a halted loop must always surface.
     if (push.kind == PushNotificationKind.ralphHalted) {
-      router.goNamed(
+      _deepLinkPush(
+        router,
         kRalphDashboardRouteName,
         pathParameters: {'projectId': push.conversationId},
       );
@@ -774,7 +802,8 @@ class _PushNotificationListenerState
       // Home (the safe landing for a phantom `gocode-notify-<uuid>` chat).
       final ideChatId = push.ideChatId;
       if (ideChatId != null && ideChatId.trim().isNotEmpty) {
-        router.goNamed(
+        _deepLinkPush(
+          router,
           kIdeChatRouteName,
           pathParameters: {'id': ideChatId.trim()},
         );
@@ -813,7 +842,8 @@ class _PushNotificationListenerState
     // pointless circular hop). The route name is asserted by
     // `chat_screen_routeName_matches_listener_constant_test` so
     // a future rename can't silently drift.
-    router.goNamed(
+    _deepLinkPush(
+      router,
       kChatRouteName,
       pathParameters: {'id': push.conversationId},
     );

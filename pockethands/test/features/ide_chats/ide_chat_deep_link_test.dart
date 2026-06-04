@@ -104,7 +104,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(routed.ideChatIds, contains('linked-chat-9'));
-      expect(routed.homeVisits, 0);
+      // Root-cause fix (2026-06-04): the deep-link now resets the stack to
+      // Home FIRST and PUSHES the viewer on top, so Home is visited exactly
+      // once and sits underneath the viewer — giving a real back button. The
+      // old code used `goNamed` (stack-replace), leaving NO back affordance
+      // (`homeVisits == 0`), so device-back exited the app.
+      expect(routed.homeVisits, 1);
       expect(find.text('ide-chat-screen'), findsOneWidget);
     });
 

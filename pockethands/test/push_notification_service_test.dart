@@ -358,7 +358,13 @@ void main() {
         routes: [
           GoRoute(
             path: '/',
-            name: 'host',
+            // Named `kHomeRouteName` (not 'host') because the listener's
+            // deep-link helper resets the stack to Home via
+            // `goNamed(kHomeRouteName)` before pushing the target — so the
+            // harness must register a route under that exact name or the
+            // navigation throws. (Root-cause fix 2026-06-04: deep-links now
+            // PUSH on top of Home so there's always a back button.)
+            name: kHomeRouteName,
             builder: (context, state) => const Scaffold(body: Text('host')),
           ),
           GoRoute(
@@ -465,6 +471,33 @@ void main() {
       // Crucially the chat builder was NEVER invoked — the user
       // stays on the host (PRD §9 suppress-when-foregrounded).
       expect(harness.visited.ids, isEmpty);
+      expect(find.text('host'), findsOneWidget);
+    });
+
+    testWidgets(
+        'deep-link leaves Home on the stack so a back button exists '
+        '(root-cause fix: back must not exit the app)', (tester) async {
+      final service = StubPushNotificationService();
+      addTearDown(service.closeForTest);
+      final harness = await pumpListenerHarness(tester, service: service);
+
+      service.emitForTest(
+        const PushNotification(
+          conversationId: 'conv-backstack',
+          kind: PushNotificationKind.finished,
+        ),
+      );
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      // We're on the chat screen…
+      expect(find.text('chat-conv-backstack'), findsOneWidget);
+      // …and the router can pop back to Home (proving Home is underneath the
+      // chat — the OLD `goNamed` stack-replace would have left nothing to pop,
+      // and the device back gesture would have exited the app).
+      expect(harness.router.canPop(), isTrue);
+      harness.router.pop();
+      await tester.pumpAndSettle();
       expect(find.text('host'), findsOneWidget);
     });
 
