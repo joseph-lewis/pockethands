@@ -92,12 +92,24 @@ class StartConversationError extends StartConversationResult {
 class StartConversationRequest {
   const StartConversationRequest({
     required this.selectedRepository,
+    this.conversationId,
     this.selectedBranch,
     this.gitProvider = 'github',
     this.initialMessage,
     this.llmModel,
     this.systemMessageSuffix,
   });
+
+  /// Client-generated conversation UUID (lowercase 32-hex, no dashes is
+  /// also accepted by the server). When supplied, the server's
+  /// `AppConversationStartRequest.conversation_id` honours it instead of
+  /// minting its own (verified: `live_status_app_conversation_service.py`
+  /// `conversation_id = request.conversation_id or uuid4()`). This is what
+  /// lets the new-chat flow open the real ChatScreen IMMEDIATELY — the
+  /// client knows the id up-front and warms the sandbox in the background
+  /// (Issue 8 "warm up while typing") rather than blocking on a progress
+  /// page. Optional: omit it and the server mints one (legacy behaviour).
+  final String? conversationId;
 
   /// `owner/repo` — required. Without it the sandbox has nothing to
   /// clone and the server rejects the request.
@@ -127,6 +139,8 @@ class StartConversationRequest {
       'selected_repository': selectedRepository,
       'git_provider': gitProvider,
     };
+    final cid = conversationId?.trim();
+    if (cid != null && cid.isNotEmpty) out['conversation_id'] = cid;
     final b = selectedBranch?.trim();
     if (b != null && b.isNotEmpty) out['selected_branch'] = b;
     final m = initialMessage?.trim();

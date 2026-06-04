@@ -37,6 +37,8 @@ import 'features/onboarding/onboarding_screen.dart';
 import 'features/projects/project_detail_screen.dart';
 import 'features/projects/project_list_screen.dart';
 import 'features/settings/agent_config_sync/agent_config_sync_screen.dart';
+import 'features/ide_chats/external_ide_chat_screen.dart';
+import 'features/ide_chats/ide_chats_list_screen.dart';
 import 'features/settings/connect_agent/connect_agent_screen.dart';
 import 'features/settings/connect_agent/connected_agents_screen.dart';
 import 'features/settings/dbmcp_projects_screen.dart';
@@ -163,7 +165,13 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         name: ChatScreen.routeName,
         builder: (context, state) {
           final id = state.pathParameters['id'] ?? '';
-          return ChatScreen(conversationId: id);
+          // Optimistic new-chat hand-off (Issues 7+8): the launcher opens the
+          // real ChatScreen for a pre-minted id with warmup running in the
+          // background, passing a NewChatHandoff so the chat can read the
+          // matching warmup state + flush the first message on READY.
+          final handoff =
+              state.extra is NewChatHandoff ? state.extra as NewChatHandoff : null;
+          return ChatScreen(conversationId: id, newChatHandoff: handoff);
         },
       ),
       GoRoute(
@@ -403,6 +411,24 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: NotifySettingsScreen.routePath,
         name: NotifySettingsScreen.routeName,
         builder: (context, state) => const NotifySettingsScreen(),
+      ),
+      GoRoute(
+        // FUTURE_PRD_IDE_CHAT_LINK — the list of IDE chats synced from the
+        // user's computer via the optional @trygocode/sync companion. Reached
+        // from the Notify settings "Sync my IDE chat" section.
+        path: IdeChatsListScreen.routePath,
+        name: IdeChatsListScreen.routeName,
+        builder: (context, state) => const IdeChatsListScreen(),
+      ),
+      GoRoute(
+        // FUTURE_PRD_IDE_CHAT_LINK — the read-only viewer for ONE synced IDE
+        // chat. Also the deep-link target when an IDE notification carries a
+        // linked `external_chat_id` (see push_notification_service.dart).
+        path: ExternalIdeChatScreen.routePath,
+        name: ExternalIdeChatScreen.routeName,
+        builder: (context, state) => ExternalIdeChatScreen(
+          externalChatId: state.pathParameters['id'] ?? '',
+        ),
       ),
       GoRoute(
         // GOCODE_NOTIFY_ENHANCEMENT PRD §5.2 (T-A5/T-A6) — per-repo auto-push

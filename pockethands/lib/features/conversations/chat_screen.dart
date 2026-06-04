@@ -87,6 +87,8 @@ import '../../services/ralph_api.dart';
 import 'sandbox_actions_service.dart';
 import 'sandbox_fs_service.dart';
 import 'send_message_service.dart';
+import 'new_chat/new_chat_screen.dart' show NewChatHandoff;
+import 'new_chat/sandbox_warmup_controller.dart';
 import 'status_pill.dart';
 
 /// PRD §4.4: "max 10 queued per conversation". Surfaced as a const so
@@ -397,10 +399,21 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
 }
 
 class ChatScreen extends ConsumerStatefulWidget {
-  const ChatScreen({super.key, required this.conversationId});
+  const ChatScreen({
+    super.key,
+    required this.conversationId,
+    this.newChatHandoff,
+  });
 
   /// Conversation UUID — passed in via the route path parameter.
   final String conversationId;
+
+  /// Optimistic new-chat hand-off (Issues 7+8). Non-null only when this chat
+  /// was opened straight from the new-chat launcher for a pre-minted id whose
+  /// sandbox is still warming up in the background. When set, the chat shows a
+  /// "warming up" pill and HOLDS the first send until warmup reaches READY,
+  /// then flushes the carried [NewChatHandoff.initialMessage] (if any).
+  final NewChatHandoff? newChatHandoff;
 
   /// Route registered in `app.dart`. The `:id` segment is captured
   /// via `state.pathParameters['id']`.
@@ -418,6 +431,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   // `State.dispose` runs, so we keep a direct container handle here
   // to clear the foregrounded marker on teardown.
   ProviderContainer? _container;
+
+  /// Guards the optimistic-warmup hand-off message flush so it fires AT MOST
+  /// once when the sandbox reaches READY (Issue 8). Set true the moment we
+  /// attempt the flush so a rebuild can't double-send.
+  bool _handoffFlushed = false;
 
   @override
   void initState() {
@@ -493,10 +511,62 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     super.dispose();
   }
 
+  /// Send the optimistic new-chat hand-off first message once the sandbox is
+  /// READY (Issue 8). Uses the same [sendMessageServiceProvider] the composer
+  /// uses, then nudges the events poll so the bubble appears promptly. Failures
+  /// are swallowed to a SnackBar — the user can always retype in the composer.
+  Future<void> _flushHandoffMessage(String conversationId, String text) async {
+    final service = ref.read(sendMessageServiceProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final result = await service.send(
+      baseUrl: baseUrl,
+      conversationId: conversationId,
+      text: text,
+    );
+    if (!mounted) return;
+    if (result is SendMessageOk) {
+      ref
+          .read(chatEventsControllerProvider(conversationId).notifier)
+          .refresh();
+    } else if (result is! SendMessageUnauthorized) {
+      // Leave the typed message in the composer is not possible here (it was on
+      // the launcher), so surface a gentle retry hint.
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            "Couldn't send your first message — type it again to retry.",
+          ),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final conversationId = widget.conversationId;
     final s = ref.watch(chatEventsControllerProvider(conversationId));
+
+    // Optimistic new-chat flush (Issues 7+8): when this chat was opened from
+    // the launcher with a carried first message, send it the instant the
+    // background warmup reaches READY. Once-only (guarded by [_handoffFlushed]).
+    final handoff = widget.newChatHandoff;
+    if (handoff != null && !_handoffFlushed) {
+      ref.listen<SandboxWarmupState>(
+        sandboxWarmupControllerProvider(conversationId),
+        (prev, next) {
+          if (!_handoffFlushed && next.isReady) {
+            _handoffFlushed = true;
+            final msg = handoff.initialMessage?.trim();
+            if (msg != null && msg.isNotEmpty) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                unawaited(_flushHandoffMessage(conversationId, msg));
+              });
+            }
+          }
+        },
+      );
+    }
     // PRD §6.4: re-theme the whole chat page to Autopilot's orange brand while a
     // loop is LIVE for this conversation. The Agent⇄Autopilot toggle is gone
     // (Phase 5), so the orange chrome is re-keyed off "is an Autopilot loop
@@ -599,6 +669,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               key: const ValueKey('chat-status-pill'),
               status: s.agentStatus,
             ),
+            // Optimistic-warmup pill (Issues 7+8): only when this chat was
+            // opened straight from the new-chat launcher for a still-booting
+            // sandbox. Shows "Warming up…"/"Sandbox ready" without blocking the
+            // composer. Self-removes once warmup is READY (and after the
+            // hand-off message has flushed). Tapping retry re-fires warmup.
+            if (widget.newChatHandoff != null)
+              _WarmupPill(
+                conversationId: conversationId,
+                handoff: widget.newChatHandoff!,
+              ),
             Expanded(
               child: RefreshIndicator(
                 onRefresh: () => ref
@@ -3643,5 +3723,87 @@ class _MicRecordingOverlay extends ConsumerWidget {
     final minutes = totalSeconds ~/ 60;
     final seconds = totalSeconds % 60;
     return '$minutes:${seconds.toString().padLeft(2, '0')}';
+  }
+}
+
+/// Inline warmup status strip (Issues 7+8) shown over a chat that was opened
+/// optimistically from the new-chat launcher while its sandbox is still
+/// booting. Non-blocking: the composer below stays fully usable. Renders
+/// nothing once warmup is READY; offers a Retry on terminal failure.
+class _WarmupPill extends ConsumerWidget {
+  const _WarmupPill({required this.conversationId, required this.handoff});
+
+  final String conversationId;
+  final NewChatHandoff handoff;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final warm = ref.watch(sandboxWarmupControllerProvider(conversationId));
+    // Once ready, collapse to nothing — the chat is fully live now.
+    if (warm.isReady) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+
+    if (warm.isFailed) {
+      return Material(
+        color: scheme.errorContainer,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              Icon(Icons.error_outline,
+                  size: 18, color: scheme.onErrorContainer),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  warm.errorMessage ?? 'Sandbox warmup failed.',
+                  style: text.bodySmall
+                      ?.copyWith(color: scheme.onErrorContainer),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              TextButton(
+                onPressed: () => ref
+                    .read(sandboxWarmupControllerProvider(conversationId)
+                        .notifier)
+                    .retry(
+                      conversationId: conversationId,
+                      selectedRepository: handoff.repository,
+                      gitProvider: handoff.gitProvider,
+                      selectedBranch: handoff.selectedBranch,
+                    ),
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Warming.
+    return Material(
+      color: scheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          children: [
+            const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                warm.latestMessage ?? 'Warming up your sandbox…',
+                style: text.bodySmall
+                    ?.copyWith(color: scheme.onSecondaryContainer),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

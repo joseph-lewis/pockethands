@@ -37,8 +37,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/server/server_config.dart';
 import '../chat_screen.dart';
+import '../git_branches_service.dart';
 import 'app_conversation_start_task.dart';
 import 'new_app_conversation_service.dart';
+import 'sandbox_warmup_controller.dart';
 
 /// Family-keyed controller. The key is the repo `owner/repo` — one
 /// controller per open NewChatScreen. `autoDispose` ensures the
@@ -424,47 +426,111 @@ class NewChatScreen extends ConsumerStatefulWidget {
 }
 
 class _NewChatScreenState extends ConsumerState<NewChatScreen> {
-  final _branchController = TextEditingController();
   final _messageController = TextEditingController();
+
+  // --- Optimistic-open state (Issues 7+8+9, batch 2026-06-04) ---------------
+  // We pre-mint the conversation id so we can open the REAL ChatScreen
+  // immediately and warm the sandbox in the background. The id is generated
+  // once per screen instance.
+  late final String _conversationId = generateConversationUuidV4();
+
+  /// Selected branch (null/empty = repo default). Driven by the branch picker.
+  String? _selectedBranch;
+
+  /// Whether background warmup has been kicked off yet (we start it
+  /// optimistically once the default branch resolves, or on first explicit
+  /// branch pick / first keystroke — whichever comes first).
+  bool _warmupStarted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Resolve the repo default branch in the background so the picker shows a
+    // real label ("main") instead of "current", then kick off optimistic
+    // warmup. Done post-frame so providers are ready.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _resolveDefaultBranch());
+  }
 
   @override
   void dispose() {
-    _branchController.dispose();
     _messageController.dispose();
     super.dispose();
   }
 
-  NewChatKey get _key => NewChatKey(
-        fullName: widget.fullName,
+  /// Fetch the repo's branches; treat the first as the default. Then start
+  /// optimistic warmup (Issue 8) so the sandbox is booting while the user
+  /// reads the screen / picks a branch / types their first message.
+  Future<void> _resolveDefaultBranch() async {
+    if (!mounted) return;
+    final service = ref.read(gitBranchesServiceProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final result = await service.search(
+      baseUrl: baseUrl,
+      repository: widget.fullName,
+      provider: widget.gitProvider,
+    );
+    if (!mounted) return;
+    if (result is GitBranchesOk && result.branches.isNotEmpty) {
+      setState(() => _selectedBranch ??= result.branches.first);
+    }
+    _maybeStartWarmup();
+  }
+
+  /// Kick off the background sandbox warmup exactly once. Safe to call
+  /// repeatedly — the controller guards re-entry.
+  void _maybeStartWarmup() {
+    if (_warmupStarted || !mounted) return;
+    _warmupStarted = true;
+    ref
+        .read(sandboxWarmupControllerProvider(_conversationId).notifier)
+        .warmUp(
+          conversationId: _conversationId,
+          selectedRepository: widget.fullName,
+          gitProvider: widget.gitProvider,
+          selectedBranch: _selectedBranch,
+        );
+  }
+
+  /// Open the real ChatScreen for the pre-minted id. Warmup is already running
+  /// in the background; the chat shows an inline "warming up" pill until READY
+  /// and holds the first send. `pushReplacementNamed` so back-from-chat returns
+  /// to the project screen, not this transient launcher.
+  void _openChat() {
+    _maybeStartWarmup();
+    final initial = _messageController.text.trim();
+    GoRouter.of(context).pushReplacementNamed(
+      ChatScreen.routeName,
+      pathParameters: {'id': _conversationId},
+      extra: NewChatHandoff(
+        repository: widget.fullName,
         gitProvider: widget.gitProvider,
-      );
+        selectedBranch: _selectedBranch,
+        initialMessage: initial.isEmpty ? null : initial,
+      ),
+    );
+  }
+
+  /// Show the branch picker and update the selection (Issue 9).
+  Future<void> _pickBranch() async {
+    final picked = await showNewChatBranchPicker(
+      context,
+      repository: widget.fullName,
+      gitProvider: widget.gitProvider,
+      initial: _selectedBranch,
+    );
+    if (!mounted || picked == null) return;
+    setState(() => _selectedBranch = picked.isEmpty ? null : picked);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final s = ref.watch(newChatControllerProvider(_key));
-
-    // Side-effect: once the controller has a conversation id, navigate
-    // to the ChatScreen. `pushReplacementNamed` so back-from-chat
-    // returns to the project detail screen, not this transient form.
-    ref.listen<NewChatState>(
-      newChatControllerProvider(_key),
-      (prev, next) {
-        if (next.phase == NewChatPhase.ready &&
-            next.conversationId != null &&
-            (prev?.conversationId != next.conversationId)) {
-          // Defer to a post-frame callback so we don't run navigation
-          // inside the build/notify pipeline.
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted) return;
-            GoRouter.of(context).pushReplacementNamed(
-              ChatScreen.routeName,
-              pathParameters: {'id': next.conversationId!},
-            );
-          });
-        }
-      },
-    );
-
+    // Optimistic launcher (Issues 7+8+9): repo header + real branch picker +
+    // first-message field. Warmup is already running in the background (started
+    // from initState/_resolveDefaultBranch). Tapping "Open chat" jumps straight
+    // to the REAL ChatScreen (full composer: voice + attachments + send, with
+    // project rules/settings reachable from its app bar) — no blocking progress
+    // page. The chat surfaces a "warming up" pill until the sandbox is READY.
+    final warm = ref.watch(sandboxWarmupControllerProvider(_conversationId));
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -472,60 +538,249 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
           overflow: TextOverflow.ellipsis,
         ),
       ),
-      body: switch (s.phase) {
-        NewChatPhase.idle =>
-          _Form(
-            fullName: widget.fullName,
-            branchController: _branchController,
-            messageController: _messageController,
-            errorMessage: s.errorMessage,
-            onStart: () => _onStart(s),
-          ),
-        NewChatPhase.streaming || NewChatPhase.ready =>
-          _Progress(
-            updates: s.updates,
-            retryMessage: s.retryMessage,
-            onCancel: _onCancel,
-          ),
-        NewChatPhase.unauthorized => const _Unauthorized(),
-        NewChatPhase.error =>
-          _ErrorView(
-            message: s.errorMessage ?? 'Could not start the chat.',
-            updates: s.updates,
-            onRetry: () => _onStart(s),
-            onBack: () => _onCancel(),
-          ),
-      },
+      body: _Launcher(
+        fullName: widget.fullName,
+        branchLabel: _selectedBranch,
+        warmupMessage: warm.isWarming ? warm.latestMessage : null,
+        warmupReady: warm.isReady,
+        messageController: _messageController,
+        onPickBranch: _pickBranch,
+        onOpenChat: _openChat,
+        onMessageChanged: (_) => _maybeStartWarmup(),
+      ),
     );
-  }
-
-  void _onStart(NewChatState s) {
-    final notifier = ref.read(newChatControllerProvider(_key).notifier);
-    notifier.start(
-      branch: _branchController.text,
-      initialMessage: _messageController.text,
-    );
-  }
-
-  void _onCancel() {
-    ref.read(newChatControllerProvider(_key).notifier).cancel();
   }
 }
 
-class _Form extends StatelessWidget {
-  const _Form({
+
+/// Hand-off payload passed as the chat route's `extra` when the optimistic
+/// new-chat launcher opens the real ChatScreen. Carries everything the chat
+/// needs to (a) read the background warmup state for the same id and (b) flush
+/// the first message once the sandbox reports READY. All fields are immutable.
+class NewChatHandoff {
+  const NewChatHandoff({
+    required this.repository,
+    required this.gitProvider,
+    this.selectedBranch,
+    this.initialMessage,
+  });
+
+  /// `owner/repo` the sandbox is cloning — also used to (re)start warmup on a
+  /// manual retry from inside the chat.
+  final String repository;
+
+  /// Git provider (`github` / `gitlab`).
+  final String gitProvider;
+
+  /// Branch chosen on the launcher (null = repo default).
+  final String? selectedBranch;
+
+  /// The first message the user typed on the launcher, if any. The chat holds
+  /// it and sends it as soon as warmup reaches READY (Issue 8).
+  final String? initialMessage;
+}
+
+/// Show the new-chat branch picker (Issue 9) and return the chosen branch name
+/// (empty string = "use the repo default"), or null if dismissed. Reuses
+/// [gitBranchesServiceProvider] (`/git/branches/search`) — the same source the
+/// chat-screen [ChatBranchChip] uses — so the branch list is single-sourced.
+Future<String?> showNewChatBranchPicker(
+  BuildContext context, {
+  required String repository,
+  required String gitProvider,
+  String? initial,
+}) {
+  return showModalBottomSheet<String>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => _NewChatBranchPickerSheet(
+      repository: repository,
+      gitProvider: gitProvider,
+      initial: initial,
+    ),
+  );
+}
+
+/// Bottom-sheet branch picker for the new-chat launcher. Lists branches from
+/// `/git/branches/search` with a live filter; also lets the user type an exact
+/// branch name (free-text fallback) or clear back to the repo default.
+class _NewChatBranchPickerSheet extends ConsumerStatefulWidget {
+  const _NewChatBranchPickerSheet({
+    required this.repository,
+    required this.gitProvider,
+    this.initial,
+  });
+
+  final String repository;
+  final String gitProvider;
+  final String? initial;
+
+  @override
+  ConsumerState<_NewChatBranchPickerSheet> createState() =>
+      _NewChatBranchPickerSheetState();
+}
+
+class _NewChatBranchPickerSheetState
+    extends ConsumerState<_NewChatBranchPickerSheet> {
+  late final TextEditingController _field =
+      TextEditingController(text: widget.initial ?? '');
+  bool _loading = false;
+  String? _error;
+  List<String> _branches = const <String>[];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _search());
+  }
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final service = ref.read(gitBranchesServiceProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final result = await service.search(
+      baseUrl: baseUrl,
+      repository: widget.repository,
+      provider: widget.gitProvider,
+      query: _field.text,
+    );
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      switch (result) {
+        case GitBranchesOk(:final branches):
+          _branches = branches;
+        case GitBranchesUnauthorized():
+          _error = 'Your session expired — sign in again.';
+        case GitBranchesError(:final message):
+          _error = message;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 16,
+        right: 16,
+        top: 8,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Choose a branch', style: text.titleMedium),
+          const SizedBox(height: 4),
+          Text(
+            widget.repository,
+            style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _field,
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.alt_route),
+              hintText: 'Search or type an exact branch name',
+              border: const OutlineInputBorder(),
+              suffixIcon: _loading
+                  ? const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    )
+                  : IconButton(
+                      icon: const Icon(Icons.search),
+                      onPressed: _search,
+                    ),
+            ),
+            onSubmitted: (_) => _search(),
+          ),
+          const SizedBox(height: 8),
+          TextButton.icon(
+            onPressed: () => Navigator.of(context).pop(''),
+            icon: const Icon(Icons.home_outlined),
+            label: const Text('Use the repo default branch'),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(_error!, style: TextStyle(color: scheme.error)),
+          ],
+          const SizedBox(height: 8),
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                if (_field.text.trim().isNotEmpty &&
+                    !_branches.contains(_field.text.trim()))
+                  ListTile(
+                    leading: const Icon(Icons.edit_outlined),
+                    title: Text('Use "${_field.text.trim()}"'),
+                    subtitle: const Text('Exact branch name'),
+                    onTap: () =>
+                        Navigator.of(context).pop(_field.text.trim()),
+                  ),
+                for (final b in _branches)
+                  ListTile(
+                    leading: Icon(
+                      b == widget.initial
+                          ? Icons.check_circle
+                          : Icons.commit_outlined,
+                      color: b == widget.initial ? scheme.primary : null,
+                    ),
+                    title: Text(b),
+                    onTap: () => Navigator.of(context).pop(b),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The optimistic new-chat launcher body (Issues 7+8+9). Repo header, branch
+/// picker chip (default auto-selected), a first-message field, and a prominent
+/// "Open chat" button. Warmup runs in the background; an inline status line
+/// reflects it so the user knows the sandbox is booting while they type.
+class _Launcher extends StatelessWidget {
+  const _Launcher({
     required this.fullName,
-    required this.branchController,
+    required this.branchLabel,
+    required this.warmupMessage,
+    required this.warmupReady,
     required this.messageController,
-    required this.errorMessage,
-    required this.onStart,
+    required this.onPickBranch,
+    required this.onOpenChat,
+    required this.onMessageChanged,
   });
 
   final String fullName;
-  final TextEditingController branchController;
+  final String? branchLabel;
+  final String? warmupMessage;
+  final bool warmupReady;
   final TextEditingController messageController;
-  final String? errorMessage;
-  final VoidCallback onStart;
+  final VoidCallback onPickBranch;
+  final VoidCallback onOpenChat;
+  final ValueChanged<String> onMessageChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -554,282 +809,73 @@ class _Form extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          TextField(
-            key: const ValueKey('new-chat-branch'),
-            controller: branchController,
-            decoration: const InputDecoration(
-              labelText: 'Branch (optional)',
-              hintText: 'Leave blank for the default branch',
-              border: OutlineInputBorder(),
+          // Branch picker chip (Issue 9): real branch name + ellipsis, not
+          // "current". Tap → branch picker sheet.
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ActionChip(
+              key: const ValueKey('new-chat-branch-chip'),
+              avatar: const Icon(Icons.alt_route, size: 18),
+              label: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 240),
+                child: Text(
+                  branchLabel?.trim().isNotEmpty == true
+                      ? branchLabel!.trim()
+                      : 'Default branch',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              onPressed: onPickBranch,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           TextField(
             key: const ValueKey('new-chat-initial-message'),
             controller: messageController,
+            onChanged: onMessageChanged,
             decoration: const InputDecoration(
               labelText: 'First message (optional)',
-              hintText: "What should the agent do?",
+              hintText: 'What should the agent do? (You can also add voice & '
+                  'attachments in the chat.)',
               border: OutlineInputBorder(),
             ),
             maxLines: 5,
             minLines: 3,
           ),
-          if (errorMessage != null) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: scheme.errorContainer,
-                borderRadius: BorderRadius.circular(8),
+          const SizedBox(height: 12),
+          // Background-warmup status (Issue 8): non-blocking. Shows a subtle
+          // "warming up" line while the sandbox boots, or a ready check.
+          Row(
+            children: [
+              SizedBox(
+                width: 16,
+                height: 16,
+                child: warmupReady
+                    ? Icon(Icons.check_circle,
+                        size: 16, color: scheme.primary)
+                    : const CircularProgressIndicator(strokeWidth: 2),
               ),
-              child: Row(
-                children: [
-                  Icon(Icons.error_outline, color: scheme.onErrorContainer),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      errorMessage!,
-                      style: text.bodyMedium
-                          ?.copyWith(color: scheme.onErrorContainer),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 20),
-          FilledButton.icon(
-            key: const ValueKey('new-chat-start'),
-            onPressed: onStart,
-            icon: const Icon(Icons.rocket_launch_outlined),
-            label: const Text('Start chat'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Progress extends StatelessWidget {
-  const _Progress({
-    required this.updates,
-    required this.onCancel,
-    this.retryMessage,
-  });
-  final List<StartTaskUpdate> updates;
-  final VoidCallback onCancel;
-
-  /// Non-null while a transient failure is being retried.
-  final String? retryMessage;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    final current = updates.isEmpty ? null : updates.last;
-    final label = current == null
-        ? 'Queued'
-        : startTaskStatusLabel(current.status);
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(strokeWidth: 3),
-                ),
-                const SizedBox(width: 12),
-                Text(label, style: text.titleMedium),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Text('Starting your chat', style: text.titleLarge),
-            const SizedBox(height: 4),
-            Text(
-              "The server is booting a sandbox, cloning the repo, and "
-              "preparing the agent. This usually takes 20–60 seconds.",
-              style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-            if (retryMessage != null) ...[
-              const SizedBox(height: 12),
-              Container(
-                key: const ValueKey('new-chat-retry-banner'),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: scheme.secondaryContainer,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: scheme.onSecondaryContainer,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        retryMessage!,
-                        style: text.bodyMedium
-                            ?.copyWith(color: scheme.onSecondaryContainer),
-                      ),
-                    ),
-                  ],
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  warmupReady
+                      ? 'Sandbox ready'
+                      : (warmupMessage ?? 'Warming up your sandbox…'),
+                  style: text.bodySmall
+                      ?.copyWith(color: scheme.onSurfaceVariant),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],
-            const SizedBox(height: 16),
-            Expanded(
-              child: updates.isEmpty
-                  ? const _ProgressIdle()
-                  : ListView.separated(
-                      itemBuilder: (context, i) {
-                        final u = updates[i];
-                        return ListTile(
-                          key: ValueKey('progress-row-$i'),
-                          dense: true,
-                          leading: Icon(
-                            u.isFailed
-                                ? Icons.error_outline
-                                : Icons.radio_button_checked,
-                            color: u.isFailed ? scheme.error : scheme.primary,
-                          ),
-                          title: Text(startTaskStatusLabel(u.status)),
-                          subtitle: u.message != null
-                              ? Text(u.message!)
-                              : null,
-                        );
-                      },
-                      separatorBuilder: (_, _) => const Divider(height: 1),
-                      itemCount: updates.length,
-                    ),
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              key: const ValueKey('new-chat-cancel'),
-              onPressed: onCancel,
-              icon: const Icon(Icons.close),
-              label: const Text('Cancel'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ProgressIdle extends StatelessWidget {
-  const _ProgressIdle();
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Text(
-          'Waiting for the first progress update from the server…',
-          textAlign: TextAlign.center,
-          style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-        ),
-      ),
-    );
-  }
-}
-
-class _Unauthorized extends StatelessWidget {
-  const _Unauthorized();
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    return ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      children: [
-        const SizedBox(height: 96),
-        Icon(Icons.lock_person_outlined,
-            size: 64, color: scheme.onSurfaceVariant),
-        const SizedBox(height: 12),
-        Center(child: Text('Sign-in required', style: text.titleMedium)),
-        const SizedBox(height: 4),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Text(
-            "Your session expired. We'll send you back to sign in.",
-            style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-            textAlign: TextAlign.center,
           ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ErrorView extends StatelessWidget {
-  const _ErrorView({
-    required this.message,
-    required this.updates,
-    required this.onRetry,
-    required this.onBack,
-  });
-
-  final String message;
-  final List<StartTaskUpdate> updates;
-  final VoidCallback onRetry;
-  final VoidCallback onBack;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Icon(Icons.error_outline, size: 56, color: scheme.error),
-            const SizedBox(height: 12),
-            Text(
-              "Couldn't start the chat",
-              style: text.titleLarge,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              message,
-              style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: onBack,
-                  icon: const Icon(Icons.arrow_back),
-                  label: const Text('Back'),
-                ),
-                const SizedBox(width: 12),
-                FilledButton.icon(
-                  key: const ValueKey('new-chat-retry'),
-                  onPressed: onRetry,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Try again'),
-                ),
-              ],
-            ),
-          ],
-        ),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            key: const ValueKey('new-chat-open'),
+            onPressed: onOpenChat,
+            icon: const Icon(Icons.chat_bubble_outline),
+            label: const Text('Open chat'),
+          ),
+        ],
       ),
     );
   }
