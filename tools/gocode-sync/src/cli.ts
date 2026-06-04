@@ -14,6 +14,7 @@
 //
 // Zero runtime deps — Node built-ins only.
 import { readCredentials, resolveServerUrl } from "./creds.js";
+import { appendLog } from "./upload.js";
 import { setupSync, uninstallSync } from "./setup.js";
 import { onSync } from "./sync.js";
 import { fetchSyncSettings } from "./sync.js";
@@ -113,8 +114,50 @@ async function cmdOnSync(flags: Record<string, string | boolean>): Promise<numbe
       }
     }
   }
-  // Explicit --session flag (or env) wins for Claude.
-  claudeSession = asString(flags.session) ?? claudeSession ?? process.env.CLAUDE_SESSION_ID;
+  // Explicit --session flag (or env) wins for Claude — but ONLY when non-empty.
+  // The installed Claude Stop hook passes `--session "$CLAUDE_SESSION_ID"`, and
+  // Claude Code does NOT export that env var (it delivers session data on stdin
+  // instead), so the flag almost always expands to the empty string "". A naive
+  // `asString(flags.session) ?? stdinSession` would let that "" CLOBBER the
+  // valid stdin `session_id` (because `?? ` only falls through on null/undefined,
+  // not ""), leaving us with no session → "nothing to sync". So we coalesce on
+  // the first NON-EMPTY value across flag → stdin → env. (Fixed 2026-06-04.)
+  const nonEmpty = (v: string | undefined): string | undefined =>
+    v && v.trim() !== "" ? v : undefined;
+  const flagSession = nonEmpty(asString(flags.session));
+  const stdinSession = nonEmpty(claudeSession);
+  claudeSession = flagSession ?? stdinSession ?? nonEmpty(process.env.CLAUDE_SESSION_ID);
+
+  // Belt-and-braces: if we still have no session id but DO have a transcript
+  // path from stdin, derive the session id from the JSONL filename
+  // (`<session-id>.jsonl`). This makes Claude sync robust even if a future hook
+  // payload omits `session_id` but keeps `transcript_path`.
+  let derivedSession = false;
+  if (!claudeSession && transcriptPath) {
+    const base = transcriptPath.split(/[\\/]/).pop() ?? "";
+    const derived = base.replace(/\.jsonl$/i, "");
+    if (derived) {
+      claudeSession = derived;
+      derivedSession = true;
+    }
+  }
+
+  // Low-noise observability: this change exists because a SILENTLY broken hook
+  // path (empty --session clobbering the stdin session_id) masqueraded as a
+  // normal "nothing to sync". Emit a single breadcrumb to ~/.gocode/sync.log
+  // ONLY when a recovery path actually engaged, so future Claude payload/env
+  // regressions are distinguishable from the happy path without IDE noise.
+  if (source === "claude_code" && claudeSession) {
+    if (!flagSession && stdinSession) {
+      await appendLog("ON-SYNC: claude session recovered from stdin (empty --session flag)", {
+        home: asString(flags.home),
+      }).catch(() => {});
+    } else if (derivedSession) {
+      await appendLog("ON-SYNC: claude session derived from transcript_path filename", {
+        home: asString(flags.home),
+      }).catch(() => {});
+    }
+  }
 
   const res = await onSync({
     source,
