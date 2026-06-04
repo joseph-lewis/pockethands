@@ -104,6 +104,12 @@ class DefaultModelStep extends ConsumerWidget {
 
     final heading = hasProfiles ? "You're all set" : 'Almost done';
 
+    // Whether to show the explicit "skip" affordance. A returning user who
+    // already has profiles doesn't need it (their CTA is just a confirmation),
+    // but a brand-new user with no LLM should clearly see that adding a model
+    // is OPTIONAL — they can finish now and just use the phone-notify feature.
+    final showSkipHint = !stillChecking && !hasProfiles;
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
       child: Column(
@@ -125,6 +131,17 @@ class DefaultModelStep extends ConsumerWidget {
               "You're signed in. GoCode is ready to use.",
               style: text.bodyMedium,
             ),
+          if (showSkipHint) ...[
+            const SizedBox(height: 6),
+            Text(
+              "Adding a model is optional — you can skip this and just use "
+              "GoCode to get phone alerts when your computer's coding tool "
+              "finishes. Add a model any time from the LLM Profiles tab.",
+              style: text.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
           const SizedBox(height: 24),
           // Three states:
           //   - checking → a slim progress card (avoid flashing the wrong
@@ -139,13 +156,19 @@ class DefaultModelStep extends ConsumerWidget {
             _AddProviderCard(onTap: () => _handleAddProvider(context)),
           const Spacer(),
           FilledButton(
-            // Tapping Finish setup persists the completion flag — the
-            // router subscribes to [onboardingCompletedProvider] via
-            // _AuthRouterListenable (see `app.dart`) and bounces the
-            // user onto `/` on the next refresh.
+            // Primary CTA branches on whether the user has any models yet:
+            //   - no profiles (brand-new user) → "Add a model" pushes the
+            //     provider picker so they can BYOK. The "Skip for now" text
+            //     button below lets them finish WITHOUT a model.
+            //   - has profiles (returning user) → "Finish setup" persists the
+            //     completion flag — the router subscribes to
+            //     [onboardingCompletedProvider] via _AuthRouterListenable
+            //     (see `app.dart`) and bounces the user onto `/`.
             onPressed: state.isFinishing
                 ? null
-                : () => controller.finishOnboarding(),
+                : (showSkipHint
+                    ? () => _handleAddProvider(context)
+                    : () => controller.finishOnboarding()),
             style: FilledButton.styleFrom(
               minimumSize: const Size.fromHeight(52),
             ),
@@ -155,8 +178,25 @@ class DefaultModelStep extends ConsumerWidget {
                     width: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Text('Finish setup'),
+                : Text(showSkipHint ? 'Add a model' : 'Finish setup'),
           ),
+          // Explicit skip for users who have no LLM and just want the notify
+          // feature. Same destination as "Finish setup" (flips the completion
+          // flag → router redirects to Home). Only shown to a brand-new user
+          // with no profiles; a returning user's single CTA already finishes.
+          if (showSkipHint) ...[
+            const SizedBox(height: 8),
+            TextButton(
+              key: const ValueKey('onboarding-skip-model'),
+              onPressed: state.isFinishing
+                  ? null
+                  : () => controller.finishOnboarding(),
+              style: TextButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+              ),
+              child: const Text('Skip for now — just use notifications'),
+            ),
+          ],
           const SizedBox(height: 16),
         ],
       ),

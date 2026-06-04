@@ -893,3 +893,33 @@ Verified live: the minted id became both the sandbox suffix
 - `0605f56` feat(new-chat): optimistic warm-while-typing overhaul (Issues 7+8+9)
 - `50eeb45` fix(git-branches): always send `query` param (fix 422)
 - `9251e95` test(new-chat): replace obsolete widget tests with warmup tests
+
+## Session update — 2026-06-04 PM3 (Issue 10 + onboarding skip)
+
+### Issue 10 — remove Pause/Resume sandbox from chat overflow menu — DONE
+See the Issue 10 tracker entry above. Menu now shows only "View rules"; the
+inline paused-sandbox "Resume" SnackBar recovery is kept. 25/25 tests pass,
+analyze clean, live-verified on emulator-5554.
+- Commit: `cd7956a` fix(chat): remove Pause/Resume sandbox from overflow menu (UX #10)
+
+### Onboarding step 3 (default-model) made explicitly skippable
+- **Ask (user):** let the LLM/model step of signup be skippable for users who
+  don't have an LLM and just want the phone-notify feature.
+- **Finding:** `finishOnboarding()` already required no LLM — the step was
+  *functionally* optional, but the only button said "Finish setup" with no
+  obvious skip, so a brand-new user could think a model was mandatory.
+- **Fix (`default_model_step.dart`):** for a brand-new user with **no profiles**:
+  - Added a one-line subtitle: "Adding a model is optional — you can skip this
+    and just use GoCode to get phone alerts…".
+  - Primary CTA is now **"Add a model"** (pushes the provider picker via the
+    same `_handleAddProvider` seam).
+  - Added an explicit secondary **"Skip for now — just use notifications"** text
+    button (`ValueKey('onboarding-skip-model')`) that calls
+    `finishOnboarding()` → router redirects to Home.
+  - A **returning user** (has profiles) is unchanged: single "Finish setup" CTA,
+    no skip button (their CTA already finishes).
+- **Tests:** updated `default_model_step_test.dart` (new-user now asserts
+  "Add a model" CTA + skip button + skip-not-shown for returning users; "Add a
+  model" uses the add-provider seam) and `widget_test.dart` (final-step finish
+  now taps the skip button, since the signed-in test user has no profiles).
+  All pass; analyze clean; debug APK rebuilt + installed on emulator-5554.

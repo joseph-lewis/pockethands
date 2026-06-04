@@ -2,17 +2,21 @@
 // PRD §6 Phase G) + the profile-aware onboarding fix.
 //
 // Covers:
-//   1. New user (no profiles) → the "Add an LLM provider" card renders
-//      with chevron alongside the "Finish setup" primary CTA.
+//   1. New user (no profiles) → the "Add an LLM provider" card renders with
+//      chevron; the primary CTA is "Add a model" and an explicit skip text
+//      button ("Skip for now — just use notifications") lets the user finish
+//      WITHOUT a model (2026-06-04 UX: LLM is optional for notify-only users).
 //   2. Navigation intent — tapping the card invokes the entry point into
-//      the Add-LLM-provider flow (injected `onAddProvider` seam).
+//      the Add-LLM-provider flow (injected `onAddProvider` seam). The
+//      primary "Add a model" button uses the same entry point.
 //   3. Thin-entry-point guarantee — the step builds with nothing but a
 //      ProviderScope (+ a stubbed profiles service so it doesn't hit the
 //      network).
-//   4. RETURNING user (has profiles) → NO "Add an LLM provider" prompt;
-//      instead a confirmation card listing their existing models. This is
-//      the regression guard for the duplicate-profile bug: a returning
-//      user must not be nudged to re-add a model they already have.
+//   4. RETURNING user (has profiles) → NO "Add an LLM provider" prompt and
+//      NO skip button; instead a confirmation card listing their existing
+//      models + a "Finish setup" CTA. Regression guard for the
+//      duplicate-profile bug: a returning user must not be nudged to re-add
+//      a model they already have.
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -58,7 +62,8 @@ Widget _host({
 
 void main() {
   group('DefaultModelStep — new user (no profiles)', () {
-    testWidgets('renders the Add-LLM-provider card and Finish setup CTA',
+    testWidgets(
+        'renders Add-LLM-provider card, "Add a model" CTA and a skip button',
         (tester) async {
       await tester.pumpWidget(_host());
       await tester.pumpAndSettle();
@@ -67,7 +72,16 @@ void main() {
       expect(find.byKey(const ValueKey('add-llm-provider-card')),
           findsOneWidget);
       expect(find.byIcon(Icons.chevron_right), findsOneWidget);
-      expect(find.widgetWithText(FilledButton, 'Finish setup'), findsOneWidget);
+      // Primary CTA for a brand-new user is "Add a model" (not "Finish
+      // setup") — the skip button below is the no-model exit.
+      expect(find.widgetWithText(FilledButton, 'Add a model'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Finish setup'), findsNothing);
+      // The explicit skip affordance must be present so a notify-only user
+      // can finish without an LLM.
+      expect(find.byKey(const ValueKey('onboarding-skip-model')),
+          findsOneWidget);
+      expect(find.text('Skip for now — just use notifications'),
+          findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -78,6 +92,18 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const ValueKey('add-llm-provider-card')));
+      await tester.pumpAndSettle();
+
+      expect(taps, 1);
+    });
+
+    testWidgets('tapping "Add a model" uses the same add-provider entry point',
+        (tester) async {
+      var taps = 0;
+      await tester.pumpWidget(_host(onAddProvider: (_) => taps++));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Add a model'));
       await tester.pumpAndSettle();
 
       expect(taps, 1);
@@ -119,8 +145,10 @@ void main() {
       expect(find.text('Your 2 models are already set up'), findsOneWidget);
       expect(find.widgetWithText(Chip, 'claude-opus-4-8'), findsOneWidget);
       expect(find.widgetWithText(Chip, 'gpt-4o'), findsOneWidget);
-      // Finish CTA still present.
+      // Finish CTA still present; the skip affordance is NOT shown to a
+      // returning user (their single CTA already finishes).
       expect(find.widgetWithText(FilledButton, 'Finish setup'), findsOneWidget);
+      expect(find.byKey(const ValueKey('onboarding-skip-model')), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
