@@ -71,6 +71,49 @@ test("setupSync merges cursor + claude hooks, preserving user entries", async ()
   assert.ok(claude.mcpServers?.["gocode-sync"], "claude MCP entry added");
 });
 
+test("setupSync REPLACES a legacy (pre-0.2.2) bare-binary hook, no duplicate", async () => {
+  // Migration guard: a user upgrading from 0.2.1 has the OLD bare
+  // `gocode-sync on-sync …` command. Re-running setup must REPLACE it with the
+  // npx command, not leave a dead duplicate behind (the marker changed from
+  // `gocode-sync` to `@trygocode/sync`, so detection has to match both).
+  const home = await tmpHome();
+  await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
+  await fs.writeFile(
+    path.join(home, ".cursor", "hooks.json"),
+    JSON.stringify({
+      version: 1,
+      hooks: { stop: [{ command: "gocode-sync on-sync --source cursor --stdin || true" }] },
+    }),
+  );
+  await fs.mkdir(path.join(home, ".claude"), { recursive: true });
+  await fs.writeFile(
+    path.join(home, ".claude", "settings.json"),
+    JSON.stringify({
+      hooks: {
+        Stop: [
+          { hooks: [{ type: "command", command: 'gocode-sync on-sync --source claude_code --session "$CLAUDE_SESSION_ID" --stdin || true' }] },
+        ],
+      },
+    }),
+  );
+
+  await setupSync({ home });
+
+  const cursor = await readJson(path.join(home, ".cursor", "hooks.json"));
+  const cursorSync = cursor.hooks.stop
+    .map((h: any) => h.command)
+    .filter((c: string) => c.includes("on-sync") && c.includes("--source cursor"));
+  assert.equal(cursorSync.length, 1, "exactly one cursor sync hook after upgrade");
+  assert.equal(cursorSync[0], CURSOR_SYNC_COMMAND, "legacy hook replaced with npx command");
+
+  const claude = await readJson(path.join(home, ".claude", "settings.json"));
+  const claudeSync = claude.hooks.Stop.flatMap((g: any) => g.hooks.map((h: any) => h.command)).filter(
+    (c: string) => c.includes("on-sync") && c.includes("claude_code"),
+  );
+  assert.equal(claudeSync.length, 1, "exactly one claude sync hook after upgrade");
+  assert.equal(claudeSync[0], CLAUDE_SYNC_COMMAND, "legacy claude hook replaced with npx command");
+});
+
 test("setupSync is idempotent (no duplicate sync entries)", async () => {
   const home = await tmpHome();
   await setupSync({ home });

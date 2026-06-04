@@ -55,12 +55,23 @@ export const OPENCODE_SYNC_COMMAND =
 // strings in a tuple must be present. We key on `@trygocode/sync` (the package
 // name, present in every hook command AND in the plugin file header) rather than
 // the old bare `gocode-sync` binary name, so detection survives the npx rewrite.
+//
+// MIGRATION (0.2.1 → 0.2.2): pre-0.2.2 installs wrote a BARE `gocode-sync on-sync
+// …` command (no `npx`, no `@trygocode/sync`). Upgrading must remove that orphan
+// rather than leave a dead duplicate hook behind. So "is this entry ours?" must
+// match the NEW marker tuple OR the LEGACY tuple. The per-source token
+// (`--source X`) is the stable discriminator across both versions.
 /** Markers identifying OUR cursor entry (both must be present). */
 const CURSOR_MARKERS = ["@trygocode/sync", "--source cursor"] as const;
 /** Markers identifying OUR claude entry. */
 const CLAUDE_MARKERS = ["@trygocode/sync", "--source claude_code"] as const;
 /** Markers identifying OUR opencode plugin file (both must be present). */
 const OPENCODE_MARKERS = ["@trygocode/sync", "--source opencode"] as const;
+
+/** Legacy (pre-0.2.2) bare-binary markers, matched ONLY for cleanup on upgrade. */
+const LEGACY_CURSOR_MARKERS = ["gocode-sync on-sync", "--source cursor"] as const;
+const LEGACY_CLAUDE_MARKERS = ["gocode-sync on-sync", "--source claude_code"] as const;
+const LEGACY_OPENCODE_MARKERS = ["gocode-sync on-sync", "--source opencode"] as const;
 
 /** OpenCode config dirs we probe (primary first), mirroring @trygocode/notify. */
 const OPENCODE_DETECT_DIRS = [".config/opencode", ".opencode"] as const;
@@ -232,7 +243,11 @@ function commandMatches(cmd: unknown, markers: readonly string[]): boolean {
 
 // ── Cursor: stop is a flat array of { command } ──
 function isOurCursorHook(h: unknown): boolean {
-  return isRecord(h) && commandMatches(h.command, CURSOR_MARKERS);
+  return (
+    isRecord(h) &&
+    (commandMatches(h.command, CURSOR_MARKERS) ||
+      commandMatches(h.command, LEGACY_CURSOR_MARKERS))
+  );
 }
 
 function mergeCursorStop(config: Record<string, unknown>): void {
@@ -247,7 +262,11 @@ function mergeCursorStop(config: Record<string, unknown>): void {
 
 // ── Claude: hooks.Stop is an array of groups { hooks: [{type,command}] } ──
 function isOurClaudeCommand(h: unknown): boolean {
-  return isRecord(h) && commandMatches(h.command, CLAUDE_MARKERS);
+  return (
+    isRecord(h) &&
+    (commandMatches(h.command, CLAUDE_MARKERS) ||
+      commandMatches(h.command, LEGACY_CLAUDE_MARKERS))
+  );
 }
 
 function stripOurClaudeGroups(groups: unknown[]): unknown[] {
@@ -426,7 +445,11 @@ export async function uninstallSync(opts?: PathOpts): Promise<SetupResult> {
     // OpenCode — remove our plugin file (only if it's ours) + MCP entry.
     const pluginFile = await opencodePluginPath(opts);
     const pluginRaw = await fs.readFile(pluginFile, "utf8").catch(() => null);
-    if (pluginRaw && OPENCODE_MARKERS.every((m) => pluginRaw.includes(m))) {
+    const pluginIsOurs =
+      !!pluginRaw &&
+      (OPENCODE_MARKERS.every((m) => pluginRaw.includes(m)) ||
+        LEGACY_OPENCODE_MARKERS.every((m) => pluginRaw.includes(m)));
+    if (pluginIsOurs) {
       await fs.rm(pluginFile, { force: true });
       paths.push(pluginFile);
       detail.push("OpenCode: removed session.idle sync plugin");
