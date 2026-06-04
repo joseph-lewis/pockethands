@@ -43,3 +43,12 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+.ralph/
+.ralph-*
+.ralph.*
+.homer/
+.homer-*
+.homer.*
+.ralph/iterations/
+.ralph/STOP
+.ralph/state.json
