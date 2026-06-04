@@ -225,15 +225,23 @@ test("cmdOnStop exits 0 on the push path too", async () => {
 
 // ── hook rewire: the installed command is now the on-stop dispatcher ────────────
 
-test("the installed Cursor/Claude stop command calls on-stop", () => {
-  assert.match(CURSOR_STOP_COMMAND, /gocode-notify on-stop --source cursor/);
+test("the installed Cursor/Claude stop command calls on-stop via npx", () => {
+  // Commands must invoke the CLI through `npx -y @trygocode/notify …` (never a
+  // bare binary): IDE hooks spawn from a detached child that doesn't inherit a
+  // login PATH, so a bare `gocode-notify …` fails "command not found" and the
+  // ping is silently lost. (Fixed 2026-06-04, mirrors @trygocode/sync.)
+  assert.match(CURSOR_STOP_COMMAND, /^npx -y @trygocode\/notify on-stop --source cursor/);
   assert.match(CURSOR_STOP_COMMAND, /--dedupe-key cursor-stop/);
   assert.ok(CURSOR_STOP_COMMAND.endsWith("|| true"));
-  assert.match(CLAUDE_HOOK_COMMANDS.Stop, /gocode-notify on-stop --source claude_code/);
+  assert.match(CLAUDE_HOOK_COMMANDS.Stop, /^npx -y @trygocode\/notify on-stop --source claude_code/);
   assert.ok(CLAUDE_HOOK_COMMANDS.Stop.endsWith("|| true"));
-  // Non-turn-completion events stay on the plain send.
-  assert.match(CLAUDE_HOOK_COMMANDS.Notification, /gocode-notify send --kind awaiting_input/);
-  assert.match(CLAUDE_HOOK_COMMANDS.SubagentStop, /gocode-notify send --kind finished/);
+  // Non-turn-completion events stay on the plain send (also via npx).
+  assert.match(CLAUDE_HOOK_COMMANDS.Notification, /^npx -y @trygocode\/notify send --kind awaiting_input/);
+  assert.match(CLAUDE_HOOK_COMMANDS.SubagentStop, /^npx -y @trygocode\/notify send --kind finished/);
+  // And NEVER a bare binary.
+  for (const c of [CURSOR_STOP_COMMAND, CLAUDE_HOOK_COMMANDS.Stop, CLAUDE_HOOK_COMMANDS.Notification, CLAUDE_HOOK_COMMANDS.SubagentStop]) {
+    assert.ok(!/(^|\s)gocode-notify\s/.test(c), `must not call a bare gocode-notify binary: ${c}`);
+  }
 });
 
 test("Cursor install writes the on-stop hook and is idempotent", async () => {
@@ -262,6 +270,32 @@ const OLD_CURSOR_CMD =
   "gocode-notify send --kind finished --source cursor --dedupe-key cursor-stop || true";
 const OLD_CLAUDE_STOP_CMD =
   'gocode-notify send --kind finished --source claude_code --dedupe-key "$CLAUDE_SESSION_ID-stop" || true';
+
+// The exact Cursor stop command published in @trygocode/notify@0.1.2 (npx +
+// `send`, NOT `on-stop`). Upgrading from 0.1.2 must REPLACE this in place, not
+// leave a stale duplicate alongside the new 0.1.3 `on-stop` entry.
+const PUBLISHED_0_1_2_CURSOR_CMD =
+  "npx -y @trygocode/notify send --kind finished --source cursor --dedupe-key cursor-stop || true";
+
+test("MIGRATION: upgrading from the published-0.1.2 Cursor `npx … send` hook REPLACES it (no duplicate)", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-mig-cur-"));
+  const p = cursorHooksPath({ home });
+  await fs.mkdir(path.dirname(p), { recursive: true });
+  // Simulate a machine that already has the 0.1.2 hook installed.
+  await fs.writeFile(
+    p,
+    JSON.stringify(
+      { version: 1, hooks: { stop: [{ command: PUBLISHED_0_1_2_CURSOR_CMD }] } },
+      null,
+      2,
+    ),
+  );
+  // `setup` (writeCursorConfig) on upgrade.
+  await writeCursorConfig(undefined, { home });
+  const cfg = JSON.parse(await fs.readFile(p, "utf8"));
+  assert.equal(cfg.hooks.stop.length, 1, "exactly one stop entry — 0.1.2 hook replaced, not duplicated");
+  assert.equal(cfg.hooks.stop[0].command, CURSOR_STOP_COMMAND, "the surviving entry is the new on-stop command");
+});
 
 test("uninstall removes a LEGACY Cursor `send` stop hook", async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-old-cur-"));

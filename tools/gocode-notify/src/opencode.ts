@@ -78,7 +78,7 @@ export const OPENCODE_MCP_ENTRY = {
  * carries a `--dedupe-key` so overlapping triggers coalesce server-side.
  */
 export const OPENCODE_STOP_COMMAND =
-  "gocode-notify on-stop --source opencode --dedupe-key opencode-idle || true";
+  "npx -y @trygocode/notify on-stop --source opencode --dedupe-key opencode-idle || true";
 
 /**
  * Substrings that together identify our plugin file as OURS. Used to keep

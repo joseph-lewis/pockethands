@@ -47,13 +47,13 @@ const cursorRuntime: RuntimeStatus = {
   configWritten: false,
 };
 
-/** How many of OUR entries the `stop` array holds. */
+/** How many of OUR entries the `stop` array holds (matches npx + legacy forms). */
 function ourStopCount(arr: unknown[]): number {
   return arr.filter(
     (h: any) =>
       typeof h?.command === "string" &&
-      h.command.includes("gocode-notify") &&
-      h.command.includes("--source cursor"),
+      h.command.includes("--source cursor") &&
+      (h.command.includes("@trygocode/notify") || h.command.includes("gocode-notify")),
   ).length;
 }
 

@@ -60,11 +60,11 @@ export const MCP_SERVER_ENTRY = {
  * (they are not turn-completion events and never auto-push).
  */
 export const CLAUDE_HOOK_COMMANDS: Readonly<Record<string, string>> = {
-  Stop: 'gocode-notify on-stop --source claude_code --dedupe-key "$CLAUDE_SESSION_ID-stop" || true',
+  Stop: 'npx -y @trygocode/notify on-stop --source claude_code --dedupe-key "$CLAUDE_SESSION_ID-stop" || true',
   Notification:
-    'gocode-notify send --kind awaiting_input --source claude_code --title "Agent needs you" --dedupe-key "$CLAUDE_SESSION_ID-notify" || true',
+    'npx -y @trygocode/notify send --kind awaiting_input --source claude_code --title "Agent needs you" --dedupe-key "$CLAUDE_SESSION_ID-notify" || true',
   SubagentStop:
-    'gocode-notify send --kind finished --source claude_code --title "Subagent done" --dedupe-key "$CLAUDE_SESSION_ID-subagent" || true',
+    'npx -y @trygocode/notify send --kind finished --source claude_code --title "Subagent done" --dedupe-key "$CLAUDE_SESSION_ID-subagent" || true',
 };
 
 /**
@@ -75,7 +75,12 @@ export const CLAUDE_HOOK_COMMANDS: Readonly<Record<string, string>> = {
  * `on-stop --source claude_code` Stop command, so they match old AND new
  * installs (PRD §2.2).
  */
-const HOOK_MARKERS = ["gocode-notify", "--source claude_code"] as const;
+// Match OUR claude hook commands across ALL historical forms (current
+// `npx -y @trygocode/notify …`, published-0.1.2 `npx … notify send …`, and legacy
+// bare `gocode-notify …`). `--source claude_code` is the stable discriminator;
+// the name token matches whichever invocation style produced the entry.
+const HOOK_NAME_TOKENS = ["@trygocode/notify", "gocode-notify", "notify send"] as const;
+const HOOK_SOURCE_TOKEN = "--source claude_code";
 
 /**
  * The on-demand skill written to `~/.claude/skills/gocode-notify/SKILL.md`
@@ -150,11 +155,9 @@ async function writeJsonFile(file: string, value: unknown): Promise<void> {
 
 /** True when a single hook ENTRY (`{ type, command }`) is one we wrote. */
 function isOurHookCommand(h: unknown): boolean {
-  return (
-    isRecord(h) &&
-    typeof h.command === "string" &&
-    HOOK_MARKERS.every((m) => (h.command as string).includes(m))
-  );
+  if (!isRecord(h) || typeof h.command !== "string") return false;
+  const cmd = h.command;
+  return cmd.includes(HOOK_SOURCE_TOKEN) && HOOK_NAME_TOKENS.some((t) => cmd.includes(t));
 }
 
 /**

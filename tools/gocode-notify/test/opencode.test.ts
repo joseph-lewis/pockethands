@@ -84,6 +84,22 @@ test("fresh install writes the mcp entry (OpenCode shape) and the session.idle p
   assert.match(plugin, /on-stop --source opencode/);
   assert.ok(plugin.includes(OPENCODE_STOP_COMMAND), "plugin shells out to the stop command");
   assert.match(plugin, /\|\| true/, "command is fire-and-forget");
+  // REGRESSION (2026-06-04): the plugin must invoke the CLI through
+  // `npx -y @trygocode/notify …`, NEVER a bare `gocode-notify` binary. OpenCode
+  // spawns the plugin from a detached child that doesn't inherit a login PATH,
+  // so a bare binary fails "command not found" and the phone ping is silently
+  // lost — exactly the bug fixed in @trygocode/sync. The literal string
+  // `gocode-notify` still appears in the file HEADER (managed-by comment), so we
+  // assert specifically on the COMMAND, not the whole file.
+  assert.match(
+    OPENCODE_STOP_COMMAND,
+    /^npx -y @trygocode\/notify on-stop --source opencode/,
+    "OpenCode plugin must call the CLI via npx, not a bare binary",
+  );
+  assert.ok(
+    !/(^|\s)gocode-notify\s/.test(OPENCODE_STOP_COMMAND),
+    "OpenCode stop command must not invoke a bare gocode-notify binary",
+  );
 });
 
 test("MERGE preserves the user's existing mcp servers and unrelated top-level keys", async () => {

@@ -60,7 +60,7 @@ export const MCP_SERVER_ENTRY = {
  * install still upgrades idempotently and uninstalls cleanly (PRD §2.2).
  */
 export const CURSOR_STOP_COMMAND =
-  "gocode-notify on-stop --source cursor --dedupe-key cursor-stop || true";
+  "npx -y @trygocode/notify on-stop --source cursor --dedupe-key cursor-stop || true";
 
 /**
  * Substrings that together identify a `stop` hook entry as OURS. Used for
@@ -69,7 +69,14 @@ export const CURSOR_STOP_COMMAND =
  * are present in BOTH the legacy `send --source cursor` command and the new
  * `on-stop --source cursor` command, so they match old AND new installs (§2.2).
  */
-const HOOK_MARKERS = ["gocode-notify", "--source cursor"] as const;
+// Match OUR cursor stop hook across ALL historical command forms so upgrades
+// replace (never duplicate) and uninstall stays surgical. The `--source cursor`
+// token is the stable discriminator; the first token matches whichever invocation
+// style produced the entry: the current `npx -y @trygocode/notify …`, the
+// published-0.1.2 `npx … notify send …`, or the legacy bare `gocode-notify …`.
+// A command is ours if it has `--source cursor` AND any of these name tokens.
+const HOOK_NAME_TOKENS = ["@trygocode/notify", "gocode-notify", "notify send"] as const;
+const HOOK_SOURCE_TOKEN = "--source cursor";
 
 /**
  * The on-demand rule written to `~/.cursor/rules/gocode-notify.md` (PRD §5.5).
@@ -151,11 +158,9 @@ async function writeJsonFile(file: string, value: unknown): Promise<void> {
 
 /** True when a single `stop` hook entry (`{ command }`) is one we wrote. */
 function isOurStopHook(h: unknown): boolean {
-  return (
-    isRecord(h) &&
-    typeof h.command === "string" &&
-    HOOK_MARKERS.every((m) => (h.command as string).includes(m))
-  );
+  if (!isRecord(h) || typeof h.command !== "string") return false;
+  const cmd = h.command;
+  return cmd.includes(HOOK_SOURCE_TOKEN) && HOOK_NAME_TOKENS.some((t) => cmd.includes(t));
 }
 
 /**
