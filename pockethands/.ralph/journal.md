@@ -116,3 +116,13 @@
 - Files changed: lib/features/settings/agent_config_sync/agent_config_sync_screen.dart, test/agent_config_sync_screen_test.dart
 - Commit: (this iter)
 - Notes: T16(a) error-expand + (b) Dismiss were ALREADY implemented (commits 0f937aa/b0bd175/7d9a2aa); repo_path auto-fill already resolves a valid path client-side (992e47c) so NO server change needed. Genuine gap was (c): _HeaderBlurb didn't clarify single-repo import. Narrow copy fix — now states "the ONE repo cloned into your active chat — not a scan of all your GitHub/GitLab repos". Added 2 widget tests (clarified copy present; Errors collapsible expands to reveal verbatim error text, offstage→findable after tap). Client-only; no `### Needs server redeploy` note required.
+
+### iter-037 @ 2026-06-05 04:15
+- Task picked: T21 — Make the MCP opt-out reachable from Knowledge Store Health + Settings.
+- Result: success
+- Tests: pass (scoped: knowledge_health_screen_test.dart + project_settings_screen_test.dart, 26 cases incl. 4 new T21)
+- Lint: pass (scoped: 4 touched lib/test dirs — No issues found!)
+- Sentinel: pass (run1 ANALYZER_NO_REPO_ACCESS path-mismatch — diff paths prefixed pockethands/ but project repoPath is the subdir; run2 with prefix stripped → verdict=pass, 0 findings, analyzers hit transient 429 rate-limits = non-blocking per prompt §15)
+- Files changed: knowledge_health_screen.dart, knowledge_health_strings.dart, project_settings_screen.dart, knowledge_health_screen_test.dart, project_settings_screen_test.dart, .pockethands-patches/v0/NEEDS_SERVER_mcp_opt_in_backfill.md (new)
+- Commit: (this iter)
+- Notes: (a) per-card "Manage" TextButton on Obsidian + MemPalace cards → context.pushNamed(GlobalMcpsScreen.routeName) [GoRouter.maybeOf-guarded, disabled w/o router]. (c) _ReachabilityNote line: screen shows server reachability/freshness, NOT per-user opt-in. (b) routed via Project defaults (new "Agents & integrations" section/tile → same GlobalMcpsScreen, gated by kRecommendedMcpsEnabled) INSTEAD of the settings-hub — the hub has committed golden tests that already mismatch at 768px on this machine (failures/ pngs committed), so touching it would force a risky cross-machine golden regen; task's "and/or" permits the Project-defaults route. Did NOT modify global_mcps_screen.dart (project rule #4 — another session's file); only reference its public routeName/routePath. Server: mcp_opt_ins None→default backfill written as note-only ### Needs server redeploy doc (per-user isolation preserved, AGENTS.md §3) — NOT blocking.
