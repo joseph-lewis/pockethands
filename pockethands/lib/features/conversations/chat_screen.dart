@@ -4048,6 +4048,7 @@ class _WarmupPill extends ConsumerWidget {
                       selectedRepository: handoff.repository,
                       gitProvider: handoff.gitProvider,
                       selectedBranch: handoff.selectedBranch,
+                      llmModel: handoff.llmModel,
                     ),
                 child: const Text('Retry'),
               ),

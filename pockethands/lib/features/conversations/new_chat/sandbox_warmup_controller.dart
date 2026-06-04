@@ -150,6 +150,7 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
     required String gitProvider,
     String? selectedBranch,
     String? initialMessage,
+    String? llmModel,
   }) {
     if (_started) return;
     _started = true;
@@ -164,6 +165,9 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
       initialMessage: (initialMessage?.trim().isEmpty ?? true)
           ? null
           : initialMessage!.trim(),
+      // Last-used model default (T13a). Null → server falls back to the user's
+      // active profile (current behaviour).
+      llmModel: (llmModel?.trim().isEmpty ?? true) ? null : llmModel!.trim(),
     );
     unawaited(_attempt(request, attempt: 1));
   }
@@ -258,6 +262,7 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
     required String gitProvider,
     String? selectedBranch,
     String? initialMessage,
+    String? llmModel,
   }) {
     _started = false;
     state = const SandboxWarmupState.initial();
@@ -267,6 +272,7 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
       gitProvider: gitProvider,
       selectedBranch: selectedBranch,
       initialMessage: initialMessage,
+      llmModel: llmModel,
     );
   }
 

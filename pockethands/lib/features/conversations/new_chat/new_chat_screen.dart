@@ -39,6 +39,8 @@ import '../../../core/server/server_config.dart';
 import '../../ide_chats/continue_in_gocode.dart';
 import '../chat_screen.dart';
 import '../git_branches_service.dart';
+import '../last_used_model_store.dart';
+import '../profiles_service.dart';
 import 'app_conversation_start_task.dart';
 import 'new_app_conversation_service.dart';
 import 'sandbox_warmup_controller.dart';
@@ -451,6 +453,16 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
   /// branch pick / first keystroke — whichever comes first).
   bool _warmupStarted = false;
 
+  /// Last-used LLM profile to start this new chat on (T13a). Null = let the
+  /// server pick the user's active profile (resolved in [_resolveDefaultModel]).
+  String? _llmModel;
+
+  /// Resolution gates: the optimistic warmup waits for BOTH the default branch
+  /// and the default model to resolve so the start request carries them — UNLESS
+  /// the user taps "Open chat" first (forced start, see [_maybeStartWarmup]).
+  bool _branchResolved = false;
+  bool _modelResolved = false;
+
   @override
   void initState() {
     super.initState();
@@ -481,6 +493,9 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
     // real label ("main") instead of "current", then kick off optimistic
     // warmup. Done post-frame so providers are ready.
     WidgetsBinding.instance.addPostFrameCallback((_) => _resolveDefaultBranch());
+    // In parallel, resolve the last-used model default (T13a) so the start
+    // request can carry it. Both resolutions gate the optimistic warmup.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _resolveDefaultModel());
   }
 
   @override
@@ -505,13 +520,51 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
     if (result is GitBranchesOk && result.branches.isNotEmpty) {
       setState(() => _selectedBranch ??= result.branches.first);
     }
+    _branchResolved = true;
     _maybeStartWarmup();
   }
 
+  /// Resolve the model a new chat should default to (T13a): the user's
+  /// last-used profile if it's still one of their saved profiles, else the
+  /// server's active profile (null → server chooses). Best-effort — any
+  /// failure leaves [_llmModel] null and still un-gates the warmup so the chat
+  /// flow never stalls on this optional optimization.
+  Future<void> _resolveDefaultModel() async {
+    if (!mounted) return;
+    try {
+      final persisted = await ref.read(lastUsedModelStoreProvider).read();
+      if (!mounted) return;
+      if (persisted != null && persisted.isNotEmpty) {
+        final result = await ref.read(profilesServiceProvider).list(
+              baseUrl: ref.read(serverConfigProvider).baseUrl,
+            );
+        if (!mounted) return;
+        if (result is ListProfilesOk) {
+          _llmModel = resolveDefaultProfile(
+            persisted: persisted,
+            available: result.profiles.map((p) => p.name),
+            // Null: if the persisted profile is stale, don't pin a model —
+            // let the server use its own active default.
+            serverDefault: null,
+          );
+        }
+      }
+    } catch (_) {
+      // Ignore — model default is a best-effort optimization.
+    } finally {
+      _modelResolved = true;
+      _maybeStartWarmup();
+    }
+  }
+
   /// Kick off the background sandbox warmup exactly once. Safe to call
-  /// repeatedly — the controller guards re-entry.
-  void _maybeStartWarmup() {
+  /// repeatedly — the controller guards re-entry. Normally waits for both the
+  /// branch and the model default to resolve so the start request carries them;
+  /// [force] (the explicit "Open chat" tap) starts immediately with whatever
+  /// has resolved so far (worst case: server default model — current behaviour).
+  void _maybeStartWarmup({bool force = false}) {
     if (_warmupStarted || !mounted) return;
+    if (!force && !(_branchResolved && _modelResolved)) return;
     _warmupStarted = true;
     ref
         .read(sandboxWarmupControllerProvider(_conversationId).notifier)
@@ -520,6 +573,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
           selectedRepository: widget.fullName,
           gitProvider: widget.gitProvider,
           selectedBranch: _selectedBranch,
+          llmModel: _llmModel,
         );
   }
 
@@ -528,7 +582,10 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
   /// and holds the first send. `pushReplacementNamed` so back-from-chat returns
   /// to the project screen, not this transient launcher.
   void _openChat() {
-    _maybeStartWarmup();
+    // Force the warmup to start even if the branch/model resolves haven't
+    // finished — the user has committed to opening the chat. Whatever has
+    // resolved so far (possibly server-default model) is used.
+    _maybeStartWarmup(force: true);
     final initial = _messageController.text.trim();
     GoRouter.of(context).pushReplacementNamed(
       ChatScreen.routeName,
@@ -538,6 +595,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
         gitProvider: widget.gitProvider,
         selectedBranch: _selectedBranch,
         initialMessage: initial.isEmpty ? null : initial,
+        llmModel: _llmModel,
       ),
     );
   }
@@ -595,6 +653,7 @@ class NewChatHandoff {
     required this.gitProvider,
     this.selectedBranch,
     this.initialMessage,
+    this.llmModel,
   });
 
   /// `owner/repo` the sandbox is cloning — also used to (re)start warmup on a
@@ -610,6 +669,11 @@ class NewChatHandoff {
   /// The first message the user typed on the launcher, if any. The chat holds
   /// it and sends it as soon as warmup reaches READY (Issue 8).
   final String? initialMessage;
+
+  /// Last-used LLM profile to start the conversation on (T13a). Null = server
+  /// picks the user's active profile. Carried so a warmup retry from inside the
+  /// chat preserves the chosen model.
+  final String? llmModel;
 }
 
 /// Show the new-chat branch picker (Issue 9) and return the chosen branch name

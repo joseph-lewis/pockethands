@@ -44,6 +44,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/server/server_config.dart';
+import 'last_used_model_store.dart';
 import 'profiles_service.dart';
 
 /// Family-keyed controller: holds the badge's current label + the
@@ -62,10 +63,42 @@ class ModelBadgeController extends StateNotifier<ModelBadgeState> {
     required Ref ref,
     required this.conversationId,
   })  : _ref = ref,
-        super(const ModelBadgeState());
+        super(const ModelBadgeState()) {
+    // Seed the badge with the user's last-used model (T13a) so a fresh chat
+    // shows the previously-picked model instead of a generic "Model" label —
+    // no server round-trip needed for the display. Validated against the real
+    // profiles list when the sheet opens (see [loadProfiles]).
+    // ignore: discarded_futures
+    _loadPersistedDefault();
+  }
 
   final Ref _ref;
   final String conversationId;
+
+  /// Remembered last-used profile name (T13a). Drives the badge default until
+  /// the user explicitly switches in THIS conversation ([_userSwitched]).
+  String? _persistedDefault;
+
+  /// True once the user has switched the model for this conversation — after
+  /// that we never overwrite their choice with the persisted/server default.
+  bool _userSwitched = false;
+
+  Future<void> _loadPersistedDefault() async {
+    String? name;
+    try {
+      name = await _ref.read(lastUsedModelStoreProvider).read();
+    } catch (_) {
+      // Persistence unavailable (e.g. no shared_preferences in a test env) —
+      // the badge just falls back to the server's active profile.
+      return;
+    }
+    if (!mounted || name == null || name.isEmpty) return;
+    _persistedDefault = name;
+    // Only seed the display when nothing more specific is set yet.
+    if (state.currentProfileName == null && !_userSwitched) {
+      state = state.copyWith(currentProfileName: name);
+    }
+  }
 
   /// Fetch `/settings/profiles` (PRD §4.1) and stash the result in
   /// state. Called by the bottom sheet when it opens (and on
@@ -78,15 +111,27 @@ class ModelBadgeController extends StateNotifier<ModelBadgeState> {
     if (!mounted) return;
     switch (result) {
       case ListProfilesOk(:final profiles, :final activeProfile):
-        // Adopt the server's active profile name as the badge's
-        // initial label IF we don't already have a more-specific
-        // value from a successful switch.
-        final currentName = state.currentProfileName ?? activeProfile;
+        // Decide the badge's default label. If the user has explicitly
+        // switched in THIS conversation, keep their choice untouched.
+        // Otherwise prefer the last-used profile (T13a) when it's still a
+        // valid saved profile, falling back to the server's active profile.
+        final names = profiles.map((p) => p.name);
+        final String? currentName;
+        if (_userSwitched) {
+          currentName = state.currentProfileName;
+        } else {
+          currentName = resolveDefaultProfile(
+            persisted: _persistedDefault,
+            available: names,
+            serverDefault: activeProfile,
+          );
+        }
         state = state.copyWith(
           isLoading: false,
           profiles: profiles,
           activeProfile: activeProfile,
           currentProfileName: currentName,
+          clearCurrentProfileName: currentName == null,
         );
       case ListProfilesUnauthorized():
         state = state.copyWith(
@@ -120,6 +165,15 @@ class ModelBadgeController extends StateNotifier<ModelBadgeState> {
     if (!mounted) return result;
     switch (result) {
       case SwitchProfileOk():
+        // Remember this as the last-used model so the NEXT new chat defaults
+        // to it (T13a). Fire-and-forget local persistence; swallow failures so
+        // a missing shared_preferences plugin never surfaces as a switch error.
+        _userSwitched = true;
+        // ignore: discarded_futures
+        _ref
+            .read(lastUsedModelStoreProvider)
+            .write(profileName)
+            .catchError((_) {});
         state = state.copyWith(isSwitching: false);
       case SwitchProfileUnauthorized():
         state = state.copyWith(
