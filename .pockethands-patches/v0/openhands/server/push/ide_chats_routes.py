@@ -11,9 +11,9 @@ Isolation (mirrors ``notify_routes`` exactly — PRD §0.4):
 - Upload is authed by the SHARED ``gck_…`` push key → its bound ``user_id`` via
   :func:`notify_routes._require_api_key_user`. The body cannot supply a user id
   (``extra="forbid"``) and one is never read.
-- The gate read/write is dual-authed (gck OR JWT) via
-  :func:`notify_routes._require_notify_user`, same as the notify-settings
-  endpoints, so the CLI can READ its own gate and the app can WRITE it.
+- The gate read/write is dual-authed (gck OR JWT) via this module's local
+  :func:`_require_sync_user` (tries the api-key path, then the JWT path), so the
+  CLI can READ its own gate and the app can WRITE it.
 - List/read/delete are JWT-authed (the app) via
   :func:`notify_routes._require_user_id`; every query filters by the
   auth-resolved ``user_id`` so a cross-user read is invisible (404), never
@@ -35,7 +35,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -44,10 +44,37 @@ from sqlalchemy.orm import Session, sessionmaker
 from .models import ExternalTranscript, IdeChatSyncSettings
 from .notify_routes import (
     _require_api_key_user,
-    _require_notify_user,
     _require_user_id,
 )
 from .routes import get_session_factory
+
+
+async def _require_sync_user(
+    request: Request,
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+) -> str:
+    """Resolve the caller's ``user_id`` from EITHER auth path (gck key OR JWT).
+
+    The ``/settings`` gate is hit by BOTH callers: the ``@trygocode/sync`` CLI
+    presents its scoped ``gck_…`` api-key (Bearer) to decide whether to upload,
+    and the Flutter app presents its JWT to render/toggle the switch. We try the
+    api-key path first (cheap hash lookup, no JWT verify), then fall back to the
+    JWT path. A 401 from BOTH means no valid identity -> 401. This is a
+    self-contained dual-path resolver so this router does not depend on helpers
+    that may not be present in older deployed ``notify_routes`` revisions.
+
+    ``session_factory`` is injected by FastAPI (so this works as a ``Depends``);
+    we forward it explicitly to ``_require_api_key_user`` because calling that
+    helper as a plain function would otherwise leave its own ``Depends`` default
+    unresolved.
+    """
+    # Try the gck api-key path first (Authorization: Bearer gck_…).
+    try:
+        return await _require_api_key_user(request, session_factory=session_factory)
+    except HTTPException:
+        pass
+    # Fall back to the JWT path (raises 401 itself on missing/invalid).
+    return await _require_user_id(request)
 
 
 logger = logging.getLogger(__name__)
@@ -171,7 +198,7 @@ def _as_aware(dt: Optional[datetime]) -> Optional[datetime]:
 
 @ide_chats_router.get("/settings", response_model=SyncSettingsResponse)
 async def get_sync_settings(
-    user_id: str = Depends(_require_notify_user),
+    user_id: str = Depends(_require_sync_user),
     session_factory: sessionmaker[Session] = Depends(get_session_factory),
 ) -> SyncSettingsResponse:
     """Return the caller's ``ideChatSync.enabled`` gate (dual-authed).
@@ -187,7 +214,7 @@ async def get_sync_settings(
 @ide_chats_router.put("/settings", response_model=SyncSettingsResponse)
 async def put_sync_settings(
     body: SyncSettingsPutRequest,
-    user_id: str = Depends(_require_notify_user),
+    user_id: str = Depends(_require_sync_user),
     session_factory: sessionmaker[Session] = Depends(get_session_factory),
 ) -> SyncSettingsResponse:
     """Upsert the caller's ``ideChatSync.enabled`` gate (dual-authed).
