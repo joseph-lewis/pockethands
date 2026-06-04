@@ -22,6 +22,7 @@
 // path is never hit in widget tests. The stub remains the default
 // for any code path that doesn't explicitly opt in to FCM.
 
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:firebase_core/firebase_core.dart';
@@ -37,6 +38,7 @@ import 'package:marionette_flutter/marionette_flutter.dart';
 import 'app.dart';
 import 'firebase_options.dart';
 import 'services/firebase_push_notification_service.dart';
+import 'services/foreground_push_presenter.dart';
 import 'services/push_notification_service.dart';
 
 Future<void> main() async {
@@ -82,7 +84,27 @@ Future<List<Override>> _initializeFirebase() async {
   /// the `duplicate-app` recovery path below so both end up with the same
   /// provider override (and neither silently downgrades to the stub).
   List<Override> wireRealService() {
-    final service = FirebasePushNotificationService();
+    // Native heads-up banner presenter for FOREGROUND pushes. Without
+    // this, a remote notification (e.g. your Mac's Cursor/Claude stop
+    // hook, or another device's chat finishing) that arrives while the
+    // app is OPEN would draw nothing — the OS suppresses its own banner
+    // when the app is foregrounded. We render it ourselves so it still
+    // drops from the top of the screen. On platforms that can't show
+    // local notifications, the presenter is omitted and we fall back to
+    // the in-app routing only.
+    final ForegroundPushPresenter? presenter =
+        foregroundBannersSupported() ? ForegroundPushPresenter() : null;
+    unawaited(presenter?.ensureInitialized());
+
+    final service = FirebasePushNotificationService(
+      onForegroundMessage: presenter?.present,
+    );
+
+    // Tapping a foreground banner must deep-link exactly like a real
+    // system-notification tap — re-feed the decoded push into the same
+    // `incomingMessages` stream the listener consumes.
+    presenter?.onTap = service.injectForBannerTap;
+
     return [
       pushNotificationServiceProvider.overrideWith((ref) {
         ref.onDispose(service.dispose);

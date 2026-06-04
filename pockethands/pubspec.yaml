@@ -116,6 +116,7 @@ dependencies:
   # we only RECORD + POST here, so no `speech_to_text` dependency.
   record: ^5.1.2
   permission_handler: ^11.3.1
+  flutter_local_notifications: ^18.0.1
 
 # ---------------------------------------------------------------------------
 # Pin record_platform_interface to a version compatible with the resolved

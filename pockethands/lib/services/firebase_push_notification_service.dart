@@ -92,11 +92,21 @@ import 'push_notification_service.dart';
 class FirebasePushNotificationService implements PushNotificationService {
   FirebasePushNotificationService({
     FirebaseMessaging? messaging,
+    this.onForegroundMessage,
   }) : _messaging = messaging ?? FirebaseMessaging.instance {
     _controller = StreamController<PushNotification>.broadcast(
       onListen: _ensureWired,
     );
   }
+
+  /// Invoked ONLY for messages that arrive while the app is foregrounded
+  /// (`FirebaseMessaging.onMessage`). `main.dart` wires this to the
+  /// [ForegroundPushPresenter] so a native heads-up banner is drawn even
+  /// when the app is open (the OS suppresses its own banner in that
+  /// case). NOT called for tap-opened / cold-start messages — those
+  /// already came FROM a tapped OS banner, so re-presenting would be a
+  /// duplicate.
+  final void Function(PushNotification push)? onForegroundMessage;
 
   final FirebaseMessaging _messaging;
   late final StreamController<PushNotification> _controller;
@@ -114,10 +124,17 @@ class FirebasePushNotificationService implements PushNotificationService {
 
     // 1. Foreground messages: agent fired a push while the app is
     //    visible. The OS does NOT render a system notification in
-    //    this case (per iOS + Android default behaviour); we
-    //    surface the payload to the listener which routes /
-    //    suppresses per PRD §9.
-    _subs.add(FirebaseMessaging.onMessage.listen(_onRemoteMessage));
+    //    this case (per iOS + Android default behaviour). We do TWO
+    //    things here:
+    //      (a) draw a native OS heads-up banner ourselves via
+    //          [onForegroundMessage] -> ForegroundPushPresenter, so a
+    //          remote IDE/device notification still drops from the top
+    //          even though the app is open (the user explicitly wants
+    //          this), and
+    //      (b) surface the payload to the in-app listener which
+    //          routes / suppresses per PRD §9 (e.g. drops the route if
+    //          the user is already viewing that exact chat).
+    _subs.add(FirebaseMessaging.onMessage.listen(_onForegroundMessage));
 
     // 2. Background tap: user tapped a system notification while
     //    the app was backgrounded (not killed). FCM hands us the
@@ -134,6 +151,30 @@ class FirebasePushNotificationService implements PushNotificationService {
         if (msg != null) _onRemoteMessage(msg);
       }));
     }
+  }
+
+  /// Foreground-only path (`onMessage`). Presents a native heads-up
+  /// banner (so an open app still shows the OS banner) AND forwards the
+  /// payload to the in-app listener for deep-link/suppression. The
+  /// banner is drawn BEFORE forwarding so it appears even if the
+  /// in-app router decides to suppress the route (PRD §9). Note: the
+  /// in-app foreground-suppression (already-viewing-this-chat) is about
+  /// not churning the user's scroll/composer — it is NOT a reason to
+  /// hide the banner, which the user explicitly wants to always see.
+  void _onForegroundMessage(RemoteMessage message) {
+    final decoded = decodeRemoteMessage(message);
+    if (decoded == null) {
+      if (kDebugMode) {
+        debugPrint('[FCM] dropping undecodable foreground message: '
+            'data=${message.data}, notification=${message.notification?.title}');
+      }
+      return;
+    }
+    // (a) Native heads-up banner for the open app.
+    onForegroundMessage?.call(decoded);
+    // (b) In-app deep-link / suppression pipeline.
+    if (_controller.isClosed) return;
+    _controller.add(decoded);
   }
 
   void _onRemoteMessage(RemoteMessage message) {
@@ -165,6 +206,18 @@ class FirebasePushNotificationService implements PushNotificationService {
 
   @override
   Stream<PushNotification> get incomingMessages => _controller.stream;
+
+  /// Re-inject a [PushNotification] into the `incomingMessages` stream as
+  /// if it had just arrived. Used by the [ForegroundPushPresenter] when
+  /// the user TAPS a foreground heads-up banner: we feed the decoded push
+  /// back through the same stream the [PushNotificationListener]
+  /// consumes, so the existing deep-link router (`_onPush`) handles the
+  /// tap identically to a real system-notification tap. (We do NOT
+  /// re-present a banner for it — that would loop.)
+  void injectForBannerTap(PushNotification push) {
+    if (_controller.isClosed) return;
+    _controller.add(push);
+  }
 
   @override
   Future<void> subscribeToConversation(String conversationId) async {
