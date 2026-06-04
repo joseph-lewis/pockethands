@@ -1,6 +1,10 @@
-// Tests for the chat-app-bar overflow menu's Pause/Resume sandbox
-// actions (tracker line: "Pause/Resume sandbox actions in overflow
-// menu"). PRD §4.5, §7.4.
+// Tests for the chat-app-bar overflow menu + the SandboxActions service.
+// PRD §4.5, §7.4. (UX fix batch 2026-06-04 #10: the manual Pause/Resume
+// sandbox MENU ITEMS were removed — stopping is via the composer stop
+// control, idle sandboxes are reaped server-side. The pause/resume verbs
+// still live on ChatOverflowController for the inline "Resume" SnackBar that
+// recovers from a server-paused-sandbox send error, so those are now tested
+// at the controller level rather than via menu taps.)
 //
 // Covers:
 //   - SandboxActionsService.lookupSandboxId hits
@@ -11,10 +15,10 @@
 //   - SandboxActionsService.pause / resume POST to
 //     `/api/v1/sandboxes/{id}/{pause|resume}` with no body.
 //   - 401/403/404/409/5xx all map to the matching typed results.
-//   - The ChatOverflowMenu renders in the chat app bar.
-//   - Tapping the three-dot menu shows Pause + Resume menu items.
-//   - Selecting an item triggers the lookup + action POST and shows
-//     a success / error SnackBar.
+//   - The ChatOverflowMenu renders in the chat app bar and now shows ONLY
+//     "View rules" (no Pause/Resume rows).
+//   - ChatOverflowController.pause()/resume() (the inline-recovery path)
+//     still lookup + POST and return the right outcome/SnackBar text.
 
 import 'dart:convert';
 
@@ -456,7 +460,9 @@ void main() {
           findsNothing);
     });
 
-    testWidgets('tap → menu shows Pause and Resume items', (tester) async {
+    testWidgets(
+        'tap → menu shows "View rules" but NOT Pause/Resume (UX fix #10)',
+        (tester) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
@@ -471,40 +477,64 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('chat-overflow-menu')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Pause sandbox'), findsOneWidget);
-      expect(find.text('Resume sandbox'), findsOneWidget);
+      // UX fix batch 2026-06-04 (#10): the manual Pause/Resume sandbox menu
+      // rows were removed. Stopping is via the composer stop control; idle
+      // sandboxes are reaped server-side. Only "View rules" remains.
+      expect(find.text('View rules'), findsOneWidget);
+      expect(find.text('Pause sandbox'), findsNothing);
+      expect(find.text('Resume sandbox'), findsNothing);
+      expect(find.byKey(const ValueKey('chat-overflow-pause')), findsNothing);
+      expect(
+          find.byKey(const ValueKey('chat-overflow-resume')), findsNothing);
     });
+  });
 
-    testWidgets(
-        'tapping Pause sandbox looks up sandbox_id then POSTs /pause '
-        'and shows success SnackBar', (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
+  // The pause/resume verbs are no longer offered as menu items (UX fix #10)
+  // but ChatOverflowController.pause()/resume() are STILL used by the inline
+  // "Resume" SnackBar that recovers from a server-paused-sandbox send error.
+  // These tests exercise that controller behaviour directly.
+  group('ChatOverflowController (inline resume recovery path)', () {
+    ProviderContainer makeContainer(_FakeAdapter adapter) {
+      return ProviderContainer(
+        overrides: [
+          authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+        ],
+      );
+    }
+
+    // The controller's provider is autoDispose; without a live listener it
+    // can be torn down across the first `await` (setting `_disposed = true`
+    // → `_run` returns null). Hold a subscription so it stays alive for the
+    // duration of the action, mirroring the chat screen which always has a
+    // listener (the AppBar overflow menu / inline SnackBar) mounted.
+    ChatOverflowController liveController(ProviderContainer container) {
+      final sub = container.listen<ChatOverflowState>(
+        chatOverflowControllerProvider('conv-1'),
+        (_, __) {},
+      );
+      addTearDown(sub.close);
+      return container.read(chatOverflowControllerProvider('conv-1').notifier);
+    }
+
+    test(
+        'pause() looks up sandbox_id then POSTs /pause and returns success',
+        () async {
       final adapter = _FakeAdapter();
-      adapter.on('/events/search', 200, const <Object>[]);
       adapter.on('/app-conversations', 200, {
         'items': [
-          {
-            'id': 'conv-1',
-            'title': 'Test',
-            'sandbox_id': 'sb-xyz',
-          },
+          {'id': 'conv-1', 'title': 'Test', 'sandbox_id': 'sb-xyz'},
         ],
       });
       adapter.on('/pause', 200, const {});
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
-      await tester.pumpAndSettle();
+      final container = makeContainer(adapter);
+      addTearDown(container.dispose);
 
-      await tester.tap(find.byKey(const ValueKey('chat-overflow-menu')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Pause sandbox'));
-      await tester.pumpAndSettle();
+      final controller = liveController(container);
+      final outcome = await controller.pause();
 
-      // Lookup happened.
+      expect(outcome?.success, isTrue);
+      expect(outcome?.message, 'Sandbox paused.');
+
       final lookupReqs = adapter.requests
           .where((r) =>
               r.method == 'GET' &&
@@ -513,154 +543,90 @@ void main() {
       expect(lookupReqs, isNotEmpty);
       expect(lookupReqs.last.uri.queryParameters['ids'], 'conv-1');
 
-      // Pause POST happened against the resolved sandbox id.
       final pauseReqs = adapter.requests
-          .where((r) =>
-              r.method == 'POST' && r.uri.path.endsWith('/pause'))
+          .where((r) => r.method == 'POST' && r.uri.path.endsWith('/pause'))
           .toList();
       expect(pauseReqs, hasLength(1));
       expect(pauseReqs.single.uri.path, '/api/v1/sandboxes/sb-xyz/pause');
-
-      // Success SnackBar.
-      expect(find.text('Sandbox paused.'), findsOneWidget);
     });
 
-    testWidgets(
-        'tapping Resume sandbox POSTs /resume and shows success SnackBar',
-        (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
+    test('resume() POSTs /resume and returns success', () async {
       final adapter = _FakeAdapter();
-      adapter.on('/events/search', 200, const <Object>[]);
       adapter.on('/app-conversations', 200, {
         'items': [
-          {
-            'id': 'conv-1',
-            'title': 'Test',
-            'sandbox_id': 'sb-xyz',
-          },
+          {'id': 'conv-1', 'title': 'Test', 'sandbox_id': 'sb-xyz'},
         ],
       });
       adapter.on('/resume', 200, const {});
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
-      await tester.pumpAndSettle();
+      final container = makeContainer(adapter);
+      addTearDown(container.dispose);
 
-      await tester.tap(find.byKey(const ValueKey('chat-overflow-menu')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Resume sandbox'));
-      await tester.pumpAndSettle();
+      final controller = liveController(container);
+      final outcome = await controller.resume();
+
+      expect(outcome?.success, isTrue);
+      expect(outcome?.message, 'Sandbox resumed.');
 
       final resumeReqs = adapter.requests
-          .where((r) =>
-              r.method == 'POST' && r.uri.path.endsWith('/resume'))
+          .where((r) => r.method == 'POST' && r.uri.path.endsWith('/resume'))
           .toList();
       expect(resumeReqs, hasLength(1));
       expect(resumeReqs.single.uri.path, '/api/v1/sandboxes/sb-xyz/resume');
-      expect(find.text('Sandbox resumed.'), findsOneWidget);
     });
 
-    testWidgets(
-        '409 conflict from server surfaces friendly message',
-        (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
+    test('409 conflict surfaces friendly server message', () async {
       final adapter = _FakeAdapter();
-      adapter.on('/events/search', 200, const <Object>[]);
       adapter.on('/app-conversations', 200, {
         'items': [
-          {
-            'id': 'conv-1',
-            'title': 'Test',
-            'sandbox_id': 'sb-xyz',
-          },
+          {'id': 'conv-1', 'title': 'Test', 'sandbox_id': 'sb-xyz'},
         ],
       });
       adapter.on('/pause', 409, {'detail': 'already paused'});
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
-      await tester.pumpAndSettle();
+      final container = makeContainer(adapter);
+      addTearDown(container.dispose);
 
-      await tester.tap(find.byKey(const ValueKey('chat-overflow-menu')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Pause sandbox'));
-      await tester.pumpAndSettle();
+      final outcome = await liveController(container).pause();
 
-      expect(find.text('already paused'), findsOneWidget);
+      expect(outcome?.success, isFalse);
+      expect(outcome?.message, 'already paused');
     });
 
-    testWidgets(
-        'sandbox still booting → no /pause POST, surfaces booting message',
-        (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
+    test('sandbox still booting → no /pause POST, booting message',
+        () async {
       final adapter = _FakeAdapter();
-      adapter.on('/events/search', 200, const <Object>[]);
       adapter.on('/app-conversations', 200, {
         'items': [
-          {
-            'id': 'conv-1',
-            'title': 'Booting',
-            // No sandbox_id yet
-          },
+          {'id': 'conv-1', 'title': 'Booting'}, // no sandbox_id yet
         ],
       });
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
-      await tester.pumpAndSettle();
+      final container = makeContainer(adapter);
+      addTearDown(container.dispose);
 
-      await tester.tap(find.byKey(const ValueKey('chat-overflow-menu')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Pause sandbox'));
-      await tester.pumpAndSettle();
+      final outcome = await liveController(container).pause();
 
-      // No pause POST should have fired.
       final pauseReqs = adapter.requests
-          .where((r) =>
-              r.method == 'POST' && r.uri.path.endsWith('/pause'))
+          .where((r) => r.method == 'POST' && r.uri.path.endsWith('/pause'))
           .toList();
       expect(pauseReqs, isEmpty);
-      expect(find.textContaining('booting'), findsOneWidget);
+      expect(outcome?.success, isFalse);
+      expect(outcome?.message.toLowerCase(), contains('booting'));
     });
 
-    testWidgets('5xx on pause surfaces server-supplied error in SnackBar',
-        (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
+    test('5xx on pause surfaces server-supplied error', () async {
       final adapter = _FakeAdapter();
-      adapter.on('/events/search', 200, const <Object>[]);
       adapter.on('/app-conversations', 200, {
         'items': [
-          {
-            'id': 'conv-1',
-            'title': 'Test',
-            'sandbox_id': 'sb-xyz',
-          },
+          {'id': 'conv-1', 'title': 'Test', 'sandbox_id': 'sb-xyz'},
         ],
       });
       adapter.on('/pause', 500, {'detail': 'kaboom'});
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        conversationId: 'conv-1',
-      ));
-      await tester.pumpAndSettle();
+      final container = makeContainer(adapter);
+      addTearDown(container.dispose);
 
-      await tester.tap(find.byKey(const ValueKey('chat-overflow-menu')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Pause sandbox'));
-      await tester.pumpAndSettle();
+      final outcome = await liveController(container).pause();
 
-      expect(find.text('kaboom'), findsOneWidget);
+      expect(outcome?.success, isFalse);
+      expect(outcome?.message, 'kaboom');
     });
   });
 }

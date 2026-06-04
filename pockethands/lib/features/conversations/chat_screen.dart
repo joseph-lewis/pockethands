@@ -3142,27 +3142,13 @@ class ChatOverflowMenu extends ConsumerWidget {
           : const Icon(Icons.more_vert),
       onSelected: (action) => _runAction(context, ref, action),
       itemBuilder: (context) => const <PopupMenuEntry<ChatOverflowAction>>[
-        PopupMenuItem<ChatOverflowAction>(
-          key: ValueKey('chat-overflow-pause'),
-          value: ChatOverflowAction.pause,
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.pause_circle_outline),
-            title: Text('Pause sandbox'),
-          ),
-        ),
-        PopupMenuItem<ChatOverflowAction>(
-          key: ValueKey('chat-overflow-resume'),
-          value: ChatOverflowAction.resume,
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.play_circle_outline),
-            title: Text('Resume sandbox'),
-          ),
-        ),
-        PopupMenuDivider(),
+        // UX fix batch 2026-06-04 (#10): the "Pause sandbox" / "Resume
+        // sandbox" menu rows were REMOVED. Manually pausing/resuming the
+        // sandbox is confusing — to stop a run, use the stop control on the
+        // composer; idle sandboxes are reaped server-side automatically. The
+        // ChatOverflowController.resume() path is kept ONLY for the inline
+        // "Resume" SnackBar action that recovers from a server-paused-sandbox
+        // send error (kPausedSandboxMessage); it is no longer a menu item.
         PopupMenuItem<ChatOverflowAction>(
           key: ValueKey('chat-overflow-view-rules'),
           value: ChatOverflowAction.viewRules,
@@ -3188,10 +3174,11 @@ class ChatOverflowMenu extends ConsumerWidget {
     WidgetRef ref,
     ChatOverflowAction action,
   ) async {
-    // Read-only navigation action — pop straight to the
-    // project-rules screen without involving the
-    // pause/resume-shaped overflow controller. See PRD §7.7
-    // "Rules tab — Project side".
+    // After UX fix #10 the only menu action is "View rules" — a read-only
+    // navigation action. (The pause/resume verbs still exist on
+    // ChatOverflowController for the inline paused-sandbox SnackBar recovery,
+    // but they are no longer offered as menu items, so the menu's onSelected
+    // never carries them.)
     if (action == ChatOverflowAction.viewRules) {
       GoRouter.of(context).pushNamed(
         RulesProjectScreen.routeName,
@@ -3199,20 +3186,6 @@ class ChatOverflowMenu extends ConsumerWidget {
       );
       return;
     }
-    final notifier =
-        ref.read(chatOverflowControllerProvider(conversationId).notifier);
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final outcome = action == ChatOverflowAction.pause
-        ? await notifier.pause()
-        : await notifier.resume();
-    if (!context.mounted) return;
-    if (outcome == null) return; // controller was busy / disposed
-    messenger?.hideCurrentSnackBar();
-    messenger?.showSnackBar(SnackBar(content: Text(outcome.message)));
-    // The controller already cleared its inflight flag; explicitly
-    // clear the lingering `lastError` so we don't re-trigger a
-    // future SnackBar on an unrelated state rebuild.
-    notifier.clearError();
   }
 }
 

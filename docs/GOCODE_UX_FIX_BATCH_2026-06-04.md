@@ -283,15 +283,29 @@ No tests referenced the removed key. 16/16 home tests pass, analyze clean.
   Decouple the chip's branch-listing from the auto-push gate. Commit the existing
   branch-chip null-fix.
 
-### ☐ 10. Remove Pause/Resume sandbox from chat actions
+### ☑ 10. Remove Pause/Resume sandbox from chat actions — DONE (2026-06-04)
 - **Ask:** the chat `…` menu has "Pause sandbox" / "Resume sandbox" — remove them;
   stopping should be via the stop button.
-- **Ground truth:** `chat_screen.dart` overflow menu has Pause/Resume sandbox
-  items (call sandbox pause/unpause endpoints). There IS a stop control for the
-  running agent separately.
-- **Fix plan:** remove the two menu items. Confirm stop-chat covers the
-  cancel/stop need; if pause is needed for cost/TTL it's handled by the idle
-  reaper server-side, not a manual button.
+- **Ground truth:** `chat_screen.dart` overflow menu had Pause/Resume sandbox
+  items (called sandbox pause/unpause endpoints). There IS a stop control for the
+  running agent separately, and idle sandboxes are reaped server-side.
+- **Resolution:**
+  - Removed the two `PopupMenuItem`s (`chat-overflow-pause`, `chat-overflow-resume`)
+    and the divider from `ChatOverflowMenu` in `chat_screen.dart`. The menu now
+    shows **only "View rules"**.
+  - Simplified `_runAction` to the read-only `viewRules` navigation (the
+    pause/resume menu branch is gone).
+  - **Kept** `ChatOverflowController.pause()/resume()` intact — they still back the
+    inline **"Resume" SnackBar** that recovers from a server-paused-sandbox send
+    error (`kPausedSandboxMessage`). That is a separate recovery affordance, not the
+    manual menu item the user disliked.
+  - Tests: `sandbox_actions_test.dart` — the menu-tap Pause/Resume tests were
+    replaced with (a) a widget test asserting the menu shows "View rules" and NOT
+    Pause/Resume, and (b) a `ChatOverflowController` controller-level group
+    (lookup→pause/resume success, 409, booting, 5xx) that exercises the inline
+    recovery path directly. All 25 pass. `flutter analyze` clean.
+  - **Live-verified** on emulator-5554: opened a chat, tapped ⋮ → menu shows only
+    "View rules"; no Pause/Resume rows.
 
 ### ☐ 11. Project Rules page is messy + Project Settings not reachable from chat
 - **Ask:** the Project Rules page is disjointed, non-editable, full of jargon
@@ -328,6 +342,11 @@ No tests referenced the removed key. 16/16 home tests pass, analyze clean.
   borderline ones.
 
 ### ☐ 13. Sent message stuck greyed / no AI response + model default + queueing
+> **VERIFY-LATER (carried from 2026-06-04 session):** user explicitly asked for a
+> full live round-trip proof here — create a chat, send a prompt WITHOUT
+> re-selecting the model, see immediate "Thinking…"/typing feedback (like Cursor),
+> and get an AI response back rendered with **Markdown** formatting. This is the
+> acceptance test for Issue 13; do it on the emulator when we reach #13.
 - **Ask:** (a) new chat should default to my last-used/default model, not force a
   pick; (b) a sent "test" message shows greyed (stuck sending) and the AI never
   replies — find the bottleneck, test remotely, check logs; (c) chat queueing:
