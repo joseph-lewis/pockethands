@@ -40,6 +40,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/server/server_config.dart';
+import '../../conversations/profiles_service.dart';
 import '../notify/notify_settings_screen.dart';
 import 'project_settings_controller.dart';
 import 'project_settings_model.dart';
@@ -278,11 +280,15 @@ class _ModelRow {
   final Future<void> Function(String? profile) apply;
 }
 
-/// Models group (PRD §5.2 "Models"): the five per-project default-LLM overrides.
-/// Each row opens a profile entry sheet; a concrete name writes the `llm.*`
-/// override, "Inherit global" clears it. Reuses the app's `llm_profiles` naming
-/// (profile names) — the rich searchable picker can be swapped in later without
-/// changing the controller contract (it already takes a `String? profile`).
+/// Models group (PRD §5.2 "Models"): the per-project default-LLM overrides.
+///
+/// T20: each row now opens a **profile picker** (the saved-LLM-profiles
+/// bottom-sheet, same source as the chat `model_badge.dart`) plus an "Inherit
+/// global default" option — no more free-text profile-name entry. "Default
+/// model" and "Sentinel review model" stay top-level; the Autopilot models
+/// (default Autopilot model, oracle, oracle-prime, and the not-yet-server-backed
+/// Worker) collapse under one `ExpansionTile` so the list isn't tall. A concise
+/// one-line explainer accompanies Autopilot and every model row.
 class _ModelsGroup extends StatelessWidget {
   const _ModelsGroup({required this.state, required this.controller});
 
@@ -291,77 +297,133 @@ class _ModelsGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final llm = state.settings.llm;
-    final rows = <_ModelRow>[
-      _ModelRow(
-        path: 'llm.default_profile',
-        title: 'Default model',
-        description: 'The model used for everyday chat in this project.',
-        value: llm.defaultProfile,
-        apply: controller.setDefaultProfile,
-      ),
+
+    final defaultRow = _ModelRow(
+      path: 'llm.default_profile',
+      title: 'Default model',
+      description: 'Used for everyday chat in this project.',
+      value: llm.defaultProfile,
+      apply: controller.setDefaultProfile,
+    );
+    final sentinelRow = _ModelRow(
+      path: 'llm.sentinel_review_profile',
+      title: 'Sentinel review model',
+      description: 'Reviews each change for bugs before it lands.',
+      value: llm.sentinelReviewProfile,
+      apply: controller.setSentinelReviewProfile,
+    );
+    final autopilotRows = <_ModelRow>[
       _ModelRow(
         path: 'llm.default_autopilot_profile',
-        title: 'Default Autopilot Model',
-        description: 'The model that drives Autopilot loops here.',
+        title: 'Default Autopilot model',
+        description: 'Drives the build loop — writes and edits the code.',
         value: llm.defaultAutopilotProfile,
         apply: controller.setDefaultAutopilotProfile,
       ),
       _ModelRow(
         path: 'llm.autopilot_oracle_profile',
         title: 'Autopilot oracle',
-        description: 'Answers the loop’s blocking questions.',
+        description: 'Answers the loop’s blocking questions when it’s stuck.',
         value: llm.autopilotOracleProfile,
         apply: controller.setAutopilotOracleProfile,
       ),
       _ModelRow(
         path: 'llm.autopilot_oracle_prime_profile',
         title: 'Oracle prime',
-        description: 'The escalation oracle for harder calls.',
+        description: 'The escalation oracle for the harder judgement calls.',
         value: llm.autopilotOraclePrimeProfile,
         apply: controller.setAutopilotOraclePrimeProfile,
-      ),
-      _ModelRow(
-        path: 'llm.sentinel_review_profile',
-        title: 'Sentinel review',
-        description: 'The model that reviews each change.',
-        value: llm.sentinelReviewProfile,
-        apply: controller.setSentinelReviewProfile,
       ),
     ];
 
     return Column(
       children: [
-        for (final row in rows)
-          ListTile(
-            key: ValueKey('project-settings-${row.path}'),
-            leading: const Icon(Icons.psychology_outlined),
-            title: Text(row.title),
-            subtitle: Text(
-              (row.value == null || row.value!.trim().isEmpty)
-                  ? 'Inherit global default'
-                  : row.value!.trim(),
-            ),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _InheritChip(state: state, path: row.path),
-                const SizedBox(width: 4),
-                const Icon(Icons.chevron_right),
-              ],
-            ),
-            enabled: !state.saving,
-            onTap: () => _editProfile(context, row),
+        _modelTile(context, defaultRow),
+        ExpansionTile(
+          key: const ValueKey('project-settings-autopilot-models-group'),
+          leading: const Icon(Icons.smart_toy_outlined),
+          title: const Text('Autopilot models'),
+          subtitle: const Text(
+            'Autopilot runs multi-step coding loops on its own.',
           ),
+          childrenPadding: const EdgeInsets.only(bottom: 8),
+          children: [
+            for (final row in autopilotRows) _modelTile(context, row),
+            // Worker — there is NO server-side `llm` field for it yet (the
+            // project-settings schema's LLM slots are default / autopilot /
+            // oracle / oracle-prime / sentinel — no `worker`). Surface it as a
+            // disabled, clearly-labelled placeholder rather than writing to a
+            // key the server would reject. Tracked in
+            // docs/server-notes/2026-06-05-T20-autopilot-worker-llm-field.md
+            // (`### Needs server field`). T20 (b).
+            ListTile(
+              key: const ValueKey(
+                  'project-settings-llm.autopilot_worker_profile-disabled'),
+              leading: const Icon(Icons.engineering_outlined),
+              title: const Text('Worker'),
+              isThreeLine: true,
+              subtitle: Text(
+                'Per-task sub-agent the oracle hands work to.\n'
+                'Coming soon — needs a server field.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              enabled: false,
+            ),
+          ],
+        ),
+        _modelTile(context, sentinelRow),
       ],
     );
   }
 
-  Future<void> _editProfile(BuildContext context, _ModelRow row) async {
+  /// A single tappable model row: title, the selected profile (or "Inherit
+  /// global default"), a muted one-line explainer, and the inherit/override
+  /// chip. Tapping opens the [_ModelProfilePickerSheet].
+  Widget _modelTile(BuildContext context, _ModelRow row) {
+    final theme = Theme.of(context);
+    final selected = (row.value == null || row.value!.trim().isEmpty)
+        ? 'Inherit global default'
+        : row.value!.trim();
+    return ListTile(
+      key: ValueKey('project-settings-${row.path}'),
+      leading: const Icon(Icons.psychology_outlined),
+      title: Text(row.title),
+      isThreeLine: true,
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(selected),
+          Text(
+            row.description,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _InheritChip(state: state, path: row.path),
+          const SizedBox(width: 4),
+          const Icon(Icons.chevron_right),
+        ],
+      ),
+      enabled: !state.saving,
+      onTap: () => _pickProfile(context, row),
+    );
+  }
+
+  Future<void> _pickProfile(BuildContext context, _ModelRow row) async {
     final result = await showModalBottomSheet<_ProfileChoice>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => _ProfileSheet(title: row.title, initial: row.value ?? ''),
+      builder: (ctx) =>
+          _ModelProfilePickerSheet(title: row.title, current: row.value),
     );
     if (result == null) return;
     await row.apply(result.clear ? null : result.profile);
@@ -376,76 +438,204 @@ class _ProfileChoice {
   final bool clear;
 }
 
-/// Profile entry bottom-sheet body. A [StatefulWidget] so it owns and disposes
-/// its own [TextEditingController] cleanly (disposing inline after the sheet pops
-/// races the exit animation and corrupts the focus scope — guardrail 2026-06-03).
-class _ProfileSheet extends StatefulWidget {
-  const _ProfileSheet({required this.title, required this.initial});
+/// Profile-picker bottom-sheet for a single Models row (T20). Fetches the
+/// user's saved LLM profiles (`GET /settings/profiles`, the same source the chat
+/// model badge uses) and lets them pick one or choose "Inherit global default".
+/// A [ConsumerStatefulWidget] so it can read the profiles service + server
+/// config and own its own load state. Pops a [_ProfileChoice]: `clear: true` for
+/// inherit, or a concrete `profile` name. The user's globally-active profile is
+/// starred (★); the currently-bound choice is check-marked.
+class _ModelProfilePickerSheet extends ConsumerStatefulWidget {
+  const _ModelProfilePickerSheet({required this.title, required this.current});
+
   final String title;
-  final String initial;
+
+  /// The currently-selected profile name (override), or null = inheriting.
+  final String? current;
 
   @override
-  State<_ProfileSheet> createState() => _ProfileSheetState();
+  ConsumerState<_ModelProfilePickerSheet> createState() =>
+      _ModelProfilePickerSheetState();
 }
 
-class _ProfileSheetState extends State<_ProfileSheet> {
-  late final TextEditingController _field =
-      TextEditingController(text: widget.initial);
+class _ModelProfilePickerSheetState
+    extends ConsumerState<_ModelProfilePickerSheet> {
+  bool _loading = true;
+  String? _error;
+  List<LlmProfile> _profiles = const <LlmProfile>[];
+  String? _activeProfile;
 
   @override
-  void dispose() {
-    _field.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    // ignore: discarded_futures
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    final service = ref.read(profilesServiceProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final result = await service.list(baseUrl: baseUrl);
+    if (!mounted) return;
+    switch (result) {
+      case ListProfilesOk(:final profiles, :final activeProfile):
+        setState(() {
+          _loading = false;
+          _profiles = profiles;
+          _activeProfile = activeProfile;
+        });
+      case ListProfilesUnauthorized():
+        setState(() {
+          _loading = false;
+          _error = 'Your session expired. Please sign in again.';
+        });
+      case ListProfilesError(:final message):
+        setState(() {
+          _loading = false;
+          _error = message;
+        });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        top: 16,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 16,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(widget.title, style: theme.textTheme.titleMedium),
-          const SizedBox(height: 4),
-          Text(
-            'Enter an LLM profile name, or inherit the global default.',
-            style: theme.textTheme.bodySmall,
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            key: const ValueKey('project-settings-profile-field'),
-            controller: _field,
-            decoration: const InputDecoration(
-              labelText: 'Profile name',
-              border: OutlineInputBorder(),
+    final scheme = theme.colorScheme;
+    final current = widget.current?.trim();
+    final isInheriting = current == null || current.isEmpty;
+
+    Widget body;
+    if (_loading) {
+      body = const Padding(
+        padding: EdgeInsets.symmetric(vertical: 48),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    } else if (_error != null) {
+      body = Padding(
+        padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.error_outline, size: 48, color: scheme.error),
+            const SizedBox(height: 8),
+            Text("Couldn't load profiles",
+                style: theme.textTheme.titleMedium, textAlign: TextAlign.center),
+            const SizedBox(height: 4),
+            Text(
+              _error!,
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: scheme.onSurfaceVariant),
+              textAlign: TextAlign.center,
             ),
+            const SizedBox(height: 16),
+            FilledButton.tonal(
+              key: const ValueKey('project-settings-profile-picker-retry'),
+              onPressed: _load,
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      );
+    } else {
+      body = ListView(
+        key: const ValueKey('project-settings-profile-picker-list'),
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        children: [
+          // "Inherit global default" is always the first, always-available row.
+          ListTile(
+            key: const ValueKey('project-settings-profile-picker-inherit'),
+            leading: Icon(
+              isInheriting ? Icons.check_circle : Icons.public,
+              color: isInheriting ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+            title: const Text('Inherit global default'),
+            subtitle: const Text('Use the global default for this slot.'),
+            onTap: () => Navigator.of(context)
+                .pop(const _ProfileChoice(clear: true)),
           ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              TextButton(
-                key: const ValueKey('project-settings-profile-inherit'),
-                onPressed: () => Navigator.of(context)
-                    .pop(const _ProfileChoice(clear: true)),
-                child: const Text('Inherit global'),
+          if (_profiles.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text(
+                'No saved profiles yet. Create one in Settings → Profiles.',
+                style: theme.textTheme.bodyMedium
+                    ?.copyWith(color: scheme.onSurfaceVariant),
               ),
-              const Spacer(),
-              FilledButton(
-                key: const ValueKey('project-settings-profile-save'),
-                onPressed: () => Navigator.of(context)
-                    .pop(_ProfileChoice(profile: _field.text)),
-                child: const Text('Save'),
+            )
+          else
+            for (final p in _profiles)
+              ListTile(
+                key: ValueKey(
+                    'project-settings-profile-picker-row-${p.name}'),
+                leading: Icon(
+                  p.name == current ? Icons.check_circle : Icons.tune,
+                  color:
+                      p.name == current ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+                title: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        p.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (p.name == _activeProfile)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child:
+                            Icon(Icons.star, size: 16, color: scheme.primary),
+                      ),
+                  ],
+                ),
+                subtitle: p.model == null
+                    ? null
+                    : Text(p.model!,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                onTap: () => Navigator.of(context)
+                    .pop(_ProfileChoice(profile: p.name)),
               ),
-            ],
-          ),
         ],
+      );
+    }
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: scheme.outlineVariant,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(widget.title, style: theme.textTheme.titleMedium),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Flexible(child: body),
+          ],
+        ),
       ),
     );
   }

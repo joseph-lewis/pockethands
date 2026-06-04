@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:pockethands/features/conversations/profiles_service.dart';
 import 'package:pockethands/features/settings/project_settings/project_settings_model.dart';
 import 'package:pockethands/features/settings/project_settings/project_settings_screen.dart';
 import 'package:pockethands/features/settings/project_settings/project_settings_service.dart';
@@ -98,10 +99,40 @@ class _FakeService extends ProjectSettingsService {
   }
 }
 
-Widget _wrap(_FakeService fake, {String? repoKey, String? repoLabel}) {
+/// In-memory profiles service for the T20 model-picker sheet. Returns a canned
+/// list (or an error) without touching the wire.
+class _FakeProfilesService extends ProfilesService {
+  _FakeProfilesService() : super(dio: Dio());
+
+  ListProfilesResult listResult = const ListProfilesOk(
+    profiles: <LlmProfile>[
+      LlmProfile(name: 'opus', model: 'anthropic/claude-opus'),
+      LlmProfile(name: 'haiku', model: 'anthropic/claude-haiku'),
+    ],
+    activeProfile: 'opus',
+  );
+  int listCalls = 0;
+
+  @override
+  Future<ListProfilesResult> list({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    listCalls++;
+    return listResult;
+  }
+}
+
+Widget _wrap(
+  _FakeService fake, {
+  String? repoKey,
+  String? repoLabel,
+  _FakeProfilesService? profiles,
+}) {
   return ProviderScope(
     overrides: <Override>[
       projectSettingsServiceProvider.overrideWithValue(fake),
+      profilesServiceProvider.overrideWithValue(profiles ?? _FakeProfilesService()),
     ],
     child: MaterialApp(
       home: ProjectSettingsScreen(repoKey: repoKey, repoLabel: repoLabel),
@@ -118,12 +149,14 @@ Future<void> _pumpScreen(
   _FakeService fake, {
   String? repoKey,
   String? repoLabel,
+  _FakeProfilesService? profiles,
 }) async {
   tester.view.physicalSize = const Size(1200, 2600);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(_wrap(fake, repoKey: repoKey, repoLabel: repoLabel));
+  await tester.pumpWidget(_wrap(fake,
+      repoKey: repoKey, repoLabel: repoLabel, profiles: profiles));
   await tester.pumpAndSettle();
 }
 
@@ -402,6 +435,88 @@ void main() {
       );
       expect(tile.enabled, false);
       expect(tile.onTap, isNull);
+    });
+  });
+
+  group('Models — profile pickers (T20)', () {
+    testWidgets('tapping a model row opens a profile picker, not a TextField',
+        (tester) async {
+      final fake = _FakeService();
+      final profiles = _FakeProfilesService();
+      await _pumpScreen(tester, fake, profiles: profiles);
+
+      // The "Default model" row is top-level (not inside the Autopilot group).
+      await tester.tap(
+        find.byKey(const ValueKey('project-settings-llm.default_profile')),
+      );
+      await tester.pumpAndSettle();
+
+      // A picker list appeared — and it is NOT the old free-text field.
+      expect(
+        find.byKey(const ValueKey('project-settings-profile-picker-list')),
+        findsOneWidget,
+      );
+      expect(find.byType(TextField), findsNothing);
+      // The saved profiles + the inherit option are listed.
+      expect(
+        find.byKey(const ValueKey('project-settings-profile-picker-inherit')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('project-settings-profile-picker-row-opus')),
+        findsOneWidget,
+      );
+      expect(profiles.listCalls, greaterThanOrEqualTo(1));
+    });
+
+    testWidgets('selecting a profile persists exactly the llm leaf diff',
+        (tester) async {
+      final fake = _FakeService();
+      await _pumpScreen(tester, fake, profiles: _FakeProfilesService());
+
+      await tester.tap(
+        find.byKey(const ValueKey('project-settings-llm.default_profile')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('project-settings-profile-picker-row-opus')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(fake.sentDiffs.single, <String, dynamic>{
+        'llm': <String, dynamic>{'default_profile': 'opus'},
+      });
+    });
+
+    testWidgets('Autopilot models group collapses then expands', (tester) async {
+      final fake = _FakeService();
+      await _pumpScreen(tester, fake, profiles: _FakeProfilesService());
+
+      // The expander is present; its child rows are NOT in the tree while
+      // collapsed (ExpansionTile removes children when closed).
+      expect(
+        find.byKey(
+            const ValueKey('project-settings-autopilot-models-group')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(
+            const ValueKey('project-settings-llm.default_autopilot_profile')),
+        findsNothing,
+      );
+
+      await tester.tap(find.text('Autopilot models'));
+      await tester.pumpAndSettle();
+
+      // Now the autopilot rows + the disabled Worker placeholder are visible.
+      expect(
+        find.byKey(
+            const ValueKey('project-settings-llm.default_autopilot_profile')),
+        findsOneWidget,
+      );
+      final worker = tester.widget<ListTile>(find.byKey(const ValueKey(
+          'project-settings-llm.autopilot_worker_profile-disabled')));
+      expect(worker.enabled, false);
     });
   });
 }
