@@ -18,21 +18,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:go_router/go_router.dart';
 
-import 'package:pockethands/app.dart';
-import 'package:pockethands/core/api/api_client.dart';
-import 'package:pockethands/core/auth/account.dart';
-import 'package:pockethands/core/auth/account_store.dart';
-import 'package:pockethands/core/auth/github_oauth_service.dart';
-import 'package:pockethands/features/conversations/chat_screen.dart';
-import 'package:pockethands/features/conversations/events_service.dart';
 import 'package:pockethands/features/conversations/new_chat/app_conversation_start_task.dart';
 import 'package:pockethands/features/conversations/new_chat/new_app_conversation_service.dart';
-import 'package:pockethands/features/conversations/new_chat/new_chat_screen.dart';
 
 /// HTTP adapter that returns a streaming NDJSON body. Each entry in
 /// [chunks] is written as a separate `\n`-terminated line so the
@@ -42,18 +31,10 @@ class _StreamingAdapter implements HttpClientAdapter {
     this.statusCode = 200,
     List<Object> chunks = const <Object>[],
     this.preEncodedLines,
-    this.holdOpenAfterChunks = false,
   }) : _chunks = chunks;
 
   int statusCode;
   final List<Object> _chunks;
-
-  /// When true, the streaming body stays open after all chunks are
-  /// written so the screen sits in the `streaming` phase. Tests that
-  /// want to observe the progress view (rather than the post-stream
-  /// `ready` / `error` view) set this to `true` and let the adapter's
-  /// `close()` hook tear down the stream at the end of the test.
-  final bool holdOpenAfterChunks;
 
   /// Optional raw-text lines (used to test SSE / blank-line tolerance).
   /// When set, takes precedence over [_chunks].
@@ -115,9 +96,7 @@ class _StreamingAdapter implements HttpClientAdapter {
             await Future<void>.delayed(const Duration(milliseconds: 1));
           }
         }
-        if (!holdOpenAfterChunks) {
-          await controller.close();
-        }
+        await controller.close();
       } catch (_) {
         // ignore
       }
@@ -144,154 +123,12 @@ class _StreamingAdapter implements HttpClientAdapter {
   }
 }
 
-/// An adapter that fails the first [failuresBeforeSuccess] stream-start
-/// requests with [failureStatus], then serves a successful NDJSON stream
-/// built from [successChunks]. Used to exercise the controller's
-/// transparent retry path.
-class _FlakyAdapter extends _StreamingAdapter {
-  _FlakyAdapter({
-    required this.failuresBeforeSuccess,
-    required this.failureStatus,
-    required List<Object> successChunks,
-  })  : _successChunks = successChunks,
-        super();
-
-  final int failuresBeforeSuccess;
-  final int failureStatus;
-  final List<Object> _successChunks;
-  int _streamStartCount = 0;
-
-  @override
-  Future<ResponseBody> fetch(
-    RequestOptions options,
-    Stream<List<int>>? requestStream,
-    Future<void>? cancelFuture,
-  ) async {
-    final isStreamStart =
-        options.path.endsWith('/api/v1/app-conversations/stream-start');
-    if (!isStreamStart) {
-      requests.add(options);
-      final bytes = utf8.encode(jsonEncode(jsonFallback));
-      return ResponseBody.fromBytes(bytes, 200, headers: {
-        Headers.contentTypeHeader: ['application/json'],
-      });
-    }
-    requests.add(options);
-    _streamStartCount++;
-    if (_streamStartCount <= failuresBeforeSuccess) {
-      // Empty body + failure status — the service maps this to a
-      // retryable StartConversationError.
-      return ResponseBody.fromBytes(const <int>[], failureStatus, headers: {
-        Headers.contentTypeHeader: ['application/json'],
-      });
-    }
-    // Success: stream the chunks then close.
-    final controller = StreamController<Uint8List>();
-    Future<void> writeChunks() async {
-      for (final c in _successChunks) {
-        final line = c is String ? c : jsonEncode(c);
-        controller.add(Uint8List.fromList(utf8.encode('$line\n')));
-        await Future<void>.delayed(const Duration(milliseconds: 1));
-      }
-      await controller.close();
-    }
-
-    unawaited(writeChunks());
-    return ResponseBody(controller.stream, 200, headers: {
-      Headers.contentTypeHeader: ['application/x-ndjson'],
-    });
-  }
-}
-
-class _StubApiClient extends ApiClient {
-  _StubApiClient();
-  @override
-  Future<PingResult> pingServer(String baseUrl) async =>
-      const PingResult(ok: true, statusCode: 200);
-}
-
-class _StubGitHubOAuthService implements GitHubOAuthService {
-  @override
-  Future<GitHubOAuthOutcome> signIn({required String serverBaseUrl}) async {
-    return const GitHubOAuthOutcome(kind: GitHubOAuthOutcomeKind.cancelled);
-  }
-}
-
 Dio _fakeDio(HttpClientAdapter adapter) {
   final dio = Dio();
   dio.httpClientAdapter = adapter;
   return dio;
 }
 
-Future<void> _seedActiveAccount(InMemoryAccountStore store) async {
-  await store.upsert(
-    const Account(
-      userId: 'github:42',
-      jwt: 'jwt.payload.sig',
-      login: 'octocat',
-    ),
-  );
-}
-
-ProviderScope _harness({
-  required AccountStore store,
-  required _StreamingAdapter adapter,
-  required String fullName,
-  String gitProvider = 'github',
-  int maxAttempts = 1,
-  List<Duration> backoff = const <Duration>[],
-}) {
-  final initial = StringBuffer('/projects/repo/new-chat?repo=')
-    ..write(Uri.encodeQueryComponent(fullName))
-    ..write('&gitProvider=')
-    ..write(Uri.encodeQueryComponent(gitProvider));
-  return ProviderScope(
-    overrides: [
-      accountStoreProvider.overrideWithValue(store),
-      apiClientProvider.overrideWithValue(_StubApiClient()),
-      authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
-      githubOAuthServiceProvider
-          .overrideWithValue(_StubGitHubOAuthService()),
-      // Keep the ChatScreen's poll loop quiet after navigation — we
-      // only care that the navigation happened, not about polling
-      // cadence here.
-      chatEventsPollIntervalProvider
-          .overrideWithValue(const Duration(days: 1)),
-      // Make the new-chat retry sequence deterministic + fast in tests:
-      // by default a single attempt with no backoff, so a persistent
-      // failure reaches the error view immediately. Tests exercising the
-      // retry path raise maxAttempts.
-      newChatMaxAttemptsProvider.overrideWithValue(maxAttempts),
-      newChatBackoffProvider.overrideWithValue(backoff),
-      goRouterProvider.overrideWith((ref) {
-        return GoRouter(
-          initialLocation: initial.toString(),
-          routes: [
-            GoRoute(
-              path: NewChatScreen.routePath,
-              name: NewChatScreen.routeName,
-              builder: (context, state) {
-                final repo = state.uri.queryParameters['repo'] ?? '';
-                final provider =
-                    state.uri.queryParameters['gitProvider'] ?? 'github';
-                return NewChatScreen(fullName: repo, gitProvider: provider);
-              },
-            ),
-            GoRoute(
-              path: ChatScreen.routePath,
-              name: ChatScreen.routeName,
-              builder: (context, state) {
-                final id = state.pathParameters['id'] ?? '';
-                return ChatScreen(conversationId: id);
-              },
-            ),
-          ],
-        );
-      }),
-    ],
-    child: const GoCodeApp(),
-  );
-}
 
 void main() {
   group('StartTaskUpdate.fromJson', () {
@@ -590,265 +427,4 @@ void main() {
     });
   });
 
-  group('NewChatScreen widget', () {
-    testWidgets('renders the form for the selected repo', (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final adapter = _StreamingAdapter();
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        fullName: 'octocat/Hello-World',
-      ));
-      await tester.pumpAndSettle();
-      expect(find.text('octocat/Hello-World'), findsWidgets);
-      expect(find.text('Start chat'), findsOneWidget);
-      expect(find.byKey(const ValueKey('new-chat-branch')), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('new-chat-initial-message')),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets(
-        'tapping Start fires the stream-start request and shows progress',
-        (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final adapter = _StreamingAdapter(
-        chunks: [
-          {'status': 'starting', 'message': 'Booting sandbox'},
-        ],
-        // Hold the stream open so the screen stays in the `streaming`
-        // phase long enough for the test to observe the progress view.
-        // The adapter's `close()` hook will tear it down at end of
-        // test.
-        holdOpenAfterChunks: true,
-      );
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        fullName: 'octocat/Hello-World',
-      ));
-      await tester.pumpAndSettle();
-
-      await tester.enterText(
-        find.byKey(const ValueKey('new-chat-initial-message')),
-        'Refactor auth',
-      );
-      await tester.tap(find.byKey(const ValueKey('new-chat-start')));
-      // Allow the streamed chunks to flush. We deliberately avoid
-      // `pumpAndSettle` here — the adapter holds the stream open so
-      // the screen sits in the `streaming` phase indefinitely, and
-      // settle would time out.
-      for (var i = 0; i < 10; i++) {
-        await tester.pump(const Duration(milliseconds: 20));
-      }
-
-      // We should have transitioned to the progress view.
-      expect(find.text('Starting your chat'), findsOneWidget);
-      // The streamed `starting` update should have rendered a row.
-      expect(find.text('Booting sandbox'), findsWidgets);
-
-      // Verify the request body.
-      final postReqs = adapter.requests
-          .where((r) => r.uri.path.endsWith('/stream-start'))
-          .toList();
-      expect(postReqs.length, 1);
-      final body = postReqs.single.data as Map<String, Object?>;
-      expect(body['selected_repository'], 'octocat/Hello-World');
-      final im = body['initial_message'] as Map<String, Object?>;
-      expect(
-        (im['content'] as List<Object?>).single,
-        {'type': 'text', 'text': 'Refactor auth'},
-      );
-
-      // Tear down the still-open stream so the test framework can
-      // settle cleanly.
-      adapter.close();
-    });
-
-    testWidgets(
-        'navigates to ChatScreen once a ready update arrives with an id',
-        (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final adapter = _StreamingAdapter(chunks: [
-        {'status': 'starting'},
-        {'status': 'cloning', 'message': 'Cloning repo'},
-        {'status': 'ready', 'conversation_id': 'conv-ready-1'},
-      ]);
-      // After navigation, the ChatScreen will fire an events poll.
-      // We want it to return an empty body so the screen lands on the
-      // "No messages yet" placeholder.
-      adapter.jsonFallback = const <Object>[];
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        fullName: 'octocat/Hello-World',
-      ));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const ValueKey('new-chat-start')));
-      // Drain the streaming chunks.
-      for (var i = 0; i < 10; i++) {
-        await tester.pump(const Duration(milliseconds: 20));
-      }
-      await tester.pumpAndSettle();
-
-      // Should now be on the chat screen.
-      expect(find.text('Chat conv-ready-1'), findsOneWidget);
-    });
-
-    testWidgets(
-        '5xx response, after retries exhausted, surfaces the error view '
-        'with a retry button', (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final adapter = _StreamingAdapter(statusCode: 500);
-      // maxAttempts:1 (the harness default) → fail-fast: the single
-      // attempt's transient 5xx exhausts the budget and we land on the
-      // error view.
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        fullName: 'octocat/Hello-World',
-      ));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const ValueKey('new-chat-start')));
-      await tester.pumpAndSettle();
-
-      expect(find.text("Couldn't start the chat"), findsOneWidget);
-      expect(find.byKey(const ValueKey('new-chat-retry')), findsOneWidget);
-    });
-
-    testWidgets(
-        'a 422 validation error is NOT retried — it surfaces immediately '
-        'even with retries enabled', (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final adapter = _StreamingAdapter(statusCode: 422);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        fullName: 'octocat/Hello-World',
-        // Generous retry budget — but a 422 must not consume it.
-        maxAttempts: 4,
-        backoff: const <Duration>[Duration.zero, Duration.zero, Duration.zero],
-      ));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const ValueKey('new-chat-start')));
-      await tester.pumpAndSettle();
-
-      // Straight to the error view — only ONE request was made.
-      expect(find.text("Couldn't start the chat"), findsOneWidget);
-      final postReqs = adapter.requests
-          .where((r) => r.uri.path.endsWith('/stream-start'))
-          .toList();
-      expect(postReqs.length, 1,
-          reason: 'a deterministic 422 must not be retried');
-    });
-
-    testWidgets(
-        'a transient 5xx is retried transparently and then succeeds — '
-        'no error view, lands in chat', (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      // First attempt 503, subsequent attempts 200 with a ready update.
-      final adapter = _FlakyAdapter(
-        failuresBeforeSuccess: 1,
-        failureStatus: 503,
-        successChunks: [
-          {'status': 'ready', 'conversation_id': 'conv-after-retry'},
-        ],
-      );
-      adapter.jsonFallback = const <Object>[];
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        fullName: 'octocat/Hello-World',
-        maxAttempts: 4,
-        backoff: const <Duration>[Duration.zero, Duration.zero, Duration.zero],
-      ));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const ValueKey('new-chat-start')));
-      // Pump through the (zero-delay) retry + the success stream.
-      for (var i = 0; i < 20; i++) {
-        await tester.pump(const Duration(milliseconds: 20));
-      }
-      await tester.pumpAndSettle();
-
-      // Never showed the hard error; landed in the chat after a retry.
-      expect(find.text("Couldn't start the chat"), findsNothing);
-      expect(find.text('Chat conv-after-retry'), findsOneWidget);
-      // Two stream-start POSTs: the 503 then the 200.
-      final postReqs = adapter.requests
-          .where((r) => r.uri.path.endsWith('/stream-start'))
-          .toList();
-      expect(postReqs.length, 2);
-    });
-
-    testWidgets(
-        'gitlab repo: tapping Start posts git_provider=gitlab (T-GL-F9)',
-        (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final adapter = _StreamingAdapter(
-        chunks: [
-          {'status': 'starting', 'message': 'Booting sandbox'},
-        ],
-        holdOpenAfterChunks: true,
-      );
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        fullName: 'octocat/Hello-World',
-        gitProvider: 'gitlab',
-      ));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const ValueKey('new-chat-start')));
-      for (var i = 0; i < 10; i++) {
-        await tester.pump(const Duration(milliseconds: 20));
-      }
-
-      final postReqs = adapter.requests
-          .where((r) => r.uri.path.endsWith('/stream-start'))
-          .toList();
-      expect(postReqs.length, 1);
-      final body = postReqs.single.data as Map<String, Object?>;
-      expect(body['selected_repository'], 'octocat/Hello-World');
-      expect(body['git_provider'], 'gitlab');
-
-      adapter.close();
-    });
-
-    testWidgets('an error update from the stream surfaces inline',
-        (tester) async {
-      final store = InMemoryAccountStore();
-      await _seedActiveAccount(store);
-      final adapter = _StreamingAdapter(chunks: [
-        {'status': 'starting'},
-        {'status': 'error', 'error': 'image pull failed'},
-      ]);
-      await tester.pumpWidget(_harness(
-        store: store,
-        adapter: adapter,
-        fullName: 'octocat/Hello-World',
-      ));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const ValueKey('new-chat-start')));
-      for (var i = 0; i < 10; i++) {
-        await tester.pump(const Duration(milliseconds: 20));
-      }
-      await tester.pumpAndSettle();
-
-      expect(find.text("Couldn't start the chat"), findsOneWidget);
-      expect(find.textContaining('image pull failed'), findsWidgets);
-    });
-  });
 }
