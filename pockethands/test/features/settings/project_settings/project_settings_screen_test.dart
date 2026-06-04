@@ -436,6 +436,41 @@ void main() {
       expect(tile.enabled, false);
       expect(tile.onTap, isNull);
     });
+
+    testWidgets(
+        'T15: one "Notifications" group with two labelled sub-headers + '
+        'explainers, both layers co-located', (tester) async {
+      final fake = _FakeService();
+      await _pumpScreen(tester, fake);
+
+      // Single parent group header.
+      expect(find.text('Notifications'), findsOneWidget);
+      // The two distinct layers are labelled as sub-headers...
+      expect(
+        find.byKey(const ValueKey(
+            'project-settings-notify-subheader-Git stop-hook (your computer)')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey(
+            'project-settings-notify-subheader-Phone alerts (this app, FCM)')),
+        findsOneWidget,
+      );
+      // ...and their toggles are NOT merged — both layers' controls still
+      // render (the stop-hook Notify route tile + an FCM push toggle).
+      expect(
+        find.byKey(const ValueKey('project-settings-notify-tile')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(
+            const ValueKey('project-settings-push-autopilot-finished-switch')),
+        findsOneWidget,
+      );
+      // The old separate top-level section headers are gone.
+      expect(find.text('Notify (auto-push / stop hook)'), findsNothing);
+      expect(find.text('Phone notifications'), findsNothing);
+    });
   });
 
   group('Models — profile pickers (T20)', () {

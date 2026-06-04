@@ -114,9 +114,26 @@ class _ProjectSettingsScreenState extends ConsumerState<ProjectSettingsScreen> {
                   _ModelsGroup(state: state, controller: controller),
                   const _SectionHeader('Git publishing'),
                   _GitPublishingGroup(state: state, controller: controller),
-                  const _SectionHeader('Notify (auto-push / stop hook)'),
+                  // T15: the two notification layers are co-located under one
+                  // "Notifications" group with clearly labelled sub-headers.
+                  // They are DIFFERENT layers (PRD §3 "Why notify and push are
+                  // separate") so their toggles are NOT merged — only grouped +
+                  // labelled so they don't read as duplicate device-notify
+                  // logic.
+                  const _SectionHeader('Notifications'),
+                  const _NotifySubHeader(
+                    title: 'Git stop-hook (your computer)',
+                    explainer:
+                        'Auto-push & commit-message settings that run on your '
+                        'dev machine when a coding run finishes.',
+                  ),
                   const _NotifyGroup(),
-                  const _SectionHeader('Phone notifications'),
+                  const _NotifySubHeader(
+                    title: 'Phone alerts (this app, FCM)',
+                    explainer:
+                        'Push pings sent to this phone via Firebase when '
+                        'Autopilot or a chat event happens.',
+                  ),
                   _PhoneNotificationsGroup(
                       state: state, controller: controller),
                   if (state.unauthorized || state.lastError != null)
@@ -1192,6 +1209,40 @@ class _SectionHeader extends StatelessWidget {
           color: theme.colorScheme.primary,
           fontWeight: FontWeight.w600,
         ),
+      ),
+    );
+  }
+}
+
+/// A labelled sub-header inside the consolidated "Notifications" group (T15):
+/// a bold layer title plus a one-line explainer, so the two distinct layers
+/// (the dev-machine git stop-hook vs the app-side Firebase phone alerts) read
+/// as clearly separate rather than duplicate device-notify logic. The toggles
+/// underneath each header are NOT merged — this only co-locates + labels them.
+class _NotifySubHeader extends StatelessWidget {
+  const _NotifySubHeader({required this.title, required this.explainer});
+
+  final String title;
+  final String explainer;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            key: ValueKey('project-settings-notify-subheader-$title'),
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(explainer, style: theme.textTheme.bodySmall),
+        ],
       ),
     );
   }

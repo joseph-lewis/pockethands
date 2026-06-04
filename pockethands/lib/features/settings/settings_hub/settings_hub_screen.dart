@@ -53,8 +53,6 @@ import '../../../core/server/server_config.dart';
 import '../../../services/push_notification_service.dart';
 import '../../active_runs/active_runs_screen.dart';
 import '../agent_config_sync/agent_config_sync_screen.dart';
-import '../connect_agent/connect_agent_screen.dart';
-import '../connect_agent/connected_agents_screen.dart';
 import '../knowledge_health/knowledge_health_screen.dart';
 import '../linked_providers/linked_providers_screen.dart';
 import '../llm_profiles/llm_profiles_screen.dart';
@@ -88,34 +86,25 @@ const double _kTwoColumnBreakpoint = 768;
 const List<_Section> _kSections = [
   // GOCODE_NOTIFY_ENHANCEMENT PRD §5.1 (T-A6) — Notify is a core brand feature
   // now, so its section is PROMOTED to the very top of the hub (above "Profile
-  // & Account") and renamed "GoCode Notify". The first row is the new
-  // first-class Notify settings surface (NotifySettingsScreen); the pairing
-  // CTA + connected-agents management stay beneath it.
+  // & Account") and renamed "GoCode Notify".
+  //
+  // T15 consolidation: the section used to carry THREE rows — the Notify
+  // settings surface plus a "Connect a device" CTA and a "Connected devices"
+  // manager. Those last two are now redundant: NotifySettingsScreen already
+  // hosts a "Connected machines" group (list + rename + revoke) and a "Connect
+  // another machine" entry into the same pairing screen. So the hub collapses
+  // to a SINGLE "GoCode Notify" entry whose one screen contains every former
+  // sub-surface (what gets notified · quiet hours · auto-push · connected
+  // devices · connect a new device). Fewer top-level rows, no lost capability.
   _Section(
     label: 'GoCode Notify',
     rows: [
       _SettingsRow(
         icon: Icons.notifications_active_outlined,
         title: 'GoCode Notify',
-        subtitle: 'Auto-push, quiet hours, what gets notified',
-        routeName: NotifySettingsScreen.routeName,
-      ),
-      // GOCODE_NOTIFY PRD §6.1/§6.4 — the marketing-funnel CTA.
-      _SettingsRow(
-        icon: Icons.phonelink_ring_outlined,
-        title: 'Connect a device',
         subtitle:
-            'Get a phone notification when a coding run on your computer '
-            'finishes — free',
-        routeName: ConnectAgentScreen.routeName,
-      ),
-      // GOCODE_NOTIFY PRD §6.2 — manage (list + revoke) the devices already
-      // paired with this account.
-      _SettingsRow(
-        icon: Icons.devices_outlined,
-        title: 'Connected devices',
-        subtitle: 'See and disconnect the devices linked to your phone',
-        routeName: ConnectedAgentsScreen.routeName,
+            'Auto-push, quiet hours, what gets notified & connected devices',
+        routeName: NotifySettingsScreen.routeName,
       ),
     ],
   ),

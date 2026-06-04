@@ -52,18 +52,23 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('adds a first-class "GoCode Notify" settings row',
-        (tester) async {
+    testWidgets(
+        'consolidates to a single "GoCode Notify" row (T15) — the old '
+        'standalone device rows are gone', (tester) async {
       await _pumpHub(tester);
 
-      // The new settings-surface row (title == section label "GoCode Notify").
+      // The single consolidated settings-surface row. Its subtitle now reflects
+      // that the one screen also hosts connected-device management.
       expect(
-        find.text('Auto-push, quiet hours, what gets notified'),
+        find.text(
+            'Auto-push, quiet hours, what gets notified & connected devices'),
         findsOneWidget,
       );
-      // The pairing CTA + management rows are retained beneath it.
-      expect(find.text('Connect a device'), findsOneWidget);
-      expect(find.text('Connected devices'), findsOneWidget);
+      // T15: the former separate "Connect a device" + "Connected devices" hub
+      // rows are removed — NotifySettingsScreen already hosts both (its
+      // "Connect another machine" entry + "Connected machines" group).
+      expect(find.text('Connect a device'), findsNothing);
+      expect(find.text('Connected devices'), findsNothing);
     });
 
     testWidgets('promotes GoCode Notify above Profile & Account',
