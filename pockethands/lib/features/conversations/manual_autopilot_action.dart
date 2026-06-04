@@ -16,8 +16,16 @@
 // `_startAutopilot()`. The widgets are purely presentational — they own no state
 // and make no network calls — so the manual override is trivially testable in
 // isolation (the widget test long-presses / taps and asserts the callback
-// fires). When the callback is null the affordance is inert (e.g. an empty
-// composer has nothing to run).
+// fires).
+//
+// Two DIFFERENT disabling mechanisms exist (don't conflate them):
+//   - [SendButtonAutopilotLongPress] takes a NULLABLE callback; a null
+//     `onRunAutopilot` makes the long-press inert (e.g. an empty composer /
+//     in-flight send, mirroring the send button's own disabled state).
+//   - [AutopilotOverflowMenuItem] takes a REQUIRED non-null callback and is
+//     instead made inert via its `loopActive` flag (UX fix #12): when a loop is
+//     already running the row renders disabled as "Autopilot is running" rather
+//     than offering to start a second plan.
 
 import 'package:flutter/material.dart';
 
@@ -74,15 +82,33 @@ class AutopilotOverflowMenuItem extends StatelessWidget {
   const AutopilotOverflowMenuItem({
     super.key = kAutopilotOverflowItemKey,
     required this.onRunAutopilot,
+    this.loopActive = false,
   });
 
   /// Tapped "Run on Autopilot" — start the autonomous loop directly, bypassing
-  /// the classifier.
+  /// the classifier. Inert (the row is shown disabled) when [loopActive].
   final VoidCallback onRunAutopilot;
+
+  /// True when an Autopilot loop is already running for this conversation. The
+  /// row then reflects that state ("Autopilot is running") and is disabled so
+  /// the user can't accidentally kick off a second plan — the chat is already
+  /// orange-themed and the inline status strip shows progress (UX fix #12).
+  final bool loopActive;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    if (loopActive) {
+      return ListTile(
+        enabled: false,
+        leading: Icon(Icons.bolt, color: scheme.onSurfaceVariant),
+        title: const Text('Autopilot is running'),
+        subtitle: const Text(
+          'A plan is already running for this chat — use the status strip '
+          'above to view or stop it',
+        ),
+      );
+    }
     return ListTile(
       leading: Icon(Icons.bolt, color: scheme.primary),
       title: const Text('Run on Autopilot'),

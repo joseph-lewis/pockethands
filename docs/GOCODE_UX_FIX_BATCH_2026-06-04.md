@@ -349,7 +349,31 @@ No tests referenced the removed key. 16/16 home tests pass, analyze clean.
   the chat overflow menu (or the new chat-AppBar affordance) routing to
   `ProjectSettingsScreen`.
 
-### ☐ 12. "Run on Autopilot" feedback + auto-routing + toggle
+### ☑ 12. "Run on Autopilot" feedback + auto-routing + toggle — DONE (2026-06-04)
+**Resolution:** The auto-routing + manual override already existed and DO give
+feedback when text is typed (drafting bubble → "Plan ready — building it
+autonomously now" snackbar → orange chat theme once the loop is live). The real
+defect was the **silent no-op**: tapping "Run on Autopilot" (+ sheet) or
+long-pressing send with an **empty composer** did nothing.
+- **`chat_screen.dart` `_startAutopilot`:** an empty composer now shows a clear
+  toast — *"Type your request first, then tap Run on Autopilot — it turns your
+  message into a plan and runs it autonomously."* — instead of returning false
+  silently. (Live-verified on emulator-5554.)
+- **`manual_autopilot_action.dart` + `chat_screen.dart`:** the + sheet
+  "Run on Autopilot" row is now **loop-aware** — when a loop is already running
+  for the chat it reads "Autopilot is running" and is disabled (so a tap can't
+  kick off a second synthesize; the chat is already orange + the status strip
+  shows progress). This is the practical "toggle"/state-awareness the user asked
+  for without a risky armed-state rebuild.
+- **Not built (deliberately, pending user input):** a persistent arm/disarm
+  "Run on Autopilot ↔ Run on normal mode" composer toggle with an armed
+  pre-send state — the current model runs immediately on tap. Auto-routing
+  (high-confidence auto-fire + borderline suggestion chip) is unchanged and
+  still fires.
+- **Tests:** `manual_autopilot_action_test.dart` (loop-active row reads
+  "Autopilot is running" + disabled). analyze clean.
+
+### (superseded) Issue 12 original notes
 - **Ask:** keep the manual "Run on Autopilot" option, but (a) auto-routing should
   still kick in for big/confident jobs (or ask the user when borderline); (b) the
   button gives no feedback — at least a toast / orange colour; (c) tapping again

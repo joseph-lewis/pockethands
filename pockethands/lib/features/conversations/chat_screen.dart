@@ -1764,7 +1764,24 @@ class _ComposerState extends ConsumerState<Composer> {
         .read(composerControllerProvider(widget.conversationId))
         .text
         .trim();
-    if (text.isEmpty) return false;
+    if (text.isEmpty) {
+      // UX fix batch 2026-06-04 (#12): the manual "Run on Autopilot" entry in
+      // the + sheet (and the send-button long-press) used to silently no-op
+      // when the composer was empty — the user tapped it and "nothing
+      // happened". Autopilot needs a request to turn into a plan, so tell the
+      // user that instead of failing silently. (The auto-fire path passes
+      // non-empty text, so this branch only fires for an explicit manual tap
+      // on an empty composer.)
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+          content: Text(
+            'Type your request first, then tap Run on Autopilot — it turns '
+            'your message into a plan and runs it autonomously.',
+          ),
+        ));
+      return false;
+    }
 
     final chatNotifier =
         ref.read(chatEventsControllerProvider(widget.conversationId).notifier);
@@ -2031,9 +2048,25 @@ class _ComposerState extends ConsumerState<Composer> {
                 // entry that bypasses the classifier and starts the loop
                 // directly.
                 const Divider(height: 1),
-                AutopilotOverflowMenuItem(
-                  onRunAutopilot: () =>
-                      Navigator.of(sheetCtx).pop(_AttachSource.autopilot),
+                // UX fix batch 2026-06-04 (#12): the "Run on Autopilot" row is
+                // loop-aware. Wrapped in a Consumer so it WATCHES
+                // autopilotLoopActiveProvider live — if a loop starts (or the
+                // provider finishes loading) while the sheet is open, the row
+                // updates to the disabled "Autopilot is running" state instead
+                // of going stale (Sentinel ufsktce0).
+                Consumer(
+                  builder: (context, sheetRef, _) {
+                    final loopActive = sheetRef
+                            .watch(autopilotLoopActiveProvider(
+                                widget.conversationId))
+                            .valueOrNull ??
+                        false;
+                    return AutopilotOverflowMenuItem(
+                      loopActive: loopActive,
+                      onRunAutopilot: () =>
+                          Navigator.of(sheetCtx).pop(_AttachSource.autopilot),
+                    );
+                  },
                 ),
               ],
             ),

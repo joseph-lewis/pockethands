@@ -91,5 +91,23 @@ void main() {
 
       expect(ran, 1);
     });
+
+    testWidgets(
+        'when a loop is already running the row reads "Autopilot is running" '
+        'and is disabled (UX fix #12)', (tester) async {
+      var ran = 0;
+      await tester.pumpWidget(_wrap(AutopilotOverflowMenuItem(
+        loopActive: true,
+        onRunAutopilot: () => ran++,
+      )));
+
+      expect(find.text('Autopilot is running'), findsOneWidget);
+      expect(find.text('Run on Autopilot'), findsNothing);
+
+      // The row is disabled, so a tap must NOT start a second plan.
+      await tester.tap(find.byKey(kAutopilotOverflowItemKey));
+      await tester.pump();
+      expect(ran, 0);
+    });
   });
 }
