@@ -166,7 +166,36 @@ void main() {
       expect(result.ok, isFalse);
       expect(result.sent, 0);
       expect(result.fcmEnabled, isFalse);
-      expect(result.message, isNotNull);
+      // The stub surfaces the clearer, actionable reason — NOT the old
+      // generic "not available on this device" string. It must name that
+      // push needs Firebase / isn't set up on this build so a user on a
+      // fell-back build understands why (T18).
+      expect(result.message, kStubPushUnavailableMessage);
+      expect(result.message, contains('Firebase'));
+      expect(
+        result.message,
+        isNot('Push notifications are not available on this device.'),
+      );
+    });
+
+    test(
+        'the stub-only unavailable message never leaks into the real '
+        'server-decoded path', () {
+      // T18 invariant: [kStubPushUnavailableMessage] is returned ONLY by the
+      // stub. The real [FirebasePushNotificationService] hands its HTTP
+      // response to [decodeTestPushResponse], whose failure copy is always an
+      // HTTP-status string — never the stub message. Guard that here so the
+      // stub-only copy can't silently leak into the real path on a refactor.
+      for (final status in <int>[0, 401, 500, 503]) {
+        final decoded = decodeTestPushResponse(status, null);
+        expect(decoded.message, isNot(kStubPushUnavailableMessage));
+      }
+      // A successful decode carries no message at all.
+      final ok = decodeTestPushResponse(
+        200,
+        const {'ok': true, 'sent': 1, 'fcm_enabled': true},
+      );
+      expect(ok.message, isNull);
     });
 
     test('incomingMessages is a broadcast stream and emits via emitForTest',

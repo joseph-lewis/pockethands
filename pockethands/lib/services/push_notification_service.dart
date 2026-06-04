@@ -299,6 +299,22 @@ String? sourceLabelFor(String? source) {
   }
 }
 
+/// The "Send test push" failure copy shown ONLY when the active service is
+/// the [StubPushNotificationService] — i.e. `Firebase.initializeApp` either
+/// was never wired (an unconfigured platform: iOS / web / desktop) or failed
+/// at launch on Android and `main()` fell back to the stub (see
+/// `main.dart::_initializeFirebase`). It deliberately names the *reason*
+/// (push needs Firebase, which isn't set up on this build/device) instead of
+/// the old generic "not available on this device" string, so a user hitting
+/// the button on a fell-back build gets an actionable explanation rather than
+/// a dead end. The real [FirebasePushNotificationService] never returns this
+/// message — its failure paths are server-decoded HTTP results or
+/// "Could not reach the server.". A unit test asserts that stub-only
+/// invariant so the copy can't silently leak into the real path.
+const String kStubPushUnavailableMessage =
+    'Push isn’t set up on this build — notifications need Firebase, which '
+    'isn’t configured on this device.';
+
 /// Error wrapper so callers can surface a SnackBar / inline banner
 /// without having to catch `PlatformException` or
 /// `firebase_messaging`'s own error types. Mirrors the
@@ -557,14 +573,16 @@ class StubPushNotificationService implements PushNotificationService {
     // configured Firebase project (iOS / web / desktop). Those installs
     // have no FCM token, so they never registered one with the server —
     // a test push could not arrive. Report `fcmEnabled: false` so the
-    // settings button surfaces "push isn't set up on this device"
-    // instead of firing a request that can't succeed. The real POST
-    // lives in [FirebasePushNotificationService.sendTestNotification].
+    // settings button surfaces a clear, actionable reason
+    // ([kStubPushUnavailableMessage] — "push needs Firebase, which isn't
+    // set up on this build/device") instead of firing a request that can't
+    // succeed. The real POST lives in
+    // [FirebasePushNotificationService.sendTestNotification].
     return const PushTestResult(
       ok: false,
       sent: 0,
       fcmEnabled: false,
-      message: 'Push notifications are not available on this device.',
+      message: kStubPushUnavailableMessage,
     );
   }
 
