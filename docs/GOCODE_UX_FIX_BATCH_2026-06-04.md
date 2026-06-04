@@ -996,3 +996,45 @@ analyze clean, live-verified on emulator-5554.
   model" uses the add-provider seam) and `widget_test.dart` (final-step finish
   now taps the skip button, since the signed-in test user has no profiles).
   All pass; analyze clean; debug APK rebuilt + installed on emulator-5554.
+
+---
+
+## Session update — 2026-06-05 (foreground banner + remaining-work PRD + Ralph)
+
+### Native heads-up banner for FOREGROUND pushes — DONE + LIVE-VERIFIED (`0eff786`)
+- **Ask:** remote IDE/device notifications must show as a native OS heads-up
+  banner EVEN WHEN the app is open (not an in-app widget).
+- **Root cause:** the OS suppresses its own banner while the app is foreground,
+  and `FirebaseMessaging.onMessage` only fed an in-app deep-link router — so a
+  remote push showed NOTHING while the app was open.
+- **Fix:** new `ForegroundPushPresenter` (`flutter_local_notifications`) with a
+  high-importance Android channel `gocode_foreground_alerts` + iOS/macOS Darwin
+  present options. `FirebasePushNotificationService.onForegroundMessage` (only on
+  the `onMessage` path) draws the banner; a banner tap re-injects the decoded
+  push into the SAME `incomingMessages` stream so routing stays single-sourced.
+  Android core-library desugaring enabled (plugin requirement).
+- **Sentinel** `pass_with_warnings` → fixed the init race (shared `_initFuture`,
+  `present()` awaits init so the first banner can't post before the channel
+  exists), failed-init retry, and broadened the tap decode to catch `Object` +
+  defensive type checks. +8 unit tests, analyze clean.
+- **LIVE proof on emulator-5554:** `dumpsys notification` showed
+  `channel=gocode_foreground_alerts importance=4` (heads-up), title
+  `✅ PocketHands test push`; the shade rendered **5 native banners including
+  real remote Claude + Cursor IDE stop-hook pushes** while the app was
+  FOREGROUND. Before the fix: nothing was shown.
+
+### Remaining-work Ralph PRD authored
+`docs/POCKETHANDS_REMAINING_UX_RALPH_PRD_2026-06-05.md` — 13 independently-
+verifiable tasks (13a–d, 19, 20, 15, 17, 18, 16, 21, 14a GitLab eager-load, and
+a 3-IDE sync+notify E2E re-confirm), each with an ADB (not Marionette) test
+plan. Hard rules baked in: no logout/`pm clear`/uninstall on the emulator;
+client-only fixes preferred; server-coupled items noted (not blocked) so the
+concurrent deploy session / human can finish them. Full offline local-first
+cache (Issue 14) is explicitly OUT of scope for this run (separate sub-PRD).
+This run is executed by **Ralph**, kicked off after committing this + the PRD.
+
+### Status of the original 21
+- **DONE:** 1–12 + editable-chats/reaped-recovery + Continue-in-GoCode +
+  foreground banner.
+- **OPEN (in the new PRD):** 13a–d, 14 (GitLab slice only), 15, 16, 17, 18
+  (verify), 19, 20, 21.
