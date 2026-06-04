@@ -89,7 +89,8 @@ class _IdeChatsListScreenState extends ConsumerState<IdeChatsListScreen> {
         icon: Icons.sync,
         title: 'No synced chats yet',
         body: 'Turn on "Sync my IDE chat" and install @trygocode/sync on your '
-            'computer to see your current Cursor / Claude Code conversation here.',
+            'computer to see your current Cursor / Claude Code / OpenCode '
+            'conversation here.',
       );
     }
 
