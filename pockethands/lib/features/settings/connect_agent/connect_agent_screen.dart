@@ -31,6 +31,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/server/server_config.dart';
+import '../../home/notify_home_affordance.dart' show connectedAgentCountProvider;
 import 'connect_agent_service.dart';
 
 /// How long a pairing code stays claimable when the server omits/garbles
@@ -180,6 +181,13 @@ class _ConnectAgentScreenState extends ConsumerState<ConnectAgentScreen> {
             orElse: () => result.agents.last,
           );
           _ticker?.cancel();
+          // A device just connected → the cached connected-agent count is now
+          // stale. Invalidate it so the home "Connect my IDE" funnel card
+          // disappears (and the app-bar "Notify" chip appears) the moment the
+          // user returns, instead of only after a full app restart. UX fix
+          // 2026-06-04: previously the FutureProvider held its initial 0 and
+          // the card lingered post-pairing until relaunch.
+          ref.invalidate(connectedAgentCountProvider);
           setState(() {
             _status = _Status.claimed;
             _claimedLabel = claimed.label;
