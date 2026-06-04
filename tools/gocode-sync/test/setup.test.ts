@@ -19,6 +19,25 @@ async function readJson(file: string): Promise<any> {
   return JSON.parse(await fs.readFile(file, "utf8"));
 }
 
+test("hook commands invoke the CLI via `npx -y @trygocode/sync` (never a bare binary)", () => {
+  // Regression guard (2026-06-04): the IDE plugins/hooks shell out from a
+  // detached child that does NOT inherit an interactive login PATH. Most users
+  // install via `npx` and never have a global `gocode-sync` on PATH, so a bare
+  // `gocode-sync …` spawn fails "command not found", the error is swallowed, and
+  // the hook silently uploads nothing. Every command MUST go through `npx -y
+  // @trygocode/sync …` so it resolves the installed/cached package.
+  for (const cmd of [CURSOR_SYNC_COMMAND, CLAUDE_SYNC_COMMAND, OPENCODE_SYNC_COMMAND]) {
+    assert.ok(
+      cmd.startsWith("npx -y @trygocode/sync on-sync"),
+      `hook command must start with the npx invocation, got: ${cmd}`,
+    );
+    assert.ok(
+      !/(^|\s)gocode-sync\s+on-sync/.test(cmd),
+      `hook command must not call a bare gocode-sync binary, got: ${cmd}`,
+    );
+  }
+});
+
 test("setupSync merges cursor + claude hooks, preserving user entries", async () => {
   const home = await tmpHome();
   // Pre-existing user config with the notify hook already present.

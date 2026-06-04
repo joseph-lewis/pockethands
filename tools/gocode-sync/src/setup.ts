@@ -29,24 +29,38 @@ export const MCP_SERVER_ENTRY = {
   args: ["-y", "@trygocode/sync", "mcp"],
 } as const;
 
+// All hook commands invoke the CLI via `npx -y @trygocode/sync …` rather than a
+// bare `gocode-sync` binary. This mirrors how @trygocode/notify wires every hook
+// and is REQUIRED for correctness: most users install via `npx` (the shared
+// credentials at ~/.gocode/credentials are written by `npx @trygocode/notify
+// login`) and never get a global `gocode-sync` on PATH. A bare-binary spawn from
+// inside a detached IDE plugin then fails "command not found", the error is
+// swallowed, and the hook silently uploads nothing. `npx -y` resolves the
+// installed/ cached package (or fetches it once) so the hook actually runs.
+// Verified empirically 2026-06-04 on a Mac with creds but no global bin.
+
 /** Cursor stop-hook command: pass the hook payload on stdin to on-sync. */
 export const CURSOR_SYNC_COMMAND =
-  "gocode-sync on-sync --source cursor --stdin || true";
+  "npx -y @trygocode/sync on-sync --source cursor --stdin || true";
 
 /** Claude Stop-hook command: session id + transcript path come from env/stdin. */
 export const CLAUDE_SYNC_COMMAND =
-  'gocode-sync on-sync --source claude_code --session "$CLAUDE_SESSION_ID" --stdin || true';
+  'npx -y @trygocode/sync on-sync --source claude_code --session "$CLAUDE_SESSION_ID" --stdin || true';
 
 /** OpenCode plugin's shell-out: the current session's messages arrive on stdin. */
 export const OPENCODE_SYNC_COMMAND =
-  "gocode-sync on-sync --source opencode --stdin || true";
+  "npx -y @trygocode/sync on-sync --source opencode --stdin || true";
 
+// Markers identify OUR entries for idempotent merge + surgical uninstall. Both
+// strings in a tuple must be present. We key on `@trygocode/sync` (the package
+// name, present in every hook command AND in the plugin file header) rather than
+// the old bare `gocode-sync` binary name, so detection survives the npx rewrite.
 /** Markers identifying OUR cursor entry (both must be present). */
-const CURSOR_MARKERS = ["gocode-sync", "--source cursor"] as const;
+const CURSOR_MARKERS = ["@trygocode/sync", "--source cursor"] as const;
 /** Markers identifying OUR claude entry. */
-const CLAUDE_MARKERS = ["gocode-sync", "--source claude_code"] as const;
+const CLAUDE_MARKERS = ["@trygocode/sync", "--source claude_code"] as const;
 /** Markers identifying OUR opencode plugin file (both must be present). */
-const OPENCODE_MARKERS = ["gocode-sync", "--source opencode"] as const;
+const OPENCODE_MARKERS = ["@trygocode/sync", "--source opencode"] as const;
 
 /** OpenCode config dirs we probe (primary first), mirroring @trygocode/notify. */
 const OPENCODE_DETECT_DIRS = [".config/opencode", ".opencode"] as const;
@@ -70,7 +84,7 @@ export const OPENCODE_PLUGIN_CONTENT = `// gocode-sync — OpenCode session.idle
 // "Sync my IDE chat" in the GoCode app (off by default). Never blocks the
 // session: detached child, stdio ignored except stdin, errors swallowed.
 //
-// Stable markers (do not edit): gocode-sync --source opencode
+// Stable markers (do not edit): @trygocode/sync --source opencode
 // Managed by @trygocode/sync — \`npx @trygocode/sync uninstall\` removes this file.
 import { spawn } from "node:child_process";
 
