@@ -73,13 +73,84 @@ const double kHomeAiConfidentThreshold = 0.5;
 /// AI match auto-navigates. Tapping "Cancel" on the toast aborts the jump.
 const Duration kHomeAiAutoNavigateDelay = Duration(milliseconds: 1200);
 
+/// How often the home body silently re-fetches recent chats + projects in
+/// the background while the user is sitting on the home screen. The refresh
+/// is invisible: because the list renders from `chatsAsync.valueOrNull` and
+/// only shows a spinner when there's no prior value, an invalidate-driven
+/// refetch keeps the existing rows on screen and swaps them only once newer
+/// data arrives. This is what makes a chat that finishes server-side appear
+/// without the user having to pull-to-refresh (user request 2026-06-04).
+const Duration kHomeBackgroundRefreshInterval = Duration(minutes: 2);
+
 /// The "resume your work" home body. Lives below the [FirstSignInBanner]
 /// in [HomeScreen].
-class HomeBody extends ConsumerWidget {
+class HomeBody extends ConsumerStatefulWidget {
   const HomeBody({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomeBody> createState() => _HomeBodyState();
+}
+
+class _HomeBodyState extends ConsumerState<HomeBody> with WidgetsBindingObserver {
+  Timer? _backgroundRefreshTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _startBackgroundRefresh();
+  }
+
+  @override
+  void dispose() {
+    _backgroundRefreshTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Pause the silent poll while backgrounded (no point fetching when the
+    // user can't see it); fire one immediate refresh on resume so the list
+    // is fresh the moment they come back, then resume the cadence.
+    if (state == AppLifecycleState.resumed) {
+      _silentRefresh();
+      _startBackgroundRefresh();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _backgroundRefreshTimer?.cancel();
+    }
+  }
+
+  void _startBackgroundRefresh() {
+    _backgroundRefreshTimer?.cancel();
+    _backgroundRefreshTimer = Timer.periodic(
+      kHomeBackgroundRefreshInterval,
+      (_) => _silentRefresh(),
+    );
+  }
+
+  /// Invalidate the home providers WITHOUT awaiting or toggling any loading
+  /// chrome. The render path keeps the prior value (`valueOrNull` +
+  /// `hasValue`), so this is invisible until the fresh data lands — and the
+  /// list only visibly changes if something actually changed.
+  void _silentRefresh() {
+    if (!mounted) return;
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final chatsQuery = AppConversationsQuery(
+      baseUrl: baseUrl,
+      limit: kHomeRecentChatsLimit,
+    );
+    final reposQuery = GitRepositoriesAllProvidersQuery(
+      baseUrl: baseUrl,
+      providers: homeLinkedProviderKinds(ref),
+    );
+    ref.invalidate(appConversationsSearchProvider(chatsQuery));
+    ref.invalidate(gitRepositoriesAllProvidersSearchProvider(reposQuery));
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final baseUrl = ref.watch(serverConfigProvider).baseUrl;
 
     // Recent chats across ALL projects (no `selected_repository` filter →
@@ -959,23 +1030,11 @@ class _RecentChatRow extends StatelessWidget {
       // plus the usual "open chat" chevron. The dashboard button has
       // its own tap handler so it doesn't fall through to the row's
       // onTap (which resumes the chat).
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            key: ValueKey('home-chat-ralph-${conv.id}'),
-            icon: const Icon(Icons.dashboard_customize_outlined),
-            tooltip: 'Autopilot dashboard',
-            visualDensity: VisualDensity.compact,
-            color: scheme.onSurfaceVariant,
-            onPressed: () => context.pushNamed(
-              RalphDashboardScreen.routeName,
-              pathParameters: {'projectId': conv.id},
-            ),
-          ),
-          Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
-        ],
-      ),
+      // UX fix batch 2026-06-04 (#3): the per-row "Autopilot dashboard"
+      // quick-select IconButton was removed — tapping the row simply opens the
+      // chat. The Autopilot dashboard is reached from the chat screen instead
+      // (and only surfaced when a loop is actually running; see issues #4/#6).
+      trailing: Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
       onTap: () => context.pushNamed(
         ChatScreen.routeName,
         pathParameters: {'id': conv.id},
