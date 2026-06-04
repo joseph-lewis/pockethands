@@ -59,6 +59,7 @@ import '../../services/slash_command_handler.dart';
 import '../../services/structured_questions.dart';
 import '../../screens/ralph_stream_screen.dart';
 import 'mic_button_controller.dart';
+import '../settings/project_settings/project_settings_screen.dart';
 import '../settings/rules/rules_project_screen.dart';
 import '../share_intake/share_intake_screen.dart';
 import 'answer_round_service.dart';
@@ -649,7 +650,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           if (!s.unauthorized)
             AutopilotAppBarAction(conversationId: conversationId),
           if (!s.unauthorized)
-            ChatOverflowMenu(conversationId: conversationId),
+            ChatOverflowMenu(
+              conversationId: conversationId,
+              repoIdentity: repoIdentity,
+            ),
         ],
       ),
       // Stacked column: message list (scrollable) on top, sticky
@@ -2966,7 +2970,7 @@ final chatOverflowControllerProvider = AutoDisposeStateNotifierProvider
 /// idle. Surfaced to the widget so it can disable both menu items
 /// at once and (optionally) show a tiny indicator next to the
 /// in-flight verb.
-enum ChatOverflowAction { pause, resume, viewRules }
+enum ChatOverflowAction { pause, resume, viewRules, projectSettings }
 
 @immutable
 class ChatOverflowState {
@@ -3122,9 +3126,20 @@ class ChatOverflowController extends StateNotifier<ChatOverflowState> {
 /// AppBar overflow action — the three-dot menu. Sized + keyed for
 /// stable widget-test targeting.
 class ChatOverflowMenu extends ConsumerWidget {
-  const ChatOverflowMenu({super.key, required this.conversationId});
+  const ChatOverflowMenu({
+    super.key,
+    required this.conversationId,
+    this.repoIdentity,
+  });
 
   final String conversationId;
+
+  /// Resolved repo identity for this conversation (null while loading or for
+  /// a chat with no repo). Drives the "Project settings" menu row (UX fix
+  /// #11): when present, the row opens [ProjectSettingsScreen] scoped to this
+  /// repo; when null, the row opens the GLOBAL project-defaults scope so the
+  /// setting is still reachable from the chat.
+  final ChatRepoIdentity? repoIdentity;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -3141,7 +3156,40 @@ class ChatOverflowMenu extends ConsumerWidget {
             )
           : const Icon(Icons.more_vert),
       onSelected: (action) => _runAction(context, ref, action),
-      itemBuilder: (context) => const <PopupMenuEntry<ChatOverflowAction>>[
+      itemBuilder: (context) => <PopupMenuEntry<ChatOverflowAction>>[
+        // UX fix batch 2026-06-04 (#11): "Project settings" is now reachable
+        // from the chat (it previously lived only on the project chat-list
+        // screen's AppBar). Opens ProjectSettingsScreen scoped to this repo
+        // (default models, git publishing, notify, phone push) — or the
+        // global defaults scope when the chat has no repo.
+        //
+        // The label/subtitle are dynamic so the destination is never a
+        // surprise (Sentinel UX note): when the repo identity is known the row
+        // reads "Project settings" + the repo name; when it's absent (chat
+        // with no repo, or identity not yet hydrated) it reads "Project
+        // defaults (global)" so the user knows they're landing on the global
+        // scope rather than a specific project's settings.
+        PopupMenuItem<ChatOverflowAction>(
+          key: const ValueKey('chat-overflow-project-settings'),
+          value: ChatOverflowAction.projectSettings,
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.tune_outlined),
+            title: Text(
+              repoIdentity != null
+                  ? 'Project settings'
+                  : 'Project defaults (global)',
+            ),
+            subtitle: repoIdentity != null
+                ? Text(
+                    repoIdentity!.repoLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  )
+                : null,
+          ),
+        ),
         // UX fix batch 2026-06-04 (#10): the "Pause sandbox" / "Resume
         // sandbox" menu rows were REMOVED. Manually pausing/resuming the
         // sandbox is confusing — to stop a run, use the stop control on the
@@ -3174,15 +3222,34 @@ class ChatOverflowMenu extends ConsumerWidget {
     WidgetRef ref,
     ChatOverflowAction action,
   ) async {
-    // After UX fix #10 the only menu action is "View rules" — a read-only
-    // navigation action. (The pause/resume verbs still exist on
-    // ChatOverflowController for the inline paused-sandbox SnackBar recovery,
-    // but they are no longer offered as menu items, so the menu's onSelected
-    // never carries them.)
+    // Menu actions after UX fixes #10/#11 are read-only navigation:
+    //   - viewRules → the project-rules viewer (PRD §7.7).
+    //   - projectSettings → ProjectSettingsScreen, scoped to this repo when
+    //     known (else the global defaults). Matches the query-param contract
+    //     the project-detail AppBar uses (`repo`/`repoLabel`).
+    // (The pause/resume verbs still exist on ChatOverflowController for the
+    // inline paused-sandbox SnackBar recovery, but they are no longer offered
+    // as menu items, so the menu's onSelected never carries them.)
     if (action == ChatOverflowAction.viewRules) {
       GoRouter.of(context).pushNamed(
         RulesProjectScreen.routeName,
         pathParameters: {'id': conversationId},
+      );
+      return;
+    }
+    if (action == ChatOverflowAction.projectSettings) {
+      final id = repoIdentity;
+      final fullName = id?.repoFullName.trim();
+      GoRouter.of(context).pushNamed(
+        ProjectSettingsScreen.routeName,
+        queryParameters: {
+          // A repo-scoped chat opens that repo's effective settings; a chat
+          // with no repo opens the GLOBAL project defaults (empty params →
+          // the route resolves repoKey == null).
+          if (fullName != null && fullName.isNotEmpty) 'repo': fullName,
+          if (id?.repoLabel.trim().isNotEmpty == true)
+            'repoLabel': id!.repoLabel.trim(),
+        },
       );
       return;
     }

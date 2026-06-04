@@ -422,14 +422,78 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // Repo section header still shows, with the "no skills are
-      // loaded from this repo" affordance.
+      // Repo section header still shows, with the "this repo doesn't define
+      // any of its own rules yet" affordance.
       expect(find.text('In this repository'), findsOneWidget);
       expect(
-        find.textContaining('No skills are loaded from this repo'),
+        find.textContaining("doesn't define any of its own rules"),
         findsOneWidget,
       );
       expect(find.text('global-rule'), findsOneWidget);
+    });
+
+    testWidgets('shows the read-only explainer header (UX #11)',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/app-conversations/abc/skills', 200, [
+        {
+          'name': 'repo-style',
+          'content': 'x',
+          'source_path':
+              '/workspace/foo/.openhands/microagents/repo-style.md',
+        },
+      ]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'abc',
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('project-rules-explainer')),
+          findsOneWidget);
+      expect(find.text('What the agent follows in this chat'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Other (system/org) rules are collapsed by default and expand on tap',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/api/v1/app-conversations/abc/skills', 200, [
+        {
+          'name': 'repo-style',
+          'content': 'x',
+          'source_path':
+              '/workspace/foo/.openhands/microagents/repo-style.md',
+        },
+        {
+          // No source_path / not under a microagents dir → SkillScope.other.
+          'name': 'system-skill',
+          'content': 'system body',
+        },
+      ]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'abc',
+      ));
+      await tester.pumpAndSettle();
+
+      // Collapsible "Other" header is present; the system rule is hidden
+      // until the section is expanded.
+      expect(find.byKey(const ValueKey('project-rules-section-other')),
+          findsOneWidget);
+      expect(find.textContaining('System & org rules'), findsOneWidget);
+      expect(find.text('system-skill'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('project-rules-other-toggle')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('system-skill'), findsOneWidget);
     });
   });
 }

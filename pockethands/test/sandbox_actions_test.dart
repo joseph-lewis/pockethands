@@ -461,8 +461,8 @@ void main() {
     });
 
     testWidgets(
-        'tap → menu shows "View rules" but NOT Pause/Resume (UX fix #10)',
-        (tester) async {
+        'tap → menu shows "Project settings" + "View rules" but NOT '
+        'Pause/Resume (UX fix #10/#11)', (tester) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final adapter = _FakeAdapter();
@@ -477,9 +477,16 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('chat-overflow-menu')));
       await tester.pumpAndSettle();
 
-      // UX fix batch 2026-06-04 (#10): the manual Pause/Resume sandbox menu
-      // rows were removed. Stopping is via the composer stop control; idle
-      // sandboxes are reaped server-side. Only "View rules" remains.
+      // UX fix #11: the project-settings entry is reachable from the chat.
+      // This harness chat has no resolved repo identity, so the row reads
+      // "Project defaults (global)" (it would read "Project settings" + the
+      // repo name when the conversation's repo identity is known).
+      expect(find.byKey(const ValueKey('chat-overflow-project-settings')),
+          findsOneWidget);
+      expect(find.text('Project defaults (global)'), findsOneWidget);
+      // UX fix #10: the manual Pause/Resume sandbox menu rows were removed.
+      // Stopping is via the composer stop control; idle sandboxes are reaped
+      // server-side. "View rules" remains.
       expect(find.text('View rules'), findsOneWidget);
       expect(find.text('Pause sandbox'), findsNothing);
       expect(find.text('Resume sandbox'), findsNothing);
@@ -510,7 +517,7 @@ void main() {
     ChatOverflowController liveController(ProviderContainer container) {
       final sub = container.listen<ChatOverflowState>(
         chatOverflowControllerProvider('conv-1'),
-        (_, __) {},
+        (prev, next) {},
       );
       addTearDown(sub.close);
       return container.read(chatOverflowControllerProvider('conv-1').notifier);

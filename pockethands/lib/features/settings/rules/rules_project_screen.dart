@@ -242,12 +242,20 @@ class _GroupedList extends StatelessWidget {
     }
 
     final children = <Widget>[];
+    // UX fix batch 2026-06-04 (#11): a plain-language explainer at the top so
+    // a non-power-user understands WHAT this page is — the names below are
+    // skill/rule files (e.g. add-javadoc), they're READ-ONLY here, and the
+    // agent changes them by editing repo files / opening PRs. Without this the
+    // page reads as a confusing wall of jargon with no edit affordance.
+    children.add(const _RulesExplainer());
+
     if (repo.isNotEmpty) {
       children.add(const _SectionHeader(
         title: 'In this repository',
         subtitle:
-            "Loaded from <repo>/.openhands/microagents/. Read-only — "
-            'the agent edits these via PRs.',
+            "Rules the agent picked up from this repo's "
+            '.openhands/microagents/ folder. The agent follows these '
+            'automatically; change them by editing those files (it opens a PR).',
         keySuffix: 'repo',
       ));
       for (final s in repo) {
@@ -260,8 +268,9 @@ class _GroupedList extends StatelessWidget {
       // have only global skills loaded.
       children.add(const _SectionHeader(
         title: 'In this repository',
-        subtitle: 'No skills are loaded from this repo. Add files to '
-            '<repo>/.openhands/microagents/ and start a new chat.',
+        subtitle: "This repo doesn't define any of its own rules yet. Add "
+            'markdown files to .openhands/microagents/ in the repo and start '
+            'a new chat to load them.',
         keySuffix: 'repo',
       ));
       children.add(const SizedBox(height: 8));
@@ -271,8 +280,8 @@ class _GroupedList extends StatelessWidget {
       children.add(const _SectionHeader(
         title: 'From your global rules',
         subtitle:
-            'Loaded from ~/.openhands/microagents/. Edit these in the '
-            'Global tab.',
+            'Your personal rules that apply to every project. Edit these '
+            'on the Rules → Global screen.',
         keySuffix: 'global',
       ));
       for (final s in global) {
@@ -281,24 +290,141 @@ class _GroupedList extends StatelessWidget {
       }
     }
 
+    // "Other" = org-level / system skills the server injects. This is the
+    // noisy section the user called out — collapse it behind a tap so it
+    // doesn't dominate the page. Closed by default.
     if (other.isNotEmpty) {
-      children.add(const _SectionHeader(
-        title: 'Other',
-        subtitle:
-            'Skills the server has loaded from elsewhere (org-level, '
-            'system).',
-        keySuffix: 'other',
-      ));
-      for (final s in other) {
-        children.add(_RuleTile(skill: s));
-        children.add(const Divider(height: 1));
-      }
+      children.add(_CollapsibleOtherSection(skills: other));
     }
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(vertical: 8),
       children: children,
+    );
+  }
+}
+
+/// Plain-language header card explaining what the Project Rules page is and
+/// why nothing is editable here (UX fix #11). Mirrors the read-only lock icon
+/// on each tile with words.
+class _RulesExplainer extends StatelessWidget {
+  const _RulesExplainer();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Padding(
+      key: const ValueKey('project-rules-explainer'),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.info_outline, size: 20, color: scheme.primary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'What the agent follows in this chat',
+                    style: theme.textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'These are the "rules" (a.k.a. skills/microagents) the '
+                    'agent is following right now — each name is a rule file. '
+                    'This screen is read-only: rules live in your repo and '
+                    'global config, and the agent updates them by editing '
+                    'those files (opening a pull request). Tap "Show preview" '
+                    'on any rule to read it.',
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The "Other" (org/system) group, collapsed behind a tap. This is the noisy
+/// system content the user flagged — hidden by default so the page leads with
+/// the rules that actually matter (repo + global). UX fix #11.
+class _CollapsibleOtherSection extends StatefulWidget {
+  const _CollapsibleOtherSection({required this.skills});
+  final List<ConversationSkill> skills;
+
+  @override
+  State<_CollapsibleOtherSection> createState() =>
+      _CollapsibleOtherSectionState();
+}
+
+class _CollapsibleOtherSectionState extends State<_CollapsibleOtherSection> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final count = widget.skills.length;
+    return Column(
+      key: const ValueKey('project-rules-section-other'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          key: const ValueKey('project-rules-other-toggle'),
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'System & org rules ($count)',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: scheme.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Built-in rules the platform adds for every chat. '
+                        'Usually safe to ignore.',
+                        style: theme.textTheme.bodySmall
+                            ?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  _expanded ? Icons.expand_less : Icons.expand_more,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_expanded)
+          for (final s in widget.skills) ...[
+            _RuleTile(skill: s),
+            const Divider(height: 1),
+          ],
+      ],
     );
   }
 }

@@ -307,7 +307,32 @@ No tests referenced the removed key. 16/16 home tests pass, analyze clean.
   - **Live-verified** on emulator-5554: opened a chat, tapped ⋮ → menu shows only
     "View rules"; no Pause/Resume rows.
 
-### ☐ 11. Project Rules page is messy + Project Settings not reachable from chat
+### ☑ 11. Project Rules page is messy + Project Settings not reachable from chat — DONE (2026-06-04)
+**Resolution:**
+- **(a) Project Rules clearer** (`rules_project_screen.dart`): added a top
+  read-only explainer card ("What the agent follows in this chat" — names are
+  rule files, page is read-only, agent edits via PRs, tap Show preview to read);
+  rewrote the section subtitles in plain language (dropped raw paths like
+  `<repo>/.openhands/microagents/`); and made the noisy **"Other" (org/system)**
+  group a **collapsible "System & org rules (N)"** section, **closed by default**
+  ("Built-in rules the platform adds for every chat. Usually safe to ignore.").
+- **(b) Project Settings reachable from chat** (`chat_screen.dart`): added a
+  **"Project settings"** row to the chat overflow `…` menu
+  (`ChatOverflowAction.projectSettings`, key `chat-overflow-project-settings`).
+  It pushes `ProjectSettingsScreen` scoped to the chat's repo (via the same
+  `repo`/`repoLabel` query-param contract the project-detail AppBar uses) — or
+  the GLOBAL defaults scope when the chat has no repo. The menu now reads:
+  Project settings · View rules.
+- **Tests:** `rules_project_screen_test.dart` (explainer header present;
+  "Other" collapsed-by-default + expands on tap; empty-repo copy updated);
+  `sandbox_actions_test.dart` (menu now asserts "Project settings" + "View
+  rules", still no Pause/Resume). 43 pass; analyze clean.
+- **Live-verified** on emulator-5554: chat ⋮ → "Project settings" opens the
+  repo-scoped settings (`joseph-lewis/gocode-sync`, "override the global
+  defaults" banner); ⋮ → "View rules" shows the explainer + collapsed
+  "System & org rules (43)" that expands on tap.
+
+### (superseded) Issue 11 original notes
 - **Ask:** the Project Rules page is disjointed, non-editable, full of jargon
   (add-javadoc, add-skill…). Make it clearer. Also Project Settings (default
   branch, auto-push, notify) should be reachable from the chat page, not just the
