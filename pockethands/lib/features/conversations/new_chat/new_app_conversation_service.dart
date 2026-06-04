@@ -223,6 +223,7 @@ class NewAppConversationService {
     // to the exact repo + message length that triggered it.
     debugPrint('[NewAppConversationService] POST stream-start '
         'repo=${request.selectedRepository} '
+        'conv_id=${request.conversationId ?? "(server-minted)"} '
         'msg_len=${request.initialMessage?.length ?? 0}');
     try {
       final response = await _dio.post<ResponseBody>(

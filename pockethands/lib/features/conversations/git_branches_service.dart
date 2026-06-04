@@ -70,7 +70,14 @@ class GitBranchesService {
           if (repository.trim().isNotEmpty) 'repository': repository.trim(),
           if (provider != null && provider.trim().isNotEmpty)
             'provider': provider.trim(),
-          if (query.trim().isNotEmpty) 'query': query.trim(),
+          // The server's `/git/branches/search` declares `query` as a REQUIRED
+          // query param (no default) and uses `if query:` server-side to switch
+          // between "search" and "list all branches". Omitting it on an empty
+          // query => FastAPI 422 "field required". So ALWAYS send `query`, even
+          // empty — the server treats "" as "list all branches" (the default
+          // browse case the picker opens with). Verified live: empty-query
+          // omission was the 422 the new-chat branch picker hit (2026-06-04).
+          'query': query.trim(),
         },
         cancelToken: cancelToken,
         options: Options(
