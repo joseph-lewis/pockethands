@@ -1442,9 +1442,18 @@ void main() {
       );
     }
 
+    // SNAPPY-SAVE FIX: the capability probe no longer BLOCKS the save. The
+    // pick is persisted instantly; the probe runs in the background and, on a
+    // deterministic hard-fail, surfaces a DEFERRED "Keep it / Switch back"
+    // dialog (Worker / Oracle Prime) or a warning snackbar (Oracle). This
+    // sidesteps the 8–28 s reasoning-model probe latency that used to freeze
+    // the picker. The old pre-save BLOCK dialog (`capability-block-dialog`) is
+    // gone — these tests assert the new contract.
+
     testWidgets(
-        'Worker pick of a probe-failing model shows the blocking dialog; '
-        'Cancel keeps the old value (no write)', (tester) async {
+        'Worker pick of a probe-failing model SAVES instantly, then shows the '
+        'deferred dialog; Switch back reverts to the previous value',
+        (tester) async {
       final settings = _FakeSettingsService(initial: null);
       final probe = _FakeCapabilityProbeService(failVerdict);
       await tester.pumpWidget(harness(settings: settings, probe: probe));
@@ -1457,23 +1466,44 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('ralph-profile-pick-haiku')));
       await tester.pumpAndSettle();
 
-      // Probe ran for the picked profile, and the block dialog appeared.
-      expect(probe.probed, <String>['haiku']);
+      // The pick saved IMMEDIATELY (snappy) — no pre-save block.
       expect(
         find.byKey(const ValueKey('capability-block-dialog')),
+        findsNothing,
+      );
+      expect(
+        settings.updates,
+        contains((field: 'default_ralph_runner_profile', value: 'haiku')),
+      );
+      // The background probe then ran and surfaced the DEFERRED dialog.
+      expect(probe.probed, <String>['haiku']);
+      expect(
+        find.byKey(const ValueKey('capability-deferred-dialog')),
         findsOneWidget,
       );
 
-      // Cancel → discard the pick, nothing written.
-      await tester.tap(find.byKey(const ValueKey('capability-block-cancel')));
+      // Switch back → revert to the previous value (null = "use active").
+      await tester
+          .tap(find.byKey(const ValueKey('capability-deferred-revert')));
       await tester.pumpAndSettle();
-      expect(settings.updates, isEmpty);
-      expect(find.text('Currently: haiku'), findsNothing);
+      // A second write reverted the profile to the previous (null) value.
+      expect(
+        settings.updates,
+        contains((field: 'default_ralph_runner_profile', value: null)),
+      );
+      // No force flag was set (we reverted, didn't keep).
+      expect(
+        settings.updates.where(
+          (u) => u.field == 'default_ralph_runner_profile_force' &&
+              u.value == true,
+        ),
+        isEmpty,
+      );
     });
 
     testWidgets(
-        'Worker "Use anyway (advanced)" writes the field AND sets the '
-        '_force flag', (tester) async {
+        'Worker "Keep it" on the deferred dialog leaves the save AND sets '
+        'the _force flag', (tester) async {
       final settings = _FakeSettingsService(initial: null);
       final probe = _FakeCapabilityProbeService(failVerdict);
       await tester.pumpWidget(harness(settings: settings, probe: probe));
@@ -1487,16 +1517,13 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester
-          .tap(find.byKey(const ValueKey('capability-block-use-anyway')));
+          .tap(find.byKey(const ValueKey('capability-deferred-keep')));
       await tester.pumpAndSettle();
 
       // The profile field AND the sibling force flag were written (§3.6).
-      expect(settings.updates, hasLength(2));
       expect(
         settings.updates,
-        contains(
-          (field: 'default_ralph_runner_profile', value: 'haiku'),
-        ),
+        contains((field: 'default_ralph_runner_profile', value: 'haiku')),
       );
       expect(
         settings.updates,
@@ -1523,7 +1550,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.byKey(const ValueKey('capability-block-dialog')),
+        find.byKey(const ValueKey('capability-deferred-dialog')),
         findsNothing,
       );
       expect(
@@ -1539,8 +1566,8 @@ void main() {
     });
 
     testWidgets(
-        'Oracle Prime pick of a probe-failing model is blocked just like '
-        'the Worker', (tester) async {
+        'Oracle Prime pick of a probe-failing model saves then shows the '
+        'deferred dialog just like the Worker', (tester) async {
       final settings = _FakeSettingsService(initial: null);
       final probe = _FakeCapabilityProbeService(failVerdict);
       await tester.pumpWidget(harness(settings: settings, probe: probe));
@@ -1555,29 +1582,24 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // Saved instantly, deferred dialog (not a pre-save block).
       expect(
-        find.byKey(const ValueKey('capability-block-dialog')),
+        settings.updates,
+        contains(
+          (field: 'default_ralph_oracle_prime_profile', value: 'haiku'),
+        ),
+      );
+      expect(
+        find.byKey(const ValueKey('capability-deferred-dialog')),
         findsOneWidget,
       );
       await tester
-          .tap(find.byKey(const ValueKey('capability-block-use-anyway')));
+          .tap(find.byKey(const ValueKey('capability-deferred-keep')));
       await tester.pumpAndSettle();
       expect(
         settings.updates,
         contains(
-          (
-            field: 'default_ralph_oracle_prime_profile',
-            value: 'haiku'
-          ),
-        ),
-      );
-      expect(
-        settings.updates,
-        contains(
-          (
-            field: 'default_ralph_oracle_prime_profile_force',
-            value: true
-          ),
+          (field: 'default_ralph_oracle_prime_profile_force', value: true),
         ),
       );
     });
@@ -1599,9 +1621,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // No blocking dialog (G3) ...
+      // No deferred dialog (Oracle never blocks/reverts) ...
       expect(
-        find.byKey(const ValueKey('capability-block-dialog')),
+        find.byKey(const ValueKey('capability-deferred-dialog')),
         findsNothing,
       );
       // ... a non-blocking warning banner appeared ...
@@ -1617,7 +1639,7 @@ void main() {
     });
 
     testWidgets(
-        'an inconclusive probe (provider_error) does NOT block the Worker',
+        'an inconclusive probe (provider_error) does NOT nag the Worker',
         (tester) async {
       final settings = _FakeSettingsService(initial: null);
       final probe = _FakeCapabilityProbeService(
@@ -1633,8 +1655,9 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('ralph-profile-pick-haiku')));
       await tester.pumpAndSettle();
 
+      // Saved, and NO deferred dialog (unreachable must never nag, §3.5).
       expect(
-        find.byKey(const ValueKey('capability-block-dialog')),
+        find.byKey(const ValueKey('capability-deferred-dialog')),
         findsNothing,
       );
       expect(

@@ -32,6 +32,8 @@
 // the server namespaces profiles by `user_id`. Two signed-in
 // users on the same server never see each other's profiles.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -637,72 +639,120 @@ String _capabilityFailureBody(
       'would stall silently. Pick a tool-calling model, or use it anyway.';
 }
 
-/// Blocking dialog shown on the Worker / Oracle Prime tiles when the probe
-/// hard-fails (§3.6). Returns `true` for "Use anyway (advanced)", `false`/null
-/// for Cancel (keep the previous value).
-Future<bool?> _showAgenticCapabilityBlockDialog(
+/// Outcome of a background capability probe for an AGENTIC role.
+enum _BgProbeAction {
+  /// Probe passed (or was inconclusive / unreachable) — nothing to do.
+  none,
+
+  /// Probe deterministically said "can't tool-call" — caller should offer the
+  /// user a deferred "keep anyway / revert" choice.
+  hardFail,
+}
+
+/// Runs the capability probe AFTER the save has already landed, so the UI never
+/// blocks on it (snappy-save fix). Reasoning models behind the AI2 `cp/` bridge
+/// (opus / sonnet) can take 8–28 s to answer even a trivial probe — blocking the
+/// save on that is the bug. Instead we save instantly, then verify in the
+/// background and surface a non-blocking warning only if the model genuinely
+/// can't tool-call.
+///
+/// Returns [_BgProbeAction.hardFail] only on a deterministic block reason; every
+/// other outcome (capable / provider_error / unreachable / timeout) returns
+/// [_BgProbeAction.none] — an unreachable probe must NEVER nag (§3.5).
+Future<({_BgProbeAction action, CapabilityProbeVerdict? verdict})>
+    _runBackgroundCapabilityProbe(
+  WidgetRef ref, {
+  required String profileName,
+}) async {
+  final baseUrl = ref.read(serverConfigProvider).baseUrl;
+  final sw = Stopwatch()..start();
+  final outcome = await ref
+      .read(capabilityProbeServiceProvider)
+      .probe(profileName: profileName, baseUrl: baseUrl);
+  sw.stop();
+  // Light observability so a future timeout/latency regression isn't invisible
+  // (an unreachable probe maps to `none` and otherwise looks like a clean pass).
+  final outcomeLabel = switch (outcome) {
+    CapabilityProbeOk(:final verdict) =>
+      'ok(capable=${verdict.agenticCapable},reason=${verdict.reason})',
+    CapabilityProbeUnreachable() => 'unreachable',
+  };
+  debugPrint(
+    '[capability-probe] profile=$profileName took=${sw.elapsedMilliseconds}ms '
+    'outcome=$outcomeLabel',
+  );
+  if (outcome is CapabilityProbeOk &&
+      !outcome.verdict.agenticCapable &&
+      outcome.verdict.reason.blocksAgenticAssignment) {
+    return (action: _BgProbeAction.hardFail, verdict: outcome.verdict);
+  }
+  return (action: _BgProbeAction.none, verdict: null);
+}
+
+/// Reverts an agentic role's profile back to [previous] after the user taps
+/// "Switch back" on the deferred capability dialog. Unlike the original optimistic
+/// save, this DOES inspect the result so a failed rollback is surfaced rather than
+/// silently leaving the app on the probe-failing model (Sentinel: error-path
+/// regression). On a successful revert it also restores the force flag:
+///   - `previous == null` ("use active") → clear the force flag.
+///   - `previous != null` → set the force flag `true`. The previous model was
+///     one the user had explicitly selected; re-asserting force is safe (the
+///     runtime only consults it when a probe fails, so it's a no-op for a
+///     capable model) and avoids losing a prior "kept a hard-fail model"
+///     acknowledgement that the optimistic clear-to-false had wiped.
+/// Returns `true` if the revert write succeeded.
+Future<bool> _revertAgenticProfile(
+  WidgetRef ref, {
+  required Future<SaveSettingsResult> Function(String?) pickPrevious,
+  required String forceField,
+  required String? previous,
+}) async {
+  final r = await pickPrevious(previous);
+  if (r is! SaveSettingsOk) return false;
+  // ignore: discarded_futures
+  unawaited(ref.read(settingsServiceProvider).updateField(
+        forceField,
+        previous != null,
+        baseUrl: ref.read(serverConfigProvider).baseUrl,
+      ));
+  return true;
+}
+
+/// Deferred warning shown AFTER a snappy save when the background probe found
+/// the just-saved model can't tool-call. Lets the user keep it (it's already
+/// saved) or revert to [previous]. Returns `true` if the user chose to revert.
+Future<bool> _showDeferredCapabilityWarning(
   BuildContext context, {
   required CapabilityProbeVerdict verdict,
   required String roleNoun,
-}) {
-  return showDialog<bool>(
+}) async {
+  final revert = await showDialog<bool>(
     context: context,
     builder: (dialogCtx) {
       return AlertDialog(
-        key: const ValueKey('capability-block-dialog'),
-        title: const Text("This model can't run agentic work"),
-        content: Text(_capabilityFailureBody(verdict, roleNoun)),
+        key: const ValueKey('capability-deferred-dialog'),
+        title: const Text("Heads up: this model may not run agentic work"),
+        content: Text(
+          '${_capabilityFailureBody(verdict, roleNoun)}\n\n'
+          "It's already saved. Keep it, or switch back to your previous "
+          'model?',
+        ),
         actions: [
           TextButton(
-            key: const ValueKey('capability-block-cancel'),
+            key: const ValueKey('capability-deferred-keep'),
             onPressed: () => Navigator.of(dialogCtx).pop(false),
-            child: const Text('Cancel'),
+            child: const Text('Keep it'),
           ),
           TextButton(
-            key: const ValueKey('capability-block-use-anyway'),
+            key: const ValueKey('capability-deferred-revert'),
             onPressed: () => Navigator.of(dialogCtx).pop(true),
-            child: const Text('Use anyway (advanced)'),
+            child: const Text('Switch back'),
           ),
         ],
       );
     },
   );
-}
-
-/// Runs the pre-save probe for an AGENTIC role (Worker / Oracle Prime). On a
-/// deterministic hard-fail it shows the blocking dialog (§3.6). Returns:
-///   - `null` → CANCEL the save (user backed out of the block).
-///   - `false` → proceed, save WITHOUT the `_force` flag (capable / inconclusive).
-///   - `true` → proceed, save AND set the `_force` flag ("Use anyway").
-/// [setProbing] toggles the tile spinner. Never throws / never hangs (§3.6).
-Future<bool?> _runAgenticCapabilityGate(
-  BuildContext context,
-  WidgetRef ref, {
-  required String profileName,
-  required String roleNoun,
-  required void Function(bool) setProbing,
-}) async {
-  setProbing(true);
-  final baseUrl = ref.read(serverConfigProvider).baseUrl;
-  final outcome = await ref
-      .read(capabilityProbeServiceProvider)
-      .probe(profileName: profileName, baseUrl: baseUrl);
-  setProbing(false);
-  if (!context.mounted) return null;
-  if (outcome is CapabilityProbeOk &&
-      !outcome.verdict.agenticCapable &&
-      outcome.verdict.reason.blocksAgenticAssignment) {
-    final useAnyway = await _showAgenticCapabilityBlockDialog(
-      context,
-      verdict: outcome.verdict,
-      roleNoun: roleNoun,
-    );
-    if (!context.mounted) return null;
-    if (useAnyway != true) return null; // Cancel → keep old value
-    return true; // Use anyway → force
-  }
-  // ok / provider_error / unreachable / unknown → proceed, no force (§3.5).
-  return false;
+  return revert == true;
 }
 
 /// The "Ralph worker model" tile (oracle-split PRD §5.1). This is the existing
@@ -731,9 +781,6 @@ class DefaultRalphRunnerProfileTile extends ConsumerStatefulWidget {
 
 class _DefaultRalphRunnerProfileTileState
     extends ConsumerState<DefaultRalphRunnerProfileTile> {
-  // True while the capability probe is in flight — shows a spinner (§3.6).
-  bool _probing = false;
-
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(ralphRunnerProfileControllerProvider);
@@ -747,15 +794,11 @@ class _DefaultRalphRunnerProfileTileState
             ? 'Not set — Autopilot will use your active profile'
             : 'Currently: $selected',
       ),
-      trailing: _probing
-          ? const SizedBox(
-              key: ValueKey('default-ralph-runner-profile-probing'),
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : const Icon(Icons.chevron_right),
-      onTap: _probing ? null : () => _pickRalphProfile(context),
+      // Snappy-save fix: the capability probe is now non-blocking (runs in the
+      // background after the pick saves), so the tile always shows a chevron
+      // and is always tappable — no more pre-save spinner freeze.
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _pickRalphProfile(context),
     );
   }
 
@@ -773,42 +816,19 @@ class _DefaultRalphRunnerProfileTileState
     );
     if (pick == null || !context.mounted) return;
     final profileName = pick.useActive ? null : pick.name;
+    final previous = current; // for a deferred "switch back" revert
 
-    // Capability gate (§3.6) — Worker is agentic, so BLOCK a probe-failing
-    // model. A null pick ("use active profile") has no concrete model to
-    // probe, so it always proceeds.
-    bool force = false;
-    if (profileName != null) {
-      final gate = await _runAgenticCapabilityGate(
-        context,
-        ref,
-        profileName: profileName,
-        roleNoun: 'a Worker',
-        setProbing: (v) {
-          if (mounted) setState(() => _probing = v);
-        },
-      );
-      if (gate == null) return; // Cancel → keep the previous value
-      force = gate;
-    }
-
-    if (!context.mounted) return;
+    // SNAPPY SAVE (capability-probe-blocking-fix): save FIRST, verify AFTER.
+    // Reasoning models behind the AI2 `cp/` bridge take 8–28 s to answer even a
+    // trivial probe; blocking the save on that made the picker feel frozen for
+    // ~8 s and often failed (ReadTimeout → inconclusive). We now persist the
+    // pick immediately, then probe in the background and offer a deferred
+    // "switch back" only on a deterministic hard-fail.
     final messenger = ScaffoldMessenger.maybeOf(context);
     final r = await ref
         .read(ralphRunnerProfileControllerProvider.notifier)
         .pick(profileName);
     if (!context.mounted) return;
-    // Persist (or clear) the sibling force flag for a concrete pick (§3.6):
-    // set on "Use anyway", clear otherwise so a later model regression re-nags.
-    if (r is SaveSettingsOk && profileName != null) {
-      // ignore: discarded_futures
-      await ref.read(settingsServiceProvider).updateField(
-            DefaultRalphRunnerProfileTile.forceField,
-            force,
-            baseUrl: ref.read(serverConfigProvider).baseUrl,
-          );
-      if (!context.mounted) return;
-    }
     switch (r) {
       case SaveSettingsOk():
         messenger?.showSnackBar(
@@ -820,6 +840,18 @@ class _DefaultRalphRunnerProfileTileState
             ),
           ),
         );
+        // Clear the force flag on a clean save; a hard-fail below re-sets it.
+        if (profileName != null) {
+          // ignore: discarded_futures
+          unawaited(ref.read(settingsServiceProvider).updateField(
+                DefaultRalphRunnerProfileTile.forceField,
+                false,
+                baseUrl: ref.read(serverConfigProvider).baseUrl,
+              ));
+          // Background verify (non-blocking) — Worker is agentic, so a
+          // deterministic hard-fail offers a deferred "switch back".
+          unawaited(_verifyRalphWorkerInBackground(profileName, previous));
+        }
       case SaveSettingsUnauthorized():
         messenger?.showSnackBar(
           const SnackBar(
@@ -828,6 +860,56 @@ class _DefaultRalphRunnerProfileTileState
         );
       case SaveSettingsError(:final message):
         messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  /// Background capability check for the just-saved Worker model. Runs AFTER the
+  /// save lands (snappy-save fix) so the picker never blocks on the 8–28 s
+  /// reasoning-model probe. On a deterministic hard-fail it offers the user a
+  /// deferred "switch back" to [previous]; if they keep it, we set the force
+  /// flag so the runtime doesn't re-nag.
+  Future<void> _verifyRalphWorkerInBackground(
+    String profileName,
+    String? previous,
+  ) async {
+    final result =
+        await _runBackgroundCapabilityProbe(ref, profileName: profileName);
+    if (!mounted || result.action != _BgProbeAction.hardFail) return;
+    final revert = await _showDeferredCapabilityWarning(
+      context,
+      verdict: result.verdict!,
+      roleNoun: 'a Worker',
+    );
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (revert) {
+      // Switch back to what they had before the (probe-failing) pick — and
+      // surface a failure so the user isn't left on the bad model thinking it
+      // reverted (Sentinel: error-path regression).
+      final ok = await _revertAgenticProfile(
+        ref,
+        pickPrevious: (p) =>
+            ref.read(ralphRunnerProfileControllerProvider.notifier).pick(p),
+        forceField: DefaultRalphRunnerProfileTile.forceField,
+        previous: previous,
+      );
+      if (mounted && !ok) {
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text(
+              "Couldn't switch back — still on the new model. Try again.",
+            ),
+          ),
+        );
+      }
+    } else {
+      // Kept it → set the force flag so the runtime suppresses the re-nag.
+      // ignore: discarded_futures
+      unawaited(ref.read(settingsServiceProvider).updateField(
+            DefaultRalphRunnerProfileTile.forceField,
+            true,
+            baseUrl: ref.read(serverConfigProvider).baseUrl,
+          ));
     }
   }
 }
@@ -857,9 +939,6 @@ class DefaultRalphOracleProfileTile extends ConsumerStatefulWidget {
 
 class _DefaultRalphOracleProfileTileState
     extends ConsumerState<DefaultRalphOracleProfileTile> {
-  // True while the capability probe is in flight — shows a spinner (§3.6).
-  bool _probing = false;
-
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(ralphOracleProfileControllerProvider);
@@ -873,15 +952,9 @@ class _DefaultRalphOracleProfileTileState
             ? 'Same as worker — the oracle reuses your worker model'
             : 'Currently: $selected',
       ),
-      trailing: _probing
-          ? const SizedBox(
-              key: ValueKey('default-ralph-oracle-profile-probing'),
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : const Icon(Icons.chevron_right),
-      onTap: _probing ? null : () => _pickOracleProfile(context),
+      // Snappy-save fix: probe is non-blocking now (background), so no spinner.
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _pickOracleProfile(context),
     );
   }
 
@@ -901,28 +974,10 @@ class _DefaultRalphOracleProfileTileState
     if (pick == null || !context.mounted) return;
     final profileName = pick.useActive ? null : pick.name;
 
-    // Capability gate (§3.3 / G3): the Oracle only reasons, so a probe
-    // hard-fail WARNS but never blocks — the save always proceeds.
-    String? warning;
-    if (profileName != null) {
-      setState(() => _probing = true);
-      final baseUrl = ref.read(serverConfigProvider).baseUrl;
-      final outcome = await ref
-          .read(capabilityProbeServiceProvider)
-          .probe(profileName: profileName, baseUrl: baseUrl);
-      if (!mounted) return;
-      setState(() => _probing = false);
-      if (outcome is CapabilityProbeOk &&
-          !outcome.verdict.agenticCapable &&
-          outcome.verdict.reason.blocksAgenticAssignment) {
-        final model = outcome.verdict.model ?? profileName;
-        warning = "$model didn't make a tool call in the probe. That's "
-            "usually fine for the oracle (it only reasons), but it can't act "
-            'as a rescuer. Saved anyway.';
-      }
-    }
-
-    if (!context.mounted) return;
+    // SNAPPY SAVE (capability-probe-blocking-fix): the Oracle only reasons, so
+    // a probe hard-fail WARNS but never blocks. Save FIRST (instant), then
+    // verify in the background and surface a non-blocking warning snackbar if
+    // the model can't tool-call. No more ~8 s freeze on a reasoning model.
     final messenger = ScaffoldMessenger.maybeOf(context);
     final r = await ref
         .read(ralphOracleProfileControllerProvider.notifier)
@@ -930,15 +985,6 @@ class _DefaultRalphOracleProfileTileState
     if (!context.mounted) return;
     switch (r) {
       case SaveSettingsOk():
-        // Non-blocking warning banner first (§3.6 / G3), then the confirmation.
-        if (warning != null) {
-          messenger?.showSnackBar(
-            SnackBar(
-              key: const ValueKey('oracle-capability-warning'),
-              content: Text(warning),
-            ),
-          );
-        }
         messenger?.showSnackBar(
           SnackBar(
             content: Text(
@@ -948,6 +994,9 @@ class _DefaultRalphOracleProfileTileState
             ),
           ),
         );
+        if (profileName != null) {
+          unawaited(_warnOracleInBackground(profileName));
+        }
       case SaveSettingsUnauthorized():
         messenger?.showSnackBar(
           const SnackBar(
@@ -957,6 +1006,31 @@ class _DefaultRalphOracleProfileTileState
       case SaveSettingsError(:final message):
         messenger?.showSnackBar(SnackBar(content: Text(message)));
     }
+  }
+
+  /// Background capability check for the just-saved Oracle model. The Oracle
+  /// only reasons, so a hard-fail is a non-blocking warning (never reverts) —
+  /// it just can't double as a rescuer. Runs after the save lands so the
+  /// picker stays snappy.
+  Future<void> _warnOracleInBackground(String profileName) async {
+    final result =
+        await _runBackgroundCapabilityProbe(ref, profileName: profileName);
+    if (!mounted || result.action != _BgProbeAction.hardFail) return;
+    final model = result.verdict?.model ?? profileName;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    // Clear the "saved" confirmation that's currently on screen so the warning
+    // surfaces immediately instead of queueing behind it.
+    messenger
+      ?..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          key: const ValueKey('oracle-capability-warning'),
+          content: Text(
+            "$model didn't make a tool call in the probe. That's usually fine "
+            "for the oracle (it only reasons), but it can't act as a rescuer.",
+          ),
+        ),
+      );
   }
 }
 
@@ -991,9 +1065,6 @@ class DefaultRalphOraclePrimeProfileTile extends ConsumerStatefulWidget {
 
 class _DefaultRalphOraclePrimeProfileTileState
     extends ConsumerState<DefaultRalphOraclePrimeProfileTile> {
-  // True while the capability probe is in flight — shows a spinner (§3.6).
-  bool _probing = false;
-
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(ralphOraclePrimeProfileControllerProvider);
@@ -1007,15 +1078,9 @@ class _DefaultRalphOraclePrimeProfileTileState
             ? 'Same as Oracle — Oracle Prime reuses your oracle model'
             : 'Currently: $selected',
       ),
-      trailing: _probing
-          ? const SizedBox(
-              key: ValueKey('default-ralph-oracle-prime-profile-probing'),
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : const Icon(Icons.chevron_right),
-      onTap: _probing ? null : () => _pickOraclePrimeProfile(context),
+      // Snappy-save fix: probe is non-blocking now (background), so no spinner.
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _pickOraclePrimeProfile(context),
     );
   }
 
@@ -1034,39 +1099,17 @@ class _DefaultRalphOraclePrimeProfileTileState
     );
     if (pick == null || !context.mounted) return;
     final profileName = pick.useActive ? null : pick.name;
+    final previous = current; // for a deferred "switch back" revert
 
-    // Capability gate (§3.6) — Oracle Prime temporarily ACTS as a Worker, so
-    // it is agentic: BLOCK a probe-failing model exactly like the Worker tile.
-    bool force = false;
-    if (profileName != null) {
-      final gate = await _runAgenticCapabilityGate(
-        context,
-        ref,
-        profileName: profileName,
-        roleNoun: 'Oracle Prime',
-        setProbing: (v) {
-          if (mounted) setState(() => _probing = v);
-        },
-      );
-      if (gate == null) return; // Cancel → keep the previous value
-      force = gate;
-    }
-
-    if (!context.mounted) return;
+    // SNAPPY SAVE (capability-probe-blocking-fix): Oracle Prime temporarily
+    // ACTS as a Worker, so it is agentic and a hard-fail offers a deferred
+    // "switch back". Save FIRST (instant), then verify in the background —
+    // no more ~8 s freeze on a reasoning model.
     final messenger = ScaffoldMessenger.maybeOf(context);
     final r = await ref
         .read(ralphOraclePrimeProfileControllerProvider.notifier)
         .pick(profileName);
     if (!context.mounted) return;
-    if (r is SaveSettingsOk && profileName != null) {
-      // ignore: discarded_futures
-      await ref.read(settingsServiceProvider).updateField(
-            DefaultRalphOraclePrimeProfileTile.forceField,
-            force,
-            baseUrl: ref.read(serverConfigProvider).baseUrl,
-          );
-      if (!context.mounted) return;
-    }
     switch (r) {
       case SaveSettingsOk():
         messenger?.showSnackBar(
@@ -1078,6 +1121,16 @@ class _DefaultRalphOraclePrimeProfileTileState
             ),
           ),
         );
+        if (profileName != null) {
+          // Clear the force flag on a clean save; a hard-fail re-sets it.
+          // ignore: discarded_futures
+          unawaited(ref.read(settingsServiceProvider).updateField(
+                DefaultRalphOraclePrimeProfileTile.forceField,
+                false,
+                baseUrl: ref.read(serverConfigProvider).baseUrl,
+              ));
+          unawaited(_verifyOraclePrimeInBackground(profileName, previous));
+        }
       case SaveSettingsUnauthorized():
         messenger?.showSnackBar(
           const SnackBar(
@@ -1086,6 +1139,52 @@ class _DefaultRalphOraclePrimeProfileTileState
         );
       case SaveSettingsError(:final message):
         messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  /// Background capability check for the just-saved Oracle Prime model. Mirrors
+  /// the Worker flow (Oracle Prime is agentic): a deterministic hard-fail
+  /// offers a deferred "switch back" to [previous]; keeping it sets the force
+  /// flag to suppress the runtime re-nag.
+  Future<void> _verifyOraclePrimeInBackground(
+    String profileName,
+    String? previous,
+  ) async {
+    final result =
+        await _runBackgroundCapabilityProbe(ref, profileName: profileName);
+    if (!mounted || result.action != _BgProbeAction.hardFail) return;
+    final revert = await _showDeferredCapabilityWarning(
+      context,
+      verdict: result.verdict!,
+      roleNoun: 'Oracle Prime',
+    );
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (revert) {
+      final ok = await _revertAgenticProfile(
+        ref,
+        pickPrevious: (p) => ref
+            .read(ralphOraclePrimeProfileControllerProvider.notifier)
+            .pick(p),
+        forceField: DefaultRalphOraclePrimeProfileTile.forceField,
+        previous: previous,
+      );
+      if (mounted && !ok) {
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text(
+              "Couldn't switch back — still on the new model. Try again.",
+            ),
+          ),
+        );
+      }
+    } else {
+      // ignore: discarded_futures
+      unawaited(ref.read(settingsServiceProvider).updateField(
+            DefaultRalphOraclePrimeProfileTile.forceField,
+            true,
+            baseUrl: ref.read(serverConfigProvider).baseUrl,
+          ));
     }
   }
 }

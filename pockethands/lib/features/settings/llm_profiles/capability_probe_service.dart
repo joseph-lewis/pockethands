@@ -201,9 +201,14 @@ class CapabilityProbeService {
           // outcome instead of a generic DioException.
           validateStatus: (_) => true,
           sendTimeout: const Duration(seconds: 5),
-          // The server's own upstream probe budget is ~8s (§3.1); give it a
-          // little headroom but stay well bounded so the spinner never hangs.
-          receiveTimeout: const Duration(seconds: 12),
+          // The probe now runs in the BACKGROUND after the pick is already
+          // saved (snappy-save fix), so it never blocks the UI. Reasoning
+          // models behind the AI2 `cp/` bridge (opus / sonnet) legitimately
+          // take 8–28 s to answer the probe, so a short client budget would
+          // false-negative every reasoning model. Give the server's 30 s
+          // upstream budget real headroom (35 s) — it's free, the user is not
+          // waiting on it.
+          receiveTimeout: const Duration(seconds: 35),
         ),
       );
       final code = response.statusCode ?? 0;
