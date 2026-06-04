@@ -79,7 +79,7 @@ class ConnectedAgent {
         v is String ? DateTime.tryParse(v)?.toLocal() : null;
     return ConnectedAgent(
       id: (json['id'] as String?) ?? '',
-      label: (json['label'] as String?) ?? 'Connected agent',
+      label: (json['label'] as String?) ?? 'Connected device',
       createdAt: parse(json['created_at']),
       lastUsedAt: parse(json['last_used_at']),
     );

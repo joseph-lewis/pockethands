@@ -78,10 +78,10 @@ Future<void> main() async {
 /// Returns an empty list on failure so the app still launches with
 /// the stub.
 Future<List<Override>> _initializeFirebase() async {
-  try {
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
+  /// Wire the REAL FCM-backed push service. Shared by the happy path and
+  /// the `duplicate-app` recovery path below so both end up with the same
+  /// provider override (and neither silently downgrades to the stub).
+  List<Override> wireRealService() {
     final service = FirebasePushNotificationService();
     return [
       pushNotificationServiceProvider.overrideWith((ref) {
@@ -89,6 +89,36 @@ Future<List<Override>> _initializeFirebase() async {
         return service;
       }),
     ];
+  }
+
+  try {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+    return wireRealService();
+  } on FirebaseException catch (e) {
+    // On Android the native `google-services.json` auto-initializes the
+    // `[DEFAULT]` Firebase app at process start, so our explicit Dart-side
+    // `Firebase.initializeApp(...)` races it and throws `duplicate-app`.
+    // That is NOT a failure — the default app already exists and is fully
+    // usable. Previously this fell through to the stub (catch-`Exception`),
+    // which meant FCM never registered a device token on Android and phone
+    // notifications silently never arrived. Recover by reusing the existing
+    // app and still wiring the real service.
+    if (e.code == 'duplicate-app') {
+      if (kDebugMode) {
+        debugPrint(
+          '[Firebase] default app already initialized natively '
+          '(duplicate-app) — reusing it for FCM.',
+        );
+      }
+      return wireRealService();
+    }
+    // Any other FirebaseException (genuinely broken config) → stub.
+    if (kDebugMode) {
+      debugPrint('[Firebase] init failed, falling back to stub: $e');
+    }
+    return const [];
   } on UnsupportedError catch (e) {
     // `DefaultFirebaseOptions.currentPlatform` throws this for
     // platforms we haven't configured (currently: web, iOS, macOS,

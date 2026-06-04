@@ -58,7 +58,13 @@ Future<_FakeConnectAgentService> _pump(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [connectAgentServiceProvider.overrideWithValue(fake)],
-      child: const MaterialApp(home: ConnectedAgentsScreen()),
+      // NoSplash avoids loading the `ink_sparkle.frag` shader, which trips an
+      // unrelated SDK asset-version mismatch when an InkWell paints its ripple
+      // on tap (e.g. the retry button) under FakeAsync.
+      child: MaterialApp(
+        theme: ThemeData(splashFactory: NoSplash.splashFactory),
+        home: const ConnectedAgentsScreen(),
+      ),
     ),
   );
   // Run the post-frame _load() + its awaited listKeys future.
@@ -89,7 +95,7 @@ void main() {
       find.byKey(const ValueKey('connected-agents-empty')),
       findsOneWidget,
     );
-    expect(find.text('Connect a coding agent'), findsOneWidget);
+    expect(find.text('Connect a device'), findsOneWidget);
   });
 
   testWidgets('list-fetch failure shows the error body; retry re-fetches', (

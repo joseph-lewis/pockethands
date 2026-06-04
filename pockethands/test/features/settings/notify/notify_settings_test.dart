@@ -236,7 +236,7 @@ void main() {
     test('NotifyKey parse is forgiving about missing fields', () {
       final k = NotifyKey.fromJson(<String, dynamic>{'id': 'k1'});
       expect(k.id, 'k1');
-      expect(k.label, 'Connected agent');
+      expect(k.label, 'Connected device');
       expect(k.createdAt, isNull);
     });
   });

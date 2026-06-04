@@ -120,6 +120,20 @@ _DEFAULT_TITLES: dict[str, str] = {
     **{kind: title for kind, (title, _body) in CONFLICT_KIND_COPY.items()},
 }
 
+# Per-kind default BODY copy used when the caller omits ``body``. The funnel
+# CLI (gocode-notify) usually omits a body, so without this the tray entry was
+# title-only. The client builds the *displayed* title/source-prefix from the
+# ``data.source`` field (see ``firebase_push_notification_service.dart``); the
+# server's job is just to ship a sensible detailed body + the raw
+# ``source``/``project``/``autopilot`` fields so the client can present them.
+_DEFAULT_BODIES: dict[str, str] = {
+    "finished": "Your coding run finished — tap to review.",
+    "error": "Your coding run hit an error — tap to see what happened.",
+    "awaiting_input": "Your coding run is waiting on you — tap to respond.",
+    **{kind: body for kind, (_title, body) in LOOP_KIND_COPY.items()},
+    **{kind: body for kind, (_title, body) in CONFLICT_KIND_COPY.items()},
+}
+
 
 # --------------------------------------------------------------------------
 # Request / response schemas (extra="forbid" everywhere — PRD §3.2/§3.3)
@@ -162,6 +176,13 @@ class NotifySendRequest(BaseModel):
     source: NotifySource = "manual"
     project: Optional[str] = Field(default=None, max_length=255)
     dedupe_key: Optional[str] = Field(default=None, max_length=255)
+    # Whether this run was an Autopilot (Ralph/Homer autonomous loop) rather
+    # than a hand-driven chat. Forwarded to the client in ``data.autopilot`` so
+    # the notification title can flag it ("Autopilot finished" vs plain
+    # "finished"). Defaults False so existing CLI callers (which never send it)
+    # are unchanged. Funnel ``--source ralph|homer`` callers may also imply
+    # autopilot, but the explicit flag is authoritative.
+    autopilot: bool = False
 
 
 class NotifySendResponse(BaseModel):
@@ -542,16 +563,34 @@ async def notify_send(
         )
 
     title = body.title or _DEFAULT_TITLES[body.kind]
+    # The funnel CLI usually omits a body — fall back to the per-kind default so
+    # the tray entry is never title-only (PRD: "detailed body of what finished").
+    msg_body = body.body or _DEFAULT_BODIES.get(body.kind)
     # Synthetic conversation id: the send has no real chat behind it. The topic
     # leg targets a unique topic nobody is subscribed to (harmless) and the
     # direct leg fans out to the user's registered device tokens.
     conversation_id = f"gocode-notify-{uuid.uuid4()}"
+    # Forward source / project / autopilot to the FCM ``data`` payload (string
+    # only — FCM rejects non-strings) so the client can (a) prefix the title
+    # with the IDE/source ("Cursor" / "Claude" / "GoCode") + an Autopilot flag,
+    # and (b) deep-link a funnel/IDE notification to the named project instead of
+    # the phantom ``gocode-notify-<uuid>`` chat (which 500s — no such
+    # conversation). These are NON-reserved keys so ``build_payload`` carries
+    # them verbatim. ``finished``/``error``/``awaiting_input`` funnel sends are
+    # external IDE events here (the in-app chat path lives in ``hooks.py``), so
+    # they get the source/project too.
+    data_extra: dict[str, str] = {"source": body.source}
+    if body.project:
+        data_extra["project"] = body.project
+    if body.autopilot:
+        data_extra["autopilot"] = "true"
     sent = await dispatcher.send_for_event(
         user_id=user_id,
         conversation_id=conversation_id,
         kind=body.kind,
         title=title,
-        body=body.body,
+        body=msg_body,
+        data_extra=data_extra,
     )
     return NotifySendResponse(
         ok=True, sent=sent, fcm_enabled=dispatcher.fcm_enabled

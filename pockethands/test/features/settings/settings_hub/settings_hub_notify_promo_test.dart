@@ -62,8 +62,8 @@ void main() {
         findsOneWidget,
       );
       // The pairing CTA + management rows are retained beneath it.
-      expect(find.text('Connect a coding agent'), findsOneWidget);
-      expect(find.text('Connected agents'), findsOneWidget);
+      expect(find.text('Connect a device'), findsOneWidget);
+      expect(find.text('Connected devices'), findsOneWidget);
     });
 
     testWidgets('promotes GoCode Notify above Profile & Account',

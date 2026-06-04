@@ -64,7 +64,13 @@ Future<_FakeConnectAgentService> _pumpScreen(WidgetTester tester) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [connectAgentServiceProvider.overrideWithValue(fake)],
-      child: const MaterialApp(home: ConnectAgentScreen()),
+      // NoSplash avoids loading the `ink_sparkle.frag` shader, which trips an
+      // unrelated SDK asset-version mismatch when an InkWell paints its ripple
+      // on tap (copy / generate buttons) under FakeAsync.
+      child: MaterialApp(
+        theme: ThemeData(splashFactory: NoSplash.splashFactory),
+        home: const ConnectAgentScreen(),
+      ),
     ),
   );
   // Run the post-frame _generate() + its awaited startPairing future.
@@ -88,7 +94,7 @@ void main() {
     expect(find.byKey(const ValueKey('connect-agent-code')), findsOneWidget);
     expect(find.text('123456'), findsOneWidget);
     expect(
-      find.text('npx @gocode/notify@latest login --code 123456'),
+      find.text('npx @trygocode/notify@latest login --code 123456'),
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('connect-agent-copy')), findsOneWidget);
@@ -119,7 +125,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('connect-agent-copy')));
     await tester.pump();
 
-    expect(copied, 'npx @gocode/notify@latest login --code 123456');
+    expect(copied, 'npx @trygocode/notify@latest login --code 123456');
 
     await _disposeScreen(tester);
   });
@@ -132,7 +138,10 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [connectAgentServiceProvider.overrideWithValue(fake)],
-        child: const MaterialApp(home: ConnectAgentScreen()),
+        child: MaterialApp(
+          theme: ThemeData(splashFactory: NoSplash.splashFactory),
+          home: const ConnectAgentScreen(),
+        ),
       ),
     );
     await tester.pump();

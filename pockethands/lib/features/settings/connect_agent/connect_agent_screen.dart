@@ -206,16 +206,20 @@ class _ConnectAgentScreenState extends ConsumerState<ConnectAgentScreen> {
   /// The copyable one-liner shown on screen (PRD §6.1). Built client-side so
   /// it always uses the `npx` install funnel form regardless of the server's
   /// `cli_hint`.
+  ///
+  /// Package name fix 2026-06-04: the published npm package is
+  /// `@trygocode/notify` (the bare `@gocode` scope was unavailable), so the
+  /// previous `@gocode/notify` here 404'd on `npx`. Use the real scope.
   String? get _installCommand {
     final code = _code?.code;
     if (code == null || code.isEmpty) return null;
-    return 'npx @gocode/notify@latest login --code $code';
+    return 'npx @trygocode/notify@latest login --code $code';
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Connect a coding agent')),
+      appBar: AppBar(title: const Text('Connect a device')),
       body: SafeArea(
         child: switch (_status) {
           _Status.loading => const _LoadingBody(),
@@ -224,7 +228,7 @@ class _ConnectAgentScreenState extends ConsumerState<ConnectAgentScreen> {
               onRetry: _generate,
             ),
           _Status.claimed => _ClaimedBody(
-              label: _claimedLabel ?? 'Connected agent',
+              label: _claimedLabel ?? 'Connected device',
               onConnectAnother: _generate,
               onDone: () => Navigator.of(context).maybePop(),
             ),
@@ -335,8 +339,8 @@ class _ClaimedBody extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              "You'll now get a phone notification when this agent finishes, "
-              'needs you, or errors out.',
+              "You'll now get a phone notification when a run on this device "
+              'finishes, needs you, or errors out.',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall,
             ),
@@ -350,7 +354,7 @@ class _ClaimedBody extends StatelessWidget {
               key: const ValueKey('connect-agent-generate'),
               onPressed: onConnectAnother,
               icon: const Icon(Icons.add),
-              label: const Text('Connect another agent'),
+              label: const Text('Connect another device'),
             ),
           ],
         ),
@@ -383,8 +387,8 @@ class _CodeBody extends StatelessWidget {
       padding: const EdgeInsets.all(24),
       children: [
         Text(
-          'Get notified on your phone when your AI coding agent finishes — '
-          'free.',
+          'Get notified on your phone when a coding run on your computer '
+          'finishes — free.',
           style: theme.textTheme.titleMedium,
         ),
         const SizedBox(height: 8),
@@ -435,7 +439,7 @@ class _CodeBody extends StatelessWidget {
               ),
               const SizedBox(width: 12),
               Text(
-                'Waiting for your agent to connect…',
+                'Waiting for your device to connect…',
                 style: theme.textTheme.bodySmall,
               ),
             ],

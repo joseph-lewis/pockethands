@@ -357,20 +357,93 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
   // whitespace-only values as absent so a malformed `""` field can't
   // win over the notification block (or the branded fallback) and
   // render a blank notification.
+  // Source / project / autopilot ride `data_extra` (string-only FCM data)
+  // from the server: in-app GoCode chats + Ralph loops send
+  // `source: "gocode"`; the external funnel sends the IDE name
+  // (`cursor` / `claude_code` / …). They drive the title source-prefix and
+  // the IDE-vs-GoCode routing (external IDE pushes route Home, not to a
+  // phantom chat — see `_onPush`). All optional / legacy-safe.
+  final source = _nonBlank(data['source'] as String?);
+  final project = _nonBlank(data['project'] as String?);
+  final autopilot = (data['autopilot'] as String?)?.toLowerCase() == 'true';
+
   final fallback = _loopKindFallbackCopy[kind];
-  final title = _nonBlank(data['title'] as String?) ??
+  final rawTitle = _nonBlank(data['title'] as String?) ??
       _nonBlank(message.notification?.title) ??
       fallback?.$1;
   final body = _nonBlank(data['body'] as String?) ??
       _nonBlank(message.notification?.body) ??
       fallback?.$2;
 
+  // Decorate the title so it reads at a glance:
+  //   "<status-emoji> <Source>[ · Autopilot] — <raw title>"
+  // e.g. "✅ GoCode · Autopilot — Loop completed" / "⚠️ Cursor — Agent needs you".
+  final title = decorateNotificationTitle(
+    rawTitle: rawTitle,
+    kind: kind,
+    source: source,
+    autopilot: autopilot,
+  );
+
   return PushNotification(
     conversationId: conversationId,
     kind: kind,
     title: title,
     body: body,
+    source: source,
+    project: project,
+    autopilot: autopilot,
   );
+}
+
+/// Status emoji per kind — gives the tray title an at-a-glance signal:
+/// ✅ success, ❌ error, ❓ question/needs-you, ⚠️ halt, 🔀 conflict.
+String _statusEmojiFor(PushNotificationKind kind) {
+  switch (kind) {
+    case PushNotificationKind.finished:
+    case PushNotificationKind.ralphCompleted:
+    case PushNotificationKind.loopCompleted:
+    case PushNotificationKind.ralphAdvanced:
+      return '✅';
+    case PushNotificationKind.error:
+      return '❌';
+    case PushNotificationKind.awaitingInput:
+    case PushNotificationKind.ralphQuestion:
+      return '❓';
+    case PushNotificationKind.ralphHalted:
+    case PushNotificationKind.loopHalted:
+      return '⚠️';
+    case PushNotificationKind.gitConflict:
+      return '🔀';
+  }
+}
+
+/// Build the displayed title: `<emoji> <Source>[ · Autopilot] — <raw>`.
+/// Falls back gracefully when source/raw are absent (legacy pushes) so a
+/// title is never empty. Top-level + `@visibleForTesting` so the title
+/// format is unit-testable without an FCM message.
+@visibleForTesting
+String decorateNotificationTitle({
+  required String? rawTitle,
+  required PushNotificationKind kind,
+  required String? source,
+  required bool autopilot,
+}) {
+  final emoji = _statusEmojiFor(kind);
+  final label = sourceLabelFor(source); // "GoCode" / "Cursor" / null
+  final prefixParts = <String>[
+    if (label != null) label,
+    if (autopilot) 'Autopilot',
+  ];
+  final prefix = prefixParts.join(' · ');
+  final base = (rawTitle != null && rawTitle.trim().isNotEmpty)
+      ? rawTitle.trim()
+      : null;
+
+  // Assemble: "<emoji> <prefix> — <base>", omitting any empty segment.
+  final left = prefix.isNotEmpty ? '$emoji $prefix' : emoji;
+  if (base == null) return left;
+  return prefix.isNotEmpty ? '$left — $base' : '$emoji $base';
 }
 
 /// Null when [v] is null or only whitespace, otherwise [v] unchanged.

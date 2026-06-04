@@ -218,6 +218,17 @@ async def on_agent_state_change(
 
     title, body = _title_and_body_for(kind, session)
 
+    # These are REAL in-app GoCode conversations (not external IDE events — the
+    # IDE/funnel path is ``notify_routes.notify_send``). Tag the source as
+    # ``gocode`` so the client prefixes the title with "GoCode" rather than an
+    # IDE name, and flag Autopilot when this conversation is being driven by a
+    # Ralph/Homer autonomous loop so the title can read "GoCode · Autopilot
+    # finished" at a glance. Both ride ``data_extra`` (string-only FCM data) and
+    # never clobber the reserved routing keys.
+    data_extra: dict[str, str] = {"source": "gocode"}
+    if _is_autopilot_session(session):
+        data_extra["autopilot"] = "true"
+
     try:
         await _dispatcher.send_for_event(
             user_id=user_id,
@@ -225,6 +236,7 @@ async def on_agent_state_change(
             kind=kind,
             title=title,
             body=body,
+            data_extra=data_extra,
         )
     except Exception:  # noqa: BLE001 — last-line defence per PRD §5.6/§5.7
         # The dispatcher itself swallows FCM-level failures; anything that
@@ -268,6 +280,23 @@ _DEFAULT_TITLES: dict[str, str] = {
     "awaiting_input": "Agent needs your input",
 }
 
+
+def _is_autopilot_session(session: Any) -> bool:
+    """Best-effort: is this conversation being driven by an Autopilot loop?
+
+    Autopilot = a Ralph/Homer autonomous loop runs the chat turn-by-turn (vs a
+    human hand-driving it). We look for any of a few forward-compatible markers
+    the session/loop wiring may set, defaulting to ``False`` so a plain chat is
+    never mis-flagged. Defensive ``getattr`` so a mock/older session shape can't
+    raise here (this runs inside the push hot path).
+    """
+    for attr in ("is_autopilot", "autopilot", "ralph_loop", "is_ralph_loop"):
+        try:
+            if bool(getattr(session, attr, False)):
+                return True
+        except Exception:  # noqa: BLE001 — never let a marker probe break a push
+            continue
+    return False
 
 def _title_and_body_for(
     kind: str, session: Any

@@ -420,7 +420,7 @@ class NotifyKey {
     final m = json is Map ? json : const <String, dynamic>{};
     return NotifyKey(
       id: _asString(m['id'], ''),
-      label: _asString(m['label'], 'Connected agent'),
+      label: _asString(m['label'], 'Connected device'),
       createdAt: _asDateTime(m['created_at']),
       lastUsedAt: _asDateTime(m['last_used_at']),
     );

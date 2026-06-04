@@ -174,6 +174,9 @@ class PushNotification {
     required this.kind,
     this.title,
     this.body,
+    this.source,
+    this.project,
+    this.autopilot = false,
   });
 
   /// Conversation the agent is running in. Used both to route
@@ -191,6 +194,41 @@ class PushNotification {
   /// to review.").
   final String? body;
 
+  /// Raw `data.source` — which tool/IDE fired this push. In-app GoCode
+  /// chats + Ralph loops send `"gocode"`; the external funnel sends the
+  /// IDE name (`"cursor"` / `"claude_code"` / `"opencode"`) or
+  /// `"ralph"` / `"homer"` / `"manual"`. Drives the title source-prefix
+  /// (see [sourceLabel]) and the IDE-vs-GoCode routing branch. Null on
+  /// legacy pushes that predate the field.
+  final String? source;
+
+  /// Optional `data.project` — the repo/project name an external IDE
+  /// (funnel) notification came from. Used to deep-link an IDE
+  /// notification to that project instead of the phantom
+  /// `gocode-notify-<uuid>` chat (which 500s). Null for in-app chats
+  /// (they route by [conversationId]).
+  final String? project;
+
+  /// Whether this run was an Autopilot (Ralph/Homer autonomous loop).
+  /// Surfaced in the title ("· Autopilot") so the user can tell an
+  /// autonomous run from a hand-driven chat at a glance. Defaults false.
+  final bool autopilot;
+
+  /// True when this push is an EXTERNAL IDE/funnel event (Cursor /
+  /// Claude Code / OpenCode / a `loop_*` kind) rather than an in-app
+  /// GoCode conversation. Drives routing: IDE notifications open the
+  /// project (or Home), never a phantom in-app chat. The `loop_*` kinds
+  /// are always external; otherwise we key off a non-`gocode` source.
+  bool get isExternalIde =>
+      kind == PushNotificationKind.loopCompleted ||
+      kind == PushNotificationKind.loopHalted ||
+      (source != null && source != 'gocode' && source != 'manual');
+
+  /// Human-readable source label for the title prefix. `"gocode"` →
+  /// "GoCode"; IDE sources map to their brand name; anything else
+  /// title-cases the raw token. Null when no source was sent (legacy).
+  String? get sourceLabel => sourceLabelFor(source);
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -198,15 +236,57 @@ class PushNotification {
           other.conversationId == conversationId &&
           other.kind == kind &&
           other.title == title &&
-          other.body == body);
+          other.body == body &&
+          other.source == source &&
+          other.project == project &&
+          other.autopilot == autopilot);
 
   @override
-  int get hashCode => Object.hash(conversationId, kind, title, body);
+  int get hashCode => Object.hash(
+        conversationId,
+        kind,
+        title,
+        body,
+        source,
+        project,
+        autopilot,
+      );
 
   @override
   String toString() =>
       'PushNotification(conversationId: $conversationId, kind: $kind, '
-      'title: $title, body: $body)';
+      'title: $title, body: $body, source: $source, project: $project, '
+      'autopilot: $autopilot)';
+}
+
+/// Map a raw `data.source` token to a display brand name for the
+/// notification title prefix. Top-level so [decodeRemoteMessage] and the
+/// `PushNotification.sourceLabel` getter share one source of truth and
+/// unit tests can exercise it directly.
+String? sourceLabelFor(String? source) {
+  if (source == null || source.trim().isEmpty) return null;
+  switch (source.trim().toLowerCase()) {
+    case 'gocode':
+      return 'GoCode';
+    case 'cursor':
+      return 'Cursor';
+    case 'claude_code':
+    case 'claude':
+      return 'Claude';
+    case 'opencode':
+      return 'OpenCode';
+    case 'ralph':
+      return 'Ralph';
+    case 'homer':
+      return 'Homer';
+    case 'manual':
+      return null; // generic manual send — no brand prefix
+    default:
+      // Title-case an unknown token defensively so a new server source
+      // still renders something sensible.
+      final t = source.trim();
+      return t[0].toUpperCase() + t.substring(1);
+  }
 }
 
 /// Error wrapper so callers can surface a SnackBar / inline banner
@@ -542,6 +622,21 @@ const String kChatRouteName = 'chat';
 /// sync.
 const String kRalphDashboardRouteName = 'ralph-dashboard';
 
+/// Mirror of the `'home'` route name (see `app.dart`). External IDE /
+/// funnel notifications (`loop_*` kinds, or any non-`gocode` source)
+/// have a SYNTHETIC `gocode-notify-<uuid>` conversation id with no real
+/// in-app chat behind it — routing them to the chat screen 500s
+/// ("Couldn't load messages — HTTP 500"). They route HOME instead: the
+/// detailed body already says what happened on the user's computer, and
+/// the funnel `project` field is a bare folder name (not the `owner/repo`
+/// the project-detail route needs), so Home is the safe, correct landing.
+///
+/// FUTURE (paywalled — see `docs/FUTURE_PRD_IDE_CHAT_LINK.md`): when the
+/// "link IDE chats" feature ships, an IDE notification carrying a linked
+/// conversation id will deep-link to the read-only mirrored transcript
+/// instead of Home. Gated behind a subscription; open to all during beta.
+const String kHomeRouteName = 'home';
+
 /// Parse a deep-link URI of the form `oh://conversations/<id>` into
 /// just the conversation id, or null when the URI doesn't match.
 /// Lives at top-level so it's exhaustively unit-testable without
@@ -644,6 +739,19 @@ class _PushNotificationListenerState
         kRalphDashboardRouteName,
         pathParameters: {'projectId': push.conversationId},
       );
+      return;
+    }
+
+    // EXTERNAL IDE / funnel notification (Cursor / Claude Code / OpenCode
+    // / a `loop_*` kind on the user's computer). Its `conversationId` is a
+    // synthetic `gocode-notify-<uuid>` with NO real in-app chat behind it,
+    // so routing to the chat screen would 500 ("Couldn't load messages —
+    // HTTP 500"). Route HOME instead — the detailed body already says what
+    // happened, and we have no reliable `owner/repo` to open a specific
+    // project (the funnel `project` is a bare folder name). This is the
+    // fix for the phantom-chat 500 the user hit tapping a test push.
+    if (push.isExternalIde) {
+      router.goNamed(kHomeRouteName);
       return;
     }
 

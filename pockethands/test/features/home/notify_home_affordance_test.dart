@@ -27,15 +27,25 @@ import 'package:pockethands/features/settings/notify/notify_settings_screen.dart
 /// for the pure gating tests (no navigation).
 Future<void> _pumpAffordances(
   WidgetTester tester,
-  FutureOr<int> Function() count,
-) async {
+  FutureOr<int> Function() count, {
+  int dismissCount = 0,
+}) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         connectedAgentCountProvider.overrideWith((ref) => count()),
+        // Use an in-memory dismiss store so the controller never touches
+        // the SharedPreferences platform channel under test.
+        notifyHomeSetupDismissStoreProvider.overrideWithValue(
+          InMemoryNotifyHomeSetupDismissStore(count: dismissCount),
+        ),
       ],
-      child: const MaterialApp(
-        home: Scaffold(
+      child: MaterialApp(
+        // NoSplash avoids loading the `ink_sparkle.frag` shader, which trips
+        // an unrelated SDK asset-version mismatch under FakeAsync when an
+        // InkWell paints its ripple on tap.
+        theme: ThemeData(splashFactory: NoSplash.splashFactory),
+        home: const Scaffold(
           body: Column(
             children: [
               NotifyHomeChip(),
@@ -84,6 +94,46 @@ void main() {
       expect(find.byKey(NotifyHomeChip.chipKey), findsNothing);
       expect(find.byKey(NotifyHomeSetupCard.cardKey), findsNothing);
     });
+
+    testWidgets('tapping × dismisses the setup card for the session',
+        (tester) async {
+      await _pumpAffordances(tester, () => 0);
+
+      expect(find.byKey(NotifyHomeSetupCard.cardKey), findsOneWidget);
+
+      await tester.tap(find.byKey(NotifyHomeSetupCard.dismissKey));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(NotifyHomeSetupCard.cardKey), findsNothing);
+    });
+
+    testWidgets(
+        'card stays hidden once dismissed ${kNotifyHomeSetupMaxDismissals}× '
+        'across sessions', (tester) async {
+      // Simulate a returning user who has already dismissed the card the
+      // max number of times: the persisted count starts at the cap, so the
+      // card must never render even on a fresh session with 0 agents.
+      await _pumpAffordances(
+        tester,
+        () => 0,
+        dismissCount: kNotifyHomeSetupMaxDismissals,
+      );
+
+      expect(find.byKey(NotifyHomeSetupCard.cardKey), findsNothing);
+    });
+
+    testWidgets('card still shows after fewer than the cap dismissals',
+        (tester) async {
+      // A user who dismissed it once or twice before still sees it on a new
+      // session (only the cap retires it permanently).
+      await _pumpAffordances(
+        tester,
+        () => 0,
+        dismissCount: kNotifyHomeSetupMaxDismissals - 1,
+      );
+
+      expect(find.byKey(NotifyHomeSetupCard.cardKey), findsOneWidget);
+    });
   });
 
   group('NotifyHome affordances — deep links (T-A6)', () {
@@ -109,8 +159,14 @@ void main() {
         ProviderScope(
           overrides: [
             connectedAgentCountProvider.overrideWith((ref) => 0),
+            notifyHomeSetupDismissStoreProvider.overrideWithValue(
+              InMemoryNotifyHomeSetupDismissStore(),
+            ),
           ],
-          child: MaterialApp.router(routerConfig: router),
+          child: MaterialApp.router(
+            routerConfig: router,
+            theme: ThemeData(splashFactory: NoSplash.splashFactory),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -144,7 +200,10 @@ void main() {
           overrides: [
             connectedAgentCountProvider.overrideWith((ref) => 2),
           ],
-          child: MaterialApp.router(routerConfig: router),
+          child: MaterialApp.router(
+            routerConfig: router,
+            theme: ThemeData(splashFactory: NoSplash.splashFactory),
+          ),
         ),
       );
       await tester.pumpAndSettle();

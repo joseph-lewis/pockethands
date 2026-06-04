@@ -22,6 +22,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/server/server_config.dart';
 import '../settings/connect_agent/connect_agent_screen.dart';
@@ -45,10 +46,148 @@ final connectedAgentCountProvider = FutureProvider<int>((ref) async {
   };
 });
 
+// ─── Dismiss persistence (UX fix batch #1, refinement 2026-06-04) ────
+//
+// The user can dismiss the setup card with ×. We want it to stop nagging
+// people who genuinely don't want the feature WITHOUT permanently hiding
+// it after a single accidental tap. So:
+//   - Each × tap hides the card for the rest of THIS session AND bumps a
+//     persisted dismiss counter.
+//   - Once the counter reaches [kNotifyHomeSetupMaxDismissals] (3), the
+//     card never shows again on this install. Because a dismiss hides the
+//     card for the whole session, reaching 3 naturally spans ≥3 sessions
+//     ("3 dismissals across 3 sessions").
+//   - Connecting an agent hides it permanently anyway (count > 0 path).
+
+/// Persisted-dismissal cap. After this many ×-taps the card is gone for good.
+const int kNotifyHomeSetupMaxDismissals = 3;
+
+/// `shared_preferences` key holding the lifetime ×-dismiss count (int).
+const String kNotifyHomeSetupDismissCountPrefsKey =
+    'notify_home_setup_dismiss_count';
+
+/// Minimal persistence surface so tests can swap the
+/// `shared_preferences`-backed impl for an in-memory fake.
+abstract class NotifyHomeSetupDismissStore {
+  Future<int> loadCount();
+  Future<void> incrementCount();
+}
+
+/// Production store backed by `shared_preferences`.
+class PrefsNotifyHomeSetupDismissStore implements NotifyHomeSetupDismissStore {
+  const PrefsNotifyHomeSetupDismissStore();
+
+  @override
+  Future<int> loadCount() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(kNotifyHomeSetupDismissCountPrefsKey) ?? 0;
+  }
+
+  @override
+  Future<void> incrementCount() async {
+    final prefs = await SharedPreferences.getInstance();
+    final next = (prefs.getInt(kNotifyHomeSetupDismissCountPrefsKey) ?? 0) + 1;
+    await prefs.setInt(kNotifyHomeSetupDismissCountPrefsKey, next);
+  }
+}
+
+/// In-memory store for tests.
+class InMemoryNotifyHomeSetupDismissStore
+    implements NotifyHomeSetupDismissStore {
+  InMemoryNotifyHomeSetupDismissStore({int count = 0}) : _count = count;
+  int _count;
+
+  @override
+  Future<int> loadCount() async => _count;
+
+  @override
+  Future<void> incrementCount() async => _count++;
+}
+
+/// Swappable store provider (overridden in tests).
+final notifyHomeSetupDismissStoreProvider =
+    Provider<NotifyHomeSetupDismissStore>(
+  (ref) => const PrefsNotifyHomeSetupDismissStore(),
+);
+
+/// Visibility state for the setup card's dismiss gate.
+@immutable
+class NotifyHomeSetupDismissState {
+  const NotifyHomeSetupDismissState({
+    required this.dismissedThisSession,
+    required this.lifetimeCount,
+  });
+
+  /// True once the user tapped × in this session (hide until next launch).
+  final bool dismissedThisSession;
+
+  /// Persisted lifetime ×-dismiss count.
+  final int lifetimeCount;
+
+  /// The card is permanently retired once the lifetime count hits the cap.
+  bool get permanentlyHidden => lifetimeCount >= kNotifyHomeSetupMaxDismissals;
+
+  /// Hide the card when dismissed this session OR permanently retired.
+  bool get hidden => dismissedThisSession || permanentlyHidden;
+
+  NotifyHomeSetupDismissState copyWith({
+    bool? dismissedThisSession,
+    int? lifetimeCount,
+  }) =>
+      NotifyHomeSetupDismissState(
+        dismissedThisSession: dismissedThisSession ?? this.dismissedThisSession,
+        lifetimeCount: lifetimeCount ?? this.lifetimeCount,
+      );
+}
+
+/// Controller that loads the persisted dismiss count on construction and
+/// handles a ×-tap (bump persisted count + hide for the session).
+class NotifyHomeSetupDismissController
+    extends StateNotifier<NotifyHomeSetupDismissState> {
+  NotifyHomeSetupDismissController(this._store)
+      : super(const NotifyHomeSetupDismissState(
+          dismissedThisSession: false,
+          lifetimeCount: 0,
+        )) {
+    // ignore: discarded_futures
+    _load();
+  }
+
+  final NotifyHomeSetupDismissStore _store;
+
+  Future<void> _load() async {
+    final count = await _store.loadCount();
+    if (!mounted) return;
+    state = state.copyWith(lifetimeCount: count);
+  }
+
+  /// Handle a ×-tap: persist a higher count and hide for this session.
+  Future<void> dismiss() async {
+    // Optimistically hide + bump locally so the card vanishes instantly.
+    state = state.copyWith(
+      dismissedThisSession: true,
+      lifetimeCount: state.lifetimeCount + 1,
+    );
+    await _store.incrementCount();
+  }
+}
+
+final notifyHomeSetupDismissProvider = StateNotifierProvider<
+    NotifyHomeSetupDismissController, NotifyHomeSetupDismissState>(
+  (ref) =>
+      NotifyHomeSetupDismissController(ref.watch(notifyHomeSetupDismissStoreProvider)),
+);
+
 /// Body card shown ONLY when the user has 0 connected agents — the
 /// "set up phone notifications" funnel CTA (PRD §5.1). Collapses to a
-/// zero-size box while loading / errored or once ≥1 agent is paired, so it can
-/// be included unconditionally in the home body.
+/// zero-size box while loading / errored, once ≥1 agent is paired, or once
+/// dismissed for the session — so it can be included unconditionally in the
+/// home body.
+///
+/// Restyled 2026-06-04 (UX fix batch #1): the old raw [MaterialBanner] looked
+/// out of place (full-bleed, hard divider, cramped 0-bottom padding). This is
+/// now a soft rounded inline card that matches the app surface, with an
+/// icon-in-a-tinted-circle, tidy copy, a dismiss (×), and a filled CTA.
 class NotifyHomeSetupCard extends ConsumerWidget {
   const NotifyHomeSetupCard({super.key});
 
@@ -56,32 +195,112 @@ class NotifyHomeSetupCard extends ConsumerWidget {
   static const ValueKey<String> cardKey =
       ValueKey<String>('notify-home-setup-card');
 
+  /// Widget key on the dismiss (×) action.
+  static const ValueKey<String> dismissKey =
+      ValueKey<String>('notify-home-setup-card-dismiss');
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final count = ref.watch(connectedAgentCountProvider).valueOrNull;
-    // Only the "definitely zero agents" state shows the card. null = loading
-    // or errored → render nothing (no nag before the count is known).
-    if (count == null || count > 0) {
+    final dismiss = ref.watch(notifyHomeSetupDismissProvider);
+    // Only the "definitely zero agents, not dismissed, not permanently
+    // retired" state shows the card. null = loading or errored → render
+    // nothing (no nag before the count is known). `dismiss.hidden` covers
+    // both "dismissed this session" and "dismissed ≥3× across sessions".
+    if (count == null || count > 0 || dismiss.hidden) {
       return const SizedBox.shrink();
     }
 
     final scheme = Theme.of(context).colorScheme;
-    return MaterialBanner(
+    final text = Theme.of(context).textTheme;
+
+    return Padding(
       key: cardKey,
-      backgroundColor: scheme.surfaceContainerHighest,
-      padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
-      leading: Icon(Icons.phonelink_ring_outlined, color: scheme.primary),
-      content: const Text(
-        'Get a phone notification when your AI agent finishes, errors, or '
-        'needs you — free. Connect a coding agent to set it up.',
-      ),
-      actions: [
-        TextButton(
-          key: const ValueKey<String>('notify-home-setup-card-cta'),
-          onPressed: () => context.pushNamed(ConnectAgentScreen.routeName),
-          child: const Text('Set up'),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      child: Material(
+        color: scheme.primaryContainer.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => context.pushNamed(ConnectAgentScreen.routeName),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: scheme.primary.withValues(alpha: 0.16),
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.phonelink_ring_outlined,
+                    size: 20,
+                    color: scheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Get phone alerts from your IDE',
+                        style: text.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        "Link your computer's coding tool (Cursor, Claude "
+                        "Code, OpenCode…) and know the moment a run on your "
+                        "desk finishes, errors, or needs you — free.",
+                        style: text.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          height: 1.25,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      FilledButton.tonal(
+                        key: const ValueKey<String>(
+                          'notify-home-setup-card-cta',
+                        ),
+                        onPressed: () => context
+                            .pushNamed(ConnectAgentScreen.routeName),
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 6,
+                          ),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text('Connect my IDE'),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  key: dismissKey,
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 18,
+                  tooltip: 'Dismiss',
+                  icon: Icon(
+                    Icons.close,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  onPressed: () => ref
+                      .read(notifyHomeSetupDismissProvider.notifier)
+                      .dismiss(),
+                ),
+              ],
+            ),
+          ),
         ),
-      ],
+      ),
     );
   }
 }

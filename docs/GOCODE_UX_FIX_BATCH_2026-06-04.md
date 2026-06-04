@@ -1,0 +1,704 @@
+---
+tags: [project-doc, openhandapp, gocode, ux, bug-fix, prd, tracking]
+date: 2026-06-04
+status: in-progress
+---
+
+# GoCode — UX Fix Batch (2026-06-04)
+
+> Living tracking doc for the 19 issues the user raised on 2026-06-04 after a
+> hands-on phone QA pass. We fix these **one at a time, one prompt at a time,
+> NOT via Ralph.** Each issue has: the user's verbatim ask (summarised),
+> verified ground truth from the current code, root cause, and the planned fix.
+> After each fix lands I report "done" and wait for the user to say proceed.
+
+---
+
+## 0. META — "Did Ralph lose / revert my work?" (the big question)
+
+**Short answer: almost nothing was lost to git. The real causes were three
+different things, none of which is "Ralph destroyed committed work":**
+
+1. **All 55 `ralph/*` branches ARE merged into `main`.** `git branch --merged main`
+   shows every one as merged. Nothing is stranded on an un-merged branch. HEAD =
+   `9139f95`.
+2. **The thing you remember as "we fixed the new-chat page / warmup" was a PRD
+   that was only PARTIALLY executed — not reverted.** Concretely:
+   - The **Warm-Sandbox Fast-Chat-Start PRD** (`d5e6ca9 docs: add warm-sandbox…PRD`)
+     had **two deliverables: (A)** the warm pool + optimistic background-warmup UI
+     (§1–§11), and **(B)** a Ralph-mode orange theming pass (§12). The archived
+     run's `tracker.md` contains **ONLY Deliverable B's 7 tasks (all done)**.
+     **Deliverable A was never turned into tracker tasks and never ran** — there
+     are zero warm-pool overlay files in `.pockethands-patches/` and zero
+     implementation commits. So "background warmup while typing" (issue 8) was
+     *scoped but never built*. Not lost — never executed.
+   - The **rich new-chat page** (issue 7): commit `60aa254` first built a
+     611-line `new_chat_screen.dart`, then `bbcb62a` (a human-authored fix on
+     2026-06-01) deliberately **kept it as the simple 2-field form** while fixing
+     the 422 + boot-resilience. There was never a committed "rich new-chat that
+     reused the full chat UI"; the current simple form is the only version that
+     ever shipped.
+3. **The queue-repop bug WAS real and IS fixed.** `docs/RALPH_QUEUE_REPOP_BUG_FIX.md`
+   (2026-05-25) documents a real incident where a completed PRD got re-popped and
+   ran 12 pointless verify-iters. The fix (queue state machine: pending→active→
+   completed/failed + archive-before-clobber guard `b5ce5ee` + safety net) is
+   in place. The earlier lost-work post-mortems (FCM 2026-05-22) were about
+   **uncommitted** working-tree state being stashed/popped — the AGENTS.md rule
+   "commit before you walk away" exists because of those. Committed work was
+   never the casualty.
+
+**Net: the features you "remember working" mostly exist** (Autopilot rename +
+auto-route DID land; project settings DID land; pending-message queue DID land).
+The ones that feel missing are either (a) never-built PRD halves (warm-sandbox
+background UI), (b) deliberately-simple versions (new-chat form), or (c) wired
+in code but **not reachable** because a callback was never passed (Autopilot
+dashboard stream/report buttons). Details per-issue below.
+
+**Did the root issue get fixed?** Yes — the queue-repop state-machine fix is
+live, and `6fa06aa` stopped tracking `.ralph/.homer` loop state so loops can no
+longer clobber each other's queue files in git. The remaining risk is the
+documented one: **uncommitted** edits during a Ralph stash/pop. We are not
+running Ralph for this batch, so that risk doesn't apply here.
+
+---
+
+## Live emulator testing log
+
+Testing is done on a running Android 14 emulator (`emulator-5554`, app
+`com.jeltechsolutions.pockethands`, server `oh.jeltechsolutions.com`, account
+`@jlewi142`). Marionette MCP is not connected this session, so verification uses
+`adb exec-out screencap` + `uiautomator dump` (taps via `adb shell input tap`).
+Debug build via `flutter build apk --debug` + `flutter run`.
+
+- **Issues 1-3 (2026-06-04): ALL PASS, live-verified.**
+  - #1 banner: renders as the new soft rounded card ("Get notified on your
+    phone" / tonal "Connect an agent" / × dismiss). Tapping × hides it. ✓
+  - #2 recents: "Recent chats (25)" shows exactly 3 rows + "Show 22 more";
+    Projects ("joseph-lewis/pockethands" + 2 more) visible without scrolling. ✓
+  - #3 icon: each chat row trailing is just the chevron; tapping a row opens the
+    Chat screen (verified `Chat d2321…`), not the Autopilot dashboard. ✓
+  - Incidental: log shows `[Firebase] init failed, falling back to stub:
+    [core/duplicate-app]` → confirms issue #18 root cause (stub push service).
+
+## Issue tracker (status: ☐ todo · ◐ in progress · ☑ done)
+
+### ☑ 1. Notification banner looks clunky / out of place — DONE (2026-06-04)
+**Fix landed:** `notify_home_affordance.dart` `NotifyHomeSetupCard` rebuilt from a
+raw full-bleed `MaterialBanner` (hard divider, cramped 0-bottom padding) into a
+soft rounded inline card: tinted `primaryContainer` surface, icon in a tinted
+circle, "Get notified on your phone" title + muted subtitle, a tonal "Connect an
+agent" CTA, and a × dismiss (session-scoped via `notifyHomeSetupDismissedProvider`).
+Whole card is tappable. All keys preserved; +1 dismiss test; 7/7 tests pass.
+
+**Refinement landed (2026-06-04, batch refinement):** per user feedback the copy
+was reframed around connecting a *desktop IDE* (not an LLM "agent"):
+- Title → **"Get phone alerts from your IDE"**.
+- Body → *"Link your computer's coding tool (Cursor, Claude Code, OpenCode…) and
+  know the moment a run on your desk finishes, errors, or needs you — free."*
+  (clarifies *what* finishes and *where* — the user's main work computer).
+- CTA → **"Connect my IDE"**.
+- **Dismiss is now persistent + capped.** The old session-only
+  `notifyHomeSetupDismissedProvider` (`StateProvider<bool>`) was replaced by a
+  `shared_preferences`-backed `NotifyHomeSetupDismissController` /
+  `notifyHomeSetupDismissProvider` (`StateNotifierProvider`). Each × tap hides
+  the card for the session AND bumps a persisted lifetime counter; once the
+  counter reaches `kNotifyHomeSetupMaxDismissals` (**3**) the card never shows
+  again on this install. Because each dismiss hides it for the whole session,
+  reaching 3 naturally spans ≥3 sessions ("3 dismissals across 3 sessions").
+  Store is provider-injected (`notifyHomeSetupDismissStoreProvider`) with an
+  `InMemoryNotifyHomeSetupDismissStore` for tests. 9/9 tests pass (added
+  permanent-hide + below-cap cases; NoSplash theme dodges the pre-existing
+  `ink_sparkle.frag` shader mismatch under FakeAsync).
+
+<details><summary>original notes</summary>
+- **Ask:** the "Get a phone notification when your AI agent finishes…" banner on
+  Home looks out of place; make it look better.
+- **Ground truth:** `features/onboarding/first_sign_in_banner.dart` (or the home
+  "connect agent" banner) renders on Home. It's a full-width card with an icon,
+  3 lines of copy, and a "Set up" action.
+- **Fix plan:** restyle as a softer, dismissible inline card matching the app
+  theme (rounded, muted surface, single-line + chevron, or a slimmer pill).
+  Make it dismissible and only show when no agent is connected.
+</details>
+
+### ☑ 2. Recent chats expanded by default — DONE (2026-06-04)
+**Fix landed:** lowered `kHomeRecentsCollapsedCount` 5 → 3 in
+`home_recents_expanded.dart` (the single source of truth for both the slice and
+the "Show N more" math), so Projects sit above the fold. Default was already
+collapsed (`false`); your phone screenshot showing it expanded was a stale
+persisted `home.recents_expanded=true` pref / older build — code default is
+correct. Updated `home_recents_collapsible_test.dart` to reference the constant
+instead of hard-coding 5; 8/8 tests pass, analyze clean.
+
+> Note: if your phone still shows it expanded after this build, it's the
+> persisted `home.recents_expanded=true` from a prior manual expand — tap the
+> chevron to collapse once and it'll stick.
+
+<details><summary>original notes</summary>
+- **Ask:** show ~3 (you said 3, code currently uses 5) most recent collapsed by
+  default with a "Show more"; so Projects are visible without scrolling.
+- **Ground truth:** `home_recents_expanded.dart` ALREADY defaults collapsed
+  (`load() → false`) and caps at `kHomeRecentsCollapsedCount = 5`. Your phone
+  screenshot shows expanded → **the build on your phone is behind `main`, OR the
+  persisted pref `home.recents_expanded` got set true.**
+- **Fix plan:** change collapsed count 5 → 3, verify default-collapsed, and make
+  sure the toggle persists. Confirm Projects section is reachable without scroll.
+</details>
+
+### ☑ 3. Quick-select dashboard icon on chat cell — DONE (2026-06-04)
+**Fix landed:** removed the per-row `IconButton(Icons.dashboard_customize_outlined)`
+("Autopilot dashboard" quick-select) from `_RecentChatRow` in `home_body.dart`.
+The trailing is now just the chevron; tapping the row opens the chat (unchanged
+`onTap`). `RalphDashboardScreen` import stays (still used by the status tile).
+No tests referenced the removed key. 16/16 home tests pass, analyze clean.
+
+<details><summary>original notes</summary>
+- **Ask:** remove the little grid/dashboard icon on each home chat cell; tapping
+  the cell should just open the chat.
+- **Ground truth:** `home_body.dart` `_RecentChatRow` trailing row has
+  `IconButton(Icons.dashboard_customize_outlined …)` → opens RalphDashboardScreen
+  (only on HOME recent rows). The whole row already opens the chat.
+- **Fix plan:** remove that IconButton from the row trailing (keep only the
+  chevron). The Autopilot dashboard becomes reachable per issue 4/6 instead.
+</details>
+
+### ☑ 4. Autopilot dashboard — used for normal chats too? hide when idle — DONE (2026-06-04)
+- **Ask:** is `RalphDashboardScreen` for autopilot only or all chats? It looks
+  strange when nothing's running. Prefer: only surface it (as a top-right circle
+  icon in the chat) when an Autopilot/Ralph loop is actually running; open it as
+  a DIALOG over the chat, not a new page; hide/de-emphasise when idle.
+- **Ground truth:** `RalphDashboardScreen` is a full page (route
+  `/ralph/dashboard/:projectId`) reached from home row icon + chat overflow. It's
+  used for Ralph/Autopilot loops (iter/tracker/runtime), not normal turn chats.
+- **Fix shipped:** new `autopilot_appbar_action.dart` — `AutopilotAppBarAction`
+  is a circular Autopilot pill (`Icons.smart_toy_outlined`) added to the chat
+  AppBar actions. It watches the existing `autopilotLoopActiveProvider` (same
+  signal that drives the orange Ralph theme) and renders `SizedBox.shrink()` when
+  no loop is live — so it only appears while a loop runs. Tapping it opens the
+  dashboard via `showAutopilotDashboardDialog` (a `Dialog.fullscreen` layered
+  over the chat) with a top-right close button; the chat stays mounted underneath.
+- **Verified:** live on emulator-5554 (chat with no loop → no pill, confirmed);
+  widget tests `autopilot_appbar_action_test.dart` (pill hidden when inactive,
+  shown when active). Sentinel `pass`.
+
+### ☑ 5. Autopilot live-stream + progress-report screens "not wired up" — DONE (2026-06-04)
+- **Ask:** the dashboard's "Stream live" and "View report" buttons just show an
+  error snackbar.
+- **Ground truth (confirmed):** `RalphStreamScreen` and `RalphProgressScreen`
+  EXIST and are registered in `app.dart`, BUT `RalphDashboardScreen` only
+  navigates via injected callbacks `onStreamLive` / `onViewReport`, and the route
+  builder in `app.dart:500` constructs the dashboard with **all callbacks null**,
+  so `_navOrToast` falls through to "The Autopilot <x> screen is not wired up yet."
+- **Fix shipped:** `app.dart` dashboard route builder now passes real
+  `onStreamLive` / `onViewReport` / `onOpenQueue` callbacks that
+  `context.pushNamed(...)` the (already-registered) stream/progress/queue
+  screens. The same callbacks are wired into the chat-pill dialog entry point
+  (`autopilot_appbar_action.dart`), where they pop the dialog first then push
+  (the dialog is an opaque route above go_router's navigator, so pushing without
+  dismissing would render behind it).
+- **Verified:** existing `ralph_dashboard_screen_test.dart` "Stream live / View
+  report buttons fire their callbacks" passes; `flutter analyze` clean; Sentinel
+  `pass` (the original null-callback regression was caught + fixed mid-review).
+
+### ☑ 6. Autopilot dashboard too hard to reach — make it a chat-head dialog — DONE (2026-06-04)
+- **Ask:** it's buried (overflow menu). Make it a chat-head-style icon in the
+  chat page that opens a full-page DIALOG (not a route), easy to close and resume.
+- **Ground truth:** currently only in the chat overflow `…` menu and the home row
+  icon. No persistent affordance.
+- **Fix shipped (merged with #4):** removed the always-visible "Autopilot
+  dashboard" row from the chat overflow `…` menu (and its `openRalphDashboard`
+  enum/handler); the dashboard is now reached via the loop-gated AppBar pill that
+  opens the fullscreen dialog (see #4).
+- **Verified:** live on emulator-5554 — overflow menu now shows only Pause
+  sandbox · Resume sandbox · View rules (no "Autopilot dashboard" row).
+
+### ☐ 7. New Chat page reverted to a basic form
+- **Ask:** make new-chat reuse the normal chat page — auto default branch, change
+  project settings/rules before chatting, voice/STT, photos+attachments on first
+  message. We had a PRD for this and it worked once then reverted.
+- **Ground truth:** NOT reverted — the rich version was never committed. `60aa254`
+  built the 611-line progress form; `bbcb62a` (human, 2026-06-01) kept the simple
+  2-field form. `new_chat_screen.dart` is a 4-phase state machine
+  (idle→form, streaming/ready→progress). Branch is a free-text field; no
+  voice/photo/rules on first message; chat UI only appears after sandbox READY.
+- **Fix plan (bigger):** rebuild new-chat to mount the real chat composer (voice
+  via `mic_button_controller.dart`, attachments via `file_upload_service.dart`),
+  default-branch auto-resolved, project settings/rules reachable, and start the
+  sandbox lazily on first send (ties into #8). This is the largest single item;
+  may be split into sub-steps when we get to it.
+
+### ☐ 8. Warmup should happen in background while typing
+- **Ask:** boot the sandbox in the background as the user types the first message;
+  only show "Waiting on warmup sandbox container" if they hit send while it's
+  still booting. We had a PRD for this.
+- **Ground truth (key finding):** the Warm-Sandbox PRD's **Deliverable A (warm
+  pool + optimistic background-warmup UI, §1–§11) was NEVER executed** — only
+  Deliverable B (orange theming) ran. Current warmup is a BLOCKING full-screen
+  `_Progress` page with retry/backoff. No background warmup, no warm pool overlay.
+  **Not reverted — never built.**
+- **Fix plan:** client-side optimistic open (open chat immediately, kick off
+  stream-start in the background, hold the first message and flush on READY, show
+  a "warming up" inline state only if send is attempted before ready). The
+  server-side warm POOL is a larger separate effort we can defer; the client
+  optimistic-UI half delivers most of the felt speed. Ties into #7.
+
+### ☐ 9. "current" branch button on new chat does nothing
+- **Ask:** tapping the branch button should list all project branches to choose
+  from; show the branch name (e.g. "main") not "current", with ellipsis if long.
+- **Ground truth:** on the NEW-CHAT screen the branch is a plain `TextField`
+  (no picker). The `ChatBranchChip` (on the CHAT screen) DOES list branches via
+  `/git/branches/search` — but only when auto-push is ON; when OFF it deep-links
+  to Notify settings. Also there's an uncommitted local fix in
+  `chat_branch_chip.dart` switching `Navigator.pushNamed` → `context.pushNamed`
+  (go_router) to stop a null-check crash.
+- **Fix plan:** give new-chat a real branch picker (reuse `_BranchPickerSheet`),
+  default-select the repo default branch, label with the branch name + ellipsis.
+  Decouple the chip's branch-listing from the auto-push gate. Commit the existing
+  branch-chip null-fix.
+
+### ☐ 10. Remove Pause/Resume sandbox from chat actions
+- **Ask:** the chat `…` menu has "Pause sandbox" / "Resume sandbox" — remove them;
+  stopping should be via the stop button.
+- **Ground truth:** `chat_screen.dart` overflow menu has Pause/Resume sandbox
+  items (call sandbox pause/unpause endpoints). There IS a stop control for the
+  running agent separately.
+- **Fix plan:** remove the two menu items. Confirm stop-chat covers the
+  cancel/stop need; if pause is needed for cost/TTL it's handled by the idle
+  reaper server-side, not a manual button.
+
+### ☐ 11. Project Rules page is messy + Project Settings not reachable from chat
+- **Ask:** the Project Rules page is disjointed, non-editable, full of jargon
+  (add-javadoc, add-skill…). Make it clearer. Also Project Settings (default
+  branch, auto-push, notify) should be reachable from the chat page, not just the
+  project chat-list page. Was a queued PRD — did it land?
+- **Ground truth:** `rules_project_screen.dart` is intentionally READ-ONLY (locks
+  on every tile) and shows 3 groups: "In this repository", "From your global
+  rules", "Other (org/system skills)". The jargon names are skill `name`s. Project
+  Settings (`project_settings_screen.dart`) DID land and is rich (Models, Git
+  publishing, Notify, Phone notifications) — reachable from project-detail AppBar
+  (`Icons.tune_outlined`) and Settings hub, **but NOT from the chat screen**.
+- **Fix plan:** (a) make Project Rules clearer — friendly group descriptions,
+  explain read-only ("the agent edits these via PRs"), human-readable labels,
+  hide/collapse the "Other" system noise; (b) add a "Project settings" entry to
+  the chat overflow menu (or the new chat-AppBar affordance) routing to
+  `ProjectSettingsScreen`.
+
+### ☐ 12. "Run on Autopilot" feedback + auto-routing + toggle
+- **Ask:** keep the manual "Run on Autopilot" option, but (a) auto-routing should
+  still kick in for big/confident jobs (or ask the user when borderline); (b) the
+  button gives no feedback — at least a toast / orange colour; (c) tapping again
+  should toggle back to "Run on normal mode".
+- **Ground truth:** the Unified-Chat PRD DID land — `autopilot_routing.dart`
+  (heuristic+classify), `autopilot_suggestion_chip.dart` (borderline chip),
+  `manual_autopilot_action.dart` (always-on manual override, `d6dbd9e`). So the
+  auto-route logic exists. The "Run on Autopilot" entry in the `+` attachment
+  sheet (image 10) may not be wired to the manual action / give no visible
+  feedback.
+- **Fix plan:** wire the `+`-sheet "Run on Autopilot" to `manual_autopilot_action`,
+  add visible feedback (toast + orange composer theming already exists for Ralph
+  mode), and make it a toggle ("Run on normal mode" when already armed). Verify
+  the auto-route still fires for high-confidence big jobs and shows the chip for
+  borderline ones.
+
+### ☐ 13. Sent message stuck greyed / no AI response + model default + queueing
+- **Ask:** (a) new chat should default to my last-used/default model, not force a
+  pick; (b) a sent "test" message shows greyed (stuck sending) and the AI never
+  replies — find the bottleneck, test remotely, check logs; (c) chat queueing:
+  queue multiple prompts, auto-send next when one finishes, reorder/edit/delete
+  pending; (d) same for Ralph/Autopilot PRD queue. Confirm both exist + fix.
+- **Ground truth:**
+  - **Model:** `model_badge.dart` DOES default to the server's active profile (no
+    forced reselect), but there's no persisted *last-used* cache (deferred to M6).
+  - **Stuck-sending:** the optimistic bubble renders at 60% opacity and only
+    clears when a 2s poll returns a server `role=user` event whose **trimmed text
+    matches exactly**. If the server normalises the text, the agent errors, or
+    polling halts (e.g. auth lapse), the bubble stays greyed forever. There's NO
+    client timeout flipping it to failed/retry. The "no AI response" is likely a
+    server-side first-turn wedge (there's a whole archived PRD:
+    `.ralph-prd-openhands-agent-wedges-on-first-turn-silent-no-response`).
+  - **Chat queue:** `pending_messages_service.dart` exists (enqueue when busy,
+    max 10, 429 when full); a "Pending" bar renders queued bubbles; delete is
+    **client-side only** (server may still deliver); **no reorder, no edit**.
+  - **Autopilot/PRD queue:** the unified PRD references a queue screen with
+    reorder + ETAs; need to verify the screen is wired.
+- **Fix plan (investigate-first):** (1) reproduce the stuck-send + no-response by
+  hitting the server directly (stream-start → send-message → poll events) and
+  read `docker logs openhands-app` / host-diagnostics `journalctl_tail`; classify
+  whether it's the first-turn wedge or a client reconcile bug. (2) Add a
+  client-side send timeout → failed/retry state so a bubble never sticks. (3) Add
+  persisted last-used model. (4) Add reorder + edit + real server-delete to the
+  pending-messages queue; (5) verify/repair the Autopilot PRD queue screen
+  (reorder/edit/delete). This issue likely splits into several prompts.
+
+### ☐ 14. Offline caching / local-first architecture
+- **Ask:** app should launch + work offline (after first launch): read old chats,
+  view settings, navigate, queue chats — with the top-left status dot RED when
+  offline. Cache everything (projects, chats, prompts+responses, settings, models)
+  in local storage + memory, loaded on launch for speed. Pending prompts flush
+  when connectivity returns (even briefly); heavy lifting stays on the WSL server.
+  Navigation must be snappy.
+- **Ground truth:** the app is currently online-first (Riverpod providers hit the
+  server; `shared_preferences` used for small flags only). No comprehensive local
+  cache / offline store. Status dot exists (green) top-left.
+- **Fix plan (large, multi-step):** introduce a local persistence layer
+  (e.g. Drift/Isar/Hive) caching projects, conversations, events, settings,
+  profiles; hydrate providers from cache on launch then revalidate online; wire
+  the status dot to connectivity; make the pending-message queue durable so
+  offline-queued prompts flush on reconnect. This is the biggest architectural
+  item — will be broken into sub-PRDs when we reach it.
+
+### ☐ 15. Consolidate the 3 GoCode Notify settings + per-project notify overlap
+- **Ask:** Settings has 3 notify entries ("GoCode Notify", "Connect a coding
+  agent", "Connected agents") — merge into one GoCode Notify page. Also the
+  project-defaults page has "Notify Settings" + "Phone Notifications" — make sure
+  these aren't duplicating the device-notify logic; centralise.
+- **Ground truth:** the 3 hub entries are actually distinct: Notify settings
+  (auto-push/stop-hook git notifications), Connect-agent (pairing funnel),
+  Connected-agents (device list). Per-project: "Notify (auto-push/stop hook)" vs
+  "Phone notifications" (`push.*` Firebase) — the code header explicitly says
+  these are DISTINCT (dev-machine git stop-hook vs app-side phone pings).
+- **Fix plan:** unify the 3 hub entries under one "GoCode Notify" screen with
+  sub-sections (What gets notified, Quiet hours, Auto-push, Connected agents,
+  Connect new agent). Clarify in UI that the project-level Notify (git stop-hook)
+  and Phone notifications (FCM) are different layers, or merge their toggles under
+  one per-project "Notifications" group with clear sub-headers.
+
+### ☐ 16. Agent Config Sync: "Errors: 1", 0 rules/skills/mcp
+- **Ask:** why "Errors: 1" (not shown) and 0 of everything, when my 100+ repos
+  clearly have skills/rules/mcp? Why isn't anything syncing?
+- **Ground truth:** the screen shows a REPLAYED past failed sync via
+  `GET /agent-config/last-sync-status`. The 0-counts + 1-error are from a prior
+  failed attempt — most likely a blank/invalid `repo_path` (the auto-derived path
+  `/workspace/project/pockethands` may not exist for a freeform sandbox). A
+  "Dismiss" clears the stale record. The sync only reads ONE cloned repo's
+  `.cursor/`, `.claude/`, `.openhands/microagents/` — it is NOT a cross-repo
+  scan of all 100 GitHub/GitLab projects (by design).
+- **Fix plan:** (a) surface the actual error text (expand the Errors row); (b)
+  fix the default `repo_path` resolution so it points at a real cloned repo; (c)
+  clarify the UI copy that this imports from the CURRENT repo's configs, not all
+  remote repos; (d) verify a real sync against `pockethands` imports its
+  `.openhands/microagents/` rules.
+
+### ☐ 17. MemPalace stale (not mined 2 days) + move Memory switch into Health
+- **Ask:** MemPalace shows stale (last mine 2 days). I thought auto-mining when
+  idle was set up (a Ralph loop). Did it revert? Also move the Memory switch from
+  the Memory menu item INTO the Knowledge Store Health screen — it's one related
+  setting.
+- **Ground truth:** the app has NO client-side mining; mining is server/Mac-side.
+  There are archived PRDs `.ralph-mempalace-per-user-auto-mine-deploy-verify` and
+  `.ralph-pockethands-wire-mempalace-per-user-auto-mining-lifecycle`. Need to
+  verify whether the server-side auto-mine lifecycle actually deployed or only
+  the PRD/scaffold landed (parallel to the warm-sandbox half-execution pattern).
+  The Memory toggle (`memory_screen.dart`) and Knowledge Health
+  (`knowledge_health_screen.dart`) are separate screens today.
+- **Fix plan:** (a) investigate the server-side auto-mine: is the cron/idle hook
+  running on the Mac/WSL? Why 57h since last mine? Re-enable or re-deploy if
+  reverted. (b) Move the `memoryEnabledSwitch` into the Knowledge Store Health
+  screen as a single related control; collapse the separate Memory hub entry.
+
+### ☐ 18. Push test always "not available on this device"
+- **Ask:** test push everywhere returns "Push notifications are not available on
+  this device." Is it because I need to log out/in to register the FCM key? Or a
+  gap in the logic?
+- **Ground truth (confirmed):** the message is hard-coded in
+  `StubPushNotificationService.sendTestNotification`. The provider DEFAULTS to the
+  stub and is only swapped for `FirebasePushNotificationService` in `main.dart`
+  **if `Firebase.initializeApp()` succeeds**. So Firebase init is failing/not
+  configured on your build (missing `google-services.json` / APNs), so the stub
+  is active and no FCM token is ever registered.
+- **Fix plan:** verify `google-services.json` is present + valid for the Android
+  build, Firebase init succeeds (log it), the real service registers a device
+  token on login, and the test endpoint `/push/device-tokens/test` works. If init
+  fails, surface a clearer reason than the generic stub message. Logging
+  out/in may re-register the token once the real service is active.
+
+### ☐ 19. "Active runs" page == chat history? rename + restyle
+- **Ask:** the Autopilot "Active runs" page looks like chat history — what's the
+  difference vs home chat list? Rename to "Chats" if it's a dedicated page, and
+  make it look much better (currently overlapping/messy/basic).
+- **Ground truth:** `active_runs_screen.dart` is NOT chat history — it polls
+  `/app-conversations/search?status__in=running,awaiting_user_input` every 5s, so
+  it shows ONLY currently-running/awaiting conversations. It's the 3rd bottom-nav
+  tab ("Autopilot"). The visual is basic (overlapping subtitle text per your
+  screenshot 18).
+- **Fix plan:** keep it as "Active runs" (it's genuinely different from history —
+  live runs only) but restyle the rows (status dot, title, model/repo, relative
+  time, clean spacing, no overlap), improve the empty state, and clarify the tab
+  label/header so it's obviously "running now" vs "all chats" on Home.
+
+---
+
+## Lost-work ledger (for reference)
+
+| Feature you remember | Reality | Action |
+|---|---|---|
+| Rich new-chat (reuse chat UI) | Never committed; simplified by `bbcb62a` | Rebuild (#7) |
+| Background warmup | PRD Deliverable A never executed | Build client half (#8) |
+| Autopilot rename + auto-route | **Landed** (`c416274`,`cc537b5`,`d6dbd9e`) | Wire feedback (#12) |
+| Project settings screen | **Landed** (`ddb9e03`,`0a9ec41`) | Add chat entry point (#11) |
+| Pending-message queue | **Landed** (partial: no reorder/edit) | Extend (#13) |
+| Autopilot stream/report screens | Exist but callbacks never passed | Wire (#5) |
+| MemPalace auto-mine | PRD exists; deploy unverified | Investigate (#17) |
+| Queue-repop bug | Real, **fixed** 2026-05-25 | None — done |
+
+> Process note: we work top-to-bottom, ONE issue per prompt, no Ralph. After each
+> fix I update the matching `☐ → ☑` line here and reply "done".
+
+---
+
+## Added 2026-06-04 (issues 20-21) — total now 21 items
+
+### ☐ 20. Project defaults → model rows should be pickers, group Autopilot, add Worker
+- **Ask:** on the Project defaults page, the model rows (Default model, Default
+  Autopilot Model, Autopilot oracle, Oracle prime, Sentinel review) currently
+  open a free-text "Profile name" dialog (screenshot 1). Make them **dropdowns /
+  a picker of the user's existing LLM profiles** (like the chat Model badge),
+  defaulting to "Default LLM". Where is the **Oracle WORKER model**? Group the
+  **Autopilot** models into a collapsible sub-section (4 rows: default Autopilot
+  model, oracle, oracle prime, worker) so the list isn't so tall. Add clear (but
+  not cluttered) copy explaining what Autopilot is and what each model does.
+- **Ground truth:** `project_settings_screen.dart` `_ModelsGroup` has 5 rows that
+  each open a free-text profile-name dialog (the "Default model — Enter an LLM
+  profile name" sheet in screenshot 1). The chat `model_badge.dart` already has a
+  proper profile picker bottom-sheet (lists `profiles`, stars the default) — we
+  can reuse that pattern. Need to find the "worker"/oracle-prime model fields
+  (`llm.*` keys) and confirm whether a Worker field exists server-side.
+- **Fix plan:** (a) replace each free-text dialog with a profile-picker sheet
+  (reuse the model-badge picker) listing the user's saved LLM profiles +
+  "Inherit global default"; (b) add the missing **Worker** model row if the
+  server field exists; (c) wrap the 4 Autopilot model rows in an
+  `ExpansionTile`/collapsible "Autopilot models" sub-section with an explainer;
+  (d) keep "Default model" + "Sentinel review" at top level.
+
+### ☐ 21. Opt-out for Obsidian / MemPalace / Sentinel / Playwright / Marionette not discoverable
+- **Ask:** Knowledge Store Health shows Obsidian + MemPalace as if forced-on,
+  with no opt-out. A user shouldn't be FORCED into Sentinel / Obsidian /
+  MemPalace / DBMCP / Playwright / Marionette — all are global defaults but must
+  be opt-out-able anytime (DBMCP is off by default). "I asked Ralph to do this 2
+  days ago — did Ralph lie?"
+- **Ground truth (Ralph did NOT lie — the feature EXISTS):** `GlobalMcpsScreen`
+  (`global_mcps_screen.dart`) is a full opt-in/opt-out screen for all six
+  (Sentinel, Obsidian, MemPalace, DBMCP, Playwright, Marionette) with
+  Install/Uninstall buttons, a §6.5 opt-out **confirmation dialog**
+  (`mcp_optout_confirm_dialog.dart`), live status dots, and the framing "on by
+  default — turn off any you don't need". The gate `kRecommendedMcpsEnabled` is
+  **true**. The ONLY problem is **discoverability**: it's reached via a small ⭐
+  "Browse recommended" icon in the AppBar of **"My MCP servers"** (route
+  `/settings/mcp/recommended`, titled "Recommended MCPs") — not obvious as "the
+  opt-out place", and nowhere near Knowledge Store Health or Project defaults.
+
+- **NEW empirical finding (2026-06-04) — there IS a real bug underneath, but
+  it's server-side, not the missing UI.** Investigated live: every catalog MCP
+  shows **OFF** on `GlobalMcpsScreen` even though the PRD says all-on-by-default
+  (except DBMCP). Queried the server (`~/.openhands/users/github:42229769/
+  settings.json` on WSL): `agent_settings.mcp_opt_ins` is **`None`** for ALL
+  users, including yours. Root cause: `mcp_opt_ins/default_seed.py`
+  (`seed_default_opt_ins`) only runs on **first settings-file creation**
+  (`FileSettingsStore.store` → `is_first_creation`). Every existing account's
+  settings file predates that hook, and `migrate_part2.py` only **reverse-maps
+  existing `mcp_config.servers` → opt-ins** (you had none), so it never seeded
+  the default-on set. → Pre-existing users were never default-opted-in.
+- **Why Knowledge Store Health still shows Obsidian/MemPalace "healthy":** that
+  screen reads a DIFFERENT endpoint — `GET /api/v1/admin/knowledge-health` — which
+  is a **server-side reachability check** of the Obsidian vault + MemPalace DB
+  (does the *server* have them and can it reach them), NOT your per-user MCP
+  opt-in. So the two screens measure unrelated things; nothing is "broken in the
+  link", but the conceptual mismatch is exactly what confused the user. Worth a
+  one-line clarification on the health screen ("server reachability, not your
+  opt-in") and/or showing per-user opt-in status there too.
+- **Server fix needed (overlay patch + redeploy, per AGENTS.md):** a one-time,
+  idempotent backfill that re-seeds `default_opt_in_names()` for any existing
+  user whose `mcp_opt_ins` is `None`/empty (so everyone lands on the
+  all-on-except-DBMCP default). This is the actual "turn them on by default"
+  fix; the Flutter discoverability work below is complementary.
+- **Why it felt missing:** the screen is titled "Recommended MCPs" and hidden
+  behind a star icon on another screen; from Knowledge Store Health / Project
+  defaults there's no link to it at all. Ralph built the engine; the entry point
+  is just buried.
+- **Fix plan:** (a) add an obvious **opt-out affordance from Knowledge Store
+  Health** — e.g. a "Manage / turn off" action on the Obsidian + MemPalace cards
+  that deep-links to `GlobalMcpsScreen` (or inline toggles); (b) add a link from
+  **Project defaults** and/or surface the opt-in screen more prominently in the
+  Settings hub (rename/relabel so it reads as "Agents & integrations — turn any
+  on/off"); (c) confirm Sentinel is in the same opt-out list (it is). No new
+  engine needed — just make the existing opt-out reachable from where users look.
+
+---
+
+## GoNotify end-to-end install + FCM fix (2026-06-04, ☑ DONE + VERIFIED LIVE)
+
+User asked to install GoNotify on the Mac, pair the emulator, install the
+Cursor hook + MCP, and test FCM end-to-end — fixing + redeploying anything
+broken. Done and verified live on `emulator-5554`. Three separate bugs found
+and fixed:
+
+1. **App showed the wrong npm package name (Flutter fix).**
+   `connect_agent_screen.dart` built the on-screen one-liner as
+   `npx @gocode/notify@latest …` — but `@gocode/notify` 404s on npm. The real
+   published package is **`@trygocode/notify`** (the bare `@gocode` scope was
+   unavailable). One-line fix. (The server `cli_hint` uses the bare
+   `gocode-notify` binary form, which is fine once installed.)
+
+2. **Android FCM never registered a device token (Flutter fix — the big one).**
+   `main.dart::_initializeFirebase` called `Firebase.initializeApp(...)`, but on
+   Android the native `google-services.json` **auto-initializes the `[DEFAULT]`
+   app first**, so the Dart call threw `FirebaseException(code: 'duplicate-app')`.
+   The old `on Exception` catch swallowed it and **fell back to the STUB push
+   service** → no FCM token ever registered → "delivered to N devices" only ever
+   hit the user's physical phone, never any fresh install. Fix: catch
+   `FirebaseException` *before* `on Exception` and, on `duplicate-app`, **reuse
+   the existing app and wire the REAL service**. Verified live: emulator went
+   from "delivered to 1 device" (phone only) → **"delivered to 2 devices"**, the
+   app logged `FLTFireMsgReceiver: broadcast received`, and the **GoCode
+   notification rendered in the Android tray** when the app was backgrounded.
+   (Foreground pushes are suppressed by design per PRD §9 — that's correct.)
+   Also had to `pm grant … POST_NOTIFICATIONS` on the emulator (Android 13+).
+
+3. **GoNotify hooks failed without a global install (package fix + redeploy).**
+   In the `@trygocode/notify` repo, the Cursor `stop` hook and Claude
+   `Stop`/`Notification`/`SubagentStop` hooks (and the Ralph/Homer snippet) ran
+   a bare `gocode-notify send …`, which only resolves when the package is
+   installed globally on `PATH`. After the documented `npx @trygocode/notify
+   setup` flow the binary is NOT on PATH → every hook silently no-op'd under its
+   `|| true` guard. Fix: hooks now run `npx -y @trygocode/notify send …`
+   (matching the MCP entry's invocation form); merge/uninstall markers widened
+   to `notify send` so they detect+replace both new and legacy bare-command
+   hooks. Bumped to **0.1.2**, all 237 node tests pass, committed + pushed to
+   `github.com/joseph-lewis/gocode-notify`, and **published to npm**. Verified
+   end-to-end via the published `npx -y @trygocode/notify@0.1.2` (after clearing
+   a stale npx cache): hook replaced cleanly (no dup, preserved user's
+   `goal-stop.sh`), MCP entry added, and a real "Agent finished ✓" notification
+   reached the emulator tray.
+
+**Install state on this Mac after the session:** paired as `github:42229769`
+(label "MacBook Pro — Cursor (e2e test)"), credentials at `~/.gocode/
+credentials`; Cursor `~/.cursor/hooks.json` stop hook + `~/.cursor/mcp.json`
+`gocode-notify` MCP + `~/.cursor/rules/gocode-notify.md` rule installed; Claude
+Code equivalents written. OpenCode config writer is still a known stub (not yet
+implemented). Minor non-blocking log: `FLTFireMsgService: no onBackgroundMessage
+handler` — only affects data-only processing when the app is *killed*; since the
+server sends a `notification:` block, the tray notification renders regardless.
+A future enhancement could register a background handler + local-notifications
+for richer killed-app behavior. (Also noticed but deferred: logcat warns
+"Missing Default Notification Channel metadata in AndroidManifest" — a default
+FCM channel could be declared; non-blocking, the OS uses a fallback.)
+
+### Terminology sweep — "agent" → "device" / "IDE" (2026-06-04, ☑ DONE + VERIFIED LIVE)
+
+User feedback: across the Notify/Connect flow we said "agent" where we really
+mean the user's **computer running an IDE** (Cursor/Claude Code/OpenCode) — e.g.
+"Connect another agent" on the Connected screen reads wrong, since the paired
+thing isn't an LLM agent, it's a device. Decision: primary noun = **"device"**,
+with the **IDE** named in supporting copy. Scope = **user-facing copy only**
+(routes, class names, widget keys, provider/var names left untouched — no
+breakage).
+
+Copy changed (all verified live on emulator):
+- **`connect_agent_screen.dart`**: AppBar "Connect a coding agent" → **"Connect
+  a device"**; intro → "Get notified on your phone when a coding run on your
+  computer finishes — free."; claimed body → "…when **a run on this device**
+  finishes, needs you, or errors out."; **"Connect another agent"** → **"Connect
+  another device"**; "Waiting for your agent to connect…" → "…**device**…";
+  claimed-label fallback "Connected agent" → "Connected device".
+- **`connected_agents_screen.dart`**: AppBar "Connected agents" → **"Connected
+  devices"**; empty state "No agents connected yet" → "No **devices** connected
+  yet" + device-oriented body; CTA "Connect a coding agent" → "Connect a
+  device"; revoke dialog "Revoke this agent?" → "**Disconnect this device?**".
+- **`settings_hub_screen.dart`**: tiles "Connect a coding agent" → "Connect a
+  device" and "Connected agents" → "Connected devices" with device-oriented
+  subtitles.
+- **`notify_settings_screen.dart`**: "when your coding agents finish" →
+  device-oriented; "an agent turn finishes/changes files" → "a coding run …";
+  kind descriptions "When an agent turn completes" / "when the agent is waiting"
+  → "a run on your device …"; "Only notify if the agent ran at least this long"
+  → "…the run lasted at least this long". (The separate connected-machines
+  sub-section already used "machine", which is consistent — left as-is.)
+- **`notify_settings.dart` + `connect_agent_service.dart`**: both default
+  "Connected agent" label fallbacks → "Connected device".
+
+Also fixed a pre-existing stale assertion uncovered by the package-name fix:
+`connect_agent_screen_test.dart` asserted the OLD `@gocode/notify` install
+one-liner (both on-screen text and the clipboard copy) — updated to
+`@trygocode/notify`. Tests touched: `connect_agent_screen_test.dart`,
+`connected_agents_screen_test.dart`, `settings_hub_notify_promo_test.dart`,
+`notify_settings_test.dart` — added NoSplash themes to dodge the
+`ink_sparkle.frag` shader mismatch on button taps. 39/39 pass; analyze clean.
+
+
+---
+
+## Notification detail system overhaul + HTTP-500 deep-link fix (2026-06-04)
+
+**Trigger:** User saw a chat titled "Chat gocode…" show *"Couldn't load messages
+— Server replied with HTTP 500. Pull down to retry."* on the emulator, and asked
+to (a) fix it, and (b) make notifications richer: status + source at a glance in
+the title, detailed body, an Autopilot flag, and correct deep-linking.
+
+### Root cause of the HTTP 500 (NOT a send/receive bug)
+
+The chat in the screenshot was a **synthetic `gocode-notify-<uuid>` conversation**
+created by the GoCode-funnel test pushes. Tapping such a notification routed to
+the chat screen with that synthetic id, but there is **no real OpenHands
+conversation behind it** → the conversation-load endpoint 500s. Real chats were
+never affected — this was purely the funnel/IDE notification deep-linking into a
+phantom chat. The fix is in the routing layer (below).
+
+### What changed — SERVER (overlays)
+
+- **`push/notify_routes.py`**: added `_DEFAULT_BODIES` (per-kind default body so a
+  body-less funnel send is never title-only); added `autopilot: bool = False` to
+  `NotifySendRequest`; the `/notify/send` handler now forwards
+  `source` / `project` / `autopilot` into the FCM `data` payload via
+  `data_extra` (they were previously accepted but dropped after dedupe).
+- **`push/hooks.py`**: in-app chat-state pushes (`finished`/`error`/
+  `awaiting_input`) now tag `data.source = "gocode"` and set
+  `data.autopilot = "true"` when `_is_autopilot_session(session)` detects a
+  Ralph/Homer-driven loop (best-effort marker probe, defaults false).
+- **`push/ralph_events.py`**: all `ralph_*` loop events now send
+  `data_extra = {source: "gocode", autopilot: "true"}` (loop events are always
+  Autopilot + GoCode-sourced).
+- `dispatcher.build_payload` needed NO change — `data_extra` already carries
+  arbitrary non-reserved string keys to both fan-out legs.
+
+### What changed — CLIENT
+
+- **`push_notification_service.dart`**: `PushNotification` gained `source`,
+  `project`, `autopilot` fields + `isExternalIde` getter + `sourceLabel`. Added
+  top-level `sourceLabelFor()` (gocode→"GoCode", cursor→"Cursor",
+  claude_code→"Claude", opencode→"OpenCode", ralph/homer→brand, manual→null).
+  Added `kHomeRouteName = 'home'`. `_onPush` now routes **external IDE / `loop_*`
+  notifications HOME** instead of to the phantom chat (the 500 fix); in-app
+  GoCode chats + ralph/git_conflict still route to the conversation/dashboard as
+  before.
+- **`firebase_push_notification_service.dart`**: `decodeRemoteMessage` now reads
+  `source`/`project`/`autopilot` and builds a decorated title via
+  `decorateNotificationTitle()`:
+  `"<emoji> <Source>[ · Autopilot] — <raw title>"`. Status emoji per kind:
+  ✅ finished/completed/advanced, ❌ error, ❓ awaiting/question, ⚠️ halt,
+  🔀 conflict. e.g. **"✅ GoCode · Autopilot — Loop completed"**,
+  **"⚠️ Cursor — Loop halted"**, **"❓ GoCode — Agent needs you"**.
+
+### Deep-linking behaviour (final)
+
+| Notification | Routes to |
+|---|---|
+| In-app chat finished/error/awaiting (`source=gocode`) | the exact chat |
+| `ralph_question` / `ralph_completed` / `ralph_advanced` | the chat/run |
+| `ralph_halted` | the Ralph dashboard |
+| `git_conflict` | the exact chat (conflict banner inline) |
+| **External IDE / `loop_*` (Cursor/Claude/OpenCode/funnel)** | **Home** (no phantom-chat 500) |
+
+### Tests
+
+`push_notification_loop_decoder_test.dart` (rewrote routing group: loop_* +
+external-source now assert HOME, added in-app-gocode-still-routes-to-chat case,
+added source+autopilot + IDE-brand title-decoration cases),
+`push_notification_ralph_decoder_test.dart`,
+`push_notification_git_conflict_decoder_test.dart` updated for decorated titles.
+**79/79 pass; `flutter analyze` clean; Python overlays `py_compile` clean.**
+
+### Deliberately deferred (separate PRD)
+
+The user's "link/resume IDE chats between PC and app" idea is captured in
+`docs/FUTURE_PRD_IDE_CHAT_LINK.md` — paywalled, IDE→app read-only transcript
+viewing only (app→IDE sync and true "resume" are not feasible). NOT built now.

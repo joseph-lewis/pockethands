@@ -84,7 +84,7 @@ class _ConnectedAgentsScreenState extends ConsumerState<ConnectedAgentsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Revoke this agent?'),
+        title: const Text('Disconnect this device?'),
         content: Text(
           '"${agent.label}" will stop being able to send notifications to '
           'your phone. You can reconnect it any time.',
@@ -136,7 +136,7 @@ class _ConnectedAgentsScreenState extends ConsumerState<ConnectedAgentsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Connected agents')),
+      appBar: AppBar(title: const Text('Connected devices')),
       body: SafeArea(
         child: switch (_status) {
           _Status.loading => const Center(child: CircularProgressIndicator()),
@@ -257,15 +257,16 @@ class _EmptyBody extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             Text(
-              'No agents connected yet',
+              'No devices connected yet',
               key: const ValueKey('connected-agents-empty'),
               style: theme.textTheme.titleMedium,
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
             Text(
-              'Connect Cursor, Claude Code, OpenCode, or an Autopilot/Homer loop to '
-              'get a phone notification when it finishes — free.',
+              'Connect the computer where you run Cursor, Claude Code, OpenCode, '
+              'or an Autopilot/Homer loop to get a phone notification when a run '
+              'finishes — free.',
               style: theme.textTheme.bodySmall,
               textAlign: TextAlign.center,
             ),
@@ -273,7 +274,7 @@ class _EmptyBody extends StatelessWidget {
             FilledButton.icon(
               onPressed: onConnect,
               icon: const Icon(Icons.add),
-              label: const Text('Connect a coding agent'),
+              label: const Text('Connect a device'),
             ),
           ],
         ),

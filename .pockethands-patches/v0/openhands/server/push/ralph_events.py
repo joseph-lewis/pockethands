@@ -212,12 +212,17 @@ async def send_ralph_event(
     else:
         send_attempted = True
         try:
+            # Ralph loop events are ALWAYS Autopilot + GoCode-sourced. Tag both
+            # so the client title reads "GoCode · Autopilot …" and never mistakes
+            # a loop event for an external IDE notification. Rides ``data_extra``
+            # (string-only FCM data), never clobbers reserved routing keys.
             successes = await dispatcher.send_for_event(
                 user_id=user_id,
                 conversation_id=conversation_id,
                 kind=kind,
                 title=title,
                 body=body,
+                data_extra={"source": "gocode", "autopilot": "true"},
             )
         except Exception as exc:  # noqa: BLE001 — best-effort, never break the loop
             degraded_reason = f"send_error: {exc}"

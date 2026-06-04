@@ -159,7 +159,8 @@ class _StatusHeaderCard extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              'Phone notifications when your coding agents finish — free.',
+              'Phone notifications when a coding run on your connected '
+              'devices finishes — free.',
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
@@ -257,7 +258,7 @@ class _AutoPushGroup extends StatelessWidget {
           secondary: const Icon(Icons.cloud_upload_outlined),
           title: const Text('Auto-push after every prompt'),
           subtitle: const Text(
-            'Commit and push your changes automatically when an agent turn '
+            'Commit and push your changes automatically when a coding run '
             'finishes. Off by default.',
           ),
           value: autoPush.enabled,
@@ -343,7 +344,7 @@ class _AutoPushGroup extends StatelessWidget {
         key: const ValueKey('notify-confirm-enable-dialog'),
         title: const Text('Turn on auto-push?'),
         content: Text(
-          'After every agent turn that changes files, GoCode will commit your '
+          'After every coding run that changes files, GoCode will commit your '
           'changes and push them to $branch.\n\n'
           'It never force-pushes, and protected branches stay blocked unless '
           'you allow them. You can turn this off any time.',
@@ -559,7 +560,7 @@ class _WhatGetsNotifiedGroup extends StatelessWidget {
       _KindRow(
         jsonKey: 'finished',
         title: 'Finished',
-        description: 'When an agent turn completes.',
+        description: 'When a run on your device completes.',
         value: kinds.finished,
         apply: (c, v) => c.copyWith(finished: v),
       ),
@@ -573,7 +574,7 @@ class _WhatGetsNotifiedGroup extends StatelessWidget {
       _KindRow(
         jsonKey: 'awaiting_input',
         title: 'Needs you',
-        description: 'When the agent is waiting on your input.',
+        description: 'When a run on your device is waiting on your input.',
         value: kinds.awaitingInput,
         apply: (c, v) => c.copyWith(awaitingInput: v),
       ),
@@ -633,7 +634,7 @@ class _WhatGetsNotifiedGroup extends StatelessWidget {
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    'Only notify if the agent ran at least this long.',
+                    'Only notify if the run lasted at least this long.',
                   ),
                 ),
               ),

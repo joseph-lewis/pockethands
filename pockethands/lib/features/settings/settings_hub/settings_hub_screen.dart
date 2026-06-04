@@ -103,17 +103,18 @@ const List<_Section> _kSections = [
       // GOCODE_NOTIFY PRD §6.1/§6.4 — the marketing-funnel CTA.
       _SettingsRow(
         icon: Icons.phonelink_ring_outlined,
-        title: 'Connect a coding agent',
+        title: 'Connect a device',
         subtitle:
-            'Get a phone notification when your AI agent finishes — free',
+            'Get a phone notification when a coding run on your computer '
+            'finishes — free',
         routeName: ConnectAgentScreen.routeName,
       ),
-      // GOCODE_NOTIFY PRD §6.2 — manage (list + revoke) the agents already
+      // GOCODE_NOTIFY PRD §6.2 — manage (list + revoke) the devices already
       // paired with this account.
       _SettingsRow(
         icon: Icons.devices_outlined,
-        title: 'Connected agents',
-        subtitle: 'See and revoke the agents linked to your phone',
+        title: 'Connected devices',
+        subtitle: 'See and disconnect the devices linked to your phone',
         routeName: ConnectedAgentsScreen.routeName,
       ),
     ],
