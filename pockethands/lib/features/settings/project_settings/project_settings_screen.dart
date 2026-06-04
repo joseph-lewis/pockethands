@@ -323,7 +323,6 @@ class _ModelsGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final llm = state.settings.llm;
 
     final defaultRow = _ModelRow(
@@ -362,6 +361,15 @@ class _ModelsGroup extends StatelessWidget {
         value: llm.autopilotOraclePrimeProfile,
         apply: controller.setAutopilotOraclePrimeProfile,
       ),
+      // T20 — Worker is now a real, persisted override slot (server schema
+      // gained `llm.autopilot_worker_profile`). No longer a "coming soon" tile.
+      _ModelRow(
+        path: 'llm.autopilot_worker_profile',
+        title: 'Worker',
+        description: 'Per-task sub-agent the oracle hands work to.',
+        value: llm.autopilotWorkerProfile,
+        apply: controller.setAutopilotWorkerProfile,
+      ),
     ];
 
     return Column(
@@ -377,28 +385,6 @@ class _ModelsGroup extends StatelessWidget {
           childrenPadding: const EdgeInsets.only(bottom: 8),
           children: [
             for (final row in autopilotRows) _modelTile(context, row),
-            // Worker — there is NO server-side `llm` field for it yet (the
-            // project-settings schema's LLM slots are default / autopilot /
-            // oracle / oracle-prime / sentinel — no `worker`). Surface it as a
-            // disabled, clearly-labelled placeholder rather than writing to a
-            // key the server would reject. Tracked in
-            // docs/server-notes/2026-06-05-T20-autopilot-worker-llm-field.md
-            // (`### Needs server field`). T20 (b).
-            ListTile(
-              key: const ValueKey(
-                  'project-settings-llm.autopilot_worker_profile-disabled'),
-              leading: const Icon(Icons.engineering_outlined),
-              title: const Text('Worker'),
-              isThreeLine: true,
-              subtitle: Text(
-                'Per-task sub-agent the oracle hands work to.\n'
-                'Coming soon — needs a server field.',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-              enabled: false,
-            ),
           ],
         ),
         _modelTile(context, sentinelRow),

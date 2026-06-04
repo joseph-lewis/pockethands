@@ -50,6 +50,7 @@ def test_default_settings_matches_schema_shape():
         "default_autopilot_profile": None,
         "autopilot_oracle_profile": None,
         "autopilot_oracle_prime_profile": None,
+        "autopilot_worker_profile": None,
         "sentinel_review_profile": None,
     }
     assert d["git_publish"] == {
@@ -131,6 +132,14 @@ def test_validate_accepts_null_llm_overrides():
 def test_validate_accepts_named_llm_overrides():
     out = validate_settings({"llm": {"default_autopilot_profile": "opus"}})
     assert out["llm"]["default_autopilot_profile"] == "opus"
+
+
+def test_validate_accepts_autopilot_worker_profile():
+    """T20 — the new Worker slot is a first-class LLM override (str | None)."""
+    out = validate_settings({"llm": {"autopilot_worker_profile": "fast"}})
+    assert out["llm"]["autopilot_worker_profile"] == "fast"
+    out_null = validate_settings({"llm": {"autopilot_worker_profile": None}})
+    assert out_null["llm"]["autopilot_worker_profile"] is None
 
 
 def test_validate_returns_independent_copy():

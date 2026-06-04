@@ -423,6 +423,22 @@ class ProjectSettingsController extends StateNotifier<ProjectSettingsState> {
     );
   }
 
+  /// T20 — the autopilot per-task sub-agent ("worker") profile override.
+  Future<void> setAutopilotWorkerProfile(String? profile) {
+    final v = _blankToNull(profile);
+    return _save(
+      optimistic: state.settings.copyWith(
+        llm: state.settings.llm.copyWith(
+            autopilotWorkerProfile: v,
+            clearAutopilotWorkerProfile: v == null),
+      ),
+      diff: <String, dynamic>{
+        'llm': <String, dynamic>{'autopilot_worker_profile': v},
+      },
+      paths: const <String>{'llm.autopilot_worker_profile'},
+    );
+  }
+
   Future<void> setSentinelReviewProfile(String? profile) {
     final v = _blankToNull(profile);
     return _save(

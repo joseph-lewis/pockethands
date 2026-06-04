@@ -40,6 +40,7 @@ class ProjectLlmSettings {
     this.defaultAutopilotProfile,
     this.autopilotOracleProfile,
     this.autopilotOraclePrimeProfile,
+    this.autopilotWorkerProfile,
     this.sentinelReviewProfile,
   });
 
@@ -47,6 +48,12 @@ class ProjectLlmSettings {
   final String? defaultAutopilotProfile;
   final String? autopilotOracleProfile;
   final String? autopilotOraclePrimeProfile;
+
+  /// T20 — the autopilot per-task sub-agent ("worker") profile. Mirrors the
+  /// server `_LLM_KEYS` `autopilot_worker_profile` slot (an `LlmProfile` name
+  /// or `null` = inherit).
+  final String? autopilotWorkerProfile;
+
   final String? sentinelReviewProfile;
 
   factory ProjectLlmSettings.fromJson(Object? json) {
@@ -57,6 +64,8 @@ class ProjectLlmSettings {
       autopilotOracleProfile: _asNullableString(m['autopilot_oracle_profile']),
       autopilotOraclePrimeProfile:
           _asNullableString(m['autopilot_oracle_prime_profile']),
+      autopilotWorkerProfile:
+          _asNullableString(m['autopilot_worker_profile']),
       sentinelReviewProfile: _asNullableString(m['sentinel_review_profile']),
     );
   }
@@ -66,6 +75,7 @@ class ProjectLlmSettings {
         'default_autopilot_profile': defaultAutopilotProfile,
         'autopilot_oracle_profile': autopilotOracleProfile,
         'autopilot_oracle_prime_profile': autopilotOraclePrimeProfile,
+        'autopilot_worker_profile': autopilotWorkerProfile,
         'sentinel_review_profile': sentinelReviewProfile,
       };
 
@@ -78,6 +88,8 @@ class ProjectLlmSettings {
     bool clearAutopilotOracleProfile = false,
     String? autopilotOraclePrimeProfile,
     bool clearAutopilotOraclePrimeProfile = false,
+    String? autopilotWorkerProfile,
+    bool clearAutopilotWorkerProfile = false,
     String? sentinelReviewProfile,
     bool clearSentinelReviewProfile = false,
   }) =>
@@ -93,6 +105,9 @@ class ProjectLlmSettings {
         autopilotOraclePrimeProfile: clearAutopilotOraclePrimeProfile
             ? null
             : (autopilotOraclePrimeProfile ?? this.autopilotOraclePrimeProfile),
+        autopilotWorkerProfile: clearAutopilotWorkerProfile
+            ? null
+            : (autopilotWorkerProfile ?? this.autopilotWorkerProfile),
         sentinelReviewProfile: clearSentinelReviewProfile
             ? null
             : (sentinelReviewProfile ?? this.sentinelReviewProfile),

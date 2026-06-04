@@ -68,6 +68,13 @@ _LLM_KEYS = (
     "default_autopilot_profile",
     "autopilot_oracle_profile",
     "autopilot_oracle_prime_profile",
+    # T20 — the autopilot per-task sub-agent ("worker") profile slot. Same shape
+    # as the others (an LlmProfile name or ``null`` = inherit). Added so the
+    # project-defaults Models picker can persist a real Worker override instead
+    # of rendering a disabled "coming soon" tile. The autopilot loop resolves
+    # this per-user (AGENTS.md §3 isolation) when splitting oracle/worker roles
+    # (see docs/RALPH_ORACLE_WORKER_SPLIT.md).
+    "autopilot_worker_profile",
     "sentinel_review_profile",
 )
 
