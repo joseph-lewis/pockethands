@@ -18,8 +18,10 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/server/server_config.dart';
+import '../global_mcps_screen.dart';
 import '../memory/memory_screen.dart';
 import 'knowledge_health_service.dart';
 import 'knowledge_health_strings.dart';
@@ -277,6 +279,8 @@ class KnowledgeHealthScreen extends ConsumerWidget {
       final report = state.report!;
       children.addAll([
         const _HeaderBlurb(),
+        const SizedBox(height: 8),
+        const _ReachabilityNote(),
         const SizedBox(height: 16),
         _ObsidianCard(health: report.obsidian),
         const SizedBox(height: 12),
@@ -402,6 +406,66 @@ class _HeaderBlurb extends StatelessWidget {
   }
 }
 
+/// One-line clarification (T21c): this screen reports server reachability +
+/// freshness, NOT the per-user opt-in state. Rendered under the header blurb so
+/// a stale/red store isn't misread as "I turned it off".
+class _ReachabilityNote extends StatelessWidget {
+  const _ReachabilityNote();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Row(
+      key: const ValueKey('knowledge-health-reachability-note'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.info_outline, size: 16, color: scheme.onSurfaceVariant),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            KnowledgeHealthStrings.reachabilityVsOptInNote,
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Per-card "Manage" link (T21a) that deep-links to [GlobalMcpsScreen] — the
+/// MCP opt-in/opt-out surface — so the user can turn an integration on or off
+/// from one tap on the store it backs. Disabled (rather than crashing) when no
+/// GoRouter is in scope, mirroring [_NotifyGroup] in project_settings_screen.
+class _ManageIntegrationLink extends StatelessWidget {
+  const _ManageIntegrationLink({required this.valueKey});
+
+  /// Distinct key per card so widget tests can target each link.
+  final Key valueKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final available = GoRouter.maybeOf(context) != null;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        key: valueKey,
+        icon: const Icon(Icons.tune, size: 16),
+        label: const Text(KnowledgeHealthStrings.manageIntegrationLabel),
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          visualDensity: VisualDensity.compact,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        onPressed: available
+            ? () => context.pushNamed(GlobalMcpsScreen.routeName)
+            : null,
+      ),
+    );
+  }
+}
+
 class _ObsidianCard extends StatelessWidget {
   const _ObsidianCard({required this.health});
   final ObsidianHealth health;
@@ -482,6 +546,9 @@ class _ObsidianCard extends StatelessWidget {
                     ?.copyWith(color: scheme.onSurfaceVariant),
               ),
             ],
+            const _ManageIntegrationLink(
+              valueKey: ValueKey('knowledge-health-obsidian-manage'),
+            ),
           ],
         ),
       ),
@@ -585,6 +652,9 @@ class _MemPalaceCard extends StatelessWidget {
                 ),
               ),
             ],
+            const _ManageIntegrationLink(
+              valueKey: ValueKey('knowledge-health-mempalace-manage'),
+            ),
           ],
         ),
       ),

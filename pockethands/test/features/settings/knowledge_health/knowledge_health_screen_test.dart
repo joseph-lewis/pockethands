@@ -16,7 +16,9 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 
+import 'package:pockethands/features/settings/global_mcps_screen.dart';
 import 'package:pockethands/features/settings/knowledge_health/knowledge_health_screen.dart';
 import 'package:pockethands/features/settings/knowledge_health/knowledge_health_service.dart';
 import 'package:pockethands/features/settings/knowledge_health/knowledge_health_strings.dart';
@@ -125,6 +127,45 @@ Future<void> _pumpPushedScreen(
       ),
     ),
   );
+}
+
+/// Pumps the screen behind a [GoRouter] so the per-card "Manage" deep-link
+/// (T21) is enabled and its target is reachable. The MCP opt-out route is
+/// stubbed (rather than building the real [GlobalMcpsScreen], which would hit
+/// the network) — tapping a Manage link should land on the sentinel.
+Future<void> _pumpRoutedScreen(
+  WidgetTester tester,
+  KnowledgeHealthReport report,
+) async {
+  final router = GoRouter(
+    initialLocation: '/',
+    routes: [
+      GoRoute(
+        path: '/',
+        builder: (_, _) => const KnowledgeHealthScreen(),
+      ),
+      GoRoute(
+        path: GlobalMcpsScreen.routePath,
+        name: GlobalMcpsScreen.routeName,
+        builder: (_, _) => const Scaffold(
+          body: Center(child: Text('MCP_OPTOUT_SENTINEL')),
+        ),
+      ),
+    ],
+  );
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        knowledgeHealthServiceProvider.overrideWithValue(
+          _FakeService(KnowledgeHealthOk(report)),
+        ),
+        settingsServiceProvider.overrideWithValue(_FakeSettingsService()),
+      ],
+      child: MaterialApp.router(routerConfig: router),
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 50));
 }
 
 /// Minimal v2 report — enough for the screen to leave its loading state.
@@ -319,6 +360,42 @@ void main() {
     expect(settings.updates, hasLength(1));
     expect(settings.updates.single.field, 'memory_enabled');
     expect(settings.updates.single.value, isFalse);
+  });
+
+  testWidgets(
+      'T21: both store cards show a Manage deep-link + the reachability note',
+      (tester) async {
+    await _pumpScreen(tester, _minimalReport());
+
+    // The opt-out affordance is present on BOTH knowledge-store cards.
+    expect(find.byKey(const ValueKey('knowledge-health-obsidian-manage')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey('knowledge-health-mempalace-manage')),
+        findsOneWidget);
+    expect(find.widgetWithText(TextButton,
+        KnowledgeHealthStrings.manageIntegrationLabel), findsNWidgets(2));
+
+    // The reachability-vs-opt-in clarification (T21c) is present.
+    expect(find.byKey(const ValueKey('knowledge-health-reachability-note')),
+        findsOneWidget);
+    expect(find.text(KnowledgeHealthStrings.reachabilityVsOptInNote),
+        findsOneWidget);
+  });
+
+  testWidgets(
+      'T21: tapping a card Manage link navigates to the MCP opt-out route',
+      (tester) async {
+    await _pumpRoutedScreen(tester, _minimalReport());
+
+    // Not on the opt-out route yet.
+    expect(find.text('MCP_OPTOUT_SENTINEL'), findsNothing);
+
+    await tester
+        .tap(find.byKey(const ValueKey('knowledge-health-obsidian-manage')));
+    await tester.pumpAndSettle();
+
+    // The Manage link pushed the MCP opt-out (GlobalMcpsScreen) route.
+    expect(find.text('MCP_OPTOUT_SENTINEL'), findsOneWidget);
   });
 
   testWidgets(

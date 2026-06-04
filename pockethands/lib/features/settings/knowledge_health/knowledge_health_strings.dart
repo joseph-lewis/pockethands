@@ -66,4 +66,21 @@ class KnowledgeHealthStrings {
 
   /// Button that dismisses an info dialog.
   static const String infoDialogDismiss = 'Got it';
+
+  // ── Opt-out / manage affordance (T21) ────────────────────────────────
+  /// Label on the per-card "Manage" link that deep-links to the MCP
+  /// opt-in/opt-out screen ([GlobalMcpsScreen]).
+  static const String manageIntegrationLabel = 'Manage';
+
+  /// Tooltip for the per-card Manage link.
+  static const String manageIntegrationTooltip =
+      'Turn this integration on or off for your account';
+
+  /// One-line clarification (T21c) distinguishing what this screen reports
+  /// (server reachability + freshness) from a per-user opt-in state. Prevents
+  /// users reading a red/yellow store as "I turned it off".
+  static const String reachabilityVsOptInNote =
+      'This shows each store’s server reachability and freshness — not '
+      'whether you’ve turned it on for your account. Tap “Manage” on a card '
+      'to opt in or out of any integration.';
 }

@@ -42,6 +42,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/server/server_config.dart';
 import '../../conversations/profiles_service.dart';
+import '../global_mcps_screen.dart';
+import '../mcp/recommended_flag.dart';
 import '../notify/notify_settings_screen.dart';
 import 'project_settings_controller.dart';
 import 'project_settings_model.dart';
@@ -136,6 +138,13 @@ class _ProjectSettingsScreenState extends ConsumerState<ProjectSettingsScreen> {
                   ),
                   _PhoneNotificationsGroup(
                       state: state, controller: controller),
+                  // T21(b): an explicit, plainly-labelled entry into the MCP
+                  // opt-in/opt-out surface ([GlobalMcpsScreen]) so the opt-out
+                  // engine is reachable from a Settings screen — not buried
+                  // behind the ⭐ "Recommended MCPs" icon. Account-wide, so it
+                  // links to the same screen in both global and per-repo scope.
+                  const _SectionHeader('Agents & integrations'),
+                  const _AgentsIntegrationsGroup(),
                   if (state.unauthorized || state.lastError != null)
                     _MessageBanner(
                       message: state.unauthorized
@@ -972,6 +981,49 @@ class _NotifyGroup extends StatelessWidget {
       subtitle: const Text('Auto-push, quiet hours, what gets notified'),
       trailing: const Icon(Icons.chevron_right),
       onTap: () => context.pushNamed(NotifySettingsScreen.routeName),
+    );
+  }
+}
+
+/// T21(b): deep-link into the MCP opt-in/opt-out surface ([GlobalMcpsScreen]).
+/// Gives the opt-out engine a plainly-labelled "Agents & integrations — turn
+/// any on/off" entry from a Settings screen, instead of being hidden behind the
+/// ⭐ "Recommended MCPs" icon. The opt-in state is per-USER (account-wide), so
+/// this links to the same screen regardless of project scope.
+///
+/// Gated behind [kRecommendedMcpsEnabled] to match the existing
+/// "Browse recommended" gating rationale (`mcp_global_screen.dart`): hide the
+/// opt-in entry point if the per-user reconciler is ever turned back off.
+/// Route-presence is detected the same way as [_NotifyGroup] so a plain
+/// `MaterialApp` test harness can't trip an unknown-route assertion.
+class _AgentsIntegrationsGroup extends StatelessWidget {
+  const _AgentsIntegrationsGroup();
+
+  @override
+  Widget build(BuildContext context) {
+    if (!kRecommendedMcpsEnabled) return const SizedBox.shrink();
+    final available = GoRouter.maybeOf(context) != null;
+
+    if (!available) {
+      return const ListTile(
+        key: ValueKey('project-settings-agents-integrations-tile'),
+        leading: Icon(Icons.hub_outlined),
+        title: Text('Agents & integrations'),
+        subtitle: Text('Turn Sentinel, Obsidian, MemPalace & more on or off'),
+        enabled: false,
+      );
+    }
+
+    return ListTile(
+      key: const ValueKey('project-settings-agents-integrations-tile'),
+      leading: const Icon(Icons.hub_outlined),
+      title: const Text('Agents & integrations'),
+      subtitle: const Text(
+        'Turn any integration on or off — Sentinel, Obsidian, MemPalace, '
+        'Playwright & more (applies to your account).',
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => context.pushNamed(GlobalMcpsScreen.routeName),
     );
   }
 }

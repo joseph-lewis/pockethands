@@ -17,8 +17,10 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 
 import 'package:pockethands/features/conversations/profiles_service.dart';
+import 'package:pockethands/features/settings/global_mcps_screen.dart';
 import 'package:pockethands/features/settings/project_settings/project_settings_model.dart';
 import 'package:pockethands/features/settings/project_settings/project_settings_screen.dart';
 import 'package:pockethands/features/settings/project_settings/project_settings_service.dart';
@@ -552,6 +554,71 @@ void main() {
       final worker = tester.widget<ListTile>(find.byKey(const ValueKey(
           'project-settings-llm.autopilot_worker_profile-disabled')));
       expect(worker.enabled, false);
+    });
+  });
+
+  group('T21: Agents & integrations opt-out entry', () {
+    testWidgets('tile is present under an "Agents & integrations" header',
+        (tester) async {
+      final fake = _FakeService();
+      await _pumpScreen(tester, fake, profiles: _FakeProfilesService());
+
+      // The label appears twice: the section header + the tile title.
+      expect(find.text('Agents & integrations'), findsNWidgets(2));
+      expect(
+        find.byKey(
+            const ValueKey('project-settings-agents-integrations-tile')),
+        findsOneWidget,
+      );
+      // The opt-out subtitle (which integrations it covers) is shown.
+      expect(find.textContaining('Sentinel, Obsidian, MemPalace'),
+          findsOneWidget);
+    });
+
+    testWidgets('tapping the tile navigates to the MCP opt-out route',
+        (tester) async {
+      final fake = _FakeService();
+      final router = GoRouter(
+        initialLocation: '/',
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (_, _) => const ProjectSettingsScreen(),
+          ),
+          GoRoute(
+            path: GlobalMcpsScreen.routePath,
+            name: GlobalMcpsScreen.routeName,
+            builder: (_, _) => const Scaffold(
+              body: Center(child: Text('MCP_OPTOUT_SENTINEL')),
+            ),
+          ),
+        ],
+      );
+
+      tester.view.physicalSize = const Size(1200, 2600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: <Override>[
+            projectSettingsServiceProvider.overrideWithValue(fake),
+            profilesServiceProvider
+                .overrideWithValue(_FakeProfilesService()),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('MCP_OPTOUT_SENTINEL'), findsNothing);
+
+      await tester.tap(find.byKey(
+          const ValueKey('project-settings-agents-integrations-tile')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('MCP_OPTOUT_SENTINEL'), findsOneWidget);
     });
   });
 }
