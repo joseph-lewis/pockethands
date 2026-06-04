@@ -702,3 +702,67 @@ added source+autopilot + IDE-brand title-decoration cases),
 The user's "link/resume IDE chats between PC and app" idea is captured in
 `docs/FUTURE_PRD_IDE_CHAT_LINK.md` — paywalled, IDE→app read-only transcript
 viewing only (app→IDE sync and true "resume" are not feasible). NOT built now.
+
+---
+
+## Session update — 2026-06-04 PM (deploy race, emoji tray, FCM token, title, cleanup)
+
+### Parallel-deploy clobber (root cause + permanent fix)
+
+The earlier notification image (v45) was silently overwritten by a **second
+agent session** deploying Groq/Whisper voice-input at the same time. Both
+pipelines auto-increment the image tag and rewrite the SAME
+`/home/claude/openhands-app.env`; they collided on tag `v45` (their voice build
+won). **Not** Ralph, **not** the docker watchdog (which only restarts dead
+containers), **not** the user's app chats.
+
+Permanent fix: commit the overlays (`601cbed`) so a rebuild can never lose them,
+then build **`v47 = FROM v46 + surgical push hunks`** (NOT the diverged 1214-line
+Mac `notify_routes.py` — only the v46-base + my deltas, so no unshipped code
+rides along). Layering FROM the other session's latest tag means we now form a
+clean chain instead of colliding. Canonical build dir:
+`/home/claude/openhands-build/current/` (`Dockerfile.vNN` + `patches/`).
+
+### Emoji-prefixed OS tray title (v48)
+
+The status emoji was only applied client-side in `decorateNotificationTitle()`
+(data-payload path). Backgrounded, the OS draws the server's
+`notification.title` verbatim → tray showed NO emoji. Fixed server-side in
+`dispatcher.build_payload`: `_STATUS_EMOJI` map prefixes `notification.title`
+only (✅ finished/loop_completed/ralph_completed/ralph_advanced, ❌ error,
+❓ awaiting_input/ralph_question, ⚠️ loop_halted/ralph_halted, 🔀 git_conflict).
+`data.title` stays raw (no double emoji). Idempotent; unknown kinds pass
+through. Commit `fd72bf2`, deployed v48. **Verified live on emulator tray:
+"✅ Chat finished".**
+
+### FCM token registration on cold-start (the "0 tokens" bug)
+
+A session already-signed-in *before* FCM shipped never registered a device
+token: `app.dart` wired the lifecycle via `listenManual`, which only fires on
+auth TRANSITIONS after attach; a cold-start that resolves to
+`AsyncData(account)` before the listener attaches produces no transition →
+`onSignedIn()` never runs → 0 tokens → no delivery. Fix: eagerly call
+`onSignedIn()` once if already signed in at attach time (idempotent). Commit
+`3240e21`. **Verified: token registers on boot; all 4 kinds deliver to tray.**
+
+### Chat AppBar title (the "Chat d…" clip)
+
+`Text('Chat $conversationId')` single-line ellipsis clipped to 5 UUID chars.
+New `conversationTitleProvider` resolves the REAL server title via
+`/app-conversations/search`; AppBar renders it 2-line, `titleSmall`, w600.
+Commit `3240e21`. **Verified: "📝 Count Top-Level Headings in AGENTS.md" wraps.**
+
+### Stale test-chat cleanup
+
+Wiped all 52 Ralph/CI debris conversations (CLEAN_PATH_OK, say HELLO, PONG/Ping,
+GATE3_MARKER, empty "Conversation xxxxx", 12 claude-pty-bridge harness chats)
+from `conversation_metadata` + `pending_messages` + `app_conversation_start_task`
+in `/.openhands/openhands.db`. Backed up to
+`/.openhands/_cleanup_backup_20260604T072353` first (reversible). Recents now
+shows "0 chats active" — clean.
+
+### Open follow-up captured for next chat
+
+User wants a **custom notification sound** (local MP3) for the GoCode push
+channel — feasible (Android notification channel `sound` URI / bundled raw
+resource). To be built+tested next session.
