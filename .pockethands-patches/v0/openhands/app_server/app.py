@@ -457,6 +457,16 @@ app.include_router(notify_router)
 from openhands.server.push.conflict_routes import conflict_router
 app.include_router(conflict_router)
 
+# PocketHands IDE Chat Sync — the read-only external-transcript surface for the
+# optional @trygocode/sync companion (docs/FUTURE_PRD_IDE_CHAT_LINK.md). Mounts
+# under /api/v1/ide-chats: POST /upload (gck-key authed, current-session only),
+# GET/DELETE /{id} + GET "" (JWT authed, app), and GET/PUT /settings (dual-authed
+# opt-in gate). Shares the SAME process-wide session factory the push + notify
+# routers bind, so no extra lifespan wiring is needed. Per-user isolated, bodies
+# are `extra="forbid"`, and the upload path fails CLOSED on the per-user gate.
+from openhands.server.push.ide_chats_routes import ide_chats_router
+app.include_router(ide_chats_router)
+
 # PocketHands GOCODE Project Settings — per-project + global settings endpoints
 # (GoCode Project Settings PRD §4.2). Mounts the six endpoint groups under
 # /api/v1/project-settings on the LIVE app_server (mirrors the notify_router

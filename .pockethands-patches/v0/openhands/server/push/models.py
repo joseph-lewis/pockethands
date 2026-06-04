@@ -374,6 +374,83 @@ class ConversationConflict(Base):
         )
 
 
+class IdeChatSyncSettings(Base):
+    """Per-user opt-in flag for IDE chat sync (FUTURE_PRD_IDE_CHAT_LINK).
+
+    One row per user (``user_id`` PK). ``enabled`` is the universal,
+    cross-device opt-in the Flutter app toggles and the ``@trygocode/sync``
+    companion's upload gate reads. Default is OFF — the companion fails CLOSED
+    (uploads nothing) unless this is explicitly ``True``. Per-user isolation
+    (PRD §0.4): every query filters by the auth-resolved ``user_id``; a client
+    never supplies it.
+    """
+
+    __tablename__ = "ide_chat_sync_settings"
+
+    user_id = Column(String(255), primary_key=True)
+    enabled = Column(Integer, nullable=False, default=0)  # 0/1 — SQLite-friendly bool
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<IdeChatSyncSettings user_id={self.user_id!r} "
+            f"enabled={bool(self.enabled)!r}>"
+        )
+
+
+class ExternalTranscript(Base):
+    """A read-only IDE chat transcript synced from a user's computer (FUTURE_PRD).
+
+    Keyed on ``(user_id, external_chat_id)`` where ``external_chat_id`` is the
+    deterministic hash the ``@trygocode/sync`` companion derives from
+    ``(source, workspace_path, ide_session_id)`` — so re-uploading the SAME IDE
+    session UPSERTS this row (update-in-place, no duplicates) rather than
+    creating a new chat every turn. ``messages_json`` stores the verbatim
+    markdown message list (already redacted + size-capped client-side). Per-user
+    isolation: the composite PK + explicit ``user_id`` index scope every lookup
+    to the bound user; a cross-user read is invisible (404), never leaked.
+    """
+
+    __tablename__ = "external_transcripts"
+
+    user_id = Column(String(255), primary_key=True)
+    external_chat_id = Column(String(64), primary_key=True)
+    source = Column(String(32), nullable=False, default="")
+    ide_session_id = Column(String(255), nullable=False, default="")
+    workspace_path = Column(String(1024), nullable=False, default="")
+    project = Column(String(255), nullable=True)
+    title = Column(String(512), nullable=True)
+    status = Column(String(32), nullable=False, default="finished")
+    messages_json = Column(Text, nullable=False, default="[]")
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    __table_args__ = (
+        Index("ix_external_transcripts_user_id", "user_id"),
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<ExternalTranscript user_id={self.user_id!r} "
+            f"external_chat_id={self.external_chat_id!r} source={self.source!r} "
+            f"status={self.status!r}>"
+        )
+
+
 def hash_api_key(plaintext: str) -> str:
     """Return the lowercase hex SHA-256 of a plaintext `gck_…` API key.
 
@@ -424,6 +501,8 @@ def init_db(engine: Engine) -> None:
             ProjectSettings.__table__,
             ProjectSettingsOverride.__table__,
             ConversationConflict.__table__,
+            IdeChatSyncSettings.__table__,
+            ExternalTranscript.__table__,
         ],
     )
 
@@ -442,6 +521,8 @@ __all__ = [
     "ProjectSettings",
     "ProjectSettingsOverride",
     "ConversationConflict",
+    "IdeChatSyncSettings",
+    "ExternalTranscript",
     "CONFLICT_STATUSES",
     "CONFLICT_STATUS_OPEN",
     "CONFLICT_STATUS_RESOLVING",

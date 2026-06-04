@@ -177,6 +177,7 @@ class PushNotification {
     this.source,
     this.project,
     this.autopilot = false,
+    this.ideChatId,
   });
 
   /// Conversation the agent is running in. Used both to route
@@ -214,6 +215,12 @@ class PushNotification {
   /// autonomous run from a hand-driven chat at a glance. Defaults false.
   final bool autopilot;
 
+  /// Optional `data.ide_chat_id` — the stable `external_chat_id` of a synced
+  /// IDE transcript (FUTURE_PRD_IDE_CHAT_LINK). When present on an external-IDE
+  /// notification, the listener deep-links to the read-only viewer for THAT
+  /// chat instead of landing on Home. Null on every legacy / non-sync push.
+  final String? ideChatId;
+
   /// True when this push is an EXTERNAL IDE/funnel event (Cursor /
   /// Claude Code / OpenCode / a `loop_*` kind) rather than an in-app
   /// GoCode conversation. Drives routing: IDE notifications open the
@@ -239,7 +246,8 @@ class PushNotification {
           other.body == body &&
           other.source == source &&
           other.project == project &&
-          other.autopilot == autopilot);
+          other.autopilot == autopilot &&
+          other.ideChatId == ideChatId);
 
   @override
   int get hashCode => Object.hash(
@@ -250,13 +258,14 @@ class PushNotification {
         source,
         project,
         autopilot,
+        ideChatId,
       );
 
   @override
   String toString() =>
       'PushNotification(conversationId: $conversationId, kind: $kind, '
       'title: $title, body: $body, source: $source, project: $project, '
-      'autopilot: $autopilot)';
+      'autopilot: $autopilot, ideChatId: $ideChatId)';
 }
 
 /// Map a raw `data.source` token to a display brand name for the
@@ -637,6 +646,13 @@ const String kRalphDashboardRouteName = 'ralph-dashboard';
 /// instead of Home. Gated behind a subscription; open to all during beta.
 const String kHomeRouteName = 'home';
 
+/// Mirror of `ExternalIdeChatScreen.routeName` kept here for the same
+/// cycle-avoidance reason as the other route-name mirrors. The deep-link
+/// router routes an external-IDE push that carries a linked `ide_chat_id`
+/// (FUTURE_PRD_IDE_CHAT_LINK) to the read-only synced-transcript viewer. A
+/// guard test asserts the two strings stay in sync.
+const String kIdeChatRouteName = 'ide-chat';
+
 /// Parse a deep-link URI of the form `oh://conversations/<id>` into
 /// just the conversation id, or null when the URI doesn't match.
 /// Lives at top-level so it's exhaustively unit-testable without
@@ -751,6 +767,19 @@ class _PushNotificationListenerState
     // project (the funnel `project` is a bare folder name). This is the
     // fix for the phantom-chat 500 the user hit tapping a test push.
     if (push.isExternalIde) {
+      // FUTURE_PRD_IDE_CHAT_LINK — if the IDE notification carries a linked
+      // synced-transcript id (the optional @trygocode/sync companion is
+      // enabled), deep-link straight to the read-only viewer for THAT chat so
+      // the user lands exactly where they left off. Otherwise fall back to
+      // Home (the safe landing for a phantom `gocode-notify-<uuid>` chat).
+      final ideChatId = push.ideChatId;
+      if (ideChatId != null && ideChatId.trim().isNotEmpty) {
+        router.goNamed(
+          kIdeChatRouteName,
+          pathParameters: {'id': ideChatId.trim()},
+        );
+        return;
+      }
       router.goNamed(kHomeRouteName);
       return;
     }

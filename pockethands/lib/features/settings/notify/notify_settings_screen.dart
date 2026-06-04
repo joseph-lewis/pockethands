@@ -27,6 +27,8 @@ import '../../../core/api/api_client.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/server/server_config.dart';
 import '../../../services/push_notification_service.dart';
+import '../../ide_chats/ide_chats_list_screen.dart';
+import '../../ide_chats/ide_chats_service.dart';
 import '../connect_agent/connect_agent_screen.dart';
 import '../connect_agent/connect_agent_service.dart';
 import 'notify_project_overrides_screen.dart';
@@ -87,6 +89,8 @@ class _NotifySettingsScreenState extends ConsumerState<NotifySettingsScreen> {
                   _WhatGetsNotifiedGroup(state: state, controller: controller),
                   const _SectionHeader('Quiet hours'),
                   _QuietHoursGroup(state: state, controller: controller),
+                  const _SectionHeader('Sync my IDE chat'),
+                  const _IdeChatSyncGroup(),
                   const _SectionHeader('Connected machines'),
                   const _ConnectedMachinesGroup(),
                   if (state.unauthorized || state.lastError != null)
@@ -1337,5 +1341,115 @@ class _ChangedFromFooter extends StatelessWidget {
     if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
     if (diff.inHours < 24) return '${diff.inHours}h ago';
     return '${diff.inDays}d ago';
+  }
+}
+
+// --------------------------------------------------------------------------
+// IDE chat sync (FUTURE_PRD_IDE_CHAT_LINK) — the universal, cross-device opt-in
+// for the optional @trygocode/sync companion. Off by default. Toggling on
+// persists server-side so every device reflects it; a first-enable dialog makes
+// the data-export crystal clear (security posture). A "View synced chats" row
+// opens the read-only viewer list.
+// --------------------------------------------------------------------------
+
+class _IdeChatSyncGroup extends ConsumerStatefulWidget {
+  const _IdeChatSyncGroup();
+
+  @override
+  ConsumerState<_IdeChatSyncGroup> createState() => _IdeChatSyncGroupState();
+}
+
+class _IdeChatSyncGroupState extends ConsumerState<_IdeChatSyncGroup> {
+  bool? _enabled; // null = loading
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _load() async {
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final enabled =
+        await ref.read(ideChatsServiceProvider).getSyncEnabled(baseUrl: baseUrl);
+    if (!mounted) return;
+    setState(() => _enabled = enabled);
+  }
+
+  Future<void> _toggle(bool value) async {
+    // Turning ON exports chat data — confirm first (security posture / PRD).
+    if (value && !await _confirmEnable()) return;
+    setState(() => _busy = true);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    final result = await ref
+        .read(ideChatsServiceProvider)
+        .setSyncEnabled(baseUrl: baseUrl, enabled: value);
+    if (!mounted) return;
+    setState(() {
+      _enabled = result;
+      _busy = false;
+    });
+  }
+
+  Future<bool> _confirmEnable() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sync your current IDE chat?'),
+        content: const Text(
+          'When ON, the optional @trygocode/sync tool on your computer uploads '
+          'ONLY the chat you are currently working in (Cursor / Claude Code) to '
+          'your own GoCode server, so you can read it here. It never reads your '
+          'other chats or files. Secrets are masked best-effort and the data '
+          'stays in your per-account, isolated storage.\n\n'
+          'You must also install @trygocode/sync on your computer for anything '
+          'to sync. You can turn this off anytime.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Enable'),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = _enabled;
+    return Column(
+      children: [
+        SwitchListTile(
+          key: const ValueKey('ide-chat-sync-toggle'),
+          title: const Text('Sync my IDE chat'),
+          subtitle: const Text(
+            'Off by default. Uploads only your current Cursor / Claude Code '
+            'chat (needs the @trygocode/sync tool on your computer).',
+          ),
+          value: enabled ?? false,
+          onChanged: (enabled == null || _busy) ? null : _toggle,
+        ),
+        ListTile(
+          key: const ValueKey('ide-chat-sync-view'),
+          leading: const Icon(Icons.forum_outlined),
+          title: const Text('View synced chats'),
+          subtitle:
+              const Text('Read-only viewer of chats synced from your computer'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const IdeChatsListScreen(),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }

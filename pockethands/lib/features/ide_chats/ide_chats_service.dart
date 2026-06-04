@@ -1,0 +1,353 @@
+// Thin client for the `/api/v1/ide-chats` endpoints (FUTURE_PRD_IDE_CHAT_LINK).
+//
+// This is the app side of the optional `@trygocode/sync` companion: a read-only
+// viewer over the IDE chat transcripts the companion uploaded from the user's
+// computer, plus the universal opt-in gate (`ideChatSync.enabled`) the toggle
+// in Notify settings reads/writes.
+//
+// Endpoints (all JWT-authed for the app; the upload path is CLI-only):
+//   - GET  /api/v1/ide-chats            list the caller's synced chats
+//   - GET  /api/v1/ide-chats/{id}       read one transcript (read-only)
+//   - DELETE /api/v1/ide-chats/{id}     "delete my synced chats" control
+//   - GET  /api/v1/ide-chats/settings   read the opt-in gate
+//   - PUT  /api/v1/ide-chats/settings   set the opt-in gate (cross-device)
+//
+// Per-user isolation is enforced server-side: every request carries the active
+// account's JWT via the AuthInterceptor on [authenticatedDioProvider]; a
+// cross-user read is invisible (404). The client never supplies a user_id.
+
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/api/api_client.dart';
+
+/// One message in a synced IDE transcript (verbatim markdown, read-only).
+@immutable
+class IdeChatMessage {
+  const IdeChatMessage({required this.role, required this.content, this.ts});
+
+  /// `user` | `assistant` | `system` | `tool`.
+  final String role;
+
+  /// Verbatim markdown content exactly as the IDE stored it.
+  final String content;
+
+  /// Optional ISO timestamp.
+  final String? ts;
+
+  factory IdeChatMessage.fromJson(Map<String, dynamic> json) => IdeChatMessage(
+        role: (json['role'] as String?) ?? 'assistant',
+        content: (json['content'] as String?) ?? '',
+        ts: json['ts'] as String?,
+      );
+}
+
+/// A summary row in the IDE-chats list.
+@immutable
+class IdeChatSummary {
+  const IdeChatSummary({
+    required this.externalChatId,
+    required this.source,
+    required this.status,
+    required this.messageCount,
+    this.project,
+    this.title,
+    this.updatedAt,
+  });
+
+  final String externalChatId;
+  final String source;
+  final String status;
+  final int messageCount;
+  final String? project;
+  final String? title;
+  final DateTime? updatedAt;
+
+  factory IdeChatSummary.fromJson(Map<String, dynamic> json) {
+    DateTime? parse(Object? v) =>
+        v is String ? DateTime.tryParse(v)?.toLocal() : null;
+    return IdeChatSummary(
+      externalChatId: (json['external_chat_id'] as String?) ?? '',
+      source: (json['source'] as String?) ?? '',
+      status: (json['status'] as String?) ?? 'finished',
+      messageCount: (json['message_count'] as num?)?.toInt() ?? 0,
+      project: json['project'] as String?,
+      title: json['title'] as String?,
+      updatedAt: parse(json['updated_at']),
+    );
+  }
+}
+
+/// The full transcript detail for the read-only viewer.
+@immutable
+class IdeChatDetail {
+  const IdeChatDetail({
+    required this.externalChatId,
+    required this.source,
+    required this.status,
+    required this.messages,
+    this.project,
+    this.title,
+    this.workspacePath,
+    this.updatedAt,
+  });
+
+  final String externalChatId;
+  final String source;
+  final String status;
+  final List<IdeChatMessage> messages;
+  final String? project;
+  final String? title;
+  final String? workspacePath;
+  final DateTime? updatedAt;
+
+  factory IdeChatDetail.fromJson(Map<String, dynamic> json) {
+    DateTime? parse(Object? v) =>
+        v is String ? DateTime.tryParse(v)?.toLocal() : null;
+    final rawMessages = json['messages'];
+    return IdeChatDetail(
+      externalChatId: (json['external_chat_id'] as String?) ?? '',
+      source: (json['source'] as String?) ?? '',
+      status: (json['status'] as String?) ?? 'finished',
+      messages: [
+        if (rawMessages is List)
+          for (final m in rawMessages)
+            if (m is Map<String, dynamic>) IdeChatMessage.fromJson(m),
+      ],
+      project: json['project'] as String?,
+      title: json['title'] as String?,
+      workspacePath: json['workspace_path'] as String?,
+      updatedAt: parse(json['updated_at']),
+    );
+  }
+}
+
+/// Result of a list call.
+sealed class IdeChatsListResult {
+  const IdeChatsListResult();
+}
+
+class IdeChatsListOk extends IdeChatsListResult {
+  const IdeChatsListOk(this.chats);
+  final List<IdeChatSummary> chats;
+}
+
+class IdeChatsListUnauthorized extends IdeChatsListResult {
+  const IdeChatsListUnauthorized();
+}
+
+class IdeChatsListError extends IdeChatsListResult {
+  const IdeChatsListError(this.message);
+  final String message;
+}
+
+/// Result of a detail call.
+sealed class IdeChatDetailResult {
+  const IdeChatDetailResult();
+}
+
+class IdeChatDetailOk extends IdeChatDetailResult {
+  const IdeChatDetailOk(this.detail);
+  final IdeChatDetail detail;
+}
+
+class IdeChatDetailNotFound extends IdeChatDetailResult {
+  const IdeChatDetailNotFound();
+}
+
+class IdeChatDetailError extends IdeChatDetailResult {
+  const IdeChatDetailError(this.message);
+  final String message;
+}
+
+class IdeChatsService {
+  IdeChatsService({required Dio dio}) : _dio = dio;
+
+  final Dio _dio;
+
+  /// `GET /api/v1/ide-chats` — list the caller's synced IDE chats.
+  Future<IdeChatsListResult> listChats({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const IdeChatsListError('Server URL is not configured.');
+    }
+    try {
+      final response = await _dio.get<dynamic>(
+        '$normalized/api/v1/ide-chats',
+        cancelToken: cancelToken,
+        options: Options(
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 401 || code == 403) return const IdeChatsListUnauthorized();
+      if (code < 200 || code >= 300) {
+        return IdeChatsListError(
+          _extractServerMessage(response.data) ??
+              'Server replied with HTTP $code.',
+        );
+      }
+      final data = response.data;
+      final list = data is List ? data : const <dynamic>[];
+      return IdeChatsListOk([
+        for (final item in list)
+          if (item is Map<String, dynamic>) IdeChatSummary.fromJson(item),
+      ]);
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        return const IdeChatsListError('Request cancelled.');
+      }
+      return IdeChatsListError(_humanize(e));
+    } catch (e) {
+      return IdeChatsListError(e.toString());
+    }
+  }
+
+  /// `GET /api/v1/ide-chats/{id}` — read one transcript.
+  Future<IdeChatDetailResult> getChat({
+    required String baseUrl,
+    required String externalChatId,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      return const IdeChatDetailError('Server URL is not configured.');
+    }
+    if (externalChatId.isEmpty) {
+      return const IdeChatDetailError('Missing chat id.');
+    }
+    try {
+      final response = await _dio.get<dynamic>(
+        '$normalized/api/v1/ide-chats/$externalChatId',
+        cancelToken: cancelToken,
+        options: Options(
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      if (code == 404) return const IdeChatDetailNotFound();
+      if (code < 200 || code >= 300) {
+        return IdeChatDetailError(
+          _extractServerMessage(response.data) ??
+              'Server replied with HTTP $code.',
+        );
+      }
+      final data = response.data;
+      if (data is! Map<String, dynamic>) {
+        return const IdeChatDetailError('Unexpected response from server.');
+      }
+      return IdeChatDetailOk(IdeChatDetail.fromJson(data));
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        return const IdeChatDetailError('Request cancelled.');
+      }
+      return IdeChatDetailError(_humanize(e));
+    } catch (e) {
+      return IdeChatDetailError(e.toString());
+    }
+  }
+
+  /// `DELETE /api/v1/ide-chats/{id}` — "delete my synced chats" control.
+  /// A 404 is treated as success (already gone — desired end-state holds).
+  Future<bool> deleteChat({
+    required String baseUrl,
+    required String externalChatId,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null || externalChatId.isEmpty) return false;
+    try {
+      final response = await _dio.delete<dynamic>(
+        '$normalized/api/v1/ide-chats/$externalChatId',
+        cancelToken: cancelToken,
+        options: Options(validateStatus: (_) => true),
+      );
+      final code = response.statusCode ?? 0;
+      return code == 404 || (code >= 200 && code < 300);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// `GET /api/v1/ide-chats/settings` — read the opt-in gate (default false).
+  Future<bool> getSyncEnabled({
+    required String baseUrl,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) return false;
+    try {
+      final response = await _dio.get<dynamic>(
+        '$normalized/api/v1/ide-chats/settings',
+        cancelToken: cancelToken,
+        options: Options(validateStatus: (_) => true),
+      );
+      final data = response.data;
+      if (data is Map && data['enabled'] == true) return true;
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// `PUT /api/v1/ide-chats/settings` — set the opt-in gate (cross-device).
+  /// Returns the new value the server confirmed, or the requested value on a
+  /// best-effort failure (the caller re-reads on next load).
+  Future<bool> setSyncEnabled({
+    required String baseUrl,
+    required bool enabled,
+    CancelToken? cancelToken,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) return enabled;
+    try {
+      final response = await _dio.put<dynamic>(
+        '$normalized/api/v1/ide-chats/settings',
+        data: {'enabled': enabled},
+        cancelToken: cancelToken,
+        options: Options(
+          contentType: 'application/json',
+          validateStatus: (_) => true,
+        ),
+      );
+      final data = response.data;
+      if (data is Map && data['enabled'] is bool) return data['enabled'] as bool;
+      return enabled;
+    } catch (_) {
+      return enabled;
+    }
+  }
+
+  static String? _extractServerMessage(Object? data) {
+    if (data is Map) {
+      final detail = data['detail'] ?? data['message'] ?? data['error'];
+      if (detail is String && detail.trim().isNotEmpty) return detail.trim();
+    }
+    return null;
+  }
+
+  static String _humanize(DioException e) {
+    return switch (e.type) {
+      DioExceptionType.connectionTimeout ||
+      DioExceptionType.sendTimeout ||
+      DioExceptionType.receiveTimeout =>
+        'The server took too long to respond.',
+      DioExceptionType.connectionError =>
+        'Could not reach the server. Check your connection.',
+      _ => _extractServerMessage(e.response?.data) ??
+          'Network error: ${e.message ?? e.type.name}.',
+    };
+  }
+}
+
+final ideChatsServiceProvider = Provider<IdeChatsService>((ref) {
+  return IdeChatsService(dio: ref.watch(authenticatedDioProvider));
+});

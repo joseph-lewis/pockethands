@@ -366,6 +366,11 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
   final source = _nonBlank(data['source'] as String?);
   final project = _nonBlank(data['project'] as String?);
   final autopilot = (data['autopilot'] as String?)?.toLowerCase() == 'true';
+  // FUTURE_PRD_IDE_CHAT_LINK — optional linked synced-transcript id. When the
+  // `@trygocode/sync` companion is enabled, an IDE notification carries the
+  // stable `external_chat_id` so the listener can deep-link to the read-only
+  // viewer instead of Home. Legacy-safe (absent on every non-sync push).
+  final ideChatId = _nonBlank(data['ide_chat_id'] as String?);
 
   final fallback = _loopKindFallbackCopy[kind];
   final rawTitle = _nonBlank(data['title'] as String?) ??
@@ -393,6 +398,7 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
     source: source,
     project: project,
     autopilot: autopilot,
+    ideChatId: ideChatId,
   );
 }
 
