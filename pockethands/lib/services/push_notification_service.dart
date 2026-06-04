@@ -654,6 +654,26 @@ const String kHomeRouteName = 'home';
 /// guard test asserts the two strings stay in sync.
 const String kIdeChatRouteName = 'ide-chat';
 
+/// True when [conversationId] is a SYNTHETIC id that has no real in-app
+/// chat behind it, so deep-linking to the chat screen would open a phantom
+/// "No messages yet / Waiting for the agent" screen (or 500).
+///
+/// Two synthetic shapes exist:
+///   * `pockethands-fcm-test-<uuid>` — the server's "Send test push" probe
+///     (`routes.py::test_device_token`). A *test* notification must never
+///     navigate to a fake chat — tapping it should just land Home.
+///   * `gocode-notify-<uuid>` — the external-IDE/funnel synthetic id (also
+///     guarded by [PushNotification.isExternalIde], but this is a
+///     belt-and-braces check in case a funnel push arrives without a
+///     `source` field on a legacy CLI).
+///
+/// Centralised + top-level so it's unit-testable without the router.
+bool isSyntheticConversationId(String conversationId) {
+  final id = conversationId.trim();
+  return id.startsWith('pockethands-fcm-test-') ||
+      id.startsWith('gocode-notify-');
+}
+
 /// Parse a deep-link URI of the form `oh://conversations/<id>` into
 /// just the conversation id, or null when the URI doesn't match.
 /// Lives at top-level so it's exhaustively unit-testable without
@@ -827,6 +847,18 @@ class _PushNotificationListenerState
     // routing to the conversation is all that's needed. Foreground
     // suppression still applies: if the user is already in that exact
     // chat the banner is already on screen, so there's nothing to route.
+    // SYNTHETIC-ID GUARD (2026-06-04): the server's "Send test push" probe
+    // (`pockethands-fcm-test-<uuid>`) and legacy funnel pushes
+    // (`gocode-notify-<uuid>` with no `source`) have NO real chat behind
+    // them. Routing to the chat screen would open a phantom
+    // "No messages yet / Waiting for the agent" page (or 500). A *test*
+    // notification in particular must never navigate to a fake chat — so we
+    // land Home instead (the notification body already says what happened).
+    if (isSyntheticConversationId(push.conversationId)) {
+      router.goNamed(kHomeRouteName);
+      return;
+    }
+
     final foregrounded = ref.read(foregroundedConversationIdProvider);
     if (foregrounded == push.conversationId) {
       // PRD §9: "Push notification fires for a chat the user is

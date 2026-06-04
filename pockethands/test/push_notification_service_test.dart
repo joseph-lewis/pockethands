@@ -337,6 +337,27 @@ void main() {
     });
   });
 
+  group('isSyntheticConversationId', () {
+    test('detects the server test-push id shape', () {
+      expect(isSyntheticConversationId('pockethands-fcm-test-abc'), isTrue);
+    });
+    test('detects the funnel synthetic id shape', () {
+      expect(isSyntheticConversationId('gocode-notify-xyz'), isTrue);
+    });
+    test('treats a real UUID conversation id as NOT synthetic', () {
+      expect(
+        isSyntheticConversationId('550e8400-e29b-41d4-a716-446655440000'),
+        isFalse,
+      );
+    });
+    test('trims surrounding whitespace before matching', () {
+      expect(
+        isSyntheticConversationId('  pockethands-fcm-test-1  '),
+        isTrue,
+      );
+    });
+  });
+
   group('kChatRouteName guard', () {
     test('matches ChatScreen.routeName to prevent silent drift', () {
       expect(kChatRouteName, equals(ChatScreen.routeName));
@@ -498,6 +519,29 @@ void main() {
       expect(harness.router.canPop(), isTrue);
       harness.router.pop();
       await tester.pumpAndSettle();
+      expect(find.text('host'), findsOneWidget);
+    });
+
+    testWidgets(
+        'test-push synthetic id (pockethands-fcm-test-*) lands Home, NOT a '
+        'phantom chat', (tester) async {
+      final service = StubPushNotificationService();
+      addTearDown(service.closeForTest);
+      final harness = await pumpListenerHarness(tester, service: service);
+
+      service.emitForTest(
+        const PushNotification(
+          // Exactly what `routes.py::test_device_token` mints.
+          conversationId: 'pockethands-fcm-test-abc123',
+          kind: PushNotificationKind.finished,
+        ),
+      );
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      // The chat builder was NEVER invoked — no phantom chat opened.
+      expect(harness.visited.ids, isEmpty);
+      // And we stayed on Home.
       expect(find.text('host'), findsOneWidget);
     });
 
