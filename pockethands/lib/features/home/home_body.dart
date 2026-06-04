@@ -162,15 +162,28 @@ class _HomeBodyState extends ConsumerState<HomeBody> with WidgetsBindingObserver
     final chatsAsync = ref.watch(appConversationsSearchProvider(chatsQuery));
 
     // Projects: fan out across every linked provider so GitHub + GitLab
-    // repos both show. Falls back to GitHub-only before the linked list
-    // resolves.
+    // repos both show (T14a). We GATE the repo fetch on the linked-providers
+    // list having resolved. Previously the build fell back to a GitHub-only
+    // query while the linked list was still loading and then swapped to the
+    // combined query once it resolved; because the repo family is
+    // `autoDispose` (re-fetch on every provider-set change, no cache) the
+    // GitHub-only result rendered first and GitLab repos "sometimes" didn't
+    // appear until a manual Projects→GitLab visit. Watching the linked list
+    // as an `AsyncValue` lets us hold the projects section in a loading state
+    // until the FULL provider set is known, then fetch once with every kind —
+    // so GitLab eager-loads on home mount. If the linked list errors we still
+    // fall back to the GitHub-only query (GitHub is always present once
+    // signed in) so the projects section never gets stuck loading.
+    final linkedAsync = ref.watch(linkedProvidersControllerProvider);
     final providers = homeLinkedProviderKinds(ref);
     final reposQuery = GitRepositoriesAllProvidersQuery(
       baseUrl: baseUrl,
       providers: providers,
     );
-    final reposAsync =
-        ref.watch(gitRepositoriesAllProvidersSearchProvider(reposQuery));
+    final AsyncValue<GitRepositoriesResult> reposAsync =
+        linkedAsync.isLoading && !linkedAsync.hasValue
+            ? const AsyncValue<GitRepositoriesResult>.loading()
+            : ref.watch(gitRepositoriesAllProvidersSearchProvider(reposQuery));
 
     Future<void> refresh() async {
       ref.invalidate(appConversationsSearchProvider(chatsQuery));

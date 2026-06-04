@@ -22,6 +22,8 @@ import 'package:pockethands/features/projects/git_repositories_service.dart';
 import 'package:pockethands/features/projects/repository.dart';
 import 'package:pockethands/services/home_search_service.dart';
 
+import 'support/fake_linked_providers.dart';
+
 /// A fake [HomeSearchService] that records each AI call and returns canned
 /// results, so the widget tests never touch the network.
 class _FakeHomeSearchService implements HomeSearchService {
@@ -66,6 +68,7 @@ void main() {
   }) {
     return ProviderScope(
       overrides: [
+        fakeLinkedProvidersOverride(),
         appConversationsSearchProvider.overrideWith((ref, q) async => chats),
         gitRepositoriesAllProvidersSearchProvider
             .overrideWith((ref, q) async => repos),

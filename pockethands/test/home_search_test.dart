@@ -24,6 +24,8 @@ import 'package:pockethands/features/projects/git_repositories_service.dart';
 import 'package:pockethands/features/projects/repository.dart';
 import 'package:pockethands/services/home_search_service.dart';
 
+import 'support/fake_linked_providers.dart';
+
 void main() {
   group('fuzzyScore (§3.2)', () {
     test('"busminder driver" token-overlaps "driver-busminder-flutter"', () {
@@ -110,6 +112,7 @@ void main() {
     }) {
       return ProviderScope(
         overrides: [
+          fakeLinkedProvidersOverride(),
           appConversationsSearchProvider.overrideWith((ref, q) async => chats),
           gitRepositoriesAllProvidersSearchProvider
               .overrideWith((ref, q) async => repos),
@@ -212,6 +215,7 @@ void main() {
     Widget harness() {
       return ProviderScope(
         overrides: [
+          fakeLinkedProvidersOverride(),
           appConversationsSearchProvider.overrideWith(
             (ref, q) async => const AppConversationsOk([
               // Title contains "driver" → matches the query below.
