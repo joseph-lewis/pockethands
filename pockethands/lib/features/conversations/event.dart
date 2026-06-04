@@ -180,8 +180,19 @@ class ConversationEvent {
     var imageUrls = const <String>[];
     String? agentState;
     if (kind == ConversationEventKind.message) {
-      role = _roleFromJson(raw['role'] ?? raw['source']);
-      final content = raw['content'] ?? raw['text'] ?? raw['message'];
+      // v1 SDK shape nests the message under `llm_message` (with its own
+      // `role` + `content[]`); the older shape used flat `role`/`content`.
+      final llmMessage = raw['llm_message'] ?? raw['message'];
+      final Object? roleSource;
+      final Object? content;
+      if (llmMessage is Map) {
+        roleSource = llmMessage['role'] ?? raw['source'];
+        content = llmMessage['content'] ?? llmMessage['text'];
+      } else {
+        roleSource = raw['role'] ?? raw['source'];
+        content = raw['content'] ?? raw['text'] ?? raw['message'];
+      }
+      role = _roleFromJson(roleSource);
       text = _extractText(content);
       imageUrls = _extractImageUrls(content);
     } else if (kind == ConversationEventKind.agentStateChange) {
@@ -214,6 +225,7 @@ class ConversationEvent {
     for (final key in const <String>[
       'content',
       'message',
+      'llm_message',
       'payload',
       'extras',
       'data',
@@ -221,6 +233,12 @@ class ConversationEvent {
       'text',
     ]) {
       final found = _scanForQuestionRound(raw[key]);
+      if (found != null) return found;
+    }
+    // v1 SDK question rounds live under llm_message.content[] — scan there too.
+    final llm = raw['llm_message'];
+    if (llm is Map) {
+      final found = _scanForQuestionRound(llm['content']);
       if (found != null) return found;
     }
     return null;
@@ -272,18 +290,31 @@ class ConversationEvent {
 
   static ConversationEventKind _kindFromJson(Object? raw) {
     if (raw is! String) return ConversationEventKind.unknown;
+    // The OpenHands v1 agent-SDK event stream uses PascalCase class names
+    // (`MessageEvent`, `ActionEvent`, `ObservationEvent`, `SystemPromptEvent`,
+    // `AgentStateChangedEvent`), while the older/PRD wire shape used the short
+    // lowercase tokens (`message`, `action`, …). Accept BOTH so the chat
+    // renders regardless of which server build is talking. (Without this, every
+    // v1-SDK event fell through to `unknown` → "No messages yet".)
     switch (raw.toLowerCase()) {
       case 'message':
+      case 'messageevent':
         return ConversationEventKind.message;
       case 'action':
+      case 'actionevent':
         return ConversationEventKind.action;
       case 'observation':
+      case 'observationevent':
         return ConversationEventKind.observation;
       case 'agent_state_change':
       case 'agentstatechange':
+      case 'agentstatechangedevent':
+      case 'agentstatechangeevent':
         return ConversationEventKind.agentStateChange;
       case 'metrics':
+      case 'metricsevent':
         return ConversationEventKind.metrics;
+      // SystemPromptEvent / full_state / stats etc. are not chat bubbles.
       default:
         return ConversationEventKind.unknown;
     }

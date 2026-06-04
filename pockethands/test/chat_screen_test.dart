@@ -30,6 +30,7 @@ import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/features/conversations/chat_screen.dart';
 import 'package:pockethands/features/conversations/event.dart';
 import 'package:pockethands/features/conversations/events_service.dart';
+import 'package:pockethands/features/conversations/repo_identity.dart';
 import 'package:pockethands/features/conversations/status_pill.dart';
 
 class _FakeAdapter implements HttpClientAdapter {
@@ -134,6 +135,13 @@ ProviderScope _harness({
       githubOAuthServiceProvider
           .overrideWithValue(_StubGitHubOAuthService()),
       chatEventsPollIntervalProvider.overrideWithValue(pollInterval),
+      // Resolve the AppBar title synchronously to the fallback label so the
+      // chat tests don't depend on (and aren't slowed by) the
+      // `/app-conversations/search` round-trip the title FutureProvider would
+      // otherwise make through the fake adapter.
+      conversationTitleProvider(conversationId).overrideWith(
+        (ref) async => fallbackConversationLabel(conversationId),
+      ),
       goRouterProvider.overrideWith((ref) {
         return GoRouter(
           initialLocation: '/conversations/$conversationId',
@@ -359,9 +367,10 @@ void main() {
 
       expect(find.text('Hello agent'), findsOneWidget);
       expect(find.text('Hello human'), findsOneWidget);
-      // App bar shows the conversation id (temporary title — full
-      // chat title is a later tracker item).
-      expect(find.text('Chat conv-1'), findsOneWidget);
+      // App bar shows the fallback conversation label (the chat-title fix
+      // swapped the old "Chat <id>" for "Conversation <5-char-prefix>" so
+      // long UUIDs no longer overflow to "Chat d…").
+      expect(find.text('Conversation conv-'), findsOneWidget);
 
       // First request fired immediately.
       final eventReqs = adapter.requests
@@ -447,12 +456,16 @@ void main() {
         // Use a very short interval and pump past it.
         pollInterval: const Duration(milliseconds: 50),
       ));
-      await tester.pumpAndSettle();
+      // NOTE: a periodic poll timer is always pending here, so `pumpAndSettle`
+      // would never settle. Pump bounded frames instead (enough to drain the
+      // first poll's async + paint).
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
       expect(find.text('first'), findsOneWidget);
 
       // Let the 50ms timer fire and the second response paint.
       await tester.pump(const Duration(milliseconds: 100));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 10));
 
       expect(find.text('first'), findsOneWidget);
       expect(find.text('second'), findsOneWidget);
@@ -496,9 +509,12 @@ void main() {
         conversationId: 'conv-1',
         pollInterval: const Duration(milliseconds: 50),
       ));
-      await tester.pumpAndSettle();
+      // Periodic poll timer stays pending → use bounded pumps, not
+      // pumpAndSettle (which would hang forever).
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
       await tester.pump(const Duration(milliseconds: 100));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 10));
 
       expect(find.text('only once'), findsOneWidget);
     });
@@ -513,7 +529,9 @@ void main() {
         conversationId: 'conv-1',
         pollInterval: const Duration(milliseconds: 30),
       ));
-      await tester.pumpAndSettle();
+      // Periodic poll timer stays pending → bounded pumps, not pumpAndSettle.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
       // Confirm at least one poll happened.
       final before = adapter.requests.length;
       expect(before, greaterThanOrEqualTo(1));
