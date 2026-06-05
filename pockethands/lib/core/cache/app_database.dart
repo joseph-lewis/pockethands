@@ -190,6 +190,28 @@ class OfflineProjects extends Table {
   Set<Column> get primaryKey => {accountId, repoKey};
 }
 
+/// Hybrid Local-EDIT PRD §4.1 / T-H1 `offline_edit_repos` — the registry of repos
+/// the user downloaded for offline EDIT. Unlike the read-only [OfflineProjects]
+/// mirror (a flat text cache the ASK lane greps), each row here points at a REAL
+/// working-copy checkout (with a `.git`) under `offline-repos/<account>/<project>/`
+/// so the edit lane can diff/commit/push (T-H4+). ACCOUNT-SCOPED + per-project: PK
+/// is `(account_id, repo_key)` so two users never share a working copy (PRD §6.5
+/// per-user isolation). `branch`/`bytes`/`file_count` drive the "branch + size" UI;
+/// `status` tracks the checkout lifecycle (`ready` once materialized).
+class OfflineEditRepos extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get repoKey => text()();
+  TextColumn get rootPath => text()();
+  TextColumn get branch => text().nullable()();
+  IntColumn get fileCount => integer().withDefault(const Constant(0))();
+  IntColumn get bytes => integer().withDefault(const Constant(0))();
+  DateTimeColumn get checkedOutAt => dateTime().clientDefault(DateTime.now)();
+  TextColumn get status => text().withDefault(const Constant('ready'))();
+
+  @override
+  Set<Column> get primaryKey => {accountId, repoKey};
+}
+
 /// Offline-Ask PRD §4.7 / G4 / T-L6 `local_conversations` — on-device chats that
 /// **parallel** [CacheConversations] so the chat-list repository can union
 /// server-cached + local conversations into one list. **ACCOUNT-SCOPED** (local
@@ -243,6 +265,7 @@ class LocalEvents extends Table {
     OutboxPrompts,
     LocalModels,
     OfflineProjects,
+    OfflineEditRepos,
     LocalConversations,
     LocalEvents,
   ],
@@ -255,6 +278,7 @@ class LocalEvents extends Table {
     OutboxDao,
     LocalModelsDao,
     OfflineProjectsDao,
+    OfflineEditReposDao,
     LocalConversationsDao,
     LocalEventsDao,
   ],
@@ -266,7 +290,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -316,6 +340,16 @@ class AppDatabase extends _$AppDatabase {
               'ON local_events (account_id, conversation_id, seq)',
             );
           }
+          // v6 (Hybrid Local-EDIT T-H1) adds the account-scoped
+          // `offline_edit_repos` working-copy registry. Account-scoped reads ⇒
+          // an `account_id` index (idempotent).
+          if (from < 6) {
+            await m.createTable(offlineEditRepos);
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_offline_edit_repos_account '
+              'ON offline_edit_repos (account_id)',
+            );
+          }
         },
       );
 
@@ -345,6 +379,10 @@ class AppDatabase extends _$AppDatabase {
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_offline_projects_account '
       'ON offline_projects (account_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_offline_edit_repos_account '
+      'ON offline_edit_repos (account_id)',
     );
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_local_conv_account_updated '
@@ -665,6 +703,51 @@ class OfflineProjectsDao extends DatabaseAccessor<AppDatabase>
 
   Future<int> deleteForAccount(String accountId) =>
       (delete(offlineProjects)..where((t) => t.accountId.equals(accountId)))
+          .go();
+}
+
+/// Offline-EDIT working-copy registry DAO (Hybrid Local-EDIT T-H1). ACCOUNT-SCOPED:
+/// every read/delete is `WHERE account_id = ?` (AGENTS.md rule 3 / PRD §6.5) so
+/// account A never sees account B's downloaded-for-edit repo. [EditRepoService]
+/// writes through [upsert] after a checkout and clears rows via [remove] on
+/// "Remove offline copy".
+@DriftAccessor(tables: [OfflineEditRepos])
+class OfflineEditReposDao extends DatabaseAccessor<AppDatabase>
+    with _$OfflineEditReposDaoMixin {
+  OfflineEditReposDao(super.db);
+
+  Future<void> upsert(OfflineEditReposCompanion row) =>
+      into(offlineEditRepos).insertOnConflictUpdate(row);
+
+  /// All downloaded-for-edit repos for [accountId] (the "available offline to
+  /// edit" list).
+  Future<List<OfflineEditRepo>> getForAccount(String accountId) =>
+      (select(offlineEditRepos)..where((t) => t.accountId.equals(accountId)))
+          .get();
+
+  /// Reactive variant so the project surface reflects checkout completion /
+  /// removal without a manual refresh (later tasks build on this).
+  Stream<List<OfflineEditRepo>> watchForAccount(String accountId) =>
+      (select(offlineEditRepos)..where((t) => t.accountId.equals(accountId)))
+          .watch();
+
+  /// One repo's row, account-fenced. `null` if [repoKey] isn't downloaded for
+  /// edit under [accountId].
+  Future<OfflineEditRepo?> getByKey(String accountId, String repoKey) =>
+      (select(offlineEditRepos)
+            ..where((t) =>
+                t.accountId.equals(accountId) & t.repoKey.equals(repoKey)))
+          .getSingleOrNull();
+
+  /// Remove a single repo's row, account-fenced ("Remove offline copy").
+  Future<int> remove(String accountId, String repoKey) =>
+      (delete(offlineEditRepos)
+            ..where((t) =>
+                t.accountId.equals(accountId) & t.repoKey.equals(repoKey)))
+          .go();
+
+  Future<int> deleteForAccount(String accountId) =>
+      (delete(offlineEditRepos)..where((t) => t.accountId.equals(accountId)))
           .go();
 }
 

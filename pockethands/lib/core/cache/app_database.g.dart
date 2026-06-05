@@ -3359,6 +3359,434 @@ class OfflineProjectsCompanion extends UpdateCompanion<OfflineProject> {
   }
 }
 
+class $OfflineEditReposTable extends OfflineEditRepos
+    with TableInfo<$OfflineEditReposTable, OfflineEditRepo> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $OfflineEditReposTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountIdMeta =
+      const VerificationMeta('accountId');
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+      'account_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _repoKeyMeta =
+      const VerificationMeta('repoKey');
+  @override
+  late final GeneratedColumn<String> repoKey = GeneratedColumn<String>(
+      'repo_key', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _rootPathMeta =
+      const VerificationMeta('rootPath');
+  @override
+  late final GeneratedColumn<String> rootPath = GeneratedColumn<String>(
+      'root_path', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _branchMeta = const VerificationMeta('branch');
+  @override
+  late final GeneratedColumn<String> branch = GeneratedColumn<String>(
+      'branch', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _fileCountMeta =
+      const VerificationMeta('fileCount');
+  @override
+  late final GeneratedColumn<int> fileCount = GeneratedColumn<int>(
+      'file_count', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _bytesMeta = const VerificationMeta('bytes');
+  @override
+  late final GeneratedColumn<int> bytes = GeneratedColumn<int>(
+      'bytes', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _checkedOutAtMeta =
+      const VerificationMeta('checkedOutAt');
+  @override
+  late final GeneratedColumn<DateTime> checkedOutAt = GeneratedColumn<DateTime>(
+      'checked_out_at', aliasedName, false,
+      type: DriftSqlType.dateTime,
+      requiredDuringInsert: false,
+      clientDefault: DateTime.now);
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+      'status', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('ready'));
+  @override
+  List<GeneratedColumn> get $columns => [
+        accountId,
+        repoKey,
+        rootPath,
+        branch,
+        fileCount,
+        bytes,
+        checkedOutAt,
+        status
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'offline_edit_repos';
+  @override
+  VerificationContext validateIntegrity(Insertable<OfflineEditRepo> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_id')) {
+      context.handle(_accountIdMeta,
+          accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('repo_key')) {
+      context.handle(_repoKeyMeta,
+          repoKey.isAcceptableOrUnknown(data['repo_key']!, _repoKeyMeta));
+    } else if (isInserting) {
+      context.missing(_repoKeyMeta);
+    }
+    if (data.containsKey('root_path')) {
+      context.handle(_rootPathMeta,
+          rootPath.isAcceptableOrUnknown(data['root_path']!, _rootPathMeta));
+    } else if (isInserting) {
+      context.missing(_rootPathMeta);
+    }
+    if (data.containsKey('branch')) {
+      context.handle(_branchMeta,
+          branch.isAcceptableOrUnknown(data['branch']!, _branchMeta));
+    }
+    if (data.containsKey('file_count')) {
+      context.handle(_fileCountMeta,
+          fileCount.isAcceptableOrUnknown(data['file_count']!, _fileCountMeta));
+    }
+    if (data.containsKey('bytes')) {
+      context.handle(
+          _bytesMeta, bytes.isAcceptableOrUnknown(data['bytes']!, _bytesMeta));
+    }
+    if (data.containsKey('checked_out_at')) {
+      context.handle(
+          _checkedOutAtMeta,
+          checkedOutAt.isAcceptableOrUnknown(
+              data['checked_out_at']!, _checkedOutAtMeta));
+    }
+    if (data.containsKey('status')) {
+      context.handle(_statusMeta,
+          status.isAcceptableOrUnknown(data['status']!, _statusMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountId, repoKey};
+  @override
+  OfflineEditRepo map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return OfflineEditRepo(
+      accountId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
+      repoKey: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}repo_key'])!,
+      rootPath: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}root_path'])!,
+      branch: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}branch']),
+      fileCount: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}file_count'])!,
+      bytes: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}bytes'])!,
+      checkedOutAt: attachedDatabase.typeMapping.read(
+          DriftSqlType.dateTime, data['${effectivePrefix}checked_out_at'])!,
+      status: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}status'])!,
+    );
+  }
+
+  @override
+  $OfflineEditReposTable createAlias(String alias) {
+    return $OfflineEditReposTable(attachedDatabase, alias);
+  }
+}
+
+class OfflineEditRepo extends DataClass implements Insertable<OfflineEditRepo> {
+  final String accountId;
+  final String repoKey;
+  final String rootPath;
+  final String? branch;
+  final int fileCount;
+  final int bytes;
+  final DateTime checkedOutAt;
+  final String status;
+  const OfflineEditRepo(
+      {required this.accountId,
+      required this.repoKey,
+      required this.rootPath,
+      this.branch,
+      required this.fileCount,
+      required this.bytes,
+      required this.checkedOutAt,
+      required this.status});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_id'] = Variable<String>(accountId);
+    map['repo_key'] = Variable<String>(repoKey);
+    map['root_path'] = Variable<String>(rootPath);
+    if (!nullToAbsent || branch != null) {
+      map['branch'] = Variable<String>(branch);
+    }
+    map['file_count'] = Variable<int>(fileCount);
+    map['bytes'] = Variable<int>(bytes);
+    map['checked_out_at'] = Variable<DateTime>(checkedOutAt);
+    map['status'] = Variable<String>(status);
+    return map;
+  }
+
+  OfflineEditReposCompanion toCompanion(bool nullToAbsent) {
+    return OfflineEditReposCompanion(
+      accountId: Value(accountId),
+      repoKey: Value(repoKey),
+      rootPath: Value(rootPath),
+      branch:
+          branch == null && nullToAbsent ? const Value.absent() : Value(branch),
+      fileCount: Value(fileCount),
+      bytes: Value(bytes),
+      checkedOutAt: Value(checkedOutAt),
+      status: Value(status),
+    );
+  }
+
+  factory OfflineEditRepo.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return OfflineEditRepo(
+      accountId: serializer.fromJson<String>(json['accountId']),
+      repoKey: serializer.fromJson<String>(json['repoKey']),
+      rootPath: serializer.fromJson<String>(json['rootPath']),
+      branch: serializer.fromJson<String?>(json['branch']),
+      fileCount: serializer.fromJson<int>(json['fileCount']),
+      bytes: serializer.fromJson<int>(json['bytes']),
+      checkedOutAt: serializer.fromJson<DateTime>(json['checkedOutAt']),
+      status: serializer.fromJson<String>(json['status']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountId': serializer.toJson<String>(accountId),
+      'repoKey': serializer.toJson<String>(repoKey),
+      'rootPath': serializer.toJson<String>(rootPath),
+      'branch': serializer.toJson<String?>(branch),
+      'fileCount': serializer.toJson<int>(fileCount),
+      'bytes': serializer.toJson<int>(bytes),
+      'checkedOutAt': serializer.toJson<DateTime>(checkedOutAt),
+      'status': serializer.toJson<String>(status),
+    };
+  }
+
+  OfflineEditRepo copyWith(
+          {String? accountId,
+          String? repoKey,
+          String? rootPath,
+          Value<String?> branch = const Value.absent(),
+          int? fileCount,
+          int? bytes,
+          DateTime? checkedOutAt,
+          String? status}) =>
+      OfflineEditRepo(
+        accountId: accountId ?? this.accountId,
+        repoKey: repoKey ?? this.repoKey,
+        rootPath: rootPath ?? this.rootPath,
+        branch: branch.present ? branch.value : this.branch,
+        fileCount: fileCount ?? this.fileCount,
+        bytes: bytes ?? this.bytes,
+        checkedOutAt: checkedOutAt ?? this.checkedOutAt,
+        status: status ?? this.status,
+      );
+  OfflineEditRepo copyWithCompanion(OfflineEditReposCompanion data) {
+    return OfflineEditRepo(
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      repoKey: data.repoKey.present ? data.repoKey.value : this.repoKey,
+      rootPath: data.rootPath.present ? data.rootPath.value : this.rootPath,
+      branch: data.branch.present ? data.branch.value : this.branch,
+      fileCount: data.fileCount.present ? data.fileCount.value : this.fileCount,
+      bytes: data.bytes.present ? data.bytes.value : this.bytes,
+      checkedOutAt: data.checkedOutAt.present
+          ? data.checkedOutAt.value
+          : this.checkedOutAt,
+      status: data.status.present ? data.status.value : this.status,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OfflineEditRepo(')
+          ..write('accountId: $accountId, ')
+          ..write('repoKey: $repoKey, ')
+          ..write('rootPath: $rootPath, ')
+          ..write('branch: $branch, ')
+          ..write('fileCount: $fileCount, ')
+          ..write('bytes: $bytes, ')
+          ..write('checkedOutAt: $checkedOutAt, ')
+          ..write('status: $status')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(accountId, repoKey, rootPath, branch,
+      fileCount, bytes, checkedOutAt, status);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is OfflineEditRepo &&
+          other.accountId == this.accountId &&
+          other.repoKey == this.repoKey &&
+          other.rootPath == this.rootPath &&
+          other.branch == this.branch &&
+          other.fileCount == this.fileCount &&
+          other.bytes == this.bytes &&
+          other.checkedOutAt == this.checkedOutAt &&
+          other.status == this.status);
+}
+
+class OfflineEditReposCompanion extends UpdateCompanion<OfflineEditRepo> {
+  final Value<String> accountId;
+  final Value<String> repoKey;
+  final Value<String> rootPath;
+  final Value<String?> branch;
+  final Value<int> fileCount;
+  final Value<int> bytes;
+  final Value<DateTime> checkedOutAt;
+  final Value<String> status;
+  final Value<int> rowid;
+  const OfflineEditReposCompanion({
+    this.accountId = const Value.absent(),
+    this.repoKey = const Value.absent(),
+    this.rootPath = const Value.absent(),
+    this.branch = const Value.absent(),
+    this.fileCount = const Value.absent(),
+    this.bytes = const Value.absent(),
+    this.checkedOutAt = const Value.absent(),
+    this.status = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  OfflineEditReposCompanion.insert({
+    required String accountId,
+    required String repoKey,
+    required String rootPath,
+    this.branch = const Value.absent(),
+    this.fileCount = const Value.absent(),
+    this.bytes = const Value.absent(),
+    this.checkedOutAt = const Value.absent(),
+    this.status = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : accountId = Value(accountId),
+        repoKey = Value(repoKey),
+        rootPath = Value(rootPath);
+  static Insertable<OfflineEditRepo> custom({
+    Expression<String>? accountId,
+    Expression<String>? repoKey,
+    Expression<String>? rootPath,
+    Expression<String>? branch,
+    Expression<int>? fileCount,
+    Expression<int>? bytes,
+    Expression<DateTime>? checkedOutAt,
+    Expression<String>? status,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountId != null) 'account_id': accountId,
+      if (repoKey != null) 'repo_key': repoKey,
+      if (rootPath != null) 'root_path': rootPath,
+      if (branch != null) 'branch': branch,
+      if (fileCount != null) 'file_count': fileCount,
+      if (bytes != null) 'bytes': bytes,
+      if (checkedOutAt != null) 'checked_out_at': checkedOutAt,
+      if (status != null) 'status': status,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  OfflineEditReposCompanion copyWith(
+      {Value<String>? accountId,
+      Value<String>? repoKey,
+      Value<String>? rootPath,
+      Value<String?>? branch,
+      Value<int>? fileCount,
+      Value<int>? bytes,
+      Value<DateTime>? checkedOutAt,
+      Value<String>? status,
+      Value<int>? rowid}) {
+    return OfflineEditReposCompanion(
+      accountId: accountId ?? this.accountId,
+      repoKey: repoKey ?? this.repoKey,
+      rootPath: rootPath ?? this.rootPath,
+      branch: branch ?? this.branch,
+      fileCount: fileCount ?? this.fileCount,
+      bytes: bytes ?? this.bytes,
+      checkedOutAt: checkedOutAt ?? this.checkedOutAt,
+      status: status ?? this.status,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (repoKey.present) {
+      map['repo_key'] = Variable<String>(repoKey.value);
+    }
+    if (rootPath.present) {
+      map['root_path'] = Variable<String>(rootPath.value);
+    }
+    if (branch.present) {
+      map['branch'] = Variable<String>(branch.value);
+    }
+    if (fileCount.present) {
+      map['file_count'] = Variable<int>(fileCount.value);
+    }
+    if (bytes.present) {
+      map['bytes'] = Variable<int>(bytes.value);
+    }
+    if (checkedOutAt.present) {
+      map['checked_out_at'] = Variable<DateTime>(checkedOutAt.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OfflineEditReposCompanion(')
+          ..write('accountId: $accountId, ')
+          ..write('repoKey: $repoKey, ')
+          ..write('rootPath: $rootPath, ')
+          ..write('branch: $branch, ')
+          ..write('fileCount: $fileCount, ')
+          ..write('bytes: $bytes, ')
+          ..write('checkedOutAt: $checkedOutAt, ')
+          ..write('status: $status, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $LocalConversationsTable extends LocalConversations
     with TableInfo<$LocalConversationsTable, LocalConversation> {
   @override
@@ -4185,6 +4613,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $LocalModelsTable localModels = $LocalModelsTable(this);
   late final $OfflineProjectsTable offlineProjects =
       $OfflineProjectsTable(this);
+  late final $OfflineEditReposTable offlineEditRepos =
+      $OfflineEditReposTable(this);
   late final $LocalConversationsTable localConversations =
       $LocalConversationsTable(this);
   late final $LocalEventsTable localEvents = $LocalEventsTable(this);
@@ -4200,6 +4630,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       LocalModelsDao(this as AppDatabase);
   late final OfflineProjectsDao offlineProjectsDao =
       OfflineProjectsDao(this as AppDatabase);
+  late final OfflineEditReposDao offlineEditReposDao =
+      OfflineEditReposDao(this as AppDatabase);
   late final LocalConversationsDao localConversationsDao =
       LocalConversationsDao(this as AppDatabase);
   late final LocalEventsDao localEventsDao =
@@ -4219,6 +4651,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         outboxPrompts,
         localModels,
         offlineProjects,
+        offlineEditRepos,
         localConversations,
         localEvents
       ];
@@ -6043,6 +6476,226 @@ typedef $$OfflineProjectsTableProcessedTableManager = ProcessedTableManager<
     ),
     OfflineProject,
     PrefetchHooks Function()>;
+typedef $$OfflineEditReposTableCreateCompanionBuilder
+    = OfflineEditReposCompanion Function({
+  required String accountId,
+  required String repoKey,
+  required String rootPath,
+  Value<String?> branch,
+  Value<int> fileCount,
+  Value<int> bytes,
+  Value<DateTime> checkedOutAt,
+  Value<String> status,
+  Value<int> rowid,
+});
+typedef $$OfflineEditReposTableUpdateCompanionBuilder
+    = OfflineEditReposCompanion Function({
+  Value<String> accountId,
+  Value<String> repoKey,
+  Value<String> rootPath,
+  Value<String?> branch,
+  Value<int> fileCount,
+  Value<int> bytes,
+  Value<DateTime> checkedOutAt,
+  Value<String> status,
+  Value<int> rowid,
+});
+
+class $$OfflineEditReposTableFilterComposer
+    extends Composer<_$AppDatabase, $OfflineEditReposTable> {
+  $$OfflineEditReposTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get repoKey => $composableBuilder(
+      column: $table.repoKey, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get rootPath => $composableBuilder(
+      column: $table.rootPath, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get branch => $composableBuilder(
+      column: $table.branch, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get fileCount => $composableBuilder(
+      column: $table.fileCount, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get bytes => $composableBuilder(
+      column: $table.bytes, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get checkedOutAt => $composableBuilder(
+      column: $table.checkedOutAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get status => $composableBuilder(
+      column: $table.status, builder: (column) => ColumnFilters(column));
+}
+
+class $$OfflineEditReposTableOrderingComposer
+    extends Composer<_$AppDatabase, $OfflineEditReposTable> {
+  $$OfflineEditReposTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get repoKey => $composableBuilder(
+      column: $table.repoKey, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get rootPath => $composableBuilder(
+      column: $table.rootPath, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get branch => $composableBuilder(
+      column: $table.branch, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get fileCount => $composableBuilder(
+      column: $table.fileCount, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get bytes => $composableBuilder(
+      column: $table.bytes, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get checkedOutAt => $composableBuilder(
+      column: $table.checkedOutAt,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get status => $composableBuilder(
+      column: $table.status, builder: (column) => ColumnOrderings(column));
+}
+
+class $$OfflineEditReposTableAnnotationComposer
+    extends Composer<_$AppDatabase, $OfflineEditReposTable> {
+  $$OfflineEditReposTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get repoKey =>
+      $composableBuilder(column: $table.repoKey, builder: (column) => column);
+
+  GeneratedColumn<String> get rootPath =>
+      $composableBuilder(column: $table.rootPath, builder: (column) => column);
+
+  GeneratedColumn<String> get branch =>
+      $composableBuilder(column: $table.branch, builder: (column) => column);
+
+  GeneratedColumn<int> get fileCount =>
+      $composableBuilder(column: $table.fileCount, builder: (column) => column);
+
+  GeneratedColumn<int> get bytes =>
+      $composableBuilder(column: $table.bytes, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get checkedOutAt => $composableBuilder(
+      column: $table.checkedOutAt, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+}
+
+class $$OfflineEditReposTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $OfflineEditReposTable,
+    OfflineEditRepo,
+    $$OfflineEditReposTableFilterComposer,
+    $$OfflineEditReposTableOrderingComposer,
+    $$OfflineEditReposTableAnnotationComposer,
+    $$OfflineEditReposTableCreateCompanionBuilder,
+    $$OfflineEditReposTableUpdateCompanionBuilder,
+    (
+      OfflineEditRepo,
+      BaseReferences<_$AppDatabase, $OfflineEditReposTable, OfflineEditRepo>
+    ),
+    OfflineEditRepo,
+    PrefetchHooks Function()> {
+  $$OfflineEditReposTableTableManager(
+      _$AppDatabase db, $OfflineEditReposTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$OfflineEditReposTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$OfflineEditReposTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$OfflineEditReposTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> accountId = const Value.absent(),
+            Value<String> repoKey = const Value.absent(),
+            Value<String> rootPath = const Value.absent(),
+            Value<String?> branch = const Value.absent(),
+            Value<int> fileCount = const Value.absent(),
+            Value<int> bytes = const Value.absent(),
+            Value<DateTime> checkedOutAt = const Value.absent(),
+            Value<String> status = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              OfflineEditReposCompanion(
+            accountId: accountId,
+            repoKey: repoKey,
+            rootPath: rootPath,
+            branch: branch,
+            fileCount: fileCount,
+            bytes: bytes,
+            checkedOutAt: checkedOutAt,
+            status: status,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String accountId,
+            required String repoKey,
+            required String rootPath,
+            Value<String?> branch = const Value.absent(),
+            Value<int> fileCount = const Value.absent(),
+            Value<int> bytes = const Value.absent(),
+            Value<DateTime> checkedOutAt = const Value.absent(),
+            Value<String> status = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              OfflineEditReposCompanion.insert(
+            accountId: accountId,
+            repoKey: repoKey,
+            rootPath: rootPath,
+            branch: branch,
+            fileCount: fileCount,
+            bytes: bytes,
+            checkedOutAt: checkedOutAt,
+            status: status,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$OfflineEditReposTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $OfflineEditReposTable,
+    OfflineEditRepo,
+    $$OfflineEditReposTableFilterComposer,
+    $$OfflineEditReposTableOrderingComposer,
+    $$OfflineEditReposTableAnnotationComposer,
+    $$OfflineEditReposTableCreateCompanionBuilder,
+    $$OfflineEditReposTableUpdateCompanionBuilder,
+    (
+      OfflineEditRepo,
+      BaseReferences<_$AppDatabase, $OfflineEditReposTable, OfflineEditRepo>
+    ),
+    OfflineEditRepo,
+    PrefetchHooks Function()>;
 typedef $$LocalConversationsTableCreateCompanionBuilder
     = LocalConversationsCompanion Function({
   required String accountId,
@@ -6486,6 +7139,8 @@ class $AppDatabaseManager {
       $$LocalModelsTableTableManager(_db, _db.localModels);
   $$OfflineProjectsTableTableManager get offlineProjects =>
       $$OfflineProjectsTableTableManager(_db, _db.offlineProjects);
+  $$OfflineEditReposTableTableManager get offlineEditRepos =>
+      $$OfflineEditReposTableTableManager(_db, _db.offlineEditRepos);
   $$LocalConversationsTableTableManager get localConversations =>
       $$LocalConversationsTableTableManager(_db, _db.localConversations);
   $$LocalEventsTableTableManager get localEvents =>
@@ -6519,6 +7174,10 @@ mixin _$LocalModelsDaoMixin on DatabaseAccessor<AppDatabase> {
 }
 mixin _$OfflineProjectsDaoMixin on DatabaseAccessor<AppDatabase> {
   $OfflineProjectsTable get offlineProjects => attachedDatabase.offlineProjects;
+}
+mixin _$OfflineEditReposDaoMixin on DatabaseAccessor<AppDatabase> {
+  $OfflineEditReposTable get offlineEditRepos =>
+      attachedDatabase.offlineEditRepos;
 }
 mixin _$LocalConversationsDaoMixin on DatabaseAccessor<AppDatabase> {
   $LocalConversationsTable get localConversations =>
