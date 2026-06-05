@@ -7,8 +7,8 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] Users can **submit a community MCP YAML** with live preview + validation, see their submissions' statuses, and withdraw pending ones.
-- [ ] Admin can **approve/reject** pending submissions (reason required on reject); approval publishes via the existing server `catalog_writer`.
+- [x] ~~Users can **submit a community MCP YAML** with live preview + validation, see their submissions' statuses, and withdraw pending ones.~~ — SUPERSEDED by POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED (2026-05-28); community-submit was deliberately removed + locked by green guard test test/mcp_community_routes_gone_test.dart. NOT BUILT — per oracle Q-20260605T155748Z.
+- [x] ~~Admin can **approve/reject** pending submissions (reason required on reject); approval publishes via the existing server `catalog_writer`.~~ — SUPERSEDED by POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED (2026-05-28); community-submit was deliberately removed + locked by green guard test test/mcp_community_routes_gone_test.dart. NOT BUILT — per oracle Q-20260605T155748Z.
 - [x] The **notify threshold** can be changed from the app OR the CLI and propagates (server source of truth; reflects on the other surface + linked devices).
 - [x] *(If shipped)* a **warm sandbox pool** shaves cold start with **proven per-user isolation**; flag-off = current behavior. Otherwise: a deferral design note.
 - [ ] Per-user isolation verified for every new account-scoped surface.

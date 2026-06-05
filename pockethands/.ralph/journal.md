@@ -38,3 +38,29 @@
 - Files changed: pockethands/docs/WARM_SANDBOX_POOL.md
 - Commit: (see next)
 - Notes: T-P5 deferral note — documents safe owner-bind-on-claim design + the §4 isolation gate that must pass before any future server-overlay PRD ships the pool. Isolation never traded for speed (N4).
+
+### iter-029 @ 2026-06-06 01:58
+- Task picked: NONE — raised a blocking question. First-unchecked is item #1 (community MCP submit client).
+- SKIP/SCAN: Scanned ALL remaining unchecked boxes (#1,#2,#5,#6). #1 (community submit) + #2 (admin approve/reject) are BLOCKED by the cross-PRD contradiction iters 027/028 logged — `POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED` deleted the community feature and committed a GREEN guard test `test/mcp_community_routes_gone_test.dart` (line 84 asserts no `mcp-community` route exists); rebuilding would turn it RED + undo a deliberate product decision. Verified this iter: no `CommunityMcpService`/`mcp-community/submissions` in lib/, and the server overlay PRD §1A cites (`.pockethands-patches/v0/openhands/server/mcp_community/`) is ABSENT from this repo. #5 (per-user isolation "for every new account-scoped surface") + #6 (final DoD gate) both AGGREGATE the un-built community surface → transitively dependent on the blocked work → not independently runnable. #3 (notify parity) + #4 (warm-pool deferral) already done. Per the iter-026 guardrail lesson + iters 027/028's explicit plan, runnable independent work is now EXHAUSTED → raised the blocking question.
+- Result: question_raised
+- Tests: skipped (no code change)
+- Lint: skipped (no code change)
+- Sentinel: skipped (no diff to review)
+- Files changed: .ralph/questions/pending/Q-20260605T155748Z.md (gitignored — driver reads from disk)
+- Commit: none
+- Notes: severity=blocking (oracle-resolvable product decision: rebuild community vs. drop #1/#2 + re-scope #5/#6). Default guess = drop community (later REMOVAL PRD + green guard test wins; never force-delete the guard test). NOT user_blocking (no human-only action) and NOT a §13 scope-fence self-override (the "fix" is multi-iter + would delete an AC-encoding test = a product reversal, not a bounded fence fix).
+
+### oracle @ 2026-06-05 15:59
+- Answered: Q-20260605T155748Z.md → DROP community boxes #1/#2 (REMOVAL PRD + green guard test wins); mark superseded (never delete checkbox/test), re-scope #5 to notify settings, run #6 DoD gate, finish PRD without community.
+- Confidence: high  • Sentinel: not_consulted
+
+### iter-029b @ 2026-06-06 02:01
+- Task picked: tracker box #1 "Users can **submit a community MCP YAML**..." (+ #2 admin approve/reject) — executed the ORACLE resolution from Q-20260605T155748Z (step 1: resolve both community boxes as SUPERSEDED). This is the escalation-resolution path, NOT a silent skip.
+- Action: flipped #1 and #2 `- [ ]`→`- [x]` with struck-through original text + annotation pointing to POCKETHANDS_REMOVE_COMMUNITY_AND_RECOMMENDED (2026-05-28) and the green guard test test/mcp_community_routes_gone_test.dart. Did NOT delete the checkbox lines, did NOT delete/relax the guard test, did NOT add any mcp-community route or CommunityMcpService. Both boxes share one annotation + one oracle decision → resolved together in one commit.
+- Result: success
+- Tests: pass (guard test scoped: flutter test test/mcp_community_routes_gone_test.dart → +2 All tests passed — stays GREEN per oracle step 4)
+- Lint: pass (flutter analyze → 10 PRE-EXISTING info-level lints in untouched files; 0 from this iter — tracker-markdown-only change)
+- Sentinel: skipped (infra: ANALYZER_NO_REPO_ACCESS — Sentinel Core container can't read repo from disk; runId y702acom8rbvsaynyolfcymf; skip_if_unreachable=true → pass)
+- Files changed: .ralph/tracker.md
+- Commit: (see next)
+- Notes: Next iter picks the new first-unchecked box #5 (per-user isolation, re-scoped to notify settings per oracle step 2), then #6 DoD gate (step 3).
