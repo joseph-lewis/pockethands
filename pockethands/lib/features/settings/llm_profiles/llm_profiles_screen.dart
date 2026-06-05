@@ -38,7 +38,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/cache/cache_scope.dart';
 import '../../../core/server/server_config.dart';
+import '../../conversations/profiles_repository.dart';
 import '../../conversations/profiles_service.dart';
 import '../system_prompt/settings_service.dart';
 import 'capability_probe_service.dart';
@@ -103,11 +105,24 @@ class ProfilesListController extends StateNotifier<ProfilesListState> {
 
   /// (Re)fetch `/settings/profiles`. Used on screen mount and after
   /// each mutating action (create / edit / delete / activate).
+  ///
+  /// T-C7b-1: reads through [ProfilesRepository] so the list hydrates
+  /// CACHE-FIRST — a warm cache paints the last-known profiles instantly
+  /// (the offline + perf win) while a background revalidate refreshes the
+  /// cache for the next mount. A cold cache awaits the network exactly as
+  /// before. The repository is account-namespaced + degrades to
+  /// network-only when nobody's signed in or the DB is unavailable, so the
+  /// switch below is unchanged.
   Future<void> refresh() async {
     state = state.copyWith(isLoading: true, clearError: true);
     final service = _ref.read(profilesServiceProvider);
     final baseUrl = _ref.read(serverConfigProvider).baseUrl;
-    final result = await service.list(baseUrl: baseUrl);
+    final scope = _ref.read(cacheScopeProvider);
+    final repository = _ref.read(profilesRepositoryProvider);
+    final result = await repository.read(
+      scope: scope,
+      fetch: () => service.list(baseUrl: baseUrl),
+    );
     if (!mounted) return;
     switch (result) {
       case ListProfilesOk(:final profiles, :final activeProfile):
