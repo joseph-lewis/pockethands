@@ -74,3 +74,33 @@
 - Files changed: pockethands/test/features/settings/notify/notify_settings_isolation_test.dart, .ralph/tracker.md
 - Commit: (see next)
 - Notes: Per oracle Q-20260605T155748Z — community surfaces were SUPERSEDED, so the only new account-scoped surface is notify settings. Pinned its per-user isolation (JWT-only scoping, active-only bearer, write re-scoping on switch, no client user_id, fail-closed signed-out) reusing production AuthInterceptor+InMemoryAccountStore. No production code changed.
+
+### iter-031 @ 2026-06-06 02:16
+- Task picked: NONE — raised a blocking question. First-unchecked is box #6 (final DoD gate: "flutter analyze clean; unit/widget/CLI tests green; Sentinel pass; iOS+Android builds (debug+release) succeed"). It is the ONLY remaining unchecked box, so no skip-forward target exists.
+- Ran the gates: flutter analyze → 10 PRE-EXISTING info-level lints (0 from this iter). CLI tests (tools/gocode-notify npm test) → 330/330 pass. Full `flutter test` (first full-suite run of this loop) → +2090 PASS / -41 FAIL. Verified in isolation the failures reproduce standalone (NOT test-pollution).
+- ALL 41 failures are pre-existing + OUTSIDE this PRD's 3 slices: 6 settings_hub goldens (environment-sensitive; produced failures/*Diff.png, cleaned up), ~15 push_notification_{loop,ralph,git_conflict}_decoder, ~14 navigation/controller (home_screen, project_detail, active_runs, llm_profiles, profiles_list_controller, etc.). git diff e08c96ba..HEAD confirms NONE of the failing files were touched on this ralph branch; this iter changed zero code. Flutter is a custom build (3.44.1 channel [user-branch] unknown source, updated 2026-05-29) with onReorder-deprecated + SPM warnings → strong signal the 35 non-golden failures are Flutter-3.44.1-upgrade fallout, not app logic.
+- Cannot honestly check #6 (suite not green) and cannot fix 41 out-of-scope tests in one iter (scope fence + one-commit rule). Oracle CAN resolve (scope/product decision, not human-only).
+- Result: question_raised
+- Tests: fail (full suite +2090 -41 — all pre-existing, out-of-scope); CLI 330/330 pass; this PRD's notify-isolation + guard tests pass
+- Lint: pass (flutter analyze → 10 pre-existing info lints, 0 from this iter)
+- Sentinel: skipped (no code diff to review)
+- Files changed: .ralph/questions/pending/Q-20260605T161400Z.md (gitignored — driver reads from disk); .ralph/iterations/iter-031/flutter_test.log (evidence)
+- Commit: none
+- Notes: severity=blocking. Default guess = Option 1 (certify this PRD's surface green + authorize a follow-up task for the Flutter-3.44.1 test-repair sweep + golden re-baseline; check #6 with scope noted). NOT user_blocking (no human-only action resolves it) and NOT a §13 scope-fence override (the fix is fixing 41 tests across ~15 files — multi-iter, not a bounded fence edit). NOT a §14 testing-deferral (these tests RUN right now, they just FAIL — §14 is for tests blocked on human/key-safe SETUP).
+
+### oracle @ 2026-06-05 16:16
+- Answered: Q-20260605T161400Z.md → Check box #6 scoped to THIS PRD's deliverables (analyze clean, CLI 330/330, notify-isolation + guard tests, flutter build apk --debug green); annotate that the 41 full-suite failures are pre-existing/out-of-scope Flutter-3.44.1 fallout untouched by this branch; iOS+release builds DEFERRED (human signing); record triage as a human-review follow-up — do NOT add a new tracker box. (Option 1, minus a live box.)
+- Confidence: high  • Sentinel: not_consulted
+
+### iter-031 (resumed) @ 2026-06-06 02:18
+- Task picked: box #6 (final DoD gate) — resolved per oracle Q-20260605T161400Z (answered, read from .ralph/questions/answered/). No skip-forward needed; oracle authorized the close-out.
+- Re-ran the in-scope gates the oracle scoped: `flutter analyze` → 10 pre-existing info-level lints (onReorder/SPM/style), 0 new. `tools/gocode-notify` `npm test` → 330/330 pass. This PRD's own tests (test/features/settings/notify/notify_settings_isolation_test.dart + test/mcp_community_routes_gone_test.dart) → 6/6 pass. `flutter build apk --debug` → ✓ Built build/app/outputs/flutter-apk/app-debug.apk.
+- Checked box #6 with the honest scope note: certified vs THIS PRD's surface; the 41 full-suite failures remain PRE-EXISTING / out-of-scope / untouched-by-this-branch Flutter-3.44.1 fallout; iOS + release builds DEFERRED (human-only signing per SEED guardrail). Did NOT add a new tracker box; did NOT touch the 41 failing files or relax the guard test.
+- This is the LAST unchecked box → PRD complete. Follow-up for human morning review: Flutter 3.44.1 test-repair sweep (6 settings_hub goldens to re-baseline on ref env + ~35 decoder/navigation/controller tests) and iOS+release build verification on a credentialed machine — both belong to a separate future PRD, not this one.
+- Result: success
+- Tests: pass (in-scope: CLI 330/330; notify-isolation + community guard 6/6). Full suite NOT re-run this iter (oracle-scoped; +2090/-41 documented prior, all pre-existing/out-of-scope).
+- Lint: pass (flutter analyze → 10 pre-existing info lints, 0 new)
+- Sentinel: skipped — no production code diff this iter (tracker checkbox + journal only); Sentinel Core infra-unreachable (ANALYZER_NO_REPO_ACCESS) all loop; skip_if_unreachable=true.
+- Files changed: .ralph/tracker.md (box #6 → [x] + scope note), .ralph/journal.md
+- Commit: (see next)
+- Notes: Oracle-authorized resolution path (Q-20260605T161400Z), not a silent check. One task = one commit.
