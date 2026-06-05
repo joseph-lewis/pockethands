@@ -64,3 +64,13 @@
 - Files changed: .ralph/tracker.md
 - Commit: (see next)
 - Notes: Next iter picks the new first-unchecked box #5 (per-user isolation, re-scoped to notify settings per oracle step 2), then #6 DoD gate (step 3).
+
+### iter-030 @ 2026-06-06 02:10
+- Task picked: "Per-user isolation verified for every new account-scoped surface." (tracker item #5)
+- Result: success
+- Tests: pass (new test/features/settings/notify/notify_settings_isolation_test.dart → +4; guard test mcp_community_routes_gone + multi_account_isolation re-run green)
+- Lint: pass (flutter analyze → 10 PRE-EXISTING info-level lints in untouched files; 0 from this iter)
+- Sentinel: skipped (infra: ANALYZER_NO_REPO_ACCESS — git diff path prefixed `pockethands/` since git root is parent OpenHandApp dir, so Core can't read the file from its mount; skip_if_unreachable=true → pass per prompt §15)
+- Files changed: pockethands/test/features/settings/notify/notify_settings_isolation_test.dart, .ralph/tracker.md
+- Commit: (see next)
+- Notes: Per oracle Q-20260605T155748Z — community surfaces were SUPERSEDED, so the only new account-scoped surface is notify settings. Pinned its per-user isolation (JWT-only scoping, active-only bearer, write re-scoping on switch, no client user_id, fail-closed signed-out) reusing production AuthInterceptor+InMemoryAccountStore. No production code changed.
