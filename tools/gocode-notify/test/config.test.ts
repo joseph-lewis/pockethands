@@ -311,6 +311,67 @@ test("cmdConfig set: validates, PUTs the nested partial, refreshes cache", async
   assert.equal(cache.entries[GLOBAL_CACHE_KEY].fetched_at_ms, 42);
 });
 
+// ── notify-threshold cross-surface parity (PRD T-P6) ──────────────────────────
+// `min_duration_seconds` is the ONE setting both the app (notify_settings_screen
+// `_pickMinDuration`) and this CLI can change. These two tests pin the exact key
+// end-to-end on the CLI surface so it can never silently drift away from the
+// Flutter `notify_settings_service.dart` endpoint/shape: write hits the SAME
+// `/api/v1/notify/settings` PUT the app uses, read surfaces whatever the server
+// (single source of truth) returns — i.e. a change made on the OTHER surface.
+
+test("cmdConfig set min_duration_seconds: PUTs the notify threshold to the app's endpoint", async () => {
+  const home = await tempHome();
+  await pair(home);
+  const out = sink();
+  const err = sink();
+  // Server (source of truth) echoes the new threshold back as the merged blob.
+  const merged: NotifySettings = { min_duration_seconds: 120 };
+  const { impl, calls } = stubFetch(() => ({ body: merged }));
+
+  const code = await cmdConfig(["set", "min_duration_seconds", "120"], {
+    home: home.home,
+    fetchImpl: impl,
+    out: out.fn,
+    err: err.fn,
+    now: () => 7,
+  });
+  assert.equal(code, 0);
+  assert.equal(calls.length, 1);
+  // Same verb + endpoint the Flutter app's NotifySettingsService.patchGlobal uses.
+  assert.equal(calls[0].method, "PUT");
+  assert.match(calls[0].url, /\/api\/v1\/notify\/settings$/);
+  // Minimal leaf diff — does not clobber the rest of the user's blob.
+  assert.deepEqual(JSON.parse(calls[0].body ?? "{}"), { min_duration_seconds: 120 });
+
+  const cache = await readSettingsCache(home);
+  assert.equal(
+    cache.entries[GLOBAL_CACHE_KEY].settings.min_duration_seconds,
+    120,
+  );
+});
+
+test("cmdConfig get: reflects a min_duration_seconds changed on the other surface", async () => {
+  const home = await tempHome();
+  await pair(home);
+  const out = sink();
+  const err = sink();
+  // Simulate the threshold having been changed in the APP: the server now
+  // returns the new value; a fresh `config get` must surface it (propagation).
+  const { impl, calls } = stubFetch(() => ({ body: { min_duration_seconds: 300 } }));
+  const code = await cmdConfig(["get"], {
+    home: home.home,
+    fetchImpl: impl,
+    out: out.fn,
+    err: err.fn,
+    now: () => 1,
+    ttlMs: DEFAULT_CACHE_TTL_MS,
+  });
+  assert.equal(code, 0);
+  assert.equal(calls.length, 1);
+  const printed = JSON.parse(out.lines.join("\n"));
+  assert.equal(printed.min_duration_seconds, 300);
+});
+
 test("cmdConfig set: unknown key fails (exit 2) without touching the network", async () => {
   const home = await tempHome();
   await pair(home);
