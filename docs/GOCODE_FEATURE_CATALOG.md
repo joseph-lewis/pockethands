@@ -385,6 +385,20 @@ These three are **next up**, building automatically in order. They turn GoCode f
 > **Combined story for marketing:** *"Bring your own key, use a free cloud model, or
 > run a model right on your phone — GoCode works online, offline, and on any budget."*
 
+- 🔵 **Autopilot "Shared Spine" — one engine, every trigger** *(PRD written)* — A
+  verification/wiring layer guaranteeing that **every way an Autopilot loop can
+  start** — auto-fired from a normal chat, the in-app message→PRD flow, launched
+  from your IDE (Remote-Autopilot-Launch), or composed with Dynamic Workflows —
+  funnels through **one shared spawn/synthesis path** and inherits the **same
+  Oracle, same guardrails, same notifications, and the same per-user subagent-spawn
+  capability**. So if we change the loop logic once, it changes everywhere — proven
+  by **end-to-end smoke tests** (cross-path equivalence, oracle parity, isolation)
+  that fail CI if a path forks. Also fixes two audit nits: notification base titles
+  → "Autopilot" (not "Ralph"), and surfacing synthesis-time clarifying questions as
+  a first-class response. *(Integration + tests, not new surface — the underlying
+  Autopilot pipeline is already SHIPPED; §2–3 above. PRD:
+  `POCKETHANDS_AUTOPILOT_SHARED_SPINE_PRD_2026-06-05.md`.)*
+
 - 🔵 **Remote Autopilot Launch — fire a server-side loop from your IDE** *(PRD written)* —
   From your desktop IDE (Cursor / Claude Code / OpenCode), hand a big multi-step
   build off to **your own GoCode server**: a new `gocode-notify launch` command + a
