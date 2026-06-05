@@ -204,6 +204,77 @@ builds `FROM …-v40`). Bump to the **next** version tag (latest checked-in is
 
 ---
 
+## GoCode Notify — cross-source dedup + sync surfacing + true project count (overlay + CLI, 2026-06-05)
+
+The **notify dedup / sync-surfacing / true-count** batch
+(`.ralph/prd.md` — *Notify Dedup + Sync Surfacing + True Project Count PRD*,
+2026-06-05) lands in three places. Two of them require an **operator deploy
+step** before users see the fix; the Flutter changes ship with the normal app
+release (TestFlight / Play) and need no server action.
+
+### 1. Server overlay — **rebuild + redeploy required**
+
+The authoritative cross-source dedup coalescer (T-N1, PRD §2.1–§2.3) is a
+**single overlay-replacement file**:
+
+- `.pockethands-patches/v0/openhands/server/push/dispatcher.py` — adds a
+  per-process TTL-keyed coalescer keyed by `(user_id, repo_key, kind)`. When two
+  stop hooks fire for the **same** run within the window (e.g. Claude Code
+  running *inside* Cursor → Cursor `stop` + Claude `Stop`), the duplicate is
+  **suppressed** (first arrival wins, Cursor-preferred source). Genuinely
+  different runs (different repo / kind / user, or outside the window) are
+  **never** coalesced. Scoped to the `/notify/send` path only — single-source
+  chat / conflict / ralph pushes are untouched.
+
+**Env var (optional):** `GOCODE_NOTIFY_DEDUP_WINDOW_S` — dedup window in seconds,
+**default `8`**. A value `<= 0` disables dedup entirely. No env var is required
+for the default behavior; document it here only as a tuning knob.
+
+**Operator rebuild step (same flow as the settings-store batch above):** this is
+a pure Python overlay edit (no new pip deps), so it follows the standard
+[Rebuild flow](#rebuild-flow-wsl-host-per-agentsmd--overlay-only-never-the-live-tree)
+verbatim — author `Dockerfile.v<N>` `FROM` the current live tag, `COPY` the
+changed `dispatcher.py` into both `/app/openhands/server/push/` and the in-image
+`.pockethands-patches/…` mirror, build the next free `e3d9abf-patches-v<N>` tag
+(confirm the highest existing tag first), run the in-container import smoke,
+flip `POCKETHANDS_IMAGE=` in `/home/claude/openhands-app.env`, and
+`systemctl --user restart openhands-app`. **Verify:** boot health green, then a
+Claude-in-Cursor run fires exactly **one** push (source = Cursor). **Rollback:**
+revert `POCKETHANDS_IMAGE=` to the prior `.bak-*` tag and restart — the dedup is
+in-memory only, so the older image simply resumes sending both pushes (no DB or
+on-disk state to undo).
+
+### 2. CLI — **publish on the next `@trygocode/notify` release**
+
+The client-side fast-path dedup lock (T-N2, PRD §2.2 "client fast-path",
+best-effort / fail-open defence in depth) lives in the zero-dep TypeScript CLI
+and ships when the npm package is next published:
+
+- `tools/gocode-notify/src/dedup_lock.ts` (NEW) — `checkDedupLock()`: a
+  short-TTL lock under `~/.gocode/dedup/<repo_key+kind+minute-bucket>.lock`.
+- `tools/gocode-notify/src/on_stop.ts`, `tools/gocode-notify/src/cli.ts` — wire
+  the check into the plain-send path only (new `"deduped"` mode). The auto-push
+  git flow and `--dry-run` deliberately **never** consult the lock, so git work
+  is never skipped and the server (T-N1) stays authoritative.
+
+If a fresh lock from a **different** source exists within the window
+(`GOCODE_NOTIFY_DEDUP_WINDOW_S`, default 8s — mirrors the server), the local send
+is suppressed; on any fs/IO error, missing repo, stale lock, same-source, or a
+disabled window it **fails open** (sends) and the server still dedups.
+
+**Operator publish step:** bump `tools/gocode-notify/package.json`
+(current `@trygocode/notify@0.1.6`) and `npm publish`. No server coordination is
+needed — the server overlay (above) is authoritative on its own, so the CLI can
+publish before or after the image redeploy without a correctness gap.
+
+### 3. Flutter app — **no operator action**
+
+Home synced-chat surfacing + deep-link (T-N4/T-N5) and the true project count
+(T-N3) are app-side only; they ship with the normal mobile release and need no
+server or npm step.
+
+---
+
 ## Troubleshooting
 
 ### Stale paused agent-server sandboxes piling up (host memory exhaustion)
