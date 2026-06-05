@@ -8,7 +8,7 @@
 
 <!-- TASKS_START -->
 - [x] Tier config + entitlement store; everyone defaults Free.
-- [ ] `GET /entitlements` + app current-plan reflection.
+- [x] `GET /entitlements` + app current-plan reflection.
 - [ ] Stripe checkout + portal session routes (test mode); deep-link return.
 - [ ] Webhook → entitlement transitions (active/past_due/canceled→Free), signed + idempotent.
 - [ ] Plans screen + upgrade/manage UX + app-wide gating prompts.
