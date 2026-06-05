@@ -42,6 +42,14 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // R8 runs on release and flags Flutter's Play Core (deferred-components)
+            // references as "Missing classes" since this app doesn't bundle Play
+            // Core. The app uses no deferred components, so suppress those refs via
+            // the keep rules in proguard-rules.pro. Keeps minification disabled.
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }

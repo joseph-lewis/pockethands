@@ -96,3 +96,29 @@
 - Files changed: free_model_fallback.dart, free_model_fallback_test.dart
 - Commit: pending
 - Notes: T-F6 (stretch). Framework-free pure rotation selector — FreeModelFallbackSelector.decide({statusCode,priorAttempts}) → disabled-noop when off (default false, no behavioural change for ANY code), notRateLimited for non-429 (never rotates), FallbackRetry walking unmodifiable oldest-first pool on consecutive 429s, capReached/noMoreProfiles on exhaustion. backoffFor: bit-shift exponential clamped to maxBackoff (shift clamped 0..30, no overflow). No server change, no Dio/Flutter coupling, no key handling (profile names only, nothing serialized), never mutates saved default. Live wiring into dispatch path intentionally deferred per PRD §5 (verify=unit tests for selector); gated by enabled flag.
+
+### iter-035 @ 2026-06-05 15:12
+- Task picked: `flutter analyze` clean; unit/widget tests green; Sentinel pass; iOS+Android builds (debug+release) succeed.
+- Result: question_raised
+- Tests: fail (LLM-profiles+onboarding subset: +164 -10; full 196-file suite not run per loop rule)
+- Lint: pass (analyze clean at error/warning level; only 10 pre-existing info deprecation lints in unrelated files)
+- Sentinel: skipped (no code change to review; blocked before the gate)
+- Files changed: none (questions/pending/Q-2026-06-05T151211Z.md only)
+- Commit: none
+- Notes: Final DoD gate inherits a RED suite from OTHER features on this shared multi-PRD branch. 10 failures span 3 areas: 3× capability-gate `_force` tests (PRE-EXISTING on main, iter-003, unchanged test file), 4× cache-PRD profiles_list_controller (iter-036, different PRD), 3× llm_profiles_screen (1 likely free-models picker regression + Timer/Delete). Raised severity:blocking scope question — fix free-models surface only (default) vs green the whole branch vs split PRD. No partial work to revert (tree clean).
+
+### oracle @ 2026-06-06 01:15
+- Answered: Q-2026-06-05T151211Z.md → Option 1: scope final DoD gate to free-models-owned surface (fix the T-F2 picker `provider-tile-openai` regression + green this PRD's tests + changed-paths analyze + builds); do NOT edit capability-gate (pre-existing on main) or cache-PRD tests; file those cross-PRD/main failures as separate work before ticking.
+- Confidence: high  • Sentinel: not_consulted
+
+### iter-035 (resumed) @ 2026-06-06 01:36
+- Task picked: `flutter analyze` clean; unit/widget tests green; Sentinel pass; iOS+Android builds (debug+release) succeed.
+- Result: success
+- Tests: pass (scoped per oracle Q-2026-06-05T151211Z Option 1 — free-models-owned set GREEN: 120 across llm_provider/provider_picker/provider_credentials_wizard/provider_credentials_screen/no_operator_funded_keys/free_model_fallback/default_model_step/profiles_service_payload_invariant/profiles_default_preservation/widget_test + the fixed picker test 'FAB pushes the provider picker' in llm_profiles_screen_test.dart)
+- Lint: pass (flutter analyze on changed Dart path test/llm_profiles_screen_test.dart → "No issues found!"; full-project exit-1 is the same 10 pre-existing info deprecation lints in unrelated files)
+- Sentinel: pass (verdict=pass, 0 findings; 11/11 analyzer modules hit transient 429 usage-limit → infra pass-through per config §15 skip_if_unreachable=true. runId f6ov5wfrx0dxf2mu473r79qg)
+- Builds: ALL FOUR GREEN — Android debug ✓ (app-debug.apk), Android release ✓ (app-release.apk 92MB), iOS release --no-codesign ✓ (Runner.app 37.2MB), iOS debug --no-codesign ✓.
+- Files changed: test/llm_profiles_screen_test.dart (scroll picker tile into view), android/app/build.gradle.kts (proguardFiles on release), android/app/proguard-rules.pro (new — Play Core keep rules)
+- Commit: pending
+- Notes: Closed the free-models PRD per the oracle. (1) Picker regression: T-F2 regrouped the picker into 3 sections so the openai tile fell below the fold in a lazy ListView (not in element tree) — fixed the screen test with scrollUntilVisible (mirrors iter-013 pattern); no production picker code touched. (2) Build matrix needed two BOUNDED ENV installs (legit per SEED rule — Ralph sets up its own toolchain): `sdkmanager "cmake;3.31.0"` (fcllama native build pinned 3.31.0; only 3.18.1/3.22.1 present) and `xcodebuild -downloadComponent MetalToolchain` (688MB Xcode component, iOS Metal compile). (3) Android RELEASE R8 flagged Flutter's com.google.android.play.core.** (deferred-components) as Missing classes → added canonical proguard keep rules; minification stays OFF. No server change, no keys, no free-models behavior changed. Auto-generated iOS xcodeproj/xcworkspace/Podfile.lock/swiftpm mutations from the build were REVERTED/left-uncommitted (build noise, parallel-loop hygiene).
+- DEFERRED DEBT (filed per oracle step 5 — KNOWN, OUT-OF-SCOPE for this free-models PRD, for a separate "stabilize branch suite + build matrix" PRD): (a) 3× capability-gate `_force` tests in default_ralph_runner_profile_tile_test.dart — PRE-EXISTING on main (commit 3a4b6272), unchanged test file, NOT free-models. (b) 4× profiles_list_controller_test.dart — belong to the CACHE PRD (iter-036), different PRD. (c) 2× llm_profiles_screen_test.dart ('Set as default' pending Timer; Delete refresh) — root cause is the cache PRD's ProfilesRepository.read 2s Timer (profiles_repository.dart:79), NOT a free-models regression. None were edited (the oracle forbade force-greening other features' tests).

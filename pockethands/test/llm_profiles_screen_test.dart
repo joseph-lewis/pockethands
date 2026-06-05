@@ -747,10 +747,19 @@ void main() {
       expect(
           find.widgetWithText(AppBar, 'Add LLM provider'), findsOneWidget);
       expect(find.text('New profile'), findsNothing);
-      expect(
-        find.byKey(const ValueKey('provider-tile-openai')),
-        findsOneWidget,
+      // Since T-F2 the picker is grouped into three labelled sections
+      // (free BYO-key first, then premium frontier, then compatible), so the
+      // OpenAI tile sits in the second group below the fold on the default
+      // 800×600 test surface and is lazily built — scroll it into view before
+      // asserting (same below-the-fold pattern as iter-013 above).
+      final openAiTile =
+          find.byKey(const ValueKey('provider-tile-openai'));
+      await tester.scrollUntilVisible(
+        openAiTile,
+        120,
+        scrollable: find.byType(Scrollable).last,
       );
+      expect(openAiTile, findsOneWidget);
     });
 
     testWidgets('empty-state CTA pushes the provider picker', (tester) async {
