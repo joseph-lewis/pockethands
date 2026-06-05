@@ -199,15 +199,68 @@ A repo is **Android-installable** if ANY of:
 4. **Capacitor / Cordova** — `capacitor.config.*` or `cordova` + an `android/`
    platform dir. → Gradle. (Detected but lower-priority; ship behind a flag if time.)
 
-Detection returns `{installable: bool, kind, moduleDir, reason}`. When false, the
-button is hidden and a one-tap "Why not?" shows the `reason` (e.g. "Expo managed
-project — no android/ folder to build"). **Detection is cached per (repo, ref)**
+Detection returns `{installable: bool, kind, moduleDir, candidates[], reason}`.
+When false, the button is hidden and a one-tap "Why not?" shows the `reason` (e.g.
+"Expo managed project — no android/ folder to build"). **Detection is cached per
+(repo, ref)**
 so the projects list isn't probing on every render. The button NEVER shows for a
 non-buildable repo — that's the SOLID requirement; err toward hiding.
 
 > **Subdirectory/monorepo handling:** the probe records the **module dir** (e.g.
 > the app lives in `apps/mobile/`), and the build runs there. The test repos
 > include nested apps (`MVRAssist/mvrassist`), so this is required, not optional.
+
+#### 3.2.1 Use GitHub/GitLab language data as a HINT (operator's ask)
+
+Both providers expose what a repo is made of — use it as a **fast pre-filter +
+tie-breaker**, never as the sole decider (file presence is authoritative):
+
+- **GitHub:** `GET /repos/{owner}/{repo}/languages` → byte-count map
+  (`{"Kotlin":12345,"Dart":9999,...}`); plus `repo.language` (top language) which
+  the search endpoint already returns in `Repository.raw['language']`.
+- **GitLab:** `GET /projects/:id/languages` → percentage map
+  (`{"Kotlin":54.0,"Java":30.0,...}`).
+
+How it's used (the algorithm stays file-truth-first):
+1. **Cheap gate:** if the language map contains **none** of `Dart`, `Kotlin`,
+   `Java`, `Groovy` (Gradle), `JavaScript`/`TypeScript` (RN/Capacitor), skip the
+   deeper probe — almost certainly not an Android app. (Saves tree API calls on the
+   projects list.)
+2. **Prioritisation:** when the map DOES contain Android-ish languages, run the file
+   probe (§3.2.2). The language map also **ranks candidate modules** in a monorepo
+   (a Kotlin-heavy subdir is the likely app).
+3. **Never sufficient alone:** a repo can be 90% Dart and still be a pure Dart
+   package with no `android/` (not installable), or 100% Kotlin and be a backend.
+   So the **file probe is what flips `installable:true`** — language data only
+   decides whether to bother probing and which module to favour. This keeps the
+   gate SOLID (no false Install buttons) while cutting probe cost.
+
+#### 3.2.2 Deep, multi-module scan (subdir installs MUST work)
+
+The probe is a **recursive shallow tree walk** (provider tree API, depth-capped,
+no full clone), not a root-only check — because the app may live anywhere:
+
+- Walk the repo tree; for every directory, test the four §3.2 signatures
+  (Flutter / Gradle-app / RN / Capacitor). Collect **all** matches into
+  `candidates[]`, each `{kind, moduleDir, packageId?, signalScore}`.
+- `signalScore` blends: signature strength (e.g. a `build.gradle` with the
+  `com.android.application` plugin > a bare `settings.gradle`) + the §3.2.1
+  language weight for that subtree.
+- **Pick the best candidate** as `moduleDir`; if there are several genuine app
+  modules (a real monorepo with >1 installable app), return them all in
+  `candidates[]` and let the UI offer a **picker** ("which app to install?").
+- **Gradle DSL coverage:** match BOTH Groovy (`build.gradle`, `settings.gradle`)
+  AND Kotlin DSL (`build.gradle.kts`, `settings.gradle.kts`) — so **Java AND Kotlin**
+  native projects are covered (the PocketHands app itself uses `.kts`).
+- **Flutter-in-subdir:** a `pubspec.yaml` with `flutter:` + a sibling `android/`
+  at the same level counts, wherever it sits in the tree.
+- Depth/size caps + the §3.2.1 cheap gate keep this affordable even for big repos.
+
+> **Net:** the button shows for an installable Android app **even when it's nested
+> in a subdirectory**, across Flutter, native Java, native Kotlin, React Native, and
+> Capacitor/Cordova — using provider language data to prioritise and the file
+> signatures to decide. That is the SOLID, multi-language, subdir-aware gate the
+> operator asked for.
 
 ### 3.3 Multi-user, concurrency, cleanup (how it scales)
 
@@ -335,10 +388,18 @@ those auto-retry), the phone shows a **dialog** with the failure summary + a
 
 ### T-IA4 — Detection probe + endpoint (SOLID gating)
 - `GET /api/v1/apk/detect?repo=&gitProvider=&ref=` → `{installable, kind, moduleDir,
-  packageId?, reason}` using the §3.2 shallow file probe (provider tree API, no full
-  clone). Cache per (repo, ref).
-- **Verify:** returns `installable:true` for the Flutter + native test repos and
-  `false` (with reason) for a non-Android repo and an Expo-managed repo.
+  candidates[], packageId?, reason}` using the §3.2 algorithm: the §3.2.1
+  GitHub/GitLab **language-data cheap gate + prioritisation**, then the §3.2.2
+  **recursive multi-module file probe** (provider tree API, depth-capped, no full
+  clone), covering Flutter, native **Java AND Kotlin** (Groovy + `.kts` Gradle DSL),
+  React Native, and Capacitor/Cordova. Cache per (repo, ref).
+- **Verify:** returns `installable:true` (with correct `kind` + `moduleDir`) for a
+  Flutter repo, a native Kotlin repo, a native Java repo, an RN repo, AND a repo
+  where the app is in a **subdirectory** (`MVRAssist/mvrassist`); returns multiple
+  `candidates[]` for a multi-app monorepo; returns `false` (with reason) for a
+  non-Android repo, a pure Dart package (no `android/`), and an Expo-managed repo.
+  Confirm the language-data gate skips the deep probe for an obviously non-Android
+  repo (cost check).
 
 ### T-IA5 — Native install layer (Kotlin MethodChannel + manifest)
 - Add `REQUEST_INSTALL_PACKAGES`, the FileProvider `<provider>` + `file_paths.xml`,
@@ -351,7 +412,9 @@ those auto-retry), the phone shows a **dialog** with the failure summary + a
 
 ### T-IA6 — Flutter Install/Open button + live build sheet + download
 - Conditional **Install/Open** action on `ProjectDetailScreen` (app-bar action;
-  later per-row). Visible only when detection says installable. Tapping Install
+  later per-row). Visible only when detection says installable. If detection
+  returned multiple `candidates[]` (multi-app monorepo), first show a small
+  **"which app?" picker**; otherwise go straight to build. Tapping Install
   opens a **live build sheet** (SSE progress: clone → build → transfer → install,
   with a timer). On success, dio-stream the APK (sha256-verify) → channel install.
   Install↔Open state per §3.5.
@@ -395,7 +458,7 @@ those auto-retry), the phone shows a **dialog** with the failure summary + a
 |---|---|---|
 | apk-builder image (T-IA1) | `flutter --version` in container; build `flutter create` demo | build a real repo (`mvrassist`) to signed APK |
 | Build endpoint (T-IA2/3) | `curl` build a Flutter repo; SSE streams; APK returned | build a **native** repo (`MercurySend`) + a **GitLab** repo |
-| Detection (T-IA4) | true for Flutter/native; false+reason for non-Android | monorepo/subdir app (`MVRAssist/mvrassist`); Expo-managed = false |
+| Detection (T-IA4) | true for Flutter / native Kotlin / native Java / RN; false+reason for non-Android; language-gate skips obvious non-Android | subdir app (`MVRAssist/mvrassist`); multi-app monorepo → `candidates[]` picker; pure-Dart-pkg & Expo-managed = false |
 | Native install (T-IA5) | `installApk` installs a pre-built APK on emulator | `adb install -r` path; `isInstalled`/`openApp` round-trip |
 | Full E2E (T-IA6) | one Flutter repo: tap→build→install on `emulator-5554` | multiple repo types; **time the whole process**, display + log it |
 | Error→AI (T-IA7) | force a fixable failure → Send to AI seeds chat | agent makes a real fix, user re-installs successfully |
