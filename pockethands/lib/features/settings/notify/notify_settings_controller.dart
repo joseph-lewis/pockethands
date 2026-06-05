@@ -21,7 +21,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/cache/cache_scope.dart';
 import '../../../core/server/server_config.dart';
+import '../settings_cache_repository.dart';
 import 'notify_settings.dart';
 import 'notify_settings_service.dart';
 
@@ -107,6 +109,37 @@ class NotifySettingsController extends StateNotifier<NotifySettingsState> {
     if (repoKey != null) _repoKey = repoKey;
     if (repoLabel != null) _repoLabel = repoLabel;
     state = state.copyWith(isLoading: true, clearError: true);
+
+    // T-C7b-3 — cache-first hydrate (PRD §5 T-C7): paint the last-known Notify
+    // blob from [SettingsCacheRepository] instantly (offline + perf win), keyed
+    // by the active scope (`notify:<repo>` per-project / `notify:global`), then
+    // revalidate against the network. A successful GET persists the fresh blob;
+    // an offline/failed GET keeps the cached blob and swallows the error (never
+    // wipe a good cache) — the typed error only surfaces when there was nothing
+    // cached to fall back to. READ-ONLY hydrate (PRD §5 T-C7 / N1): there is NO
+    // offline write path — the screen disables edits with a "reconnect to
+    // change" affordance, so the optimistic setters never run while offline.
+    final cache = _ref.read(settingsCacheRepositoryProvider);
+    final scope = _ref.read(cacheScopeProvider);
+    final cacheKey = SettingsCacheKeys.notify(
+      (_repoKey != null && _repoKey!.isNotEmpty) ? _repoKey! : 'global',
+    );
+
+    // 1. Cache-first paint. `readBlob` never throws (null on cold/unavailable).
+    // The cached metadata (updated_by/at) isn't stored, so it stays unknown
+    // until the network revalidate resolves it.
+    final cachedRaw = await cache.readBlob(scope: scope, key: cacheKey);
+    if (!mounted) return;
+    final hadCache = cachedRaw is Map;
+    if (hadCache) {
+      state = state.copyWith(
+        isLoading: false,
+        settings: NotifySettings.fromJson(cachedRaw),
+        unauthorized: false,
+      );
+    }
+
+    // 2. Revalidate against the server.
     final service = _ref.read(notifySettingsServiceProvider);
     final baseUrl = _ref.read(serverConfigProvider).baseUrl;
     final result = await service.getSettings(
@@ -125,6 +158,12 @@ class NotifySettingsController extends StateNotifier<NotifySettingsState> {
           updatedBy: result.updatedBy,
           unauthorized: false,
         );
+        // Persist the fresh blob for the next cold/offline launch.
+        await cache.writeBlob(
+          scope: scope,
+          key: cacheKey,
+          value: result.settings.toJson(),
+        );
       case NotifySettingsLoadUnauthorized():
         state = state.copyWith(
           isLoading: false,
@@ -132,7 +171,11 @@ class NotifySettingsController extends StateNotifier<NotifySettingsState> {
           lastError: 'Your session expired. Please sign in again.',
         );
       case NotifySettingsLoadError(:final message):
-        state = state.copyWith(isLoading: false, lastError: message);
+        // Offline / failed fetch: keep the cached blob if we painted one and
+        // swallow the error; otherwise surface the typed error as before.
+        state = hadCache
+            ? state.copyWith(isLoading: false)
+            : state.copyWith(isLoading: false, lastError: message);
     }
   }
 

@@ -173,6 +173,41 @@ class ProjectSettingsController extends StateNotifier<ProjectSettingsState> {
     final baseUrl = _ref.read(serverConfigProvider).baseUrl;
 
     if (isProject) {
+      // T-C7b-3 — cache-first (PRD §5 T-C7) for the PER-PROJECT scope: paint the
+      // last-known EFFECTIVE blob (merged `global ← override`) + its overridden
+      // leaf paths from [SettingsCacheRepository] instantly (offline + perf win),
+      // then revalidate against the network. A successful GET persists the fresh
+      // effective blob for the next cold/offline launch; an offline/failed GET
+      // keeps the cached blob and swallows the error (never wipe a good cache) —
+      // the typed error only surfaces when there was nothing cached to fall back
+      // to. This is a READ-ONLY hydrate (PRD §5 T-C7 / N1): there is NO offline
+      // write path — the screen disables edits with a "reconnect to change"
+      // affordance, so the optimistic setters never run while offline.
+      final cache = _ref.read(settingsCacheRepositoryProvider);
+      final scope = _ref.read(cacheScopeProvider);
+      final cacheKey = SettingsCacheKeys.project(_repoKey!);
+
+      // 1. Cache-first paint. `readBlob` never throws (null on cold/unavailable),
+      // so it's safe to await on the load path. The per-project blob carries both
+      // the effective settings map AND the overridden leaf paths so the offline
+      // read-only screen renders the same "Inheriting global · Override"
+      // affordance it would online. Cached metadata (updated_by/at) isn't stored,
+      // so it stays unknown until the network revalidate resolves it.
+      final cached = _decodeCachedEffective(
+        await cache.readBlob(scope: scope, key: cacheKey),
+      );
+      if (!mounted) return;
+      final hadCache = cached != null;
+      if (hadCache) {
+        state = state.copyWith(
+          isLoading: false,
+          settings: cached.settings,
+          overridden: cached.overridden,
+          unauthorized: false,
+        );
+      }
+
+      // 2. Revalidate against the server.
       final result =
           await service.getEffectiveSettings(baseUrl: baseUrl, repoKey: _repoKey);
       if (!mounted) return;
@@ -187,6 +222,15 @@ class ProjectSettingsController extends StateNotifier<ProjectSettingsState> {
             updatedBy: result.updatedBy,
             unauthorized: false,
           );
+          // Persist the fresh effective blob + overridden paths for next launch.
+          await cache.writeBlob(
+            scope: scope,
+            key: cacheKey,
+            value: <String, dynamic>{
+              'settings': result.settings.toJson(),
+              'overridden': result.overridden.toList(),
+            },
+          );
         case EffectiveSettingsLoadUnauthorized():
           state = state.copyWith(
             isLoading: false,
@@ -194,7 +238,11 @@ class ProjectSettingsController extends StateNotifier<ProjectSettingsState> {
             lastError: _sessionExpired,
           );
         case EffectiveSettingsLoadError(:final message):
-          state = state.copyWith(isLoading: false, lastError: message);
+          // Offline / failed fetch: if we already painted a cached blob, keep it
+          // and swallow the error; otherwise surface the typed error as before.
+          state = hadCache
+              ? state.copyWith(isLoading: false)
+              : state.copyWith(isLoading: false, lastError: message);
       }
     } else {
       // T-C7b-2d — cache-first (PRD §5 T-C7) for the GLOBAL scope ONLY (the
@@ -270,6 +318,31 @@ class ProjectSettingsController extends StateNotifier<ProjectSettingsState> {
   static ProjectSettings? _decodeCachedSettings(Object? raw) {
     if (raw is! Map) return null;
     return ProjectSettings.fromJson(raw);
+  }
+
+  /// Decode a cached PER-PROJECT effective blob back into a settings model plus
+  /// its overridden leaf-path set. The blob is the
+  /// `{'settings': <ProjectSettings json>, 'overridden': [<dotted paths>]}`
+  /// wrapper written on a successful effective fetch. Tolerates a legacy
+  /// bare-settings map (no `settings` key → treat the whole map as the settings
+  /// JSON, empty overridden) for forward/back-compat. Returns `null` for a
+  /// cold/absent/corrupt cache so the caller can tell "no cache" apart from a
+  /// real cached blob.
+  static ({ProjectSettings settings, Set<String> overridden})?
+      _decodeCachedEffective(Object? raw) {
+    if (raw is! Map) return null;
+    final inner = raw['settings'];
+    final settingsMap = inner is Map ? inner : raw;
+    final overriddenRaw = raw['overridden'];
+    final overridden = <String>{
+      if (overriddenRaw is List)
+        for (final p in overriddenRaw)
+          if (p is String) p,
+    };
+    return (
+      settings: ProjectSettings.fromJson(settingsMap),
+      overridden: overridden,
+    );
   }
 
   // ------------------------------------------------------------------------

@@ -198,20 +198,36 @@ both platforms with an empty/no-op inference call before any feature is built.**
 
 ### 4.2 Recommended models (curated list — text-only, tool-capable, mobile-sane)
 
-The Model Manager ships a small curated catalog (a JSON/asset, updatable). Initial
-recommendations (all `Q4_K_M` unless noted), gated by a runtime RAM check:
+The Model Manager ships a **curated catalog with genuine variety** — multiple
+**companies**, **sizes**, and **capability levels** so the user can pick by device +
+need — as a JSON/asset (updatable, data-not-code), gated by a runtime RAM check. All
+`Q4_K_M` unless noted. **Tool-calling (✅ Tools)** matters most for ASK-mode's read/grep
+tools; non-tool models still work via a prompt-based fallback but are labelled.
 
-| Model | ~Size | Min device RAM | Tier |
-|---|---|---|---|
-| Gemma-3 270M-it (QAT) | ~0.3 GB | 3–4 GB | "Tiny — fast, weakest" |
-| Qwen3.5 ~0.8B | ~0.5 GB | 4–6 GB | "Small — balanced" |
-| Gemma-4 E2B (≈2.3B eff.) | ~1.3 GB | 6–8 GB | "Recommended" |
-| Qwen3.5 4B / Gemma-4 E4B | ~2.5 GB | 8 GB+ | "Best — needs RAM" |
+| Model | Company | ~Size (Q4) | Min RAM | Tools | Tier label |
+|---|---|---|---|---|---|
+| **Gemma-3 270M-it** | Google | ~0.3 GB | 3–4 GB | ⚠️ weak | "Tiny — fastest, weakest" |
+| **Llama 3.2 1B-it** | Meta | ~0.8 GB | 4–6 GB | ⚠️ basic | "Tiny+ — ubiquitous" |
+| **Qwen3.5 ~0.8B** | Alibaba | ~0.5 GB | 4–6 GB | ✅ | "Small — balanced" |
+| **SmolLM3 3B** | HuggingFace | ~1.9 GB | 6–8 GB | ⚠️ basic | "Small+ — fully open" |
+| **Llama 3.2 3B-it** | Meta | ~2.0 GB | 6–8 GB | ✅ | "Mid — solid all-rounder" |
+| **Phi-4 mini** | Microsoft | ~2.1 GB | 6–8 GB | ✅ | "Mid — best at code, lean" |
+| **Gemma-4 E2B** (≈2.3B eff.) | Google | ~1.3 GB | 6–8 GB | ✅ | "★ Recommended (mobile sweet spot)" |
+| **Qwen3.5 4B** | Alibaba | ~2.5 GB | 8 GB+ | ✅ | "Best small — strong tools" |
+| **Gemma-4 E4B** (≈4.5B eff.) | Google | ~2.5 GB | 8 GB+ | ✅ | "Best — needs RAM, multimodal-capable" |
 
-> Exact model IDs/URLs are resolved at implementation time against current
-> HuggingFace availability. The catalog is data, not code — keep it swappable.
-> A device-capability check (total RAM, arm64 only) hides models the device
-> can't run and warns near the line. Show a blunt quality disclaimer on all tiers.
+> **Variety on purpose:** 5 companies (Google, Meta, Microsoft, Alibaba, HuggingFace),
+> sizes from ~0.3 GB to ~2.5 GB, levels from "tiny/fast" to "best/needs-RAM". The
+> default ★ is **Gemma-4 E2B** (the 2026 on-device sweet spot per current benchmarks:
+> ~2B effective, strong tool-calling, Apache-2.0). **Phi-4 mini** is surfaced as the
+> "best at code" pick; **Llama 3.2** for users who want Meta; **SmolLM3** for the
+> fully-open crowd.
+>
+> Exact model IDs/URLs are resolved at implementation time against current HuggingFace
+> availability (versions move fast — keep the catalog swappable). The device-capability
+> check (total RAM, arm64) hides models the device can't run and warns near the line.
+> A blunt quality disclaimer shows on all tiers; tool-calling reliability is badged per
+> model (✅ vs ⚠️) so users don't expect agentic behaviour from a 270M model.
 
 ### 4.3 Hybrid routing — **per-chat, decided by the selected model's kind**
 
@@ -329,13 +345,24 @@ the registry contains no mutating tool and that path-escape attempts are rejecte
 - Add a curated model catalog (asset/JSON, swappable) with id, display name, URL,
   size, min-RAM, tier, sha256.
 - Add a `ModelManagerService` + drift `local_models (id PK, path, bytes, sha256,
-  downloaded_at, status)`; download with progress, checksum-verify, resume/cancel,
-  delete. Device-capability check (total RAM, arm64) filters/warns the list.
-- Add the **Model Manager screen** (Settings → "On-device models"): list catalog,
-  show downloaded vs available, progress UI, delete, disk usage, quality disclaimer.
-- **Verify:** unit tests for catalog parsing, capability filtering, checksum
-  verify, and download state machine (mock the HTTP). Widget test for the screen's
-  states (available / downloading / downloaded / incompatible). Build green both OS.
+  downloaded_at, status)`. Device-capability check (total RAM, arm64) filters/warns.
+- **Live download progress tracker (explicit):** streamed/chunked download with a
+  **real-time progress bar** showing **percent + downloaded/total (e.g. 612 MB / 1.3
+  GB) + transfer speed + ETA**. Support **pause/resume** (HTTP Range when the server
+  allows; otherwise restart) and **cancel** (cleans the partial file). On completion,
+  **sha256 checksum-verify** before marking `downloaded` (a failed checksum deletes the
+  partial + surfaces a retry). Survive app backgrounding where the OS permits; on kill
+  mid-download, the partial is resumable or cleanly restartable. Each model row in the
+  list reflects its own live state (queued → downloading X% → verifying → ready).
+- Add the **Model Manager screen** (Settings → "On-device models"): per-model cards
+  grouped by tier/company, each showing size, min-RAM, **Tools ✅/⚠️** badge, the live
+  progress UI while downloading, downloaded vs available state, delete-to-reclaim, total
+  disk usage, and the blunt quality disclaimer.
+- **Verify:** unit tests for catalog parsing, capability filtering, checksum verify, and
+  the download state machine incl. **progress callbacks (percent/speed/ETA), pause/
+  resume, cancel-cleans-partial, and checksum-fail-deletes-partial** (mock the HTTP with
+  a chunked body). Widget tests for the screen states (available / downloading-with-live-
+  progress / verifying / downloaded / incompatible). Build green both OS.
 
 ### T-L3 — Read-only tool registry + path-confined executor
 - Implement `read_file`, `grep`, `list_dir`, `glob` as pure read-only tools bound

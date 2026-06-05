@@ -159,3 +159,13 @@
 - Files changed: lib/features/settings/project_settings/project_settings_controller.dart, test/features/settings/project_settings/project_settings_controller_global_cache_test.dart
 - Commit: (see ralph(iter-040) commit)
 - Notes: Skipped first-unchecked FOLLOW-UP(T-C8) — blocked on ConnectivityController which only lands in T-C8 (unbuilt). Picked next independent runnable T-C7b-2d. Mirrors the T-C7b-2a/b/c SWR pattern; GLOBAL scope only (per-project = T-C7b-3, untouched). Per task line, this completion also checked the parent T-C7b-2 box (2a/2b/2c/2d all done).
+
+### iter-041 @ 2026-06-05 16:20
+- Task picked: T-C7b-3 — Hydrate the PER-PROJECT read-only settings (project settings + notify settings) cache-first via SettingsCacheRepository; widget verify offline read-only screen renders last-known values (NO write path). Then check T-C7b + T-C7 boxes.
+- Result: success
+- Tests: pass (9 new controller-seam tests + 1 widget test all green; 61-test regression across existing notify+project-settings controller/screen tests; full suite skipped per hazard rule)
+- Lint: pass (flutter analyze on 5 touched files → No issues found)
+- Sentinel: unreachable (runId j38o3zdwo3z65rtuzsskzf45 — ANALYZER_NO_REPO_ACCESS, same infra mismatch as iter-028: Core can't read repo from disk / git root is parent OpenHandApp dir. Not a code finding; skip_if_unreachable=true → gate passed per §15/§221.)
+- Files changed: lib/features/settings/notify/notify_settings_controller.dart, lib/features/settings/project_settings/project_settings_controller.dart, test/features/settings/project_settings/project_settings_controller_project_cache_test.dart, test/features/settings/notify/notify_settings_controller_cache_test.dart, test/features/settings/project_settings/project_settings_offline_cache_widget_test.dart
+- Commit: (see ralph(iter-041) commit)
+- Notes: Skipped first-unchecked FOLLOW-UP (T-C8) — it needs ConnectivityController which doesn't exist yet (built in unchecked T-C8); skip-forward to T-C7b-3 (independent + runnable). Per-project ProjectSettingsController + NotifySettingsController now hydrate cache-first mirroring T-C7b-2d's global pattern: readBlob→paint→revalidate→writeBlob, swallow offline error if hadCache, null-scope passthrough. Per-project effective blob stored as {settings,overridden} wrapper (decode tolerates legacy bare map). Notify keyed notify:<repo>/notify:global. Closed T-C7b-3 + parent T-C7b + T-C7 boxes per task line. Pre-existing unrelated failure in project_settings_screen_test.dart ("Autopilot models group collapses then expands") confirmed on clean HEAD — not introduced, not in scope.
