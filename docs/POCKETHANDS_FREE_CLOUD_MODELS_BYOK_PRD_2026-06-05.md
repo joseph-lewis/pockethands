@@ -158,7 +158,12 @@ This PRD is the **cloud** complement: low-effort, high-appeal, zero-operator-cos
 - **N1.** **Operator-sponsored / bundled key** (rejected in §0 — cost + ToS + scale).
 - **N2.** **Reselling / a managed paid tier** (future, needs a vendor contract).
 - **N3.** **Auto-account-creation** with a vendor on the user's behalf (OAuth into
-  Groq/Google etc.) — v1 is "deep-link + paste"; true in-app signup is later.
+  Groq/Google etc.) — the fast path is the **"get a free key in ~60s" wizard**
+  (deep-link → create key → paste → auto-discover models), which IS the sub-60-second
+  flow. **Note:** OpenCode Zen has **no OAuth** (verified — their docs + open request
+  #8526), so there is no "Sign in with OpenCode" button to build. The only genuine
+  no-key OAuth providers are **GitHub Copilot + OpenAI** (device-code) — covered as the
+  **stretch T-F8**, not a v1 requirement.
 - **N4.** **Server-side multi-key rotation / pooling** — fallback (G7) is a
   client-side, user-opt-in convenience, not a server key pool.
 - **N5.** Changing the **server `{model, base_url, api_key}` contract**.
@@ -235,15 +240,22 @@ ids at implementation time** (vendors change these; the table is a starting poin
   model + typed key; blank key on a key-required provider is rejected with a clear
   message; validation failure surfaces a friendly error.
 
-### T-F4 — Onboarding reframe: no blank LLM wall
-- Rework `default_model_step.dart` copy + CTA so a brand-new user sees the **free
-  options + on-device-model** path framed positively (not "add a paid LLM or
-  skip"). Keep it skippable (it already is) but make the *default* affordance push
-  the new grouped picker. If the on-device model PRD has shipped, surface
-  "Use a free on-device model (no key needed)" as the first option.
-- Ensure the zero-config skip path lands on Home with a clear, dismissible nudge
-  ("Pick a free model to start chatting") rather than a dead end.
-- **Verify:** widget tests: brand-new user sees the free-first framing + working
+### T-F4 — Onboarding reframe: the explicit 3-choice LLM step (no blank wall)
+- Rework `default_model_step.dart` into a clear **three-choice** surface (the user's
+  desired sign-up flow), framed positively:
+  1. **⚡ Quick free setup** → opens the grouped free-provider picker + the "get a free
+     key in ~60s" wizard (T-F3). If the on-device-model PRD has shipped, list
+     **"Use a free on-device model (no key needed)"** as the FIRST sub-option here.
+  2. **🔑 Use your own key / endpoint** → the BYO-key picker (any provider) **and**
+     the OpenAI-compatible / LAN endpoint path (T-F5). Covers Anthropic, OpenAI, and
+     any `base_url`.
+  3. **Skip for now** → lands on Home with a dismissible nudge (keeps it skippable —
+     it already is).
+- Keep the step non-mandatory (router never hard-gates on a profile). The THREE
+  choices must be visually distinct and one-tap each.
+- **Verify:** widget tests: brand-new user sees the THREE choices; "Quick free" opens
+  the free picker/wizard; "Use your own key" opens the BYO/endpoint path; "Skip" lands
+  on Home with the nudge; brand-new user sees the free-first framing + working
   skip; returning user with profiles sees the confirmation path (unchanged). No
   change to `auth_controller.dart` / router gating (still never hard-gates on a
   profile).
@@ -256,6 +268,34 @@ ids at implementation time** (vendors change these; the table is a starting poin
 - **Verify:** unit tests: `http://` LAN URL accepted only with the ack flag; key
   optional; the saved triple is `{model, base_url(http), api_key?:null}`. Widget
   test for the ack-gated http path.
+
+### T-F7 — Auto model-discovery for EVERY provider (incl. API-key ones)
+- Ensure the existing `model_discovery_service` + `provider_select_models_screen` are
+  wired for **ALL** providers in `kBuiltInProviders` — not just the free ones. After a
+  key is saved (or a base_url for keyless LAN), the model picker **auto-fetches the
+  live `/models` list** for that provider (Anthropic, OpenAI, Groq, Gemini, OpenRouter,
+  Cerebras, NIM, Zen, otherCompatible). The curated `defaultModelId` is pre-selected,
+  but the user can pick any discovered model. Where a provider lacks a usable `/models`
+  endpoint, fall back to the template's curated list (no dead end).
+- **Verify:** unit tests per provider class: with a mocked `/models` response the
+  picker lists the returned ids; on `/models` failure it falls back to the curated
+  list; the default model is pre-selected; a key-required provider with no key shows
+  the curated list until a key is entered. Confirm discovery runs for **API-key**
+  providers (Anthropic/OpenAI), not only free ones.
+
+### T-F8 — (Stretch) device-code "Sign in with…" for providers that actually support it
+- **Reality (verified 2026-06-05):** OpenCode **Zen has NO OAuth** (their own docs +
+  open feature request "Zen OAuth login" #8526). The genuine no-key OAuth options are
+  **GitHub Copilot** and **OpenAI ChatGPT** via **device-code flow**. So: for these two
+  ONLY, offer a "Sign in with GitHub Copilot / OpenAI" button that runs the device-code
+  flow (show user-code → they authorize in a browser → poll for the token → save as the
+  provider credential). This is the closest legitimate "sign in, no key" path. **Do NOT
+  fabricate an OpenCode-OAuth button — it does not exist.**
+- This is a **stretch** (queued behind T-F1..T-F7): if it can't land cleanly in the
+  task budget, mark it `[DEFERRED]` and ship the key-wizard as the headline free path.
+- **Verify:** unit tests for the device-code state machine (request code → pending →
+  authorized → token saved; denied/timeout handled). Gated so only Copilot/OpenAI show
+  the OAuth button; all other providers keep the key/endpoint path.
 
 ### T-F6 — (Stretch) opt-in free-model fallback rotation
 - Add an OPT-IN "Auto-fallback on rate limit" setting: maintain an ordered list of

@@ -359,17 +359,26 @@ the registry contains no mutating tool and that path-escape attempts are rejecte
   usage + non-empty grounded response, not exact wording). Assert it NEVER attempts
   a mutating action (none exist) and respects iteration/time caps.
 
-### T-L5 — Local LlmProfile kind + hybrid routing
+### T-L5 — Local LlmProfile kind + hybrid routing + Local/Cloud badges
 - Extend `LlmProfile` with `kind ∈ {server, local}` (+ `localModelId`). A profile
-  bound to a downloaded model is `local`. Model picker shows downloaded local
-  models in a clearly-labelled "On-device (read-only)" section.
+  bound to a downloaded model is `local`.
+- **Unified model picker with badges (explicit):** downloaded local models appear in
+  the **SAME** model selector as cloud models — selectable exactly like a normal model,
+  not hidden in a separate flow. Every entry carries a clear badge:
+  **🟢 "Local"** (on-device, read-only) vs **☁️ "Cloud"**. Local models are grouped/
+  labelled "On-device (read-only)" but live in the same picker so switching between a
+  cloud and a local model is one tap. The badge also shows on the **per-chat model
+  badge** (the existing model-badge surface) so you always know which lane a chat uses.
 - Routing: when a chat's selected model is `local`, route to the local lane and
   **dispose any server session/sandbox boot for that chat**; when `server`, the
   existing flow runs unchanged. Add the `local:` id prefix scheme.
 - **Verify:** unit tests for `kind` (de)serialization (round-trips via the cache
   PRD's `toJson`), the routing decision function (local vs server), and the
   "dispose server session on switch-to-local" path (mock the session manager).
-  Server-only chats: assert zero behavioural change.
+  **Widget tests:** the unified picker lists both a downloaded local model AND cloud
+  models; the local entry shows the **"Local"** badge and cloud entries the **"Cloud"**
+  badge; selecting the local one binds a `local` profile; the per-chat model badge
+  reflects the selected lane. Server-only chats: assert zero behavioural change.
 
 ### T-L6 — Local-chat persistence + list integration (looks server-backed)
 - Add `local_conversations` + `local_events` drift tables (§4.7), account-scoped.
