@@ -109,6 +109,10 @@ class ModelDiscoveryService {
         return _discoverGoogle(apiKey, cancelToken);
       case LlmProvider.openai:
       case LlmProvider.openrouter:
+      case LlmProvider.groq:
+      case LlmProvider.cerebras:
+      case LlmProvider.nvidiaNim:
+      case LlmProvider.opencodeZen:
       case LlmProvider.otherCompatible:
         return _discoverOpenAiCompatible(baseUrl, apiKey, cancelToken);
     }

@@ -7,7 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] Picker shows **BYO-key (free options) at the top**, grouped, with Free badges + honest caveat copy; Groq/Cerebras/NVIDIA-NIM/OpenCode-Zen added alongside the existing Gemini/OpenRouter; Anthropic/OpenAI grouped as premium; any OpenAI-compatible/local endpoint clearly available.
+- [x] Picker shows **BYO-key (free options) at the top**, grouped, with Free badges + honest caveat copy; Groq/Cerebras/NVIDIA-NIM/OpenCode-Zen added alongside the existing Gemini/OpenRouter; Anthropic/OpenAI grouped as premium; any OpenAI-compatible/local endpoint clearly available.
 - [ ] A "get a free key in ~60s" wizard per free provider: deep-link → paste → validate → save with a sensible default model pre-filled.
 - [ ] OpenAI-compatible **local-network `http://`** endpoint supported behind an explicit insecure-ack; key optional.
 - [ ] Fresh install has **no blank LLM wall** — free options + on-device-model framing; the step stays skippable; skip lands on Home with a useful nudge.

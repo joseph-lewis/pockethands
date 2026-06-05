@@ -88,22 +88,131 @@ class ProviderPickerScreen extends StatelessWidget {
               ),
             ),
           Expanded(
-            child: ListView.builder(
-              itemCount: kBuiltInProviders.length,
-              itemBuilder: (context, index) {
-                final template = kBuiltInProviders[index];
-                return ListTile(
-                  key: ValueKey('provider-tile-${template.provider.routeId}'),
-                  leading: Icon(template.icon),
-                  title: Text(template.displayName),
-                  subtitle: Text(template.description),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _handleTap(context, template),
-                );
-              },
+            child: ListView(
+              children: _buildSections(context),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Builds the three labelled provider sections (PRD §4 / T-F2): the free
+  /// BYO-key group first, then premium frontier, then the catch-all. Walks
+  /// [LlmProviderGroup.values] in declaration order and, within each group,
+  /// the providers in [kProviderPickerOrder].
+  List<Widget> _buildSections(BuildContext context) {
+    final children = <Widget>[];
+    for (final group in LlmProviderGroup.values) {
+      final templates = [
+        for (final provider in kProviderPickerOrder)
+          if (provider.group == group) templateFor(provider),
+      ];
+      if (templates.isEmpty) continue;
+      children.add(_SectionHeader(group: group));
+      for (final template in templates) {
+        children.add(_ProviderTile(
+          template: template,
+          onTap: () => _handleTap(context, template),
+        ));
+      }
+    }
+    return children;
+  }
+}
+
+/// A labelled section divider above a group of provider tiles.
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({required this.group});
+
+  final LlmProviderGroup group;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      key: ValueKey('provider-section-${group.name}'),
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 6),
+      child: Text(
+        group.title,
+        style: theme.textTheme.labelLarge?.copyWith(
+          color: theme.colorScheme.primary,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
+/// One provider row. Free-tier providers carry a "Free" badge and their
+/// honest caveat one-liner (PRD §4 / G6) below the description.
+class _ProviderTile extends StatelessWidget {
+  const _ProviderTile({required this.template, required this.onTap});
+
+  final LlmProviderTemplate template;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListTile(
+      key: ValueKey('provider-tile-${template.provider.routeId}'),
+      leading: Icon(template.icon),
+      isThreeLine: template.freeTier && template.caveat.isNotEmpty,
+      title: Row(
+        children: [
+          Flexible(child: Text(template.displayName)),
+          if (template.freeTier) ...[
+            const SizedBox(width: 8),
+            _FreeBadge(provider: template.provider),
+          ],
+        ],
+      ),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(template.description),
+          if (template.freeTier && template.caveat.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                template.caveat,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+            ),
+        ],
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: onTap,
+    );
+  }
+}
+
+/// Small "Free" pill rendered on free-tier provider tiles.
+class _FreeBadge extends StatelessWidget {
+  const _FreeBadge({required this.provider});
+
+  final LlmProvider provider;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      key: ValueKey('provider-free-badge-${provider.routeId}'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.primaryContainer,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        'Free',
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: theme.colorScheme.onPrimaryContainer,
+          fontWeight: FontWeight.w700,
+        ),
       ),
     );
   }
