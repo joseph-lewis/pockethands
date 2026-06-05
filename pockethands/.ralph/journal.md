@@ -36,3 +36,13 @@
 - Files changed: .pockethands-patches/v0/tests/push/test_dispatcher_single_source_unchanged.py
 - Commit: (see ralph(iter-028))
 - Notes: Server-side regression proof that the iter-027 dedup coalescer is a no-op for lone IDEs — each source (cursor/claude_code/opencode) delivers one push with its source preserved; independent users/repos all deliver; same-source re-fire after the 8s window delivers again; error/awaiting_input/finished each deliver. Subagent-guard half already covered client-side in tools/gocode-notify/test/claude.test.ts (no SubagentStop on fresh install + stale-ping scrub) — referenced in the new test's docstring, no change needed.
+
+### iter-029 @ 2026-06-05 18:13
+- Task picked: "FOLLOW-UP (T-N2): client fast-path lock in tools/gocode-notify/src/on_stop.ts (best-effort, fail-open defence-in-depth; server dedup in dispatcher.py is authoritative and shipped in iter-027)."
+- Result: success
+- Tests: pass (gocode-notify node --test: 328/328; +22 new dedup tests in test/dedup_lock.test.ts covering the full T-N2 verify matrix; tsc typecheck clean)
+- Lint: flutter analyze = 10 PRE-EXISTING info-level Dart issues only (change is TypeScript-only, zero new findings)
+- Sentinel: skipped (infra) — 8/8 analyzer modules hit transient 429 usage-limit on cx/gpt-5.5-review; non-code, verdict pass 0 findings → skip_if_unreachable=true → gate passed
+- Files changed: tools/gocode-notify/src/dedup_lock.ts (new), tools/gocode-notify/src/on_stop.ts, tools/gocode-notify/src/cli.ts, tools/gocode-notify/test/dedup_lock.test.ts (new), tools/gocode-notify/test/on_stop.test.ts
+- Commit: (see ralph(iter-029))
+- Notes: New checkDedupLock() — repo_key+kind+minute-bucket lock under ~/.gocode/dedup/, suppresses ONLY a fresh DIFFERENT-source notify within an 8s window (env GOCODE_NOTIFY_DEDUP_WINDOW_S, mirrors server). FAIL-OPEN on any fs error/missing repo/stale lock/same-source/disabled window. Wired into on_stop.ts plain-send path only (new mode "deduped"); auto-push git flow + dry-run deliberately never consult the lock so git work is never skipped and the server (T-N1) stays authoritative. cmdOnStop handles "deduped" and still exits 0. Two existing on_stop send-path tests now stub the injectable dedupCheck to stay deterministic (avoids real-fs/clock contamination).

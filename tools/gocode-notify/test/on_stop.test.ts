@@ -90,6 +90,7 @@ test("auto-push OFF → exactly one plain `finished` send; push never runs", asy
     dedupeKey: "sess-stop",
     resolveSettings: stubResolve(settings(false)),
     deriveRepo: async () => REPO,
+    dedupCheck: async () => "send", // T-N2 dedup not under test here — force the send path
     pushImpl: async (o) => {
       pushCalls.push(o);
       return { outcome: "disabled" };
@@ -117,6 +118,7 @@ test("missing auto_push (default blob) → fail-safe send path", async () => {
     source: "cursor",
     resolveSettings: stubResolve({}, "default"),
     deriveRepo: async () => REPO,
+    dedupCheck: async () => "send", // T-N2 dedup not under test here — force the send path
     pushImpl: async () => {
       throw new Error("push must not run");
     },

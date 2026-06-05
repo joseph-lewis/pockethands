@@ -34,6 +34,7 @@ import {
   type ResolvedPushSettings,
 } from "./push.js";
 import { appendLog, send, type SendPayload, type SendResult } from "./send.js";
+import { checkDedupLock, type DedupDecision } from "./dedup_lock.js";
 import type { NotifySettings } from "./settings.js";
 import type { PathOpts } from "./creds.js";
 
@@ -41,6 +42,7 @@ import type { PathOpts } from "./creds.js";
 export type OnStopMode =
   | "push" // auto-push enabled → delegated to the push-on-stop git flow
   | "send" // auto-push disabled → plain `finished` notification
+  | "deduped" // client fast-path saw a fresh cross-source lock → sent nothing
   | "dry-run-send"; // --dry-run with auto-push off → reported, sent nothing
 
 /** Structured result of {@link onStop}. Always resolved; the caller exits 0. */
@@ -72,6 +74,11 @@ export type PushFn = (opts: PushOnStopOptions) => Promise<PushResult>;
 /** The `send` shape this dispatcher depends on (stubbed in tests). */
 export type SendFn = (payload: SendPayload) => Promise<SendResult>;
 
+/** The `checkDedupLock` shape this dispatcher depends on (stubbed in tests). */
+export type DedupCheckFn = (
+  opts: Parameters<typeof checkDedupLock>[0],
+) => Promise<DedupDecision>;
+
 /** Options for {@link onStop}. All side-effecting deps are injectable for tests. */
 export interface OnStopOptions extends PathOpts {
   /** Agent source string, e.g. `cursor` | `claude_code` | `opencode`. */
@@ -88,6 +95,12 @@ export interface OnStopOptions extends PathOpts {
   fetchImpl?: typeof fetch;
   /** Network timeout (ms) forwarded downstream. */
   timeoutMs?: number;
+  /**
+   * Client cross-source dedup window (ms) for the fast-path lock (T-N2). When
+   * omitted, {@link checkDedupLock} resolves it from `GOCODE_NOTIFY_DEDUP_WINDOW_S`
+   * (seconds) or the 8s default — matching the server. `<= 0` disables it.
+   */
+  dedupWindowMs?: number;
   /** Cache TTL (ms) for settings resolution (default 60s, via `config.ts`). */
   ttlMs?: number;
   /** Clock source for the settings cache TTL (defaults to `Date.now`). */
@@ -104,6 +117,8 @@ export interface OnStopOptions extends PathOpts {
   pushImpl?: PushFn;
   /** Plain notification sender. Defaults to the real {@link send}. */
   sendImpl?: SendFn;
+  /** Client cross-source dedup check. Defaults to {@link checkDedupLock}. */
+  dedupCheck?: DedupCheckFn;
   /** Best-effort logger. Defaults to appending to `~/.gocode/notify.log`. */
   log?: (line: string) => void | Promise<void>;
 }
@@ -197,6 +212,32 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
     if (opts.dryRun) {
       await logLine(`dry-run: would send finished (auto-push off, source: ${source}, settings: ${resolved.source})`);
       return { mode: "dry-run-send", settingsSource: resolved.source, repo };
+    }
+
+    // Client fast-path cross-source dedup (T-N2 / PRD §2.2): before the plain
+    // `finished` send, consult a short-TTL lock keyed by repo+kind+minute-bucket.
+    // If another source (e.g. the Cursor `stop` hook vs this Claude `Stop` hook)
+    // already claimed the bucket within the window, skip OUR local send — the
+    // first arrival's notification stands. Best-effort + fail-open: the check
+    // never throws, and on any doubt it returns "send" (the server is the
+    // authoritative coalescer — guardrail §3). Scoped to the plain-send path so
+    // the auto-push git flow above is never skipped.
+    const dedupCheck = opts.dedupCheck ?? checkDedupLock;
+    let decision: DedupDecision = "send";
+    try {
+      decision = await dedupCheck({
+        repoKey: repo?.repo_key,
+        kind: "finished",
+        source,
+        windowMs: opts.dedupWindowMs,
+        home: opts.home,
+      });
+    } catch {
+      decision = "send"; // defence in depth — never let dedup block the send
+    }
+    if (decision === "suppress") {
+      await logLine(`dedup fast-path → suppressed duplicate finished (source: ${source}, settings: ${resolved.source})`);
+      return { mode: "deduped", settingsSource: resolved.source, repo };
     }
 
     const payload: SendPayload = { kind: "finished", source };
