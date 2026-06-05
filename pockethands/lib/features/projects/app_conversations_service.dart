@@ -17,7 +17,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/cache/cache_scope.dart';
 import 'app_conversation.dart';
+import 'conversations_repository.dart';
 
 /// Outcome of an [AppConversationsService.search] call. Pulled out
 /// into a value type so the UI can distinguish "auth expired" (401)
@@ -300,13 +302,36 @@ final appConversationsSearchProvider = FutureProvider.autoDispose
   final cancelToken = CancelToken();
   ref.onDispose(cancelToken.cancel);
   final service = ref.watch(appConversationsServiceProvider);
-  return service.search(
-    baseUrl: q.baseUrl,
+  final repo = ref.watch(conversationsRepositoryProvider);
+  final scope = ref.watch(cacheScopeProvider);
+
+  Future<AppConversationsResult> fetch() => service.search(
+        baseUrl: q.baseUrl,
+        selectedRepository: q.selectedRepository,
+        sandboxId: q.sandboxId,
+        titleContains: q.titleContains,
+        statusIn: q.statusIn,
+        limit: q.limit,
+        cancelToken: cancelToken,
+      );
+
+  // Cacheable when this is a plain list read (Home recent chats — `limit` only —
+  // or a project's chat list — `selected_repository` only). A live title search,
+  // a `status__in` filter (ActiveRunsScreen — live-only), or a `sandbox_id`
+  // filter all bypass the cache: offline search is non-goal N4 and those
+  // surfaces only make sense online.
+  final cacheable = (q.titleContains?.trim().isEmpty ?? true) &&
+      (q.statusIn == null || q.statusIn!.isEmpty) &&
+      (q.sandboxId?.trim().isEmpty ?? true);
+
+  // Read through the cache (T-C5): emit cached chats instantly, revalidate in
+  // the background. Keyed by `(account_id, id)` and, for a project's list, by
+  // `selected_repository`. `limit` caps the served Home recent-chats window.
+  return repo.read(
+    scope: scope,
+    fetch: fetch,
+    cacheable: cacheable,
     selectedRepository: q.selectedRepository,
-    sandboxId: q.sandboxId,
-    titleContains: q.titleContains,
-    statusIn: q.statusIn,
     limit: q.limit,
-    cancelToken: cancelToken,
   );
 });
