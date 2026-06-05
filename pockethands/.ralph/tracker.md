@@ -15,7 +15,7 @@
 - [ ] (T-L5b) Native llama.cpp (GGUF) FFI binding = concrete LocalInferenceEngine (PRD T-L1, the make-or-break gate): arm64 iOS+Android, dual-OS debug+release build verify, fixture-GGUF single-token smoke. Device-build task.
 - [ ] (T-L5c) LocalAskAgent tool-calling loop (PRD T-L4) over the read-only tool registry + unified model picker widget with 🟢Local/☁️Cloud badges + per-chat model badge; wire applyProfileSelection into chat_screen so a local selection actually routes on-device. Widget tests for the picker + badges.
 - [ ] Selecting a local model for a chat routes inference on-device (~1s warm spin-up) and disposes any server session boot for that chat; non-local chats are byte-for-byte unchanged.
-- [ ] The local engine is provably READ-ONLY (no mutating tool exists; path escapes rejected) — asserted by tests.
+- [x] The local engine is provably READ-ONLY (no mutating tool exists; path escapes rejected) — asserted by tests.
 - [ ] A per-project "Make available offline" toggle downloads that repo's text files into an account-namespaced root the model greps/reads.
 - [ ] In airplane mode: pick project → start local chat → ask → grounded answer, end to end.
 - [ ] Local chats persist on-device, appear seamlessly in the chat list (with an "On-device" chip), hydrate on reopen, and NEVER sync to the server.

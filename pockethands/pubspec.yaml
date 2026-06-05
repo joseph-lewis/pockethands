@@ -52,6 +52,12 @@ dependencies:
   # direct dependency so `anthropic_oauth_service.dart` can import it.
   crypto: ^3.0.0
 
+  # Filesystem path manipulation for the Offline-Ask read-only tool registry
+  # (PRD §4.5 / T-L3 — path-confined executor). Already resolved transitively
+  # (1.9.1); promoted to a direct dependency so `read_only_tools.dart` can
+  # import it for root-confinement (normalize / isWithin / relative).
+  path: ^1.9.0
+
   # GitHub OAuth flow via ASWebAuthenticationSession (iOS) / Custom Tabs
   # (Android). Deep-link return scheme is `oh://` — registered on both
   # platforms below (ios/Runner/Info.plist CFBundleURLTypes + android/app/
