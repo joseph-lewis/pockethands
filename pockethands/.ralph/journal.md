@@ -74,3 +74,13 @@
 - Files changed: lib/features/local_models/read_only_tools.dart (new), test/features/local_models/read_only_tools_test.dart (new), pubspec.yaml + pubspec.lock (promote `path` to direct dep), .ralph/tracker.md, .ralph/journal.md
 - Commit: pending
 - Notes: ReadOnlyToolRegistry exposes EXACTLY 4 read tools (read_file/grep/list_dir/glob) via a name-keyed map; zero mutating/exec/network tool exists by construction (static isForbiddenTool + _forbiddenToolNames documents the exclusion). Path confinement canonicalizes the root once (resolveSymbolicLinksSync — avoids /var→/private/var false-trips), rejects absolute + `..`-escape + out-of-root symlink via PathEscape. Pure-Dart, additive; server flow + native engine untouched.
+
+### iter-035 @ 2026-06-05 21:45
+- Task picked: (T-L7a) Per-project offline files FOUNDATION — skip-forward from blocked T-L5b
+- Result: success
+- Tests: pass (flutter test test/features/local_models/offline_files_policy_test.dart → 13/13)
+- Lint: pass (analyze clean on the 2 touched files; baseline info-lints in unrelated files ignored per guardrail)
+- Sentinel: skipped (infra: 10/10 analyzer modules hit 429 usage-limit; non-blocking pass per skip_if_unreachable=true)
+- Files changed: lib/features/local_models/offline_files_policy.dart, test/features/local_models/offline_files_policy_test.dart, .ralph/tracker.md
+- Commit: ba3d26b4
+- Notes: SKIP-FORWARD — first-unchecked T-L5b (native llama.cpp FFI: dual-OS debug+release build matrix + on-device GGUF smoke) is NOT completable in a 30-min unattended iter (4 heavy native compiles + needs arm64 hardware; hard-to-reverse native dep the PRD flags "STOP & escalate"). Toolchains ARE present (NDK, Xcode 26.5, arm64 emulators) so it's not env-impossible, just out-of-budget — left unchecked for a human-attended/long session. Skipped to the first independent runnable task (PRD §4.6 T-L7), chunked it a/b/c per the oracle's T-L2 precedent, shipped pure-Dart T-L7a only. Git root is the PARENT (OpenHandApp); unrelated staged docs/ changes from a parallel process were deliberately EXCLUDED from this commit (committed only my 3 pathspecs).

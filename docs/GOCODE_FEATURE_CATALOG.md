@@ -385,6 +385,19 @@ These three are **next up**, building automatically in order. They turn GoCode f
 > **Combined story for marketing:** *"Bring your own key, use a free cloud model, or
 > run a model right on your phone — GoCode works online, offline, and on any budget."*
 
+- 🔵 **Dynamic Workflows (Fan-Out hardening layer)** *(PRD written)* — For a hard,
+  **wide** task (audit every file, generate a 100-item checklist, review N modules),
+  the agent can **fan out 50–110 cheap worker agents concurrently** — decompose →
+  fan-out → synthesize — and return one merged answer, with a **live progress tile**
+  (stage, workers done/ok, token burn). Two trigger lanes: **LLM-aware** (the agent
+  picks it when the task shape fits, via a microagent rule) and **explicit**
+  (one-tap "Run as Dynamic Workflow" + `/workflow`). **Zero algorithm duplication** —
+  GoCode consumes the *shared* `@bigsms/claude-workflows` MCP whose engine lives in
+  the `claude-pty-bridge` repo (one shared source of truth); the key/endpoint stay
+  local per user. *(Orthogonal to Autopilot: Autopilot is deep/sequential, Dynamic
+  Workflows is wide/concurrent — they compose. PRD:
+  `POCKETHANDS_DYNAMIC_WORKFLOWS_PRD_2026-06-05.md`.)*
+
 ### Genuinely not-built-yet (the real 🟡 list after the audit)
 - 🟡 Full **hybrid local-project mode** — download chosen repos for **edit-capable**
   local work (biggest effort; distinct safety design; future PRD).
