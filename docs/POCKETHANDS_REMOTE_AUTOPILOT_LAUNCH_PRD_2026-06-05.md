@@ -381,6 +381,85 @@ Client work required:
    that's the point: it's just an Autopilot run that happens to have been fired
    from a desktop).
 
+## 5.5 Shipping the update — auto-publish to npm (the `npx` deploy)
+
+The new `launch` command + `gocode_launch_autopilot` MCP tool live in the
+**already-published** `@trygocode/notify` package (current `latest` = `0.1.6`,
+authed npm publisher is live). Today the npm publish is a **manual** step
+(`npm version` + `npm publish`; see `docs/GOCODE_NOTIFY_MANUAL_STEPS.md` §5 and
+`pockethands/docs/POCKETHANDS_DEPLOY_RUNBOOK.md` §2). This PRD makes the publish
+**automatic** so that when the Ralph loop finishes building `launch`, a new
+version is pushed to npm and `npx @trygocode/notify@latest` immediately serves
+it — no human npm step.
+
+### Design: tag-triggered GitHub Actions publish (adopted)
+
+| Option | Mechanism | Verdict |
+|---|---|---|
+| **A. GitHub Actions on a version-tag push** | Pushing a `notify-v*` git tag triggers a workflow that builds + tests + `npm publish` using an `NPM_TOKEN` repo secret. | ✅ **ADOPT.** Standard, auditable, secret never leaves CI, decoupled from the loop's git identity. The loop just bumps the version + pushes the tag (a normal git op it already does). |
+| **B. Ralph loop runs `npm publish` directly** | The loop bumps + publishes from the build host using its local npm login. | ❌ REJECT as the default — couples publish to whatever host/login the loop runs on; an automation token on the build host has wide blast radius; harder to audit. (Kept as a documented fallback only.) |
+| **C. Publish on GitHub Release** | Workflow fires on Release creation. | ⚠️ Viable but adds a manual Release step — defeats "fully automatic." Tag-push (A) is strictly simpler. |
+
+### What the workflow does (`.github/workflows/notify-publish.yml`)
+
+Triggered on `push` of tags matching `notify-v*.*.*`:
+1. Checkout, set up Node 18+ (matches `engines.node`).
+2. `cd tools/gocode-notify && npm ci`.
+3. `npm run build` + `npm test` + `npm run typecheck` — **publish ONLY if green**
+   (a failing build/test must NOT publish a broken package).
+4. **Guard:** assert the git tag version == `package.json` `version` (fail loudly
+   on mismatch so a stale tag can't publish the wrong version).
+4b. **Version single-source guard (fixes a real shipped bug):** the CLI's
+   `src/version.ts` currently hardcodes `VERSION` and has **drifted** —
+   published `@trygocode/notify@0.1.6` reports `--version` as `0.1.3` because
+   `version.ts` was never bumped. The workflow (and the T14 bump step) MUST keep
+   `version.ts` in lockstep with `package.json` — either (preferred) generate
+   `version.ts`/read the version from `package.json` at build time, or assert
+   `VERSION === package.json.version` and fail the publish on mismatch. No release
+   may ship a `--version` that disagrees with the npm version again.
+5. **Idempotence guard:** if that exact version is already on npm
+   (`npm view @trygocode/notify@<v>`), skip publish with a clear log line (so a
+   re-run / re-pushed tag is a no-op, not an error).
+6. `npm publish --access public` using `NODE_AUTH_TOKEN` from the `NPM_TOKEN`
+   repo secret. Provenance (`--provenance`) enabled for supply-chain trust.
+
+### What the Ralph loop does at end-of-PRD (the auto part)
+
+As the final build step (a tracker task), the loop:
+1. Bumps `tools/gocode-notify/package.json` `version` (minor bump — `launch` is a
+   new feature: `0.1.6 → 0.2.0`), updates the README/changelog line.
+2. Commits, and **creates + pushes the `notify-v0.2.0` tag** — which fires the
+   publish workflow above. (The loop already auto-commits + pushes; tagging is
+   one extra `git tag` + `git push --tags`.)
+3. Net effect: the loop finishes → tag pushed → CI publishes → within minutes
+   `npx @trygocode/notify@latest setup` serves the version WITH `launch`. The
+   user just re-runs setup on their machine (§5.5 "installing the update").
+
+### Operator one-time setup (human, documented — not loop work)
+
+- Create an **npm automation token** for the `@trygocode` scope and add it as the
+  `NPM_TOKEN` repo secret in GitHub. (This is the only human gate; documented in
+  `GOCODE_NOTIFY_MANUAL_STEPS.md` as a new §5b.) Without it the workflow fails
+  closed (no publish) — it never publishes unauthenticated.
+
+### Installing the update on a machine (what the user does to test)
+
+Because `npx @trygocode/notify@latest` always resolves the newest published
+version, **the user re-runs the same one-liner** to pick up `launch`:
+
+```bash
+# Pick up the newest published version (clears any npx cache of an older one):
+npx @trygocode/notify@latest setup            # re-pairs (idempotent) + writes launch rule/MCP
+# or, if installed globally:
+npm install -g @trygocode/notify@latest
+gocode-notify launch "build me X"             # the new command
+```
+
+> **Until `launch` is published** (i.e. right now, pre-build), the latest
+> published version `0.1.6` is notify-only. Installing it today lets the user
+> test pairing + notify + the existing MCP tools in Cursor; `launch` appears
+> after the loop ships `0.2.0`.
+
 ## 6. Trust boundary — why this ships in the BASE `@trygocode/notify` package
 
 The Chat-Link PRD (`FUTURE_PRD_IDE_CHAT_LINK.md`) deliberately puts transcript
@@ -433,7 +512,9 @@ package's README "this package never reads your conversation content" promise
 - [ ] (T10) CLI — install the launch skill/rule snippet via `setup.ts` per-runtime writers (Cursor rule, Claude skill, OpenCode) from a new `rule-content.ts` export (trigger phrases + what-it-does + offload guardrails incl. "fresh server agent, no local file access — pass a self-contained task"). Tests: snippet written to each runtime, idempotent re-run, uninstall removes ONLY our snippet.
 - [ ] (T11) App — Active Runs discovery + origin badge: call `GET /api/v1/ralph/active`, merge IDE-launched loops into the Active Runs screen, badge "Launched from <IDE>" on the tile + stream/progress headers; tapping opens the existing stream/progress/stop/answer screens unchanged. Widget tests: badge renders from metadata, IDE-launched loop appears in the list, navigation into existing screens.
 - [ ] (T12) App — completion/halt push deep-links into the launched loop's conversation/Autopilot view and the banner reads "Autopilot (from <IDE>) — done/needs you". Test: push with origin routes to the conversation, banner copy, no-origin push still routes correctly (back-compat).
-- [ ] (T13) Docs + catalog: update `GOCODE_FEATURE_CATALOG.md` (flip item #12 from idea → QUEUED/SHIPPED as appropriate) and write a `/docs` summary of the shipped pipeline. (Docs-only checkbox — no code.)
+- [ ] (T13) Auto-publish CI: add `.github/workflows/notify-publish.yml` (§5.5) — on `notify-v*.*.*` tag push, `npm ci` + build + test + typecheck in `tools/gocode-notify`, guard tag-version == package version, skip if that version already on npm, then `npm publish --access public --provenance` via the `NPM_TOKEN` secret. Document the operator's one-time `NPM_TOKEN` setup in `GOCODE_NOTIFY_MANUAL_STEPS.md` (new §5b). Verify the workflow YAML lints (e.g. `actionlint` or a dry parse) — no live publish in CI tests.
+- [ ] (T14) Version bump + tag as the FINAL build step: bump `tools/gocode-notify/package.json` to `0.2.0` (minor — `launch` is a new feature), update the README/changelog to document the `launch`/`autopilot` command + `gocode_launch_autopilot` tool, commit, and create + push the `notify-v0.2.0` tag so the T13 workflow publishes. (The loop's normal auto-commit/push already covers the commit; this adds the tag push.) Verify `npm pack` produces a tarball whose `dist/src/launch.js` + the new MCP tool are present (local pack check, not a publish).
+- [ ] (T15) Docs + catalog: update `GOCODE_FEATURE_CATALOG.md` (flip item #12 from idea → QUEUED/SHIPPED as appropriate, note "ships in `@trygocode/notify` ≥0.2.0") and write a `/docs` summary of the shipped pipeline incl. the auto-publish flow. (Docs-only checkbox — no code.)
 - [ ] `flutter analyze` clean; CLI `npm test` + `tsc` green; server `pytest` for the new push/ralph tests green; Sentinel pass; per-user isolation tests (cross-user launch + cross-user active-list) RED-on-leak and currently green.
 <!-- TASKS_END -->
 
@@ -461,4 +542,11 @@ package's README "this package never reads your conversation content" promise
 Medium. Server ~2 days (the mint bridge + endpoint + active-list + tests are the
 bulk; the loop-spawn reuse is free). CLI/MCP ~1–1.5 days (mirrors the existing
 `send`/MCP scaffolding closely). App ~1–1.5 days (mostly reuse of existing Ralph
-screens + a discovery call + a badge). Treat as its own Ralph PRD.
+screens + a discovery call + a badge). CI auto-publish ~0.25 day (one workflow +
+the version-bump/tag final step). Treat as its own Ralph PRD.
+
+> **Auto-deploy summary (the user's explicit ask):** the loop ships the update to
+> npm **automatically** — it bumps the version, pushes a `notify-v*` tag, and a
+> GitHub Actions workflow publishes to npm (T13/T14). The only human gate is the
+> one-time `NPM_TOKEN` repo secret. After it ships, `npx @trygocode/notify@latest`
+> serves `launch` with no further action.

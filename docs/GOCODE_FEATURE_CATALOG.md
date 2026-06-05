@@ -395,7 +395,8 @@ These three are **next up**, building automatically in order. They turn GoCode f
   you.** Reuses the existing `@trygocode/notify` `gck_` pairing (no new login); the
   server bridges the trusted key → a short-lived loop credential (no OH JWT ever
   lands on the desktop). Reads **no chat content** — only the explicit task you hand
-  it — so it ships in the **base** notify package. *(Distinct from IDE Chat-Link,
+  it — so it ships in the **base** notify package (`@trygocode/notify` ≥0.2.0,
+  auto-published to npm via CI when the build loop tags a release). *(Distinct from IDE Chat-Link,
   which streams a read-only transcript the other way; and from Dynamic Workflows,
   which is wide/concurrent — this is the deep/sequential Autopilot loop, launched
   remotely. PRD: `POCKETHANDS_REMOTE_AUTOPILOT_LAUNCH_PRD_2026-06-05.md`.)*
