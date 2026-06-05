@@ -76,3 +76,13 @@
 - Files changed: test/features/conversations/profiles_service_payload_invariant_test.dart
 - Commit: pending
 - Notes: Test-only invariant lock (PRD §8 no-server-change + no-secret). Fake Dio HttpClientAdapter captures saveProfile POST body; asserts {llm:{model,base_url,api_key}} exact shape for every kBuiltInProviders template, null/empty/omitted apiKey semantics, secret never in debugPrint nor LlmProfile.toJson()/toString(). No production code changed.
+
+### iter-033 @ 2026-06-06 00:55
+- Task picked: Saved defaults (active/Autopilot/Sentinel) are preserved.
+- Result: success
+- Tests: pass (14 new: profiles_default_preservation_test.dart)
+- Lint: pass (scoped "No issues found")
+- Sentinel: pass (verdict=pass, 0 findings; reviewer hit transient 429 → non-blocking pass-through. First attempt skipped on ANALYZER_NO_REPO_ACCESS — needed pockethands/ prefix stripped since repoPath is the subdir; retried with relative paths.)
+- Files changed: test/features/conversations/profiles_default_preservation_test.dart
+- Commit: pending
+- Notes: PRD §8 default-preservation invariant. Test-only — no production change. The 3 saved defaults live behind DISTINCT endpoints: active→POST .../profiles/{name}/activate; Autopilot/Sentinel/Oracle→POST /api/v1/settings (default_ralph_runner_profile / default_sentinel_review_profile / default_ralph_oracle_profile). Adding a profile = saveProfile→POST .../profiles/{name}. Fake Dio HttpClientAdapter records request paths; for EVERY kBuiltInProviders template asserts saveProfile hits ONLY the profile-save endpoint, never /activate, never /api/v1/settings. Positive controls confirm activateProfile/updateField DO hit the mutation endpoints so the guards are real. Plus UserSettings.fromJson default round-trip.
