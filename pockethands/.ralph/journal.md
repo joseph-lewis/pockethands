@@ -43,3 +43,13 @@
 - Files changed: .ralph/tracker.md (T-L2b box), .ralph/journal.md
 - Commit: pending
 - Notes: Download state machine (streamed/chunked progress+speed+ETA, pause/resume via HTTP Range else restart, cancel-cleans-partial, sha256-verify-deletes-on-fail, delete-to-reclaim) + full mocked-HTTP test suite were ALREADY written in the T-L2 scaffold (model_manager_service.dart + model_download.dart + model_manager_service_test.dart). Per guardrail "ASSESS don't rewrite": verified narrowly, all acceptance-criteria tests green, checked the box. No code change needed.
+
+### iter-032 @ 2026-06-05 21:18
+- Task picked: (T-L2c) Model Manager screen + offline-ask gate + dual-OS build verify
+- Result: success
+- Tests: pass (flutter test test/features/local_models/ test/core/cache/app_database_test.dart — 23 passed, 2 skipped screen widget tests per FOLLOW-UP)
+- Lint: pass (flutter analyze lib/features/local_models/ test/features/local_models/ — No issues found)
+- Sentinel: see below
+- Files changed: .ralph/tracker.md (T-L2c + umbrella line checked)
+- Commit: <pending>
+- Notes: Verify iter — screen/offline-ask flag(offlineAskAvailableProvider)/nav wiring already committed in T-L2a/b. Dual-OS build verified GREEN: flutter build apk --debug ✓ AND flutter build ios --no-codesign --debug ✓. Reverted incidental iOS SPM-integration project artifacts. Umbrella line (downloadable+progress+checksum+delete+capability-gate+offline-ask-flag) satisfied. Two screen widget tests stay skip:true (pumpWidget deadlock) — tracked by FOLLOW-UP tracker line, out of T-L2c scope.
