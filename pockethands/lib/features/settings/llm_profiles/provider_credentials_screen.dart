@@ -97,6 +97,7 @@ class _ProviderCredentialsScreenState
   bool _obscureKey = true;
   bool _busy = false;
   bool _manualMode = false; // AC-5 fallback
+  bool _insecureHttpAck = false; // T-F5: gates plain http:// (LAN only)
   String? _fallbackMessage;
   String? _error;
 
@@ -122,20 +123,36 @@ class _ProviderCredentialsScreenState
       kAnthropicConsoleOauthEnabled &&
       !_manualMode;
 
+  /// True when the user-entered Base URL uses plain `http://` (not `https`).
+  /// Plain HTTP is unencrypted, so we only allow it for local-network
+  /// endpoints (Ollama / LM Studio / vLLM / a LAN LiteLLM proxy) behind an
+  /// explicit insecure acknowledgement (T-F5). Returns false when the field
+  /// is empty or the base URL isn't editable (Anthropic/Google fixed hosts).
+  bool get _isPlainHttp {
+    if (!_needsBaseUrl) return false;
+    final u = Uri.tryParse(_baseUrlCtrl.text.trim());
+    return u != null && u.scheme == 'http';
+  }
+
   /// The API key is OPTIONAL: many endpoints (local Ollama, LM Studio, a
   /// reverse-proxy that injects auth, or any keyless gateway) accept no key
   /// at all. We therefore do NOT gate "Connect" on a non-empty key — if a
   /// key IS required, discovery returns 401/403 and the snackbar tells the
   /// user; if discovery isn't supported, the manual-model fallback kicks in.
   /// The only hard requirement is a syntactically valid Base URL for the
-  /// providers that need one (Anthropic/Google use a fixed host).
+  /// providers that need one (Anthropic/Google use a fixed host) — and, for a
+  /// plain `http://` LAN endpoint, the insecure-acknowledgement check (T-F5).
   bool get _canConnect {
     if (!_needsBaseUrl) return true;
     final u = Uri.tryParse(_baseUrlCtrl.text.trim());
-    return u != null &&
+    final validScheme = u != null &&
         u.hasScheme &&
         (u.scheme == 'http' || u.scheme == 'https') &&
         u.host.isNotEmpty;
+    if (!validScheme) return false;
+    // Plain http:// is allowed only once the user ticks the LAN-only ack.
+    if (u.scheme == 'http' && !_insecureHttpAck) return false;
+    return true;
   }
 
   @override
@@ -525,14 +542,43 @@ class _ProviderCredentialsScreenState
                 key: const ValueKey('provider-credentials-base-url'),
                 controller: _baseUrlCtrl,
                 enabled: !_manualMode && !_busy,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Base URL',
-                  helperText: 'OpenAI-compatible endpoint, e.g. '
-                      'https://api.openai.com/v1',
-                  border: OutlineInputBorder(),
+                  helperMaxLines: 3,
+                  helperText: widget.provider == LlmProvider.otherCompatible
+                      ? 'OpenAI-compatible endpoint. Point at Ollama / '
+                          'LM Studio / vLLM / a LAN LiteLLM proxy. https:// '
+                          'expected; http:// allowed for local network only.'
+                      : 'OpenAI-compatible endpoint, e.g. '
+                          'https://api.openai.com/v1',
+                  border: const OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 16),
+              // T-F5: plain http:// is unencrypted — only surface it once an
+              // http URL is typed, and gate Connect on this LAN-only ack.
+              if (_isPlainHttp && !_manualMode) ...[
+                CheckboxListTile(
+                  key: const ValueKey('provider-credentials-insecure-http-ack'),
+                  value: _insecureHttpAck,
+                  onChanged: _busy
+                      ? null
+                      : (v) => setState(() => _insecureHttpAck = v ?? false),
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text(
+                    'Allow insecure http:// — local network only',
+                  ),
+                  subtitle: Text(
+                    'Plain HTTP is unencrypted. Only use it for a LAN '
+                    'endpoint you control (Ollama / LM Studio / vLLM / a '
+                    'local LiteLLM proxy).',
+                    style:
+                        text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
             ],
             TextField(
               key: const ValueKey('provider-credentials-api-key'),

@@ -36,3 +36,13 @@
 - Files changed: provider_credentials_screen.dart, provider_credentials_wizard_test.dart
 - Commit: 607f1aa8
 - Notes: T-F3. Wizard gated on LlmProviderTemplate.freeTier; non-free providers keep the unchanged form (extracted to _buildStandardForm). Validate probes via existing modelDiscoveryServiceProvider (Ok/Unsupported→save curated defaultModelId; Unauthorized/Error→inline error; blank key rejected). Save uses existing profilesService {model,base_url,api_key} triple — NO server change. url_launcher is NOT a dep here, so "get a free key" copies keyHelpUrl to clipboard (same convention as settings_hub About rows) — reversible default, no question raised. Secondary "Pick a specific model instead" reuses _connect so wizard is never a dead end. Repo root is OpenHandApp/; docs/ changes in tree are a parallel loop's — left untouched.
+
+### iter-029 @ 2026-06-06 00:35
+- Task picked: OpenAI-compatible local-network http:// endpoint supported behind an explicit insecure-ack; key optional.
+- Result: success
+- Tests: pass (11 scoped credentials-screen: 4 new T-F5 + 7 existing)
+- Lint: pass (touched files "No issues found"; full-project exit-1 is 10 pre-existing info lints in unrelated files, unchanged by this diff)
+- Sentinel: pass (verdict=pass, 0 findings; reviewer hit transient 429 → non-blocking pass-through, same as iter-028. First attempt skipped on ANALYZER_NO_REPO_ACCESS — diff needs the pockethands/ prefix stripped since repoPath is the subdir; retried with relative paths.)
+- Files changed: provider_credentials_screen.dart, provider_credentials_screen_test.dart
+- Commit: pending
+- Notes: T-F5. otherCompatible now gates plain http:// behind a LAN-only ack CheckboxListTile (key 'provider-credentials-insecure-http-ack'); https stays the clean default (no ack shown). _isPlainHttp derives the gate from the URL scheme so the ack appears/hides live as the user edits the base URL; _canConnect blocks http:// until acked. Base-URL helper text for otherCompatible now points at Ollama/LM Studio/vLLM/LiteLLM. Key stays OPTIONAL (no change to that path). No server change — saved triple is still {model, base_url(http), api_key?:null}. Repo root is OpenHandApp/; the pockethands/ subdir is where the Flutter app lives.

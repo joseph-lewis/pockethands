@@ -209,6 +209,140 @@ void main() {
       );
     });
 
+    // ─── T-F5: OpenAI-compatible / local-network http:// endpoint ──────────
+
+    testWidgets(
+        'otherCompatible: https:// base URL hides the insecure ack and '
+        'Connect is enabled (key optional)', (tester) async {
+      await tester.pumpWidget(
+        harness(const ModelDiscoveryOk(<DiscoveredModel>[]),
+            provider: LlmProvider.otherCompatible),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('provider-credentials-base-url')),
+        'https://lan.example/v1',
+      );
+      await tester.pumpAndSettle();
+
+      // No insecure ack for an https endpoint.
+      expect(
+        find.byKey(const ValueKey('provider-credentials-insecure-http-ack')),
+        findsNothing,
+      );
+      // Connect enabled with a blank key (key optional).
+      final connect = tester.widget<FilledButton>(
+        find.byKey(const ValueKey('provider-credentials-connect')),
+      );
+      expect(connect.onPressed, isNotNull);
+    });
+
+    testWidgets(
+        'otherCompatible: http:// LAN URL is gated — Connect disabled until '
+        'the insecure ack is ticked (T-F5)', (tester) async {
+      await tester.pumpWidget(
+        harness(const ModelDiscoveryOk(<DiscoveredModel>[]),
+            provider: LlmProvider.otherCompatible),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('provider-credentials-base-url')),
+        'http://192.168.1.50:11434/v1',
+      );
+      await tester.pumpAndSettle();
+
+      // The ack checkbox appears for a plain-http URL …
+      final ackFinder =
+          find.byKey(const ValueKey('provider-credentials-insecure-http-ack'));
+      expect(ackFinder, findsOneWidget);
+      // … and Connect is BLOCKED until it's ticked.
+      FilledButton connect() => tester.widget<FilledButton>(
+            find.byKey(const ValueKey('provider-credentials-connect')),
+          );
+      expect(connect().onPressed, isNull,
+          reason: 'plain http:// must be gated on the insecure ack');
+
+      await tester.tap(ackFinder);
+      await tester.pumpAndSettle();
+
+      expect(connect().onPressed, isNotNull,
+          reason: 'ticking the ack unlocks the http:// LAN endpoint');
+    });
+
+    testWidgets(
+        'otherCompatible: acked http:// connects with the http base URL and a '
+        'blank key (saved triple = {model, base_url(http), api_key:null}) '
+        '(T-F5)', (tester) async {
+      final capturedBaseUrls = <String>[];
+      final capturedKeys = <String>[];
+      await tester.pumpWidget(
+        harness(
+          const ModelDiscoveryOk(<DiscoveredModel>[DiscoveredModel(id: 'qwen')]),
+          provider: LlmProvider.otherCompatible,
+          onModels: (m, baseUrl, key) {
+            capturedBaseUrls.add(baseUrl);
+            capturedKeys.add(key);
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('provider-credentials-base-url')),
+        'http://localhost:1234/v1',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('provider-credentials-insecure-http-ack')),
+      );
+      await tester.pumpAndSettle();
+      // No key entered — keyless LAN endpoint.
+      await tester
+          .tap(find.byKey(const ValueKey('provider-credentials-connect')));
+      await tester.pumpAndSettle();
+
+      expect(capturedBaseUrls.single, 'http://localhost:1234/v1');
+      expect(capturedKeys.single, '',
+          reason: 'key is optional for a keyless LAN endpoint');
+    });
+
+    testWidgets(
+        'otherCompatible: switching http:// → https:// clears the ack gate '
+        '(T-F5)', (tester) async {
+      await tester.pumpWidget(
+        harness(const ModelDiscoveryOk(<DiscoveredModel>[]),
+            provider: LlmProvider.otherCompatible),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('provider-credentials-base-url')),
+        'http://lan.local/v1',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('provider-credentials-insecure-http-ack')),
+        findsOneWidget,
+      );
+
+      await tester.enterText(
+        find.byKey(const ValueKey('provider-credentials-base-url')),
+        'https://lan.local/v1',
+      );
+      await tester.pumpAndSettle();
+      // Ack gone, and Connect is enabled for the secure URL.
+      expect(
+        find.byKey(const ValueKey('provider-credentials-insecure-http-ack')),
+        findsNothing,
+      );
+      final connect = tester.widget<FilledButton>(
+        find.byKey(const ValueKey('provider-credentials-connect')),
+      );
+      expect(connect.onPressed, isNotNull);
+    });
+
     testWidgets('401: Unauthorized shows a snackbar and keeps the form',
         (tester) async {
       await tester.pumpWidget(
