@@ -21,6 +21,32 @@ DEFAULT_DB_PATH = Path('/data/openhands/billing/entitlements.db')
 STRIPE_WEBHOOK_SECRET_ENV = 'STRIPE_WEBHOOK_SECRET'
 STRIPE_SECRET_KEY_ENV = 'STRIPE_SECRET_KEY'
 
+# Stripe Price IDs (Commercial PRD §4 T-C3) — one env var per purchasable
+# (tier, billing cycle). Env-driven so test/live Price ids NEVER touch code
+# (PRD §3 "Stripe Price IDs are env-driven so test/live keys never touch
+# code"; §5 rule 1 test-mode-first). Free has no Price (it's $0) and Team is
+# contact-us, so neither appears here — the checkout route only accepts the
+# purchasable tiers. Empty when unset → checkout returns 503 (inert until the
+# operator configures real Price ids).
+STRIPE_PRICE_ENV: dict[tuple[str, str], str] = {
+    ('pro', 'monthly'): 'STRIPE_PRICE_PRO_MONTHLY',
+    ('pro', 'yearly'): 'STRIPE_PRICE_PRO_YEARLY',
+    ('power', 'monthly'): 'STRIPE_PRICE_POWER_MONTHLY',
+    ('power', 'yearly'): 'STRIPE_PRICE_POWER_YEARLY',
+}
+
+# Deep-link return targets (PRD §4 T-C3 "deep-link return"). The app registers
+# the `oh://` custom scheme (see AndroidManifest / Info.plist — same scheme
+# flutter_web_auth_2 uses for the OAuth callback). Hosted Checkout + Customer
+# Portal bounce the user back into the app via these. Operator-overridable so
+# a web build can point them at an https landing page instead.
+CHECKOUT_SUCCESS_URL_ENV = 'STRIPE_CHECKOUT_SUCCESS_URL'
+DEFAULT_CHECKOUT_SUCCESS_URL = 'oh://billing/checkout-complete'
+CHECKOUT_CANCEL_URL_ENV = 'STRIPE_CHECKOUT_CANCEL_URL'
+DEFAULT_CHECKOUT_CANCEL_URL = 'oh://billing/checkout-cancelled'
+PORTAL_RETURN_URL_ENV = 'STRIPE_PORTAL_RETURN_URL'
+DEFAULT_PORTAL_RETURN_URL = 'oh://billing/portal-return'
+
 # PRD §9.4 — falls back to env-var allowlist alongside the DB gate so
 # founders / early testers can be comped without writing DB rows.
 COMMUNITY_FALLBACK_ENV = 'OH_MCP_COMMUNITY_SUBMITTERS_FALLBACK'
@@ -59,6 +85,30 @@ def stripe_webhook_secret() -> str:
 
 def stripe_secret_key() -> str:
     return os.environ.get(STRIPE_SECRET_KEY_ENV, '')
+
+
+def stripe_price_id(tier: str, cycle: str) -> str:
+    """Resolve the env-configured Stripe Price id for a (tier, cycle) pair.
+
+    Returns '' for an unknown pair OR an unset env var — the checkout route
+    treats empty as "not configured" and 503s rather than guessing a Price.
+    """
+    env_name = STRIPE_PRICE_ENV.get((tier, cycle))
+    if env_name is None:
+        return ''
+    return os.environ.get(env_name, '')
+
+
+def checkout_success_url() -> str:
+    return os.environ.get(CHECKOUT_SUCCESS_URL_ENV, DEFAULT_CHECKOUT_SUCCESS_URL)
+
+
+def checkout_cancel_url() -> str:
+    return os.environ.get(CHECKOUT_CANCEL_URL_ENV, DEFAULT_CHECKOUT_CANCEL_URL)
+
+
+def portal_return_url() -> str:
+    return os.environ.get(PORTAL_RETURN_URL_ENV, DEFAULT_PORTAL_RETURN_URL)
 
 
 def community_fallback_allowlist() -> set[str]:

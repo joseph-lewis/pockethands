@@ -89,3 +89,39 @@ class PlanOut(BaseModel):
     price_yearly_usd: int | None = None
     current_period_end: datetime | None = None
     limits: TierLimitsOut
+
+
+# ─── Checkout / portal sessions (Commercial PRD §4 T-C3) ─────────────────────
+
+# Only the purchasable tiers — Free is $0 (no checkout) and Team is contact-us.
+PurchasableTier = Literal['pro', 'power']
+BillingCycle = Literal['monthly', 'yearly']
+
+
+class CheckoutRequest(BaseModel):
+    """POST /api/billing/checkout body. The (tier, cycle) pair maps to a single
+    env-configured Stripe Price id server-side — the client never sends a Price
+    id (PRD §5 rule 3 — the app reflects, it never asserts billing internals).
+    A `free`/`team` tier or unknown cycle is rejected by the Literal (422)."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    tier: PurchasableTier
+    cycle: BillingCycle
+
+
+class CheckoutSessionOut(BaseModel):
+    """POST /api/billing/checkout response — just the hosted Checkout URL the
+    app opens. No Stripe ids / secrets ever cross this boundary."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    url: str
+
+
+class PortalSessionOut(BaseModel):
+    """POST /api/billing/portal response — the hosted Customer Portal URL."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    url: str

@@ -9,7 +9,7 @@
 <!-- TASKS_START -->
 - [x] Tier config + entitlement store; everyone defaults Free.
 - [x] `GET /entitlements` + app current-plan reflection.
-- [ ] Stripe checkout + portal session routes (test mode); deep-link return.
+- [x] Stripe checkout + portal session routes (test mode); deep-link return.
 - [ ] Webhook → entitlement transitions (active/past_due/canceled→Free), signed + idempotent.
 - [ ] Plans screen + upgrade/manage UX + app-wide gating prompts.
 - [ ] Enforcement: concurrent-loop cap, tier-aware idle→hibernate (reaper enabled), storage cap + auto-archive (+ Free 30-day history).
