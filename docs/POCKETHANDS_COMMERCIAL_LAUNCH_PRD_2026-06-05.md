@@ -165,8 +165,15 @@ Every enforcement task reads from this config — never hard-code numbers in gat
 ---
 
 ## 5. Hard guardrails (for Ralph)
-1. **TEST-MODE STRIPE ONLY** — wire everything with test keys. The **live-mode flip +
-   bank link** is an OPERATOR step (§8), never automated in a Ralph task.
+1. **TEST-MODE STRIPE ONLY + UNATTENDED-SAFE.** Wire everything with **fake/fixture
+   keys** in code + tests — NO real Stripe account is required to complete any Ralph
+   task here. The **live-mode flip + bank link + real product/price creation** is an
+   OPERATOR step (§8), never automated. **Do NOT stop and wait for a human** at any
+   point: if a task appears to need a real Stripe account/keys, that's a sign you've
+   crossed into the operator tail — implement the code path against fixtures, mark the
+   live-dependent verification `[DEFERRED — operator: real Stripe account]` in
+   `.ralph/tracker.md`, and continue to the next task. The loop must never block waiting
+   for Stripe credentials.
 2. **NEVER COMMIT SECRETS** (AGENTS.md rule 2) — Stripe secret + webhook signing secret
    are env-only; tests use fakes/fixtures, not real keys.
 3. **ENTITLEMENTS ARE SERVER-SIDE TRUTH** — the app reflects, it never asserts a tier.
