@@ -27,7 +27,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
+import '../../services/push_notification_service.dart' show sourceLabelFor;
 import '../conversations/chat_screen.dart';
+import '../ide_chats/external_ide_chat_screen.dart';
+import '../ide_chats/ide_chats_service.dart';
 import '../projects/app_conversation.dart';
 import '../projects/app_conversations_service.dart';
 import '../projects/git_repositories_service.dart';
@@ -81,6 +84,78 @@ const Duration kHomeAiAutoNavigateDelay = Duration(milliseconds: 1200);
 /// data arrives. This is what makes a chat that finishes server-side appear
 /// without the user having to pull-to-refresh (user request 2026-06-04).
 const Duration kHomeBackgroundRefreshInterval = Duration(minutes: 2);
+
+/// A row in the home "Recent chats" surface (T-N4 / FUTURE_PRD_IDE_CHAT_LINK).
+///
+/// The home list interleaves two kinds of recents by recency: normal in-app
+/// [AppConversation]s ([HomeRecentChat]) and read-only synced IDE transcripts
+/// ([HomeRecentSyncedChat]) uploaded by the optional `@trygocode/sync`
+/// companion. A synced row is clearly badged read-only and taps through to the
+/// [ExternalIdeChatScreen] viewer instead of the live chat screen.
+@immutable
+sealed class HomeRecentItem {
+  const HomeRecentItem();
+
+  /// The recency timestamp used to sort the merged list (newest first). Rows
+  /// without a timestamp sink to the bottom (mirrors the chat-only sort).
+  DateTime? get timestamp;
+}
+
+/// A normal in-app conversation row.
+class HomeRecentChat extends HomeRecentItem {
+  const HomeRecentChat(this.conv);
+  final AppConversation conv;
+
+  @override
+  DateTime? get timestamp => conv.lastUpdatedAt;
+}
+
+/// A read-only synced IDE transcript row (badged, taps to the viewer).
+class HomeRecentSyncedChat extends HomeRecentItem {
+  const HomeRecentSyncedChat(this.summary);
+  final IdeChatSummary summary;
+
+  @override
+  DateTime? get timestamp => summary.updatedAt;
+}
+
+/// Merge normal chats + synced IDE transcripts into a single recency-sorted
+/// home list (newest first; null timestamps sink to the bottom, preserving
+/// chats-before-synced order within the undated tail). Pure + top-level so the
+/// ordering is exhaustively unit-testable without the widget tree.
+List<HomeRecentItem> mergeHomeRecentItems(
+  List<AppConversation> chats,
+  List<IdeChatSummary> synced,
+) {
+  final items = <HomeRecentItem>[
+    for (final c in chats) HomeRecentChat(c),
+    for (final s in synced) HomeRecentSyncedChat(s),
+  ];
+  // Stable sort: newest-first by timestamp; undated rows sink to the bottom
+  // keeping their relative (chats-then-synced) insertion order.
+  mergeSortHomeRecents(items);
+  return items;
+}
+
+/// In-place stable newest-first sort shared by [mergeHomeRecentItems]. Split
+/// out so the null-timestamp tie-breaking is directly testable.
+void mergeSortHomeRecents(List<HomeRecentItem> items) {
+  final indexed = <MapEntry<int, HomeRecentItem>>[
+    for (var i = 0; i < items.length; i++) MapEntry(i, items[i]),
+  ];
+  indexed.sort((a, b) {
+    final at = a.value.timestamp;
+    final bt = b.value.timestamp;
+    if (at == null && bt == null) return a.key.compareTo(b.key);
+    if (at == null) return 1;
+    if (bt == null) return -1;
+    final cmp = bt.compareTo(at);
+    return cmp != 0 ? cmp : a.key.compareTo(b.key);
+  });
+  for (var i = 0; i < indexed.length; i++) {
+    items[i] = indexed[i].value;
+  }
+}
 
 /// The "resume your work" home body. Lives below the [FirstSignInBanner]
 /// in [HomeScreen].
@@ -147,6 +222,8 @@ class _HomeBodyState extends ConsumerState<HomeBody> with WidgetsBindingObserver
     );
     ref.invalidate(appConversationsSearchProvider(chatsQuery));
     ref.invalidate(gitRepositoriesAllProvidersSearchProvider(reposQuery));
+    // T-N4: keep the synced-IDE-chats surface fresh on the same silent cadence.
+    ref.invalidate(homeSyncedIdeChatsProvider(baseUrl));
   }
 
   @override
@@ -160,6 +237,11 @@ class _HomeBodyState extends ConsumerState<HomeBody> with WidgetsBindingObserver
       limit: kHomeRecentChatsLimit,
     );
     final chatsAsync = ref.watch(appConversationsSearchProvider(chatsQuery));
+
+    // T-N4: the signed-in account's synced IDE chats, surfaced read-only on the
+    // home Recent list. Fails safe to an empty list (see [homeSyncedIdeChatsProvider]),
+    // so this can never break the home screen or block first paint.
+    final syncedAsync = ref.watch(homeSyncedIdeChatsProvider(baseUrl));
 
     // Projects: fan out across every linked provider so GitHub + GitLab
     // repos both show (T14a). We GATE the repo fetch on the linked-providers
@@ -188,11 +270,17 @@ class _HomeBodyState extends ConsumerState<HomeBody> with WidgetsBindingObserver
     Future<void> refresh() async {
       ref.invalidate(appConversationsSearchProvider(chatsQuery));
       ref.invalidate(gitRepositoriesAllProvidersSearchProvider(reposQuery));
+      ref.invalidate(homeSyncedIdeChatsProvider(baseUrl));
       await Future.wait([
         ref.read(appConversationsSearchProvider(chatsQuery).future),
         ref
             .read(gitRepositoriesAllProvidersSearchProvider(reposQuery).future)
             .catchError((_) => GitRepositoriesOk(const <Repository>[])),
+        // Synced fetch never rejects (fails safe to []), but guard anyway so a
+        // pull-to-refresh future never throws.
+        ref
+            .read(homeSyncedIdeChatsProvider(baseUrl).future)
+            .catchError((_) => const <IdeChatSummary>[]),
       ]);
     }
 
@@ -221,6 +309,7 @@ class _HomeBodyState extends ConsumerState<HomeBody> with WidgetsBindingObserver
       onRefresh: refresh,
       child: _HomeContent(
         chatsAsync: chatsAsync,
+        syncedAsync: syncedAsync,
         reposAsync: reposAsync,
         onBrowseProjects: () =>
             context.pushNamed(ProjectListScreen.routeName),
@@ -731,17 +820,22 @@ class HomeRalphStrip extends ConsumerWidget {
 class _HomeContent extends StatelessWidget {
   const _HomeContent({
     required this.chatsAsync,
+    required this.syncedAsync,
     required this.reposAsync,
     required this.onBrowseProjects,
   });
 
   final AsyncValue<AppConversationsResult> chatsAsync;
+  final AsyncValue<List<IdeChatSummary>> syncedAsync;
   final AsyncValue<GitRepositoriesResult> reposAsync;
   final VoidCallback onBrowseProjects;
 
   @override
   Widget build(BuildContext context) {
     final chats = _chatsFrom(chatsAsync);
+    final synced = _syncedFrom(syncedAsync);
+    // T-N4: interleave synced IDE transcripts with normal chats by recency.
+    final recents = mergeHomeRecentItems(chats, synced);
     final repos = _reposFrom(reposAsync);
     final chatsLoading = chatsAsync.isLoading && !chatsAsync.hasValue;
     final reposLoading = reposAsync.isLoading && !reposAsync.hasValue;
@@ -760,16 +854,20 @@ class _HomeContent extends StatelessWidget {
       );
     }
 
-    final hasChats = chats.isNotEmpty;
+    // "Recents" now spans normal chats AND synced IDE transcripts (T-N4), so
+    // the top pane shows whenever EITHER source has a row.
+    final hasRecents = recents.isNotEmpty;
+    // Project recency is still derived from in-app chats only (synced
+    // transcripts carry a bare folder name, not the `owner/repo` repos sort by).
     final orderedRepos = _sortReposByRecency(repos, chats);
 
-    // No chats AND no projects → friendly dead-end-free empty state.
-    if (!hasChats && orderedRepos.isEmpty && !reposLoading) {
+    // No recents AND no projects → friendly dead-end-free empty state.
+    if (!hasRecents && orderedRepos.isEmpty && !reposLoading) {
       return _EmptyState(onBrowseProjects: onBrowseProjects);
     }
 
-    // No chats → projects take the full height (no empty top box).
-    if (!hasChats) {
+    // No recents → projects take the full height (no empty top box).
+    if (!hasRecents) {
       return _ProjectsPane(
         repos: orderedRepos,
         loading: reposLoading,
@@ -782,10 +880,15 @@ class _HomeContent extends StatelessWidget {
     // all), and the projects list follows below. Replaces the old rigid
     // 50/50 `Expanded` split so a few chats no longer waste half the screen.
     return _RecentAndProjects(
-      chats: chats,
+      recents: recents,
       repos: orderedRepos,
       reposLoading: reposLoading,
     );
+  }
+
+  static List<IdeChatSummary> _syncedFrom(
+      AsyncValue<List<IdeChatSummary>> async) {
+    return async.valueOrNull ?? const <IdeChatSummary>[];
   }
 
   static List<AppConversation> _chatsFrom(
@@ -863,13 +966,14 @@ class _HomeContent extends StatelessWidget {
 /// `home.recents_expanded`). Projects follow below in the same scroll.
 class _RecentAndProjects extends ConsumerWidget {
   const _RecentAndProjects({
-    required this.chats,
+    required this.recents,
     required this.repos,
     required this.reposLoading,
   });
 
-  /// Recent chats, already sorted newest-first by [_HomeContent].
-  final List<AppConversation> chats;
+  /// Recent items (normal chats + synced IDE transcripts), already merged and
+  /// sorted newest-first by [_HomeContent] via [mergeHomeRecentItems].
+  final List<HomeRecentItem> recents;
   final List<Repository> repos;
   final bool reposLoading;
 
@@ -877,10 +981,10 @@ class _RecentAndProjects extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
     final expanded = ref.watch(homeRecentsExpandedControllerProvider);
-    final canToggle = chats.length > kHomeRecentsCollapsedCount;
+    final canToggle = recents.length > kHomeRecentsCollapsedCount;
     final showAll = expanded || !canToggle;
-    final visibleChats =
-        showAll ? chats : chats.take(kHomeRecentsCollapsedCount).toList();
+    final visibleRecents =
+        showAll ? recents : recents.take(kHomeRecentsCollapsedCount).toList();
 
     void toggle() =>
         ref.read(homeRecentsExpandedControllerProvider.notifier).toggle();
@@ -890,7 +994,7 @@ class _RecentAndProjects extends ConsumerWidget {
       // there are more than the collapsed cap) a chevron toggle.
       _SectionHeader(
         icon: Icons.history,
-        label: 'Recent chats (${chats.length})',
+        label: 'Recent chats (${recents.length})',
         trailing: canToggle
             ? IconButton(
                 key: const ValueKey('home-recents-toggle'),
@@ -905,15 +1009,20 @@ class _RecentAndProjects extends ConsumerWidget {
       ),
     ];
 
-    for (var i = 0; i < visibleChats.length; i++) {
+    for (var i = 0; i < visibleRecents.length; i++) {
       if (i > 0) children.add(const Divider(height: 1));
-      children.add(_RecentChatRow(conv: visibleChats[i], now: now));
+      final item = visibleRecents[i];
+      children.add(switch (item) {
+        HomeRecentChat(:final conv) => _RecentChatRow(conv: conv, now: now),
+        HomeRecentSyncedChat(:final summary) =>
+          _SyncedChatRow(summary: summary, now: now),
+      });
     }
 
     // "Show N more" / "Show less" — the alternative affordance to the header
     // chevron (PRD §2.5). Only present when there are more than the cap.
     if (canToggle) {
-      final remaining = chats.length - kHomeRecentsCollapsedCount;
+      final remaining = recents.length - kHomeRecentsCollapsedCount;
       children.add(
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
@@ -1051,6 +1160,91 @@ class _RecentChatRow extends StatelessWidget {
       onTap: () => context.pushNamed(
         ChatScreen.routeName,
         pathParameters: {'id': conv.id},
+      ),
+    );
+  }
+}
+
+/// A read-only synced IDE-transcript row in the home Recent list (T-N4).
+///
+/// Distinguished from a live chat by a sync leading icon and a "Synced"
+/// read-only badge, so the user knows it mirrors a Cursor / Claude Code /
+/// OpenCode conversation from their computer (not an in-app chat). Tapping it
+/// opens the [ExternalIdeChatScreen] viewer — the SAME destination an external
+/// IDE notification deep-links to (T-N5), so the home surface and the push land
+/// in the same place.
+class _SyncedChatRow extends StatelessWidget {
+  const _SyncedChatRow({required this.summary, required this.now});
+  final IdeChatSummary summary;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final title = summary.title?.trim().isNotEmpty == true
+        ? summary.title!.trim()
+        : (summary.project?.trim().isNotEmpty == true
+            ? summary.project!.trim()
+            : 'IDE chat');
+    final sourceLabel = sourceLabelFor(summary.source) ?? summary.source;
+    final subtitleParts = <String>[
+      if (sourceLabel.isNotEmpty) sourceLabel,
+      if (summary.updatedAt != null) _relativeTime(summary.updatedAt!, now),
+    ];
+    return ListTile(
+      key: ValueKey('home-synced-chat-${summary.externalChatId}'),
+      leading: Icon(Icons.cloud_sync_outlined, color: scheme.onSurfaceVariant),
+      title: Row(
+        children: [
+          Flexible(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodyLarge?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _SyncedBadge(),
+        ],
+      ),
+      subtitle: subtitleParts.isEmpty
+          ? null
+          : Text(
+              subtitleParts.join('  ·  '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+      trailing: Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+      onTap: () => context.pushNamed(
+        ExternalIdeChatScreen.routeName,
+        pathParameters: {'id': summary.externalChatId},
+      ),
+    );
+  }
+}
+
+/// The small "Synced" read-only marker on a [_SyncedChatRow] (T-N4).
+class _SyncedBadge extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const ValueKey('home-synced-badge'),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Text(
+        'Synced',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
       ),
     );
   }

@@ -10,7 +10,7 @@
 - [x] Claude-running-inside-Cursor produces **ONE** notification (source = Cursor); two genuinely different chats finishing together still produce **two**.
 - [x] Single-source notifications (Cursor / Claude / OpenCode alone) unchanged; subagents still never notify.
 - [x] FOLLOW-UP (T-N2): client fast-path lock in `tools/gocode-notify/src/on_stop.ts` (best-effort, fail-open defence-in-depth; server dedup in `dispatcher.py` is authoritative and shipped in iter-027).
-- [ ] Synced IDE chats appear on the **home** Recent list (badged read-only) and the external-IDE notification **deep-links into the synced chat**, not Home.
+- [x] Synced IDE chats appear on the **home** Recent list (badged read-only) and the external-IDE notification **deep-links into the synced chat**, not Home.
 - [ ] The home greeting shows the **true total** project count across linked providers (no flicker, no paint block).
 - [ ] Per-user isolation verified (dedup + synced surfacing); `flutter analyze` clean; unit/widget/CLI tests green; Sentinel pass (best-effort); iOS+Android builds (debug+release) succeed.
 - [ ] CLI change noted for the next `@trygocode/notify` publish; server change is an overlay baked at image build (operator rebuild step noted in the tracker).

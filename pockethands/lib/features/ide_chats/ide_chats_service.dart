@@ -351,3 +351,23 @@ class IdeChatsService {
 final ideChatsServiceProvider = Provider<IdeChatsService>((ref) {
   return IdeChatsService(dio: ref.watch(authenticatedDioProvider));
 });
+
+/// Home-surface provider (T-N4 / FUTURE_PRD_IDE_CHAT_LINK): the signed-in
+/// account's synced IDE chats, for inclusion in the home "Recent chats" list.
+///
+/// Fails SAFE — any unauthorized / error / network hiccup resolves to an EMPTY
+/// list rather than throwing, so a synced-fetch problem can NEVER break the home
+/// screen (the synced rows are purely additive, badged read-only). Keyed by
+/// `baseUrl`; per-user isolation is enforced server-side via the active
+/// account's JWT on [authenticatedDioProvider] (a cross-user read is invisible).
+final homeSyncedIdeChatsProvider =
+    FutureProvider.autoDispose.family<List<IdeChatSummary>, String>(
+  (ref, baseUrl) async {
+    final result =
+        await ref.watch(ideChatsServiceProvider).listChats(baseUrl: baseUrl);
+    return switch (result) {
+      IdeChatsListOk(:final chats) => chats,
+      _ => const <IdeChatSummary>[],
+    };
+  },
+);
