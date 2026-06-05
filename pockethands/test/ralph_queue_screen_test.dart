@@ -520,6 +520,7 @@ void main() {
     final list = tester.widget<ReorderableListView>(
       find.byKey(const Key('ralph-queue-list')),
     );
+    // ignore: deprecated_member_use — exercises the widget's onReorder handler
     list.onReorder!(0, 2);
     await tester.pumpAndSettle();
 
@@ -551,6 +552,7 @@ void main() {
     final list = tester.widget<ReorderableListView>(
       find.byKey(const Key('ralph-queue-list')),
     );
+    // ignore: deprecated_member_use — exercises the widget's onReorder handler
     list.onReorder!(0, 2);
     await tester.pumpAndSettle();
 
@@ -577,6 +579,7 @@ void main() {
       find.byKey(const Key('ralph-queue-list')),
     );
     // Move billing (index 0) below notifs (index 1).
+    // ignore: deprecated_member_use — exercises the widget's onReorder handler
     list.onReorder!(0, 2);
     await tester.pumpAndSettle();
 
@@ -602,6 +605,7 @@ void main() {
       find.byKey(const Key('ralph-queue-list')),
     );
     // Optimistically move billing below notifs…
+    // ignore: deprecated_member_use — exercises the widget's onReorder handler
     list.onReorder!(0, 2);
     await tester.pump(); // apply the optimistic setState
     final notifsTopOptimistic =

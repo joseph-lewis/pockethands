@@ -108,7 +108,7 @@ void main() {
     });
 
     testWidgets(
-        'card stays hidden once dismissed ${kNotifyHomeSetupMaxDismissals}× '
+        'card stays hidden once dismissed $kNotifyHomeSetupMaxDismissals× '
         'across sessions', (tester) async {
       // Simulate a returning user who has already dismissed the card the
       // max number of times: the persisted count starts at the cap, so the

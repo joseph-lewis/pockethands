@@ -108,3 +108,14 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
 - **Rule going forward:** Path confinement must resolve the deepest EXISTING ANCESTOR through
   symlinks (not just the leaf) and require it within the canonical root. The canonical root is
   always an existing ancestor of a lexically-confined candidate, so the upward walk terminates.
+
+### [2026-06-06 03:18] Widget tests on the offline-cache provider path need a connectivity override
+- **Trigger:** DoD analyze-clean + tests-green; projects_offline_cache_widget_test failed pre-existing.
+- **Failure:** `MissingPluginException(No implementation found for method listen on channel
+  dev.fluttercommunity.plus/connectivity_status)` surfaced via the services layer as an
+  UNEXPECTED test exception (the controller's stream `onError` swallows stream errors, but
+  channel-activation errors route through FlutterError.reportError → fail the widget test).
+- **Rule going forward:** Any widget test that builds a tree watching `connectivityControllerProvider`
+  (anything on the offline-cache/SWR project path) must override `connectivitySourceProvider` with a
+  fake (see `_OnlineConnectivitySource` in home_greeting_count_test / projects_offline_cache_widget_test).
+  Never rely on the real connectivity_plus plugin under flutter_test.

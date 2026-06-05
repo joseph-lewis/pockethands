@@ -502,6 +502,10 @@ class _RalphQueueScreenState extends ConsumerState<RalphQueueScreen> {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(vertical: 8),
       buildDefaultDragHandles: false,
+      // onReorder→onReorderItem migration changes newIndex semantics in
+      // _handleReorder and its widget tests; deferred as a standalone migration
+      // to keep behavior identical.
+      // ignore: deprecated_member_use
       onReorder: _handleReorder,
       itemCount: pending.length,
       itemBuilder: (context, index) {

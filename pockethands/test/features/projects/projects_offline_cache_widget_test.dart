@@ -8,6 +8,7 @@
 //
 // We drive the actual provider with an in-memory drift DB (shared across the two
 // "launches") and a fake service, so no path_provider / network is involved.
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -15,8 +16,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pockethands/core/cache/app_database.dart';
 import 'package:pockethands/core/cache/cache_scope.dart';
+import 'package:pockethands/core/connectivity/connectivity_controller.dart';
 import 'package:pockethands/features/projects/git_repositories_service.dart';
 import 'package:pockethands/features/projects/repository.dart';
+
+/// Forces the connectivity tri-state to ONLINE so the provider takes the
+/// network path (then falls back to cache when the fan-out returns `[]`). The
+/// real plugin's platform channel is unavailable under flutter_test and would
+/// surface a `MissingPluginException` as an unexpected test failure; overriding
+/// the source keeps the channel untouched (matches home_greeting_count_test).
+class _OnlineConnectivitySource implements ConnectivitySource {
+  @override
+  Future<List<ConnectivityResult>> checkConnectivity() async =>
+      const [ConnectivityResult.wifi];
+
+  @override
+  Stream<List<ConnectivityResult>> get onConnectivityChanged =>
+      const Stream<List<ConnectivityResult>>.empty();
+}
 
 /// Fake transport: returns [repos] from the fan-out, or `[]` to simulate the
 /// fully-offline result that `searchAllLinkedProviders` yields with no network.
@@ -38,7 +55,7 @@ class _FakeService extends GitRepositoriesService {
   }
 }
 
-/// Minimal consumer: spinner while loading, else "<count> projects".
+/// Minimal consumer: spinner while loading, else "`<count>` projects".
 class _ProjectsCount extends ConsumerWidget {
   const _ProjectsCount();
 
@@ -87,6 +104,8 @@ void main() {
           appDatabaseProvider.overrideWithValue(db),
           cacheScopeProvider.overrideWithValue('github:111'),
           gitRepositoriesServiceProvider.overrideWithValue(service),
+          connectivitySourceProvider
+              .overrideWithValue(_OnlineConnectivitySource()),
         ],
         child: const _ProjectsCount(),
       );

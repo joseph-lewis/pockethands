@@ -321,7 +321,7 @@ void main() {
     // These tests prove the client now walks every page.
 
     /// A paginated envelope: `{items:[...], next_page_id: <id|null>}`.
-    Map<String, Object?> _page(
+    Map<String, Object?> page(
       String provider,
       List<String> fullNames,
       String? nextPageId,
@@ -339,11 +339,11 @@ void main() {
         final pageId = opts.uri.queryParameters['page_id'];
         switch (pageId) {
           case null:
-            return _json(_page('github', ['o/a', 'o/b'], 'P2'));
+            return _json(page('github', ['o/a', 'o/b'], 'P2'));
           case 'P2':
-            return _json(_page('github', ['o/c', 'o/d'], 'P3'));
+            return _json(page('github', ['o/c', 'o/d'], 'P3'));
           case 'P3':
-            return _json(_page('github', ['o/e'], null));
+            return _json(page('github', ['o/e'], null));
           default:
             fail('Unexpected page_id: $pageId');
         }
@@ -371,10 +371,10 @@ void main() {
       final adapter = _CapturingAdapter((opts) async {
         final pageId = opts.uri.queryParameters['page_id'];
         if (pageId == null) {
-          return _json(_page('github', ['o/a', 'o/b'], 'P2'));
+          return _json(page('github', ['o/a', 'o/b'], 'P2'));
         }
         // P2 repeats o/b (overlap) + adds o/c.
-        return _json(_page('github', ['o/b', 'o/c'], null));
+        return _json(page('github', ['o/b', 'o/c'], null));
       });
       final svc = GitRepositoriesService(dio: _buildDio(adapter));
 
@@ -393,7 +393,7 @@ void main() {
       var calls = 0;
       final adapter = _CapturingAdapter((opts) async {
         calls++;
-        return _json(_page('github', ['o/r$calls'], 'NEVER_ENDS'));
+        return _json(page('github', ['o/r$calls'], 'NEVER_ENDS'));
       });
       final svc = GitRepositoriesService(dio: _buildDio(adapter));
 
@@ -412,7 +412,7 @@ void main() {
       final adapter = _CapturingAdapter((opts) async {
         final pageId = opts.uri.queryParameters['page_id'];
         if (pageId == null) {
-          return _json(_page('github', ['o/a', 'o/b'], 'P2'));
+          return _json(page('github', ['o/a', 'o/b'], 'P2'));
         }
         // Page 2 blows up — we keep page 1's rows rather than losing all.
         return _json(<String, Object>{}, status: 500);
@@ -434,12 +434,12 @@ void main() {
         final pageId = opts.uri.queryParameters['page_id'];
         if (p == 'github') {
           if (pageId == null) {
-            return _json(_page('github', ['o/a', 'o/b'], 'G2'));
+            return _json(page('github', ['o/a', 'o/b'], 'G2'));
           }
-          return _json(_page('github', ['o/c'], null));
+          return _json(page('github', ['o/c'], null));
         }
         if (p == 'gitlab') {
-          return _json(_page('gitlab', ['grp/x'], null));
+          return _json(page('gitlab', ['grp/x'], null));
         }
         fail('Unexpected provider: $p');
       });
@@ -467,7 +467,7 @@ void main() {
       // are fixing).
       final adapter = _CapturingAdapter((opts) async {
         final p = opts.uri.queryParameters['provider'];
-        return _json(_page(p ?? 'github', ['o/x'], null));
+        return _json(page(p ?? 'github', ['o/x'], null));
       });
       final svc = GitRepositoriesService(dio: _buildDio(adapter));
 

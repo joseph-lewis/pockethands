@@ -3467,6 +3467,10 @@ class PendingMessagesBar extends ConsumerWidget {
                 scrollDirection: Axis.horizontal,
                 buildDefaultDragHandles: false,
                 itemCount: pending.length,
+                // onReorder→onReorderItem migration changes newIndex semantics
+                // across the handler + its widget tests; deferred as a standalone
+                // migration to keep behavior identical.
+                // ignore: deprecated_member_use
                 onReorder: notifier.reorderPending,
                 proxyDecorator: (child, index, animation) => Material(
                   color: Colors.transparent,

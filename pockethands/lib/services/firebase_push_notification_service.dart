@@ -491,7 +491,7 @@ String decorateNotificationTitle({
   final emoji = _statusEmojiFor(kind);
   final label = sourceLabelFor(source); // "GoCode" / "Cursor" / null
   final prefixParts = <String>[
-    if (label != null) label,
+    ?label,
     if (autopilot) 'Autopilot',
   ];
   final prefix = prefixParts.join(' · ');

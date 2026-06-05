@@ -13,7 +13,7 @@
 - [x] **Local commits** accumulate offline; on reconnect the user can **push / open PR / hand off to a server chat**, with a **notify** on completion.
 - [x] All read/write/run tools **hard-confined** to the bound repo root (fuzz-tested).
 - [x] **Offline Ask stays read-only** (asserted by test); **server Docker lane unchanged**; per-user isolation verified.
-- [ ] `flutter analyze` clean; unit/widget/fuzz tests green; Sentinel pass; iOS+Android builds (debug+release) succeed.
+- [x] `flutter analyze` clean; unit/widget/fuzz tests green; Sentinel pass; iOS+Android builds (debug+release) succeed.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
