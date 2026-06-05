@@ -49,6 +49,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/cache/cache_scope.dart';
 import '../../core/server/server_config.dart';
 import '../../services/autopilot_classifier_api.dart';
 import '../../services/clipboard_image_service.dart';
@@ -70,6 +71,7 @@ import 'autopilot_routing.dart';
 import 'autopilot_suggestion_chip.dart';
 import 'chat_branch_chip.dart';
 import 'composer_draft_store.dart';
+import 'events_repository.dart';
 import 'git_bar_host.dart';
 import 'git_conflict_banner.dart';
 import 'ralph_theme.dart';
@@ -126,6 +128,13 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     required this.conversationId,
   })  : _ref = ref,
         super(const ChatEventsState(events: <ConversationEvent>[])) {
+    // T-C6: seed the transcript from the offline cache IN PARALLEL with the
+    // first network poll. The cache read is local (fast) so on a real device it
+    // wins the race and paints the last-known transcript instantly; offline it
+    // is the ONLY source (the poll fails with no events). Whichever returns
+    // first, server events take precedence by id on merge. Fired unawaited so a
+    // slow/unavailable SQLite open never delays the poll.
+    unawaited(_hydrateFromCache());
     // Kick off the first poll immediately — don't make the user wait
     // 2s to see the backlog. Subsequent polls are scheduled by
     // [_scheduleNext].
@@ -526,6 +535,54 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     await _pollOnce();
   }
 
+  /// T-C6: seed the transcript from the offline cache (drift `cache_events`).
+  /// Best-effort + non-blocking: only seeds when the cache returns events AND
+  /// the live poll hasn't already populated the list (server events are fresher
+  /// and complete, so we never append older cached rows beneath them — that
+  /// would break chronological order). When it DOES seed first, it also primes
+  /// [ChatEventsState.lastCursor] from the newest cached timestamp so the first
+  /// poll fetches only NEW events (incremental append) instead of the whole
+  /// backlog again.
+  Future<void> _hydrateFromCache() async {
+    final scope = _ref.read(cacheScopeProvider);
+    final cached = await _ref.read(eventsRepositoryProvider).cached(
+          scope: scope,
+          conversationId: conversationId,
+        );
+    if (_disposed || cached.isEmpty) return;
+    // The poll already returned a batch → it owns the (fresher) transcript.
+    if (state.events.isNotEmpty) return;
+    DateTime? cursor = state.lastCursor;
+    AgentStatus status = state.agentStatus;
+    for (final e in cached) {
+      final t = e.timestamp;
+      if (t != null && (cursor == null || t.isAfter(cursor))) cursor = t;
+      if (e.kind == ConversationEventKind.agentStateChange) {
+        status = agentStatusFromRaw(e.agentState);
+      }
+    }
+    state = state.copyWith(
+      events: _mergeEvents(state.events, cached),
+      lastCursor: cursor,
+      agentStatus: status,
+      // We have content to show — drop the initial spinner even if the live
+      // poll is still in flight (the offline + perf win).
+      bootstrapping: false,
+    );
+  }
+
+  /// T-C6: write the full chronological transcript back to the offline cache
+  /// after a successful poll so the NEXT open can hydrate it. Best-effort +
+  /// unawaited by the caller — a cache write never blocks the live chat.
+  Future<void> _persistTranscript(List<ConversationEvent> events) async {
+    final scope = _ref.read(cacheScopeProvider);
+    await _ref.read(eventsRepositoryProvider).persist(
+          scope: scope,
+          conversationId: conversationId,
+          events: events,
+        );
+  }
+
   Future<void> _pollOnce() async {
     if (_disposed) return;
     final cancel = CancelToken();
@@ -617,6 +674,12 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
           agentStatus: status,
           clearError: true,
         );
+        // T-C6: persist the freshly-merged transcript for offline re-open. Only
+        // when this batch actually brought new events (an empty poll is a
+        // no-op) and unawaited so the cache write never blocks the chat.
+        if (items.isNotEmpty) {
+          unawaited(_persistTranscript(merged));
+        }
     }
   }
 
