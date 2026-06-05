@@ -35,6 +35,8 @@ class _FakeGitRepositoriesService implements GitRepositoriesService {
     required String baseUrl,
     String query = '',
     String? provider,
+    int limit = 100,
+    String? pageId,
     CancelToken? cancelToken,
   }) async {
     searchCalls++;

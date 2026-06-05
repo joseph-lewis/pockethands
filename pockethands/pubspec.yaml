@@ -117,6 +117,18 @@ dependencies:
   record: ^5.1.2
   permission_handler: ^11.3.1
   flutter_local_notifications: ^18.0.1
+  # Offline cache / local-first foundation (PRD §4.1 — Issue #14). `drift` is the
+  # SQLite ORM (reactive watch() queries pair with Riverpod); `sqlite3_flutter_libs`
+  # bundles the native sqlite3 lib for iOS+Android (we ship neither Linux nor web,
+  # so the pubspec record/Linux caveat below does not bite — T-C1 proves the build).
+  # Version is held below 2.32.0 because drift_dev >=2.32 forces analyzer >=6.9,
+  # which conflicts with the pinned custom_lint 0.6.4 (analyzer 6.4.1) toolchain.
+  # `connectivity_plus` powers the real offline indicator (PRD §4 / G3). `path_provider`
+  # is promoted from transitive → direct so AppDatabase can open on the app-support dir.
+  drift: ">=2.20.0 <2.32.0"
+  sqlite3_flutter_libs: ^0.5.24
+  connectivity_plus: ^7.1.1
+  path_provider: ^2.1.5
 
 # ---------------------------------------------------------------------------
 # Pin record_platform_interface to a version compatible with the resolved
@@ -151,6 +163,10 @@ dev_dependencies:
   # Riverpod code-gen toolchain (paired with `riverpod_annotation` above).
   riverpod_generator: ^2.4.0
   build_runner: ^2.4.11
+
+  # drift code generator (PRD §4.1). Held to the same <2.32 ceiling as `drift`
+  # above so its analyzer dependency stays compatible with custom_lint 0.6.4.
+  drift_dev: ">=2.20.0 <2.32.0"
   riverpod_lint: ^2.3.10
   custom_lint: ^0.6.4
 

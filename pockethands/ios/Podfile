@@ -1,5 +1,7 @@
-# Uncomment this line to define a global platform for your project
-# platform :ios, '13.0'
+# firebase_core 4.x / firebase_messaging 16.x require iOS 15.0 (enforced by the
+# Swift Package Manager integration). Pin the global platform to match so the
+# native cache deps (drift / sqlite3_flutter_libs) build cleanly on device. (T-C1)
+platform :ios, '15.0'
 
 # CocoaPods analytics sends network stats synchronously affecting flutter build latency.
 ENV['COCOAPODS_DISABLE_STATS'] = 'true'

@@ -1,27 +1,44 @@
-# Ralph Tracker — Acceptance Checklist
+# Ralph Tracker — Offline Cache / Local-First (Issue #14)
 
-> The loop picks the FIRST unchecked box every iteration. Order matters.
-> Each item must be **independently verifiable** — passing tests + lint should be possible per task.
-> The loop only checks a box when ALL guardrails pass for that task.
+> The loop picks the FIRST unchecked box every iteration. ORDER MATTERS — these
+> tasks are dependency-ordered: foundations (deps+DB+serialization) → one vertical
+> cache slice (projects) to prove the pattern → fan out to other domains →
+> connectivity + outbox → hardening. The app must BUILD + pass tests after EVERY
+> task. Each task has its own verification step in the PRD (§5, T-C1…T-C11).
+>
+> Full spec: .ralph/prd.md (copied from docs/POCKETHANDS_OFFLINE_CACHE_PRD_2026-06-05.md).
+> Per-task acceptance criteria + file:line refs live there — read the matching
+> T-CN section before implementing.
 
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] Airplane-mode cold launch (post-first-online-launch) lands on Home with real cached recent chats, project count, and projects list — no error screen.
-- [ ] Opening a previously-viewed chat offline shows its full transcript incl. the last AI message ("continue where I left off" — read-only).
-- [ ] All read-only Settings screens + LLM profiles render offline.
-- [ ] Status dot is RED offline, GREEN online (AMBER = server unreachable).
-- [ ] A prompt composed offline is queued, survives an app restart, and auto- flushes to the server on reconnect, then behaves as a normal pending message.
-- [ ] Two accounts on one device never see each other's cached data (ADB-verified).
-- [ ] Sign-out wipes that account's cache; re-launch offline shows onboarding.
-- [ ] Navigation is visibly snappier on a warm cache.
-- [ ] `flutter analyze` clean; all unit/widget tests green; Sentinel pass; builds succeed on iOS + Android.
+- [x] T-C1 — Add drift + connectivity_plus + path_provider deps; create empty AppDatabase (cache_meta only) on a path_provider path; PROVE `flutter build apk --debug` AND iOS build both succeed + `flutter analyze` clean (native-dep build gate before any feature code).
+- [ ] T-C2 — Add lossless `toJson` (round-tripping `fromJson`, echo a raw map for forward-compat) to AppConversation, Repository, ConversationEvent, LlmProfile; unit tests assert `fromJson(toJson(x))==x` incl. optional/missing/unknown fields.
+- [ ] T-C3 — Add `activeAccountIdProvider` (github:<id> from account_store) + `cacheScopeProvider`; add the §4.4 drift tables (conversations, repositories, events, profiles, settings, outbox, meta) + DAOs with `WHERE account_id=?` baked in; RED-on-leak isolation unit test (account A rows invisible to account B) — AGENTS.md rule 3 gate.
+- [ ] T-C4 — Projects vertical slice: RepositoriesRepository with stale-while-revalidate (emit cache → fetch via paginated searchAllLinkedProviders → upsert → drift watch() pushes), de-dup identity `(git_provider, full_name)`; refactor the git-repositories providers to read through it; widget test: 1st launch spinner→data, 2nd launch OFFLINE shows cached projects + correct count, Home greeting count from cache.
+- [ ] T-C5 — ConversationsRepository (SWR) keyed by `(account_id,id)` + by `selected_repository`; cache Home recent-chats AND per-project chat list; refactor appConversationsSearchProvider; offline launch shows last-known recent chats + project chat list ordered by last_updated_at; online revalidate without flicker (reuse the valueOrNull/hasValue swap from 6dc886a).
+- [ ] T-C6 — EventsRepository caches ConversationEvents per conversation (cache_events, ordered by seq); offline chat open hydrates the FULL last-known transcript (prompts + last AI message); the 2s poll only runs online; online open hydrates from cache instantly then appends new events.
+- [ ] T-C7 — SettingsCacheRepository (generic blob store, cache_settings) for project/notify/global-project settings + system prompt + global rules + MCP list; ProfilesRepository for LLM profiles + active profile; controllers hydrate from cache first; every read-only Settings screen renders last-known values offline (NO write path — offline edits disabled with a clear "reconnect to change" affordance).
+- [ ] T-C8 — Add connectivity_plus + ConnectivityController; combine with ServerStatusController into a derived tri-state (online-reachable | online-unreachable | offline); wire ServerStatusPill (home_screen.dart:288) to GREEN/AMBER/RED; when offline, repositories serve cache-only (skip network); unit-test the tri-state truth table; airplane-mode toggle → RED within ~1s, data still renders, reconnect → GREEN + silent revalidate.
+- [ ] T-C9 — Offline prompt outbox: composer writes to outbox_prompts when offline / on network send-failure, shows a "queued offline" chip; OutboxFlusher drains oldest-first on →online + on app start, backoff on failure, respects server 10/conv cap; tests: durable across app restart, no duplicate flush, attempts++ on failure, converts to normal pending/sent on success.
+- [ ] T-C10 — Sign-out + account-switch cache wipe: delete that account_id's rows from every cache table + outbox on sign-out; verify no cross-account leakage on switch; implement TTL (7d) + LRU caps (§4.4) eviction opportunistically on launch; ADB two-account isolation test end-to-end (login preserved, NO logout/uninstall/wipe).
+- [ ] T-C11 — Bootstrap hydrate + perf pass: warm recent-chats/projects/active-profile caches during GoCodeApp.initState / right after AuthController resolves so Home paints from cache on first frame; measure cold-launch-to-interactive faster; Home↔Projects↔chat navigation instant on warm cache, no spinners when cache present; final DoD sweep (§9) + ADB airplane-mode E2E.
 <!-- TASKS_END -->
+
+## Definition of Done (final gate — verify all before declaring complete; PRD §9)
+
+- Airplane-mode cold launch lands on Home with real cached recent chats, project count, projects list — no error screen.
+- Opening a previously-viewed chat offline shows its full transcript incl. the last AI message (read-only "continue where I left off").
+- All read-only Settings screens + LLM profiles render offline.
+- Status dot RED offline / GREEN online / AMBER server-unreachable.
+- Prompt composed offline is queued, survives app restart, auto-flushes on reconnect, behaves as a normal pending message.
+- Two accounts on one device never see each other's cached data (ADB-verified).
+- Sign-out wipes that account's cache; re-launch offline shows onboarding.
+- Navigation visibly snappier on warm cache.
+- `flutter analyze` clean; all unit/widget tests green; Sentinel pass; builds succeed on iOS + Android.
 
 ## When all boxes are checked
 
-The loop will:
-1. Run a final full-suite test + lint pass.
-2. Commit a "ralph: all tasks complete" message.
-3. Write a summary to `.ralph/SUMMARY.md` with stats.
-4. Exit cleanly. The driver sees zero unchecked tasks and stops spawning iters.
+The loop will run a final full-suite test + lint pass, commit a completion message,
+write `.ralph/SUMMARY.md`, and exit cleanly.

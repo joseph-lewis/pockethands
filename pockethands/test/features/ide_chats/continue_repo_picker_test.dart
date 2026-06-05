@@ -67,6 +67,8 @@ class _RecordingReposService extends GitRepositoriesService {
     required String baseUrl,
     String query = '',
     String? provider,
+    int limit = 100,
+    String? pageId,
     CancelToken? cancelToken,
   }) async {
     providerArgs.add(provider);
