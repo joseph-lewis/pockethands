@@ -7,6 +7,9 @@
 ## Tasks
 
 <!-- TASKS_START -->
+- [x] (T-L2a) Model catalog + device-capability check + drift local_models registry (NO networking): parse assets/local_models/catalog.json (id, name, url, size, min-RAM, tier, sha256); DeviceCapability check (total RAM + arm64) that filters/warns; drift table local_models(id PK, path, bytes, sha256, downloaded_at, status) + ModelManagerService register/list/delete-row. Unit tests: catalog parse, capability filter, DB CRUD.
+- [ ] (T-L2b) Download state machine + checksum + delete-to-reclaim (headless): streamed/chunked download with progress callbacks (percent + downloaded/total + speed + ETA), pause/resume (HTTP Range, else restart), cancel-cleans-partial, sha256 verify on completion (fail deletes partial + surfaces retry), delete-to-reclaim. Unit tests with a MOCKED chunked HTTP body covering progress/pause-resume/cancel-cleans-partial/checksum-fail-deletes-partial.
+- [ ] (T-L2c) Model Manager screen + offline-ask gate + dual-OS build verify: Settings → "On-device models" screen (per-model cards grouped by tier/company, size, min-RAM, Tools badge, live progress UI, available/downloading/verifying/downloaded/incompatible states, total disk usage, quality disclaimer). Wire "≥1 model downloaded ⇒ offline-ask available" flag. Widget tests for each screen state. THEN check the umbrella line too.
 - [ ] A recommended local model is downloadable in-app, with progress + checksum + delete, gated by a device-capability check. ≥1 model downloaded ⇒ offline ask available.
 - [ ] Selecting a local model for a chat routes inference on-device (~1s warm spin-up) and disposes any server session boot for that chat; non-local chats are byte-for-byte unchanged.
 - [ ] The local engine is provably READ-ONLY (no mutating tool exists; path escapes rejected) — asserted by tests.
@@ -16,6 +19,7 @@
 - [ ] Two accounts on one device never see each other's local chats / offline files.
 - [ ] Lazy load + unload-under-pressure; no background autonomous runs; foreground- only inference.
 - [ ] `flutter analyze` clean; all unit/widget/integration tests green; Sentinel pass; builds succeed on iOS + Android (debug + release).
+- [ ] FOLLOW-UP (T-L2c): re-enable the 2 Model Manager screen widget tests (currently skip:true — deadlock under pumpWidget) in test/features/local_models/model_manager_screen_test.dart:106,145.
 <!-- TASKS_END -->
 
 ## When all boxes are checked

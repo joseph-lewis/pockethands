@@ -1,0 +1,114 @@
+{
+  "_comment": "Offline-Ask PRD §4.2 curated model catalog. DATA, not code — swappable without an app update. Tool-calling reliability badged per model (full|basic|weak). Sizes/minRam are approximate (Q4_K_M unless noted). NOTE: `url` + `sha256` are placeholders to be PINNED against current HuggingFace availability before download is enabled to users; an empty `sha256` means checksum-verify is skipped with a warning (see ModelManagerService). The default (`recommended: true`) is the 2026 on-device sweet spot.",
+  "version": 1,
+  "models": [
+    {
+      "id": "gemma-3-270m-it",
+      "displayName": "Gemma 3 270M (it)",
+      "company": "Google",
+      "url": "https://huggingface.co/REPLACE/gemma-3-270m-it-Q4_K_M.gguf",
+      "sizeBytes": 322122547,
+      "minRamMb": 3072,
+      "tools": "weak",
+      "tier": "Tiny — fastest, weakest",
+      "sha256": "",
+      "recommended": false
+    },
+    {
+      "id": "llama-3.2-1b-it",
+      "displayName": "Llama 3.2 1B (it)",
+      "company": "Meta",
+      "url": "https://huggingface.co/REPLACE/Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+      "sizeBytes": 858993459,
+      "minRamMb": 4096,
+      "tools": "basic",
+      "tier": "Tiny+ — ubiquitous",
+      "sha256": "",
+      "recommended": false
+    },
+    {
+      "id": "qwen3.5-0.8b",
+      "displayName": "Qwen3.5 ~0.8B",
+      "company": "Alibaba",
+      "url": "https://huggingface.co/REPLACE/Qwen3.5-0.8B-Q4_K_M.gguf",
+      "sizeBytes": 536870912,
+      "minRamMb": 4096,
+      "tools": "full",
+      "tier": "Small — balanced",
+      "sha256": "",
+      "recommended": false
+    },
+    {
+      "id": "smollm3-3b",
+      "displayName": "SmolLM3 3B",
+      "company": "HuggingFace",
+      "url": "https://huggingface.co/REPLACE/SmolLM3-3B-Q4_K_M.gguf",
+      "sizeBytes": 2040109465,
+      "minRamMb": 6144,
+      "tools": "basic",
+      "tier": "Small+ — fully open",
+      "sha256": "",
+      "recommended": false
+    },
+    {
+      "id": "llama-3.2-3b-it",
+      "displayName": "Llama 3.2 3B (it)",
+      "company": "Meta",
+      "url": "https://huggingface.co/REPLACE/Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+      "sizeBytes": 2147483648,
+      "minRamMb": 6144,
+      "tools": "full",
+      "tier": "Mid — solid all-rounder",
+      "sha256": "",
+      "recommended": false
+    },
+    {
+      "id": "phi-4-mini",
+      "displayName": "Phi-4 mini",
+      "company": "Microsoft",
+      "url": "https://huggingface.co/REPLACE/Phi-4-mini-Q4_K_M.gguf",
+      "sizeBytes": 2254857830,
+      "minRamMb": 6144,
+      "tools": "full",
+      "tier": "Mid — best at code, lean",
+      "sha256": "",
+      "recommended": false
+    },
+    {
+      "id": "gemma-4-e2b",
+      "displayName": "Gemma 4 E2B",
+      "company": "Google",
+      "url": "https://huggingface.co/REPLACE/gemma-4-e2b-Q4_K_M.gguf",
+      "sizeBytes": 1395864371,
+      "minRamMb": 6144,
+      "tools": "full",
+      "tier": "★ Recommended (mobile sweet spot)",
+      "sha256": "",
+      "recommended": true
+    },
+    {
+      "id": "qwen3.5-4b",
+      "displayName": "Qwen3.5 4B",
+      "company": "Alibaba",
+      "url": "https://huggingface.co/REPLACE/Qwen3.5-4B-Q4_K_M.gguf",
+      "sizeBytes": 2684354560,
+      "minRamMb": 8192,
+      "tools": "full",
+      "tier": "Best small — strong tools",
+      "sha256": "",
+      "recommended": false
+    },
+    {
+      "id": "gemma-4-e4b",
+      "displayName": "Gemma 4 E4B",
+      "company": "Google",
+      "url": "https://huggingface.co/REPLACE/gemma-4-e4b-Q4_K_M.gguf",
+      "sizeBytes": 2684354560,
+      "minRamMb": 8192,
+      "tools": "full",
+      "tier": "Best — needs RAM, multimodal-capable",
+      "sha256": "",
+      "recommended": false
+    }
+  ]
+}

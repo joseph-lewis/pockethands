@@ -2634,6 +2634,351 @@ class OutboxPromptsCompanion extends UpdateCompanion<OutboxPrompt> {
   }
 }
 
+class $LocalModelsTable extends LocalModels
+    with TableInfo<$LocalModelsTable, LocalModel> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LocalModelsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+      'id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _pathMeta = const VerificationMeta('path');
+  @override
+  late final GeneratedColumn<String> path = GeneratedColumn<String>(
+      'path', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _bytesMeta = const VerificationMeta('bytes');
+  @override
+  late final GeneratedColumn<int> bytes = GeneratedColumn<int>(
+      'bytes', aliasedName, false,
+      type: DriftSqlType.int, requiredDuringInsert: true);
+  static const VerificationMeta _sha256Meta = const VerificationMeta('sha256');
+  @override
+  late final GeneratedColumn<String> sha256 = GeneratedColumn<String>(
+      'sha256', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+      'status', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('downloaded'));
+  static const VerificationMeta _downloadedAtMeta =
+      const VerificationMeta('downloadedAt');
+  @override
+  late final GeneratedColumn<DateTime> downloadedAt = GeneratedColumn<DateTime>(
+      'downloaded_at', aliasedName, false,
+      type: DriftSqlType.dateTime,
+      requiredDuringInsert: false,
+      clientDefault: DateTime.now);
+  @override
+  List<GeneratedColumn> get $columns =>
+      [id, path, bytes, sha256, status, downloadedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'local_models';
+  @override
+  VerificationContext validateIntegrity(Insertable<LocalModel> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('path')) {
+      context.handle(
+          _pathMeta, path.isAcceptableOrUnknown(data['path']!, _pathMeta));
+    } else if (isInserting) {
+      context.missing(_pathMeta);
+    }
+    if (data.containsKey('bytes')) {
+      context.handle(
+          _bytesMeta, bytes.isAcceptableOrUnknown(data['bytes']!, _bytesMeta));
+    } else if (isInserting) {
+      context.missing(_bytesMeta);
+    }
+    if (data.containsKey('sha256')) {
+      context.handle(_sha256Meta,
+          sha256.isAcceptableOrUnknown(data['sha256']!, _sha256Meta));
+    } else if (isInserting) {
+      context.missing(_sha256Meta);
+    }
+    if (data.containsKey('status')) {
+      context.handle(_statusMeta,
+          status.isAcceptableOrUnknown(data['status']!, _statusMeta));
+    }
+    if (data.containsKey('downloaded_at')) {
+      context.handle(
+          _downloadedAtMeta,
+          downloadedAt.isAcceptableOrUnknown(
+              data['downloaded_at']!, _downloadedAtMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  LocalModel map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LocalModel(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}id'])!,
+      path: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}path'])!,
+      bytes: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}bytes'])!,
+      sha256: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}sha256'])!,
+      status: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}status'])!,
+      downloadedAt: attachedDatabase.typeMapping.read(
+          DriftSqlType.dateTime, data['${effectivePrefix}downloaded_at'])!,
+    );
+  }
+
+  @override
+  $LocalModelsTable createAlias(String alias) {
+    return $LocalModelsTable(attachedDatabase, alias);
+  }
+}
+
+class LocalModel extends DataClass implements Insertable<LocalModel> {
+  final String id;
+  final String path;
+  final int bytes;
+  final String sha256;
+  final String status;
+  final DateTime downloadedAt;
+  const LocalModel(
+      {required this.id,
+      required this.path,
+      required this.bytes,
+      required this.sha256,
+      required this.status,
+      required this.downloadedAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['path'] = Variable<String>(path);
+    map['bytes'] = Variable<int>(bytes);
+    map['sha256'] = Variable<String>(sha256);
+    map['status'] = Variable<String>(status);
+    map['downloaded_at'] = Variable<DateTime>(downloadedAt);
+    return map;
+  }
+
+  LocalModelsCompanion toCompanion(bool nullToAbsent) {
+    return LocalModelsCompanion(
+      id: Value(id),
+      path: Value(path),
+      bytes: Value(bytes),
+      sha256: Value(sha256),
+      status: Value(status),
+      downloadedAt: Value(downloadedAt),
+    );
+  }
+
+  factory LocalModel.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LocalModel(
+      id: serializer.fromJson<String>(json['id']),
+      path: serializer.fromJson<String>(json['path']),
+      bytes: serializer.fromJson<int>(json['bytes']),
+      sha256: serializer.fromJson<String>(json['sha256']),
+      status: serializer.fromJson<String>(json['status']),
+      downloadedAt: serializer.fromJson<DateTime>(json['downloadedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'path': serializer.toJson<String>(path),
+      'bytes': serializer.toJson<int>(bytes),
+      'sha256': serializer.toJson<String>(sha256),
+      'status': serializer.toJson<String>(status),
+      'downloadedAt': serializer.toJson<DateTime>(downloadedAt),
+    };
+  }
+
+  LocalModel copyWith(
+          {String? id,
+          String? path,
+          int? bytes,
+          String? sha256,
+          String? status,
+          DateTime? downloadedAt}) =>
+      LocalModel(
+        id: id ?? this.id,
+        path: path ?? this.path,
+        bytes: bytes ?? this.bytes,
+        sha256: sha256 ?? this.sha256,
+        status: status ?? this.status,
+        downloadedAt: downloadedAt ?? this.downloadedAt,
+      );
+  LocalModel copyWithCompanion(LocalModelsCompanion data) {
+    return LocalModel(
+      id: data.id.present ? data.id.value : this.id,
+      path: data.path.present ? data.path.value : this.path,
+      bytes: data.bytes.present ? data.bytes.value : this.bytes,
+      sha256: data.sha256.present ? data.sha256.value : this.sha256,
+      status: data.status.present ? data.status.value : this.status,
+      downloadedAt: data.downloadedAt.present
+          ? data.downloadedAt.value
+          : this.downloadedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalModel(')
+          ..write('id: $id, ')
+          ..write('path: $path, ')
+          ..write('bytes: $bytes, ')
+          ..write('sha256: $sha256, ')
+          ..write('status: $status, ')
+          ..write('downloadedAt: $downloadedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, path, bytes, sha256, status, downloadedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LocalModel &&
+          other.id == this.id &&
+          other.path == this.path &&
+          other.bytes == this.bytes &&
+          other.sha256 == this.sha256 &&
+          other.status == this.status &&
+          other.downloadedAt == this.downloadedAt);
+}
+
+class LocalModelsCompanion extends UpdateCompanion<LocalModel> {
+  final Value<String> id;
+  final Value<String> path;
+  final Value<int> bytes;
+  final Value<String> sha256;
+  final Value<String> status;
+  final Value<DateTime> downloadedAt;
+  final Value<int> rowid;
+  const LocalModelsCompanion({
+    this.id = const Value.absent(),
+    this.path = const Value.absent(),
+    this.bytes = const Value.absent(),
+    this.sha256 = const Value.absent(),
+    this.status = const Value.absent(),
+    this.downloadedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  LocalModelsCompanion.insert({
+    required String id,
+    required String path,
+    required int bytes,
+    required String sha256,
+    this.status = const Value.absent(),
+    this.downloadedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : id = Value(id),
+        path = Value(path),
+        bytes = Value(bytes),
+        sha256 = Value(sha256);
+  static Insertable<LocalModel> custom({
+    Expression<String>? id,
+    Expression<String>? path,
+    Expression<int>? bytes,
+    Expression<String>? sha256,
+    Expression<String>? status,
+    Expression<DateTime>? downloadedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (path != null) 'path': path,
+      if (bytes != null) 'bytes': bytes,
+      if (sha256 != null) 'sha256': sha256,
+      if (status != null) 'status': status,
+      if (downloadedAt != null) 'downloaded_at': downloadedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  LocalModelsCompanion copyWith(
+      {Value<String>? id,
+      Value<String>? path,
+      Value<int>? bytes,
+      Value<String>? sha256,
+      Value<String>? status,
+      Value<DateTime>? downloadedAt,
+      Value<int>? rowid}) {
+    return LocalModelsCompanion(
+      id: id ?? this.id,
+      path: path ?? this.path,
+      bytes: bytes ?? this.bytes,
+      sha256: sha256 ?? this.sha256,
+      status: status ?? this.status,
+      downloadedAt: downloadedAt ?? this.downloadedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (path.present) {
+      map['path'] = Variable<String>(path.value);
+    }
+    if (bytes.present) {
+      map['bytes'] = Variable<int>(bytes.value);
+    }
+    if (sha256.present) {
+      map['sha256'] = Variable<String>(sha256.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (downloadedAt.present) {
+      map['downloaded_at'] = Variable<DateTime>(downloadedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalModelsCompanion(')
+          ..write('id: $id, ')
+          ..write('path: $path, ')
+          ..write('bytes: $bytes, ')
+          ..write('sha256: $sha256, ')
+          ..write('status: $status, ')
+          ..write('downloadedAt: $downloadedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -2648,6 +2993,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       $CacheActiveProfileTable(this);
   late final $CacheSettingsTable cacheSettings = $CacheSettingsTable(this);
   late final $OutboxPromptsTable outboxPrompts = $OutboxPromptsTable(this);
+  late final $LocalModelsTable localModels = $LocalModelsTable(this);
   late final ConversationsDao conversationsDao =
       ConversationsDao(this as AppDatabase);
   late final RepositoriesDao repositoriesDao =
@@ -2656,6 +3002,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final ProfilesDao profilesDao = ProfilesDao(this as AppDatabase);
   late final SettingsDao settingsDao = SettingsDao(this as AppDatabase);
   late final OutboxDao outboxDao = OutboxDao(this as AppDatabase);
+  late final LocalModelsDao localModelsDao =
+      LocalModelsDao(this as AppDatabase);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -2668,7 +3016,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         cacheProfiles,
         cacheActiveProfile,
         cacheSettings,
-        outboxPrompts
+        outboxPrompts,
+        localModels
       ];
 }
 
@@ -4104,6 +4453,189 @@ typedef $$OutboxPromptsTableProcessedTableManager = ProcessedTableManager<
     ),
     OutboxPrompt,
     PrefetchHooks Function()>;
+typedef $$LocalModelsTableCreateCompanionBuilder = LocalModelsCompanion
+    Function({
+  required String id,
+  required String path,
+  required int bytes,
+  required String sha256,
+  Value<String> status,
+  Value<DateTime> downloadedAt,
+  Value<int> rowid,
+});
+typedef $$LocalModelsTableUpdateCompanionBuilder = LocalModelsCompanion
+    Function({
+  Value<String> id,
+  Value<String> path,
+  Value<int> bytes,
+  Value<String> sha256,
+  Value<String> status,
+  Value<DateTime> downloadedAt,
+  Value<int> rowid,
+});
+
+class $$LocalModelsTableFilterComposer
+    extends Composer<_$AppDatabase, $LocalModelsTable> {
+  $$LocalModelsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get path => $composableBuilder(
+      column: $table.path, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get bytes => $composableBuilder(
+      column: $table.bytes, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get sha256 => $composableBuilder(
+      column: $table.sha256, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get status => $composableBuilder(
+      column: $table.status, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get downloadedAt => $composableBuilder(
+      column: $table.downloadedAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$LocalModelsTableOrderingComposer
+    extends Composer<_$AppDatabase, $LocalModelsTable> {
+  $$LocalModelsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get path => $composableBuilder(
+      column: $table.path, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get bytes => $composableBuilder(
+      column: $table.bytes, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get sha256 => $composableBuilder(
+      column: $table.sha256, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get status => $composableBuilder(
+      column: $table.status, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get downloadedAt => $composableBuilder(
+      column: $table.downloadedAt,
+      builder: (column) => ColumnOrderings(column));
+}
+
+class $$LocalModelsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $LocalModelsTable> {
+  $$LocalModelsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get path =>
+      $composableBuilder(column: $table.path, builder: (column) => column);
+
+  GeneratedColumn<int> get bytes =>
+      $composableBuilder(column: $table.bytes, builder: (column) => column);
+
+  GeneratedColumn<String> get sha256 =>
+      $composableBuilder(column: $table.sha256, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get downloadedAt => $composableBuilder(
+      column: $table.downloadedAt, builder: (column) => column);
+}
+
+class $$LocalModelsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $LocalModelsTable,
+    LocalModel,
+    $$LocalModelsTableFilterComposer,
+    $$LocalModelsTableOrderingComposer,
+    $$LocalModelsTableAnnotationComposer,
+    $$LocalModelsTableCreateCompanionBuilder,
+    $$LocalModelsTableUpdateCompanionBuilder,
+    (LocalModel, BaseReferences<_$AppDatabase, $LocalModelsTable, LocalModel>),
+    LocalModel,
+    PrefetchHooks Function()> {
+  $$LocalModelsTableTableManager(_$AppDatabase db, $LocalModelsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LocalModelsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$LocalModelsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$LocalModelsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> id = const Value.absent(),
+            Value<String> path = const Value.absent(),
+            Value<int> bytes = const Value.absent(),
+            Value<String> sha256 = const Value.absent(),
+            Value<String> status = const Value.absent(),
+            Value<DateTime> downloadedAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              LocalModelsCompanion(
+            id: id,
+            path: path,
+            bytes: bytes,
+            sha256: sha256,
+            status: status,
+            downloadedAt: downloadedAt,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String id,
+            required String path,
+            required int bytes,
+            required String sha256,
+            Value<String> status = const Value.absent(),
+            Value<DateTime> downloadedAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              LocalModelsCompanion.insert(
+            id: id,
+            path: path,
+            bytes: bytes,
+            sha256: sha256,
+            status: status,
+            downloadedAt: downloadedAt,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$LocalModelsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $LocalModelsTable,
+    LocalModel,
+    $$LocalModelsTableFilterComposer,
+    $$LocalModelsTableOrderingComposer,
+    $$LocalModelsTableAnnotationComposer,
+    $$LocalModelsTableCreateCompanionBuilder,
+    $$LocalModelsTableUpdateCompanionBuilder,
+    (LocalModel, BaseReferences<_$AppDatabase, $LocalModelsTable, LocalModel>),
+    LocalModel,
+    PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -4124,6 +4656,8 @@ class $AppDatabaseManager {
       $$CacheSettingsTableTableManager(_db, _db.cacheSettings);
   $$OutboxPromptsTableTableManager get outboxPrompts =>
       $$OutboxPromptsTableTableManager(_db, _db.outboxPrompts);
+  $$LocalModelsTableTableManager get localModels =>
+      $$LocalModelsTableTableManager(_db, _db.localModels);
 }
 
 mixin _$ConversationsDaoMixin on DatabaseAccessor<AppDatabase> {
@@ -4147,4 +4681,7 @@ mixin _$SettingsDaoMixin on DatabaseAccessor<AppDatabase> {
 }
 mixin _$OutboxDaoMixin on DatabaseAccessor<AppDatabase> {
   $OutboxPromptsTable get outboxPrompts => attachedDatabase.outboxPrompts;
+}
+mixin _$LocalModelsDaoMixin on DatabaseAccessor<AppDatabase> {
+  $LocalModelsTable get localModels => attachedDatabase.localModels;
 }

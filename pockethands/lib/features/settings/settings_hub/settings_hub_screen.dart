@@ -52,6 +52,7 @@ import '../../../core/auth/logout_service.dart';
 import '../../../core/server/server_config.dart';
 import '../../../services/push_notification_service.dart';
 import '../../active_runs/active_runs_screen.dart';
+import '../../local_models/model_manager_screen.dart';
 import '../agent_config_sync/agent_config_sync_screen.dart';
 import '../knowledge_health/knowledge_health_screen.dart';
 import '../linked_providers/linked_providers_screen.dart';
@@ -141,6 +142,14 @@ const List<_Section> _kSections = [
         title: 'LLM Profiles',
         subtitle: 'Default model and per-conversation overrides',
         routeName: LlmProfilesScreen.routeName,
+      ),
+      // Offline-Ask PRD §5 T-L2 — in-app Model Manager. Download a small
+      // local GGUF model to enable read-only, on-device Offline Ask.
+      _SettingsRow(
+        icon: Icons.download_for_offline_outlined,
+        title: 'On-device models',
+        subtitle: 'Download a local model for read-only Offline Ask',
+        routeName: ModelManagerScreen.routeName,
       ),
       // GoCode Project Settings PRD §5.1 — the GLOBAL entry point. Opens the
       // same Project Settings surface with no repo scope → edits the global

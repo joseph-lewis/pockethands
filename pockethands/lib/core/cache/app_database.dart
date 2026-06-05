@@ -147,6 +147,26 @@ class OutboxPrompts extends Table {
   TextColumn get lastError => text().nullable()();
 }
 
+/// Offline-Ask PRD §5 T-L2 `local_models` — the registry of downloaded
+/// on-device GGUF models. **Device-global, NOT account-scoped:** a model file
+/// is not user data (PRD §2 hard constraints), so unlike every cache table this
+/// one carries no `account_id`. `id` is the catalog id (e.g. `gemma-4-e2b`).
+/// `status` mirrors [model registry states]: `downloaded` once the file is
+/// present and sha256-verified; partial/failed rows are not persisted (the
+/// service cleans partials), so a present row with `downloaded` status ⇒ the
+/// model is usable. `path` is the absolute on-disk path of the verified file.
+class LocalModels extends Table {
+  TextColumn get id => text()();
+  TextColumn get path => text()();
+  IntColumn get bytes => integer()();
+  TextColumn get sha256 => text()();
+  TextColumn get status => text().withDefault(const Constant('downloaded'))();
+  DateTimeColumn get downloadedAt => dateTime().clientDefault(DateTime.now)();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 @DriftDatabase(
   tables: [
     CacheMeta,
@@ -157,6 +177,7 @@ class OutboxPrompts extends Table {
     CacheActiveProfile,
     CacheSettings,
     OutboxPrompts,
+    LocalModels,
   ],
   daos: [
     ConversationsDao,
@@ -165,6 +186,7 @@ class OutboxPrompts extends Table {
     ProfilesDao,
     SettingsDao,
     OutboxDao,
+    LocalModelsDao,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -174,7 +196,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -194,6 +216,11 @@ class AppDatabase extends _$AppDatabase {
             await m.createTable(cacheSettings);
             await m.createTable(outboxPrompts);
             await _createIndexes();
+          }
+          // v3 (Offline-Ask T-L2) adds the device-global `local_models`
+          // registry. No account-scoped data, no index needed (PK lookup only).
+          if (from < 3) {
+            await m.createTable(localModels);
           }
         },
       );
@@ -455,4 +482,38 @@ class OutboxDao extends DatabaseAccessor<AppDatabase> with _$OutboxDaoMixin {
 
   Future<int> deleteForAccount(String accountId) =>
       (delete(outboxPrompts)..where((t) => t.accountId.equals(accountId))).go();
+}
+
+/// On-device model registry DAO (Offline-Ask T-L2). **Device-global** — there
+/// is deliberately NO `account_id` filter here (a downloaded model file is not
+/// user data; PRD §2). A row exists only for a fully-downloaded, sha256-verified
+/// model, so [count]/[all] answer "what can run offline". The Model Manager
+/// writes through [upsert] on verified completion and removes via [remove] on
+/// delete-to-reclaim.
+@DriftAccessor(tables: [LocalModels])
+class LocalModelsDao extends DatabaseAccessor<AppDatabase>
+    with _$LocalModelsDaoMixin {
+  LocalModelsDao(super.db);
+
+  Future<void> upsert(LocalModelsCompanion row) =>
+      into(localModels).insertOnConflictUpdate(row);
+
+  Future<List<LocalModel>> all() => select(localModels).get();
+
+  /// Reactive variant so the Model Manager / "offline ask available" flag react
+  /// to download completion + deletion without manual refresh.
+  Stream<List<LocalModel>> watchAll() => select(localModels).watch();
+
+  Future<LocalModel?> getById(String id) =>
+      (select(localModels)..where((t) => t.id.equals(id))).getSingleOrNull();
+
+  /// True once ≥1 model is downloaded ⇒ the offline-ask lane is available
+  /// (tracker box #1's "≥1 model downloaded ⇒ offline ask available").
+  Future<int> count() async {
+    final rows = await select(localModels).get();
+    return rows.length;
+  }
+
+  Future<int> remove(String id) =>
+      (delete(localModels)..where((t) => t.id.equals(id))).go();
 }

@@ -201,6 +201,8 @@ flutter:
   # through the reusable `ProviderLogo` widget (lib/core/widgets/).
   assets:
     - assets/brand/
+    # Offline-Ask PRD §4.2 / T-L2 — curated, swappable on-device model catalog.
+    - assets/local_models/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

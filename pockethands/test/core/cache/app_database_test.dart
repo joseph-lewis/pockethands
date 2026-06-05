@@ -19,8 +19,8 @@ void main() {
     await db.close();
   });
 
-  test('schema is at version 2 (T-C3 added the §4.4 content tables)', () {
-    expect(db.schemaVersion, 2);
+  test('schema is at version 3 (Offline-Ask T-L2 added local_models)', () {
+    expect(db.schemaVersion, 3);
   });
 
   test('cache_meta round-trips a key/value row', () async {

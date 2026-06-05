@@ -42,6 +42,7 @@ import 'features/projects/project_list_screen.dart';
 import 'features/settings/agent_config_sync/agent_config_sync_screen.dart';
 import 'features/ide_chats/external_ide_chat_screen.dart';
 import 'features/ide_chats/ide_chats_list_screen.dart';
+import 'features/local_models/model_manager_screen.dart';
 import 'features/settings/connect_agent/connect_agent_screen.dart';
 import 'features/settings/connect_agent/connected_agents_screen.dart';
 import 'features/settings/dbmcp_projects_screen.dart';
@@ -206,6 +207,14 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: LlmProfilesScreen.routePath,
         name: LlmProfilesScreen.routeName,
         builder: (context, state) => const LlmProfilesScreen(),
+      ),
+      GoRoute(
+        // Offline-Ask PRD §5 T-L2 — the in-app Model Manager
+        // (Settings → "On-device models"). Pushed by name so it lands on top
+        // of the settings hub with a working back arrow.
+        path: ModelManagerScreen.routePath,
+        name: ModelManagerScreen.routeName,
+        builder: (context, state) => const ModelManagerScreen(),
       ),
       GoRoute(
         // T-LP-6 (POCKETHANDS LLM Profiles overhaul §2) — the new
