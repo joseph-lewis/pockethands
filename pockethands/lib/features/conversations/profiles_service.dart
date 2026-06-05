@@ -55,6 +55,30 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
 
+/// The lane a profile dispatches through (Offline-Ask PRD §4.3).
+///
+/// - [server] — the existing, byte-for-byte-unchanged flow: the server
+///   Docker sandbox runs the LLM. EVERY profile decoded from the
+///   `/settings/profiles` API is `server` (the server has no concept of a
+///   local model), so this is the default and absent-field fallback.
+/// - [local] — an on-device GGUF model selected from the Model Manager.
+///   A profile is `local` iff it carries a [LlmProfile.localModelId]
+///   pointing at a downloaded model; routing then bypasses the server
+///   sandbox entirely (read-only on-device ASK lane).
+enum ProfileKind {
+  server,
+  local;
+
+  /// Decode the wire value (`'local'` / `'server'`). Anything else —
+  /// including `null` from a server profile that predates this field —
+  /// maps to [server] so the existing flow is never accidentally rerouted.
+  static ProfileKind fromWire(Object? v) =>
+      v == 'local' ? ProfileKind.local : ProfileKind.server;
+
+  /// The string persisted in `toJson` / read back by [fromWire].
+  String get wireName => name;
+}
+
 /// A single LLM profile entry returned by `GET /settings/profiles`.
 /// API key value itself is never returned — only `apiKeySet` (PRD
 /// §4.1 "api_key is always null in response; check api_key_set").
@@ -65,6 +89,8 @@ class LlmProfile {
     this.model,
     this.baseUrl,
     this.apiKeySet = false,
+    this.kind = ProfileKind.server,
+    this.localModelId,
     this.raw,
   });
 
@@ -86,6 +112,16 @@ class LlmProfile {
   /// actual key value.
   final bool apiKeySet;
 
+  /// Which lane this profile dispatches through (Offline-Ask PRD §4.3).
+  /// Server profiles (everything from the API) are [ProfileKind.server];
+  /// a profile bound to a downloaded on-device model is [ProfileKind.local].
+  final ProfileKind kind;
+
+  /// For [ProfileKind.local] profiles only — the `id` of the downloaded
+  /// model (Model Manager `local_models.id`) that backs this profile.
+  /// `null` for server profiles.
+  final String? localModelId;
+
   /// The verbatim JSON map this profile was decoded from (`null` when
   /// built directly via the constructor). [toJson] echoes it unchanged
   /// so unknown/forward-compat server fields survive a cache round-trip
@@ -106,6 +142,8 @@ class LlmProfile {
       model: str('model') as String?,
       baseUrl: str('base_url') as String?,
       apiKeySet: raw['api_key_set'] == true,
+      kind: ProfileKind.fromWire(raw['kind']),
+      localModelId: str('local_model_id') as String?,
       raw: Map<String, dynamic>.from(raw),
     );
   }
@@ -119,12 +157,20 @@ class LlmProfile {
   /// so nothing secret is ever serialized.
   Map<String, dynamic> toJson() {
     if (raw != null) return Map<String, dynamic>.from(raw!);
-    return <String, dynamic>{
+    final map = <String, dynamic>{
       'name': name,
       'model': model,
       'base_url': baseUrl,
       'api_key_set': apiKeySet,
     };
+    // Only emit the Offline-Ask fields for local profiles so server
+    // profiles synthesize the exact same map they always did (server
+    // flow unchanged) and `fromWire(null)` keeps defaulting to server.
+    if (kind == ProfileKind.local) {
+      map['kind'] = kind.wireName;
+      if (localModelId != null) map['local_model_id'] = localModelId;
+    }
+    return map;
   }
 
   @override
@@ -133,13 +179,18 @@ class LlmProfile {
       other.name == name &&
       other.model == model &&
       other.baseUrl == baseUrl &&
-      other.apiKeySet == apiKeySet;
+      other.apiKeySet == apiKeySet &&
+      other.kind == kind &&
+      other.localModelId == localModelId;
 
   @override
-  int get hashCode => Object.hash(name, model, baseUrl, apiKeySet);
+  int get hashCode =>
+      Object.hash(name, model, baseUrl, apiKeySet, kind, localModelId);
 
   @override
-  String toString() => 'LlmProfile($name, model: $model)';
+  String toString() => kind == ProfileKind.local
+      ? 'LlmProfile($name, local: $localModelId)'
+      : 'LlmProfile($name, model: $model)';
 }
 
 /// Outcome of [ProfilesService.list].

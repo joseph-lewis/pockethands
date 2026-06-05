@@ -53,3 +53,13 @@
 - Files changed: .ralph/tracker.md (T-L2c + umbrella line checked)
 - Commit: <pending>
 - Notes: Verify iter — screen/offline-ask flag(offlineAskAvailableProvider)/nav wiring already committed in T-L2a/b. Dual-OS build verified GREEN: flutter build apk --debug ✓ AND flutter build ios --no-codesign --debug ✓. Reverted incidental iOS SPM-integration project artifacts. Umbrella line (downloadable+progress+checksum+delete+capability-gate+offline-ask-flag) satisfied. Two screen widget tests stay skip:true (pumpWidget deadlock) — tracked by FOLLOW-UP tracker line, out of T-L2c scope.
+
+### iter-033 @ 2026-06-05 21:25
+- Task picked: (T-L5a, decomposed from DoD "Selecting a local model … routes inference on-device …") LlmProfile.kind + routing decision + dispose-server-session hook + LocalInferenceEngine interface
+- Result: success
+- Tests: pass (flutter test test/features/local_models/chat_routing_test.dart test/features/local_models/local_inference_engine_test.dart → 14+3 green; profiles_repository_test.dart → 9 green, no regression from ==/toJson change)
+- Lint: pass (flutter analyze on profiles_service.dart + lib/test local_models → No issues found)
+- Sentinel: skipped (infra: ANALYZER_NO_REPO_ACCESS — Core container can't read repo paths off disk; skip_if_unreachable=true → pass gate). runId mhm9x3aipfm9ijzw5a3qjn6x
+- Files changed: profiles_service.dart (ProfileKind+localModelId), local_models/chat_routing.dart (new), local_models/local_inference_engine.dart (new), 2 new test files, .ralph/tracker.md
+- Commit: pending
+- Notes: The DoD line transitively needs the native llama.cpp engine (T-L1, dual-OS device build) + ASK agent (T-L4) — too large + device-heavy for one unattended iter, so I mirrored the T-L2a/b/c precedent and decomposed into T-L5a/b/c, completing only the pure-Dart routing CORE this iter (additive, gated behind localModelEnabled OFF, server flow byte-for-byte unchanged). Default engine is UnavailableLocalInferenceEngine (isAvailable=false) so no local lane is actually offered yet. Broad DoD box intentionally LEFT UNCHECKED; T-L5b (native binding) + T-L5c (agent+picker wiring) tracked as new rows. Did not touch chat_screen/server flow.
