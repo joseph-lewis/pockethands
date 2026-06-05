@@ -313,7 +313,7 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
   time?" across sessions. Deployed and running.
 - ✅ **Knowledge Store Health** — A Settings screen showing the health of your
   knowledge stores (MemPalace / Obsidian), with correct detection and a privacy
-  `local_only` mode that doesn't probe your Mac-local vault.
+  `local_only` mode that doesn't probe your self-hosted local vault.
 
 ---
 
@@ -396,10 +396,10 @@ These three are **next up**, building automatically in order. They turn GoCode f
   *(Note: "Request an MCP" and transport-first Add-MCP/Paste-JSON ARE shipped.)*
 - 🟡 **Cross-device notify-threshold propagation** — the threshold setting is shipped;
   changing it from the desktop CLI and syncing everywhere is the remaining slice.
-- 🟡 **Obsidian/MemPalace server→Mac auto-*push*-back daemon** — ONLY the auto
-  write-into-your-vault direction. *(Connecting the agent OUT to your own Mac-hosted
-  Obsidian/MemPalace MCP — disable built-ins + Add HTTPS MCP + a project rule — is
-  SHIPPED; see §6.)*
+- ✅ **Connect to your own self-hosted Obsidian/MemPalace (read AND write)** — SHIPPED.
+  Disable built-ins + Add an HTTPS/SSE MCP you expose from any machine + a project rule.
+  Host-agnostic; covers write-back by exposing a write-capable MCP. *(See §6.)* — no
+  separate daemon needed.
 - 🟡 **Commercial launch scaffolding** — landing page, Stripe billing (Free / Pro /
   Power tiers), entitlements + webhooks. *(Operational TODOs remain: trademark,
   entity, EULA/privacy, store submissions — see the Business & GTM notes doc.)*
