@@ -10,7 +10,7 @@
 - [x] User can **download a chosen repo for offline EDIT** (real checkout) and remove it.
 - [x] A **local EDIT chat** can read AND write within that one repo, driven by the local GGUF model offline or a user-chosen cloud model online.
 - [x] Every mutating action is a **reviewable staged diff** with per-hunk accept/reject, pre-turn checkpoint, and one-tap undo; auto-apply OFF by default.
-- [ ] **Local commits** accumulate offline; on reconnect the user can **push / open PR / hand off to a server chat**, with a **notify** on completion.
+- [x] **Local commits** accumulate offline; on reconnect the user can **push / open PR / hand off to a server chat**, with a **notify** on completion.
 - [ ] All read/write/run tools **hard-confined** to the bound repo root (fuzz-tested).
 - [ ] **Offline Ask stays read-only** (asserted by test); **server Docker lane unchanged**; per-user isolation verified.
 - [ ] `flutter analyze` clean; unit/widget/fuzz tests green; Sentinel pass; iOS+Android builds (debug+release) succeed.
