@@ -31,6 +31,7 @@ import 'core/auth/refresh_service.dart';
 import 'features/active_runs/active_runs_screen.dart';
 import 'features/conversations/chat_screen.dart';
 import 'features/conversations/new_chat/new_chat_screen.dart';
+import 'core/cache/cache_maintenance.dart';
 import 'features/conversations/outbox_flusher.dart';
 import 'features/home/home_screen.dart';
 import 'features/onboarding/onboarding_completion_store.dart';
@@ -721,6 +722,17 @@ class _GoCodeAppState extends ConsumerState<GoCodeApp> {
             unawaited(fcmCoordinator.onSignedIn());
           } else if (prevAccount != null && nextAccount == null) {
             unawaited(fcmCoordinator.onSignedOut(jwt: prevAccount.jwt));
+            // T-C10 sign-out cache wipe (PRD §4.4 / §5): erase the signed-out
+            // account's cached chats/repos/events/profiles/settings + outbox so
+            // re-launching offline shows onboarding, never the previous user's
+            // stale data. Fires for every sign-out variant that flips auth →
+            // null: explicit logout, a 401 from the interceptor, etc. The
+            // account_id is `prevAccount.userId` (= `github:<id>`); the active
+            // pointer is already cleared by sign-out time, so we read it from the
+            // transition's prev value. Best-effort + fire-and-forget.
+            unawaited(
+              ref.read(cacheMaintenanceProvider).wipeAccount(prevAccount.userId),
+            );
           }
         },
       );
@@ -738,6 +750,15 @@ class _GoCodeAppState extends ConsumerState<GoCodeApp> {
       final currentAccount = ref.read(authControllerProvider).value;
       if (currentAccount != null) {
         unawaited(fcmCoordinator.onSignedIn());
+        // T-C10 opportunistic launch eviction (PRD §4.4 R5): TTL-drop content
+        // older than 7d + enforce the conversation/event LRU caps for the
+        // signed-in account, bounding DB growth on a heavy user. Fire-and-forget
+        // off the launch path — it never blocks startup and swallows DB errors.
+        unawaited(
+          ref
+              .read(cacheMaintenanceProvider)
+              .evictStaleAndOverflow(currentAccount.userId),
+        );
       }
     }
 
