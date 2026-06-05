@@ -385,6 +385,21 @@ These three are **next up**, building automatically in order. They turn GoCode f
 > **Combined story for marketing:** *"Bring your own key, use a free cloud model, or
 > run a model right on your phone — GoCode works online, offline, and on any budget."*
 
+- 🔵 **Remote Autopilot Launch — fire a server-side loop from your IDE** *(PRD written)* —
+  From your desktop IDE (Cursor / Claude Code / OpenCode), hand a big multi-step
+  build off to **your own GoCode server**: a new `gocode-notify launch` command + a
+  `gocode_launch_autopilot` MCP tool + skills/rules teach the desktop agent to
+  **offload the job server-side** when you ask. **Close your laptop and walk away** —
+  the loop runs in your isolated sandbox, shows up in the phone app's Active Runs
+  (badged "Launched from Cursor"), and **buzzes your phone when it's done or needs
+  you.** Reuses the existing `@trygocode/notify` `gck_` pairing (no new login); the
+  server bridges the trusted key → a short-lived loop credential (no OH JWT ever
+  lands on the desktop). Reads **no chat content** — only the explicit task you hand
+  it — so it ships in the **base** notify package. *(Distinct from IDE Chat-Link,
+  which streams a read-only transcript the other way; and from Dynamic Workflows,
+  which is wide/concurrent — this is the deep/sequential Autopilot loop, launched
+  remotely. PRD: `POCKETHANDS_REMOTE_AUTOPILOT_LAUNCH_PRD_2026-06-05.md`.)*
+
 - 🔵 **Dynamic Workflows (Fan-Out hardening layer)** *(PRD written)* — For a hard,
   **wide** task (audit every file, generate a 100-item checklist, review N modules),
   the agent can **fan out 50–110 cheap worker agents concurrently** — decompose →
