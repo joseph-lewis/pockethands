@@ -14,8 +14,10 @@
 //   - Polling: a second poll uses the timestamp of the latest event
 //     as the cursor, and de-duplicates events that come back twice.
 
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,6 +29,7 @@ import 'package:pockethands/core/api/api_client.dart';
 import 'package:pockethands/core/auth/account.dart';
 import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
+import 'package:pockethands/core/connectivity/connectivity_controller.dart';
 import 'package:pockethands/features/conversations/chat_screen.dart';
 import 'package:pockethands/features/conversations/event.dart';
 import 'package:pockethands/features/conversations/events_service.dart';
@@ -110,6 +113,26 @@ Dio _fakeDio(_FakeAdapter adapter) {
   final dio = Dio();
   dio.httpClientAdapter = adapter;
   return dio;
+}
+
+/// T-C8 FOLLOW-UP: drives [ConnectivityController] without a platform channel.
+/// [checkConnectivity] resolves the initial probe; [emit] simulates a runtime
+/// transport change so a test can flip the device offline→online.
+class _FakeConnectivitySource implements ConnectivitySource {
+  _FakeConnectivitySource(this._initial);
+
+  final List<ConnectivityResult> _initial;
+  final StreamController<List<ConnectivityResult>> _controller =
+      StreamController<List<ConnectivityResult>>.broadcast();
+
+  @override
+  Future<List<ConnectivityResult>> checkConnectivity() async => _initial;
+
+  @override
+  Stream<List<ConnectivityResult>> get onConnectivityChanged =>
+      _controller.stream;
+
+  void emit(List<ConnectivityResult> results) => _controller.add(results);
 }
 
 Future<void> _seedActiveAccount(InMemoryAccountStore store) async {
@@ -837,6 +860,73 @@ void main() {
           reason: 'initial poll should have fired');
       await notifier.refresh();
       expect(adapter.requests.length, greaterThan(before));
+    });
+
+    // ---- T-C8 FOLLOW-UP: gate the 2s poll on the connectivity signal ----
+
+    int eventPolls(_FakeAdapter adapter) => adapter.requests
+        .where((r) => r.uri.path.contains('/events/search'))
+        .length;
+
+    test('CONFIRMED offline skips the network poll entirely', () async {
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      final source = _FakeConnectivitySource(const [ConnectivityResult.none]);
+      final container = ProviderContainer(overrides: [
+        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+        chatEventsPollIntervalProvider
+            .overrideWithValue(const Duration(days: 1)),
+        connectivitySourceProvider.overrideWithValue(source),
+      ]);
+      addTearDown(container.dispose);
+      // Let the connectivity controller's async probe settle to offline BEFORE
+      // the chat controller boots — otherwise its first poll reads the
+      // pre-probe `unknown` (which counts as online) and would fetch.
+      final connSub =
+          container.listen(connectivityControllerProvider, (_, _) {});
+      addTearDown(connSub.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(container.read(connectivityControllerProvider).isOffline, isTrue);
+
+      final sub = container.listen(
+        chatEventsControllerProvider('conv-offline'),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+      container.read(chatEventsControllerProvider('conv-offline').notifier);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(eventPolls(adapter), 0,
+          reason: 'no /events/search fetch should fire while offline');
+    });
+
+    test('offline→online transition resumes the poll', () async {
+      final adapter = _FakeAdapter(statusCode: 200, body: const <Object>[]);
+      final source = _FakeConnectivitySource(const [ConnectivityResult.none]);
+      final container = ProviderContainer(overrides: [
+        authenticatedDioProvider.overrideWithValue(_fakeDio(adapter)),
+        chatEventsPollIntervalProvider
+            .overrideWithValue(const Duration(days: 1)),
+        connectivitySourceProvider.overrideWithValue(source),
+      ]);
+      addTearDown(container.dispose);
+      final connSub =
+          container.listen(connectivityControllerProvider, (_, _) {});
+      addTearDown(connSub.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final sub = container.listen(
+        chatEventsControllerProvider('conv-resume'),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+      container.read(chatEventsControllerProvider('conv-resume').notifier);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(eventPolls(adapter), 0, reason: 'offline at boot → no poll');
+
+      // Regained link → the controller's connectivity listener kicks a poll.
+      source.emit(const [ConnectivityResult.wifi]);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(eventPolls(adapter), greaterThanOrEqualTo(1),
+          reason: 'reconnect should resume the poll');
     });
 
     // ---- T13b: client send-timeout → Failed/Retry ----

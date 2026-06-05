@@ -179,3 +179,13 @@
 - Files changed: lib/core/connectivity/connectivity_controller.dart, test/core/connectivity/connectivity_controller_test.dart, .ralph/tracker.md
 - Commit: (see ralph(iter-042) commit)
 - Notes: Tri-state foundation. ConnectivitySource wraps connectivity_plus (onConnectivityChanged + checkConnectivity) so it's fake-injectable in tests with no platform channel. ConnectivityStatus.unknown is treated as ONLINE for gating (isOnline true) so a slow first probe never blocks a fetch — repos will only hard-skip network on CONFIRMED offline (T-C8c). none-only/empty result list ⇒ offline per plugin contract. Failed probe degrades to online. No UI/repo wiring yet (T-C8b wires the pill; T-C8c gates the repos).
+
+### iter-043 @ 2026-06-05 16:25
+- Task picked: FOLLOW-UP (T-C8) — gate the ChatEventsController 2s poll on the ConnectivityController online signal (skip _pollOnce/_scheduleNext when offline). Now runnable: ConnectivityController landed in T-C8a (iter-042).
+- Result: success
+- Tests: pass (full test/chat_screen_test.dart → 41 tests green, incl. 2 new connectivity-gating tests; scoped to the one touched test file per hazard rule)
+- Lint: pass (flutter analyze on 2 touched files → 1 pre-existing info-level onReorder deprecation at chat_screen.dart:3321, unrelated to this change; no new issues)
+- Sentinel: skipped (runId pe469glgu1wnhnzf1mkcxy1f — ANALYZER_NO_REPO_ACCESS: git root is parent OpenHandApp dir, Core can't read `pockethands/…` paths from disk / container bind-mount mismatch. Same infra issue as iter-041/042/028; skip_if_unreachable=true → gate passed per §15/§221.)
+- Files changed: lib/features/conversations/chat_screen.dart, test/chat_screen_test.dart
+- Commit: (see ralph(iter-043) commit)
+- Notes: _pollOnce + _scheduleNext now early-return when connectivityControllerProvider.isOffline (CONFIRMED offline only; unknown counts as online so the opening poll is never suppressed). Because no timer is armed while offline, a _ref.listen on connectivityControllerProvider re-kicks _pollOnce on the offline→online edge (closed in dispose). Cache (T-C6 _hydrateFromCache) still serves the transcript offline. Added _FakeConnectivitySource (no platform channel) + 2 tests: offline-at-boot fires no /events/search; offline→online emit resumes the poll. Existing GoCodeApp widget tests now boot the real ConnectivityController (PluginConnectivitySource probe throws MissingPluginException in test → caught → online) with no regression — all 41 green.

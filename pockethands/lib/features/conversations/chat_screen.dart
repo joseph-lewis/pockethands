@@ -50,6 +50,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/cache/cache_scope.dart';
+import '../../core/connectivity/connectivity_controller.dart';
 import '../../core/server/server_config.dart';
 import '../../services/autopilot_classifier_api.dart';
 import '../../services/clipboard_image_service.dart';
@@ -135,6 +136,20 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     // first, server events take precedence by id on merge. Fired unawaited so a
     // slow/unavailable SQLite open never delays the poll.
     unawaited(_hydrateFromCache());
+    // T-C8 FOLLOW-UP: resume the 2s poll the instant the device regains a
+    // network link. While offline [_pollOnce]/[_scheduleNext] short-circuit
+    // (no timer is armed), so without this listener the poll would stay dead
+    // until the screen is reopened. Only an offline→online edge re-kicks a
+    // poll; an [unknown]→online settle is a no-op (the constructor already
+    // fired the first poll). Tied to [_ref] so it's torn down on auto-dispose.
+    _connectivitySub = _ref.listen<ConnectivityStatus>(
+      connectivityControllerProvider,
+      (previous, next) {
+        if (next.isOnline && (previous?.isOffline ?? false)) {
+          _pollOnce();
+        }
+      },
+    );
     // Kick off the first poll immediately — don't make the user wait
     // 2s to see the backlog. Subsequent polls are scheduled by
     // [_scheduleNext].
@@ -146,6 +161,7 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
 
   CancelToken? _inflight;
   Timer? _scheduled;
+  ProviderSubscription<ConnectivityStatus>? _connectivitySub;
   bool _disposed = false;
 
   /// Monotonic counter for optimistic-message ids — every add gets a
@@ -585,6 +601,14 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
 
   Future<void> _pollOnce() async {
     if (_disposed) return;
+    // T-C8 FOLLOW-UP: skip the network fetch entirely when the device is
+    // CONFIRMED offline — the cache already serves the transcript, so a
+    // fail-fast Dio attempt every 2s only burns battery and spams the log.
+    // We deliberately do NOT re-arm the timer here; the constructor's
+    // connectivity listener kicks a fresh poll on reconnect. [unknown] counts
+    // as online (see [ConnectivityStatusX.isOffline]) so a slow first probe
+    // never suppresses the opening poll.
+    if (_ref.read(connectivityControllerProvider).isOffline) return;
     final cancel = CancelToken();
     _inflight = cancel;
     final service = _ref.read(eventsServiceProvider);
@@ -707,6 +731,11 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
   void _scheduleNext() {
     if (_disposed) return;
     if (state.unauthorized) return; // No point polling — auth is gone.
+    // T-C8 FOLLOW-UP: don't arm the 2s timer while offline — the connectivity
+    // listener re-kicks [_pollOnce] on the offline→online edge, which re-arms
+    // the cadence. Belt-and-braces with the guard in [_pollOnce]: even if a
+    // timer were already pending when we go offline, the poll it fires no-ops.
+    if (_ref.read(connectivityControllerProvider).isOffline) return;
     final interval = _ref.read(chatEventsPollIntervalProvider);
     _scheduled?.cancel();
     _scheduled = Timer(interval, _pollOnce);
@@ -719,6 +748,10 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     _scheduled = null;
     _inflight?.cancel();
     _inflight = null;
+    // T-C8 FOLLOW-UP: close the connectivity-resume listener so a transition
+    // can't fire a poll after the controller is gone.
+    _connectivitySub?.close();
+    _connectivitySub = null;
     // T13b: tear down any armed send-timeout timers so they can't fire
     // after the controller is gone.
     for (final t in _optimisticTimeouts.values) {
