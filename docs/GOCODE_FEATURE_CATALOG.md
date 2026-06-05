@@ -20,11 +20,16 @@ purpose: "Single source of truth for what GoCode DOES (shipped) + what's coming 
 > - 🔵 **QUEUED** — has a finished PRD and is in the Autopilot (Ralph) build queue
 >   right now; will be built automatically in order (see §12).
 >
-> **Audit note (2026-06-05):** this catalog was re-audited against the actual
-> codebase. Many items previously marked PLANNED were found already implemented and
-> were flipped to ✅ (Notify threshold, branch picker, message-to-PRD, clarifying
-> questions, Learned Oracle, capability gate, Sentinel review+explainer, GitLab
-> linking, idle reaper, voice/Whisper). Items genuinely not built remain 🟡.
+> **Audit note (2026-06-05, two passes):** this catalog was re-audited against the
+> actual codebase. Pass 1 flipped: Notify threshold, branch picker, message-to-PRD,
+> clarifying questions, Learned Oracle, capability gate, Sentinel review+explainer,
+> GitLab linking, idle reaper, voice/Whisper. **Pass 2** (deeper, after operator
+> pushback) additionally flipped: **"Request an MCP"** (form + server `mcp_requests/`),
+> **Transport-first Add-MCP/Paste-JSON**, and **background sandbox warmup + optimistic
+> "chat while it boots"** (`sandbox_warmup_controller`). The only remaining 🟡s in
+> those areas are the server-side warm *pool* and the community *submit-your-YAML*
+> client UI (its server overlay exists). Lesson: searching only server overlays
+> missed client-side implementations — both layers must be checked.
 
 ---
 
@@ -234,12 +239,20 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
   Cursor agent config** into your GoCode namespace; sync rules/skills.
 - ✅ **Rules, system prompt, memory, DBMCP project screens** — Manage global rules,
   a custom system prompt, knowledge/memory, and database-MCP project bindings.
-- 🟡 **Community MCP Catalog** — Submit your own MCP YAML for admin review; approved
-  MCPs become available to everyone. Includes a Flutter "My Submissions / Submit
-  New" UI with live YAML preview + an admin review screen.
-- 🟡 **Transport-first Add-MCP + "Request-an-MCP"** — Add MCPs by Remote URL /
-  stdio command / pasted JSON, with five core MCPs ON by default for new users and a
-  request form for ones not yet in the catalog.
+- ✅ **"Request an MCP"** — Don't see the tool you need? Tap **"Request an MCP"** and
+  send the admin a light request (name, where it lives, transport, why). Also offered
+  from the "non-portable MCP blocked" dialog (pre-filled). Implemented:
+  `mcp_request_form_screen.dart` + `mcp_request_service.dart` + `_RequestMcpButton`
+  (wired in `global_mcps_screen.dart`), server `mcp_requests/` overlay (user + admin
+  routes, storage). *(This is the "Request MCP" button on the Recommended MCPs page.)*
+- ✅ **Transport-first Add-MCP (Remote URL / stdio / Paste JSON)** — Add MCPs by
+  pasting JSON or specifying a transport, with preview + classification.
+  Implemented: `mcp_paste_import_screen.dart` + parser/classifier.
+- 🟡 **Community MCP Catalog — *submit-your-own-YAML* client UI** — The **server** is
+  built (`mcp_community/` overlay: validator, catalog writer, user + admin routes,
+  storage), but the **Flutter "Submit New / My Submissions" screen with live YAML
+  preview is not yet built** — this is the genuine remaining slice. *(Distinct from
+  "Request an MCP" above, which is shipped.)*
 
 ---
 
@@ -263,9 +276,18 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
 
 - ✅ **Editable chats / sandbox re-warm** — (see §2) old chats re-warm their sandbox
   so you can continue them instantly.
-- 🟡 **Warm sandbox / fast chat start (≤15s)** — A warm sandbox pool + resume-over-
-  create + image pre-pull + optimistic chat UI so new chats start fast, preserving
-  per-user isolation.
+- ✅ **Background sandbox warmup + optimistic chat ("chat while it boots")** — New
+  chats open the **real chat screen immediately** (client-side conversation UUID,
+  honoured by the server) and warm the sandbox **in the background** — so you can
+  **type, dictate (voice), and attach photos right away**; your first send is held
+  until the sandbox is ready, then auto-flushed, with a small inline "warming up"
+  pill (never a blocking full-screen spinner). Implemented: `sandbox_warmup_controller.dart`
+  + optimistic-bubble UI in `chat_screen.dart` (the "Issue 8: warm up while typing"
+  batch). *(This is the experience you built across multiple loops — it's done.)*
+- 🟡 **Server-side warm POOL + image pre-pull** — pre-booted spare containers waiting
+  *before* you even open a chat (further shaves cold-start). The user-facing
+  "chat-while-warming" above does NOT depend on this; the pool is a pure server
+  optimization and is the only remaining warm-start slice.
 - ✅ **Idle sandbox reaper** — Background cleanup of idle per-user sandboxes without
   losing history or the ability to resume — keeps the server healthy under many
   users. Implemented: `idle_sandbox_l.py` overlay (`reap_idle_sandboxes` tick,
@@ -358,10 +380,12 @@ These three are **next up**, building automatically in order. They turn GoCode f
 ### Genuinely not-built-yet (the real 🟡 list after the audit)
 - 🟡 Full **hybrid local-project mode** — download chosen repos for **edit-capable**
   local work (biggest effort; distinct safety design; future PRD).
-- 🟡 **Warm sandbox pool / sub-15s cold start** — only the editable-chat *re-warm*
-  slice is shipped; the dedicated warm-pool + image pre-pull is still planned.
-- 🟡 **Community MCP Catalog (submit/admin flow)** — the *browse* catalog is shipped;
-  the user *submit-your-own-MCP* + admin-review flow is not.
+- 🟡 **Server-side warm POOL + image pre-pull** — the *user-facing* background-warmup
+  + chat-while-booting experience is **shipped** (`sandbox_warmup_controller`); only
+  the pre-booted spare-container *pool* remains.
+- 🟡 **Community MCP Catalog *submit-your-YAML* client UI** — server overlay shipped;
+  the Flutter "Submit New / My Submissions + live YAML preview" screen is not built.
+  *(Note: "Request an MCP" and transport-first Add-MCP/Paste-JSON ARE shipped.)*
 - 🟡 **Cross-device notify-threshold propagation** — the threshold setting is shipped;
   changing it from the desktop CLI and syncing everywhere is the remaining slice.
 - 🟡 **Obsidian/MemPalace push-to-Mac** — server→local-vault sync direction (idea-stage).
