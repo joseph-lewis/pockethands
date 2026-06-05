@@ -66,3 +66,13 @@
 - Files changed: test/features/settings/llm_profiles/no_operator_funded_keys_test.dart
 - Commit: pending
 - Notes: Audit found no operator-funded LLM keys in lib/. LlmProviderTemplate has no apiKey field; all apiKey refs are runtime user-typed. Only key in lib/ is the Firebase client config key (public client id, NOT inference key) — explicitly excluded by the guard. Added a permanent regression guard (scans templates + lib/ for gsk_/sk-ant-/sk-proj-/sk-or-v1-/nvapi-/csk-/AIza key prefixes). No production code changed.
+
+### iter-032 @ 2026-06-06 00:55
+- Task picked: No server changes; saved payload is the existing {model, base_url, api_key} triple; keys never logged.
+- Result: success
+- Tests: pass (14 scoped: profiles_service_payload_invariant_test.dart)
+- Lint: pass (flutter analyze on new file — No issues found)
+- Sentinel: pass (verdict=pass, 0 Critical; 12/12 modules hit transient 429, non-blocking; first run hit ANALYZER_NO_REPO_ACCESS, retried with git-root repoPath)
+- Files changed: test/features/conversations/profiles_service_payload_invariant_test.dart
+- Commit: pending
+- Notes: Test-only invariant lock (PRD §8 no-server-change + no-secret). Fake Dio HttpClientAdapter captures saveProfile POST body; asserts {llm:{model,base_url,api_key}} exact shape for every kBuiltInProviders template, null/empty/omitted apiKey semantics, secret never in debugPrint nor LlmProfile.toJson()/toString(). No production code changed.

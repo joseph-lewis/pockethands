@@ -12,7 +12,7 @@
 - [x] OpenAI-compatible **local-network `http://`** endpoint supported behind an explicit insecure-ack; key optional.
 - [x] Fresh install has **no blank LLM wall** — free options + on-device-model framing; the step stays skippable; skip lands on Home with a useful nudge.
 - [x] **Zero operator-funded keys** anywhere in the codebase.
-- [ ] **No server changes**; saved payload is the existing `{model, base_url, api_key}` triple; keys never logged.
+- [x] **No server changes**; saved payload is the existing `{model, base_url, api_key}` triple; keys never logged.
 - [ ] Saved defaults (active/Autopilot/Sentinel) are preserved.
 - [ ] (If shipped) opt-in fallback rotation works and is off by default.
 - [ ] `flutter analyze` clean; unit/widget tests green; Sentinel pass; iOS+Android builds (debug+release) succeed.
