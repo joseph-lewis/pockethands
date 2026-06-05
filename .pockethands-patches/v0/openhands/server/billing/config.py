@@ -99,6 +99,24 @@ def stripe_price_id(tier: str, cycle: str) -> str:
     return os.environ.get(env_name, '')
 
 
+def tier_for_price_id(price_id: str) -> str | None:
+    """Reverse of `stripe_price_id`: which tier a configured Price id belongs to.
+
+    The webhook (Commercial PRD §4 T-C4) sees a Stripe Price id on a
+    subscription event and must map it back to a tier when the event metadata
+    doesn't carry one. Returns the tier value (`'pro'` / `'power'`) for a Price
+    id that matches a configured env var, or ``None`` for an empty / unknown id
+    (env-driven so test/live Price ids never touch code, mirroring the forward
+    lookup).
+    """
+    if not price_id:
+        return None
+    for (tier, _cycle), env_name in STRIPE_PRICE_ENV.items():
+        if os.environ.get(env_name, '') == price_id:
+            return tier
+    return None
+
+
 def checkout_success_url() -> str:
     return os.environ.get(CHECKOUT_SUCCESS_URL_ENV, DEFAULT_CHECKOUT_SUCCESS_URL)
 
