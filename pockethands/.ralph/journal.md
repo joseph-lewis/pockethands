@@ -149,3 +149,13 @@
 - Files changed: lib/features/settings/mcp/mcp_global_screen.dart, test/features/settings/mcp/mcp_list_controller_test.dart
 - Commit: (see ralph(iter-039) commit)
 - Notes: Mirrored the merged T-C7b-2a/2b SWR pattern exactly. McpServerConfig already had lossless toJson/fromJson so no model change needed. Cache-first paint → revalidate → persist-on-ok / keep-on-offline; null scope is a no-op write (per-user isolation); never-wipe-on-empty preserved.
+
+### iter-040 @ 2026-06-05 16:05
+- Task picked: T-C7b-2d — Hydrate ProjectSettingsController GLOBAL scope cache-first via SettingsCacheRepository (ProjectSettings blob under globalProjectSettings key)
+- Result: success
+- Tests: pass (scoped: 4 new tests in project_settings_controller_global_cache_test.dart — cold-cache fetch+persist, warm-cache offline paint, null-scope passthrough, cold-cache offline error)
+- Lint: pass (analyze touched files only — No issues found)
+- Sentinel: skipped (ANALYZER_NO_REPO_ACCESS infra failure — repo not bind-mounted into Sentinel container; skip_if_unreachable=true → pass gate per prompt §15; runId o8bhffclkxeixxxn67n0495e)
+- Files changed: lib/features/settings/project_settings/project_settings_controller.dart, test/features/settings/project_settings/project_settings_controller_global_cache_test.dart
+- Commit: (see ralph(iter-040) commit)
+- Notes: Skipped first-unchecked FOLLOW-UP(T-C8) — blocked on ConnectivityController which only lands in T-C8 (unbuilt). Picked next independent runnable T-C7b-2d. Mirrors the T-C7b-2a/b/c SWR pattern; GLOBAL scope only (per-project = T-C7b-3, untouched). Per task line, this completion also checked the parent T-C7b-2 box (2a/2b/2c/2d all done).

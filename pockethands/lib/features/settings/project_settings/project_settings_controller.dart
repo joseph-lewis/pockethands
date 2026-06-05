@@ -33,7 +33,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/cache/cache_scope.dart';
 import '../../../core/server/server_config.dart';
+import '../settings_cache_repository.dart';
 import 'project_settings_model.dart';
 import 'project_settings_service.dart';
 
@@ -195,6 +197,38 @@ class ProjectSettingsController extends StateNotifier<ProjectSettingsState> {
           state = state.copyWith(isLoading: false, lastError: message);
       }
     } else {
+      // T-C7b-2d — cache-first (PRD §5 T-C7) for the GLOBAL scope ONLY (the
+      // per-project scope hydrates in T-C7b-3): paint the last-known global
+      // defaults blob from [SettingsCacheRepository] instantly (offline + perf
+      // win), then revalidate against the network. A successful GET persists the
+      // fresh blob for the next cold/offline launch; an offline/failed GET keeps
+      // the cached blob and swallows the error (never wipe a good cache) — the
+      // typed error only surfaces when there was nothing cached to fall back to.
+      final cache = _ref.read(settingsCacheRepositoryProvider);
+      final scope = _ref.read(cacheScopeProvider);
+
+      // 1. Cache-first paint. `readBlob` never throws (null on cold/unavailable),
+      // so it's safe to await on the load path. The global blob is a single
+      // ProjectSettings JSON map. Cached metadata (updated_by/at) isn't stored,
+      // so it stays unknown until the network revalidate resolves it.
+      final cached = _decodeCachedSettings(
+        await cache.readBlob(
+          scope: scope,
+          key: SettingsCacheKeys.globalProjectSettings,
+        ),
+      );
+      if (!mounted) return;
+      final hadCache = cached != null;
+      if (hadCache) {
+        state = state.copyWith(
+          isLoading: false,
+          settings: cached,
+          overridden: const <String>{},
+          unauthorized: false,
+        );
+      }
+
+      // 2. Revalidate against the server.
       final result = await service.getGlobalSettings(baseUrl: baseUrl);
       if (!mounted) return;
       switch (result) {
@@ -208,6 +242,12 @@ class ProjectSettingsController extends StateNotifier<ProjectSettingsState> {
             updatedBy: result.updatedBy,
             unauthorized: false,
           );
+          // Persist the fresh global blob for the next cold/offline launch.
+          await cache.writeBlob(
+            scope: scope,
+            key: SettingsCacheKeys.globalProjectSettings,
+            value: result.settings.toJson(),
+          );
         case GlobalSettingsLoadUnauthorized():
           state = state.copyWith(
             isLoading: false,
@@ -215,9 +255,21 @@ class ProjectSettingsController extends StateNotifier<ProjectSettingsState> {
             lastError: _sessionExpired,
           );
         case GlobalSettingsLoadError(:final message):
-          state = state.copyWith(isLoading: false, lastError: message);
+          // Offline / failed fetch: if we already painted a cached blob, keep it
+          // and swallow the error; otherwise surface the typed error as before.
+          state = hadCache
+              ? state.copyWith(isLoading: false)
+              : state.copyWith(isLoading: false, lastError: message);
       }
     }
+  }
+
+  /// Decode a cached blob (the global [ProjectSettings] JSON map) back into a
+  /// model. Returns `null` for a cold/absent/corrupt cache so the caller can
+  /// tell "no cache" apart from a real cached blob.
+  static ProjectSettings? _decodeCachedSettings(Object? raw) {
+    if (raw is! Map) return null;
+    return ProjectSettings.fromJson(raw);
   }
 
   // ------------------------------------------------------------------------
