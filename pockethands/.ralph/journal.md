@@ -33,3 +33,13 @@
 - Sentinel: skipped (ANALYZER_NO_REPO_ACCESS — Core can't read repo from disk; skip_if_unreachable=true)
 - Files changed: catalog.json, model_catalog.dart, device_capability.dart, model_manager_service.dart, model_download.dart, model_manager_screen.dart, app_database.dart(+g.dart), app.dart, settings_hub_screen.dart, pubspec.yaml, 3 local_models tests, app_database_test.dart
 - Notes: Assessed pre-written scaffold per oracle Q-101708 (did NOT rewrite). Skipped 2 deadlocking screen widget tests (skip:true) + added FOLLOW-UP tracker line. Timeouts already at 3600 in config (no edit). Only T-L2a checked; T-L2b/c + umbrella left unchecked.
+
+### iter-031 @ 2026-06-05 21:13
+- Task picked: (T-L2b) Download state machine + checksum + delete-to-reclaim (headless)
+- Result: success
+- Tests: pass (23 passed, 2 skipped — Model Manager screen widget tests, T-L2c scope)
+- Lint: pass (flutter analyze on lib/test local_models: No issues found)
+- Sentinel: skipped (infra: 8/8 analyzer modules hit 429 usage-limit on cx/gpt-5.5-review; verdict=pass/0 findings but review couldn't actually run; skip_if_unreachable=true → pass gate). runId kqgojj2xaw5gl9bm0e66izj8
+- Files changed: .ralph/tracker.md (T-L2b box), .ralph/journal.md
+- Commit: pending
+- Notes: Download state machine (streamed/chunked progress+speed+ETA, pause/resume via HTTP Range else restart, cancel-cleans-partial, sha256-verify-deletes-on-fail, delete-to-reclaim) + full mocked-HTTP test suite were ALREADY written in the T-L2 scaffold (model_manager_service.dart + model_download.dart + model_manager_service_test.dart). Per guardrail "ASSESS don't rewrite": verified narrowly, all acceptance-criteria tests green, checked the box. No code change needed.
