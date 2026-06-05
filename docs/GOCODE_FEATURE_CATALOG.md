@@ -132,19 +132,17 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
   Implemented: `minDurationSeconds` with a `_pickMinDuration` picker in Notify
   settings + server serialization. *(Cross-device "change from the desktop CLI too"
   propagation is the remaining slice.)*
-- ✅ **Connect GoCode to your OWN Mac-hosted Obsidian / MemPalace** — You can already
-  point the agent at your local vault: **disable** the built-in `obsidian` / `mempalace`
-  entries (Global MCPs screen → opt-out toggle, `global_mcps_screen.dart` +
+- ✅ **Connect GoCode to your OWN self-hosted Obsidian / MemPalace (or any MCP)** —
+  Point the agent at your own machine's vault, fully host-agnostic (Mac, Windows,
+  Linux — whatever exposes the endpoint): **disable** the built-in `obsidian` /
+  `mempalace` entries (Global MCPs screen → opt-out toggle, `global_mcps_screen.dart` +
   `mcp_optout_confirm_dialog.dart`), then **Add MCP → paste an HTTPS/SSE URL** to an
-  MCP you expose from your Mac (e.g. over Tailscale). Any `url`-based remote MCP is
-  always accepted as portable (`mcp_classify.dart` → remote = portable: the sandbox
-  reaches it over the network; self-hosting is yours). A **project/microagent rule**
-  then tells the AI to use it. No new feature needed — this works today.
-- 🟡 **Server→Mac auto *push*-back (write-into-vault daemon)** — the only unbuilt
-  slice: a small Mac-side agent so server-side work **automatically writes INTO** your
-  local vault as it runs (vs. the agent connecting OUT to your Mac MCP, which ships).
-  Idea-stage; most users don't need it (an Obsidian-write MCP on the Mac already covers
-  the write path via the connect flow above).
+  MCP you expose from your machine (e.g. over Tailscale/ngrok/any tunnel). Any
+  `url`-based remote MCP is always accepted as portable (`mcp_classify.dart` → remote =
+  portable: the sandbox reaches it over the network; self-hosting is yours). A
+  **project/microagent rule** tells the AI to use it. **This covers BOTH read AND
+  write** — expose a write-capable Obsidian/MemPalace MCP and the agent writes straight
+  into your vault. No new feature, no daemon, nothing host-specific. Works today.
 
 ---
 
