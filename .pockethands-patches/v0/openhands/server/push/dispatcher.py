@@ -47,6 +47,7 @@ import asyncio
 import logging
 import os
 import threading
+import time
 from typing import Any, Awaitable, Callable, Iterable, Mapping, Optional
 
 from sqlalchemy import select
@@ -299,6 +300,61 @@ DEFAULT_BACKOFF_SCHEDULE_S: tuple[float, ...] = (1.0, 2.0, 4.0)
 _RETRYABLE_STATUS_FLOOR = 500
 
 
+# ── Cross-source notification dedup (T-N1 / PRD §2) ────────────────────────
+# When ONE agent run trips TWO stop hooks (e.g. Claude Code running *inside*
+# Cursor → Cursor `stop` + Claude `Stop`), each fires its own `/notify/send` and
+# the user gets a duplicate push. The dispatcher is the AUTHORITATIVE place to
+# coalesce (PRD §2.2 "server primary"): it sees BOTH notifications regardless of
+# which client process produced them, so correctness lives here (the client
+# fast-path is only an optimization — guardrail §4.3 "server wins").
+#
+# Identity, not time (PRD §2.1 / guardrail §4.1): two notifications are "the same
+# run" ONLY when repo + kind + user ALL match within a short window. ``source``
+# is the ONLY field allowed to differ — so two genuinely different chats
+# (different repo OR different kind OR different user) finishing together BOTH
+# fire (non-goal N1). The window defaults to 8s, env-tunable via
+# ``GOCODE_NOTIFY_DEDUP_WINDOW_S``; a window of <=0 disables dedup entirely.
+#
+# Behaviour on a matching duplicate within the window: DROP it (PRD §2.2 "or just
+# drop the duplicate"). The FIRST notification to arrive is delivered and wins;
+# later matches are suppressed until the window expires. The T-N1 verify matrix
+# fires cursor THEN claude, so the front IDE (cursor) is the surviving delivery
+# (source=cursor). Keys are TTL-evicted on each check so the map never grows.
+DEFAULT_DEDUP_WINDOW_S = 8.0
+_DEDUP_WINDOW_ENV = "GOCODE_NOTIFY_DEDUP_WINDOW_S"
+
+# Front-IDE source preference (PRD §2.3): the user drives the front IDE; the
+# Claude/9Router engine runs inside it. Documented here for the source-preference
+# contract; with drop-the-duplicate semantics the surviving source is simply the
+# first arrival (the verify matrix orders cursor first to match).
+DEFAULT_SOURCE_PREFERENCE: tuple[str, ...] = ("cursor", "opencode", "claude_code")
+
+# ``data_extra`` key carrying the repo identity on the ``/notify/send`` path
+# (``notify_routes`` stamps it from the CLI's derived repo label). The
+# cross-source double-fire ONLY happens on that path, so dedup is scoped to
+# notifications that carry it — chat/conflict/ralph pushes (single-source, no
+# ``project`` key) are NEVER coalesced (regression guard: single-source flows
+# behave exactly as before — guardrail §5).
+_DEDUP_REPO_KEY = "project"
+
+
+def _env_dedup_window_s() -> float:
+    """Resolve the dedup window (seconds) from the env (default 8s)."""
+    raw = os.environ.get(_DEDUP_WINDOW_ENV)
+    if raw is None:
+        return DEFAULT_DEDUP_WINDOW_S
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        logger.warning(
+            "%s=%r is not a number; using default %ss",
+            _DEDUP_WINDOW_ENV,
+            raw,
+            DEFAULT_DEDUP_WINDOW_S,
+        )
+        return DEFAULT_DEDUP_WINDOW_S
+
+
 _unconfigured_warning_lock = threading.Lock()
 _unconfigured_warned = False
 
@@ -447,6 +503,9 @@ class PushDispatcher:
         max_attempts: int = DEFAULT_MAX_ATTEMPTS,
         backoff_schedule_s: Iterable[float] = DEFAULT_BACKOFF_SCHEDULE_S,
         sleep: Optional[Callable[[float], Awaitable[None]]] = None,
+        dedup_window_s: Optional[float] = None,
+        source_preference: Iterable[str] = DEFAULT_SOURCE_PREFERENCE,
+        monotonic: Optional[Callable[[], float]] = None,
     ) -> None:
         if max_attempts < 1:
             raise ValueError("max_attempts must be >= 1")
@@ -459,6 +518,17 @@ class PushDispatcher:
         self._max_attempts = max_attempts
         self._backoff_schedule_s = schedule
         self._sleep = sleep or asyncio.sleep
+        # Cross-source dedup state (PRD §2 / T-N1). Per-instance ⇒ per-process on
+        # the app singleton; tests build a fresh dispatcher so state never leaks.
+        self._dedup_window_s = (
+            dedup_window_s if dedup_window_s is not None else _env_dedup_window_s()
+        )
+        self._source_preference = tuple(source_preference)
+        self._monotonic = monotonic or time.monotonic
+        # (user_id, repo_key, kind) → (expiry_monotonic, source-of-first-arrival)
+        self._dedup_state: dict[
+            tuple[str, str, str], tuple[float, Optional[str]]
+        ] = {}
 
     @property
     def fcm_enabled(self) -> bool:
@@ -500,6 +570,26 @@ class PushDispatcher:
             _warn_unconfigured_once()
             return 0
 
+        # Cross-source dedup (PRD §2 / T-N1): collapse the Cursor+Claude
+        # double-fire to ONE. Scoped to the /notify/send path (carries a repo
+        # identity in data_extra["project"]); single-source flows are untouched.
+        extra = data_extra or {}
+        if self._dedup_should_suppress(
+            user_id=user_id,
+            repo_key=extra.get(_DEDUP_REPO_KEY),
+            kind=kind,
+            source=extra.get("source"),
+        ):
+            logger.info(
+                "push: cross-source dedup suppressed duplicate "
+                "kind=%s user=%s repo=%s source=%s",
+                kind,
+                user_id,
+                extra.get(_DEDUP_REPO_KEY),
+                extra.get("source"),
+            )
+            return 0
+
         successes = 0
 
         topic_message = build_payload(
@@ -528,6 +618,42 @@ class PushDispatcher:
                 successes += 1
 
         return successes
+
+    def _dedup_should_suppress(
+        self,
+        *,
+        user_id: str,
+        repo_key: Optional[str],
+        kind: str,
+        source: Optional[str],
+    ) -> bool:
+        """Return True if this notification duplicates a recent one (PRD §2).
+
+        Identity is ``(user_id, repo_key, kind)`` — source is deliberately NOT
+        part of the key so the Cursor+Claude pair collapses (§2.1). Only
+        notifications carrying a repo identity (the ``/notify/send`` path) are
+        eligible; without it we cannot identity-scope, so we never suppress
+        (fail-open — never eat a real push, non-goal N1). A window of <=0
+        disables dedup. Keys are TTL-evicted on every check so the map can't grow
+        (§2.2 / risk row "Dedup map grows unbounded").
+        """
+        if not repo_key or self._dedup_window_s <= 0:
+            return False
+        now = self._monotonic()
+        if self._dedup_state:
+            expired = [
+                k for k, (exp, _src) in self._dedup_state.items() if exp <= now
+            ]
+            for k in expired:
+                del self._dedup_state[k]
+        key = (user_id, repo_key, kind)
+        entry = self._dedup_state.get(key)
+        if entry is not None and entry[0] > now:
+            # A matching notification fired within the window → drop this one.
+            return True
+        # First arrival (or the window has expired): record it and allow the send.
+        self._dedup_state[key] = (now + self._dedup_window_s, source)
+        return False
 
     async def _list_tokens_for_user(self, user_id: str) -> list[str]:
         """Return every FCM token registered for ``user_id`` (PRD §2.3 isolation)."""
@@ -612,7 +738,9 @@ __all__ = [
     "CONFLICT_KINDS",
     "CONFLICT_KIND_COPY",
     "DEFAULT_BACKOFF_SCHEDULE_S",
+    "DEFAULT_DEDUP_WINDOW_S",
     "DEFAULT_MAX_ATTEMPTS",
+    "DEFAULT_SOURCE_PREFERENCE",
     "LOOP_KINDS",
     "LOOP_KIND_COPY",
     "PushDispatcher",
