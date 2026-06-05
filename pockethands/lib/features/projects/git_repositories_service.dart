@@ -11,6 +11,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/cache/cache_scope.dart';
+import 'repositories_repository.dart';
 import 'repository.dart';
 
 /// Outcome of a [GitRepositoriesService.search] call. Pulled out into
@@ -328,44 +330,61 @@ final gitRepositoriesSearchProvider = FutureProvider.autoDispose
   final cancelToken = CancelToken();
   ref.onDispose(cancelToken.cancel);
   final service = ref.watch(gitRepositoriesServiceProvider);
-  // Fetch page 1 first so a 401/403/error is surfaced with its typed
-  // result (the ProjectListScreen renders distinct "sign in" vs
-  // "reconnect provider" states off these). If page 1 is OK and the
-  // server handed back a cursor, walk the rest and merge so the list is
-  // complete (not capped at the server's first page — the "~60" bug).
-  final first = await service.search(
-    baseUrl: q.baseUrl,
-    query: q.query,
-    provider: q.provider,
-    cancelToken: cancelToken,
-  );
-  if (first is! GitRepositoriesOk) return first;
-  if (first.nextPageId == null || first.nextPageId!.isEmpty) return first;
+  final repo = ref.watch(repositoriesRepositoryProvider);
+  final scope = ref.watch(cacheScopeProvider);
 
-  final merged = <Repository>[];
-  final seen = <String>{};
-  for (final r in first.items) {
-    if (seen.add(r.fullName)) merged.add(r);
-  }
-  String? pageId = first.nextPageId;
-  var pages = 1;
-  const maxPages = 50;
-  while (pageId != null && pageId.isNotEmpty && pages < maxPages) {
-    final next = await service.search(
+  // The network walk: fetch page 1 first so a 401/403/error is surfaced with
+  // its typed result (the ProjectListScreen renders distinct "sign in" vs
+  // "reconnect provider" states off these). If page 1 is OK and the server
+  // handed back a cursor, walk the rest and merge so the list is complete
+  // (not capped at the server's first page — the "~60" bug).
+  Future<GitRepositoriesResult> fetch() async {
+    final first = await service.search(
       baseUrl: q.baseUrl,
       query: q.query,
       provider: q.provider,
-      pageId: pageId,
       cancelToken: cancelToken,
     );
-    if (next is! GitRepositoriesOk) break; // keep what we have
-    for (final r in next.items) {
+    if (first is! GitRepositoriesOk) return first;
+    if (first.nextPageId == null || first.nextPageId!.isEmpty) return first;
+
+    final merged = <Repository>[];
+    final seen = <String>{};
+    for (final r in first.items) {
       if (seen.add(r.fullName)) merged.add(r);
     }
-    pages++;
-    pageId = next.nextPageId;
+    String? pageId = first.nextPageId;
+    var pages = 1;
+    const maxPages = 50;
+    while (pageId != null && pageId.isNotEmpty && pages < maxPages) {
+      final next = await service.search(
+        baseUrl: q.baseUrl,
+        query: q.query,
+        provider: q.provider,
+        pageId: pageId,
+        cancelToken: cancelToken,
+      );
+      if (next is! GitRepositoriesOk) break; // keep what we have
+      for (final r in next.items) {
+        if (seen.add(r.fullName)) merged.add(r);
+      }
+      pages++;
+      pageId = next.nextPageId;
+    }
+    return GitRepositoriesOk(merged);
   }
-  return GitRepositoriesOk(merged);
+
+  // Read through the cache (T-C4): unfiltered queries are cached + served
+  // offline; a live search query (non-empty) bypasses the cache. A single
+  // provider chip merges (never replaces the whole account cache) and reads
+  // only that provider's cached rows.
+  return repo.read(
+    scope: scope,
+    fetch: fetch,
+    cacheable: q.query.trim().isEmpty,
+    replaceAll: false,
+    providerFilter: q.provider,
+  );
 });
 
 /// Parameters for [gitRepositoriesAllProvidersSearchProvider]. Mirrors
@@ -416,11 +435,28 @@ final gitRepositoriesAllProvidersSearchProvider = FutureProvider.autoDispose
   final cancelToken = CancelToken();
   ref.onDispose(cancelToken.cancel);
   final service = ref.watch(gitRepositoriesServiceProvider);
-  final items = await service.searchAllLinkedProviders(
-    baseUrl: q.baseUrl,
-    providers: q.providers,
-    query: q.query,
-    cancelToken: cancelToken,
+  final repo = ref.watch(repositoriesRepositoryProvider);
+  final scope = ref.watch(cacheScopeProvider);
+
+  Future<GitRepositoriesResult> fetch() async {
+    final items = await service.searchAllLinkedProviders(
+      baseUrl: q.baseUrl,
+      providers: q.providers,
+      query: q.query,
+      cancelToken: cancelToken,
+    );
+    return GitRepositoriesOk(items);
+  }
+
+  // This is THE canonical offline-projects path (T-C4): the unfiltered
+  // all-providers list. `replaceAll` atomically swaps the whole account cache
+  // so the offline project COUNT (the "131 projects" path + the Home greeting
+  // count) exactly mirrors the last good fetch. A non-empty search query
+  // bypasses the cache (offline search is non-goal N4).
+  return repo.read(
+    scope: scope,
+    fetch: fetch,
+    cacheable: q.query.trim().isEmpty,
+    replaceAll: true,
   );
-  return GitRepositoriesOk(items);
 });

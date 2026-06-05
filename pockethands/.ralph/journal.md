@@ -46,3 +46,17 @@
 - Files changed: lib/core/cache/app_database.dart (+app_database.g.dart regen), lib/core/cache/cache_scope.dart, test/core/cache/account_isolation_test.dart, test/core/cache/app_database_test.dart
 - Commit: (see ralph(iter-029) commit)
 - Notes: 7 §4.4 tables added (conversations/repositories/events/profiles/active_profile/settings/outbox), each with account_id in the PK + per-table DAO where every read/delete is account-fenced. schemaVersion 1→2 with idempotent onUpgrade (createTable + CREATE INDEX IF NOT EXISTS). Interpretation: kept T-C1's generic cache_meta kv table (don't break its passing test); §4.4 cache_meta.last_full_sync_at recorded there under namespaced key `sync:<account>:<scope>` rather than a 2nd meta table — reversible, low-risk, noted in code. cacheScopeProvider kept distinct from activeAccountIdProvider as an indirection seam. No UI wired through yet (starts T-C4).
+
+### oracle @ 2026-06-05 14:39
+- Answered: Q-20260605T043756Z-iter30-hung.md → CHUNK T-C4 into T-C4a/b/c, continue the substantial uncommitted iter-30 work (don't restart), scope tests to new files only.
+- Confidence: high  • Sentinel: not_consulted
+
+### iter-030 @ 2026-06-05 14:40
+- Task picked: T-C4a — Finish RepositoriesRepository SWR impl + refactor gitRepositoriesAllProvidersSearchProvider/gitRepositoriesSearchProvider to read through it + git_repositories_service.dart / app_database.dart changes (oracle-chunked sub-step of T-C4).
+- Result: success
+- Tests: pass (scoped: 18 project_list + 45 home/repo-sync/continue-picker + 16 multi-provider service = 79 existing provider-consuming tests green; no regression. New T-C4 test files left untracked for T-C4b/c per oracle.)
+- Lint: pass (flutter analyze on the 3 touched lib files → No issues found)
+- Sentinel: unreachable (runId gzuw4u7fne4hdeb7w0iaosho — CORE_UNREACHABLE, Sentinel Core request timed out after 30000ms x2; infra outage, not a code finding; skip_if_unreachable=true → gate passed per §15/§21.)
+- Files changed: lib/features/projects/repositories_repository.dart (new), lib/features/projects/git_repositories_service.dart, lib/core/cache/app_database.dart, .ralph/tracker.md (inserted T-C4a/b/c sub-tasks above T-C4)
+- Commit: (see ralph(iter-030) commit)
+- Notes: Continued the substantial uncommitted iter-30 work (did NOT restart) per oracle Q-20260605T043756Z. appDatabaseProvider (keepAlive) + RepositoriesRepository account-namespaced SWR; providers wrap their paginated walk in a fetch() closure routed through repo.read(). FIXED a real regression in the on-disk impl: it serially awaited cache read+write, which HUNG widget tests (unmocked path_provider channel never replies) → provider stuck loading → CircularProgressIndicator animates forever → pumpAndSettle timeout. Fix honors the stated "cache is best-effort, never a hard dependency" invariant by bounding every cache op with a 2s timeout (liveness, not just error-handling) + making cold-path persist unawaited. Did NOT touch existing tests. T-C4b (repo unit test) and T-C4c (widget test + check T-C4 box) remain.

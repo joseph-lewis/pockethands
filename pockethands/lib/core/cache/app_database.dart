@@ -19,9 +19,21 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 part 'app_database.g.dart';
+
+/// The single process-wide [AppDatabase] handle (T-C4). `keepAlive` (NOT
+/// autoDispose) so the SQLite connection survives across screen pops — opening
+/// it is lazy (see [AppDatabase._openConnection]) so this is cheap until the
+/// first query. Tests override this with an in-memory executor; the cache
+/// repositories degrade gracefully to network-only if the DB can't open at all.
+final appDatabaseProvider = Provider<AppDatabase>((ref) {
+  final db = AppDatabase();
+  ref.onDispose(db.close);
+  return db;
+});
 
 /// Generic key/value scratch table (shipped in T-C1 as the build-gate smoke
 /// table). Kept as a process-wide diagnostic/meta store. Per-account sync
