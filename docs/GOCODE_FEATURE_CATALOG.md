@@ -132,9 +132,19 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
   Implemented: `minDurationSeconds` with a `_pickMinDuration` picker in Notify
   settings + server serialization. *(Cross-device "change from the desktop CLI too"
   propagation is the remaining slice.)*
-- 🟡 **Obsidian / MemPalace live link to your Mac** — Connect GoCode to your local
-  Obsidian vault or MemPalace so server-side work can update your **local** knowledge
-  base as it goes (needs a small Mac-side agent; new sync direction — idea-stage).
+- ✅ **Connect GoCode to your OWN Mac-hosted Obsidian / MemPalace** — You can already
+  point the agent at your local vault: **disable** the built-in `obsidian` / `mempalace`
+  entries (Global MCPs screen → opt-out toggle, `global_mcps_screen.dart` +
+  `mcp_optout_confirm_dialog.dart`), then **Add MCP → paste an HTTPS/SSE URL** to an
+  MCP you expose from your Mac (e.g. over Tailscale). Any `url`-based remote MCP is
+  always accepted as portable (`mcp_classify.dart` → remote = portable: the sandbox
+  reaches it over the network; self-hosting is yours). A **project/microagent rule**
+  then tells the AI to use it. No new feature needed — this works today.
+- 🟡 **Server→Mac auto *push*-back (write-into-vault daemon)** — the only unbuilt
+  slice: a small Mac-side agent so server-side work **automatically writes INTO** your
+  local vault as it runs (vs. the agent connecting OUT to your Mac MCP, which ships).
+  Idea-stage; most users don't need it (an Obsidian-write MCP on the Mac already covers
+  the write path via the connect flow above).
 
 ---
 
@@ -388,7 +398,10 @@ These three are **next up**, building automatically in order. They turn GoCode f
   *(Note: "Request an MCP" and transport-first Add-MCP/Paste-JSON ARE shipped.)*
 - 🟡 **Cross-device notify-threshold propagation** — the threshold setting is shipped;
   changing it from the desktop CLI and syncing everywhere is the remaining slice.
-- 🟡 **Obsidian/MemPalace push-to-Mac** — server→local-vault sync direction (idea-stage).
+- 🟡 **Obsidian/MemPalace server→Mac auto-*push*-back daemon** — ONLY the auto
+  write-into-your-vault direction. *(Connecting the agent OUT to your own Mac-hosted
+  Obsidian/MemPalace MCP — disable built-ins + Add HTTPS MCP + a project rule — is
+  SHIPPED; see §6.)*
 - 🟡 **Commercial launch scaffolding** — landing page, Stripe billing (Free / Pro /
   Power tiers), entitlements + webhooks. *(Operational TODOs remain: trademark,
   entity, EULA/privacy, store submissions — see the Business & GTM notes doc.)*
