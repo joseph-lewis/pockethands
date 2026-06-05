@@ -56,3 +56,13 @@
 - Files changed: default_model_step.dart, provider_picker_screen.dart, app.dart, default_model_step_test.dart, provider_picker_screen_test.dart, widget_test.dart
 - Commit: b8d2b1ae
 - Notes: T-F4. New-user branch = 3 one-tap choices (Quick free→picker?group=byoKeyFree; BYO key→full picker; Skip→finishOnboarding→Home nudge). Added ProviderPickerScreen.restrictToGroup + tolerant ?group parse in app.dart. Wrapped cards in Expanded+SingleChildScrollView (fixed 26px overflow). No server/auth_controller change; router still never hard-gates. On-device sub-option omitted — that PRD not shipped yet. NOTE: unrelated docs/*.md edits in tree are a parallel Ralph loop's work — deliberately NOT committed (parallel-loop hygiene).
+
+### iter-031 @ 2026-06-06 00:55
+- Task picked: Zero operator-funded keys anywhere in the codebase.
+- Result: success
+- Tests: pass (2 new: no_operator_funded_keys_test.dart — template scan + lib/ source scan)
+- Lint: pass (No issues found on the new test file)
+- Sentinel: skipped (infra: ANALYZER_NO_REPO_ACCESS — Core could not read repo from disk; skip_if_unreachable=true)
+- Files changed: test/features/settings/llm_profiles/no_operator_funded_keys_test.dart
+- Commit: pending
+- Notes: Audit found no operator-funded LLM keys in lib/. LlmProviderTemplate has no apiKey field; all apiKey refs are runtime user-typed. Only key in lib/ is the Firebase client config key (public client id, NOT inference key) — explicitly excluded by the guard. Added a permanent regression guard (scans templates + lib/ for gsk_/sk-ant-/sk-proj-/sk-or-v1-/nvapi-/csk-/AIza key prefixes). No production code changed.
