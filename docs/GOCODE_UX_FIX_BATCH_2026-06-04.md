@@ -1038,3 +1038,48 @@ This run is executed by **Ralph**, kicked off after committing this + the PRD.
   foreground banner.
 - **OPEN (in the new PRD):** 13a–d, 14 (GitLab slice only), 15, 16, 17, 18
   (verify), 19, 20, 21.
+
+### Status update — 2026-06-05 (Ralph landed everything in code)
+Every T-task from the remaining-work Ralph PRD shipped on `main` (iters 27–39):
+T13a–d, T14a, T15, T16, T17, T18, T19, T20, T21, TV. Plus the v50 server deploy
+(`8f0aeea`: project-settings backend + T21 backfill + T20 worker slot) and the
+repo-pagination + OpenCode-notify fix (`8d229ae`). **So none of the 21 issues are
+deferred at the code level EXCEPT #14 (offline cache)**, which now has its own
+sub-PRD: `docs/POCKETHANDS_OFFLINE_CACHE_PRD_2026-06-05.md`.
+
+### CRITICAL — Notify 401: the real reason OpenCode (and all plain sends) don't reach the device
+Diagnosed 2026-06-05 after the user reported OpenCode-GUI turns not notifying the
+emulator.
+
+- **The OpenCode plugin is fine.** `~/.config/opencode/plugin/gocode-notify.js`
+  correctly listens to `session.idle` + `session.status`, debounces, and shells
+  `on-stop --source opencode`. Verified by running that exact command by hand.
+- **The actual failure is server-side auth.** `on-stop` → `send` returns
+  **HTTP 401 "Invalid API key"**. Confirmed by direct curl to
+  `POST /api/v1/notify/send` with the stored key (`gck_teMnF5…`).
+- **Root cause:** the v50 deploy (2026-06-04) initialised a **fresh
+  `/root/.openhands/push.db` inside the container** (the host-mounted
+  `/home/claude/.openhands/push.db` is 0 bytes — wrong path; the container default
+  is `~/.openhands` = `/root`). The new DB's `agent_api_keys` table is **EMPTY
+  (0 rows)** — the user's previously-paired CLI key lived in the OLD db and was
+  never migrated. So every `gck_…` send 401s.
+- **device_tokens is intact** (`github:42229769` → 1 token) — FCM delivery to the
+  emulator works the moment a VALID key is used. So this is ONLY a stale-CLI-key
+  problem, not a device-registration problem.
+- **Why "Cursor seemed to work":** Cursor's turns that auto-push take the
+  `push` branch (its own notification carrying the commit summary) — and/or the
+  user saw older deliveries. Any *plain* `finished` send 401s identically; this is
+  IDE-agnostic, not OpenCode-specific.
+- **Fix (user action required — interactive):** re-pair the Mac CLI so a new
+  `agent_api_keys` row is minted into the live DB:
+  1. In the GoCode app → Settings → connect a coding agent → get the 6-digit code.
+  2. On the Mac: `npx -y @trygocode/notify login` → enter the code →
+     `npx -y @trygocode/notify setup` to rewrite IDE configs.
+  3. Verify: `npx -y @trygocode/notify test` should deliver to the emulator.
+- **Hardening follow-ups (separate):** (a) set `POCKETHANDS_FCM_DB_PATH` to a
+  HOST-MOUNTED path so push.db survives image redeploys (right now it lives in the
+  ephemeral container FS at `/root/.openhands` and is lost on every redeploy —
+  this WILL recur on the next deploy); (b) `status`/`test` should surface the 401
+  body ("Invalid API key — re-pair with `login`") instead of the vague
+  "not delivered"; (c) the queued outbox retries forever against a dead key —
+  it should detect 401 and prompt re-pair rather than silently re-queue.

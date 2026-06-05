@@ -262,8 +262,10 @@ def test_dispatch_emits_full_deep_link_payload():
     assert data[CONFLICT_DATA_KEY_BRANCH] == 'main'
     assert data[CONFLICT_DATA_KEY_REMOTE] == 'origin'
     assert json.loads(data[CONFLICT_DATA_KEY_FILES]) == list(_FILES)
-    # Tray notification block present (title/body set).
-    assert message['notification']['title'] == 'Push needs a merge'
+    # Tray notification block present (title/body set). The OS-rendered title
+    # is decorated server-side with the per-kind status emoji (`git_conflict`
+    # → 🔀); no source label (git_conflict carries no IDE `data.source`).
+    assert message['notification']['title'] == '🔀 Push needs a merge'
 
 
 def test_dispatch_payload_data_block_is_string_only():

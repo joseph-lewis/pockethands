@@ -251,8 +251,12 @@ def test_direct_send_payloads_carry_canonical_data_block(tmp_path):
         'title': 'Agent finished',
         'body': '5 files changed',
     }
+    # `data.title` stays raw (above) for the client's own decoration; the
+    # OS-rendered `notification.title` is decorated server-side with the
+    # per-kind status emoji (`finished` → ✅). No source label here (no
+    # `data_extra`), so it's "<emoji> <title>".
     expected_notification = {
-        'title': 'Agent finished',
+        'title': '✅ Agent finished',
         'body': '5 files changed',
     }
     direct_messages = [m for m in fcm.calls if 'token' in m]

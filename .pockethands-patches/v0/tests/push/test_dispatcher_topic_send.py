@@ -209,8 +209,11 @@ def test_topic_payload_includes_notification_block_when_title_or_body_set():
     )
 
     (message,) = fcm.calls
+    # The OS-rendered tray title is decorated server-side: status emoji for the
+    # kind (`finished` → ✅) + source label (none here, no `data_extra`) +
+    # the raw title. With no source/autopilot prefix it's "<emoji> <title>".
     assert message['notification'] == {
-        'title': 'Agent finished',
+        'title': '✅ Agent finished',
         'body': '5 files changed',
     }
 
@@ -245,3 +248,96 @@ def test_topic_payload_omits_notification_block_when_no_title_or_body():
         'conversation_id': '550e8400-e29b-41d4-a716-446655440000',
         'kind': 'awaiting_input',
     }
+
+
+# --------------------------------------------------------------------------
+# OS-rendered title decoration — source/IDE label (background-banner UX).
+#
+# When the phone is BACKGROUNDED the OS draws `notification.title` verbatim,
+# so the IDE name must be baked into it server-side (the client's foreground
+# `decorateNotificationTitle` never runs). `data_extra.source` carries the
+# IDE/funnel id; the decorated title must match the client's
+# `sourceLabelFor` mapping exactly: cursor→Cursor, claude_code→Claude,
+# opencode→OpenCode, gocode→GoCode. Format mirrors the client:
+# "<emoji> <label> — <title>" (em-dash), "<emoji> <label> · Autopilot — <title>"
+# with the autopilot flag, and "<emoji> <title>" (space, no dash) when there's
+# no source label. `data.title` stays UNDECORATED for the client's own path.
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    'source,expected_label',
+    [
+        ('cursor', 'Cursor'),
+        ('claude_code', 'Claude'),
+        ('claude', 'Claude'),
+        ('opencode', 'OpenCode'),
+        ('gocode', 'GoCode'),
+        ('manual', None),   # no label → emoji-only prefix
+        ('app', None),      # unmapped internal source → no leaked token
+    ],
+)
+def test_os_title_carries_ide_source_label(source, expected_label):
+    """`notification.title` is decorated with the IDE/source label per source.
+
+    Regression guard for the background-banner UX: a backgrounded phone got
+    a bare "✅ Agent finished" for EVERY IDE because the source label lived
+    only in the client's foreground path. The server now bakes it into the
+    OS-rendered title from `data_extra.source`.
+    """
+    fcm = _RecordingFCMClient()
+    dispatcher = PushDispatcher(
+        config=_make_config(),
+        fcm_client=fcm,
+        session_factory=None,
+    )
+
+    asyncio.run(
+        dispatcher.send_for_event(
+            user_id='user-a',
+            conversation_id='550e8400-e29b-41d4-a716-446655440000',
+            kind='finished',
+            title='Agent finished',
+            data_extra={'source': source},
+        )
+    )
+
+    (message,) = fcm.calls
+    if expected_label is None:
+        # No source label → emoji-only, space-joined, NO em-dash.
+        assert message['notification']['title'] == '✅ Agent finished'
+    else:
+        assert (
+            message['notification']['title']
+            == f'\u2705 {expected_label} \u2014 Agent finished'
+        )
+    # The raw data.title stays undecorated for the client's own decoration.
+    assert message['data']['title'] == 'Agent finished'
+
+def test_os_title_includes_autopilot_flag_after_source_label():
+    """Autopilot flag rides between the source label and the em-dash.
+
+    Mirrors the client's "<emoji> <label> · Autopilot — <title>" assembly so
+    a backgrounded autopilot run reads "✅ Cursor · Autopilot — Agent finished".
+    """
+    fcm = _RecordingFCMClient()
+    dispatcher = PushDispatcher(
+        config=_make_config(),
+        fcm_client=fcm,
+        session_factory=None,
+    )
+
+    asyncio.run(
+        dispatcher.send_for_event(
+            user_id='user-a',
+            conversation_id='550e8400-e29b-41d4-a716-446655440000',
+            kind='finished',
+            title='Agent finished',
+            data_extra={'source': 'cursor', 'autopilot': 'true'},
+        )
+    )
+
+    (message,) = fcm.calls
+    assert (
+        message['notification']['title']
+        == '\u2705 Cursor \u00b7 Autopilot \u2014 Agent finished'
+    )

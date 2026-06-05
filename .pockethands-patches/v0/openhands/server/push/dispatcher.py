@@ -174,20 +174,115 @@ _STATUS_EMOJI: dict[str, str] = {
 }
 
 
-def _emoji_prefixed_title(kind: str, title: str) -> str:
-    """Return ``title`` with its per-kind status emoji prepended.
+# Human-readable IDE / funnel-source label, prefixed onto the OS-rendered
+# ``notification.title`` so a BACKGROUNDED phone shows "✅ Cursor — Agent
+# finished" (not the bare "✅ Agent finished"). Mirrors the Flutter client's
+# ``sourceLabelFor`` (``push_notification_service.dart``) so the foreground
+# (client-decorated) and background (OS-rendered) titles match exactly. The
+# raw ``data.source`` stays untouched so the client's own decoration is a
+# no-op-equivalent when foregrounded. ``manual`` has no label (matches client).
+_SOURCE_LABEL: dict[str, str] = {
+    "gocode": "GoCode",
+    "cursor": "Cursor",
+    "claude_code": "Claude",
+    "claude": "Claude",
+    "opencode": "OpenCode",
+    "ralph": "Ralph",
+    "homer": "Homer",
+}
 
-    Idempotent-ish: if ``title`` already starts with the kind's emoji we don't
-    double it (defends against a caller that pre-decorated). Unknown kinds fall
-    through unchanged so a future kind without a mapping never crashes the send.
+# Sources we deliberately render WITHOUT an IDE label (in-app / auth-stamped
+# origins, not an external IDE). A ``source`` outside both this set and
+# ``_SOURCE_LABEL`` is unexpected — likely a CLI/client regression that stopped
+# forwarding a known IDE id (the exact failure this change fixes), so we log it
+# once-ish at WARNING to leave a server-side breadcrumb instead of silently
+# falling back to an emoji-only title with no diagnostic trail.
+_UNLABELLED_SOURCES: frozenset[str] = frozenset({"manual", "app", "cli"})
+_warned_unknown_sources: set[str] = set()
+
+def _source_label(source: Optional[str]) -> Optional[str]:
+    """Return the display label for ``source`` (None for ``manual``/unknown).
+
+    Single source of truth mirrors the client's ``sourceLabelFor``: any source
+    not in the map (``manual``, ``app``, ``cli``, or a future unmapped value)
+    yields ``None`` so the title simply omits the prefix rather than leaking a
+    raw internal token into the tray. An UNEXPECTED source (not a known IDE and
+    not an expected in-app origin) is logged once per distinct value so a future
+    source-forwarding regression is diagnosable from the server journal.
+    """
+    if not source:
+        return None
+    label = _SOURCE_LABEL.get(source)
+    if (
+        label is None
+        and source not in _UNLABELLED_SOURCES
+        and source not in _warned_unknown_sources
+    ):
+        _warned_unknown_sources.add(source)
+        logger.warning(
+            "push: notification source %r is not a known IDE label and not an "
+            "expected in-app origin %s — tray title will have no source prefix. "
+            "If this is an IDE, add it to _SOURCE_LABEL (and the client's "
+            "sourceLabelFor); if the CLI stopped forwarding --source, that is a "
+            "regression of the gocode-notify source-forwarding fix.",
+            source,
+            sorted(_UNLABELLED_SOURCES),
+        )
+    return label
+
+def _decorated_title(
+    kind: str,
+    title: str,
+    *,
+    source: Optional[str] = None,
+    autopilot: bool = False,
+) -> str:
+    """Build the OS-rendered tray title: ``<emoji> <label> · Autopilot — <title>``.
+
+    Mirrors the Flutter client's ``decorateNotificationTitle`` so the
+    background (OS-drawn) and foreground (client-drawn) titles are identical.
+    Order: status emoji → source label → Autopilot flag → em-dash → raw title.
+    Any empty segment is omitted. Idempotent on the emoji (won't double it if a
+    caller pre-decorated). Unknown ``kind`` falls through without an emoji.
     """
     emoji = _STATUS_EMOJI.get(kind)
-    if not emoji:
-        return title
-    stripped = title.lstrip()
-    if stripped.startswith(emoji):
-        return title
-    return f"{emoji} {title}" if title else emoji
+    label = _source_label(source)
+    prefix_parts: list[str] = []
+    if label:
+        prefix_parts.append(label)
+    if autopilot:
+        prefix_parts.append("Autopilot")
+    prefix = " · ".join(prefix_parts)
+
+    # Defend against a caller that already prepended the emoji to the raw title.
+    base = title.lstrip()
+    if emoji and base.startswith(emoji):
+        base = base[len(emoji):].lstrip()
+
+    # Mirror the client's decorateNotificationTitle assembly exactly:
+    #   * left  = "<emoji> <prefix>"  when a prefix exists, else just "<emoji>"
+    #   * with a prefix:    "<left> — <base>"   (em-dash separator)
+    #   * emoji-only:        "<emoji> <base>"    (space, NO dash)
+    #   * neither:           "<base>"
+    emoji_s = emoji or ""
+    if prefix:
+        left = f"{emoji_s} {prefix}".strip()
+        if not base:
+            return left
+        return f"{left} — {base}"
+    # No source/autopilot prefix.
+    if not base:
+        return emoji_s
+    return f"{emoji_s} {base}".strip() if emoji_s else base
+
+def _emoji_prefixed_title(kind: str, title: str) -> str:
+    """Back-compat shim: emoji-only decoration (no source label).
+
+    Retained so any caller/test that imports this name keeps working. New code
+    should call :func:`_decorated_title`, which also threads the source label
+    and Autopilot flag. Equivalent to ``_decorated_title`` with no ``source``.
+    """
+    return _decorated_title(kind, title)
 
 # Retry policy — per T-FCM-S6 acceptance criteria. "3 attempts, exponential
 # 1s/2s/4s" reads as: do 3 total send attempts, sleeping ``BACKOFF[i]`` before
@@ -296,11 +391,17 @@ def build_payload(
     if title is not None or body is not None:
         notification: dict[str, str] = {}
         if title is not None:
-            # Prefix the OS-rendered tray title with the per-kind status emoji
-            # so the user sees ✅/❌/❓/⚠️/🔀 FIRST (pass/fail/question/halt/
-            # conflict) at a glance. data.title above stays emoji-free for the
-            # client's own decoration.
-            notification["title"] = _emoji_prefixed_title(kind, title)
+            # Decorate the OS-rendered tray title with status emoji + IDE/source
+            # label (+ Autopilot flag) so a BACKGROUNDED phone shows the full
+            # "✅ Cursor — Agent finished" — matching what the Flutter client
+            # draws when foregrounded (decorateNotificationTitle). The source /
+            # autopilot inputs ride in on data_extra (set by notify_routes); the
+            # raw data.title above stays undecorated for the client's own path.
+            src = (data_extra or {}).get("source")
+            autopilot = (data_extra or {}).get("autopilot") == "true"
+            notification["title"] = _decorated_title(
+                kind, title, source=src, autopilot=autopilot
+            )
         if body is not None:
             notification["body"] = body
         message["notification"] = notification
