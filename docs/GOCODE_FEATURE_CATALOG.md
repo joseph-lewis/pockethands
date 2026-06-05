@@ -1,0 +1,308 @@
+---
+tags: [project-doc, openhandapp, gocode, feature-catalog, marketing, differentiators, positioning]
+date: 2026-06-05
+status: living
+purpose: "Single source of truth for what GoCode DOES (shipped) + what's coming (planned/queued). Marketing-and-truth doc — every claim is grounded in code/docs, with an honest SHIPPED/PLANNED/QUEUED status."
+---
+
+# GoCode — Feature Catalog & Differentiators
+
+> **What this doc is.** The one place that answers *"what does GoCode actually
+> do, what's real today, what's coming, and what sets us apart?"* — for both
+> marketing and engineering truth. Every feature carries an honest status badge.
+> When you ship or queue something, **update this file** (it's a living doc).
+>
+> **Status legend:**
+> - ✅ **SHIPPED** — code-complete and in the app (some carry a "live deploy /
+>   release-gate pending" asterisk — noted inline; code exists either way).
+> - 🟡 **PLANNED** — designed in a PRD, not yet built.
+> - 🔵 **QUEUED** — has a finished PRD and is in the Autopilot (Ralph) build queue
+>   right now; will be built automatically in order (see §12).
+
+---
+
+## 0. The one-liner & positioning
+
+**GoCode — code from anywhere. Your phone is now your IDE.**
+
+A mobile-first AI coding companion. You run **real agentic coding sessions from
+your phone**; your own private self-hosted server does the heavy lifting in
+isolated sandboxes. You **bring your own LLM key** — *we don't take a cut on your
+LLM usage* — and (soon) you can even run **free cloud models or a fully on-device
+model with no key at all.**
+
+**Who it's for — the vibe coder's dream:**
+- Kick off, steer, and ship coding work from a phone — on the couch, on a walk,
+  on a flight — not chained to a laptop.
+- "Set and forget": fire an autonomous loop, lock your phone, get a **native push
+  notification** when it's done (or when it needs you).
+- Bring your own brain (LLM) and your own tools (MCPs); your data stays in **your**
+  server, isolated per user.
+
+### What sets us apart (the headline differentiators)
+1. **Phone-native agentic coding** — not a chat toy; real sandboxed agent runs with
+   git, tools, and autonomous loops, driven from mobile.
+2. **Cross-device "Notify" + chat sync** — your desktop IDE (Cursor / Claude Code /
+   OpenCode) pings your phone when it finishes, and you can **continue that chat on
+   your phone.** Nobody else does the desktop→mobile handoff like this.
+3. **You own the economics** — BYO LLM key, BYO server. We never meter your tokens.
+   (Plus upcoming free cloud + on-device model lanes = *not reliant on a paid LLM*.)
+4. **Autopilot (autonomous loops) on ANY model** — fire-and-forget multi-step builds
+   that run on Claude, GPT, Gemini, Ollama, OpenRouter — your choice.
+5. **A second-opinion reviewer (Sentinel)** built in — a *different* AI model
+   double-checks the agent's work to catch mistakes.
+6. **Self-provisioning tools (MCP catalog)** — add/manage agent tools from the app;
+   strict per-user isolation so no one sees your projects/secrets/chats.
+7. **Soon: works on a plane** — offline cache + an on-device read-only model =
+   genuinely usable with zero connectivity.
+
+> **Naming note for marketing.** Internal docs say "PocketHands" and "Ralph";
+> the **user-facing** names are **GoCode** and **Autopilot**. Use those externally.
+
+---
+
+## 1. Notifications & cross-device sync — *the gateway feature*
+
+This is the free, sticky hook that markets the paid app: your computer's coding
+agent finishes → your phone buzzes → you can act on it from anywhere.
+
+- ✅ **GoCode Notify (cross-device push)** — Get a native phone notification the
+  moment a coding agent on your computer **finishes a turn, goes idle, errors, or
+  completes a loop.** Works with **Cursor, Claude Code, OpenCode**, and Autopilot/
+  Homer loops. Three trigger types: automatic runtime hooks, explicit "ping me" MCP
+  tool calls, and loop-lifecycle hooks. Installs in seconds via the `@trygocode/
+  notify` CLI. *(Differentiator: turns any desktop AI tool into something that
+  reaches your pocket.)*
+- ✅ **Native, source-labelled, deep-linked notifications** — banners say **which
+  IDE/agent** finished (e.g. "Cursor — Agent finished", "OpenCode", "Claude",
+  "Autopilot"), render as real OS heads-up banners **even when the app is open**,
+  and **deep-link straight into the relevant chat** on tap.
+- ✅ **IDE Chat Sync (Cursor / Claude Code / OpenCode)** — Optionally push your
+  *current* desktop IDE chat to your own GoCode server so you can **read it on your
+  phone.** Ships as a separate, opt-in `@trygocode/sync` package; OFF by default,
+  double-gated, current-session-only, with **redaction + size caps** (privacy-first).
+- ✅ **Continue-in-GoCode** — Take a read-only synced IDE chat (Cursor/Claude/
+  OpenCode) and **promote it into a live, editable GoCode conversation** seeded with
+  the transcript — so you literally pick up your desktop session on your phone.
+  *(Differentiator: true desktop→mobile session handoff.)*
+- ✅ **Auto-push to git after a prompt** — When a run finishes, GoCode can
+  auto-commit + push with an **AI-generated commit message** (covers your dev
+  machine and server sandboxes). OFF by default, branch-guarded, never force-pushes.
+- ✅ **Pull-before-push + AI-Solve conflict resolution** — Before auto-pushing it
+  does `git pull --rebase --autostash`; on conflict it safely restores your tree,
+  sends a deep-link notification, and offers **AI-Solve** to let the chat's AI
+  resolve the conflict (asking you when unsure). Never force-pushes, never silently
+  auto-resolves.
+- ✅ **Two-way settings sync** — Notify/settings changes propagate across your
+  devices with the server as the single source of truth.
+
+---
+
+## 2. Chat & agent experience
+
+- ✅ **Unified chat with Autopilot auto-routing** — One composer. Send a message and
+  GoCode auto-routes between a **normal agent turn** and an **autonomous loop
+  (Autopilot)** using heuristics + an optional LLM classifier — no mode toggle to
+  fumble.
+- ✅ **In-chat git bar + "Review & Merge" sheet** — A collapsible git bar and a
+  Review & Merge sheet let you pull/push/merge finished work and **open PRs directly
+  from the conversation.**
+- ✅ **Editable chats + sandbox recovery** — Old chats stay continuable: opening one
+  proactively **re-warms its sandbox**, and sending into a reaped sandbox offers
+  **"Restart & continue"** — your history is never a dead end.
+- ✅ **Share-to-app image intake** — **Share an image from any app** (Photos,
+  screenshot, browser) into GoCode via the OS share sheet, then attach it to a new
+  or existing chat. *(Great for "fix this UI" from a screenshot on the go.)*
+- ✅ **Model badge + per-chat model** — Each chat shows which model it's using; pick
+  a different LLM profile per conversation.
+- ✅ **@-autocomplete, file upload, composer drafts** — Quality-of-life: @-mentions,
+  attach files, and drafts that survive navigation.
+- 🟡 **Native clarifying questions + message-to-PRD** — Structured in-chat
+  clarifying questions (Agent mode) and **turn a message into a PRD** that
+  auto-starts an Autopilot loop (Ralph mode).
+
+---
+
+## 3. Autonomy — Autopilot (autonomous loops)
+
+- ✅ **Autopilot on ANY model** — Autonomous, multi-step "set-and-forget" loops run
+  on **any** LLM profile (Claude, GPT, Gemini, Ollama, OpenRouter, …) inside your
+  isolated server sandbox — not locked to one vendor. Pick a **default Autopilot
+  model** in settings. *(Differentiator: fire a build, lock the phone, get notified
+  when it's done — on the model you choose.)*
+- ✅ **Autopilot status surfaces** — Composer status strip, app-bar action, active-
+  loop view, and a status pill so you always know what your loop is doing.
+- ✅ **Active Runs screen** — See your in-flight autonomous runs at a glance.
+- 🟡 **Learned Oracle (auto-answers loop questions)** — A per-user oracle that
+  auto-answers a running loop's clarifying questions from your past decisions, with
+  confidence thresholds and escalation back to you when unsure.
+- 🟡 **Agentic capability gate** — Blocks non-tool-calling models from agentic roles
+  via a pre-flight tool-calling probe, and turns runtime wedges into legible error
+  markers.
+
+---
+
+## 4. Code quality — Sentinel (second-opinion reviewer)
+
+- 🟡 **Sentinel review (BYO review model)** — A built-in **independent second-opinion
+  reviewer that uses a DIFFERENT AI model** from the one that wrote the code, to
+  catch the agent's mistakes. Each user points it at **their own** LLM key. *(Differ-
+  entiator: most tools grade their own homework; GoCode brings a second brain.)*
+- 🟡 **Sentinel explainer UI** — In-app info explaining what Sentinel is and why a
+  different model reviewing your agent's work catches bugs the agent missed.
+
+---
+
+## 5. Tools & configuration — MCP catalog & agent config
+
+- ✅ **Global MCPs (opt-in)** — Turn agent tools (MCP servers) on/off for your
+  account from the app. Core catalog MCPs can be enabled per user.
+- ✅ **Per-user MCP isolation** — Your MCP containers, projects, secrets, and chats
+  are **scoped to you** (JWT identity `github:<id>`); two users on one server never
+  see each other's anything. *(Non-negotiable invariant.)*
+- ✅ **Self-provisioning MCP catalog** — The app + repo let you add/modify MCP
+  servers via a validated YAML catalog (rejecting unsafe configs: privileged,
+  host-network, host mounts, `:latest`, etc.), then hot-reload them.
+- ✅ **Agent config sync / import** — Import the portable subset of your **Claude /
+  Cursor agent config** into your GoCode namespace; sync rules/skills.
+- ✅ **Rules, system prompt, memory, DBMCP project screens** — Manage global rules,
+  a custom system prompt, knowledge/memory, and database-MCP project bindings.
+- 🟡 **Community MCP Catalog** — Submit your own MCP YAML for admin review; approved
+  MCPs become available to everyone. Includes a Flutter "My Submissions / Submit
+  New" UI with live YAML preview + an admin review screen.
+- 🟡 **Transport-first Add-MCP + "Request-an-MCP"** — Add MCPs by Remote URL /
+  stdio command / pasted JSON, with five core MCPs ON by default for new users and a
+  request form for ones not yet in the catalog.
+
+---
+
+## 6. Git & providers
+
+- ✅ **GitHub OAuth login** — Sign in with GitHub; your identity + repos flow through.
+- ✅ **All-pages project listing** — Your full repo list is fetched across pagination
+  and de-duplicated across providers (no more "only 60 projects" truncation).
+- 🟡 **GitLab linking (multi-provider git)** — Link a GitLab account in Settings →
+  Linked Providers and see **both GitHub and GitLab repos** (badged by provider)
+  when starting a chat; the agent can clone/push/branch/MR against GitLab too.
+- ✅ **In-chat PR creation + merge** — Open and merge PRs from the conversation
+  (see §2 Review & Merge).
+
+---
+
+## 7. Performance & reliability
+
+- ✅ **Editable chats / sandbox re-warm** — (see §2) old chats re-warm their sandbox
+  so you can continue them instantly.
+- 🟡 **Warm sandbox / fast chat start (≤15s)** — A warm sandbox pool + resume-over-
+  create + image pre-pull + optimistic chat UI so new chats start fast, preserving
+  per-user isolation.
+- 🟡 **Idle sandbox reaper** — Background cleanup of idle per-user sandboxes (default
+  30-min TTL) without losing history or the ability to resume — keeps the server
+  healthy under many users.
+- ✅ **Docker engine reliability + host diagnostics** — Operational hardening plus a
+  read-only host-diagnostics surface for debugging the server.
+
+---
+
+## 8. Knowledge & memory
+
+- ✅ **MemPalace per-user auto-mining** — Your **semantic memory** (past chats + code)
+  is automatically mined on an interval so the agent can recall "how did we do X last
+  time?" across sessions. Deployed and running.
+- ✅ **Knowledge Store Health** — A Settings screen showing the health of your
+  knowledge stores (MemPalace / Obsidian), with correct detection and a privacy
+  `local_only` mode that doesn't probe your Mac-local vault.
+
+---
+
+## 9. UX, navigation & per-project settings
+
+- ✅ **Home overhaul** — Material 3 nav bar, greeting card, Autopilot status strip,
+  collapsible "Recent chats," capped projects section, **local fuzzy search with an
+  AI search fallback**, and scope filter chips.
+- ✅ **Navigation overhaul** — Correct platform back behavior + a responsive settings
+  hub (single-column on phones, two-column on tablets/large screens).
+- ✅ **Per-project settings (per-repo overrides)** — Override global defaults per
+  repository: LLM profile, git-publish, notifications, and phone-push settings.
+  Conservative defaults (Create-PR OFF, auto-publish OFF, protected-branch guard ON).
+- ✅ **Theming** — App theme controls, plus Autopilot-mode chat theming.
+
+---
+
+## 10. Auth, isolation & privacy
+
+- ✅ **GitHub OAuth, 30-day JWT** — Primary identity `github:<id>`.
+- ✅ **Strict per-user isolation** — Chats, settings, secrets, MCP config, sandboxes,
+  and knowledge are all namespaced per user. *(A core promise — two users on one
+  server are invisible to each other.)*
+- ✅ **Privacy-first sync** — IDE chat sync is opt-in, double-gated, current-session-
+  only, redacted, and size-capped. Secrets stay in secure storage, never in caches.
+- ✅ **Open-source license compliance** — No PolyForm/enterprise code bundled;
+  attribution shipped (`THIRD_PARTY_LICENSES.md`, in-app About → Open-source
+  Licenses: "OpenHands (server runtime, MIT)").
+
+---
+
+## 11. Input modalities
+
+- 🟡 **Voice input (Whisper)** — Dictate prompts into the composer with server-side
+  Whisper speech-to-text, with context injection (history, code symbols, personal
+  dictionary) and LLM post-processing for Cursor-grade accuracy.
+- ✅ **Image attach** — Attach images to chats (incl. via OS share sheet, §2).
+
+---
+
+## 12. Roadmap — QUEUED (PRDs written, in the Autopilot build queue)
+
+These three are **next up**, building automatically in order. They turn GoCode from
+"great when online" into "usable anywhere, on any budget."
+
+- 🔵 **Offline cache / local-first** *(building now)* — Launch and use the app
+  **offline** (after one online launch): read old chats, browse projects, view
+  settings instantly from a local cache; a **real offline indicator**; and **queue
+  prompts offline** that auto-flush to your server on reconnect. Also makes
+  navigation snappier. *(PRD: `POCKETHANDS_OFFLINE_CACHE_PRD_2026-06-05.md`)*
+- 🔵 **Offline Ask — on-device local model** *(queued #1)* — Download a small local
+  model **inside the app**, then **ask questions about a project completely offline**
+  (the flight scenario): grep/read your locally-available files and get answers, with
+  a **guaranteed read-only, cannot-touch-your-files** safety promise (the model
+  physically has no edit tool). *(PRD: `POCKETHANDS_OFFLINE_ASK_LOCAL_MODEL_PRD_2026-06-05.md`.
+  Edit-capable local "worker" mode is explicitly a separate FUTURE PRD.)*
+- 🔵 **Free cloud models + no-setup BYO-key** *(queued #2)* — Add popular **free
+  cloud providers** (Groq, OpenRouter free router, Gemini, Cerebras, NVIDIA NIM,
+  OpenCode Zen) to the provider picker — **BYO-key at the top** — each with a
+  **"get a free key in ~60s" wizard**, plus first-class OpenAI-compatible / local-
+  network endpoints. Kills the blank "set up an LLM" wall so the app **works out of
+  the box** and is **no longer reliant on a paid LLM**. *(Operator pays nothing —
+  BYO-key per user is free, legal, and scales; PRD:
+  `POCKETHANDS_FREE_CLOUD_MODELS_BYOK_PRD_2026-06-05.md`)*
+
+> **Combined story for marketing:** *"Bring your own key, use a free cloud model, or
+> run a model right on your phone — GoCode works online, offline, and on any budget."*
+
+### Further out (designed but not yet queued)
+- 🟡 Full **hybrid local-project mode** — download chosen repos for **edit-capable**
+  local work (biggest effort; distinct safety design).
+- 🟡 Sentinel multi-tenant, GitLab linking, warm-sandbox, idle reaper, voice input,
+  community MCP catalog (see sections above).
+- 🟡 **Commercial launch scaffolding** — landing page, Stripe billing (Free / Pro /
+  Power tiers), entitlements + webhooks. *(Operational TODOs remain: trademark,
+  entity, EULA/privacy, store submissions.)*
+
+---
+
+## 13. Differentiator cheat-sheet (for landing copy / app-store blurb)
+
+| # | Hook | Why it's rare |
+|---|---|---|
+| 1 | **Your phone is your IDE** | Real sandboxed agentic coding from mobile, not a chat toy |
+| 2 | **Desktop → phone handoff** | Cursor/Claude/OpenCode ping your phone *and* you continue the chat there |
+| 3 | **You own the economics** | BYO LLM key + BYO server; we never meter your tokens |
+| 4 | **Autopilot on any model** | Fire-and-forget loops on Claude/GPT/Gemini/Ollama/your choice |
+| 5 | **A second AI reviews the first** | Sentinel uses a *different* model to catch mistakes |
+| 6 | **Self-provisioning tools, isolated** | Add MCP tools from the app; strict per-user isolation |
+| 7 | **Works on a plane** *(soon)* | Offline cache + on-device read-only model; free cloud models too |
+| 8 | **Set-and-forget** | Lock your phone, get a native push when the work is done or needs you |
+
+> **Maintenance:** update this file whenever a 🔵/🟡 ships (flip to ✅) or a new PRD
+> is queued. It's the truth source — keep it honest, keep it current.
