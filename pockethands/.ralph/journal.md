@@ -36,3 +36,13 @@
 - Files changed: lib/features/local_edit/edit_tools.dart, lib/features/local_edit/local_edit_agent.dart, test/features/local_edit/edit_tools_test.dart, test/features/local_edit/local_edit_agent_test.dart
 - Commit: (this commit)
 - Notes: EditToolRegistry (write-capable, path-confined; 4 read overlay-aware + 4 write tools write_file/edit_file/delete_file/move_file that STAGE diffs into an in-memory overlay, NEVER touch disk; stagedChanges feeds T-H3 review/undo; reuses read_only_tools PathEscape; rejects abs/`..`/symlink-out on read+write) + LocalEditAgent (bounded read+write loop over ANY LocalInferenceEngine — model-agnostic: same agent drives local GGUF offline OR cloud engine online; iter/time caps; unknown-tool & PathEscape → tool-error). Offline-Ask read registry UNTOUCHED + still write-incapable (asserted). No DB/schema change.
+
+### iter-029 @ 2026-06-06 02:55
+- Task picked: Every mutating action is a **reviewable staged diff** with per-hunk accept/reject, pre-turn checkpoint, and one-tap undo; auto-apply OFF by default. (T-H3 / DoD #3)
+- Result: success
+- Tests: pass (21/21 — diff_hunks_test, edit_review_controller_test, edit_review_sheet_test)
+- Lint: pass (touched files clean; full-repo 10 PRE-EXISTING info lints unchanged)
+- Sentinel: pass (verdict pass, 0 findings; analyzer modules hit transient provider 429 quota — infra-degraded, non-blocking per Sentinel + skip_if_unreachable=true). First attempt failed ANALYZER_NO_REPO_ACCESS (diff paths carried `pockethands/` prefix because git root is parent OpenHandApp/); retried with `git diff --relative` + repo-root-relative changedFiles → completed.
+- Files changed: lib/features/local_edit/diff_hunks.dart, lib/features/local_edit/edit_review_controller.dart, lib/features/local_edit/edit_review_sheet.dart, test/features/local_edit/diff_hunks_test.dart, test/features/local_edit/edit_review_controller_test.dart, test/features/local_edit/edit_review_sheet_test.dart
+- Commit: (this commit)
+- Notes: Built the diff-review+undo layer over T-H2's staged overlay. diff_hunks.dart = pure LCS line-diff (FileDiff→DiffHunks; applyAccepted(subset) reconstructs exact text incl trailing newline). EditReviewController (ChangeNotifier) captures a pre-turn checkpoint at construction, materialises only ACCEPTED hunks to disk (create/modify/delete), one-tap undo restores checkpoint verbatim; autoApply default OFF. EditReviewSheet reuses review_merge_sheet pattern (stable keys, per-hunk CheckboxListTile, auto-apply SwitchListTile, Apply/Undo). Purely additive — server Docker lane, Ask read-only registry, and edit_tools.dart untouched.
