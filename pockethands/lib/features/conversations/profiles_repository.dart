@@ -107,6 +107,23 @@ class ProfilesRepository {
     return result;
   }
 
+  /// T-C11 bootstrap warm-up (PRD §5). Opens the cache DB and pulls this
+  /// account's cached LLM profiles + active-profile pointer into memory during
+  /// app launch so the first SWR [read] (the model badge / profiles list) hits
+  /// an already-open, warm DB — Home/the chat model badge paint the active
+  /// profile from cache on the first frame. Best-effort + time-bounded + never
+  /// throws; returns the number of cached profiles warmed (0 when cold/unavailable).
+  Future<int> warm(String scope) async {
+    try {
+      final rows = await _readCache(scope).timeout(_cacheOpTimeout);
+      // Warm the tiny active-profile pointer the model badge reads, too.
+      await _dao.getActiveProfile(scope).timeout(_cacheOpTimeout);
+      return rows.length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   Future<List<LlmProfile>> _readCache(String scope) async {
     final rows = await _dao.getForAccount(scope);
     final out = <LlmProfile>[];

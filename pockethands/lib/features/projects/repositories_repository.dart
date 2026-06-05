@@ -116,6 +116,22 @@ class RepositoriesRepository {
     return result;
   }
 
+  /// T-C11 bootstrap warm-up (PRD §5). Opens the cache DB and pulls this
+  /// account's cached projects into memory during app launch so the first SWR
+  /// [read] on Home/Projects hits an already-open, warm DB (no cold-open
+  /// spinner) — the dominant cold-launch cost is the SQLite open, so doing it
+  /// during splash lets Home paint the project count/list from cache on the
+  /// first frame. Best-effort + time-bounded + never throws; returns the number
+  /// of cached rows warmed (0 when the cache is cold or unavailable).
+  Future<int> warm(String scope) async {
+    try {
+      final rows = await _readCache(scope, null).timeout(_cacheOpTimeout);
+      return rows.length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   Future<List<CacheRepository>> _readCache(
     String scope,
     String? providerFilter,

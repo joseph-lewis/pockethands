@@ -32,6 +32,7 @@ import 'features/active_runs/active_runs_screen.dart';
 import 'features/conversations/chat_screen.dart';
 import 'features/conversations/new_chat/new_chat_screen.dart';
 import 'core/cache/cache_maintenance.dart';
+import 'core/cache/cache_warmer.dart';
 import 'features/conversations/outbox_flusher.dart';
 import 'features/home/home_screen.dart';
 import 'features/onboarding/onboarding_completion_store.dart';
@@ -758,6 +759,16 @@ class _GoCodeAppState extends ConsumerState<GoCodeApp> {
           ref
               .read(cacheMaintenanceProvider)
               .evictStaleAndOverflow(currentAccount.userId),
+        );
+        // T-C11 bootstrap cache warm-up (PRD §5 / §9 DoD): open the cache DB and
+        // pull this account's recent chats / projects / active profile into the
+        // page cache during launch so Home paints from a warm cache on the first
+        // frame after splash (no cold-open spinner; navigation snappier on warm
+        // cache). Fire-and-forget off the launch path — each repo warm is
+        // time-bounded and swallows its own DB errors, so it never blocks
+        // startup. `userId` is the `github:<id>` account scope.
+        unawaited(
+          ref.read(cacheWarmerProvider).warm(currentAccount.userId),
         );
       }
     }

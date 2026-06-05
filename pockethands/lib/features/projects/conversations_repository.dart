@@ -114,6 +114,22 @@ class ConversationsRepository {
     return result;
   }
 
+  /// T-C11 bootstrap warm-up (PRD §5). Opens the cache DB and pulls this
+  /// account's recent-chats rows into memory during app launch so the first SWR
+  /// [read] on Home hits an already-open, warm DB (no cold-open spinner). The
+  /// dominant cold-launch cost is the SQLite open (path_provider + file open);
+  /// doing it during splash makes Home paint from cache on the first frame.
+  /// Best-effort + time-bounded + never throws; returns the number of cached
+  /// rows warmed (0 when the cache is cold or unavailable).
+  Future<int> warm(String scope) async {
+    try {
+      final rows = await _readCache(scope, null, null).timeout(_cacheOpTimeout);
+      return rows.length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   Future<List<CacheConversation>> _readCache(
     String scope,
     String? selectedRepository,
