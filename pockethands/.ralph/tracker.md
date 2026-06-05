@@ -7,13 +7,18 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [x] User can **download a chosen repo for offline EDIT** (real checkout) and remove it.
-- [x] A **local EDIT chat** can read AND write within that one repo, driven by the local GGUF model offline or a user-chosen cloud model online.
-- [x] Every mutating action is a **reviewable staged diff** with per-hunk accept/reject, pre-turn checkpoint, and one-tap undo; auto-apply OFF by default.
-- [x] **Local commits** accumulate offline; on reconnect the user can **push / open PR / hand off to a server chat**, with a **notify** on completion.
-- [x] All read/write/run tools **hard-confined** to the bound repo root (fuzz-tested).
-- [x] **Offline Ask stays read-only** (asserted by test); **server Docker lane unchanged**; per-user isolation verified.
-- [x] `flutter analyze` clean; unit/widget/fuzz tests green; Sentinel pass; iOS+Android builds (debug+release) succeed.
+- [ ] Tier config + entitlement store; everyone defaults Free.
+- [ ] `GET /entitlements` + app current-plan reflection.
+- [ ] Stripe checkout + portal session routes (test mode); deep-link return.
+- [ ] Webhook → entitlement transitions (active/past_due/canceled→Free), signed + idempotent.
+- [ ] Plans screen + upgrade/manage UX + app-wide gating prompts.
+- [ ] Enforcement: concurrent-loop cap, tier-aware idle→hibernate (reaper enabled), storage cap + auto-archive (+ Free 30-day history).
+- [ ] Security review of webhook/secrets; isolation verified; `flutter analyze` clean; tests green; Sentinel pass; iOS+Android builds (debug+release) succeed.
+- [ ] Create Stripe account/products/prices (test → live), set webhook endpoint + secret.
+- [ ] Flip Stripe to **live mode** + bank link.
+- [ ] Trademark / entity / EULA + privacy policy text.
+- [ ] App Store / Play submissions (web-checkout-compatible).
+- [ ] Set prod env (Stripe live keys, webhook secret) on WSL + rebuild image (runbook).
 <!-- TASKS_END -->
 
 ## When all boxes are checked
