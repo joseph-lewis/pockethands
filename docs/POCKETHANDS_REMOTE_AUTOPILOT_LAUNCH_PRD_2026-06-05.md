@@ -437,10 +437,23 @@ As the final build step (a tracker task), the loop:
 
 ### Operator one-time setup (human, documented — not loop work)
 
-- Create an **npm automation token** for the `@trygocode` scope and add it as the
-  `NPM_TOKEN` repo secret in GitHub. (This is the only human gate; documented in
-  `GOCODE_NOTIFY_MANUAL_STEPS.md` as a new §5b.) Without it the workflow fails
-  closed (no publish) — it never publishes unauthenticated.
+- Create an **npm granular access token** (Read+Write, scoped to `@trygocode/notify`)
+  and add it as the `NPM_TOKEN` repo secret in GitHub. (This is the only human
+  gate; documented in `GOCODE_NOTIFY_MANUAL_STEPS.md` as a new §5b.) Without it
+  the workflow fails closed (no publish) — it never publishes unauthenticated.
+- **Token creation is a human-only credential step (do NOT attempt to automate it).**
+  Verified 2026-06-05: npm gates token creation behind the account password + 2FA
+  (the `npm token create` CLI prompts for the password) AND npmjs.com sits behind a
+  Cloudflare **Turnstile** that blocks *every* automated browser — debug-Chrome
+  headed, dedicated-profile **headless**, and a dedicated profile is logged out of
+  npm anyway. So an agent cannot mint the token; the operator creates it in their
+  real browser and hands it over. The agent CAN then set the GitHub secret via
+  `gh secret set NPM_TOKEN < file` (no browser needed; `gh` is logged in).
+- **Browser-automation note (applies to any agent doing browser work in this repo):**
+  **prefer headless** (`agent-browser --profile <dir>`, headless by default) and
+  only fall back to a headed/debug browser if a bot-wall (Turnstile/captcha) or a
+  login that needs the user's secret genuinely requires it. Headless is the default
+  for non-interactive console work; headed is the exception, not the rule.
 
 ### Installing the update on a machine (what the user does to test)
 
