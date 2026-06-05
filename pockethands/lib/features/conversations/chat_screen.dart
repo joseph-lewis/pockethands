@@ -51,6 +51,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/cache/cache_scope.dart';
 import '../../core/connectivity/connectivity_controller.dart';
+import '../local_models/local_chat_providers.dart';
+import '../local_models/local_chat_repository.dart';
 import '../../core/server/server_config.dart';
 import '../../services/autopilot_classifier_api.dart';
 import '../../services/clipboard_image_service.dart';
@@ -130,6 +132,17 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     required this.conversationId,
   })  : _ref = ref,
         super(const ChatEventsState(events: <ConversationEvent>[])) {
+    // T-L6b2: a `local:`-prefixed conversation lives ONLY in the on-device
+    // local-chat store — it has no server-side transcript, so polling the
+    // events endpoint would just 404 every 2s. Hydrate its transcript from
+    // [LocalChatRepository] and RETURN before wiring any server poll: no Dio
+    // fetch, no 2s timer, no connectivity listener. Every NON-local
+    // conversation falls through to the byte-for-byte-unchanged server flow
+    // below.
+    if (LocalChatRepository.isLocalId(conversationId)) {
+      unawaited(_hydrateLocal());
+      return;
+    }
     // T-C6: seed the transcript from the offline cache IN PARALLEL with the
     // first network poll. The cache read is local (fast) so on a real device it
     // wins the race and paints the last-known transcript instantly; offline it
@@ -595,6 +608,57 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
     );
   }
 
+  /// T-L6b2: hydrate a `local:` conversation's transcript from the on-device
+  /// [LocalChatRepository] — a read-only resume on reopen (PRD §4.7 "resumes
+  /// exactly like a cached server chat"). Local chats live only in the local
+  /// tables and NEVER touch the network, so this is the SOLE source of their
+  /// transcript; the constructor has already skipped the server poll for them.
+  /// Account-scoped via [cacheScopeProvider] so two accounts on one device
+  /// never see each other's local chats; when signed out there is nothing to
+  /// read.
+  Future<void> _hydrateLocal() async {
+    final scope = _ref.read(cacheScopeProvider);
+    if (scope == null) {
+      if (_disposed) return;
+      state = state.copyWith(bootstrapping: false);
+      return;
+    }
+    final rows = await _ref
+        .read(localChatRepositoryProvider)
+        .hydrate(scope, conversationId);
+    if (_disposed) return;
+    state = state.copyWith(
+      events: <ConversationEvent>[
+        for (final e in rows)
+          ConversationEvent(
+            id: e.eventId,
+            kind: ConversationEventKind.message,
+            role: _localRole(e.role),
+            text: e.content,
+            timestamp: e.createdAt,
+          ),
+      ],
+      bootstrapping: false,
+    );
+  }
+
+  /// Map a stored local-chat role string (`user`/`assistant`/`tool`/…) onto a
+  /// [MessageRole] for rendering. Unknown roles (e.g. `tool` traces) fall
+  /// through to [MessageRole.unknown] so they still surface in the transcript.
+  static MessageRole _localRole(String raw) {
+    switch (raw.toLowerCase()) {
+      case 'user':
+        return MessageRole.user;
+      case 'assistant':
+      case 'agent':
+        return MessageRole.assistant;
+      case 'system':
+        return MessageRole.system;
+      default:
+        return MessageRole.unknown;
+    }
+  }
+
   /// T-C6: write the full chronological transcript back to the offline cache
   /// after a successful poll so the NEXT open can hydrate it. Best-effort +
   /// unawaited by the caller — a cache write never blocks the live chat.
@@ -609,6 +673,11 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
 
   Future<void> _pollOnce() async {
     if (_disposed) return;
+    // T-L6b2: a `local:` conversation never has a server transcript — belt-and-
+    // braces guard so a stray caller (e.g. [refresh]) can't fire a 404-looping
+    // server fetch for an on-device chat. The constructor already skips the
+    // poll for local ids; this keeps that invariant if any other path calls in.
+    if (LocalChatRepository.isLocalId(conversationId)) return;
     // T-C8 FOLLOW-UP: skip the network fetch entirely when the device is
     // CONFIRMED offline — the cache already serves the transcript, so a
     // fail-fast Dio attempt every 2s only burns battery and spams the log.
