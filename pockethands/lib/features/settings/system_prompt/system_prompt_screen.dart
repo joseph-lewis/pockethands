@@ -23,7 +23,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/cache/cache_scope.dart';
 import '../../../core/server/server_config.dart';
+import '../settings_cache_repository.dart';
 import 'settings_service.dart';
 
 // ─── State controller ────────────────────────────────────────────
@@ -97,22 +99,58 @@ class SystemPromptController extends StateNotifier<SystemPromptState> {
   final Ref _ref;
 
   /// (Re)fetch `/settings` and seed [SystemPromptState.savedValue].
+  ///
+  /// T-C7b-2a — cache-first (PRD §5 T-C7): paint the last-known global system
+  /// prompt from [SettingsCacheRepository] instantly (offline + perf win), then
+  /// revalidate against the network. A successful GET persists the fresh value
+  /// for the next cold/offline launch; an offline/failed GET keeps the cached
+  /// value and swallows the error (never wipe a good cache) — the typed error
+  /// only surfaces when there was nothing cached to fall back to.
   Future<void> refresh() async {
     state = state.copyWith(
       isLoading: true,
       clearLoadError: true,
       clearSaveError: true,
     );
+
+    final cache = _ref.read(settingsCacheRepositoryProvider);
+    final scope = _ref.read(cacheScopeProvider);
+
+    // 1. Cache-first paint. `readBlob` never throws (null on cold/unavailable),
+    // so it's safe to await on the load path. The system prompt is stored as a
+    // bare JSON string blob (an empty string is a real "no prompt" value).
+    final cached = await cache.readBlob(
+      scope: scope,
+      key: SettingsCacheKeys.systemPrompt,
+    );
+    if (!mounted) return;
+    final hadCache = cached is String;
+    if (hadCache) {
+      state = state.copyWith(
+        isLoading: false,
+        unauthorized: false,
+        savedValue: cached,
+      );
+    }
+
+    // 2. Revalidate against the server.
     final service = _ref.read(settingsServiceProvider);
     final baseUrl = _ref.read(serverConfigProvider).baseUrl;
     final r = await service.getSettings(baseUrl: baseUrl);
     if (!mounted) return;
     switch (r) {
       case GetSettingsOk(:final settings):
+        final value = settings.globalSystemPrompt ?? '';
         state = state.copyWith(
           isLoading: false,
           unauthorized: false,
-          savedValue: settings.globalSystemPrompt ?? '',
+          savedValue: value,
+        );
+        // Persist the fresh value for the next cold/offline launch.
+        await cache.writeBlob(
+          scope: scope,
+          key: SettingsCacheKeys.systemPrompt,
+          value: value,
         );
       case GetSettingsUnauthorized():
         state = state.copyWith(
@@ -121,7 +159,11 @@ class SystemPromptController extends StateNotifier<SystemPromptState> {
           loadError: 'Your session expired. Please sign in again.',
         );
       case GetSettingsError(:final message):
-        state = state.copyWith(isLoading: false, loadError: message);
+        // Offline / failed fetch: if we already painted a cached value, keep it
+        // and swallow the error; otherwise surface the typed error as before.
+        state = hadCache
+            ? state.copyWith(isLoading: false)
+            : state.copyWith(isLoading: false, loadError: message);
     }
   }
 
