@@ -167,6 +167,29 @@ class LocalModels extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+/// Offline-Ask PRD §4.6 / T-L7b `offline_projects` — the registry of repos the
+/// user made "available offline". One row per (account, repo): where the file
+/// mirror lives on disk (`root_path`, the account-namespaced
+/// `…/offline/<account>/<repo>` built by [OfflineFilesPolicy.offlineRootPath]),
+/// how much was materialized (`file_count`/`bytes`), when (`synced_at`), and a
+/// `status` (`ready` once materialized). **ACCOUNT-SCOPED** — unlike the
+/// device-global `local_models`, an offline repo mirror IS user data, so the PK
+/// is composite `(account_id, repo_key)` and every DAO read/delete is keyed
+/// `WHERE account_id = ?` so two accounts on one device never see each other's
+/// offline projects (AGENTS.md rule 3 / PRD §6.4; red-on-leak DAO test guards it).
+class OfflineProjects extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get repoKey => text()();
+  TextColumn get rootPath => text()();
+  IntColumn get fileCount => integer().withDefault(const Constant(0))();
+  IntColumn get bytes => integer().withDefault(const Constant(0))();
+  DateTimeColumn get syncedAt => dateTime().clientDefault(DateTime.now)();
+  TextColumn get status => text().withDefault(const Constant('ready'))();
+
+  @override
+  Set<Column> get primaryKey => {accountId, repoKey};
+}
+
 @DriftDatabase(
   tables: [
     CacheMeta,
@@ -178,6 +201,7 @@ class LocalModels extends Table {
     CacheSettings,
     OutboxPrompts,
     LocalModels,
+    OfflineProjects,
   ],
   daos: [
     ConversationsDao,
@@ -187,6 +211,7 @@ class LocalModels extends Table {
     SettingsDao,
     OutboxDao,
     LocalModelsDao,
+    OfflineProjectsDao,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -196,7 +221,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -221,6 +246,15 @@ class AppDatabase extends _$AppDatabase {
           // registry. No account-scoped data, no index needed (PK lookup only).
           if (from < 3) {
             await m.createTable(localModels);
+          }
+          // v4 (Offline-Ask T-L7b) adds the account-scoped `offline_projects`
+          // registry. Account-scoped reads ⇒ an `account_id` index (idempotent).
+          if (from < 4) {
+            await m.createTable(offlineProjects);
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_offline_projects_account '
+              'ON offline_projects (account_id)',
+            );
           }
         },
       );
@@ -247,6 +281,10 @@ class AppDatabase extends _$AppDatabase {
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_outbox_account_created '
       'ON outbox_prompts (account_id, created_at)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_offline_projects_account '
+      'ON offline_projects (account_id)',
     );
   }
 
@@ -516,4 +554,48 @@ class LocalModelsDao extends DatabaseAccessor<AppDatabase>
 
   Future<int> remove(String id) =>
       (delete(localModels)..where((t) => t.id.equals(id))).go();
+}
+
+/// Per-project offline-files registry DAO (Offline-Ask T-L7b). ACCOUNT-SCOPED:
+/// every read/delete is `WHERE account_id = ?` (AGENTS.md rule 3) so account A
+/// never sees account B's offline projects. The Model/Offline file service
+/// writes through [upsert] after materializing the mirror and clears rows via
+/// [remove] on toggle-off / eviction.
+@DriftAccessor(tables: [OfflineProjects])
+class OfflineProjectsDao extends DatabaseAccessor<AppDatabase>
+    with _$OfflineProjectsDaoMixin {
+  OfflineProjectsDao(super.db);
+
+  Future<void> upsert(OfflineProjectsCompanion row) =>
+      into(offlineProjects).insertOnConflictUpdate(row);
+
+  /// All offline projects for [accountId] (the "what's available offline" list).
+  Future<List<OfflineProject>> getForAccount(String accountId) =>
+      (select(offlineProjects)..where((t) => t.accountId.equals(accountId)))
+          .get();
+
+  /// Reactive variant so the Project screen toggle reflects sync completion /
+  /// eviction without a manual refresh (T-L7c builds on this).
+  Stream<List<OfflineProject>> watchForAccount(String accountId) =>
+      (select(offlineProjects)..where((t) => t.accountId.equals(accountId)))
+          .watch();
+
+  /// One project's row, account-fenced. `null` if [repoKey] isn't offline for
+  /// [accountId].
+  Future<OfflineProject?> getByKey(String accountId, String repoKey) =>
+      (select(offlineProjects)
+            ..where((t) =>
+                t.accountId.equals(accountId) & t.repoKey.equals(repoKey)))
+          .getSingleOrNull();
+
+  /// Remove a single project's row, account-fenced (toggle-off / eviction).
+  Future<int> remove(String accountId, String repoKey) =>
+      (delete(offlineProjects)
+            ..where((t) =>
+                t.accountId.equals(accountId) & t.repoKey.equals(repoKey)))
+          .go();
+
+  Future<int> deleteForAccount(String accountId) =>
+      (delete(offlineProjects)..where((t) => t.accountId.equals(accountId)))
+          .go();
 }

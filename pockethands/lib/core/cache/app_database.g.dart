@@ -2979,6 +2979,386 @@ class LocalModelsCompanion extends UpdateCompanion<LocalModel> {
   }
 }
 
+class $OfflineProjectsTable extends OfflineProjects
+    with TableInfo<$OfflineProjectsTable, OfflineProject> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $OfflineProjectsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountIdMeta =
+      const VerificationMeta('accountId');
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+      'account_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _repoKeyMeta =
+      const VerificationMeta('repoKey');
+  @override
+  late final GeneratedColumn<String> repoKey = GeneratedColumn<String>(
+      'repo_key', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _rootPathMeta =
+      const VerificationMeta('rootPath');
+  @override
+  late final GeneratedColumn<String> rootPath = GeneratedColumn<String>(
+      'root_path', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _fileCountMeta =
+      const VerificationMeta('fileCount');
+  @override
+  late final GeneratedColumn<int> fileCount = GeneratedColumn<int>(
+      'file_count', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _bytesMeta = const VerificationMeta('bytes');
+  @override
+  late final GeneratedColumn<int> bytes = GeneratedColumn<int>(
+      'bytes', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _syncedAtMeta =
+      const VerificationMeta('syncedAt');
+  @override
+  late final GeneratedColumn<DateTime> syncedAt = GeneratedColumn<DateTime>(
+      'synced_at', aliasedName, false,
+      type: DriftSqlType.dateTime,
+      requiredDuringInsert: false,
+      clientDefault: DateTime.now);
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+      'status', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('ready'));
+  @override
+  List<GeneratedColumn> get $columns =>
+      [accountId, repoKey, rootPath, fileCount, bytes, syncedAt, status];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'offline_projects';
+  @override
+  VerificationContext validateIntegrity(Insertable<OfflineProject> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_id')) {
+      context.handle(_accountIdMeta,
+          accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('repo_key')) {
+      context.handle(_repoKeyMeta,
+          repoKey.isAcceptableOrUnknown(data['repo_key']!, _repoKeyMeta));
+    } else if (isInserting) {
+      context.missing(_repoKeyMeta);
+    }
+    if (data.containsKey('root_path')) {
+      context.handle(_rootPathMeta,
+          rootPath.isAcceptableOrUnknown(data['root_path']!, _rootPathMeta));
+    } else if (isInserting) {
+      context.missing(_rootPathMeta);
+    }
+    if (data.containsKey('file_count')) {
+      context.handle(_fileCountMeta,
+          fileCount.isAcceptableOrUnknown(data['file_count']!, _fileCountMeta));
+    }
+    if (data.containsKey('bytes')) {
+      context.handle(
+          _bytesMeta, bytes.isAcceptableOrUnknown(data['bytes']!, _bytesMeta));
+    }
+    if (data.containsKey('synced_at')) {
+      context.handle(_syncedAtMeta,
+          syncedAt.isAcceptableOrUnknown(data['synced_at']!, _syncedAtMeta));
+    }
+    if (data.containsKey('status')) {
+      context.handle(_statusMeta,
+          status.isAcceptableOrUnknown(data['status']!, _statusMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountId, repoKey};
+  @override
+  OfflineProject map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return OfflineProject(
+      accountId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
+      repoKey: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}repo_key'])!,
+      rootPath: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}root_path'])!,
+      fileCount: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}file_count'])!,
+      bytes: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}bytes'])!,
+      syncedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}synced_at'])!,
+      status: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}status'])!,
+    );
+  }
+
+  @override
+  $OfflineProjectsTable createAlias(String alias) {
+    return $OfflineProjectsTable(attachedDatabase, alias);
+  }
+}
+
+class OfflineProject extends DataClass implements Insertable<OfflineProject> {
+  final String accountId;
+  final String repoKey;
+  final String rootPath;
+  final int fileCount;
+  final int bytes;
+  final DateTime syncedAt;
+  final String status;
+  const OfflineProject(
+      {required this.accountId,
+      required this.repoKey,
+      required this.rootPath,
+      required this.fileCount,
+      required this.bytes,
+      required this.syncedAt,
+      required this.status});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_id'] = Variable<String>(accountId);
+    map['repo_key'] = Variable<String>(repoKey);
+    map['root_path'] = Variable<String>(rootPath);
+    map['file_count'] = Variable<int>(fileCount);
+    map['bytes'] = Variable<int>(bytes);
+    map['synced_at'] = Variable<DateTime>(syncedAt);
+    map['status'] = Variable<String>(status);
+    return map;
+  }
+
+  OfflineProjectsCompanion toCompanion(bool nullToAbsent) {
+    return OfflineProjectsCompanion(
+      accountId: Value(accountId),
+      repoKey: Value(repoKey),
+      rootPath: Value(rootPath),
+      fileCount: Value(fileCount),
+      bytes: Value(bytes),
+      syncedAt: Value(syncedAt),
+      status: Value(status),
+    );
+  }
+
+  factory OfflineProject.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return OfflineProject(
+      accountId: serializer.fromJson<String>(json['accountId']),
+      repoKey: serializer.fromJson<String>(json['repoKey']),
+      rootPath: serializer.fromJson<String>(json['rootPath']),
+      fileCount: serializer.fromJson<int>(json['fileCount']),
+      bytes: serializer.fromJson<int>(json['bytes']),
+      syncedAt: serializer.fromJson<DateTime>(json['syncedAt']),
+      status: serializer.fromJson<String>(json['status']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountId': serializer.toJson<String>(accountId),
+      'repoKey': serializer.toJson<String>(repoKey),
+      'rootPath': serializer.toJson<String>(rootPath),
+      'fileCount': serializer.toJson<int>(fileCount),
+      'bytes': serializer.toJson<int>(bytes),
+      'syncedAt': serializer.toJson<DateTime>(syncedAt),
+      'status': serializer.toJson<String>(status),
+    };
+  }
+
+  OfflineProject copyWith(
+          {String? accountId,
+          String? repoKey,
+          String? rootPath,
+          int? fileCount,
+          int? bytes,
+          DateTime? syncedAt,
+          String? status}) =>
+      OfflineProject(
+        accountId: accountId ?? this.accountId,
+        repoKey: repoKey ?? this.repoKey,
+        rootPath: rootPath ?? this.rootPath,
+        fileCount: fileCount ?? this.fileCount,
+        bytes: bytes ?? this.bytes,
+        syncedAt: syncedAt ?? this.syncedAt,
+        status: status ?? this.status,
+      );
+  OfflineProject copyWithCompanion(OfflineProjectsCompanion data) {
+    return OfflineProject(
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      repoKey: data.repoKey.present ? data.repoKey.value : this.repoKey,
+      rootPath: data.rootPath.present ? data.rootPath.value : this.rootPath,
+      fileCount: data.fileCount.present ? data.fileCount.value : this.fileCount,
+      bytes: data.bytes.present ? data.bytes.value : this.bytes,
+      syncedAt: data.syncedAt.present ? data.syncedAt.value : this.syncedAt,
+      status: data.status.present ? data.status.value : this.status,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OfflineProject(')
+          ..write('accountId: $accountId, ')
+          ..write('repoKey: $repoKey, ')
+          ..write('rootPath: $rootPath, ')
+          ..write('fileCount: $fileCount, ')
+          ..write('bytes: $bytes, ')
+          ..write('syncedAt: $syncedAt, ')
+          ..write('status: $status')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+      accountId, repoKey, rootPath, fileCount, bytes, syncedAt, status);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is OfflineProject &&
+          other.accountId == this.accountId &&
+          other.repoKey == this.repoKey &&
+          other.rootPath == this.rootPath &&
+          other.fileCount == this.fileCount &&
+          other.bytes == this.bytes &&
+          other.syncedAt == this.syncedAt &&
+          other.status == this.status);
+}
+
+class OfflineProjectsCompanion extends UpdateCompanion<OfflineProject> {
+  final Value<String> accountId;
+  final Value<String> repoKey;
+  final Value<String> rootPath;
+  final Value<int> fileCount;
+  final Value<int> bytes;
+  final Value<DateTime> syncedAt;
+  final Value<String> status;
+  final Value<int> rowid;
+  const OfflineProjectsCompanion({
+    this.accountId = const Value.absent(),
+    this.repoKey = const Value.absent(),
+    this.rootPath = const Value.absent(),
+    this.fileCount = const Value.absent(),
+    this.bytes = const Value.absent(),
+    this.syncedAt = const Value.absent(),
+    this.status = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  OfflineProjectsCompanion.insert({
+    required String accountId,
+    required String repoKey,
+    required String rootPath,
+    this.fileCount = const Value.absent(),
+    this.bytes = const Value.absent(),
+    this.syncedAt = const Value.absent(),
+    this.status = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : accountId = Value(accountId),
+        repoKey = Value(repoKey),
+        rootPath = Value(rootPath);
+  static Insertable<OfflineProject> custom({
+    Expression<String>? accountId,
+    Expression<String>? repoKey,
+    Expression<String>? rootPath,
+    Expression<int>? fileCount,
+    Expression<int>? bytes,
+    Expression<DateTime>? syncedAt,
+    Expression<String>? status,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountId != null) 'account_id': accountId,
+      if (repoKey != null) 'repo_key': repoKey,
+      if (rootPath != null) 'root_path': rootPath,
+      if (fileCount != null) 'file_count': fileCount,
+      if (bytes != null) 'bytes': bytes,
+      if (syncedAt != null) 'synced_at': syncedAt,
+      if (status != null) 'status': status,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  OfflineProjectsCompanion copyWith(
+      {Value<String>? accountId,
+      Value<String>? repoKey,
+      Value<String>? rootPath,
+      Value<int>? fileCount,
+      Value<int>? bytes,
+      Value<DateTime>? syncedAt,
+      Value<String>? status,
+      Value<int>? rowid}) {
+    return OfflineProjectsCompanion(
+      accountId: accountId ?? this.accountId,
+      repoKey: repoKey ?? this.repoKey,
+      rootPath: rootPath ?? this.rootPath,
+      fileCount: fileCount ?? this.fileCount,
+      bytes: bytes ?? this.bytes,
+      syncedAt: syncedAt ?? this.syncedAt,
+      status: status ?? this.status,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (repoKey.present) {
+      map['repo_key'] = Variable<String>(repoKey.value);
+    }
+    if (rootPath.present) {
+      map['root_path'] = Variable<String>(rootPath.value);
+    }
+    if (fileCount.present) {
+      map['file_count'] = Variable<int>(fileCount.value);
+    }
+    if (bytes.present) {
+      map['bytes'] = Variable<int>(bytes.value);
+    }
+    if (syncedAt.present) {
+      map['synced_at'] = Variable<DateTime>(syncedAt.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OfflineProjectsCompanion(')
+          ..write('accountId: $accountId, ')
+          ..write('repoKey: $repoKey, ')
+          ..write('rootPath: $rootPath, ')
+          ..write('fileCount: $fileCount, ')
+          ..write('bytes: $bytes, ')
+          ..write('syncedAt: $syncedAt, ')
+          ..write('status: $status, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -2994,6 +3374,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $CacheSettingsTable cacheSettings = $CacheSettingsTable(this);
   late final $OutboxPromptsTable outboxPrompts = $OutboxPromptsTable(this);
   late final $LocalModelsTable localModels = $LocalModelsTable(this);
+  late final $OfflineProjectsTable offlineProjects =
+      $OfflineProjectsTable(this);
   late final ConversationsDao conversationsDao =
       ConversationsDao(this as AppDatabase);
   late final RepositoriesDao repositoriesDao =
@@ -3004,6 +3386,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final OutboxDao outboxDao = OutboxDao(this as AppDatabase);
   late final LocalModelsDao localModelsDao =
       LocalModelsDao(this as AppDatabase);
+  late final OfflineProjectsDao offlineProjectsDao =
+      OfflineProjectsDao(this as AppDatabase);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -3017,7 +3401,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         cacheActiveProfile,
         cacheSettings,
         outboxPrompts,
-        localModels
+        localModels,
+        offlineProjects
       ];
 }
 
@@ -4636,6 +5021,210 @@ typedef $$LocalModelsTableProcessedTableManager = ProcessedTableManager<
     (LocalModel, BaseReferences<_$AppDatabase, $LocalModelsTable, LocalModel>),
     LocalModel,
     PrefetchHooks Function()>;
+typedef $$OfflineProjectsTableCreateCompanionBuilder = OfflineProjectsCompanion
+    Function({
+  required String accountId,
+  required String repoKey,
+  required String rootPath,
+  Value<int> fileCount,
+  Value<int> bytes,
+  Value<DateTime> syncedAt,
+  Value<String> status,
+  Value<int> rowid,
+});
+typedef $$OfflineProjectsTableUpdateCompanionBuilder = OfflineProjectsCompanion
+    Function({
+  Value<String> accountId,
+  Value<String> repoKey,
+  Value<String> rootPath,
+  Value<int> fileCount,
+  Value<int> bytes,
+  Value<DateTime> syncedAt,
+  Value<String> status,
+  Value<int> rowid,
+});
+
+class $$OfflineProjectsTableFilterComposer
+    extends Composer<_$AppDatabase, $OfflineProjectsTable> {
+  $$OfflineProjectsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get repoKey => $composableBuilder(
+      column: $table.repoKey, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get rootPath => $composableBuilder(
+      column: $table.rootPath, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get fileCount => $composableBuilder(
+      column: $table.fileCount, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get bytes => $composableBuilder(
+      column: $table.bytes, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get syncedAt => $composableBuilder(
+      column: $table.syncedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get status => $composableBuilder(
+      column: $table.status, builder: (column) => ColumnFilters(column));
+}
+
+class $$OfflineProjectsTableOrderingComposer
+    extends Composer<_$AppDatabase, $OfflineProjectsTable> {
+  $$OfflineProjectsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get repoKey => $composableBuilder(
+      column: $table.repoKey, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get rootPath => $composableBuilder(
+      column: $table.rootPath, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get fileCount => $composableBuilder(
+      column: $table.fileCount, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get bytes => $composableBuilder(
+      column: $table.bytes, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get syncedAt => $composableBuilder(
+      column: $table.syncedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get status => $composableBuilder(
+      column: $table.status, builder: (column) => ColumnOrderings(column));
+}
+
+class $$OfflineProjectsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $OfflineProjectsTable> {
+  $$OfflineProjectsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get repoKey =>
+      $composableBuilder(column: $table.repoKey, builder: (column) => column);
+
+  GeneratedColumn<String> get rootPath =>
+      $composableBuilder(column: $table.rootPath, builder: (column) => column);
+
+  GeneratedColumn<int> get fileCount =>
+      $composableBuilder(column: $table.fileCount, builder: (column) => column);
+
+  GeneratedColumn<int> get bytes =>
+      $composableBuilder(column: $table.bytes, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get syncedAt =>
+      $composableBuilder(column: $table.syncedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+}
+
+class $$OfflineProjectsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $OfflineProjectsTable,
+    OfflineProject,
+    $$OfflineProjectsTableFilterComposer,
+    $$OfflineProjectsTableOrderingComposer,
+    $$OfflineProjectsTableAnnotationComposer,
+    $$OfflineProjectsTableCreateCompanionBuilder,
+    $$OfflineProjectsTableUpdateCompanionBuilder,
+    (
+      OfflineProject,
+      BaseReferences<_$AppDatabase, $OfflineProjectsTable, OfflineProject>
+    ),
+    OfflineProject,
+    PrefetchHooks Function()> {
+  $$OfflineProjectsTableTableManager(
+      _$AppDatabase db, $OfflineProjectsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$OfflineProjectsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$OfflineProjectsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$OfflineProjectsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> accountId = const Value.absent(),
+            Value<String> repoKey = const Value.absent(),
+            Value<String> rootPath = const Value.absent(),
+            Value<int> fileCount = const Value.absent(),
+            Value<int> bytes = const Value.absent(),
+            Value<DateTime> syncedAt = const Value.absent(),
+            Value<String> status = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              OfflineProjectsCompanion(
+            accountId: accountId,
+            repoKey: repoKey,
+            rootPath: rootPath,
+            fileCount: fileCount,
+            bytes: bytes,
+            syncedAt: syncedAt,
+            status: status,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String accountId,
+            required String repoKey,
+            required String rootPath,
+            Value<int> fileCount = const Value.absent(),
+            Value<int> bytes = const Value.absent(),
+            Value<DateTime> syncedAt = const Value.absent(),
+            Value<String> status = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              OfflineProjectsCompanion.insert(
+            accountId: accountId,
+            repoKey: repoKey,
+            rootPath: rootPath,
+            fileCount: fileCount,
+            bytes: bytes,
+            syncedAt: syncedAt,
+            status: status,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$OfflineProjectsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $OfflineProjectsTable,
+    OfflineProject,
+    $$OfflineProjectsTableFilterComposer,
+    $$OfflineProjectsTableOrderingComposer,
+    $$OfflineProjectsTableAnnotationComposer,
+    $$OfflineProjectsTableCreateCompanionBuilder,
+    $$OfflineProjectsTableUpdateCompanionBuilder,
+    (
+      OfflineProject,
+      BaseReferences<_$AppDatabase, $OfflineProjectsTable, OfflineProject>
+    ),
+    OfflineProject,
+    PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -4658,6 +5247,8 @@ class $AppDatabaseManager {
       $$OutboxPromptsTableTableManager(_db, _db.outboxPrompts);
   $$LocalModelsTableTableManager get localModels =>
       $$LocalModelsTableTableManager(_db, _db.localModels);
+  $$OfflineProjectsTableTableManager get offlineProjects =>
+      $$OfflineProjectsTableTableManager(_db, _db.offlineProjects);
 }
 
 mixin _$ConversationsDaoMixin on DatabaseAccessor<AppDatabase> {
@@ -4684,4 +5275,7 @@ mixin _$OutboxDaoMixin on DatabaseAccessor<AppDatabase> {
 }
 mixin _$LocalModelsDaoMixin on DatabaseAccessor<AppDatabase> {
   $LocalModelsTable get localModels => attachedDatabase.localModels;
+}
+mixin _$OfflineProjectsDaoMixin on DatabaseAccessor<AppDatabase> {
+  $OfflineProjectsTable get offlineProjects => attachedDatabase.offlineProjects;
 }
