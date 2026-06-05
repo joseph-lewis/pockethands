@@ -244,19 +244,32 @@ class EditToolRegistry {
     if (candidate != _canonicalRoot && !p.isWithin(_canonicalRoot, candidate)) {
       throw PathEscape('path escapes the repo root: $relPath');
     }
-    final type = FileSystemEntity.typeSync(candidate, followLinks: false);
-    if (type != FileSystemEntityType.notFound) {
-      String resolved;
-      try {
-        resolved = p.normalize(File(candidate).resolveSymbolicLinksSync());
-      } on FileSystemException {
-        throw PathEscape('path cannot be safely resolved: $relPath');
+    // Resolve the deepest EXISTING ancestor of the candidate through symlinks
+    // and require it to stay within the root. Checking only the leaf is NOT
+    // enough: a not-yet-existing target (a staged create) sitting under an
+    // in-root directory SYMLINK that points outside (e.g. `outlink/new.dart`)
+    // would otherwise pass the lexical check and escape when the staged change
+    // is later written to disk. The canonical root is always an existing
+    // ancestor of any lexically-confined candidate, so this loop terminates.
+    var probe = candidate;
+    while (FileSystemEntity.typeSync(probe, followLinks: false) ==
+        FileSystemEntityType.notFound) {
+      final parent = p.dirname(probe);
+      if (parent == probe) {
+        probe = _canonicalRoot; // defensive: reached the filesystem root
+        break;
       }
-      if (resolved != _canonicalRoot &&
-          !p.isWithin(_canonicalRoot, resolved)) {
-        throw PathEscape(
-            'path resolves through a symlink outside the repo root: $relPath');
-      }
+      probe = parent;
+    }
+    String resolved;
+    try {
+      resolved = p.normalize(File(probe).resolveSymbolicLinksSync());
+    } on FileSystemException {
+      throw PathEscape('path cannot be safely resolved: $relPath');
+    }
+    if (resolved != _canonicalRoot && !p.isWithin(_canonicalRoot, resolved)) {
+      throw PathEscape(
+          'path resolves through a symlink outside the repo root: $relPath');
     }
     return candidate;
   }

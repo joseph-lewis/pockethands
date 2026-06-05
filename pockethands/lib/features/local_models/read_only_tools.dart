@@ -164,23 +164,33 @@ class ReadOnlyToolRegistry {
     if (candidate != _canonicalRoot && !p.isWithin(_canonicalRoot, candidate)) {
       throw PathEscape('path escapes the project root: $relPath');
     }
-    // If the target exists, re-resolve through symlinks and re-check — this
-    // catches an in-root symlink that points OUT of the root.
-    final type = FileSystemEntity.typeSync(candidate, followLinks: false);
-    if (type != FileSystemEntityType.notFound) {
-      String resolved;
-      try {
-        resolved = p.normalize(File(candidate).resolveSymbolicLinksSync());
-      } on FileSystemException {
-        // Broken symlink (or unresolvable) — refuse rather than guess.
-        throw PathEscape('path cannot be safely resolved: $relPath');
+    // Re-resolve the deepest EXISTING ancestor through symlinks and re-check.
+    // Checking only the leaf is not enough: a target under an in-root directory
+    // SYMLINK that points OUT of the root (e.g. `outlink/secret.txt`) where the
+    // leaf does not yet exist would otherwise pass the lexical check. The
+    // canonical root is always an existing ancestor of a lexically-confined
+    // candidate, so this loop terminates.
+    var probe = candidate;
+    while (FileSystemEntity.typeSync(probe, followLinks: false) ==
+        FileSystemEntityType.notFound) {
+      final parent = p.dirname(probe);
+      if (parent == probe) {
+        probe = _canonicalRoot; // defensive: reached the filesystem root
+        break;
       }
-      if (resolved != _canonicalRoot &&
-          !p.isWithin(_canonicalRoot, resolved)) {
-        throw PathEscape(
-            'path resolves through a symlink outside the project root: '
-            '$relPath');
-      }
+      probe = parent;
+    }
+    String resolved;
+    try {
+      // Broken symlink (or unresolvable) — refuse rather than guess.
+      resolved = p.normalize(File(probe).resolveSymbolicLinksSync());
+    } on FileSystemException {
+      throw PathEscape('path cannot be safely resolved: $relPath');
+    }
+    if (resolved != _canonicalRoot && !p.isWithin(_canonicalRoot, resolved)) {
+      throw PathEscape(
+          'path resolves through a symlink outside the project root: '
+          '$relPath');
     }
     return candidate;
   }
