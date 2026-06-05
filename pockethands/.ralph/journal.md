@@ -86,3 +86,13 @@
 - Files changed: test/features/conversations/profiles_default_preservation_test.dart
 - Commit: pending
 - Notes: PRD §8 default-preservation invariant. Test-only — no production change. The 3 saved defaults live behind DISTINCT endpoints: active→POST .../profiles/{name}/activate; Autopilot/Sentinel/Oracle→POST /api/v1/settings (default_ralph_runner_profile / default_sentinel_review_profile / default_ralph_oracle_profile). Adding a profile = saveProfile→POST .../profiles/{name}. Fake Dio HttpClientAdapter records request paths; for EVERY kBuiltInProviders template asserts saveProfile hits ONLY the profile-save endpoint, never /activate, never /api/v1/settings. Positive controls confirm activateProfile/updateField DO hit the mutation endpoints so the guards are real. Plus UserSettings.fromJson default round-trip.
+
+### iter-034 @ 2026-06-06 01:05
+- Task picked: (If shipped) opt-in fallback rotation works and is off by default.
+- Result: success
+- Tests: pass (19 new: free_model_fallback_test.dart)
+- Lint: pass (scoped flutter analyze — No issues found)
+- Sentinel: skipped (infra: ANALYZER_NO_REPO_ACCESS on both attempts — Core can't read repo from disk / not bind-mounted; skip_if_unreachable=true → pass-through, not a code finding)
+- Files changed: free_model_fallback.dart, free_model_fallback_test.dart
+- Commit: pending
+- Notes: T-F6 (stretch). Framework-free pure rotation selector — FreeModelFallbackSelector.decide({statusCode,priorAttempts}) → disabled-noop when off (default false, no behavioural change for ANY code), notRateLimited for non-429 (never rotates), FallbackRetry walking unmodifiable oldest-first pool on consecutive 429s, capReached/noMoreProfiles on exhaustion. backoffFor: bit-shift exponential clamped to maxBackoff (shift clamped 0..30, no overflow). No server change, no Dio/Flutter coupling, no key handling (profile names only, nothing serialized), never mutates saved default. Live wiring into dispatch path intentionally deferred per PRD §5 (verify=unit tests for selector); gated by enabled flag.

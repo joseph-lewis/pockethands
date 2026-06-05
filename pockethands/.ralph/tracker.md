@@ -14,7 +14,7 @@
 - [x] **Zero operator-funded keys** anywhere in the codebase.
 - [x] **No server changes**; saved payload is the existing `{model, base_url, api_key}` triple; keys never logged.
 - [x] Saved defaults (active/Autopilot/Sentinel) are preserved.
-- [ ] (If shipped) opt-in fallback rotation works and is off by default.
+- [x] (If shipped) opt-in fallback rotation works and is off by default.
 - [ ] `flutter analyze` clean; unit/widget tests green; Sentinel pass; iOS+Android builds (debug+release) succeed.
 <!-- TASKS_END -->
 
