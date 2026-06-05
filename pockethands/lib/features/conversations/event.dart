@@ -60,6 +60,7 @@ class ConversationEvent {
     this.questionRound,
     this.isOptimistic = false,
     this.sendFailed = false,
+    this.isOffline = false,
     this.raw,
   });
 
@@ -83,6 +84,7 @@ class ConversationEvent {
     required String text,
     List<String> imageUrls = const <String>[],
     DateTime? timestamp,
+    bool isOffline = false,
   }) {
     return ConversationEvent(
       id: id,
@@ -92,6 +94,7 @@ class ConversationEvent {
       imageUrls: imageUrls,
       timestamp: timestamp,
       isOptimistic: true,
+      isOffline: isOffline,
     );
   }
 
@@ -162,6 +165,16 @@ class ConversationEvent {
   /// rows; server events leave it false.
   final bool sendFailed;
 
+  /// True when this OPTIMISTIC/pending row was buffered to the durable
+  /// offline outbox (`outbox_prompts`) because the device was confirmed
+  /// offline at send time (offline-cache PRD §4.6, T-C9 follow-up). The
+  /// PendingMessagesBar renders these with a distinct "⤴ queued offline"
+  /// chip label instead of the normal "agent is busy" pending look, so the
+  /// user can tell the prompt is buffered locally and will auto-send when
+  /// the `OutboxFlusher` drains the queue on reconnect. Transient and not
+  /// serialized — server events always decode it as `false`.
+  final bool isOffline;
+
   /// The verbatim JSON map this event was decoded from (`null` for
   /// constructor-built / optimistic rows). [toJson] echoes it unchanged
   /// so the full server event — including the nested `llm_message`
@@ -185,6 +198,7 @@ class ConversationEvent {
     QuestionRound? questionRound,
     bool? isOptimistic,
     bool? sendFailed,
+    bool? isOffline,
     Map<String, dynamic>? raw,
   }) {
     return ConversationEvent(
@@ -198,6 +212,7 @@ class ConversationEvent {
       questionRound: questionRound ?? this.questionRound,
       isOptimistic: isOptimistic ?? this.isOptimistic,
       sendFailed: sendFailed ?? this.sendFailed,
+      isOffline: isOffline ?? this.isOffline,
       raw: raw ?? this.raw,
     );
   }
@@ -554,7 +569,8 @@ class ConversationEvent {
       other.agentState == agentState &&
       other.questionRound == questionRound &&
       other.isOptimistic == isOptimistic &&
-      other.sendFailed == sendFailed;
+      other.sendFailed == sendFailed &&
+      other.isOffline == isOffline;
 
   @override
   int get hashCode => Object.hash(
@@ -568,6 +584,7 @@ class ConversationEvent {
         questionRound,
         isOptimistic,
         sendFailed,
+        isOffline,
       );
 
   static bool _listEquals(List<String> a, List<String> b) {

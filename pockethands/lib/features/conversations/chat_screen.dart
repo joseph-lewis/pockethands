@@ -228,12 +228,19 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
   /// faded-bubble visual treatment with the in-flight optimistic
   /// row — to the user they are both "this has not yet been seen
   /// in the agent's transcript".
-  String addPendingMessage(String text) {
+  ///
+  /// [isOffline] tags the row as buffered to the durable offline outbox
+  /// (PRD §4.6, T-C9 follow-up) so the PendingMessagesBar renders it with a
+  /// distinct "⤴ queued offline" chip instead of the normal "agent is busy"
+  /// pending look. The flusher reconciles the bubble away once it delivers
+  /// the prompt server-side, exactly like an ordinary pending row.
+  String addPendingMessage(String text, {bool isOffline = false}) {
     final id = 'pending-$conversationId-${_pendingSeq++}';
     final event = ConversationEvent.optimisticUserMessage(
       id: id,
       text: text,
       timestamp: DateTime.now(),
+      isOffline: isOffline,
     );
     state = state.copyWith(
       pending: <ConversationEvent>[...state.pending, event],
@@ -1663,7 +1670,7 @@ class ComposerController extends StateNotifier<ComposerState> {
       );
       return null;
     }
-    chatNotifier.addPendingMessage(trimmed);
+    chatNotifier.addPendingMessage(trimmed, isOffline: true);
     state = const ComposerState();
     return null;
   }
@@ -3338,9 +3345,16 @@ class PendingMessagesBar extends ConsumerWidget {
     final notifier =
         ref.read(chatEventsControllerProvider(conversationId).notifier);
 
-    final headerLabel = pending.length == 1
-        ? '1 queued — agent is busy'
-        : '${pending.length} queued — agent is busy';
+    // When any row was buffered to the offline outbox (PRD §4.6) the queue is
+    // waiting on reconnect, not on a busy agent — say so in the header.
+    final anyOffline = pending.any((e) => e.isOffline);
+    final headerLabel = anyOffline
+        ? (pending.length == 1
+            ? '1 queued offline — will send on reconnect'
+            : '${pending.length} queued offline — will send on reconnect')
+        : (pending.length == 1
+            ? '1 queued — agent is busy'
+            : '${pending.length} queued — agent is busy');
 
     return Material(
       color: scheme.surfaceContainerHighest,
@@ -3352,7 +3366,7 @@ class PendingMessagesBar extends ConsumerWidget {
             Row(
               children: [
                 Icon(
-                  Icons.schedule,
+                  anyOffline ? Icons.cloud_off : Icons.schedule,
                   size: 16,
                   color: scheme.onSurfaceVariant,
                 ),
@@ -3396,6 +3410,7 @@ class PendingMessagesBar extends ConsumerWidget {
                     key: ValueKey('chat-pending-chip-${row.id}'),
                     index: i,
                     text: row.text ?? '',
+                    isOffline: row.isOffline,
                     onRemove: () => notifier.deletePending(row.id),
                     onEdit: (newText) =>
                         notifier.editPending(row.id, newText),
@@ -3417,12 +3432,18 @@ class _PendingChip extends StatelessWidget {
     required this.text,
     required this.onRemove,
     required this.onEdit,
+    this.isOffline = false,
   });
 
   /// Position in the queue — needed by [ReorderableDragStartListener]
   /// so the drag handle knows which item it moves.
   final int index;
   final String text;
+
+  /// True when this row was buffered to the offline outbox (PRD §4.6):
+  /// render a distinct "⤴ queued offline" label so the user can tell it is
+  /// waiting on reconnect, not on a busy agent.
+  final bool isOffline;
   final VoidCallback onRemove;
   final ValueChanged<String> onEdit;
 
@@ -3470,6 +3491,29 @@ class _PendingChip extends StatelessWidget {
                 ),
               ),
             ),
+            // PRD §4.6: offline-buffered rows get a distinct "⤴ queued
+            // offline" label so they read differently from a normal busy-agent
+            // pending chip — the OutboxFlusher will deliver them on reconnect.
+            if (isOffline)
+              Flexible(
+                child: Tooltip(
+                  message: 'Queued offline — will send when you reconnect',
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 2, right: 4),
+                    child: Text(
+                      '⤴ queued offline',
+                      key: ValueKey('chat-pending-offline-label-$index'),
+                      style: textTheme.labelSmall?.copyWith(
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      softWrap: false,
+                    ),
+                  ),
+                ),
+              ),
             Flexible(
               child: InkWell(
                 // Tap to edit the queued text.

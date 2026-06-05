@@ -767,4 +767,78 @@ void main() {
       expect(reAddedTexts, isNot(contains('gone')));
     });
   });
+
+  // T-C9 follow-up (PRD §4.6): a prompt buffered to the offline outbox shows a
+  // DISTINCT "⤴ queued offline" chip (not the normal "agent is busy" pending
+  // look). We drive ChatEventsController.addPendingMessage directly so the test
+  // exercises the bubble + bar rendering without the drift-backed outbox path
+  // (avoids the runAsync/drift widget-test hazard called out in guardrails).
+  group('T-C9 offline-queued chip label', () {
+    ChatEventsController controllerOf(WidgetTester tester) {
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatScreen)),
+      );
+      return container.read(
+        chatEventsControllerProvider('conv-1').notifier,
+      );
+    }
+
+    testWidgets(
+        'an offline-buffered pending row renders the "⤴ queued offline" '
+        'label + offline header', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      controllerOf(tester).addPendingMessage('buffered while offline',
+          isOffline: true);
+      await tester.pump();
+
+      // Distinct header + offline label + chip text are all on screen.
+      expect(find.text('1 queued offline — will send on reconnect'),
+          findsOneWidget);
+      expect(find.text('1 queued — agent is busy'), findsNothing);
+      expect(find.byKey(const ValueKey('chat-pending-offline-label-0')),
+          findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chat-pending-bar')),
+          matching: find.text('buffered while offline'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+        'a normal (online) pending row keeps the busy label and shows NO '
+        'offline marker', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      controllerOf(tester).addPendingMessage('ordinary pending');
+      await tester.pump();
+
+      expect(find.text('1 queued — agent is busy'), findsOneWidget);
+      expect(find.textContaining('queued offline'), findsNothing);
+      expect(find.byKey(const ValueKey('chat-pending-offline-label-0')),
+          findsNothing);
+    });
+  });
 }
