@@ -20,6 +20,7 @@ class Repository {
     this.gitProvider = 'github',
     this.isPrivate = false,
     this.description,
+    this.raw,
   });
 
   /// Canonical identifier in the OpenHands API — `owner/repo`. This is
@@ -37,6 +38,12 @@ class Repository {
 
   /// Optional short description, rendered as the row subtitle.
   final String? description;
+
+  /// The verbatim JSON map this row was decoded from (`null` when built
+  /// directly via the constructor). [toJson] echoes it unchanged so
+  /// unknown/forward-compat server fields survive a cache round-trip
+  /// losslessly (offline-cache PRD T-C2). Excluded from `==`/`hashCode`.
+  final Map<String, dynamic>? raw;
 
   /// `owner` portion of `owner/repo`, or the whole string if there's
   /// no slash (defensive — the server always sends `owner/repo`).
@@ -86,7 +93,23 @@ class Repository {
       isPrivate: isPrivate,
       description:
           description is String && description.isNotEmpty ? description : null,
+      raw: Map<String, dynamic>.from(raw),
     );
+  }
+
+  /// Serialize back to a JSON map. Lossless + forward-compatible
+  /// (offline-cache PRD T-C2): rows that carry their original decoded
+  /// [raw] echo it verbatim so unmodeled server fields survive the cache
+  /// round-trip; constructor-built rows synthesize a canonical map that
+  /// [fromJson] decodes back to an equal instance.
+  Map<String, dynamic> toJson() {
+    if (raw != null) return Map<String, dynamic>.from(raw!);
+    return <String, dynamic>{
+      'full_name': fullName,
+      'git_provider': gitProvider,
+      'is_private': isPrivate,
+      'description': description,
+    };
   }
 
   /// Decode a list of repository rows from either:

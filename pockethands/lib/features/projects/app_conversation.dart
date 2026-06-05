@@ -27,6 +27,7 @@ class AppConversation {
     this.sandboxId,
     this.lastUpdatedAt,
     this.pendingMessageCount = 0,
+    this.raw,
   });
 
   /// UUID returned by the server — opaque to the client. The ChatScreen
@@ -64,6 +65,14 @@ class AppConversation {
   /// (PRD §7.3 "queued-message count badge"). Defaults to 0 when the
   /// server omits the field.
   final int pendingMessageCount;
+
+  /// The verbatim JSON map this row was decoded from (`null` when the
+  /// instance was built directly via the constructor). [toJson] echoes
+  /// this map unchanged so unknown/forward-compat server fields survive
+  /// a cache round-trip losslessly (offline-cache PRD T-C2). Excluded
+  /// from `==`/`hashCode` so two rows with identical typed fields stay
+  /// equal regardless of their raw provenance.
+  final Map<String, dynamic>? raw;
 
   /// Decode a single conversation row. Returns `null` when the row is
   /// missing its canonical identifier — we'd rather drop a malformed
@@ -107,7 +116,51 @@ class AppConversation {
       sandboxId: sandboxId,
       lastUpdatedAt: lastUpdatedAt,
       pendingMessageCount: pendingMessageCount,
+      raw: Map<String, dynamic>.from(raw),
     );
+  }
+
+  /// Serialize back to a JSON map. Lossless + forward-compatible
+  /// (offline-cache PRD T-C2): when this row carries its original
+  /// decoded [raw] map we echo it verbatim so every server field —
+  /// including ones this client doesn't model yet — survives the cache
+  /// round-trip. For constructor-built rows (no [raw]) we synthesize a
+  /// canonical map from the typed fields that [fromJson] decodes back to
+  /// an equal instance.
+  Map<String, dynamic> toJson() {
+    if (raw != null) return Map<String, dynamic>.from(raw!);
+    return <String, dynamic>{
+      'id': id,
+      'title': title,
+      'status': _statusToWire(status),
+      'model': model,
+      'selected_repository': selectedRepository,
+      'sandbox_id': sandboxId,
+      'last_updated_at': lastUpdatedAt?.toIso8601String(),
+      'pending_message_count': pendingMessageCount,
+    };
+  }
+
+  /// Inverse of [_statusFromJson] for the synthesized-map path. Each
+  /// token round-trips back to the same enum value; `unknown` emits the
+  /// literal `'unknown'`, which falls through to [AppConversationStatus.unknown].
+  static String _statusToWire(AppConversationStatus status) {
+    switch (status) {
+      case AppConversationStatus.idle:
+        return 'idle';
+      case AppConversationStatus.running:
+        return 'running';
+      case AppConversationStatus.awaitingInput:
+        return 'awaiting_input';
+      case AppConversationStatus.paused:
+        return 'paused';
+      case AppConversationStatus.error:
+        return 'error';
+      case AppConversationStatus.done:
+        return 'done';
+      case AppConversationStatus.unknown:
+        return 'unknown';
+    }
   }
 
   /// Decode a list of conversation rows from either:

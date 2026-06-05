@@ -60,6 +60,7 @@ class ConversationEvent {
     this.questionRound,
     this.isOptimistic = false,
     this.sendFailed = false,
+    this.raw,
   });
 
   /// Build a client-side "optimistic" user message — used by the
@@ -161,6 +162,15 @@ class ConversationEvent {
   /// rows; server events leave it false.
   final bool sendFailed;
 
+  /// The verbatim JSON map this event was decoded from (`null` for
+  /// constructor-built / optimistic rows). [toJson] echoes it unchanged
+  /// so the full server event — including the nested `llm_message`
+  /// structure, question-round payloads, and any fields this client
+  /// doesn't model — survives a cache round-trip losslessly (offline-
+  /// cache PRD T-C2, used by T-C6's transcript cache). Excluded from
+  /// `==`/`hashCode`.
+  final Map<String, dynamic>? raw;
+
   /// Copy this event overriding only the supplied fields. Used by the
   /// chat controller to flip an optimistic row's [sendFailed] state
   /// (T13b) without rebuilding the whole event by hand.
@@ -175,6 +185,7 @@ class ConversationEvent {
     QuestionRound? questionRound,
     bool? isOptimistic,
     bool? sendFailed,
+    Map<String, dynamic>? raw,
   }) {
     return ConversationEvent(
       id: id ?? this.id,
@@ -187,6 +198,7 @@ class ConversationEvent {
       questionRound: questionRound ?? this.questionRound,
       isOptimistic: isOptimistic ?? this.isOptimistic,
       sendFailed: sendFailed ?? this.sendFailed,
+      raw: raw ?? this.raw,
     );
   }
 
@@ -250,7 +262,74 @@ class ConversationEvent {
       imageUrls: imageUrls,
       agentState: agentState,
       questionRound: _extractQuestionRound(raw),
+      raw: Map<String, dynamic>.from(raw),
     );
+  }
+
+  /// Serialize back to a JSON map. Lossless + forward-compatible
+  /// (offline-cache PRD T-C2): server-decoded events carry their
+  /// original [raw] map and echo it verbatim, so the nested
+  /// `llm_message`/question-round structure and any unmodeled fields
+  /// survive the transcript cache round-trip (T-C6). Constructor-built /
+  /// optimistic rows (no [raw]) synthesize a minimal canonical map that
+  /// [fromJson] decodes back to an equal instance. The client-only
+  /// [isOptimistic]/[sendFailed] flags are transient and not serialized
+  /// (server events always decode them as `false`).
+  Map<String, dynamic> toJson() {
+    if (raw != null) return Map<String, dynamic>.from(raw!);
+    final out = <String, dynamic>{
+      'id': id,
+      'kind': _kindToWire(kind),
+      'timestamp': timestamp?.toIso8601String(),
+    };
+    if (kind == ConversationEventKind.message) {
+      if (role != null) out['role'] = _roleToWire(role!);
+      final content = <Map<String, dynamic>>[];
+      if (text != null && text!.isNotEmpty) {
+        content.add(<String, dynamic>{'type': 'text', 'text': text});
+      }
+      for (final url in imageUrls) {
+        content.add(<String, dynamic>{'type': 'image', 'image_url': url});
+      }
+      if (content.isNotEmpty) out['content'] = content;
+    } else if (kind == ConversationEventKind.agentStateChange) {
+      if (agentState != null) out['agent_state'] = agentState;
+    }
+    return out;
+  }
+
+  /// Inverse of [_kindFromJson] for the synthesized-map path. `unknown`
+  /// emits `'unknown'`, which falls through to [ConversationEventKind.unknown].
+  static String _kindToWire(ConversationEventKind kind) {
+    switch (kind) {
+      case ConversationEventKind.message:
+        return 'message';
+      case ConversationEventKind.action:
+        return 'action';
+      case ConversationEventKind.observation:
+        return 'observation';
+      case ConversationEventKind.agentStateChange:
+        return 'agent_state_change';
+      case ConversationEventKind.metrics:
+        return 'metrics';
+      case ConversationEventKind.unknown:
+        return 'unknown';
+    }
+  }
+
+  /// Inverse of [_roleFromJson]. `unknown` emits `'unknown'`, which
+  /// falls through to [MessageRole.unknown].
+  static String _roleToWire(MessageRole role) {
+    switch (role) {
+      case MessageRole.user:
+        return 'user';
+      case MessageRole.assistant:
+        return 'assistant';
+      case MessageRole.system:
+        return 'system';
+      case MessageRole.unknown:
+        return 'unknown';
+    }
   }
 
   /// Look for a `pockethands.question.v1` round on the event. The server

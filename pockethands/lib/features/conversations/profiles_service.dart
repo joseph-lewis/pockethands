@@ -65,6 +65,7 @@ class LlmProfile {
     this.model,
     this.baseUrl,
     this.apiKeySet = false,
+    this.raw,
   });
 
   /// Profile's stable identifier (also its URL path segment). Used
@@ -85,6 +86,12 @@ class LlmProfile {
   /// actual key value.
   final bool apiKeySet;
 
+  /// The verbatim JSON map this profile was decoded from (`null` when
+  /// built directly via the constructor). [toJson] echoes it unchanged
+  /// so unknown/forward-compat server fields survive a cache round-trip
+  /// losslessly (offline-cache PRD T-C2). Excluded from `==`/`hashCode`.
+  final Map<String, dynamic>? raw;
+
   static LlmProfile? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final name = raw['name'];
@@ -99,8 +106,40 @@ class LlmProfile {
       model: str('model') as String?,
       baseUrl: str('base_url') as String?,
       apiKeySet: raw['api_key_set'] == true,
+      raw: Map<String, dynamic>.from(raw),
     );
   }
+
+  /// Serialize back to a JSON map. Lossless + forward-compatible
+  /// (offline-cache PRD T-C2): profiles that carry their original
+  /// decoded [raw] echo it verbatim so unmodeled server fields survive
+  /// the cache round-trip; constructor-built profiles synthesize a
+  /// canonical map that [fromJson] decodes back to an equal instance.
+  /// Note: the API key value itself is never present (only `api_key_set`),
+  /// so nothing secret is ever serialized.
+  Map<String, dynamic> toJson() {
+    if (raw != null) return Map<String, dynamic>.from(raw!);
+    return <String, dynamic>{
+      'name': name,
+      'model': model,
+      'base_url': baseUrl,
+      'api_key_set': apiKeySet,
+    };
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is LlmProfile &&
+      other.name == name &&
+      other.model == model &&
+      other.baseUrl == baseUrl &&
+      other.apiKeySet == apiKeySet;
+
+  @override
+  int get hashCode => Object.hash(name, model, baseUrl, apiKeySet);
+
+  @override
+  String toString() => 'LlmProfile($name, model: $model)';
 }
 
 /// Outcome of [ProfilesService.list].

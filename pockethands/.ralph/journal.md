@@ -26,3 +26,13 @@
 - Files changed: pubspec.yaml, pubspec.lock, lib/core/cache/app_database.dart(+g.dart), test/core/cache/app_database_test.dart, test/repo_sync_import_screen_test.dart, test/features/ide_chats/continue_repo_picker_test.dart, ios/Podfile, ios/Runner.xcodeproj/project.pbxproj
 - Commit: (see ralph(iter-027) commit)
 - Notes: drift held <2.32 (drift_dev>=2.32 needs analyzer>=6.9, conflicts with pinned custom_lint 0.6.4). Recovered from a bad `git stash pop` (unrelated init stash) that I triggered via a mis-pathed stash push — no data lost. 2 collateral fixes required to pass gates: pre-existing fake-override errors (commit 8d229ae) + pre-existing iOS-13<firebase-15 build break.
+
+### iter-028 @ 2026-06-05 13:50
+- Task picked: T-C2 — Add lossless `toJson` (round-tripping `fromJson`, echo a raw map for forward-compat) to AppConversation, Repository, ConversationEvent, LlmProfile; unit tests assert `fromJson(toJson(x))==x` incl. optional/missing/unknown fields.
+- Result: success
+- Tests: pass (15 new round-trip tests + 95-test regression across 5 related model/widget tests; full suite skipped per hazard rule)
+- Lint: pass (flutter analyze on 5 touched files → No issues found)
+- Sentinel: unreachable (runId uab32cvp0ofk1qi8rui6r7ny — ANALYZER_NO_REPO_ACCESS: git root is parent OpenHandApp dir so diff paths are `pockethands/…`, but project repoPath is the pockethands subdir → Core couldn't read changed files. Infra/config mismatch, not a code finding; skip_if_unreachable=true → gate passed per §21.)
+- Files changed: lib/features/projects/app_conversation.dart, lib/features/projects/repository.dart, lib/features/conversations/event.dart, lib/features/conversations/profiles_service.dart, test/cache_model_round_trip_test.dart
+- Commit: (see ralph(iter-028) commit)
+- Notes: Each model gained an optional echoed `raw` map; toJson echoes it verbatim (unknown fields survive) or synthesizes a canonical map from typed fields. `raw` excluded from ==/hashCode so server-decoded and constructor-built instances with equal typed fields compare equal. Added value equality to LlmProfile (it had none — required for the round-trip assert). No fromJson decode behavior changed (additive only). No secrets serialized (test asserts toJson omits `api_key`).
