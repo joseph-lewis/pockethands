@@ -441,6 +441,18 @@ class OutboxDao extends DatabaseAccessor<AppDatabase> with _$OutboxDaoMixin {
   Future<void> delete_(int id) =>
       (delete(outboxPrompts)..where((t) => t.id.equals(id))).go();
 
+  /// Record a failed flush attempt (T-C9): set the absolute [attempts] count
+  /// and the [error] string for diagnostics/backoff. The flusher passes
+  /// `row.attempts + 1` so the count climbs by one per failed drain. The row
+  /// stays queued (never deleted on failure) so a later drain retries it.
+  Future<void> markFailure(int id, int attempts, String? error) =>
+      (update(outboxPrompts)..where((t) => t.id.equals(id))).write(
+        OutboxPromptsCompanion(
+          attempts: Value(attempts),
+          lastError: Value(error),
+        ),
+      );
+
   Future<int> deleteForAccount(String accountId) =>
       (delete(outboxPrompts)..where((t) => t.accountId.equals(accountId))).go();
 }

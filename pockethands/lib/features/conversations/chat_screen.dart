@@ -82,6 +82,7 @@ import 'file_upload_service.dart';
 import 'manual_autopilot_action.dart';
 import 'message_bubble.dart';
 import 'model_badge.dart';
+import 'outbox_repository.dart';
 import 'pending_messages_service.dart';
 import 'pending_queue_ops.dart';
 import 'question_card.dart';
@@ -1543,6 +1544,21 @@ class ComposerController extends StateNotifier<ComposerState> {
     List<PickedAttachment> attachments,
     ChatEventsController chatNotifier,
   ) async {
+    // T-C9 offline outbox: when the device is CONFIRMED offline, don't even
+    // attempt the network — buffer the prompt durably and show it as a queued
+    // bubble. The OutboxFlusher delivers it on reconnect. Image attachments are
+    // NOT buffered offline (the flusher's send seam is text-only — see N3 /
+    // outbox_flusher.dart); surface a clear hint instead of dropping them.
+    if (_ref.read(connectivityControllerProvider).isOffline) {
+      if (attachments.isNotEmpty) {
+        state = state.copyWith(
+          lastError: 'You’re offline. Reconnect to send images.',
+        );
+        return null;
+      }
+      return _enqueueOffline(trimmed, chatNotifier);
+    }
+
     final cancel = CancelToken();
     _inflight = cancel;
     state = state.copyWith(isSending: true, clearError: true);
@@ -1597,9 +1613,59 @@ class ComposerController extends StateNotifier<ComposerState> {
         state = _errorState(message);
       case SendMessageError(:final message):
         chatNotifier.removeOptimistic(optimisticId);
+        // T-C9: if the send failed because the link dropped (device now
+        // confirmed offline) buffer it to the outbox instead of surfacing a
+        // dead-end error — it flushes on reconnect. Only for text-only sends
+        // (attachments aren't buffered offline; see _sendImmediate guard).
+        if (attachments.isEmpty &&
+            _ref.read(connectivityControllerProvider).isOffline) {
+          return _enqueueOffline(trimmed, chatNotifier);
+        }
         state = _errorState(message);
     }
     return SendOutcome.fromImmediate(result);
+  }
+
+  /// T-C9 offline-enqueue. Buffer [trimmed] in the durable outbox and show it as
+  /// a queued bubble (reusing the pending ghost-bubble that the events poll
+  /// reconciles away once the flusher delivers the message server-side). Mirrors
+  /// the server's 10/conv cap locally so the buffer can't outpace it. Clears the
+  /// composer on success exactly like a normal send (the user expressed intent;
+  /// the prompt is now durably queued).
+  Future<SendOutcome?> _enqueueOffline(
+    String trimmed,
+    ChatEventsController chatNotifier,
+  ) async {
+    final scope = _ref.read(cacheScopeProvider);
+    final repo = _ref.read(outboxRepositoryProvider);
+    final queued = await repo.countForConversation(scope, conversationId);
+    if (_disposed) return null;
+    if (queued >= kPendingMessagesLimit) {
+      state = state.copyWith(
+        isSending: false,
+        lastError: 'Queued offline limit reached ($kPendingMessagesLimit). '
+            'Reconnect to send.',
+      );
+      return const SendOutcome.queueFull();
+    }
+    final id = await repo.enqueue(
+      scope: scope,
+      conversationId: conversationId,
+      body: trimmed,
+    );
+    if (_disposed) return null;
+    if (id == null) {
+      // Couldn't buffer (signed out / DB unavailable / per-account cap) — fail
+      // visibly rather than silently dropping the prompt.
+      state = state.copyWith(
+        isSending: false,
+        lastError: 'You’re offline and the message couldn’t be queued.',
+      );
+      return null;
+    }
+    chatNotifier.addPendingMessage(trimmed);
+    state = const ComposerState();
+    return null;
   }
 
   /// Map a raw server send-error message to composer error state.

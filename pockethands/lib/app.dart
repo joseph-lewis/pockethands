@@ -31,6 +31,7 @@ import 'core/auth/refresh_service.dart';
 import 'features/active_runs/active_runs_screen.dart';
 import 'features/conversations/chat_screen.dart';
 import 'features/conversations/new_chat/new_chat_screen.dart';
+import 'features/conversations/outbox_flusher.dart';
 import 'features/home/home_screen.dart';
 import 'features/onboarding/onboarding_completion_store.dart';
 import 'features/onboarding/onboarding_screen.dart';
@@ -636,6 +637,12 @@ class _GoCodeAppState extends ConsumerState<GoCodeApp> {
     // notifier; tests that override `appLifecycleStateProvider`
     // directly bypass this layer entirely.
     ref.read(backgroundLifecycleNotifierProvider).attach();
+
+    // T-C9 offline outbox: mount the OutboxFlushController so its triggers go
+    // live for the session — it drains any prompts queued offline once on app
+    // start and again on every offline→online edge (PRD §4.6). Reading it here
+    // is enough to build the Notifier; it self-wires its connectivity listener.
+    ref.read(outboxFlushControllerProvider);
 
     // M8 tracker line: "4-step first-run onboarding wizard replacing
     // bare ServerConfigScreen". Read the persisted completion flag on
