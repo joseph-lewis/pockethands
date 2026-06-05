@@ -31,6 +31,8 @@ import '../../services/push_notification_service.dart' show sourceLabelFor;
 import '../conversations/chat_screen.dart';
 import '../ide_chats/external_ide_chat_screen.dart';
 import '../ide_chats/ide_chats_service.dart';
+import '../local_models/local_chat_providers.dart';
+import '../local_models/local_chat_repository.dart';
 import '../projects/app_conversation.dart';
 import '../projects/app_conversations_service.dart';
 import '../projects/git_repositories_service.dart';
@@ -243,6 +245,13 @@ class _HomeBodyState extends ConsumerState<HomeBody> with WidgetsBindingObserver
     // so this can never break the home screen or block first paint.
     final syncedAsync = ref.watch(homeSyncedIdeChatsProvider(baseUrl));
 
+    // T-L6b1: the active account's on-device ("local") chats, unioned into the
+    // SAME recent-chats list and badged "On-device". Fails safe to an empty
+    // list (no account / no local chats), so this never alters the home for a
+    // user who hasn't created a local chat — non-local rows stay byte-for-byte
+    // unchanged.
+    final localChatsAsync = ref.watch(localHomeConversationsProvider);
+
     // Projects: fan out across every linked provider so GitHub + GitLab
     // repos both show (T14a). We GATE the repo fetch on the linked-providers
     // list having resolved. Previously the build fell back to a GitHub-only
@@ -310,6 +319,7 @@ class _HomeBodyState extends ConsumerState<HomeBody> with WidgetsBindingObserver
       child: _HomeContent(
         chatsAsync: chatsAsync,
         syncedAsync: syncedAsync,
+        localChatsAsync: localChatsAsync,
         reposAsync: reposAsync,
         onBrowseProjects: () =>
             context.pushNamed(ProjectListScreen.routeName),
@@ -821,21 +831,27 @@ class _HomeContent extends StatelessWidget {
   const _HomeContent({
     required this.chatsAsync,
     required this.syncedAsync,
+    required this.localChatsAsync,
     required this.reposAsync,
     required this.onBrowseProjects,
   });
 
   final AsyncValue<AppConversationsResult> chatsAsync;
   final AsyncValue<List<IdeChatSummary>> syncedAsync;
+  final AsyncValue<List<AppConversation>> localChatsAsync;
   final AsyncValue<GitRepositoriesResult> reposAsync;
   final VoidCallback onBrowseProjects;
 
   @override
   Widget build(BuildContext context) {
     final chats = _chatsFrom(chatsAsync);
+    // T-L6b1: on-device chats join the SAME recents list (badged "On-device"
+    // via their `local:` id prefix in [_RecentChatRow]). Empty ⇒ no change.
+    final localChats = localChatsAsync.valueOrNull ?? const <AppConversation>[];
     final synced = _syncedFrom(syncedAsync);
-    // T-N4: interleave synced IDE transcripts with normal chats by recency.
-    final recents = mergeHomeRecentItems(chats, synced);
+    // T-N4 / T-L6b1: interleave server chats, on-device chats, and synced IDE
+    // transcripts into one recency-sorted list (newest first).
+    final recents = mergeHomeRecentItems([...chats, ...localChats], synced);
     final repos = _reposFrom(reposAsync);
     final chatsLoading = chatsAsync.isLoading && !chatsAsync.hasValue;
     final reposLoading = reposAsync.isLoading && !reposAsync.hasValue;
@@ -1130,15 +1146,28 @@ class _RecentChatRow extends StatelessWidget {
       if (conv.lastUpdatedAt != null)
         _relativeTime(conv.lastUpdatedAt!, now),
     ];
+    // T-L6b1: an on-device ("local:"-prefixed) chat is badged "On-device" so
+    // the user can tell it never leaves the phone. Server rows keep the plain
+    // text title verbatim (byte-for-byte unchanged).
+    final isLocal = LocalChatRepository.isLocalId(conv.id);
+    final titleText = Text(
+      conv.title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: text.bodyLarge?.copyWith(fontWeight: FontWeight.w600),
+    );
     return ListTile(
       key: ValueKey('home-chat-${conv.id}'),
       leading: _StatusDot(status: conv.status),
-      title: Text(
-        conv.title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: text.bodyLarge?.copyWith(fontWeight: FontWeight.w600),
-      ),
+      title: isLocal
+          ? Row(
+              children: [
+                Flexible(child: titleText),
+                const SizedBox(width: 8),
+                _OnDeviceBadge(),
+              ],
+            )
+          : titleText,
       subtitle: subtitleParts.isEmpty
           ? null
           : Text(
@@ -1241,6 +1270,33 @@ class _SyncedBadge extends StatelessWidget {
       ),
       child: Text(
         'Synced',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
+      ),
+    );
+  }
+}
+
+/// The small "On-device" marker on a local-chat [_RecentChatRow] (T-L6b1).
+/// Mirrors [_SyncedBadge]'s visual treatment so the home list reads as one
+/// coherent surface; tells the user this chat persists only on the phone and
+/// never syncs to the server (PRD §4.7).
+class _OnDeviceBadge extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const ValueKey('home-ondevice-badge'),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Text(
+        'On-device',
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
               color: scheme.onSurfaceVariant,
               fontWeight: FontWeight.w600,
