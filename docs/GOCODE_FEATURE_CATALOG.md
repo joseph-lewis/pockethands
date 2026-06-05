@@ -13,11 +13,18 @@ purpose: "Single source of truth for what GoCode DOES (shipped) + what's coming 
 > When you ship or queue something, **update this file** (it's a living doc).
 >
 > **Status legend:**
-> - ✅ **SHIPPED** — code-complete and in the app (some carry a "live deploy /
->   release-gate pending" asterisk — noted inline; code exists either way).
-> - 🟡 **PLANNED** — designed in a PRD, not yet built.
+> - ✅ **SHIPPED** — code-complete and in the app. A *(deploy asterisk)* note means
+>   the code is built but a server-side enable/config/release-gate step remains
+>   (e.g. set an env var, deploy the overlay, configure OAuth) — noted inline.
+> - 🟡 **PLANNED** — designed in a PRD or notes, not yet built.
 > - 🔵 **QUEUED** — has a finished PRD and is in the Autopilot (Ralph) build queue
 >   right now; will be built automatically in order (see §12).
+>
+> **Audit note (2026-06-05):** this catalog was re-audited against the actual
+> codebase. Many items previously marked PLANNED were found already implemented and
+> were flipped to ✅ (Notify threshold, branch picker, message-to-PRD, clarifying
+> questions, Learned Oracle, capability gate, Sentinel review+explainer, GitLab
+> linking, idle reaper, voice/Whisper). Items genuinely not built remain 🟡.
 
 ---
 
@@ -115,10 +122,11 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
   notify hook is a harmless fire-and-forget exit-0 hook, so it coexists with any
   loop-continuation hooks a user already runs). *(This is the marketing on-ramp:
   free tool → solves a real pain → introduces people to the GoCode app.)*
-- 🟡 **Configurable "notify after N minutes" threshold (synced everywhere)** — Set a
-  minimum run duration before a notification fires (skip pings for trivial 5-second
-  turns). Changeable from **either** the phone app **or** the desktop MCP/CLI, and
-  the change **propagates to all your linked devices** from one place.
+- ✅ **Configurable "notify after N minutes" threshold** — Set a minimum run
+  duration before a notification fires (skip pings for trivial 5-second turns).
+  Implemented: `minDurationSeconds` with a `_pickMinDuration` picker in Notify
+  settings + server serialization. *(Cross-device "change from the desktop CLI too"
+  propagation is the remaining slice.)*
 - 🟡 **Obsidian / MemPalace live link to your Mac** — Connect GoCode to your local
   Obsidian vault or MemPalace so server-side work can update your **local** knowledge
   base as it goes (needs a small Mac-side agent; new sync direction — idea-stage).
@@ -134,11 +142,11 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
 - ✅ **In-chat git bar + "Review & Merge" sheet** — A collapsible git bar and a
   Review & Merge sheet let you pull/push/merge finished work and **open PRs directly
   from the conversation.**
-- 🟡 **Always-visible branch indicator + tap-to-switch picker** — A sleek, always-
-  present branch chip/icon in the chat window shows the current push target; tap it
-  to get a **dropdown of all branches** and pick where auto-push lands. Makes the
-  "push after every prompt" setting safe and obvious (no accidental pushes to the
-  wrong branch).
+- ✅ **Always-visible branch indicator + tap-to-switch picker** — An always-present
+  branch chip in the chat window shows the current push target; tap it for a
+  searchable **list of all branches** to pick where work lands. Implemented:
+  `chat_branch_chip.dart` + `git_branches_service.dart` (`/git/branches/search`,
+  per-user-isolated) wired into the chat screen.
 - ✅ **Editable chats + sandbox recovery** — Old chats stay continuable: opening one
   proactively **re-warms its sandbox**, and sending into a reaped sandbox offers
   **"Restart & continue"** — your history is never a dead end.
@@ -149,18 +157,18 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
   a different LLM profile per conversation.
 - ✅ **@-autocomplete, file upload, composer drafts** — Quality-of-life: @-mentions,
   attach files, and drafts that survive navigation.
-- 🟡 **Message-to-PRD → auto-Autopilot (the flagship)** — Switch to **Autopilot
-  mode** in the composer (sits where "Plan mode" sits in other apps — switchable
-  mid-conversation), type a plain, even vague request, and GoCode **synthesises a
-  PRD and immediately starts an autonomous loop on it** — no need to type a `/ralph`
-  command or approve the PRD first (though you can **view the generated PRD in one
-  tap**). *(Positioning: this is "plan mode" except it actually builds the thing —
-  our single biggest selling feature.)*
-- 🟡 **Native clarifying questions (done tastefully)** — When a request is genuinely
-  vague or needs a user preference, GoCode asks a **structured question** (select an
-  option or type your own), the way Cursor/Claude do — but **only when it truly
-  needs the info**, not over every trivial detail. Answers feed the Learned Oracle
-  (§3) so it can decide for you next time.
+- ✅ **Message-to-PRD → auto-Autopilot (the flagship)** — Describe what you want in
+  plain language (even vaguely); GoCode **synthesises a PRD and starts an autonomous
+  loop on it** — no `/ralph` command needed — and you can **view the generated PRD in
+  one tap**. Implemented: `manual_autopilot_action.dart` (Run-on-Autopilot override),
+  `autopilot_routing.dart` (heuristic + classifier routing), and `ralph_prd_sheet.dart`
+  (`showRalphPrdSheet`, wired in `chat_screen.dart`). *(Positioning: "plan mode"
+  except it actually builds the thing — our single biggest selling feature.)*
+- ✅ **Native clarifying questions (done tastefully)** — When a request is genuinely
+  vague or needs a preference, GoCode asks a **structured question** (pick an option
+  or type your own) — only when it truly needs the info. Implemented: `question_card.dart`
+  + `answer_round_service.dart` wired into the chat screen. Answers feed the Learned
+  Oracle (§3).
 
 ---
 
@@ -177,27 +185,32 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
 - ✅ **Concurrent loops** — Run **multiple Autopilot loops at once** across different
   chats and projects, each in your isolated per-user sandbox. (Concurrency is
   capped by tier — see the business notes — but multi-loop is supported.)
-- 🟡 **Learned Oracle — auto-decides in YOUR style** — Every model starts with a
-  sensible built-in "oracle" decision-maker; on top of that, GoCode **learns from
-  your past answers** to clarifying questions and builds a per-user oracle that, when
-  its **confidence is high enough**, answers a loop's question **the way you would**
-  (weighing factors like risk/reward) — so you do less babysitting. It escalates back
-  to you when unsure. Tied to **you** across all chats/projects, **isolated in your
-  sandbox.** *(This is what makes "set and forget" actually trustworthy over time.)*
-- 🟡 **Agentic capability gate** — Blocks non-tool-calling models from agentic roles
-  via a pre-flight tool-calling probe, and turns runtime wedges into legible error
-  markers.
+- ✅ **Learned Oracle — auto-decides in YOUR style** — Built-in baseline decision-
+  maker, plus a **per-user oracle that learns from your past answers** and, when its
+  **confidence is high enough**, answers a loop's clarifying question **the way you
+  would** — escalating back to you when unsure. Implemented server-side: full `oracle/`
+  module (`engine.py`, `calibration.py` confidence/Brier stats, `embeddings.py`
+  semantic recall, `store.py` append-only `decisions.jsonl`), **per-user isolated**
+  at `/.openhands/users/github:<id>/oracle/`. *(What makes "set and forget"
+  trustworthy over time.)*
+- ✅ **Agentic capability gate** — Blocks non-tool-calling models from agentic roles
+  via a pre-flight tool-calling probe. Implemented: `capability_probe_service.dart`
+  wired into the LLM Profiles screen.
 
 ---
 
 ## 4. Code quality — Sentinel (second-opinion reviewer)
 
-- 🟡 **Sentinel review (BYO review model)** — A built-in **independent second-opinion
-  reviewer that uses a DIFFERENT AI model** from the one that wrote the code, to
-  catch the agent's mistakes. Each user points it at **their own** LLM key. *(Differ-
-  entiator: most tools grade their own homework; GoCode brings a second brain.)*
-- 🟡 **Sentinel explainer UI** — In-app info explaining what Sentinel is and why a
-  different model reviewing your agent's work catches bugs the agent missed.
+- ✅ **Sentinel review (BYO review model)** — A built-in **independent second-opinion
+  reviewer that uses a DIFFERENT AI model** from the one that wrote the code. Each
+  user points it at **their own** LLM key. Implemented: "Default Sentinel Review
+  Model" tile + `sentinel_sync_chip.dart` (GoCode→Sentinel profile sync status) +
+  per-user scoped `SENTINEL_JWT`. *(Carries a deploy asterisk — depends on the
+  sibling Sentinel-repo PRD; the GoCode-side wiring is built.)* *(Differentiator:
+  most tools grade their own homework; GoCode brings a second brain.)*
+- ✅ **Sentinel explainer UI** — In-app "About Sentinel" copy explaining it's an
+  independent second-opinion reviewer using a different model. Implemented:
+  `sentinel_strings.dart` + the Global MCPs row description.
 
 ---
 
@@ -235,9 +248,12 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
 - ✅ **GitHub OAuth login** — Sign in with GitHub; your identity + repos flow through.
 - ✅ **All-pages project listing** — Your full repo list is fetched across pagination
   and de-duplicated across providers (no more "only 60 projects" truncation).
-- 🟡 **GitLab linking (multi-provider git)** — Link a GitLab account in Settings →
-  Linked Providers and see **both GitHub and GitLab repos** (badged by provider)
-  when starting a chat; the agent can clone/push/branch/MR against GitLab too.
+- ✅ **GitLab linking (multi-provider git)** — Link a GitLab account in Settings →
+  Linked Providers and see **both GitHub and GitLab repos** (badged by provider).
+  Implemented: full `linked_providers/` feature (service, controller, screen, merge
+  dialog) + `gitlab_link_service.dart` + link/unlink endpoints. *(Deploy asterisk:
+  returns `gitlab_oauth_not_configured` until the operator sets the GitLab OAuth env
+  vars on the server — code is built, server config is the remaining step.)*
 - ✅ **In-chat PR creation + merge** — Open and merge PRs from the conversation
   (see §2 Review & Merge).
 
@@ -250,9 +266,11 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
 - 🟡 **Warm sandbox / fast chat start (≤15s)** — A warm sandbox pool + resume-over-
   create + image pre-pull + optimistic chat UI so new chats start fast, preserving
   per-user isolation.
-- 🟡 **Idle sandbox reaper** — Background cleanup of idle per-user sandboxes (default
-  30-min TTL) without losing history or the ability to resume — keeps the server
-  healthy under many users.
+- ✅ **Idle sandbox reaper** — Background cleanup of idle per-user sandboxes without
+  losing history or the ability to resume — keeps the server healthy under many
+  users. Implemented: `idle_sandbox_l.py` overlay (`reap_idle_sandboxes` tick,
+  Dockerfile.v41). *(Deploy asterisk: dark-by-default behind `OH_SANDBOX_REAPER_ENABLED`
+  — code shipped, just needs the flag enabled.)*
 - ✅ **Docker engine reliability + host diagnostics** — Operational hardening plus a
   read-only host-diagnostics surface for debugging the server.
 
@@ -299,10 +317,12 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
 
 ## 11. Input modalities
 
-- 🟡 **Voice input (Whisper / WisprFlow-grade dictation)** — Dictate prompts into the
+- ✅ **Voice input (Whisper / WisprFlow-grade dictation)** — Dictate prompts into the
   composer with server-side Whisper speech-to-text, with context injection (history,
-  code symbols, personal dictionary) and LLM post-processing for **WisprFlow/Cursor-
-  grade accuracy** — talk your prompt instead of thumb-typing on mobile.
+  code symbols, **personal dictionary**) for **WisprFlow/Cursor-grade accuracy**.
+  Implemented: server `transcription/` overlay (`backends.py`, `context.py`,
+  `dictionary.py`, `router.py`) + `mic_button_controller.dart` wired into the chat
+  composer.
 - ✅ **Image attach** — Attach images to chats (incl. via OS share sheet, §2).
 
 ---
@@ -335,14 +355,24 @@ These three are **next up**, building automatically in order. They turn GoCode f
 > **Combined story for marketing:** *"Bring your own key, use a free cloud model, or
 > run a model right on your phone — GoCode works online, offline, and on any budget."*
 
-### Further out (designed but not yet queued)
+### Genuinely not-built-yet (the real 🟡 list after the audit)
 - 🟡 Full **hybrid local-project mode** — download chosen repos for **edit-capable**
-  local work (biggest effort; distinct safety design).
-- 🟡 Sentinel multi-tenant, GitLab linking, warm-sandbox, idle reaper, voice input,
-  community MCP catalog (see sections above).
+  local work (biggest effort; distinct safety design; future PRD).
+- 🟡 **Warm sandbox pool / sub-15s cold start** — only the editable-chat *re-warm*
+  slice is shipped; the dedicated warm-pool + image pre-pull is still planned.
+- 🟡 **Community MCP Catalog (submit/admin flow)** — the *browse* catalog is shipped;
+  the user *submit-your-own-MCP* + admin-review flow is not.
+- 🟡 **Cross-device notify-threshold propagation** — the threshold setting is shipped;
+  changing it from the desktop CLI and syncing everywhere is the remaining slice.
+- 🟡 **Obsidian/MemPalace push-to-Mac** — server→local-vault sync direction (idea-stage).
 - 🟡 **Commercial launch scaffolding** — landing page, Stripe billing (Free / Pro /
   Power tiers), entitlements + webhooks. *(Operational TODOs remain: trademark,
-  entity, EULA/privacy, store submissions.)*
+  entity, EULA/privacy, store submissions — see the Business & GTM notes doc.)*
+
+> **Deploy-asterisk items (code shipped, server step remains):** Sentinel multi-tenant
+> review (sibling Sentinel-repo PRD), GitLab linking (set GitLab OAuth env vars),
+> idle reaper (enable `OH_SANDBOX_REAPER_ENABLED`). These are ✅ in their sections
+> with the asterisk noted.
 
 ---
 
