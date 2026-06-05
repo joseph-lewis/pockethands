@@ -59,6 +59,19 @@ model with no key at all.**
 > **Naming note for marketing.** Internal docs say "PocketHands" and "Ralph";
 > the **user-facing** names are **GoCode** and **Autopilot**. Use those externally.
 
+### Signature use-case scenarios (for ads / app-store screenshots / landing hero)
+Concrete "a-ha" moments that sell the product better than a feature list:
+1. **The pre-meeting save** — Last-minute fix needed before a big meeting: open
+   GoCode on your phone, fire the change, ship it — crisis solved from your pocket.
+2. **The airplane launch** — About to board: kick off an Autopilot job, fly, land,
+   and **the work is done** — it ran on your server in the background the whole time.
+   (And with Offline Ask, you can even *think through* a project mid-flight.)
+3. **The coffee-break ping** — You walk away while your agent runs; GoCode **buzzes
+   your phone the second it's done or needs you** — never babysit a run again.
+4. **Plan-mode-but-real** — Most apps have "Plan mode." GoCode has **Autopilot**:
+   describe what you want in plain language, GoCode turns it into a PRD and a real
+   autonomous loop **builds it** — plan mode that actually ships code.
+
 ---
 
 ## 1. Notifications & cross-device sync — *the gateway feature*
@@ -95,6 +108,20 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
   auto-resolves.
 - ✅ **Two-way settings sync** — Notify/settings changes propagate across your
   devices with the server as the single source of truth.
+- ✅ **Free standalone notify utility (the funnel product)** — `@trygocode/notify`
+  is genuinely useful on its own and **free forever**: install it, keep your
+  existing Cursor/Claude/OpenCode setup, and get phone pings when a session
+  finishes — no GoCode app required. It's a `Stop`-hook + MCP-tool combo (the
+  notify hook is a harmless fire-and-forget exit-0 hook, so it coexists with any
+  loop-continuation hooks a user already runs). *(This is the marketing on-ramp:
+  free tool → solves a real pain → introduces people to the GoCode app.)*
+- 🟡 **Configurable "notify after N minutes" threshold (synced everywhere)** — Set a
+  minimum run duration before a notification fires (skip pings for trivial 5-second
+  turns). Changeable from **either** the phone app **or** the desktop MCP/CLI, and
+  the change **propagates to all your linked devices** from one place.
+- 🟡 **Obsidian / MemPalace live link to your Mac** — Connect GoCode to your local
+  Obsidian vault or MemPalace so server-side work can update your **local** knowledge
+  base as it goes (needs a small Mac-side agent; new sync direction — idea-stage).
 
 ---
 
@@ -107,6 +134,11 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
 - ✅ **In-chat git bar + "Review & Merge" sheet** — A collapsible git bar and a
   Review & Merge sheet let you pull/push/merge finished work and **open PRs directly
   from the conversation.**
+- 🟡 **Always-visible branch indicator + tap-to-switch picker** — A sleek, always-
+  present branch chip/icon in the chat window shows the current push target; tap it
+  to get a **dropdown of all branches** and pick where auto-push lands. Makes the
+  "push after every prompt" setting safe and obvious (no accidental pushes to the
+  wrong branch).
 - ✅ **Editable chats + sandbox recovery** — Old chats stay continuable: opening one
   proactively **re-warms its sandbox**, and sending into a reaped sandbox offers
   **"Restart & continue"** — your history is never a dead end.
@@ -117,9 +149,18 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
   a different LLM profile per conversation.
 - ✅ **@-autocomplete, file upload, composer drafts** — Quality-of-life: @-mentions,
   attach files, and drafts that survive navigation.
-- 🟡 **Native clarifying questions + message-to-PRD** — Structured in-chat
-  clarifying questions (Agent mode) and **turn a message into a PRD** that
-  auto-starts an Autopilot loop (Ralph mode).
+- 🟡 **Message-to-PRD → auto-Autopilot (the flagship)** — Switch to **Autopilot
+  mode** in the composer (sits where "Plan mode" sits in other apps — switchable
+  mid-conversation), type a plain, even vague request, and GoCode **synthesises a
+  PRD and immediately starts an autonomous loop on it** — no need to type a `/ralph`
+  command or approve the PRD first (though you can **view the generated PRD in one
+  tap**). *(Positioning: this is "plan mode" except it actually builds the thing —
+  our single biggest selling feature.)*
+- 🟡 **Native clarifying questions (done tastefully)** — When a request is genuinely
+  vague or needs a user preference, GoCode asks a **structured question** (select an
+  option or type your own), the way Cursor/Claude do — but **only when it truly
+  needs the info**, not over every trivial detail. Answers feed the Learned Oracle
+  (§3) so it can decide for you next time.
 
 ---
 
@@ -133,9 +174,16 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
 - ✅ **Autopilot status surfaces** — Composer status strip, app-bar action, active-
   loop view, and a status pill so you always know what your loop is doing.
 - ✅ **Active Runs screen** — See your in-flight autonomous runs at a glance.
-- 🟡 **Learned Oracle (auto-answers loop questions)** — A per-user oracle that
-  auto-answers a running loop's clarifying questions from your past decisions, with
-  confidence thresholds and escalation back to you when unsure.
+- ✅ **Concurrent loops** — Run **multiple Autopilot loops at once** across different
+  chats and projects, each in your isolated per-user sandbox. (Concurrency is
+  capped by tier — see the business notes — but multi-loop is supported.)
+- 🟡 **Learned Oracle — auto-decides in YOUR style** — Every model starts with a
+  sensible built-in "oracle" decision-maker; on top of that, GoCode **learns from
+  your past answers** to clarifying questions and builds a per-user oracle that, when
+  its **confidence is high enough**, answers a loop's question **the way you would**
+  (weighing factors like risk/reward) — so you do less babysitting. It escalates back
+  to you when unsure. Tied to **you** across all chats/projects, **isolated in your
+  sandbox.** *(This is what makes "set and forget" actually trustworthy over time.)*
 - 🟡 **Agentic capability gate** — Blocks non-tool-calling models from agentic roles
   via a pre-flight tool-calling probe, and turns runtime wedges into legible error
   markers.
@@ -155,6 +203,12 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
 
 ## 5. Tools & configuration — MCP catalog & agent config
 
+- ✅ **Out-of-the-box trusted MCPs (plug & play)** — A curated set of vetted agent
+  tools you can toggle on per account — no config wrangling. Headliners include
+  **Sentinel** (second-opinion code review), **Marionette** (drive/test Flutter
+  native apps), and **Playwright** (browser automation / web E2E), plus core
+  utilities. *(Differentiator: agentic tools that "just work" on a phone-driven
+  agent, isolated to you.)*
 - ✅ **Global MCPs (opt-in)** — Turn agent tools (MCP servers) on/off for your
   account from the app. Core catalog MCPs can be enabled per user.
 - ✅ **Per-user MCP isolation** — Your MCP containers, projects, secrets, and chats
@@ -245,9 +299,10 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
 
 ## 11. Input modalities
 
-- 🟡 **Voice input (Whisper)** — Dictate prompts into the composer with server-side
-  Whisper speech-to-text, with context injection (history, code symbols, personal
-  dictionary) and LLM post-processing for Cursor-grade accuracy.
+- 🟡 **Voice input (Whisper / WisprFlow-grade dictation)** — Dictate prompts into the
+  composer with server-side Whisper speech-to-text, with context injection (history,
+  code symbols, personal dictionary) and LLM post-processing for **WisprFlow/Cursor-
+  grade accuracy** — talk your prompt instead of thumb-typing on mobile.
 - ✅ **Image attach** — Attach images to chats (incl. via OS share sheet, §2).
 
 ---
@@ -296,13 +351,16 @@ These three are **next up**, building automatically in order. They turn GoCode f
 | # | Hook | Why it's rare |
 |---|---|---|
 | 1 | **Your phone is your IDE** | Real sandboxed agentic coding from mobile, not a chat toy |
-| 2 | **Desktop → phone handoff** | Cursor/Claude/OpenCode ping your phone *and* you continue the chat there |
-| 3 | **You own the economics** | BYO LLM key + BYO server; we never meter your tokens |
-| 4 | **Autopilot on any model** | Fire-and-forget loops on Claude/GPT/Gemini/Ollama/your choice |
-| 5 | **A second AI reviews the first** | Sentinel uses a *different* model to catch mistakes |
-| 6 | **Self-provisioning tools, isolated** | Add MCP tools from the app; strict per-user isolation |
-| 7 | **Works on a plane** *(soon)* | Offline cache + on-device read-only model; free cloud models too |
-| 8 | **Set-and-forget** | Lock your phone, get a native push when the work is done or needs you |
+| 2 | **"Plan mode" that actually ships** | Type a vague ask → GoCode writes a PRD → Autopilot **builds it** (message-to-PRD). Our flagship. |
+| 3 | **Desktop → phone handoff** | Cursor/Claude/OpenCode ping your phone *and* you continue the chat there |
+| 4 | **You own the economics** | BYO LLM key + BYO server; we never meter your tokens |
+| 5 | **Autopilot on any model, many at once** | Fire-and-forget loops on Claude/GPT/Gemini/Ollama; multiple concurrent |
+| 6 | **A second AI reviews the first** | Sentinel uses a *different* model to catch mistakes |
+| 7 | **An oracle that learns YOUR style** | Auto-answers loop questions the way you would, the more you use it |
+| 8 | **Plug-and-play trusted tools, isolated** | Sentinel/Marionette/Playwright + more, per-user isolated |
+| 9 | **Works on a plane** *(soon)* | Offline cache + on-device read-only model; free cloud models too |
+| 10 | **Set-and-forget** | Lock your phone, get a native push when the work is done or needs you |
+| 11 | **Free funnel utility** | `npx @trygocode/notify` — phone pings for any AI coding tool, free forever |
 
 > **Maintenance:** update this file whenever a 🔵/🟡 ships (flip to ✅) or a new PRD
 > is queued. It's the truth source — keep it honest, keep it current.
