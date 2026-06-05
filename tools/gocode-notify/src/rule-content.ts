@@ -8,7 +8,7 @@
 //   1. The frontmatter block (Claude SKILL.md `name:`+`description:` vs Cursor
 //      rule `description:`+`alwaysApply:`).
 //   2. The parenthetical naming WHICH runtime hook owns the automatic pings
-//      (Claude fires `Stop`+`Notification`+`SubagentStop`; Cursor fires `stop`).
+//      (Claude fires `Stop`+`Notification`; Cursor fires `stop`).
 //
 // Centralising the prose here means the anti-double-ping invariant ("the hooks
 // own the automatic done/idle/error pings — only call the MCP tool when the user
@@ -76,7 +76,7 @@ description: On-demand phone notifications via the GoCode app. Use ONLY when the
 ---`;
 
 /** How Claude Code's automatic-ping hooks are named in the double-notify warning. */
-export const CLAUDE_HOOK_DESCRIPTION = "Claude Code `Stop` + `Notification` +\n`SubagentStop`";
+export const CLAUDE_HOOK_DESCRIPTION = "Claude Code `Stop` + `Notification`";
 
 /**
  * Cursor rule frontmatter (PRD §5.5). `alwaysApply: false` + a trigger-y

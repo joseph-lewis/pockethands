@@ -237,9 +237,11 @@ test("the installed Cursor/Claude stop command calls on-stop via npx", () => {
   assert.ok(CLAUDE_HOOK_COMMANDS.Stop.endsWith("|| true"));
   // Non-turn-completion events stay on the plain send (also via npx).
   assert.match(CLAUDE_HOOK_COMMANDS.Notification, /^npx -y @trygocode\/notify send --kind awaiting_input/);
-  assert.match(CLAUDE_HOOK_COMMANDS.SubagentStop, /^npx -y @trygocode\/notify send --kind finished/);
+  // SubagentStop is intentionally NOT registered — a notify fires only when the
+  // MAIN agent finishes, never per internal subagent.
+  assert.equal(CLAUDE_HOOK_COMMANDS.SubagentStop, undefined);
   // And NEVER a bare binary.
-  for (const c of [CURSOR_STOP_COMMAND, CLAUDE_HOOK_COMMANDS.Stop, CLAUDE_HOOK_COMMANDS.Notification, CLAUDE_HOOK_COMMANDS.SubagentStop]) {
+  for (const c of [CURSOR_STOP_COMMAND, CLAUDE_HOOK_COMMANDS.Stop, CLAUDE_HOOK_COMMANDS.Notification]) {
     assert.ok(!/(^|\s)gocode-notify\s/.test(c), `must not call a bare gocode-notify binary: ${c}`);
   }
 });

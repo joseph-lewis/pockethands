@@ -59,7 +59,7 @@ function ourGroupCount(arr: unknown[]): number {
   ).length;
 }
 
-test("fresh install writes all three hooks, the MCP entry, and the skill", async () => {
+test("fresh install writes the Stop + Notification hooks, the MCP entry, and the skill (NO SubagentStop)", async () => {
   const home = await tempHome();
   const r = await writeClaudeConfig(claudeRuntime, home);
 
@@ -80,10 +80,81 @@ test("fresh install writes all three hooks, the MCP entry, and the skill", async
     args: ["-y", "@trygocode/notify", "mcp"],
   });
 
+  // No per-subagent ping is installed.
+  assert.equal(s.hooks.SubagentStop, undefined, "SubagentStop hook NOT registered");
+
   const skill = await fs.readFile(claudeSkillPath(home), "utf8");
   assert.equal(skill, SKILL_CONTENT);
   assert.match(skill, /do NOT double-notify/i);
   assert.match(skill, /name: gocode-notify/);
+});
+
+test("re-setup MIGRATES an old install: our stale SubagentStop ping is scrubbed, user's own SubagentStop survives", async () => {
+  const home = await tempHome();
+  await fs.mkdir(path.dirname(claudeSettingsPath(home)), { recursive: true });
+  // Simulate a pre-0.1.5 install that registered our "Subagent done" ping,
+  // alongside a user's OWN SubagentStop hook that must be preserved.
+  await fs.writeFile(
+    claudeSettingsPath(home),
+    JSON.stringify({
+      hooks: {
+        SubagentStop: [
+          {
+            hooks: [
+              {
+                type: "command",
+                command:
+                  'npx -y @trygocode/notify send --kind finished --source claude_code --title "Subagent done" --dedupe-key "$CLAUDE_SESSION_ID-subagent" || true',
+              },
+            ],
+          },
+          { hooks: [{ type: "command", command: "echo user-subagent-hook" }] },
+        ],
+      },
+    }),
+  );
+
+  await writeClaudeConfig(claudeRuntime, home);
+
+  const s = await readSettings(home);
+  // Our stale ping is gone…
+  assert.equal(ourGroupCount(s.hooks.SubagentStop ?? []), 0, "our SubagentStop ping scrubbed");
+  // …but the user's own SubagentStop hook is untouched.
+  const userGroups = (s.hooks.SubagentStop ?? []).filter(
+    (g: any) => g?.hooks?.[0]?.command === "echo user-subagent-hook",
+  );
+  assert.equal(userGroups.length, 1, "user's own SubagentStop hook preserved");
+  // And the events we DO install are present.
+  assert.equal(ourGroupCount(s.hooks.Stop), 1, "Stop installed");
+  assert.equal(ourGroupCount(s.hooks.Notification), 1, "Notification installed");
+});
+
+test("re-setup DROPS the SubagentStop event entirely when it held ONLY our stale ping", async () => {
+  const home = await tempHome();
+  await fs.mkdir(path.dirname(claudeSettingsPath(home)), { recursive: true });
+  await fs.writeFile(
+    claudeSettingsPath(home),
+    JSON.stringify({
+      hooks: {
+        SubagentStop: [
+          {
+            hooks: [
+              {
+                type: "command",
+                command:
+                  'npx -y @trygocode/notify send --kind finished --source claude_code --title "Subagent done" || true',
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+
+  await writeClaudeConfig(claudeRuntime, home);
+
+  const s = await readSettings(home);
+  assert.equal(s.hooks.SubagentStop, undefined, "empty SubagentStop event removed");
 });
 
 test("MERGE preserves the user's existing hooks, MCP servers, and other keys", async () => {

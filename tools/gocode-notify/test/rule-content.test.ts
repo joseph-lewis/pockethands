@@ -42,7 +42,9 @@ test("Claude skill content satisfies all §5.5 invariants and names its hooks", 
   // Claude SKILL.md frontmatter: name + trigger-y description.
   assert.match(SKILL_CONTENT, /^---\nname: gocode-notify\n/);
   assert.match(SKILL_CONTENT, /Notification/);
-  assert.match(SKILL_CONTENT, /SubagentStop/);
+  // SubagentStop is intentionally NOT registered (no per-subagent pings), so the
+  // skill must not advertise it either.
+  assert.doesNotMatch(SKILL_CONTENT, /SubagentStop/);
 });
 
 test("Cursor rule content satisfies all §5.5 invariants and names its hook", () => {
