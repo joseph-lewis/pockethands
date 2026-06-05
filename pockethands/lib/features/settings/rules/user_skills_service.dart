@@ -82,6 +82,16 @@ class UserSkill {
       triggers: List<String>.unmodifiable(triggers),
     );
   }
+
+  /// Lossless JSON for the offline cache (T-C7b-2b, PRD §5 T-C7). The shape
+  /// mirrors `GET /user-skills` so `fromJson(toJson(x)) == x`, letting
+  /// [SettingsCacheRepository] persist the global-rules list as a blob and the
+  /// controller re-hydrate it offline.
+  Map<String, Object?> toJson() => <String, Object?>{
+        'name': name,
+        'content': content,
+        'triggers': List<String>.from(triggers),
+      };
 }
 
 /// Result of [UserSkillsService.list].

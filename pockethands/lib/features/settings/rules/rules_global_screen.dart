@@ -36,7 +36,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/cache/cache_scope.dart';
 import '../../../core/server/server_config.dart';
+import '../settings_cache_repository.dart';
 import 'user_skills_service.dart';
 
 // ─── List state controller ────────────────────────────────────────
@@ -93,8 +95,37 @@ class RulesListController extends StateNotifier<RulesListState> {
 
   final Ref _ref;
 
+  /// (Re)fetch the global rules list.
+  ///
+  /// T-C7b-2b — cache-first (PRD §5 T-C7): paint the last-known global rules
+  /// from [SettingsCacheRepository] instantly (offline + perf win), then
+  /// revalidate against the network. A successful GET persists the fresh list
+  /// for the next cold/offline launch; an offline/failed GET keeps the cached
+  /// list and swallows the error (never wipe a good cache) — the typed error
+  /// only surfaces when there was nothing cached to fall back to.
   Future<void> refresh() async {
     state = state.copyWith(isLoading: true, clearLastError: true);
+
+    final cache = _ref.read(settingsCacheRepositoryProvider);
+    final scope = _ref.read(cacheScopeProvider);
+
+    // 1. Cache-first paint. `readBlob` never throws (null on cold/unavailable),
+    // so it's safe to await on the load path. The global rules are stored as a
+    // JSON list of UserSkill blobs (an empty list is a real "no rules" value).
+    final cached = _decodeCachedSkills(
+      await cache.readBlob(scope: scope, key: SettingsCacheKeys.rulesGlobal),
+    );
+    if (!mounted) return;
+    final hadCache = cached != null;
+    if (hadCache) {
+      state = state.copyWith(
+        isLoading: false,
+        unauthorized: false,
+        skills: cached,
+      );
+    }
+
+    // 2. Revalidate against the server.
     final service = _ref.read(userSkillsServiceProvider);
     final baseUrl = _ref.read(serverConfigProvider).baseUrl;
     final r = await service.list(baseUrl: baseUrl);
@@ -106,6 +137,12 @@ class RulesListController extends StateNotifier<RulesListState> {
           unauthorized: false,
           skills: skills,
         );
+        // Persist the fresh list for the next cold/offline launch.
+        await cache.writeBlob(
+          scope: scope,
+          key: SettingsCacheKeys.rulesGlobal,
+          value: skills.map((s) => s.toJson()).toList(),
+        );
       case ListUserSkillsUnauthorized():
         state = state.copyWith(
           isLoading: false,
@@ -113,8 +150,25 @@ class RulesListController extends StateNotifier<RulesListState> {
           lastError: 'Your session expired. Please sign in again.',
         );
       case ListUserSkillsError(:final message):
-        state = state.copyWith(isLoading: false, lastError: message);
+        // Offline / failed fetch: if we already painted a cached list, keep it
+        // and swallow the error; otherwise surface the typed error as before.
+        state = hadCache
+            ? state.copyWith(isLoading: false)
+            : state.copyWith(isLoading: false, lastError: message);
     }
+  }
+
+  /// Decode a cached blob (a JSON `List` of UserSkill maps) back into models.
+  /// Returns `null` for a cold/absent/corrupt cache so the caller can tell
+  /// "no cache" apart from "cached an empty list" (a real "no rules" value).
+  static List<UserSkill>? _decodeCachedSkills(Object? raw) {
+    if (raw is! List) return null;
+    final out = <UserSkill>[];
+    for (final item in raw) {
+      final s = UserSkill.fromJson(item);
+      if (s != null) out.add(s);
+    }
+    return List<UserSkill>.unmodifiable(out);
   }
 
   /// Wrap a PUT — used by both create and edit. Refreshes the list
