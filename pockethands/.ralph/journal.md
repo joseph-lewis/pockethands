@@ -46,3 +46,13 @@
 - Files changed: provider_credentials_screen.dart, provider_credentials_screen_test.dart
 - Commit: pending
 - Notes: T-F5. otherCompatible now gates plain http:// behind a LAN-only ack CheckboxListTile (key 'provider-credentials-insecure-http-ack'); https stays the clean default (no ack shown). _isPlainHttp derives the gate from the URL scheme so the ack appears/hides live as the user edits the base URL; _canConnect blocks http:// until acked. Base-URL helper text for otherCompatible now points at Ollama/LM Studio/vLLM/LiteLLM. Key stays OPTIONAL (no change to that path). No server change — saved triple is still {model, base_url(http), api_key?:null}. Repo root is OpenHandApp/; the pockethands/ subdir is where the Flutter app lives.
+
+### iter-030 @ 2026-06-06 00:55
+- Task picked: Fresh install has no blank LLM wall — free options + on-device-model framing; the step stays skippable; skip lands on Home with a useful nudge.
+- Result: success
+- Tests: pass (38 scoped: widget_test, default_model_step, provider_picker_screen)
+- Lint: pass (touched files "No issues found"; full-project exit-1 is the same 10 pre-existing info lints in unrelated files as HEAD)
+- Sentinel: pass (verdict=pass, 0 findings; analyzer modules hit transient 429 rate limits → non-blocking pass-through per §15)
+- Files changed: default_model_step.dart, provider_picker_screen.dart, app.dart, default_model_step_test.dart, provider_picker_screen_test.dart, widget_test.dart
+- Commit: b8d2b1ae
+- Notes: T-F4. New-user branch = 3 one-tap choices (Quick free→picker?group=byoKeyFree; BYO key→full picker; Skip→finishOnboarding→Home nudge). Added ProviderPickerScreen.restrictToGroup + tolerant ?group parse in app.dart. Wrapped cards in Expanded+SingleChildScrollView (fixed 26px overflow). No server/auth_controller change; router still never hard-gates. On-device sub-option omitted — that PRD not shipped yet. NOTE: unrelated docs/*.md edits in tree are a parallel Ralph loop's work — deliberately NOT committed (parallel-loop hygiene).

@@ -43,9 +43,14 @@ logic evolves.
 2. **End-to-end smoke tests** across all entry paths (app auto-fire, app
    `/synthesize`, IDE `/notify/launch`, and the queued composition with Dynamic
    Workflows) asserting identical downstream behaviour.
-3. Two small **copy/correctness fixes** the audit surfaced (notification base
-   titles still say "Ralph"; `/synthesize` returns a hard-coded
-   `asked_questions:False`).
+3. **Copy/correctness + UX fixes** the audit surfaced: (a) notification base
+   titles still say "Ralph"; (b) `/synthesize` returns a hard-coded
+   `asked_questions:False`; (c) **ask more eagerly at synthesis** (operator
+   decision — confirm intent upfront whenever genuinely unsure, not only on
+   material ambiguity); (d) a **dedicated, distinctly-labelled push for
+   synthesis-time questions** (`ralph_synth_question`) so the user can tell a
+   "setup question before starting" apart from an in-loop question, a halt, and a
+   completion — every Autopilot event is labelled so they always know what's what.
 4. A **Dynamic-Workflows inheritance guarantee**: when DW ships (separate queued
    PRD), an IDE-launched loop and an app-launched loop must gain the
    subagent-spawn capability **for free**, because they share the same per-user
@@ -191,7 +196,10 @@ started the loop:
 | Owner is registered | `owner.json` == bound user (so `/notify` is authorized) |
 | In-loop question → oracle | resolves through `.ralph/questions/` + oracle, not a bespoke branch |
 | Completion push | `send_ralph_event(ralph_completed)` with `autopilot:"true"` |
-| Halt-on-question push | `send_ralph_event(ralph_question)` with `autopilot:"true"` |
+| In-loop question push | `send_ralph_event(ralph_question)` with `autopilot:"true"` |
+| Halt push | `send_ralph_event(ralph_halted)` with `autopilot:"true"` |
+| Synthesis-question push (detached) | `send_ralph_event(ralph_synth_question)` with `autopilot:"true"` (§5.3) |
+| Every push is distinctly labelled | distinct `kind` + emoji + "Autopilot" badge; user can tell setup-question / in-loop-question / halt / done apart |
 | Capability set | the bound user's MCP set + microagents (incl. DW once shipped) |
 
 ### 4.2 Per-path smoke tests
@@ -250,7 +258,7 @@ paused" / "Autopilot finished". Keep `RALPH_KINDS` + `source:"gocode"` unchanged
 (wire contract). Test: assert the rendered title contains "Autopilot" and not
 "Ralph".
 
-### 5.2 `/synthesize` hard-codes `asked_questions:False`
+### 5.2 `/synthesize` hard-codes `asked_questions:False` + ask-eagerly default
 
 The `/synthesize` endpoint always returns `asked_questions:False`; the ask-first
 behaviour relies on the model honoring the prompt. That's acceptable, but the
@@ -262,7 +270,73 @@ back to a deterministic PRD. This makes synthesis-time clarifying questions a
 first-class server response, not just prompt-trust. Test: a deliberately vague
 message yields `asked_questions:True` + a question block; a clear one yields a
 PRD + `False`. **Guardrail:** preserve the never-5xx + always-runnable-fallback
-contract — if ambiguity detection is uncertain, fall back to today's behaviour.
+contract — if ambiguity detection is uncertain, synthesize-and-start as today.
+
+**Product decision (operator, 2026-06-05): ask MORE EAGERLY at synthesis.** The
+default bar for asking a synthesis-time clarifying question is lowered from "only
+when ambiguity *materially* changes what gets built" to **"ask a quick clarifying
+question whenever the model is *genuinely* unsure, even on a minor point"** —
+safer, confirms intent before a server-side loop runs, at the cost of a small
+round-trip. The in-loop Oracle remains the backstop for ambiguities that surface
+*after* the loop starts. **Implementation:**
+- Update `ralph_synthesis_prompt.md` so the ask-threshold instruction reads
+  "ask 1–4 clarifying questions whenever you are genuinely unsure" (down from
+  "materially changes what gets built"). Keep the cap at 1–4 questions so it
+  never devolves into an interrogation.
+- Gate it behind the existing `ralph_mode_ask_if_ambiguous` host flag so an
+  operator can dial it back to material-only later without a code change. Default
+  the flag to the eager setting.
+- **Guardrail (unchanged):** still never 5xx; if the model returns neither a
+  clean question block nor checkboxes, fall back to the runnable PRD. Eager-ask
+  changes *how often* a question is returned, not the safety net.
+- Test: a *mildly* ambiguous message (one that today would synthesize-and-start)
+  now yields `asked_questions:True` + a question block; a fully-specified message
+  still yields a PRD + `False`; the flag flipped off restores material-only.
+
+### 5.3 Distinct, labelled notifications for EVERY question/halt/done type
+
+The operator's requirement: *"during these questions from normal chats, or
+questions from synthesis from autopilot, or questions/halts from autopilot
+oracle/autopilot itself, it all notifies the user with specific labels so we
+know what is what."* The audit found the **in-loop** events are already distinctly
+labelled, but **synthesis-time questions have no dedicated push kind** — a gap
+that matters now that §5.2 makes synthesis ask eagerly (and synthesis can run
+server-side via IDE-launch / app, where the user may not be watching the screen).
+
+**What's already built (verified):** every loop-lifecycle push is a distinct
+`kind` with its own status emoji + the `Autopilot` decoration, riding the one
+unified `PushDispatcher`:
+
+| Event | `kind` | Emoji | Rendered tray title (after 5.1 copy fix) |
+|---|---|---|---|
+| In-loop Oracle escalated a question | `ralph_question` | ❓ | `❓ Autopilot — Autopilot needs your input` |
+| Loop halted (non-clean stop) | `ralph_halted` | ⚠️ | `⚠️ Autopilot — Autopilot paused` |
+| Loop finished cleanly | `ralph_completed` | ✅ | `✅ Autopilot — Autopilot finished` |
+| Queue advanced | `ralph_advanced` | ✅ | `✅ Autopilot — Autopilot queue advanced` |
+
+**The gap to close:** a **synthesis-time** clarifying question (§5.2) — raised
+*before* the loop spawns — must also fire a distinctly-labelled push when the
+synthesis ran on a server-side / detached path (IDE-launch, or app where the user
+backgrounded the app). **Fix:** add a new push kind `ralph_synth_question`
+(emoji ❓), wired through the SAME `send_ralph_event` path (INV-3) with
+`{source:"gocode", autopilot:"true"}`, rendering e.g.
+**`❓ Autopilot — Setup question before starting`**. Its body carries the question
+text. This is emitted by the `/synthesize` (and `/notify/launch`) path when it
+detects an `asked_questions:True` result AND the caller is detached (not an
+interactive app session already showing the question card inline).
+
+This gives the operator four visually-distinct tray states they can tell apart at
+a glance:
+- ❓ **Setup question before starting** (synthesis asked — loop hasn't started)
+- ❓ **needs your input** (in-loop Oracle escalated — loop is running, waiting)
+- ⚠️ **paused** (loop halted on a real blocker)
+- ✅ **finished** (loop completed cleanly)
+
+All four carry the `Autopilot` badge + (for IDE-launched loops) the `origin`/IDE
+label, so the user always knows it came from Autopilot and which surface started
+it. **Tests:** assert each of the four kinds renders a distinct title containing
+"Autopilot"; assert `ralph_synth_question` fires on a detached synthesis-question
+and does NOT double-fire when the app is interactively showing the question card.
 
 ## 6. Acceptance tracker (Ralph checklist)
 
@@ -276,6 +350,8 @@ contract — if ambiguity detection is uncertain, fall back to today's behaviour
 - [ ] (T4) SM-5 oracle-parity + SM-7 isolation tests: identical in-loop question resolves through the same oracle path; a user-A loop never pushes to / lists for user B (RED-on-leak).
 - [ ] (T5) Fix 5.1 — notification base titles to "Autopilot" vocabulary (keep `RALPH_KINDS`/`source` wire keys unchanged); test asserts rendered title says "Autopilot", not "Ralph".
 - [ ] (T6) Fix 5.2 — `/synthesize` surfaces synthesis-time clarifying questions as `asked_questions:True` + a question payload when the model asks, preserving the never-5xx + always-runnable-fallback contract; tests for vague→question and clear→PRD.
+- [ ] (T6b) Ask-eagerly default (§5.2): lower the synthesis ask-threshold prompt to "ask whenever genuinely unsure (1–4 questions)", gated behind `ralph_mode_ask_if_ambiguous` (default = eager); test asserts a mildly-ambiguous message now asks, a fully-specified one does not, and flag-off restores material-only.
+- [ ] (T6c) Distinct labelled notifications (§5.3): add the `ralph_synth_question` push kind (emoji ❓, via the shared `send_ralph_event`/`PushDispatcher`, `autopilot:"true"`) for synthesis-time questions on detached/server-side paths; test asserts all four kinds (synth-question / in-loop-question / halted / finished) render distinct "Autopilot"-labelled titles and `ralph_synth_question` does NOT double-fire when the app is showing the question card inline.
 - [ ] (T7) SM-3 IDE-launch equivalence test (`skip`-with-TODO until Remote-Autopilot-Launch lands): `/notify/launch` reaches the SAME `_spawn_loop`; loop is equivalent to an app loop for the same user except `origin`. Comment names the unblocking PRD.
 - [ ] (T8) SM-4 cross-path equivalence test (`skip`-with-TODO): same user + task via app and IDE produce identical runner kind/model/capability set (modulo origin label).
 - [ ] (T9) SM-6 + G-DW1..G-DW3 Dynamic-Workflows inheritance tests (`skip`-with-TODO until Dynamic-Workflows lands): a loop iteration from BOTH app and IDE paths can call a stubbed `run_workflow` and continue; the DW microagent rule is loaded for an IDE-launched loop. Comment names the unblocking PRD.

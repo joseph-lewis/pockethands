@@ -393,11 +393,29 @@ These three are **next up**, building automatically in order. They turn GoCode f
   Oracle, same guardrails, same notifications, and the same per-user subagent-spawn
   capability**. So if we change the loop logic once, it changes everywhere — proven
   by **end-to-end smoke tests** (cross-path equivalence, oracle parity, isolation)
-  that fail CI if a path forks. Also fixes two audit nits: notification base titles
-  → "Autopilot" (not "Ralph"), and surfacing synthesis-time clarifying questions as
-  a first-class response. *(Integration + tests, not new surface — the underlying
-  Autopilot pipeline is already SHIPPED; §2–3 above. PRD:
-  `POCKETHANDS_AUTOPILOT_SHARED_SPINE_PRD_2026-06-05.md`.)*
+  that fail CI if a path forks. Also fixes the audit nits: notification base titles
+  → "Autopilot" (not "Ralph"), surfacing synthesis-time clarifying questions as a
+  first-class response, **asking more eagerly at synthesis** (confirm intent upfront
+  whenever genuinely unsure), and a **dedicated, distinctly-labelled push for every
+  question/halt/done type** (setup-question vs in-loop-question vs paused vs
+  finished — all Autopilot-badged so you always know what's what). *(Integration +
+  tests, not new surface — the underlying Autopilot pipeline is already SHIPPED;
+  §2–3 above. PRD: `POCKETHANDS_AUTOPILOT_SHARED_SPINE_PRD_2026-06-05.md`.)*
+
+- 🔵 **Front-Loaded Clarification — answer once, then walk away** *(PRD written)* —
+  Kills "notification drip-feed." After the PRD is synthesized but **before** the
+  loop starts grinding, an **adaptive pre-flight sweep** reads the *whole* plan and
+  surfaces **all** material ambiguities in **ONE batched question round** — and is
+  smart enough to **ask nothing at all when the request was already clear** (no
+  card, no speed-bump). It pre-seeds the answers so later iterations never re-ask,
+  eliminating the old "ping you again every few hours when a new task trips over a
+  fresh ambiguity" problem. Plus **notification coalescing**: if a few genuine
+  blockers *do* land close together mid-run, they merge into a single "N questions
+  need you" push instead of N separate buzzes (same-kind only; halts and human-only
+  blockers still fire immediately and stay distinctly labelled). Net effect: **clear
+  it all up early, then run quiet** — the literal answer-once-then-walk-away promise.
+  *(Builds on the Shared-Spine push labels + eager-ask; shares the existing question
+  schema + Oracle. PRD: `POCKETHANDS_FRONTLOADED_CLARIFICATION_PRD_2026-06-05.md`.)*
 
 - 🔵 **Remote Autopilot Launch — fire a server-side loop from your IDE** *(PRD written)* —
   From your desktop IDE (Cursor / Claude Code / OpenCode), hand a big multi-step
