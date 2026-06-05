@@ -67,12 +67,21 @@ class RepositoriesRepository {
   /// otherwise rows are merged (single-provider chip never nukes siblings).
   /// [providerFilter] (non-null for the single-provider chip) scopes cache reads
   /// to one provider's rows.
+  ///
+  /// [isOffline] (T-C8c) is the CONFIRMED-offline signal from
+  /// `connectivityControllerProvider`. When true we serve cache-only and skip
+  /// the network ENTIRELY (no background revalidate, no cold-cache fetch) so an
+  /// offline read never blocks on a doomed request — it returns the cached rows
+  /// instantly, or an empty result if the cache is cold. It defaults to false so
+  /// every existing caller (and the unit tests) keep the network-first
+  /// behaviour; only `unknown` collapses to online, never the reverse.
   Future<GitRepositoriesResult> read({
     required String? scope,
     required Future<GitRepositoriesResult> Function() fetch,
     bool cacheable = true,
     bool replaceAll = false,
     String? providerFilter,
+    bool isOffline = false,
   }) async {
     if (scope == null || !cacheable) return fetch();
 
@@ -87,9 +96,16 @@ class RepositoriesRepository {
 
     if (cached.isNotEmpty) {
       // SWR: serve cache now, refresh the cache in the background for next read.
-      unawaited(_revalidate(scope, fetch, replaceAll));
+      // OFFLINE (T-C8c): skip the revalidate — there's no network to hit, and a
+      // doomed fetch would just churn. The cache already has what we serve.
+      if (!isOffline) unawaited(_revalidate(scope, fetch, replaceAll));
       return GitRepositoriesOk(cached.map(_decode).toList());
     }
+
+    // Cold cache, OFFLINE (T-C8c): nothing cached and no network — return an
+    // empty cache-only result instead of awaiting a doomed fetch (avoids the
+    // spinner-to-timeout jank §5 T-C8 calls out).
+    if (isOffline) return const GitRepositoriesOk([]);
 
     // Cold cache: await the network so the UI shows a spinner, not an empty
     // list. Persist in the BACKGROUND — the network result is already in hand,

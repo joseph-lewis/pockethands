@@ -61,9 +61,15 @@ class ProfilesRepository {
   /// [scope] is the `account_id` (`github:<id>`) from `cacheScopeProvider`;
   /// `null` ⇒ nobody signed in → pure passthrough. [fetch] performs the network
   /// read and returns a typed [ListProfilesResult].
+  ///
+  /// [isOffline] (T-C8c) is the CONFIRMED-offline signal from
+  /// `connectivityControllerProvider`. When true we serve cache-only and skip
+  /// the network ENTIRELY (no background revalidate, no cold-cache fetch). It
+  /// defaults to false so existing callers/tests keep network-first behaviour.
   Future<ListProfilesResult> read({
     required String? scope,
     required Future<ListProfilesResult> Function() fetch,
+    bool isOffline = false,
   }) async {
     if (scope == null) return fetch();
 
@@ -79,8 +85,19 @@ class ProfilesRepository {
 
     if (cached.isNotEmpty) {
       // SWR: serve cache now, refresh the cache in the background for next read.
-      unawaited(_revalidate(scope, fetch));
+      // OFFLINE (T-C8c): skip the revalidate — no network to hit.
+      if (!isOffline) unawaited(_revalidate(scope, fetch));
       return ListProfilesOk(profiles: cached, activeProfile: cachedActive);
+    }
+
+    // Cold cache, OFFLINE (T-C8c): nothing cached and no network — return an
+    // empty cache-only result (the last-known active profile, if any) instead
+    // of awaiting a doomed fetch.
+    if (isOffline) {
+      return ListProfilesOk(
+        profiles: const <LlmProfile>[],
+        activeProfile: cachedActive,
+      );
     }
 
     // Cold cache: await the network so the UI shows a spinner, not an empty

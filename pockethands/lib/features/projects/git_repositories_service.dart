@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/cache/cache_scope.dart';
+import '../../core/connectivity/connectivity_controller.dart';
 import 'repositories_repository.dart';
 import 'repository.dart';
 
@@ -384,6 +385,7 @@ final gitRepositoriesSearchProvider = FutureProvider.autoDispose
     cacheable: q.query.trim().isEmpty,
     replaceAll: false,
     providerFilter: q.provider,
+    isOffline: ref.watch(connectivityControllerProvider).isOffline,
   );
 });
 
@@ -458,5 +460,6 @@ final gitRepositoriesAllProvidersSearchProvider = FutureProvider.autoDispose
     fetch: fetch,
     cacheable: q.query.trim().isEmpty,
     replaceAll: true,
+    isOffline: ref.watch(connectivityControllerProvider).isOffline,
   );
 });

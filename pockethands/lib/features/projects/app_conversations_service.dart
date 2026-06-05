@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/cache/cache_scope.dart';
+import '../../core/connectivity/connectivity_controller.dart';
 import 'app_conversation.dart';
 import 'conversations_repository.dart';
 
@@ -333,5 +334,6 @@ final appConversationsSearchProvider = FutureProvider.autoDispose
     cacheable: cacheable,
     selectedRepository: q.selectedRepository,
     limit: q.limit,
+    isOffline: ref.watch(connectivityControllerProvider).isOffline,
   );
 });

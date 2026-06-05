@@ -199,3 +199,13 @@
 - Files changed: lib/features/home/home_screen.dart, lib/core/connectivity/connectivity_controller.dart, test/features/home/connection_status_test.dart, test/home_screen_test.dart
 - Commit: (see ralph(iter-044) commit)
 - Notes: Pure deriveConnectionStatus(ConnectivityStatus, ServerStatus) truth table — CONFIRMED-offline link wins (RED within ~1s, no wait on 30s-stale server probe); reachable server => GREEN; everything else under a live/unknown link => AMBER. unknown link = "presumed online" (no false RED pre-probe). Pill color from tri-state; AMBER label refined from ServerStatus (probing/unknown=>'Checking…', unreachable=>'Server unreachable'). Added defensive onError:{} to ConnectivityController stream sub because the Home tree now watches it and the real connectivity_plus EventChannel would otherwise surface a missing-platform-channel error under flutter_test. Updated the one existing two-state pill test to the new AMBER 'Server unreachable' contract. Scope kept narrow: NO repository offline-skip wiring and NO T-C8 box check — those are T-C8c.
+
+### iter-045 @ 2026-06-05 16:41
+- Task picked: T-C8c — When offline, repositories serve cache-only (skip the network fetch); wire ConnectivityController online signal into the repo revalidate/cold-fetch paths. Unit test the offline-skip path. (also checked the T-C8 umbrella box)
+- Result: success
+- Tests: pass (scoped: new repositories_repository_offline_test.dart +3; regression repositories +13 / conversations +22 / profiles +9 all green; full suite skipped per hazard rule)
+- Lint: pass (analyze clean on 6 touched lib files + new test; 10 pre-existing info-only lints remain in untouched test files — known T-C1 baseline, none from this change)
+- Sentinel: pass (runId zpaeyaf0lto1uq531c81t7dk, verdict=pass, 0 findings; modules hit transient 429 quota → non-blocking, skip_if_unreachable=true). First run failed ANALYZER_NO_REPO_ACCESS (git root is parent OpenHandApp; passed repoPath=parent on retry).
+- Files changed: repositories_repository.dart, conversations_repository.dart, profiles_repository.dart, git_repositories_service.dart, app_conversations_service.dart, llm_profiles_screen.dart, test/features/projects/repositories_repository_offline_test.dart
+- Commit: (see below)
+- Notes: Added `bool isOffline=false` to the 3 SWR read() methods. Offline warm cache → serve, skip background revalidate; offline cold cache → empty typed Ok (profiles keeps last active). `unknown` collapses to online so pre-probe never wrongly skips. Non-cacheable/null-scope reads unchanged. ADB airplane-mode E2E remains a verification step (no emulator this run).

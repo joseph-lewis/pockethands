@@ -39,6 +39,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/cache/cache_scope.dart';
+import '../../../core/connectivity/connectivity_controller.dart';
 import '../../../core/server/server_config.dart';
 import '../../conversations/profiles_repository.dart';
 import '../../conversations/profiles_service.dart';
@@ -122,6 +123,7 @@ class ProfilesListController extends StateNotifier<ProfilesListState> {
     final result = await repository.read(
       scope: scope,
       fetch: () => service.list(baseUrl: baseUrl),
+      isOffline: _ref.read(connectivityControllerProvider).isOffline,
     );
     if (!mounted) return;
     switch (result) {

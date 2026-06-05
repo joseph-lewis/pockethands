@@ -69,12 +69,18 @@ class ConversationsRepository {
   /// scopes cache reads to that repo's rows; null reads the account-wide recent
   /// list. [limit] caps the served cache rows to mirror the Home recent-chats
   /// window (rows come back ordered by `last_updated_at DESC`).
+  ///
+  /// [isOffline] (T-C8c) is the CONFIRMED-offline signal from
+  /// `connectivityControllerProvider`. When true we serve cache-only and skip
+  /// the network ENTIRELY (no background revalidate, no cold-cache fetch). It
+  /// defaults to false so existing callers/tests keep network-first behaviour.
   Future<AppConversationsResult> read({
     required String? scope,
     required Future<AppConversationsResult> Function() fetch,
     bool cacheable = true,
     String? selectedRepository,
     int? limit,
+    bool isOffline = false,
   }) async {
     if (scope == null || !cacheable) return fetch();
 
@@ -90,9 +96,14 @@ class ConversationsRepository {
 
     if (cached.isNotEmpty) {
       // SWR: serve cache now, refresh the cache in the background for next read.
-      unawaited(_revalidate(scope, fetch));
+      // OFFLINE (T-C8c): skip the revalidate — no network to hit.
+      if (!isOffline) unawaited(_revalidate(scope, fetch));
       return AppConversationsOk(cached.map(_decode).toList());
     }
+
+    // Cold cache, OFFLINE (T-C8c): nothing cached and no network — return an
+    // empty cache-only result instead of awaiting a doomed fetch.
+    if (isOffline) return const AppConversationsOk(<AppConversation>[]);
 
     // Cold cache: await the network so the UI shows a spinner, not an empty
     // list. Persist in the BACKGROUND — the network result is already in hand,
