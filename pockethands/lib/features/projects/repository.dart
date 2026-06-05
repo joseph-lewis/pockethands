@@ -111,6 +111,25 @@ class Repository {
     return out;
   }
 
+  /// Decode a single `RepositoryPage` envelope: the rows plus the opaque
+  /// `next_page_id` cursor (or `null` when there are no more pages).
+  ///
+  /// The OpenHands `/git/repositories/search` endpoint returns
+  /// `{ "items": [...], "next_page_id": "<opaque>" | null }`. When the
+  /// page id is present the caller must re-request with `?page_id=<id>`
+  /// to fetch the next page; the server caps each page at `limit ≤ 100`.
+  /// Older builds returned a bare array (no pagination) — in that case
+  /// [nextPageId] is `null` and a single page is all there is.
+  static RepositoryPage pageFromJson(Object? raw) {
+    final items = listFromJson(raw);
+    String? next;
+    if (raw is Map) {
+      final n = raw['next_page_id'] ?? raw['nextPageId'];
+      if (n is String && n.isNotEmpty) next = n;
+    }
+    return RepositoryPage(items: items, nextPageId: next);
+  }
+
   @override
   bool operator ==(Object other) =>
       other is Repository &&
@@ -125,4 +144,20 @@ class Repository {
 
   @override
   String toString() => 'Repository($fullName)';
+}
+
+/// One page of a `/git/repositories/search` response: the decoded rows
+/// plus the opaque `next_page_id` cursor (`null` = last page). Used by
+/// [GitRepositoriesService] to walk every page so the Projects list and
+/// the home "N projects" count reflect ALL the user's repos, not just
+/// the server's first page (the cause of the "stuck at ~60" count).
+@immutable
+class RepositoryPage {
+  const RepositoryPage({required this.items, this.nextPageId});
+
+  final List<Repository> items;
+
+  /// Opaque cursor to pass back as `?page_id=` for the next page, or
+  /// `null` when this is the final page.
+  final String? nextPageId;
 }

@@ -313,4 +313,193 @@ void main() {
       }
     });
   });
+
+  group('GitRepositoriesService pagination (the "stuck at ~60" bug)', () {
+    // The server caps each page at limit≤100 and hands back an opaque
+    // `next_page_id`. The old client only fetched page 1 → a user with
+    // >100 repos (or a merged GitHub+GitLab list) saw a truncated count.
+    // These tests prove the client now walks every page.
+
+    /// A paginated envelope: `{items:[...], next_page_id: <id|null>}`.
+    Map<String, Object?> _page(
+      String provider,
+      List<String> fullNames,
+      String? nextPageId,
+    ) {
+      return <String, Object?>{
+        'items': _repoRows(provider, fullNames),
+        'next_page_id': nextPageId,
+      };
+    }
+
+    test('searchAllPages walks every page until next_page_id is null',
+        () async {
+      // 3 pages for github: page1→p2 cursor, page2→p3 cursor, page3→null.
+      final adapter = _CapturingAdapter((opts) async {
+        final pageId = opts.uri.queryParameters['page_id'];
+        switch (pageId) {
+          case null:
+            return _json(_page('github', ['o/a', 'o/b'], 'P2'));
+          case 'P2':
+            return _json(_page('github', ['o/c', 'o/d'], 'P3'));
+          case 'P3':
+            return _json(_page('github', ['o/e'], null));
+          default:
+            fail('Unexpected page_id: $pageId');
+        }
+      });
+      final svc = GitRepositoriesService(dio: _buildDio(adapter));
+
+      final rows = await svc.searchAllPages(
+        baseUrl: _baseUrl,
+        provider: 'github',
+      );
+
+      // 3 wire requests (one per page), all 5 rows accumulated in order.
+      expect(adapter.allOptions, hasLength(3));
+      expect(rows.map((r) => r.fullName).toList(),
+          ['o/a', 'o/b', 'o/c', 'o/d', 'o/e']);
+      // limit=100 sent on the first request.
+      expect(adapter.allOptions.first.uri.queryParameters['limit'], '100');
+      // page_id cursor forwarded on subsequent requests.
+      expect(adapter.allOptions[1].uri.queryParameters['page_id'], 'P2');
+      expect(adapter.allOptions[2].uri.queryParameters['page_id'], 'P3');
+    });
+
+    test('searchAllPages de-duplicates a full_name repeated across pages',
+        () async {
+      final adapter = _CapturingAdapter((opts) async {
+        final pageId = opts.uri.queryParameters['page_id'];
+        if (pageId == null) {
+          return _json(_page('github', ['o/a', 'o/b'], 'P2'));
+        }
+        // P2 repeats o/b (overlap) + adds o/c.
+        return _json(_page('github', ['o/b', 'o/c'], null));
+      });
+      final svc = GitRepositoriesService(dio: _buildDio(adapter));
+
+      final rows = await svc.searchAllPages(
+        baseUrl: _baseUrl,
+        provider: 'github',
+      );
+
+      expect(rows.map((r) => r.fullName).toList(), ['o/a', 'o/b', 'o/c']);
+    });
+
+    test('searchAllPages stops at maxPages even if cursor never ends',
+        () async {
+      // Adapter ALWAYS returns a cursor → would loop forever without the
+      // maxPages guard.
+      var calls = 0;
+      final adapter = _CapturingAdapter((opts) async {
+        calls++;
+        return _json(_page('github', ['o/r$calls'], 'NEVER_ENDS'));
+      });
+      final svc = GitRepositoriesService(dio: _buildDio(adapter));
+
+      final rows = await svc.searchAllPages(
+        baseUrl: _baseUrl,
+        provider: 'github',
+        maxPages: 4,
+      );
+
+      expect(adapter.allOptions, hasLength(4));
+      expect(rows, hasLength(4));
+    });
+
+    test('searchAllPages: a mid-walk error keeps the pages already fetched',
+        () async {
+      final adapter = _CapturingAdapter((opts) async {
+        final pageId = opts.uri.queryParameters['page_id'];
+        if (pageId == null) {
+          return _json(_page('github', ['o/a', 'o/b'], 'P2'));
+        }
+        // Page 2 blows up — we keep page 1's rows rather than losing all.
+        return _json(<String, Object>{}, status: 500);
+      });
+      final svc = GitRepositoriesService(dio: _buildDio(adapter));
+
+      final rows = await svc.searchAllPages(
+        baseUrl: _baseUrl,
+        provider: 'github',
+      );
+
+      expect(rows.map((r) => r.fullName).toList(), ['o/a', 'o/b']);
+    });
+
+    test('searchAllLinkedProviders paginates EACH provider fully', () async {
+      // github: 2 pages (3 repos). gitlab: 1 page (1 repo). Merged=4.
+      final adapter = _CapturingAdapter((opts) async {
+        final p = opts.uri.queryParameters['provider'];
+        final pageId = opts.uri.queryParameters['page_id'];
+        if (p == 'github') {
+          if (pageId == null) {
+            return _json(_page('github', ['o/a', 'o/b'], 'G2'));
+          }
+          return _json(_page('github', ['o/c'], null));
+        }
+        if (p == 'gitlab') {
+          return _json(_page('gitlab', ['grp/x'], null));
+        }
+        fail('Unexpected provider: $p');
+      });
+      final svc = GitRepositoriesService(dio: _buildDio(adapter));
+
+      final merged = await svc.searchAllLinkedProviders(
+        baseUrl: _baseUrl,
+        providers: const ['github', 'gitlab'],
+        query: '',
+      );
+
+      // github=3 (2 pages) + gitlab=1 (1 page) = 4 rows, de-duped.
+      expect(merged.map((r) => r.fullName).toSet(),
+          {'o/a', 'o/b', 'o/c', 'grp/x'});
+      // github fired 2 requests (paginated), gitlab fired 1 → 3 total.
+      expect(adapter.allOptions, hasLength(3));
+    });
+
+    test(
+        'cross-provider name collision is NOT de-duped — a github o/x and a '
+        'gitlab o/x both survive (Sentinel xjwoyiqu)', () async {
+      // owner/repo is not globally unique: github "o/x" and gitlab "o/x" are
+      // DISTINCT repos. The merge must key on (provider, fullName), so both
+      // appear — otherwise the GitLab one is hidden (the very undercount we
+      // are fixing).
+      final adapter = _CapturingAdapter((opts) async {
+        final p = opts.uri.queryParameters['provider'];
+        return _json(_page(p ?? 'github', ['o/x'], null));
+      });
+      final svc = GitRepositoriesService(dio: _buildDio(adapter));
+
+      final merged = await svc.searchAllLinkedProviders(
+        baseUrl: _baseUrl,
+        providers: const ['github', 'gitlab'],
+        query: '',
+      );
+
+      expect(merged, hasLength(2), reason: "both providers' o/x must survive");
+      expect(
+        merged.map((r) => '${r.gitProvider}/${r.fullName}').toSet(),
+        {'github/o/x', 'gitlab/o/x'},
+      );
+    });
+
+    test('bare-array response (legacy server) → single page, no crash',
+        () async {
+      // Older builds return a bare array with no envelope/cursor.
+      final adapter = _CapturingAdapter(
+        (opts) async => _json(_repoRows('github', ['o/a', 'o/b'])),
+      );
+      final svc = GitRepositoriesService(dio: _buildDio(adapter));
+
+      final rows = await svc.searchAllPages(
+        baseUrl: _baseUrl,
+        provider: 'github',
+      );
+
+      // No next_page_id → exactly one request, both rows returned.
+      expect(adapter.allOptions, hasLength(1));
+      expect(rows.map((r) => r.fullName).toList(), ['o/a', 'o/b']);
+    });
+  });
 }

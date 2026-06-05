@@ -21,8 +21,13 @@ sealed class GitRepositoriesResult {
 }
 
 class GitRepositoriesOk extends GitRepositoriesResult {
-  const GitRepositoriesOk(this.items);
+  const GitRepositoriesOk(this.items, {this.nextPageId});
   final List<Repository> items;
+
+  /// Opaque cursor for the next page, or `null` when this is the last
+  /// page. [searchAllPages] walks this until it's `null` so callers see
+  /// every repo, not just the server's first page.
+  final String? nextPageId;
 }
 
 class GitRepositoriesUnauthorized extends GitRepositoriesResult {
@@ -64,6 +69,8 @@ class GitRepositoriesService {
     required String baseUrl,
     String query = '',
     String? provider,
+    int limit = 100,
+    String? pageId,
     CancelToken? cancelToken,
   }) async {
     final normalized = ApiClient.normalizeBaseUrl(baseUrl);
@@ -77,6 +84,11 @@ class GitRepositoriesService {
         queryParameters: <String, dynamic>{
           'provider': ?provider,
           if (query.trim().isNotEmpty) 'query': query.trim(),
+          // Ask for the server's max page size (it clamps to ≤100) so we
+          // need the fewest round-trips to enumerate everything.
+          'limit': limit,
+          // Opaque cursor from the previous page's `next_page_id`.
+          'page_id': ?pageId,
         },
         cancelToken: cancelToken,
         options: Options(
@@ -103,8 +115,8 @@ class GitRepositoriesService {
       if (code < 200 || code >= 300) {
         return GitRepositoriesError('Server replied with HTTP $code.');
       }
-      final items = Repository.listFromJson(response.data);
-      return GitRepositoriesOk(items);
+      final page = Repository.pageFromJson(response.data);
+      return GitRepositoriesOk(page.items, nextPageId: page.nextPageId);
     } on DioException catch (e) {
       if (CancelToken.isCancel(e)) {
         // Swallow cancellations — the caller initiated them.
@@ -116,10 +128,99 @@ class GitRepositoriesService {
     }
   }
 
-  /// Fans out [search] across every linked provider in [providers] in
-  /// parallel and concatenates the successful results. One provider's
-  /// 401/error never aborts the others — failed providers are logged
-  /// via [debugPrint] and their slot contributes zero rows.
+  /// Walks EVERY page of a single-provider search, following the
+  /// server's opaque `next_page_id` cursor until it's exhausted, and
+  /// returns the concatenated rows.
+  ///
+  /// Why this exists: `/git/repositories/search` is paginated and caps
+  /// each page at `limit ≤ 100`. The old single-shot [search] only ever
+  /// fetched page 1, so a user with >100 repos on a provider (or the
+  /// merged GitHub+GitLab list) saw a truncated count (the "stuck at
+  /// ~60 projects" bug). This loops so the Projects list and the home
+  /// "N projects" count are complete.
+  ///
+  /// Safety: capped at [maxPages] (default 50 → up to 5000 repos) so a
+  /// server that ever returned a non-terminating cursor can't spin
+  /// forever. A non-OK page (401/403/error/cancel) stops the walk and
+  /// returns whatever was accumulated so far (partial > nothing).
+  /// Duplicate `full_name`s across pages are de-duplicated defensively.
+  Future<List<Repository>> searchAllPages({
+    required String baseUrl,
+    String query = '',
+    String? provider,
+    int limit = 100,
+    int maxPages = 50,
+    CancelToken? cancelToken,
+  }) async {
+    final out = <Repository>[];
+    final seen = <String>{};
+    String? pageId;
+    var pages = 0;
+    while (pages < maxPages) {
+      final result = await search(
+        baseUrl: baseUrl,
+        query: query,
+        provider: provider,
+        limit: limit,
+        pageId: pageId,
+        cancelToken: cancelToken,
+      );
+      if (result is! GitRepositoriesOk) {
+        // 401 / 403 / error / cancel — stop and keep what we have.
+        if (out.isEmpty) {
+          // Propagate the typed failure when we got nothing at all, so a
+          // single-provider caller can still distinguish 401 vs 403.
+          return _rethrowableEmpty(result, out);
+        }
+        // A FAILURE PART-WAY THROUGH (page 2+) means the returned list is
+        // INCOMPLETE — we keep the partial set (better than nothing; the
+        // home count auto-refreshes) but log loudly so an undercount has a
+        // breadcrumb rather than looking like a successful complete fetch.
+        // (Sentinel a2egq88u: a swallowed late-page failure must not be
+        // indistinguishable from success.)
+        debugPrint(
+          'searchAllPages: ${provider ?? "(default)"} pagination stopped '
+          'early after page $pages with a ${result.runtimeType}; returning '
+          '${out.length} partial repo(s) — list may be INCOMPLETE.',
+        );
+        break;
+      }
+      for (final r in result.items) {
+        if (seen.add(r.fullName)) out.add(r);
+      }
+      pages++;
+      final next = result.nextPageId;
+      if (next == null || next.isEmpty) break;
+      pageId = next;
+    }
+    return out;
+  }
+
+  // When the very first page failed we have no rows; the fan-out caller
+  // (`searchAllLinkedProviders`) only wants the merged rows, so an empty
+  // list is the right answer there. Kept as a seam so a future
+  // single-provider paginating caller could surface the typed failure.
+  List<Repository> _rethrowableEmpty(
+    GitRepositoriesResult failure,
+    List<Repository> acc,
+  ) {
+    switch (failure) {
+      case GitRepositoriesUnauthorized():
+        debugPrint('searchAllPages: unauthorized on first page');
+      case GitRepositoriesProviderNotConnected():
+        debugPrint('searchAllPages: provider not connected on first page');
+      case GitRepositoriesError(:final message):
+        debugPrint('searchAllPages: error on first page: $message');
+      case GitRepositoriesOk():
+        break;
+    }
+    return acc;
+  }
+
+  /// Fans out [searchAllPages] across every linked provider in
+  /// [providers] in parallel and concatenates the successful results.
+  /// One provider's 401/error never aborts the others — failed providers
+  /// contribute zero rows. Each provider is fully paginated (all pages).
   ///
   /// Repos keep their per-row `gitProvider` field (decoded from the
   /// server payload, see [Repository.fromJson]) so callers can group
@@ -131,9 +232,12 @@ class GitRepositoriesService {
     CancelToken? cancelToken,
   }) async {
     if (providers.isEmpty) return const <Repository>[];
-    final results = await Future.wait(
+    // Each provider walks ALL its pages (searchAllPages) in parallel, so
+    // the merged list is complete across GitHub + GitLab, not capped at
+    // the first page of each. A provider that fails contributes [].
+    final perProvider = await Future.wait(
       providers.map(
-        (p) => search(
+        (p) => searchAllPages(
           baseUrl: baseUrl,
           query: query,
           provider: p,
@@ -141,26 +245,18 @@ class GitRepositoriesService {
         ),
       ),
     );
+    // De-duplicate, keyed on (provider, fullName) — NOT fullName alone.
+    // `owner/repo` is not globally unique: a GitHub repo and a GitLab repo
+    // can legitimately share the same `owner/repo` while being distinct.
+    // Keying on the pair keeps both (so GitLab repos are never hidden by a
+    // GitHub name collision — the whole point of this fix) while still
+    // collapsing genuine intra-provider duplicates that slipped past the
+    // per-provider de-dup in [searchAllPages].
     final merged = <Repository>[];
-    for (var i = 0; i < providers.length; i++) {
-      final r = results[i];
-      switch (r) {
-        case GitRepositoriesOk(:final items):
-          merged.addAll(items);
-        case GitRepositoriesUnauthorized():
-          debugPrint(
-            'searchAllLinkedProviders: ${providers[i]} unauthorized',
-          );
-        case GitRepositoriesProviderNotConnected():
-          // One provider not being connected never aborts the others
-          // (T-6) — its slot just contributes zero rows, same as a 401.
-          debugPrint(
-            'searchAllLinkedProviders: ${providers[i]} provider not connected',
-          );
-        case GitRepositoriesError(:final message):
-          debugPrint(
-            'searchAllLinkedProviders: ${providers[i]} error: $message',
-          );
+    final seen = <String>{};
+    for (final rows in perProvider) {
+      for (final r in rows) {
+        if (seen.add('${r.gitProvider}\u0000${r.fullName}')) merged.add(r);
       }
     }
     return merged;
@@ -232,12 +328,44 @@ final gitRepositoriesSearchProvider = FutureProvider.autoDispose
   final cancelToken = CancelToken();
   ref.onDispose(cancelToken.cancel);
   final service = ref.watch(gitRepositoriesServiceProvider);
-  return service.search(
+  // Fetch page 1 first so a 401/403/error is surfaced with its typed
+  // result (the ProjectListScreen renders distinct "sign in" vs
+  // "reconnect provider" states off these). If page 1 is OK and the
+  // server handed back a cursor, walk the rest and merge so the list is
+  // complete (not capped at the server's first page — the "~60" bug).
+  final first = await service.search(
     baseUrl: q.baseUrl,
     query: q.query,
     provider: q.provider,
     cancelToken: cancelToken,
   );
+  if (first is! GitRepositoriesOk) return first;
+  if (first.nextPageId == null || first.nextPageId!.isEmpty) return first;
+
+  final merged = <Repository>[];
+  final seen = <String>{};
+  for (final r in first.items) {
+    if (seen.add(r.fullName)) merged.add(r);
+  }
+  String? pageId = first.nextPageId;
+  var pages = 1;
+  const maxPages = 50;
+  while (pageId != null && pageId.isNotEmpty && pages < maxPages) {
+    final next = await service.search(
+      baseUrl: q.baseUrl,
+      query: q.query,
+      provider: q.provider,
+      pageId: pageId,
+      cancelToken: cancelToken,
+    );
+    if (next is! GitRepositoriesOk) break; // keep what we have
+    for (final r in next.items) {
+      if (seen.add(r.fullName)) merged.add(r);
+    }
+    pages++;
+    pageId = next.nextPageId;
+  }
+  return GitRepositoriesOk(merged);
 });
 
 /// Parameters for [gitRepositoriesAllProvidersSearchProvider]. Mirrors

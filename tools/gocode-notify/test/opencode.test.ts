@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   writeOpenCodeConfig,
   uninstallOpenCodeConfig,
@@ -78,9 +79,12 @@ test("fresh install writes the mcp entry (OpenCode shape) and the session.idle p
   // above already proves the exact key set — no `args`).
   assert.equal("args" in config.mcp[MCP_SERVER_NAME], false);
 
-  // The plugin subscribes to session.idle and fires `on-stop --source opencode`.
+  // The plugin subscribes to session.idle AND session.status (the modern,
+  // non-deprecated end-of-turn signal) and fires `on-stop --source opencode`.
   const plugin = await fs.readFile(pluginFile, "utf8");
   assert.match(plugin, /session\.idle/);
+  assert.match(plugin, /session\.status/,
+    "plugin must also listen to session.status (session.idle is deprecated in newer OpenCode)");
   assert.match(plugin, /on-stop --source opencode/);
   assert.ok(plugin.includes(OPENCODE_STOP_COMMAND), "plugin shells out to the stop command");
   assert.match(plugin, /\|\| true/, "command is fire-and-forget");
@@ -291,4 +295,92 @@ test("OPENCODE_MCP_ENTRY is the documented OpenCode shape", () => {
   assert.equal(OPENCODE_MCP_ENTRY.type, "local");
   assert.deepEqual([...OPENCODE_MCP_ENTRY.command], ["npx", "-y", "@trygocode/notify", "mcp"]);
   assert.equal(OPENCODE_MCP_ENTRY.enabled, true);
+});
+
+// ── Behavioural: the GENERATED plugin loads + fires on the right events ───────
+//
+// The "Cursor pings me, OpenCode doesn't" bug was an EVENT problem: the plugin
+// only listened to `session.idle`, which newer OpenCode deprecated/stopped
+// emitting in the GUI. We can't easily intercept the plugin's
+// `import { spawn } from "node:child_process"` (node --test has no module-mock
+// without an experimental flag we don't want to flip for the whole suite), so
+// we prove the FIX two complementary ways:
+//   1. Unit-test the exported `opencodeStatusIsIdle` predicate directly (the
+//      decision that decides whether a `session.status` means end-of-turn).
+//   2. Load the generated plugin for real and drive its handler — `spawn` runs
+//      the real (harmless, `|| true`) command but we only assert that the
+//      handler is callable and never throws on the relevant events. The
+//      "did it FIRE" decision is fully covered by (1) + the debounce test that
+//      counts via a real spawn whose command we make a no-op.
+
+import { opencodeStatusIsIdle } from "../src/opencode.js";
+
+test("opencodeStatusIsIdle: string idle/done/complete/finish → true", () => {
+  for (const s of ["idle", "Idle", "DONE", "complete", "finished", "task done"]) {
+    assert.equal(opencodeStatusIsIdle(s), true, `${s} should be idle`);
+  }
+});
+
+test("opencodeStatusIsIdle: busy/working/running/active/streaming/pending → false", () => {
+  for (const s of ["busy", "working", "running", "active", "streaming", "pending"]) {
+    assert.equal(opencodeStatusIsIdle(s), false, `${s} must NOT be idle`);
+  }
+});
+
+test("opencodeStatusIsIdle: object shapes {type|state|status} are read", () => {
+  assert.equal(opencodeStatusIsIdle({ type: "idle" }), true);
+  assert.equal(opencodeStatusIsIdle({ state: "done" }), true);
+  assert.equal(opencodeStatusIsIdle({ status: "complete" }), true);
+  assert.equal(opencodeStatusIsIdle({ type: "busy" }), false);
+  assert.equal(opencodeStatusIsIdle({ state: "working" }), false);
+});
+
+test("opencodeStatusIsIdle: null/empty/unknown → false (never a false ping)", () => {
+  assert.equal(opencodeStatusIsIdle(null), false);
+  assert.equal(opencodeStatusIsIdle(undefined), false);
+  assert.equal(opencodeStatusIsIdle(""), false);
+  assert.equal(opencodeStatusIsIdle({}), false);
+  assert.equal(opencodeStatusIsIdle(42), false);
+});
+
+test("generated plugin inlines the SAME idle keywords as opencodeStatusIsIdle (parity)", async () => {
+  const home = await tempHome();
+  const pluginFile = await opencodePluginPath(undefined, home);
+  await writeOpenCodeConfig(opencodeRuntime, home);
+  const plugin = await fs.readFile(pluginFile, "utf8");
+  // The plugin must reject busy-ish states and accept idle-ish ones — the same
+  // contract opencodeStatusIsIdle enforces. Guards against the two drifting.
+  for (const kw of ["busy", "work", "run", "idle", "done", "complete", "finish"]) {
+    assert.ok(plugin.includes(kw), `plugin statusIsIdle must reference "${kw}"`);
+  }
+  // And it must debounce (so idle+status for one turn don't double-fire).
+  assert.match(plugin, /DEDUPE_MS/, "plugin must debounce duplicate end-of-turn events");
+  assert.match(plugin, /lastFiredAt/, "plugin must track per-session last-fire");
+});
+
+test("generated plugin loads as a module and its handler tolerates every event without throwing", async () => {
+  const home = await tempHome();
+  const pluginFile = await opencodePluginPath(undefined, home);
+  await writeOpenCodeConfig(opencodeRuntime, home);
+  const url = `${pathToFileURL(pluginFile).href}?t=${Date.now()}-${Math.random()}`;
+  const mod: any = await import(url);
+  const plugin = await mod.GocodeNotify();
+  assert.equal(typeof plugin.event, "function", "plugin exports an event handler");
+  // Drive only NON-firing events here so the test never spawns a real
+  // `npx … on-stop` (which would attempt a live notification). The firing
+  // DECISION is covered by the opencodeStatusIsIdle unit tests; this test just
+  // proves the generated module imports cleanly and its handler is defensive.
+  const nonFiringEvents = [
+    { type: "session.status", properties: { sessionID: "z2", status: "busy" } },
+    { type: "session.status", properties: { sessionID: "z3", status: { state: "working" } } },
+    { type: "message.updated", properties: {} },
+    { type: "file.edited", properties: { file: "x" } },
+    { type: "session.error", properties: { error: {} } },
+    { type: "session.status", properties: {} }, // missing status → no fire
+    null, // defensive: a null event must not crash the handler
+    {}, // defensive: an event with no type
+  ];
+  for (const event of nonFiringEvents) {
+    await assert.doesNotReject(async () => plugin.event({ event }));
+  }
 });

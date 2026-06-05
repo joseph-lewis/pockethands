@@ -189,13 +189,13 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
         timestamp: opts.timestamp,
         home: opts.home,
       });
-      await logLine(`auto-push path → ${push.outcome} (settings: ${resolved.source})`);
+      await logLine(`auto-push path → ${push.outcome} (source: ${source}, settings: ${resolved.source})`);
       return { mode: "push", settingsSource: resolved.source, push, repo, detail: push.detail };
     }
 
     // ── Step 3b: auto-push off → the plain `finished` notification (legacy flow). ──
     if (opts.dryRun) {
-      await logLine(`dry-run: would send finished (auto-push off, settings: ${resolved.source})`);
+      await logLine(`dry-run: would send finished (auto-push off, source: ${source}, settings: ${resolved.source})`);
       return { mode: "dry-run-send", settingsSource: resolved.source, repo };
     }
 
@@ -203,7 +203,7 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
     if (repo?.repo_label) payload.project = repo.repo_label;
     if (opts.dedupeKey) payload.dedupe_key = opts.dedupeKey;
     const sent = await sendImpl(payload);
-    await logLine(`send path → finished ${sent.ok ? "delivered" : "failed"} (settings: ${resolved.source})`);
+    await logLine(`send path → finished ${sent.ok ? "delivered" : "failed"} (source: ${source}, settings: ${resolved.source})`);
     return { mode: "send", settingsSource: resolved.source, send: sent, repo };
   } catch (err) {
     // Defence in depth: the dispatcher must never throw. Degrade to a logged
