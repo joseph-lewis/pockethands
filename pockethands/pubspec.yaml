@@ -136,6 +136,18 @@ dependencies:
   connectivity_plus: ^7.1.1
   path_provider: ^2.1.5
 
+  # On-device inference — native llama.cpp (GGUF) FFI binding (PRD §4.1 / T-L1,
+  # the make-or-break gate). `fcllama` is the maintained Flutter-first llama.cpp
+  # binding (classic plugin packaging: iOS pod + Android CMake/NDK, GGUF load +
+  # chat-template + completion) that the concrete `LlamaCppInferenceEngine`
+  # (llama_cpp_inference_engine.dart) drives behind the `localModelEnabled` gate
+  # (default OFF). Pinned to a concrete version per the oracle's T-L5b decision —
+  # the catalog stays swappable since the engine sits behind the
+  # `LocalInferenceEngine` interface (T-L5a). Classic plugin (NOT native-assets)
+  # so host `flutter test` never compiles/dlopens native code — the dual-OS
+  # build + on-device GGUF token smoke is the device sub-step (T-L5b2, PRD §6.9).
+  fcllama: 0.0.3
+
 # ---------------------------------------------------------------------------
 # Pin record_platform_interface to a version compatible with the resolved
 # record_linux 0.7.2. record_platform_interface 1.6.0 added abstract members
