@@ -70,3 +70,13 @@
 - Files changed: .ralph/tracker.md (box flip only)
 - Commit: (see ralph(iter-031) commit)
 - Notes: Test was ALREADY green from previously-committed T-C4a work — T-C4b is the verification checkpoint per the iter-30 oracle chunking decision. No source change needed; gates re-run to confirm green before checking the box. Next: T-C4c (projects_offline_cache_widget_test.dart) then check the T-C4 box + run Sentinel.
+
+### iter-032 @ 2026-06-05 14:52
+- Task picked: T-C4c — Get projects_offline_cache_widget_test.dart green (1st launch spinner→data; 2nd launch OFFLINE shows cached projects + count). Then check the T-C4 box, run Sentinel, commit feat(cache): T-C4c.
+- Result: success
+- Tests: pass (scoped: 1/1 in projects_offline_cache_widget_test.dart — `+1: All tests passed!`, ~0s, no hang)
+- Lint: pass (flutter analyze on touched test file → 1 PRE-EXISTING info `unintended_html_in_doc_comment` at :41 in the unchanged _ProjectsCount doc; 0 errors/0 warnings; not introduced by this change)
+- Sentinel: skipped (runId l5u90txocx7j7r2ybssqru1p — ANALYZER_NO_REPO_ACCESS infra error: Core couldn't read repo files from disk / container bind-mount; NOT a code finding; skip_if_unreachable=true → gate passed per §15)
+- Files changed: test/features/projects/projects_offline_cache_widget_test.dart (test-only; no production code)
+- Commit: (see ralph(iter-032) commit)
+- Notes: Test was HANGING until --timeout fired (SIGTERM at finalization). Root cause: it mixed REAL async (drift NativeDatabase.memory on a background isolate + fake service Future.delayed) with pumpAndSettle() inside testWidgets' fake-async zone, where those real timers never fire AND the CircularProgressIndicator animates forever so pumpAndSettle can never settle. Fix (idiomatic): wrap the flow in tester.runAsync() so real drift/network futures complete, replace pumpAndSettle() with explicit pump() frames + real Future.delayed(100ms) flushes, and tear the first ProviderScope down (pumpWidget(SizedBox())) so the offline relaunch genuinely re-hydrates from the drift cache. Documented intent preserved exactly. T-C4 box also checked — projects vertical slice (T-C4a/b/c) complete. Next: T-C5 (ConversationsRepository SWR).

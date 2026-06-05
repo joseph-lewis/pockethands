@@ -99,24 +99,42 @@ void main() {
       Repository(fullName: 'acme/three'),
     ];
 
-    // FIRST LAUNCH — empty cache → spinner first.
-    await tester.pumpWidget(harness());
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(find.text('3 projects'), findsNothing);
+    // The whole flow runs inside `runAsync` so the REAL async work — the drift
+    // (background-isolate) cache reads/writes and the fake service's delayed
+    // futures — actually completes. A plain widget test runs in a fake-async
+    // zone where those real timers/isolate replies never fire, and the
+    // `CircularProgressIndicator`'s perpetual animation means `pumpAndSettle`
+    // would spin forever (the SIGTERM hang). We therefore pump discrete frames
+    // and let real `Future.delayed`s flush the network + cache between them.
+    await tester.runAsync(() async {
+      // FIRST LAUNCH — empty cache → spinner first.
+      await tester.pumpWidget(harness());
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.text('3 projects'), findsNothing);
 
-    // …then the fetched data lands.
-    await tester.pumpAndSettle();
-    expect(find.text('3 projects'), findsOneWidget);
+      // …then the fetched data lands (network stub resolves, cache is written).
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await tester.pump();
+      expect(find.text('3 projects'), findsOneWidget);
 
-    // The fetch is now cached.
-    final cached = await db.repositoriesDao.getForAccount('github:111');
-    expect(cached, hasLength(3));
+      // The fetch is now cached.
+      final cached = await db.repositoriesDao.getForAccount('github:111');
+      expect(cached, hasLength(3));
 
-    // SECOND LAUNCH — network OFFLINE (fan-out returns []). A fresh ProviderScope
-    // over the SAME db must serve the cached projects + correct count.
-    service.offline = true;
-    await tester.pumpWidget(harness());
-    await tester.pumpAndSettle();
-    expect(find.text('3 projects'), findsOneWidget);
+      // Tear the first scope down so the relaunch re-runs the provider from a
+      // cold in-memory state and is forced to hydrate from the drift cache.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+
+      // SECOND LAUNCH — network OFFLINE (fan-out returns []). A fresh
+      // ProviderScope over the SAME db must serve the cached projects + count.
+      service.offline = true;
+      await tester.pumpWidget(harness());
+      await tester.pump();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await tester.pump();
+      expect(find.text('3 projects'), findsOneWidget);
+    });
   });
 }
