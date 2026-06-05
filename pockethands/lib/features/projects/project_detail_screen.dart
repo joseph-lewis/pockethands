@@ -31,6 +31,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/server/server_config.dart';
 import '../conversations/chat_screen.dart';
 import '../conversations/new_chat/new_chat_screen.dart';
+import '../local_models/offline_toggle_tile.dart';
 import '../settings/project_settings/project_settings_screen.dart';
 import 'app_conversation.dart';
 import 'app_conversations_service.dart';
@@ -116,22 +117,31 @@ class ProjectDetailScreen extends ConsumerWidget {
         icon: const Icon(Icons.add),
         label: const Text('New chat'),
       ),
-      body: RefreshIndicator(
-        onRefresh: () async {
-          final query = AppConversationsQuery(
-            baseUrl: baseUrl,
-            selectedRepository: fullName,
-          );
-          ref.invalidate(appConversationsSearchProvider(query));
-          // Wait on the new future so the spinner doesn't disappear
-          // instantly.
-          await ref.read(appConversationsSearchProvider(query).future);
-        },
-        child: async.when(
-          loading: () => const _ChatsLoading(),
-          error: (e, _) => _ChatsError(message: e.toString()),
-          data: (result) => _renderResult(context, result),
-        ),
+      body: Column(
+        children: [
+          // Offline-Ask T-L7c — per-project "Make available offline" toggle.
+          // Renders nothing when signed out (see OfflineToggleTile).
+          OfflineToggleTile(fullName: fullName, gitProvider: gitProvider),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: () async {
+                final query = AppConversationsQuery(
+                  baseUrl: baseUrl,
+                  selectedRepository: fullName,
+                );
+                ref.invalidate(appConversationsSearchProvider(query));
+                // Wait on the new future so the spinner doesn't disappear
+                // instantly.
+                await ref.read(appConversationsSearchProvider(query).future);
+              },
+              child: async.when(
+                loading: () => const _ChatsLoading(),
+                error: (e, _) => _ChatsError(message: e.toString()),
+                data: (result) => _renderResult(context, result),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
