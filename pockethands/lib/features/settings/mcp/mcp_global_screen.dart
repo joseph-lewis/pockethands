@@ -32,7 +32,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/cache/cache_scope.dart';
 import '../../../core/server/server_config.dart';
+import '../settings_cache_repository.dart';
 import 'mcp_block_dialog.dart';
 import 'mcp_classify.dart';
 import 'mcp_request_form_screen.dart';
@@ -92,8 +94,38 @@ class McpListController extends StateNotifier<McpListState> {
 
   final Ref _ref;
 
+  /// (Re)fetch the global MCP server list.
+  ///
+  /// T-C7b-2c — cache-first (PRD §5 T-C7): paint the last-known MCP list from
+  /// [SettingsCacheRepository] instantly (offline + perf win), then revalidate
+  /// against the network. A successful GET persists the fresh list for the next
+  /// cold/offline launch; an offline/failed GET keeps the cached list and
+  /// swallows the error (never wipe a good cache) — the typed error only
+  /// surfaces when there was nothing cached to fall back to.
   Future<void> refresh() async {
     state = state.copyWith(isLoading: true, clearLastError: true);
+
+    final cache = _ref.read(settingsCacheRepositoryProvider);
+    final scope = _ref.read(cacheScopeProvider);
+
+    // 1. Cache-first paint. `readBlob` never throws (null on cold/unavailable),
+    // so it's safe to await on the load path. The MCP list is stored as a JSON
+    // list of McpServerConfig blobs (an empty list is a real "no servers"
+    // value).
+    final cached = _decodeCachedServers(
+      await cache.readBlob(scope: scope, key: SettingsCacheKeys.mcpGlobal),
+    );
+    if (!mounted) return;
+    final hadCache = cached != null;
+    if (hadCache) {
+      state = state.copyWith(
+        isLoading: false,
+        unauthorized: false,
+        servers: cached,
+      );
+    }
+
+    // 2. Revalidate against the server.
     final service = _ref.read(mcpServiceProvider);
     final baseUrl = _ref.read(serverConfigProvider).baseUrl;
     final r = await service.getServers(baseUrl: baseUrl);
@@ -105,6 +137,12 @@ class McpListController extends StateNotifier<McpListState> {
           unauthorized: false,
           servers: servers,
         );
+        // Persist the fresh list for the next cold/offline launch.
+        await cache.writeBlob(
+          scope: scope,
+          key: SettingsCacheKeys.mcpGlobal,
+          value: servers.map((s) => s.toJson()).toList(),
+        );
       case GetMcpServersUnauthorized():
         state = state.copyWith(
           isLoading: false,
@@ -112,8 +150,26 @@ class McpListController extends StateNotifier<McpListState> {
           lastError: 'Your session expired. Please sign in again.',
         );
       case GetMcpServersError(:final message):
-        state = state.copyWith(isLoading: false, lastError: message);
+        // Offline / failed fetch: if we already painted a cached list, keep it
+        // and swallow the error; otherwise surface the typed error as before.
+        state = hadCache
+            ? state.copyWith(isLoading: false)
+            : state.copyWith(isLoading: false, lastError: message);
     }
+  }
+
+  /// Decode a cached blob (a JSON `List` of McpServerConfig maps) back into
+  /// models. Returns `null` for a cold/absent/corrupt cache so the caller can
+  /// tell "no cache" apart from "cached an empty list" (a real "no servers"
+  /// value).
+  static List<McpServerConfig>? _decodeCachedServers(Object? raw) {
+    if (raw is! List) return null;
+    final out = <McpServerConfig>[];
+    for (final item in raw) {
+      final s = McpServerConfig.fromJson(item);
+      if (s != null) out.add(s);
+    }
+    return List<McpServerConfig>.unmodifiable(out);
   }
 
   /// Add or update [server] and persist via `POST /settings`. Match

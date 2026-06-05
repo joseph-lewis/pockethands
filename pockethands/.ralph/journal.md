@@ -139,3 +139,13 @@
 - Files changed: lib/features/settings/rules/rules_global_screen.dart, lib/features/settings/rules/user_skills_service.dart, test/features/settings/rules/rules_list_controller_test.dart
 - Commit: e179d986
 - Notes: Skipped first-unchecked FOLLOW-UP(T-C8) — it gates the poll on ConnectivityController which only lands in T-C8 (unchecked); not runnable yet. Picked first independent runnable task T-C7b-2b. Mirrors T-C7b-2a SystemPromptController SWR pattern. Stashed 3 unrelated docs/ edits at iter start (ralph-iter-038-stash), restored after commit.
+
+### iter-039 @ 2026-06-05 15:56
+- Task picked: T-C7b-2c — Hydrate McpListController (global MCP list) cache-first via SettingsCacheRepository (McpServerConfig list blob). Unit test the controller seam.
+- Result: success
+- Tests: pass (scoped: test/features/settings/mcp/mcp_list_controller_test.dart — 4 cases)
+- Lint: pass (analyze on 2 touched files — No issues found)
+- Sentinel: unreachable (runId cqrv44euynp0j7ebpjbrl0yf — ANALYZER_NO_REPO_ACCESS: repo not bind-mounted into Sentinel container; git root is parent OpenHandApp dir so diff paths are prefixed pockethands/. Infra failure, skip_if_unreachable=true → gate passed.)
+- Files changed: lib/features/settings/mcp/mcp_global_screen.dart, test/features/settings/mcp/mcp_list_controller_test.dart
+- Commit: (see ralph(iter-039) commit)
+- Notes: Mirrored the merged T-C7b-2a/2b SWR pattern exactly. McpServerConfig already had lossless toJson/fromJson so no model change needed. Cache-first paint → revalidate → persist-on-ok / keep-on-offline; null scope is a no-op write (per-user isolation); never-wipe-on-empty preserved.
