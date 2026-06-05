@@ -60,3 +60,13 @@
 - Files changed: lib/features/projects/repositories_repository.dart (new), lib/features/projects/git_repositories_service.dart, lib/core/cache/app_database.dart, .ralph/tracker.md (inserted T-C4a/b/c sub-tasks above T-C4)
 - Commit: (see ralph(iter-030) commit)
 - Notes: Continued the substantial uncommitted iter-30 work (did NOT restart) per oracle Q-20260605T043756Z. appDatabaseProvider (keepAlive) + RepositoriesRepository account-namespaced SWR; providers wrap their paginated walk in a fetch() closure routed through repo.read(). FIXED a real regression in the on-disk impl: it serially awaited cache read+write, which HUNG widget tests (unmocked path_provider channel never replies) → provider stuck loading → CircularProgressIndicator animates forever → pumpAndSettle timeout. Fix honors the stated "cache is best-effort, never a hard dependency" invariant by bounding every cache op with a 2s timeout (liveness, not just error-handling) + making cold-path persist unawaited. Did NOT touch existing tests. T-C4b (repo unit test) and T-C4c (widget test + check T-C4 box) remain.
+
+### iter-031 @ 2026-06-05 14:52
+- Task picked: T-C4b — Get repositories_repository_test.dart green (cache-first emit, cold-cache await, never-overwrite-on-empty, account isolation). Gate: flutter test test/features/projects/repositories_repository_test.dart only.
+- Result: success
+- Tests: pass (scoped: 9/9 in repositories_repository_test.dart — cold-cache await+persist, warm-cache instant serve, empty-fetch-never-wipes, replaceAll exact-count swap, per-account isolation, null-scope passthrough, non-cacheable bypass, typed-failure surfaced, rawJson forward-compat round-trip)
+- Lint: pass (flutter analyze on repositories_repository.dart + test + app_database.dart → No issues found, 0.5s)
+- Sentinel: skipped (no code diff — the SWR impl + test were committed under T-C4a/iter-30 sweep; this iter's only change is the tracker box flip, nothing to review)
+- Files changed: .ralph/tracker.md (box flip only)
+- Commit: (see ralph(iter-031) commit)
+- Notes: Test was ALREADY green from previously-committed T-C4a work — T-C4b is the verification checkpoint per the iter-30 oracle chunking decision. No source change needed; gates re-run to confirm green before checking the box. Next: T-C4c (projects_offline_cache_widget_test.dart) then check the T-C4 box + run Sentinel.
