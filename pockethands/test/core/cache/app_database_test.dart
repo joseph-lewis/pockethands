@@ -19,8 +19,8 @@ void main() {
     await db.close();
   });
 
-  test('schema starts at version 1', () {
-    expect(db.schemaVersion, 1);
+  test('schema is at version 2 (T-C3 added the §4.4 content tables)', () {
+    expect(db.schemaVersion, 2);
   });
 
   test('cache_meta round-trips a key/value row', () async {

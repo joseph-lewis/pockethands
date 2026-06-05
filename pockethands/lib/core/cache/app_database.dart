@@ -1,13 +1,20 @@
 // Offline cache database (PRD §4.1 — Issue #14, Offline Cache / Local-First).
 //
-// T-C1 lays the foundation ONLY: a single `cache_meta` key/value table so we can
-// prove the native sqlite3 dependency builds on iOS + Android before any feature
-// tables (conversations, repositories, events, profiles, settings, outbox — added
-// in T-C3 per PRD §4.4) land. Nothing in the app reads or writes this yet.
+// T-C1 laid the foundation: a single `cache_meta` key/value table proving the
+// native sqlite3 dependency builds on iOS + Android. T-C3 fans out the real
+// per-account cache tables (PRD §4.4) plus account-scoped DAOs.
 //
-// IMPORTANT (AGENTS.md rule 2 / PRD §3): this database holds ONLY already-rendered
-// content the signed-in user is authorised to see. NO secrets (JWTs, OAuth tokens,
-// API keys) ever go here — those stay in `flutter_secure_storage`.
+// CARDINAL RULE — PER-USER ISOLATION (AGENTS.md rule 3 / PRD §2 hard constraints).
+// Every content table carries `account_id TEXT NOT NULL` (= `github:<id>`, the
+// canonical `Account.userId`). Every DAO read/delete is keyed `WHERE account_id = ?`
+// so two accounts on one device can NEVER see each other's cached data. A
+// red-on-leak unit test (test/core/cache/account_isolation_test.dart) guards this.
+//
+// IMPORTANT (AGENTS.md rule 2 / PRD §3 / R6): this database holds ONLY
+// already-rendered content the signed-in user is authorised to see. NO secrets
+// (JWTs, OAuth tokens, API keys) ever go here — those stay in
+// `flutter_secure_storage`. The cache tables store rendered list/chat/settings
+// content keyed by account, never credentials.
 import 'dart:io';
 
 import 'package:drift/drift.dart';
@@ -16,10 +23,13 @@ import 'package:path_provider/path_provider.dart';
 
 part 'app_database.g.dart';
 
-/// Generic key/value scratch table. T-C1 ships this alone as the build-gate
-/// smoke table; later tasks add the real per-account cache tables (PRD §4.4).
+/// Generic key/value scratch table (shipped in T-C1 as the build-gate smoke
+/// table). Kept as a process-wide diagnostic/meta store. Per-account sync
+/// bookkeeping (PRD §4.4 `cache_meta.last_full_sync_at`) is recorded here under
+/// a namespaced key (`sync:<account_id>:<scope>`) so we don't break T-C1's
+/// schema/test; all account-scoped *content* lives in the tables below.
 ///
-/// `updatedAt` lets future eviction logic (T-C10 TTL/LRU) reason about freshness.
+/// `updatedAt` lets eviction logic (T-C10 TTL/LRU) reason about freshness.
 class CacheMeta extends Table {
   TextColumn get key => text()();
   TextColumn get value => text()();
@@ -29,7 +39,122 @@ class CacheMeta extends Table {
   Set<Column> get primaryKey => {key};
 }
 
-@DriftDatabase(tables: [CacheMeta])
+/// PRD §4.4 `cache_conversations`. Indexed columns are denormalised out of
+/// [rawJson] for query/sort; `raw_json` holds the full `AppConversation.toJson()`
+/// so forward-compat server fields survive without a migration.
+class CacheConversations extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get id => text()();
+  TextColumn get selectedRepository => text().nullable()();
+  TextColumn get title => text().nullable()();
+  TextColumn get status => text().nullable()();
+  TextColumn get sandboxId => text().nullable()();
+  DateTimeColumn get lastUpdatedAt => dateTime().nullable()();
+  TextColumn get rawJson => text()();
+  DateTimeColumn get cachedAt => dateTime().clientDefault(DateTime.now)();
+
+  @override
+  Set<Column> get primaryKey => {accountId, id};
+}
+
+/// PRD §4.4 `cache_repositories`. Cross-provider identity is
+/// `(account_id, git_provider, full_name)` — matches the pagination de-dup fix.
+class CacheRepositories extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get gitProvider => text()();
+  TextColumn get fullName => text()();
+  BoolColumn get isPrivate => boolean().nullable()();
+  TextColumn get description => text().nullable()();
+  TextColumn get rawJson => text()();
+  DateTimeColumn get cachedAt => dateTime().clientDefault(DateTime.now)();
+
+  @override
+  Set<Column> get primaryKey => {accountId, gitProvider, fullName};
+}
+
+/// PRD §4.4 `cache_events`. The chat transcript (prompts + responses) for
+/// offline read, ordered by `seq` within a conversation.
+class CacheEvents extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get conversationId => text()();
+  TextColumn get eventId => text()();
+  IntColumn get seq => integer()();
+  TextColumn get rawJson => text()();
+  DateTimeColumn get cachedAt => dateTime().clientDefault(DateTime.now)();
+
+  @override
+  Set<Column> get primaryKey => {accountId, conversationId, eventId};
+}
+
+/// PRD §4.4 `cache_profiles` — LLM profiles keyed by name per account.
+class CacheProfiles extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get name => text()();
+  TextColumn get rawJson => text()();
+  DateTimeColumn get cachedAt => dateTime().clientDefault(DateTime.now)();
+
+  @override
+  Set<Column> get primaryKey => {accountId, name};
+}
+
+/// PRD §4.4 `cache_active_profile` — one row per account naming the active
+/// profile.
+class CacheActiveProfile extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get name => text()();
+
+  @override
+  Set<Column> get primaryKey => {accountId};
+}
+
+/// PRD §4.4 `cache_settings` — generic blob store keyed by a structured `key`
+/// (`project:<repo>`, `notify:<repo|global>`, `global_project_settings`,
+/// `system_prompt`, `rules_global`, `mcp_global`). Settings models already
+/// round-trip, so this stays a generic blob store.
+class CacheSettings extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get key => text()();
+  TextColumn get rawJson => text()();
+  DateTimeColumn get cachedAt => dateTime().clientDefault(DateTime.now)();
+
+  @override
+  Set<Column> get primaryKey => {accountId, key};
+}
+
+/// PRD §4.4 / §4.6 `outbox_prompts` — the offline prompt queue. Drained
+/// oldest-first by the OutboxFlusher (T-C9). `id` is an autoincrement surrogate
+/// so the queue keeps strict FIFO order independent of timestamps.
+class OutboxPrompts extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get accountId => text()();
+  TextColumn get conversationId => text()();
+  TextColumn get body => text()();
+  TextColumn get attachmentsJson => text().nullable()();
+  DateTimeColumn get createdAt => dateTime().clientDefault(DateTime.now)();
+  IntColumn get attempts => integer().withDefault(const Constant(0))();
+  TextColumn get lastError => text().nullable()();
+}
+
+@DriftDatabase(
+  tables: [
+    CacheMeta,
+    CacheConversations,
+    CacheRepositories,
+    CacheEvents,
+    CacheProfiles,
+    CacheActiveProfile,
+    CacheSettings,
+    OutboxPrompts,
+  ],
+  daos: [
+    ConversationsDao,
+    RepositoriesDao,
+    EventsDao,
+    ProfilesDao,
+    SettingsDao,
+    OutboxDao,
+  ],
+)
 class AppDatabase extends _$AppDatabase {
   /// Production constructor opens the on-disk SQLite file under the app-support
   /// directory. Tests pass an in-memory executor (`NativeDatabase.memory()`).
@@ -37,7 +162,54 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+        onCreate: (m) async {
+          await m.createAll();
+          await _createIndexes();
+        },
+        onUpgrade: (m, from, to) async {
+          // v1 (T-C1) shipped `cache_meta` only. v2 (T-C3) adds the §4.4
+          // content tables. No release shipped v1, but migrate cleanly anyway.
+          if (from < 2) {
+            await m.createTable(cacheConversations);
+            await m.createTable(cacheRepositories);
+            await m.createTable(cacheEvents);
+            await m.createTable(cacheProfiles);
+            await m.createTable(cacheActiveProfile);
+            await m.createTable(cacheSettings);
+            await m.createTable(outboxPrompts);
+            await _createIndexes();
+          }
+        },
+      );
+
+  /// PRD §4.4 indexes. Created with `IF NOT EXISTS` so onCreate/onUpgrade are
+  /// both idempotent.
+  Future<void> _createIndexes() async {
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_conv_account_updated '
+      'ON cache_conversations (account_id, last_updated_at DESC)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_conv_account_repo '
+      'ON cache_conversations (account_id, selected_repository)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_repo_account '
+      'ON cache_repositories (account_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_events_account_conv_seq '
+      'ON cache_events (account_id, conversation_id, seq)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_outbox_account_created '
+      'ON outbox_prompts (account_id, created_at)',
+    );
+  }
 
   /// Opens the cache DB lazily on a `path_provider` app-support path. Using
   /// app-support (not documents/temp) keeps the cache out of iCloud/user-visible
@@ -51,4 +223,212 @@ class AppDatabase extends _$AppDatabase {
       return NativeDatabase.createInBackground(file);
     });
   }
+}
+
+/// Conversations cache DAO. Every read/delete is `WHERE account_id = ?`
+/// (AGENTS.md rule 3). Repositories (T-C5) write through [upsert] and watch via
+/// [watchForAccount].
+@DriftAccessor(tables: [CacheConversations])
+class ConversationsDao extends DatabaseAccessor<AppDatabase>
+    with _$ConversationsDaoMixin {
+  ConversationsDao(super.db);
+
+  Future<void> upsert(CacheConversationsCompanion row) =>
+      into(cacheConversations).insertOnConflictUpdate(row);
+
+  Future<void> upsertAll(Iterable<CacheConversationsCompanion> rows) =>
+      batch((b) => b.insertAllOnConflictUpdate(cacheConversations, rows.toList()));
+
+  /// Most-recent-first, scoped to [accountId].
+  Future<List<CacheConversation>> getForAccount(String accountId) =>
+      (select(cacheConversations)
+            ..where((t) => t.accountId.equals(accountId))
+            ..orderBy([
+              (t) => OrderingTerm(
+                    expression: t.lastUpdatedAt,
+                    mode: OrderingMode.desc,
+                  ),
+            ]))
+          .get();
+
+  /// Reactive variant for SWR widgets (T-C5).
+  Stream<List<CacheConversation>> watchForAccount(String accountId) =>
+      (select(cacheConversations)
+            ..where((t) => t.accountId.equals(accountId))
+            ..orderBy([
+              (t) => OrderingTerm(
+                    expression: t.lastUpdatedAt,
+                    mode: OrderingMode.desc,
+                  ),
+            ]))
+          .watch();
+
+  Future<List<CacheConversation>> getForRepository(
+    String accountId,
+    String selectedRepository,
+  ) =>
+      (select(cacheConversations)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.selectedRepository.equals(selectedRepository))
+            ..orderBy([
+              (t) => OrderingTerm(
+                    expression: t.lastUpdatedAt,
+                    mode: OrderingMode.desc,
+                  ),
+            ]))
+          .get();
+
+  Future<int> deleteForAccount(String accountId) =>
+      (delete(cacheConversations)..where((t) => t.accountId.equals(accountId)))
+          .go();
+}
+
+/// Repositories cache DAO — `WHERE account_id = ?` baked in.
+@DriftAccessor(tables: [CacheRepositories])
+class RepositoriesDao extends DatabaseAccessor<AppDatabase>
+    with _$RepositoriesDaoMixin {
+  RepositoriesDao(super.db);
+
+  Future<void> upsert(CacheRepositoriesCompanion row) =>
+      into(cacheRepositories).insertOnConflictUpdate(row);
+
+  Future<void> upsertAll(Iterable<CacheRepositoriesCompanion> rows) =>
+      batch((b) => b.insertAllOnConflictUpdate(cacheRepositories, rows.toList()));
+
+  Future<List<CacheRepository>> getForAccount(String accountId) =>
+      (select(cacheRepositories)..where((t) => t.accountId.equals(accountId)))
+          .get();
+
+  Stream<List<CacheRepository>> watchForAccount(String accountId) =>
+      (select(cacheRepositories)..where((t) => t.accountId.equals(accountId)))
+          .watch();
+
+  Future<int> deleteForAccount(String accountId) =>
+      (delete(cacheRepositories)..where((t) => t.accountId.equals(accountId)))
+          .go();
+}
+
+/// Events (transcript) cache DAO — `WHERE account_id = ?` baked in.
+@DriftAccessor(tables: [CacheEvents])
+class EventsDao extends DatabaseAccessor<AppDatabase> with _$EventsDaoMixin {
+  EventsDao(super.db);
+
+  Future<void> upsert(CacheEventsCompanion row) =>
+      into(cacheEvents).insertOnConflictUpdate(row);
+
+  Future<void> upsertAll(Iterable<CacheEventsCompanion> rows) =>
+      batch((b) => b.insertAllOnConflictUpdate(cacheEvents, rows.toList()));
+
+  /// Transcript for one conversation, ordered by `seq`, scoped to [accountId].
+  Future<List<CacheEvent>> getForConversation(
+    String accountId,
+    String conversationId,
+  ) =>
+      (select(cacheEvents)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.conversationId.equals(conversationId))
+            ..orderBy([(t) => OrderingTerm(expression: t.seq)]))
+          .get();
+
+  Stream<List<CacheEvent>> watchForConversation(
+    String accountId,
+    String conversationId,
+  ) =>
+      (select(cacheEvents)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.conversationId.equals(conversationId))
+            ..orderBy([(t) => OrderingTerm(expression: t.seq)]))
+          .watch();
+
+  Future<int> deleteForAccount(String accountId) =>
+      (delete(cacheEvents)..where((t) => t.accountId.equals(accountId))).go();
+}
+
+/// Profiles + active-profile cache DAO — `WHERE account_id = ?` baked in.
+@DriftAccessor(tables: [CacheProfiles, CacheActiveProfile])
+class ProfilesDao extends DatabaseAccessor<AppDatabase>
+    with _$ProfilesDaoMixin {
+  ProfilesDao(super.db);
+
+  Future<void> upsert(CacheProfilesCompanion row) =>
+      into(cacheProfiles).insertOnConflictUpdate(row);
+
+  Future<void> upsertAll(Iterable<CacheProfilesCompanion> rows) =>
+      batch((b) => b.insertAllOnConflictUpdate(cacheProfiles, rows.toList()));
+
+  Future<List<CacheProfile>> getForAccount(String accountId) =>
+      (select(cacheProfiles)..where((t) => t.accountId.equals(accountId))).get();
+
+  Future<void> setActiveProfile(String accountId, String name) =>
+      into(cacheActiveProfile).insertOnConflictUpdate(
+        CacheActiveProfileCompanion(
+          accountId: Value(accountId),
+          name: Value(name),
+        ),
+      );
+
+  Future<String?> getActiveProfile(String accountId) async {
+    final row = await (select(cacheActiveProfile)
+          ..where((t) => t.accountId.equals(accountId)))
+        .getSingleOrNull();
+    return row?.name;
+  }
+
+  Future<int> deleteForAccount(String accountId) async {
+    final n = await (delete(cacheProfiles)
+          ..where((t) => t.accountId.equals(accountId)))
+        .go();
+    await (delete(cacheActiveProfile)
+          ..where((t) => t.accountId.equals(accountId)))
+        .go();
+    return n;
+  }
+}
+
+/// Settings blob cache DAO — `WHERE account_id = ?` baked in.
+@DriftAccessor(tables: [CacheSettings])
+class SettingsDao extends DatabaseAccessor<AppDatabase>
+    with _$SettingsDaoMixin {
+  SettingsDao(super.db);
+
+  Future<void> put(CacheSettingsCompanion row) =>
+      into(cacheSettings).insertOnConflictUpdate(row);
+
+  Future<String?> getValue(String accountId, String key) async {
+    final row = await (select(cacheSettings)
+          ..where((t) => t.accountId.equals(accountId) & t.key.equals(key)))
+        .getSingleOrNull();
+    return row?.rawJson;
+  }
+
+  Future<List<CacheSetting>> getForAccount(String accountId) =>
+      (select(cacheSettings)..where((t) => t.accountId.equals(accountId))).get();
+
+  Future<int> deleteForAccount(String accountId) =>
+      (delete(cacheSettings)..where((t) => t.accountId.equals(accountId))).go();
+}
+
+/// Offline outbox DAO — `WHERE account_id = ?` baked in; drains oldest-first.
+@DriftAccessor(tables: [OutboxPrompts])
+class OutboxDao extends DatabaseAccessor<AppDatabase> with _$OutboxDaoMixin {
+  OutboxDao(super.db);
+
+  Future<int> enqueue(OutboxPromptsCompanion row) =>
+      into(outboxPrompts).insert(row);
+
+  /// Oldest-first (FIFO) drain order, scoped to [accountId].
+  Future<List<OutboxPrompt>> getForAccount(String accountId) =>
+      (select(outboxPrompts)
+            ..where((t) => t.accountId.equals(accountId))
+            ..orderBy([(t) => OrderingTerm(expression: t.id)]))
+          .get();
+
+  Future<void> delete_(int id) =>
+      (delete(outboxPrompts)..where((t) => t.id.equals(id))).go();
+
+  Future<int> deleteForAccount(String accountId) =>
+      (delete(outboxPrompts)..where((t) => t.accountId.equals(accountId))).go();
 }

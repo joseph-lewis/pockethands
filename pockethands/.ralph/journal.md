@@ -36,3 +36,13 @@
 - Files changed: lib/features/projects/app_conversation.dart, lib/features/projects/repository.dart, lib/features/conversations/event.dart, lib/features/conversations/profiles_service.dart, test/cache_model_round_trip_test.dart
 - Commit: (see ralph(iter-028) commit)
 - Notes: Each model gained an optional echoed `raw` map; toJson echoes it verbatim (unknown fields survive) or synthesizes a canonical map from typed fields. `raw` excluded from ==/hashCode so server-decoded and constructor-built instances with equal typed fields compare equal. Added value equality to LlmProfile (it had none — required for the round-trip assert). No fromJson decode behavior changed (additive only). No secrets serialized (test asserts toJson omits `api_key`).
+
+### iter-029 @ 2026-06-05 14:02
+- Task picked: T-C3 — Add `activeAccountIdProvider` (github:<id>) + `cacheScopeProvider`; add §4.4 drift tables + DAOs with `WHERE account_id=?` baked in; RED-on-leak isolation test (AGENTS.md rule 3 gate).
+- Result: success
+- Tests: pass (10 scoped: 8 new isolation/wipe + 2 existing cache_meta/schema; full suite skipped per hazard rule)
+- Lint: pass (flutter analyze on touched lib/core/cache + test/core/cache → No issues found; full repo exits 1 only on the 9 documented pre-existing INFO lints, none in my files — no regression)
+- Sentinel: skipped (runId e0fp1770qo1h9ogf8yfwisf9 — verdict pass/0 findings but 8/8 analyzer modules hit transient 429 rate-limit on cx/gpt-5.5-review; infra outage, not a code finding; skip_if_unreachable=true → gate passed per §15)
+- Files changed: lib/core/cache/app_database.dart (+app_database.g.dart regen), lib/core/cache/cache_scope.dart, test/core/cache/account_isolation_test.dart, test/core/cache/app_database_test.dart
+- Commit: (see ralph(iter-029) commit)
+- Notes: 7 §4.4 tables added (conversations/repositories/events/profiles/active_profile/settings/outbox), each with account_id in the PK + per-table DAO where every read/delete is account-fenced. schemaVersion 1→2 with idempotent onUpgrade (createTable + CREATE INDEX IF NOT EXISTS). Interpretation: kept T-C1's generic cache_meta kv table (don't break its passing test); §4.4 cache_meta.last_full_sync_at recorded there under namespaced key `sync:<account>:<scope>` rather than a 2nd meta table — reversible, low-risk, noted in code. cacheScopeProvider kept distinct from activeAccountIdProvider as an indirection seam. No UI wired through yet (starts T-C4).
