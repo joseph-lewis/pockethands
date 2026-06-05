@@ -129,3 +129,13 @@
 - Files changed: lib/features/settings/system_prompt/system_prompt_screen.dart, test/features/settings/system_prompt/system_prompt_controller_test.dart, .ralph/tracker.md
 - Commit: (see ralph(iter-037) commit)
 - Notes: SKIP-FORWARD: first-unchecked was "FOLLOW-UP (T-C8): gate the 2s poll on ConnectivityController" but ConnectivityController/connectivity_plus aren't in lib/ until T-C8 (grep-verified) → blocked, skipped. Next runnable independent task = T-C7b-2. T-C7b-2 bundles FOUR global controllers (system prompt, global rules, global MCP list, global project-settings) + per-seam tests = clear timeout risk (T-C7b-1 spent a full iter on ONE controller). Per the iter-30 oracle's STANDING guidance to pre-chunk T-C5..T-C7 vertical slices (already applied by T-C7b-1), I ADDED T-C7b-2a/2b/2c/2d sub-checkboxes above the verbatim T-C7b-2 line and shipped the first (system prompt). refresh() now reads SettingsCacheRepository.readBlob(scope, systemPrompt) first → seeds savedValue → revalidates; success writeBlob's the fresh value; offline keeps cache + swallows error (typed loadError only when nothing cached). Per-user isolation (cacheScopeProvider, null=no-op) + no-secrets preserved. Mirrors T-C7b-1 exactly. Save path untouched.
+
+### iter-038 @ 2026-06-05 15:50
+- Task picked: T-C7b-2b — Hydrate RulesListController (global rules) cache-first via SettingsCacheRepository (UserSkill list blob; add UserSkill.toJson). Unit test the controller seam.
+- Result: success
+- Tests: pass (scoped: 4/4 — rules_list_controller_test.dart; cold-cache fetch+persist, warm-cache offline paint+lossless triggers round-trip, null-scope passthrough, cold-cache offline typed error)
+- Lint: pass (analyze 3 touched files — No issues found)
+- Sentinel: skipped (infra: ANALYZER_NO_REPO_ACCESS — diff lists pockethands/... paths the Sentinel container couldn't read; git toplevel is the parent OpenHandApp dir. skip_if_unreachable=true → passed gate. runId iwcld6d9u7hdcrws8rle3k1m)
+- Files changed: lib/features/settings/rules/rules_global_screen.dart, lib/features/settings/rules/user_skills_service.dart, test/features/settings/rules/rules_list_controller_test.dart
+- Commit: e179d986
+- Notes: Skipped first-unchecked FOLLOW-UP(T-C8) — it gates the poll on ConnectivityController which only lands in T-C8 (unchecked); not runnable yet. Picked first independent runnable task T-C7b-2b. Mirrors T-C7b-2a SystemPromptController SWR pattern. Stashed 3 unrelated docs/ edits at iter start (ralph-iter-038-stash), restored after commit.

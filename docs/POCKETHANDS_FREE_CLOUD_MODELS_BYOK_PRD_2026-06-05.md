@@ -275,8 +275,12 @@ ids at implementation time** (vendors change these; the table is a starting poin
    operator-funded API key. BYO-key only. If a task tempts you toward a shared key,
    STOP — that's N1 (rejected on cost + ToS + scale grounds, §0).
 2. **NO SERVER CHANGES.** Everything goes through the existing `{model, base_url,
-   api_key}` profiles contract + existing endpoints. If you think you need a server
-   change, you're doing it wrong — raise a question.
+   api_key}` profiles contract + existing endpoints. If a task *seems* to need a server
+   change, you're doing it wrong: **do NOT stop and wait for a human** — re-scope the
+   task to stay client-side (the contract already supports BYO endpoints), log a
+   one-line `.ralph/tracker.md` note explaining what you avoided, and continue. If it
+   truly cannot be done client-side, mark that task **deferred** in the tracker and move
+   to the next task rather than blocking the loop.
 3. **NEVER LOG OR LEAK KEYS.** API keys are secrets — never print, never put in
    cache, never include in analytics/Sentinel diffs. Same handling as today.
 4. **DON'T REGRESS SAVED DEFAULTS.** Active profile, Autopilot/Sentinel default

@@ -185,8 +185,11 @@ in any order; the ordering below is by blast-radius (smallest first).
 
 ## 4. Hard guardrails (for Ralph)
 1. **SERVER ALREADY EXISTS for community + notify.** Build CLIENT + WIRING only; do
-   NOT re-implement or alter the `mcp_community/` or notify server overlays unless a
-   genuine bug blocks the client (then raise a question first).
+   NOT re-implement or alter the `mcp_community/` or notify server overlays. If a
+   genuine server bug blocks the client, **do NOT stop and wait for a human** — pick
+   the smallest safe client-side workaround, write a `NOTE:`/`TODO(server):` in the
+   code + a one-line entry in `.ralph/tracker.md` describing the suspected server bug,
+   and continue. (Unattended-safe: never block the loop on a question.)
 2. **ISOLATION IS NON-NEGOTIABLE** — submissions, settings, and especially any pooled
    sandbox stay per-user. A pooled container MUST be owner-bound before any user data;
    if you can't prove it, DON'T ship the pool (T-P5 is optional by design).

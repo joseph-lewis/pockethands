@@ -411,9 +411,16 @@ the registry contains no mutating tool and that path-escape attempts are rejecte
 
 ## 6. Hard guardrails (apply to EVERY task — for Ralph)
 
-1. **DEPENDS ON OFFLINE-CACHE PRD.** Do not start until the offline-cache PRD's
-   drift DB + `ConnectivityController` + model `toJson`s exist. If they don't, STOP
-   and raise a question — do not reimplement them here.
+1. **DEPENDS ON OFFLINE-CACHE PRD.** This PRD is queued to run AFTER the offline-cache
+   PRD, so its drift DB + `ConnectivityController` + model `toJson`s should already
+   exist. **Unattended-safe dependency handling (do NOT stop and wait for a human):**
+   at the start of the first task, check for those primitives. If present → proceed
+   normally. If a primitive is MISSING, do NOT reimplement the whole cache layer and do
+   NOT block the loop — instead create the **minimal thin shim** needed for THIS PRD's
+   task (e.g. a small connectivity check or a narrow local-store accessor), clearly
+   marked `// SHIM: offline-cache primitive not found — see tracker`, log a one-line
+   `.ralph/tracker.md` note, and continue. Keep shims minimal and additive so the real
+   cache layer can replace them later without conflict.
 2. **READ-ONLY IS NON-NEGOTIABLE.** The local engine NEVER gets a write/edit/delete/
    exec/network tool. If a task tempts you to add one, STOP — that's N1/N6, a future
    PRD. The "no mutating tool" test is a release gate.
