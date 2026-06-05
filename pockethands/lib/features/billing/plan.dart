@@ -19,6 +19,30 @@ import 'package:flutter/foundation.dart';
 /// tier string this build of the app doesn't recognise yet.
 enum BillingTier { free, pro, power, team, unknown }
 
+/// The two purchase cadences offered for the paid tiers (mirrors the server's
+/// `BillingCycle = Literal['monthly', 'yearly']` in `schemas.py`).
+enum BillingCycle { monthly, yearly }
+
+/// The wire string the server's `CheckoutRequest.tier` Literal accepts. Only
+/// the self-serve paid tiers are purchasable — Free is $0 (no checkout) and
+/// Team is contact-us — so anything else returns `null` (caller must guard).
+String? purchasableTierToWire(BillingTier tier) {
+  switch (tier) {
+    case BillingTier.pro:
+      return 'pro';
+    case BillingTier.power:
+      return 'power';
+    case BillingTier.free:
+    case BillingTier.team:
+    case BillingTier.unknown:
+      return null;
+  }
+}
+
+/// The wire string the server's `CheckoutRequest.cycle` Literal accepts.
+String billingCycleToWire(BillingCycle cycle) =>
+    cycle == BillingCycle.yearly ? 'yearly' : 'monthly';
+
 /// Parse a wire `tier` string (`"free"`, `" Pro "`, …) to a [BillingTier].
 /// Case-insensitive + whitespace-tolerant; anything else → [BillingTier.unknown].
 BillingTier billingTierFromString(Object? raw) {

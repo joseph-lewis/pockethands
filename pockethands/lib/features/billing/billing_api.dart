@@ -24,6 +24,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/server/server_config.dart';
 import 'plan.dart';
 
 /// Raised when the plan endpoint replies non-2xx (or the network fails).
@@ -106,6 +107,84 @@ class BillingApi {
     }
   }
 
+  static const String _checkoutPath = '/api/billing/checkout';
+  static const String _portalPath = '/api/billing/portal';
+
+  /// `POST /api/billing/checkout` — start a hosted Stripe Checkout for the
+  /// chosen ([tier], [cycle]) and return the URL the app should open
+  /// (Commercial PRD §4 T-C3/T-C5: "Upgrade → checkout URL"). The client sends
+  /// only (tier, cycle); the server maps it to a Price id (PRD §5 rule 3 — the
+  /// app reflects, it never asserts billing internals). Throws
+  /// [BillingApiException] for an un-purchasable tier or any non-2xx response.
+  Future<String> createCheckoutSession({
+    required String baseUrl,
+    required BillingTier tier,
+    required BillingCycle cycle,
+  }) async {
+    final tierWire = purchasableTierToWire(tier);
+    if (tierWire == null) {
+      throw const BillingApiException(0, 'This plan cannot be purchased.');
+    }
+    return _postForUrl(
+      baseUrl: baseUrl,
+      path: _checkoutPath,
+      body: <String, dynamic>{
+        'tier': tierWire,
+        'cycle': billingCycleToWire(cycle),
+      },
+    );
+  }
+
+  /// `POST /api/billing/portal` — open the Stripe Customer Portal for the
+  /// caller's existing subscription and return its URL (PRD §4 T-C5: "Manage
+  /// billing → portal URL"). A `409` means the caller has never subscribed —
+  /// surfaced via the typed exception so the UI can route them to checkout.
+  Future<String> createPortalSession({required String baseUrl}) async {
+    return _postForUrl(baseUrl: baseUrl, path: _portalPath);
+  }
+
+  /// Shared POST → `{url}` helper for the two session endpoints. Mirrors
+  /// [fetchCurrentPlan]'s validate-status + decode + error-mapping posture, but
+  /// (unlike the reflection endpoint) DOES throw on failure: starting a
+  /// purchase is an explicit user action, so the screen must surface the error
+  /// rather than silently degrade.
+  Future<String> _postForUrl({
+    required String baseUrl,
+    required String path,
+    Map<String, dynamic>? body,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(baseUrl);
+    if (normalized == null) {
+      throw const BillingApiException(0, 'Server URL is not configured.');
+    }
+    try {
+      final response = await _dio.post<dynamic>(
+        '$normalized$path',
+        data: body,
+        options: Options(
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      final code = response.statusCode ?? 0;
+      final data = _decode(response.data);
+      if (code >= 200 && code < 300) {
+        final url = _str(_map(data)?['url']);
+        if (url == null) {
+          throw const BillingApiException(
+              502, 'Billing server did not return a URL.');
+        }
+        return url;
+      }
+      final errBody = _map(data);
+      final detail = _str(errBody?['detail']) ?? _str(errBody?['message']);
+      throw BillingApiException(code, detail ?? _statusMessage(code));
+    } on DioException catch (e) {
+      throw BillingApiException(0, _humanize(e));
+    }
+  }
+
   static String _statusMessage(int code) {
     switch (code) {
       case 0:
@@ -145,4 +224,14 @@ class BillingApi {
 /// request carries the active account's JWT (matches [gitOpsApiProvider]).
 final billingApiProvider = Provider<BillingApi>((ref) {
   return BillingApi(dio: ref.watch(authenticatedDioProvider));
+});
+
+/// The caller's current plan, fetched against the active server. Always
+/// resolves (degrades to [Plan.free] on any failure, PRD §5 rule 6) so the
+/// Plans screen / badge can render unconditionally. Refreshable via
+/// `ref.invalidate(currentPlanProvider)` after a checkout returns.
+final currentPlanProvider = FutureProvider<Plan>((ref) async {
+  final api = ref.watch(billingApiProvider);
+  final baseUrl = ref.watch(serverConfigProvider).baseUrl;
+  return api.fetchCurrentPlanOrFree(baseUrl: baseUrl);
 });

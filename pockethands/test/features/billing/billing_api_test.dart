@@ -104,4 +104,97 @@ void main() {
     final plan = await api.fetchCurrentPlanOrFree(baseUrl: _baseUrl);
     expect(plan, Plan.free);
   });
+
+  test('createCheckoutSession posts {tier,cycle} and returns the url',
+      () async {
+    final adapter = _StubAdapter(
+      (_) async => _json(<String, dynamic>{'url': 'https://checkout.test/s/1'}),
+    );
+    final api = BillingApi(dio: _dio(adapter));
+
+    final url = await api.createCheckoutSession(
+      baseUrl: _baseUrl,
+      tier: BillingTier.power,
+      cycle: BillingCycle.yearly,
+    );
+    expect(url, 'https://checkout.test/s/1');
+
+    final opts = adapter.lastOptions!;
+    expect(opts.method, 'POST');
+    expect(opts.uri.toString(), 'http://example.test/api/billing/checkout');
+    expect(opts.data, <String, dynamic>{'tier': 'power', 'cycle': 'yearly'});
+  });
+
+  test('createCheckoutSession rejects an un-purchasable tier before any request',
+      () async {
+    final adapter = _StubAdapter((_) async => _json(const <String, dynamic>{}));
+    final api = BillingApi(dio: _dio(adapter));
+
+    expect(
+      () => api.createCheckoutSession(
+        baseUrl: _baseUrl,
+        tier: BillingTier.free,
+        cycle: BillingCycle.monthly,
+      ),
+      throwsA(isA<BillingApiException>()),
+    );
+    expect(adapter.lastOptions, isNull);
+  });
+
+  test('createCheckoutSession maps a non-2xx to a typed exception', () async {
+    final adapter = _StubAdapter(
+      (_) async => _json(<String, dynamic>{'detail': 'not configured'},
+          status: 503),
+    );
+    final api = BillingApi(dio: _dio(adapter));
+
+    expect(
+      () => api.createCheckoutSession(
+        baseUrl: _baseUrl,
+        tier: BillingTier.pro,
+        cycle: BillingCycle.monthly,
+      ),
+      throwsA(isA<BillingApiException>()
+          .having((e) => e.statusCode, 'statusCode', 503)
+          .having((e) => e.message, 'message', 'not configured')),
+    );
+  });
+
+  test('createPortalSession returns the portal url', () async {
+    final adapter = _StubAdapter(
+      (_) async => _json(<String, dynamic>{'url': 'https://portal.test/p/1'}),
+    );
+    final api = BillingApi(dio: _dio(adapter));
+
+    final url = await api.createPortalSession(baseUrl: _baseUrl);
+    expect(url, 'https://portal.test/p/1');
+    expect(adapter.lastOptions!.uri.toString(),
+        'http://example.test/api/billing/portal');
+  });
+
+  test('createPortalSession surfaces 409 (never subscribed) as typed exception',
+      () async {
+    final adapter = _StubAdapter(
+      (_) async => _json(<String, dynamic>{'detail': 'subscribe first'},
+          status: 409),
+    );
+    final api = BillingApi(dio: _dio(adapter));
+
+    expect(
+      () => api.createPortalSession(baseUrl: _baseUrl),
+      throwsA(isA<BillingApiException>()
+          .having((e) => e.statusCode, 'statusCode', 409)),
+    );
+  });
+
+  test('a 2xx without a url field is a 502 typed exception', () async {
+    final adapter = _StubAdapter((_) async => _json(const <String, dynamic>{}));
+    final api = BillingApi(dio: _dio(adapter));
+
+    expect(
+      () => api.createPortalSession(baseUrl: _baseUrl),
+      throwsA(isA<BillingApiException>()
+          .having((e) => e.statusCode, 'statusCode', 502)),
+    );
+  });
 }

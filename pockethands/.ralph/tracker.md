@@ -11,7 +11,7 @@
 - [x] `GET /entitlements` + app current-plan reflection.
 - [x] Stripe checkout + portal session routes (test mode); deep-link return.
 - [x] Webhook → entitlement transitions (active/past_due/canceled→Free), signed + idempotent.
-- [ ] Plans screen + upgrade/manage UX + app-wide gating prompts.
+- [x] Plans screen + upgrade/manage UX + app-wide gating prompts.
 - [ ] Enforcement: concurrent-loop cap, tier-aware idle→hibernate (reaper enabled), storage cap + auto-archive (+ Free 30-day history).
 - [ ] Security review of webhook/secrets; isolation verified; `flutter analyze` clean; tests green; Sentinel pass; iOS+Android builds (debug+release) succeed.
 - [ ] Create Stripe account/products/prices (test → live), set webhook endpoint + secret.
