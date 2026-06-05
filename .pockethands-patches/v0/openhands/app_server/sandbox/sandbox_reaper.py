@@ -303,6 +303,7 @@ async def reaper_tick(
     ttl: float,
     now: datetime | None = None,
     activity_probe=None,
+    ttl_resolver=None,
     page_limit: int = DEFAULT_REAPER_PAGE_LIMIT,
     logger: logging.Logger | None = None,
 ) -> ReaperTickSummary:
@@ -314,6 +315,15 @@ async def reaper_tick(
     ``delete_sandbox``), ``now`` (passed through to ``sandbox_idle_age_seconds``;
     ``None`` → current UTC), and ``activity_probe`` (async ``sandbox ->
     SandboxActivity``; ``None`` → the no-op probe).
+
+    ``ttl_resolver`` (Commercial PRD §4 T-C7 — tier-aware idle→hibernate) is an
+    optional ``sandbox -> float`` that returns the idle TTL to apply to THAT
+    sandbox, overriding the scalar ``ttl``. With it the reaper hibernates each
+    sandbox on its owner's tier window (Free 10 min / Pro 30 min / Power
+    always-warm = ``0.0`` → never reaped). ``None`` (the default) keeps the
+    original flat-``ttl`` behavior, so existing callers are unaffected. A resolver
+    that raises for a sandbox is treated as an error for that sandbox (no-raise)
+    and the tick moves on.
 
     No-raise per sandbox: a probe or ``delete_sandbox`` that raises is counted as
     an error and the tick moves on — one bad sandbox never aborts the sweep.
@@ -334,15 +344,33 @@ async def reaper_tick(
             log.warning('reaper_tick: activity probe failed for %s: %r', sid, exc)
             continue
 
+        if ttl_resolver is not None:
+            try:
+                effective_ttl = ttl_resolver(sandbox)
+            except Exception as exc:  # noqa: BLE001 — a bad resolver must not abort the tick
+                summary.errors += 1
+                summary.error_ids.append(sid)
+                log.warning(
+                    'reaper_tick: ttl_resolver failed for %s: %r', sid, exc
+                )
+                continue
+        else:
+            effective_ttl = ttl
+
         idle_age = sandbox_idle_age_seconds(
             sandbox, last_event_ts=activity.last_event_ts, now=now
         )
-        past_ttl = ttl > 0 and idle_age is not None and idle_age >= ttl
+        past_ttl = (
+            effective_ttl > 0 and idle_age is not None and idle_age >= effective_ttl
+        )
         if past_ttl:
             summary.idle += 1
 
         if should_reap(
-            sandbox, idle_age, ttl=ttl, execution_status=activity.execution_status
+            sandbox,
+            idle_age,
+            ttl=effective_ttl,
+            execution_status=activity.execution_status,
         ):
             try:
                 deleted = await service.delete_sandbox(sid)
@@ -374,6 +402,7 @@ async def reaper_loop(
     ttl: float,
     interval: float,
     activity_probe=None,
+    ttl_resolver=None,
     now_fn=None,
     sleep=None,
     page_limit: int = DEFAULT_REAPER_PAGE_LIMIT,
@@ -383,10 +412,11 @@ async def reaper_loop(
 
     ``sleep`` (default ``asyncio.sleep``) and ``now_fn`` (default → current UTC
     inside the tick) are injectable so a test can run a bounded number of ticks
-    and stop deterministically. No-raise: a ``reaper_tick`` that somehow raises
-    is logged and the loop continues — one bad tick (service hiccup) must never
-    crash the server's event loop, mirroring the per-user reconciler. Cancellation
-    unwinds cleanly.
+    and stop deterministically. ``ttl_resolver`` is passed straight through to
+    ``reaper_tick`` (Commercial PRD §4 T-C7 tier-aware idle→hibernate). No-raise:
+    a ``reaper_tick`` that somehow raises is logged and the loop continues — one
+    bad tick (service hiccup) must never crash the server's event loop, mirroring
+    the per-user reconciler. Cancellation unwinds cleanly.
     """
     log = logger or _logger
     sleeper = sleep or asyncio.sleep
@@ -404,6 +434,7 @@ async def reaper_loop(
                     ttl=ttl,
                     now=now,
                     activity_probe=activity_probe,
+                    ttl_resolver=ttl_resolver,
                     page_limit=page_limit,
                     logger=log,
                 )
@@ -566,6 +597,7 @@ def maybe_start_reaper_task(
     config: ReaperConfig,
     service,
     activity_probe=None,
+    ttl_resolver=None,
     now_fn=None,
     sleep=None,
     page_limit: int = DEFAULT_REAPER_PAGE_LIMIT,
@@ -591,6 +623,7 @@ def maybe_start_reaper_task(
         ttl=config.idle_ttl_sec,
         interval=config.interval_sec,
         activity_probe=activity_probe,
+        ttl_resolver=ttl_resolver,
         now_fn=now_fn,
         sleep=sleep,
         page_limit=page_limit,
