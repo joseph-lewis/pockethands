@@ -26,3 +26,13 @@
 - Files changed: lib/core/cache/app_database.dart, lib/core/cache/app_database.g.dart, lib/features/local_edit/edit_repo_service.dart, lib/features/local_edit/edit_repo_providers.dart, test/features/local_edit/edit_repo_service_test.dart
 - Commit: (this commit)
 - Notes: Added drift `offline_edit_repos` registry (schema v5→v6) + EditRepoService (account+project-namespaced `offline-repos/` working-copy root, checkout via injectable EditRepoCheckout, size accounting, idempotent remove, failure cleanup) + Riverpod seam with null SHIM (real git backend deferred to T-H4, mirroring Offline-Ask T-L7b/c). Per-user/per-project isolation enforced; read-only Ask registry & server Docker lane untouched.
+
+### iter-028 @ 2026-06-06 02:50
+- Task picked: A **local EDIT chat** can read AND write within that one repo, driven by the local GGUF model offline or a user-chosen cloud model online. (DoD #2)
+- Result: success
+- Tests: pass (19/19 — test/features/local_edit/edit_tools_test.dart + local_edit_agent_test.dart)
+- Lint: pass (touched files clean; full-repo 10 PRE-EXISTING info lints, count unchanged, none mine)
+- Sentinel: pass (verdict=pass, 0 findings; note: 8/8 analyzer modules hit transient 429 usage-limit — infra, NON-BLOCKING per §15, skip_if_unreachable=true)
+- Files changed: lib/features/local_edit/edit_tools.dart, lib/features/local_edit/local_edit_agent.dart, test/features/local_edit/edit_tools_test.dart, test/features/local_edit/local_edit_agent_test.dart
+- Commit: (this commit)
+- Notes: EditToolRegistry (write-capable, path-confined; 4 read overlay-aware + 4 write tools write_file/edit_file/delete_file/move_file that STAGE diffs into an in-memory overlay, NEVER touch disk; stagedChanges feeds T-H3 review/undo; reuses read_only_tools PathEscape; rejects abs/`..`/symlink-out on read+write) + LocalEditAgent (bounded read+write loop over ANY LocalInferenceEngine — model-agnostic: same agent drives local GGUF offline OR cloud engine online; iter/time caps; unknown-tool & PathEscape → tool-error). Offline-Ask read registry UNTOUCHED + still write-incapable (asserted). No DB/schema change.
