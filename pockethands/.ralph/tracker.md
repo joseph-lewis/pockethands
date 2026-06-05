@@ -7,15 +7,12 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [x] Picker shows **BYO-key (free options) at the top**, grouped, with Free badges + honest caveat copy; Groq/Cerebras/NVIDIA-NIM/OpenCode-Zen added alongside the existing Gemini/OpenRouter; Anthropic/OpenAI grouped as premium; any OpenAI-compatible/local endpoint clearly available.
-- [x] A "get a free key in ~60s" wizard per free provider: deep-link → paste → validate → save with a sensible default model pre-filled.
-- [x] OpenAI-compatible **local-network `http://`** endpoint supported behind an explicit insecure-ack; key optional.
-- [x] Fresh install has **no blank LLM wall** — free options + on-device-model framing; the step stays skippable; skip lands on Home with a useful nudge.
-- [x] **Zero operator-funded keys** anywhere in the codebase.
-- [x] **No server changes**; saved payload is the existing `{model, base_url, api_key}` triple; keys never logged.
-- [x] Saved defaults (active/Autopilot/Sentinel) are preserved.
-- [x] (If shipped) opt-in fallback rotation works and is off by default.
-- [x] `flutter analyze` clean; unit/widget tests green; Sentinel pass; iOS+Android builds (debug+release) succeed.
+- [ ] Users can **submit a community MCP YAML** with live preview + validation, see their submissions' statuses, and withdraw pending ones.
+- [ ] Admin can **approve/reject** pending submissions (reason required on reject); approval publishes via the existing server `catalog_writer`.
+- [ ] The **notify threshold** can be changed from the app OR the CLI and propagates (server source of truth; reflects on the other surface + linked devices).
+- [ ] *(If shipped)* a **warm sandbox pool** shaves cold start with **proven per-user isolation**; flag-off = current behavior. Otherwise: a deferral design note.
+- [ ] Per-user isolation verified for every new account-scoped surface.
+- [ ] `flutter analyze` clean; unit/widget/CLI tests green; Sentinel pass; iOS+Android builds (debug+release) succeed.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
