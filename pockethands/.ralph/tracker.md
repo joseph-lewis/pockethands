@@ -13,7 +13,7 @@
 - [x] Webhook → entitlement transitions (active/past_due/canceled→Free), signed + idempotent.
 - [x] Plans screen + upgrade/manage UX + app-wide gating prompts.
 - [x] Enforcement: concurrent-loop cap, tier-aware idle→hibernate (reaper enabled), storage cap + auto-archive (+ Free 30-day history).
-- [ ] Security review of webhook/secrets; isolation verified; `flutter analyze` clean; tests green; Sentinel pass; iOS+Android builds (debug+release) succeed.
+- [x] Security review of webhook/secrets; isolation verified; `flutter analyze` clean; tests green; Sentinel pass; iOS+Android builds (debug+release) succeed.
 - [ ] Create Stripe account/products/prices (test → live), set webhook endpoint + secret.
 - [ ] Flip Stripe to **live mode** + bank link.
 - [ ] Trademark / entity / EULA + privacy policy text.
