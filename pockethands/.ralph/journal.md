@@ -66,3 +66,13 @@
 - Files changed: lib/features/local_edit/edit_tools.dart, lib/features/local_models/read_only_tools.dart, test/features/local_edit/confinement_fuzz_test.dart
 - Commit: (this commit)
 - Notes: Added confinement_fuzz_test.dart — seeded/deterministic property suite (~2000 adversarial paths) asserting escaping paths rejected by every read+write tool on BOTH registries, accepted writes stage only root-relative ..-free keys, an out-of-root sentinel file is byte-identical after the run, in-root dir symlinks pointing outside rejected on read+write, and no run/exec/shell surface in either registry. Writing it FOUND a real gap: both _confineAbs/_confine resolved symlinks on the LEAF only, so a staged create under an in-root dir symlink pointing outside (write_file("outlink/new.dart")) passed the lexical check and would escape on apply. Closed by resolving the deepest EXISTING ancestor through symlinks and requiring it within canonicalRoot. No behavior change for legit in-root creates; Ask read-only guarantee strengthened; server Docker lane untouched.
+
+### iter-032 @ 2026-06-06 03:15
+- Task picked: **Offline Ask stays read-only** (asserted by test); **server Docker lane unchanged**; per-user isolation verified. (DoD #6)
+- Result: success
+- Tests: pass (12/12 new — test/features/local_edit/dod6_guarantees_test.dart; full local_edit dir 80/80)
+- Lint: pass (new file analyze-clean; full-repo exit 1 = 10 PRE-EXISTING info lints in unrelated files, unchanged — owned by final DoD task)
+- Sentinel: skipped (ANALYZER_NO_REPO_ACCESS infra failure — Core can't read repo from disk; skip_if_unreachable=true → pass per prompt §15)
+- Files changed: test/features/local_edit/dod6_guarantees_test.dart
+- Commit: <pending>
+- Notes: Test-only DoD wrap-up. Asserts the 3 cross-cutting guarantees together: Ask registry zero mutating tools + LocalAskAgent refuses write/delete (disk untouched); resolveChatLane keeps server-bound chats on server lane; per-account/per-project offline-repo root isolation + account-fenced OfflineEditReposDao. No production code touched.
