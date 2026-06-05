@@ -4,8 +4,8 @@
 //   - The app bar renders the "GoCode" title, server status pill,
 //     and an avatar built from the active account's GitHub numeric id.
 //   - The body shows the "no chats yet" empty state.
-//   - The pill flips between Online / Offline based on the
-//     reachability probe result.
+//   - The pill is a tri-state (GREEN Online / AMBER Server-unreachable /
+//     RED Offline) derived from connectivity + the reachability probe (T-C8b).
 //   - Signed-out users can never see the home — the router redirects
 //     them to `/onboarding`.
 //   - The avatar helper rejects non-GitHub user ids.
@@ -257,8 +257,15 @@ void main() {
           reason: 'Projects nav tab must push ProjectListScreen');
     });
 
-    testWidgets('pill reports "Offline" via tooltip when the probe fails',
-        (tester) async {
+    // T-C8b: the pill is now a tri-state derived from connectivity + server
+    // reachability. With a live device link (the default in flutter_test — the
+    // real connectivity plugin has no platform channel so the controller's
+    // probe degrades to "online") but a FAILED server probe, the pill is AMBER
+    // "Server unreachable" — RED "Offline" is reserved for a CONFIRMED-offline
+    // device link (see connection_status_test.dart for the full truth table).
+    testWidgets(
+        'pill reports "Server unreachable" via tooltip when the probe fails '
+        'but the device link is up', (tester) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
       final api = _StubApiClient(
@@ -267,10 +274,12 @@ void main() {
       await tester.pumpWidget(_harness(store: store, apiClient: api));
       await tester.pumpAndSettle();
 
-      final tooltipsWithOffline = find.byWidgetPredicate(
-        (w) => w is Tooltip && (w.message?.contains('Offline') ?? false),
+      final tooltipsWithUnreachable = find.byWidgetPredicate(
+        (w) =>
+            w is Tooltip &&
+            (w.message?.contains('Server unreachable') ?? false),
       );
-      expect(tooltipsWithOffline, findsWidgets);
+      expect(tooltipsWithUnreachable, findsWidgets);
     });
 
     // Phase 0 of POCKETHANDS_NAV_OVERHAUL.md — guards against the W1

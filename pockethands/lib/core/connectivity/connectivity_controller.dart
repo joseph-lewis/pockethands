@@ -91,9 +91,17 @@ class ConnectivityController extends Notifier<ConnectivityStatus> {
       _sub?.cancel();
       _sub = null;
     });
-    _sub = source.onConnectivityChanged.listen((results) {
-      state = connectivityStatusFromResults(results);
-    });
+    _sub = source.onConnectivityChanged.listen(
+      (results) {
+        state = connectivityStatusFromResults(results);
+      },
+      // A stream error (e.g. a missing platform channel under flutter_test, or
+      // a transient plugin glitch) must not surface as an unhandled async error
+      // now that the whole Home tree watches this controller via
+      // [connectionStatusProvider]. Swallow it and keep the last known state; a
+      // later event (or the initial probe) corrects us.
+      onError: (_) {},
+    );
     unawaited(_probe(source));
     return ConnectivityStatus.unknown;
   }

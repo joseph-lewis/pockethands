@@ -28,6 +28,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/api_client.dart';
 import '../../core/auth/account.dart';
 import '../../core/auth/auth_controller.dart';
+import '../../core/connectivity/connectivity_controller.dart';
 import '../../core/server/server_config.dart';
 import '../../core/widgets/gocode_wordmark.dart';
 import '../../services/push_permission_banner.dart';
@@ -100,6 +101,44 @@ final serverStatusControllerProvider =
     NotifierProvider<ServerStatusController, ServerStatusState>(
   ServerStatusController.new,
 );
+
+/// The combined connection state painted by [ServerStatusPill] (PRD §5 T-C8b).
+/// Folds the device-level link signal ([ConnectivityStatus]) and the server
+/// reachability probe ([ServerStatus]) into a single tri-state:
+///   - [onlineReachable] → GREEN: a link is up AND the server answered.
+///   - [onlineUnreachable] → AMBER: a link is (or is presumed) up but the
+///     server isn't confirmed reachable yet — still probing, never probed, or
+///     the probe failed.
+///   - [offline] → RED: the device has no network link at all (airplane mode /
+///     no wifi+data).
+enum ConnectionStatus { onlineReachable, onlineUnreachable, offline }
+
+/// Pure tri-state truth table (PRD §5 T-C8b). The device [connectivity] signal
+/// wins whenever it has CONFIRMED there is no link — that's the fast
+/// airplane-mode signal that flips the dot RED within ~1s without waiting on
+/// the (up-to-30s-stale) server probe. Otherwise a reachable server is GREEN,
+/// and everything else (probing / unknown / unreachable, under a live or
+/// not-yet-probed link) is AMBER. [ConnectivityStatus.unknown] is treated as
+/// "presumed online" (see [ConnectivityStatusX.isOffline]) so the dot never
+/// flashes RED before the first connectivity probe resolves.
+ConnectionStatus deriveConnectionStatus(
+  ConnectivityStatus connectivity,
+  ServerStatus server,
+) {
+  if (connectivity.isOffline) return ConnectionStatus.offline;
+  if (server == ServerStatus.reachable) {
+    return ConnectionStatus.onlineReachable;
+  }
+  return ConnectionStatus.onlineUnreachable;
+}
+
+/// Derived tri-state the status pill watches. Recomputes whenever either the
+/// device connectivity or the server reachability changes.
+final connectionStatusProvider = Provider<ConnectionStatus>((ref) {
+  final connectivity = ref.watch(connectivityControllerProvider);
+  final server = ref.watch(serverStatusControllerProvider).status;
+  return deriveConnectionStatus(connectivity, server);
+});
 
 /// Strip the `github:` prefix off a `user_id` and return just the
 /// numeric portion (PRD §3.6: `user_id = "github:<numeric_user_id>"`).
@@ -297,11 +336,15 @@ class ServerStatusPill extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(serverStatusControllerProvider);
+    final connection = ref.watch(connectionStatusProvider);
     final baseUrl = ref.watch(serverConfigProvider).baseUrl;
     final host = Uri.tryParse(baseUrl)?.host ?? baseUrl;
 
-    final (Color dotColor, String label, Color labelColor) =
-        _pillVisuals(state.status, Theme.of(context).colorScheme);
+    final (Color dotColor, String label, Color labelColor) = _pillVisuals(
+      connection,
+      state.status,
+      Theme.of(context).colorScheme,
+    );
 
     final tooltip = state.message != null ? '$label — ${state.message}' : label;
     final semanticsLabel = 'Server status: $label ($host)';
@@ -369,17 +412,30 @@ class ServerStatusPill extends ConsumerWidget {
     );
   }
 
+  /// Tri-state pill visuals (PRD §5 T-C8b). Colour is driven purely by the
+  /// derived [connection] tri-state (GREEN / AMBER / RED); the AMBER label is
+  /// refined from the underlying [server] status so a brief initial probe reads
+  /// "Checking…" while a persistent online-but-server-down state reads
+  /// "Server unreachable".
   (Color, String, Color) _pillVisuals(
-      ServerStatus status, ColorScheme scheme) {
-    switch (status) {
-      case ServerStatus.reachable:
+    ConnectionStatus connection,
+    ServerStatus server,
+    ColorScheme scheme,
+  ) {
+    switch (connection) {
+      case ConnectionStatus.onlineReachable:
         return (Colors.green, 'Online', scheme.onSurface);
-      case ServerStatus.probing:
-        return (Colors.amber, 'Checking…', scheme.onSurfaceVariant);
-      case ServerStatus.unreachable:
+      case ConnectionStatus.onlineUnreachable:
+        // Online (or presumed online) but the server isn't confirmed up.
+        final stillProbing = server == ServerStatus.probing ||
+            server == ServerStatus.unknown;
+        return (
+          Colors.amber,
+          stillProbing ? 'Checking…' : 'Server unreachable',
+          scheme.onSurfaceVariant,
+        );
+      case ConnectionStatus.offline:
         return (scheme.error, 'Offline', scheme.error);
-      case ServerStatus.unknown:
-        return (scheme.outline, 'Unknown', scheme.onSurfaceVariant);
     }
   }
 }
