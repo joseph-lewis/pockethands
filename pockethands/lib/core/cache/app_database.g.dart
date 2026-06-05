@@ -3359,6 +3359,815 @@ class OfflineProjectsCompanion extends UpdateCompanion<OfflineProject> {
   }
 }
 
+class $LocalConversationsTable extends LocalConversations
+    with TableInfo<$LocalConversationsTable, LocalConversation> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LocalConversationsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountIdMeta =
+      const VerificationMeta('accountId');
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+      'account_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+      'id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _repoKeyMeta =
+      const VerificationMeta('repoKey');
+  @override
+  late final GeneratedColumn<String> repoKey = GeneratedColumn<String>(
+      'repo_key', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+      'title', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _modelIdMeta =
+      const VerificationMeta('modelId');
+  @override
+  late final GeneratedColumn<String> modelId = GeneratedColumn<String>(
+      'model_id', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _createdAtMeta =
+      const VerificationMeta('createdAt');
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+      'created_at', aliasedName, false,
+      type: DriftSqlType.dateTime,
+      requiredDuringInsert: false,
+      clientDefault: DateTime.now);
+  static const VerificationMeta _updatedAtMeta =
+      const VerificationMeta('updatedAt');
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+      'updated_at', aliasedName, false,
+      type: DriftSqlType.dateTime,
+      requiredDuringInsert: false,
+      clientDefault: DateTime.now);
+  static const VerificationMeta _rawJsonMeta =
+      const VerificationMeta('rawJson');
+  @override
+  late final GeneratedColumn<String> rawJson = GeneratedColumn<String>(
+      'raw_json', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  @override
+  List<GeneratedColumn> get $columns =>
+      [accountId, id, repoKey, title, modelId, createdAt, updatedAt, rawJson];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'local_conversations';
+  @override
+  VerificationContext validateIntegrity(Insertable<LocalConversation> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_id')) {
+      context.handle(_accountIdMeta,
+          accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('repo_key')) {
+      context.handle(_repoKeyMeta,
+          repoKey.isAcceptableOrUnknown(data['repo_key']!, _repoKeyMeta));
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+          _titleMeta, title.isAcceptableOrUnknown(data['title']!, _titleMeta));
+    }
+    if (data.containsKey('model_id')) {
+      context.handle(_modelIdMeta,
+          modelId.isAcceptableOrUnknown(data['model_id']!, _modelIdMeta));
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(_createdAtMeta,
+          createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(_updatedAtMeta,
+          updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta));
+    }
+    if (data.containsKey('raw_json')) {
+      context.handle(_rawJsonMeta,
+          rawJson.isAcceptableOrUnknown(data['raw_json']!, _rawJsonMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountId, id};
+  @override
+  LocalConversation map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LocalConversation(
+      accountId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}id'])!,
+      repoKey: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}repo_key']),
+      title: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}title']),
+      modelId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}model_id']),
+      createdAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
+      updatedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
+      rawJson: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}raw_json']),
+    );
+  }
+
+  @override
+  $LocalConversationsTable createAlias(String alias) {
+    return $LocalConversationsTable(attachedDatabase, alias);
+  }
+}
+
+class LocalConversation extends DataClass
+    implements Insertable<LocalConversation> {
+  final String accountId;
+  final String id;
+  final String? repoKey;
+  final String? title;
+  final String? modelId;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final String? rawJson;
+  const LocalConversation(
+      {required this.accountId,
+      required this.id,
+      this.repoKey,
+      this.title,
+      this.modelId,
+      required this.createdAt,
+      required this.updatedAt,
+      this.rawJson});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_id'] = Variable<String>(accountId);
+    map['id'] = Variable<String>(id);
+    if (!nullToAbsent || repoKey != null) {
+      map['repo_key'] = Variable<String>(repoKey);
+    }
+    if (!nullToAbsent || title != null) {
+      map['title'] = Variable<String>(title);
+    }
+    if (!nullToAbsent || modelId != null) {
+      map['model_id'] = Variable<String>(modelId);
+    }
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    if (!nullToAbsent || rawJson != null) {
+      map['raw_json'] = Variable<String>(rawJson);
+    }
+    return map;
+  }
+
+  LocalConversationsCompanion toCompanion(bool nullToAbsent) {
+    return LocalConversationsCompanion(
+      accountId: Value(accountId),
+      id: Value(id),
+      repoKey: repoKey == null && nullToAbsent
+          ? const Value.absent()
+          : Value(repoKey),
+      title:
+          title == null && nullToAbsent ? const Value.absent() : Value(title),
+      modelId: modelId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(modelId),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+      rawJson: rawJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(rawJson),
+    );
+  }
+
+  factory LocalConversation.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LocalConversation(
+      accountId: serializer.fromJson<String>(json['accountId']),
+      id: serializer.fromJson<String>(json['id']),
+      repoKey: serializer.fromJson<String?>(json['repoKey']),
+      title: serializer.fromJson<String?>(json['title']),
+      modelId: serializer.fromJson<String?>(json['modelId']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      rawJson: serializer.fromJson<String?>(json['rawJson']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountId': serializer.toJson<String>(accountId),
+      'id': serializer.toJson<String>(id),
+      'repoKey': serializer.toJson<String?>(repoKey),
+      'title': serializer.toJson<String?>(title),
+      'modelId': serializer.toJson<String?>(modelId),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'rawJson': serializer.toJson<String?>(rawJson),
+    };
+  }
+
+  LocalConversation copyWith(
+          {String? accountId,
+          String? id,
+          Value<String?> repoKey = const Value.absent(),
+          Value<String?> title = const Value.absent(),
+          Value<String?> modelId = const Value.absent(),
+          DateTime? createdAt,
+          DateTime? updatedAt,
+          Value<String?> rawJson = const Value.absent()}) =>
+      LocalConversation(
+        accountId: accountId ?? this.accountId,
+        id: id ?? this.id,
+        repoKey: repoKey.present ? repoKey.value : this.repoKey,
+        title: title.present ? title.value : this.title,
+        modelId: modelId.present ? modelId.value : this.modelId,
+        createdAt: createdAt ?? this.createdAt,
+        updatedAt: updatedAt ?? this.updatedAt,
+        rawJson: rawJson.present ? rawJson.value : this.rawJson,
+      );
+  LocalConversation copyWithCompanion(LocalConversationsCompanion data) {
+    return LocalConversation(
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      id: data.id.present ? data.id.value : this.id,
+      repoKey: data.repoKey.present ? data.repoKey.value : this.repoKey,
+      title: data.title.present ? data.title.value : this.title,
+      modelId: data.modelId.present ? data.modelId.value : this.modelId,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      rawJson: data.rawJson.present ? data.rawJson.value : this.rawJson,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalConversation(')
+          ..write('accountId: $accountId, ')
+          ..write('id: $id, ')
+          ..write('repoKey: $repoKey, ')
+          ..write('title: $title, ')
+          ..write('modelId: $modelId, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rawJson: $rawJson')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+      accountId, id, repoKey, title, modelId, createdAt, updatedAt, rawJson);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LocalConversation &&
+          other.accountId == this.accountId &&
+          other.id == this.id &&
+          other.repoKey == this.repoKey &&
+          other.title == this.title &&
+          other.modelId == this.modelId &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt &&
+          other.rawJson == this.rawJson);
+}
+
+class LocalConversationsCompanion extends UpdateCompanion<LocalConversation> {
+  final Value<String> accountId;
+  final Value<String> id;
+  final Value<String?> repoKey;
+  final Value<String?> title;
+  final Value<String?> modelId;
+  final Value<DateTime> createdAt;
+  final Value<DateTime> updatedAt;
+  final Value<String?> rawJson;
+  final Value<int> rowid;
+  const LocalConversationsCompanion({
+    this.accountId = const Value.absent(),
+    this.id = const Value.absent(),
+    this.repoKey = const Value.absent(),
+    this.title = const Value.absent(),
+    this.modelId = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rawJson = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  LocalConversationsCompanion.insert({
+    required String accountId,
+    required String id,
+    this.repoKey = const Value.absent(),
+    this.title = const Value.absent(),
+    this.modelId = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rawJson = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : accountId = Value(accountId),
+        id = Value(id);
+  static Insertable<LocalConversation> custom({
+    Expression<String>? accountId,
+    Expression<String>? id,
+    Expression<String>? repoKey,
+    Expression<String>? title,
+    Expression<String>? modelId,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? updatedAt,
+    Expression<String>? rawJson,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountId != null) 'account_id': accountId,
+      if (id != null) 'id': id,
+      if (repoKey != null) 'repo_key': repoKey,
+      if (title != null) 'title': title,
+      if (modelId != null) 'model_id': modelId,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rawJson != null) 'raw_json': rawJson,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  LocalConversationsCompanion copyWith(
+      {Value<String>? accountId,
+      Value<String>? id,
+      Value<String?>? repoKey,
+      Value<String?>? title,
+      Value<String?>? modelId,
+      Value<DateTime>? createdAt,
+      Value<DateTime>? updatedAt,
+      Value<String?>? rawJson,
+      Value<int>? rowid}) {
+    return LocalConversationsCompanion(
+      accountId: accountId ?? this.accountId,
+      id: id ?? this.id,
+      repoKey: repoKey ?? this.repoKey,
+      title: title ?? this.title,
+      modelId: modelId ?? this.modelId,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rawJson: rawJson ?? this.rawJson,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (repoKey.present) {
+      map['repo_key'] = Variable<String>(repoKey.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (modelId.present) {
+      map['model_id'] = Variable<String>(modelId.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rawJson.present) {
+      map['raw_json'] = Variable<String>(rawJson.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalConversationsCompanion(')
+          ..write('accountId: $accountId, ')
+          ..write('id: $id, ')
+          ..write('repoKey: $repoKey, ')
+          ..write('title: $title, ')
+          ..write('modelId: $modelId, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rawJson: $rawJson, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $LocalEventsTable extends LocalEvents
+    with TableInfo<$LocalEventsTable, LocalEvent> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LocalEventsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountIdMeta =
+      const VerificationMeta('accountId');
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+      'account_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _conversationIdMeta =
+      const VerificationMeta('conversationId');
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+      'conversation_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _eventIdMeta =
+      const VerificationMeta('eventId');
+  @override
+  late final GeneratedColumn<String> eventId = GeneratedColumn<String>(
+      'event_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _seqMeta = const VerificationMeta('seq');
+  @override
+  late final GeneratedColumn<int> seq = GeneratedColumn<int>(
+      'seq', aliasedName, false,
+      type: DriftSqlType.int, requiredDuringInsert: true);
+  static const VerificationMeta _roleMeta = const VerificationMeta('role');
+  @override
+  late final GeneratedColumn<String> role = GeneratedColumn<String>(
+      'role', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _contentMeta =
+      const VerificationMeta('content');
+  @override
+  late final GeneratedColumn<String> content = GeneratedColumn<String>(
+      'content', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _createdAtMeta =
+      const VerificationMeta('createdAt');
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+      'created_at', aliasedName, false,
+      type: DriftSqlType.dateTime,
+      requiredDuringInsert: false,
+      clientDefault: DateTime.now);
+  @override
+  List<GeneratedColumn> get $columns =>
+      [accountId, conversationId, eventId, seq, role, content, createdAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'local_events';
+  @override
+  VerificationContext validateIntegrity(Insertable<LocalEvent> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_id')) {
+      context.handle(_accountIdMeta,
+          accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+          _conversationIdMeta,
+          conversationId.isAcceptableOrUnknown(
+              data['conversation_id']!, _conversationIdMeta));
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('event_id')) {
+      context.handle(_eventIdMeta,
+          eventId.isAcceptableOrUnknown(data['event_id']!, _eventIdMeta));
+    } else if (isInserting) {
+      context.missing(_eventIdMeta);
+    }
+    if (data.containsKey('seq')) {
+      context.handle(
+          _seqMeta, seq.isAcceptableOrUnknown(data['seq']!, _seqMeta));
+    } else if (isInserting) {
+      context.missing(_seqMeta);
+    }
+    if (data.containsKey('role')) {
+      context.handle(
+          _roleMeta, role.isAcceptableOrUnknown(data['role']!, _roleMeta));
+    } else if (isInserting) {
+      context.missing(_roleMeta);
+    }
+    if (data.containsKey('content')) {
+      context.handle(_contentMeta,
+          content.isAcceptableOrUnknown(data['content']!, _contentMeta));
+    } else if (isInserting) {
+      context.missing(_contentMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(_createdAtMeta,
+          createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountId, conversationId, eventId};
+  @override
+  LocalEvent map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LocalEvent(
+      accountId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
+      conversationId: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}conversation_id'])!,
+      eventId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}event_id'])!,
+      seq: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}seq'])!,
+      role: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}role'])!,
+      content: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}content'])!,
+      createdAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
+    );
+  }
+
+  @override
+  $LocalEventsTable createAlias(String alias) {
+    return $LocalEventsTable(attachedDatabase, alias);
+  }
+}
+
+class LocalEvent extends DataClass implements Insertable<LocalEvent> {
+  final String accountId;
+  final String conversationId;
+  final String eventId;
+  final int seq;
+  final String role;
+  final String content;
+  final DateTime createdAt;
+  const LocalEvent(
+      {required this.accountId,
+      required this.conversationId,
+      required this.eventId,
+      required this.seq,
+      required this.role,
+      required this.content,
+      required this.createdAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_id'] = Variable<String>(accountId);
+    map['conversation_id'] = Variable<String>(conversationId);
+    map['event_id'] = Variable<String>(eventId);
+    map['seq'] = Variable<int>(seq);
+    map['role'] = Variable<String>(role);
+    map['content'] = Variable<String>(content);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  LocalEventsCompanion toCompanion(bool nullToAbsent) {
+    return LocalEventsCompanion(
+      accountId: Value(accountId),
+      conversationId: Value(conversationId),
+      eventId: Value(eventId),
+      seq: Value(seq),
+      role: Value(role),
+      content: Value(content),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory LocalEvent.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LocalEvent(
+      accountId: serializer.fromJson<String>(json['accountId']),
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      eventId: serializer.fromJson<String>(json['eventId']),
+      seq: serializer.fromJson<int>(json['seq']),
+      role: serializer.fromJson<String>(json['role']),
+      content: serializer.fromJson<String>(json['content']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountId': serializer.toJson<String>(accountId),
+      'conversationId': serializer.toJson<String>(conversationId),
+      'eventId': serializer.toJson<String>(eventId),
+      'seq': serializer.toJson<int>(seq),
+      'role': serializer.toJson<String>(role),
+      'content': serializer.toJson<String>(content),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  LocalEvent copyWith(
+          {String? accountId,
+          String? conversationId,
+          String? eventId,
+          int? seq,
+          String? role,
+          String? content,
+          DateTime? createdAt}) =>
+      LocalEvent(
+        accountId: accountId ?? this.accountId,
+        conversationId: conversationId ?? this.conversationId,
+        eventId: eventId ?? this.eventId,
+        seq: seq ?? this.seq,
+        role: role ?? this.role,
+        content: content ?? this.content,
+        createdAt: createdAt ?? this.createdAt,
+      );
+  LocalEvent copyWithCompanion(LocalEventsCompanion data) {
+    return LocalEvent(
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      eventId: data.eventId.present ? data.eventId.value : this.eventId,
+      seq: data.seq.present ? data.seq.value : this.seq,
+      role: data.role.present ? data.role.value : this.role,
+      content: data.content.present ? data.content.value : this.content,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalEvent(')
+          ..write('accountId: $accountId, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('eventId: $eventId, ')
+          ..write('seq: $seq, ')
+          ..write('role: $role, ')
+          ..write('content: $content, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+      accountId, conversationId, eventId, seq, role, content, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LocalEvent &&
+          other.accountId == this.accountId &&
+          other.conversationId == this.conversationId &&
+          other.eventId == this.eventId &&
+          other.seq == this.seq &&
+          other.role == this.role &&
+          other.content == this.content &&
+          other.createdAt == this.createdAt);
+}
+
+class LocalEventsCompanion extends UpdateCompanion<LocalEvent> {
+  final Value<String> accountId;
+  final Value<String> conversationId;
+  final Value<String> eventId;
+  final Value<int> seq;
+  final Value<String> role;
+  final Value<String> content;
+  final Value<DateTime> createdAt;
+  final Value<int> rowid;
+  const LocalEventsCompanion({
+    this.accountId = const Value.absent(),
+    this.conversationId = const Value.absent(),
+    this.eventId = const Value.absent(),
+    this.seq = const Value.absent(),
+    this.role = const Value.absent(),
+    this.content = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  LocalEventsCompanion.insert({
+    required String accountId,
+    required String conversationId,
+    required String eventId,
+    required int seq,
+    required String role,
+    required String content,
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : accountId = Value(accountId),
+        conversationId = Value(conversationId),
+        eventId = Value(eventId),
+        seq = Value(seq),
+        role = Value(role),
+        content = Value(content);
+  static Insertable<LocalEvent> custom({
+    Expression<String>? accountId,
+    Expression<String>? conversationId,
+    Expression<String>? eventId,
+    Expression<int>? seq,
+    Expression<String>? role,
+    Expression<String>? content,
+    Expression<DateTime>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountId != null) 'account_id': accountId,
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (eventId != null) 'event_id': eventId,
+      if (seq != null) 'seq': seq,
+      if (role != null) 'role': role,
+      if (content != null) 'content': content,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  LocalEventsCompanion copyWith(
+      {Value<String>? accountId,
+      Value<String>? conversationId,
+      Value<String>? eventId,
+      Value<int>? seq,
+      Value<String>? role,
+      Value<String>? content,
+      Value<DateTime>? createdAt,
+      Value<int>? rowid}) {
+    return LocalEventsCompanion(
+      accountId: accountId ?? this.accountId,
+      conversationId: conversationId ?? this.conversationId,
+      eventId: eventId ?? this.eventId,
+      seq: seq ?? this.seq,
+      role: role ?? this.role,
+      content: content ?? this.content,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (eventId.present) {
+      map['event_id'] = Variable<String>(eventId.value);
+    }
+    if (seq.present) {
+      map['seq'] = Variable<int>(seq.value);
+    }
+    if (role.present) {
+      map['role'] = Variable<String>(role.value);
+    }
+    if (content.present) {
+      map['content'] = Variable<String>(content.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalEventsCompanion(')
+          ..write('accountId: $accountId, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('eventId: $eventId, ')
+          ..write('seq: $seq, ')
+          ..write('role: $role, ')
+          ..write('content: $content, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -3376,6 +4185,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $LocalModelsTable localModels = $LocalModelsTable(this);
   late final $OfflineProjectsTable offlineProjects =
       $OfflineProjectsTable(this);
+  late final $LocalConversationsTable localConversations =
+      $LocalConversationsTable(this);
+  late final $LocalEventsTable localEvents = $LocalEventsTable(this);
   late final ConversationsDao conversationsDao =
       ConversationsDao(this as AppDatabase);
   late final RepositoriesDao repositoriesDao =
@@ -3388,6 +4200,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       LocalModelsDao(this as AppDatabase);
   late final OfflineProjectsDao offlineProjectsDao =
       OfflineProjectsDao(this as AppDatabase);
+  late final LocalConversationsDao localConversationsDao =
+      LocalConversationsDao(this as AppDatabase);
+  late final LocalEventsDao localEventsDao =
+      LocalEventsDao(this as AppDatabase);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -3402,7 +4218,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         cacheSettings,
         outboxPrompts,
         localModels,
-        offlineProjects
+        offlineProjects,
+        localConversations,
+        localEvents
       ];
 }
 
@@ -5225,6 +6043,425 @@ typedef $$OfflineProjectsTableProcessedTableManager = ProcessedTableManager<
     ),
     OfflineProject,
     PrefetchHooks Function()>;
+typedef $$LocalConversationsTableCreateCompanionBuilder
+    = LocalConversationsCompanion Function({
+  required String accountId,
+  required String id,
+  Value<String?> repoKey,
+  Value<String?> title,
+  Value<String?> modelId,
+  Value<DateTime> createdAt,
+  Value<DateTime> updatedAt,
+  Value<String?> rawJson,
+  Value<int> rowid,
+});
+typedef $$LocalConversationsTableUpdateCompanionBuilder
+    = LocalConversationsCompanion Function({
+  Value<String> accountId,
+  Value<String> id,
+  Value<String?> repoKey,
+  Value<String?> title,
+  Value<String?> modelId,
+  Value<DateTime> createdAt,
+  Value<DateTime> updatedAt,
+  Value<String?> rawJson,
+  Value<int> rowid,
+});
+
+class $$LocalConversationsTableFilterComposer
+    extends Composer<_$AppDatabase, $LocalConversationsTable> {
+  $$LocalConversationsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get repoKey => $composableBuilder(
+      column: $table.repoKey, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get title => $composableBuilder(
+      column: $table.title, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get modelId => $composableBuilder(
+      column: $table.modelId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get rawJson => $composableBuilder(
+      column: $table.rawJson, builder: (column) => ColumnFilters(column));
+}
+
+class $$LocalConversationsTableOrderingComposer
+    extends Composer<_$AppDatabase, $LocalConversationsTable> {
+  $$LocalConversationsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get repoKey => $composableBuilder(
+      column: $table.repoKey, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get title => $composableBuilder(
+      column: $table.title, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get modelId => $composableBuilder(
+      column: $table.modelId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get rawJson => $composableBuilder(
+      column: $table.rawJson, builder: (column) => ColumnOrderings(column));
+}
+
+class $$LocalConversationsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $LocalConversationsTable> {
+  $$LocalConversationsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get repoKey =>
+      $composableBuilder(column: $table.repoKey, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get modelId =>
+      $composableBuilder(column: $table.modelId, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get rawJson =>
+      $composableBuilder(column: $table.rawJson, builder: (column) => column);
+}
+
+class $$LocalConversationsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $LocalConversationsTable,
+    LocalConversation,
+    $$LocalConversationsTableFilterComposer,
+    $$LocalConversationsTableOrderingComposer,
+    $$LocalConversationsTableAnnotationComposer,
+    $$LocalConversationsTableCreateCompanionBuilder,
+    $$LocalConversationsTableUpdateCompanionBuilder,
+    (
+      LocalConversation,
+      BaseReferences<_$AppDatabase, $LocalConversationsTable, LocalConversation>
+    ),
+    LocalConversation,
+    PrefetchHooks Function()> {
+  $$LocalConversationsTableTableManager(
+      _$AppDatabase db, $LocalConversationsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LocalConversationsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$LocalConversationsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$LocalConversationsTableAnnotationComposer(
+                  $db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> accountId = const Value.absent(),
+            Value<String> id = const Value.absent(),
+            Value<String?> repoKey = const Value.absent(),
+            Value<String?> title = const Value.absent(),
+            Value<String?> modelId = const Value.absent(),
+            Value<DateTime> createdAt = const Value.absent(),
+            Value<DateTime> updatedAt = const Value.absent(),
+            Value<String?> rawJson = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              LocalConversationsCompanion(
+            accountId: accountId,
+            id: id,
+            repoKey: repoKey,
+            title: title,
+            modelId: modelId,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            rawJson: rawJson,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String accountId,
+            required String id,
+            Value<String?> repoKey = const Value.absent(),
+            Value<String?> title = const Value.absent(),
+            Value<String?> modelId = const Value.absent(),
+            Value<DateTime> createdAt = const Value.absent(),
+            Value<DateTime> updatedAt = const Value.absent(),
+            Value<String?> rawJson = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              LocalConversationsCompanion.insert(
+            accountId: accountId,
+            id: id,
+            repoKey: repoKey,
+            title: title,
+            modelId: modelId,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            rawJson: rawJson,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$LocalConversationsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $LocalConversationsTable,
+    LocalConversation,
+    $$LocalConversationsTableFilterComposer,
+    $$LocalConversationsTableOrderingComposer,
+    $$LocalConversationsTableAnnotationComposer,
+    $$LocalConversationsTableCreateCompanionBuilder,
+    $$LocalConversationsTableUpdateCompanionBuilder,
+    (
+      LocalConversation,
+      BaseReferences<_$AppDatabase, $LocalConversationsTable, LocalConversation>
+    ),
+    LocalConversation,
+    PrefetchHooks Function()>;
+typedef $$LocalEventsTableCreateCompanionBuilder = LocalEventsCompanion
+    Function({
+  required String accountId,
+  required String conversationId,
+  required String eventId,
+  required int seq,
+  required String role,
+  required String content,
+  Value<DateTime> createdAt,
+  Value<int> rowid,
+});
+typedef $$LocalEventsTableUpdateCompanionBuilder = LocalEventsCompanion
+    Function({
+  Value<String> accountId,
+  Value<String> conversationId,
+  Value<String> eventId,
+  Value<int> seq,
+  Value<String> role,
+  Value<String> content,
+  Value<DateTime> createdAt,
+  Value<int> rowid,
+});
+
+class $$LocalEventsTableFilterComposer
+    extends Composer<_$AppDatabase, $LocalEventsTable> {
+  $$LocalEventsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get conversationId => $composableBuilder(
+      column: $table.conversationId,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get eventId => $composableBuilder(
+      column: $table.eventId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get seq => $composableBuilder(
+      column: $table.seq, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get role => $composableBuilder(
+      column: $table.role, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get content => $composableBuilder(
+      column: $table.content, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$LocalEventsTableOrderingComposer
+    extends Composer<_$AppDatabase, $LocalEventsTable> {
+  $$LocalEventsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get conversationId => $composableBuilder(
+      column: $table.conversationId,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get eventId => $composableBuilder(
+      column: $table.eventId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get seq => $composableBuilder(
+      column: $table.seq, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get role => $composableBuilder(
+      column: $table.role, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get content => $composableBuilder(
+      column: $table.content, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$LocalEventsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $LocalEventsTable> {
+  $$LocalEventsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get conversationId => $composableBuilder(
+      column: $table.conversationId, builder: (column) => column);
+
+  GeneratedColumn<String> get eventId =>
+      $composableBuilder(column: $table.eventId, builder: (column) => column);
+
+  GeneratedColumn<int> get seq =>
+      $composableBuilder(column: $table.seq, builder: (column) => column);
+
+  GeneratedColumn<String> get role =>
+      $composableBuilder(column: $table.role, builder: (column) => column);
+
+  GeneratedColumn<String> get content =>
+      $composableBuilder(column: $table.content, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$LocalEventsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $LocalEventsTable,
+    LocalEvent,
+    $$LocalEventsTableFilterComposer,
+    $$LocalEventsTableOrderingComposer,
+    $$LocalEventsTableAnnotationComposer,
+    $$LocalEventsTableCreateCompanionBuilder,
+    $$LocalEventsTableUpdateCompanionBuilder,
+    (LocalEvent, BaseReferences<_$AppDatabase, $LocalEventsTable, LocalEvent>),
+    LocalEvent,
+    PrefetchHooks Function()> {
+  $$LocalEventsTableTableManager(_$AppDatabase db, $LocalEventsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LocalEventsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$LocalEventsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$LocalEventsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> accountId = const Value.absent(),
+            Value<String> conversationId = const Value.absent(),
+            Value<String> eventId = const Value.absent(),
+            Value<int> seq = const Value.absent(),
+            Value<String> role = const Value.absent(),
+            Value<String> content = const Value.absent(),
+            Value<DateTime> createdAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              LocalEventsCompanion(
+            accountId: accountId,
+            conversationId: conversationId,
+            eventId: eventId,
+            seq: seq,
+            role: role,
+            content: content,
+            createdAt: createdAt,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String accountId,
+            required String conversationId,
+            required String eventId,
+            required int seq,
+            required String role,
+            required String content,
+            Value<DateTime> createdAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              LocalEventsCompanion.insert(
+            accountId: accountId,
+            conversationId: conversationId,
+            eventId: eventId,
+            seq: seq,
+            role: role,
+            content: content,
+            createdAt: createdAt,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$LocalEventsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $LocalEventsTable,
+    LocalEvent,
+    $$LocalEventsTableFilterComposer,
+    $$LocalEventsTableOrderingComposer,
+    $$LocalEventsTableAnnotationComposer,
+    $$LocalEventsTableCreateCompanionBuilder,
+    $$LocalEventsTableUpdateCompanionBuilder,
+    (LocalEvent, BaseReferences<_$AppDatabase, $LocalEventsTable, LocalEvent>),
+    LocalEvent,
+    PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -5249,6 +6486,10 @@ class $AppDatabaseManager {
       $$LocalModelsTableTableManager(_db, _db.localModels);
   $$OfflineProjectsTableTableManager get offlineProjects =>
       $$OfflineProjectsTableTableManager(_db, _db.offlineProjects);
+  $$LocalConversationsTableTableManager get localConversations =>
+      $$LocalConversationsTableTableManager(_db, _db.localConversations);
+  $$LocalEventsTableTableManager get localEvents =>
+      $$LocalEventsTableTableManager(_db, _db.localEvents);
 }
 
 mixin _$ConversationsDaoMixin on DatabaseAccessor<AppDatabase> {
@@ -5278,4 +6519,11 @@ mixin _$LocalModelsDaoMixin on DatabaseAccessor<AppDatabase> {
 }
 mixin _$OfflineProjectsDaoMixin on DatabaseAccessor<AppDatabase> {
   $OfflineProjectsTable get offlineProjects => attachedDatabase.offlineProjects;
+}
+mixin _$LocalConversationsDaoMixin on DatabaseAccessor<AppDatabase> {
+  $LocalConversationsTable get localConversations =>
+      attachedDatabase.localConversations;
+}
+mixin _$LocalEventsDaoMixin on DatabaseAccessor<AppDatabase> {
+  $LocalEventsTable get localEvents => attachedDatabase.localEvents;
 }

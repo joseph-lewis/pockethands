@@ -190,6 +190,47 @@ class OfflineProjects extends Table {
   Set<Column> get primaryKey => {accountId, repoKey};
 }
 
+/// Offline-Ask PRD §4.7 / G4 / T-L6 `local_conversations` — on-device chats that
+/// **parallel** [CacheConversations] so the chat-list repository can union
+/// server-cached + local conversations into one list. **ACCOUNT-SCOPED** (local
+/// chats ARE user data, PRD §6.4 / G8): PK is composite `(account_id, id)` and
+/// every DAO read/delete is `WHERE account_id = ?` so two accounts never see each
+/// other's local chats. `id` carries a `local:` prefix (see
+/// [LocalChatRepository.localIdPrefix]) so it can never collide with a server id.
+/// **NEVER SYNCED** (PRD §3 N3): these rows live and die on the device — there is
+/// deliberately no outbox/Dio/GitOps coupling on the local-chat path (the
+/// repository depends ONLY on this drift DB).
+class LocalConversations extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get id => text()();
+  TextColumn get repoKey => text().nullable()();
+  TextColumn get title => text().nullable()();
+  TextColumn get modelId => text().nullable()();
+  DateTimeColumn get createdAt => dateTime().clientDefault(DateTime.now)();
+  DateTimeColumn get updatedAt => dateTime().clientDefault(DateTime.now)();
+  TextColumn get rawJson => text().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {accountId, id};
+}
+
+/// Offline-Ask PRD §4.7 `local_events` — the on-device transcript (user asks +
+/// model answers + tool traces), ordered by `seq` within a conversation.
+/// Parallels [CacheEvents]; ACCOUNT-SCOPED with the same composite-PK +
+/// `WHERE account_id = ?` isolation guarantee, and never synced.
+class LocalEvents extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get conversationId => text()();
+  TextColumn get eventId => text()();
+  IntColumn get seq => integer()();
+  TextColumn get role => text()();
+  TextColumn get content => text()();
+  DateTimeColumn get createdAt => dateTime().clientDefault(DateTime.now)();
+
+  @override
+  Set<Column> get primaryKey => {accountId, conversationId, eventId};
+}
+
 @DriftDatabase(
   tables: [
     CacheMeta,
@@ -202,6 +243,8 @@ class OfflineProjects extends Table {
     OutboxPrompts,
     LocalModels,
     OfflineProjects,
+    LocalConversations,
+    LocalEvents,
   ],
   daos: [
     ConversationsDao,
@@ -212,6 +255,8 @@ class OfflineProjects extends Table {
     OutboxDao,
     LocalModelsDao,
     OfflineProjectsDao,
+    LocalConversationsDao,
+    LocalEventsDao,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -221,7 +266,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -256,6 +301,21 @@ class AppDatabase extends _$AppDatabase {
               'ON offline_projects (account_id)',
             );
           }
+          // v5 (Offline-Ask T-L6 / PRD §4.7) adds the account-scoped local-chat
+          // persistence tables (`local_conversations` + `local_events`).
+          // Account-scoped reads ⇒ `account_id`(+conv/seq) indexes (idempotent).
+          if (from < 5) {
+            await m.createTable(localConversations);
+            await m.createTable(localEvents);
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_local_conv_account_updated '
+              'ON local_conversations (account_id, updated_at DESC)',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_local_events_account_conv_seq '
+              'ON local_events (account_id, conversation_id, seq)',
+            );
+          }
         },
       );
 
@@ -285,6 +345,14 @@ class AppDatabase extends _$AppDatabase {
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_offline_projects_account '
       'ON offline_projects (account_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_local_conv_account_updated '
+      'ON local_conversations (account_id, updated_at DESC)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_local_events_account_conv_seq '
+      'ON local_events (account_id, conversation_id, seq)',
     );
   }
 
@@ -598,4 +666,113 @@ class OfflineProjectsDao extends DatabaseAccessor<AppDatabase>
   Future<int> deleteForAccount(String accountId) =>
       (delete(offlineProjects)..where((t) => t.accountId.equals(accountId)))
           .go();
+}
+
+/// Local-chat conversations DAO (Offline-Ask T-L6 / PRD §4.7). ACCOUNT-SCOPED:
+/// every read/delete is `WHERE account_id = ?` (AGENTS.md rule 3 / G8) so account
+/// A never sees account B's local chats. Writes through [upsert]; the chat-list
+/// repository reads via [getForAccount]/[watchForAccount] (most-recent-first) to
+/// union local chats into the list. Deliberately holds NO sync/outbox path — a
+/// local conversation lives only here, never in [CacheConversations] (PRD N3).
+@DriftAccessor(tables: [LocalConversations])
+class LocalConversationsDao extends DatabaseAccessor<AppDatabase>
+    with _$LocalConversationsDaoMixin {
+  LocalConversationsDao(super.db);
+
+  Future<void> upsert(LocalConversationsCompanion row) =>
+      into(localConversations).insertOnConflictUpdate(row);
+
+  /// Most-recently-updated-first, scoped to [accountId].
+  Future<List<LocalConversation>> getForAccount(String accountId) =>
+      (select(localConversations)
+            ..where((t) => t.accountId.equals(accountId))
+            ..orderBy([
+              (t) => OrderingTerm(
+                    expression: t.updatedAt,
+                    mode: OrderingMode.desc,
+                  ),
+            ]))
+          .get();
+
+  /// Reactive variant so the chat list reflects new/updated local chats without
+  /// a manual refresh (parallels [ConversationsDao.watchForAccount]).
+  Stream<List<LocalConversation>> watchForAccount(String accountId) =>
+      (select(localConversations)
+            ..where((t) => t.accountId.equals(accountId))
+            ..orderBy([
+              (t) => OrderingTerm(
+                    expression: t.updatedAt,
+                    mode: OrderingMode.desc,
+                  ),
+            ]))
+          .watch();
+
+  /// One conversation, account-fenced. `null` if [id] isn't [accountId]'s.
+  Future<LocalConversation?> getById(String accountId, String id) =>
+      (select(localConversations)
+            ..where((t) => t.accountId.equals(accountId) & t.id.equals(id)))
+          .getSingleOrNull();
+
+  /// Remove one conversation row, account-fenced. (Its events are removed via
+  /// [LocalEventsDao.deleteForConversation].)
+  Future<int> remove(String accountId, String id) =>
+      (delete(localConversations)
+            ..where((t) => t.accountId.equals(accountId) & t.id.equals(id)))
+          .go();
+
+  Future<int> deleteForAccount(String accountId) =>
+      (delete(localConversations)..where((t) => t.accountId.equals(accountId)))
+          .go();
+}
+
+/// Local-chat transcript DAO (Offline-Ask T-L6 / PRD §4.7). ACCOUNT-SCOPED;
+/// transcript reads are ordered by `seq` within a conversation. Parallels
+/// [EventsDao] but over the never-synced [LocalEvents] table.
+@DriftAccessor(tables: [LocalEvents])
+class LocalEventsDao extends DatabaseAccessor<AppDatabase>
+    with _$LocalEventsDaoMixin {
+  LocalEventsDao(super.db);
+
+  Future<void> upsert(LocalEventsCompanion row) =>
+      into(localEvents).insertOnConflictUpdate(row);
+
+  Future<void> upsertAll(Iterable<LocalEventsCompanion> rows) =>
+      batch((b) => b.insertAllOnConflictUpdate(localEvents, rows.toList()));
+
+  /// Transcript for one local conversation, ordered by `seq`, scoped to
+  /// [accountId] (hydrate-on-reopen reads this).
+  Future<List<LocalEvent>> getForConversation(
+    String accountId,
+    String conversationId,
+  ) =>
+      (select(localEvents)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.conversationId.equals(conversationId))
+            ..orderBy([(t) => OrderingTerm(expression: t.seq)]))
+          .get();
+
+  Stream<List<LocalEvent>> watchForConversation(
+    String accountId,
+    String conversationId,
+  ) =>
+      (select(localEvents)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.conversationId.equals(conversationId))
+            ..orderBy([(t) => OrderingTerm(expression: t.seq)]))
+          .watch();
+
+  Future<int> deleteForConversation(
+    String accountId,
+    String conversationId,
+  ) =>
+      (delete(localEvents)
+            ..where((t) =>
+                t.accountId.equals(accountId) &
+                t.conversationId.equals(conversationId)))
+          .go();
+
+  Future<int> deleteForAccount(String accountId) =>
+      (delete(localEvents)..where((t) => t.accountId.equals(accountId))).go();
 }
