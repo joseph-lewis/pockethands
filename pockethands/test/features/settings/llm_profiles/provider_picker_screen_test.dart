@@ -196,6 +196,47 @@ void main() {
       }
     });
 
+    testWidgets('restrictToGroup=byoKeyFree shows only the free group (T-F4)',
+        (tester) async {
+      tester.view.physicalSize = const Size(400, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ProviderPickerScreen(
+            restrictToGroup: LlmProviderGroup.byoKeyFree,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Free group header present; the other two are not.
+      expect(
+        find.byKey(const ValueKey('provider-section-byoKeyFree')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('provider-section-premiumFrontier')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('provider-section-compatible')),
+        findsNothing,
+      );
+
+      // Only free-tier tiles render; premium/catch-all are absent.
+      final freeCount = kBuiltInProviders.where((t) => t.freeTier).length;
+      expect(find.byType(ListTile), findsNWidgets(freeCount));
+      expect(find.byKey(const ValueKey('provider-tile-anthropic')), findsNothing);
+      expect(
+          find.byKey(const ValueKey('provider-tile-other_compatible')),
+          findsNothing);
+
+      // The AppBar reflects the free intent.
+      expect(find.widgetWithText(AppBar, 'Get a free model'), findsOneWidget);
+    });
+
     testWidgets('tapping a newly-added free provider tile dispatches it',
         (tester) async {
       tester.view.physicalSize = const Size(400, 2400);

@@ -225,7 +225,14 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         // T-LP-7 under [ProviderPickerScreen.credentialsRouteName].
         path: ProviderPickerScreen.routePath,
         name: ProviderPickerScreen.routeName,
-        builder: (context, state) => const ProviderPickerScreen(),
+        builder: (context, state) => ProviderPickerScreen(
+          // T-F4: the onboarding "Quick free setup" choice deep-links here
+          // with `?group=byoKeyFree` to land the user straight on the free
+          // BYO-key options. An unknown/absent value shows all groups.
+          restrictToGroup: _providerGroupFromId(
+            state.uri.queryParameters[ProviderPickerScreen.groupQueryParam],
+          ),
+        ),
       ),
       GoRoute(
         // T-LP-7 (POCKETHANDS LLM Profiles overhaul §2) — per-provider
@@ -859,4 +866,16 @@ class _GoCodeAppState extends ConsumerState<GoCodeApp> {
       ),
     );
   }
+}
+
+/// Parses the `?group=` query param on the provider-picker route (T-F4)
+/// into an [LlmProviderGroup], or null when absent/unknown (→ show all
+/// groups). Tolerant by design: a stale/typo'd value degrades to the full
+/// picker rather than throwing on navigation.
+LlmProviderGroup? _providerGroupFromId(String? id) {
+  if (id == null || id.isEmpty) return null;
+  for (final group in LlmProviderGroup.values) {
+    if (group.name == id) return group;
+  }
+  return null;
 }

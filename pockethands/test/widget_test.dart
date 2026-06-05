@@ -208,11 +208,11 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in with GitHub'));
       await tester.pumpAndSettle();
 
-      // Final step visible. This signed-in user has no LLM profiles, so the
-      // finish path is the explicit skip button ("Skip for now — just use
-      // notifications"); the primary FilledButton is "Add a model" (UX
-      // 2026-06-04 — LLM is optional for notify-only users). Tapping skip
-      // flips the completion flag → router redirects to /.
+      // Final step visible. This signed-in user has no LLM profiles, so they
+      // see the T-F4 three-choice surface (Quick free / Use your own key /
+      // Skip). The notify-only finish path is the explicit skip button
+      // ("Skip for now — just use notifications"). Tapping skip flips the
+      // completion flag → router redirects to /.
       expect(
         find.text('Almost done'),
         findsOneWidget,

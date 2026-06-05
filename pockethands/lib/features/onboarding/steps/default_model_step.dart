@@ -58,26 +58,64 @@
 // is optional, and the wizard completes the same way whether the user
 // taps it or not.
 
+// T-F4 (Free Cloud Models BYO-key PRD §5): the brand-new-user branch is
+// reframed from a single "Add an LLM provider" card into an explicit
+// THREE-choice surface — no blank LLM wall (G4):
+//   1. ⚡ Quick free setup → the provider picker scoped to the free BYO-key
+//      group (`?group=byoKeyFree`) + the "get a free key in ~60s" wizard.
+//   2. 🔑 Use your own key / endpoint → the full provider picker (Anthropic,
+//      OpenAI, any OpenAI-compatible / LAN endpoint).
+//   3. Skip for now → finishes onboarding and lands on Home, where the
+//      first-sign-in nudge banner appears (the step stays skippable).
+// The step still NEVER hard-gates on a profile (no `auth_controller.dart`
+// change) and the returning-user confirmation path is unchanged.
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../settings/llm_profiles/llm_provider.dart';
 import '../../settings/llm_profiles/provider_picker_screen.dart';
 import '../onboarding_controller.dart';
 import '../onboarding_profiles_provider.dart';
 
 class DefaultModelStep extends ConsumerWidget {
-  const DefaultModelStep({super.key, this.onAddProvider});
+  const DefaultModelStep({
+    super.key,
+    this.onQuickFreeSetup,
+    this.onBringYourOwnKey,
+  });
 
-  /// Tap handler override for the "Add an LLM provider" card. When null
-  /// (production default) tapping the card pushes [ProviderPickerScreen]
-  /// by name. Injected in widget tests to assert the navigation intent
-  /// without registering the whole router (mirrors
-  /// [ProviderPickerScreen.onProviderSelected]).
-  final void Function(BuildContext context)? onAddProvider;
+  /// Tap handler override for the "⚡ Quick free setup" choice (T-F4). When
+  /// null (production default) it pushes [ProviderPickerScreen] scoped to
+  /// the free BYO-key group (`?group=byoKeyFree`) so the user lands straight
+  /// on the free options + the "get a free key in ~60s" wizard. Injected in
+  /// widget tests to assert the navigation intent without registering the
+  /// whole router.
+  final void Function(BuildContext context)? onQuickFreeSetup;
 
-  void _handleAddProvider(BuildContext context) {
-    final override = onAddProvider;
+  /// Tap handler override for the "🔑 Use your own key / endpoint" choice
+  /// (T-F4). When null (production default) it pushes the full
+  /// [ProviderPickerScreen] (all groups — Anthropic/OpenAI plus any
+  /// OpenAI-compatible / LAN endpoint). Injected in widget tests.
+  final void Function(BuildContext context)? onBringYourOwnKey;
+
+  void _handleQuickFreeSetup(BuildContext context) {
+    final override = onQuickFreeSetup;
+    if (override != null) {
+      override(context);
+      return;
+    }
+    context.pushNamed(
+      ProviderPickerScreen.routeName,
+      queryParameters: {
+        ProviderPickerScreen.groupQueryParam: LlmProviderGroup.byoKeyFree.name,
+      },
+    );
+  }
+
+  void _handleBringYourOwnKey(BuildContext context) {
+    final override = onBringYourOwnKey;
     if (override != null) {
       override(context);
       return;
@@ -104,11 +142,13 @@ class DefaultModelStep extends ConsumerWidget {
 
     final heading = hasProfiles ? "You're all set" : 'Almost done';
 
-    // Whether to show the explicit "skip" affordance. A returning user who
-    // already has profiles doesn't need it (their CTA is just a confirmation),
-    // but a brand-new user with no LLM should clearly see that adding a model
-    // is OPTIONAL — they can finish now and just use the phone-notify feature.
-    final showSkipHint = !stillChecking && !hasProfiles;
+    // A brand-new user (done checking, no profiles) sees the explicit
+    // THREE-choice LLM surface (T-F4): Quick free setup / Use your own key /
+    // Skip. A returning user who already has profiles sees the confirmation
+    // path; while still checking we show a slim placeholder. The skip
+    // affordance is shown ONLY to the brand-new user — a returning user's
+    // single CTA already finishes.
+    final isNewUser = !stillChecking && !hasProfiles;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
@@ -131,72 +171,91 @@ class DefaultModelStep extends ConsumerWidget {
               "You're signed in. GoCode is ready to use.",
               style: text.bodyMedium,
             ),
-          if (showSkipHint) ...[
+          if (isNewUser) ...[
             const SizedBox(height: 6),
             Text(
-              "Adding a model is optional — you can skip this and just use "
-              "GoCode to get phone alerts when your computer's coding tool "
-              "finishes. Add a model any time from the LLM Profiles tab.",
+              "Pick how you'd like to connect a model — free options need no "
+              "credit card — or skip and just use phone alerts. You can change "
+              "this any time from the LLM Profiles tab.",
               style: text.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
           ],
           const SizedBox(height: 24),
-          // Three states:
+          // Three states (scrollable so the taller new-user surface never
+          // overflows on short viewports):
           //   - checking → a slim progress card (avoid flashing the wrong
           //     prompt before we know whether they have models).
           //   - has profiles → confirmation card, no setup nudge.
-          //   - no profiles → the original "Add an LLM provider" prompt.
-          if (stillChecking)
-            const _CheckingProfilesCard()
-          else if (hasProfiles)
-            _ExistingProfilesCard(snapshot: snapshot!)
-          else
-            _AddProviderCard(onTap: () => _handleAddProvider(context)),
-          const Spacer(),
-          FilledButton(
-            // Primary CTA branches on whether the user has any models yet:
-            //   - no profiles (brand-new user) → "Add a model" pushes the
-            //     provider picker so they can BYOK. The "Skip for now" text
-            //     button below lets them finish WITHOUT a model.
-            //   - has profiles (returning user) → "Finish setup" persists the
-            //     completion flag — the router subscribes to
-            //     [onboardingCompletedProvider] via _AuthRouterListenable
-            //     (see `app.dart`) and bounces the user onto `/`.
-            onPressed: state.isFinishing
-                ? null
-                : (showSkipHint
-                    ? () => _handleAddProvider(context)
-                    : () => controller.finishOnboarding()),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
+          //   - new user → the explicit THREE-choice surface (T-F4): two
+          //     one-tap option cards (Quick free / Use your own key) plus the
+          //     skip text button below.
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (stillChecking)
+                    const _CheckingProfilesCard()
+                  else if (hasProfiles)
+                    _ExistingProfilesCard(snapshot: snapshot!)
+                  else ...[
+                    _QuickFreeSetupCard(
+                      onTap: () => _handleQuickFreeSetup(context),
+                    ),
+                    const SizedBox(height: 12),
+                    _BringYourOwnKeyCard(
+                      onTap: () => _handleBringYourOwnKey(context),
+                    ),
+                  ],
+                ],
+              ),
             ),
-            child: state.isFinishing
-                ? const SizedBox(
-                    height: 18,
-                    width: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Text(showSkipHint ? 'Add a model' : 'Finish setup'),
           ),
-          // Explicit skip for users who have no LLM and just want the notify
-          // feature. Same destination as "Finish setup" (flips the completion
-          // flag → router redirects to Home). Only shown to a brand-new user
-          // with no profiles; a returning user's single CTA already finishes.
-          if (showSkipHint) ...[
-            const SizedBox(height: 8),
+          // Returning user (or while still checking): a single "Finish setup"
+          // CTA persists the completion flag — the router subscribes to
+          // [onboardingCompletedProvider] via _AuthRouterListenable
+          // (see `app.dart`) and bounces the user onto `/`. A brand-new user's
+          // primary actions are the two choice cards above; their bottom
+          // affordance is the explicit skip below.
+          if (!isNewUser)
+            FilledButton(
+              onPressed: state.isFinishing
+                  ? null
+                  : () => controller.finishOnboarding(),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+              ),
+              child: state.isFinishing
+                  ? const SizedBox(
+                      height: 18,
+                      width: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Finish setup'),
+            ),
+          // Explicit skip (choice 3) for a brand-new user who has no LLM and
+          // just wants the notify feature. Finishing flips the completion flag
+          // → the router redirects to Home, where the first-sign-in nudge
+          // banner appears. Same destination as "Finish setup".
+          if (isNewUser)
             TextButton(
               key: const ValueKey('onboarding-skip-model'),
               onPressed: state.isFinishing
                   ? null
                   : () => controller.finishOnboarding(),
               style: TextButton.styleFrom(
-                minimumSize: const Size.fromHeight(48),
+                minimumSize: const Size.fromHeight(52),
               ),
-              child: const Text('Skip for now — just use notifications'),
+              child: state.isFinishing
+                  ? const SizedBox(
+                      height: 18,
+                      width: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Skip for now — just use notifications'),
             ),
-          ],
           const SizedBox(height: 16),
         ],
       ),
@@ -320,11 +379,71 @@ class _ExistingProfilesCard extends StatelessWidget {
   }
 }
 
-/// The original "Add an LLM provider" prompt — shown only to a genuinely
-/// new user with no profiles yet. Tapping pushes the provider picker.
-class _AddProviderCard extends StatelessWidget {
-  const _AddProviderCard({required this.onTap});
+/// Choice 1 of the brand-new-user surface (T-F4) — "⚡ Quick free setup".
+/// Tapping deep-links into the provider picker scoped to the free BYO-key
+/// group + the "get a free key in ~60s" wizard (T-F3). The free framing
+/// (no credit card) is the headline so a new user sees the cheapest path
+/// first (G4).
+class _QuickFreeSetupCard extends StatelessWidget {
+  const _QuickFreeSetupCard({required this.onTap});
 
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return _ChoiceCard(
+      cardKey: const ValueKey('onboarding-quick-free-card'),
+      icon: Icons.bolt,
+      title: 'Quick free setup',
+      body: 'Use a free model from Groq, Google Gemini, OpenRouter and more '
+          '— no credit card. Get a key in ~60 seconds, then you\'re ready.',
+      footnote: 'Free tiers rotate and are rate-limited — GoCode shows each '
+          'one\'s caveats before you pick.',
+      onTap: onTap,
+    );
+  }
+}
+
+/// Choice 2 of the brand-new-user surface (T-F4) — "🔑 Use your own key /
+/// endpoint". Tapping opens the full provider picker (Anthropic, OpenAI,
+/// plus any OpenAI-compatible / local-network endpoint — T-F5).
+class _BringYourOwnKeyCard extends StatelessWidget {
+  const _BringYourOwnKeyCard({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return _ChoiceCard(
+      cardKey: const ValueKey('onboarding-byok-card'),
+      icon: Icons.vpn_key_outlined,
+      title: 'Use your own key or endpoint',
+      body: 'Connect Anthropic, OpenAI, or any OpenAI-compatible endpoint — '
+          'including a local-network server (Ollama / LM Studio / vLLM).',
+      footnote: 'Paste your API key and GoCode auto-detects the available '
+          'models.',
+      onTap: onTap,
+    );
+  }
+}
+
+/// Shared tappable option card for the brand-new-user three-choice surface
+/// (T-F4). Each card is a single one-tap target.
+class _ChoiceCard extends StatelessWidget {
+  const _ChoiceCard({
+    required this.cardKey,
+    required this.icon,
+    required this.title,
+    required this.body,
+    required this.footnote,
+    required this.onTap,
+  });
+
+  final Key cardKey;
+  final IconData icon;
+  final String title;
+  final String body;
+  final String footnote;
   final VoidCallback onTap;
 
   @override
@@ -334,7 +453,7 @@ class _AddProviderCard extends StatelessWidget {
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        key: const ValueKey('add-llm-provider-card'),
+        key: cardKey,
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -343,32 +462,19 @@ class _AddProviderCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(
-                    Icons.tune,
-                    color: theme.colorScheme.primary,
-                    size: 22,
-                  ),
+                  Icon(icon, color: theme.colorScheme.primary, size: 22),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      'Add an LLM provider',
-                      style: text.titleMedium,
-                    ),
+                    child: Text(title, style: text.titleMedium),
                   ),
                   const Icon(Icons.chevron_right),
                 ],
               ),
               const SizedBox(height: 8),
-              Text(
-                'Connect Anthropic, OpenAI, Google Gemini, OpenRouter '
-                'or any OpenAI-compatible endpoint. Paste your API key '
-                'and GoCode auto-detects the available models.',
-                style: text.bodySmall,
-              ),
+              Text(body, style: text.bodySmall),
               const SizedBox(height: 4),
               Text(
-                'Optional — you can do this now or any time later from '
-                'the LLM Profiles tab. Tap to get started.',
+                footnote,
                 style: text.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),

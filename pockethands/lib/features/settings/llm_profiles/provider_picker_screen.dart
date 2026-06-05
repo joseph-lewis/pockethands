@@ -16,11 +16,28 @@ import 'llm_provider.dart';
 /// tiles. Tapping a tile dispatches the chosen [LlmProviderTemplate] to
 /// the credentials form, passing the provider as a typed argument.
 class ProviderPickerScreen extends StatelessWidget {
-  const ProviderPickerScreen({super.key, this.onProviderSelected});
+  const ProviderPickerScreen({
+    super.key,
+    this.onProviderSelected,
+    this.restrictToGroup,
+  });
 
   /// Route path — registered in `app.dart` by T-LP-6.
   static const String routePath = '/settings/profiles/new';
   static const String routeName = 'add-llm-provider';
+
+  /// Query-parameter name the onboarding "Quick free setup" choice (T-F4)
+  /// uses to deep-link into the picker scoped to a single
+  /// [LlmProviderGroup]. The `app.dart` route builder reads
+  /// `?group=<LlmProviderGroup.name>` and forwards it as [restrictToGroup].
+  static const String groupQueryParam = 'group';
+
+  /// When non-null, the picker renders ONLY this group's tiles (and titles
+  /// the AppBar for the free path). Used by the onboarding T-F4 "Quick free
+  /// setup" choice to drop the user straight onto the free BYO-key options.
+  /// Null (the default, e.g. the LLM Profiles "add" entry point and the
+  /// "Use your own key" onboarding choice) shows all three groups.
+  final LlmProviderGroup? restrictToGroup;
 
   /// Name of the credentials-form route a tile tap pushes. T-LP-7 must
   /// register a GoRoute (`/settings/profiles/new/byok/:providerId`) under
@@ -54,9 +71,12 @@ class ProviderPickerScreen extends StatelessWidget {
     // the picker would render a tappable "Done" that pops nothing — which
     // GoRouter handles by no-op'ing but still feels broken.
     final canPop = Navigator.of(context).canPop();
+    final title = restrictToGroup == LlmProviderGroup.byoKeyFree
+        ? 'Get a free model'
+        : 'Add LLM provider';
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Add LLM provider'),
+        title: Text(title),
         actions: [
           if (canPop)
             // Lets the user finish the "add provider" flow without having
@@ -104,6 +124,7 @@ class ProviderPickerScreen extends StatelessWidget {
   List<Widget> _buildSections(BuildContext context) {
     final children = <Widget>[];
     for (final group in LlmProviderGroup.values) {
+      if (restrictToGroup != null && group != restrictToGroup) continue;
       final templates = [
         for (final provider in kProviderPickerOrder)
           if (provider.group == group) templateFor(provider),
