@@ -27,7 +27,7 @@
 - [ ] Two accounts on one device never see each other's local chats / offline files.
 - [ ] Lazy load + unload-under-pressure; no background autonomous runs; foreground- only inference.
 - [ ] `flutter analyze` clean; all unit/widget/integration tests green; Sentinel pass; builds succeed on iOS + Android (debug + release).
-- [ ] FOLLOW-UP (T-L2c): re-enable the 2 Model Manager screen widget tests (currently skip:true — deadlock under pumpWidget) in test/features/local_models/model_manager_screen_test.dart:106,145.
+- [x] FOLLOW-UP (T-L2c): re-enable the 2 Model Manager screen widget tests (currently skip:true — deadlock under pumpWidget) in test/features/local_models/model_manager_screen_test.dart:106,145.
 <!-- TASKS_END -->
 
 ## When all boxes are checked

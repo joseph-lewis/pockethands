@@ -1,20 +1,24 @@
 // Offline-Ask T-L2 — Model Manager screen widget tests.
 //
 // Verifies the screen states (available / incompatible / downloaded) render and
-// that the device-capability check disables incompatible models. The service is
-// backed by an in-memory drift DB + temp dir + a fake byte-source.
+// that the device-capability check disables incompatible models.
 //
-// Pump strategy: we use BOUNDED `pump()`s, never `pumpAndSettle()`. Two reasons:
-//   1. `pumpAndSettle` does not await the service's real async file IO, so an
-//      in-flight download would still be on an indeterminate progress bar — and
-//      an indeterminate bar animates forever, hanging `pumpAndSettle` until its
-//      10-minute timeout. We therefore complete the download in the test body
-//      (where `await` works normally) BEFORE pumping the screen, so every state
-//      we assert is static.
-//   2. The overridden leaf [FutureProvider]s resolve within a couple of frames.
+// Drift strategy (re-enabled per the FOLLOW-UP line; see guardrail
+// 2026-06-05 22:30 "Widget tests over drift: keep DB writes OUT of the pump
+// loop"): these WIDGET tests must run NO drift `watch()` during pump. The
+// screen's `_DiskUsage` subscribes to `service.watchDownloadedCount()`, which in
+// the REAL service is a drift `watchAll()` stream — drift's stream-query
+// keep-alive timer is DB-owned, survives tree disposal, and trips the
+// end-of-test `!timersPending` invariant ⇒ the test hung (and was skipped). So
+// we drive the screen with a SYNCHRONOUS [_FakeModelManagerService] whose
+// `watch*` / `stateOf` / `hydrate` / `totalBytesOnDisk` are in-memory (no
+// drift). The REAL drift download/persist/count pipeline is covered separately
+// by model_manager_service_test.dart (pure `test()`s).
+//
+// Pump strategy: BOUNDED `pump()`s, never `pumpAndSettle()`.
+import 'dart:async';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +30,50 @@ import 'package:pockethands/features/local_models/model_download.dart';
 import 'package:pockethands/features/local_models/model_manager_screen.dart';
 import 'package:pockethands/features/local_models/model_manager_service.dart';
 
+/// A drift-free stand-in for [ModelManagerService] so the WIDGET tests never
+/// subscribe to a drift `watch()` stream (whose DB-owned keep-alive timer would
+/// hang the test against the end-of-test `!timersPending` invariant). Every data
+/// method is synchronous / in-memory; the real drift pipeline is exercised by
+/// model_manager_service_test.dart instead.
+class _FakeModelManagerService extends ModelManagerService {
+  _FakeModelManagerService({
+    required super.dao,
+    required super.modelsDir,
+    this.downloadedCount = 0,
+    this.bytesOnDisk = 0,
+    Map<String, ModelDownloadState>? states,
+  }) : _fakeStates = states ?? const {};
+
+  final int downloadedCount;
+  final int bytesOnDisk;
+  final Map<String, ModelDownloadState> _fakeStates;
+
+  @override
+  ModelDownloadState stateOf(String id) =>
+      _fakeStates[id] ??
+      ModelDownloadState(modelId: id, status: ModelDownloadStatus.available);
+
+  // Synchronous single-event streams — no drift, no broadcast controller, no
+  // keep-alive timer. The screen's StreamBuilders also seed from `stateOf`
+  // (initialData), so the first frame already renders the right state.
+  @override
+  Stream<ModelDownloadState> watch(String id) => Stream.value(stateOf(id));
+
+  @override
+  Stream<int> watchDownloadedCount() => Stream.value(downloadedCount);
+
+  @override
+  Future<int> totalBytesOnDisk() async => bytesOnDisk;
+
+  @override
+  Future<void> hydrate(Iterable<LocalModelInfo> catalog) async {}
+
+  @override
+  void dispose() {
+    // No controllers were opened — nothing to dispose.
+  }
+}
+
 void main() {
   late AppDatabase db;
   late Directory dir;
@@ -36,13 +84,11 @@ void main() {
   });
 
   tearDown(() async {
-    // `disposeScreen` already closes `db` inside the test body (so drift's
-    // stream-query keep-alive timer is gone before the framework's end-of-test
-    // `!timersPending` invariant runs). Guard against the double-close.
+    // The fake never touched drift, so the db is inert — close it for hygiene.
     try {
       await db.close();
     } catch (_) {
-      // already closed in the body — fine.
+      // already closed elsewhere — fine.
     }
     if (await dir.exists()) await dir.delete(recursive: true);
   });
@@ -77,30 +123,17 @@ void main() {
         child: const MaterialApp(home: ModelManagerScreen()),
       ),
     );
-    // Resolve the overridden leaf FutureProviders + the StreamBuilder seeds.
+    // Resolve the overridden leaf FutureProviders + the synchronous stream seeds.
     for (var i = 0; i < 4; i++) {
       await tester.pump(const Duration(milliseconds: 20));
     }
   }
 
-  // Tear down the screen + its backing stores WITHIN the test body, before the
-  // framework's end-of-test `!timersPending` invariant runs. Order matters:
-  //   1. Replace the tree with a SizedBox so the StreamBuilders cancel their
-  //      subscriptions to the drift `watch()` streams + the service controller.
-  //   2. Pump so those cancellations drain.
-  //   3. Dispose the service (closes its broadcast controllers) and close the
-  //      drift DB — the latter clears drift's stream-query keep-alive timer,
-  //      which is OWNED BY THE DATABASE and survives tree disposal. Closing it
-  //      in `tearDown` (the original code) was too late: the invariant runs at
-  //      end of the test body, so the timer was still pending then.
-  Future<void> disposeScreen(
-    WidgetTester tester,
-    ModelManagerService service,
-  ) async {
+  // Unmount the tree so the StreamBuilders cancel their (synchronous) streams.
+  // No drift `watch()` ran, so there is no DB-owned keep-alive timer to drain.
+  Future<void> unmount(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
-    service.dispose();
-    await db.close();
   }
 
   testWidgets('renders the disclaimer and a Download button for a compatible '
@@ -109,14 +142,9 @@ void main() {
       model('ok', minRamMb: 4096),
       model('big', minRamMb: 8192),
     ]);
-    final service = ModelManagerService(
+    final service = _FakeModelManagerService(
       dao: db.localModelsDao,
       modelsDir: dir,
-      opener: (url, {required int rangeStart}) async => RangedDownload(
-        totalBytes: 3,
-        chunks: const Stream.empty(),
-        rangeSupported: false,
-      ),
     );
     await pumpScreen(
       tester,
@@ -139,29 +167,27 @@ void main() {
     );
     expect(bigBtn.onPressed, isNull, reason: 'incompatible ⇒ disabled');
 
-    await disposeScreen(tester, service);
-    // TODO(ralph): deadlocks during pumpWidget — Model Manager screen widget
-    // test is T-L2c scope; re-enable (skip: false) + fix in T-L2c. See
-    // FOLLOW-UP line in .ralph/tracker.md.
-  }, skip: true);
+    await unmount(tester);
+  });
 
   testWidgets('a downloaded model shows Downloaded + Delete', (tester) async {
-    final bytes = [1, 2, 3];
-    final hash = sha256.convert(bytes).toString();
-    final info = model('ok', minRamMb: 4096, sha256: hash);
-    final service = ModelManagerService(
+    final info = model('ok', minRamMb: 4096);
+    // Seed the screen's render state to `downloaded` synchronously — the REAL
+    // download→drift-row→count pipeline is covered by model_manager_service_test.
+    final service = _FakeModelManagerService(
       dao: db.localModelsDao,
       modelsDir: dir,
-      opener: (url, {required int rangeStart}) async => RangedDownload(
-        totalBytes: 3,
-        chunks: Stream.fromIterable([bytes]),
-        rangeSupported: false,
-      ),
+      downloadedCount: 1,
+      bytesOnDisk: 3,
+      states: {
+        'ok': ModelDownloadState(
+          modelId: 'ok',
+          status: ModelDownloadStatus.downloaded,
+          received: 3,
+          total: 3,
+        ),
+      },
     );
-    // Complete the download in the test body (real `await`, no widget pump) so
-    // the screen renders the static `downloaded` state on its first frame.
-    await service.download(info);
-    expect(await db.localModelsDao.count(), 1);
 
     await pumpScreen(
       tester,
@@ -174,9 +200,6 @@ void main() {
     expect(find.byKey(const ValueKey('delete-ok')), findsOneWidget);
     expect(find.byKey(const ValueKey('download-ok')), findsNothing);
 
-    await disposeScreen(tester, service);
-    // TODO(ralph): deadlocks during pumpWidget — Model Manager screen widget
-    // test is T-L2c scope; re-enable (skip: false) + fix in T-L2c. See
-    // FOLLOW-UP line in .ralph/tracker.md.
-  }, skip: true);
+    await unmount(tester);
+  });
 }
