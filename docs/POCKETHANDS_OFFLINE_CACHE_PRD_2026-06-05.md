@@ -120,6 +120,10 @@ the data-layer audit.
 - **N3.** Caching binary attachments (images/files) for offline view.
 - **N4.** Full-text offline search across cached chats (we cache; rich search later).
 - **N5.** Background sync while the app is killed (push-triggered prefetch).
+- **N7.** Downloading repo *source files* — out of scope here. This PRD caches chats,
+  project *metadata/list*, and settings (all projects' names stay visible offline). The
+  actual on-device repo checkout (auto-prefetched on first chat for opened projects
+  only, Wi-Fi-aware, foreground-only) lives in the Hybrid Local-EDIT PRD, **T-H8**.
 - **N6.** Caching the *live* event stream while a chat is actively running
   offline — you can READ the last-known transcript, but you can't watch a run
   progress with no network (the run is server-side).

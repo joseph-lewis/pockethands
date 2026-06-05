@@ -224,6 +224,42 @@ sessions keep the read-only registry, unchanged.
 - **Verify:** fuzz/property tests green; a test asserting the Ask registry has zero
   mutating tools; catalog/docs updated.
 
+### T-H8 — Auto-prefetch repo on first chat (opt-in, Wi-Fi-aware, foreground-only)
+- **Goal:** make a project "just work offline" without the user remembering to tap
+  "Download for offline EDIT". When the user **opens or starts a chat in a project**
+  (this MUST include **synced-IDE chats** and **notification-deep-link-opened chats** —
+  the same entry points the Offline Cache PRD already hydrates), automatically kick off
+  the **same working-copy checkout as T-H1** for that one project, in the background
+  **within the running app**.
+- **Scope split (explicit — do NOT auto-download all repos):**
+  - **All project *names*/list/metadata are already cached for every project** (Offline
+    Cache PRD) so the user always sees their full project list offline. **This task does
+    NOT change that.**
+  - **Repo *files* are only prefetched for projects the user actually opens/chats in.**
+    Offline, an un-prefetched project shows its name but its files/local-chat are
+    inaccessible with a "Not downloaded — tap to make available offline" state. Only
+    prefetched projects are truly offline-usable.
+- **Setting:** `autoPrefetchReposOnFirstChat` — **default ON, Wi-Fi-only**, with a
+  Settings toggle exposing: Off / Wi-Fi only (default) / Any network. Respect it on
+  every trigger; never prefetch on cellular when set to Wi-Fi-only.
+- **Guards (must all hold before prefetch starts):** app is **foreground**; setting
+  allows it; network class matches the setting (Wi-Fi vs any); a **per-project size
+  cap** + **total on-device cap** are not exceeded; repo isn't already checked out.
+  A repo over the per-project cap is **skipped** and surfaced as "Too large to
+  auto-download — tap to download anyway."
+- **Background reality (documented):** prefetch only progresses while the app is in the
+  foreground (it may continue across in-app navigation, but **not** after the app is
+  killed/backgrounded long-term — OS limits, consistent with N6). If interrupted, it
+  resumes on next foreground open of that project. **No promise of download-while-closed.**
+- **UX:** a non-blocking inline "Making this project available offline… X%" pill on the
+  project/chat view (reuses the T-L2 progress primitives — percent/speed/ETA, pause/
+  cancel). Never blocks the chat — the user can chat (online) while it prefetches.
+- **Verify:** unit tests for the trigger gate (foreground + setting + network-class +
+  size-cap matrix → prefetch yes/no), that synced-IDE and notification-opened entry
+  points fire the trigger, that an over-cap repo is skipped (not silently failed), and
+  that all-project metadata caching is untouched. Widget test for the inline prefetch
+  pill states. Build green both OS.
+
 ---
 
 ## 6. Hard guardrails (for Ralph)
