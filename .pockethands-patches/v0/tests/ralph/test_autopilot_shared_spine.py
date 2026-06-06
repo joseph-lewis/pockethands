@@ -295,13 +295,17 @@ class _SeamSpy:
         self._value = value
         self.calls: list[dict] = []
 
-    async def __call__(self, user_id, message, *, conversation_id=None, selected_repository=None):
+    async def __call__(self, user_id, message, *, conversation_id=None, selected_repository=None,
+                       ask_if_ambiguous=None, **kwargs):
+        # ask_if_ambiguous (+ **kwargs) keep this spy in lock-step with the real
+        # synthesize_prd_markdown seam after T6b threaded the ask-threshold through.
         self.calls.append(
             {
                 'user_id': user_id,
                 'message': message,
                 'conversation_id': conversation_id,
                 'selected_repository': selected_repository,
+                'ask_if_ambiguous': ask_if_ambiguous,
             }
         )
         return self._value
@@ -506,7 +510,10 @@ def _make_spine_client(monkeypatch, *, projects_root, user_id='joseph-lewis', di
     async def _fake_get_user_auth(request):
         return _FakeUserAuth(user_id)
 
-    async def _seam_none(uid, message, *, conversation_id=None, selected_repository=None):
+    async def _seam_none(uid, message, *, conversation_id=None, selected_repository=None,
+                         ask_if_ambiguous=None, **kwargs):
+        # Accept ask_if_ambiguous (added to the real /synthesize seam by T6b) plus any
+        # future kwargs so this fallback seam never drifts out of sync with the route.
         return None  # no upstream model in the server-test → fallback checkbox PRD
 
     monkeypatch.setattr(ralph_routes, 'get_user_auth', _fake_get_user_auth)
