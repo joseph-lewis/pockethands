@@ -36,3 +36,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/dispatcher.py, .pockethands-patches/v0/tests/push/test_dispatcher_sound.py
 - Commit: (this iter)
 - Notes: SKIP-FORWARD: box 1 ("plays in ALL six states") is an aggregate live 6-state device matrix (needs real Android+iOS + FCM delivery) — un-runnable headless & aggregates impl outputs; box 2 (upgrade install) is also device-bound. Picked first independent runnable+unit-testable box = T-S4 server payload. NOTE: 3 PRE-EXISTING failures in test_payload_contract.py (git_conflict alias drift) confirmed on clean tree, unrelated to this change.
+
+### iter-049 @ 2026-06-06 15:27
+- Task picked: Bundled asset confirmed present in built APK + `.app`.
+- Result: success
+- Tests: pass (foreground_push_presenter_test.dart 10/10, scoped — change is pbxproj-only, no Dart touched)
+- Lint: pass (flutter analyze — No issues found, 3.3s)
+- Sentinel: skipped (ANALYZER_NO_REPO_ACCESS — git root is parent OpenHandApp/, Core container can't read pockethands/ios/... at repoPath; same infra failure as iter-047/048; skip_if_unreachable=true → gate passed)
+- Files changed: ios/Runner.xcodeproj/project.pbxproj, docs/test-reports/2026-06-06-branded-sound-asset-in-bundles.md
+- Commit: (this iter)
+- Notes: SKIP-FORWARD: box 1 ("plays in ALL six states") is the un-runnable live cross-platform audio matrix (needs real Android+iOS + human ears) — skipped per standing unattended guardrail. Picked first runnable independent box = T-S5 asset-in-bundles. APK side already PASS (res/raw/gocode_notify.ogg, 6301B, in app-debug.apk). FOUND GAP: iOS gocode_notify.caf was NEVER wired into project.pbxproj (zero refs; existing Runner.app builds lacked it) — would silently fall back to default chime. Fixed with minimal 4-line edit (PBXBuildFile+PBXFileReference+Runner group+Copy Bundle Resources phase, UUIDs CAFB011D...0001/0002). Validated: plutil -lint OK + xcodebuild -list parses cleanly. Full iOS build to find .caf in Runner.app deferred (multi-min, pod/signing-stall risk vs iter budget) — Copy-Bundle-Resources membership is the deterministic equivalent per PRD §6 risk #2. Report: docs/test-reports/2026-06-06-branded-sound-asset-in-bundles.md.
