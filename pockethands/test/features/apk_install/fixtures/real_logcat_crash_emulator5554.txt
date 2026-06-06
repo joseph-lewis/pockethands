@@ -1,0 +1,14 @@
+--------- beginning of crash
+06-07 05:01:10.650  9399  9399 E AndroidRuntime: FATAL EXCEPTION: main
+06-07 05:01:10.650  9399  9399 E AndroidRuntime: Process: com.android.settings, PID: 9399
+06-07 05:01:10.650  9399  9399 E AndroidRuntime: android.app.RemoteServiceException$CrashedByAdbException: shell-induced crash
+06-07 05:01:10.650  9399  9399 E AndroidRuntime: 	at android.app.ActivityThread.throwRemoteServiceException(ActivityThread.java:2090)
+06-07 05:01:10.650  9399  9399 E AndroidRuntime: 	at android.app.ActivityThread.-$$Nest$mthrowRemoteServiceException(Unknown Source:0)
+06-07 05:01:10.650  9399  9399 E AndroidRuntime: 	at android.app.ActivityThread$H.handleMessage(ActivityThread.java:2369)
+06-07 05:01:10.650  9399  9399 E AndroidRuntime: 	at android.os.Handler.dispatchMessage(Handler.java:106)
+06-07 05:01:10.650  9399  9399 E AndroidRuntime: 	at android.os.Looper.loopOnce(Looper.java:205)
+06-07 05:01:10.650  9399  9399 E AndroidRuntime: 	at android.os.Looper.loop(Looper.java:294)
+06-07 05:01:10.650  9399  9399 E AndroidRuntime: 	at android.app.ActivityThread.main(ActivityThread.java:8177)
+06-07 05:01:10.650  9399  9399 E AndroidRuntime: 	at java.lang.reflect.Method.invoke(Native Method)
+06-07 05:01:10.650  9399  9399 E AndroidRuntime: 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:552)
+06-07 05:01:10.650  9399  9399 E AndroidRuntime: 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:971)

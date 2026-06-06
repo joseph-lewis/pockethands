@@ -5,6 +5,8 @@
 // with no emulator, adb, device, or router — the full crash→SendToAI→fix loop
 // is the deferred emulator/E2E step (T-RC2/T-RC4/T-RC6).
 
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pockethands/features/apk_install/apk_crash.dart';
@@ -212,6 +214,49 @@ void main() {
       );
       expect(seed.toLowerCase(), contains('could not auto-capture'));
       expect(seed.toLowerCase(), contains('rebuild'));
+    });
+  });
+
+  // T-E5 (PRD §2.5 runtime-crash) — REAL logcat, not a synthetic fixture. The
+  // fixture below is a verbatim `adb -s emulator-5554 logcat -b crash -d` dump
+  // captured 2026-06-07 from a genuine on-device FATAL EXCEPTION (a real
+  // `am crash` against com.android.settings on the live emulator-5554). It locks
+  // the parser against the REAL Android threadtime crash-buffer format — proving
+  // no drift between parseFatalBlock and what a real device emits (the exact
+  // shape the native getLastCrash channel returns). See
+  // docs/test-reports/2026-06-06-apk-real-e2e/T-E5-error-and-crash.md.
+  group('parseFatalBlock — REAL adb logcat -b crash (T-E5, no parser drift)', () {
+    const realPkg = 'com.android.settings';
+    final realLog = File(
+      'test/features/apk_install/fixtures/'
+      'real_logcat_crash_emulator5554.txt',
+    ).readAsStringSync();
+
+    test('parses a real device crash buffer: class + pid attributed', () {
+      final r = parseFatalBlock(realLog, packageId: realPkg, capturedAt: _at);
+      expect(r, isNotNull, reason: 'real FATAL EXCEPTION must be detected');
+      expect(r!.availability, ApkCrashAvailability.detected);
+      expect(r.crashKind, ApkCrashKind.fatalException);
+      expect(r.exceptionClass,
+          'android.app.RemoteServiceException\$CrashedByAdbException');
+      expect(r.pid, 9399);
+      expect(r.topFrames, isNotEmpty);
+    });
+
+    test('classifies the real crash as AI-fixable with a signature', () {
+      final c = classifyApkCrash(
+          parseFatalBlock(realLog, packageId: realPkg, capturedAt: _at));
+      expect(c.aiFixable, isTrue);
+      expect(c.kind, 'fatal_exception');
+      expect(c.signature, isNotEmpty);
+    });
+
+    test('a real crash for a DIFFERENT package is not attributed', () {
+      // Same real dump, but asked about an unrelated package → no false alarm.
+      expect(
+        parseFatalBlock(realLog, packageId: 'com.example.notus', capturedAt: _at),
+        isNull,
+      );
     });
   });
 }
