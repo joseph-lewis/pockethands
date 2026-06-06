@@ -11,7 +11,7 @@
 - [x] Pasting a webhook URL+secret into a real outbound-webhook config (or a `curl` POST) delivers a phone push within the existing notify latency.
 - [x] Per-user isolation holds (test #2 green).
 - [x] Plaintext secret is shown once and never stored (test #4 green).
-- [ ] No regression to the existing CLI `/notify/send` path or `gocode-notify`.
+- [x] No regression to the existing CLI `/notify/send` path or `gocode-notify`.
 - [ ] `agent_config_import` is untouched (this PRD is notify-only).
 <!-- TASKS_END -->
 
