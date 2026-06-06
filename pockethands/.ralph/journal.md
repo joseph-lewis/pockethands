@@ -16,3 +16,13 @@
 - Commit: <sha or "none">
 - Notes: <one line, optional>
 ```
+
+### iter-047 @ 2026-06-06 20:40
+- Task picked: T-RC0 (bootstrap) — convert PRD T-RC1…T-RC6 into real tracker checkboxes
+- Result: success
+- Tests: skipped (markdown-only tracker edit; §6 forbids full-suite run; no Dart changed)
+- Lint: pass (flutter analyze — No issues found, 2.7s)
+- Sentinel: skipped (ANALYZER_NO_REPO_ACCESS infra failure — repo not bind-mounted into Sentinel container; skip_if_unreachable=true → pass per §15)
+- Files changed: .ralph/tracker.md
+- Commit: (see below)
+- Notes: Bootstrap iter. Placeholder FIRST_TASK replaced with T-RC1..T-RC6 from POCKETHANDS_APK_RUNTIME_CRASH_SELFHEAL PRD (pure→native→watcher→UI→optional server→docs). T-RC5 marked optional/stretch. T-RC0 checked.
