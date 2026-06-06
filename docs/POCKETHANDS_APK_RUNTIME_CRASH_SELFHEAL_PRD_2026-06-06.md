@@ -1,0 +1,203 @@
+---
+tags: [project-doc, openhandapp, gocode, install-apk, runtime-crash, self-heal, android, prd]
+date: 2026-06-06
+status: planned
+issue: "GoCode — after a server-built APK installs, detect a runtime crash on launch, tell the user, and offer 'Send to AI to fix' (the post-install half the Build & Install APK PRD did not cover)."
+origin: "Operator follow-up to the Build & Install APK PRD: 'the OS installs the release version of the app (or if it crashes it lets the user know and offers AI to fix?)'. The build-failure self-heal (T-IA7) only covers BUILD-time errors; this PRD adds RUNTIME-crash detection + the same Send-to-AI loop."
+runner_note: "QUEUE INTO THE REAL QUEUE: pockethands/.ralph/queue.json (NOT the idle repo-root .ralph/). The live loop runs from cwd OpenHandApp/pockethands. This PRD BUILDS ON the Build & Install APK PRD (T-IA1..T-IA8) — that feature must be present in the tree (it is, on dev as of 2026-06-06)."
+---
+
+# GoCode — Post-Install Runtime-Crash Detection + Send-to-AI Self-Heal Sub-PRD
+
+> **Author convention.** Written for execution as an Autopilot (Ralph) loop OR a
+> human one-task-at-a-time. Each task (T-RC1 … T-RCn) is independently shippable,
+> has a concrete verification step (unit/widget smoke first, then a full
+> emulator/adb test via logcat), and is ordered so the app is never left broken.
+> Write long docs in ≤150-line batches. **Commit overlay edits BEFORE any Ralph
+> op** (AGENTS.md rules 1+5).
+
+---
+
+## 0. The pitch (verbatim intent, distilled)
+
+The **Build & Install APK PRD** (T-IA1…T-IA8) gave GoCode a Replit-style **Install**
+button: the server build-farm clones a repo, builds a **release APK**, ships it to
+the phone, and the phone installs it on-device. Its self-heal loop (**T-IA7**)
+catches **BUILD-time** failures (Gradle/Flutter errors during the server build) →
+shows a dialog → **"Send to AI"** seeds a GoCode chat to fix the repo.
+
+**What it does NOT cover — and what the operator explicitly asked about:** the app
+**installs fine but then CRASHES at runtime** (on launch, or shortly after). Today
+GoCode flips the button to **Open**, the user taps Open, the app dies, and **GoCode
+has no idea.** There is no crash capture, no "it crashed" surface, and no Send-to-AI
+for a runtime failure.
+
+This PRD closes that gap. After a GoCode-built app is installed and the user opens
+it (or GoCode auto-launches it post-install), GoCode:
+
+1. **Watches for a runtime crash** of the just-installed package (launch crash,
+   ANR, or an early fatal) using Android `logcat` (the only crash signal available
+   to a non-owner app) — captured natively, scoped to the target package.
+2. If a crash is detected, **tells the user plainly** ("`<app>` crashed on launch")
+   with the **stack trace / fatal log tail** in a dialog — the runtime analog of the
+   T-IA7 build-error dialog.
+3. Offers **"Send to AI"** → seeds a GoCode chat with the repo + ref + the **runtime
+   crash signature** (exception class, top frames, offending file:line when
+   resolvable) + the logcat tail, so the agent reads the code, fixes the runtime
+   bug if it can, pushes, and tells the user to **rebuild + reinstall**.
+4. If no crash is seen within a short watch window, GoCode does nothing (the app is
+   fine) — **no false "it crashed" alarms** (the SOLID requirement, mirroring the
+   build gate).
+
+Android-only for v1 (same scope as the parent PRD; iOS deferred).
+
+### Is this actually possible? (yes — with two honest caveats)
+- **Crash detection from a non-owner app:** Android does NOT push another app's
+  crash to us. But we CAN read **`logcat`** (the app already has no special perms
+  needed for its OWN process; for ANOTHER package we read the **system log buffer**,
+  which on a **debuggable/emulator** build and via the **`READ_LOGS`-free `logcat`
+  over adb test path** is fully available, and on-device is available for crashes
+  that surface in the main log buffer for apps installed from our session). The
+  RELIABLE, always-available path is the **emulator/adb `logcat` capture** (our test
+  harness) PLUS an **on-device best-effort** native `logcat -b crash` reader started
+  right before we launch the target. **Honest caveat:** on a locked-down physical
+  device, reading another package's crash log is restricted; we degrade gracefully
+  to "we couldn't confirm a crash — open it and tell us if it failed" rather than
+  silently failing. This is a UX line, not a blocker.
+- **Process-death vs crash:** a user backgrounding the app is NOT a crash. We only
+  treat a **fatal signal** (`FATAL EXCEPTION`, `signal 11 (SIGSEGV)`, `ANR in
+  <pkg>`, or a non-zero abort in the target pid within the watch window) as a crash.
+  Clean exits / backgrounding are ignored. (Classifier in §3.3.)
+
+---
+
+## 1. Ground truth (audited 2026-06-06 — builds on the shipped APK feature)
+
+### 1.1 The phone app — what already exists (reuse, do not rebuild)
+- **Native channel** `gocode/apk_install` in `MainActivity.kt`
+  (`pockethands/android/app/src/main/kotlin/com/jeltechsolutions/pockethands/MainActivity.kt`)
+  already exposes `installApk` / `isInstalled` / `getInstalledVersion` / `openApp`.
+  **This PRD adds crash-watch methods to the SAME channel** (`startCrashWatch`,
+  `stopCrashWatch`, `getLastCrash`) — no new channel.
+- **`openApp(packageId)`** launches the installed app. The crash-watch must arm
+  **before** the launch so an immediate launch-crash isn't missed (§3.2).
+- **Send-to-AI seed plumbing is already pure + reusable**
+  (`pockethands/lib/features/apk_install/apk_error_dialog.dart`):
+  - `buildApkErrorSeed(...)` builds a build-error seed message.
+  - `sendApkErrorToAi(...)` stages `pendingIdeSeedProvider` + navigates to
+    `NewChatScreen` (the "Continue in GoCode" one-shot seed pattern).
+  - `kApkInfraErrorKinds` + `isApkErrorAiFixable(...)` gate infra-vs-repo errors.
+  **This PRD adds the RUNTIME analogs** (`buildApkCrashSeed`, `sendApkCrashToAi`)
+  alongside them, reusing the same `pendingIdeSeedProvider` + `NewChatScreen` path.
+- **`ApkBuildResult`** (`apk_build_service.dart`) carries `classified`, `logTail`,
+  `errorStage`. The crash flow introduces a parallel **`ApkCrashReport`** value type
+  (pure, unit-testable) — exception class, top frames, file:line, logcat tail, pid,
+  packageId, capturedAt.
+- **Install↔Open state** is `apkInstalledProvider` (per repo/package). A crash does
+  NOT change installed-ness (the app is still installed) — so the button stays
+  **Open** but the project row also surfaces a **"crashed — fix?"** affordance (§3.4).
+
+### 1.2 The build/test environment
+- **Emulators**: `emulator-5554`, `emulator-5556` (`sdk_gphone64_arm64`); adb at
+  `/opt/homebrew/bin/adb` (`v34.0.3`). `adb logcat` is the authoritative crash
+  capture for the test/verify path.
+- **The server build-farm** (v52, deployed) is NOT changed by this PRD — runtime
+  crash detection is **entirely client-side** (native logcat + Dart). The ONLY
+  server touch is OPTIONAL (§3.5): a thin endpoint to symbolicate/persist a crash
+  report for the seeded chat — deferred to a stretch task, not required for v1.
+
+---
+
+## 2. End-to-end flow (the happy path + the crash path)
+
+```
+[Phone] APK install completes (parent PRD) → button is "Open"
+   │  user taps Open  (or GoCode auto-launches post-install if that setting is on)
+   ▼
+[Dart] ApkCrashWatcher.arm(packageId, window=8s)
+   │  MethodChannel → startCrashWatch(packageId)
+   ▼
+[Native] clear a marker; spawn a scoped `logcat` reader filtered to the target
+   │  pid/package, buffers FATAL/ANR/SIGSEGV lines; remembers the launch instant
+   │  → then openApp(packageId) fires the launch intent
+   ▼
+   ├─ (no crash within window) → getLastCrash() == null → watcher disposes silently
+   │                              the app is fine; GoCode does nothing.
+   │
+   └─ (crash within window) → native captures the fatal block (exception class,
+        stack frames, pid) → getLastCrash() returns an ApkCrashReport
+        ▼
+   [Dart] classify the crash (§3.3): is it a real fatal we can attribute to the
+        target package? if yes →
+        ▼
+   [Phone] show ApkCrashDialog: "<app> crashed on launch" + stack tail +
+        "Close" / "Send to AI"
+        ▼
+   [Send to AI] buildApkCrashSeed(repo, ref, module, crashReport) →
+        pendingIdeSeedProvider → NewChatScreen (same one-shot seed path as T-IA7)
+        → agent reads code, fixes the runtime bug, pushes, tells user to
+          "rebuild + reinstall" (it must REBUILD — a runtime fix changes source,
+          so the APK must be rebuilt, not just re-installed).
+```
+
+The watch window, launch instant, and "first fatal wins" rule are all in native so
+a crash that happens in the first 200ms (before Dart could poll) is still caught.
+
+---
+
+## 3. Architecture & key decisions
+
+### 3.1 Crash capture = native scoped `logcat` (the only viable signal)
+
+**Decision: capture crashes natively via a scoped `logcat` reader**, started by
+`startCrashWatch(packageId)` and stopped by `stopCrashWatch()`, exposing the first
+fatal via `getLastCrash()`. Rationale + mechanics:
+
+- A non-owner app cannot register a global `UncaughtExceptionHandler` for ANOTHER
+  package. The portable signal is the **system log**. We read it with a child
+  `logcat` process (or `android.util.Log` reader) **filtered to the target package's
+  pid** (resolved via `ActivityManager.getRunningAppProcesses()` / `pidof` on the
+  emulator path) and to **crash-relevant tags/levels** (`AndroidRuntime:E`,
+  `*:F` fatal, the `crash` buffer where available: `logcat -b crash`).
+- **What counts as the target's crash:** a `FATAL EXCEPTION` block whose process
+  line names the target package, OR a `signal 11/6/4` death of the target pid, OR
+  an `ANR in <targetPackage>`. The native side parses the **first** such block in
+  the window and stops (first-fatal-wins).
+- **Emulator/adb path (authoritative for tests):** the verify step uses
+  `adb logcat -b crash -d` + `adb logcat *:E` filtered to the package — this is the
+  harness that proves the native parser against a real crash (see §6 matrix). The
+  native in-app reader uses the same parsing on the device-local log.
+- **On-device best-effort + graceful degrade:** if the OS denies reading the target
+  package's crash log (locked-down device, no `READ_LOGS`), `getLastCrash()` returns
+  a sentinel `unavailable` (NOT a false "no crash") → the UI shows a softer
+  "Couldn't auto-detect — did `<app>` open OK? If it crashed, tap Fix" with a manual
+  **"It crashed — Send to AI"** path (§3.4). Never silently swallow.
+
+### 3.2 Arm-before-launch (no missed launch-crashes)
+
+`openApp()` must NOT be the trigger point on its own — a launch crash can fire in
+<200ms. So:
+- The Dart `ApkCrashWatcher.armAndLaunch(packageId)` calls native
+  `startCrashWatch(packageId)` **first** (records `launchInstant`, starts the
+  reader), **then** `openApp(packageId)`. The watch window (default **8s**,
+  tunable) runs from `launchInstant`.
+- On app-resume/screen-focus back in GoCode (the user returns after the target
+  crashed or was dismissed), Dart calls `getLastCrash()`. If non-null and within
+  the window → surface it. The native reader also self-stops at window end to avoid
+  a runaway logcat process (always `stopCrashWatch()` in a `finally`/`dispose`).
+
+### 3.3 Crash classifier (SOLID — no false alarms)
+
+A pure Dart `classifyApkCrash(ApkCrashReport)` (mirrors `isApkErrorAiFixable`):
+- **Real, AI-fixable crash:** a parsed `FATAL EXCEPTION` / native signal / ANR
+  attributable to the target package with a stack → `aiFixable:true`.
+- **Not a crash:** empty report, clean process exit, or a fatal NOT attributable to
+  the target package (e.g. a system service log that leaked into the buffer) →
+  `aiFixable:false` → no dialog.
+- **Unattributable / unavailable:** log access denied or ambiguous → `unknown`
+  → show the SOFT "couldn't auto-detect, tell us if it crashed" path, never a hard
+  "it crashed" claim.
+- Exception-class + top-frame extraction yields a **crash signature**
+  (`exceptionClass`, `topFrames[]`, `file:line` when a project frame is resolvable)
+  used for both the dialog summary and the AI seed. Reused dedupe: the same
+  signature within a session won't re-prompt twice.

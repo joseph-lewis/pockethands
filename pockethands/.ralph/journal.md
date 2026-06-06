@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-057 @ 2026-06-06 18:25
+- Task picked: FOLLOW-UP: fix 2 pre-existing failures in test/project_detail_screen_test.dart
+- Result: success
+- Tests: pass (flutter test test/project_detail_screen_test.dart --timeout=60s → +18 All tests passed; scoped per hazard rule §6)
+- Lint: pass (flutter analyze test/project_detail_screen_test.dart → No issues found, 1.1s)
+- Sentinel: unreachable (ANALYZER_NO_REPO_ACCESS — Sentinel Core container couldn't read the changed file from disk / repo not bind-mounted; infra reason, skip_if_unreachable=true → pass per §15/§221; runId n2ss2mumarg26bcstyqa7xh4)
+- Files changed: test/project_detail_screen_test.dart
+- Commit: <set on commit>
+- Notes: Test-only fix; no production code touched. (1) "tapping a row navigates to the ChatScreen" was asserting find.text('Chat conv-1') for the ChatScreen AppBar title, but the production label format changed to fallbackConversationLabel(id) (repo_identity.dart:192 → "Conversation <5-char-prefix>", e.g. "Conversation conv-"); the old raw "Chat <uuid>" format is gone (chat_screen.dart:1091 comment confirms). Imported repo_identity.dart and replaced the literal with find.text(fallbackConversationLabel('conv-1')) so it tracks production. (2) "overflow menu → Delete chat → confirm fires a DELETE" leaked the post-delete confirmation SnackBar's ~4s auto-dismiss Timer at teardown ("A Timer is still pending even after the widget tree was disposed"); ProjectDetailScreen has no periodic timer (it's a FutureProvider), so the SnackBar was the sole leak — added pump(5s)+pumpAndSettle() after the DELETE assertion to fire and drain it. The tracker's original diagnosis (leaked 2s ConversationsRepository FakeTimer) was off for #1 — that one was a stale assertion, not a timer leak. All 18 tests in the file now green; both APK-PRD FOLLOW-UPs now resolved (the other landed iter-056).
+
 ### iter-055 @ 2026-06-06 18:15
 - Task picked: T-IA8 — Concurrency caps, cleanup sweep, disk guard, docs
 - Result: success

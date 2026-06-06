@@ -27,6 +27,7 @@ import 'package:pockethands/core/auth/account_store.dart';
 import 'package:pockethands/core/auth/github_oauth_service.dart';
 import 'package:pockethands/features/conversations/chat_screen.dart';
 import 'package:pockethands/features/conversations/events_service.dart';
+import 'package:pockethands/features/conversations/repo_identity.dart';
 import 'package:pockethands/features/projects/app_conversation.dart';
 import 'package:pockethands/features/projects/app_conversations_service.dart';
 import 'package:pockethands/features/projects/project_detail_screen.dart';
@@ -444,7 +445,15 @@ void main() {
       await tester.tap(find.text('Refactor login'));
       await tester.pumpAndSettle();
       expect(find.text('No messages yet'), findsOneWidget);
-      expect(find.text('Chat conv-1'), findsOneWidget);
+      // The ChatScreen AppBar resolves its title from
+      // /app-conversations/search; with the empty reply above it falls
+      // back to `fallbackConversationLabel(id)` (e.g. "Conversation conv-")
+      // rather than the old raw "Chat <id>" format. Assert on the current
+      // fallback so the check tracks the production label, not a stale one.
+      expect(
+        find.text(fallbackConversationLabel('conv-1')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('overflow menu → Delete chat → confirm fires a DELETE',
@@ -490,6 +499,12 @@ void main() {
               r.uri.path == '/api/v1/app-conversations/conv-1')
           .toList();
       expect(deletes, isNotEmpty);
+
+      // A successful delete pops a confirmation SnackBar, which arms a ~4s
+      // auto-dismiss Timer. Let it fire and animate out so it doesn't leak
+      // past the end of the test ("A Timer is still pending..." failure).
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('Delete chat dialog Cancel fires no DELETE', (tester) async {
