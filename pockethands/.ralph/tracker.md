@@ -12,7 +12,7 @@
 - [x] Per-user isolation holds (test #2 green).
 - [x] Plaintext secret is shown once and never stored (test #4 green).
 - [x] No regression to the existing CLI `/notify/send` path or `gocode-notify`.
-- [ ] `agent_config_import` is untouched (this PRD is notify-only).
+- [x] `agent_config_import` is untouched (this PRD is notify-only).
 <!-- TASKS_END -->
 
 ## When all boxes are checked
