@@ -9,7 +9,7 @@
 <!-- TASKS_START -->
 - [x] (T1) Document + assert INV-1..INV-6 (the single-spine invariants, §2): add `test_autopilot_shared_spine.py` with call-graph assertions that each loop-start entry path reaches `_spawn_loop`, each synthesis path reaches `synthesize_prd_markdown`, and each lifecycle push reaches `send_ralph_event`. A path that forks fails the test.
 - [x] (T2) SM-1 baseline smoke test: app `/synthesize` vague message → checkbox PRD + `_spawn_loop` + owner registered + Autopilot-labelled completion push. (Asserts the existing path end-to-end as the comparison baseline.)
-- [ ] (T3) SM-2 app auto-fire smoke test (Flutter): a ≥0.90-confidence send drives the SAME shared synthesize/spawn API (not a separate path) + the Undo snackbar gate fires.
+- [x] (T3) SM-2 app auto-fire smoke test (Flutter): a ≥0.90-confidence send drives the SAME shared synthesize/spawn API (not a separate path) + the Undo snackbar gate fires.
 - [ ] (T4) SM-5 oracle-parity + SM-7 isolation tests: identical in-loop question resolves through the same oracle path; a user-A loop never pushes to / lists for user B (RED-on-leak).
 - [ ] (T5) Fix 5.1 — notification base titles to "Autopilot" vocabulary (keep `RALPH_KINDS`/`source` wire keys unchanged); test asserts rendered title says "Autopilot", not "Ralph".
 - [ ] (T6) Fix 5.2 — `/synthesize` surfaces synthesis-time clarifying questions as `asked_questions:True` + a question payload when the model asks, preserving the never-5xx + always-runnable-fallback contract; tests for vague→question and clear→PRD.
