@@ -1,0 +1,33 @@
+# v55 — FIX: actually CALL configure_apk_build() so detect/build stop 503ing.
+#
+# ROOT CAUSE (found by the APK real-E2E, 2026-06-06, after v54 made the /detect
+# route live): app.py included apk_build_router and even documented the
+# "configure_apk_build seam" — but never CALLED configure_apk_build(...). With no
+# token_resolver installed, apk_build.py's _resolve_token raises
+# HTTPException(503, 'apk build is not configured') on every detect/build. So the
+# Install gate could resolve the route but every probe failed closed.
+#
+# THE FIX (pure additive overlay, builds on v54): app.py now wires
+# configure_apk_build(token_resolver=...) where the resolver maps (JWT sub,
+# provider) -> that user's OWN git token via the per-user provider_token_store
+# (per-user isolation preserved — user A can never read user B's token). The
+# build/detect factories keep their real container/HTTP defaults (None).
+#
+# v55 builds FROM v54 (which already carries the current apk_build.py +
+# apk_build_flow.py + apk_detect_flow.py with the /detect route). Only app.py is
+# re-copied here. Same vNN-stage/ staging convention as v54.
+FROM pockethands-openhands:e3d9abf-patches-v54
+
+# --- live tree (what the running app imports) ---
+COPY v55-stage/openhands/app_server/app.py /app/openhands/app_server/app.py
+
+# --- in-image overlay mirror (source-of-truth copy for redeploy-from-image) ---
+COPY v55-stage/openhands/app_server/app.py /app/.pockethands-patches/v0/openhands/app_server/app.py
+
+RUN find /app/openhands/app_server -maxdepth 1 -name __pycache__ -type d -prune -exec rm -rf {} + || true
+
+# Import smoke: app.py must import cleanly AND the resolver must be installed
+# (i.e. apk_build._token_resolver is no longer None after import).
+RUN python -c "import openhands.app_server.app as a; import openhands.server.routes.apk_build as b; assert b._token_resolver is not None, 'configure_apk_build was not called'; print('apk configure_apk_build wiring smoke OK -> token_resolver installed')"
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v55"

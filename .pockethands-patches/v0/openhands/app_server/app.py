@@ -429,6 +429,33 @@ app.include_router(git_ops_router)
 from openhands.server.routes.apk_build import apk_build_router
 app.include_router(apk_build_router)
 
+# Wire the configure_apk_build seam (the missing leg the comment above promised):
+# without a token_resolver the router's _resolve_token raises 503 'apk build is
+# not configured' on every detect/build. Map (JWT sub, provider) -> that user's
+# OWN git token via the per-user provider-token store (per-user isolation, PRD
+# §5 — user A can never read user B's token). The build/detect factories are left
+# as their real container/HTTP defaults (pass None). Sync contract per the
+# TokenResolver type; a stale GitLab token would 401 on clone/detect (refreshed
+# in the background when the Linked-Providers screen is opened) — acceptable for
+# v1, follow-up noted in the APK PRD.
+from openhands.server.routes.apk_build import configure_apk_build as _configure_apk_build
+from openhands.server.auth import provider_token_store as _apk_provider_token_store
+
+
+def _apk_token_resolver(user_id: str, provider: str) -> str | None:
+    try:
+        stored = _apk_provider_token_store.read(user_id)
+    except Exception:  # InvalidUserId / ProviderTokenStoreCorrupted / anything → unauth
+        return None
+    block = stored.get(provider)
+    if not isinstance(block, dict):
+        return None
+    token = block.get('token')
+    return token if isinstance(token, str) and token else None
+
+
+_configure_apk_build(token_resolver=_apk_token_resolver)
+
 # PocketHands GOCODE_APK_RUNTIME_CRASH_SELFHEAL — OPTIONAL server crash persist
 # (Post-Install Runtime-Crash Self-Heal PRD §3.6, T-RC5). Mounts the stretch
 # endpoints on the LIVE app_server (mirrors the apk_build_router precedent directly
