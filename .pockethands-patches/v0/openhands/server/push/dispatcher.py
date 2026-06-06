@@ -190,46 +190,59 @@ _SOURCE_LABEL: dict[str, str] = {
     "opencode": "OpenCode",
     "ralph": "Ralph",
     "homer": "Homer",
+    # Default label for the generic inbound-webhook path (PRD §4) when a webhook
+    # has no friendlier ``source_label``. Free-text builder labels (Lovable,
+    # Base44, …) are NOT enumerated here — they fall through to the sanitized
+    # title-cased fallback in ``_source_label`` below.
+    "webhook": "Webhook",
 }
+
+# Max length of a sanitized free-text inbound source label (mirrors
+# notify_routes._SOURCE_LABEL_MAX — PRD §2/§4).
+_SOURCE_LABEL_MAX = 32
 
 # Sources we deliberately render WITHOUT an IDE label (in-app / auth-stamped
 # origins, not an external IDE). A ``source`` outside both this set and
-# ``_SOURCE_LABEL`` is unexpected — likely a CLI/client regression that stopped
-# forwarding a known IDE id (the exact failure this change fixes), so we log it
-# once-ish at WARNING to leave a server-side breadcrumb instead of silently
-# falling back to an emoji-only title with no diagnostic trail.
+# ``_SOURCE_LABEL`` is an open-ended inbound-webhook ``source_label`` (PRD §4),
+# rendered via the sanitized title-cased fallback rather than dropped.
 _UNLABELLED_SOURCES: frozenset[str] = frozenset({"manual", "app", "cli"})
-_warned_unknown_sources: set[str] = set()
+
+def _fallback_source_label(source: str) -> str:
+    """Sanitize + title-case an open-ended inbound ``source_label`` (PRD §4).
+
+    Inbound webhooks carry a FREE-TEXT source label (Lovable, Base44, "bolt
+    prod", …) that is deliberately NOT part of the strict IDE ``_SOURCE_LABEL``
+    map (PRD §D2). Strip non-printable chars, cap at :data:`_SOURCE_LABEL_MAX`,
+    and title-case so the tray reads "Lovable" rather than a raw token or a
+    blank prefix. An empty result falls back to the generic "Webhook".
+    """
+    cleaned = "".join(ch for ch in source if ch.isprintable()).strip()
+    cleaned = cleaned[:_SOURCE_LABEL_MAX].strip()
+    return cleaned.title() if cleaned else "Webhook"
+
 
 def _source_label(source: Optional[str]) -> Optional[str]:
-    """Return the display label for ``source`` (None for ``manual``/unknown).
+    """Return the display label for ``source`` (None for ``manual``/in-app).
 
-    Single source of truth mirrors the client's ``sourceLabelFor``: any source
-    not in the map (``manual``, ``app``, ``cli``, or a future unmapped value)
-    yields ``None`` so the title simply omits the prefix rather than leaking a
-    raw internal token into the tray. An UNEXPECTED source (not a known IDE and
-    not an expected in-app origin) is logged once per distinct value so a future
-    source-forwarding regression is diagnosable from the server journal.
+    Single source of truth mirrors the client's ``sourceLabelFor``:
+
+    * A known IDE/funnel source (``cursor``, ``claude_code``, ``webhook`` …)
+      returns its exact mapped label — no regression to the CLI path.
+    * An expected in-app origin (``manual``/``app``/``cli``) returns ``None`` so
+      the title omits the prefix rather than leaking a raw internal token.
+    * ANY other value is treated as a generic inbound-webhook free-text
+      ``source_label`` (PRD §4) and rendered via :func:`_fallback_source_label`
+      (sanitized, title-cased) instead of being dropped — this is the Lovable /
+      Base44 / Bolt path whose labels are open-ended by design (PRD §D2).
     """
     if not source:
         return None
     label = _SOURCE_LABEL.get(source)
-    if (
-        label is None
-        and source not in _UNLABELLED_SOURCES
-        and source not in _warned_unknown_sources
-    ):
-        _warned_unknown_sources.add(source)
-        logger.warning(
-            "push: notification source %r is not a known IDE label and not an "
-            "expected in-app origin %s — tray title will have no source prefix. "
-            "If this is an IDE, add it to _SOURCE_LABEL (and the client's "
-            "sourceLabelFor); if the CLI stopped forwarding --source, that is a "
-            "regression of the gocode-notify source-forwarding fix.",
-            source,
-            sorted(_UNLABELLED_SOURCES),
-        )
-    return label
+    if label is not None:
+        return label
+    if source in _UNLABELLED_SOURCES:
+        return None
+    return _fallback_source_label(source)
 
 def _decorated_title(
     kind: str,

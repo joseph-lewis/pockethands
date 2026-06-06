@@ -32,6 +32,7 @@ identity only from the token; ``/notify/send`` takes it only from the
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import os
@@ -105,6 +106,15 @@ _API_KEY_BODY_LEN = 43
 # MAX_ACTIVE_CODES_PER_USER) so a user cannot row-spam the store.
 _WEBHOOK_SECRET_PREFIX = "whsec_"
 MAX_ACTIVE_WEBHOOKS_PER_USER = 25
+# Inbound-trigger anti-flood (PRD §3.2): max 60 authenticated fires per webhook
+# per 60s window. Applied AFTER the secret check so an attacker who only knows
+# the (logged-everywhere) URL cannot exhaust a victim webhook's budget.
+WEBHOOK_FIRE_RATE_WINDOW_S = 60.0
+WEBHOOK_FIRE_RATE_MAX = 60
+# The kinds an inbound builder may signal (PRD §3.2). Anything else (including
+# the CLI-only loop/conflict kinds) normalizes to ``finished`` copy so an
+# unexpected ``kind`` never 500s the fan-out.
+_INBOUND_KINDS: frozenset[str] = frozenset({"finished", "error", "awaiting_input"})
 # Public base for the fully-qualified inbound URL handed back on create/rotate
 # (PRD §3.1). Overridable so non-prod deployments hand out their own host.
 _WEBHOOK_PUBLIC_BASE = os.environ.get(
@@ -320,6 +330,37 @@ class WebhookCreateResponse(BaseModel):
     source_label: str
 
 
+class WebhookFireRequest(BaseModel):
+    """Body for the inbound trigger ``POST /hook/{webhook_id}`` (PRD §3.2).
+
+    Every field is OPTIONAL; a bare ``{}`` (or no body) fires a default
+    ``finished`` push. ``extra="forbid"`` blocks a smuggled ``user_id`` or
+    ``source`` — both are resolved from the webhook ROW, never the body
+    (PRD §0.4 isolation). ``kind`` is free text (not a strict enum) because an
+    unknown ``kind`` must degrade to ``finished`` copy rather than 422 (PRD §3.2
+    "unknown kind → finished copy").
+    """
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    kind: str = Field(default="finished", max_length=32)
+    title: Optional[str] = Field(default=None, max_length=255)
+    body: Optional[str] = Field(default=None, max_length=2000)
+    project: Optional[str] = Field(default=None, max_length=255)
+    # Optional deep-link the notification opens; forwarded verbatim in the FCM
+    # ``data`` payload (non-reserved key) for the client to honour.
+    url: Optional[str] = Field(default=None, max_length=2000)
+
+
+class WebhookFireResponse(BaseModel):
+    """Response for a successful inbound fire — ``202 {status, devices}`` (§3.2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: str
+    devices: int
+
+
 # --------------------------------------------------------------------------
 # Auth helpers
 # --------------------------------------------------------------------------
@@ -447,6 +488,10 @@ _state_lock = threading.Lock()
 _claim_attempts: dict[str, list[float]] = {}
 # (user_id, dedupe_key) → monotonic expiry time of the dedupe window.
 _dedupe_cache: dict[tuple[str, str], float] = {}
+# webhook_id → list[monotonic timestamps] of recent authenticated inbound fires
+# (PRD §3.2 rate limit). Keyed by webhook so one builder's flood cannot starve
+# another's budget.
+_webhook_fire_attempts: dict[str, list[float]] = {}
 
 
 def _now_monotonic() -> float:
@@ -467,6 +512,23 @@ def _check_claim_rate(ip: str) -> bool:
         bucket.append(now)
         _claim_attempts[ip] = bucket
         return len(bucket) <= CLAIM_RATE_MAX
+
+
+def _check_webhook_fire_rate(webhook_id: str) -> bool:
+    """Record an inbound fire for ``webhook_id``; True if within budget (§3.2).
+
+    Prunes timestamps older than :data:`WEBHOOK_FIRE_RATE_WINDOW_S`, appends the
+    current fire, and returns False once the window count exceeds
+    :data:`WEBHOOK_FIRE_RATE_MAX` (route → 429). Called ONLY after the secret
+    check so unauthenticated probes never consume a victim's budget.
+    """
+    now = _now_monotonic()
+    cutoff = now - WEBHOOK_FIRE_RATE_WINDOW_S
+    with _state_lock:
+        bucket = [t for t in _webhook_fire_attempts.get(webhook_id, ()) if t >= cutoff]
+        bucket.append(now)
+        _webhook_fire_attempts[webhook_id] = bucket
+        return len(bucket) <= WEBHOOK_FIRE_RATE_MAX
 
 
 def _dedupe_should_send(user_id: str, dedupe_key: str) -> bool:
@@ -494,6 +556,7 @@ def _reset_rate_limit_state() -> None:
     with _state_lock:
         _claim_attempts.clear()
         _dedupe_cache.clear()
+        _webhook_fire_attempts.clear()
 
 
 # --------------------------------------------------------------------------
@@ -558,6 +621,40 @@ def _sanitize_source_label(raw: Optional[str], *, fallback: str) -> str:
 def _webhook_url(webhook_id: str) -> str:
     """Build the fully-qualified inbound URL for a webhook (PRD §3.1)."""
     return f"{_WEBHOOK_PUBLIC_BASE}/api/v1/notify/hook/{webhook_id}"
+
+
+def _webhook_candidate_digest(request: Request) -> Optional[str]:
+    """Extract the inbound secret from any accepted header → its SHA-256 digest.
+
+    Accepts the three transports a builder might use (PRD §3.2), in priority
+    order:
+
+    1. ``Authorization: Bearer <secret>`` — the plaintext secret; server hashes
+       it (:func:`hash_api_key`) to get the digest.
+    2. ``X-PocketHands-Secret: <secret>`` — same, for builders that reserve the
+       ``Authorization`` header.
+    3. ``X-PocketHands-Signature: sha256=<hex>`` — the client already sent
+       ``SHA-256(secret)``, so the hex IS the digest (compared as-is; per D1 we
+       never store the plaintext needed to key a true body-HMAC).
+
+    Returns the lowercase-hex SHA-256 to constant-time-compare against the row's
+    ``secret_hash``, or ``None`` when no secret header is present (route → 401).
+    """
+    auth = request.headers.get("authorization")
+    if auth:
+        parts = auth.split(None, 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer" and parts[1].strip():
+            return hash_api_key(parts[1].strip())
+    secret_hdr = request.headers.get("x-pockethands-secret")
+    if secret_hdr and secret_hdr.strip():
+        return hash_api_key(secret_hdr.strip())
+    sig = request.headers.get("x-pockethands-signature")
+    if sig:
+        sig = sig.strip()
+        prefix = "sha256="
+        if sig.lower().startswith(prefix) and sig[len(prefix):].strip():
+            return sig[len(prefix):].strip().lower()
+    return None
 
 
 # --------------------------------------------------------------------------
@@ -879,6 +976,77 @@ async def rotate_webhook(
         label=w_label,
         source_label=w_source,
     )
+
+
+@notify_router.post(
+    "/hook/{webhook_id}",
+    response_model=WebhookFireResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def fire_webhook(
+    body: WebhookFireRequest,
+    request: Request,
+    webhook_id: str = Path(..., max_length=32),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+    dispatcher: PushDispatcher = Depends(get_dispatcher),
+) -> WebhookFireResponse:
+    """Inbound trigger — a builder POSTs here to fire one phone push (PRD §3.2).
+
+    Secret-authed (NOT JWT): the bound ``user_id`` and tray ``source`` come ONLY
+    from the webhook ROW, never the body, so a leaked URL on its own cannot push
+    and a secret minted for user A can never reach user B (PRD §0.4). The secret
+    arrives via ``Authorization: Bearer`` / ``X-PocketHands-Secret`` /
+    ``X-PocketHands-Signature`` (see :func:`_webhook_candidate_digest`) and is
+    constant-time-compared against the stored ``SHA-256`` hash.
+
+    Status map: unknown ``webhook_id`` → 404; revoked → 401; missing/wrong
+    secret → 401; >``WEBHOOK_FIRE_RATE_MAX`` fires/window → 429; success → 202
+    with the count of FCM sends. Reuses :meth:`PushDispatcher.send_for_event`
+    (no parallel fan-out path — PRD §4).
+    """
+    row = await asyncio.to_thread(_resolve_webhook_row, session_factory, webhook_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "webhook not found")
+    user_id, source_label, secret_hash, revoked = row
+    if revoked:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "webhook revoked")
+
+    candidate = _webhook_candidate_digest(request)
+    if candidate is None or not hmac.compare_digest(candidate, secret_hash):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid webhook secret")
+
+    if not _check_webhook_fire_rate(webhook_id):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "too many webhook fires"
+        )
+
+    # Unknown kind degrades to ``finished`` copy (PRD §3.2) and stays inside the
+    # dispatcher's ACCEPTED_KINDS so the fan-out never raises.
+    kind = body.kind if body.kind in _INBOUND_KINDS else "finished"
+    title = body.title or _DEFAULT_TITLES[kind]
+    msg_body = body.body or _DEFAULT_BODIES.get(kind)
+    # No real chat sits behind a webhook fire — synthesize a unique id so the
+    # topic leg targets a harmless unsubscribed topic and the direct leg fans out
+    # to the user's registered device tokens (same shape as ``/notify/send``).
+    conversation_id = f"webhook-{uuid.uuid4()}"
+    # ``source`` is the row's sanitized label (NEVER the body — no spoofing); the
+    # dispatcher title-cases an open-ended label at consume time (PRD §4).
+    data_extra: dict[str, str] = {"source": source_label}
+    if body.project:
+        data_extra["project"] = body.project
+    if body.url:
+        data_extra["url"] = body.url
+
+    await asyncio.to_thread(_record_webhook_fire, session_factory, webhook_id)
+    sent = await dispatcher.send_for_event(
+        user_id=user_id,
+        conversation_id=conversation_id,
+        kind=kind,
+        title=title,
+        body=msg_body,
+        data_extra=data_extra,
+    )
+    return WebhookFireResponse(status="sent", devices=sent)
 
 
 # --------------------------------------------------------------------------
@@ -1342,6 +1510,49 @@ def _rotate_webhook_secret_for_user(
                 return None
             row.secret_hash = new_secret_hash
             return (row.label, row.source_label)
+
+
+def _resolve_webhook_row(
+    session_factory: sessionmaker[Session], webhook_id: str
+) -> Optional[tuple[str, str, str, bool]]:
+    """Resolve an inbound webhook by its public id (PRD §3.2 inbound path).
+
+    Looked up by PK ONLY — the inbound POST is unauthenticated until the secret
+    check, so there is no ``user_id`` to scope by yet. Returns
+    ``(user_id, source_label, secret_hash, revoked)`` or ``None`` for an unknown
+    id (route → 404). The bound ``user_id`` returned here is the SOLE source of
+    push identity (never the request body — PRD §0.4 isolation).
+    """
+    with session_factory() as session:
+        row = session.get(InboundWebhook, webhook_id)
+        if row is None:
+            return None
+        return (
+            row.user_id,
+            row.source_label,
+            row.secret_hash,
+            row.revoked_at is not None,
+        )
+
+
+def _record_webhook_fire(
+    session_factory: sessionmaker[Session], webhook_id: str
+) -> None:
+    """Bump ``last_fired_at`` + ``fire_count`` for a successful fire (PRD §3.2).
+
+    Best-effort post-auth bookkeeping: re-reads the row in its own transaction
+    and no-ops if it vanished or was revoked between auth and write (a benign
+    race). Never raises into the request path — a counter miss must not fail an
+    already-authorized push.
+    """
+    now = _utcnow()
+    with session_factory() as session:
+        with session.begin():
+            row = session.get(InboundWebhook, webhook_id)
+            if row is None or row.revoked_at is not None:
+                return
+            row.last_fired_at = now
+            row.fire_count = (row.fire_count or 0) + 1
 
 
 # --------------------------------------------------------------------------

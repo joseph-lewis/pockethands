@@ -8,7 +8,7 @@
 
 <!-- TASKS_START -->
 - [x] A user can create **multiple** webhooks (≥2 simultaneously), each with its own URL + secret + label, and revoke any one without affecting the others.
-- [ ] Pasting a webhook URL+secret into a real outbound-webhook config (or a `curl` POST) delivers a phone push within the existing notify latency.
+- [x] Pasting a webhook URL+secret into a real outbound-webhook config (or a `curl` POST) delivers a phone push within the existing notify latency.
 - [ ] Per-user isolation holds (test #2 green).
 - [ ] Plaintext secret is shown once and never stored (test #4 green).
 - [ ] No regression to the existing CLI `/notify/send` path or `gocode-notify`.
