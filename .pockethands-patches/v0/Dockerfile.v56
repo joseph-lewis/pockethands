@@ -1,0 +1,31 @@
+# v56 — FIX: GitLab clone auth (oauth2: username) so cloud builds can clone.
+#
+# ROOT CAUSE (found by the APK real-E2E, 2026-06-06, after v55 made detect+build
+# fully wired): the build farm's git clone built the authed URL as
+# `https://TOKEN@<host>/...`. GitHub accepts a bare token as the basic-auth
+# username, but GitLab treats it as a *username* and then prompts for a password
+# — the clone dies with:
+#   fatal: could not read Password for 'https://<token>@gitlab.com': No such device
+# So every GitLab build failed at the `cloning` stage with reason `clone_failed`,
+# even though detect correctly said the repo was installable.
+#
+# THE FIX: provider-specific basic-auth username in _default_build_deps._clone —
+# GitLab now uses `https://oauth2:TOKEN@gitlab.com/...`; GitHub keeps the bare
+# `https://TOKEN@github.com/...`. Pure additive overlay; only apk_build.py changes.
+#
+# v56 builds FROM v55 (which carries the wired app.py + build/detect/crash). Same
+# vNN-stage/ staging convention.
+FROM pockethands-openhands:e3d9abf-patches-v55
+
+# --- live tree (what the running app imports) ---
+COPY v56-stage/openhands/server/routes/apk_build.py /app/openhands/server/routes/apk_build.py
+
+# --- in-image overlay mirror (source-of-truth copy for redeploy-from-image) ---
+COPY v56-stage/openhands/server/routes/apk_build.py /app/.pockethands-patches/v0/openhands/server/routes/apk_build.py
+
+RUN find /app/openhands/server/routes -maxdepth 1 -name __pycache__ -type d -prune -exec rm -rf {} + || true
+
+# Import smoke: route still present + the oauth2 GitLab clone form is in the file.
+RUN python -c "from openhands.server.routes.apk_build import apk_build_router, configure_apk_build; assert '/api/v1/apk/detect' in [getattr(r,'path','') for r in apk_build_router.routes]; src=open('/app/openhands/server/routes/apk_build.py').read(); assert 'oauth2:' in src, 'gitlab oauth2 clone fix missing'; print('apk v56 gitlab-clone-fix smoke OK')"
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v56"

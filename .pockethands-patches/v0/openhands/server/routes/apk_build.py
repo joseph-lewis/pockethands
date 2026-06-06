@@ -582,7 +582,17 @@ def _default_build_deps(token: Optional[str]) -> BuildDeps:
         host = 'github.com' if provider == 'github' else 'gitlab.com'
         # The token is embedded in the remote URL for the clone only; never
         # logged and never persisted (the checkout is wiped in `finally`).
-        auth = f'{token}@' if token else ''
+        # Provider-specific basic-auth username: GitHub accepts a bare token as
+        # the username (`https://TOKEN@github.com/...`), but GitLab treats a bare
+        # token as a *username* and then prompts for a password — the clone fails
+        # with "could not read Password". GitLab OAuth/PAT tokens must use the
+        # `oauth2:TOKEN@` form. (Found by the APK real-E2E, 2026-06-06.)
+        if not token:
+            auth = ''
+        elif provider == 'gitlab':
+            auth = f'oauth2:{token}@'
+        else:
+            auth = f'{token}@'
         url = f'https://{auth}{host}/{repo}.git'
         argv = ['git', 'clone', '--depth', '1']
         if ref:
