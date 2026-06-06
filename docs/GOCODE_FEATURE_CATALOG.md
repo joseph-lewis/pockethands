@@ -102,6 +102,16 @@ agent finishes → your phone buzzes → you can act on it from anywhere.
   IDE/agent** finished (e.g. "Cursor — Agent finished", "OpenCode", "Claude",
   "Autopilot"), render as real OS heads-up banners **even when the app is open**,
   and **deep-link straight into the relevant chat** on tap.
+- ✅ **Branded notification sound** — a custom "rising bubble" alert tone plays by
+  default for every user (foreground banner + background OS notification), across
+  Android + iOS. 100% original audio (no license risk). Foreground wiring is shipped
+  in-app (`foreground_push_presenter.dart` — `gocode_foreground_alerts_v2` channel +
+  bundled `res/raw/gocode_notify.ogg` / `ios/Runner/gocode_notify.caf`); the
+  background/cold-start path adds the FCM `android`/`apns` sound blocks in
+  `build_payload`. *(Deploy asterisk: the server `dispatcher.py` overlay must be
+  deployed to WSL + rebuilt for the background sound to ride live pushes — code is
+  built.)* *(PRD: `POCKETHANDS_NOTIFICATION_SOUND_PRD_2026-06-05.md`; asset:
+  `brand-assets/notification_sound/`.)*
 - ✅ **IDE Chat Sync (Cursor / Claude Code / OpenCode)** — Optionally push your
   *current* desktop IDE chat to your own GoCode server so you can **read it on your
   phone.** Ships as a separate, opt-in `@trygocode/sync` package; OFF by default,
