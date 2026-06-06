@@ -70,6 +70,13 @@ RALPH_QUESTION = "ralph_question"
 RALPH_HALTED = "ralph_halted"
 RALPH_COMPLETED = "ralph_completed"
 RALPH_ADVANCED = "ralph_advanced"
+# Synthesis-time clarifying question raised BEFORE the loop spawns (shared-spine
+# PRD §5.3 / T6c). Distinct from the in-loop ``RALPH_QUESTION`` (which fires once
+# the loop is running and the Oracle escalates): this one tells the user a "setup
+# question before starting" is waiting, and is emitted only on a detached /
+# server-side synthesis path (an interactive app already shows the card inline,
+# so it does NOT push — see the ``/synthesize`` route's detached gate).
+RALPH_SYNTH_QUESTION = "ralph_synth_question"
 
 # The OpenHands deep-link scheme. Deliberately NOT ``pockethands://`` — the
 # legacy ``ralph_push.py`` emitted ``pockethands://ralph/<id>``; this unified
@@ -97,6 +104,11 @@ _DEFAULT_TITLES: dict[str, str] = {
     RALPH_HALTED: "Autopilot paused",
     RALPH_COMPLETED: "Autopilot finished",
     RALPH_ADVANCED: "Autopilot queue advanced",
+    # §5.3: a SETUP question raised before the loop starts. Keeps "Autopilot" in
+    # the base copy (§5.1 vocabulary) while reading distinctly from the in-loop
+    # "Autopilot needs your input" — so the four tray states (setup-question /
+    # in-loop-question / paused / finished) are tellable apart at a glance.
+    RALPH_SYNTH_QUESTION: "Autopilot setup question",
 }
 
 _DEFAULT_BODIES: dict[str, str] = {
@@ -104,6 +116,7 @@ _DEFAULT_BODIES: dict[str, str] = {
     RALPH_HALTED: "Your loop stopped and needs attention.",
     RALPH_COMPLETED: "All tasks finished — tap to review.",
     RALPH_ADVANCED: "Moved on to the next task in the queue.",
+    RALPH_SYNTH_QUESTION: "A question before your loop starts — tap to answer.",
 }
 
 
@@ -181,9 +194,10 @@ async def send_ralph_event(
         not wired) degrades to a logged no-op rather than raising.
     kind:
         One of :data:`RALPH_QUESTION` / :data:`RALPH_HALTED` /
-        :data:`RALPH_COMPLETED` / :data:`RALPH_ADVANCED`. Anything else is a
-        programming error and raises ``ValueError`` at this boundary (the
-        ``/ralph/notify`` endpoint maps that to a 400).
+        :data:`RALPH_COMPLETED` / :data:`RALPH_ADVANCED` /
+        :data:`RALPH_SYNTH_QUESTION`. Anything else is a programming error and
+        raises ``ValueError`` at this boundary (the ``/ralph/notify`` endpoint
+        maps that to a 400).
     user_id:
         The owning user, ALREADY resolved from the loop's ``RALPH_OH_JWT`` sub
         by the caller. Never sourced from a request body.
@@ -304,6 +318,7 @@ __all__ = [
     "RALPH_COMPLETED",
     "RALPH_HALTED",
     "RALPH_QUESTION",
+    "RALPH_SYNTH_QUESTION",
     "RalphEventResult",
     "deep_link_for",
     "send_ralph_event",

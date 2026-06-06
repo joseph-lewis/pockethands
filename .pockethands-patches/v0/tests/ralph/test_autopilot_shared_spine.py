@@ -989,3 +989,232 @@ def test_sm7_oracle_store_isolation_holds_in_loop_context(monkeypatch, tmp_path)
     assert ref_ids and ref_ids.issubset({f'a{i}' for i in range(6)})
     assert 'b0' not in ref_ids, "A's oracle must never read B's decisions (SM-7)"
     assert 'B-ONLY-SECRET' not in ref_choices
+
+
+# --------------------------------------------------------------------------
+# T6c — distinct labelled notification for EVERY question/halt/done type (§5.3)
+# --------------------------------------------------------------------------
+#
+# §5.3 closes the last labelling gap: a SYNTHESIS-time clarifying question
+# (raised BEFORE the loop spawns) gets its own ``ralph_synth_question`` push kind
+# so the operator can tell FOUR tray states apart at a glance —
+#   ❓ setup question before starting   (ralph_synth_question)
+#   ❓ needs your input                 (ralph_question, in-loop Oracle)
+#   ⚠️ paused                            (ralph_halted)
+#   ✅ finished                          (ralph_completed)
+# It rides the SAME send_ralph_event → PushDispatcher path (INV-3) carrying
+# {source:"gocode", autopilot:"true"}, and is fired ONLY on a detached /
+# server-side synthesis path — an interactive app already showing the question
+# card inline must NOT get a second (push) copy.
+
+from openhands.server.push import dispatcher as push_dispatcher  # noqa: E402
+
+#: A synthesis reply that asks a clarifying question instead of drafting a PRD
+#: (the model emits ONLY a fenced ``pockethands-question`` block, no checkboxes).
+_T6C_QUESTION_REPLY = (
+    '```pockethands-question\n'
+    '{\n'
+    '  "schema": "pockethands.question.v1",\n'
+    '  "origin": "ralph_synthesis",\n'
+    '  "questions": [\n'
+    '    {\n'
+    '      "header": "Storage",\n'
+    '      "prompt": "Where should preferences persist?",\n'
+    '      "multiSelect": false,\n'
+    '      "options": [\n'
+    '        {"label": "On device", "description": "local only"},\n'
+    '        {"label": "Synced", "description": "server-backed"}\n'
+    '      ]\n'
+    '    }\n'
+    '  ]\n'
+    '}\n'
+    '```\n'
+)
+
+
+def _os_tray_title(kind: str) -> str:
+    """Render the OS tray title EXACTLY as the dispatcher ships it for ``kind``.
+
+    Mirrors the real send path: ``send_ralph_event`` hands the base title +
+    ``{source:"gocode", autopilot:"true"}`` to ``send_for_event`` →
+    ``build_payload`` → ``_decorated_title``. We read the resulting
+    ``notification.title`` — the string the OS actually draws when backgrounded.
+    """
+    base_title, _body = ralph_events._title_and_body(kind, None)
+    message = push_dispatcher.build_payload(
+        conversation_id='conv-t6c',
+        kind=kind,
+        title=base_title,
+        body='body',
+        target={'topic': 'conversations.conv-t6c'},
+        data_extra={'source': 'gocode', 'autopilot': 'true'},
+    )
+    return message['notification']['title']
+
+
+def test_t6c_synth_question_kind_is_registered_on_the_shared_path():
+    # The new kind is a first-class member of the SHARED push contract — relayable
+    # by the one dispatcher (ACCEPTED_KINDS / RALPH_KINDS), carrying the ❓ status
+    # glyph, with exactly one title + body source (INV-3 one-notification-path).
+    assert ralph_events.RALPH_SYNTH_QUESTION == 'ralph_synth_question'
+    assert ralph_events.RALPH_SYNTH_QUESTION in push_dispatcher.RALPH_KINDS
+    assert ralph_events.RALPH_SYNTH_QUESTION in push_dispatcher.ACCEPTED_KINDS
+    # ❓ glyph — same family as the in-loop question (the title copy distinguishes).
+    assert push_dispatcher._STATUS_EMOJI[ralph_events.RALPH_SYNTH_QUESTION] == '❓'
+    # One title/body source per kind (no bespoke per-path copy) — the INV-3 map
+    # check (test_inv3_every_lifecycle_kind_has_exactly_one_title_source) keys off
+    # this too, so the new kind MUST be present in both maps.
+    assert ralph_events.RALPH_SYNTH_QUESTION in ralph_events._DEFAULT_TITLES
+    assert ralph_events.RALPH_SYNTH_QUESTION in ralph_events._DEFAULT_BODIES
+
+
+def test_t6c_four_lifecycle_titles_are_distinct_and_autopilot_labelled():
+    # The operator's exact requirement: setup-question / in-loop-question / paused
+    # / finished render as FOUR visually-distinct, "Autopilot"-labelled tray
+    # titles. Rendered through the REAL dispatcher decoration path, every one
+    # carries the Autopilot badge and they are all distinct strings.
+    kinds = {
+        'synth_question': ralph_events.RALPH_SYNTH_QUESTION,
+        'in_loop_question': ralph_events.RALPH_QUESTION,
+        'halted': ralph_events.RALPH_HALTED,
+        'finished': ralph_events.RALPH_COMPLETED,
+    }
+    titles = {name: _os_tray_title(kind) for name, kind in kinds.items()}
+
+    # Every one is Autopilot-badged and never says the internal "Ralph" name.
+    for name, title in titles.items():
+        assert 'Autopilot' in title, f'{name} tray title must be Autopilot-labelled: {title!r}'
+        assert 'Ralph' not in title, f'{name} tray title must not leak "Ralph": {title!r}'
+
+    # All four are DISTINCT — the whole point of §5.3 (tell them apart at a glance).
+    rendered = list(titles.values())
+    assert len(set(rendered)) == 4, f'the four lifecycle titles must be distinct: {rendered!r}'
+
+    # The two ❓ kinds SHARE the glyph but DIFFER in copy (setup vs in-loop), and
+    # the halt/done kinds carry their own status glyphs.
+    assert titles['synth_question'].startswith('❓')
+    assert titles['in_loop_question'].startswith('❓')
+    assert titles['synth_question'] != titles['in_loop_question']
+    assert titles['halted'].startswith('⚠️')
+    assert titles['finished'].startswith('✅')
+
+
+def _make_synth_question_client(monkeypatch, *, dispatcher, user_id='joseph-lewis', seam=None):
+    """Drive ``/synthesize`` so the model asks a clarifying question (no loop spawns).
+
+    The synthesis seam returns a ``pockethands-question`` block, so the endpoint
+    takes the §5.2 question branch and returns before ``_spawn_loop`` — a plain
+    ``object()`` supervisor is enough. ``get_push_dispatcher`` is monkeypatched on
+    the route module (the synth-question push resolves it lazily, not via a FastAPI
+    dependency) so the capturing dispatcher receives any push the branch fires.
+    """
+    async def _fake_get_user_auth(request):
+        return _FakeUserAuth(user_id)
+
+    async def _question_seam(
+        uid, message, *, conversation_id=None, selected_repository=None,
+        ask_if_ambiguous=True, **kwargs
+    ):
+        return _T6C_QUESTION_REPLY
+
+    monkeypatch.setattr(ralph_routes, 'get_user_auth', _fake_get_user_auth)
+    monkeypatch.delenv('RALPH_ALLOWED_GITHUB_LOGINS', raising=False)
+    monkeypatch.delenv('OPENHANDS_ALLOWED_GITHUB_LOGINS', raising=False)
+    monkeypatch.setattr(ralph_routes, 'synthesize_prd_markdown', seam or _question_seam)
+    monkeypatch.setattr(ralph_routes, 'get_push_dispatcher', lambda: dispatcher)
+
+    app = FastAPI()
+    app.include_router(ralph_routes.ralph_router)
+    app.dependency_overrides[ralph_routes.get_supervisor] = lambda: object()
+    return TestClient(app, headers={'Authorization': 'Bearer test-jwt'})
+
+
+class _SynthCapturingDispatcher:
+    """Records every ``send_for_event`` call (the real dispatcher's contract)."""
+
+    fcm_enabled = True
+
+    def __init__(self):
+        self.calls: list[dict] = []
+
+    async def send_for_event(self, *, user_id, conversation_id, kind, title, body, data_extra):
+        self.calls.append(
+            {
+                'user_id': user_id,
+                'conversation_id': conversation_id,
+                'kind': kind,
+                'title': title,
+                'body': body,
+                'data_extra': data_extra,
+            }
+        )
+        return 1
+
+
+def test_t6c_detached_synthesis_question_fires_one_synth_question_push(monkeypatch):
+    # A DETACHED caller (server-side / backgrounded — not showing the card inline)
+    # that hits a synthesis-time question gets ONE ralph_synth_question push,
+    # through the SAME send_ralph_event/dispatcher path, carrying the Autopilot +
+    # GoCode tag pair, deep-linked to the conversation. The loop is NOT started.
+    disp = _SynthCapturingDispatcher()
+    client = _make_synth_question_client(monkeypatch, dispatcher=disp)
+
+    resp = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'add settings', 'conversation_id': 'conv-d', 'detached': True},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    # The endpoint still returns the question (the push is ADDITIVE, not a swap).
+    assert body['asked_questions'] is True
+    assert body['source'] == 'question'
+
+    # Exactly one push, of the new kind, on the shared path.
+    assert len(disp.calls) == 1, 'a detached synthesis question fires exactly one push'
+    call = disp.calls[0]
+    assert call['kind'] == 'ralph_synth_question'
+    assert call['conversation_id'] == 'conv-d'
+    assert call['data_extra']['source'] == 'gocode'
+    assert call['data_extra']['autopilot'] == 'true'
+    # The tray body carries the question text (§5.3).
+    assert call['body'] == 'Where should preferences persist?'
+
+
+def test_t6c_interactive_synthesis_question_does_not_double_fire(monkeypatch):
+    # An INTERACTIVE app session (the default, detached=False) is ALREADY showing
+    # the question card inline — it must NOT also receive a push (no double-fire).
+    disp = _SynthCapturingDispatcher()
+    client = _make_synth_question_client(monkeypatch, dispatcher=disp)
+
+    resp = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'add settings', 'conversation_id': 'conv-i'},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()['asked_questions'] is True
+    assert disp.calls == [], 'an inline (non-detached) question card must not also push'
+
+
+def test_t6c_detached_clear_message_does_not_fire_synth_question_push(monkeypatch):
+    # The push is gated on a QUESTION, not on `detached` alone: a detached caller
+    # whose message synthesizes cleanly (a PRD, no question) gets NO
+    # ralph_synth_question push — the loop just starts. Guards against firing a
+    # "setup question" push when there is no setup question.
+    disp = _SynthCapturingDispatcher()
+
+    async def _prd_seam(uid, message, *, conversation_id=None, selected_repository=None,
+                        ask_if_ambiguous=True, **kwargs):
+        return _CHECKBOX_PRD
+
+    spawn = _SpawnSpy()
+    monkeypatch.setattr(ralph_routes, '_spawn_loop', spawn)
+    client = _make_synth_question_client(monkeypatch, dispatcher=disp, seam=_prd_seam)
+
+    resp = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'add a dark mode toggle', 'conversation_id': 'conv-c', 'detached': True},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()['asked_questions'] is False
+    assert disp.calls == [], 'no synth-question push when synthesis did not ask a question'
+    assert len(spawn.calls) == 1, 'a clean detached synthesize still auto-starts the loop'

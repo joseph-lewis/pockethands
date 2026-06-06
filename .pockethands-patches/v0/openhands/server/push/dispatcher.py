@@ -75,8 +75,21 @@ CANONICAL_KINDS: frozenset[str] = frozenset({"finished", "error", "awaiting_inpu
 # ``ACCEPTED_KINDS`` so the unified path is single-sourced rather than forking a
 # second sender. The Flutter decoder derives the ``oh://conversations/<id>``
 # deep-link from ``(kind, conversation_id)`` client-side.
+#
+# ``ralph_synth_question`` (Autopilot shared-spine PRD §5.3 / T6c) is the
+# synthesis-time clarifying question raised *before* the loop spawns — fired only
+# on a detached/server-side synthesis path so the user knows a "setup question
+# before starting" is waiting. It rides the SAME ``send_ralph_event`` →
+# dispatcher path (INV-3) and carries its own ❓ status emoji, distinct from the
+# in-loop ``ralph_question`` by its title copy.
 RALPH_KINDS: frozenset[str] = frozenset(
-    {"ralph_question", "ralph_halted", "ralph_completed", "ralph_advanced"}
+    {
+        "ralph_question",
+        "ralph_halted",
+        "ralph_completed",
+        "ralph_advanced",
+        "ralph_synth_question",
+    }
 )
 
 # gocode-notify loop-lifecycle kinds (GOCODE_NOTIFY PRD §3.2). The headless
@@ -167,6 +180,9 @@ _STATUS_EMOJI: dict[str, str] = {
     # waiting on the human → question mark
     "awaiting_input": "❓",
     "ralph_question": "❓",
+    # synthesis-time "setup question before starting" (§5.3) — same ❓ glyph as
+    # the in-loop question; the title copy is what distinguishes the two.
+    "ralph_synth_question": "❓",
     # stopped / halted → warning
     "loop_halted": "⚠️",
     "ralph_halted": "⚠️",

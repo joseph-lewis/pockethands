@@ -309,6 +309,13 @@ class SynthesizeRequest(BaseModel):
     message: str
     conversation_id: str
     selected_repository: Optional[str] = None
+    # §5.3 / T6c: is the caller DETACHED (a server-side / backgrounded path that
+    # is NOT showing the question card inline)? When True and synthesis raises a
+    # clarifying question, the endpoint fires a distinctly-labelled
+    # `ralph_synth_question` push so the user learns a "setup question before
+    # starting" is waiting. Default False = an interactive app session already
+    # rendering the card inline → no push (avoids double-notifying).
+    detached: bool = False
 
 
 class ClassifyRequest(BaseModel):
@@ -943,6 +950,54 @@ def _detect_synthesis_question(
         return None
 
 
+async def _emit_synth_question_push(
+    user_id: str,
+    conversation_id: str,
+    question_round: QuestionRound,
+) -> None:
+    """Fire one ``ralph_synth_question`` push for a detached synthesis question.
+
+    §5.3 / T6c: a synthesis-time clarifying question is raised BEFORE any loop
+    spawns, so there is no ``owner.json`` to authorize a ``/ralph/notify`` call —
+    the ``/synthesize`` handler emits the push directly. It rides the SAME
+    :func:`send_ralph_event` → :class:`PushDispatcher` path as every other
+    Autopilot lifecycle push (INV-3), carrying ``{source:"gocode",
+    autopilot:"true"}`` and the first question's prompt as the tray body. The
+    ``project_id`` is the originating ``conversation_id`` (PRD §3.1), so the
+    deep-link opens the right chat and only the owning user's devices are reached.
+
+    Best-effort: a synthesis question must surface to the user regardless of push
+    health, so any send failure is contained here — it never breaks the
+    ``/synthesize`` response. The dispatcher is resolved lazily (None when push is
+    not wired → a logged no-op inside ``send_ralph_event``).
+    """
+    from openhands.server.push.ralph_events import (
+        RALPH_SYNTH_QUESTION,
+        send_ralph_event,
+    )
+
+    # The tray body carries the question text (§5.3) — the first question's
+    # prompt is the most actionable single line.
+    questions = question_round.questions
+    detail = questions[0].prompt if questions else None
+    try:
+        await send_ralph_event(
+            get_push_dispatcher(),
+            kind=RALPH_SYNTH_QUESTION,
+            user_id=user_id,
+            project_id=conversation_id,
+            detail=detail,
+        )
+    except Exception:  # noqa: BLE001 — push is best-effort; never break synthesize
+        logger.warning(
+            'ralph synthesize: ralph_synth_question push failed '
+            '(conversation_id=%s); continuing — the question is still returned '
+            'in the response body',
+            conversation_id,
+            exc_info=True,
+        )
+
+
 @ralph_router.post('/synthesize')
 async def ralph_synthesize(
     request: Request,
@@ -1016,6 +1071,17 @@ async def ralph_synthesize(
                 body.conversation_id,
                 len(question_round.questions),
             )
+            # §5.3 / T6c: on a DETACHED caller (IDE-launch, or an app that
+            # backgrounded and is not showing the question card inline), fire a
+            # distinctly-labelled `ralph_synth_question` push through the SAME
+            # send_ralph_event/PushDispatcher path (INV-3) so the user learns a
+            # setup question is waiting before the loop starts. An interactive
+            # session (`detached` False, the default) is ALREADY rendering the
+            # card inline, so we do NOT push — that would double-notify.
+            if body.detached:
+                await _emit_synth_question_push(
+                    user_id, body.conversation_id, question_round
+                )
             return {
                 'conversation_id': body.conversation_id,
                 'ralph_project_id': body.conversation_id,
