@@ -610,23 +610,41 @@ BadgingProbe = Callable[[Path], dict[str, Any]]
 
 
 def default_apk_locator(checkout: Path, kind: str, module_dir: str) -> Optional[Path]:
-    """Find the release APK a build produced (the conventional output paths)."""
+    """Find the release APK a build produced (the conventional output paths).
+
+    Native Gradle repos whose ``release`` build type declares no
+    ``signingConfig`` (the common open-source default — they sign in CI) emit
+    ``app-release-unsigned.apk``, NOT ``app-release.apk``. ``assembleRelease``
+    still exits 0, so the build "succeeds" but the old ``*-release.apk``-only
+    locator found nothing → ``apk_not_found``. We therefore also accept the
+    ``-unsigned`` variant; the downstream ``_sign`` step (apksigner) signs it in
+    place with the GoCode installer keystore, yielding a valid installable APK.
+    Signed paths are preferred over unsigned when both exist.
+    (Found by the APK real-E2E native-path build of android/sunflower, T-E3.)
+    """
     base = checkout / module_dir if module_dir else checkout
     candidates = [
         base / 'build/app/outputs/flutter-apk/app-release.apk',  # flutter
         base / 'app/build/outputs/apk/release/app-release.apk',  # gradle app/
         base / 'build/outputs/apk/release/app-release.apk',
+        # Native Gradle with no release signingConfig (unsigned output):
+        base / 'app/build/outputs/apk/release/app-release-unsigned.apk',
+        base / 'build/outputs/apk/release/app-release-unsigned.apk',
     ]
     for cand in candidates:
         if cand.is_file():
             return cand
-    # Fall back to the newest *-release.apk anywhere under the module.
-    found = sorted(
-        base.rglob('*-release.apk'),
-        key=lambda p: p.stat().st_mtime if p.exists() else 0,
-        reverse=True,
-    )
-    return found[0] if found else None
+    # Fall back to the newest release apk anywhere under the module — signed
+    # (``*-release.apk``) preferred over unsigned (``*-release-unsigned.apk``).
+    for pattern in ('*-release.apk', '*-release-unsigned.apk'):
+        found = sorted(
+            base.rglob(pattern),
+            key=lambda p: p.stat().st_mtime if p.exists() else 0,
+            reverse=True,
+        )
+        if found:
+            return found[0]
+    return None
 
 
 def sha256_of(path: Path, *, chunk: int = 1 << 20) -> str:

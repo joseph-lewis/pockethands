@@ -1,0 +1,41 @@
+# v59 — FIX: native-Gradle release APK locator misses the `-unsigned` output.
+#
+# ROOT CAUSE (found by the APK real-E2E native-path build, 2026-06-07, T-E3):
+# the first REAL native Gradle build (android/sunflower via POST /api/v1/apk/build)
+# CLONED (1.9s) + detected kind=gradle + ran `./gradlew assembleRelease` to
+# SUCCESS (~493s of real toolchain work) — but the server then returned
+#   status:error reason:apk_not_found
+#   "build reported success but no .apk was produced"
+# because `default_apk_locator` (apk_build_flow.py) only matched
+# `app-release.apk` / `*-release.apk`. A native repo whose `release` build type
+# declares NO `signingConfig` (the common open-source default — they sign in CI)
+# emits `app-release-unsigned.apk`, which `assembleRelease` produces with exit 0.
+# The locator found nothing → the genuinely-good build was discarded.
+#   FIX: also accept the `-unsigned` variant
+#        (`app/build/outputs/apk/release/app-release-unsigned.apk` +
+#         `build/outputs/apk/release/app-release-unsigned.apk`, plus a
+#         `*-release-unsigned.apk` rglob fallback). Signed paths are preferred
+#        over unsigned when both exist. The downstream `_sign` (apksigner) signs
+#        the located APK in place with the GoCode installer keystore, so the
+#        `-unsigned` artifact becomes a valid, installable, signed RELEASE APK.
+#
+# Covered by tests/apk_build/test_apk_build_flow.py
+# (test_locator_finds_gradle_unsigned_release + prefers-signed + rglob fallback).
+#
+# v59 builds FROM v58 (builder-uid ownership + build-time network). Same
+# vNN-stage/ convention. Only apk_build_flow.py changes.
+FROM pockethands-openhands:e3d9abf-patches-v58
+
+# --- live tree (what the running app imports) ---
+COPY v59-stage/openhands/server/routes/apk_build_flow.py /app/openhands/server/routes/apk_build_flow.py
+
+# --- in-image overlay mirror (source-of-truth copy for redeploy-from-image) ---
+COPY v59-stage/openhands/server/routes/apk_build_flow.py /app/.pockethands-patches/v0/openhands/server/routes/apk_build_flow.py
+
+RUN find /app/openhands/server/routes -maxdepth 1 -name __pycache__ -type d -prune -exec rm -rf {} + || true
+
+# Import smoke: routes still present + the v59 unsigned-release locator marker is
+# in the file and the locator actually resolves an `-unsigned` apk.
+RUN python -c "from openhands.server.routes.apk_build import apk_build_router; paths=[getattr(r,'path','') for r in apk_build_router.routes]; assert '/api/v1/apk/detect' in paths and '/api/v1/apk/build' in paths; from openhands.server.routes.apk_build_flow import default_apk_locator; src=open('/app/openhands/server/routes/apk_build_flow.py').read(); assert 'app-release-unsigned.apk' in src, 'v59 unsigned-release locator fix missing'; import tempfile,os; from pathlib import Path; d=Path(tempfile.mkdtemp()); p=d/'app/build/outputs/apk/release/app-release-unsigned.apk'; p.parent.mkdir(parents=True); p.write_bytes(b'x'); assert default_apk_locator(d,'gradle','')==p, 'locator did not find unsigned apk'; print('apk v59 unsigned-release locator smoke OK')"
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v59"

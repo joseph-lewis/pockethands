@@ -423,3 +423,49 @@ def test_disk_free_bytes_walks_to_existing_parent(tmp_path):
     deep = tmp_path / 'a' / 'b' / 'c' / 'out.apk'
     free = flow.disk_free_bytes(deep)
     assert free > 0
+
+
+# --- default_apk_locator: native-Gradle unsigned-release output (T-E3) --------
+
+
+def _touch(p: Path) -> Path:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b'apk')
+    return p
+
+
+def test_locator_finds_flutter_signed_release(tmp_path):
+    apk = _touch(tmp_path / 'build/app/outputs/flutter-apk/app-release.apk')
+    assert flow.default_apk_locator(tmp_path, 'flutter', '') == apk
+
+
+def test_locator_finds_gradle_signed_release(tmp_path):
+    apk = _touch(tmp_path / 'app/build/outputs/apk/release/app-release.apk')
+    assert flow.default_apk_locator(tmp_path, 'gradle', '') == apk
+
+
+def test_locator_finds_gradle_unsigned_release(tmp_path):
+    # Native repo with no release signingConfig → assembleRelease emits the
+    # `-unsigned` apk; the locator must still find it (it is signed in place
+    # downstream). This is the android/sunflower T-E3 failure (apk_not_found).
+    apk = _touch(
+        tmp_path / 'app/build/outputs/apk/release/app-release-unsigned.apk'
+    )
+    assert flow.default_apk_locator(tmp_path, 'gradle', '') == apk
+
+
+def test_locator_prefers_signed_over_unsigned(tmp_path):
+    signed = _touch(tmp_path / 'app/build/outputs/apk/release/app-release.apk')
+    _touch(tmp_path / 'app/build/outputs/apk/release/app-release-unsigned.apk')
+    assert flow.default_apk_locator(tmp_path, 'gradle', '') == signed
+
+
+def test_locator_unsigned_via_rglob_fallback(tmp_path):
+    # Nonstandard output dir → only the rglob fallback can find it.
+    apk = _touch(tmp_path / 'weird/out/dir/myapp-release-unsigned.apk')
+    assert flow.default_apk_locator(tmp_path, 'gradle', '') == apk
+
+
+def test_locator_returns_none_when_no_apk(tmp_path):
+    (tmp_path / 'app').mkdir()
+    assert flow.default_apk_locator(tmp_path, 'gradle', '') is None

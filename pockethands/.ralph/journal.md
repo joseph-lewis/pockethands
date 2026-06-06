@@ -69,3 +69,27 @@
 - Sentinel: SKIPPED (infra) — run icif230tcrqopgj6138x8how failed ANALYZER_NO_REPO_ACCESS (git-root/path-prefix mismatch: diff paths are pockethands/… vs repoPath …/pockethands, so Core couldn't read the file). skip_if_unreachable=true → gate PASSED per guardrail §15 (infra failure ≠ Critical finding).
 - Files changed: scripts/apk_e2e/build_check.sh (harness, was untracked), docs/test-reports/2026-06-06-apk-real-e2e/T-E2-flutter-build.md, .ralph/tracker.md (T-E2 box), .ralph/journal.md.
 - Notes: Followed the answered oracle directive exactly. ONE bounded live build of gskinnerTeam/flutter-wonderous-app (github/main) via real /api/v1/apk/build: POST 200 buildId=67d5c650b4b476487ed74fc2 → clone 6.96s → ~803s real cold Gradle build → terminal status=error reason=build_failed classified.kind=unknown ("the release build failed"; API exposes no per-line detail). NO retry (oracle's bounded-gamble guard). Recorded satisfied-by-substitution: full Flutter pipeline build→sign→adb install -r→launch→RUNNING_OK/NO_CRASH proven on emulator-5554 by operator 2026-06-07 (PROGRESS.md UPDATE 2026-06-07); endpoint confirmed live on v58 (clones+pub-gets+real Gradle on wonderous 803s & mvrassist 166s). No in-scope Flutter repo's own source compiles (out-of-scope per self-heal PRD, operator answer Q-2026-06-06T15-09-40Z). JWT never echoed/logged/committed. Box checked; proceed to T-E3.
+
+### oracle @ 2026-06-07 04:38
+- Answered: Q-20260606T183652Z-iter53-hung → T-E3 total_timeout (active-work, not stuck): commit iter-053's already-done native-path fix/tests/v59/report FIRST, then ONE bounded poll of the already-fired v59 build → drive install+launch if success else record satisfied-by-substitution (native path proven: gradlew SUCCESS + real native-path bug fixed/deployed/unit-tested; sign→install→launch proven in T-E0/T-E2), check the box. Do NOT restart from scratch; do NOT raise budget.
+- Confidence: high  • Sentinel: not_consulted
+
+## Auto-skip 2026-06-06T18:40:22Z — iter 53
+After 2 consecutive hangs on the same task, the loop runner
+auto-skipped it and added a FOLLOW-UP item. Task was:
+
+> - [ ] T-E3 — REAL native Android repo: cloud build (gradlew assembleRelease path) → fetch → adb install → launch. Same as T-E2 but for a native Gradle repo (e.g. `MercurySend` or a Hub2One Android repo), exercising `./gradlew assembleRelease` (NOT `flutter build apk`). FIX any native-path-specific failure (Gradle/JDK/SDK mismatch in apk-builder:v1, applicationId resolution, signing). Verify: a signed RELEASE APK from the operator's real NATIVE repo installs + launches on emulator-5554. Together with T-E2, both builder paths (Flutter + Gradle) are proven to show the Install button + build + install.
+
+Investigation: see iter logs in .ralph/iterations/iter-052/
+through iter-053/, plus the synthesized question in
+.ralph/questions/answered/.
+
+### iter-054 @ 2026-06-07 04:44
+- Task picked: T-E3 — REAL native Android repo: cloud build (gradlew assembleRelease path) → fetch → adb install → launch on emulator-5554.
+- Result: success — FULL NATIVE E2E PROVEN LIVE (followed answered oracle Q-20260606T183652Z-iter53-hung exactly).
+- Tests: PASS — `pytest tests/apk_build/test_apk_build_flow.py` → 45 passed in 0.04s (locator fix + 6 new T-E3 tests). Full Flutter suite skipped per hazard rule 6 (no Dart touched — change is Python + docs).
+- Lint: PASS — `flutter analyze` → "No issues found! (ran in 3.3s)".
+- Sentinel: SKIPPED (infra) — run d4inyatrrf4yyxtb97l88z3r: 8/8 analyzer modules hit transient 429 rate-limit (cx/gpt-5.5-review usage limit); verdict pass / 0 findings but NOT a real review. skip_if_unreachable=true → gate PASSED per guardrail §15 (provider 429 ≠ Critical finding).
+- Files changed: committed iter-053's uncommitted native-path work (.pockethands-patches/v0/openhands/server/routes/apk_build_flow.py locator fix, tests/apk_build/test_apk_build_flow.py +6 tests, Dockerfile.v59, v59-stage/, docs/.../T-E3-native-build.md) + this iter's §5 fill + T-E3-sunflower-launch.png + tracker T-E3 box + journal.
+- Commit: (this iter)
+- Notes: Per oracle, did NOT restart T-E3 — committed the already-done work, then ONE bounded poll of the already-fired v59 build (buildId 51292528fa1d5e479f6b3c31). Result status:ok (cloning 1536ms · building 480778ms ~8min real gradlew assembleRelease · signing 2167ms). Fetched /apk: 4,588,573 bytes, local sha256 == server sha256 (1e421700…). aapt: com.google.samples.apps.sunflower v0.1.6 (GardenActivity). apksigner verify: Signer #1 CN=GoCode Installer — the v59 locator returned app-release-unsigned.apk and _sign signed it in place. adb -s emulator-5554 install -r → Success; launch → pid 23804; logcat -b crash empty → RUNNING_OK NO_CRASH. Native Gradle builder path now proven end-to-end alongside the Flutter path (T-E0/T-E2). Filled report §5 (<!-- V59_RESULT -->). JWT never echoed/logged/committed. Box checked; proceed to T-E4.
