@@ -117,12 +117,18 @@ def test_synthesis_system_prompt_encodes_the_question_round_contract():
     assert 'other' in prompt.lower()
 
 
-def test_synthesis_system_prompt_respects_ask_disabled_flag():
-    # When the host disables asking (`ralph_mode_ask_if_ambiguous` is false) the
-    # model must NEVER ask — it defaults sensibly and synthesizes directly.
+def test_synthesis_system_prompt_defaults_to_eager_asking_and_names_the_flag():
+    # T6b / §5.2: the resolved synthesis prompt asks EAGERLY by default (ask
+    # whenever genuinely unsure) and names the host flag that dials the threshold
+    # back to material-only without a code change.
     prompt = ralph_synthesis.SYNTHESIS_SYSTEM_PROMPT
+    low = prompt.lower()
     assert 'ralph_mode_ask_if_ambiguous' in prompt
-    assert 'never ask' in prompt.lower()
+    assert 'genuinely unsure' in low
+    assert 'material-only' in low
+    # The threshold was LOWERED: the old "ask SPARINGLY"-as-default framing is
+    # gone (it now lives only in the flag-off material-only override).
+    assert 'ask sparingly' not in low
 
 
 def test_build_synthesis_messages_carry_the_ask_first_contract():
@@ -132,6 +138,45 @@ def test_build_synthesis_messages_carry_the_ask_first_contract():
     assert msgs[0]['role'] == 'system'
     assert msgs[0]['content'] == ralph_synthesis.SYNTHESIS_SYSTEM_PROMPT
     assert 'clarifying question' in msgs[0]['content'].lower()
+
+
+# --------------------------------------------------------------------------
+# T6b (§5.2): eager-ask default, dial-back to material-only via the host flag
+# --------------------------------------------------------------------------
+#
+# The synthesis turn asks EAGERLY by default (ask 1-4 clarifying questions
+# whenever genuinely unsure). `build_synthesis_messages(ask_if_ambiguous=False)`
+# appends a material-only override so an operator can dial the threshold back
+# WITHOUT a code/asset change. The actual model call is a non-deterministic
+# seam, so the deterministic surface is the resolved system message that carries
+# whichever threshold applies.
+
+
+def test_build_synthesis_messages_eager_by_default_carries_no_override():
+    # Default (eager): the system message IS the prompt asset verbatim — no
+    # material-only override appended, eager wording present.
+    msgs = ralph_synthesis.build_synthesis_messages('add settings')
+    system = msgs[0]['content']
+    assert system == ralph_synthesis.SYNTHESIS_SYSTEM_PROMPT
+    low = system.lower()
+    assert 'genuinely unsure' in low
+    assert 'ask-threshold override' not in low
+
+
+def test_build_synthesis_messages_appends_material_only_override_when_flag_off():
+    # Flag off (material-only): the eager base is kept AND a material-only
+    # override is appended so the model asks only on material ambiguity.
+    eager = ralph_synthesis.build_synthesis_messages('add settings')[0]['content']
+    material = ralph_synthesis.build_synthesis_messages(
+        'add settings', ask_if_ambiguous=False
+    )[0]['content']
+    assert material.startswith(eager)
+    assert len(material) > len(eager)
+    low = material.lower()
+    assert 'ask-threshold override' in low
+    assert 'material-only' in low
+    assert 'materially changes what gets built' in low
+    assert 'ralph_mode_ask_if_ambiguous = false' in low
 
 
 def test_microagent_and_overlay_prompt_encode_the_same_ask_first_contract():
@@ -153,7 +198,10 @@ def test_microagent_and_overlay_prompt_encode_the_same_ask_first_contract():
     assert 'pockethands.question.v1' in text
     assert 'ralph_synthesis' in text
     assert 'ralph_mode_ask_if_ambiguous' in text
-    assert 'never ask' in low
+    # T6b / §5.2: both surfaces encode the SAME eager-ask default + the
+    # material-only dial-back, not the old "never ask" framing.
+    assert 'genuinely unsure' in low
+    assert 'material-only' in low
 
 
 # --------------------------------------------------------------------------
@@ -229,7 +277,14 @@ def _make_client(
 
 
 def _seam_returning(value):
-    async def _seam(user_id, message, *, conversation_id=None, selected_repository=None):
+    async def _seam(
+        user_id,
+        message,
+        *,
+        conversation_id=None,
+        selected_repository=None,
+        ask_if_ambiguous=True,
+    ):
         return value
 
     return _seam
@@ -537,3 +592,81 @@ def test_ralph_mode_default_runner_kind_reads_per_user_setting(monkeypatch, tmp_
         ralph_routes._ralph_mode_default_runner_kind('joseph-lewis')
         == 'openhands-conversation'
     )
+
+
+def test_ralph_mode_ask_if_ambiguous_reads_per_user_setting(monkeypatch, tmp_path):
+    # Reader unit test (T6b / §5.2): a boolean value wins; anything else
+    # (non-bool / missing key / missing file / unsafe user_id) falls back to the
+    # EAGER default (True) so a corrupt setting never silently disables asking.
+    monkeypatch.setenv('OPENHANDS_USERS_DIR', str(tmp_path))
+    import json as _json
+
+    def _write_settings(uid, agent_settings):
+        d = tmp_path / uid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / 'settings.json').write_text(
+            _json.dumps({'agent_settings': agent_settings}), encoding='utf-8'
+        )
+
+    # Explicit False dials it back to material-only.
+    _write_settings('github:1', {'ralph_mode_ask_if_ambiguous': False})
+    assert ralph_routes._ralph_mode_ask_if_ambiguous('github:1') is False
+
+    # Explicit True is the eager setting.
+    _write_settings('github:2', {'ralph_mode_ask_if_ambiguous': True})
+    assert ralph_routes._ralph_mode_ask_if_ambiguous('github:2') is True
+
+    # Non-boolean (e.g. a string) → eager default.
+    _write_settings('github:3', {'ralph_mode_ask_if_ambiguous': 'nope'})
+    assert ralph_routes._ralph_mode_ask_if_ambiguous('github:3') is True
+
+    # Key absent → eager default.
+    _write_settings('github:4', {'something_else': 1})
+    assert ralph_routes._ralph_mode_ask_if_ambiguous('github:4') is True
+
+    # No settings file at all → eager default.
+    assert ralph_routes._ralph_mode_ask_if_ambiguous('github:999') is True
+
+    # Path-traversal-unsafe / malformed user_id → eager default (never raises).
+    assert ralph_routes._ralph_mode_ask_if_ambiguous('joseph-lewis') is True
+
+
+def test_synthesize_threads_ask_if_ambiguous_flag_into_the_seam(monkeypatch, tmp_path):
+    # The endpoint resolves the per-user threshold and threads it into the SAME
+    # synthesis seam (so eager + material-only share one path). Assert the bool
+    # the reader returns reaches `synthesize_prd_markdown`.
+    captured = {}
+
+    async def _seam(
+        user_id,
+        message,
+        *,
+        conversation_id=None,
+        selected_repository=None,
+        ask_if_ambiguous=True,
+    ):
+        captured['ask_if_ambiguous'] = ask_if_ambiguous
+        return _LLM_PRD
+
+    monkeypatch.setattr(
+        ralph_routes, '_ralph_mode_ask_if_ambiguous', lambda uid: False
+    )
+    sup = _supervisor_with_root(tmp_path)
+    client = _make_client(monkeypatch, seam=_seam, supervisor=sup)
+    resp = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'add a thing', 'conversation_id': 'c1'},
+    )
+    assert resp.status_code == 200
+    assert captured['ask_if_ambiguous'] is False
+
+    # Default (eager) is threaded through when the reader returns True.
+    monkeypatch.setattr(
+        ralph_routes, '_ralph_mode_ask_if_ambiguous', lambda uid: True
+    )
+    resp = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'add a thing', 'conversation_id': 'c2'},
+    )
+    assert resp.status_code == 200
+    assert captured['ask_if_ambiguous'] is True

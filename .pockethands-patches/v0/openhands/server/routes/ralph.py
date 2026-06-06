@@ -234,6 +234,53 @@ def _ralph_mode_default_runner_kind(user_id: str) -> str:
     return _DEFAULT_RALPH_RUNNER_KIND
 
 
+#: §5.2 default for synthesis-time clarifying questions: ask EAGERLY (operator
+#: decision, 2026-06-05) — confirm intent whenever genuinely unsure, not only on
+#: material ambiguity. The host flag dials this back to material-only.
+_DEFAULT_RALPH_ASK_IF_AMBIGUOUS = True
+
+
+def _ralph_mode_ask_if_ambiguous(user_id: str) -> bool:
+    """Read the per-user ``ralph_mode_ask_if_ambiguous`` setting (§5.2).
+
+    Controls the synthesis ask threshold: ``True`` (the default) = ask a
+    clarifying question whenever the model is genuinely unsure (eager);
+    ``False`` = dial it back to material-only (ask ONLY when the ambiguity
+    materially changes what gets built). Stored in the SAME per-user
+    ``settings.json`` ``agent_settings`` blob as ``ralph_mode_default_runner_kind``
+    (see ``app_server.ralph_runner_profile``), reusing that module's path
+    resolution + traversal guard. Returns the eager default whenever the key is
+    unset / non-boolean / unreadable, so a missing or corrupt settings file
+    never silently disables eager asking.
+    """
+    try:
+        from openhands.app_server.ralph_runner_profile import (
+            _load_settings_file,
+            _settings_path,
+            _validate_user_id,
+        )
+
+        _validate_user_id(user_id)
+        settings = _load_settings_file(_settings_path(user_id))
+        agent_settings = (
+            settings.get('agent_settings') if isinstance(settings, dict) else None
+        )
+        value = (
+            agent_settings.get('ralph_mode_ask_if_ambiguous')
+            if isinstance(agent_settings, dict)
+            else None
+        )
+        if isinstance(value, bool):
+            return value
+    except Exception as exc:  # pragma: no cover - defensive; never block start
+        logger.warning(
+            'could not read ralph_mode_ask_if_ambiguous for %s: %s',
+            user_id,
+            exc,
+        )
+    return _DEFAULT_RALPH_ASK_IF_AMBIGUOUS
+
+
 # --------------------------------------------------------------------------
 # Request models
 # --------------------------------------------------------------------------
@@ -937,11 +984,17 @@ async def ralph_synthesize(
             422, {'reason': 'empty_message', 'detail': 'message must be non-empty'}
         )
 
+    # §5.2: the synthesis ask threshold is per-user (eager by default; the host
+    # flag dials it back to material-only). Resolved here and threaded into the
+    # seam so the SAME synthesis path covers both modes — no code change to
+    # switch. Default-eager means a missing/corrupt setting still asks eagerly.
+    ask_if_ambiguous = _ralph_mode_ask_if_ambiguous(user_id)
     prd = await synthesize_prd_markdown(
         user_id,
         message,
         conversation_id=body.conversation_id,
         selected_repository=body.selected_repository,
+        ask_if_ambiguous=ask_if_ambiguous,
     )
     source = 'llm'
 

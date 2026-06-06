@@ -206,10 +206,41 @@ def _derive_title(message: str) -> str:
     return title[0].upper() + title[1:] if title else 'Ralph synthesized task'
 
 
+#: Runtime override appended to the synthesis system prompt when the host dials
+#: the ask threshold back to material-only (`ralph_mode_ask_if_ambiguous` is
+#: false, §5.2). The asset asks EAGERLY by default; this paragraph narrows that
+#: to "ask only when it materially changes what gets built" WITHOUT a code or
+#: asset change — the operator's dial-back knob.
+_MATERIAL_ONLY_ASK_OVERRIDE = (
+    '\n\n## Ask-threshold override (host: ralph_mode_ask_if_ambiguous = false)\n\n'
+    'The host has dialled the ask threshold back to MATERIAL-ONLY, overriding '
+    'the eager default above. Ask a clarifying question ONLY when the request '
+    'is genuinely ambiguous in a way that MATERIALLY changes what gets built '
+    '(multiple valid approaches, or missing information that changes the '
+    'output). For anything minor, stylistic, or trivially reversible, do NOT '
+    'ask — pick a sensible default, note the assumption, and synthesize the '
+    'PRD directly.'
+)
+
+
 def build_synthesis_messages(
-    message: str, selected_repository: Optional[str] = None
+    message: str,
+    selected_repository: Optional[str] = None,
+    *,
+    ask_if_ambiguous: bool = True,
 ) -> list[dict[str, str]]:
-    """Build the chat messages for the synthesis turn (system + user)."""
+    """Build the chat messages for the synthesis turn (system + user).
+
+    ``ask_if_ambiguous`` (§5.2) sets the synthesis ask threshold. The resolved
+    system prompt asks EAGERLY by default (``True`` — ask whenever genuinely
+    unsure). When the host dials the flag back to ``False`` a material-only
+    override is appended so the model asks ONLY when the ambiguity materially
+    changes what gets built — switching modes needs no code or asset change. The
+    default (``True``) returns the system prompt verbatim.
+    """
+    system = SYNTHESIS_SYSTEM_PROMPT
+    if not ask_if_ambiguous:
+        system = system + _MATERIAL_ONLY_ASK_OVERRIDE
     user_parts = [f'Request:\n{(message or "").strip()}']
     if selected_repository:
         user_parts.append(f'\nTarget repository: {selected_repository}')
@@ -217,7 +248,7 @@ def build_synthesis_messages(
         '\nWrite the checkbox PRD now (Markdown only, with `- [ ]` tasks).'
     )
     return [
-        {'role': 'system', 'content': SYNTHESIS_SYSTEM_PROMPT},
+        {'role': 'system', 'content': system},
         {'role': 'user', 'content': ''.join(user_parts)},
     ]
 
@@ -277,6 +308,7 @@ async def synthesize_prd_markdown(
     *,
     conversation_id: Optional[str] = None,
     selected_repository: Optional[str] = None,
+    ask_if_ambiguous: bool = True,
 ) -> Optional[str]:
     """Run the synthesis turn with the user's active LLM profile → PRD markdown.
 
@@ -305,7 +337,9 @@ async def synthesize_prd_markdown(
             return None
         llm_config = settings.agent_settings.llm
         llm = LLM(config=llm_config)
-        messages = build_synthesis_messages(message, selected_repository)
+        messages = build_synthesis_messages(
+            message, selected_repository, ask_if_ambiguous=ask_if_ambiguous
+        )
         # `LLM.completion` is a synchronous litellm wrapper — run off the loop,
         # under a hard timeout so a hung provider degrades to the fallback
         # instead of holding the request open until an outer proxy timeout.

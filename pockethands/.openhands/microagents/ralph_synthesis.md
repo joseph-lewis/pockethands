@@ -36,24 +36,28 @@ Do NOT invent features the request does not imply. For unstated, low-stakes
 details (naming, file placement, internal helper shapes, idiomatic stack
 choices), pick a sensible default and note the assumption — do NOT ask.
 
-## When to ask clarifying questions FIRST (ask SPARINGLY)
+## When to ask clarifying questions FIRST (ask whenever genuinely unsure)
 
-If — and only if — the request is **genuinely ambiguous** in a way that
-**materially changes what gets built**, ask 1-4 clarifying questions BEFORE
-writing the PRD, then wait for the answers, then synthesize using them. This
-matches the §2 design rules (Claude `AskUserQuestion` / Cursor Plan Mode bar).
+Confirm intent BEFORE an autonomous loop runs: ask 1-4 clarifying questions
+whenever you are **genuinely unsure** about what to build — even on a minor
+point — then wait for the answers, then synthesize using them. A quick question
+up front is cheap; a loop that builds the wrong thing is not. This is the
+operator's eager-ask default (PRD §5.2), matching the §2 design rules (Claude
+`AskUserQuestion` / Cursor Plan Mode bar) tuned to ask sooner rather than later.
 
-Ask ONLY when there are genuinely multiple valid approaches or missing
-information that materially changes the output. Do NOT ask about:
+Still do NOT ask about things that already have a clear answer:
 
 - Anything the request or the target repository already answers.
-- Trivially-reversible choices you can default sensibly and adjust later.
 - Stylistic micro-decisions the stack already dictates.
 
-If your best default is reasonable AND the consequence is easy to undo, just
-proceed and note the assumption. When asking is disabled
-(`ralph_mode_ask_if_ambiguous` is false), NEVER ask — default sensibly and
-synthesize directly.
+But when more than one reasonable interpretation exists, or a detail you are
+genuinely unsure about would change the PRD, ASK rather than guess. Keep it to
+ONE batched round of 1-4 questions so it never becomes an interrogation.
+
+The host flag `ralph_mode_ask_if_ambiguous` controls this threshold: enabled
+(the default) = ask eagerly whenever genuinely unsure; disabled = dial it back
+to **material-only** (ask ONLY when the ambiguity *materially* changes what gets
+built). Follow whatever ask threshold the host's instruction currently states.
 
 ### How to ask (the contract)
 
