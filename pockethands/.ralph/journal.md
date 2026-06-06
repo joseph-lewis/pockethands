@@ -37,6 +37,16 @@
 - Commit: (this iter)
 - Notes: SKIP-FORWARD: box 1 ("plays in ALL six states") is an aggregate live 6-state device matrix (needs real Android+iOS + FCM delivery) — un-runnable headless & aggregates impl outputs; box 2 (upgrade install) is also device-bound. Picked first independent runnable+unit-testable box = T-S4 server payload. NOTE: 3 PRE-EXISTING failures in test_payload_contract.py (git_conflict alias drift) confirmed on clean tree, unrelated to this change.
 
+### iter-050 @ 2026-06-06 15:34
+- Task picked: No regression: deep-link, title decoration, dedup, retry all still pass.
+- Result: success
+- Tests: pass (push regression suite 123/123 — push_notification_service + push_lifecycle_phase7 + 4 decoder tests (ide_launch/loop/ralph/git_conflict) + foreground_push_presenter + settings_send_test_push)
+- Lint: pass (flutter analyze — No issues found, 5.2s)
+- Sentinel: skipped (no source code change this iter — verification-only task; diff is tracker checkbox + journal only; nothing to review. Best-effort gate per skip_if_unreachable=true.)
+- Files changed: .ralph/tracker.md, .ralph/journal.md (no app code)
+- Commit: (this iter)
+- Notes: SKIP-FORWARD: box 1 ("plays in ALL six states") is the aggregate live 6-state device matrix (real Android+iOS, FCM delivery, human ears for audio) — un-runnable headless. Picked next independent+runnable box = "No regression" — verified via the existing automated push regression suite (deep-link decoders + service routing, dedup/lifecycle, retry, title decoration all green). No code written; this box is a verification gate satisfied by passing tests.
+
 ### iter-049 @ 2026-06-06 15:27
 - Task picked: Bundled asset confirmed present in built APK + `.app`.
 - Result: success

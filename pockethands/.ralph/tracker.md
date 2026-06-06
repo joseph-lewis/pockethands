@@ -11,7 +11,7 @@
 - [x] Upgrade installs (Android) pick up the new sound (channel bumped).
 - [x] Server `build_payload` emits the `android` + `apns` sound blocks, with a unit test, and a data-only push emits neither.
 - [x] Bundled asset confirmed present in built APK + `.app`.
-- [ ] No regression: deep-link, title decoration, dedup, retry all still pass.
+- [x] No regression: deep-link, title decoration, dedup, retry all still pass.
 - [ ] Feature Catalog updated (✅ branded sound).
 - [ ] All work committed (AGENTS.md rule 5 — commit before any Ralph op).
 <!-- TASKS_END -->
