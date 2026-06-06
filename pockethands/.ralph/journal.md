@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-054 @ 2026-06-06 18:05
+- Task picked: T-IA7 — Error dialog + "Send to AI" self-heal
+- Result: success
+- Tests: pass (flutter test test/features/apk_install/apk_error_dialog_test.dart + install_app_bar_action_test.dart --timeout=60s → +14 All tests passed; scoped per hazard rule §6)
+- Lint: pass (flutter analyze → No issues found, 4.2s)
+- Sentinel: pass (verdict=pass; 8/8 analyzer modules hit transient 429 rate-limit on cx/gpt-5.5-review — infra reason, skip_if_unreachable=true → pass per §15/§221; 0 findings; runId kqa4c1a622quia6r2fyx66w4)
+- Files changed: lib/features/apk_install/apk_error_dialog.dart (new), lib/features/apk_install/install_app_bar_action.dart, test/features/apk_install/apk_error_dialog_test.dart (new)
+- Commit: <set on commit>
+- Notes: New apk_error_dialog.dart — isApkErrorAiFixable() gate (only classified repo/setup errors; kApkInfraErrorKinds like disk_full/image_missing excluded per §3.6 boundary), buildApkErrorSeed() pure seed builder (repo/ref/module/stage/kind/hint/file:line + 6k-capped log tail), ApkBuildErrorDialog (Close/Send-to-AI), sendApkErrorToAi() reuses the existing "Continue in GoCode" pendingIdeSeedProvider one-shot + NewChatScreen push (no new server endpoints/chat engine, per §3.6 step 4). Wired into InstallAppBarAction.onInstall failure branch; left apk_build_sheet.dart untouched (T-IA6 already returns the failure result for T-IA7 to pick up). The live "force a fixable failure → tap Send to AI → agent fixes" E2E is the manual verify step (needs a server build + real repo).
+
 ### iter-052 @ 2026-06-06 17:38
 - Task picked: T-IA5 — Native install layer (Kotlin MethodChannel + manifest)
 - Result: success

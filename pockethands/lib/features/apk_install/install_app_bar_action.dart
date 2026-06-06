@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'apk_build_service.dart';
 import 'apk_build_sheet.dart';
 import 'apk_detect_service.dart';
+import 'apk_error_dialog.dart';
 import 'apk_installer.dart';
 
 class InstallAppBarAction extends ConsumerWidget {
@@ -106,6 +107,30 @@ class InstallAppBarAction extends ConsumerWidget {
           ),
         ),
       );
+      return;
+    }
+
+    // Build failed. A classified repo/setup error gets the "Send to AI"
+    // self-heal dialog (§3.6); an infra/operator hiccup or an unclassified
+    // drop just gets a plain message.
+    final result = outcome.result;
+    if (isApkErrorAiFixable(result) && context.mounted) {
+      final send = await showApkErrorDialog(
+        context,
+        result: result!,
+        message: outcome.message,
+      );
+      if (send == true && context.mounted) {
+        sendApkErrorToAi(
+          context,
+          ref,
+          repo: fullName,
+          gitProvider: gitProvider,
+          gitRef: gitRef,
+          moduleDir: moduleDir,
+          result: result,
+        );
+      }
     } else if (outcome.message != null) {
       messenger.showSnackBar(SnackBar(content: Text(outcome.message!)));
     }
