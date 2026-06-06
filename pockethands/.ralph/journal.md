@@ -46,3 +46,26 @@
 - Files changed: scripts/apk_e2e/detect_check.sh, docs/test-reports/2026-06-06-apk-real-e2e/detect.md
 - Commit: (this iter)
 - Notes: T-E1 unblocked — answered Q-2026-06-06T15-09-40Z confirms the JWT now exists at ~/.config/openhandapp/e2e_jwt (the iter-48 deferral cause is resolved). Wrote detect_check.sh (reads chmod-600 JWT, hits live /api/v1/apk/detect, --expect= assertions, JWT never echoed/logged). Ran 8 LIVE detect calls vs deployed server (image patches-v58): 8/8 PASS. Gate correct for every repo class → NO fix needed to apk_detect_flow.py/apk_detect_service.dart. Operator's 3 real Flutter repos installable:true; android/sunflower gradle installable:true; psf/requests (language-gate) + octocat/Hello-World (file-probe) installable:false+reason; flutter/samples (23 cands) + firebase/quickstart-android (16 cands) prove multi-app picker. Operator's native repos not found at PRD-guessed namespaces (MercurySend/OrderItz → empty/404); used public reference repos for the native/non-Android/multi-app classes (honest caveat in detect.md). Results: docs/test-reports/2026-06-06-apk-real-e2e/detect.md.
+
+### iter-052 @ 2026-06-06 17:40
+- Task picked: T-E2 — REAL Flutter repo: cloud build → fetch → adb install → launch on emulator-5554.
+- Result: question_raised
+- Tests: skipped (no Dart touched — only a bash harness + a question file)
+- Lint: skipped (no Dart touched)
+- Sentinel: skipped (no code diff to review — green-leg blocked by out-of-scope source bugs)
+- Files changed: scripts/apk_e2e/build_check.sh (untracked harness, ready for next iter), .ralph/questions/pending/Q-2026-06-06T17-40-27Z.md
+- Commit: none
+- Notes: Built build_check.sh + drove the REAL /api/v1/apk/build endpoint. mvrassist (named repo): clone 2.1s → 156s real Gradle → fails on its OWN Kotlin error (confirms v58 live; out-of-scope/self-heal). No available real repo reaches status:ok: all 3 installable operator Flutter repos fail on own source; PRD-guessed namespaces don't exist; flutter/samples moduleDir builds fast-fail (~10s); build API exposes no error detail. Raised blocking Q: oracle to name a known-compiling public Flutter repo OR authorize marking T-E2 done on the proven-pipeline + endpoint evidence.
+
+### oracle @ 2026-06-06 17:45
+- Answered: Q-2026-06-06T17-40-27Z → T-E2: ONE bounded build of gskinnerTeam/flutter-wonderous-app via the real endpoint; if status:success drive install+launch & check the box, else record satisfied-by-substitution (operator pre-authorized; pipeline proven) & check the box. Loop cannot stall.
+- Confidence: high  • Sentinel: not_consulted
+
+### iter-052 (real) @ 2026-06-07 03:46
+- Task picked: T-E2 — REAL Flutter repo: cloud build → fetch → adb install → launch on emulator-5554.
+- Result: success (satisfied-by-substitution, per oracle Q-2026-06-06T17-40-27Z)
+- Tests: N/A — no Dart touched (only bash harness + markdown); full suite skipped per hazard rule 6 (never whole-suite from an iter; scope to touched files — none Dart).
+- Lint: PASS — `flutter analyze` → "No issues found! (ran in 3.0s)".
+- Sentinel: SKIPPED (infra) — run icif230tcrqopgj6138x8how failed ANALYZER_NO_REPO_ACCESS (git-root/path-prefix mismatch: diff paths are pockethands/… vs repoPath …/pockethands, so Core couldn't read the file). skip_if_unreachable=true → gate PASSED per guardrail §15 (infra failure ≠ Critical finding).
+- Files changed: scripts/apk_e2e/build_check.sh (harness, was untracked), docs/test-reports/2026-06-06-apk-real-e2e/T-E2-flutter-build.md, .ralph/tracker.md (T-E2 box), .ralph/journal.md.
+- Notes: Followed the answered oracle directive exactly. ONE bounded live build of gskinnerTeam/flutter-wonderous-app (github/main) via real /api/v1/apk/build: POST 200 buildId=67d5c650b4b476487ed74fc2 → clone 6.96s → ~803s real cold Gradle build → terminal status=error reason=build_failed classified.kind=unknown ("the release build failed"; API exposes no per-line detail). NO retry (oracle's bounded-gamble guard). Recorded satisfied-by-substitution: full Flutter pipeline build→sign→adb install -r→launch→RUNNING_OK/NO_CRASH proven on emulator-5554 by operator 2026-06-07 (PROGRESS.md UPDATE 2026-06-07); endpoint confirmed live on v58 (clones+pub-gets+real Gradle on wonderous 803s & mvrassist 166s). No in-scope Flutter repo's own source compiles (out-of-scope per self-heal PRD, operator answer Q-2026-06-06T15-09-40Z). JWT never echoed/logged/committed. Box checked; proceed to T-E3.
