@@ -13,10 +13,12 @@ waiting for you**, **errors out**, or when an overnight **loop completes / halts
 - [Install — two equally-supported paths](#install--two-equally-supported-paths)
 - [Pairing — step by step](#pairing--step-by-step)
 - [The three triggers](#the-three-triggers)
+- [Hand off to your server — `launch` / `autopilot`](#hand-off-to-your-server--launch--autopilot)
 - [Auto-push to git (opt-in)](#auto-push-to-git-opt-in)
 - [Settings sync — the `config` command](#settings-sync--the-config-command)
 - [Ralph/Homer opt-in snippet (trigger C)](#ralphhomer-opt-in-snippet-trigger-c)
 - [Troubleshooting](#troubleshooting)
+- [Changelog](#changelog)
 - [Develop](#develop)
 - [Layout](#layout)
 
@@ -138,6 +140,75 @@ never get double-pinged.
 > Existing installs upgrade their hook automatically on the next
 > `setup`/`setup --force`. `send` and `test` remain callable on their own for
 > scripts and power users.
+
+## Hand off to your server — `launch` / `autopilot`
+
+> **New in 0.2.0.** Notify can now do more than ping your phone — it can **hand a
+> big task off to your GoCode server** to run as an autonomous Autopilot loop.
+> Close your laptop; the work keeps going server-side in your isolated sandbox,
+> shows up in the GoCode phone app like any other Autopilot run, and your phone
+> buzzes when it's done (or needs you).
+
+This is the opposite direction of the three notify triggers above: instead of
+*your local agent pinging your phone*, `launch` *starts a fresh server-side
+build* from an explicit, self-contained task. It reuses the **same `gck_`
+pairing** — no new login. It reads **no conversation content** (only the task
+string you hand it), so it ships in this base package (see the trust note below).
+
+### CLI
+
+```bash
+# Start a loop from a plain task (server synthesizes a PRD, then builds):
+gocode-notify launch "Refactor the auth module to use sessions, add tests" \
+  --repo owner/repo
+
+# alias:
+gocode-notify autopilot "Add a CSV export endpoint with tests" --repo owner/repo
+
+# Or hand it a pre-written checkbox PRD instead of a task string:
+gocode-notify launch --prd-file ./my-prd.md --repo owner/repo
+```
+
+| Flag | Meaning |
+|---|---|
+| `<task>` (positional) | Plain-language task the server loop builds. Mutually exclusive with `--prd-file`. |
+| `--prd-file <path>` | A pre-written checkbox PRD (base64-encoded and sent as `prd_markdown`). |
+| `--repo owner/repo` | Optional repo context for synthesis / the loop's target. |
+| `--branch <suffix>` | Optional branch suffix the loop pushes to. |
+| `--model "Profile"` | Optional LLM-profile name override. |
+| `--runner-kind <kind>` | Optional runner override (default `openhands-conversation`). |
+| `--server <URL>` | Same server-resolution precedence as every other command. |
+| `--agent-driven` | Emit one machine-readable JSON step line (for installers/agents). |
+
+On success it prints the **loop id**, a **deep link** that opens the run in the
+app, and a "running on your GoCode server — close your laptop; your phone will
+buzz when it's done" line, then exits `0`. Unlike the fire-and-forget
+`send`/`on-stop` hooks, `launch` is an **explicit interactive action**: it
+reports real failures (not paired / unreachable / 4xx) with a clear message and a
+**non-zero exit**, and it does **not** queue to the offline outbox (a stale
+launch surfacing hours later could duplicate work).
+
+### MCP tool
+
+Your desktop agent (Cursor / Claude Code / OpenCode) can fire a remote loop
+mid-session via the third MCP tool, **`gocode_launch_autopilot`**
+(`{ task (required), repo?, branch? }`). Its description tells the agent to call
+it **only when you explicitly ask to offload / run in the background / overnight**
+— never for a normal task it can do right there. On success it relays the loop id
++ deep link; on failure it returns an actionable re-pair hint.
+
+> **Heads-up the rule states:** the server loop is a **fresh agent with no access
+> to your IDE's open/unsaved files** — so the task must be **self-contained** and
+> point at a repo the server can build from a clean checkout. If the work depends
+> on local uncommitted state, commit/push first, then hand it off.
+
+### Trust boundary
+
+`launch` reads **only the explicit task string** (and optional repo/branch) you
+hand it — it does **not** read or upload your IDE conversation transcript, and it
+touches only `~/.gocode/credentials` (the `gck_` key it already uses for notify).
+It POSTs to **your own configurable GoCode server**. So the base package's "never
+reads your conversation content" promise still holds.
 
 ## Auto-push to git (opt-in)
 
@@ -316,6 +387,33 @@ For the device/secret/publish/deploy steps that are **not** part of this package
 npm publish, real-device E2E), see
 [`docs/GOCODE_NOTIFY_MANUAL_STEPS.md`](../../docs/GOCODE_NOTIFY_MANUAL_STEPS.md).
 
+## Changelog
+
+### 0.2.0
+
+- **New: `launch` / `autopilot` command** — hand a large, multi-step task off to
+  your GoCode server to run as an autonomous Autopilot loop. Reuses the existing
+  `gck_` pairing; prints a loop id + app deep link; explicit failures exit
+  non-zero (no offline queueing). See
+  [Hand off to your server](#hand-off-to-your-server--launch--autopilot).
+- **New: `gocode_launch_autopilot` MCP tool** — the third tool on the stdio MCP
+  server, so a desktop agent can fire a remote loop mid-session (explicit offload
+  only). The installed Cursor rule / Claude skill / OpenCode snippet teach the
+  agent *when* to offload and that the server loop is a fresh, self-contained
+  agent with no access to local files.
+- **App monitoring** — IDE-launched loops are discovered by the phone app
+  (`GET /api/v1/ralph/active`), badged "Launched from <IDE>", and deep-link from
+  the completion/halt push into the run — full parity with app-launched loops.
+- **Fix:** `--version` now reports the real package version. `src/version.ts` had
+  drifted (published `0.1.6` reported `0.1.3`); it is now kept in lockstep with
+  `package.json`, and the publish workflow refuses to ship a mismatch.
+
+### 0.1.x
+
+- Phone notifications for any coding agent via three triggers (runtime hook, MCP
+  tool, loop snippet), opt-in auto-push to git with an AI-written commit message,
+  and server-synced settings.
+
 ## Develop
 
 ```bash
@@ -337,7 +435,8 @@ Zero runtime dependencies beyond the MCP SDK (Node built-in `fetch`/`fs`/
 | `src/cli.ts` | `gocode-notify` bin entrypoint + command dispatcher (incl. `on-stop`, `config`) |
 | `src/setup.ts` | Installer orchestration (pair → detect → write configs) |
 | `src/claude.ts` / `src/cursor.ts` / `src/opencode.ts` | Per-client config writers (hooks + MCP + rule/skill); hooks call the `on-stop` dispatcher. OpenCode uses a `session.idle` plugin instead of a hooks file |
-| `src/send.ts` / `src/login.ts` / `src/mcp.ts` | Core send, pairing, and MCP server |
+| `src/send.ts` / `src/login.ts` / `src/mcp.ts` | Core send, pairing, and MCP server (incl. `gocode_launch_autopilot`) |
+| `src/launch.ts` | Shared `launch()` core behind the `launch`/`autopilot` command + the MCP tool |
 | `src/push.ts` | Auto-push flow behind the `on-stop` dispatcher — git add/commit/push, FF-only |
 | `src/commit_message.ts` | AI commit-message resolution chain + deterministic fallback |
 | `src/config.ts` | `config get\|set\|pull` — the dev-machine settings editor (server-synced) |
