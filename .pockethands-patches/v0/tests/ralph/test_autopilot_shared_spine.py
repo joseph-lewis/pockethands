@@ -168,6 +168,39 @@ def test_inv3_every_lifecycle_kind_has_exactly_one_title_source():
     assert set(ralph_events._DEFAULT_BODIES) == set(RALPH_KINDS)
 
 
+def test_fix_5_1_default_titles_use_autopilot_vocabulary_not_ralph():
+    # PRD §5.1 copy fix: the user-facing base titles must say "Autopilot", never
+    # "Ralph" (AGENTS.md: user-facing = "Autopilot", internal = "Ralph"). The
+    # rendered title for EVERY canonical kind contains "Autopilot" and contains
+    # no "Ralph" — checked through the real `_title_and_body` seam (what actually
+    # ships to the dispatcher), not just the raw map.
+    from openhands.server.push.dispatcher import RALPH_KINDS
+
+    for kind in RALPH_KINDS:
+        title, _body = ralph_events._title_and_body(kind, None)
+        assert 'Autopilot' in title, f'{kind} title must say "Autopilot": {title!r}'
+        assert 'Ralph' not in title, f'{kind} title must NOT say "Ralph": {title!r}'
+
+    # The specific copy the operator asked for (§5.1 verbatim list + §5.3 table).
+    assert ralph_events._DEFAULT_TITLES[ralph_events.RALPH_QUESTION] == 'Autopilot needs your input'
+    assert ralph_events._DEFAULT_TITLES[ralph_events.RALPH_HALTED] == 'Autopilot paused'
+    assert ralph_events._DEFAULT_TITLES[ralph_events.RALPH_COMPLETED] == 'Autopilot finished'
+    assert ralph_events._DEFAULT_TITLES[ralph_events.RALPH_ADVANCED] == 'Autopilot queue advanced'
+
+
+def test_fix_5_1_wire_keys_and_source_tag_unchanged():
+    # The copy fix is title-ONLY: the internal `RALPH_KINDS` wire keys and the
+    # `source:"gocode"` payload tag are the contract and MUST NOT move with the
+    # vocabulary change. Guards against a future "rename everything" overreach.
+    from openhands.server.push.dispatcher import RALPH_KINDS
+
+    assert ralph_events.RALPH_QUESTION == 'ralph_question'
+    assert ralph_events.RALPH_HALTED == 'ralph_halted'
+    assert ralph_events.RALPH_COMPLETED == 'ralph_completed'
+    assert ralph_events.RALPH_ADVANCED == 'ralph_advanced'
+    assert {'ralph_question', 'ralph_halted', 'ralph_completed', 'ralph_advanced'} <= set(RALPH_KINDS)
+
+
 def test_inv3_send_ralph_event_tags_every_push_autopilot_and_gocode():
     # The whole point of INV-3: every loop-lifecycle push rides the unified
     # dispatcher carrying {source:"gocode", autopilot:"true"} so the client can

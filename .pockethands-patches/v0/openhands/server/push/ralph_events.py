@@ -84,11 +84,19 @@ def deep_link_for(conversation_id: str) -> str:
 
 # Tiny tray-friendly default titles/bodies per kind. ``detail`` (free text from
 # the notify endpoint) overrides the body when provided.
+#
+# User-facing vocabulary is "Autopilot", not "Ralph" (PRD §5.1 / AGENTS.md:
+# user-facing = "Autopilot", internal = "Ralph"). These are the BASE title
+# strings; the dispatcher's ``_decorated_title`` further prepends the status
+# emoji + "Autopilot" badge, so e.g. ``ralph_completed`` renders as
+# "✅ Autopilot — Autopilot finished". The internal ``RALPH_KINDS`` wire keys +
+# ``source:"gocode"`` payload tag are deliberately left UNCHANGED — only the
+# human-visible copy moved to the Autopilot vocabulary.
 _DEFAULT_TITLES: dict[str, str] = {
-    RALPH_QUESTION: "Ralph needs your input",
-    RALPH_HALTED: "Ralph loop halted",
-    RALPH_COMPLETED: "Ralph loop complete",
-    RALPH_ADVANCED: "Ralph queue advanced",
+    RALPH_QUESTION: "Autopilot needs your input",
+    RALPH_HALTED: "Autopilot paused",
+    RALPH_COMPLETED: "Autopilot finished",
+    RALPH_ADVANCED: "Autopilot queue advanced",
 }
 
 _DEFAULT_BODIES: dict[str, str] = {

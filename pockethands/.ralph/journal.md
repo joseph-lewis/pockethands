@@ -56,3 +56,13 @@
 - Files changed: .pockethands-patches/v0/tests/ralph/test_autopilot_shared_spine.py
 - Commit: (this commit)
 - Notes: SM-5 proves INV-4 oracle parity refactor-robustly — (a) static signature guard that engine.predict takes NO entry-path input (origin/ide/runner_kind/source/...) so a future per-path input can't fork resolution; (b) drives REAL engine.predict for the same user via app vs IDE owner markers over a warm 6-decision store → byte-identical predicted/confidence/nearest_refs/meta; (c) cold-start escalate (would_autoanswer False at DEFAULT_THRESHOLD, conf≤COLD_START_CEILING) identical across paths. SM-3 IDE path modelled by owner-marker shape (the point: shape is irrelevant). SM-7 RED-on-leak: /active (B never sees A's app+IDE loops), /notify (B→A 403 not_project_owner + spy proves send_ralph_event never reached; A→A owner push reaches sender w/ user_id==owner), oracle store isolation in loop context. Helpers mirror test_ralph_active.py + tests/oracle/conftest.py. KNOWN stray (NOT mine): untracked docs/SYSTEM_PROMPT_ASSEMBLY_EXPLAINED.md at git root — left untracked, committed only my test file by path.
+
+### iter-051 @ 2026-06-06 19:10
+- Task picked: (T5) Fix 5.1 — notification base titles to "Autopilot" vocabulary
+- Result: success
+- Tests: pass (34 passed — tests/ralph/test_autopilot_shared_spine.py + tests/push/test_ralph_events.py under .venv-ralph; +2 new §5.1 tests)
+- Lint: pass (ruff clean on touched .py; flutter analyze "No issues found" — zero Dart touched)
+- Sentinel: skipped (8/8 analyzer modules hit transient 429 usage-limit, runId hcojdox7iim54i6x2tcqq1wu; verdict pass, 0 findings; treated as unreachable per skip_if_unreachable=true)
+- Files changed: .pockethands-patches/v0/openhands/server/push/ralph_events.py, .pockethands-patches/v0/tests/ralph/test_autopilot_shared_spine.py
+- Commit: (this commit)
+- Notes: Changed only the four _DEFAULT_TITLES base strings to Autopilot vocab (question→"Autopilot needs your input", halted→"Autopilot paused", completed→"Autopilot finished", advanced→"Autopilot queue advanced"). RALPH_KINDS wire keys + {source:"gocode",autopilot:"true"} payload tag deliberately UNCHANGED. Verified by grep no other test/code asserts the old "Ralph …" strings (legacy services/ralph_push.py has its own '📋 Ralph queue advanced' — superseded CLI, out of scope). Two additive tests: rendered-title-via-_title_and_body says Autopilot/not-Ralph for every kind + verbatim copy; wire-keys-unchanged guard.
