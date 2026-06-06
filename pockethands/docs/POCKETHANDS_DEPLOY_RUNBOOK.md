@@ -275,6 +275,88 @@ server or npm step.
 
 ---
 
+## GoCode "Install" — APK build farm (overlay `v52` + `apk-builder` image, 2026-06-06)
+
+The **Build & Install APK** PRD (`.ralph/prd.md` — *GoCode Replit-style Install*)
+adds a server-side APK build farm. It deploys in **two independent pieces**: a
+thin Python **overlay** that mounts the routes (cheap, follows the standard
+rebuild flow) and a heavyweight **SDK build image** (`apk-builder:v1`) that the
+routes shell out to per build. The overlay can ship before the SDK image is
+finished — the routes only invoke `apk-builder:v1` at build-request time.
+
+### 1. Overlay image — `e3d9abf-patches-v52`
+
+Pure additive Python overlay on top of `:patches-v51` (no new pip deps, no system
+packages). Three files change, COPYed into both the live tree and the in-image
+mirror per [the standard rebuild flow](#rebuild-flow-wsl-host-per-agentsmd--overlay-only-never-the-live-tree):
+
+- `openhands/server/routes/apk_build.py` (NEW) — the router: `POST /api/v1/apk/build`
+  (JWT-scoped, `extra="forbid"`) → `{buildId}`; SSE `GET …/build/:id/stream`;
+  `GET …/build/:id/result`; authed streamed `GET …/build/:id/apk` (sha256 header).
+- `openhands/server/routes/apk_build_flow.py` (NEW) — the pure build flow
+  (clone → detect → sign → `docker run apk-builder:v1` → stash → `finally` cleanup).
+- `openhands/app_server/app.py` — adds the `apk_build_router` include. **Verified
+  superset:** every router present in the `:patches-v51` image is preserved; the
+  only net change is `+apk_build_router` (confirmed by diffing the v51-image
+  `app.py` against the overlay before building).
+
+`Dockerfile.v52` lives at `.pockethands-patches/v0/Dockerfile.v52`. Build +
+import-smoke + flip + restart exactly as the standard flow. **Verified
+2026-06-06:** import smoke `IMPORTS_OK`; the four `/api/v1/apk/*` routes present
+in `app.routes`; live on `https://oh.jeltechsolutions.com` (`POST /apk/build`
+→ `422` body-validated, `GET …/result|/stream` → `401` auth-gated — note a
+genuinely unknown route returns `200` from the SPA catch-all, so the `422`/`401`
+are the positive proof the router is mounted, not a `404`).
+
+### 2. The `apk-builder:v1` SDK build image (the heavyweight piece)
+
+Built **once** on the WSL host from `pockethands/builds/apk-builder/Dockerfile`
+(JDK17 + Android SDK cmdline-tools/`platform-34`/`build-tools 34.0.0` + Flutter
+`3.44.1` + Gradle `8.7`, all pinned, licenses baked, non-root uid `10001`). It is
+deliberately **not** an mcp-catalog entry (the catalog validator forbids the
+footprint). The build flow (`apk_build_flow.py`) launches it per build with
+`docker run --rm --network none --memory 4g --cpus 2 apk-builder:v1 …`; the tag
+is overridable via `POCKETHANDS_APK_BUILDER_IMAGE` (default `apk-builder:v1`).
+
+**Build command (WSL host, with the non-interactive credential guard):**
+```sh
+mkdir -p /home/claude/apk-builder-build && cd /home/claude/apk-builder-build
+# Dockerfile copied from pockethands/builds/apk-builder/Dockerfile
+TMPDC=$(mktemp -d); echo '{}' > "$TMPDC/config.json"
+DOCKER_CONFIG="$TMPDC" docker build -t apk-builder:v1 -f Dockerfile .
+```
+
+**Disk + time cost.** Multi-GB — it clones Flutter stable, downloads the Android
+SDK platform/build-tools, and runs `flutter precache --android`. Expect roughly
+**~6–9 GB** on disk and **~15–40 min** for the first cold build (network-bound on
+the SDK + Flutter artifact downloads). The host has ample room (`df -h /home/claude`
+showed **935 GB free of 1 TB** at deploy time, the OpenHands overlay images are
+~2.2 GB each). Confirm the final size after the build with:
+```sh
+docker images apk-builder:v1 --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+```
+The image is cached on the host; only a tool bump (edit an `ARG`, rebuild a new
+`apk-builder:vN`) re-incurs the cost.
+
+### 3. Remaining verification (deferred — needs a real OAuth JWT)
+
+The full T-IA3 acceptance "a build of a GitLab Flutter repo completes
+server-side" requires a **real user JWT** (minted only by GitHub OAuth sign-in —
+human-only in an unattended run) **and** the `apk-builder:v1` image present. The
+deploy + route-reachability is verified above; the authed end-to-end build is
+captured as a manual one-liner in
+`docs/test-reports/2026-06-06-apk-build-farm-joseph-e2e-script.md`.
+
+### Rollback
+
+Revert `POCKETHANDS_IMAGE=` in `/home/claude/openhands-app.env` to the prior tag
+(from the `.bak-*` backup, e.g. `…-v51`) and `systemctl --user restart
+openhands-app`. The overlay is additive and stateless — the older image simply
+stops exposing the `/api/v1/apk/*` routes. The `apk-builder:v1` image can be left
+on disk (unused) or `docker rmi apk-builder:v1` to reclaim space.
+
+---
+
 ## Troubleshooting
 
 ### Stale paused agent-server sandboxes piling up (host memory exhaustion)

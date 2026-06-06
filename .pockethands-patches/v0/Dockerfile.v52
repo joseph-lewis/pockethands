@@ -1,0 +1,27 @@
+# v52 — GoCode "Install" APK build farm routes (Build & Install APK PRD, T-IA3).
+# Mounts the server-side APK build endpoints on the LIVE app_server:
+#   POST /api/v1/apk/build        (JWT-scoped, extra="forbid") -> {buildId}
+#   GET  /api/v1/apk/build/:id/stream   (SSE stage events)
+#   GET  /api/v1/apk/build/:id/result
+#   GET  /api/v1/apk/build/:id/apk      (authed, streamed, sha256 in headers)
+# The two new route modules (apk_build.py + apk_build_flow.py, T-IA2) ride in,
+# and app_server/app.py gains the `apk_build_router` include (a clean SUPERSET of
+# the v51 router set — every prior router is preserved, only apk is added). The
+# build itself runs the dedicated `apk-builder:v1` SDK container (T-IA1) off the
+# event loop via the Ralph-supervisor async pattern; no SDK lives in THIS image.
+# Pure additive Python overlay on top of :patches-v51 (no new pip deps, no system
+# packages). COPY into BOTH the live tree (/app/openhands/...) and the in-image
+# overlay mirror (/app/.pockethands-patches/v0/openhands/...) per the runbook.
+FROM pockethands-openhands:e3d9abf-patches-v51
+
+# --- live tree (what the running app imports) ---
+COPY v52-stage/openhands/server/routes/apk_build.py /app/openhands/server/routes/apk_build.py
+COPY v52-stage/openhands/server/routes/apk_build_flow.py /app/openhands/server/routes/apk_build_flow.py
+COPY v52-stage/openhands/app_server/app.py /app/openhands/app_server/app.py
+
+# --- in-image overlay mirror (source-of-truth copy for redeploy-from-image) ---
+COPY v52-stage/openhands/server/routes/apk_build.py /app/.pockethands-patches/v0/openhands/server/routes/apk_build.py
+COPY v52-stage/openhands/server/routes/apk_build_flow.py /app/.pockethands-patches/v0/openhands/server/routes/apk_build_flow.py
+COPY v52-stage/openhands/app_server/app.py /app/.pockethands-patches/v0/openhands/app_server/app.py
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v52"
