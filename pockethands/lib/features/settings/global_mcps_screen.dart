@@ -168,8 +168,9 @@ const List<GlobalMcpCatalogEntry> kGlobalMcpCatalog = <GlobalMcpCatalogEntry>[
   // below) so the agent gets a `run_workflow` tool that fans a hard task
   // out across many cheap workers on the user's own bridge. There is no
   // per-user container — the key stays in the user's local creds (§5).
-  // `bundledRule` stays false here; T-DW3 ships the usage microagent and
-  // flips it on.
+  // T-DW3 ships the usage microagent (`mcp-catalog/rules/claude-workflows.md`,
+  // the §3.2 Lane-A guidance) and flips `bundledRule` on so the row carries
+  // the "Includes usage rules" affordance, exactly like the docker MCPs.
   GlobalMcpCatalogEntry(
     name: 'claude-workflows',
     displayName: 'Dynamic Workflows',
@@ -177,6 +178,7 @@ const List<GlobalMcpCatalogEntry> kGlobalMcpCatalog = <GlobalMcpCatalogEntry>[
     description: 'Fan out a hard task across many cheap workers on your bridge',
     stores: 'nothing — your bridge key stays in your local creds',
     serverResource: 'none — a stdio client to your bridge',
+    bundledRule: true,
     stdioEntry: <String, Object?>{
       'command': 'npx',
       'args': <String>['-y', '@bigsms/claude-workflows', 'mcp'],

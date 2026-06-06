@@ -348,17 +348,26 @@ void main() {
       }
     });
 
-    // T18 (PRD §5.3): the five general-purpose MCPs ship a bundled usage
-    // rule; dbmcp does not (its rule only exists once a user opts in
-    // per-project — §5.1.1).
-    test('only the five general-purpose MCPs flag a bundled rule', () {
+    // T18 (PRD §5.3) + T-DW3: the five general-purpose MCPs ship a bundled
+    // usage rule, and Dynamic Workflows (claude-workflows) now does too — its
+    // §3.2 Lane-A rule (`rules/claude-workflows.md`). dbmcp does not (its rule
+    // only exists once a user opts in per-project — §5.1.1).
+    test('the five general-purpose MCPs + claude-workflows flag a bundled rule',
+        () {
       final withRule = kGlobalMcpCatalog
           .where((e) => e.bundledRule)
           .map((e) => e.name)
           .toSet();
       expect(
         withRule,
-        {'sentinel', 'obsidian', 'mempalace', 'playwright', 'marionette'},
+        {
+          'sentinel',
+          'obsidian',
+          'mempalace',
+          'playwright',
+          'marionette',
+          'claude-workflows',
+        },
       );
       expect(
         kGlobalMcpCatalog
@@ -409,14 +418,16 @@ void main() {
       await tester.pumpWidget(_harness(store: store, adapter: adapter));
       await tester.pumpAndSettle();
 
-      // The affordance text appears once per bundled-rule MCP (5 of 6).
-      expect(find.text('Includes usage rules'), findsNWidgets(5));
+      // The affordance text appears once per bundled-rule MCP. T-DW3 adds
+      // claude-workflows, so 6 of 7 rows carry it (dbmcp is the lone exception).
+      expect(find.text('Includes usage rules'), findsNWidgets(6));
       for (final name in [
         'sentinel',
         'obsidian',
         'mempalace',
         'playwright',
         'marionette',
+        'claude-workflows',
       ]) {
         expect(
           find.byKey(ValueKey('global-mcp-rules-$name')),
