@@ -395,3 +395,208 @@ def test_inv3_notify_endpoint_reaches_shared_send_ralph_event(monkeypatch):
     assert calls[0]['kind'] == 'ralph_completed'
     assert calls[0]['user_id'] == 'joseph-lewis'
     assert calls[0]['project_id'] == 'conv-1'
+
+
+# --------------------------------------------------------------------------
+# SM-1 — App /synthesize baseline smoke test (PRD §4.2, tracker T2)
+# --------------------------------------------------------------------------
+#
+# SM-1 is the END-TO-END BASELINE every other path is compared against: a vague
+# message POSTed to /synthesize must (a) come back with a checkbox PRD, (b) start
+# a loop through the shared `_spawn_loop`, (c) register the owner so a later push
+# is authorized, and (d) the loop's completion push must be "Autopilot"-labelled.
+#
+# Unlike the INV-1..INV-3 call-graph tests above (which spy ON `_spawn_loop` to
+# prove the call reaches it), SM-1 drives the REAL `_spawn_loop` so owner
+# registration actually happens on disk — then proves the registered owner is
+# exactly what authorizes the completion push, tying synthesize→spawn→owner→push
+# into one chain. The only seam stubbed is `synthesize_prd_markdown` (returning
+# None, the server-test default with no upstream model) so the deterministic
+# fallback checkbox PRD is produced — the genuinely-vague-message path.
+
+
+class _SpineSupervisor:
+    """A supervisor faithful enough to drive the REAL spine end-to-end.
+
+    It exposes ``projects_root`` (so the real ``_register_project_owner`` writes
+    an actual ``owner.json`` marker) and a ``start_loop`` that records the spawn
+    and returns a running status — without the supervisor's bash/filesystem
+    plumbing. Crucially this does NOT replace ``_spawn_loop`` (the T1 spies do):
+    the real spawn runs, so owner registration + runner/JWT resolution are
+    exercised for real, which is the whole point of an end-to-end baseline.
+    """
+
+    def __init__(self, projects_root: Path, status=None):
+        self.projects_root = projects_root
+        self.status = status or {
+            'status': 'running',
+            'loop_id': 'loop-sm1',
+            'completed_tasks': 0,
+            'total_tasks': 1,
+        }
+        self.calls: list[dict] = []
+
+    def start_loop(self, project_id, **kwargs):
+        self.calls.append({'project_id': project_id, **kwargs})
+        return self.status
+
+
+class _CapturingDispatcher:
+    """Dispatcher stub mirroring the real ``send_for_event`` contract — captures
+    ``data_extra`` so a test can assert the Autopilot/GoCode tag pair rides every
+    push, and lets us render the OS tray title exactly as the dispatcher does."""
+
+    fcm_enabled = True
+
+    def __init__(self, successes: int = 2):
+        self._successes = successes
+        self.calls: list[dict] = []
+
+    async def send_for_event(self, *, user_id, conversation_id, kind, title, body, data_extra):
+        self.calls.append(
+            {
+                'user_id': user_id,
+                'conversation_id': conversation_id,
+                'kind': kind,
+                'title': title,
+                'body': body,
+                'data_extra': data_extra,
+            }
+        )
+        return self._successes
+
+
+def _make_spine_client(monkeypatch, *, projects_root, user_id='joseph-lewis', dispatcher=None):
+    """Build a client that drives the REAL spine: real `_spawn_loop`, a supervisor
+    with a `projects_root` + recording `start_loop`, a synthesis seam that returns
+    None (→ deterministic fallback PRD), and a dispatcher for the /notify leg."""
+    async def _fake_get_user_auth(request):
+        return _FakeUserAuth(user_id)
+
+    async def _seam_none(uid, message, *, conversation_id=None, selected_repository=None):
+        return None  # no upstream model in the server-test → fallback checkbox PRD
+
+    monkeypatch.setattr(ralph_routes, 'get_user_auth', _fake_get_user_auth)
+    monkeypatch.delenv('RALPH_ALLOWED_GITHUB_LOGINS', raising=False)
+    monkeypatch.delenv('OPENHANDS_ALLOWED_GITHUB_LOGINS', raising=False)
+    monkeypatch.setattr(ralph_routes, 'synthesize_prd_markdown', _seam_none)
+
+    supervisor = _SpineSupervisor(projects_root)
+    app = FastAPI()
+    app.include_router(ralph_routes.ralph_router)
+    app.dependency_overrides[ralph_routes.get_supervisor] = lambda: supervisor
+    app.dependency_overrides[ralph_routes.get_push_dispatcher] = lambda: dispatcher
+    client = TestClient(app, headers={'Authorization': 'Bearer test-jwt'})
+    client.spine_supervisor = supervisor  # exposed for assertions
+    return client
+
+
+def test_sm1_synthesize_produces_checkbox_prd_and_spawns_a_loop(monkeypatch, tmp_path):
+    # (a) vague message → checkbox PRD, and (b) a loop starts via the shared spine.
+    from openhands.server.routes import ralph_synthesis
+
+    root = tmp_path / 'projects'
+    client = _make_spine_client(monkeypatch, projects_root=root)
+
+    resp = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'make the app better somehow', 'conversation_id': 'conv-sm1'},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+
+    # (a) a checkbox PRD comes back (the deterministic fallback, since no model).
+    assert ralph_synthesis.has_checkboxes(body['prd_markdown'])
+    assert ralph_routes._count_checkboxes(body['prd_markdown']) >= 1
+    assert body['source'] == 'fallback'
+    assert body['ralph_project_id'] == 'conv-sm1'  # projectId == conversation id
+
+    # (b) exactly one loop spawned, on the conversation, with the synthesized PRD,
+    # the default runner kind, and the inbound JWT threaded through as RALPH_OH_JWT
+    # — all resolved inside the REAL `_spawn_loop` (not a spy), so this is the
+    # genuine end-to-end spawn the other paths are compared against.
+    calls = client.spine_supervisor.calls
+    assert len(calls) == 1, '/synthesize must auto-start exactly one loop (SM-1)'
+    assert calls[0]['project_id'] == 'conv-sm1'
+    assert calls[0]['prd_markdown'] == body['prd_markdown']
+    assert calls[0]['runner_kind'] == 'openhands-conversation'
+    assert calls[0]['oh_jwt'] == 'test-jwt'
+
+
+def test_sm1_owner_is_registered_at_spawn(monkeypatch, tmp_path):
+    # (c) the bound user is registered as owner of the spawned project, in the
+    # authoritative supervisor-owned marker (`<root>/<id>/owner.json`) — the real
+    # `_register_project_owner` ran as part of `_spawn_loop`.
+    root = tmp_path / 'projects'
+    client = _make_spine_client(monkeypatch, projects_root=root)
+    resp = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'do something useful', 'conversation_id': 'conv-sm1'},
+    )
+    assert resp.status_code == 200, resp.text
+
+    marker = root / 'conv-sm1' / 'owner.json'
+    assert marker.is_file(), 'owner.json must be registered at loop spawn (SM-1)'
+    import json as _json
+
+    owner = _json.loads(marker.read_text(encoding='utf-8'))
+    assert owner['owner_user_id'] == 'joseph-lewis'
+    # A JWT-launched (app) loop carries no IDE origin labels (those are additive,
+    # written only for the IDE-launch path) — the baseline marker is the plain shape.
+    assert 'origin' not in owner and 'ide' not in owner
+
+
+def test_sm1_completion_push_is_autopilot_labelled_for_the_registered_owner(monkeypatch, tmp_path):
+    # (d) the loop's completion push is "Autopilot"-labelled, AND it is authorized
+    # precisely because SM-1 registered the owner at spawn. This drives the WHOLE
+    # baseline chain: synthesize → real _spawn_loop → owner.json → /notify
+    # (owner-gated) → send_ralph_event → the Autopilot-decorated tray title.
+    from openhands.server.push.dispatcher import _decorated_title
+
+    root = tmp_path / 'projects'
+    dispatcher = _CapturingDispatcher(successes=2)
+    client = _make_spine_client(monkeypatch, projects_root=root, dispatcher=dispatcher)
+
+    # Step 1 — synthesize + auto-start (registers `joseph-lewis` as owner).
+    syn = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'ship a thing', 'conversation_id': 'conv-sm1'},
+    )
+    assert syn.status_code == 200, syn.text
+
+    # The supervisor stub's `start_loop` does not create the bind-mounted
+    # `workspace/` dir the real supervisor would; create it so `/notify`'s
+    # existence gate (`_require_workspace`) passes — the owner.json the spawn wrote
+    # is what actually authorizes the push.
+    (root / 'conv-sm1' / 'workspace').mkdir(parents=True, exist_ok=True)
+
+    # Step 2 — the loop completes → the driver fires the completion push as the
+    # registered owner. A non-owner here would 403 (proven in test_ralph_notify);
+    # this 200 is the owner-registration from step 1 doing its job.
+    note = client.post(
+        '/api/v1/ralph/notify',
+        json={'event': 'ralph_completed', 'project_id': 'conv-sm1'},
+    )
+    assert note.status_code == 200, note.text
+
+    # The push went through the unified dispatcher carrying the Autopilot+GoCode
+    # tag pair (INV-3), for the right user/conversation/kind.
+    assert len(dispatcher.calls) == 1, 'completion fires exactly one push (SM-1)'
+    sent = dispatcher.calls[0]
+    assert sent['kind'] == 'ralph_completed'
+    assert sent['user_id'] == 'joseph-lewis'
+    assert sent['conversation_id'] == 'conv-sm1'
+    assert sent['data_extra']['source'] == 'gocode'
+    assert sent['data_extra']['autopilot'] == 'true'
+
+    # The OS-rendered tray title (built exactly as the dispatcher builds it from
+    # the captured fields) carries the "Autopilot" label + the ✅ completion emoji
+    # — this is the user-visible "Autopilot-labelled completion push" SM-1 asserts.
+    rendered = _decorated_title(
+        sent['kind'],
+        sent['title'],
+        source=sent['data_extra']['source'],
+        autopilot=sent['data_extra']['autopilot'] == 'true',
+    )
+    assert 'Autopilot' in rendered
+    assert rendered.startswith('✅')
