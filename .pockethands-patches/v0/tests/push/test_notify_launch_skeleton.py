@@ -332,8 +332,13 @@ def test_valid_launch_reaches_skeleton_501(tmp_path, monkeypatch):
 
     A signing secret is provided so the mint SUCCEEDS and we exercise the
     post-mint 501; the mint-unavailable → 503 path is pinned in
-    `test_loop_oh_jwt_mint.py`."""
+    `test_loop_oh_jwt_mint.py`. The bound identity is allow-listed so the
+    `ralph:start` gate (§7 #4) passes and we reach the mint — the
+    missing-permission → 403 path is pinned in
+    `test_notify_launch_permission.py`."""
     monkeypatch.setenv('OPENHANDS_JWT_SECRET', 'a' * 64)
+    # `github:42229769` sanitises to `github-42229769` for allow-list matching.
+    monkeypatch.setenv('RALPH_ALLOWED_GITHUB_LOGINS', 'github-42229769')
     session_factory = _make_session_factory(tmp_path)
     # A canonical numeric id (`github:<digits>`) so the real mint succeeds and we
     # reach the post-mint 501 (the mint refuses a non-canonical id — covered in

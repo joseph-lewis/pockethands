@@ -239,6 +239,10 @@ def test_launch_mint_unavailable_is_503(tmp_path, monkeypatch):
     """No signing secret → a valid authed launch gets a clean
     `503 mint_unavailable` (PRD §3.1 D1: never degrade silently, never a 5xx)."""
     monkeypatch.delenv('OPENHANDS_JWT_SECRET', raising=False)
+    # Allow-list the bound identity so the `ralph:start` gate (§7 #4) passes and
+    # the request reaches the mint — where the absent secret is the 503 cause.
+    # (`github:42229769` sanitises to `github-42229769` for allow-list matching.)
+    monkeypatch.setenv('RALPH_ALLOWED_GITHUB_LOGINS', 'github-42229769')
     session_factory = _make_session_factory(tmp_path)
     # Canonical numeric id so the ONLY reason for 503 is the absent secret (a
     # non-canonical id would 503 for a different reason — see the primitive test).
@@ -258,6 +262,9 @@ def test_minted_token_never_in_response_body_or_logs(
     response body or the logs (PRD §7 #2 / D1). We spy on the mint to learn the
     exact token, then assert it leaks nowhere."""
     monkeypatch.setenv('OPENHANDS_JWT_SECRET', _SECRET)
+    # Allow-list the bound identity so the `ralph:start` gate (§7 #4) passes and
+    # the request reaches the (spied) mint.
+    monkeypatch.setenv('RALPH_ALLOWED_GITHUB_LOGINS', 'github-42229769')
     minted: list[str] = []
 
     def _spy(user_id, **kw):

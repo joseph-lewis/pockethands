@@ -50,6 +50,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
+from openhands.server.auth.permissions import require_ralph_permission
 
 from .dispatcher import CONFLICT_KIND_COPY, LOOP_KIND_COPY, PushDispatcher
 from .loop_oh_jwt import LoopJwtMintUnavailable, mint_loop_oh_jwt
@@ -876,6 +877,15 @@ async def _launch_loop(
     launch_not_yet_wired``. Tests monkeypatch this to assert the resolved
     ``user_id`` is the key→user binding ONLY (never a body-supplied id).
     """
+    # §3.4 invariant 5 / §7 #4: respect the SAME ``ralph:start`` permission gate
+    # the JWT ``/start`` path enforces (``require_ralph_permission``) — but for the
+    # identity resolved from the ``gck_`` key→user binding ONLY (never the body).
+    # A 403 here means the bound GitHub identity is not on the Ralph allow-list.
+    # Checked BEFORE the (expensive) mint so a forbidden caller never reaches the
+    # credential machinery; a leaked key for a non-allow-listed user launches
+    # nothing.
+    require_ralph_permission(user_id, 'ralph:start')
+
     # T2 (PRD §3.1 Option A / D1): mint the loop's OH credential from the trusted
     # key→user binding BEFORE any spawn. The desktop only ever held a ``gck_``
     # key; the server alone can mint the OH JWT the ``openhands-conversation``
