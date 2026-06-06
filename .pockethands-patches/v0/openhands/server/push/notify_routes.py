@@ -45,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, NamedTuple, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -235,6 +235,24 @@ class NotifySendResponse(BaseModel):
 # only bounds the field). Mirrors ``_SOURCE_LABEL_MAX``.
 _LAUNCH_IDE_LABEL_MAX = 32
 
+# Remote Autopilot Launch PRD §3.4 invariant 6 / §7 #5: a ``runner_kind``
+# override on a launch is VALIDATED against the SAME set of per-iter runner
+# kinds the JWT ``/start`` path allows (mirrors ``ralph._VALID_RUNNER_KINDS`` and
+# ``.ralph/config.json`` ``runner._kind_options``). Defined LOCALLY here rather
+# than imported from ``openhands.server.routes.ralph`` so the ``push`` package
+# stays importable in the overlay unit-test venv — the SAME discipline
+# ``loop_oh_jwt`` follows (importing the ralph route module would pull the heavy
+# supervisor/app-server dependency tree). The default stays
+# ``openhands-conversation``; a non-conversation kind (``python`` /
+# ``claude-tmux``) is a VALID override but is STILL per-user isolated — it spawns
+# under the bound key→user identity exactly like the default, just with a runner
+# that needs no OH JWT. An unrecognized kind is a 422 (request-validation error)
+# before the handler runs, so it never reaches the (expensive) mint/spawn.
+_LAUNCH_VALID_RUNNER_KINDS = frozenset(
+    {'claude-tmux', 'python', 'openhands-conversation'}
+)
+_LAUNCH_DEFAULT_RUNNER_KIND = 'openhands-conversation'
+
 
 class LaunchRequest(BaseModel):
     """Body for ``POST /notify/launch`` — start a server-side Autopilot loop
@@ -257,9 +275,31 @@ class LaunchRequest(BaseModel):
     prd_filename: Optional[str] = Field(default=None, max_length=255)
     selected_repository: Optional[str] = Field(default=None, max_length=255)
     branch_suffix: Optional[str] = Field(default=None, max_length=255)
+    # Optional per-iter runner override (PRD §3.4 invariant 6 / §7 #5). ``None`` ⇒
+    # the default ``openhands-conversation`` (resolved via ``effective_runner_kind``
+    # downstream); an explicit value MUST be one of ``_LAUNCH_VALID_RUNNER_KINDS``
+    # or the request is a 422 (see ``_validate_runner_kind``). ``max_length`` is a
+    # cheap pre-bound; the membership check is the real gate.
     runner_kind: Optional[str] = Field(default=None, max_length=64)
     model_override: Optional[str] = Field(default=None, max_length=255)
     ide: Optional[str] = Field(default=None, max_length=_LAUNCH_IDE_LABEL_MAX)
+
+    @field_validator("runner_kind")
+    @classmethod
+    def _validate_runner_kind(cls, value: Optional[str]) -> Optional[str]:
+        """Reject an unrecognized ``runner_kind`` override (PRD §3.4 invariant 6
+        / §7 #5). ``str_strip_whitespace`` already trimmed, so a blank override
+        is ``""`` → normalised to ``None`` (falls back to the default). Any
+        non-empty value outside :data:`_LAUNCH_VALID_RUNNER_KINDS` raises → 422
+        before the handler runs, so a bad kind never reaches the mint/spawn."""
+        if not value:
+            return None
+        if value not in _LAUNCH_VALID_RUNNER_KINDS:
+            raise ValueError(
+                "runner_kind must be one of "
+                f"{sorted(_LAUNCH_VALID_RUNNER_KINDS)}"
+            )
+        return value
 
     @model_validator(mode="after")
     def _exactly_one_source(self) -> "LaunchRequest":
@@ -271,6 +311,14 @@ class LaunchRequest(BaseModel):
                 "exactly one of 'message' or 'prd_markdown' is required"
             )
         return self
+
+    @property
+    def effective_runner_kind(self) -> str:
+        """The runner kind the loop will actually use: the validated override, or
+        the PRD default ``openhands-conversation`` when unset (§3.4 invariant 6).
+        Single source of the default-resolution the spawn wiring (T3) consumes —
+        guaranteed to be a member of :data:`_LAUNCH_VALID_RUNNER_KINDS`."""
+        return self.runner_kind or _LAUNCH_DEFAULT_RUNNER_KIND
 
 
 class KeyInfo(BaseModel):

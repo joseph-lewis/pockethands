@@ -11,7 +11,7 @@
 - [x] Minted OH JWT: bound user only, short TTL, never returned/logged/persisted.
 - [x] Rate-limit per key (10/10min); over-limit → 429.
 - [x] `ralph:start` permission gate enforced for the resolved user.
-- [ ] `runner_kind` validated; default `openhands-conversation`; per-user sandbox.
+- [x] `runner_kind` validated; default `openhands-conversation`; per-user sandbox.
 - [ ] Configurable server URL in the CLI/MCP (no hardcoded author box for the open-source package).
 - [ ] No conversation transcript read or uploaded anywhere in this path.
 - [ ] Deep links sanitized (no injection via `ide`/`prd_title` into the banner).
