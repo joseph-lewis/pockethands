@@ -424,6 +424,13 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
   // stable `external_chat_id` so the listener can deep-link to the read-only
   // viewer instead of Home. Legacy-safe (absent on every non-sync push).
   final ideChatId = _nonBlank(data['ide_chat_id'] as String?);
+  // Remote Autopilot Launch (this PRD) — `origin: "ide-launch"` + a free-text
+  // `ide` label ride `data_extra` on the `send_ralph_event` push so the app
+  // can deep-link a server-side IDE-launched loop into its real conversation
+  // and badge "Autopilot (from <IDE>) — done/needs you". Both optional /
+  // legacy-safe (absent on every app-launched / pre-feature push).
+  final origin = _nonBlank(data['origin'] as String?);
+  final ide = _nonBlank(data['ide'] as String?);
 
   final fallback = _loopKindFallbackCopy[kind];
   final rawTitle = _nonBlank(data['title'] as String?) ??
@@ -436,11 +443,15 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
   // Decorate the title so it reads at a glance:
   //   "<status-emoji> <Source>[ · Autopilot] — <raw title>"
   // e.g. "✅ GoCode · Autopilot — Loop completed" / "⚠️ Cursor — Agent needs you".
+  // For an IDE-LAUNCHED server loop (origin == "ide-launch") the banner instead
+  // reads "<emoji> Autopilot (from <IDE>) — done/needs you" (PRD §3.3).
   final title = decorateNotificationTitle(
     rawTitle: rawTitle,
     kind: kind,
     source: source,
     autopilot: autopilot,
+    origin: origin,
+    ide: ide,
   );
 
   return PushNotification(
@@ -452,6 +463,8 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
     project: project,
     autopilot: autopilot,
     ideChatId: ideChatId,
+    origin: origin,
+    ide: ide,
   );
 }
 
@@ -477,18 +490,57 @@ String _statusEmojiFor(PushNotificationKind kind) {
   }
 }
 
+/// "done" for a clean-finish kind, "needs you" for anything that wants the
+/// user (halt / question / error). Drives the IDE-launch banner suffix
+/// `Autopilot (from <IDE>) — done/needs you`. The done-set mirrors the ✅
+/// kinds in [_statusEmojiFor] so the word and the emoji never disagree.
+String _ideLaunchStatusWord(PushNotificationKind kind) {
+  switch (kind) {
+    case PushNotificationKind.finished:
+    case PushNotificationKind.ralphCompleted:
+    case PushNotificationKind.loopCompleted:
+    case PushNotificationKind.ralphAdvanced:
+      return 'done';
+    case PushNotificationKind.error:
+    case PushNotificationKind.awaitingInput:
+    case PushNotificationKind.ralphQuestion:
+    case PushNotificationKind.ralphHalted:
+    case PushNotificationKind.loopHalted:
+    case PushNotificationKind.gitConflict:
+      return 'needs you';
+  }
+}
+
 /// Build the displayed title: `<emoji> <Source>[ · Autopilot] — <raw>`.
 /// Falls back gracefully when source/raw are absent (legacy pushes) so a
 /// title is never empty. Top-level + `@visibleForTesting` so the title
 /// format is unit-testable without an FCM message.
+///
+/// For an IDE-LAUNCHED server loop (`origin == "ide-launch"` with an `ide`
+/// label) the banner reads `<emoji> Autopilot (from <IDE>) — done/needs you`
+/// (PRD §3.3) instead of the generic source-prefixed form — this is the
+/// headline copy that tells the user their hand-off finished. An `ide-launch`
+/// origin with NO resolvable label falls through to the generic decoration so
+/// the banner is never broken.
 @visibleForTesting
 String decorateNotificationTitle({
   required String? rawTitle,
   required PushNotificationKind kind,
   required String? source,
   required bool autopilot,
+  String? origin,
+  String? ide,
 }) {
   final emoji = _statusEmojiFor(kind);
+
+  // IDE-launch headline copy takes precedence when we can name the IDE.
+  if (origin == 'ide-launch') {
+    final ideLabel = sourceLabelFor(ide);
+    if (ideLabel != null) {
+      return '$emoji Autopilot (from $ideLabel) — ${_ideLaunchStatusWord(kind)}';
+    }
+  }
+
   final label = sourceLabelFor(source); // "GoCode" / "Cursor" / null
   final prefixParts = <String>[
     ?label,

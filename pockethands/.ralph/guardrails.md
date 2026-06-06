@@ -88,3 +88,9 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
 - **Failure:** the pop left 4 UNRELATED tracked files (`.ralph/journal.md`, `tracker.md`, `guardrails.md`, `iterations/iter-026/change.diff`) in `UD`/`D` (deleted-by-them / staged-delete) conflict state, even though they were never in the stash.
 - **Root cause:** a partial-pathspec stash records a base tree; popping it merges against the CURRENT working tree and can mark files outside the pathspec as conflicting/deleted.
 - **Rule going forward:** to verify "failures are pre-existing", DON'T partial-stash. Instead `git stash` the WHOLE worktree, or copy changed files to `.ralph/iterations/iter-NNN/` + `git checkout -- <file>`, run, then restore. If you already hit this, recover losslessly with `git restore --staged <files>` + `git checkout HEAD -- <files>` (they match HEAD when untouched this iter).
+
+### [2026-06-06 14:45] decode-decoration drift left 3 push decoder test files pre-failing
+- **Trigger:** scoping the T12 test gate; ran the sibling push decoder tests that exercise `decodeRemoteMessage`.
+- **Failure:** `push_notification_ralph_decoder_test` (+12 -7), `push_notification_loop_decoder_test` (+7 -8), `push_notification_git_conflict_decoder_test` (+6 -4) fail at HEAD.
+- **Root cause:** an earlier iter made `decodeRemoteMessage` apply `decorateNotificationTitle` (emoji/source prefix) + route external/`loop_*` pushes Home, but never updated those raw-title/old-routing-asserting tests.
+- **Rule going forward:** these are PRE-EXISTING + unrelated — verify identical +/- at HEAD (stash lib only) before blaming your change; do NOT fix them inside an unrelated task (one box per iter). A FOLLOW-UP tracker line tracks the re-alignment.

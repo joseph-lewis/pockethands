@@ -179,6 +179,8 @@ class PushNotification {
     this.project,
     this.autopilot = false,
     this.ideChatId,
+    this.origin,
+    this.ide,
   });
 
   /// Conversation the agent is running in. Used both to route
@@ -222,15 +224,49 @@ class PushNotification {
   /// chat instead of landing on Home. Null on every legacy / non-sync push.
   final String? ideChatId;
 
+  /// Optional `data.origin` — how this loop was launched. `"ide-launch"`
+  /// marks a server-side Autopilot loop fired from a desktop IDE via
+  /// `POST /api/v1/notify/launch` (PRD §3.3). Unlike an external-IDE FUNNEL
+  /// push (which only pings the phone and has a synthetic `gocode-notify-*`
+  /// id), an IDE-LAUNCHED loop is a REAL server-side conversation with a real
+  /// id — so it deep-links into that conversation / Autopilot view, never
+  /// Home. Null on every app-launched / legacy push.
+  final String? origin;
+
+  /// Optional `data.ide` — the free-text IDE label an `ide-launch` loop was
+  /// fired from (`"cursor"` / `"claude_code"` / `"opencode"` / …). Drives the
+  /// `Autopilot (from <IDE>)` banner copy. Null when [origin] is not
+  /// `ide-launch` or no label was sent.
+  final String? ide;
+
+  /// True when this push is a SERVER-SIDE loop launched from a desktop IDE
+  /// (`origin == "ide-launch"`) that carries a REAL (non-synthetic)
+  /// conversation id. These are first-class in-app conversations — they must
+  /// deep-link into the conversation / Autopilot view, NOT be mistaken for an
+  /// external-IDE funnel push and bounced Home (PRD §5 #3). A server-forced
+  /// origin label can never ride a phantom `gocode-notify-*` id.
+  bool get isIdeLaunchedLoop =>
+      origin == 'ide-launch' && !isSyntheticConversationId(conversationId);
+
   /// True when this push is an EXTERNAL IDE/funnel event (Cursor /
   /// Claude Code / OpenCode / a `loop_*` kind) rather than an in-app
   /// GoCode conversation. Drives routing: IDE notifications open the
   /// project (or Home), never a phantom in-app chat. The `loop_*` kinds
   /// are always external; otherwise we key off a non-`gocode` source.
+  ///
+  /// An IDE-LAUNCHED server loop ([isIdeLaunchedLoop]) is explicitly NOT
+  /// external even when its `source` is an IDE name — it has a real
+  /// conversation behind it, so it routes to that conversation, not Home.
   bool get isExternalIde =>
-      kind == PushNotificationKind.loopCompleted ||
-      kind == PushNotificationKind.loopHalted ||
-      (source != null && source != 'gocode' && source != 'manual');
+      !isIdeLaunchedLoop &&
+      (kind == PushNotificationKind.loopCompleted ||
+          kind == PushNotificationKind.loopHalted ||
+          (source != null && source != 'gocode' && source != 'manual'));
+
+  /// Human-readable IDE label for the `Autopilot (from <IDE>)` banner, e.g.
+  /// `"cursor"` → "Cursor". Reuses [sourceLabelFor] so the IDE-name mapping
+  /// stays in one place. Null when no [ide] label was sent.
+  String? get ideLabel => sourceLabelFor(ide);
 
   /// Human-readable source label for the title prefix. `"gocode"` →
   /// "GoCode"; IDE sources map to their brand name; anything else
@@ -248,7 +284,9 @@ class PushNotification {
           other.source == source &&
           other.project == project &&
           other.autopilot == autopilot &&
-          other.ideChatId == ideChatId);
+          other.ideChatId == ideChatId &&
+          other.origin == origin &&
+          other.ide == ide);
 
   @override
   int get hashCode => Object.hash(
@@ -260,13 +298,16 @@ class PushNotification {
         project,
         autopilot,
         ideChatId,
+        origin,
+        ide,
       );
 
   @override
   String toString() =>
       'PushNotification(conversationId: $conversationId, kind: $kind, '
       'title: $title, body: $body, source: $source, project: $project, '
-      'autopilot: $autopilot, ideChatId: $ideChatId)';
+      'autopilot: $autopilot, ideChatId: $ideChatId, origin: $origin, '
+      'ide: $ide)';
 }
 
 /// Map a raw `data.source` token to a display brand name for the

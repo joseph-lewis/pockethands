@@ -246,6 +246,8 @@ Map<String, dynamic> encodeForegroundPayload(PushNotification push) =>
       if (push.project != null) 'project': push.project,
       'autopilot': push.autopilot,
       if (push.ideChatId != null) 'ide_chat_id': push.ideChatId,
+      if (push.origin != null) 'origin': push.origin,
+      if (push.ide != null) 'ide': push.ide,
     };
 
 /// Reconstruct a [PushNotification] from the tap payload map. Returns
@@ -282,5 +284,7 @@ PushNotification? decodeForegroundPayload(Map<String, dynamic> map) {
     project: str('project'),
     autopilot: autopilotRaw is bool ? autopilotRaw : false,
     ideChatId: str('ide_chat_id'),
+    origin: str('origin'),
+    ide: str('ide'),
   );
 }

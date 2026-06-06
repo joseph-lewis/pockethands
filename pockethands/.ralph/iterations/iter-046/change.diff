@@ -1,0 +1,584 @@
+diff --git a/pockethands/lib/services/firebase_push_notification_service.dart b/pockethands/lib/services/firebase_push_notification_service.dart
+index cba37512..acd457f9 100644
+--- a/pockethands/lib/services/firebase_push_notification_service.dart
++++ b/pockethands/lib/services/firebase_push_notification_service.dart
+@@ -424,6 +424,13 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
+   // stable `external_chat_id` so the listener can deep-link to the read-only
+   // viewer instead of Home. Legacy-safe (absent on every non-sync push).
+   final ideChatId = _nonBlank(data['ide_chat_id'] as String?);
++  // Remote Autopilot Launch (this PRD) — `origin: "ide-launch"` + a free-text
++  // `ide` label ride `data_extra` on the `send_ralph_event` push so the app
++  // can deep-link a server-side IDE-launched loop into its real conversation
++  // and badge "Autopilot (from <IDE>) — done/needs you". Both optional /
++  // legacy-safe (absent on every app-launched / pre-feature push).
++  final origin = _nonBlank(data['origin'] as String?);
++  final ide = _nonBlank(data['ide'] as String?);
+ 
+   final fallback = _loopKindFallbackCopy[kind];
+   final rawTitle = _nonBlank(data['title'] as String?) ??
+@@ -436,11 +443,15 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
+   // Decorate the title so it reads at a glance:
+   //   "<status-emoji> <Source>[ · Autopilot] — <raw title>"
+   // e.g. "✅ GoCode · Autopilot — Loop completed" / "⚠️ Cursor — Agent needs you".
++  // For an IDE-LAUNCHED server loop (origin == "ide-launch") the banner instead
++  // reads "<emoji> Autopilot (from <IDE>) — done/needs you" (PRD §3.3).
+   final title = decorateNotificationTitle(
+     rawTitle: rawTitle,
+     kind: kind,
+     source: source,
+     autopilot: autopilot,
++    origin: origin,
++    ide: ide,
+   );
+ 
+   return PushNotification(
+@@ -452,6 +463,8 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
+     project: project,
+     autopilot: autopilot,
+     ideChatId: ideChatId,
++    origin: origin,
++    ide: ide,
+   );
+ }
+ 
+@@ -477,18 +490,57 @@ String _statusEmojiFor(PushNotificationKind kind) {
+   }
+ }
+ 
++/// "done" for a clean-finish kind, "needs you" for anything that wants the
++/// user (halt / question / error). Drives the IDE-launch banner suffix
++/// `Autopilot (from <IDE>) — done/needs you`. The done-set mirrors the ✅
++/// kinds in [_statusEmojiFor] so the word and the emoji never disagree.
++String _ideLaunchStatusWord(PushNotificationKind kind) {
++  switch (kind) {
++    case PushNotificationKind.finished:
++    case PushNotificationKind.ralphCompleted:
++    case PushNotificationKind.loopCompleted:
++    case PushNotificationKind.ralphAdvanced:
++      return 'done';
++    case PushNotificationKind.error:
++    case PushNotificationKind.awaitingInput:
++    case PushNotificationKind.ralphQuestion:
++    case PushNotificationKind.ralphHalted:
++    case PushNotificationKind.loopHalted:
++    case PushNotificationKind.gitConflict:
++      return 'needs you';
++  }
++}
++
+ /// Build the displayed title: `<emoji> <Source>[ · Autopilot] — <raw>`.
+ /// Falls back gracefully when source/raw are absent (legacy pushes) so a
+ /// title is never empty. Top-level + `@visibleForTesting` so the title
+ /// format is unit-testable without an FCM message.
++///
++/// For an IDE-LAUNCHED server loop (`origin == "ide-launch"` with an `ide`
++/// label) the banner reads `<emoji> Autopilot (from <IDE>) — done/needs you`
++/// (PRD §3.3) instead of the generic source-prefixed form — this is the
++/// headline copy that tells the user their hand-off finished. An `ide-launch`
++/// origin with NO resolvable label falls through to the generic decoration so
++/// the banner is never broken.
+ @visibleForTesting
+ String decorateNotificationTitle({
+   required String? rawTitle,
+   required PushNotificationKind kind,
+   required String? source,
+   required bool autopilot,
++  String? origin,
++  String? ide,
+ }) {
+   final emoji = _statusEmojiFor(kind);
++
++  // IDE-launch headline copy takes precedence when we can name the IDE.
++  if (origin == 'ide-launch') {
++    final ideLabel = sourceLabelFor(ide);
++    if (ideLabel != null) {
++      return '$emoji Autopilot (from $ideLabel) — ${_ideLaunchStatusWord(kind)}';
++    }
++  }
++
+   final label = sourceLabelFor(source); // "GoCode" / "Cursor" / null
+   final prefixParts = <String>[
+     ?label,
+diff --git a/pockethands/lib/services/foreground_push_presenter.dart b/pockethands/lib/services/foreground_push_presenter.dart
+index 173eeeec..7acbab33 100644
+--- a/pockethands/lib/services/foreground_push_presenter.dart
++++ b/pockethands/lib/services/foreground_push_presenter.dart
+@@ -246,6 +246,8 @@ Map<String, dynamic> encodeForegroundPayload(PushNotification push) =>
+       if (push.project != null) 'project': push.project,
+       'autopilot': push.autopilot,
+       if (push.ideChatId != null) 'ide_chat_id': push.ideChatId,
++      if (push.origin != null) 'origin': push.origin,
++      if (push.ide != null) 'ide': push.ide,
+     };
+ 
+ /// Reconstruct a [PushNotification] from the tap payload map. Returns
+@@ -282,5 +284,7 @@ PushNotification? decodeForegroundPayload(Map<String, dynamic> map) {
+     project: str('project'),
+     autopilot: autopilotRaw is bool ? autopilotRaw : false,
+     ideChatId: str('ide_chat_id'),
++    origin: str('origin'),
++    ide: str('ide'),
+   );
+ }
+diff --git a/pockethands/lib/services/push_notification_service.dart b/pockethands/lib/services/push_notification_service.dart
+index 1f59999b..62425f1c 100644
+--- a/pockethands/lib/services/push_notification_service.dart
++++ b/pockethands/lib/services/push_notification_service.dart
+@@ -179,6 +179,8 @@ class PushNotification {
+     this.project,
+     this.autopilot = false,
+     this.ideChatId,
++    this.origin,
++    this.ide,
+   });
+ 
+   /// Conversation the agent is running in. Used both to route
+@@ -222,15 +224,49 @@ class PushNotification {
+   /// chat instead of landing on Home. Null on every legacy / non-sync push.
+   final String? ideChatId;
+ 
++  /// Optional `data.origin` — how this loop was launched. `"ide-launch"`
++  /// marks a server-side Autopilot loop fired from a desktop IDE via
++  /// `POST /api/v1/notify/launch` (PRD §3.3). Unlike an external-IDE FUNNEL
++  /// push (which only pings the phone and has a synthetic `gocode-notify-*`
++  /// id), an IDE-LAUNCHED loop is a REAL server-side conversation with a real
++  /// id — so it deep-links into that conversation / Autopilot view, never
++  /// Home. Null on every app-launched / legacy push.
++  final String? origin;
++
++  /// Optional `data.ide` — the free-text IDE label an `ide-launch` loop was
++  /// fired from (`"cursor"` / `"claude_code"` / `"opencode"` / …). Drives the
++  /// `Autopilot (from <IDE>)` banner copy. Null when [origin] is not
++  /// `ide-launch` or no label was sent.
++  final String? ide;
++
++  /// True when this push is a SERVER-SIDE loop launched from a desktop IDE
++  /// (`origin == "ide-launch"`) that carries a REAL (non-synthetic)
++  /// conversation id. These are first-class in-app conversations — they must
++  /// deep-link into the conversation / Autopilot view, NOT be mistaken for an
++  /// external-IDE funnel push and bounced Home (PRD §5 #3). A server-forced
++  /// origin label can never ride a phantom `gocode-notify-*` id.
++  bool get isIdeLaunchedLoop =>
++      origin == 'ide-launch' && !isSyntheticConversationId(conversationId);
++
+   /// True when this push is an EXTERNAL IDE/funnel event (Cursor /
+   /// Claude Code / OpenCode / a `loop_*` kind) rather than an in-app
+   /// GoCode conversation. Drives routing: IDE notifications open the
+   /// project (or Home), never a phantom in-app chat. The `loop_*` kinds
+   /// are always external; otherwise we key off a non-`gocode` source.
++  ///
++  /// An IDE-LAUNCHED server loop ([isIdeLaunchedLoop]) is explicitly NOT
++  /// external even when its `source` is an IDE name — it has a real
++  /// conversation behind it, so it routes to that conversation, not Home.
+   bool get isExternalIde =>
+-      kind == PushNotificationKind.loopCompleted ||
+-      kind == PushNotificationKind.loopHalted ||
+-      (source != null && source != 'gocode' && source != 'manual');
++      !isIdeLaunchedLoop &&
++      (kind == PushNotificationKind.loopCompleted ||
++          kind == PushNotificationKind.loopHalted ||
++          (source != null && source != 'gocode' && source != 'manual'));
++
++  /// Human-readable IDE label for the `Autopilot (from <IDE>)` banner, e.g.
++  /// `"cursor"` → "Cursor". Reuses [sourceLabelFor] so the IDE-name mapping
++  /// stays in one place. Null when no [ide] label was sent.
++  String? get ideLabel => sourceLabelFor(ide);
+ 
+   /// Human-readable source label for the title prefix. `"gocode"` →
+   /// "GoCode"; IDE sources map to their brand name; anything else
+@@ -248,7 +284,9 @@ class PushNotification {
+           other.source == source &&
+           other.project == project &&
+           other.autopilot == autopilot &&
+-          other.ideChatId == ideChatId);
++          other.ideChatId == ideChatId &&
++          other.origin == origin &&
++          other.ide == ide);
+ 
+   @override
+   int get hashCode => Object.hash(
+@@ -260,13 +298,16 @@ class PushNotification {
+         project,
+         autopilot,
+         ideChatId,
++        origin,
++        ide,
+       );
+ 
+   @override
+   String toString() =>
+       'PushNotification(conversationId: $conversationId, kind: $kind, '
+       'title: $title, body: $body, source: $source, project: $project, '
+-      'autopilot: $autopilot, ideChatId: $ideChatId)';
++      'autopilot: $autopilot, ideChatId: $ideChatId, origin: $origin, '
++      'ide: $ide)';
+ }
+ 
+ /// Map a raw `data.source` token to a display brand name for the
+diff --git a/pockethands/test/push_notification_ide_launch_test.dart b/pockethands/test/push_notification_ide_launch_test.dart
+new file mode 100644
+index 00000000..28a66c33
+--- /dev/null
++++ b/pockethands/test/push_notification_ide_launch_test.dart
+@@ -0,0 +1,361 @@
++// T12 — Remote Autopilot Launch: completion/halt push for a SERVER-SIDE loop
++// launched from a desktop IDE deep-links into the launched loop's
++// conversation / Autopilot view, and the banner reads
++// "Autopilot (from <IDE>) — done/needs you".
++//
++// What this exercises:
++//   A) decodeRemoteMessage — reads `origin` + `ide` off the FCM `data` block
++//      into the PushNotification value type (legacy-safe when absent).
++//   B) isIdeLaunchedLoop / isExternalIde — an `ide-launch` loop with a REAL
++//      conversation id is NOT an external-funnel push, even when its `source`
++//      is an IDE name; a synthetic id can never be an ide-launched loop.
++//   C) decorateNotificationTitle — the "Autopilot (from <IDE>) — done/needs you"
++//      banner copy for completion vs halt kinds, with graceful fallback when
++//      the IDE label can't be resolved.
++//   D) PushNotificationListener routing — an origin push routes to the
++//      conversation (chat) and is NEVER bounced Home; a no-origin external
++//      funnel push still routes Home (back-compat); a no-origin chat push
++//      still routes to the chat (back-compat).
++//
++// Defines its own harness (does not import private members of sibling test
++// files) — the same `pumpListenerHarness` idiom + a `host` route so the
++// Home-bounce path is observable alongside the chat-routed path.
++
++import 'package:firebase_messaging/firebase_messaging.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:go_router/go_router.dart';
++import 'package:pockethands/app.dart' as app_root;
++import 'package:pockethands/services/firebase_push_notification_service.dart';
++import 'package:pockethands/services/foreground_push_presenter.dart';
++import 'package:pockethands/services/push_notification_service.dart';
++
++void main() {
++  // ----------------------------------------------------------------------
++  // A) decodeRemoteMessage reads origin + ide
++  // ----------------------------------------------------------------------
++  group('decodeRemoteMessage origin/ide', () {
++    test('decodes origin + ide off the data block', () {
++      final message = RemoteMessage(
++        data: <String, dynamic>{
++          'conversation_id': 'loop-9',
++          'kind': 'ralph_completed',
++          'source': 'gocode',
++          'origin': 'ide-launch',
++          'ide': 'cursor',
++        },
++      );
++      final decoded = decodeRemoteMessage(message);
++      expect(decoded, isNotNull);
++      expect(decoded!.origin, equals('ide-launch'));
++      expect(decoded.ide, equals('cursor'));
++      expect(decoded.ideLabel, equals('Cursor'));
++      expect(decoded.isIdeLaunchedLoop, isTrue);
++    });
++
++    test('absent origin/ide → null fields (legacy-safe)', () {
++      final message = RemoteMessage(
++        data: <String, dynamic>{
++          'conversation_id': 'loop-9',
++          'kind': 'ralph_completed',
++        },
++      );
++      final decoded = decodeRemoteMessage(message);
++      expect(decoded, isNotNull);
++      expect(decoded!.origin, isNull);
++      expect(decoded.ide, isNull);
++      expect(decoded.isIdeLaunchedLoop, isFalse);
++    });
++
++    test('blank origin/ide treated as absent', () {
++      final message = RemoteMessage(
++        data: <String, dynamic>{
++          'conversation_id': 'loop-9',
++          'kind': 'ralph_completed',
++          'origin': '   ',
++          'ide': '',
++        },
++      );
++      final decoded = decodeRemoteMessage(message);
++      expect(decoded!.origin, isNull);
++      expect(decoded.ide, isNull);
++    });
++  });
++
++  // ----------------------------------------------------------------------
++  // B) isIdeLaunchedLoop / isExternalIde classification
++  // ----------------------------------------------------------------------
++  group('ide-launch classification', () {
++    test('ide-launch loop with a real id is NOT external (source = IDE name)',
++        () {
++      const push = PushNotification(
++        conversationId: 'real-conv-1',
++        kind: PushNotificationKind.ralphCompleted,
++        source: 'cursor', // would normally trip isExternalIde
++        origin: 'ide-launch',
++        ide: 'cursor',
++      );
++      expect(push.isIdeLaunchedLoop, isTrue);
++      // The crux: a real ide-launched loop must NOT be mistaken for a phantom
++      // funnel push and bounced Home.
++      expect(push.isExternalIde, isFalse);
++    });
++
++    test('synthetic id with ide-launch origin is NOT an ide-launched loop', () {
++      const push = PushNotification(
++        conversationId: 'gocode-notify-abc',
++        kind: PushNotificationKind.loopCompleted,
++        origin: 'ide-launch',
++        ide: 'cursor',
++      );
++      // Synthetic id can never be a real conversation → not ide-launched.
++      expect(push.isIdeLaunchedLoop, isFalse);
++      // Still external (loop_* kind / synthetic) → routes Home as before.
++      expect(push.isExternalIde, isTrue);
++    });
++
++    test('no-origin external funnel push stays external (back-compat)', () {
++      const push = PushNotification(
++        conversationId: 'gocode-notify-xyz',
++        kind: PushNotificationKind.loopHalted,
++        source: 'cursor',
++      );
++      expect(push.isIdeLaunchedLoop, isFalse);
++      expect(push.isExternalIde, isTrue);
++    });
++  });
++
++  // ----------------------------------------------------------------------
++  // C) banner copy: "Autopilot (from <IDE>) — done/needs you"
++  // ----------------------------------------------------------------------
++  group('decorateNotificationTitle ide-launch copy', () {
++    test('completion reads "Autopilot (from Cursor) — done"', () {
++      final title = decorateNotificationTitle(
++        rawTitle: 'Loop completed',
++        kind: PushNotificationKind.ralphCompleted,
++        source: 'gocode',
++        autopilot: true,
++        origin: 'ide-launch',
++        ide: 'cursor',
++      );
++      expect(title, equals('✅ Autopilot (from Cursor) — done'));
++    });
++
++    test('halt reads "Autopilot (from Claude) — needs you"', () {
++      final title = decorateNotificationTitle(
++        rawTitle: 'Loop halted',
++        kind: PushNotificationKind.ralphHalted,
++        source: 'gocode',
++        autopilot: true,
++        origin: 'ide-launch',
++        ide: 'claude_code',
++      );
++      expect(title, equals('⚠️ Autopilot (from Claude) — needs you'));
++    });
++
++    test('question reads "needs you" too', () {
++      final title = decorateNotificationTitle(
++        rawTitle: 'Needs an answer',
++        kind: PushNotificationKind.ralphQuestion,
++        source: 'gocode',
++        autopilot: true,
++        origin: 'ide-launch',
++        ide: 'opencode',
++      );
++      expect(title, equals('❓ Autopilot (from OpenCode) — needs you'));
++    });
++
++    test('ide-launch with an unresolvable label falls back to generic copy',
++        () {
++      // origin is ide-launch but no ide label → must NOT render
++      // "Autopilot (from null)"; falls through to the generic decoration.
++      final title = decorateNotificationTitle(
++        rawTitle: 'Loop completed',
++        kind: PushNotificationKind.ralphCompleted,
++        source: 'gocode',
++        autopilot: true,
++        origin: 'ide-launch',
++        ide: null,
++      );
++      expect(title, isNot(contains('(from')));
++      expect(title, contains('Loop completed'));
++    });
++
++    test('no origin → unchanged generic decoration (back-compat)', () {
++      final title = decorateNotificationTitle(
++        rawTitle: 'Agent finished',
++        kind: PushNotificationKind.finished,
++        source: 'gocode',
++        autopilot: false,
++      );
++      expect(title, equals('✅ GoCode — Agent finished'));
++    });
++  });
++
++  // ----------------------------------------------------------------------
++  // D) routing — origin push → conversation; back-compat preserved
++  // ----------------------------------------------------------------------
++  group('PushNotificationListener ide-launch routing', () {
++    Future<_Harness> pumpListenerHarness(
++      WidgetTester tester, {
++      required StubPushNotificationService service,
++    }) async {
++      final visited = _RoutedIds();
++      final router = GoRouter(
++        initialLocation: '/',
++        routes: [
++          GoRoute(
++            path: '/',
++            name: kHomeRouteName,
++            builder: (context, state) {
++              visited.homeVisits++;
++              return const Scaffold(body: Text('host'));
++            },
++          ),
++          GoRoute(
++            path: '/conversations/:id',
++            name: kChatRouteName,
++            builder: (context, state) {
++              final id = state.pathParameters['id'] ?? '';
++              visited.chatIds.add(id);
++              return Scaffold(body: Text('chat-$id'));
++            },
++          ),
++        ],
++      );
++
++      await tester.pumpWidget(
++        ProviderScope(
++          overrides: [
++            pushNotificationServiceProvider.overrideWithValue(service),
++            app_root.goRouterProvider.overrideWithValue(router),
++          ],
++          child: _TestApp(router: router),
++        ),
++      );
++      await tester.pump();
++      return _Harness(router: router, visited: visited);
++    }
++
++    testWidgets(
++        'ide-launch completion push routes to the conversation, not Home '
++        '(even when source is an IDE name)', (tester) async {
++      final service = StubPushNotificationService();
++      addTearDown(service.closeForTest);
++      final harness = await pumpListenerHarness(tester, service: service);
++
++      service.emitForTest(
++        const PushNotification(
++          conversationId: 'ide-loop-conv',
++          kind: PushNotificationKind.ralphCompleted,
++          source: 'cursor',
++          origin: 'ide-launch',
++          ide: 'cursor',
++        ),
++      );
++      await tester.pump();
++      await tester.pumpAndSettle();
++
++      // Deep-linked into the launched loop's conversation.
++      expect(harness.visited.chatIds, contains('ide-loop-conv'));
++      expect(find.text('chat-ide-loop-conv'), findsOneWidget);
++    });
++
++    testWidgets(
++        'no-origin external funnel push still routes Home (back-compat)',
++        (tester) async {
++      final service = StubPushNotificationService();
++      addTearDown(service.closeForTest);
++      final harness = await pumpListenerHarness(tester, service: service);
++
++      service.emitForTest(
++        const PushNotification(
++          conversationId: 'gocode-notify-legacy',
++          kind: PushNotificationKind.loopHalted,
++          source: 'cursor',
++        ),
++      );
++      await tester.pump();
++      await tester.pumpAndSettle();
++
++      // No phantom chat opened — stayed Home.
++      expect(harness.visited.chatIds, isEmpty);
++      expect(find.text('host'), findsOneWidget);
++    });
++
++    testWidgets('no-origin in-app chat push still routes to the chat '
++        '(back-compat)', (tester) async {
++      final service = StubPushNotificationService();
++      addTearDown(service.closeForTest);
++      final harness = await pumpListenerHarness(tester, service: service);
++
++      service.emitForTest(
++        const PushNotification(
++          conversationId: 'plain-conv',
++          kind: PushNotificationKind.finished,
++        ),
++      );
++      await tester.pump();
++      await tester.pumpAndSettle();
++
++      expect(harness.visited.chatIds, contains('plain-conv'));
++      expect(find.text('chat-plain-conv'), findsOneWidget);
++    });
++  });
++
++  // ----------------------------------------------------------------------
++  // E) foreground banner payload round-trips origin/ide (tap parity)
++  // ----------------------------------------------------------------------
++  group('foreground payload preserves origin/ide', () {
++    test('round-trips an ide-launch push', () {
++      const push = PushNotification(
++        conversationId: 'ide-loop-conv',
++        kind: PushNotificationKind.ralphCompleted,
++        title: '✅ Autopilot (from Cursor) — done',
++        source: 'gocode',
++        autopilot: true,
++        origin: 'ide-launch',
++        ide: 'cursor',
++      );
++      final decoded = decodeForegroundPayload(encodeForegroundPayload(push));
++      expect(decoded, isNotNull);
++      expect(decoded!.origin, equals('ide-launch'));
++      expect(decoded.ide, equals('cursor'));
++      expect(decoded.isIdeLaunchedLoop, isTrue);
++    });
++
++    test('omits origin/ide keys when absent', () {
++      const push = PushNotification(
++        conversationId: 'plain-conv',
++        kind: PushNotificationKind.finished,
++      );
++      final map = encodeForegroundPayload(push);
++      expect(map.containsKey('origin'), isFalse);
++      expect(map.containsKey('ide'), isFalse);
++    });
++  });
++}
++
++class _RoutedIds {
++  final List<String> chatIds = <String>[];
++  int homeVisits = 0;
++}
++
++class _Harness {
++  _Harness({required this.router, required this.visited});
++  final GoRouter router;
++  final _RoutedIds visited;
++}
++
++class _TestApp extends ConsumerWidget {
++  const _TestApp({required this.router});
++  final GoRouter router;
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    return PushNotificationListener(
++      child: MaterialApp.router(routerConfig: router),
++    );
++  }
++}
