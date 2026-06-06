@@ -36,3 +36,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/notify_routes.py, .pockethands-patches/v0/openhands/server/push/dispatcher.py, .pockethands-patches/v0/tests/push/test_inbound_webhooks_fire.py
 - Commit: <filled-by-commit>
 - Notes: Implemented inbound trigger POST /api/v1/notify/hook/{webhook_id} (§3.2) — secret-authed via Bearer / X-PocketHands-Secret / X-PocketHands-Signature(sha256=hex); constant-time hmac.compare_digest. user_id+source from the ROW, never body (§0.4); extra=forbid→422; unknown id→404, revoked→401, bad/missing secret→401, rate(60/60s)→429; success 202{status,devices}. Reuses PushDispatcher.send_for_event (no parallel fan-out). dispatcher §4: +"webhook"→"Webhook"; _source_label title-cases open-ended inbound labels via _fallback_source_label (known IDE + manual/app/cli unchanged → no regression). Isolation matrix / secret-hygiene / Flutter screen are LATER boxes, out of scope.
+
+### iter-034 @ 2026-06-06 11:55
+- Task picked: Per-user isolation holds (test #2 green).
+- Result: success
+- Tests: pass (5 new pytest in test_inbound_webhooks_isolation.py + 17 existing webhook tests = 22 passed in 0.81s via .venv-ralph; flutter test N/A — no Dart touched, full-suite forbidden by hazard rule 6)
+- Lint: pass (flutter analyze: No issues found; ruff + py_compile clean on new file; changes are server Python in .pockethands-patches overlay)
+- Sentinel: skipped (transient 429 quota — 10/10 analyzer modules; infra failure, skip_if_unreachable=true → PASS per §221; runId b8ijt1ggmcpfopt291eps7hd, verdict pass/0 findings)
+- Files changed: .pockethands-patches/v0/tests/push/test_inbound_webhooks_isolation.py
+- Commit: <filled-by-commit>
+- Notes: Dedicated §0.4 cross-user isolation matrix (§7 test #2 / §8.3) — the mgmt + fire modules each deferred this consolidated test here. Proves BOTH halves: (a) push-side — /hook/{id} is secret-authed (no JWT), so dispatch user_id binds to the webhook ROW owner regardless of active JWT identity (fire A's hook while JWT=user-b → dispatch.user_id stays user-a; also no-JWT case); two users → each secret pushes only to its owner, cross-fires→401 no-dispatch. (b) mgmt-side — B cannot list/delete/rotate A's webhook (clean 404, no leak), A's row survives intact (revoked_at None, original secret still fires). Mirrors existing harness exactly (fake get_user_auth, recording dispatcher). No production code touched. NOTE: server paths live in PARENT git repo (/Users/bigsms/src/Projects/OpenHandApp); tests run via .venv-ralph (system python3 lacks fastapi/sqlalchemy → importorskip).
