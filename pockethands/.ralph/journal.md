@@ -66,3 +66,13 @@
 - Files changed: .pockethands-patches/v0/openhands/server/push/ralph_events.py, .pockethands-patches/v0/tests/ralph/test_autopilot_shared_spine.py
 - Commit: (this commit)
 - Notes: Changed only the four _DEFAULT_TITLES base strings to Autopilot vocab (question→"Autopilot needs your input", halted→"Autopilot paused", completed→"Autopilot finished", advanced→"Autopilot queue advanced"). RALPH_KINDS wire keys + {source:"gocode",autopilot:"true"} payload tag deliberately UNCHANGED. Verified by grep no other test/code asserts the old "Ralph …" strings (legacy services/ralph_push.py has its own '📋 Ralph queue advanced' — superseded CLI, out of scope). Two additive tests: rendered-title-via-_title_and_body says Autopilot/not-Ralph for every kind + verbatim copy; wire-keys-unchanged guard.
+
+### iter-052 @ 2026-06-06 19:18
+- Task picked: (T6) Fix 5.2 — /synthesize surfaces synthesis-time clarifying questions as asked_questions:True
+- Result: success
+- Tests: pass (5 new T6 tests pass scoped; full file 17 passed / 5 failed where the 5 are PRE-EXISTING _FakeSupervisor-missing-projects_root AttributeErrors, identical to the pre-change baseline — NOT mine, doc'd by iter-048)
+- Lint: pass (ruff clean on both touched .py; flutter analyze "No issues found" — zero Dart touched)
+- Sentinel: pass/skipped (runId k5s9kl5is953bq894qpljohc; verdict pass, 0 findings, but 8/8 analyzer modules hit transient 429 usage-limit → non-blocking pass-through, treated as unreachable per skip_if_unreachable=true)
+- Files changed: .pockethands-patches/v0/openhands/server/routes/ralph.py, .pockethands-patches/v0/tests/ralph/test_ralph_synthesize.py
+- Commit: (this commit)
+- Notes: /synthesize now detects a fenced `pockethands-question` block in the synthesis reply and returns asked_questions:True + a structured `question` payload WITHOUT starting a loop (user answers first, follow-up /synthesize builds the PRD). Reused the EXISTING hardened text-fallback parser (parse_fallback_question) — INV-3/§4 one question schema for every surface, no new parsing. New helper _detect_synthesis_question(text, conv_id): valid block→round, malformed→None (caught FallbackQuestionParseError, logged WARNING, degrades to PRD/fallback) so the §7 never-5xx + always-runnable contract holds. Guard is conservative: only intercepts when a VALID block AND no `- [ ]` tasks present. Existing success return now also carries question:None for a uniform contract. T6b (eager-ask prompt + ralph_mode_ask_if_ambiguous flag) and T6c (ralph_synth_question push kind) are SEPARATE later tasks — not touched.

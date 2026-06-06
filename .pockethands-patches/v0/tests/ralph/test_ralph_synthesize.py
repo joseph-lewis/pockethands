@@ -367,6 +367,143 @@ def test_two_conversations_synthesize_into_two_isolated_loops(monkeypatch):
     assert len(set(started)) == 2
 
 
+# --------------------------------------------------------------------------
+# T6 (§5.2): synthesis-time clarifying questions surface as asked_questions:True
+# --------------------------------------------------------------------------
+#
+# When a request is genuinely ambiguous the synthesis prompt instructs the model
+# to emit ONLY a fenced ``pockethands-question`` block (no PRD). T6 makes the
+# ENDPOINT detect that block and return ``asked_questions:True`` + a structured
+# ``question`` payload WITHOUT starting a loop — instead of silently falling back
+# to a deterministic PRD. The contract stays conservative (PRD §7): a malformed /
+# absent block synthesizes-and-starts as before (never 5xx, always runnable).
+
+#: A model reply that asks a clarifying question instead of drafting a PRD.
+_QUESTION_REPLY = (
+    '```pockethands-question\n'
+    '{\n'
+    '  "schema": "pockethands.question.v1",\n'
+    '  "origin": "ralph_synthesis",\n'
+    '  "questions": [\n'
+    '    {\n'
+    '      "header": "Storage",\n'
+    '      "prompt": "Where should preferences persist?",\n'
+    '      "multiSelect": false,\n'
+    '      "options": [\n'
+    '        {"label": "On device", "description": "local only"},\n'
+    '        {"label": "Synced", "description": "server-backed"}\n'
+    '      ]\n'
+    '    }\n'
+    '  ]\n'
+    '}\n'
+    '```\n'
+)
+
+#: A reply with a `pockethands-question` fence but malformed JSON body.
+_MALFORMED_QUESTION_REPLY = (
+    '```pockethands-question\n'
+    '{ this is not valid json }\n'
+    '```\n'
+)
+
+
+def _supervisor_with_root(tmp_path):
+    # The owner-marker registration in `_spawn_loop` writes under
+    # `supervisor.projects_root`; give the fake a real dir so a loop-starting
+    # synthesize completes cleanly.
+    sup = _FakeSupervisor()
+    sup.projects_root = tmp_path
+    return sup
+
+
+def test_synthesize_surfaces_clarifying_question_when_model_asks(monkeypatch):
+    # vague → the model emits a `pockethands-question` block instead of a PRD.
+    # The endpoint surfaces it as asked_questions:True + a question payload and
+    # does NOT start a loop (the PRD is deferred until the user answers).
+    client = _make_client(monkeypatch, seam=_seam_returning(_QUESTION_REPLY))
+    resp = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'add settings', 'conversation_id': 'c1'},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body['asked_questions'] is True
+    assert body['source'] == 'question'
+    assert body['prd_markdown'] is None
+    assert body['status'] is None
+    assert body['runner_kind'] is None
+    # No loop was spawned — the user answers first.
+    assert client.fake_supervisor.calls == []
+    # The question payload is the SAME structured round every surface uses.
+    q = body['question']
+    assert q['schema'] == 'pockethands.question.v1'
+    assert q['origin'] == 'ralph_synthesis'
+    assert q['conversation_id'] == 'c1'
+    assert len(q['questions']) == 1
+    only = q['questions'][0]
+    assert only['header'] == 'Storage'
+    # Ids are server-assigned; a free-text "Other" row is always offered.
+    assert only['id'] == 'q1'
+    assert only['allowOther'] is True
+    assert [o['label'] for o in only['options']] == ['On device', 'Synced']
+
+
+def test_synthesize_builds_prd_and_starts_loop_when_model_does_not_ask(
+    monkeypatch, tmp_path
+):
+    # clear → a checkbox PRD comes back, asked_questions stays False, the loop
+    # auto-starts, and no question payload is attached (the uniform contract).
+    sup = _supervisor_with_root(tmp_path)
+    client = _make_client(monkeypatch, seam=_seam_returning(_LLM_PRD), supervisor=sup)
+    resp = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'add a dark mode toggle', 'conversation_id': 'c1'},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body['asked_questions'] is False
+    assert body['source'] == 'llm'
+    assert body['question'] is None
+    assert body['prd_markdown'] == _LLM_PRD
+    assert len(client.fake_supervisor.calls) == 1
+
+
+def test_synthesize_malformed_question_block_falls_back_to_prd(monkeypatch, tmp_path):
+    # A present-but-malformed `pockethands-question` block must NOT 5xx and must
+    # NOT strand the user: the endpoint degrades to the deterministic checkbox
+    # PRD and auto-starts (synthesize-and-start as today) — the §7 never-5xx +
+    # always-runnable-fallback contract.
+    sup = _supervisor_with_root(tmp_path)
+    client = _make_client(
+        monkeypatch, seam=_seam_returning(_MALFORMED_QUESTION_REPLY), supervisor=sup
+    )
+    resp = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'add a thing', 'conversation_id': 'c1'},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body['asked_questions'] is False
+    assert body['source'] == 'fallback'
+    assert body['question'] is None
+    assert ralph_synthesis.has_checkboxes(body['prd_markdown'])
+    assert len(client.fake_supervisor.calls) == 1
+
+
+def test_detect_synthesis_question_helper_discriminates():
+    # Valid block → a round; plain PRD prose → None; malformed block → None
+    # (the conservative degrade, NOT a raise).
+    round_ = ralph_routes._detect_synthesis_question(_QUESTION_REPLY, 'c1')
+    assert round_ is not None
+    assert round_.origin == 'ralph_synthesis'
+    assert round_.conversation_id == 'c1'
+    assert ralph_routes._detect_synthesis_question(_LLM_PRD, 'c1') is None
+    assert ralph_routes._detect_synthesis_question(None, 'c1') is None
+    assert ralph_routes._detect_synthesis_question(
+        _MALFORMED_QUESTION_REPLY, 'c1'
+    ) is None
+
+
 def test_ralph_mode_default_runner_kind_reads_per_user_setting(monkeypatch, tmp_path):
     # Reader unit test (PRD §0.1): a valid recognized value wins; anything else
     # (unknown kind / missing key / invalid user_id) falls back to the default.

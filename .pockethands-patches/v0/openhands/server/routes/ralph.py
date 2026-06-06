@@ -59,6 +59,11 @@ from pydantic import BaseModel
 
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 from openhands.server.auth.permissions import require_ralph_permission
+from openhands.server.questions.fallback_parser import (
+    FallbackQuestionParseError,
+    parse_fallback_question,
+)
+from openhands.server.questions.models import QuestionRound
 from openhands.server.routes.ralph_synthesis import (
     build_fallback_prd,
     classify_task_route,
@@ -855,6 +860,42 @@ async def ralph_start(
     )
 
 
+def _detect_synthesis_question(
+    text: Optional[str], conversation_id: str
+) -> Optional[QuestionRound]:
+    """Detect a synthesis-time clarifying-question round in a synthesis reply.
+
+    PRD §5.2: when a request is genuinely ambiguous the synthesis prompt tells
+    the model to emit ONLY a fenced ``pockethands-question`` block (no PRD) and
+    stop. This scans the model reply for exactly such a block and returns the
+    validated :class:`QuestionRound`, so ``/synthesize`` can surface it as a
+    first-class ``asked_questions:True`` response instead of silently falling
+    back to a deterministic PRD.
+
+    Conservative by contract (PRD §7 never-5xx + always-runnable-fallback): a
+    reply with NO block, or a present-but-malformed block, returns ``None`` —
+    the caller then synthesizes-and-starts exactly as before. The block is
+    parsed with the SAME hardened text-fallback parser the in-loop / agent
+    question paths use (INV-3 / §4: one question schema for every surface), so
+    the round renders identically on every model.
+    """
+    if not text:
+        return None
+    try:
+        return parse_fallback_question(text, conversation_id)
+    except FallbackQuestionParseError:
+        # A present-but-malformed block must NEVER 5xx or strand the user: log
+        # and degrade to the PRD/fallback path (synthesize-and-start as today).
+        logger.warning(
+            'ralph synthesize: model reply carried a malformed '
+            'pockethands-question block (conversation_id=%s); ignoring it and '
+            'synthesizing a PRD instead',
+            conversation_id,
+            exc_info=True,
+        )
+        return None
+
+
 @ralph_router.post('/synthesize')
 async def ralph_synthesize(
     request: Request,
@@ -877,9 +918,16 @@ async def ralph_synthesize(
     ``ralph_mode_default_runner_kind`` (default ``openhands-conversation``), the
     model is the user's ``default_ralph_runner_profile``, and the inbound JWT is
     threaded through as ``RALPH_OH_JWT``. Returns ``{ralph_project_id,
-    prd_markdown, asked_questions, ...}`` so the app can show the status strip +
-    a "View PRD" affordance without re-fetching. The ambiguity-question pass
-    (``asked_questions``) is the synthesis prompt's job and stays ``False`` here.
+    prd_markdown, asked_questions, question, ...}`` so the app can show the
+    status strip + a "View PRD" affordance without re-fetching.
+
+    Synthesis-time clarifying questions (T6 / §5.2): if the model replies with a
+    fenced ``pockethands-question`` block instead of a checkbox PRD, the endpoint
+    surfaces it as ``asked_questions:True`` + a structured ``question`` payload
+    and does NOT start a loop — the user answers first, then a follow-up
+    ``/synthesize`` (answers folded in) builds the PRD. Detection is conservative
+    (PRD §7): an absent or malformed block falls through to synthesize-and-start
+    so the never-5xx + always-runnable-fallback contract holds.
     """
     user_id = await _require_permission(request, 'ralph:start')
 
@@ -896,6 +944,41 @@ async def ralph_synthesize(
         selected_repository=body.selected_repository,
     )
     source = 'llm'
+
+    # T6 (§5.2): a synthesis-time clarifying question. If the model replied with
+    # a well-formed `pockethands-question` block (and NO checkbox PRD), surface
+    # it as a first-class question response — the user answers first, then a
+    # follow-up `/synthesize` (with the answers folded in) builds the PRD. We do
+    # NOT start a loop here. Guarded conservatively: only when there is a valid
+    # question block AND the reply carries no `- [ ]` tasks, so a reply that is
+    # ALSO a runnable PRD (or a malformed block) still synthesizes-and-starts —
+    # preserving the never-5xx + always-runnable-fallback contract (PRD §7).
+    if prd and _count_checkboxes(prd) == 0:
+        question_round = _detect_synthesis_question(prd, body.conversation_id)
+        if question_round is not None:
+            logger.info(
+                'ralph synthesize surfaced a synthesis-time clarifying question '
+                '(conversation_id=%s, questions=%d) — loop NOT started, awaiting '
+                'the answer round',
+                body.conversation_id,
+                len(question_round.questions),
+            )
+            return {
+                'conversation_id': body.conversation_id,
+                'ralph_project_id': body.conversation_id,
+                # No PRD yet — the loop is deferred until the user answers.
+                'prd_markdown': None,
+                'prd_title': None,
+                'asked_questions': True,
+                # The validated round (wire schema via the `schema` alias) so the
+                # app renders the SAME structured card as every other question
+                # surface (INV-3 / §4: one question schema).
+                'question': question_round.model_dump(by_alias=True),
+                'source': 'question',
+                'runner_kind': None,
+                'status': None,
+            }
+
     if not prd or _count_checkboxes(prd) == 0:
         reason = 'llm_unavailable_or_empty' if not prd else 'llm_no_checkboxes'
         prd = build_fallback_prd(message)
@@ -951,6 +1034,9 @@ async def ralph_synthesize(
         'prd_markdown': prd,
         'prd_title': _first_h1(prd),
         'asked_questions': False,
+        # Uniform contract: the question payload is present only when the model
+        # asked (the branch above); the synthesize-and-start path carries None.
+        'question': None,
         'source': source,
         'runner_kind': runner_kind,
         'status': status,
