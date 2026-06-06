@@ -26,3 +26,13 @@
 - Files changed: .ralph/tracker.md
 - Commit: (see below)
 - Notes: Bootstrap iter. Placeholder FIRST_TASK replaced with T-RC1..T-RC6 from POCKETHANDS_APK_RUNTIME_CRASH_SELFHEAL PRD (pure→native→watcher→UI→optional server→docs). T-RC5 marked optional/stretch. T-RC0 checked.
+
+### iter-048 @ 2026-06-06 20:45
+- Task picked: T-RC1 — Crash model + classifier + seed (pure Dart, zero device)
+- Result: success
+- Tests: pass (flutter test test/features/apk_install/apk_crash_test.dart — 14 passed, scoped per §6)
+- Lint: pass (flutter analyze — No issues found, 3.4s)
+- Sentinel: unreachable (provider 429 usage-limit on all 8 analyzer modules → verdict=pass pass-through; skip_if_unreachable=true → gate passes per §15)
+- Files changed: lib/features/apk_install/apk_crash.dart, test/features/apk_install/apk_crash_test.dart
+- Commit: (see below)
+- Notes: New pure-Dart apk_crash.dart — ApkCrashReport value type (availability detected/none/unavailable, crashKind, file:line, bounded topFrames+logTail), classifyApkCrash SOLID no-false-alarm gate, buildApkCrashSeed (REBUILD+reinstall copy), parseFatalBlock handling FATAL EXCEPTION / native signal / ANR with package attribution + first-fatal-wins; foreign/clean → null. Mirrors sibling apk_error_dialog.dart. No existing files touched.
