@@ -1,0 +1,45 @@
+# v60 — FIX: monorepo subdir build mounts only `<checkout>/<module_dir>`, so a
+# subdir build that resolves paths ABOVE module_dir fails fast.
+#
+# ROOT CAUSE (found by the APK real-E2E subdir build, 2026-06-07, T-E4 follow-up):
+# the first REAL monorepo-subdir build (flutter/samples moduleDir=`animations`
+# via POST /api/v1/apk/build, buildId d1819e7d...) CLONED + detected the subdir
+# correctly, then failed in the `building` stage in ~3.7s with a redacted log
+# (`reason:build_failed`, `classified.kind:unknown`). The subdir
+# `animations/pubspec.yaml` declares `resolution: workspace` (a Dart pub
+# workspace) and a `path: ../analysis_defaults` dev-dep, and the repo has a
+# workspace-root `pubspec.yaml` ABOVE the module. `_default_build_deps._build`
+# mounted only `-v <checkout>/<module_dir>:/work`, so the container could NOT
+# see the workspace root (`<checkout>/pubspec.yaml`) or `../analysis_defaults`,
+# and `flutter pub get` failed immediately at workspace resolution — exactly the
+# path-above-module_dir mount bug the `_build` chown comment already anticipated
+# ("the build resolves paths above module_dir (e.g. a melos/monorepo root)").
+#   FIX: mount the WHOLE checkout (`-v <checkout>:/work`) and set the container
+#        workdir to the module subpath (`-w /work/<module_dir>`). Behaviour-
+#        preserving for a root build (module_dir='' → `-w /work`, identical) and
+#        for a self-contained subdir (same workdir, parent merely visible).
+#
+# NOTE: this fix lets `flutter pub get` find the workspace root; the
+# flutter/samples samples ALSO pin a newer Dart SDK than the builder's Flutter
+# 3.44, so `animations` will then fail later on its OWN toolchain (out-of-scope
+# self-heal) rather than green. The re-verify asserts the FAILURE MODE moves
+# past workspace-resolution, proving the mount fix; a green subdir build needs a
+# subdir repo that also compiles on Flutter 3.44.
+#
+# v60 builds FROM v59 (native-Gradle unsigned-release locator). Same vNN-stage/
+# convention. Only apk_build.py changes.
+FROM pockethands-openhands:e3d9abf-patches-v59
+
+# --- live tree (what the running app imports) ---
+COPY v60-stage/openhands/server/routes/apk_build.py /app/openhands/server/routes/apk_build.py
+
+# --- in-image overlay mirror (source-of-truth copy for redeploy-from-image) ---
+COPY v60-stage/openhands/server/routes/apk_build.py /app/.pockethands-patches/v0/openhands/server/routes/apk_build.py
+
+RUN find /app/openhands/server/routes -maxdepth 1 -name __pycache__ -type d -prune -exec rm -rf {} + || true
+
+# Import smoke: routes still present + the v60 whole-checkout mount marker is in
+# the file (so a redeploy can't silently regress to the module-only mount).
+RUN python -c "from openhands.server.routes.apk_build import apk_build_router; paths=[getattr(r,'path','') for r in apk_build_router.routes]; assert '/api/v1/apk/detect' in paths and '/api/v1/apk/build' in paths; src=open('/app/openhands/server/routes/apk_build.py').read(); assert \"'-v', f'{checkout}:/work', '-w', cwd_in,\" in src, 'v60 whole-checkout mount fix missing'; assert '{workdir}:/work' not in src, 'stale module-only workdir mount still present'; print('apk v60 whole-checkout subdir mount smoke OK')"
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v60"

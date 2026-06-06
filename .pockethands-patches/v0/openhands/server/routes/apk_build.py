@@ -614,7 +614,24 @@ def _default_build_deps(token: Optional[str]) -> BuildDeps:
         return run(argv, None)
 
     def _build(kind: str, checkout: Path, module_dir: str) -> CommandResult:
-        workdir = str((checkout / module_dir) if module_dir else checkout)
+        # Mount the WHOLE checkout at /work (not just the module subdir) and set
+        # the container workdir to the module subpath. A monorepo subdir build
+        # resolves paths ABOVE module_dir — e.g. a Dart pub workspace
+        # (`resolution: workspace` walks up to the workspace-root pubspec.yaml), a
+        # `path: ../shared` dependency, or a parent `settings.gradle` — none of
+        # which are visible when only `<checkout>/<module_dir>` is mounted. The
+        # old `-v <checkout>/<module_dir>:/work` made every such subdir build
+        # fail fast (`flutter pub get` could not find the workspace root) → a
+        # redacted `build_failed` / `classified.kind:unknown`. Mounting the whole
+        # checkout matches the chown below (which already covers the entire
+        # checkout for exactly this reason) and is behaviour-preserving: a root
+        # build (module_dir='') → `-w /work` (identical to before), and a
+        # self-contained subdir build runs in the same workdir with the parent
+        # merely visible (unused → no behaviour change). (Found by the APK
+        # real-E2E subdir build of flutter/samples `animations`, T-E4 follow-up,
+        # v60.)
+        rel = module_dir.strip('/') if module_dir else ''
+        cwd_in = f'/work/{rel}' if rel else '/work'
         # The clone runs as root in the openhands-app host container, so the
         # checkout tree is owned by uid 0. The apk-builder image runs the build
         # as the non-root `builder` user (uid 10001), which therefore could not
@@ -622,7 +639,7 @@ def _default_build_deps(token: Optional[str]) -> BuildDeps:
         # checkout — `flutter pub get` died with "Cannot open file ... pubspec.lock
         # (OS Error: Permission denied, errno = 13)". Hand the whole checkout to
         # the builder uid first so the offline-prepared writes land. We chown the
-        # *entire* checkout (not just `workdir`) because the build resolves
+        # *entire* checkout (not just the module dir) because the build resolves
         # paths above module_dir (e.g. a melos/monorepo root). (Found by the APK
         # real-E2E, 2026-06-06, v58.)
         builder_uid = os.getenv('POCKETHANDS_APK_BUILDER_UID', '10001')
@@ -645,7 +662,7 @@ def _default_build_deps(token: Optional[str]) -> BuildDeps:
             'docker', 'run', '--rm', '--network', net,
             '--memory', os.getenv('POCKETHANDS_APK_MEM', '4g'),
             '--cpus', os.getenv('POCKETHANDS_APK_CPUS', '2'),
-            '-v', f'{workdir}:/work', '-w', '/work',
+            '-v', f'{checkout}:/work', '-w', cwd_in,
             _BUILDER_IMAGE, 'bash', '-lc', inner,
         ]
         return run(argv, None)

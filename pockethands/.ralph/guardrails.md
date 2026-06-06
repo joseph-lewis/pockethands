@@ -104,3 +104,15 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
   in production (real clones land in `/tmp/apk/github_<id>/<build_id>`).
 - **Rule going forward:** validate the build-farm's docker-out-of-docker behavior with a REAL
   `POST /api/v1/apk/build` (the socket path), not standalone `docker run` probes from the WSL shell.
+
+### [2026-06-07 05:25] The active POCKETHANDS_IMAGE env line must be a BARE tag (no inline comment)
+- **Trigger:** deploying v60; bumped POCKETHANDS_IMAGE in /home/claude/openhands-app.env via sed.
+- **Failure:** `systemctl --user restart openhands-app` failed — the sed appended an inline
+  comment `... (iter-058 ...)`, so the env value became `tag (iter-058 ...)` with spaces → an
+  invalid docker image ref → the `--rm` supervisor's `docker run` rejected it.
+- **Root cause:** systemd EnvironmentFile values are LITERAL (no shell parsing) — a trailing
+  `# comment` / `(note)` becomes part of the value. The prior history lines that look like they
+  carry comments are all `#`-commented-out lines; the single ACTIVE line has no inline comment.
+- **Rule going forward:** set the active line to `POCKETHANDS_IMAGE=<bare-tag>` only. Put any note
+  on a separate `#`-prefixed line. After restart, verify `docker inspect --format '{{.Config.Image}}'
+  openhands-app` equals the bare tag (no spaces) before declaring deploy done.
