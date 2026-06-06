@@ -6,6 +6,55 @@
 
 ---
 
+## 5b. NPM_TOKEN repo secret — one-time operator setup for auto-publish (PRD §5.5)
+
+The `.github/workflows/notify-publish.yml` workflow auto-publishes
+`@trygocode/notify` to npm whenever a `notify-v*.*.*` git tag is pushed (the
+Ralph loop creates + pushes that tag as its final build step). The workflow
+authenticates to npm with a repo secret named **`NPM_TOKEN`**. This secret is
+the **only human gate** in the publish pipeline — without it the workflow fails
+closed (it never publishes unauthenticated).
+
+**Why this is human-only (verified 2026-06-05):** npm gates access-token
+creation behind the account password + 2FA, and npmjs.com sits behind a
+Cloudflare **Turnstile** that blocks every automated browser (debug-Chrome
+headed, dedicated-profile headless, etc.). An agent cannot mint the token — the
+operator creates it in their real browser and hands it over. The agent CAN then
+set the GitHub secret with `gh` (no browser needed).
+
+**Steps (do once):**
+
+1. **Create an npm granular access token** at
+   <https://www.npmjs.com/settings/~/tokens> → *Generate New Token* →
+   *Granular Access Token*:
+   - **Permissions:** Read and write.
+   - **Packages:** scope to `@trygocode/notify` (not "all packages").
+   - **Expiration:** set a reasonable rotation window (e.g. 90 days) and note
+     the renewal date.
+   - Copy the token value (shown once).
+2. **Add it as the `NPM_TOKEN` repo secret.** Either:
+   - Browser: GitHub repo → *Settings* → *Secrets and variables* → *Actions* →
+     *New repository secret* → name `NPM_TOKEN`, paste the value; **or**
+   - CLI (no browser; `gh` already logged in):
+     ```bash
+     printf '%s' '<paste-token>' | gh secret set NPM_TOKEN
+     ```
+3. **Verify** the secret exists (value is never echoed):
+   ```bash
+   gh secret list | grep NPM_TOKEN
+   ```
+
+After this, pushing a `notify-v0.2.0` tag triggers the workflow → it builds +
+tests + typechecks, asserts tag == `package.json` == `src/version.ts` versions,
+skips if that version is already on npm, then `npm publish --access public
+--provenance`. Re-runs on an already-published version are safe no-ops.
+
+> The loop must NOT attempt to create the npm token or place it in the repo. If
+> the secret is missing the workflow simply fails closed — no broken or
+> unauthenticated publish is possible.
+
+---
+
 ## 7. WHAT THE USER (JOSEPH) MUST DO MANUALLY — do NOT attempt these in the loop
 
 The implementing Ralph loop must **build everything else** but explicitly STOP at
