@@ -13,7 +13,7 @@
 - [x] Bundled asset confirmed present in built APK + `.app`.
 - [x] No regression: deep-link, title decoration, dedup, retry all still pass.
 - [x] Feature Catalog updated (✅ branded sound).
-- [ ] All work committed (AGENTS.md rule 5 — commit before any Ralph op).
+- [x] All work committed (AGENTS.md rule 5 — commit before any Ralph op).
 <!-- TASKS_END -->
 
 ## When all boxes are checked
