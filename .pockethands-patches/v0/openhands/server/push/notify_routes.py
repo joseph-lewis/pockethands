@@ -1079,6 +1079,8 @@ async def _spawn_launch_loop(
     model_override: Optional[str],
     prd_filename: Optional[str],
     branch_suffix: Optional[str],
+    origin: Optional[str] = None,
+    ide: Optional[str] = None,
 ) -> dict[str, Any]:
     """Spawn the loop through the SHARED ralph ``_spawn_loop`` (Remote Autopilot
     Launch PRD §3.2 step 7).
@@ -1090,6 +1092,12 @@ async def _spawn_launch_loop(
     OH JWT via ``oh_jwt_override`` instead of an inbound header (the headless
     desktop never held one). Lazily imported (overlay import-discipline). Returns
     the supervisor's loop status dict (carries ``loop_id``).
+
+    ``origin``/``ide`` are the §3.3 origin-labelling fields stamped into the loop's
+    owner metadata at spawn (``origin="ide-launch"`` + the sanitized IDE label) so
+    the app + the completion/halt push can badge "Autopilot (from <IDE>)". They
+    flow straight into ``_spawn_loop`` → ``_register_project_owner`` (additive — a
+    JWT-launched loop passes neither).
 
     A dedicated seam so tests can either monkeypatch it (route-shape assertions)
     or drive it against a fake supervisor (owner-registration assertion).
@@ -1108,6 +1116,8 @@ async def _spawn_launch_loop(
         prd_filename=prd_filename or 'ralph-prd.md',
         branch_suffix=branch_suffix,
         oh_jwt_override=oh_jwt,
+        origin=origin,
+        ide=ide,
     )
 
 
@@ -1159,6 +1169,13 @@ async def _launch_loop(
     # minted token + the validated runner kind / optional model override.
     prd = await _resolve_launch_prd(user_id, body)
     project_id = f'{_LAUNCH_PROJECT_ID_PREFIX}-{uuid.uuid4()}'
+    # T4 (PRD §3.3): stamp the server-forced ``origin`` + the (already
+    # boundary-sanitized) ``ide`` label into the loop's owner metadata at spawn so
+    # the app's Active-Runs tile + the completion/halt push can badge "Autopilot
+    # (from <IDE>)". ``body.ide`` was control-char-stripped + ≤32-char-capped by
+    # ``LaunchRequest._sanitize_ide`` (None when blank/unknown → the banner omits
+    # the "(from X)" suffix). The origin is NEVER client-settable (``extra="forbid"``
+    # rejects a body ``origin``).
     loop_status = await _spawn_launch_loop(
         user_id=user_id,
         project_id=project_id,
@@ -1168,6 +1185,8 @@ async def _launch_loop(
         model_override=body.model_override,
         prd_filename=body.prd_filename,
         branch_suffix=body.branch_suffix,
+        origin=_LAUNCH_ORIGIN,
+        ide=body.ide,
     )
     # The minted credential's job is done — it lives ONLY in the spawned loop's
     # ephemeral env now. Drop the reference so it is never returned/logged/persisted

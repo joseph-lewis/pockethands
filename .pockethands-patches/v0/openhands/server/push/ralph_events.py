@@ -111,6 +111,13 @@ class RalphEventResult:
     successes: int
     degraded_reason: Optional[str] = None
     last_block_reason: Optional[str] = None
+    # Remote Autopilot Launch PRD §3.3 origin labelling. ``origin`` is
+    # ``"ide-launch"`` for a loop fired from a desktop IDE (None for an
+    # app/JWT-launched loop); ``ide`` is the sanitized free-text IDE label (or
+    # None → the banner omits the "(from X)" suffix). Surfaced on the result so
+    # the ``/notify`` response + observability log carry it.
+    origin: Optional[str] = None
+    ide: Optional[str] = None
 
     def as_log_dict(self) -> dict[str, Any]:
         return {
@@ -122,6 +129,8 @@ class RalphEventResult:
             "successes": self.successes,
             "degraded_reason": self.degraded_reason,
             "last_block_reason": self.last_block_reason,
+            "origin": self.origin,
+            "ide": self.ide,
         }
 
 
@@ -152,6 +161,8 @@ async def send_ralph_event(
     project_id: str,
     detail: Optional[str] = None,
     last_block_reason: Optional[str] = None,
+    origin: Optional[str] = None,
+    ide: Optional[str] = None,
 ) -> RalphEventResult:
     """Fan out one Ralph loop event to the owning user's devices (best-effort).
 
@@ -178,6 +189,18 @@ async def send_ralph_event(
         it becomes the push body when no explicit ``detail`` override was given,
         and is always surfaced on the result (and thus the ``/notify`` response)
         so the dashboard shows the SPECIFIC pause reason.
+    origin:
+        Optional origin label (Remote Autopilot Launch PRD §3.3). For a loop
+        fired from a desktop IDE this is ``"ide-launch"``; the caller
+        (``/ralph/notify``) reads it from the loop's owner marker. When present
+        it rides the FCM ``data`` payload (``data.origin``) so the client banner
+        can read "Autopilot (from <IDE>) — done"; absent (an app/JWT-launched
+        loop) the payload keeps its existing origin-less shape (back-compat).
+    ide:
+        Optional sanitized free-text IDE label (``cursor`` / ``claude_code`` /
+        …). Already banner-safe (sanitized at the launch request boundary). Rides
+        ``data.ide`` when present; blank/None → the client omits the "(from X)"
+        suffix (PRD §3.3 "Unknown/blank → omit").
 
     Returns
     -------
@@ -198,6 +221,18 @@ async def send_ralph_event(
     conversation_id = project_id
     link = deep_link_for(conversation_id)
     title, body = _title_and_body(kind, detail, last_block_reason)
+
+    # Origin labelling (PRD §3.3): forward ``origin``/``ide`` to the client via the
+    # string-only FCM ``data`` payload so the banner can read "Autopilot (from
+    # <IDE>)". Built once and reused on every leg. Only NON-empty values are added
+    # so an app/JWT-launched loop (no origin) keeps the exact pre-T4 payload —
+    # existing clients are unaffected. ``ide`` is already banner-sanitized
+    # upstream, so no control char can reach the payload here.
+    origin_data: dict[str, str] = {}
+    if origin:
+        origin_data["origin"] = origin
+    if ide:
+        origin_data["ide"] = ide
 
     successes = 0
     send_attempted = False
@@ -222,7 +257,7 @@ async def send_ralph_event(
                 kind=kind,
                 title=title,
                 body=body,
-                data_extra={"source": "gocode", "autopilot": "true"},
+                data_extra={"source": "gocode", "autopilot": "true", **origin_data},
             )
         except Exception as exc:  # noqa: BLE001 — best-effort, never break the loop
             degraded_reason = f"send_error: {exc}"
@@ -242,6 +277,8 @@ async def send_ralph_event(
         successes=successes,
         degraded_reason=degraded_reason,
         last_block_reason=last_block_reason,
+        origin=origin,
+        ide=ide,
     )
 
     # One structured observability line per event (user-blocking path). A

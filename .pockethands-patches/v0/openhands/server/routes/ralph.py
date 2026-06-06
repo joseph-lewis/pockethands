@@ -544,7 +544,12 @@ def _legacy_owner_marker_path(
 
 
 def _register_project_owner(
-    supervisor: RalphSupervisor, project_id: str, user_id: str
+    supervisor: RalphSupervisor,
+    project_id: str,
+    user_id: str,
+    *,
+    origin: Optional[str] = None,
+    ide: Optional[str] = None,
 ) -> None:
     """Best-effort: stamp the loop's owning ``user_id`` into ``owner.json``.
 
@@ -553,12 +558,28 @@ def _register_project_owner(
     sandbox-writable workspace). Failure to write the marker must NEVER break loop
     start — a missing marker simply means ``/notify`` will fail-closed (403) for
     that project until it is re-registered, which is the safe default.
+
+    ``origin`` / ``ide`` are the Remote Autopilot Launch PRD §3.3 origin-labelling
+    fields: an IDE-launched loop stamps ``origin="ide-launch"`` + a sanitized
+    ``ide`` label so the app's Active-Runs tile + the completion/halt push can
+    badge "Autopilot (from <IDE>)". They are ADDITIVE — written ONLY when present,
+    so a JWT-launched loop's marker keeps its original ``{'owner_user_id': ...}``
+    shape and every existing reader (``_read_project_owner`` /
+    ``_owner_from_marker``) is unaffected. The ``ide`` label is already
+    banner-sanitized at the launch request boundary (notify_routes
+    ``LaunchRequest._sanitize_ide``); this function persists whatever it is given
+    verbatim.
     """
     try:
         marker = _supervisor_owner_path(supervisor, project_id)
         marker.parent.mkdir(parents=True, exist_ok=True)
+        payload: dict[str, str] = {'owner_user_id': user_id}
+        if origin:
+            payload['origin'] = origin
+        if ide:
+            payload['ide'] = ide
         marker.write_text(
-            json.dumps({'owner_user_id': user_id}, indent=2) + '\n',
+            json.dumps(payload, indent=2) + '\n',
             encoding='utf-8',
         )
     except OSError as exc:  # pragma: no cover - disk failure is non-fatal here
@@ -606,6 +627,33 @@ def _read_project_owner(
         _register_project_owner(supervisor, project_id, legacy_owner)
         return legacy_owner
     return None
+
+
+def _read_project_origin(
+    supervisor: RalphSupervisor, project_id: str
+) -> tuple[Optional[str], Optional[str]]:
+    """Read the loop's ``(origin, ide)`` labels from the owner marker, if any.
+
+    Remote Autopilot Launch PRD §3.3: an IDE-launched loop stamped
+    ``origin``/``ide`` into ``owner.json`` at spawn (:func:`_register_project_owner`).
+    ``/notify`` reads them back to thread the origin into the completion/halt push
+    payload ("Autopilot (from <IDE>)"). Reads the SAME authoritative
+    supervisor-owned marker the ownership check trusts (the legacy in-workspace
+    marker never carried these fields, so it is not consulted here). Returns
+    ``(None, None)`` when the marker is absent / malformed / carries no origin —
+    a JWT-launched loop has no origin, so the push degrades to its existing
+    origin-less shape (back-compat). The ``ide`` is independent of ``origin``: a
+    blank/omitted ``ide`` (the PRD's "unknown IDE → omit the (from X) suffix")
+    returns ``None`` for that slot while ``origin`` may still be present.
+    """
+    data = _read_json(_supervisor_owner_path(supervisor, project_id))
+    if not isinstance(data, dict):
+        return None, None
+    origin = data.get('origin')
+    ide = data.get('ide')
+    origin = origin if isinstance(origin, str) and origin else None
+    ide = ide if isinstance(ide, str) and ide else None
+    return origin, ide
 
 
 def _read_queue(ralph_dir: Path) -> dict:
@@ -672,6 +720,8 @@ async def _spawn_loop(
     init_args: Optional[list[str]] = None,
     hang_overrides: Optional[dict[str, int]] = None,
     oh_jwt_override: Optional[str] = None,
+    origin: Optional[str] = None,
+    ide: Optional[str] = None,
 ) -> dict:
     """Resolve the effective runner kind/model/JWT and spawn a loop.
 
@@ -729,8 +779,13 @@ async def _spawn_loop(
         )
         # Register the loop to its owner so a later POST /ralph/notify can prove
         # the caller owns this project (Phase 7 AUTHZ). Best-effort: a failed
-        # marker write must never fail an otherwise-successful start.
-        _register_project_owner(supervisor, project_id, user_id)
+        # marker write must never fail an otherwise-successful start. The
+        # ``origin``/``ide`` labels (Remote Autopilot Launch PRD §3.3) are stamped
+        # alongside the owner ONLY when present — a JWT-launched loop passes
+        # neither, so its marker keeps its original shape (additive).
+        _register_project_owner(
+            supervisor, project_id, user_id, origin=origin, ide=ide
+        )
         return status
     except ProjectNotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc
@@ -1205,6 +1260,13 @@ async def ralph_notify(
             },
         )
 
+    # Thread the loop's origin labelling into the push (Remote Autopilot Launch
+    # PRD §3.3): an IDE-launched loop stamped ``origin``/``ide`` into its owner
+    # marker at spawn, so the completion/halt banner can read "Autopilot (from
+    # <IDE>)". A JWT-launched loop has neither → ``(None, None)`` → the push keeps
+    # its existing origin-less payload (back-compat). The ``ide`` was already
+    # banner-sanitized at the launch boundary, so it is safe to forward verbatim.
+    origin, ide = _read_project_origin(supervisor, body.project_id)
     result = await send_ralph_event(
         dispatcher,
         kind=body.event,
@@ -1212,6 +1274,8 @@ async def ralph_notify(
         project_id=body.project_id,
         detail=body.detail,
         last_block_reason=body.last_block_reason,
+        origin=origin,
+        ide=ide,
     )
     return {'ok': True, **result.as_log_dict()}
 
