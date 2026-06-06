@@ -27,6 +27,16 @@
 - Commit: (this iter)
 - Notes: Prev PRD (branded notification T-S1..T-S6) completed @ iter-052; queue advanced + re-scaffolded fresh tracker w/ placeholder. Replaced placeholder with real T-DW1..T-DW7 (each w/ PRD verify criteria). No code touched. Next iter picks up T-DW1.
 
+### iter-054 @ 2026-06-06 16:42
+- Task picked: T-DW7: Docs + catalog truth-source update — flip GOCODE_FEATURE_CATALOG.md Dynamic Workflows QUEUED→SHIPPED + add short docs/ summary (key files + shared-truth boundary) per project-docs rule
+- Result: success
+- Tests: pass (flutter test scoped to DW test files — dynamic_workflow_defaults_service/dynamic_workflow_tile/manual_dynamic_workflow_action/slash_command_handler → All tests passed +80; full suite forbidden per long-running rule 6; docs-only change, zero .dart touched)
+- Lint: pass (flutter analyze — No issues found, 2.9s)
+- Sentinel: skipped (infra) — runId rspt01qbhx3wc7ejtw1kv8ow failed ANALYZER_NO_REPO_ACCESS (Core repoPath is pockethands/ but docs live one level up at repo root OpenHandApp/docs/, can't read changed files); skip_if_unreachable=true → gate passed per §15 (same infra pattern as iter-047)
+- Files changed: docs/GOCODE_FEATURE_CATALOG.md, docs/POCKETHANDS_DYNAMIC_WORKFLOWS_SUMMARY.md
+- Commit: (this iter)
+- Notes: Final task of Dynamic Workflows PRD. Catalog §12 entry 🔵→✅ SHIPPED. New summary mirrors POCKETHANDS_REMOTE_AUTOPILOT_LAUNCH_SUMMARY.md format + project-docs-generation rule sections; every key-file/test claim verified against committed iters 48-53. Summary placed in OpenHandApp/docs/ (next to PRD+catalog, matching Remote-Autopilot precedent), not pockethands/docs/, since that's where the companion PRD/catalog live. All T-DW1..T-DW7 now checked → next iter sees zero unchecked → RALPH_ALL_DONE.
+
 ### iter-048 @ 2026-06-06 15:51
 - Task picked: T-DW1: Register `@bigsms/claude-workflows` as a bundled/opt-in stdio MCP (transport-first, NOT docker YAML); surface as opt-in toggle on Global MCPs screen
 - Result: success

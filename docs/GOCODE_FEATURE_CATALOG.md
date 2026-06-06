@@ -452,7 +452,7 @@ These three are **next up**, building automatically in order. They turn GoCode f
   `POCKETHANDS_REMOTE_AUTOPILOT_LAUNCH_PRD_2026-06-05.md`; shipped-pipeline summary:
   `POCKETHANDS_REMOTE_AUTOPILOT_LAUNCH_SUMMARY.md`.)*
 
-- 🔵 **Dynamic Workflows (Fan-Out hardening layer)** *(PRD written)* — For a hard,
+- ✅ **Dynamic Workflows (Fan-Out hardening layer)** *(SHIPPED — code-complete)* — For a hard,
   **wide** task (audit every file, generate a 100-item checklist, review N modules),
   the agent can **fan out 50–110 cheap worker agents concurrently** — decompose →
   fan-out → synthesize — and return one merged answer, with a **live progress tile**
@@ -461,9 +461,11 @@ These three are **next up**, building automatically in order. They turn GoCode f
   (one-tap "Run as Dynamic Workflow" + `/workflow`). **Zero algorithm duplication** —
   GoCode consumes the *shared* `@bigsms/claude-workflows` MCP whose engine lives in
   the `claude-pty-bridge` repo (one shared source of truth); the key/endpoint stay
-  local per user. *(Orthogonal to Autopilot: Autopilot is deep/sequential, Dynamic
+  local per user. Per-user creds isolation + a `maxAgents` cost guardrail clamped to
+  `[1, 110]`. *(Orthogonal to Autopilot: Autopilot is deep/sequential, Dynamic
   Workflows is wide/concurrent — they compose. PRD:
-  `POCKETHANDS_DYNAMIC_WORKFLOWS_PRD_2026-06-05.md`.)*
+  `POCKETHANDS_DYNAMIC_WORKFLOWS_PRD_2026-06-05.md`; shipped summary:
+  `POCKETHANDS_DYNAMIC_WORKFLOWS_SUMMARY.md`.)*
 
 - 🔵 **Install APK (Replit-style on-device install)** *(PRD written, queued)* — A
   **"Install"** button on a project that detects an installable **Android** repo
