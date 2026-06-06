@@ -31,6 +31,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/server/server_config.dart';
 import '../services/ralph_api.dart';
+import '../widgets/origin_badge.dart';
 
 /// Full-screen rich progress report for one project's Ralph loop, or —
 /// when [archiveSlug] is supplied — for one archived `.ralph-<slug>/`.
@@ -39,6 +40,7 @@ class RalphProgressScreen extends ConsumerStatefulWidget {
     super.key,
     required this.projectId,
     this.title,
+    this.ideLabel,
     this.archiveSlug,
   });
 
@@ -54,6 +56,11 @@ class RalphProgressScreen extends ConsumerStatefulWidget {
   /// Shown after "Ralph report: " in the app bar (typically the branch
   /// suffix). Falls back to [archiveSlug], then [projectId].
   final String? title;
+
+  /// IDE label when this loop was launched from a desktop IDE (Remote
+  /// Autopilot Launch §5 #2). When set, the header badges "Launched from
+  /// `<IDE>`".
+  final String? ideLabel;
 
   /// When set, the screen reads `GET /ralph/review?archive=<slug>`
   /// instead of `/progress` — the archived-report variant (T-RP-K3.4).
@@ -120,14 +127,23 @@ class _RalphProgressScreenState extends ConsumerState<RalphProgressScreen> {
   Widget build(BuildContext context) {
     final titleSuffix =
         widget.title ?? widget.archiveSlug ?? widget.projectId;
+    final ideLabel = widget.ideLabel;
+    final titleText = widget.archiveSlug != null
+        ? 'Autopilot archive: $titleSuffix'
+        : 'Autopilot report: $titleSuffix';
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          widget.archiveSlug != null
-              ? 'Autopilot archive: $titleSuffix'
-              : 'Autopilot report: $titleSuffix',
-          overflow: TextOverflow.ellipsis,
-        ),
+        title: (ideLabel != null && ideLabel.isNotEmpty)
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(titleText, overflow: TextOverflow.ellipsis),
+                  const SizedBox(height: 2),
+                  OriginBadge(ide: ideLabel, compact: true),
+                ],
+              )
+            : Text(titleText, overflow: TextOverflow.ellipsis),
       ),
       body: RefreshIndicator(
         onRefresh: _load,

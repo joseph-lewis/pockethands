@@ -46,7 +46,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
+import '../../screens/ralph_dashboard_screen.dart';
 import '../../services/background_polling.dart';
+import '../../services/ralph_api.dart';
+import '../../widgets/origin_badge.dart';
 import '../conversations/chat_screen.dart';
 import '../projects/app_conversation.dart';
 import '../projects/app_conversations_service.dart';
@@ -82,6 +85,7 @@ class ActiveRunsState {
     required this.isRefreshing,
     this.result,
     this.lastUpdatedAt,
+    this.ideLoops = const <RalphActiveLoop>[],
   });
 
   /// True on the very first poll, before any result has come back.
@@ -102,17 +106,26 @@ class ActiveRunsState {
   /// "Last refreshed Xs ago" in the empty / steady state.
   final DateTime? lastUpdatedAt;
 
+  /// IDE-launched loops discovered via `GET /ralph/active` (origin ==
+  /// `ide-launch`). These are merged into the displayed list so a loop
+  /// fired from a desktop IDE — whose conversation id the app never knew
+  /// — shows up here, badged "Launched from `<IDE>`". Empty when discovery
+  /// is unavailable or no IDE loops are running.
+  final List<RalphActiveLoop> ideLoops;
+
   ActiveRunsState copyWith({
     bool? isLoading,
     bool? isRefreshing,
     AppConversationsResult? result,
     DateTime? lastUpdatedAt,
+    List<RalphActiveLoop>? ideLoops,
   }) {
     return ActiveRunsState(
       isLoading: isLoading ?? this.isLoading,
       isRefreshing: isRefreshing ?? this.isRefreshing,
       result: result ?? this.result,
       lastUpdatedAt: lastUpdatedAt ?? this.lastUpdatedAt,
+      ideLoops: ideLoops ?? this.ideLoops,
     );
   }
 }
@@ -185,11 +198,25 @@ class ActiveRunsController extends Notifier<ActiveRunsState> {
       baseUrl: baseUrl,
       statusIn: kActiveRunsStatusFilter,
     );
+    // Discover IDE-launched loops (Remote Autopilot Launch §5 #1). This is
+    // a best-effort, additive merge: a transient failure of the discovery
+    // endpoint must NEVER break the primary conversation list, so we keep
+    // the previously-known IDE loops on error instead of clearing them.
+    var ideLoops = state.ideLoops;
+    try {
+      final loops = await ref.read(ralphApiProvider).active(baseUrl: baseUrl);
+      ideLoops = loops
+          .where((l) => l.isIdeLaunched)
+          .toList(growable: false);
+    } catch (_) {
+      // Keep the prior list — discovery is supplementary, not load-bearing.
+    }
     state = ActiveRunsState(
       isLoading: false,
       isRefreshing: false,
       result: result,
       lastUpdatedAt: DateTime.now(),
+      ideLoops: ideLoops,
     );
     // Tell the M5 background poller whether there's anything live so
     // it can spin up / shut down its background timer. We only flip
@@ -269,16 +296,81 @@ class ActiveRunsScreen extends ConsumerWidget {
       AppConversationsUnauthorized() => const _ActiveRunsUnauthorized(),
       AppConversationsError(:final message) =>
         _ActiveRunsError(message: message),
-      AppConversationsOk(:final items) when items.isEmpty =>
-        const _ActiveRunsEmpty(),
-      AppConversationsOk(:final items) => _ActiveRunsList(items: items),
+      AppConversationsOk(:final items) => _buildOkBody(items, state.ideLoops),
     };
+  }
+
+  /// Merges the JWT/app conversation rows with the discovered IDE-launched
+  /// loops (Remote Autopilot Launch §5 #1). An IDE loop whose project id is
+  /// already in [items] just gets its origin badge; one the conversation
+  /// search didn't return is appended as a synthesized row so it still shows
+  /// up. Falls back to the empty state only when BOTH sources are empty.
+  Widget _buildOkBody(
+    List<AppConversation> items,
+    List<RalphActiveLoop> ideLoops,
+  ) {
+    final ideByProjectId = <String, RalphActiveLoop>{
+      for (final loop in ideLoops) loop.projectId: loop,
+    };
+    final existingIds = items.map((c) => c.id).toSet();
+    final synthesized = ideLoops
+        .where((l) => !existingIds.contains(l.projectId))
+        .map(_conversationFromLoop)
+        .toList(growable: false);
+    final merged = <AppConversation>[...items, ...synthesized];
+    if (merged.isEmpty) return const _ActiveRunsEmpty();
+    return _ActiveRunsList(items: merged, ideByProjectId: ideByProjectId);
   }
 }
 
+/// Synthesizes a list row for an IDE-launched loop the conversation search
+/// didn't return (its conversation id was generated server-side, so the app
+/// never knew it). Title falls back to a generic label when the loop has no
+/// PRD H1 yet.
+AppConversation _conversationFromLoop(RalphActiveLoop loop) => AppConversation(
+      id: loop.projectId,
+      title: (loop.prdTitle != null && loop.prdTitle!.trim().isNotEmpty)
+          ? loop.prdTitle!
+          : 'Autopilot loop',
+      status: _statusFromRalph(loop.status),
+      lastUpdatedAt: loop.startedAt,
+    );
+
+/// Maps the server's open-ended Ralph loop status vocabulary onto the
+/// coarse [AppConversationStatus] the row pill renders. `/ralph/active`
+/// only ever returns non-terminal loops, so `running`/`paused_question`
+/// dominate; the rest are mapped defensively.
+AppConversationStatus _statusFromRalph(String? status) {
+  switch (status) {
+    case 'running':
+    case 'waiting_for_network':
+      return AppConversationStatus.running;
+    case 'paused_question':
+      return AppConversationStatus.awaitingInput;
+    case 'paused_thrash':
+    case 'blocked':
+      return AppConversationStatus.paused;
+    case 'completed':
+      return AppConversationStatus.done;
+    case 'stopped':
+      return AppConversationStatus.idle;
+    default:
+      return AppConversationStatus.unknown;
+  }
+}
+
+
 class _ActiveRunsList extends ConsumerWidget {
-  const _ActiveRunsList({required this.items});
+  const _ActiveRunsList({
+    required this.items,
+    this.ideByProjectId = const <String, RalphActiveLoop>{},
+  });
   final List<AppConversation> items;
+
+  /// IDE-launched loops keyed by project/conversation id. A row whose id
+  /// is present here renders the "Launched from `<IDE>`" badge and taps
+  /// through to the existing Autopilot dashboard rather than the chat.
+  final Map<String, RalphActiveLoop> ideByProjectId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -289,6 +381,8 @@ class _ActiveRunsList extends ConsumerWidget {
       physics: const AlwaysScrollableScrollPhysics(),
       itemBuilder: (context, i) {
         final conv = items[i];
+        final ideLoop = ideByProjectId[conv.id];
+        final ideLabel = ideLoop?.ide;
         return ListTile(
           key: ValueKey('active-run-row-${conv.id}'),
           isThreeLine: true,
@@ -299,15 +393,32 @@ class _ActiveRunsList extends ConsumerWidget {
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
-          subtitle: _ActiveRunSubtitle(conv: conv, now: now),
+          subtitle: _ActiveRunSubtitle(
+            conv: conv,
+            now: now,
+            ideLabel: ideLabel,
+          ),
           trailing: _ActiveRunRowMenu(conv: conv),
           onTap: () {
-            // ChatScreen ids are opaque uuids — safe as a path
-            // parameter (no embedded `/`).
-            GoRouter.of(context).pushNamed(
-              ChatScreen.routeName,
-              pathParameters: {'id': conv.id},
-            );
+            // Both ids are opaque uuids — safe as a path parameter (no
+            // embedded `/`). An IDE-launched loop opens the existing
+            // Autopilot dashboard (stream/progress/stop/answer hub),
+            // carrying its IDE label so those headers can badge the
+            // origin too (§5 #2). A plain conversation opens the chat.
+            if (ideLoop != null) {
+              GoRouter.of(context).pushNamed(
+                RalphDashboardScreen.routeName,
+                pathParameters: {'projectId': conv.id},
+                queryParameters: {
+                  if (ideLabel != null && ideLabel.isNotEmpty) 'ide': ideLabel,
+                },
+              );
+            } else {
+              GoRouter.of(context).pushNamed(
+                ChatScreen.routeName,
+                pathParameters: {'id': conv.id},
+              );
+            }
           },
         );
       },
@@ -384,9 +495,17 @@ class _ActiveRunRowMenu extends ConsumerWidget {
 }
 
 class _ActiveRunSubtitle extends StatelessWidget {
-  const _ActiveRunSubtitle({required this.conv, required this.now});
+  const _ActiveRunSubtitle({
+    required this.conv,
+    required this.now,
+    this.ideLabel,
+  });
   final AppConversation conv;
   final DateTime now;
+
+  /// IDE label when this row is an IDE-launched loop (e.g. `cursor`).
+  /// Renders the "Launched from `<IDE>`" origin badge.
+  final String? ideLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -433,6 +552,10 @@ class _ActiveRunSubtitle extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
           ),
+        ],
+        if (ideLabel != null) ...[
+          const SizedBox(height: 4),
+          OriginBadge(ide: ideLabel!),
         ],
       ],
     );

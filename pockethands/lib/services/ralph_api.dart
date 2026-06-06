@@ -1853,6 +1853,90 @@ class RalphPrdDocument {
   String toString() => 'RalphPrdDocument($projectId, ${prdTitle ?? '<untitled>'})';
 }
 
+// ─── /active ────────────────────────────────────────────────────────
+
+/// A single running loop returned by `GET /ralph/active` — the per-user
+/// discovery projection that lets the phone app surface loops it did NOT
+/// launch itself (Remote Autopilot Launch PRD §5 client work #1). An
+/// IDE-launched loop's `projectId` is generated server-side, so the app
+/// has no other way to learn it exists; this endpoint is how it
+/// DISCOVERS it and merges it into the Active Runs screen.
+///
+/// [origin]/[ide] are `null` for a JWT/app-launched loop (which carries
+/// no origin marker); for an IDE-launched loop they read e.g.
+/// `origin: "ide-launch"`, `ide: "cursor"` — enough for the
+/// "Launched from Cursor" badge (§3.3) without a second round-trip.
+@immutable
+class RalphActiveLoop {
+  const RalphActiveLoop({
+    required this.projectId,
+    required this.loopId,
+    this.origin,
+    this.ide,
+    this.prdTitle,
+    this.status,
+    this.startedAt,
+  });
+
+  /// The loop's project id (== conversation id, §3.1) — the opaque uuid
+  /// the app uses to open the existing stream/progress/stop/answer
+  /// screens for this loop.
+  final String projectId;
+
+  /// The loop id (e.g. `openhandapp-20260606-031234`).
+  final String loopId;
+
+  /// `"ide-launch"` for a desktop-IDE-launched loop, else `null`.
+  final String? origin;
+
+  /// The IDE label (`cursor` | `claude_code` | `opencode` | free text),
+  /// or `null` when the loop was launched from the app / has no origin.
+  final String? ide;
+
+  /// First H1 of the loop's PRD, used as the tile title.
+  final String? prdTitle;
+
+  /// Raw server status string (open-ended vocabulary, see [RalphStatus]).
+  final String? status;
+
+  /// ISO-8601 start timestamp, parsed best-effort.
+  final DateTime? startedAt;
+
+  /// True when this loop was launched from a desktop IDE (so the app
+  /// badges it "Launched from `<IDE>`").
+  bool get isIdeLaunched => origin == 'ide-launch';
+
+  static RalphActiveLoop? fromJson(Object? raw) {
+    final m = _map(raw);
+    if (m == null) return null;
+    final projectId = _str(m['project_id']);
+    if (projectId == null) return null;
+    return RalphActiveLoop(
+      projectId: projectId,
+      loopId: _strOr(m['loop_id'], ''),
+      origin: _str(m['origin']),
+      ide: _str(m['ide']),
+      prdTitle: _str(m['prd_title']),
+      status: _str(m['status']),
+      startedAt: _dateTime(m['started_at']),
+    );
+  }
+
+  /// Decodes the `{loops: [...]}` envelope (or a bare array) into a list,
+  /// dropping any malformed rows. Never throws.
+  static List<RalphActiveLoop> listFromJson(Object? raw) {
+    final Object? rows = raw is Map ? raw['loops'] : raw;
+    return _list(rows)
+        .map(RalphActiveLoop.fromJson)
+        .whereType<RalphActiveLoop>()
+        .toList(growable: false);
+  }
+
+  @override
+  String toString() =>
+      'RalphActiveLoop($projectId, ide=${ide ?? '-'}, status=$status)';
+}
+
 // ─── The client ─────────────────────────────────────────────────────
 
 /// Typed client for the server-side Ralph API. One method per REST
@@ -2105,6 +2189,16 @@ class RalphApi {
     final data = await _get('$_prefix/prd', baseUrl,
         query: <String, dynamic>{'project_id': projectId});
     return RalphPrdDocument.fromJson(data);
+  }
+
+  /// `GET /ralph/active` — the caller's currently-running loops. A
+  /// read-only, per-user projection (Remote Autopilot Launch PRD §5.1)
+  /// the Active Runs screen uses to DISCOVER loops it did not launch
+  /// itself (IDE-launched loops carry a server-generated id), and to read
+  /// each loop's `origin`/`ide` for the "Launched from `<IDE>`" badge.
+  Future<List<RalphActiveLoop>> active({required String baseUrl}) async {
+    final data = await _get('$_prefix/active', baseUrl);
+    return RalphActiveLoop.listFromJson(data);
   }
 
   // ── SSE parsing ───────────────────────────────────────────────────

@@ -544,6 +544,14 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         name: RalphDashboardScreen.routeName,
         builder: (context, state) {
           final projectId = state.pathParameters['projectId'] ?? '';
+          // Remote Autopilot Launch §5 #2: an IDE-launched loop carries an
+          // `?ide=<label>` query param so the dashboard (and the stream /
+          // progress screens it opens) badge "Launched from <IDE>". Absent
+          // for app/JWT-launched loops — the badge simply doesn't render.
+          final ide = state.uri.queryParameters['ide'];
+          final ideQuery = (ide != null && ide.isNotEmpty)
+              ? <String, String>{'ide': ide}
+              : const <String, String>{};
           // UX fix batch 2026-06-04 (#5): wire the dashboard's "Stream live",
           // "View report" and queue-strip actions to their (already-registered)
           // screens. Previously these callbacks were null, so the buttons fell
@@ -551,13 +559,16 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           // exist. All three take the same `:projectId` path segment.
           return RalphDashboardScreen(
             projectId: projectId,
+            ideLabel: ide,
             onStreamLive: () => context.pushNamed(
               RalphStreamScreen.routeName,
               pathParameters: {'projectId': projectId},
+              queryParameters: ideQuery,
             ),
             onViewReport: () => context.pushNamed(
               RalphProgressScreen.routeName,
               pathParameters: {'projectId': projectId},
+              queryParameters: ideQuery,
             ),
             onOpenQueue: () => context.pushNamed(
               RalphQueueScreen.routeName,
@@ -571,7 +582,10 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         name: RalphStreamScreen.routeName,
         builder: (context, state) {
           final projectId = state.pathParameters['projectId'] ?? '';
-          return RalphStreamScreen(projectId: projectId);
+          return RalphStreamScreen(
+            projectId: projectId,
+            ideLabel: state.uri.queryParameters['ide'],
+          );
         },
       ),
       GoRoute(
@@ -579,7 +593,10 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         name: RalphProgressScreen.routeName,
         builder: (context, state) {
           final projectId = state.pathParameters['projectId'] ?? '';
-          return RalphProgressScreen(projectId: projectId);
+          return RalphProgressScreen(
+            projectId: projectId,
+            ideLabel: state.uri.queryParameters['ide'],
+          );
         },
       ),
       GoRoute(

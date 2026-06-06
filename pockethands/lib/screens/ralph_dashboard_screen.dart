@@ -41,6 +41,7 @@ import '../core/server/server_config.dart';
 import '../features/conversations/question_card.dart';
 import '../services/ralph_api.dart';
 import '../services/structured_questions.dart';
+import '../widgets/origin_badge.dart';
 
 /// How often [RalphDashboardScreen] re-polls `GET /ralph/status`.
 /// Provider-scoped so widget tests can pin it to "effectively never"
@@ -55,6 +56,7 @@ class RalphDashboardScreen extends ConsumerStatefulWidget {
     super.key,
     required this.projectId,
     this.title,
+    this.ideLabel,
     this.onStreamLive,
     this.onViewReport,
     this.onOpenQueue,
@@ -74,6 +76,11 @@ class RalphDashboardScreen extends ConsumerStatefulWidget {
   /// Shown after "Ralph: " in the app bar (typically the branch
   /// suffix). Falls back to the loop id, then [projectId].
   final String? title;
+
+  /// IDE label when this loop was launched from a desktop IDE (Remote
+  /// Autopilot Launch §5 #2). When set, the header badges "Launched from
+  /// `<IDE>`" so the origin stays visible across the Autopilot screens.
+  final String? ideLabel;
 
   /// Opens the live SSE stream screen (T-RP-K3.2).
   final VoidCallback? onStreamLive;
@@ -253,9 +260,22 @@ class _RalphDashboardScreenState extends ConsumerState<RalphDashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final titleSuffix = widget.title ?? _status?.loopId ?? widget.projectId;
+    final ideLabel = widget.ideLabel;
     return Scaffold(
       appBar: AppBar(
-        title: Text('Autopilot: $titleSuffix', overflow: TextOverflow.ellipsis),
+        title: (ideLabel != null && ideLabel.isNotEmpty)
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Autopilot: $titleSuffix',
+                      overflow: TextOverflow.ellipsis),
+                  const SizedBox(height: 2),
+                  OriginBadge(ide: ideLabel, compact: true),
+                ],
+              )
+            : Text('Autopilot: $titleSuffix',
+                overflow: TextOverflow.ellipsis),
         actions: <Widget>[
           if (_status != null && _isActive)
             TextButton.icon(

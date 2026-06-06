@@ -870,4 +870,66 @@ void main() {
       );
     });
   });
+
+  group('active', () {
+    test('GETs /ralph/active and parses the {loops:[...]} envelope',
+        () async {
+      final adapter = _FakeAdapter()
+        ..on('/ralph/active', _Reply.json(200, <String, dynamic>{
+          'loops': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'project_id': 'loop-1',
+              'loop_id': 'lp1',
+              'origin': 'ide-launch',
+              'ide': 'cursor',
+              'prd_title': 'Refactor auth',
+              'status': 'running',
+              'started_at': '2026-06-06T09:00:00.000Z',
+            },
+            <String, dynamic>{
+              'project_id': 'loop-2',
+              'loop_id': 'lp2',
+              'status': 'running',
+            },
+          ],
+        }));
+      final loops = await _api(adapter).active(baseUrl: _baseUrl);
+      expect(adapter.lastRequest.uri.path, '/api/v1/ralph/active');
+      expect(loops, hasLength(2));
+      final ideLoop = loops.first;
+      expect(ideLoop.projectId, 'loop-1');
+      expect(ideLoop.ide, 'cursor');
+      expect(ideLoop.prdTitle, 'Refactor auth');
+      expect(ideLoop.isIdeLaunched, isTrue);
+      expect(ideLoop.startedAt, isNotNull);
+      // A loop with no origin is not flagged as IDE-launched.
+      expect(loops[1].isIdeLaunched, isFalse);
+      expect(loops[1].ide, isNull);
+    });
+
+    test('tolerates an empty list and drops rows missing project_id',
+        () async {
+      final adapter = _FakeAdapter()
+        ..on('/ralph/active', _Reply.json(200, <String, dynamic>{
+          'loops': <Map<String, dynamic>>[
+            <String, dynamic>{'loop_id': 'no-project'},
+          ],
+        }));
+      final loops = await _api(adapter).active(baseUrl: _baseUrl);
+      expect(loops, isEmpty);
+    });
+
+    test('a 403 (missing ralph:read) surfaces as a RalphApiException',
+        () async {
+      final adapter = _FakeAdapter()
+        ..on('/ralph/active', _Reply.json(403, <String, dynamic>{
+          'detail': 'forbidden',
+        }));
+      expect(
+        () => _api(adapter).active(baseUrl: _baseUrl),
+        throwsA(isA<RalphApiException>()
+            .having((e) => e.statusCode, 'statusCode', 403)),
+      );
+    });
+  });
 }

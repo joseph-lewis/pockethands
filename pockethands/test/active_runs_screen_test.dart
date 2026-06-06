@@ -30,6 +30,7 @@ import 'package:pockethands/features/active_runs/active_runs_screen.dart';
 import 'package:pockethands/features/conversations/chat_screen.dart';
 import 'package:pockethands/features/conversations/events_service.dart';
 import 'package:pockethands/features/projects/app_conversations_service.dart';
+import 'package:pockethands/screens/ralph_dashboard_screen.dart';
 
 class _FakeAdapter implements HttpClientAdapter {
   _FakeAdapter({
@@ -85,6 +86,100 @@ Dio _fakeDio(_FakeAdapter adapter) {
   final dio = Dio();
   dio.httpClientAdapter = adapter;
   return dio;
+}
+
+/// Path-aware fake adapter — replies a different JSON body per request
+/// path. The Active Runs screen now fires TWO polls (the conversation
+/// search AND `GET /ralph/active` discovery), so its tests need to drive
+/// each endpoint independently. Any path with no registered reply gets an
+/// empty 200 array (so a stray `/ralph/status` poll from a pushed
+/// dashboard never crashes the test).
+class _RoutingAdapter implements HttpClientAdapter {
+  _RoutingAdapter(this.replies);
+
+  /// Maps a substring of the request path → the JSON body to return.
+  final Map<String, Object> replies;
+  final List<RequestOptions> requests = <RequestOptions>[];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    Object body = const <Object>[];
+    for (final entry in replies.entries) {
+      if (options.uri.path.contains(entry.key)) {
+        body = entry.value;
+        break;
+      }
+    }
+    final bytes = utf8.encode(jsonEncode(body));
+    return ResponseBody.fromBytes(
+      bytes,
+      200,
+      headers: {
+        Headers.contentTypeHeader: ['application/json'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+/// Harness variant that also registers the Autopilot dashboard route (so
+/// an IDE-launched row can tap through into it) and pins both poll
+/// intervals to "effectively never".
+ProviderScope _ideHarness({
+  required AccountStore store,
+  required _RoutingAdapter adapter,
+}) {
+  final dio = Dio()..httpClientAdapter = adapter;
+  return ProviderScope(
+    overrides: [
+      accountStoreProvider.overrideWithValue(store),
+      apiClientProvider.overrideWithValue(_StubApiClient()),
+      authenticatedDioProvider.overrideWithValue(dio),
+      githubOAuthServiceProvider.overrideWithValue(_StubGitHubOAuthService()),
+      activeRunsPollIntervalProvider
+          .overrideWithValue(const Duration(days: 1)),
+      ralphDashboardPollIntervalProvider
+          .overrideWithValue(const Duration(days: 1)),
+      chatEventsPollIntervalProvider
+          .overrideWithValue(const Duration(days: 1)),
+      goRouterProvider.overrideWith((ref) {
+        return GoRouter(
+          initialLocation: ActiveRunsScreen.routePath,
+          routes: [
+            GoRoute(
+              path: ActiveRunsScreen.routePath,
+              name: ActiveRunsScreen.routeName,
+              builder: (context, state) => const ActiveRunsScreen(),
+            ),
+            GoRoute(
+              path: ChatScreen.routePath,
+              name: ChatScreen.routeName,
+              builder: (context, state) {
+                final id = state.pathParameters['id'] ?? '';
+                return ChatScreen(conversationId: id);
+              },
+            ),
+            GoRoute(
+              path: RalphDashboardScreen.routePath,
+              name: RalphDashboardScreen.routeName,
+              builder: (context, state) => RalphDashboardScreen(
+                projectId: state.pathParameters['projectId'] ?? '',
+                ideLabel: state.uri.queryParameters['ide'],
+              ),
+            ),
+          ],
+        );
+      }),
+    ],
+    child: const GoCodeApp(),
+  );
 }
 
 Future<void> _seedActiveAccount(InMemoryAccountStore store) async {
@@ -515,6 +610,154 @@ void main() {
 
       expect(find.text('No messages yet'), findsOneWidget);
       expect(find.text('Chat conv-1'), findsOneWidget);
+    });
+  });
+
+  group('ActiveRunsScreen IDE-launch discovery (T11)', () {
+    testWidgets(
+        'an IDE-launched loop is discovered and appears with its badge',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      // The conversation search returns nothing — the loop is known ONLY
+      // via the /ralph/active discovery projection (its conversation id
+      // was generated server-side, so the app never knew it).
+      final adapter = _RoutingAdapter({
+        '/api/v1/app-conversations/search': const <Object>[],
+        '/api/v1/ralph/active': const {
+          'loops': [
+            {
+              'project_id': 'loop-1',
+              'loop_id': 'lp1',
+              'origin': 'ide-launch',
+              'ide': 'cursor',
+              'prd_title': 'Refactor the auth module',
+              'status': 'running',
+              'started_at': '2024-01-02T09:00:00Z',
+            },
+          ],
+        },
+      });
+      await tester.pumpWidget(_ideHarness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      // The synthesized row (title from the PRD) shows up...
+      expect(find.text('Refactor the auth module'), findsOneWidget);
+      // ...badged "Launched from Cursor" from the origin metadata.
+      expect(find.text('Launched from Cursor'), findsOneWidget);
+      // It is NOT the empty state.
+      expect(find.text('No active runs'), findsNothing);
+      // Discovery actually hit the endpoint.
+      expect(
+        adapter.requests.any((r) => r.uri.path == '/api/v1/ralph/active'),
+        isTrue,
+      );
+    });
+
+    testWidgets(
+        'badge is merged onto an existing conversation row (no duplicate)',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      // The SAME id is returned by BOTH the conversation search and the
+      // discovery projection — the row must appear exactly once, badged.
+      final adapter = _RoutingAdapter({
+        '/api/v1/app-conversations/search': const <Object>[
+          {
+            'id': 'loop-1',
+            'title': 'Refactor login',
+            'status': 'running',
+          },
+        ],
+        '/api/v1/ralph/active': const {
+          'loops': [
+            {
+              'project_id': 'loop-1',
+              'loop_id': 'lp1',
+              'origin': 'ide-launch',
+              'ide': 'claude_code',
+              'prd_title': 'ignored — conversation title wins',
+              'status': 'running',
+            },
+          ],
+        },
+      });
+      await tester.pumpWidget(_ideHarness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      // Exactly one row, using the conversation's own title.
+      expect(find.text('Refactor login'), findsOneWidget);
+      expect(find.text('ignored — conversation title wins'), findsNothing);
+      // Badged with the humanised IDE label.
+      expect(find.text('Launched from Claude Code'), findsOneWidget);
+    });
+
+    testWidgets(
+        'a non-IDE (app-launched) active loop does NOT get a badge',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      // A running loop with NO origin (app/JWT-launched) must not be
+      // treated as IDE-launched — no badge, and the regular conversation
+      // list governs whether it shows.
+      final adapter = _RoutingAdapter({
+        '/api/v1/app-conversations/search': const <Object>[
+          {'id': 'conv-9', 'title': 'App loop', 'status': 'running'},
+        ],
+        '/api/v1/ralph/active': const {
+          'loops': [
+            {
+              'project_id': 'conv-9',
+              'loop_id': 'lp9',
+              'origin': null,
+              'ide': null,
+              'status': 'running',
+            },
+          ],
+        },
+      });
+      await tester.pumpWidget(_ideHarness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      expect(find.text('App loop'), findsOneWidget);
+      expect(find.textContaining('Launched from'), findsNothing);
+    });
+
+    testWidgets(
+        'tapping an IDE-launched row opens the existing dashboard, badged',
+        (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _RoutingAdapter({
+        '/api/v1/app-conversations/search': const <Object>[],
+        '/api/v1/ralph/active': const {
+          'loops': [
+            {
+              'project_id': 'loop-7',
+              'loop_id': 'lp7',
+              'origin': 'ide-launch',
+              'ide': 'cursor',
+              'prd_title': 'Build the thing',
+              'status': 'running',
+            },
+          ],
+        },
+        // The dashboard's /ralph/status poll lands here.
+        '/api/v1/ralph/status': const {
+          'loop_id': 'lp7',
+          'status': 'running',
+        },
+      });
+      await tester.pumpWidget(_ideHarness(store: store, adapter: adapter));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Build the thing'));
+      await tester.pumpAndSettle();
+
+      // We landed on the existing Autopilot dashboard for this loop...
+      expect(find.textContaining('Autopilot: '), findsOneWidget);
+      // ...and the IDE origin badge rode along into its header.
+      expect(find.text('Launched from Cursor'), findsOneWidget);
     });
   });
 }
