@@ -656,6 +656,25 @@ def _read_project_origin(
     return origin, ide
 
 
+def _read_prd_title(
+    supervisor: RalphSupervisor, project_id: str
+) -> Optional[str]:
+    """Best-effort H1 title of a project's persisted PRD, or ``None``.
+
+    The loop's PRD is persisted by ``ralph_init.sh`` at
+    ``<workspace>/.ralph/prd.md`` (the same file ``GET /prd`` serves). The
+    ``/active`` projection uses it to label each running loop's tile. Any read
+    failure (no PRD persisted yet, unreadable, not valid UTF-8) degrades to
+    ``None`` so one project's missing title never fails the whole list.
+    """
+    prd_path = _workspace(supervisor, project_id) / '.ralph' / 'prd.md'
+    try:
+        text = prd_path.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return None
+    return _first_h1(text)
+
+
 def _read_queue(ralph_dir: Path) -> dict:
     """Read `queue.json` tolerantly — a missing/empty file is normal (PRD §5.2)."""
     data = _read_json(ralph_dir / 'queue.json')
@@ -1003,6 +1022,62 @@ async def ralph_status(
         return supervisor.get_status(project_id)
     except ProjectNotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@ralph_router.get('/active')
+async def ralph_active(
+    request: Request,
+    supervisor: RalphSupervisor = Depends(get_supervisor),
+) -> dict:
+    """List the caller's currently-running loops (Remote Autopilot Launch §5.1).
+
+    A read-only projection over the supervisor's on-disk registry
+    (``supervisor.refresh()`` re-scans ``projects/*/workspace/.ralph/state.json``
+    — no disk writes). It exists because an IDE-launched loop's ``project_id`` is
+    generated server-side (Remote Autopilot Launch PRD §3.2 step 6), so the phone
+    app cannot know it a-priori — it DISCOVERS the loop here and merges it into
+    the Active Runs screen (PRD §5 client work #1).
+
+    Per-user isolation is the contract: only loops whose authoritative
+    ``owner.json`` marker names the caller (``_read_project_owner``) are returned
+    — a leaked key or another user's loop is NEVER listed — and the caller must
+    hold ``ralph:read``. "Active" means the loop's status is NOT a terminal/HALT
+    status (``supervisor.is_terminal``); a completed / stopped / failed loop drops
+    off the list. Each entry is ``{project_id, loop_id, origin, ide, prd_title,
+    status, started_at}`` — enough for the tile + the "Launched from <IDE>" badge
+    (§3.3) without a second round-trip. ``origin``/``ide`` come from the SAME owner
+    marker (``None`` for a JWT/app-launched loop, which has no origin). Returns an
+    empty list when the caller owns no running loops.
+    """
+    user_id = await _require_permission(request, 'ralph:read')
+    loops = await asyncio.to_thread(supervisor.refresh)
+    active: list[dict] = []
+    for project_id, loop in loops.items():
+        # Isolation boundary: a loop is listed ONLY for its registered owner.
+        if _read_project_owner(supervisor, project_id) != user_id:
+            continue
+        # "Active" == not in a terminal/HALT status (running, not yet done).
+        if supervisor.is_terminal(loop.status):
+            continue
+        origin, ide = _read_project_origin(supervisor, project_id)
+        active.append(
+            {
+                'project_id': project_id,
+                'loop_id': loop.loop_id,
+                'origin': origin,
+                'ide': ide,
+                'prd_title': _read_prd_title(supervisor, project_id),
+                'status': loop.status,
+                'started_at': loop.started_at,
+            }
+        )
+    # Deterministic order — newest-started first so the app shows the most recent
+    # launch at the top (started_at is an ISO-8601 string; a None start sorts
+    # last). project_id breaks ties so the order is stable across polls.
+    active.sort(
+        key=lambda e: (e['started_at'] or '', e['project_id']), reverse=True
+    )
+    return {'loops': active}
 
 
 @ralph_router.get('/prd')
