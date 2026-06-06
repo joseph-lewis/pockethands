@@ -29,6 +29,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
+import '../apk_install/install_app_bar_action.dart';
 import '../conversations/chat_screen.dart';
 import '../conversations/new_chat/new_chat_screen.dart';
 import '../local_models/offline_toggle_tile.dart';
@@ -84,6 +85,10 @@ class ProjectDetailScreen extends ConsumerWidget {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
+          // GoCode Build & Install APK §3.2/§3.5 (T-IA6) — the Replit-style
+          // Install/Open action. Renders nothing unless the server's SOLID
+          // detect gate says this repo produces an installable Android APK.
+          InstallAppBarAction(fullName: fullName, gitProvider: gitProvider),
           // GoCode Project Settings PRD §5.1 — per-project entry point. Opens
           // the Project Settings surface scoped to THIS repo (effective merged
           // view + per-field override affordance). `repo`/`repoLabel` go as
