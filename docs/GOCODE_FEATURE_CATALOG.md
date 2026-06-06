@@ -417,21 +417,30 @@ These three are **next up**, building automatically in order. They turn GoCode f
   *(Builds on the Shared-Spine push labels + eager-ask; shares the existing question
   schema + Oracle. PRD: `POCKETHANDS_FRONTLOADED_CLARIFICATION_PRD_2026-06-05.md`.)*
 
-- 🔵 **Remote Autopilot Launch — fire a server-side loop from your IDE** *(PRD written)* —
+- ✅ **Remote Autopilot Launch — fire a server-side loop from your IDE** *(ships in
+  `@trygocode/notify` ≥0.2.0; deploy asterisk — see below)* —
   From your desktop IDE (Cursor / Claude Code / OpenCode), hand a big multi-step
-  build off to **your own GoCode server**: a new `gocode-notify launch` command + a
-  `gocode_launch_autopilot` MCP tool + skills/rules teach the desktop agent to
-  **offload the job server-side** when you ask. **Close your laptop and walk away** —
-  the loop runs in your isolated sandbox, shows up in the phone app's Active Runs
-  (badged "Launched from Cursor"), and **buzzes your phone when it's done or needs
+  build off to **your own GoCode server**: a new `gocode-notify launch` command (alias
+  `autopilot`) + a `gocode_launch_autopilot` MCP tool + skills/rules teach the desktop
+  agent to **offload the job server-side** when you ask. **Close your laptop and walk
+  away** — the loop runs in your isolated sandbox, shows up in the phone app's Active
+  Runs (badged "Launched from Cursor"), and **buzzes your phone when it's done or needs
   you.** Reuses the existing `@trygocode/notify` `gck_` pairing (no new login); the
   server bridges the trusted key → a short-lived loop credential (no OH JWT ever
   lands on the desktop). Reads **no chat content** — only the explicit task you hand
-  it — so it ships in the **base** notify package (`@trygocode/notify` ≥0.2.0,
-  auto-published to npm via CI when the build loop tags a release). *(Distinct from IDE Chat-Link,
-  which streams a read-only transcript the other way; and from Dynamic Workflows,
-  which is wide/concurrent — this is the deep/sequential Autopilot loop, launched
-  remotely. PRD: `POCKETHANDS_REMOTE_AUTOPILOT_LAUNCH_PRD_2026-06-05.md`.)*
+  it — so it ships in the **base** notify package (`@trygocode/notify` ≥0.2.0).
+  Implemented: server `POST /api/v1/notify/launch` (gck_-authed, OH-JWT mint bridge,
+  origin labelling, rate-limit + `ralph:start` gate) + `GET /api/v1/ralph/active`;
+  CLI `launch.ts` / `gocode-notify launch`; MCP `gocode_launch_autopilot`; setup
+  skill/rule install; app Active-Runs discovery + "Launched from <IDE>" badge +
+  completion/halt deep-link. *(Deploy asterisk: tag-triggered npm auto-publish
+  (`.github/workflows/notify-publish.yml`) is built — it goes live once the operator
+  adds the one-time `NPM_TOKEN` repo secret; see `GOCODE_NOTIFY_MANUAL_STEPS.md` §5b.)*
+  *(Distinct from IDE Chat-Link, which streams a read-only transcript the other way;
+  and from Dynamic Workflows, which is wide/concurrent — this is the deep/sequential
+  Autopilot loop, launched remotely. PRD:
+  `POCKETHANDS_REMOTE_AUTOPILOT_LAUNCH_PRD_2026-06-05.md`; shipped-pipeline summary:
+  `POCKETHANDS_REMOTE_AUTOPILOT_LAUNCH_SUMMARY.md`.)*
 
 - 🔵 **Dynamic Workflows (Fan-Out hardening layer)** *(PRD written)* — For a hard,
   **wide** task (audit every file, generate a 100-item checklist, review N modules),
