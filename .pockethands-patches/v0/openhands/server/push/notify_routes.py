@@ -231,9 +231,19 @@ class NotifySendResponse(BaseModel):
 
 
 # Max length of the free-text IDE label on a launch (PRD §3.3 — sanitized to
-# <= 32 chars; the actual banner-injection sanitization is a later task, this
-# only bounds the field). Mirrors ``_SOURCE_LABEL_MAX``.
+# <= 32 chars). Mirrors ``_SOURCE_LABEL_MAX``. The banner-injection
+# sanitization itself lives in :func:`_sanitize_ide_label` (§7 #8) and is
+# applied at the request boundary by ``LaunchRequest._sanitize_ide``.
 _LAUNCH_IDE_LABEL_MAX = 32
+
+# Max length of the synthesized/decoded PRD title that reaches the
+# completion/halt push banner (PRD §3.3 banner "Autopilot (from <IDE>) —
+# done"; §7 #8). The launch handler does not yet derive the title (that is the
+# T3 ``_spawn_loop`` wiring), but the sanitizer that T3/T4 MUST funnel the
+# title through lives here next to the IDE-label sanitizer so there is ONE
+# banner-safety primitive. A title is longer-form than the IDE chip, so it gets
+# a roomier (but still bounded) cap.
+_LAUNCH_PRD_TITLE_MAX = 120
 
 # Remote Autopilot Launch PRD §3.4 invariant 6 / §7 #5: a ``runner_kind``
 # override on a launch is VALIDATED against the SAME set of per-iter runner
@@ -252,6 +262,61 @@ _LAUNCH_VALID_RUNNER_KINDS = frozenset(
     {'claude-tmux', 'python', 'openhands-conversation'}
 )
 _LAUNCH_DEFAULT_RUNNER_KIND = 'openhands-conversation'
+
+
+def _sanitize_banner_label(raw: Optional[str], *, max_len: int) -> Optional[str]:
+    """Make a free-text label safe to splice into a user-facing notification
+    banner / deep link (Remote Autopilot Launch PRD §3.3 / §7 #8).
+
+    The only free-text values that reach the completion/halt push banner
+    ("Autopilot (from <IDE>) — done") are the ``ide`` label and the synthesized
+    ``prd_title``. If either were echoed raw it could smuggle a CR/LF or other
+    control char into what is meant to be a single-line banner (or break the
+    ``gocode://conversation/<id>`` deep-link template a client builds around it).
+    This is the one place that defuses that, by:
+
+    * mapping ANY whitespace (incl. ``\\r`` / ``\\n`` / ``\\t``) to a plain
+      space, so a smuggled line break can never split the banner into a second
+      forged line (and adjacent words stay readable rather than fusing);
+    * dropping every remaining non-printable code point (the C0/C1 control
+      range that is not whitespace);
+    * collapsing internal whitespace runs to a single space (no multi-space /
+      tab spoofing of banner structure) and stripping;
+    * capping at ``max_len`` code points (the PRD bound).
+
+    Returns ``None`` when the input is empty/blank or sanitizes to empty, so the
+    caller OMITS the "(from X)" suffix entirely rather than rendering "(from )"
+    (PRD §3.3 "Unknown/blank → omit the 'from X' suffix"). Pure + side-effect
+    free so both the request-boundary validator and the T3/T4 banner-build path
+    can share it.
+    """
+    candidate = raw or ""
+    # Whitespace (incl. CR/LF/TAB) → a single space; other non-printable control
+    # chars are dropped. Result is guaranteed to contain no line breaks.
+    candidate = "".join(
+        " " if ch.isspace() else ch
+        for ch in candidate
+        if ch.isspace() or ch.isprintable()
+    )
+    # Collapse whitespace runs to one space + strip leading/trailing.
+    candidate = " ".join(candidate.split())
+    candidate = candidate[:max_len].strip()
+    return candidate or None
+
+
+def _sanitize_ide_label(raw: Optional[str]) -> Optional[str]:
+    """Banner-safe ``ide`` label (≤ :data:`_LAUNCH_IDE_LABEL_MAX` chars) or
+    ``None`` to omit the "(from X)" banner suffix (PRD §3.3 / §7 #8)."""
+    return _sanitize_banner_label(raw, max_len=_LAUNCH_IDE_LABEL_MAX)
+
+
+def _sanitize_prd_title(raw: Optional[str]) -> Optional[str]:
+    """Banner-safe PRD title (≤ :data:`_LAUNCH_PRD_TITLE_MAX` chars) or ``None``
+    (PRD §3.3 / §7 #8). The T3 spawn wiring derives the title from the
+    synthesized/decoded PRD; it MUST funnel it through here before stamping it
+    into loop state or the push payload so a crafted ``prd_markdown`` heading
+    cannot inject a line break / control char into the banner."""
+    return _sanitize_banner_label(raw, max_len=_LAUNCH_PRD_TITLE_MAX)
 
 
 class LaunchRequest(BaseModel):
@@ -300,6 +365,21 @@ class LaunchRequest(BaseModel):
                 f"{sorted(_LAUNCH_VALID_RUNNER_KINDS)}"
             )
         return value
+
+    @field_validator("ide")
+    @classmethod
+    def _sanitize_ide(cls, value: Optional[str]) -> Optional[str]:
+        """Defuse banner injection via the free-text ``ide`` label AT the request
+        boundary (PRD §3.3 / §7 #8). Sanitizing here — not in some later
+        banner-build call — means EVERY downstream reader (loop state/owner
+        metadata, the ``send_ralph_event`` push payload, the app banner, the
+        deep link) receives an already control-char-free, single-line, ≤32-char
+        value (or ``None`` so the "(from X)" suffix is omitted). Defence at the
+        boundary means no later task can forget to sanitize. The field's
+        ``max_length`` still rejects a grossly oversized label with a 422 before
+        this runs; this strips control chars / collapses whitespace on what
+        remains."""
+        return _sanitize_ide_label(value)
 
     @model_validator(mode="after")
     def _exactly_one_source(self) -> "LaunchRequest":
