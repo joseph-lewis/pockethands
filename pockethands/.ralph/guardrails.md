@@ -82,9 +82,3 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
   NEVER raise it for "I can't run an emulator/Marionette myself" — you CAN, so do it.
 - Skip-forward policy stands: if the first unchecked task is blocked ONLY on a real
   OAuth sign-in in an unattended run, skip past it and pick up the next runnable one.
-
-### [2026-06-06 17:18] WSL deploys: cmd.exe eats `|` / `>`, and the active POCKETHANDS_IMAGE line must be a BARE tag
-- **Trigger:** iter-050 T-IA3 — deploy v52 overlay to the WSL OpenHands host over SSH.
-- **Failure:** (1) Remote bash via `ssh MVRAdmin@... 'wsl ... bash -lc "..."'` lost every `|`/`>`/`*` — the Windows OpenSSH layer runs the command through cmd.exe FIRST, which intercepts those metachars inside SINGLE quotes (cmd.exe only honors DOUBLE quotes). Symptom: "'grep' is not recognized", "The system cannot find the path specified". (2) `systemctl --user restart openhands-app` failed because I left a trailing ` (iter-050 ...)` comment on the ACTIVE `POCKETHANDS_IMAGE=` line — the consumer read the whole value as the image tag → invalid reference.
-- **Root cause:** cmd.exe metachar interception; and the env consumer does no comment-stripping on the active line.
-- **Rule going forward:** Wrap remote scripts as `bash -lc "echo <BASE64> | base64 -d | bash"` (base64 the whole script so cmd.exe never sees a shell metachar). Keep the active `POCKETHANDS_IMAGE=` line a BARE tag; put any note on a SEPARATE `#`-commented line. Always `cp env env.bak-<ts>` first, and diff the new app.py overlay against the running image's app.py to confirm a SUPERSET of routers (no regression) before building.
