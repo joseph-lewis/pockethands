@@ -36,3 +36,12 @@
 - Files changed: lib/features/settings/global_mcps_screen.dart, lib/features/settings/mcp_optout_confirm_dialog.dart, test/global_mcps_screen_test.dart, test/mcp_optout_confirm_dialog_test.dart
 - Commit: (this iter)
 - Notes: Added 7th catalog entry "claude-workflows" (Dynamic Workflows) with new optional `stdioEntry`/`isStdio` on GlobalMcpCatalogEntry → transport-first stdio, NO mcp-catalog/*.yml added (respects PRD §2/§6 "not a docker catalog YAML"). Opt-in reuses existing POST/DELETE mcp_opt_ins routes; server creds/mcp_config wiring is T-DW2. bundledRule=false until T-DW3 ships the usage rule. No engine code added to pockethands (PRD §6 non-goal honored).
+
+### iter-049 @ 2026-06-06 16:02
+- Task picked: T-DW2: Per-user creds wiring — provision each opt-in user's `~/.claude-workflows/credentials` so the MCP reaches the user's bridge with the user's key; key never in repo/catalog/logs; status prints ••••(redacted)
+- Result: success
+- Tests: pass (flutter test --timeout=60s test/claude_workflows_creds_test.dart test/global_mcps_screen_test.dart → 40 passed; full suite forbidden per long-running rule 6)
+- Lint: pass (flutter analyze on 5 touched files — No issues found, 2.7s)
+- Sentinel: pass (runId xgo8mnzqwoxur6hr5tnl3fth — verdict pass, 0 findings; 8/8 analyzer modules hit 429 usage-limit → transient infra, skip_if_unreachable=true → gate passes per §15/§221)
+- Files changed: lib/features/settings/claude_workflows_creds_service.dart (new), lib/features/settings/claude_workflows_creds_screen.dart (new), lib/features/settings/global_mcps_screen.dart, lib/app.dart, test/claude_workflows_creds_test.dart (new)
+- Notes: This repo is the Flutter CLIENT; the WSL server that writes the per-user creds file is out-of-repo (PRD §6 "DO NOT modify claude-pty-bridge from GoCode's repo"). Built the client half mirroring the dbmcp credentialed-MCP precedent: getStatus reads mcp_resources.claude-workflows (configured?+endpoint only — key NEVER in payload), saveCredentials POSTs {endpoint,key} to /api/users/me/mcp_opt_ins/claude-workflows/credentials (JWT-scoped → per-user isolation), clearCredentials DELETEs. UI obscures+never pre-fills the key; status row paints only ••••(redacted). Endpoint set once in creds, no per-call override path (MCP arg-stripping lives in claude-pty-bridge, out of repo). Wired route + "Set bridge credentials" action on the Dynamic Workflows row. Next: T-DW3 (bundled microagent rule).

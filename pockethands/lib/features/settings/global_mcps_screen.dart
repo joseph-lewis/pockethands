@@ -39,6 +39,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/server/server_config.dart';
 import '../onboarding/first_sign_in_banner.dart';
+import 'claude_workflows_creds_screen.dart';
 import 'global_mcps_service.dart';
 import 'mcp/mcp_request_form_screen.dart';
 import 'mcp_optout_confirm_dialog.dart';
@@ -431,6 +432,14 @@ class GlobalMcpsScreen extends ConsumerWidget {
                   ? context.push('/settings/dbmcp-projects')
                   : _onToggle(context, ref, entry, true),
               onUninstall: () => _onToggle(context, ref, entry, false),
+              // T-DW2: the Dynamic Workflows stdio MCP needs the user's
+              // own bridge endpoint + key to do anything. Surface a
+              // "Set bridge credentials" action that routes to the
+              // per-user creds screen — separate from the opt-in toggle
+              // (which just registers the stdio entry in T-DW1).
+              onConfigure: entry.name == 'claude-workflows'
+                  ? () => context.push(ClaudeWorkflowsCredsScreen.routePath)
+                  : null,
             ),
           // PRD §6.1 (T14): a "Request an MCP" entry point for tools that
           // aren't in the catalog. Opens the request form cold (no prefill).
@@ -585,6 +594,7 @@ class _McpToggleTile extends StatelessWidget {
     required this.status,
     required this.onInstall,
     required this.onUninstall,
+    this.onConfigure,
   });
 
   final GlobalMcpCatalogEntry entry;
@@ -600,6 +610,12 @@ class _McpToggleTile extends StatelessWidget {
 
   /// Fired by the "Uninstall" CTA (shown when [isOptedIn] is true).
   final VoidCallback onUninstall;
+
+  /// Optional secondary action — for the Dynamic Workflows stdio MCP
+  /// (T-DW2) this routes to the per-user "bridge credentials" screen.
+  /// Rendered as a small inline "Set bridge credentials" button under
+  /// the description when non-null. Null for every docker-image MCP.
+  final VoidCallback? onConfigure;
 
   @override
   Widget build(BuildContext context) {
@@ -705,6 +721,23 @@ class _McpToggleTile extends StatelessWidget {
                             ),
                           ),
                         ],
+                      ),
+                    ),
+                  // T-DW2: the Dynamic Workflows row carries a
+                  // "Set bridge credentials" action so the opted-in user
+                  // can provision their per-user bridge endpoint + key.
+                  if (onConfigure != null)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        key: ValueKey('global-mcp-configure-${entry.name}'),
+                        onPressed: onConfigure,
+                        icon: const Icon(Icons.key_outlined, size: 18),
+                        label: const Text('Set bridge credentials'),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          visualDensity: VisualDensity.compact,
+                        ),
                       ),
                     ),
                   const SizedBox(height: 4),

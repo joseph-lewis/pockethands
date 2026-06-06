@@ -45,6 +45,7 @@ import 'features/ide_chats/ide_chats_list_screen.dart';
 import 'features/local_models/model_manager_screen.dart';
 import 'features/settings/connect_agent/connect_agent_screen.dart';
 import 'features/settings/connect_agent/connected_agents_screen.dart';
+import 'features/settings/claude_workflows_creds_screen.dart';
 import 'features/settings/dbmcp_projects_screen.dart';
 import 'features/settings/global_mcps_screen.dart';
 import 'features/settings/import/repo_sync_import_screen.dart';
@@ -370,6 +371,17 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: DbmcpProjectsScreen.routePath,
         name: DbmcpProjectsScreen.routeName,
         builder: (context, state) => const DbmcpProjectsScreen(),
+      ),
+      GoRoute(
+        // T-DW2 (Dynamic Workflows PRD §T-DW2 / §8) — the per-user bridge
+        // credentials screen. The Dynamic Workflows row on the Recommended
+        // screen links its "Set bridge credentials" action here so the
+        // opted-in user can provision their own `~/.claude-workflows/
+        // credentials` (endpoint + key) without the key ever touching the
+        // app or another user.
+        path: ClaudeWorkflowsCredsScreen.routePath,
+        name: ClaudeWorkflowsCredsScreen.routeName,
+        builder: (context, state) => const ClaudeWorkflowsCredsScreen(),
       ),
       GoRoute(
         // M8 tracker line: "Theme toggle (System / Light / Dark) in
