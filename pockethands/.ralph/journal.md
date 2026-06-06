@@ -65,3 +65,13 @@
 - Files changed: lib/features/conversations/manual_dynamic_workflow_action.dart (new), lib/services/slash_command_handler.dart, lib/features/conversations/chat_screen.dart, test/features/conversations/manual_dynamic_workflow_action_test.dart (new), test/slash_command_handler_test.dart
 - Commit: (this iter)
 - Notes: New action file ships pure helpers suggestMaxAgents(task,{ceiling}) (explicit-count / wide-sweep heuristic, clamp 1..110) + buildRunWorkflowMessage (frames msg into explicit run_workflow MCP call), DynamicWorkflowOverflowMenuItem, and showDynamicWorkflowConfirmSheet (returns confirmed maxAgents cap). slash_command_handler adds SlashCommandKind.workflow + tokens workflow/fanout + SlashCommandWorkflowRequested result; dispatch is synchronous (NO REST call — workflow runs via run_workflow MCP, not /ralph API). chat_screen wires _AttachSource.workflow into the attach sheet + _runAsDynamicWorkflow (confirm sheet → frame → send as agent turn) + new sealed-variant handling; re-added mounted guard before GoRouter.of(context). Live progress tile is T-DW5 (out of scope). No engine code added to pockethands (PRD §6 non-goal honored).
+
+### iter-052 @ 2026-06-06 16:25
+- Task picked: T-DW5 — Build `DynamicWorkflowTile` polling `GET /v1/workflows/:id/progress` every 2s (stage, bar workersDone/totalAgents, OK/failed, elapsed, tokens; collapse to summary on finish)
+- Result: success
+- Tests: pass (flutter test scoped file — 12/12)
+- Lint: pass (flutter analyze — No issues found, 3.6s)
+- Sentinel: unreachable (infra) — runId oqotnnniundj4q3aas5sulsp failed ANALYZER_NO_REPO_ACCESS (Core container can't read repo from disk); skip_if_unreachable=true → gate passed per §15
+- Files changed: lib/services/dynamic_workflow_progress.dart, lib/features/conversations/dynamic_workflow_tile.dart, test/features/conversations/dynamic_workflow_tile_test.dart
+- Commit: (this iter)
+- Notes: Wire-path decision (reversible, per §12 proceed-with-default): tile polls GoCode server proxy GET /api/v1/workflows/{runId}/progress (mirrors RalphApi /api/v1/ralph/* server-proxy; server injects user's bridge key, JWT-scoped per §5 — key never reaches client). Model decodes camelCase-first w/ snake fallback. NOT wired into chat_screen yet (that integration is the verify path / later step); no engine code ported (NON-GOAL §6). Next iter picks up T-DW6.
