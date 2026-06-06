@@ -6,10 +6,12 @@
 // later milestones. For now the entrypoint resolves help/version and reports
 // not-yet-implemented for the known commands so the bin is wired and testable.
 import { realpathSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { VERSION } from "./version.js";
 import { login } from "./login.js";
 import { resolveServerUrl, type PathOpts } from "./creds.js";
+import { launch, type LaunchInput, type LaunchResult } from "./launch.js";
 import {
   send,
   isNotifyKind,
@@ -37,7 +39,13 @@ export const COMMANDS = [
   "uninstall",
   "config",
   "on-stop",
+  "launch",
 ] as const;
+
+/** Aliases that route to a canonical command in {@link runAsync}. */
+export const COMMAND_ALIASES: Readonly<Record<string, Command>> = {
+  autopilot: "launch",
+};
 
 export type Command = (typeof COMMANDS)[number];
 
@@ -60,6 +68,7 @@ export function printHelp(): void {
       "  uninstall  Remove entries this tool added",
       "  config     Get/set Notify settings (get | set <key> <value> | pull)",
       "  on-stop    End-of-turn dispatcher (auto-push or finished ping)",
+      "  launch     Hand a big task off to your GoCode server (alias: autopilot)",
       "",
       "  -h, --help       Show this help",
       "  -v, --version    Print the version",
@@ -100,6 +109,29 @@ export function parseFlags(argv: readonly string[]): Map<string, string | true> 
 function flagString(flags: Map<string, string | true>, name: string): string | undefined {
   const v = flags.get(name);
   return typeof v === "string" ? v : undefined;
+}
+
+/**
+ * Collect the bare positional arguments from an argv slice, mirroring the exact
+ * value-consumption logic of {@link parseFlags} so a positional is never confused
+ * with a flag's value. A `--flag value` pair consumes `value`; a `--flag=value`
+ * or a trailing/boolean `--flag` consumes nothing. Everything left over (an arg
+ * not starting with `--` and not eaten as a flag value) is a positional. Used by
+ * `launch`, whose task string is positional (PRD §4.2).
+ */
+export function collectPositionals(argv: readonly string[]): string[] {
+  const positionals: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith("--")) {
+      if (arg.indexOf("=") !== -1) continue;
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith("--")) i++;
+      continue;
+    }
+    positionals.push(arg);
+  }
+  return positionals;
 }
 
 /** Injectable dependencies for {@link cmdLogin} (lets tests stub fetch/HOME/sink). */
@@ -512,6 +544,109 @@ export async function cmdOnStop(args: readonly string[], deps: OnStopCommandDeps
   return 0;
 }
 
+/** Injectable dependencies for {@link cmdLaunch} (lets tests stub fetch/HOME/launch). */
+export interface LaunchCommandDeps extends PathOpts {
+  /** Injectable fetch (defaults to the global, via {@link launch}). */
+  fetchImpl?: typeof fetch;
+  /** Request timeout override in ms (defaults to launch's 30s cap). */
+  timeoutMs?: number;
+  /** Timestamp source for log lines (defaults to ISO now). */
+  timestamp?: () => string;
+  /** Environment used for IDE detection (defaults to `process.env`, via launch). */
+  env?: NodeJS.ProcessEnv;
+  /** Injectable launch core (defaults to {@link launch}) — lets tests stub it whole. */
+  launchImpl?: (input: LaunchInput, opts: Parameters<typeof launch>[1]) => Promise<LaunchResult>;
+  /** Sink for `--agent-driven` step lines (defaults to {@link stdoutSink}). */
+  sink?: StepSink;
+}
+
+/**
+ * Handle `gocode-notify launch "<task>" [--repo owner/repo] [--branch suffix]
+ * [--prd-file path.md] [--model "Profile"] [--runner-kind K] [--server URL]
+ * [--agent-driven]` (alias `autopilot`). Hands a big, multi-step task off to the
+ * user's GoCode server to run as an autonomous Autopilot loop (PRD §4.2).
+ *
+ * The positional task string maps to `message`; `--prd-file` reads a file and
+ * sends it as `prd_markdown` instead — the two are mutually exclusive (a usage
+ * error → exit 2, before any network). Unlike the fire-and-forget `send`/`on-stop`
+ * hooks, `launch` is an explicit, interactive action: it reports real failures
+ * with a NON-zero exit (like `test`) and never queues to the offline outbox.
+ */
+export async function cmdLaunch(args: readonly string[], deps: LaunchCommandDeps = {}): Promise<number> {
+  const flags = parseFlags(args);
+  const agent = isAgentDriven(flags);
+  const sink = deps.sink ?? stdoutSink;
+  const fail = (detail: string, code: number): number => {
+    if (agent) sink({ step: "launch", ok: false, detail });
+    else console.error(`gocode-notify launch: ${detail}`);
+    return code;
+  };
+
+  // Drop the `--agent-driven` boolean from positionals so it is never mistaken
+  // for the task string; everything else not consumed as a flag value is a task.
+  const positionals = collectPositionals(args);
+  const task = positionals.length > 0 ? positionals.join(" ") : undefined;
+  const prdFile = flagString(flags, "prd-file");
+
+  // Exactly-one-of the two task sources — caught locally before any network so
+  // the user gets a clear usage error (the server enforces the same rule, 422).
+  if (task !== undefined && prdFile !== undefined) {
+    return fail("provide either a task string OR --prd-file, not both", 2);
+  }
+  if (task === undefined && prdFile === undefined) {
+    return fail('a task is required: gocode-notify launch "<task>" (or --prd-file <path>)', 2);
+  }
+
+  const input: LaunchInput = {};
+  if (prdFile !== undefined) {
+    try {
+      input.prdMarkdown = await readFile(prdFile, "utf8");
+    } catch (err) {
+      return fail(`could not read --prd-file ${prdFile}: ${err instanceof Error ? err.message : String(err)}`, 2);
+    }
+    input.prdFilename = prdFile.split("/").pop() || prdFile;
+  } else {
+    input.message = task;
+  }
+  const repo = flagString(flags, "repo");
+  if (repo) input.selectedRepository = repo;
+  const branch = flagString(flags, "branch");
+  if (branch) input.branchSuffix = branch;
+  const model = flagString(flags, "model");
+  if (model) input.modelOverride = model;
+  const runnerKind = flagString(flags, "runner-kind");
+  if (runnerKind) input.runnerKind = runnerKind;
+
+  const launchFn = deps.launchImpl ?? launch;
+  const result = await launchFn(input, {
+    home: deps.home,
+    fetchImpl: deps.fetchImpl,
+    timeoutMs: deps.timeoutMs,
+    timestamp: deps.timestamp,
+    env: deps.env,
+    serverFlag: flagString(flags, "server"),
+  });
+
+  if (!result.ok) {
+    // launch()'s error strings are already actionable (re-pair hint, status, etc.).
+    return fail(result.error ?? "launch failed", 1);
+  }
+
+  const loop = result.loop_id ?? "(id pending)";
+  const link = result.deep_link;
+  const tail = "Running on your GoCode server — close your laptop; your phone will buzz when it's done.";
+  if (agent) {
+    const where = link ? ` (${link})` : "";
+    sink({ step: "launch", ok: true, detail: `launched loop ${loop}${where}` });
+  } else {
+    console.log(`✓ Autopilot launched on your GoCode server.`);
+    console.log(`  Loop: ${loop}`);
+    if (link) console.log(`  Open: ${link}`);
+    console.log(`  ${tail}`);
+  }
+  return 0;
+}
+
 /** Synchronous dispatcher: help/version/unknown + not-yet-implemented commands. */
 export function run(argv: readonly string[]): number {
   const cmd = argv[0];
@@ -551,6 +686,7 @@ export async function runAsync(argv: readonly string[]): Promise<number> {
   if (cmd === "uninstall") return cmdUninstall(argv.slice(1));
   if (cmd === "config") return cmdConfig(argv.slice(1));
   if (cmd === "on-stop") return cmdOnStop(argv.slice(1));
+  if (cmd === "launch" || cmd === "autopilot") return cmdLaunch(argv.slice(1));
   return run(argv);
 }
 
