@@ -52,6 +52,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 
 from .dispatcher import CONFLICT_KIND_COPY, LOOP_KIND_COPY, PushDispatcher
+from .loop_oh_jwt import LoopJwtMintUnavailable, mint_loop_oh_jwt
 from .models import (
     AgentApiKey,
     InboundWebhook,
@@ -836,13 +837,36 @@ async def _launch_loop(
 ) -> dict[str, Any]:
     """Spawn the per-user server-side Autopilot loop for an IDE launch.
 
-    SEAM (Remote Autopilot Launch PRD §3.1/§3.3): the ``gck_``→OH-JWT mint
-    bridge (T2) and the ``_spawn_loop`` wiring + 202 response (T3) land in later
-    tasks. This skeleton raises ``501 launch_not_yet_wired`` so the auth + schema
-    contract (§7 #1) is independently exercisable while the spawn is provably not
-    yet reachable. Tests monkeypatch this to assert the resolved ``user_id`` is
-    the key→user binding ONLY (never a body-supplied id).
+    Remote Autopilot Launch PRD §3.1/§3.3. The ``gck_``→OH-JWT mint bridge (T2 /
+    §7 #2) lands HERE: before any spawn we mint the loop's OH credential from the
+    TRUSTED key→user binding. The ``_spawn_loop`` wiring + 202 response (T3) land
+    in a later task, so a successful mint still surfaces ``501
+    launch_not_yet_wired``. Tests monkeypatch this to assert the resolved
+    ``user_id`` is the key→user binding ONLY (never a body-supplied id).
     """
+    # T2 (PRD §3.1 Option A / D1): mint the loop's OH credential from the trusted
+    # key→user binding BEFORE any spawn. The desktop only ever held a ``gck_``
+    # key; the server alone can mint the OH JWT the ``openhands-conversation``
+    # runner needs. Minted for the BOUND ``user_id`` ONLY, short-TTL (≤24h), and
+    # held in-process — it is NEVER returned to the caller, logged, or persisted
+    # (matching the existing ``RALPH_OH_JWT`` discipline). If the signing
+    # machinery is absent → ``503 mint_unavailable`` (D1: never degrade silently),
+    # NOT a 5xx stacktrace.
+    try:
+        oh_jwt = mint_loop_oh_jwt(user_id)
+    except LoopJwtMintUnavailable:
+        # Deliberately log NOTHING about the token / secret here (D1: never
+        # logged) — the bare 503 detail is the only thing that leaves the server.
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "mint_unavailable"
+        )
+
+    # The credential now exists, bound to ``user_id``. Threading it into
+    # ``_spawn_loop`` + the 202 response is T3; until then the spawn is provably
+    # unreachable, so we surface 501 AFTER a successful mint (so T2's mint path is
+    # independently exercised). ``oh_jwt`` is dropped unused here — it is never
+    # returned, logged, or persisted.
+    del oh_jwt
     raise HTTPException(
         status.HTTP_501_NOT_IMPLEMENTED, "launch_not_yet_wired"
     )

@@ -326,11 +326,20 @@ def test_revoked_key_is_401(tmp_path, monkeypatch):
 
 def test_valid_launch_reaches_skeleton_501(tmp_path, monkeypatch):
     """With the REAL (unmonkeypatched) `_launch_loop`, a valid authed request
-    passes auth + schema and reaches the seam, which returns a clean
-    `501 launch_not_yet_wired` (the mint/spawn lands in T2/T3) — not a 5xx."""
+    passes auth + schema, mints the loop OH credential (T2 — secret present),
+    and reaches the seam, which returns a clean `501 launch_not_yet_wired` (the
+    `_spawn_loop` wiring + 202 lands in T3) — not a 5xx.
+
+    A signing secret is provided so the mint SUCCEEDS and we exercise the
+    post-mint 501; the mint-unavailable → 503 path is pinned in
+    `test_loop_oh_jwt_mint.py`."""
+    monkeypatch.setenv('OPENHANDS_JWT_SECRET', 'a' * 64)
     session_factory = _make_session_factory(tmp_path)
-    _seed_key(session_factory, 'github:owner', 'gck_launchaaaa')
-    client = _make_client(monkeypatch, session_factory, {'id': 'github:owner'})
+    # A canonical numeric id (`github:<digits>`) so the real mint succeeds and we
+    # reach the post-mint 501 (the mint refuses a non-canonical id — covered in
+    # `test_loop_oh_jwt_mint.py`).
+    _seed_key(session_factory, 'github:42229769', 'gck_launchaaaa')
+    client = _make_client(monkeypatch, session_factory, {'id': 'github:42229769'})
 
     resp = _launch(client, 'gck_launchaaaa', message='build me a thing')
 

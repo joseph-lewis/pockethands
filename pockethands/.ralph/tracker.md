@@ -8,7 +8,7 @@
 
 <!-- TASKS_START -->
 - [x] `user_id` from the `gck_` key binding ONLY; `extra="forbid"` on the launch schema (no smuggled `user_id`).
-- [ ] Minted OH JWT: bound user only, short TTL, never returned/logged/persisted.
+- [x] Minted OH JWT: bound user only, short TTL, never returned/logged/persisted.
 - [ ] Rate-limit per key (10/10min); over-limit → 429.
 - [ ] `ralph:start` permission gate enforced for the resolved user.
 - [ ] `runner_kind` validated; default `openhands-conversation`; per-user sandbox.
