@@ -1,0 +1,487 @@
+"""FastAPI router for the server-side APK build farm (PRD §2, T-IA2).
+
+GoCode "Install" button — the server acts as a middle-man build farm: it clones
+a user's GitHub/GitLab Android repo, builds a RELEASE APK in the dedicated
+`apk-builder` SDK container (T-IA1), signs it with the server-held GoCode
+installer keystore, and streams the signed `.apk` back to the phone, which
+installs it on-device. This module mounts the four endpoints the Flutter live
+build sheet (T-IA6) drives:
+
+    POST /api/v1/apk/build              — start a build → {buildId} (returns now)
+    GET  /api/v1/apk/build/:id/stream   — SSE of clone→build→sign→stash stages
+    GET  /api/v1/apk/build/:id/result   — the final job JSON (poll / reconnect)
+    GET  /api/v1/apk/build/:id/apk      — the signed .apk, streamed, sha256 header
+
+All four are NEW (none exist upstream) — additive overlay code that only takes
+effect inside the OpenHands server image once a HUMAN rebuilds the WSL image per
+runbook §2.5 (T-IA3). The PURE flow (the state machine, the per-user path layout,
+keystore + signing, type detection, failure classification) lives in
+`apk_build_flow.py` so it imports + unit-tests without FastAPI (mirrors how
+`git_ops_flow.py` backs `routes/git_ops.py`). This module is the thin web
+adapter: it validates the request, owns the in-process job registry + the
+bounded worker pool, runs `run_build_job` off the event loop, and fans the stage
+events out over SSE.
+
+Per-user isolation (PRD §5, non-negotiable): the build's `user_id` is the JWT
+`sub` (`_require_user_id`), the request body is `extra="forbid"` (a client can
+NOT smuggle a `user_id`), and every `/stream` `/result` `/apk` call re-derives
+ownership server-side — a build id that is not the caller's reads as 404, never
+cross-user. The long-running build follows the Ralph-supervisor pattern: return
+a `buildId` immediately, stream progress, finalize; the request thread NEVER
+blocks on the (minutes-long) build.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, AsyncIterator, Callable, Optional
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict
+
+from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
+from openhands.server.routes.apk_build_flow import (
+    BuildDeps,
+    BuildError,
+    BuildJob,
+    BuildStatus,
+    CommandResult,
+    is_valid_build_id,
+    make_command_runner,
+    new_build_id,
+    output_apk_path,
+    run_build_job,
+    validate_provider,
+    validate_repo,
+)
+
+logger = logging.getLogger(__name__)
+
+apk_build_router = APIRouter(prefix='/api/v1/apk', tags=['apk'])
+
+#: Seconds of stream idleness after which a `heartbeat` SSE frame is emitted —
+#: keeps load balancers / Cloudflare / Caddy from reaping the build connection
+#: (mirrors `routes/ralph.py`'s SSE_HEARTBEAT_SEC).
+SSE_HEARTBEAT_SEC = 30.0
+
+#: Bounded worker pool: max concurrent server-side builds (PRD §3.3). Small by
+#: default so one box can't be starved; the rest queue on the semaphore. The
+#: per-user 1-in-flight cap (below) is enforced separately, before queueing.
+_MAX_CONCURRENT_BUILDS = int(os.getenv('POCKETHANDS_APK_MAX_BUILDS', '2'))
+
+
+# --------------------------------------------------------------------------
+# Clone-token + command-runner wiring seam (configured once at app start).
+# Mirrors `routes/git_ops.py`'s configure_git_ops / `ralph.py`'s
+# configure_supervisor: the real token resolver (the user's linked-provider
+# OAuth token) + the real container-backed build callables are bound at
+# integration time; tests inject fakes via the same call.
+# --------------------------------------------------------------------------
+
+#: (user_id, git_provider) -> the git token to clone with (the user's own).
+TokenResolver = Callable[[str, str], Optional[str]]
+
+_token_resolver: Optional[TokenResolver] = None
+_build_deps_factory: Optional[Callable[[Optional[str]], BuildDeps]] = None
+
+
+def configure_apk_build(
+    *,
+    token_resolver: TokenResolver,
+    build_deps_factory: Optional[Callable[[Optional[str]], BuildDeps]] = None,
+) -> None:
+    """Install the process-wide clone-token resolver + build-deps factory.
+
+    Called once from the app factory. ``token_resolver`` maps the caller's
+    identity + provider to that user's OWN git token (user A can never clone user
+    B's private repo — PRD §5). ``build_deps_factory(token)`` yields the injected
+    :class:`BuildDeps` (clone/build/sign callables) for a build; the default
+    factory shells out to git + the ``apk-builder`` container + apksigner.
+    """
+    global _token_resolver, _build_deps_factory
+    _token_resolver = token_resolver
+    if build_deps_factory is not None:
+        _build_deps_factory = build_deps_factory
+
+
+def _resolve_token(user_id: str, provider: str) -> Optional[str]:
+    if _token_resolver is None:  # pragma: no cover - guarded by configure_apk_build
+        raise HTTPException(503, 'apk build is not configured')
+    try:
+        return _token_resolver(user_id, provider)
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning('apk clone-token resolve failed for %s: %s', user_id, exc)
+        return None
+
+
+def _make_deps(token: Optional[str]) -> BuildDeps:
+    if _build_deps_factory is not None:
+        return _build_deps_factory(token)
+    return _default_build_deps(token)
+
+
+# --------------------------------------------------------------------------
+# Auth (mirrors git_ops / ralph)
+# --------------------------------------------------------------------------
+
+
+async def _require_user_id(request: Request) -> str:
+    user_auth: UserAuth = await get_user_auth(request)
+    user_id = await user_auth.get_user_id()
+    if not user_id:
+        raise HTTPException(401, 'Missing user identity')
+    return user_id
+
+
+# --------------------------------------------------------------------------
+# In-process job registry + bounded worker pool
+# --------------------------------------------------------------------------
+
+
+class _JobState:
+    """A live build: the :class:`BuildJob`, its subscribers' event queues, and a
+    `done` flag so a late `/stream` reader replays the terminal event + closes."""
+
+    def __init__(self, job: BuildJob) -> None:
+        self.job = job
+        self.subscribers: list[asyncio.Queue] = []
+        self.done = asyncio.Event()
+        self.events: list[dict[str, Any]] = []  # replay buffer for late readers
+
+    def publish(self, event: dict[str, Any]) -> None:
+        self.events.append(event)
+        for q in list(self.subscribers):
+            with contextlib.suppress(Exception):
+                q.put_nowait(event)
+
+
+class _Registry:
+    """Process-wide build registry + concurrency governor (PRD §3.3)."""
+
+    def __init__(self, max_concurrent: int) -> None:
+        self._jobs: dict[str, _JobState] = {}
+        self._sema = asyncio.Semaphore(max(1, max_concurrent))
+        self._inflight_users: set[str] = set()
+
+    def get(self, build_id: str) -> Optional[_JobState]:
+        return self._jobs.get(build_id)
+
+    def user_has_inflight(self, user_id: str) -> bool:
+        return user_id in self._inflight_users
+
+    def register(self, state: _JobState) -> None:
+        self._jobs[state.job.build_id] = state
+        self._inflight_users.add(state.job.user_id)
+
+    def finish(self, state: _JobState) -> None:
+        self._inflight_users.discard(state.job.user_id)
+
+    @property
+    def sema(self) -> asyncio.Semaphore:
+        return self._sema
+
+
+_registry = _Registry(_MAX_CONCURRENT_BUILDS)
+
+
+def _reset_registry_for_tests(max_concurrent: int = _MAX_CONCURRENT_BUILDS) -> None:
+    """Test hook — fresh registry between cases (never called in production)."""
+    global _registry
+    _registry = _Registry(max_concurrent)
+
+
+# --------------------------------------------------------------------------
+# Request model
+# --------------------------------------------------------------------------
+
+
+class BuildBody(BaseModel):
+    """`POST /build` body. ``extra="forbid"`` so a client can NOT smuggle a
+    ``user_id`` (PRD §5) — the identity is taken from the JWT only."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    repo: str
+    gitProvider: str
+    ref: Optional[str] = None
+    moduleDir: Optional[str] = None
+
+
+# --------------------------------------------------------------------------
+# Endpoints
+# --------------------------------------------------------------------------
+
+
+@apk_build_router.post('/build')
+async def apk_build_start(request: Request, body: BuildBody):
+    """`POST /api/v1/apk/build` → ``{buildId}`` (returns immediately, PRD §2).
+
+    Validates the request, enforces the per-user 1-in-flight cap (429), registers
+    the job, and launches the build off the event loop. The phone then opens
+    ``/stream`` for live progress.
+    """
+    user_id = await _require_user_id(request)
+    try:
+        repo = validate_repo(body.repo)
+        provider = validate_provider(body.gitProvider)
+    except BuildError as exc:
+        return _error_response(exc)
+
+    if _registry.user_has_inflight(user_id):
+        raise HTTPException(
+            429,
+            {'reason': 'build_in_flight',
+             'detail': 'You already have a build running. Wait for it to finish.'},
+        )
+
+    job = BuildJob(
+        build_id=new_build_id(),
+        user_id=user_id,
+        repo=repo,
+        git_provider=provider,
+        ref=(body.ref or None),
+        module_dir=(body.moduleDir or ''),
+    )
+    state = _JobState(job)
+    _registry.register(state)
+
+    token = _resolve_token(user_id, provider)
+    asyncio.ensure_future(_run_job(state, token))
+
+    return {'buildId': job.build_id, 'status': job.status}
+
+
+async def _run_job(state: _JobState, token: Optional[str]) -> None:
+    """Run one build under the bounded worker pool, fanning stage events out to
+    subscribers. The blocking `run_build_job` runs in a thread so the event loop
+    (and every other build's SSE stream) stays responsive."""
+    loop = asyncio.get_event_loop()
+
+    def _emit(event: dict[str, Any]) -> None:
+        # `run_build_job` runs in a worker thread; hop back to the loop to touch
+        # the asyncio queues safely.
+        loop.call_soon_threadsafe(state.publish, event)
+
+    try:
+        async with _registry.sema:
+            deps = _make_deps(token)
+            await asyncio.to_thread(run_build_job, state.job, deps, emit=_emit)
+    except Exception:  # pragma: no cover - run_build_job never raises
+        logger.exception('apk build %s failed to run', state.job.build_id)
+        state.job.status = BuildStatus.ERROR
+        state.job.error_reason = 'internal_error'
+        state.publish({'stage': BuildStatus.ERROR, 'status': BuildStatus.ERROR,
+                       **state.job.to_public()})
+    finally:
+        _registry.finish(state)
+        loop.call_soon_threadsafe(state.done.set)
+
+
+def _owned_state_or_404(build_id: str, user_id: str) -> _JobState:
+    """Resolve a build the caller OWNS, or 404 (never leak another user's id)."""
+    if not is_valid_build_id(build_id):
+        raise HTTPException(404, {'reason': 'no_build', 'detail': 'unknown buildId'})
+    state = _registry.get(build_id)
+    if state is None or state.job.user_id != user_id:
+        raise HTTPException(404, {'reason': 'no_build', 'detail': 'unknown buildId'})
+    return state
+
+
+@apk_build_router.get('/build/{build_id}/stream')
+async def apk_build_stream(request: Request, build_id: str) -> StreamingResponse:
+    """`GET /api/v1/apk/build/:id/stream` — SSE of the build stages (PRD §2)."""
+    user_id = await _require_user_id(request)
+    state = _owned_state_or_404(build_id, user_id)
+    return StreamingResponse(
+        _sse_event_stream(state),
+        media_type='text/event-stream',
+        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'},
+    )
+
+
+@apk_build_router.get('/build/{build_id}/result')
+async def apk_build_result(request: Request, build_id: str) -> dict:
+    """`GET /api/v1/apk/build/:id/result` — the final/current job JSON (PRD §2)."""
+    user_id = await _require_user_id(request)
+    state = _owned_state_or_404(build_id, user_id)
+    return state.job.to_public()
+
+
+@apk_build_router.get('/build/{build_id}/apk')
+async def apk_build_download(request: Request, build_id: str) -> StreamingResponse:
+    """`GET /api/v1/apk/build/:id/apk` — the signed `.apk`, streamed.
+
+    Emits the sha256 + size + package id in headers so the phone can verify the
+    download before the channel install (PRD §2 / T-IA5). Only the OWNER can
+    fetch — a foreign build id reads as 404.
+    """
+    user_id = await _require_user_id(request)
+    state = _owned_state_or_404(build_id, user_id)
+    job = state.job
+    if job.status != BuildStatus.OK or not job.apk_ready:
+        raise HTTPException(
+            409, {'reason': 'not_ready', 'detail': f'build is {job.status}'}
+        )
+    path = output_apk_path(user_id, build_id)
+    if not path.is_file():
+        raise HTTPException(
+            410, {'reason': 'apk_gone', 'detail': 'the built APK has been reaped'}
+        )
+    headers = {
+        'Content-Disposition': f'attachment; filename="{build_id}.apk"',
+        'X-Apk-Sha256': job.sha256 or '',
+        'X-Apk-Size': str(job.size or path.stat().st_size),
+        'Content-Length': str(job.size or path.stat().st_size),
+    }
+    if job.package_id:
+        headers['X-Apk-Package'] = job.package_id
+    return StreamingResponse(
+        _file_iterator(path),
+        media_type='application/vnd.android.package-archive',
+        headers=headers,
+    )
+
+
+# --------------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------------
+
+
+def _error_response(exc: BuildError) -> JSONResponse:
+    body: dict[str, Any] = {'reason': exc.reason, 'detail': exc.detail}
+    if exc.classified is not None:
+        body['classified'] = exc.classified
+    return JSONResponse(status_code=exc.status, content=body)
+
+
+def _utcnow_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _format_sse(event: str, data: dict) -> str:
+    """Render one stage event as an SSE `event:`/`data:` frame (mirrors ralph.py)."""
+    return f'event: {event}\ndata: {json.dumps(data)}\n\n'
+
+
+async def _sse_event_stream(
+    state: _JobState,
+    *,
+    heartbeat_sec: float = SSE_HEARTBEAT_SEC,
+) -> AsyncIterator[str]:
+    """Proxy a build's stage events as SSE frames, with idle heartbeats.
+
+    Replays any events already emitted (so a `/stream` opened mid-build doesn't
+    miss the early stages), then tails live events until the job is terminal.
+    """
+    queue: asyncio.Queue = asyncio.Queue()
+    state.subscribers.append(queue)
+    try:
+        # Replay buffered events first.
+        for event in list(state.events):
+            yield _format_sse(str(event.get('status', 'message')), event)
+        if state.done.is_set() and queue.empty():
+            return
+        elapsed = 0.0
+        while True:
+            try:
+                event = await asyncio.wait_for(queue.get(), timeout=heartbeat_sec)
+            except asyncio.TimeoutError:
+                if state.done.is_set():
+                    break
+                elapsed += heartbeat_sec
+                yield _format_sse(
+                    'heartbeat', {'at': _utcnow_iso(), 'elapsed_sec': int(elapsed)}
+                )
+                continue
+            yield _format_sse(str(event.get('status', 'message')), event)
+            if event.get('status') in (BuildStatus.OK, BuildStatus.ERROR):
+                break
+    finally:
+        with contextlib.suppress(ValueError):
+            state.subscribers.remove(queue)
+
+
+def _file_iterator(path: Path, *, chunk: int = 1 << 16) -> Any:
+    def _gen():
+        with path.open('rb') as fh:
+            while True:
+                block = fh.read(chunk)
+                if not block:
+                    break
+                yield block
+
+    return _gen()
+
+
+# --------------------------------------------------------------------------
+# Default container-backed build deps (production wiring; bypassed in tests).
+# --------------------------------------------------------------------------
+
+#: The pinned apk-builder image tag (T-IA1). Overridable at deploy.
+_BUILDER_IMAGE = os.getenv('POCKETHANDS_APK_BUILDER_IMAGE', 'apk-builder:v1')
+
+
+def _default_build_deps(token: Optional[str]) -> BuildDeps:
+    """Real subprocess-backed deps: git clone (with the user's token), a one-shot
+    `apk-builder` container build, and apksigner. Wired only in production — the
+    unit tests inject fakes through :func:`configure_apk_build`."""
+    run = make_command_runner()
+
+    def _clone(
+        repo: str, provider: str, ref: Optional[str], dest: Path
+    ) -> CommandResult:
+        host = 'github.com' if provider == 'github' else 'gitlab.com'
+        # The token is embedded in the remote URL for the clone only; never
+        # logged and never persisted (the checkout is wiped in `finally`).
+        auth = f'{token}@' if token else ''
+        url = f'https://{auth}{host}/{repo}.git'
+        argv = ['git', 'clone', '--depth', '1']
+        if ref:
+            argv += ['--branch', ref]
+        argv += [url, str(dest)]
+        return run(argv, None)
+
+    def _build(kind: str, checkout: Path, module_dir: str) -> CommandResult:
+        workdir = str((checkout / module_dir) if module_dir else checkout)
+        if kind == 'flutter':
+            inner = 'flutter build apk --release'
+        else:
+            inner = './gradlew assembleRelease'
+        # Non-root, resource-capped, no host network (PRD §3.1): the clone
+        # already happened; the build runs offline against the vendored caches.
+        argv = [
+            'docker', 'run', '--rm', '--network', 'none',
+            '--memory', os.getenv('POCKETHANDS_APK_MEM', '4g'),
+            '--cpus', os.getenv('POCKETHANDS_APK_CPUS', '2'),
+            '-v', f'{workdir}:/work', '-w', '/work',
+            _BUILDER_IMAGE, 'bash', '-lc', inner,
+        ]
+        return run(argv, None)
+
+    def _sign(apk: Path, keystore: Path) -> CommandResult:
+        from openhands.server.routes.apk_build_flow import _keystore_password
+
+        return run(
+            [
+                'apksigner', 'sign', '--ks', str(keystore),
+                '--ks-pass', f'pass:{_keystore_password()}',
+                '--ks-key-alias', 'gocode-installer', str(apk),
+            ],
+            None,
+        )
+
+    return BuildDeps(run=run, clone=_clone, build=_build, sign=_sign)
+
+
+__all__ = [
+    'apk_build_router',
+    'configure_apk_build',
+    'TokenResolver',
+    'BuildBody',
+]

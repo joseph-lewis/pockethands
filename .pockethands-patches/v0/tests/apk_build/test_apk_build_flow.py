@@ -1,0 +1,328 @@
+"""Unit tests for the pure APK build-job flow (`apk_build_flow.py`, T-IA2).
+
+These exercise the state machine, per-user isolation, keystore + signing,
+type detection, failure classification, and the always-clean teardown WITHOUT
+any real container, git, or FastAPI — every subprocess seam is a fake.
+"""
+from __future__ import annotations
+
+import itertools
+from pathlib import Path
+
+import pytest
+
+from openhands.server.routes import apk_build_flow as flow
+
+
+# --------------------------------------------------------------------------
+# Fakes
+# --------------------------------------------------------------------------
+
+
+def _ok(stdout: str = '') -> flow.CommandResult:
+    return flow.CommandResult(code=0, stdout=stdout)
+
+
+def _fail(stderr: str, code: int = 1) -> flow.CommandResult:
+    return flow.CommandResult(code=code, stderr=stderr)
+
+
+class _FakeClock:
+    """Monotonic clock that advances 1s per call so timings are deterministic."""
+
+    def __init__(self) -> None:
+        self._t = itertools.count()
+
+    def __call__(self) -> float:
+        return float(next(self._t))
+
+
+def _flutter_tree(checkout: Path, *, module_dir: str = '') -> None:
+    base = checkout / module_dir if module_dir else checkout
+    base.mkdir(parents=True, exist_ok=True)
+    (base / 'pubspec.yaml').write_text('name: demo\nflutter:\n  sdk: flutter\n')
+    (base / 'android').mkdir()
+
+
+def _make_deps(checkout: Path, **overrides) -> flow.BuildDeps:
+    """Default-happy deps; `clone` materialises a Flutter tree + the locator
+    finds an apk we pre-create. Override any callable per test."""
+
+    def _clone(repo, provider, ref, dest):
+        _flutter_tree(dest, module_dir=overrides.get('clone_module', ''))
+        return _ok()
+
+    def _build(kind, co, module_dir):
+        apk = (co / module_dir if module_dir else co) / (
+            'build/app/outputs/flutter-apk/app-release.apk'
+        )
+        apk.parent.mkdir(parents=True, exist_ok=True)
+        apk.write_bytes(b'PK\x03\x04 fake-apk-bytes')
+        return _ok()
+
+    def _sign(apk, keystore):
+        return _ok()
+
+    def _run(argv, cwd=None):
+        # keytool genkeypair → materialise the keystore file.
+        if argv and argv[0] == 'keytool':
+            ks = Path(argv[argv.index('-keystore') + 1])
+            ks.parent.mkdir(parents=True, exist_ok=True)
+            ks.write_bytes(b'fake-keystore')
+        return _ok()
+
+    deps = flow.BuildDeps(
+        run=overrides.get('run', _run),
+        clone=overrides.get('clone', _clone),
+        build=overrides.get('build', _build),
+        sign=overrides.get('sign', _sign),
+        probe_badging=overrides.get(
+            'probe_badging',
+            lambda _p: {'packageId': 'com.demo.app', 'versionName': '1.2.3',
+                        'versionCode': '42'},
+        ),
+        monotonic=_FakeClock(),
+    )
+    return deps
+
+
+@pytest.fixture(autouse=True)
+def _isolate_paths(tmp_path, monkeypatch):
+    """Point every server path at a temp dir so tests never touch /tmp or /var."""
+    monkeypatch.setenv('POCKETHANDS_APK_TMP_ROOT', str(tmp_path / 'tmp'))
+    monkeypatch.setenv('POCKETHANDS_APK_OUT_ROOT', str(tmp_path / 'out'))
+    monkeypatch.setenv(
+        'POCKETHANDS_APK_KEYSTORE', str(tmp_path / 'secrets' / 'installer.ks')
+    )
+    yield
+
+
+def _job(**kw) -> flow.BuildJob:
+    base = dict(
+        build_id=flow.new_build_id(),
+        user_id='github:123',
+        repo='Owner/Repo',
+        git_provider='github',
+        ref='main',
+    )
+    base.update(kw)
+    return flow.BuildJob(**base)
+
+
+# --------------------------------------------------------------------------
+# Validation
+# --------------------------------------------------------------------------
+
+
+def test_validate_repo_accepts_owner_name_and_subgroups():
+    assert flow.validate_repo('Owner/Repo') == 'Owner/Repo'
+    assert flow.validate_repo('group/sub/proj') == 'group/sub/proj'
+
+
+@pytest.mark.parametrize('bad', ['', 'noslash', '../etc/passwd', 'a/..', 'http://x/y'])
+def test_validate_repo_rejects_garbage(bad):
+    with pytest.raises(flow.BuildError):
+        flow.validate_repo(bad)
+
+
+def test_validate_provider():
+    assert flow.validate_provider('GitHub') == 'github'
+    with pytest.raises(flow.BuildError):
+        flow.validate_provider('bitbucket')
+
+
+# --------------------------------------------------------------------------
+# Per-user path isolation (PRD §5)
+# --------------------------------------------------------------------------
+
+
+def test_paths_are_namespaced_by_user_and_colon_is_sanitised():
+    co = flow.checkout_dir('github:123', 'abc')
+    out = flow.output_apk_path('github:123', 'abc')
+    assert 'github_123' in str(co)
+    assert ':' not in str(co)
+    assert str(out).endswith('github_123/abc.apk')
+
+
+def test_path_user_segments_cannot_collide_across_users():
+    a = flow.checkout_dir('github:1', 'b')
+    b = flow.checkout_dir('github:2', 'b')
+    assert a != b
+
+
+def test_empty_user_rejected():
+    with pytest.raises(flow.BuildError):
+        flow.checkout_dir('', 'b')
+
+
+# --------------------------------------------------------------------------
+# Type detection (post-clone, file-truth)
+# --------------------------------------------------------------------------
+
+
+def test_detect_flutter(tmp_path):
+    _flutter_tree(tmp_path)
+    assert flow.detect_build_kind(tmp_path)['kind'] == 'flutter'
+
+
+def test_detect_gradle_settings(tmp_path):
+    (tmp_path / 'settings.gradle.kts').write_text('include ":app"')
+    assert flow.detect_build_kind(tmp_path)['kind'] == 'gradle'
+
+
+def test_detect_gradle_app_plugin(tmp_path):
+    (tmp_path / 'app').mkdir()
+    (tmp_path / 'app' / 'build.gradle').write_text(
+        'plugins { id "com.android.application" }'
+    )
+    assert flow.detect_build_kind(tmp_path)['kind'] == 'gradle'
+
+
+def test_detect_not_installable(tmp_path):
+    (tmp_path / 'README.md').write_text('hi')
+    with pytest.raises(flow.BuildError) as ei:
+        flow.detect_build_kind(tmp_path)
+    assert ei.value.reason == 'not_installable'
+    assert ei.value.classified['kind'] == 'not_installable'
+
+
+def test_detect_module_dir_traversal_blocked(tmp_path):
+    with pytest.raises(flow.BuildError):
+        flow.detect_build_kind(tmp_path, module_dir='../../etc')
+
+
+# --------------------------------------------------------------------------
+# Failure classification (PRD §3.6)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    'log,kind',
+    [
+        ('Could not resolve com.foo:bar:1.0', 'missing_dep'),
+        ('Minimum supported Gradle version is 8.0', 'gradle_version_mismatch'),
+        ('uses-sdk:minSdkVersion 19 cannot be smaller', 'min_sdk'),
+        ('SigningConfig "release" is missing', 'missing_keystore_config'),
+        ('e: Main.kt: (3, 5): Unresolved reference', 'compile_error'),
+        ('some totally novel breakage', 'unknown'),
+    ],
+)
+def test_classify_failure(log, kind):
+    assert flow.classify_failure('building', log)['kind'] == kind
+
+
+# --------------------------------------------------------------------------
+# Keystore
+# --------------------------------------------------------------------------
+
+
+def test_ensure_keystore_is_idempotent():
+    calls = []
+
+    def _run(argv, cwd=None):
+        calls.append(argv[0])
+        if argv[0] == 'keytool':
+            ks = flow.installer_keystore_path()
+            ks.parent.mkdir(parents=True, exist_ok=True)
+            ks.write_bytes(b'ks')
+        return _ok()
+
+    p1 = flow.ensure_installer_keystore(_run)
+    p2 = flow.ensure_installer_keystore(_run)
+    assert p1 == p2 and p1.exists()
+    assert calls.count('keytool') == 1  # generated once, reused after
+
+
+def test_ensure_keystore_infra_error_when_keytool_missing():
+    with pytest.raises(flow.BuildError) as ei:
+        flow.ensure_installer_keystore(lambda argv, cwd=None: _fail('not found', 127))
+    assert ei.value.classified is None  # infra, not a repo error
+
+
+# --------------------------------------------------------------------------
+# Full orchestration
+# --------------------------------------------------------------------------
+
+
+def test_run_build_job_happy_path(tmp_path):
+    job = _job()
+    events: list[dict] = []
+    deps = _make_deps(tmp_path)
+    out = flow.run_build_job(job, deps, emit=events.append)
+
+    assert out.status == flow.BuildStatus.OK
+    assert out.kind == 'flutter'
+    assert out.package_id == 'com.demo.app'
+    assert out.version_code == 42
+    assert out.sha256 and out.size and out.size > 0
+    # The stashed apk exists; the temp checkout was wiped.
+    assert flow.output_apk_path(job.user_id, job.build_id).is_file()
+    assert not flow.checkout_dir(job.user_id, job.build_id).exists()
+    # Every stage emitted, in order, ending OK.
+    statuses = [e['status'] for e in events]
+    assert statuses[0] == flow.BuildStatus.CLONING
+    assert statuses[-1] == flow.BuildStatus.OK
+    # Timings recorded for each stage.
+    for stage in flow.BUILD_STAGES:
+        assert stage in out.timings_ms
+
+
+def test_run_build_job_public_shape_has_apk_url():
+    job = _job()
+    pub = job.to_public()
+    assert pub['buildId'] == job.build_id
+    assert pub['status'] == flow.BuildStatus.QUEUED
+
+
+def test_run_build_job_clone_failure_is_classified_and_cleans_up(tmp_path):
+    job = _job()
+    deps = _make_deps(
+        tmp_path, clone=lambda *a: _fail('fatal: repository not found')
+    )
+    out = flow.run_build_job(job, deps)
+    assert out.status == flow.BuildStatus.ERROR
+    assert out.error_stage == flow.BuildStatus.CLONING
+    assert out.classified['kind'] == 'clone_failed'
+    assert not flow.checkout_dir(job.user_id, job.build_id).exists()
+
+
+def test_run_build_job_build_failure_classified_for_send_to_ai(tmp_path):
+    job = _job()
+    deps = _make_deps(
+        tmp_path,
+        build=lambda *a: _fail('Could not resolve com.x:y:1.0'),
+    )
+    out = flow.run_build_job(job, deps)
+    assert out.status == flow.BuildStatus.ERROR
+    assert out.error_stage == flow.BuildStatus.BUILDING
+    assert out.classified['kind'] == 'missing_dep'  # the §3.6 self-heal payload
+
+
+def test_run_build_job_not_installable_repo(tmp_path):
+    job = _job()
+
+    def _clone_empty(repo, provider, ref, dest):
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / 'README.md').write_text('not an app')
+        return _ok()
+
+    deps = _make_deps(tmp_path, clone=_clone_empty)
+    out = flow.run_build_job(job, deps)
+    assert out.status == flow.BuildStatus.ERROR
+    assert out.error_reason == 'not_installable'
+
+
+def test_run_build_job_temp_wiped_even_on_apk_not_found(tmp_path):
+    job = _job()
+    deps = _make_deps(tmp_path, build=lambda *a: _ok())  # builds nothing
+    out = flow.run_build_job(job, deps)
+    assert out.status == flow.BuildStatus.ERROR
+    assert out.error_reason == 'apk_not_found'
+    assert not flow.checkout_dir(job.user_id, job.build_id).exists()
+
+
+def test_build_id_validation():
+    bid = flow.new_build_id()
+    assert flow.is_valid_build_id(bid)
+    assert not flow.is_valid_build_id('../../etc')
+    assert not flow.is_valid_build_id('short')

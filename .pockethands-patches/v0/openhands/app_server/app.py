@@ -411,6 +411,22 @@ app.include_router(presence_router)
 from openhands.server.routes.git_ops import git_ops_router
 app.include_router(git_ops_router)
 
+# PocketHands GoCode "Install" button — the server-side APK build farm (Build &
+# Install APK PRD §2, T-IA2). Mounts POST /api/v1/apk/build (JWT-scoped,
+# extra="forbid") → {buildId}; SSE GET /apk/build/:id/stream; GET
+# /apk/build/:id/result; authed streamed GET /apk/build/:id/apk (sha256 in
+# headers) on the LIVE app_server (mirrors the git_ops_router precedent directly
+# above). The build runs the dedicated apk-builder SDK container (T-IA1) off the
+# event loop and follows the Ralph-supervisor async pattern — return a buildId
+# now, stream progress, finalize — so the request thread never blocks on the
+# minutes-long build. Per-user isolation: the build is scoped to the JWT sub;
+# the temp checkout + output APK paths derive from it only, never the body; a
+# foreign buildId reads as 404. The clone-token resolver + the real
+# container-backed build callables are bound at integration time through the
+# configure_apk_build seam (mirrors routes/git_ops.py's configure_git_ops).
+from openhands.server.routes.apk_build import apk_build_router
+app.include_router(apk_build_router)
+
 # PocketHands Phase 6 — FCM push device-token endpoints (notifications PRD §Phase 6).
 # Mounts POST /api/v1/push/device-tokens + /api/v1/push/device-tokens/test on the
 # LIVE app_server (mirrors the transcription_router/oracle_router precedent above) —
