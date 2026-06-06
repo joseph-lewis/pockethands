@@ -201,3 +201,89 @@ A pure Dart `classifyApkCrash(ApkCrashReport)` (mirrors `isApkErrorAiFixable`):
   (`exceptionClass`, `topFrames[]`, `file:line` when a project frame is resolvable)
   used for both the dialog summary and the AI seed. Reused dedupe: the same
   signature within a session won't re-prompt twice.
+
+### 3.4 UI surfacing (mirror the build-error dialog, runtime flavour)
+
+- **`ApkCrashDialog`** (new, mirrors `ApkBuildErrorDialog`): icon + "`<app>` crashed
+  on launch" + the **exception class** as the cause line + a scrollable **stack/log
+  tail** + "Close" / **"Send to AI"** (`auto_fix_high` icon, `ValueKey`-tagged for
+  widget tests). For the `unknown`/`unavailable` case it renders the SOFTER copy
+  ("Couldn't auto-detect a crash…") and the same Send-to-AI button (the user
+  asserting it crashed is enough to seed a chat — the agent will ask for detail).
+- **Project-row affordance:** when a crash is recorded for a repo's package, the
+  `install_app_bar_action` (and later the row) shows a small **"crashed — fix?"**
+  chip/badge next to **Open**, so the user can re-open the fix flow without
+  re-launching. Cleared once the user rebuilds+reinstalls a new versionCode, or
+  dismisses it.
+- **Auto-launch tie-in (optional):** if a post-install "open automatically" setting
+  is on, `armAndLaunch` runs straight after install so a launch-crash is caught with
+  zero user taps. Off by default (the parent PRD installs then flips to Open).
+
+### 3.5 The Send-to-AI runtime seed (reuse the T-IA7 plumbing verbatim)
+
+- **`buildApkCrashSeed({repo, gitProvider, ref, moduleDir, crash})`** (pure, mirrors
+  `buildApkErrorSeed`): frames the task as *"the installed app crashed at runtime —
+  read the code, fix the runtime bug, push, then tell me to **rebuild + reinstall**"*
+  (note: REBUILD, not just reinstall — a source fix needs a fresh APK). Carries:
+  repo/ref/module, the **exception class**, the **top frames**, the resolved
+  **file:line** when a project frame exists, and the **logcat tail** (capped like
+  `kApkErrorSeedMaxLogChars`). If the fix needs secrets/native config the agent
+  can't supply, it must say so.
+- **`sendApkCrashToAi(...)`** (mirrors `sendApkErrorToAi`): stages
+  `pendingIdeSeedProvider` (the EXISTING one-shot) + `router.pushNamed(NewChatScreen…
+  {repo, gitProvider})`. **No new provider, no new chat engine, no new route.**
+- **Boundary (mirror §3.6 of the parent):** a crash that is clearly NOT the repo's
+  fault — e.g. the GoCode-installer keystore/signature mismatch, "app not installed"
+  from a bad transfer, or an emulator/device infra error — is NOT sent to the user's
+  AI. Those surface as "install/runtime environment issue" with a retry, not a code
+  fix. The classifier's `aiFixable` flag enforces this.
+
+### 3.6 OPTIONAL server touch (stretch — NOT required for v1)
+
+Everything above is client-only. A **stretch** task (T-RC5, optional) MAY add a thin
+per-user overlay endpoint `POST /api/v1/apk/crash` to (a) persist a crash report so
+the seeded chat can reference a stable id, and (b) best-effort **symbolicate** native
+frames against the build's mapping if the build-farm retained it. This is gated
+behind "ship if time" — v1's seed inlines the crash text directly, needing no server.
+
+---
+
+## 4. Task breakdown (smoke first, then full emulator/logcat test — each verifiable)
+
+> **Build order rationale:** build the pure crash model + classifier + seed FIRST
+> (fully unit-testable, no device), then the native logcat reader, then the UI, then
+> the optional server. The app is never left broken; each task ships green tests.
+
+### T-RC1 — Crash model + classifier + seed (pure Dart, zero device)
+- New `apk_crash.dart`: `ApkCrashReport` value type (`exceptionClass`, `topFrames`,
+  `fileLine?`, `logTail`, `pid?`, `packageId`, `capturedAt`, `availability` ∈
+  {detected, none, unavailable}). `classifyApkCrash(...)` → {aiFixable, kind,
+  signature}. `buildApkCrashSeed(...)` (mirrors `buildApkErrorSeed`, REBUILD copy).
+  A pure **logcat parser** `parseFatalBlock(String logcat, {packageId})` that
+  extracts the first attributable `FATAL EXCEPTION` / `signal N` / `ANR` block.
+- **Verify (smoke):** unit tests over captured real logcat fixtures — a Flutter
+  `NullThrownError`/`Exception` launch crash, a native `signal 11`, an `ANR in`, a
+  clean log (→ none), a foreign-package fatal (→ not attributable), an empty/denied
+  log (→ unavailable). Seed snapshot includes exception class + file:line + tail and
+  says "rebuild + reinstall". `classifyApkCrash` gates infra-vs-repo correctly.
+
+### T-RC2 — Native crash-watch on the existing channel (Kotlin)
+- Extend `MainActivity.kt`'s `gocode/apk_install` channel with `startCrashWatch(
+  packageId)`, `stopCrashWatch()`, `getLastCrash()` → a scoped `logcat` reader
+  (filtered to the target pid/package + `*:E`/`-b crash`), first-fatal-wins,
+  self-stops at window end, returns a map matching `ApkCrashReport`. Arm-before-
+  launch helper so `openApp` can't miss a launch crash. Graceful `unavailable` when
+  log access is denied (no crash claimed).
+- **Verify (full, emulator):** install a deliberately-crashing demo APK on
+  `emulator-5554`; `startCrashWatch` + `openApp` → `getLastCrash()` returns the
+  fatal with the right exception class + pid; a clean demo APK → `getLastCrash()`
+  null; cross-check against `adb logcat -b crash -d`.
+
+### T-RC3 — Dart `ApkCrashWatcher` + `armAndLaunch` + provider state
+- New `apk_crash_watcher.dart`: wraps the channel (`armAndLaunch(packageId,
+  window)`, `poll()`, `dispose()` → always `stopCrashWatch`). A
+  `apkLastCrashProvider` keyed by repo/package holding the latest `ApkCrashReport`
+  for the row affordance. Re-poll on app-resume/screen-focus.
+- **Verify (smoke):** unit tests with a fake channel — armAndLaunch arms then
+  launches in order; a fatal from the fake surfaces via the provider; window expiry
+  disposes the watcher and calls stopCrashWatch; resume re-polls.
