@@ -600,3 +600,359 @@ def test_sm1_completion_push_is_autopilot_labelled_for_the_registered_owner(monk
     )
     assert 'Autopilot' in rendered
     assert rendered.startswith('✅')
+
+
+# --------------------------------------------------------------------------
+# SM-5 — Oracle parity (PRD §4.2, INV-4, tracker T4)
+# --------------------------------------------------------------------------
+#
+# INV-4: "every in-loop question resolves through the SAME oracle path, no
+# matter how the loop was started." SM-5 proves it at the point where it is
+# decided — the Learned Oracle's entry point. ``engine.predict(user_id,
+# question, ...)`` keys ONLY on the loop's BOUND USER + the question
+# text/features; the entry path (app ``/synthesize`` vs IDE ``/notify/launch``),
+# its ``origin``/``ide`` labels, the runner kind — NONE of it is an input to the
+# oracle. So two loops for the SAME user, started via DIFFERENT paths, raising
+# the SAME in-loop question, resolve to a byte-identical prediction AND the same
+# escalate-vs-autoanswer decision — by construction, not by coincidence.
+#
+# Per PRD §7 ("call-graph assertions are brittle if done by grep") SM-5 prefers
+# the refactor-robust form: (a) a static guard that no path-specific parameter
+# ever leaks INTO the oracle signature (the one thing that COULD fork parity),
+# and (b) driving the REAL ``engine.predict`` for two modelled paths and
+# asserting identical resolution. SM-3 (IDE-launch) isn't built yet, so "the
+# SM-3 loop" is modelled by its owner-marker shape (``origin='ide-launch'``,
+# ``ide='cursor'``) — and the whole point SM-5 proves is that this shape is
+# IRRELEVANT to how the question resolves.
+
+
+def _oracle_users_dir(monkeypatch, tmp_path):
+    """Point the oracle per-user state tree at an isolated tmp dir.
+
+    ``store._users_root()`` reads ``OPENHANDS_USERS_DIR`` fresh on every call, so
+    overriding the env var redirects ``decisions.jsonl`` / ``calibration.json``
+    for the whole oracle stack without touching ``$HOME`` (mirrors the oracle
+    suite's ``users_dir`` fixture, replicated here since this module lives under
+    a different conftest)."""
+    from openhands.server.oracle import store as _store
+
+    root = tmp_path / 'users'
+    root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv(_store.ENV_USERS_DIR, str(root))
+    return root
+
+
+def _decision(qid: str, question_text: str, chosen: str) -> dict:
+    """A minimal §5.1 decision record for seeding a user's oracle store."""
+    return {
+        'id': qid,
+        'ts': '2026-06-06T00:00:00Z',
+        'project_id': 'proj_x',
+        'question_text': question_text,
+        'category': 'naming',
+        'options_presented': [chosen],
+        'features': {},
+        'answer': {'chosen': chosen, 'free_text': None},
+        'answered_by': 'human',
+        'oracle_predicted': '',
+        'oracle_confidence': 0.0,
+        'human_overrode': False,
+        'embedding_ref': None,
+    }
+
+
+def _resolve_in_loop_question(owner_marker: dict, question, **predict_kwargs) -> dict:
+    """Resolve an in-loop clarifying question the way the real spine does.
+
+    The ``.ralph/questions/`` + oracle path keys the Learned Oracle on the loop's
+    BOUND USER (``owner_user_id`` from the loop's owner marker) — never on how the
+    loop was started. The marker may carry the §3.3 entry-path labels
+    (``origin``/``ide``), but they are DELIBERATELY not forwarded to
+    ``engine.predict``; that omission IS the parity guarantee SM-5 asserts.
+    """
+    from openhands.server.oracle import engine
+
+    return engine.predict(owner_marker['owner_user_id'], question, **predict_kwargs)
+
+
+# A representative SM-1 (app, JWT-launched) marker vs an SM-3 (IDE-launched)
+# marker for the SAME bound user. Only the additive origin/ide labels differ.
+_APP_MARKER = {'owner_user_id': 'github:777'}
+_IDE_MARKER = {'owner_user_id': 'github:777', 'origin': 'ide-launch', 'ide': 'cursor'}
+
+
+def test_sm5_oracle_predict_signature_carries_no_entry_path_input():
+    # The structural backbone of parity: the oracle's prediction can only depend
+    # on inputs in its signature. If a future refactor threaded a path-specific
+    # input (origin / ide / runner kind / launch source) INTO predict, two paths
+    # could diverge — so assert predict takes the bound user + the question (+
+    # pure feature inputs) and NOTHING that names an entry path. RED-on-leak.
+    import inspect
+
+    from openhands.server.oracle import engine
+
+    params = set(inspect.signature(engine.predict).parameters)
+    assert 'user_id' in params, 'oracle keys on the bound user'
+    assert 'question' in params, 'oracle keys on the question'
+    forbidden = {
+        'origin',
+        'ide',
+        'entry_path',
+        'launched_from',
+        'launch_source',
+        'runner_kind',
+        'source',
+        'path',
+    }
+    leaked = forbidden & params
+    assert not leaked, (
+        f'oracle.predict must not take an entry-path input {sorted(leaked)} — '
+        'a per-path input could fork in-loop question resolution (INV-4 parity).'
+    )
+
+
+def test_sm5_identical_question_resolves_identically_across_paths(monkeypatch, tmp_path):
+    # Drive the REAL oracle for the same user via the app marker and the IDE
+    # marker, raising the IDENTICAL in-loop question. A warm, consistent history
+    # (6 same-answer decisions) makes recall meaningful so this is a non-trivial
+    # prediction — yet both paths must return the byte-identical result.
+    from openhands.server.oracle import store
+
+    _oracle_users_dir(monkeypatch, tmp_path)
+    question = 'Should we cache the user list in memory?'
+    for i in range(6):
+        store.append_decision('github:777', _decision(f'd{i}', question, 'Cache it'))
+
+    app = _resolve_in_loop_question(_APP_MARKER, question)
+    ide = _resolve_in_loop_question(_IDE_MARKER, question)
+
+    # Same prediction, same confidence, same recalled refs — the entry path's
+    # origin/ide labels changed nothing (INV-4).
+    assert app['predicted'] == ide['predicted']
+    assert app['confidence'] == ide['confidence']
+    assert app['nearest_refs'] == ide['nearest_refs']
+    # And the full explainable meta is identical (threshold, would_autoanswer,
+    # every score) — the escalate-vs-autoanswer DECISION is path-independent.
+    assert app['meta'] == ide['meta']
+    assert app['meta']['threshold'] == ide['meta']['threshold']
+    assert app['meta']['would_autoanswer'] == ide['meta']['would_autoanswer']
+
+
+def test_sm5_escalate_threshold_behaviour_is_path_independent(monkeypatch, tmp_path):
+    # The threshold/escalate behaviour the §5.3 driver acts on must also be
+    # path-independent. A COLD-START user (no recall evidence) must escalate
+    # (would_autoanswer False) at the same default threshold whether the loop was
+    # app- or IDE-launched — the conservative "ask more while learning" path is
+    # shared, not per-entry.
+    from openhands.server.oracle import engine
+
+    _oracle_users_dir(monkeypatch, tmp_path)  # empty store → cold start
+    question = {
+        'question_text': 'Pick a name for the new flag',
+        'options': [{'label': 'enable_x'}, {'label': 'feature_x'}],
+    }
+
+    app = _resolve_in_loop_question(_APP_MARKER, question)
+    ide = _resolve_in_loop_question(_IDE_MARKER, question)
+
+    assert app['meta']['cold_start'] is True and ide['meta']['cold_start'] is True
+    # Same threshold, same (escalating) decision, same capped confidence.
+    assert app['meta']['threshold'] == engine.DEFAULT_THRESHOLD
+    assert ide['meta']['threshold'] == engine.DEFAULT_THRESHOLD
+    assert app['meta']['would_autoanswer'] is False
+    assert ide['meta']['would_autoanswer'] is False
+    assert app['confidence'] == ide['confidence']
+    assert app['confidence'] <= engine.COLD_START_CEILING
+
+
+# --------------------------------------------------------------------------
+# SM-7 — Isolation (PRD §4.2, RED-on-leak, tracker T4)
+# --------------------------------------------------------------------------
+#
+# The hard isolation invariant: a loop started by user A (ANY path) must NEVER
+# push to user B's devices and must NEVER appear in user B's active-runs list.
+# These tests are RED-on-leak — if the ownership boundary were dropped they fail
+# loudly. They span BOTH halves of the invariant:
+#   * "never appears in B's active-runs list" — drive /active as B over a real
+#     supervisor holding A-owned running loops (app- AND IDE-launched).
+#   * "never pushes to B's devices" — drive /notify as B for an A-owned project
+#     (403, send_ralph_event never reached) AND prove the legitimate owner push
+#     targets exactly A (the owner resolved from the marker), never B.
+#   * the shared oracle store half — A's in-loop question never reads B's
+#     decisions (the per-user store underpinning INV-4).
+
+
+from openhands.server.services.ralph_supervisor import RalphSupervisor  # noqa: E402
+
+
+def _write_loop(
+    root: Path,
+    project_id: str,
+    owner: str,
+    *,
+    status: str = 'running',
+    origin: str | None = None,
+    ide: str | None = None,
+) -> None:
+    """Lay one project's on-disk registry under ``<root>/<id>/`` for SM-7.
+
+    Writes ``workspace/.ralph/state.json`` (the snapshot ``refresh`` reads), the
+    bind-mount ``workspace/`` dir (so ``/notify``'s existence gate passes), and
+    the SUPERVISOR-OWNED ``owner.json`` marker (the authoritative ownership
+    boundary) with the optional §3.3 ``origin``/``ide`` labels."""
+    import json as _json
+
+    ralph_dir = root / project_id / 'workspace' / '.ralph'
+    ralph_dir.mkdir(parents=True, exist_ok=True)
+    ralph_dir.joinpath('state.json').write_text(
+        _json.dumps(
+            {
+                'status': status,
+                'loop_id': f'loop-{project_id}',
+                'started_at': '2026-06-06T13:00:00Z',
+                'current_iter': 1,
+                'completed_tasks': 0,
+                'total_tasks': 1,
+                'last_pid': 0,
+            }
+        )
+        + '\n',
+        encoding='utf-8',
+    )
+    marker = root / project_id / 'owner.json'
+    payload: dict[str, str] = {'owner_user_id': owner}
+    if origin:
+        payload['origin'] = origin
+    if ide:
+        payload['ide'] = ide
+    marker.write_text(_json.dumps(payload) + '\n', encoding='utf-8')
+
+
+def _make_isolation_client(monkeypatch, supervisor, *, user_id, dispatcher=None):
+    """A TestClient over a REAL supervisor with `alice`+`bob` both allow-listed.
+
+    OWNERSHIP (the owner.json marker), not the allow-list, is what isolates the
+    two users — both clear the `ralph:read` gate, so a leak would surface as a
+    cross-user read/push, exactly what SM-7 hunts for."""
+    async def _fake_get_user_auth(request):
+        return _FakeUserAuth(user_id)
+
+    monkeypatch.setattr(ralph_routes, 'get_user_auth', _fake_get_user_auth)
+    monkeypatch.setenv('RALPH_ALLOWED_GITHUB_LOGINS', 'alice,bob')
+    app = FastAPI()
+    app.include_router(ralph_routes.ralph_router)
+    app.dependency_overrides[ralph_routes.get_supervisor] = lambda: supervisor
+    if dispatcher is not None:
+        app.dependency_overrides[ralph_routes.get_push_dispatcher] = lambda: dispatcher
+    return TestClient(app, headers={'Authorization': 'Bearer test-jwt'})
+
+
+def test_sm7_user_a_loop_never_appears_in_user_b_active_list(tmp_path, monkeypatch):
+    # User A owns two running loops — one app-launched (no origin), one
+    # IDE-launched (origin label). User B owns one. /active is per-user: B sees
+    # ONLY b's loop, A sees ONLY a's. A leak (dropping the owner filter) would
+    # surface A's loops in B's list → RED.
+    sup = RalphSupervisor(tmp_path / 'projects')
+    _write_loop(sup.projects_root, 'a-app', owner='alice')
+    _write_loop(sup.projects_root, 'a-ide', owner='alice', origin='ide-launch', ide='cursor')
+    _write_loop(sup.projects_root, 'b-app', owner='bob')
+
+    as_b = _make_isolation_client(monkeypatch, sup, user_id='bob')
+    resp_b = as_b.get('/api/v1/ralph/active')
+    assert resp_b.status_code == 200, resp_b.text
+    ids_b = {e['project_id'] for e in resp_b.json()['loops']}
+    assert ids_b == {'b-app'}, 'user B must see ONLY its own loop (SM-7)'
+    assert 'a-app' not in ids_b and 'a-ide' not in ids_b
+
+    as_a = _make_isolation_client(monkeypatch, sup, user_id='alice')
+    resp_a = as_a.get('/api/v1/ralph/active')
+    ids_a = {e['project_id'] for e in resp_a.json()['loops']}
+    assert ids_a == {'a-app', 'a-ide'}, 'user A sees both its own loops, regardless of path'
+
+
+def test_sm7_user_b_cannot_push_for_user_a_loop(tmp_path, monkeypatch):
+    # /notify is owner-gated: user B firing a completion push for an A-owned
+    # project is refused (403) BEFORE the shared sender runs — so no push ever
+    # reaches A's devices on B's behalf. Spy on send_ralph_event to prove it was
+    # never invoked (a leak that sent the push anyway → RED).
+    calls: list[dict] = []
+
+    async def _spy(dispatcher, *, kind, user_id, project_id, **kwargs):
+        calls.append({'kind': kind, 'user_id': user_id, 'project_id': project_id})
+        return ralph_events.RalphEventResult(
+            kind=kind,
+            user_id=user_id,
+            conversation_id=project_id,
+            deep_link=ralph_events.deep_link_for(project_id),
+            send_attempted=False,
+            successes=0,
+        )
+
+    monkeypatch.setattr(ralph_events, 'send_ralph_event', _spy)
+
+    sup = RalphSupervisor(tmp_path / 'projects')
+    _write_loop(sup.projects_root, 'a-app', owner='alice')  # workspace exists → 403, not 404
+
+    as_b = _make_isolation_client(monkeypatch, sup, user_id='bob')
+    resp = as_b.post(
+        '/api/v1/ralph/notify',
+        json={'event': 'ralph_completed', 'project_id': 'a-app'},
+    )
+    assert resp.status_code == 403, resp.text
+    assert resp.json()['detail']['reason'] == 'not_project_owner'
+    assert calls == [], 'a cross-user push must NEVER reach the shared sender (SM-7)'
+
+
+def test_sm7_owner_push_targets_only_the_owner(tmp_path, monkeypatch):
+    # The legitimate flip side: A's own completion push routes to A's devices —
+    # the user_id handed to the shared sender is the OWNER (resolved from the
+    # marker / JWT sub), never some other user. So the fan-out can only ever
+    # reach A, by construction (INV-3 + ownership).
+    calls: list[dict] = []
+
+    async def _spy(dispatcher, *, kind, user_id, project_id, **kwargs):
+        calls.append({'kind': kind, 'user_id': user_id, 'project_id': project_id})
+        return ralph_events.RalphEventResult(
+            kind=kind,
+            user_id=user_id,
+            conversation_id=project_id,
+            deep_link=ralph_events.deep_link_for(project_id),
+            send_attempted=False,
+            successes=0,
+        )
+
+    monkeypatch.setattr(ralph_events, 'send_ralph_event', _spy)
+
+    sup = RalphSupervisor(tmp_path / 'projects')
+    _write_loop(sup.projects_root, 'a-app', owner='alice')
+
+    as_a = _make_isolation_client(monkeypatch, sup, user_id='alice')
+    resp = as_a.post(
+        '/api/v1/ralph/notify',
+        json={'event': 'ralph_completed', 'project_id': 'a-app'},
+    )
+    assert resp.status_code == 200, resp.text
+    assert len(calls) == 1
+    assert calls[0]['user_id'] == 'alice', 'the push targets exactly the owner (SM-7)'
+    assert calls[0]['project_id'] == 'a-app'
+
+
+def test_sm7_oracle_store_isolation_holds_in_loop_context(monkeypatch, tmp_path):
+    # The shared-oracle half of isolation: an in-loop question raised in user A's
+    # loop reads ONLY A's decision store — user B's past answers (even to a
+    # word-for-word identical question) never surface in A's nearest_refs. This
+    # is the per-user store that underpins INV-4 across every entry path.
+    from openhands.server.oracle import store
+
+    _oracle_users_dir(monkeypatch, tmp_path)
+    question = 'Should we cache the user list in memory?'
+    for i in range(6):
+        store.append_decision('github:111', _decision(f'a{i}', question, 'Cache it'))
+    store.append_decision('github:222', _decision('b0', question, 'B-ONLY-SECRET'))
+
+    out_a = _resolve_in_loop_question({'owner_user_id': 'github:111'}, question)
+    ref_ids = {r['id'] for r in out_a['nearest_refs']}
+    ref_choices = {r['chosen'] for r in out_a['nearest_refs']}
+    assert ref_ids and ref_ids.issubset({f'a{i}' for i in range(6)})
+    assert 'b0' not in ref_ids, "A's oracle must never read B's decisions (SM-7)"
+    assert 'B-ONLY-SECRET' not in ref_choices

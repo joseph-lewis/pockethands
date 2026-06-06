@@ -46,3 +46,13 @@
 - Files changed: test/features/conversations/sm2_autopilot_auto_fire_test.dart
 - Commit: (this commit)
 - Notes: SM-2 boots the real GoCodeApp at the chat route (harness mirrors chat_chrome_loop_active_test.dart) and drives the REAL _send. High-confidence msg ("...e2e...overnight...playwright...") trips ≥2 heuristic signals → autopilotAuto, skipLlm (no classifier net). Asserts auto-fire reaches the SAME RalphApi.synthesize the /synthesize baseline uses (spy records the call w/ raw msg + conv id, not a separate spawn path) AND the §3.3 Undo snackbar fires only when the loop actually started (askedQuestions=true → no Undo). KNOWN stray (NOT mine, appeared mid-iter): untracked docs/SYSTEM_PROMPT_ASSEMBLY_EXPLAINED.md at git root — left untracked, committed only my test file by path.
+
+### iter-050 @ 2026-06-06 19:05
+- Task picked: (T4) SM-5 oracle-parity + SM-7 isolation tests
+- Result: success
+- Tests: pass (22 passed — tests/ralph/test_autopilot_shared_spine.py; +7 new SM-5/SM-7, under .venv-ralph with fastapi+sqlalchemy)
+- Lint: pass (ruff clean on touched file; flutter analyze "No issues found" — zero Dart touched)
+- Sentinel: pass/skipped (1st run ANALYZER_NO_REPO_ACCESS — file is at repo root .pockethands-patches/, outside the pockethands/ repoPath; retried with repoPath=repo root, runId daaoc26jgs21px4iw6fjtmi7 → verdict pass but 10/10 analyzer modules hit transient 429 rate-limit → non-blocking pass-through, 0 findings; treated as unreachable per skip_if_unreachable=true)
+- Files changed: .pockethands-patches/v0/tests/ralph/test_autopilot_shared_spine.py
+- Commit: (this commit)
+- Notes: SM-5 proves INV-4 oracle parity refactor-robustly — (a) static signature guard that engine.predict takes NO entry-path input (origin/ide/runner_kind/source/...) so a future per-path input can't fork resolution; (b) drives REAL engine.predict for the same user via app vs IDE owner markers over a warm 6-decision store → byte-identical predicted/confidence/nearest_refs/meta; (c) cold-start escalate (would_autoanswer False at DEFAULT_THRESHOLD, conf≤COLD_START_CEILING) identical across paths. SM-3 IDE path modelled by owner-marker shape (the point: shape is irrelevant). SM-7 RED-on-leak: /active (B never sees A's app+IDE loops), /notify (B→A 403 not_project_owner + spy proves send_ralph_event never reached; A→A owner push reaches sender w/ user_id==owner), oracle store isolation in loop context. Helpers mirror test_ralph_active.py + tests/oracle/conftest.py. KNOWN stray (NOT mine): untracked docs/SYSTEM_PROMPT_ASSEMBLY_EXPLAINED.md at git root — left untracked, committed only my test file by path.
