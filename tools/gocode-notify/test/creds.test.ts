@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   DEFAULT_SERVER,
+  DEFAULT_SERVER_ENV,
+  builtinDefaultServer,
   type Credentials,
   credentialsPath,
   configPath,
@@ -148,6 +150,70 @@ test("resolveServerUrl reads creds from disk and the live env", async (t) => {
 
   // flag beats env + creds.
   assert.equal(await resolveServerUrl("https://flag.test", opts), "https://flag.test");
+});
+
+// --- GOCODE_DEFAULT_SERVER distribution override (PRD §6/§7: no hardcoded
+//     author box for the open-source package) -----------------------------
+
+/** Run `fn` with GOCODE_DEFAULT_SERVER set to `value`, restoring it after. */
+function withDefaultServerEnv(
+  t: { after(fn: () => void): void },
+  value: string | undefined,
+): void {
+  const prev = process.env[DEFAULT_SERVER_ENV];
+  t.after(() => {
+    if (prev === undefined) delete process.env[DEFAULT_SERVER_ENV];
+    else process.env[DEFAULT_SERVER_ENV] = prev;
+  });
+  if (value === undefined) delete process.env[DEFAULT_SERVER_ENV];
+  else process.env[DEFAULT_SERVER_ENV] = value;
+}
+
+test("builtinDefaultServer falls back to the compiled-in literal when unset", (t) => {
+  withDefaultServerEnv(t, undefined);
+  assert.equal(builtinDefaultServer(), DEFAULT_SERVER);
+});
+
+test("builtinDefaultServer honours GOCODE_DEFAULT_SERVER (no hardcoded author box)", (t) => {
+  withDefaultServerEnv(t, "https://my-org-gocode.example");
+  assert.equal(builtinDefaultServer(), "https://my-org-gocode.example");
+  // The author's box is NOT what an override-configured install resolves to.
+  assert.notEqual(builtinDefaultServer(), DEFAULT_SERVER);
+});
+
+test("builtinDefaultServer trims + strips trailing slashes on the override", (t) => {
+  withDefaultServerEnv(t, "  https://my.default///  ");
+  assert.equal(builtinDefaultServer(), "https://my.default");
+});
+
+test("builtinDefaultServer ignores a blank/whitespace override", (t) => {
+  withDefaultServerEnv(t, "   ");
+  assert.equal(builtinDefaultServer(), DEFAULT_SERVER);
+});
+
+test("resolveServer falls back to the GOCODE_DEFAULT_SERVER override", (t) => {
+  withDefaultServerEnv(t, "https://distro.default");
+  // Nothing higher-precedence supplied → the distribution default wins.
+  assert.equal(resolveServer({}), "https://distro.default");
+  // An explicit per-run env (GOCODE_SERVER) still outranks the distro default.
+  assert.equal(resolveServer({ env: "https://env.test" }), "https://env.test");
+  // An explicit caller `default:` still outranks the distro override.
+  assert.equal(resolveServer({ default: "https://caller.default" }), "https://caller.default");
+});
+
+test("resolveServerUrl uses GOCODE_DEFAULT_SERVER for a fresh, unpaired install", async (t) => {
+  const opts = await tempHome();
+  const prevServer = process.env.GOCODE_SERVER;
+  t.after(() => {
+    if (prevServer === undefined) delete process.env.GOCODE_SERVER;
+    else process.env.GOCODE_SERVER = prevServer;
+  });
+  delete process.env.GOCODE_SERVER;
+  withDefaultServerEnv(t, "https://distro.default");
+
+  // No creds, no GOCODE_SERVER, no flag → the distribution default, NOT the
+  // hardcoded author box.
+  assert.equal(await resolveServerUrl(undefined, opts), "https://distro.default");
 });
 
 test("resolveServerUrl: a corrupt creds file does not block flag/env/default", async (t) => {

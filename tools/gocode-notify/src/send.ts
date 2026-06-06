@@ -13,7 +13,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
-  DEFAULT_SERVER,
+  builtinDefaultServer,
   gocodeDir,
   readCredentials,
   type PathOpts,
@@ -151,7 +151,7 @@ export async function send(payload: SendPayload, opts: SendOptions = {}): Promis
     return failure("not paired — run `gocode-notify login` first", opts);
   }
 
-  const server = normalizeServer(opts.server ?? creds.server ?? DEFAULT_SERVER);
+  const server = normalizeServer(opts.server ?? creds.server ?? builtinDefaultServer());
   const url = `${server}/api/v1/notify/send`;
 
   const controller = new AbortController();

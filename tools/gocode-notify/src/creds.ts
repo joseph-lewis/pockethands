@@ -7,13 +7,44 @@
 // Server-URL precedence (PRD §4.2, the acceptance criterion for this task):
 //   --server flag  >  GOCODE_SERVER env  >  credentials file  >  built-in default
 //
+// The "built-in default" itself is configurable at distribution/build time via
+// GOCODE_DEFAULT_SERVER (PRD §6/§7 — "never hardcode the author's box for the
+// world's installs"): an open-source redistribution can point new, unpaired
+// installs at its OWN GoCode server without patching this source literal.
+//
 // Zero runtime deps — only Node built-ins, to match the package's zero-dep rule.
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-/** Built-in default server, used when nothing else resolves a URL. */
+/**
+ * Compiled-in fallback server, used ONLY when neither the caller, the env, the
+ * credentials file, nor the GOCODE_DEFAULT_SERVER distribution override resolves
+ * a URL. Open-source forks set GOCODE_DEFAULT_SERVER (see {@link builtinDefaultServer})
+ * rather than editing this literal, so no fork is forced to ship the author's box.
+ */
 export const DEFAULT_SERVER = "https://oh.jeltechsolutions.com";
+
+/**
+ * Env var that overrides the built-in default server at distribution/build time.
+ * Distinct from `GOCODE_SERVER` (a per-run user override that outranks the
+ * credentials file): `GOCODE_DEFAULT_SERVER` only sets the *fallback* a fresh,
+ * unpaired install resolves to, so a redistribution can rebrand the default
+ * target without touching paired users' `~/.gocode/credentials`.
+ */
+export const DEFAULT_SERVER_ENV = "GOCODE_DEFAULT_SERVER";
+
+/**
+ * The effective built-in default: the `GOCODE_DEFAULT_SERVER` distribution
+ * override when it is set to a non-empty value, else the compiled-in
+ * {@link DEFAULT_SERVER} literal. Read live (not cached at import) so a
+ * redistribution/build/CI can set it without re-importing the module, and so
+ * tests can exercise the override. The result is trimmed + trailing-slash-stripped.
+ */
+export function builtinDefaultServer(): string {
+  const override = firstNonEmpty(process.env[DEFAULT_SERVER_ENV]);
+  return normalizeServer(override ?? DEFAULT_SERVER);
+}
 
 /** Secret pairing credentials written by `login` / `setup`. */
 export interface Credentials {
@@ -174,10 +205,10 @@ export function resolveServer(sources: ServerSources): string {
     sources.flag,
     sources.env,
     sources.creds?.server,
-    sources.default ?? DEFAULT_SERVER,
+    sources.default ?? builtinDefaultServer(),
   );
   // The default is always non-empty, so `chosen` is defined here.
-  return normalizeServer(chosen ?? DEFAULT_SERVER);
+  return normalizeServer(chosen ?? builtinDefaultServer());
 }
 
 /**

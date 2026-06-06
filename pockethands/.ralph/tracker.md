@@ -12,7 +12,7 @@
 - [x] Rate-limit per key (10/10min); over-limit → 429.
 - [x] `ralph:start` permission gate enforced for the resolved user.
 - [x] `runner_kind` validated; default `openhands-conversation`; per-user sandbox.
-- [ ] Configurable server URL in the CLI/MCP (no hardcoded author box for the open-source package).
+- [x] Configurable server URL in the CLI/MCP (no hardcoded author box for the open-source package).
 - [ ] No conversation transcript read or uploaded anywhere in this path.
 - [ ] Deep links sanitized (no injection via `ide`/`prd_title` into the banner).
 - [ ] (T1) Server — `POST /api/v1/notify/launch` skeleton on the notify router: `gck_`-authed via the SAME `_require_api_key_user` path as `/notify/send`; `extra="forbid"` request schema accepting exactly-one-of `message`/`prd_markdown` (+ optional repo/branch/model/runner_kind/ide); 422 on neither/both; 401 on revoked/unknown key. Unit tests: auth resolution, forbid-extra (422), exactly-one validation, key→user binding (cross-user smuggle rejected).

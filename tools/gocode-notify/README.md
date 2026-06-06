@@ -105,6 +105,12 @@ saved in `~/.gocode/credentials` → the built-in default
 (`https://oh.jeltechsolutions.com`). You only need `--server` for a self-hosted
 or staging GoCode server.
 
+**Redistributing under your own server.** The built-in default is not baked in
+as a fixed author box — set `GOCODE_DEFAULT_SERVER` to point fresh, unpaired
+installs at your OWN GoCode server without patching the source or having every
+user pass `--server`/`GOCODE_SERVER`. It only changes the *fallback* default;
+already-paired machines keep the server in their `~/.gocode/credentials`.
+
 ## The three triggers
 
 | Trigger | Mechanism | Fires when |
