@@ -47,7 +47,28 @@ import 'push_notification_service.dart';
 /// Android notification channel for foreground heads-up banners. Must be
 /// `Importance.high` (or `max`) for Android to draw a heads-up banner
 /// rather than a silent status-bar entry. Created once at init.
-const String kForegroundChannelId = 'gocode_foreground_alerts';
+///
+/// **`_v2` suffix (PRD T-S3 channel bump).** Android caches a channel's
+/// sound at FIRST creation and ignores later changes to the SAME id. The
+/// legacy `gocode_foreground_alerts` channel already exists on installed
+/// devices with the OS-default sound, so the branded "rising bubble" sound
+/// would NOT take effect on an upgrade under the old id. Bumping the id to
+/// `_v2` forces Android to create a fresh channel that carries the new
+/// bundled sound. The legacy channel is deleted on init (see
+/// [_kLegacyForegroundChannelId]).
+const String kForegroundChannelId = 'gocode_foreground_alerts_v2';
+
+/// Legacy (pre-branded-sound) channel id, deleted on init so upgrading
+/// installs don't keep a stale silent "Live alerts" entry alongside the new
+/// `_v2` channel. Harmless no-op on a fresh install. See PRD T-S3.
+const String _kLegacyForegroundChannelId = 'gocode_foreground_alerts';
+
+/// Raw resource name (NO extension) of the bundled branded notification
+/// sound. Android resolves this against `res/raw/gocode_notify.ogg`. Used on
+/// both the channel (Android 8+) and [AndroidNotificationDetails] (pre-O /
+/// defensive parity). See PRD T-S1.
+const String kBrandedSoundRawResource = 'gocode_notify';
+
 const String kForegroundChannelName = 'Live alerts';
 const String kForegroundChannelDescription =
     'Heads-up banners for chat + IDE notifications that arrive while the '
@@ -125,6 +146,10 @@ class ForegroundPushPresenter {
     final androidImpl =
         _plugin.resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>();
+    // Drop the legacy channel BEFORE creating the v2 one so an upgrading
+    // install doesn't keep a stale silent "Live alerts" entry. No-op (safe)
+    // on a fresh install where the old channel never existed.
+    await androidImpl?.deleteNotificationChannel(_kLegacyForegroundChannelId);
     await androidImpl?.createNotificationChannel(
       const AndroidNotificationChannel(
         kForegroundChannelId,
@@ -132,6 +157,10 @@ class ForegroundPushPresenter {
         description: kForegroundChannelDescription,
         importance: Importance.high,
         playSound: true,
+        // Branded "rising bubble" sound. Channel sound is immutable after
+        // first creation — the `_v2` id bump above is what lets existing
+        // installs pick this up on upgrade.
+        sound: RawResourceAndroidNotificationSound(kBrandedSoundRawResource),
         enableVibration: true,
       ),
     );
@@ -159,6 +188,11 @@ class ForegroundPushPresenter {
       channelDescription: kForegroundChannelDescription,
       importance: Importance.high,
       priority: Priority.high,
+      // Branded sound on the details too, for pre-O devices (which have no
+      // channels) and defensive parity with the channel. Post-O the channel
+      // sound wins; this is a harmless belt-and-braces.
+      playSound: true,
+      sound: const RawResourceAndroidNotificationSound(kBrandedSoundRawResource),
       // Heads-up ticker so older Androids also peek the banner.
       ticker: title,
       styleInformation: BigTextStyleInformation(body),

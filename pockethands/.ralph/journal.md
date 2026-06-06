@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-048 @ 2026-06-06 15:21
+- Task picked: Upgrade installs (Android) pick up the new sound (channel bumped).
+- Result: success
+- Tests: pass (foreground_push_presenter 10/10 incl 2 new; settings_send_test_push + push_notification_service 44/44)
+- Lint: pass (flutter analyze full project — No issues found)
+- Sentinel: skipped (ANALYZER_NO_REPO_ACCESS — Sentinel Core container can't read repo from disk, same infra failure as iter-047; skip_if_unreachable=true → gate passed)
+- Files changed: lib/services/foreground_push_presenter.dart, test/foreground_push_presenter_test.dart
+- Commit: (this iter)
+- Notes: SKIP-FORWARD: box 1 ("plays in ALL six states") is the aggregate live cross-platform audio matrix (real Android+iOS + human ears) — un-runnable headless & aggregates impl outputs. Picked box 2, the concrete Android deliverable. Implemented T-S1 (sound on channel + details) + T-S3 (channel id bump gocode_foreground_alerts->_v2 + delete legacy channel on init) — PRD §7 couples these. iOS T-S2 intentionally out of scope. Live upgrade-install audio verification deferred per standing unattended-run guardrail (needs device + ears). res/raw/gocode_notify.ogg confirmed present.
+
 ### iter-047 @ 2026-06-06 15:30
 - Task picked: Server `build_payload` emits the `android` + `apns` sound blocks, with a unit test, and a data-only push emits neither.
 - Result: success

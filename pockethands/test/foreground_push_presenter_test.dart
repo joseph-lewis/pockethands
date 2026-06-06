@@ -66,6 +66,27 @@ void main() {
     });
   });
 
+  group('Android branded-sound channel (PRD T-S1/T-S3)', () {
+    test('channel id is bumped to _v2 so upgrade installs pick up the new '
+        'sound', () {
+      // Android caches a channel's sound at FIRST creation and ignores later
+      // changes to the same id. The branded "rising bubble" sound therefore
+      // only reaches existing installs under a NEW channel id. This locks the
+      // bump so it can't silently regress back to the legacy id (which would
+      // leave upgraders on the OS-default chime).
+      expect(kForegroundChannelId, 'gocode_foreground_alerts_v2');
+    });
+
+    test('branded sound raw-resource name has no extension (res/raw lookup)',
+        () {
+      // RawResourceAndroidNotificationSound resolves against res/raw/<name>
+      // WITHOUT an extension. A stray '.ogg' here would silently fall back to
+      // the default chime.
+      expect(kBrandedSoundRawResource, 'gocode_notify');
+      expect(kBrandedSoundRawResource, isNot(contains('.')));
+    });
+  });
+
   group('decodeForegroundPayload rejects bad input', () {
     test('returns null when conversation_id missing', () {
       expect(
