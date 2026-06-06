@@ -16,3 +16,13 @@
 - Commit: <sha or "none">
 - Notes: <one line, optional>
 ```
+
+### iter-047 @ 2026-06-06 16:48
+- Task picked: FIRST_TASK (bootstrap) — populate tracker from PRD §4 task breakdown
+- Result: success
+- Tests: skipped (tracker-only markdown change; no Dart touched; full-suite run forbidden by guardrails)
+- Lint: pass (flutter analyze — No issues found, 3.3s)
+- Sentinel: skipped (infra: ANALYZER_NO_REPO_ACCESS — Core container lacks repo bind-mount; skip_if_unreachable=true → pass per §221)
+- Files changed: .ralph/tracker.md
+- Commit: <set on commit>
+- Notes: Replaced placeholder FIRST_TASK with 8 real tasks T-IA1..T-IA8 (GoCode Build & Install APK PRD). No checkbox flipped — none of the new tasks are done; next iter picks T-IA1.
