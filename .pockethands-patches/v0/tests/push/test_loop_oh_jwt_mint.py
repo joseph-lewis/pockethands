@@ -274,6 +274,18 @@ def test_minted_token_never_in_response_body_or_logs(
 
     monkeypatch.setattr(notify_routes, 'mint_loop_oh_jwt', _spy)
 
+    # T3: the spawn is wired. Stub it with a recording fake so the request reaches
+    # a real 202 WITHOUT a supervisor — and assert the minted token it RECEIVES is
+    # never echoed back into the response or logged. The supervisor's status dict
+    # (modelled here) never carries the JWT.
+    received: list[str] = []
+
+    async def _fake_spawn(*, oh_jwt, **kwargs):  # noqa: ARG001
+        received.append(oh_jwt)
+        return {'loop_id': 'loop-rec', 'status': 'running'}
+
+    monkeypatch.setattr(notify_routes, '_spawn_launch_loop', _fake_spawn)
+
     session_factory = _make_session_factory(tmp_path)
     _seed_key(session_factory, 'github:42229769', 'gck_launchaaaa')
     client = _make_client(monkeypatch, session_factory, 'github:42229769')
@@ -281,11 +293,11 @@ def test_minted_token_never_in_response_body_or_logs(
     with caplog.at_level(0):  # capture everything, all loggers
         resp = _launch(client, 'gck_launchaaaa', message='build me a thing')
 
-    # Mint happened (so this assertion is meaningful), then the spawn-not-wired
-    # 501 surfaced AFTER the successful mint.
+    # Mint happened (so this assertion is meaningful) and the minted token was
+    # threaded into the spawn — then a clean 202 surfaced.
     assert len(minted) == 1 and minted[0]
-    assert resp.status_code == 501
-    assert resp.json()['detail'] == 'launch_not_yet_wired'
+    assert received == [minted[0]]  # the spawn got exactly the minted token
+    assert resp.status_code == 202
 
     token = minted[0]
     assert token not in resp.text  # never returned to the caller

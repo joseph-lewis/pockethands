@@ -138,17 +138,23 @@ def test_non_allow_listed_user_is_403(tmp_path, monkeypatch):
 
 
 # ==========================================================================
-# B. Allow-listed user passes the gate (reaches the real mint → 501)
+# B. Allow-listed user passes the gate (reaches the real mint + spawn → 202)
 # ==========================================================================
 
 
 def test_allow_listed_user_passes_gate(tmp_path, monkeypatch):
     """Once the bound identity is on the allow-list, the `ralph:start` gate
-    passes and the request reaches the (real) mint + spawn seam — which, until
-    T3, is the clean `501 launch_not_yet_wired`. The point is: NOT a 403."""
+    passes and the request reaches the (real) mint + the (T3) spawn seam,
+    yielding a `202`. The point is: NOT a 403."""
     monkeypatch.setenv('OPENHANDS_JWT_SECRET', 'a' * 64)
     # `github:42229769` sanitises to `github-42229769` for allow-list matching.
     monkeypatch.setenv('RALPH_ALLOWED_GITHUB_LOGINS', 'github-42229769')
+
+    async def _fake_spawn(**kwargs):  # noqa: ARG001
+        return {'loop_id': 'loop-ok', 'status': 'running'}
+
+    monkeypatch.setattr(notify_routes, '_spawn_launch_loop', _fake_spawn)
+
     session_factory = _make_session_factory(tmp_path)
     _seed_key(session_factory, 'github:42229769', 'gck_launchaaaa')
     client = _make_client(monkeypatch, session_factory, {'id': 'github:42229769'})
@@ -156,8 +162,7 @@ def test_allow_listed_user_passes_gate(tmp_path, monkeypatch):
     resp = _launch(client, 'gck_launchaaaa', message='build me a thing')
 
     assert resp.status_code != 403
-    assert resp.status_code == 501
-    assert resp.json()['detail'] == 'launch_not_yet_wired'
+    assert resp.status_code == 202
 
 
 # ==========================================================================
@@ -197,8 +202,14 @@ def test_gate_uses_key_binding_not_jwt_identity(tmp_path, monkeypatch):
     monkeypatch.setenv('OPENHANDS_JWT_SECRET', 'a' * 64)
     # Allow-list ONLY the key's bound user (sanitised), NOT the JWT identity. A
     # canonical numeric id so, once the gate passes, the mint SUCCEEDS and we
-    # reach the post-mint 501 (proving the gate let it through).
+    # reach the spawn seam (proving the gate let it through).
     monkeypatch.setenv('RALPH_ALLOWED_GITHUB_LOGINS', 'github-55501')
+
+    async def _fake_spawn(**kwargs):  # noqa: ARG001
+        return {'loop_id': 'loop-ok', 'status': 'running'}
+
+    monkeypatch.setattr(notify_routes, '_spawn_launch_loop', _fake_spawn)
+
     session_factory = _make_session_factory(tmp_path)
     _seed_key(session_factory, 'github:55501', 'gck_launchaaaa')
     # The request's JWT identity is a DIFFERENT, non-allow-listed user.
@@ -206,8 +217,8 @@ def test_gate_uses_key_binding_not_jwt_identity(tmp_path, monkeypatch):
 
     resp = _launch(client, 'gck_launchaaaa', message='build me a thing')
 
-    # Gate passed on the KEY's identity → reaches the 501 spawn seam, not 403.
-    assert resp.status_code == 501
+    # Gate passed on the KEY's identity → reaches the spawn seam (202), not 403.
+    assert resp.status_code == 202
 
 
 def test_allow_listing_jwt_identity_does_not_satisfy_gate(tmp_path, monkeypatch):

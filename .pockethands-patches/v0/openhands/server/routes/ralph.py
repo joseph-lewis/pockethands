@@ -658,7 +658,7 @@ def _enrich_entry(entry: dict, position: int) -> dict:
 
 
 async def _spawn_loop(
-    request: Request,
+    request: Optional[Request],
     supervisor: RalphSupervisor,
     user_id: str,
     *,
@@ -671,15 +671,25 @@ async def _spawn_loop(
     max_iter: Optional[int] = None,
     init_args: Optional[list[str]] = None,
     hang_overrides: Optional[dict[str, int]] = None,
+    oh_jwt_override: Optional[str] = None,
 ) -> dict:
     """Resolve the effective runner kind/model/JWT and spawn a loop.
 
-    Shared by ``/start`` (caller-supplied PRD) and ``/synthesize`` (auto-start
-    after drafting a PRD). For the default ``openhands-conversation`` runner it
-    resolves the model (explicit override → the user's "Default Ralph Wiggums
-    Loop Model" → ``None`` = active profile) and reuses the inbound 30-day JWT as
-    ``RALPH_OH_JWT`` (never persisted/logged). Supervisor errors map to the same
-    HTTP statuses both endpoints have always returned. Returns the loop status.
+    Shared by ``/start`` (caller-supplied PRD), ``/synthesize`` (auto-start after
+    drafting a PRD), and the ``gck_``-keyed ``/notify/launch`` bridge (Remote
+    Autopilot Launch PRD §3.2 step 7). For the default ``openhands-conversation``
+    runner it resolves the model (explicit override → the user's "Default Ralph
+    Wiggums Loop Model" → ``None`` = active profile) and supplies the loop's
+    ``RALPH_OH_JWT`` (never persisted/logged).
+
+    The OH JWT comes from ``oh_jwt_override`` when given (the ``/notify/launch``
+    path MINTS a short-TTL token server-side from the trusted ``gck_`` key→user
+    binding, because a headless desktop never holds a JWT — PRD §3.1 Option A);
+    otherwise it is read from the inbound ``Authorization`` header (the JWT-authed
+    ``/start`` + ``/synthesize`` path, which passes ``request``). ``request`` may
+    therefore be ``None`` for the minted-token path. Supervisor errors map to the
+    same HTTP statuses both endpoints have always returned. Returns the loop
+    status.
     """
     effective_kind = runner_kind or 'openhands-conversation'
     effective_model = model_override
@@ -687,7 +697,9 @@ async def _spawn_loop(
     if effective_kind == 'openhands-conversation':
         if not effective_model:
             effective_model = _default_ralph_runner_profile(user_id)
-        oh_jwt = _inbound_bearer_jwt(request)
+        oh_jwt = oh_jwt_override
+        if not oh_jwt and request is not None:
+            oh_jwt = _inbound_bearer_jwt(request)
         if not oh_jwt:
             raise HTTPException(
                 401,

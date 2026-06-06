@@ -45,6 +45,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, NamedTuple, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -262,6 +263,27 @@ _LAUNCH_VALID_RUNNER_KINDS = frozenset(
     {'claude-tmux', 'python', 'openhands-conversation'}
 )
 _LAUNCH_DEFAULT_RUNNER_KIND = 'openhands-conversation'
+
+# Remote Autopilot Launch PRD §3.2/§3.3: every loop started through this bridge
+# is server-forced to this origin (the client CANNOT set it — ``extra="forbid"``
+# rejects a body ``origin``). It is stamped into the 202 response (and, in T4,
+# the loop state/owner metadata + the completion push) so the app + notifications
+# can badge "Autopilot (from <IDE>)".
+_LAUNCH_ORIGIN = 'ide-launch'
+
+# Prefix for the server-side-generated conversation id that doubles as the loop's
+# ``project_id`` (Remote Autopilot Launch PRD §3.2 step 6: an IDE launch has no
+# originating app conversation, so the server mints a fresh id that satisfies the
+# app's ``projectId == conversation id`` invariant). A uuid keeps it collision-free
+# and unguessable.
+_LAUNCH_PROJECT_ID_PREFIX = 'ide-launch'
+
+# The app deep-link template the 202 hands back (Remote Autopilot Launch PRD §3.2
+# step 8): opens the conversation/Autopilot view for the freshly-started loop. The
+# id is a server-minted uuid (no untrusted free text), so no sanitization is
+# needed here — the banner-injection surface is the ``ide``/``prd_title`` labels,
+# defused at the request boundary + by :func:`_sanitize_prd_title`.
+_LAUNCH_DEEP_LINK_TEMPLATE = 'gocode://conversation/{project_id}'
 
 
 def _sanitize_banner_label(raw: Optional[str], *, max_len: int) -> Optional[str]:
@@ -990,20 +1012,119 @@ async def notify_send(
     )
 
 
+async def _resolve_launch_prd(user_id: str, body: LaunchRequest) -> str:
+    """Resolve the checkbox PRD the launched loop will run (Remote Autopilot
+    Launch PRD §3.2 step 2 + step 5).
+
+    Two paths, mirroring the JWT ``/start`` + ``/synthesize`` endpoints EXACTLY
+    (reusing the SAME ``openhands.server.routes.ralph`` helpers, so an IDE-launched
+    loop and an app-launched one are byte-identical):
+
+    * ``prd_markdown`` given → base64-decode it (422 on garbage) and require at
+      least one ``- [ ]`` tracker checkbox (422 ``no_tracker_checkboxes``).
+    * ``message`` given → run the SAME synthesis turn ``/synthesize`` uses; on ANY
+      LLM failure (machinery absent / empty / no checkboxes) fall back to the
+      deterministic checkbox PRD so the result ALWAYS passes
+      ``_require_checkboxes`` — NEVER a 5xx (PRD §3.2 step 5 "never 5xx").
+
+    The ralph route helpers are imported LAZILY (not at module top-level) so the
+    ``push`` package stays importable in the overlay unit-test venv without the
+    heavy supervisor/app-server dependency tree — the SAME discipline
+    ``loop_oh_jwt`` and ``_LAUNCH_VALID_RUNNER_KINDS`` follow.
+    """
+    from openhands.server.routes.ralph import (
+        _count_checkboxes,
+        _decode_prd,
+        _require_checkboxes,
+    )
+    from openhands.server.routes.ralph_synthesis import (
+        build_fallback_prd,
+        synthesize_prd_markdown,
+    )
+
+    if body.prd_markdown is not None:
+        prd = _decode_prd(body.prd_markdown)
+        _require_checkboxes(prd)
+        return prd
+
+    message = (body.message or '').strip()
+    prd = await synthesize_prd_markdown(
+        user_id,
+        message,
+        selected_repository=body.selected_repository,
+    )
+    if not prd or _count_checkboxes(prd) == 0:
+        # Deterministic fallback so the downstream spawn never 422s with
+        # ``no_tracker_checkboxes`` (PRD §3.2 step 5). Logged as an aggregate
+        # signal (no message body, no secret) so a broken user LLM profile is
+        # observable — mirrors the ``/synthesize`` fallback audit line.
+        reason = 'llm_unavailable_or_empty' if not prd else 'llm_no_checkboxes'
+        prd = build_fallback_prd(message)
+        logger.info(
+            'notify launch used deterministic fallback PRD (reason=%s, has_repo=%s)',
+            reason,
+            body.selected_repository is not None,
+        )
+    _require_checkboxes(prd)
+    return prd
+
+
+async def _spawn_launch_loop(
+    *,
+    user_id: str,
+    project_id: str,
+    prd: str,
+    oh_jwt: str,
+    runner_kind: str,
+    model_override: Optional[str],
+    prd_filename: Optional[str],
+    branch_suffix: Optional[str],
+) -> dict[str, Any]:
+    """Spawn the loop through the SHARED ralph ``_spawn_loop`` (Remote Autopilot
+    Launch PRD §3.2 step 7).
+
+    Reuses the JWT path's spawn internals verbatim — model resolution (override →
+    "Default Ralph Wiggums Loop Model" → active profile), supervisor
+    ``start_loop``, and owner registration (``_register_project_owner``, so a
+    later ``/api/v1/ralph/notify`` push is authorized) — passing the server-MINTED
+    OH JWT via ``oh_jwt_override`` instead of an inbound header (the headless
+    desktop never held one). Lazily imported (overlay import-discipline). Returns
+    the supervisor's loop status dict (carries ``loop_id``).
+
+    A dedicated seam so tests can either monkeypatch it (route-shape assertions)
+    or drive it against a fake supervisor (owner-registration assertion).
+    """
+    from openhands.server.routes.ralph import _spawn_loop, get_supervisor
+
+    supervisor = get_supervisor()
+    return await _spawn_loop(
+        None,
+        supervisor,
+        user_id,
+        project_id=project_id,
+        prd=prd,
+        runner_kind=runner_kind,
+        model_override=model_override,
+        prd_filename=prd_filename or 'ralph-prd.md',
+        branch_suffix=branch_suffix,
+        oh_jwt_override=oh_jwt,
+    )
+
+
 async def _launch_loop(
     *,
     user_id: str,
     body: LaunchRequest,
     session_factory: sessionmaker[Session],
-) -> dict[str, Any]:
-    """Spawn the per-user server-side Autopilot loop for an IDE launch.
+) -> JSONResponse:
+    """Start the per-user server-side Autopilot loop for an IDE launch and return
+    the ``202`` projection (Remote Autopilot Launch PRD §3.1/§3.2/§3.3).
 
-    Remote Autopilot Launch PRD §3.1/§3.3. The ``gck_``→OH-JWT mint bridge (T2 /
-    §7 #2) lands HERE: before any spawn we mint the loop's OH credential from the
-    TRUSTED key→user binding. The ``_spawn_loop`` wiring + 202 response (T3) land
-    in a later task, so a successful mint still surfaces ``501
-    launch_not_yet_wired``. Tests monkeypatch this to assert the resolved
-    ``user_id`` is the key→user binding ONLY (never a body-supplied id).
+    Order is the security contract: permission gate (cheap) → mint (expensive) →
+    PRD resolve → spawn. ``user_id`` is the ``gck_`` key→user binding ONLY (§7 #1)
+    — the body cannot supply identity (``extra="forbid"``). Tests monkeypatch this
+    to assert the resolved owner, or monkeypatch :func:`_spawn_launch_loop` to
+    assert the wired spawn without a real supervisor.
     """
     # §3.4 invariant 5 / §7 #4: respect the SAME ``ralph:start`` permission gate
     # the JWT ``/start`` path enforces (``require_ralph_permission``) — but for the
@@ -1031,14 +1152,48 @@ async def _launch_loop(
             status.HTTP_503_SERVICE_UNAVAILABLE, "mint_unavailable"
         )
 
-    # The credential now exists, bound to ``user_id``. Threading it into
-    # ``_spawn_loop`` + the 202 response is T3; until then the spawn is provably
-    # unreachable, so we surface 501 AFTER a successful mint (so T2's mint path is
-    # independently exercised). ``oh_jwt`` is dropped unused here — it is never
-    # returned, logged, or persisted.
+    # T3 (PRD §3.2 steps 5-8): resolve the PRD (synthesize→fallback OR decode the
+    # supplied one), generate a fresh server-side conversation id that doubles as
+    # the loop's ``project_id`` (step 6: the app's ``projectId == conversation id``
+    # invariant holds), and spawn through the SHARED ralph ``_spawn_loop`` with the
+    # minted token + the validated runner kind / optional model override.
+    prd = await _resolve_launch_prd(user_id, body)
+    project_id = f'{_LAUNCH_PROJECT_ID_PREFIX}-{uuid.uuid4()}'
+    loop_status = await _spawn_launch_loop(
+        user_id=user_id,
+        project_id=project_id,
+        prd=prd,
+        oh_jwt=oh_jwt,
+        runner_kind=body.effective_runner_kind,
+        model_override=body.model_override,
+        prd_filename=body.prd_filename,
+        branch_suffix=body.branch_suffix,
+    )
+    # The minted credential's job is done — it lives ONLY in the spawned loop's
+    # ephemeral env now. Drop the reference so it is never returned/logged/persisted
+    # past this point (D1 / §7 #2).
     del oh_jwt
-    raise HTTPException(
-        status.HTTP_501_NOT_IMPLEMENTED, "launch_not_yet_wired"
+
+    # The PRD title is banner-bound (T4 stamps it into the completion push
+    # "Autopilot (from <IDE>) — done"), so funnel it through the SAME
+    # banner-safety primitive the ``ide`` label uses — a crafted ``prd_markdown``
+    # heading cannot inject a CR/LF/control char into the banner (§7 #8).
+    from openhands.server.routes.ralph import _first_h1
+
+    prd_title = _sanitize_prd_title(_first_h1(prd))
+    loop_id = loop_status.get('loop_id') if isinstance(loop_status, dict) else None
+    deep_link = _LAUNCH_DEEP_LINK_TEMPLATE.format(project_id=project_id)
+    return JSONResponse(
+        status_code=status.HTTP_202_ACCEPTED,
+        content={
+            'loop_id': loop_id,
+            'project_id': project_id,
+            # PRD §3.1: a Ralph project IS its conversation — same id, two names.
+            'conversation_id': project_id,
+            'prd_title': prd_title,
+            'origin': _LAUNCH_ORIGIN,
+            'deep_link': deep_link,
+        },
     )
 
 

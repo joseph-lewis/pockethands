@@ -320,33 +320,50 @@ def test_revoked_key_is_401(tmp_path, monkeypatch):
 
 
 # ==========================================================================
-# E. Spawn is provably not-yet-wired — clean 501, not a 5xx crash
+# E. Spawn is wired (T3) — valid request reaches the spawn seam → 202
 # ==========================================================================
 
 
-def test_valid_launch_reaches_skeleton_501(tmp_path, monkeypatch):
+def test_valid_launch_reaches_spawn_seam_202(tmp_path, monkeypatch):
     """With the REAL (unmonkeypatched) `_launch_loop`, a valid authed request
     passes auth + schema, mints the loop OH credential (T2 — secret present),
-    and reaches the seam, which returns a clean `501 launch_not_yet_wired` (the
-    `_spawn_loop` wiring + 202 lands in T3) — not a 5xx.
+    resolves the PRD, and reaches the (T3) spawn seam — which here is a recording
+    fake so no real supervisor/bash is needed — yielding a clean `202` with the
+    PRD §3.2-step-8 projection (loop id + ids + origin + deep link), not a 5xx.
 
-    A signing secret is provided so the mint SUCCEEDS and we exercise the
-    post-mint 501; the mint-unavailable → 503 path is pinned in
-    `test_loop_oh_jwt_mint.py`. The bound identity is allow-listed so the
-    `ralph:start` gate (§7 #4) passes and we reach the mint — the
+    A signing secret is provided so the mint SUCCEEDS; the mint-unavailable → 503
+    path is pinned in `test_loop_oh_jwt_mint.py`. The bound identity is
+    allow-listed so the `ralph:start` gate (§7 #4) passes — the
     missing-permission → 403 path is pinned in
     `test_notify_launch_permission.py`."""
     monkeypatch.setenv('OPENHANDS_JWT_SECRET', 'a' * 64)
     # `github:42229769` sanitises to `github-42229769` for allow-list matching.
     monkeypatch.setenv('RALPH_ALLOWED_GITHUB_LOGINS', 'github-42229769')
+
+    spawn_calls: list[dict[str, Any]] = []
+
+    async def _fake_spawn(**kwargs):
+        spawn_calls.append(kwargs)
+        return {'loop_id': 'loop-spawned', 'status': 'running'}
+
+    monkeypatch.setattr(notify_routes, '_spawn_launch_loop', _fake_spawn)
+
     session_factory = _make_session_factory(tmp_path)
-    # A canonical numeric id (`github:<digits>`) so the real mint succeeds and we
-    # reach the post-mint 501 (the mint refuses a non-canonical id — covered in
-    # `test_loop_oh_jwt_mint.py`).
+    # A canonical numeric id (`github:<digits>`) so the real mint succeeds.
     _seed_key(session_factory, 'github:42229769', 'gck_launchaaaa')
     client = _make_client(monkeypatch, session_factory, {'id': 'github:42229769'})
 
     resp = _launch(client, 'gck_launchaaaa', message='build me a thing')
 
-    assert resp.status_code == 501
-    assert resp.json()['detail'] == 'launch_not_yet_wired'
+    assert resp.status_code == 202
+    body = resp.json()
+    assert body['loop_id'] == 'loop-spawned'
+    assert body['origin'] == 'ide-launch'
+    # PRD §3.1: the loop's project IS its conversation — same server-minted id.
+    assert body['project_id'] == body['conversation_id']
+    assert body['deep_link'] == f"gocode://conversation/{body['project_id']}"
+    # The spawn seam received the bound user + the minted token (never the body).
+    assert len(spawn_calls) == 1
+    assert spawn_calls[0]['user_id'] == 'github:42229769'
+    assert spawn_calls[0]['oh_jwt']
+    assert spawn_calls[0]['project_id'] == body['project_id']
