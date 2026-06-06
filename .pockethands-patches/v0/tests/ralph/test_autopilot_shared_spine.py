@@ -1468,3 +1468,211 @@ def test_sm3_loop_is_equivalent_to_app_loop_except_origin(monkeypatch, tmp_path)
     assert ide_owner['origin'] == 'ide-launch' and ide_owner['ide'] == _SM3_IDE
     # Strip the additive labels and the two markers are the same owner record.
     assert {k: v for k, v in ide_owner.items() if k not in ('origin', 'ide')} == app_owner
+
+
+# ==========================================================================
+# SM-4 — Cross-path equivalence (PRD §4.2, INV-5/INV-6, tracker T8)
+# --------------------------------------------------------------------------
+#
+# SM-4 is the literal "same logic, different trigger" assertion the operator
+# asked for, GENERALISED beyond what SM-3 pins. SM-3 proved the IDE path lands on
+# the spine and matches the app loop on runner-kind / model / PRD. SM-4 widens
+# that to the FULL spawn-input set and the §2 capability invariant: for the SAME
+# user + SAME task, an app ``/start`` loop and an IDE ``/notify/launch`` loop
+# resolve to an IDENTICAL loop definition — same runner kind, model, PRD, owner,
+# AND the same per-user capability set (MCP set + microagents) — with the entry
+# path contributing ONLY the additive ``origin``/``ide`` owner labels and NOTHING
+# that reaches the loop machinery. (PRD §4.2 SM-4: "assert the resulting
+# state.json / runner kind / model / capability set are identical except for the
+# origin label.")
+#
+# WHY THIS IS LIVE, NOT ``skip``-with-TODO (the tracker T8 line predates the
+# sequencing being resolved): SM-4's only BUILD dependency is the IDE entry path
+# (``/notify/launch``), which ships as part of the Remote Autopilot Launch PRD —
+# ALREADY LANDED (see the SM-3 block above; ``_spawn_loop`` already takes
+# ``origin``/``ide``, ``notify_routes._launch_loop`` mints the JWT + spawns via
+# ``_spawn_launch_loop`` → the shared ``_spawn_loop``). Per this PRD §7 ("If this
+# PRD is sequenced AFTER both, the skips can be live immediately") the cross-path
+# equivalence is testable NOW. Crucially the capability-set dimension (INV-5)
+# does NOT require Dynamic Workflows to ship: INV-5 is that the capability set is
+# resolved from the *bound user*, not the entry point — an equivalence that holds
+# whatever happens to be *in* the set. The DW-specific FUNCTIONAL inheritance (a
+# loop iteration can actually CALL a stubbed ``run_workflow`` and continue) is a
+# separate guarantee — tracker T9 / SM-6 / G-DW1..G-DW3 — and stays
+# ``skip``-with-TODO until the Dynamic Workflows PRD lands.
+#
+# UNBLOCKING PRD (IDE path, LANDED):
+#   docs/POCKETHANDS_REMOTE_AUTOPILOT_LAUNCH_PRD_2026-06-05.md
+# DEFERRED to T9 / SM-6 (DW functional inheritance, NOT yet landed):
+#   docs/POCKETHANDS_DYNAMIC_WORKFLOWS_PRD_2026-06-05.md
+
+#: The spawn-input keys that DEFINE the loop's behaviour + capability set. They
+#: must be byte-identical across entry paths for the same user + task. Excluded:
+#: ``project_id`` (each loop has its own id) and ``oh_jwt`` (both paths supply a
+#: non-empty token, but from different SOURCES — app = inbound header, IDE =
+#: server-minted — so SM-4 asserts both-present for that one, not byte-equal).
+_SM4_LOOP_DEFINING_KEYS = frozenset(
+    {
+        'prd_markdown',
+        'prd_filename',
+        'branch_suffix',
+        'model_override',
+        'max_iter',
+        'hang_overrides',
+        'init_args',
+        'runner_kind',
+        'user_id',
+    }
+)
+
+
+def _sm4_spawn_both_paths(monkeypatch, tmp_path):
+    """Drive BOTH entry paths for the SAME user + SAME PRD over one supervisor and
+    return ``(supervisor, app_call, ide_call)`` — the recorded ``start_loop``
+    kwargs for each path. Reuses the SM-3 client (wires the notify launch router +
+    the ralph router over one fake supervisor), so the two spawns land in one
+    registry and are directly comparable."""
+    client = _make_sm3_client(monkeypatch, tmp_path)
+
+    # App path: JWT-authed /start with the supplied checkbox PRD.
+    app_resp = client.post(
+        '/api/v1/ralph/start',
+        json={'project_id': 'conv-app-sm4', 'prd_markdown': _b64(_CHECKBOX_PRD)},
+    )
+    assert app_resp.status_code == 200, app_resp.text
+
+    # IDE path: gck_-keyed launch with the SAME PRD bytes for the SAME bound user.
+    ide_resp = _sm3_launch(client, prd_markdown=_b64(_CHECKBOX_PRD), ide=_SM3_IDE)
+    assert ide_resp.status_code == 202, ide_resp.text
+    ide_project = ide_resp.json()['project_id']
+
+    sup = client.sm3_supervisor
+    return sup, sup.call_for('conv-app-sm4'), sup.call_for(ide_project)
+
+
+def test_sm4_full_loop_definition_is_identical_across_paths(monkeypatch, tmp_path):
+    # The generalisation of SM-3: not just runner-kind/model/PRD, but EVERY
+    # loop-defining spawn input is byte-identical for the same user + task. A
+    # future per-path tweak (a different default branch, an init-arg only the IDE
+    # path injects, a model resolved from the entry point instead of the user)
+    # trips this — the loops would no longer be "the same logic, different trigger".
+    _sup, app_call, ide_call = _sm4_spawn_both_paths(monkeypatch, tmp_path)
+
+    for key in _SM4_LOOP_DEFINING_KEYS:
+        assert app_call.get(key) == ide_call.get(key), (
+            f'cross-path divergence on {key!r}: app={app_call.get(key)!r} '
+            f'ide={ide_call.get(key)!r} — both paths must resolve the SAME loop '
+            'definition for the same user + task (SM-4).'
+        )
+    # Both carry a non-empty OH JWT; they differ only by SOURCE (app = inbound
+    # header, IDE = server-minted), which is not a loop-behaviour difference.
+    assert app_call.get('oh_jwt') and ide_call.get('oh_jwt')
+    # The bound user is literally the same id on both paths — the precondition for
+    # the capability set being identical (INV-5, asserted next).
+    assert app_call['user_id'] == ide_call['user_id'] == _SM3_BOUND_USER
+
+
+def test_sm4_capability_set_is_user_scoped_not_entry_scoped(monkeypatch, tmp_path):
+    # INV-5 at the spawn boundary: a loop's per-user MCP set + microagent rules
+    # (what grants Dynamic-Workflows subagent-spawning, Sentinel review, etc.) are
+    # derived DOWNSTREAM from the bound ``user_id``, not from the entry path. SM-4
+    # proves the precondition that makes that equivalence hold by construction:
+    # (a) the SAME user_id reaches start_loop on both paths, and (b) NOTHING
+    # entry-path-specific (origin/ide/an entry tag) reaches start_loop — so the
+    # capability resolution cannot diverge by entry path. The IDE label lives ONLY
+    # on the owner marker (asserted statically next).
+    _sup, app_call, ide_call = _sm4_spawn_both_paths(monkeypatch, tmp_path)
+
+    assert app_call['user_id'] == ide_call['user_id'], (
+        'capability set is user-scoped: both paths must spawn under the SAME '
+        'user_id so the downstream MCP set + microagents resolve identically (INV-5).'
+    )
+    for call, label in ((app_call, 'app'), (ide_call, 'ide')):
+        assert 'origin' not in call, (
+            f'{label} spawn must NOT carry origin into the loop machinery — origin '
+            'is an additive owner-marker label, not a capability/behaviour input.'
+        )
+        assert 'ide' not in call, (
+            f'{label} spawn must NOT carry the ide label into the loop machinery '
+            '(INV-5: capabilities come from the user, not the entry point).'
+        )
+
+
+def test_sm4_origin_labels_reach_only_the_owner_marker_not_the_spawn():
+    # Refactor-robust backstop for INV-5/INV-6: statically prove that inside the
+    # ONE shared spine (`_spawn_loop`) the `origin`/`ide` entry-path labels are
+    # forwarded ONLY to `_register_project_owner` (the owner marker) and NEVER to
+    # the loop spawn (`supervisor.start_loop`). The moment someone threads origin
+    # into the spawn — making the loop itself behave differently by entry path —
+    # this fails, before the divergence can reach production. (Drives no endpoint,
+    # so it runs even without fastapi/sqlalchemy installed.)
+    tree = _parse(_RALPH_ROUTES)
+    spawn = _find_function(tree, '_spawn_loop')
+    assert spawn is not None, '_spawn_loop must exist in routes/ralph.py (the spine)'
+
+    # The call that forwards to the supervisor spawn — whether invoked directly
+    # (`supervisor.start_loop(...)`) or wrapped (`asyncio.to_thread(supervisor.
+    # start_loop, ...)`). INV-1 guarantees exactly one such forwarding site.
+    forwarding = []
+    for node in ast.walk(spawn):
+        if not isinstance(node, ast.Call):
+            continue
+        func_is_start_loop = (
+            isinstance(node.func, ast.Attribute) and node.func.attr == 'start_loop'
+        )
+        arg_is_start_loop = any(
+            isinstance(a, ast.Attribute) and a.attr == 'start_loop' for a in node.args
+        )
+        if func_is_start_loop or arg_is_start_loop:
+            forwarding.append(node)
+    assert len(forwarding) == 1, (
+        'expected exactly one supervisor.start_loop forwarding site in _spawn_loop '
+        f'(INV-1) — found {len(forwarding)}'
+    )
+    spawn_kwds = {kw.arg for kw in forwarding[0].keywords if kw.arg}
+    assert 'origin' not in spawn_kwds and 'ide' not in spawn_kwds, (
+        'origin/ide must NOT be threaded into supervisor.start_loop — they are '
+        'additive owner-marker labels only. Threading them into the spawn would '
+        'let the loop machinery behave differently per entry path (breaks INV-5).'
+    )
+
+    # And they ARE forwarded to the owner-marker writer (additive labelling).
+    owner_calls = [
+        node
+        for node in ast.walk(spawn)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == '_register_project_owner'
+    ]
+    assert len(owner_calls) == 1, (
+        'expected exactly one _register_project_owner call in _spawn_loop'
+    )
+    owner_kwds = {kw.arg for kw in owner_calls[0].keywords if kw.arg}
+    assert {'origin', 'ide'} <= owner_kwds, (
+        'origin/ide must be forwarded to _register_project_owner (the owner '
+        'marker) so the IDE label is recorded without altering the loop (SM-4).'
+    )
+
+
+def test_sm4_state_owner_record_differs_only_by_additive_origin(monkeypatch, tmp_path):
+    # The on-disk "state" half of cross-path equivalence: the authoritative owner
+    # record an app loop writes is byte-identical to the IDE loop's once the
+    # additive origin/ide labels are stripped. (SM-3 pins this for its own pair;
+    # SM-4 re-pins it as part of the generalised equivalence so the two halves —
+    # the spawn inputs AND the persisted state — are both covered.)
+    import json as _json
+
+    sup, _app_call, _ide_call = _sm4_spawn_both_paths(monkeypatch, tmp_path)
+    ide_project = next(
+        c['project_id'] for c in sup.calls if c['project_id'] != 'conv-app-sm4'
+    )
+
+    app_owner = _json.loads(
+        (sup.projects_root / 'conv-app-sm4' / 'owner.json').read_text(encoding='utf-8')
+    )
+    ide_owner = _json.loads(
+        (sup.projects_root / ide_project / 'owner.json').read_text(encoding='utf-8')
+    )
+    assert 'origin' not in app_owner and 'ide' not in app_owner
+    assert ide_owner['origin'] == 'ide-launch' and ide_owner['ide'] == _SM3_IDE
+    assert {k: v for k, v in ide_owner.items() if k not in ('origin', 'ide')} == app_owner
