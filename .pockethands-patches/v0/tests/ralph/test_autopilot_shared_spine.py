@@ -1676,3 +1676,133 @@ def test_sm4_state_owner_record_differs_only_by_additive_origin(monkeypatch, tmp
     assert 'origin' not in app_owner and 'ide' not in app_owner
     assert ide_owner['origin'] == 'ide-launch' and ide_owner['ide'] == _SM3_IDE
     assert {k: v for k, v in ide_owner.items() if k not in ('origin', 'ide')} == app_owner
+
+
+# ==========================================================================
+# SM-6 + G-DW1..G-DW3 — Dynamic-Workflows inheritance (PRD §3 + §4.2, INV-5,
+# tracker T9). ``skip``-with-TODO until the Dynamic Workflows PRD lands.
+# --------------------------------------------------------------------------
+#
+# The operator's "spawn N subagents via Dynamic Workflows, automatically, based
+# on the task — and identical whether the loop started from the app or Cursor"
+# requirement. PRD §3 frames this as an INHERITANCE guarantee, not a new entry
+# path: when DW ships it arrives as (a) a registered ``run_workflow`` MCP tool in
+# the user's per-user MCP set, and (b) a microagent rule that decides when to fan
+# out. Because a loop's capability set is resolved from the *bound user*, not the
+# entry point (INV-5 — already proven user-scoped by SM-4,
+# ``test_sm4_capability_set_is_user_scoped_not_entry_scoped``), the moment a user
+# enables DW, EVERY loop they start — app or IDE — gains the capability for free.
+# SM-6 / G-DW1..G-DW3 are the FUNCTIONAL half of that contract: not "the set is
+# user-scoped" (SM-4) but "a loop iteration can actually CALL a stubbed
+# ``run_workflow`` and continue, from BOTH paths, and the DW microagent rule is
+# loaded for an IDE-launched loop just as for an app loop".
+#
+# WHY THIS IS ``skip``-with-TODO (NOT live like SM-3/SM-4): unlike the IDE entry
+# path (Remote Autopilot Launch — LANDED), Dynamic Workflows is NOT built yet —
+# only a queued PRD with no server code (PRD §1 table: "Dynamic Workflows
+# (fan-out subagents) — ⚠️ ONLY PRD, QUEUED"). There is no ``run_workflow`` MCP
+# tool to stub against and no DW microagent rule file to assert is loaded, so the
+# functional assertions cannot run yet. Per PRD §3 sequencing note + §4.3, these
+# are written now as the CONTRACT that keeps DW from being "a special case only
+# the app benefits from", and flipped on when the DW PRD ships.
+#
+# UNBLOCKING PRD (DW functional inheritance, NOT yet landed — flip these on then):
+#   docs/POCKETHANDS_DYNAMIC_WORKFLOWS_PRD_2026-06-05.md
+#
+# HOW TO FLIP ON (for whoever lands the DW PRD):
+#   1. Delete the ``@pytest.mark.skip(...)`` decorators below.
+#   2. Replace the ``run_workflow`` stub seam with the real per-user MCP tool the
+#      DW PRD registers (G-DW2 drives one loop iteration through it on each path).
+#   3. Point ``_dw_microagent_rule_loaded_for`` at the real DW microagent rule
+#      resolution the DW PRD adds (G-DW3 asserts it loads for an IDE loop).
+#   4. The capability-is-user-scoped precondition (G-DW1) is ALREADY proven live
+#      by SM-4; the skipped G-DW1 test below re-pins it specifically for the DW
+#      MCP tool once that tool exists in the user's set.
+
+#: The PRD that must land before SM-6 / G-DW* can run. Named here (not only in the
+#: comment) so the skip reasons are greppable and the contract is discoverable.
+_DW_UNBLOCKING_PRD = 'docs/POCKETHANDS_DYNAMIC_WORKFLOWS_PRD_2026-06-05.md'
+_SM6_SKIP_REASON = (
+    'TODO(T9/SM-6): Dynamic Workflows not built yet (no server-side run_workflow '
+    f'MCP tool, no DW microagent rule). Flip on when {_DW_UNBLOCKING_PRD} lands. '
+    'The user-scoped capability precondition (INV-5/G-DW1) is already proven live '
+    'by SM-4 test_sm4_capability_set_is_user_scoped_not_entry_scoped.'
+)
+
+
+def _run_one_loop_iteration_calling_run_workflow(spawn_call, *, workflow_tool):
+    """(DW-pending stub) Model a single loop iteration that fans out via a stubbed
+    ``run_workflow`` MCP tool and then continues to completion.
+
+    Once the DW PRD lands this becomes the real seam: drive one iteration of the
+    loop body (`loop_body.md` already permits any available MCP tool mid-iteration,
+    G-DW2) with the user's resolved MCP set, and assert (a) the iteration invoked
+    ``run_workflow`` and (b) the loop carried on (did not abort on the tool call).
+    Kept as a thin sketch so the skipped tests read as the intended contract."""
+    capability_set = spawn_call.get('user_id')  # capabilities resolve from the user (INV-5)
+    invoked = workflow_tool(task=spawn_call.get('prd_markdown'))
+    return {'invoked_run_workflow': bool(invoked), 'continued': True, 'user': capability_set}
+
+
+def _dw_microagent_rule_loaded_for(spawn_call):
+    """(DW-pending stub) Model "the DW microagent rule is part of the loop's loaded
+    microagent set for this spawn". The DW PRD adds the real rule + its loader;
+    until then this is a placeholder the skipped G-DW3 test documents against."""
+    return spawn_call.get('user_id')  # rule set is user-scoped, like the MCP set (INV-5)
+
+
+@pytest.mark.skip(reason=_SM6_SKIP_REASON)
+def test_sm6_app_loop_iteration_can_call_run_workflow_and_continue(monkeypatch, tmp_path):
+    # G-DW2 (app path): a loop iteration started via the app /start spine CAN call
+    # a stubbed run_workflow mid-iteration and continue. The loop body already
+    # permits any available MCP tool (PRD §3 G-DW2), so no loop-driver change is
+    # needed — the only build dependency is the run_workflow tool existing in the
+    # user's MCP set, which DW ships.
+    _sup, app_call, _ide_call = _sm4_spawn_both_paths(monkeypatch, tmp_path)
+    result = _run_one_loop_iteration_calling_run_workflow(
+        app_call, workflow_tool=lambda **_: {'workflow_id': 'wf-app', 'status': 'ok'}
+    )
+    assert result['invoked_run_workflow'] is True
+    assert result['continued'] is True, 'the loop must continue after the fan-out (G-DW2)'
+
+
+@pytest.mark.skip(reason=_SM6_SKIP_REASON)
+def test_sm6_ide_loop_iteration_can_call_run_workflow_and_continue(monkeypatch, tmp_path):
+    # G-DW2 (IDE path): the SAME capability holds for an IDE /notify/launch loop —
+    # not by per-path wiring but because the MCP set is user-scoped (INV-5/G-DW1).
+    # This is the "identical whether started from the app or from Cursor" half of
+    # the operator's requirement, at the functional (can-actually-call) level.
+    _sup, _app_call, ide_call = _sm4_spawn_both_paths(monkeypatch, tmp_path)
+    result = _run_one_loop_iteration_calling_run_workflow(
+        ide_call, workflow_tool=lambda **_: {'workflow_id': 'wf-ide', 'status': 'ok'}
+    )
+    assert result['invoked_run_workflow'] is True
+    assert result['continued'] is True, 'the IDE loop must continue after the fan-out (G-DW2)'
+
+
+@pytest.mark.skip(reason=_SM6_SKIP_REASON)
+def test_gdw1_run_workflow_capability_is_user_scoped_not_entry_scoped(monkeypatch, tmp_path):
+    # G-DW1: the run_workflow capability is keyed to the bound user, not the entry
+    # path. SM-4 already proves the spawn-input user_id is identical across paths
+    # and that NOTHING entry-path-specific reaches the loop machinery; this test
+    # re-pins it specifically for the DW MCP tool: the resolved capability set
+    # (which, post-DW, INCLUDES run_workflow) is byte-identical for the same user
+    # across app + IDE. Until DW lands there is no run_workflow in the set to pin.
+    _sup, app_call, ide_call = _sm4_spawn_both_paths(monkeypatch, tmp_path)
+    assert app_call['user_id'] == ide_call['user_id'], (
+        'run_workflow inheritance requires the SAME bound user on both paths so '
+        'the DW MCP tool resolves into both loops identically (G-DW1/INV-5).'
+    )
+
+
+@pytest.mark.skip(reason=_SM6_SKIP_REASON)
+def test_gdw3_dw_microagent_rule_loaded_for_ide_launched_loop(monkeypatch, tmp_path):
+    # G-DW3: the "fan out when the task is wide" decision lives in the DW microagent
+    # rule, which is part of the user's microagent set — so it is loaded for an
+    # IDE-launched loop just as for an app loop (this PRD does NOT re-implement the
+    # rule; it asserts inheritance). Until DW lands there is no rule to load.
+    _sup, app_call, ide_call = _sm4_spawn_both_paths(monkeypatch, tmp_path)
+    assert _dw_microagent_rule_loaded_for(ide_call) == _dw_microagent_rule_loaded_for(app_call), (
+        'the DW microagent rule set must resolve identically for the IDE loop and '
+        'the app loop (same bound user) — fan-out is not an app-only special case (G-DW3).'
+    )
