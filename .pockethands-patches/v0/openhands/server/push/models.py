@@ -451,6 +451,60 @@ class ExternalTranscript(Base):
         )
 
 
+class InboundWebhook(Base):
+    """A user-created inbound webhook endpoint that triggers a phone push.
+
+    Notify Inbound-Webhook PRD §2. One row per webhook; a user may hold MANY
+    (one per cloud builder — Lovable, Base44, Bolt, …). Each has its own opaque
+    ``webhook_id`` (the URL path segment) and its own signing ``secret_hash``.
+    The direct sibling of :class:`AgentApiKey` (which already proves "N secrets
+    per user" works), but for INBOUND triggers rather than the CLI's outbound
+    ``gck_`` keys.
+
+    Per-user isolation (PRD §0.4): the push fans out ONLY to the bound
+    ``user_id``'s devices; the inbound request never carries a user id. Like
+    :class:`AgentApiKey` we persist ONLY the SHA-256 hash of the secret
+    (``secret_hash``); the plaintext is returned once at creation/rotate and
+    never stored. ``webhook_id`` is public+unguessable (uuid4 hex) so it can
+    appear in a URL without leaking the secret; the ``secret`` is what
+    authenticates the POST. A non-NULL ``revoked_at`` means the hook must reject
+    inbound fires with 401 (soft-delete preserves ``fire_count`` history, §D3).
+    """
+
+    __tablename__ = "inbound_webhooks"
+
+    # `webhook_id` is the public, unguessable URL segment (uuid4 hex, 32 chars).
+    # It is NOT a secret on its own — the `secret` (HMAC) is what authenticates.
+    webhook_id = Column(String(32), primary_key=True)
+    # `user_id` declares index=True (auto-name `ix_inbound_webhooks_user_id`);
+    # do NOT also add an explicit same-named Index in __table_args__ or
+    # create_all collides under SQLAlchemy 2.0.x ("index already exists" —
+    # guardrails 2026-06-01). `index=True` here is the SOLE declaration.
+    user_id = Column(String(255), nullable=False, index=True)
+    label = Column(String(255), nullable=False, default="")  # "Lovable", …
+    secret_hash = Column(String(64), nullable=False)  # SHA-256(plaintext secret)
+    # Optional default source label so the tray entry reads "Lovable" etc. Free
+    # text, max 32 chars, sanitized at the route layer. Distinct from the strict
+    # NotifySource enum used by the CLI path — inbound builders are open-ended,
+    # so this is a label not an enum (PRD §D2; consumed by the dispatcher §4).
+    source_label = Column(String(32), nullable=False, default="webhook")
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    last_fired_at = Column(DateTime(timezone=True), nullable=True)
+    fire_count = Column(Integer, nullable=False, default=0)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+
+    def __repr__(self) -> str:
+        state = "revoked" if self.revoked_at is not None else "active"
+        return (
+            f"<InboundWebhook webhook_id={self.webhook_id!r} "
+            f"user_id={self.user_id!r} label={self.label!r} {state}>"
+        )
+
+
 def hash_api_key(plaintext: str) -> str:
     """Return the lowercase hex SHA-256 of a plaintext `gck_…` API key.
 
@@ -503,6 +557,7 @@ def init_db(engine: Engine) -> None:
             ConversationConflict.__table__,
             IdeChatSyncSettings.__table__,
             ExternalTranscript.__table__,
+            InboundWebhook.__table__,
         ],
     )
 
@@ -523,6 +578,7 @@ __all__ = [
     "ConversationConflict",
     "IdeChatSyncSettings",
     "ExternalTranscript",
+    "InboundWebhook",
     "CONFLICT_STATUSES",
     "CONFLICT_STATUS_OPEN",
     "CONFLICT_STATUS_RESOLVING",

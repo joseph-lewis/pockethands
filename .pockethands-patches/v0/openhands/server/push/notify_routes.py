@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import secrets
 import string
 import threading
@@ -52,6 +53,7 @@ from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 from .dispatcher import CONFLICT_KIND_COPY, LOOP_KIND_COPY, PushDispatcher
 from .models import (
     AgentApiKey,
+    InboundWebhook,
     NotifyProjectSettings,
     NotifySettings,
     PairingCode,
@@ -95,6 +97,21 @@ DEDUPE_WINDOW_S = 30.0
 _API_KEY_PREFIX = "gck_"
 _BASE62 = string.digits + string.ascii_lowercase + string.ascii_uppercase
 _API_KEY_BODY_LEN = 43
+
+# Inbound webhooks (Notify Inbound-Webhook PRD §2/§3). Each webhook has an
+# unguessable uuid4-hex ``webhook_id`` (URL segment) + a one-time signing
+# ``secret`` (``whsec_`` + 43 base62 ≈ 256 bits, same entropy as the gck key).
+# Cap active (non-revoked) webhooks per user (PRD §D4 — mirrors
+# MAX_ACTIVE_CODES_PER_USER) so a user cannot row-spam the store.
+_WEBHOOK_SECRET_PREFIX = "whsec_"
+MAX_ACTIVE_WEBHOOKS_PER_USER = 25
+# Public base for the fully-qualified inbound URL handed back on create/rotate
+# (PRD §3.1). Overridable so non-prod deployments hand out their own host.
+_WEBHOOK_PUBLIC_BASE = os.environ.get(
+    "POCKETHANDS_PUBLIC_BASE_URL", "https://oh.jeltechsolutions.com"
+).rstrip("/")
+# Max length of a sanitized free-text source label (PRD §2/§D2).
+_SOURCE_LABEL_MAX = 32
 
 # The five push kinds the CLI may send (PRD §3.2). ``loop_completed`` /
 # ``loop_halted`` are accepted by the dispatcher via ``LOOP_KINDS`` (a sibling
@@ -258,6 +275,49 @@ class ProjectOverrideInfo(BaseModel):
     overrides: dict[str, Any]
     updated_at: Optional[datetime] = None
     updated_by: str = ""
+
+
+# --------------------------------------------------------------------------
+# Inbound-webhook management schemas (Notify Inbound-Webhook PRD §3.1) —
+# JWT-authed CRUD for the app's "Webhooks" screen. ``extra="forbid"`` blocks a
+# smuggled ``user_id`` (422). The plaintext ``secret`` appears ONLY in the
+# create/rotate responses, NEVER in a list (PRD §0.4 invariant 2 / §2).
+# --------------------------------------------------------------------------
+
+
+class WebhookCreateRequest(BaseModel):
+    """Body for ``POST /notify/webhooks`` — create one inbound webhook."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    label: str = Field(min_length=1, max_length=255)
+    source_label: Optional[str] = Field(default=None, max_length=_SOURCE_LABEL_MAX)
+
+
+class WebhookInfo(BaseModel):
+    """A webhook as returned by ``GET /notify/webhooks`` — NO secret."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    webhook_id: str
+    url: str
+    label: str
+    source_label: str
+    created_at: datetime
+    last_fired_at: Optional[datetime] = None
+    fire_count: int = 0
+
+
+class WebhookCreateResponse(BaseModel):
+    """Response for create/rotate — carries the plaintext ``secret`` ONCE."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    webhook_id: str
+    url: str
+    secret: str
+    label: str
+    source_label: str
 
 
 # --------------------------------------------------------------------------
@@ -469,6 +529,37 @@ def _gen_code() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
+def _mint_webhook_secret() -> str:
+    """Return a fresh ``whsec_…`` inbound-webhook signing secret (once)."""
+    body = "".join(secrets.choice(_BASE62) for _ in range(_API_KEY_BODY_LEN))
+    return f"{_WEBHOOK_SECRET_PREFIX}{body}"
+
+
+def _sanitize_source_label(raw: Optional[str], *, fallback: str) -> str:
+    """Normalize a free-text source label (PRD §2/§D2).
+
+    Strips control chars + surrounding whitespace and caps the result at
+    :data:`_SOURCE_LABEL_MAX`. An empty/None value (or one that sanitizes to
+    empty) falls back to ``fallback`` (the webhook label) so the tray entry
+    reads "Lovable" rather than a blank source. The dispatcher applies the
+    final title-casing at consume time (PRD §4) — here we only persist a clean,
+    bounded value.
+    """
+    candidate = (raw or "").strip()
+    if not candidate:
+        candidate = (fallback or "").strip()
+    # Drop ASCII/Unicode control chars so a smuggled newline can't corrupt a
+    # log line or tray label.
+    candidate = "".join(ch for ch in candidate if ch.isprintable())
+    candidate = candidate.strip()[:_SOURCE_LABEL_MAX]
+    return candidate or "webhook"
+
+
+def _webhook_url(webhook_id: str) -> str:
+    """Build the fully-qualified inbound URL for a webhook (PRD §3.1)."""
+    return f"{_WEBHOOK_PUBLIC_BASE}/api/v1/notify/hook/{webhook_id}"
+
+
 # --------------------------------------------------------------------------
 # Endpoints
 # --------------------------------------------------------------------------
@@ -657,6 +748,136 @@ async def rename_key(
     r_id, r_label, r_created, r_last_used = row
     return KeyInfo(
         id=r_id, label=r_label, created_at=r_created, last_used_at=r_last_used
+    )
+
+
+# --------------------------------------------------------------------------
+# Inbound-webhook management endpoints (Notify Inbound-Webhook PRD §3.1) —
+# JWT-authed CRUD for the app's "Webhooks" screen. A user may hold MANY
+# webhooks (one per cloud builder); each create simply inserts another row.
+# All list/delete/rotate calls filter by the JWT-resolved ``user_id`` so a
+# cross-user access is a clean 404 (never leaks existence — PRD §0.4).
+# --------------------------------------------------------------------------
+
+
+@notify_router.post("/webhooks", response_model=WebhookCreateResponse)
+async def create_webhook(
+    body: WebhookCreateRequest,
+    user_id: str = Depends(_require_user_id),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+) -> WebhookCreateResponse:
+    """Create one inbound webhook for the caller (PRD §3.1).
+
+    JWT-authed. Mints an unguessable ``webhook_id`` + a one-time ``secret``,
+    persists ONLY ``SHA-256(secret)`` (plaintext never stored — PRD §0.4), and
+    returns the URL + plaintext secret EXACTLY ONCE. Inserting a second webhook
+    is just another row, so a user can hold many (Lovable + Base44 + Bolt …)
+    each independently revocable. Refuses with 409 once the caller already holds
+    :data:`MAX_ACTIVE_WEBHOOKS_PER_USER` active webhooks (PRD §D4).
+    """
+    webhook_id = uuid.uuid4().hex
+    secret = _mint_webhook_secret()
+    source_label = _sanitize_source_label(body.source_label, fallback=body.label)
+    row = await asyncio.to_thread(
+        _create_webhook,
+        session_factory,
+        user_id,
+        webhook_id,
+        body.label,
+        source_label,
+        hash_api_key(secret),
+    )
+    if row is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"too many active webhooks (max {MAX_ACTIVE_WEBHOOKS_PER_USER}); "
+            "revoke one first",
+        )
+    return WebhookCreateResponse(
+        webhook_id=webhook_id,
+        url=_webhook_url(webhook_id),
+        secret=secret,
+        label=body.label,
+        source_label=source_label,
+    )
+
+
+@notify_router.get("/webhooks", response_model=list[WebhookInfo])
+async def list_webhooks(
+    user_id: str = Depends(_require_user_id),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+) -> list[WebhookInfo]:
+    """List the caller's active (non-revoked) webhooks — NO secrets (PRD §3.1)."""
+    rows = await asyncio.to_thread(_list_webhooks_for_user, session_factory, user_id)
+    return [
+        WebhookInfo(
+            webhook_id=w_id,
+            url=_webhook_url(w_id),
+            label=w_label,
+            source_label=w_source,
+            created_at=w_created,
+            last_fired_at=w_last_fired,
+            fire_count=w_fires,
+        )
+        for (w_id, w_label, w_source, w_created, w_last_fired, w_fires) in rows
+    ]
+
+
+@notify_router.delete("/webhooks/{webhook_id}")
+async def revoke_webhook(
+    webhook_id: str = Path(..., max_length=32),
+    user_id: str = Depends(_require_user_id),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+) -> dict:
+    """Revoke (soft-delete) one of the caller's webhooks (PRD §3.1/§D3).
+
+    Sets ``revoked_at`` so a leaked URL stops working immediately while
+    preserving ``fire_count`` history. Scoped to the JWT ``user_id`` — another
+    user's webhook is invisible to the filter, so a cross-user revoke gets the
+    same 404 as a non-existent webhook (no leak). Revoking one webhook never
+    touches the caller's other webhooks (PRD acceptance §8.1).
+    """
+    revoked = await asyncio.to_thread(
+        _revoke_webhook_for_user, session_factory, user_id, webhook_id
+    )
+    if not revoked:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "webhook not found")
+    return {"ok": True}
+
+
+@notify_router.post(
+    "/webhooks/{webhook_id}/rotate", response_model=WebhookCreateResponse
+)
+async def rotate_webhook(
+    webhook_id: str = Path(..., max_length=32),
+    user_id: str = Depends(_require_user_id),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+) -> WebhookCreateResponse:
+    """Rotate one webhook's signing secret; return the new plaintext ONCE.
+
+    JWT-authed + scoped to ``(user_id, webhook_id)`` (non-revoked). A webhook
+    owned by another user (or revoked / non-existent) is invisible to the
+    filter → generic 404 (no leak — PRD §0.4). The old secret stops working the
+    instant the new hash is written; the ``webhook_id`` (and thus the URL) is
+    unchanged so the builder only needs to update the secret.
+    """
+    secret = _mint_webhook_secret()
+    row = await asyncio.to_thread(
+        _rotate_webhook_secret_for_user,
+        session_factory,
+        user_id,
+        webhook_id,
+        hash_api_key(secret),
+    )
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "webhook not found")
+    w_label, w_source = row
+    return WebhookCreateResponse(
+        webhook_id=webhook_id,
+        url=_webhook_url(webhook_id),
+        secret=secret,
+        label=w_label,
+        source_label=w_source,
     )
 
 
@@ -996,6 +1217,134 @@ def _rename_key_for_user(
 
 
 # --------------------------------------------------------------------------
+# Inbound-webhook DB helpers (Notify Inbound-Webhook PRD §3.1) — every query
+# filters by the auth-resolved ``user_id``; a client can never address another
+# user's webhook (cross-user access is a clean miss → 404, never a leak).
+# --------------------------------------------------------------------------
+
+
+def _create_webhook(
+    session_factory: sessionmaker[Session],
+    user_id: str,
+    webhook_id: str,
+    label: str,
+    source_label: str,
+    secret_hash: str,
+) -> Optional[InboundWebhook]:
+    """Insert a webhook for ``user_id`` or return None if at the active cap.
+
+    Counts the caller's currently-active (non-revoked) webhooks and refuses once
+    :data:`MAX_ACTIVE_WEBHOOKS_PER_USER` is reached (PRD §D4 → route maps None
+    to 409). Returns a detached snapshot on success.
+    """
+    now = _utcnow()
+    with session_factory() as session:
+        with session.begin():
+            active = session.scalars(
+                select(InboundWebhook).where(
+                    InboundWebhook.user_id == user_id,
+                    InboundWebhook.revoked_at.is_(None),
+                )
+            ).all()
+            if len(active) >= MAX_ACTIVE_WEBHOOKS_PER_USER:
+                return None
+            session.add(
+                InboundWebhook(
+                    webhook_id=webhook_id,
+                    user_id=user_id,
+                    label=label,
+                    secret_hash=secret_hash,
+                    source_label=source_label,
+                    created_at=now,
+                )
+            )
+    return InboundWebhook(
+        webhook_id=webhook_id,
+        user_id=user_id,
+        label=label,
+        secret_hash=secret_hash,
+        source_label=source_label,
+        created_at=now,
+    )
+
+
+def _list_webhooks_for_user(
+    session_factory: sessionmaker[Session], user_id: str
+) -> list[tuple[str, str, str, datetime, Optional[datetime], int]]:
+    """Return ``(webhook_id, label, source_label, created_at, last_fired_at,
+    fire_count)`` for the user's active (non-revoked) webhooks. No secret."""
+    with session_factory() as session:
+        rows = session.execute(
+            select(
+                InboundWebhook.webhook_id,
+                InboundWebhook.label,
+                InboundWebhook.source_label,
+                InboundWebhook.created_at,
+                InboundWebhook.last_fired_at,
+                InboundWebhook.fire_count,
+            ).where(
+                InboundWebhook.user_id == user_id,
+                InboundWebhook.revoked_at.is_(None),
+            )
+        ).all()
+    return [tuple(r) for r in rows]  # type: ignore[misc]
+
+
+def _revoke_webhook_for_user(
+    session_factory: sessionmaker[Session], user_id: str, webhook_id: str
+) -> bool:
+    """Soft-delete the ``(user_id, webhook_id)`` webhook; True on hit (PRD §D3).
+
+    A webhook owned by another user is invisible to the ``user_id`` filter, so a
+    cross-user revoke gets the same miss as a non-existent one. An already-revoked
+    webhook returns False (404) — idempotent without resurrecting state.
+    Revoking one row never touches the caller's other webhooks (PRD §8.1).
+    """
+    with session_factory() as session:
+        with session.begin():
+            row = session.scalars(
+                select(InboundWebhook).where(
+                    InboundWebhook.user_id == user_id,
+                    InboundWebhook.webhook_id == webhook_id,
+                    InboundWebhook.revoked_at.is_(None),
+                )
+            ).first()
+            if row is None:
+                return False
+            row.revoked_at = _utcnow()
+            return True
+
+
+def _rotate_webhook_secret_for_user(
+    session_factory: sessionmaker[Session],
+    user_id: str,
+    webhook_id: str,
+    new_secret_hash: str,
+) -> Optional[tuple[str, str]]:
+    """Replace the ``(user_id, webhook_id)`` webhook's secret hash; return
+    ``(label, source_label)`` or None on miss.
+
+    Scoped to a non-revoked webhook owned by the caller — another user's webhook
+    (or a revoked / non-existent one) is invisible to the filter, so the route
+    maps a miss to a generic 404 (no leak — PRD §0.4). The old secret stops
+    authenticating the moment the new hash lands.
+    """
+    with session_factory() as session:
+        with session.begin():
+            row = session.scalars(
+                select(InboundWebhook).where(
+                    InboundWebhook.user_id == user_id,
+                    InboundWebhook.webhook_id == webhook_id,
+                    InboundWebhook.revoked_at.is_(None),
+                )
+            ).first()
+            if row is None:
+                return None
+            row.secret_hash = new_secret_hash
+            return (row.label, row.source_label)
+
+
+# --------------------------------------------------------------------------
 # Notify-settings DB helpers (PRD §3.3) — every query filters by the
 # auth-resolved ``user_id``; a client can never address another user's row.
 # --------------------------------------------------------------------------
@@ -1200,12 +1549,19 @@ __all__ = [
     "KeyRenameRequest",
     "NotifySettingsResponse",
     "ProjectOverrideInfo",
+    "WebhookCreateRequest",
+    "WebhookInfo",
+    "WebhookCreateResponse",
     "pair_start",
     "pair_claim",
     "notify_send",
     "list_keys",
     "revoke_key",
     "rename_key",
+    "create_webhook",
+    "list_webhooks",
+    "revoke_webhook",
+    "rotate_webhook",
     "get_settings",
     "put_settings",
     "list_project_settings",
