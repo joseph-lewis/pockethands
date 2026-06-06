@@ -54,11 +54,11 @@ test the post-fix rebuild leg; just prove the error→Send-to-AI handoff fires.
   detect response, drive the real build-farm, fetch + validate the signed APK,
   `adb install -r` it on emulator-5554, launch it, capture logcat, and **FIX** any
   detection / build / install / launch failure it finds.
-- **Human/operator tail (NOT Ralph):** (a) the interactive **GitHub OAuth sign-in**
-  that mints the JWT, and (b) the in-app **tap of the Install button + the OS's own
-  install-confirm dialog** (GoCode can never bypass the OS dialog — PRD §7). These
-  are surfaced as a short operator checklist (§7), run with the operator present
-  (the emulator is already signed in).
+- **Human/operator tail (MINIMAL — NOT Ralph):** (a) provide the EXISTING JWT once
+  (no OAuth — the emulator is already signed in; §2.1), and (b) OPTIONALLY the one
+  in-app **tap of the Install button + OS confirm dialog** to prove the real
+  FileProvider leg. `adb install` needs no dialog, so (b) is optional gravy — the
+  operator offered to "press one button" and that's all it is. Surfaced in §7.
 
 ---
 
@@ -108,18 +108,28 @@ test the post-fix rebuild leg; just prove the error→Send-to-AI handoff fires.
 
 ## 2. How the real test is driven (Ralph automatable vs. operator tail)
 
-### 2.1 The JWT seam (the ONLY credential gap)
-The detect + build endpoints are `Authorization: Bearer <JWT>`-gated; the JWT is
-minted only by an interactive GitHub OAuth sign-in (AGENTS.md rule 4). The operator
-is **already signed in on emulator-5554**, so the test obtains a real JWT ONE of two
-ways (both human-assisted ONCE, then Ralph reuses it for the run):
-- **Preferred:** extract the live session JWT from the signed-in GoCode app on
-  emulator-5554 (the app stores it; `adb` can read the app's own prefs/secure store
-  on a debuggable build) — documented as a one-liner the operator runs.
-- **Fallback:** the operator pastes a JWT into a `chmod 600` file
-  (`~/.config/openhandapp/e2e_jwt`, gitignored, NEVER echoed) that the test reads.
+### 2.1 The JWT seam (NO OAuth sign-in needed — the operator is already signed in)
+The detect + build endpoints are `Authorization: Bearer <JWT>`-gated. **The operator
+is already signed in on emulator-5554, so a valid JWT already exists** — there is NO
+fresh OAuth mint to do. The test just needs to OBTAIN that existing token.
 
-The JWT is treated as a secret: read from the file, never logged, never committed.
+**Verified 2026-06-06:** the app stores the JWT via `FlutterSecureStorage` with
+`AndroidOptions(encryptedSharedPreferences: true)` → it lands in
+`/data/data/com.jeltechsolutions.pockethands/shared_prefs/FlutterSecureStorage.xml`
+**AES-SIV encrypted** (androidx security-crypto / Tink; keyset in
+`FlutterSecureKeyStorage.xml`). The build IS debuggable (`adb ... run-as` works), but
+the value is **encrypted at rest — a raw `adb cat` does NOT yield the plaintext JWT.**
+So the JWT is obtained by ONE of (in preference order):
+- **Network capture (automatable):** the app sends `Authorization: Bearer <jwt>` on
+  every authed call. Capture it once from the app's live request — e.g. a logging
+  proxy, or a debug log line — and stash it. Cheapest fully-automatable option.
+- **One-time operator paste (simplest, operator is present anyway):** the operator
+  copies the token (from the app's debug/settings surface, or a captured request)
+  into `~/.config/openhandapp/e2e_jwt` (`chmod 600`, gitignored, NEVER echoed). Ralph
+  reads it for the whole run. The operator is already on hand for the one in-app tap,
+  so this is a near-zero-cost handoff.
+
+The JWT is a SECRET: read from the file/capture, never logged, never committed.
 
 ### 2.2 What Ralph drives directly (the real pipeline, no UI taps needed)
 Ralph exercises the SAME server + native paths the UI uses, via the authed API +
@@ -254,25 +264,36 @@ repo type. Every row above is a REAL repo + REAL build-farm + REAL emulator — 
 mocks, no synthetic-only fixtures (synthetic crash allowed ONLY as a T-E5 fallback).
 
 ## 6. Honest caveats
-- **The OS install-confirm dialog + OAuth sign-in are human-only** (AGENTS.md rule 4;
-  PRD §7). Ralph proves everything up to and including `adb install` + launch; the
-  literal in-app button tap + OS dialog is the short operator checklist (§7).
-- **`adb install -r` is the test-harness install path**; the real on-device path is
-  the app's FileProvider + REQUEST_INSTALL_PACKAGES flow (already shipped). Both are
-  legitimate — adb proves the built APK is installable + launchable; the FileProvider
-  path is what the operator taps (§7).
+- **No OAuth needed** — the operator is already signed in on emulator-5554; the test
+  reuses the existing JWT (§2.1). The only "OAuth" the parent docs mentioned is gone.
+- **`adb install -r` installs with NO OS confirm dialog** — it is the standard
+  automated test-harness path and needs zero taps. The OS confirm dialog ONLY appears
+  for the real in-app FileProvider + REQUEST_INSTALL_PACKAGES flow (a real user on a
+  real phone). So Ralph fully automates install + launch; the in-app button tap is
+  OPTIONAL operator gravy (§7), not a blocker.
+- **Both install paths are legitimate:** `adb install` proves the built APK is
+  installable + launchable (the substance); the FileProvider path is what a real user
+  taps (proven once by the operator if desired, §7).
 - **First build of a repo is slow** (cold Gradle/pub cache) — stream + time it; don't
   treat a slow first build as a hang.
 - **Install always uses latest code** — the server clones HEAD of the ref, so a
   post-fix rebuild naturally picks up the fix. The operator said NOT to test the
   post-fix rebuild leg; T-E5 only proves the error→Send-to-AI handoff fires.
 
-## 7. Operator tail (human-only — run WITH the operator, emulator already signed in)
-1. **JWT:** confirm signed in on emulator-5554; extract the session JWT (one-liner in
-   the report) OR paste it into `~/.config/openhandapp/e2e_jwt` (`chmod 600`).
-2. **In-app Install tap:** in GoCode on 5554, open a project verified installable in
-   T-E1, confirm the **Install** button shows, tap it, confirm the **live build
-   sheet** streams, and the **OS install dialog** appears → accept → app installs.
+## 7. Operator tail (MINIMAL — emulator already signed in; adb install needs no dialog)
+**Almost nothing is human-only now.** No OAuth (already signed in). `adb install -r`
+needs NO OS dialog, so the entire detect→build→install→launch chain is automatable.
+The only genuinely-human bits:
+1. **JWT (one-time, ~30s):** provide the existing token once (network-capture or
+   paste into `~/.config/openhandapp/e2e_jwt`, `chmod 600`). No sign-in.
+2. **OPTIONAL — prove the literal in-app button leg (the operator's "I'll press one
+   button" offer):** in GoCode on 5554, open a project verified installable in T-E1,
+   confirm the **Install** button shows, tap it, confirm the **live build sheet**
+   streams and the **OS install dialog** appears → accept. This is the ONE thing adb
+   can't simulate (the real FileProvider on-device path). It is OPTIONAL gravy — the
+   automated `adb install` chain already proves the APK is installable + launchable;
+   this just proves the in-app FileProvider intent fires. The operator can do this
+   one tap whenever convenient, then Ralph proceeds.
 3. **Multi-app:** open a monorepo project → confirm the **"Which app to install?"**
    picker appears with the real modules → pick one → it builds + installs.
 4. **Open→crash (if any):** tap **Open**; if it crashes, confirm the crash dialog +
@@ -281,7 +302,9 @@ mocks, no synthetic-only fixtures (synthetic crash allowed ONLY as a T-E5 fallba
 ## 8. Non-goals
 - **No post-fix rebuild verification** (operator explicitly excluded it; Install uses
   latest code so it's covered by design).
-- **No iOS.** **No widening of allowed logins.** **No bypass of the OS install dialog.**
+- **No iOS.** **No widening of allowed logins.** **No fresh OAuth sign-in** (reuse the
+  existing signed-in session). **No bypass of the OS install dialog** in the in-app
+  path (only `adb install`, the legitimate test harness, skips it).
 - **No synthetic-only testing** — synthetic crash allowed ONLY as a T-E5 fallback if
   no real repo crashes.
 
