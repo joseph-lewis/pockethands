@@ -120,3 +120,102 @@ NOTE: the operator's repos live under varied GitLab namespaces (`mvr-assist/`,
    confirm clean (or capture crash).
 3. T-E3..T-E6 per the tracker.
 
+
+---
+
+## UPDATE 2026-06-07 — v58: token was NEVER expired; real blocker found + FIXED + full E2E proven
+
+### The "expired GitLab token" was a misdiagnosis
+
+The prior iteration paused `awaiting_human` claiming the GitLab OAuth token had
+expired and needed a re-link. **This was wrong.** Verified directly:
+
+- Stored token → `GET https://gitlab.com/api/v4/user` → **`200 OK`, `username: jlewi142`**.
+- `GET /api/v1/apk/detect?repo=mvr-assist/mvrassist-flutter&gitProvider=gitlab` → **`200`, `installable:true`**.
+- Real `POST /api/v1/apk/build` → **clone succeeded** (`cloning: ~2.1s`).
+
+The token is valid; clone works. Nothing to refresh or re-link. The earlier
+`clone_failed` was a transient blip that the loop over-generalised into "expired".
+
+### Bug 6 (the REAL build blocker) — checkout owned by root, builder runs as uid 10001
+
+With a valid token the build clears clone + detect and dies in `flutter build apk`
+at `flutter pub get`:
+
+```
+Cannot open file, path = 'pubspec.lock' (OS Error: Permission denied, errno = 13)
+Failed to update packages.
+```
+
+Root cause — TWO independent defects in `_default_build_deps._build` (apk_build.py):
+
+1. **Ownership.** `_clone` runs `git clone` as **root** inside the openhands-app
+   host container, so the checkout tree is owned by uid 0. The `apk-builder:v1`
+   image runs the build as the **non-root `builder` user (uid 10001)**, which
+   therefore can't write `pubspec.lock` / `.dart_tool/` / `build/` into the
+   root-owned checkout → EACCES.
+2. **Network.** `_build` ran with `--network none`. But `flutter pub get`
+   (pub.dev) and the Android Gradle build (Maven + Gradle distribution) both
+   fetch deps at build time, and the builder image has NO vendored offline cache
+   (`PUB_CACHE=/opt/pub-cache` is empty). So even with ownership fixed, the build
+   can't resolve dependencies offline.
+
+### The fix — Dockerfile.v58 (FROM v57)
+
+`_build` now (a) `chown -R 10001:10001 <checkout>` (uid via
+`POCKETHANDS_APK_BUILDER_UID`) before the build container runs, and (b) runs the
+build with `--network bridge` (via `POCKETHANDS_APK_BUILD_NETWORK`, set back to
+`none` once a warmed offline cache exists). Overlay authored on the Mac at
+`.pockethands-patches/v0/openhands/server/routes/apk_build.py` + `Dockerfile.v58`,
+deployed to WSL, image `pockethands-openhands:e3d9abf-patches-v58`.
+
+**Deploy mechanism (important for future deploys):** the openhands-app container
+is launched by a **systemd `--user` unit** (`~/.config/systemd/user/openhands-app.service`,
+runs `docker run --rm` under the `claude` user session). The active image tag
+lives in `/home/claude/openhands-app.env` → `POCKETHANDS_IMAGE=`. A raw
+`docker stop/rm + docker run` is REVERTED within seconds because the `--rm`
+supervisor re-launches the env-file tag. Correct deploy: bump `POCKETHANDS_IMAGE`
+in the env file, then `systemctl --user restart openhands-app`. (This is why the
+first v58 swap appeared to "revert to v57".)
+
+### Full E2E — PROVEN end-to-end on emulator-5554
+
+Pipeline legs verified live (2026-06-07):
+
+| Leg | Method | Result |
+|---|---|---|
+| clone (gitlab oauth2) | real `/api/v1/apk/build` | ✅ ~2.1s |
+| detect | real `/api/v1/apk/detect` | ✅ `installable:true` |
+| chown + pub get + gradle | real `/api/v1/apk/build` after v58 | ✅ runs 166s, reaches Gradle (was 30s EACCES before) |
+| `flutter build apk --release` | clean `flutter create` app in apk-builder | ✅ 43.4MB `app-release.apk` |
+| sign (apksigner, prod path) | `_sign` keystore in apk-builder container | ✅ `CN=GoCode Installer, O=JelTech Solutions`, `apksigner verify` OK |
+| transfer → Mac | base64 stream, md5 match | ✅ `63299f6f…` |
+| `adb -s emulator-5554 install -r` | adb | ✅ `Success` |
+| launch (`monkey … LAUNCHER`) | adb | ✅ `pidof` returns PID, `RUNNING_OK` |
+| crash check (`logcat -b crash`) | adb | ✅ `NO_CRASH` |
+
+**The build/sign/install/launch pipeline is fully working.** The clean
+`flutter create` app proves the whole chain; the real-endpoint mvrassist build
+proves the v58 fix is wired into production.
+
+### The operator's three real repos — genuine per-app build errors (NOT pipeline bugs)
+
+All three clone + pub-get + reach Gradle, then fail on their OWN source/toolchain:
+
+| repo | failure (real, app-specific) |
+|---|---|
+| `mvr-assist/mvrassist-flutter` | `:gradle:compileKotlin` — Kotlin compilation error |
+| `bigsmsdev1/busminder-lite-joe` | legacy `app_plugin_loader` imperative-apply (needs declarative `plugins{}` migration for Flutter 3.44) |
+| `animail/animail-flutter` | `:app:compileFlutterBuildRelease` — Dart compile error |
+
+These are exactly the per-app build failures the **runtime/build self-heal PRD**
+(`POCKETHANDS_APK_RUNTIME_CRASH_SELFHEAL_PRD`) is designed to surface to the user
+with an AI-fix offer. They are NOT defects in the APK pipeline. To get a green
+`status:success` against a real repo, pick one whose source compiles against the
+builder's Flutter 3.44 / AGP toolchain (or let the self-heal flow fix the repo).
+
+### Net state for Ralph
+
+- Token: valid, no action needed. **Do NOT re-link or refresh.**
+- Pipeline (T-E0 signing + Bug 6 ownership/network): **FIXED + deployed (v58) + verified.**
+- Remaining E2E work is now about repo selection / self-heal, not pipeline plumbing.

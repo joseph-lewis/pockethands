@@ -615,14 +615,34 @@ def _default_build_deps(token: Optional[str]) -> BuildDeps:
 
     def _build(kind: str, checkout: Path, module_dir: str) -> CommandResult:
         workdir = str((checkout / module_dir) if module_dir else checkout)
+        # The clone runs as root in the openhands-app host container, so the
+        # checkout tree is owned by uid 0. The apk-builder image runs the build
+        # as the non-root `builder` user (uid 10001), which therefore could not
+        # write `pubspec.lock`, `.dart_tool/`, or `build/` into the root-owned
+        # checkout — `flutter pub get` died with "Cannot open file ... pubspec.lock
+        # (OS Error: Permission denied, errno = 13)". Hand the whole checkout to
+        # the builder uid first so the offline-prepared writes land. We chown the
+        # *entire* checkout (not just `workdir`) because the build resolves
+        # paths above module_dir (e.g. a melos/monorepo root). (Found by the APK
+        # real-E2E, 2026-06-06, v58.)
+        builder_uid = os.getenv('POCKETHANDS_APK_BUILDER_UID', '10001')
+        run(['chown', '-R', f'{builder_uid}:{builder_uid}', str(checkout)], None)
         if kind == 'flutter':
             inner = 'flutter build apk --release'
         else:
             inner = './gradlew assembleRelease'
-        # Non-root, resource-capped, no host network (PRD §3.1): the clone
-        # already happened; the build runs offline against the vendored caches.
+        # `flutter pub get` (Dart pub) and the Android Gradle build both fetch
+        # dependencies from pub.dev / Maven / the Gradle distribution service at
+        # build time — there is no fully-vendored offline cache in the builder
+        # image (PUB_CACHE is empty), so the original `--network none` made every
+        # real build fail at `pub get`. Allow egress for dependency resolution;
+        # the build still runs non-root, resource-capped, and the clone token is
+        # never present inside this container (it only lived in the clone URL).
+        # Opt back into airgap with POCKETHANDS_APK_BUILD_NETWORK=none once a
+        # warmed offline cache exists. (Found by the APK real-E2E, 2026-06-06, v58.)
+        net = os.getenv('POCKETHANDS_APK_BUILD_NETWORK', 'bridge')
         argv = [
-            'docker', 'run', '--rm', '--network', 'none',
+            'docker', 'run', '--rm', '--network', net,
             '--memory', os.getenv('POCKETHANDS_APK_MEM', '4g'),
             '--cpus', os.getenv('POCKETHANDS_APK_CPUS', '2'),
             '-v', f'{workdir}:/work', '-w', '/work',

@@ -1,0 +1,50 @@
+# v58 — FIX: builder-uid ownership of the checkout + allow build-time network.
+#
+# ROOT CAUSE (found by the APK real-E2E, 2026-06-06, after v57 fixed signing):
+# real GitLab builds now clone OK and reach `flutter build apk`, which dies at
+# `flutter pub get` with:
+#   Cannot open file, path = 'pubspec.lock' (OS Error: Permission denied, errno = 13)
+#   Failed to update packages.
+# TWO independent defects in `_default_build_deps._build` (apk_build.py):
+#   (1) OWNERSHIP — the clone runs as root in the openhands-app host container,
+#       so the checkout tree is owned by uid 0. The apk-builder image runs the
+#       build as the non-root `builder` user (uid 10001), which therefore cannot
+#       write pubspec.lock / .dart_tool/ / build/ into the root-owned checkout.
+#       FIX: `chown -R 10001:10001 <checkout>` (uid configurable via
+#       POCKETHANDS_APK_BUILDER_UID) before the build container runs.
+#   (2) NETWORK — `flutter pub get` (pub.dev) and the Android Gradle build (Maven
+#       + the Gradle distribution service) both fetch dependencies at build time;
+#       the builder image has NO fully-vendored offline cache (PUB_CACHE empty),
+#       so the original `--network none` made every real build fail at pub get.
+#       FIX: run the build with `--network bridge` (configurable via
+#       POCKETHANDS_APK_BUILD_NETWORK; set back to `none` once a warmed offline
+#       cache exists). The build still runs non-root + resource-capped, and the
+#       clone token never enters this container (it only lived in the clone URL).
+#
+# VERIFIED LIVE (2026-06-06) before this overlay was authored: with chown + net,
+# a clean `flutter create` app builds a 43MB release APK, the production
+# apksigner path signs it (CN=GoCode Installer, verified), and it `adb install`s
+# + launches clean on emulator-5554. Three of the operator's REAL GitLab repos
+# clone + pub-get + reach Gradle, then fail with per-repo source/toolchain compile
+# errors (mvrassist: :gradle:compileKotlin; busminder-lite: legacy app_plugin_loader
+# imperative-apply; animail: :app:compileFlutterBuildRelease) — those are genuine
+# per-app build errors that the runtime/build self-heal PRD surfaces to the user,
+# NOT pipeline bugs. The pipeline itself is proven end-to-end.
+#
+# v58 builds FROM v57 (in-container signing). Same vNN-stage/ convention. Only
+# apk_build.py changes.
+FROM pockethands-openhands:e3d9abf-patches-v57
+
+# --- live tree (what the running app imports) ---
+COPY v58-stage/openhands/server/routes/apk_build.py /app/openhands/server/routes/apk_build.py
+
+# --- in-image overlay mirror (source-of-truth copy for redeploy-from-image) ---
+COPY v58-stage/openhands/server/routes/apk_build.py /app/.pockethands-patches/v0/openhands/server/routes/apk_build.py
+
+RUN find /app/openhands/server/routes -maxdepth 1 -name __pycache__ -type d -prune -exec rm -rf {} + || true
+
+# Import smoke: routes still present + the v58 ownership/network markers are in
+# the file (chown to builder uid + configurable build network).
+RUN python -c "from openhands.server.routes.apk_build import apk_build_router, configure_apk_build; paths=[getattr(r,'path','') for r in apk_build_router.routes]; assert '/api/v1/apk/detect' in paths and '/api/v1/apk/build' in paths; src=open('/app/openhands/server/routes/apk_build.py').read(); assert 'POCKETHANDS_APK_BUILDER_UID' in src and 'POCKETHANDS_APK_BUILD_NETWORK' in src and \"['chown', '-R'\" in src, 'v58 chown/network fix missing'; print('apk v58 builder-uid + build-network smoke OK')"
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v58"
