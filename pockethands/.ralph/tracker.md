@@ -7,18 +7,12 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [x] Tier config + entitlement store; everyone defaults Free.
-- [x] `GET /entitlements` + app current-plan reflection.
-- [x] Stripe checkout + portal session routes (test mode); deep-link return.
-- [x] Webhook → entitlement transitions (active/past_due/canceled→Free), signed + idempotent.
-- [x] Plans screen + upgrade/manage UX + app-wide gating prompts.
-- [x] Enforcement: concurrent-loop cap, tier-aware idle→hibernate (reaper enabled), storage cap + auto-archive (+ Free 30-day history).
-- [x] Security review of webhook/secrets; isolation verified; `flutter analyze` clean; tests green; Sentinel pass; iOS+Android builds (debug+release) succeed.
-- [ ] Create Stripe account/products/prices (test → live), set webhook endpoint + secret.
-- [ ] Flip Stripe to **live mode** + bank link.
-- [ ] Trademark / entity / EULA + privacy policy text.
-- [ ] App Store / Play submissions (web-checkout-compatible).
-- [ ] Set prod env (Stripe live keys, webhook secret) on WSL + rebuild image (runbook).
+- [ ] A user can create **multiple** webhooks (≥2 simultaneously), each with its own URL + secret + label, and revoke any one without affecting the others.
+- [ ] Pasting a webhook URL+secret into a real outbound-webhook config (or a `curl` POST) delivers a phone push within the existing notify latency.
+- [ ] Per-user isolation holds (test #2 green).
+- [ ] Plaintext secret is shown once and never stored (test #4 green).
+- [ ] No regression to the existing CLI `/notify/send` path or `gocode-notify`.
+- [ ] `agent_config_import` is untouched (this PRD is notify-only).
 <!-- TASKS_END -->
 
 ## When all boxes are checked
