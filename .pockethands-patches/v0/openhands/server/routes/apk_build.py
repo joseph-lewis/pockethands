@@ -37,11 +37,12 @@ import contextlib
 import json
 import logging
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -59,6 +60,11 @@ from openhands.server.routes.apk_build_flow import (
     run_build_job,
     validate_provider,
     validate_repo,
+)
+from openhands.server.routes.apk_detect_flow import (
+    ProviderClient,
+    detect_cache_key,
+    detect_installable,
 )
 
 logger = logging.getLogger(__name__)
@@ -89,25 +95,32 @@ TokenResolver = Callable[[str, str], Optional[str]]
 
 _token_resolver: Optional[TokenResolver] = None
 _build_deps_factory: Optional[Callable[[Optional[str]], BuildDeps]] = None
+_detect_client_factory: Optional[Callable[[Optional[str]], ProviderClient]] = None
 
 
 def configure_apk_build(
     *,
     token_resolver: TokenResolver,
     build_deps_factory: Optional[Callable[[Optional[str]], BuildDeps]] = None,
+    detect_client_factory: Optional[Callable[[Optional[str]], ProviderClient]] = None,
 ) -> None:
-    """Install the process-wide clone-token resolver + build-deps factory.
+    """Install the process-wide clone-token resolver + build/detect factories.
 
     Called once from the app factory. ``token_resolver`` maps the caller's
-    identity + provider to that user's OWN git token (user A can never clone user
-    B's private repo — PRD §5). ``build_deps_factory(token)`` yields the injected
-    :class:`BuildDeps` (clone/build/sign callables) for a build; the default
-    factory shells out to git + the ``apk-builder`` container + apksigner.
+    identity + provider to that user's OWN git token (user A can never clone or
+    probe user B's private repo — PRD §5). ``build_deps_factory(token)`` yields
+    the injected :class:`BuildDeps` (clone/build/sign) for a build;
+    ``detect_client_factory(token)`` yields the :class:`ProviderClient`
+    (tree/languages/file) the §3.2 detection probe drives. The default factories
+    shell out to git + the ``apk-builder`` container, and hit the GitHub/GitLab
+    REST APIs, respectively. Tests inject fakes via the same call.
     """
-    global _token_resolver, _build_deps_factory
+    global _token_resolver, _build_deps_factory, _detect_client_factory
     _token_resolver = token_resolver
     if build_deps_factory is not None:
         _build_deps_factory = build_deps_factory
+    if detect_client_factory is not None:
+        _detect_client_factory = detect_client_factory
 
 
 def _resolve_token(user_id: str, provider: str) -> Optional[str]:
@@ -124,6 +137,12 @@ def _make_deps(token: Optional[str]) -> BuildDeps:
     if _build_deps_factory is not None:
         return _build_deps_factory(token)
     return _default_build_deps(token)
+
+
+def _make_detect_client(token: Optional[str]) -> ProviderClient:
+    if _detect_client_factory is not None:
+        return _detect_client_factory(token)
+    return _default_detect_client(token)
 
 
 # --------------------------------------------------------------------------
@@ -194,6 +213,47 @@ def _reset_registry_for_tests(max_concurrent: int = _MAX_CONCURRENT_BUILDS) -> N
     """Test hook — fresh registry between cases (never called in production)."""
     global _registry
     _registry = _Registry(max_concurrent)
+
+
+# --------------------------------------------------------------------------
+# Detection result cache (PRD §3.2 "cached per (repo, ref)") — so the projects
+# list isn't probing the provider tree API on every render. Per-user keyed so a
+# private-repo result is never served across users.
+# --------------------------------------------------------------------------
+
+#: Detection cache TTL (seconds). A repo's installability rarely changes; a short
+#: TTL keeps the projects list cheap while still picking up a new commit eventually.
+_DETECT_TTL_SEC = float(os.getenv('POCKETHANDS_APK_DETECT_TTL', '300'))
+
+
+class _DetectCache:
+    """A tiny TTL cache for detection results, keyed by (user, repo, provider, ref)."""
+
+    def __init__(self, ttl_sec: float) -> None:
+        self._ttl = ttl_sec
+        self._entries: dict[str, tuple[float, dict[str, Any]]] = {}
+
+    def get(self, key: str, now: float) -> Optional[dict[str, Any]]:
+        hit = self._entries.get(key)
+        if hit is None:
+            return None
+        expires_at, value = hit
+        if now >= expires_at:
+            self._entries.pop(key, None)
+            return None
+        return value
+
+    def put(self, key: str, value: dict[str, Any], now: float) -> None:
+        self._entries[key] = (now + self._ttl, value)
+
+
+_detect_cache = _DetectCache(_DETECT_TTL_SEC)
+
+
+def _reset_detect_cache_for_tests(ttl_sec: float = _DETECT_TTL_SEC) -> None:
+    """Test hook — fresh detection cache between cases (never called in prod)."""
+    global _detect_cache
+    _detect_cache = _DetectCache(ttl_sec)
 
 
 # --------------------------------------------------------------------------
@@ -348,6 +408,47 @@ async def apk_build_download(request: Request, build_id: str) -> StreamingRespon
     )
 
 
+@apk_build_router.get('/detect')
+async def apk_detect(
+    request: Request,
+    repo: str = Query(...),
+    gitProvider: str = Query(...),
+    ref: Optional[str] = Query(None),
+) -> dict:
+    """`GET /api/v1/apk/detect` — the SOLID install gate (PRD §3.2, T-IA4).
+
+    Returns ``{installable, kind, moduleDir, candidates[], packageId?, reason}``
+    using the §3.2.1 language-data cheap gate + the §3.2.2 recursive multi-module
+    file probe (provider tree API, no full clone). Cached per
+    (user, repo, provider, ref). The repo is probed with the CALLER's own git
+    token (resolved server-side) so user A can never probe user B's private repo.
+    """
+    user_id = await _require_user_id(request)
+    try:
+        clean_repo = validate_repo(repo)
+        provider = validate_provider(gitProvider)
+    except BuildError as exc:
+        return _error_response(exc)
+
+    now = time.monotonic()
+    cache_key = f'{user_id}\x1f{detect_cache_key(clean_repo, provider, ref)}'
+    cached = _detect_cache.get(cache_key, now)
+    if cached is not None:
+        return {**cached, 'cached': True}
+
+    token = _resolve_token(user_id, provider)
+    client = _make_detect_client(token)
+    try:
+        result = await asyncio.to_thread(
+            detect_installable, clean_repo, provider, ref, client
+        )
+    except BuildError as exc:
+        return _error_response(exc)
+
+    _detect_cache.put(cache_key, result, now)
+    return {**result, 'cached': False}
+
+
 # --------------------------------------------------------------------------
 # Helpers
 # --------------------------------------------------------------------------
@@ -477,6 +578,141 @@ def _default_build_deps(token: Optional[str]) -> BuildDeps:
         )
 
     return BuildDeps(run=run, clone=_clone, build=_build, sign=_sign)
+
+
+# --------------------------------------------------------------------------
+# Default HTTP-backed detection client (production wiring; bypassed in tests).
+# Hits the GitHub/GitLab REST APIs with the caller's own token. urllib (stdlib)
+# only — no extra dependency in the overlay. PRD §3.2 / §9 "tree API, no clone".
+# --------------------------------------------------------------------------
+
+#: Per-request timeout for the provider REST calls (seconds).
+_DETECT_HTTP_TIMEOUT = float(os.getenv('POCKETHANDS_APK_DETECT_HTTP_TIMEOUT', '15'))
+#: Max tree entries to consider (depth/size cap, PRD §3.2.2).
+_DETECT_TREE_MAX = int(os.getenv('POCKETHANDS_APK_DETECT_TREE_MAX', '20000'))
+
+
+def _default_detect_client(token: Optional[str]) -> ProviderClient:  # pragma: no cover - network
+    """Real GitHub/GitLab provider client for the detection probe.
+
+    Uses the recursive tree API (no clone), the languages API, and raw file
+    fetches — all with the caller's own OAuth token (PRD §5). NEVER raises out of
+    a file/languages fetch (those degrade to ``None``/``{}``); only ``list_tree``
+    propagates a failure so the flow can mark an infra error.
+    """
+    import base64
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    def _get_json(url: str, *, accept: str = 'application/json') -> Any:
+        headers = {'Accept': accept, 'User-Agent': 'GoCode-APK-Detect'}
+        if token:
+            headers['Authorization'] = f'Bearer {token}'
+        req = urllib.request.Request(url, headers=headers)  # noqa: S310 - https only
+        with urllib.request.urlopen(req, timeout=_DETECT_HTTP_TIMEOUT) as resp:  # noqa: S310
+            return json.loads(resp.read().decode('utf-8'))
+
+    def _get_text(url: str) -> Optional[str]:
+        headers = {'User-Agent': 'GoCode-APK-Detect'}
+        if token:
+            headers['Authorization'] = f'Bearer {token}'
+        try:
+            req = urllib.request.Request(url, headers=headers)  # noqa: S310 - https only
+            with urllib.request.urlopen(req, timeout=_DETECT_HTTP_TIMEOUT) as resp:  # noqa: S310
+                return resp.read().decode('utf-8', errors='replace')
+        except (urllib.error.URLError, OSError, ValueError):
+            return None
+
+    def _gitlab_pid(repo: str) -> str:
+        return urllib.parse.quote(repo, safe='')
+
+    def list_tree(repo: str, provider: str, ref: Optional[str]) -> list[str]:
+        if provider == 'github':
+            branch = ref
+            if not branch:
+                meta = _get_json(f'https://api.github.com/repos/{repo}')
+                branch = meta.get('default_branch') or 'HEAD'
+            data = _get_json(
+                f'https://api.github.com/repos/{repo}/git/trees/'
+                f'{urllib.parse.quote(branch, safe="")}?recursive=1'
+            )
+            tree = data.get('tree') or []
+            return [
+                e['path'] for e in tree[:_DETECT_TREE_MAX]
+                if e.get('type') == 'blob' and e.get('path')
+            ]
+        # GitLab (paginated tree).
+        pid = _gitlab_pid(repo)
+        out: list[str] = []
+        page = 1
+        while len(out) < _DETECT_TREE_MAX:
+            qs = {'recursive': 'true', 'per_page': '100', 'page': str(page)}
+            if ref:
+                qs['ref'] = ref
+            url = (
+                f'https://gitlab.com/api/v4/projects/{pid}/repository/tree?'
+                + urllib.parse.urlencode(qs)
+            )
+            try:
+                entries = _get_json(url)
+            except (urllib.error.URLError, OSError, ValueError):
+                break
+            if not entries:
+                break
+            for e in entries:
+                if e.get('type') == 'blob' and e.get('path'):
+                    out.append(e['path'])
+            if len(entries) < 100:
+                break
+            page += 1
+        return out[:_DETECT_TREE_MAX]
+
+    def get_languages(repo: str, provider: str) -> dict[str, float]:
+        try:
+            if provider == 'github':
+                data = _get_json(f'https://api.github.com/repos/{repo}/languages')
+            else:
+                pid = _gitlab_pid(repo)
+                data = _get_json(
+                    f'https://gitlab.com/api/v4/projects/{pid}/languages'
+                )
+            return {str(k): float(v) for k, v in (data or {}).items()}
+        except (urllib.error.URLError, OSError, ValueError, TypeError):
+            return {}
+
+    def get_file(
+        repo: str, provider: str, ref: Optional[str], path: str
+    ) -> Optional[str]:
+        enc_path = urllib.parse.quote(path, safe='')
+        if provider == 'github':
+            qs = f'?ref={urllib.parse.quote(ref, safe="")}' if ref else ''
+            data = None
+            try:
+                data = _get_json(
+                    f'https://api.github.com/repos/{repo}/contents/'
+                    f'{urllib.parse.quote(path)}{qs}'
+                )
+            except (urllib.error.URLError, OSError, ValueError):
+                return None
+            if isinstance(data, dict) and data.get('encoding') == 'base64':
+                try:
+                    return base64.b64decode(data.get('content') or '').decode(
+                        'utf-8', errors='replace'
+                    )
+                except (ValueError, TypeError):
+                    return None
+            return None
+        pid = _gitlab_pid(repo)
+        qs = f'?ref={urllib.parse.quote(ref, safe="")}' if ref else ''
+        return _get_text(
+            f'https://gitlab.com/api/v4/projects/{pid}/repository/files/'
+            f'{enc_path}/raw{qs}'
+        )
+
+    return ProviderClient(
+        list_tree=list_tree, get_languages=get_languages, get_file=get_file
+    )
 
 
 __all__ = [

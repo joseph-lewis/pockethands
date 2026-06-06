@@ -415,7 +415,9 @@ app.include_router(git_ops_router)
 # Install APK PRD §2, T-IA2). Mounts POST /api/v1/apk/build (JWT-scoped,
 # extra="forbid") → {buildId}; SSE GET /apk/build/:id/stream; GET
 # /apk/build/:id/result; authed streamed GET /apk/build/:id/apk (sha256 in
-# headers) on the LIVE app_server (mirrors the git_ops_router precedent directly
+# headers); and the SOLID install gate GET /apk/detect (PRD §3.2, T-IA4 — the
+# language-data cheap gate + recursive multi-module file probe, no full clone)
+# on the LIVE app_server (mirrors the git_ops_router precedent directly
 # above). The build runs the dedicated apk-builder SDK container (T-IA1) off the
 # event loop and follows the Ralph-supervisor async pattern — return a buildId
 # now, stream progress, finalize — so the request thread never blocks on the
