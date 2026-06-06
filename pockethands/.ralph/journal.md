@@ -75,3 +75,13 @@
 - Files changed: lib/services/dynamic_workflow_progress.dart, lib/features/conversations/dynamic_workflow_tile.dart, test/features/conversations/dynamic_workflow_tile_test.dart
 - Commit: (this iter)
 - Notes: Wire-path decision (reversible, per §12 proceed-with-default): tile polls GoCode server proxy GET /api/v1/workflows/{runId}/progress (mirrors RalphApi /api/v1/ralph/* server-proxy; server injects user's bridge key, JWT-scoped per §5 — key never reaches client). Model decodes camelCase-first w/ snake fallback. NOT wired into chat_screen yet (that integration is the verify path / later step); no engine code ported (NON-GOAL §6). Next iter picks up T-DW6.
+
+### iter-053 @ 2026-06-06 16:33
+- Task picked: T-DW6 — Per-user defaults + cost guardrail settings tile "Dynamic Workflow defaults" (model overrides, concurrency, default+max maxAgents clamp 1..110)
+- Result: success
+- Tests: pass (new dynamic_workflow_defaults_service_test.dart 14/14; regression manual_dynamic_workflow_action + global_mcps_screen 41/41)
+- Lint: pass (flutter analyze, 6 touched files — No issues found)
+- Sentinel: skipped (infra) — runId xvvzl86yntbe79ltqthoi1mc verdict=pass but 8/8 analyzer modules hit transient 429 (codex/gpt-5.5-review usage limit); skip_if_unreachable=true → gate passed per §15
+- Files changed: lib/features/settings/dynamic_workflow_defaults_service.dart (new), lib/features/settings/dynamic_workflow_defaults_screen.dart (new), lib/features/settings/global_mcps_screen.dart, lib/app.dart, lib/features/conversations/chat_screen.dart, test/features/settings/dynamic_workflow_defaults_service_test.dart (new)
+- Commit: (this iter)
+- Notes: DynamicWorkflowDefaults.sanitized clamps ceiling to [1,110] then bounds default/concurrency to [1,ceiling]; clampMaxAgents is the bridge-clamp parity (real hard clamp is server-side per PRD §6). Lane B confirm sheet now reads the per-user ceiling. Verify "maxAgents=10 caps audit-200-files to 10" covered by unit test.

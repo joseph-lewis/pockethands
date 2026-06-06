@@ -46,6 +46,7 @@ import 'features/local_models/model_manager_screen.dart';
 import 'features/settings/connect_agent/connect_agent_screen.dart';
 import 'features/settings/connect_agent/connected_agents_screen.dart';
 import 'features/settings/claude_workflows_creds_screen.dart';
+import 'features/settings/dynamic_workflow_defaults_screen.dart';
 import 'features/settings/dbmcp_projects_screen.dart';
 import 'features/settings/global_mcps_screen.dart';
 import 'features/settings/import/repo_sync_import_screen.dart';
@@ -382,6 +383,18 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         path: ClaudeWorkflowsCredsScreen.routePath,
         name: ClaudeWorkflowsCredsScreen.routeName,
         builder: (context, state) => const ClaudeWorkflowsCredsScreen(),
+      ),
+      GoRoute(
+        // T-DW6 (Dynamic Workflows PRD §3.4) — the per-user "Dynamic
+        // Workflow defaults" screen (decomposer/worker/synth model
+        // overrides, default concurrency, default + max `maxAgents`). The
+        // Dynamic Workflows row on the Recommended screen links its
+        // "Dynamic Workflow defaults" action here. The max-workers ceiling
+        // is the cost guardrail no Lane-A (LLM) or Lane-B (user) request
+        // may exceed.
+        path: DynamicWorkflowDefaultsScreen.routePath,
+        name: DynamicWorkflowDefaultsScreen.routeName,
+        builder: (context, state) => const DynamicWorkflowDefaultsScreen(),
       ),
       GoRoute(
         // M8 tracker line: "Theme toggle (System / Light / Dark) in

@@ -63,6 +63,7 @@ import '../../services/slash_command_handler.dart';
 import '../../services/structured_questions.dart';
 import '../../screens/ralph_stream_screen.dart';
 import 'mic_button_controller.dart';
+import '../settings/dynamic_workflow_defaults_screen.dart';
 import '../settings/project_settings/project_settings_screen.dart';
 import '../settings/rules/rules_project_screen.dart';
 import '../share_intake/share_intake_screen.dart';
@@ -2839,8 +2840,18 @@ class _ComposerState extends ConsumerState<Composer> {
       );
       return;
     }
-    final maxAgents =
-        await showDynamicWorkflowConfirmSheet(context, task: task);
+    // T-DW6: bound the launch suggestion by the user's per-user maxAgents
+    // ceiling so Lane B can never suggest a fan-out above the cost guardrail
+    // (the bridge enforces the same clamp server-side regardless).
+    final ceiling = ref
+        .read(dynamicWorkflowDefaultsControllerProvider)
+        .defaults
+        .maxMaxAgents;
+    final maxAgents = await showDynamicWorkflowConfirmSheet(
+      context,
+      task: task,
+      ceiling: ceiling,
+    );
     if (!mounted || maxAgents == null) return; // cancelled / dismissed.
 
     final framed = buildRunWorkflowMessage(task, maxAgents: maxAgents);

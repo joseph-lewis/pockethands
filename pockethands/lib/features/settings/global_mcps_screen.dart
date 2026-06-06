@@ -40,6 +40,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/server/server_config.dart';
 import '../onboarding/first_sign_in_banner.dart';
 import 'claude_workflows_creds_screen.dart';
+import 'dynamic_workflow_defaults_screen.dart';
 import 'global_mcps_service.dart';
 import 'mcp/mcp_request_form_screen.dart';
 import 'mcp_optout_confirm_dialog.dart';
@@ -442,6 +443,13 @@ class GlobalMcpsScreen extends ConsumerWidget {
               onConfigure: entry.name == 'claude-workflows'
                   ? () => context.push(ClaudeWorkflowsCredsScreen.routePath)
                   : null,
+              // T-DW6: the Dynamic Workflows row also carries a "Dynamic
+              // Workflow defaults" action — per-user model overrides +
+              // concurrency + the maxAgents cost-guardrail ceiling.
+              onConfigureDefaults: entry.name == 'claude-workflows'
+                  ? () =>
+                      context.push(DynamicWorkflowDefaultsScreen.routePath)
+                  : null,
             ),
           // PRD §6.1 (T14): a "Request an MCP" entry point for tools that
           // aren't in the catalog. Opens the request form cold (no prefill).
@@ -597,6 +605,7 @@ class _McpToggleTile extends StatelessWidget {
     required this.onInstall,
     required this.onUninstall,
     this.onConfigure,
+    this.onConfigureDefaults,
   });
 
   final GlobalMcpCatalogEntry entry;
@@ -618,6 +627,13 @@ class _McpToggleTile extends StatelessWidget {
   /// Rendered as a small inline "Set bridge credentials" button under
   /// the description when non-null. Null for every docker-image MCP.
   final VoidCallback? onConfigure;
+
+  /// Optional tertiary action — for the Dynamic Workflows stdio MCP
+  /// (T-DW6) this routes to the per-user "Dynamic Workflow defaults"
+  /// screen (model overrides + concurrency + the maxAgents ceiling).
+  /// Rendered as a small inline "Dynamic Workflow defaults" button under
+  /// the description when non-null. Null for every other MCP.
+  final VoidCallback? onConfigureDefaults;
 
   @override
   Widget build(BuildContext context) {
@@ -736,6 +752,24 @@ class _McpToggleTile extends StatelessWidget {
                         onPressed: onConfigure,
                         icon: const Icon(Icons.key_outlined, size: 18),
                         label: const Text('Set bridge credentials'),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    ),
+                  // T-DW6: the Dynamic Workflows row also exposes a
+                  // "Dynamic Workflow defaults" action (model overrides +
+                  // concurrency + the maxAgents cost-guardrail ceiling).
+                  if (onConfigureDefaults != null)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        key: ValueKey(
+                            'global-mcp-configure-defaults-${entry.name}'),
+                        onPressed: onConfigureDefaults,
+                        icon: const Icon(Icons.tune, size: 18),
+                        label: const Text('Dynamic Workflow defaults'),
                         style: TextButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 4),
                           visualDensity: VisualDensity.compact,
