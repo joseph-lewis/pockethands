@@ -1,0 +1,46 @@
+# v57 — FIX: run keystore-gen + release signing INSIDE the apk-builder container.
+#
+# ROOT CAUSE (found by the APK real-E2E, 2026-06-06, after v56 fixed the GitLab
+# clone): real builds now clone + `flutter build apk` successfully and reach the
+# `signing` stage, then fail with:
+#   reason=keystore_error "could not create the installer keystore"
+# `apk_build_flow.ensure_installer_keystore` (keytool) and the signing step
+# (apksigner) call `deps.run`, which executes on the **openhands-app host
+# container** — and that container ships NO keytool/java/apksigner. The dedicated
+# `apk-builder:v1` image (where `flutter build apk` already runs) HAS keytool +
+# java + the Android build-tools (apksigner under $ANDROID_HOME/build-tools/*/).
+#
+# THE FIX (T-E0): the production wiring in `_default_build_deps` (apk_build.py)
+# now runs BOTH keystore creation and apksigner signing as one-shot `apk-builder`
+# containers — the same place the build runs — bind-mounting the server keystore
+# secret dir read-write (and, for signing, the build checkout that holds the
+# produced APK) at their real host paths. The pure flow (apk_build_flow.py) is
+# UNCHANGED: keystore-gen still goes through the injected `deps.run` seam and
+# signing through `deps.sign`; only the prod wiring of those seams moved into the
+# container. Per-user isolation, the keystore secret, and the password (passed via
+# the container env, never on a command line, never logged) are all preserved.
+#
+# NOTE (deploy): the keystore secret dir (POCKETHANDS_APK_KEYSTORE's parent,
+# default /var/apk-secrets) and the build tmp root (POCKETHANDS_APK_TMP_ROOT,
+# default /tmp/apk) MUST be bind-mounted into the openhands-app container at the
+# SAME host paths (docker-out-of-docker) so the inner builder containers write to
+# files the app container also sees. /tmp/apk already satisfies this (the build
+# step's `-v {workdir}:/work` works); ensure /var/apk-secrets is mounted RW too.
+#
+# v57 builds FROM v56 (wired app.py + build/detect/crash + gitlab-clone fix). Same
+# vNN-stage/ staging convention. Only apk_build.py changes.
+FROM pockethands-openhands:e3d9abf-patches-v56
+
+# --- live tree (what the running app imports) ---
+COPY v57-stage/openhands/server/routes/apk_build.py /app/openhands/server/routes/apk_build.py
+
+# --- in-image overlay mirror (source-of-truth copy for redeploy-from-image) ---
+COPY v57-stage/openhands/server/routes/apk_build.py /app/.pockethands-patches/v0/openhands/server/routes/apk_build.py
+
+RUN find /app/openhands/server/routes -maxdepth 1 -name __pycache__ -type d -prune -exec rm -rf {} + || true
+
+# Import smoke: routes still present + the in-container signing markers are in the
+# file (keystore-gen + apksigner now run inside the apk-builder image).
+RUN python -c "from openhands.server.routes.apk_build import apk_build_router, configure_apk_build; paths=[getattr(r,'path','') for r in apk_build_router.routes]; assert '/api/v1/apk/detect' in paths and '/api/v1/apk/build' in paths; src=open('/app/openhands/server/routes/apk_build.py').read(); assert 'GOCODE_KS_PASS' in src and 'apksigner' in src and '_builder_run' in src, 'v57 in-container signing fix missing'; print('apk v57 in-container-signing smoke OK')"
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v57"

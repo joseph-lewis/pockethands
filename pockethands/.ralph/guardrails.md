@@ -82,3 +82,25 @@ is entering credentials / pressing "Authorize" on a real OAuth provider page.
   NEVER raise it for "I can't run an emulator/Marionette myself" — you CAN, so do it.
 - Skip-forward policy stands: if the first unchecked task is blocked ONLY on a real
   OAuth sign-in in an unattended run, skip past it and pick up the next runnable one.
+
+### [2026-06-06 15:09] The live ExecStart is the systemd DROP-IN, not the run-script
+- **Trigger:** wiring new docker `-v` mounts / `-e` env for openhands-app on the WSL box.
+- **Failure:** a prior edit added the apk mounts + POCKETHANDS_APK_KEYSTORE to
+  `/home/claude/bin/openhands-app-run.sh`, but the live container never got them.
+- **Root cause:** the user unit's `ExecStart=` is overridden by the drop-in
+  `~/.config/systemd/user/openhands-app.service.d/v22-env-passthrough.conf` (an inline `docker run`).
+  The base-unit `ExecStart=/home/claude/bin/openhands-app-run.sh` is DEAD CODE.
+- **Rule going forward:** edit the **drop-in's** inline ExecStart for any mount/env change, then
+  `systemctl --user daemon-reload && systemctl --user restart openhands-app`. Verify with
+  `docker inspect openhands-app` (mounts) + `docker exec openhands-app env` (vars). Confirm the
+  effective command first: `systemctl --user show openhands-app -p ExecStart`.
+
+### [2026-06-06 15:09] Standalone `docker run` from the WSL shell ≠ the app's socket path
+- **Trigger:** trying to validate in-container keystore-gen/signing via `docker run -v …` from wslrun.
+- **Failure:** mounts/writes behaved inconsistently; `docker pull` failed "error getting credentials".
+- **Root cause:** daemon is Docker **Desktop** (own VM); the WSL login shell's docker client has a
+  broken credential/context, so its bind-mount behavior is NOT a faithful proxy for how the
+  openhands-app container (root, via /var/run/docker.sock) mounts paths. `/tmp/apk` provably works
+  in production (real clones land in `/tmp/apk/github_<id>/<build_id>`).
+- **Rule going forward:** validate the build-farm's docker-out-of-docker behavior with a REAL
+  `POST /api/v1/apk/build` (the socket path), not standalone `docker run` probes from the WSL shell.

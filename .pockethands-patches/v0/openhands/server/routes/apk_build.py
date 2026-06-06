@@ -37,10 +37,11 @@ import contextlib
 import json
 import logging
 import os
+import shlex
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Optional
+from typing import Any, AsyncIterator, Callable, Optional, Sequence
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -54,6 +55,7 @@ from openhands.server.routes.apk_build_flow import (
     BuildStatus,
     CommandResult,
     check_disk_space,
+    installer_keystore_path,
     is_valid_build_id,
     make_command_runner,
     new_build_id,
@@ -573,7 +575,18 @@ _BUILDER_IMAGE = os.getenv('POCKETHANDS_APK_BUILDER_IMAGE', 'apk-builder:v1')
 def _default_build_deps(token: Optional[str]) -> BuildDeps:
     """Real subprocess-backed deps: git clone (with the user's token), a one-shot
     `apk-builder` container build, and apksigner. Wired only in production — the
-    unit tests inject fakes through :func:`configure_apk_build`."""
+    unit tests inject fakes through :func:`configure_apk_build`.
+
+    Keystore creation (``keytool``) and release signing (``apksigner``) run INSIDE
+    the same ``apk-builder`` container that runs ``flutter build apk`` — the
+    openhands-app host container ships no JDK/keytool/apksigner, so doing them on
+    the host failed with ``keystore_error`` (found by the APK real-E2E,
+    2026-06-06, T-E0). The server keystore secret dir is bind-mounted read-write
+    at its real host path so the generated keystore lands where the host
+    ``ensure_installer_keystore``/``os.chmod`` also see it; for signing, the build
+    checkout that holds the produced APK is mounted too. Paths are identical
+    inside and outside the container, so no path translation is needed.
+    """
     run = make_command_runner()
 
     def _clone(
@@ -617,19 +630,62 @@ def _default_build_deps(token: Optional[str]) -> BuildDeps:
         ]
         return run(argv, None)
 
-    def _sign(apk: Path, keystore: Path) -> CommandResult:
-        from openhands.server.routes.apk_build_flow import _keystore_password
+    def _builder_run(
+        argv: Sequence[str], cwd: Optional[str] = None
+    ) -> CommandResult:
+        """``BuildDeps.run`` — run a JDK tool inside the apk-builder container.
 
+        The pure flow calls this ONLY for ``keytool -genkeypair`` (server
+        installer-keystore creation). keytool lives in the container's JDK (not on
+        the host), so the call is wrapped in a one-shot ``apk-builder`` container
+        with the keystore secret dir bind-mounted read-write at its real path. A
+        login shell (``bash -lc``) is used so the image's JAVA_HOME/bin is on PATH
+        (same convention as the ``flutter build apk`` step).
+        """
+        secrets_dir = str(installer_keystore_path().parent)
+        inner = shlex.join([str(a) for a in argv])
         return run(
             [
-                'apksigner', 'sign', '--ks', str(keystore),
-                '--ks-pass', f'pass:{_keystore_password()}',
-                '--ks-key-alias', 'gocode-installer', str(apk),
+                'docker', 'run', '--rm', '--network', 'none',
+                '-v', f'{secrets_dir}:{secrets_dir}',
+                _BUILDER_IMAGE, 'bash', '-lc', inner,
             ],
             None,
         )
 
-    return BuildDeps(run=run, clone=_clone, build=_build, sign=_sign)
+    def _sign(apk: Path, keystore: Path) -> CommandResult:
+        from openhands.server.routes.apk_build_flow import _keystore_password
+
+        # apksigner lives under $ANDROID_HOME/build-tools/*/ and is NOT on PATH —
+        # locate the newest one. The release APK is already zipaligned by the
+        # Flutter/Gradle build and apksigner preserves alignment, so we re-sign in
+        # place with the GoCode installer keystore (no separate zipalign step).
+        # The keystore password is passed via the container env (apksigner's
+        # `env:` form) so it never appears on a command line and is never logged.
+        apk_dir = str(apk.parent)
+        secrets_dir = str(Path(keystore).parent)
+        inner = (
+            'set -euo pipefail; '
+            'APKSIGNER="$(command -v apksigner || '
+            'ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null '
+            '| sort -V | tail -n1)"; '
+            'if [ -z "$APKSIGNER" ]; then echo "apksigner not found" >&2; exit 127; fi; '
+            f'"$APKSIGNER" sign --ks {shlex.quote(str(keystore))} '
+            '--ks-pass env:GOCODE_KS_PASS '
+            f'--ks-key-alias gocode-installer {shlex.quote(str(apk))}'
+        )
+        return run(
+            [
+                'docker', 'run', '--rm', '--network', 'none',
+                '-e', f'GOCODE_KS_PASS={_keystore_password()}',
+                '-v', f'{apk_dir}:{apk_dir}',
+                '-v', f'{secrets_dir}:{secrets_dir}',
+                _BUILDER_IMAGE, 'bash', '-lc', inner,
+            ],
+            None,
+        )
+
+    return BuildDeps(run=_builder_run, clone=_clone, build=_build, sign=_sign)
 
 
 # --------------------------------------------------------------------------
