@@ -475,6 +475,23 @@ def build_payload(
             notification["body"] = body
         message["notification"] = notification
 
+        # Branded "rising bubble" sound (Custom Global Notification Sound PRD
+        # §2.2 / T-S4). The OS renders the tray notification on the
+        # background / cold-start path, so the bundled sound must be named in
+        # the platform-specific blocks — the client's foreground presenter
+        # wires its own copy (T-S1/T-S2). Only meaningful alongside a
+        # `notification` block, so it rides INSIDE this branch: a data-only
+        # push (title is None and body is None) renders nothing and therefore
+        # gets neither block. Android resolves `sound` against
+        # `res/raw/<name>` (NO extension); iOS resolves against the app bundle
+        # (WITH extension).
+        message.setdefault("android", {}).setdefault("notification", {})[
+            "sound"
+        ] = "gocode_notify"
+        message.setdefault("apns", {}).setdefault("payload", {}).setdefault(
+            "aps", {}
+        )["sound"] = "gocode_notify.caf"
+
     return message
 
 
