@@ -12,7 +12,7 @@
 
 ## Build & Install APK (Replit-style on-device install)
 
-- **Status:** ✅ shipped (client) · ✅* server (overlay `v52`, `apk-builder` image)
+- **Status:** ✅ shipped (client) · ✅ server (overlay `v59`, `apk-builder` image) · ✅ **real E2E verified** (2026-06-07)
 - **What:** GoCode "Install" button — the server build-farm clones a repo, builds a
   **release APK**, streams stage progress, and the phone installs it on-device. The
   **build-failure** self-heal (T-IA7) catches Gradle/Flutter **BUILD-time** errors →
@@ -28,12 +28,23 @@
     `android/app/src/main/kotlin/com/jeltechsolutions/pockethands/MainActivity.kt`.
   - Server: per-user overlay `apk_build.py` / `apk_build_flow.py` routes
     (`/api/v1/apk/build`, `.../stream`, `.../result`, `.../apk`).
+- **Real E2E (2026-06-07):** the deployed build-farm (`:patches-v59`) was driven
+  against REAL repos on emulator-5554 with the operator's real JWT. Detection gate
+  8/8 correct; native Gradle path (`android/sunflower`) built `gradlew
+  assembleRelease` → signed RELEASE APK → `adb install -r` → launch → NO_CRASH,
+  end-to-end through the live endpoint; multi-app picker proven on a real
+  23-candidate monorepo; build-error → Send-to-AI gate fires on a real failing
+  build. Two real native-path bugs found + fixed + deployed (keystore-in-builder
+  v57/v58; unsigned-release APK locator v59). The operator's own Flutter repos fail
+  on their OWN source/toolchain (out of scope — self-heal PRD).
 - **Docs:** `docs/POCKETHANDS_DEPLOY_RUNBOOK.md` (§ "GoCode Install — APK build
-  farm"); deferred E2E: `docs/test-reports/2026-06-06-apk-build-farm-joseph-e2e-script.md`.
+  farm"); **real E2E report:** `docs/test-reports/2026-06-06-apk-real-e2e/REPORT.md`
+  (per-task: `detect.md`, `T-E2-flutter-build.md`, `T-E3-native-build.md`,
+  `T-E4-multiapp-picker.md`, `T-E5-error-and-crash.md`, `PROGRESS.md`).
 
 ## Post-Install Runtime-Crash Self-Heal
 
-- **Status:** ✅ shipped (client, Android, v1) · ⏸️* optional server persist/symbolicate (T-RC5)
+- **Status:** ✅ shipped (client, Android, v1) · ✅ **real E2E verified** (parser vs. real `adb logcat -b crash`, 2026-06-07) · ⏸️* optional server persist/symbolicate (T-RC5)
 - **What:** the post-install half of the install story. After a GoCode-built APK
   installs and the user opens it, GoCode **watches for a launch-window crash** via a
   scoped native `logcat` reader (armed BEFORE launch so a <200 ms launch crash isn't
@@ -50,5 +61,10 @@
     `sendApkCrashToAi`) + the "crashed — fix?" chip in `install_app_bar_action.dart`
   - Native crash-watch: `startCrashWatch` / `stopCrashWatch` / `getLastCrash` on the
     existing `gocode/apk_install` channel in `MainActivity.kt`
-- **Docs:** `docs/GOCODE_APK_RUNTIME_CRASH_SELFHEAL_SUMMARY.md`; deferred on-device
-  E2E: `docs/test-reports/2026-06-06-apk-runtime-crash-selfheal-e2e-script.md`.
+- **Real E2E (2026-06-07):** a real on-device fatal was induced on emulator-5554
+  (`adb shell am crash`) and its REAL `adb logcat -b crash` buffer captured +
+  committed as a regression fixture; `parseFatalBlock` extracts the same shape
+  native `getLastCrash` returns (exception class + pid), no drift, no false alarm
+  for an unrelated package. See `docs/test-reports/2026-06-06-apk-real-e2e/T-E5-error-and-crash.md`.
+- **Docs:** `docs/GOCODE_APK_RUNTIME_CRASH_SELFHEAL_SUMMARY.md`; **real E2E report:**
+  `docs/test-reports/2026-06-06-apk-real-e2e/REPORT.md` (T-E5).

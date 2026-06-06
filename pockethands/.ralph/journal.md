@@ -113,3 +113,13 @@ through iter-053/, plus the synthesized question in
 - Files changed: test/features/apk_install/apk_crash_test.dart, test/features/apk_install/fixtures/real_logcat_crash_emulator5554.txt, docs/test-reports/2026-06-06-apk-real-e2e/T-E5-error-and-crash.md
 - Commit: (this iter)
 - Notes: Both real legs PROVEN, no fix needed. (A) Live build-farm build of flutter/samples/animations → status:error, classified.kind="unknown" → isApkErrorAiFixable accepts (non-empty, not infra) → Send-to-AI fires. (B) Induced a genuine on-device FATAL EXCEPTION on emulator-5554 (am crash), captured real `adb logcat -b crash` dump, committed as fixture + regression test proving parseFatalBlock matches real threadtime format (class+pid, no drift, no false alarm). No classifier miss, no parser drift.
+
+### iter-057 @ 2026-06-07 05:15
+- Task picked: T-E6 — Results report + operator checklist + catalog/docs.
+- Result: success
+- Tests: skipped (docs-only — zero Dart/source touched; full flutter test forbidden by hazard rule §6, no scoped surface to run)
+- Lint: pass (flutter analyze — No issues found! 3.1s)
+- Sentinel: skipped (infra: ANALYZER_NO_REPO_ACCESS — repo not bind-mounted into Sentinel container; skip_if_unreachable=true → pass; runId p5zt3n5a59ie4xf5tso06n9r)
+- Files changed: docs/test-reports/2026-06-06-apk-real-e2e/REPORT.md (new), docs/GOCODE_FEATURE_CATALOG.md
+- Commit: (this iter)
+- Notes: Consolidated T-E1..T-E5 reports into REPORT.md (per-task ledger table, timings, 2 bugs found+fixed [keystore-in-builder v57/v58, unsigned-release locator v59], honest substitution caveats, operator-tail checklist §7). Flipped 2 catalog rows (Build&Install APK; Runtime-Crash Self-Heal) deferred→"✅ real E2E verified" + report links, v52→v59. All figures copied verbatim from source reports; JWT referenced by path only (no secret). Remaining unchecked: T-E4 subdir-build-fast-fail FOLLOW-UP only.
