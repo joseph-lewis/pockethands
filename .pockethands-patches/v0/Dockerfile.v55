@@ -19,15 +19,23 @@
 FROM pockethands-openhands:e3d9abf-patches-v54
 
 # --- live tree (what the running app imports) ---
+# apk_crash.py + apk_crash_flow.py are copied too: the current app.py imports
+# apk_crash_router (v53 crash self-heal, authored but never deployed — the live
+# image had no apk_crash module), so importing app.py would ModuleNotFoundError
+# without them. This makes v55 a complete current superset (build+detect+crash).
 COPY v55-stage/openhands/app_server/app.py /app/openhands/app_server/app.py
+COPY v55-stage/openhands/server/routes/apk_crash.py /app/openhands/server/routes/apk_crash.py
+COPY v55-stage/openhands/server/routes/apk_crash_flow.py /app/openhands/server/routes/apk_crash_flow.py
 
 # --- in-image overlay mirror (source-of-truth copy for redeploy-from-image) ---
 COPY v55-stage/openhands/app_server/app.py /app/.pockethands-patches/v0/openhands/app_server/app.py
+COPY v55-stage/openhands/server/routes/apk_crash.py /app/.pockethands-patches/v0/openhands/server/routes/apk_crash.py
+COPY v55-stage/openhands/server/routes/apk_crash_flow.py /app/.pockethands-patches/v0/openhands/server/routes/apk_crash_flow.py
 
 RUN find /app/openhands/app_server -maxdepth 1 -name __pycache__ -type d -prune -exec rm -rf {} + || true
 
 # Import smoke: app.py must import cleanly AND the resolver must be installed
 # (i.e. apk_build._token_resolver is no longer None after import).
-RUN python -c "import openhands.app_server.app as a; import openhands.server.routes.apk_build as b; assert b._token_resolver is not None, 'configure_apk_build was not called'; print('apk configure_apk_build wiring smoke OK -> token_resolver installed')"
+RUN python -c "import openhands.app_server.app as a; import openhands.server.routes.apk_build as b; assert b._token_resolver is not None, 'configure_apk_build was not called'; import openhands.server.routes.apk_crash as c; assert hasattr(c, 'apk_crash_router'); print('apk configure_apk_build wiring smoke OK -> token_resolver installed + apk_crash importable')"
 
 LABEL pockethands.deploy.version="e3d9abf-patches-v55"
