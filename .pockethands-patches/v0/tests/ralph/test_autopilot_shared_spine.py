@@ -1218,3 +1218,253 @@ def test_t6c_detached_clear_message_does_not_fire_synth_question_push(monkeypatc
     assert resp.json()['asked_questions'] is False
     assert disp.calls == [], 'no synth-question push when synthesis did not ask a question'
     assert len(spawn.calls) == 1, 'a clean detached synthesize still auto-starts the loop'
+
+
+# --------------------------------------------------------------------------
+# SM-3 — IDE-launch equivalence (PRD §4.2, INV-1/INV-3, tracker T7)
+# --------------------------------------------------------------------------
+#
+# SM-3 proves the FOURTH-but-really-third entry path — a headless IDE launch via
+# the ``gck_``-keyed ``POST /api/v1/notify/launch`` — funnels onto the SAME spine
+# as an app loop. The acceptance (PRD §4.2 SM-3): with a ``gck_`` key, POST a
+# task → it MINTS the loop OH JWT, calls the SAME ``_spawn_loop`` as SM-1, stamps
+# ``origin:ide-launch``, registers the owner, the completion push carries BOTH
+# ``autopilot:"true"`` AND the origin label, and the produced loop is equivalent
+# (same runner-kind / model resolution) to an app loop for the same user — only
+# the additive ``origin``/``ide`` labels differ.
+#
+# UNBLOCKING PRD: ``docs/POCKETHANDS_REMOTE_AUTOPILOT_LAUNCH_PRD_2026-06-05.md``
+# (the "Remote Autopilot Launch" PRD). The tracker line described SM-3 as
+# ``skip``-with-TODO "until Remote-Autopilot-Launch lands" — but that PRD HAS
+# LANDED (``/notify/launch`` is fully built + tested under
+# ``tests/push/test_notify_launch_*.py``, and ``_spawn_loop`` already takes
+# ``oh_jwt_override``/``origin``/``ide``). Per this PRD §7 ("If this PRD is
+# sequenced AFTER both, the skips can be live immediately") SM-3 is therefore
+# written LIVE, not skipped — it is the safety net that keeps the IDE path on the
+# spine as the loop logic evolves. It drives the REAL launch endpoint against a
+# fake supervisor (no bash/docker), mirroring ``tests/push/test_notify_launch_spawn.py``.
+
+pytest.importorskip('sqlalchemy')
+
+from datetime import datetime, timezone  # noqa: E402
+
+from openhands.server.push import notify_routes  # noqa: E402
+from openhands.server.push import routes as push_routes  # noqa: E402
+from openhands.server.push.models import (  # noqa: E402
+    AgentApiKey,
+    hash_api_key,
+    init_db,
+    make_engine,
+    make_session_factory,
+)
+
+#: A canonical numeric ``github:<digits>`` id (sanitises to ``github-<digits>``
+#: for the ``ralph:*`` allow-list) — the SAME bound user for both the app loop
+#: and the IDE loop, so "equivalent for the same user" is literally the same id.
+_SM3_BOUND_USER = 'github:42229769'
+_SM3_SANITIZED_LOGIN = 'github-42229769'
+_SM3_KEY = 'gck_sm3sharedspine'
+_SM3_IDE = 'cursor'
+
+
+class _Sm3Supervisor:
+    """A no-bash supervisor faithful enough to drive the REAL spine for BOTH the
+    app ``/start`` and the IDE ``/notify/launch`` paths against one registry.
+
+    Exposes ``projects_root`` (so the real ``_register_project_owner`` writes an
+    actual ``owner.json`` — with the ``origin``/``ide`` labels for the IDE path)
+    and records every ``start_loop`` so a test can compare the resolved
+    runner-kind / model / PRD across paths."""
+
+    def __init__(self, projects_root: Path):
+        self.projects_root = projects_root
+        self.calls: list[dict] = []
+
+    def start_loop(self, project_id, **kwargs):
+        self.calls.append({'project_id': project_id, **kwargs})
+        return {'loop_id': f'loop-{project_id}', 'status': 'running'}
+
+    def call_for(self, project_id: str) -> dict:
+        for call in self.calls:
+            if call['project_id'] == project_id:
+                return call
+        raise AssertionError(f'no start_loop call recorded for {project_id!r}')
+
+
+def _sm3_session_factory(tmp_path: Path):
+    engine = make_engine(str(tmp_path / 'sm3-launch.db'))
+    init_db(engine)
+    factory = make_session_factory(engine)
+    now = datetime.now(timezone.utc)
+    with factory() as session, session.begin():
+        session.add(
+            AgentApiKey(
+                id='key-sm3',
+                key_hash=hash_api_key(_SM3_KEY),
+                user_id=_SM3_BOUND_USER,
+                label='MacBook',
+                created_at=now,
+                revoked_at=None,
+            )
+        )
+    return factory
+
+
+def _make_sm3_client(monkeypatch, tmp_path, *, dispatcher=None):
+    """One TestClient wiring BOTH the notify router (the ``gck_`` launch path) and
+    the ralph router (the app ``/start`` + owner-gated ``/notify`` push), over a
+    single fake supervisor — so the two paths' spawns land in one registry and
+    can be compared. The OH-JWT mint + the ``ralph:start`` gate are REAL (a real
+    signing secret + the bound id allow-listed)."""
+    supervisor = _Sm3Supervisor(tmp_path / 'projects')
+
+    async def _fake_get_user_auth(request):  # the app /start + /notify identity
+        return _FakeUserAuth(_SM3_BOUND_USER)
+
+    # The mint + allow-list, shared by both paths (same as the launch suite).
+    monkeypatch.setenv('OPENHANDS_JWT_SECRET', 'a' * 64)
+    monkeypatch.setenv('RALPH_ALLOWED_GITHUB_LOGINS', _SM3_SANITIZED_LOGIN)
+    monkeypatch.setattr(ralph_routes, 'get_user_auth', _fake_get_user_auth)
+    monkeypatch.setattr(notify_routes, 'get_user_auth', _fake_get_user_auth)
+    # The launch path resolves the supervisor via the module-level
+    # `ralph.get_supervisor()` (not the FastAPI dependency), so set the global too.
+    monkeypatch.setattr(ralph_routes, '_supervisor', supervisor)
+    notify_routes._reset_rate_limit_state()
+
+    session_factory = _sm3_session_factory(tmp_path)
+
+    app = FastAPI()
+    app.include_router(notify_routes.notify_router)
+    app.include_router(ralph_routes.ralph_router)
+    app.dependency_overrides[push_routes.get_session_factory] = lambda: session_factory
+    app.dependency_overrides[ralph_routes.get_supervisor] = lambda: supervisor
+    if dispatcher is not None:
+        app.dependency_overrides[ralph_routes.get_push_dispatcher] = lambda: dispatcher
+    # Default header is the app JWT; the launch calls override it with the gck_ key.
+    client = TestClient(app, headers={'Authorization': 'Bearer test-jwt'})
+    client.sm3_supervisor = supervisor  # exposed for assertions
+    return client
+
+
+def _sm3_launch(client, **body):
+    return client.post(
+        '/api/v1/notify/launch',
+        json=body,
+        headers={'Authorization': f'Bearer {_SM3_KEY}'},
+    )
+
+
+def test_sm3_launch_reaches_shared_spawn_and_stamps_origin(monkeypatch, tmp_path):
+    # The core SM-3 assertion: a `gck_`-keyed launch MINTS the OH JWT, funnels
+    # through the SAME `_spawn_loop` as SM-1 (the supervisor's start_loop ran
+    # once), defaults to the `openhands-conversation` runner, and stamps
+    # origin:ide-launch + the ide label into the owner marker (§3.3).
+    import json as _json
+
+    client = _make_sm3_client(monkeypatch, tmp_path)
+    resp = _sm3_launch(client, message='make the app better somehow', ide=_SM3_IDE)
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    assert body['origin'] == 'ide-launch'
+    project_id = body['project_id']
+    assert project_id == body['conversation_id']  # a Ralph project IS its conversation
+
+    sup = client.sm3_supervisor
+    call = sup.call_for(project_id)
+    # SAME shared spine: exactly one spawn, default runner, with a MINTED token
+    # (the desktop never held a JWT — the server bridged the gck_ binding).
+    assert len(sup.calls) == 1, 'launch must spawn exactly one loop via the shared _spawn_loop'
+    assert call['runner_kind'] == 'openhands-conversation'
+    assert call['oh_jwt'], 'launch must mint + thread the loop OH JWT'
+    assert call['oh_jwt'] != 'test-jwt', 'the minted token is NOT an inbound app JWT'
+    assert call['user_id'] == _SM3_BOUND_USER, 'owner is the gck_ key binding, not the body'
+
+    # origin/ide stamped into the authoritative supervisor-owned marker (§3.3).
+    marker = sup.projects_root / project_id / 'owner.json'
+    assert marker.is_file(), 'launch registers the owner at spawn (SM-3)'
+    owner = _json.loads(marker.read_text(encoding='utf-8'))
+    assert owner['owner_user_id'] == _SM3_BOUND_USER
+    assert owner['origin'] == 'ide-launch'
+    assert owner['ide'] == _SM3_IDE
+
+
+def test_sm3_completion_push_carries_autopilot_and_origin_label(monkeypatch, tmp_path):
+    # The completion push for an IDE loop carries BOTH autopilot:"true" (INV-3)
+    # AND the origin/ide labels read back from the owner marker (§3.3) — so the
+    # tray can badge "Autopilot (from Cursor) — finished". Drives the WHOLE chain:
+    # launch → real _spawn_loop → owner.json(origin) → /notify (owner-gated) →
+    # send_ralph_event → the dispatcher payload.
+    dispatcher = _CapturingDispatcher(successes=2)
+    client = _make_sm3_client(monkeypatch, tmp_path, dispatcher=dispatcher)
+
+    launched = _sm3_launch(client, message='ship a thing', ide=_SM3_IDE)
+    assert launched.status_code == 202, launched.text
+    project_id = launched.json()['project_id']
+
+    # The fake supervisor's start_loop does not create the bind-mounted workspace/
+    # dir the real one would; create it so /notify's existence gate passes — the
+    # owner.json the spawn wrote is what authorizes the (owner) push.
+    (client.sm3_supervisor.projects_root / project_id / 'workspace').mkdir(parents=True, exist_ok=True)
+
+    note = client.post(
+        '/api/v1/ralph/notify',
+        json={'event': 'ralph_completed', 'project_id': project_id},
+    )
+    assert note.status_code == 200, note.text
+
+    assert len(dispatcher.calls) == 1, 'completion fires exactly one push (SM-3)'
+    sent = dispatcher.calls[0]
+    assert sent['kind'] == 'ralph_completed'
+    assert sent['user_id'] == _SM3_BOUND_USER
+    assert sent['conversation_id'] == project_id
+    # BOTH the Autopilot/GoCode tag pair AND the origin labelling ride the payload.
+    assert sent['data_extra']['source'] == 'gocode'
+    assert sent['data_extra']['autopilot'] == 'true'
+    assert sent['data_extra']['origin'] == 'ide-launch'
+    assert sent['data_extra']['ide'] == _SM3_IDE
+
+
+def test_sm3_loop_is_equivalent_to_app_loop_except_origin(monkeypatch, tmp_path):
+    # The literal "same logic, different trigger" assertion: an app /start loop
+    # and an IDE /notify/launch loop for the SAME user + SAME PRD resolve to the
+    # IDENTICAL runner kind / model / PRD at the shared spawn — only the additive
+    # origin/ide owner labels differ. (SM-4, tracker T8, generalises this to the
+    # full state/capability set; SM-3 pins the runner-kind/model equivalence the
+    # acceptance calls out.)
+    import json as _json
+
+    client = _make_sm3_client(monkeypatch, tmp_path)
+
+    # App path: JWT-authed /start with a supplied checkbox PRD.
+    app_resp = client.post(
+        '/api/v1/ralph/start',
+        json={'project_id': 'conv-app', 'prd_markdown': _b64(_CHECKBOX_PRD)},
+    )
+    assert app_resp.status_code == 200, app_resp.text
+
+    # IDE path: gck_-keyed launch with the SAME PRD bytes.
+    ide_resp = _sm3_launch(client, prd_markdown=_b64(_CHECKBOX_PRD), ide=_SM3_IDE)
+    assert ide_resp.status_code == 202, ide_resp.text
+    ide_project = ide_resp.json()['project_id']
+
+    sup = client.sm3_supervisor
+    app_call = sup.call_for('conv-app')
+    ide_call = sup.call_for(ide_project)
+
+    # The loop-defining inputs are byte-identical across paths (the spine resolved
+    # them the same way for the same user) — runner kind, model, PRD, owner.
+    assert app_call['runner_kind'] == ide_call['runner_kind'] == 'openhands-conversation'
+    assert app_call['model_override'] == ide_call['model_override']
+    assert app_call['prd_markdown'] == ide_call['prd_markdown'] == _CHECKBOX_PRD
+    assert app_call['user_id'] == ide_call['user_id'] == _SM3_BOUND_USER
+    # Both carry an OH JWT; they differ only by SOURCE (app = inbound header,
+    # IDE = server-minted) — both non-empty, neither path skips the credential.
+    assert app_call['oh_jwt'] and ide_call['oh_jwt']
+
+    # The ONLY difference is the additive origin/ide labelling on the owner marker.
+    app_owner = _json.loads((sup.projects_root / 'conv-app' / 'owner.json').read_text())
+    ide_owner = _json.loads((sup.projects_root / ide_project / 'owner.json').read_text())
+    assert 'origin' not in app_owner and 'ide' not in app_owner, 'app loop has no IDE origin'
+    assert ide_owner['origin'] == 'ide-launch' and ide_owner['ide'] == _SM3_IDE
+    # Strip the additive labels and the two markers are the same owner record.
+    assert {k: v for k, v in ide_owner.items() if k not in ('origin', 'ide')} == app_owner
