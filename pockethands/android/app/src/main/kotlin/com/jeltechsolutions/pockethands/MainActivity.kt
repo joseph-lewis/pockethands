@@ -42,7 +42,61 @@ class MainActivity : FlutterActivity() {
             "com.jeltechsolutions.pockethands.fileprovider"
 
         private const val APK_MIME = "application/vnd.android.package-archive"
+
+        /**
+         * Post-Install Runtime-Crash Self-Heal Sub-PRD, T-RC2.
+         *
+         * Default launch-watch window (PRD §3.2 / §9): long enough for a cold
+         * start + a launch crash, short enough not to leave a `logcat` reader
+         * running. Tunable per-call via the `windowMs` arg from Dart.
+         */
+        private const val DEFAULT_CRASH_WINDOW_MS = 8000L
+
+        /** Max stack frames retained per crash (bounded for privacy — PRD §5). */
+        private const val MAX_CRASH_FRAMES = 14
+
+        /** Max raw `logcat` lines kept as the captured fatal tail. */
+        private const val MAX_CRASH_TAIL_LINES = 80
     }
+
+    // ------------------------------------------------------------------
+    // Post-Install Runtime-Crash watch (T-RC2). A scoped `logcat` reader
+    // armed BEFORE launch (so a <200ms launch crash is not missed), parsing
+    // the FIRST fatal block attributable to the target package (first-fatal-
+    // wins), self-stopping at the window end. Mirrors the pure Dart parser in
+    // lib/features/apk_install/apk_crash.dart so getLastCrash() returns a map
+    // matching ApkCrashReport. Graceful `unavailable` (never a false "no
+    // crash") when the OS denies log access. PRD §3.1–§3.3.
+    // ------------------------------------------------------------------
+
+    private val crashLock = Any()
+
+    @Volatile
+    private var lastCrash: Map<String, Any?>? = null
+
+    @Volatile
+    private var crashStop: Boolean = false
+
+    @Volatile
+    private var crashProc: Process? = null
+
+    private var crashThread: Thread? = null
+    private var crashWatchdog: Thread? = null
+
+    // Parser regexes — kept in lockstep with apk_crash.dart's pure parser.
+    private val ttPrefixRe =
+        Regex("^\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}\\.\\d+\\s+(\\d+)\\s+\\d+\\s+[VDIWEFA]\\s+[^:]*:\\s?(.*)$")
+    private val processLineRe =
+        Regex("Process:\\s*([A-Za-z0-9_.]+),\\s*PID:\\s*(\\d+)")
+    private val throwableRe =
+        Regex("^(Caused by:\\s*)?([A-Za-z_$][A-Za-z0-9_$.]*(?:Exception|Error|Throwable))")
+    private val fatalSignalRe = Regex("Fatal signal\\s+(\\d+)\\s*\\(([A-Z]+)\\)")
+    private val anrRe = Regex("^ANR in\\s+([A-Za-z0-9_.]+)")
+    private val fileLineRe = Regex("([A-Za-z0-9_]+\\.(?:kt|java|dart)):(\\d+)")
+    private val angleAttrRe = Regex(">>>\\s*([A-Za-z0-9_.]+)\\s*<<<")
+    private val pidInBodyRe = Regex("\\bpid:\\s*(\\d+)")
+    private val anrPidRe = Regex("^PID:\\s*(\\d+)")
+    private val anrReasonRe = Regex("^Reason:\\s*(.+)$")
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -105,6 +159,27 @@ class MainActivity : FlutterActivity() {
                         result.success(openApp(packageId))
                     }
                 }
+                "startCrashWatch" -> {
+                    val packageId = call.argument<String>("packageId")
+                    if (packageId.isNullOrEmpty()) {
+                        result.error(
+                            "invalid_args",
+                            "startCrashWatch requires a non-empty 'packageId'",
+                            null,
+                        )
+                    } else {
+                        val windowMs =
+                            call.argument<Number>("windowMs")?.toLong()
+                                ?: DEFAULT_CRASH_WINDOW_MS
+                        startCrashWatch(packageId, windowMs)
+                        result.success(null)
+                    }
+                }
+                "stopCrashWatch" -> {
+                    stopCrashWatch()
+                    result.success(null)
+                }
+                "getLastCrash" -> result.success(getLastCrash())
                 else -> result.notImplemented()
             }
         }
@@ -221,4 +296,374 @@ class MainActivity : FlutterActivity() {
         startActivity(launch)
         return true
     }
+
+    /**
+     * Arm a scoped `logcat` reader for [packageId] for [windowMs] (PRD §3.2).
+     *
+     * Arm-before-launch contract: the `logcat` child process is spawned
+     * SYNCHRONOUSLY here (before this method returns) so a subsequent
+     * `openApp(packageId)` from Dart cannot outrun the reader and miss an
+     * immediate launch crash. We `logcat -c` first so only post-arm log lines
+     * are considered (no stale crash from a previous run). The blocking read
+     * loop runs on a daemon thread; a watchdog enforces the window end even if
+     * the log is silent. On a denied/locked-down device the spawn throws and we
+     * record `unavailable` — never a false "no crash".
+     */
+    private fun startCrashWatch(packageId: String, windowMs: Long) {
+        stopCrashWatch()
+        synchronized(crashLock) { lastCrash = null }
+        crashStop = false
+
+        val proc: Process = try {
+            // Best-effort clear so we only observe crashes that happen AFTER we
+            // arm (i.e. for the launch we are about to trigger). Failure here is
+            // non-fatal — we just may also see pre-arm lines, which the
+            // attribution + first-fatal-wins logic still filters correctly.
+            try {
+                ProcessBuilder("logcat", "-c").start().waitFor()
+            } catch (_: Exception) {
+                // ignore — clearing is an optimisation, not a requirement
+            }
+            ProcessBuilder("logcat", "-v", "threadtime", "-b", "main", "-b", "crash")
+                .redirectErrorStream(true)
+                .start()
+        } catch (e: Exception) {
+            // Log access denied / spawn failed → graceful unavailable, NOT a
+            // false "no crash" (PRD §3.1 graceful degrade).
+            synchronized(crashLock) {
+                lastCrash = unavailableMap(packageId, "logcat unavailable: ${e.message}")
+            }
+            return
+        }
+
+        crashProc = proc
+        val deadline = System.currentTimeMillis() + windowMs
+
+        val reader = Thread { runCrashReader(proc, packageId, deadline) }
+        reader.isDaemon = true
+        crashThread = reader
+        reader.start()
+
+        // Watchdog: readLine() blocks on a silent log, so the in-loop deadline
+        // check may never fire. After the window we force-stop by destroying the
+        // process, which unblocks the reader (EOF) and lets it finalize.
+        val watchdog = Thread {
+            try {
+                Thread.sleep(windowMs + 500)
+            } catch (_: InterruptedException) {
+                return@Thread
+            }
+            crashStop = true
+            try {
+                proc.destroy()
+            } catch (_: Exception) {
+                // already gone
+            }
+        }
+        watchdog.isDaemon = true
+        crashWatchdog = watchdog
+        watchdog.start()
+    }
+
+    /** Stop the reader + watchdog and tear down the `logcat` process. Idempotent. */
+    private fun stopCrashWatch() {
+        crashStop = true
+        try {
+            crashProc?.destroy()
+        } catch (_: Exception) {
+            // already gone
+        }
+        crashWatchdog?.interrupt()
+        crashThread?.interrupt()
+        crashProc = null
+        crashThread = null
+        crashWatchdog = null
+    }
+
+    /**
+     * The latest crash report as a map matching [ApkCrashReport] (Dart), or
+     * `null` while the window is still open / nothing has been armed. Terminal
+     * states are always one of `detected` / `none` / `unavailable`.
+     */
+    private fun getLastCrash(): Map<String, Any?>? = synchronized(crashLock) { lastCrash }
+
+    /**
+     * Stream the scoped `logcat`, detect the first attributable fatal block, and
+     * set [lastCrash]. On window end / EOF with no attributable fatal, record a
+     * `none` report (the app is fine — no false alarm).
+     */
+    private fun runCrashReader(proc: Process, packageId: String, deadline: Long) {
+        val rawLines = ArrayList<String>()
+        val payloads = ArrayList<String>()
+        val pids = ArrayList<Int?>()
+        var pendingStart = -1
+        var linesAfterPending = 0
+
+        try {
+            val reader = proc.inputStream.bufferedReader()
+            while (!crashStop && System.currentTimeMillis() < deadline) {
+                val line = reader.readLine() ?: break
+                val stripped = stripLine(line)
+                rawLines.add(line)
+                payloads.add(stripped.second)
+                pids.add(stripped.first)
+                val idx = payloads.size - 1
+                val pt = stripped.second.trim()
+                val isMarker = pt.startsWith("FATAL EXCEPTION") ||
+                    pt.contains("Fatal signal") ||
+                    anrRe.containsMatchIn(pt)
+
+                if (pendingStart >= 0) {
+                    linesAfterPending++
+                    // A pending block is fully captured once we've read enough
+                    // trailing lines or hit the next fatal marker; parse it now.
+                    if (linesAfterPending >= 60 || (isMarker && idx != pendingStart)) {
+                        val rep = parseBlock(rawLines, payloads, pids, pendingStart, packageId)
+                        if (rep != null) {
+                            synchronized(crashLock) { lastCrash = rep }
+                            return
+                        }
+                        pendingStart = -1
+                        linesAfterPending = 0
+                    }
+                }
+                if (pendingStart < 0 && isMarker) {
+                    pendingStart = idx
+                    linesAfterPending = 0
+                }
+            }
+            // Window ended / EOF: finalize a still-pending block.
+            if (pendingStart >= 0) {
+                val rep = parseBlock(rawLines, payloads, pids, pendingStart, packageId)
+                if (rep != null) {
+                    synchronized(crashLock) { lastCrash = rep }
+                    return
+                }
+            }
+        } catch (_: Exception) {
+            // Reader closed/interrupted by stopCrashWatch → fall through to the
+            // terminal "none" state below.
+        } finally {
+            try {
+                proc.destroy()
+            } catch (_: Exception) {
+                // already gone
+            }
+        }
+        synchronized(crashLock) {
+            if (lastCrash == null) lastCrash = noneMap(packageId)
+        }
+    }
+
+    /** Strip a threadtime `logcat` line to `(pid, payload)`; raw line if unmatched. */
+    private fun stripLine(line: String): Pair<Int?, String> {
+        val m = ttPrefixRe.find(line)
+        return if (m != null) {
+            Pair(m.groupValues[1].toIntOrNull(), m.groupValues[2])
+        } else {
+            Pair(null, line)
+        }
+    }
+
+    /** Dispatch a fatal block at [start] to the right parser. Null = not ours. */
+    private fun parseBlock(
+        rawLines: List<String>,
+        payloads: List<String>,
+        pids: List<Int?>,
+        start: Int,
+        packageId: String,
+    ): Map<String, Any?>? {
+        val p0 = payloads[start].trimEnd()
+        return when {
+            p0.startsWith("FATAL EXCEPTION") ->
+                parseJavaFatal(rawLines, payloads, start, packageId)
+            p0.contains("Fatal signal") ->
+                parseNativeSignal(rawLines, payloads, pids, start, packageId)
+            anrRe.containsMatchIn(p0.trimStart()) ->
+                parseAnr(rawLines, payloads, start, packageId)
+            else -> null
+        }
+    }
+
+    private fun parseJavaFatal(
+        rawLines: List<String>,
+        payloads: List<String>,
+        start: Int,
+        packageId: String,
+    ): Map<String, Any?>? {
+        val end = minOf(start + 60, payloads.size)
+        var pid: Int? = null
+        var attributed = false
+        var exceptionClass: String? = null
+        val frames = ArrayList<String>()
+
+        for (i in start until end) {
+            val p = payloads[i].trim()
+            val proc = processLineRe.find(p)
+            if (proc != null) {
+                if (proc.groupValues[1] == packageId) {
+                    attributed = true
+                    pid = proc.groupValues[2].toIntOrNull()
+                } else {
+                    // FATAL block for a different package — not attributable.
+                    return null
+                }
+                continue
+            }
+            if (exceptionClass == null && !p.startsWith("at ")) {
+                val thr = throwableRe.find(p)
+                if (thr != null) exceptionClass = thr.groupValues[2]
+            }
+            if (p.startsWith("at ") && frames.size < MAX_CRASH_FRAMES) frames.add(p)
+        }
+
+        if (!attributed || exceptionClass == null) return null
+        return detectedMap(
+            packageId,
+            "fatalException",
+            exceptionClass,
+            frames,
+            firstFileLine(frames, packageId),
+            pid,
+            tail(rawLines, start),
+        )
+    }
+
+    private fun parseNativeSignal(
+        rawLines: List<String>,
+        payloads: List<String>,
+        pids: List<Int?>,
+        start: Int,
+        packageId: String,
+    ): Map<String, Any?>? {
+        val end = minOf(start + 60, payloads.size)
+        val sig = fatalSignalRe.find(payloads[start]) ?: return null
+        var attributed = false
+        var pid: Int? = pids[start]
+        val frames = ArrayList<String>()
+
+        for (i in start until end) {
+            val p = payloads[i].trim()
+            if (!attributed) {
+                val angle = angleAttrRe.find(p)
+                if (angle != null && angle.groupValues[1] == packageId) {
+                    attributed = true
+                } else if (p.contains("($packageId)") || p.contains(" $packageId ")) {
+                    attributed = true
+                }
+            }
+            val pidMatch = pidInBodyRe.find(p)
+            if (pidMatch != null) pid = pidMatch.groupValues[1].toIntOrNull()
+            if (p.startsWith("#") && frames.size < MAX_CRASH_FRAMES) frames.add(p)
+        }
+
+        if (!attributed) return null
+        val signal = "signal ${sig.groupValues[1]} (${sig.groupValues[2]})"
+        return detectedMap(
+            packageId,
+            "nativeSignal",
+            signal,
+            frames,
+            firstFileLine(frames, packageId),
+            pid,
+            tail(rawLines, start),
+        )
+    }
+
+    private fun parseAnr(
+        rawLines: List<String>,
+        payloads: List<String>,
+        start: Int,
+        packageId: String,
+    ): Map<String, Any?>? {
+        val anr = anrRe.find(payloads[start].trim()) ?: return null
+        if (anr.groupValues[1] != packageId) return null
+
+        val end = minOf(start + 20, payloads.size)
+        var pid: Int? = null
+        var reason: String? = null
+        for (i in start until end) {
+            val p = payloads[i].trim()
+            val pidMatch = anrPidRe.find(p)
+            if (pidMatch != null) pid = pidMatch.groupValues[1].toIntOrNull()
+            val reasonMatch = anrReasonRe.find(p)
+            if (reasonMatch != null && reason == null) reason = reasonMatch.groupValues[1].trim()
+        }
+
+        val exceptionClass = if (!reason.isNullOrEmpty()) "ANR: $reason" else "ANR"
+        return detectedMap(
+            packageId,
+            "anr",
+            exceptionClass,
+            emptyList(),
+            null,
+            pid,
+            tail(rawLines, start),
+        )
+    }
+
+    /** First frame resolving to the target's own `file.ext:line` (PRD §3.3). */
+    private fun firstFileLine(frames: List<String>, packageId: String): String? {
+        var fallback: String? = null
+        for (frame in frames) {
+            val m = fileLineRe.find(frame) ?: continue
+            val fileLine = "${m.groupValues[1]}:${m.groupValues[2]}"
+            val isProject = frame.contains(packageId) ||
+                frame.contains("package:") ||
+                frame.contains(".dart")
+            if (isProject) return fileLine
+            if (fallback == null) fallback = fileLine
+        }
+        return fallback
+    }
+
+    /** A bounded raw-line tail of the fatal block, starting at the anchor. */
+    private fun tail(rawLines: List<String>, start: Int): String {
+        val end = minOf(start + MAX_CRASH_TAIL_LINES, rawLines.size)
+        return rawLines.subList(start, end).joinToString("\n").trim()
+    }
+
+    private fun detectedMap(
+        packageId: String,
+        crashKind: String,
+        exceptionClass: String?,
+        topFrames: List<String>,
+        fileLine: String?,
+        pid: Int?,
+        logTail: String,
+    ): Map<String, Any?> = mapOf(
+        "packageId" to packageId,
+        "availability" to "detected",
+        "capturedAt" to System.currentTimeMillis(),
+        "crashKind" to crashKind,
+        "exceptionClass" to exceptionClass,
+        "topFrames" to topFrames,
+        "fileLine" to fileLine,
+        "logTail" to logTail,
+        "pid" to pid,
+    )
+
+    private fun noneMap(packageId: String): Map<String, Any?> = mapOf(
+        "packageId" to packageId,
+        "availability" to "none",
+        "capturedAt" to System.currentTimeMillis(),
+        "crashKind" to null,
+        "exceptionClass" to null,
+        "topFrames" to emptyList<String>(),
+        "fileLine" to null,
+        "logTail" to "",
+        "pid" to null,
+    )
+
+    private fun unavailableMap(packageId: String, logTail: String): Map<String, Any?> = mapOf(
+        "packageId" to packageId,
+        "availability" to "unavailable",
+        "capturedAt" to System.currentTimeMillis(),
+        "crashKind" to null,
+        "exceptionClass" to null,
+        "topFrames" to emptyList<String>(),
+        "fileLine" to null,
+        "logTail" to logTail,
+        "pid" to null,
+    )
 }

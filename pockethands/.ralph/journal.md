@@ -36,3 +36,13 @@
 - Files changed: lib/features/apk_install/apk_crash.dart, test/features/apk_install/apk_crash_test.dart
 - Commit: (see below)
 - Notes: New pure-Dart apk_crash.dart — ApkCrashReport value type (availability detected/none/unavailable, crashKind, file:line, bounded topFrames+logTail), classifyApkCrash SOLID no-false-alarm gate, buildApkCrashSeed (REBUILD+reinstall copy), parseFatalBlock handling FATAL EXCEPTION / native signal / ANR with package attribution + first-fatal-wins; foreign/clean → null. Mirrors sibling apk_error_dialog.dart. No existing files touched.
+
+### iter-049 @ 2026-06-06 20:48
+- Task picked: T-RC2 — Native crash-watch on the existing gocode/apk_install channel (Kotlin)
+- Result: success
+- Tests: pass (flutter test test/features/apk_install/apk_crash_test.dart — 15 passed, scoped per §6; no Dart changed this iter, run as sanity)
+- Lint: pass (flutter analyze — No issues found, 3.2s)
+- Sentinel: skipped (ANALYZER_NO_REPO_ACCESS infra failure — repo not bind-mounted into Sentinel container; skip_if_unreachable=true → pass per §15)
+- Files changed: android/app/src/main/kotlin/com/jeltechsolutions/pockethands/MainActivity.kt
+- Commit: (see below)
+- Notes: Added startCrashWatch/stopCrashWatch/getLastCrash to the existing gocode/apk_install channel. Scoped `logcat -v threadtime -b main -b crash` spawned synchronously (arm-before-launch), best-effort `logcat -c` first; daemon reader detects first attributable fatal (FATAL EXCEPTION via Process:<pkg>, native Fatal signal via >>><pkg><<<, ANR in <pkg>) using regexes in lockstep with the pure Dart parser in apk_crash.dart; watchdog enforces window end by destroying the proc. getLastCrash returns a Map matching ApkCrashReport (availability detected/none/unavailable, crashKind, exceptionClass, topFrames, fileLine, logTail, pid, capturedAt epoch millis). Graceful unavailable on spawn failure (never false "no crash"). Kotlin compiles via gradle at build/E2E (deferred to T-RC6 per tracker); flutter analyze does not type-check Kotlin. T-RC3 Dart watcher (next) wraps these methods.
