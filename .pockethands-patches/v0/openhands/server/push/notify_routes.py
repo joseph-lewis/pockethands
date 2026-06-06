@@ -45,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, NamedTuple, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -218,6 +218,49 @@ class NotifySendResponse(BaseModel):
     ok: bool
     sent: int
     fcm_enabled: bool
+
+
+# Max length of the free-text IDE label on a launch (PRD §3.3 — sanitized to
+# <= 32 chars; the actual banner-injection sanitization is a later task, this
+# only bounds the field). Mirrors ``_SOURCE_LABEL_MAX``.
+_LAUNCH_IDE_LABEL_MAX = 32
+
+
+class LaunchRequest(BaseModel):
+    """Body for ``POST /notify/launch`` — start a server-side Autopilot loop
+    from a headless desktop authed by a ``gck_`` key (Remote Autopilot Launch
+    PRD §3.2).
+
+    ``extra="forbid"`` is the §7 #1 / §3.4-invariant-1 isolation contract: the
+    caller can NOT smuggle a ``user_id`` (nor the server-forced ``origin``) — the
+    owning user is resolved ONLY from the ``gck_`` key→user binding
+    (:func:`_require_api_key_user`), never the body. Exactly one of ``message``
+    / ``prd_markdown`` is required (422 on neither/both).
+    """
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    # Exactly one of these two is required (validated below). ``message`` → the
+    # synthesize→loop path; ``prd_markdown`` → a pre-written checkbox PRD.
+    message: Optional[str] = Field(default=None, max_length=20000)
+    prd_markdown: Optional[str] = Field(default=None, max_length=1_000_000)
+    prd_filename: Optional[str] = Field(default=None, max_length=255)
+    selected_repository: Optional[str] = Field(default=None, max_length=255)
+    branch_suffix: Optional[str] = Field(default=None, max_length=255)
+    runner_kind: Optional[str] = Field(default=None, max_length=64)
+    model_override: Optional[str] = Field(default=None, max_length=255)
+    ide: Optional[str] = Field(default=None, max_length=_LAUNCH_IDE_LABEL_MAX)
+
+    @model_validator(mode="after")
+    def _exactly_one_source(self) -> "LaunchRequest":
+        # ``str_strip_whitespace`` already trimmed, so a blank string is "".
+        has_message = bool(self.message)
+        has_prd = bool(self.prd_markdown)
+        if has_message == has_prd:
+            raise ValueError(
+                "exactly one of 'message' or 'prd_markdown' is required"
+            )
+        return self
 
 
 class KeyInfo(BaseModel):
@@ -782,6 +825,48 @@ async def notify_send(
     )
     return NotifySendResponse(
         ok=True, sent=sent, fcm_enabled=dispatcher.fcm_enabled
+    )
+
+
+async def _launch_loop(
+    *,
+    user_id: str,
+    body: LaunchRequest,
+    session_factory: sessionmaker[Session],
+) -> dict[str, Any]:
+    """Spawn the per-user server-side Autopilot loop for an IDE launch.
+
+    SEAM (Remote Autopilot Launch PRD §3.1/§3.3): the ``gck_``→OH-JWT mint
+    bridge (T2) and the ``_spawn_loop`` wiring + 202 response (T3) land in later
+    tasks. This skeleton raises ``501 launch_not_yet_wired`` so the auth + schema
+    contract (§7 #1) is independently exercisable while the spawn is provably not
+    yet reachable. Tests monkeypatch this to assert the resolved ``user_id`` is
+    the key→user binding ONLY (never a body-supplied id).
+    """
+    raise HTTPException(
+        status.HTTP_501_NOT_IMPLEMENTED, "launch_not_yet_wired"
+    )
+
+
+@notify_router.post("/launch")
+async def notify_launch(
+    body: LaunchRequest,
+    user_id: str = Depends(_require_api_key_user),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+) -> Any:
+    """Start a server-side Autopilot loop for the ``gck_`` key's bound user
+    (Remote Autopilot Launch PRD §3.2).
+
+    ``gck_``-authed via the SAME :func:`_require_api_key_user` path as
+    ``/notify/send`` — the owning ``user_id`` is the key→user binding ONLY
+    (§7 #1 / §3.4 invariant 1). ``extra="forbid"`` makes a smuggled ``user_id``
+    a 422 before this handler runs, and the body is never read for identity
+    here regardless. Exactly one of ``message`` / ``prd_markdown`` is required
+    (422 on neither/both). The mint bridge + loop spawn are wired by later
+    tasks; this skeleton delegates to :func:`_launch_loop`.
+    """
+    return await _launch_loop(
+        user_id=user_id, body=body, session_factory=session_factory,
     )
 
 
