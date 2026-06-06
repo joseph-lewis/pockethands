@@ -21,6 +21,15 @@
         when agent finishes / errors / needs input".
     -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!--
+        GoCode "Install" feature (Build & Install APK Sub-PRD, T-IA5, §3.4).
+        REQUEST_INSTALL_PACKAGES lets GoCode ask the OS to install a
+        server-built release APK on-device. The user still grants a one-time
+        "allow this source to install apps" toggle AND confirms each install in
+        the OS dialog — this permission only makes that flow reachable; it does
+        NOT enable silent installs (§7 caveat: only Play/MDM can do that).
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application
         android:label="GoCode"
         android:name="${applicationName}"
@@ -111,6 +120,26 @@
                 <data android:scheme="oh" />
             </intent-filter>
         </activity>
+
+        <!--
+            FileProvider for the GoCode "Install" feature (T-IA5, §3.4). The
+            package installer (API 24+) refuses raw file:// URIs, so the
+            downloaded APK in the app's files dir is handed to the OS as a
+            content:// URI via this provider. The authority MUST match
+            FILE_PROVIDER_AUTHORITY in MainActivity.kt. `exported="false"` +
+            `grantUriPermissions="true"` means only the per-install temporary
+            grant (FLAG_GRANT_READ_URI_PERMISSION) exposes the file — no
+            ambient access. Paths exposed are declared in res/xml/file_paths.xml.
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="com.jeltechsolutions.pockethands.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

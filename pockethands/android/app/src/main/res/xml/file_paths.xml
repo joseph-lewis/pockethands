@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    FileProvider path config for the GoCode "Install" feature (T-IA5, §3.4).
+
+    The Dart-side download (T-IA6, modelled on ModelManagerService) streams the
+    server-built release APK into the app's private files dir before calling
+    installApk(path). The package installer needs a content:// URI it can read,
+    so we expose:
+      - files-path "apk_install" → getFilesDir()/apk_install  (the canonical
+        location the downloader writes to).
+      - cache-path  "apk_install" → getCacheDir()/apk_install  (fallback for a
+        .part / temp staging dir if a future iter stages there).
+
+    Exposing only these two named subdirs (not the whole files/cache root) keeps
+    the provider surface minimal — the temporary read grant can only ever point
+    at an APK we placed there.
+-->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path
+        name="apk_install"
+        path="apk_install/" />
+    <cache-path
+        name="apk_install"
+        path="apk_install/" />
+</paths>

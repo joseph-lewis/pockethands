@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-052 @ 2026-06-06 17:38
+- Task picked: T-IA5 — Native install layer (Kotlin MethodChannel + manifest)
+- Result: success
+- Tests: pass (flutter test test/features/apk_install/apk_installer_test.dart → +12 All tests passed; scoped per hazard rule §6)
+- Lint: pass (flutter analyze lib/features/apk_install test/features/apk_install → No issues found, 1.0s)
+- Sentinel: pass (verdict=pass; 8/8 analyzer modules hit transient 429 rate-limit on cx/gpt-5.5-review — infra reason, skip_if_unreachable=true → pass per §15/§221; 0 findings; runId yweaxar48xlo8dlkbl9pmrvk)
+- Files changed: android/.../MainActivity.kt, android/.../AndroidManifest.xml, android/.../res/xml/file_paths.xml, lib/features/apk_install/apk_installer.dart, test/features/apk_install/apk_installer_test.dart
+- Commit: <set on commit>
+- Notes: Native `gocode/apk_install` MethodChannel (canInstall/requestInstallPermission/installApk/isInstalled/getInstalledVersion/openApp) + REQUEST_INSTALL_PACKAGES + FileProvider (authority com.jeltechsolutions.pockethands.fileprovider) + file_paths.xml (files/cache apk_install subdirs only). DEFAULT-GUESS noted: tracker scopes T-IA5 to "in MainActivity.kt" (native) but PRD §3.4 lists a "thin ApkInstaller service wrapping the channel" under the install layer — included the Dart wrapper + provider (mirrors shareIntakeServiceProvider) so the layer is self-contained and testable; left download+UI for T-IA6. The on-emulator round-trip (installApk/isInstalled/openApp + `adb install -r`) is the T-IA5 verify step and needs a live device — deferred to the E2E pass; contract locked by the 12 channel-mock unit tests.
+
 ### iter-047 @ 2026-06-06 16:48
 - Task picked: FIRST_TASK (bootstrap) — populate tracker from PRD §4 task breakdown
 - Result: success
