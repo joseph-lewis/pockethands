@@ -308,6 +308,111 @@ def output_apk_path(user_id: str, build_id: str) -> Path:
 
 
 # --------------------------------------------------------------------------
+# Scale, cleanup & disk pressure (PRD §3.3, T-IA8) — all pure + unit-testable.
+# The bounded build worker pool + per-user 1-in-flight cap live in the router
+# (`apk_build.py`, on the asyncio loop); the TTL reaper and the df-style low
+# -space guard live HERE so they stay FastAPI-free and testable with a temp dir.
+# --------------------------------------------------------------------------
+
+
+def output_ttl_sec() -> float:
+    """TTL for a stashed output APK before the reaper sweeps it (default 24h)."""
+    return float(os.getenv('POCKETHANDS_APK_OUT_TTL_SEC', str(24 * 3600)))
+
+
+def min_free_bytes() -> int:
+    """Low-space threshold below which new builds are refused (default 2 GB).
+
+    Read as megabytes from ``POCKETHANDS_APK_MIN_FREE_MB`` so the deploy runbook
+    can tune it per host without recomputing bytes."""
+    return int(os.getenv('POCKETHANDS_APK_MIN_FREE_MB', '2048')) * (1 << 20)
+
+
+def disk_free_bytes(path: Path) -> int:
+    """Free bytes on the filesystem that holds ``path`` (the programmatic ``df``).
+
+    Walks up to the nearest EXISTING parent so a not-yet-created out-root still
+    reports its eventual filesystem's free space. Returns ``-1`` if the space
+    cannot be determined (the guard then fails OPEN — a transient stat error must
+    never block every build)."""
+    probe = path
+    while not probe.exists():
+        if probe.parent == probe:  # reached the filesystem root
+            break
+        probe = probe.parent
+    try:
+        return shutil.disk_usage(str(probe)).free
+    except OSError:  # pragma: no cover - exotic filesystem / race
+        return -1
+
+
+def check_disk_space(*, out_path: Path, min_free: Optional[int] = None) -> None:
+    """Refuse a new build under low disk (PRD §3.3 ``df_h`` guard).
+
+    Raises an INFRA :class:`BuildError` (HTTP 507, ``classified=None`` so it is an
+    operator concern and is NOT sent to the user's AI — §3.6 boundary) when the
+    free space on the output filesystem is below the threshold. Fails OPEN when
+    free space is unknown (``disk_free_bytes`` returned ``-1``)."""
+    threshold = min_free_bytes() if min_free is None else min_free
+    free = disk_free_bytes(out_path)
+    if free < 0:
+        return  # couldn't stat — don't block builds on a transient error
+    if free < threshold:
+        raise BuildError(
+            'low_disk',
+            f'the build service is low on disk ({free // (1 << 20)}MB free, '
+            f'needs {threshold // (1 << 20)}MB) — please try again later',
+            status=507,
+            stage='request',
+            classified=None,
+        )
+
+
+def reap_output_apks(
+    *,
+    now: float,
+    ttl_sec: Optional[float] = None,
+    root: Optional[Path] = None,
+) -> dict[str, int]:
+    """Delete stashed output APKs older than the TTL (PRD §3.3 periodic sweep).
+
+    Walks ``<out_root>/<user>/*.apk`` and unlinks any file whose mtime is older
+    than ``now - ttl``; prunes a user dir that becomes empty. ``now`` is a
+    wall-clock timestamp (``time.time()``) so it compares against ``st_mtime``.
+    NEVER raises — a stat/unlink failure on one file is skipped so the sweep is
+    always best-effort. Returns ``{reaped, freed_bytes}``."""
+    base = out_root() if root is None else root
+    ttl = output_ttl_sec() if ttl_sec is None else ttl_sec
+    reaped = 0
+    freed = 0
+    if not base.exists():
+        return {'reaped': 0, 'freed_bytes': 0}
+    cutoff = now - ttl
+    for user_dir in base.iterdir():
+        if not user_dir.is_dir():
+            continue
+        for apk in user_dir.glob('*.apk'):
+            try:
+                st = apk.stat()
+            except OSError:
+                continue
+            if st.st_mtime <= cutoff:
+                try:
+                    apk.unlink()
+                except OSError:
+                    continue
+                reaped += 1
+                freed += st.st_size
+        # Prune a now-empty per-user dir so the out-root doesn't accrete dirs.
+        try:
+            if not any(user_dir.iterdir()):
+                user_dir.rmdir()
+        except OSError:  # pragma: no cover - race with a concurrent build
+            pass
+    return {'reaped': reaped, 'freed_bytes': freed}
+
+
+# --------------------------------------------------------------------------
 # Server-held installer keystore (PRD §3 step 3 / §5 "signing key")
 # --------------------------------------------------------------------------
 
@@ -688,6 +793,11 @@ __all__ = [
     'out_root',
     'checkout_dir',
     'output_apk_path',
+    'output_ttl_sec',
+    'min_free_bytes',
+    'disk_free_bytes',
+    'check_disk_space',
+    'reap_output_apks',
     'installer_keystore_path',
     'ensure_installer_keystore',
     'detect_build_kind',

@@ -17,6 +17,16 @@
 - Notes: <one line, optional>
 ```
 
+### iter-055 @ 2026-06-06 18:15
+- Task picked: T-IA8 — Concurrency caps, cleanup sweep, disk guard, docs
+- Result: success
+- Tests: pass (Python overlay pytest .pockethands-patches/v0/tests/apk_build/ → 59 passed in 0.05s, was 50; full Dart suite N/A — zero Dart touched, bare flutter test forbidden by hazard rule §6)
+- Lint: pass (flutter analyze → No issues found, 2.8s; py_compile clean on both routes modules)
+- Sentinel: pass (verdict=pass, 0 findings; 12/12 analyzer modules hit transient 429 out-of-quota on cx/gpt-5.5-review — infra reason, skip_if_unreachable=true → pass per §15/§221; runId zi21liaclrbr34m0ib2in5h2)
+- Files changed: .pockethands-patches/v0/openhands/server/routes/apk_build_flow.py, apk_build.py, .pockethands-patches/v0/tests/apk_build/test_apk_build_flow.py, docs/GOCODE_FEATURE_CATALOG.md, docs/GOCODE_APK_BUILD_INSTALL_SUMMARY.md (new)
+- Commit: <set on commit>
+- Notes: Final task of the APK build-farm PRD. The bounded worker pool (asyncio.Semaphore via _Registry) + per-user 1-in-flight 429 already shipped in T-IA2; this iter added the two missing scale/cleanup pieces + docs. apk_build_flow.py (pure, FastAPI-free): output_ttl_sec()/min_free_bytes() env knobs; disk_free_bytes() (shutil.disk_usage, walks to nearest existing parent, -1 when unstattable); check_disk_space() raises an INFRA BuildError (507, classified=None → NOT sent to the user's AI per §3.6) below threshold and FAILS OPEN on -1; reap_output_apks(now, ttl_sec) walks <out_root>/<user>/*.apk, unlinks files older than now-ttl, prunes emptied user dirs, never raises. apk_build.py: _maybe_reap() runs the sweep throttled (default 900s) off the loop via asyncio.to_thread; apk_build_start() reaps THEN runs the disk guard before the inflight check + register (reap first so freed space is reflected in the guard). 9 new pure unit tests (reaper old/fresh/empty-dir/env-TTL; guard low/ample/fail-open/env/walk-to-parent). New docs/GOCODE_APK_BUILD_INSTALL_SUMMARY.md ledgers T-IA1..T-IA8 + the tunable env knobs; flipped the GOCODE_FEATURE_CATALOG entry 🔵→✅ deploy-asterisk. The live "two concurrent builds queue / old APKs reaped / low-disk refuses" verification runs on the deployed WSL image with a real OAuth JWT — deferred E2E, contract locked by the 59 unit tests. T-IA8 was the last PRD task; 2 pre-existing FOLLOW-UPs remain (unrelated test fixes).
+
 ### iter-054 @ 2026-06-06 18:05
 - Task picked: T-IA7 — Error dialog + "Send to AI" self-heal
 - Result: success

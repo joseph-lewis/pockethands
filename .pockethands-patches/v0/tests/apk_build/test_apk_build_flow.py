@@ -7,6 +7,7 @@ any real container, git, or FastAPI — every subprocess seam is a fake.
 from __future__ import annotations
 
 import itertools
+import os
 from pathlib import Path
 
 import pytest
@@ -326,3 +327,99 @@ def test_build_id_validation():
     assert flow.is_valid_build_id(bid)
     assert not flow.is_valid_build_id('../../etc')
     assert not flow.is_valid_build_id('short')
+
+
+# --------------------------------------------------------------------------
+# TTL reaper for stashed output APKs (PRD §3.3, T-IA8)
+# --------------------------------------------------------------------------
+
+
+def _stash_apk(user_id: str, build_id: str, *, age_sec: float, now: float) -> Path:
+    """Write a fake stashed apk and back-date its mtime by ``age_sec``."""
+    p = flow.output_apk_path(user_id, build_id)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b'PK\x03\x04 apk' * 4)
+    mtime = now - age_sec
+    os.utime(p, (mtime, mtime))
+    return p
+
+
+def test_reap_removes_old_apks_keeps_fresh():
+    now = 1_000_000.0
+    ttl = 3600.0
+    old = _stash_apk('github:1', 'a' * 24, age_sec=ttl + 10, now=now)
+    fresh = _stash_apk('github:1', 'b' * 24, age_sec=10, now=now)
+
+    res = flow.reap_output_apks(now=now, ttl_sec=ttl)
+
+    assert res['reaped'] == 1
+    assert res['freed_bytes'] > 0
+    assert not old.exists()
+    assert fresh.exists()
+
+
+def test_reap_prunes_empty_user_dir():
+    now = 1_000_000.0
+    ttl = 3600.0
+    old = _stash_apk('github:9', 'c' * 24, age_sec=ttl + 100, now=now)
+    user_dir = old.parent
+
+    flow.reap_output_apks(now=now, ttl_sec=ttl)
+
+    assert not old.exists()
+    assert not user_dir.exists()  # emptied → pruned
+
+
+def test_reap_noop_when_out_root_missing():
+    # No APK ever stashed → out_root doesn't exist yet.
+    res = flow.reap_output_apks(now=1_000_000.0, ttl_sec=10.0)
+    assert res == {'reaped': 0, 'freed_bytes': 0}
+
+
+def test_reap_uses_default_ttl_from_env(monkeypatch):
+    monkeypatch.setenv('POCKETHANDS_APK_OUT_TTL_SEC', '100')
+    assert flow.output_ttl_sec() == 100.0
+    now = 1_000_000.0
+    _stash_apk('github:1', 'd' * 24, age_sec=200, now=now)  # older than 100s TTL
+    res = flow.reap_output_apks(now=now)  # ttl pulled from env
+    assert res['reaped'] == 1
+
+
+# --------------------------------------------------------------------------
+# df_h low-space guard (PRD §3.3, T-IA8)
+# --------------------------------------------------------------------------
+
+
+def test_disk_guard_blocks_when_low(monkeypatch):
+    monkeypatch.setattr(flow, 'disk_free_bytes', lambda _p: 100 * (1 << 20))  # 100MB
+    with pytest.raises(flow.BuildError) as ei:
+        flow.check_disk_space(out_path=flow.out_root(), min_free=512 * (1 << 20))
+    assert ei.value.reason == 'low_disk'
+    assert ei.value.status == 507
+    assert ei.value.classified is None  # infra, never sent to the user's AI
+
+
+def test_disk_guard_allows_when_ample(monkeypatch):
+    monkeypatch.setattr(flow, 'disk_free_bytes', lambda _p: 50 * (1 << 30))  # 50GB
+    flow.check_disk_space(out_path=flow.out_root(), min_free=2 * (1 << 30))  # no raise
+
+
+def test_disk_guard_fails_open_on_unknown_free(monkeypatch):
+    # disk_free_bytes returns -1 when it can't stat → must NOT block builds.
+    monkeypatch.setattr(flow, 'disk_free_bytes', lambda _p: -1)
+    flow.check_disk_space(out_path=flow.out_root(), min_free=1 << 40)  # no raise
+
+
+def test_disk_guard_threshold_from_env(monkeypatch):
+    monkeypatch.setenv('POCKETHANDS_APK_MIN_FREE_MB', '1024')
+    assert flow.min_free_bytes() == 1024 * (1 << 20)
+    monkeypatch.setattr(flow, 'disk_free_bytes', lambda _p: 500 * (1 << 20))
+    with pytest.raises(flow.BuildError):
+        flow.check_disk_space(out_path=flow.out_root())  # threshold from env
+
+
+def test_disk_free_bytes_walks_to_existing_parent(tmp_path):
+    # A path several levels below an existing dir still resolves to a real number.
+    deep = tmp_path / 'a' / 'b' / 'c' / 'out.apk'
+    free = flow.disk_free_bytes(deep)
+    assert free > 0

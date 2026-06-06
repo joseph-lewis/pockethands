@@ -53,10 +53,13 @@ from openhands.server.routes.apk_build_flow import (
     BuildJob,
     BuildStatus,
     CommandResult,
+    check_disk_space,
     is_valid_build_id,
     make_command_runner,
     new_build_id,
+    out_root,
     output_apk_path,
+    reap_output_apks,
     run_build_job,
     validate_provider,
     validate_repo,
@@ -80,6 +83,35 @@ SSE_HEARTBEAT_SEC = 30.0
 #: default so one box can't be starved; the rest queue on the semaphore. The
 #: per-user 1-in-flight cap (below) is enforced separately, before queueing.
 _MAX_CONCURRENT_BUILDS = int(os.getenv('POCKETHANDS_APK_MAX_BUILDS', '2'))
+
+#: Minimum seconds between opportunistic TTL-reaper sweeps (PRD §3.3, T-IA8).
+#: The reaper runs lazily on `/build` requests rather than as a standalone timer
+#: task (no app-lifecycle hook to wire), throttled to this interval so the
+#: out-root tree isn't walked on every request.
+_REAP_INTERVAL_SEC = float(os.getenv('POCKETHANDS_APK_REAP_INTERVAL', '900'))
+_last_reap_at = 0.0
+
+
+async def _maybe_reap() -> None:
+    """Run a throttled, best-effort TTL sweep of stashed output APKs (§3.3).
+
+    Off-loads the filesystem walk to a worker thread so the event loop never
+    blocks; swallows any error (the sweep is best-effort and must never break a
+    build request)."""
+    global _last_reap_at
+    now = time.time()
+    if now - _last_reap_at < _REAP_INTERVAL_SEC:
+        return
+    _last_reap_at = now
+    try:
+        res = await asyncio.to_thread(reap_output_apks, now=now)
+        if res.get('reaped'):
+            logger.info(
+                'apk reaper: removed %d stale APK(s), freed %d bytes',
+                res['reaped'], res['freed_bytes'],
+            )
+    except Exception:  # pragma: no cover - best effort
+        logger.warning('apk reaper sweep failed', exc_info=True)
 
 
 # --------------------------------------------------------------------------
@@ -290,6 +322,16 @@ async def apk_build_start(request: Request, body: BuildBody):
     try:
         repo = validate_repo(body.repo)
         provider = validate_provider(body.gitProvider)
+    except BuildError as exc:
+        return _error_response(exc)
+
+    # Opportunistic TTL reap THEN the df-style low-space guard (PRD §3.3, T-IA8):
+    # reaping stale APKs first means space it frees is reflected in the guard, so
+    # a box that's merely cluttered with old outputs recovers itself instead of
+    # refusing the build.
+    await _maybe_reap()
+    try:
+        check_disk_space(out_path=out_root())
     except BuildError as exc:
         return _error_response(exc)
 

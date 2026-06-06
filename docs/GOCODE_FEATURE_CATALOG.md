@@ -467,17 +467,21 @@ These three are **next up**, building automatically in order. They turn GoCode f
   `POCKETHANDS_DYNAMIC_WORKFLOWS_PRD_2026-06-05.md`; shipped summary:
   `POCKETHANDS_DYNAMIC_WORKFLOWS_SUMMARY.md`.)*
 
-- 🔵 **Install APK (Replit-style on-device install)** *(PRD written, queued)* — A
+- ✅ **Install APK (Replit-style on-device install)** *(deploy asterisk — code
+  complete T-IA1…T-IA8; server image build + on-device E2E remain)* — A
   **"Install"** button on a project that detects an installable **Android** repo
-  (Flutter / native Android / RN-with-android), has the **server build a RELEASE
+  (Flutter / native Java/Kotlin / RN / Capacitor), has the **server build a RELEASE
   APK** as a middle-man, streams it to the phone, and **installs it on-device** —
   then flips to **"Open"** if already installed. SOLID detection gate (only shows
   for genuinely buildable Android repos). Per-user isolated build farm with
-  temp-checkout cleanup + concurrency caps. Live **timed** build sheet (clone →
-  build → transfer → install). Build failures from real repo/setup issues surface a
-  dialog with **"Send to AI"** → the agent reads the error + code context, fixes it
-  if capable, then tells you to re-Install. **Android-only for v1; iOS later.**
-  *(PRD: `POCKETHANDS_BUILD_AND_INSTALL_APK_PRD_2026-06-05.md`.)*
+  temp-checkout cleanup, a **bounded build worker pool** (N concurrent + 1/user
+  in-flight), a **24h TTL reaper** for output APKs, and a **low-disk guard** that
+  refuses new builds cleanly. Live **timed** build sheet (clone → build → transfer
+  → install). Build failures from real repo/setup issues surface a dialog with
+  **"Send to AI"** → the agent reads the error + code context, fixes it if capable,
+  then tells you to re-Install. **Android-only for v1; iOS later.**
+  *(PRD: `POCKETHANDS_BUILD_AND_INSTALL_APK_PRD_2026-06-05.md`; shipped summary:
+  `GOCODE_APK_BUILD_INSTALL_SUMMARY.md`.)*
 
 ### Genuinely not-built-yet (the real 🟡 list after the audit)
 - 🟡 Full **hybrid local-project mode** — download chosen repos for **edit-capable**
