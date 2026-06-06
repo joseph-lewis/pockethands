@@ -1,7 +1,8 @@
 // Tests for the `gocode-notify mcp` server module (PRD §4.3): the exported
-// TOOLS shape (exactly two tools with valid input schemas) and the two tool
+// TOOLS shape (exactly three tools with valid input schemas) and the tool
 // handlers — `gocode_notify` (validation + flag→payload mapping + non-blocking
-// send) and `gocode_notify_status` (paired/unpaired self-diagnosis).
+// send), `gocode_notify_status` (paired/unpaired self-diagnosis), and
+// `gocode_launch_autopilot` (validation + funnel through the shared launch()).
 //
 // The full JSON-RPC `initialize` + `tools/list` handshake over a transport is a
 // separate tracker task; here we drive the handler functions directly.
@@ -18,8 +19,10 @@ import {
   TOOLS,
   NOTIFY_TOOL,
   STATUS_TOOL,
+  LAUNCH_TOOL,
   handleNotify,
   handleStatus,
+  handleLaunch,
 } from "../src/mcp.js";
 
 async function tempHome(): Promise<{ home: string }> {
@@ -79,10 +82,10 @@ async function pair(home: { home: string }, server: string): Promise<void> {
 const sendRequests = (reqs: Captured[]): Captured[] =>
   reqs.filter((r) => r.url === "/api/v1/notify/send");
 
-test("TOOLS exposes exactly gocode_notify + gocode_notify_status", () => {
-  assert.equal(TOOLS.length, 2);
+test("TOOLS exposes exactly gocode_notify + gocode_notify_status + gocode_launch_autopilot", () => {
+  assert.equal(TOOLS.length, 3);
   const names = TOOLS.map((t) => t.name).sort();
-  assert.deepEqual(names, [NOTIFY_TOOL, STATUS_TOOL].sort());
+  assert.deepEqual(names, [NOTIFY_TOOL, STATUS_TOOL, LAUNCH_TOOL].sort());
 });
 
 test("gocode_notify schema requires title and enumerates the canonical kinds", () => {
@@ -107,6 +110,21 @@ test("gocode_notify_status takes no arguments", () => {
   const schema = status.inputSchema as { type: string; properties: Record<string, unknown> };
   assert.equal(schema.type, "object");
   assert.deepEqual(Object.keys(schema.properties), []);
+});
+
+test("gocode_launch_autopilot schema requires task and allows optional repo/branch only", () => {
+  const launchTool = TOOLS.find((t) => t.name === LAUNCH_TOOL);
+  assert.ok(launchTool);
+  const schema = launchTool.inputSchema as {
+    type: string;
+    required?: string[];
+    additionalProperties?: boolean;
+    properties: Record<string, unknown>;
+  };
+  assert.equal(schema.type, "object");
+  assert.deepEqual(schema.required, ["task"]);
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(Object.keys(schema.properties).sort(), ["branch", "repo", "task"]);
 });
 
 test("handleNotify rejects a missing title without hitting the network", async (t) => {
@@ -195,4 +213,97 @@ test("handleStatus reports ok when paired and the server is reachable", async (t
   const text = (res.content[0] as { text: string }).text;
   assert.match(text, /paired as github:123/);
   assert.match(text, /reachable/);
+});
+
+/**
+ * Mock launch server: answers `POST /api/v1/notify/launch` with `code` and the
+ * given `body` (a 202 projection on success, or an error detail otherwise).
+ */
+async function mockLaunchServer(
+  code: number,
+  body: Record<string, unknown>,
+): Promise<{ url: string; close: () => Promise<void>; requests: Captured[] }> {
+  const requests: Captured[] = [];
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c) => chunks.push(c as Buffer));
+    req.on("end", () => {
+      requests.push({
+        method: req.method ?? "",
+        url: req.url ?? "",
+        body: Buffer.concat(chunks).toString("utf8"),
+      });
+      res.writeHead(code, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    requests,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+const launchRequests = (reqs: Captured[]): Captured[] =>
+  reqs.filter((r) => r.url === "/api/v1/notify/launch");
+
+test("handleLaunch rejects a missing task without hitting the network", async (t) => {
+  const home = await tempHome();
+  const srv = await mockLaunchServer(202, { loop_id: "loop-1" });
+  t.after(() => srv.close());
+  await pair(home, srv.url);
+
+  const res = await handleLaunch({}, home);
+  assert.equal(res.isError, true);
+  const text = (res.content[0] as { text: string }).text;
+  assert.match(text, /`task` is required/);
+  assert.equal(launchRequests(srv.requests).length, 0);
+});
+
+test("handleLaunch funnels through launch() and relays the loop id + deep link", async (t) => {
+  const home = await tempHome();
+  const srv = await mockLaunchServer(202, {
+    loop_id: "loop-42",
+    project_id: "conv-42",
+    conversation_id: "conv-42",
+    prd_title: "Refactor auth",
+    origin: "ide-launch",
+    deep_link: "gocode://conversation/conv-42",
+  });
+  t.after(() => srv.close());
+  await pair(home, srv.url);
+
+  const res = await handleLaunch(
+    { task: "Refactor the auth module", repo: "owner/repo", branch: "remote-autopilot" },
+    home,
+  );
+  assert.notEqual(res.isError, true);
+  const text = (res.content[0] as { text: string }).text;
+  assert.match(text, /loop-42/);
+  assert.match(text, /gocode:\/\/conversation\/conv-42/);
+  assert.match(text, /close your laptop/);
+
+  const launches = launchRequests(srv.requests);
+  assert.equal(launches.length, 1);
+  const body = JSON.parse(launches[0].body);
+  assert.equal(body.message, "Refactor the auth module");
+  assert.equal(body.selected_repository, "owner/repo");
+  assert.equal(body.branch_suffix, "remote-autopilot");
+  // origin is server-forced (extra="forbid"); the client must NOT smuggle it.
+  assert.equal(body.origin, undefined);
+});
+
+test("handleLaunch reports an error (re-pair hint) when the launch fails", async (t) => {
+  const home = await tempHome();
+  const srv = await mockLaunchServer(503, { detail: "mint_unavailable" });
+  t.after(() => srv.close());
+  await pair(home, srv.url);
+
+  const res = await handleLaunch({ task: "do a big build" }, home);
+  assert.equal(res.isError, true);
+  const text = (res.content[0] as { text: string }).text;
+  assert.match(text, /Could not launch Autopilot loop/);
+  assert.match(text, /gocode-notify login/);
 });

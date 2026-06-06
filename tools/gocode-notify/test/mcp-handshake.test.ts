@@ -5,12 +5,12 @@
 // transport pair (no stdio subprocess needed — same wire protocol, runs fast
 // and deterministically inside `node --test`). Asserts the handshake succeeds,
 // advertises the tools capability, and that `tools/list` returns EXACTLY the
-// two tools with structurally-valid object input schemas.
+// three tools with structurally-valid object input schemas.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createMcpServer, NOTIFY_TOOL, STATUS_TOOL, SERVER_NAME } from "../src/mcp.js";
+import { createMcpServer, NOTIFY_TOOL, STATUS_TOOL, LAUNCH_TOOL, SERVER_NAME } from "../src/mcp.js";
 import { NOTIFY_KINDS } from "../src/send.js";
 
 /**
@@ -45,14 +45,14 @@ test("initialize handshake reports the gocode-notify server with tools capabilit
   assert.ok(caps?.tools, "server should advertise the tools capability");
 });
 
-test("tools/list returns exactly the two gocode tools", async (t) => {
+test("tools/list returns exactly the three gocode tools", async (t) => {
   const { client, close } = await connectClient();
   t.after(close);
 
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 2);
+  assert.equal(tools.length, 3);
   const names = tools.map((tool) => tool.name).sort();
-  assert.deepEqual(names, [NOTIFY_TOOL, STATUS_TOOL].sort());
+  assert.deepEqual(names, [NOTIFY_TOOL, STATUS_TOOL, LAUNCH_TOOL].sort());
 });
 
 test("every listed tool has a structurally valid object input schema", async (t) => {
@@ -99,4 +99,21 @@ test("gocode_notify_status advertises a no-argument schema over the wire", async
   const schema = status.inputSchema as { type: string; properties: Record<string, unknown> };
   assert.equal(schema.type, "object");
   assert.deepEqual(Object.keys(schema.properties), []);
+});
+
+test("gocode_launch_autopilot advertises its task-required, repo/branch schema over the wire", async (t) => {
+  const { client, close } = await connectClient();
+  t.after(close);
+
+  const { tools } = await client.listTools();
+  const launchTool = tools.find((tool) => tool.name === LAUNCH_TOOL);
+  assert.ok(launchTool, "gocode_launch_autopilot should be listed");
+  const schema = launchTool.inputSchema as {
+    required?: string[];
+    additionalProperties?: boolean;
+    properties: Record<string, unknown>;
+  };
+  assert.deepEqual(schema.required, ["task"]);
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(Object.keys(schema.properties).sort(), ["branch", "repo", "task"]);
 });

@@ -1,13 +1,15 @@
 // gocode-notify MCP server mode (`gocode-notify mcp`) — PRD §4.3.
 //
-// A minimal stdio MCP server exposing EXACTLY two tools (keep it tiny — more
-// tools = more agent confusion):
-//   - gocode_notify         → on-demand push (thin wrapper over internal send())
-//   - gocode_notify_status  → creds-present + server-reachable self-diagnosis
+// A minimal stdio MCP server exposing THREE tools (keep it tiny + the
+// descriptions sharp — more tools = more agent confusion):
+//   - gocode_notify           → on-demand push (thin wrapper over internal send())
+//   - gocode_notify_status    → creds-present + server-reachable self-diagnosis
+//   - gocode_launch_autopilot → hand a BIG task off to the user's GoCode server
+//                               to run as a server-side Autopilot loop (launch())
 //
-// Both handlers funnel through the SAME internals as the CLI (`send()` /
-// `gatherStatus()`), so behaviour is identical across every trigger (hook /
-// loop / MCP / CLI). We use the official MCP TypeScript SDK low-level `Server`
+// All handlers funnel through the SAME internals as the CLI (`send()` /
+// `gatherStatus()` / `launch()`), so behaviour is identical across every trigger
+// (hook / loop / MCP / CLI). We use the official MCP TypeScript SDK low-level `Server`
 // with raw JSON-Schema tool definitions — no zod in our OWN code — so the
 // package's direct dependency stays just `@modelcontextprotocol/sdk`.
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -28,6 +30,7 @@ import {
   type SendPayload,
 } from "./send.js";
 import { gatherStatus } from "./status.js";
+import { launch, type LaunchInput } from "./launch.js";
 
 /** Server identity advertised in the MCP `initialize` handshake. */
 export const SERVER_NAME = "gocode-notify";
@@ -36,12 +39,15 @@ export const SERVER_NAME = "gocode-notify";
 export const NOTIFY_TOOL = "gocode_notify";
 /** Tool name an agent calls to self-diagnose pairing/reachability. */
 export const STATUS_TOOL = "gocode_notify_status";
+/** Tool name an agent calls to offload a big task to the user's server. */
+export const LAUNCH_TOOL = "gocode_launch_autopilot";
 
 /**
- * The two tools this server exposes (PRD §4.3). Declared as a plain constant so
+ * The three tools this server exposes (PRD §4.3). Declared as a plain constant so
  * the handshake smoke test can assert the exact shape without spinning the
  * transport. `gocode_notify`'s schema mirrors the documented args
- * `{ kind?, title, body?, project? }`; only `title` is required.
+ * `{ kind?, title, body?, project? }` (only `title` is required);
+ * `gocode_launch_autopilot`'s schema is `{ task(req), repo?, branch? }`.
  */
 export const TOOLS: readonly Tool[] = [
   {
@@ -83,6 +89,39 @@ export const TOOLS: readonly Tool[] = [
     inputSchema: {
       type: "object",
       properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: LAUNCH_TOOL,
+    description:
+      "Hand a LARGE, multi-step coding task off to the user's GoCode server to run " +
+      "as an autonomous Autopilot loop — so it keeps running after the user closes " +
+      "their laptop, and their phone is notified when it's done. Call this ONLY " +
+      "when the user EXPLICITLY asks to offload/hand-off work to their server or to " +
+      "run something in the background / overnight / after they close their machine " +
+      '(e.g. "run this on the server", "do this overnight", "hand this off so I ' +
+      'can shut down"). Do NOT call it for normal tasks you can do right here — ' +
+      "those stay in this IDE session. The server loop is a FRESH agent with NO " +
+      "access to this IDE's open files / unsaved state, so pass a self-contained " +
+      "task description (and a repo) it can act on from a clean checkout.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: {
+          type: "string",
+          description: "Plain-language task for the server loop to build. Required.",
+        },
+        repo: {
+          type: "string",
+          description: "Optional owner/repo context for the loop.",
+        },
+        branch: {
+          type: "string",
+          description: "Optional branch suffix the loop pushes to.",
+        },
+      },
+      required: ["task"],
       additionalProperties: false,
     },
   },
@@ -186,7 +225,61 @@ export async function handleStatus(deps: McpDeps = {}): Promise<CallToolResult> 
 }
 
 /**
- * Build the MCP {@link Server} with the two tools registered. Pure (does not
+ * Handle a `gocode_launch_autopilot` tool call. Validates `task` (required,
+ * non-empty), then funnels through the shared internal {@link launch} — the SAME
+ * code path as the CLI `launch` command — to start a server-side Autopilot loop
+ * for the `gck_` key's bound user. The `origin: ide-launch` + detected `ide`
+ * label are set inside `launch()`/server-side, so the agent never smuggles them.
+ * Like the notify tool, it does NOT queue offline — a remote launch is explicit
+ * and must report real failures back so the agent can re-pair / retry.
+ */
+export async function handleLaunch(
+  args: Record<string, unknown> | undefined,
+  deps: McpDeps = {},
+): Promise<CallToolResult> {
+  const a = args ?? {};
+
+  const task = typeof a.task === "string" ? a.task.trim() : "";
+  if (task === "") {
+    return errorResult("gocode_launch_autopilot: `task` is required.");
+  }
+
+  const input: LaunchInput = { message: task };
+  if (typeof a.repo === "string" && a.repo.trim() !== "") {
+    input.selectedRepository = a.repo.trim();
+  }
+  if (typeof a.branch === "string" && a.branch.trim() !== "") {
+    input.branchSuffix = a.branch.trim();
+  }
+
+  const result = await launch(input, {
+    home: deps.home,
+    fetchImpl: deps.fetchImpl,
+    timeoutMs: deps.timeoutMs,
+    serverFlag: deps.serverFlag,
+  });
+
+  if (!result.ok) {
+    return errorResult(
+      `Could not launch Autopilot loop: ${result.error}. ` +
+        "If this machine is not paired, ask the user to run `gocode-notify login`.",
+    );
+  }
+
+  const loop = result.loop_id ?? "(id pending)";
+  const lines = [
+    `Autopilot launched on your GoCode server (loop ${loop}).`,
+  ];
+  if (result.deep_link) lines.push(`Open in the app: ${result.deep_link}`);
+  lines.push(
+    "It's running on your server — you can close your laptop; your phone will " +
+      "buzz when it's done or needs you.",
+  );
+  return textResult(lines.join("\n"));
+}
+
+/**
+ * Build the MCP {@link Server} with the three tools registered. Pure (does not
  * touch the network or connect a transport) so the handshake smoke test can
  * drive it over an in-memory transport.
  */
@@ -205,6 +298,9 @@ export function createMcpServer(deps: McpDeps = {}): Server {
     }
     if (name === STATUS_TOOL) {
       return handleStatus(deps);
+    }
+    if (name === LAUNCH_TOOL) {
+      return handleLaunch(args as Record<string, unknown> | undefined, deps);
     }
     return errorResult(`Unknown tool: ${name}`);
   });
