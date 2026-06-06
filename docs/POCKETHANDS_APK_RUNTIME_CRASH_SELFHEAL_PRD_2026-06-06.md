@@ -287,3 +287,122 @@ behind "ship if time" — v1's seed inlines the crash text directly, needing no 
 - **Verify (smoke):** unit tests with a fake channel — armAndLaunch arms then
   launches in order; a fatal from the fake surfaces via the provider; window expiry
   disposes the watcher and calls stopCrashWatch; resume re-polls.
+
+### T-RC4 — `ApkCrashDialog` + Send-to-AI + row affordance (UI)
+- New `apk_crash_dialog.dart` (mirrors `apk_error_dialog.dart`): the crash dialog
+  (`ValueKey('apk-crash-dialog')`, `apk-crash-send-to-ai-button`,
+  `apk-crash-close-button`) + `sendApkCrashToAi(...)` (reuses
+  `pendingIdeSeedProvider` + `NewChatScreen`). Wire the **"crashed — fix?"** chip
+  into `install_app_bar_action` next to Open, driven by `apkLastCrashProvider`.
+  Hook the post-install/Open path to `armAndLaunch` so a crash auto-surfaces the
+  dialog. The SOFT `unavailable`/`unknown` copy path renders too.
+- **Verify (full, emulator + widget):** widget tests — dialog renders class + tail,
+  Send-to-AI pops `true`, seed staged for the right repo; the chip shows only when a
+  crash is recorded and clears on a new install. Full: install a crashing repo build
+  on `emulator-5554`, tap Open → crash dialog appears → Send to AI seeds a chat with
+  the runtime signature.
+
+### T-RC5 — (OPTIONAL, ship if time) server crash-persist/symbolicate
+- Thin per-user overlay `POST /api/v1/apk/crash` (JWT-scoped, `extra="forbid"`,
+  mirrors `apk_build.py`): persists a crash report under `github:<id>` and returns a
+  stable `crashId` the seed can reference; best-effort native-frame symbolication if
+  the build retained a mapping. New `Dockerfile.v<N>` overlay deploy (runbook §2.5),
+  in-container import smoke, route-reachability check. **Skip if the queue is tight;
+  v1 inlines the crash text and needs no server.**
+- **Verify:** `curl` POST a crash report with a real JWT → `{crashId}`; a second
+  user can't read it; route reachable on `https://oh.jeltechsolutions.com`.
+
+### T-RC6 — Catalog + docs + E2E timing note
+- Add a GOCODE_FEATURE_CATALOG entry + a `docs/` summary
+  (`GOCODE_APK_RUNTIME_CRASH_SELFHEAL_SUMMARY.md`) ledgering T-RC1…T-RC5, the watch
+  window/env knobs, and the honest device-vs-emulator caveat. Update the parent
+  feature's catalog line to note runtime-crash coverage now exists.
+- **Verify:** catalog + summary present; the deferred on-device E2E (crash → dialog
+  → Send to AI → agent fix → rebuild+reinstall → no crash) is documented as the
+  human/agent acceptance script in `docs/test-reports/`.
+
+---
+
+## 5. Per-user isolation & security (non-negotiable — AGENTS.md rule 3)
+
+- Crash capture is **client-local** (the user's own device log for the app they just
+  installed) — no cross-user data path in v1.
+- If T-RC5 ships, crash reports are namespaced by `github:<id>` from the JWT `sub`
+  (never the body; `extra="forbid"`); a user can only read their own `crashId`.
+- The **logcat reader is scoped to the target package/pid** — it must NOT slurp the
+  whole system log into the seed (privacy + context bloat). Only the attributable
+  fatal block + a bounded tail go into the report.
+- The seed carries **only** the crash signature + repo context the agent needs — no
+  device identifiers, no other apps' logs.
+
+## 6. Testing matrix (operator emphasised "test as much as you can")
+
+| Layer | Smoke | Full |
+|---|---|---|
+| Crash model/classifier/seed (T-RC1) | unit: Flutter crash / native signal / ANR / clean / foreign / denied fixtures; seed snapshot; classifier gating | n/a (pure) |
+| Native crash-watch (T-RC2) | n/a | install crashing demo APK on `emulator-5554`; `getLastCrash` returns the fatal; clean APK → null; cross-check `adb logcat -b crash -d` |
+| Dart watcher (T-RC3) | unit: arm-then-launch order; fatal surfaces; window-expiry disposes; resume re-polls | watcher against a real emulator crash |
+| Dialog + Send-to-AI + chip (T-RC4) | widget: dialog renders; Send-to-AI pops true + stages seed; chip visibility | emulator: crashing repo build → Open → crash dialog → Send to AI seeds chat |
+| Server persist (T-RC5, optional) | `curl` POST crash → `{crashId}`; cross-user 404 | route reachable on prod URL with real JWT |
+| Full E2E (T-RC4/6) | one crashing repo: install → Open → crash dialog | agent fix → **rebuild + reinstall** → app launches clean (no crash) |
+
+**Use `emulator-5554` for adb/logcat verification.** Build a deliberately-crashing
+demo (e.g. `throw StateError(...)` in `main()` of a `flutter create` app) as the
+fixture so the crash path is reproducible without depending on a real broken repo.
+
+## 7. Honest caveats (state these plainly; do not over-promise)
+
+- **Crash detection is best-effort on locked-down physical devices.** Reading
+  another package's crash log is restricted without `READ_LOGS`/owner status. On
+  emulators and debuggable contexts it's reliable; on a stock locked device we
+  **degrade to a manual "did it crash? tap Fix" prompt** rather than claim "no
+  crash" or "it crashed" falsely. This is a UX line, not a blocker.
+- **We catch LAUNCH-window crashes, not every later crash.** The watch window
+  (default 8s, tunable) covers launch + early-runtime fatals — the common case for a
+  freshly-built sideload. A crash 10 minutes later (deep in a flow) is out of scope
+  for v1; the user can still hit the row's "crashed — fix?" path manually.
+- **A runtime fix needs a REBUILD, not just a reinstall.** Unlike a transient infra
+  retry, the agent changes source → the server must rebuild the APK → the user
+  reinstalls the new versionCode. The seed copy says this explicitly.
+- **Not every crash is AI-fixable** (missing native lib, device-specific, needs
+  secrets). The agent says so plainly when it can't — mirrors the build self-heal.
+- **iOS is out of scope** (same as the parent PRD).
+
+## 8. Non-goals (do NOT build in v1)
+
+- **No iOS crash detection** (deferred with the rest of iOS).
+- **No always-on background crash monitoring** — we watch only the post-install
+  launch window, not the app's whole lifetime.
+- **No third-party crash SDK** (Crashlytics/Sentry) injected into the user's repo —
+  we read the OS log; we do not modify the built app to phone-home.
+- **No silent auto-fix-and-reinstall** without the user — the user always sees the
+  crash + chooses Send to AI, and always confirms the OS reinstall (parent PRD §7).
+- **No symbolication requirement for v1** — raw frames + file:line when resolvable is
+  enough to seed a useful fix; full symbolication is the optional T-RC5 stretch.
+- **No capture of OTHER apps' crashes** — strictly the just-installed target package.
+
+## 9. Open questions (resolve during build, don't block)
+
+- **Watch window length:** 8s default — long enough for cold-start + a launch crash,
+  short enough not to leave a logcat reader running. Make it an env/const knob;
+  confirm against real cold-start times on the emulator in T-RC2.
+- **`logcat -b crash` availability:** prefer the dedicated crash buffer where
+  present; fall back to `*:E` main-buffer parsing. Decide the exact filter in T-RC2
+  against both emulator API levels available.
+- **Row affordance lifetime:** clear the "crashed — fix?" chip on a new install of a
+  higher versionCode (a rebuild happened) vs. an explicit dismiss — pick the less
+  noisy default in T-RC4.
+- **Auto-launch-after-install:** wire `armAndLaunch` into the install-complete path
+  behind a setting (default off) so a launch crash can be caught with zero taps —
+  confirm it doesn't fight the parent PRD's Install→Open flip.
+- **Server persist (T-RC5):** ship only if the queue has room; v1 is fully
+  functional client-only.
+
+> **Net:** GoCode gains the missing **post-install half** of the install story — after
+> a server-built release APK installs, GoCode watches for a launch-window crash via a
+> scoped native `logcat` reader, tells the user plainly when the app dies, and offers
+> the SAME **Send to AI** self-heal (seeded with the runtime crash signature) that the
+> build-failure flow uses — closing the operator's loop: *"the OS installs the release
+> app, or if it crashes it lets the user know and offers AI to fix."* Client-only for
+> v1 (optional server persist/symbolicate as a stretch), Android-only, with a SOLID
+> no-false-alarm classifier and graceful degrade on locked-down devices.
