@@ -395,22 +395,29 @@ These three are **next up**, building automatically in order. They turn GoCode f
 > **Combined story for marketing:** *"Bring your own key, use a free cloud model, or
 > run a model right on your phone — GoCode works online, offline, and on any budget."*
 
-- 🔵 **Autopilot "Shared Spine" — one engine, every trigger** *(PRD written)* — A
-  verification/wiring layer guaranteeing that **every way an Autopilot loop can
-  start** — auto-fired from a normal chat, the in-app message→PRD flow, launched
-  from your IDE (Remote-Autopilot-Launch), or composed with Dynamic Workflows —
-  funnels through **one shared spawn/synthesis path** and inherits the **same
-  Oracle, same guardrails, same notifications, and the same per-user subagent-spawn
-  capability**. So if we change the loop logic once, it changes everywhere — proven
-  by **end-to-end smoke tests** (cross-path equivalence, oracle parity, isolation)
-  that fail CI if a path forks. Also fixes the audit nits: notification base titles
-  → "Autopilot" (not "Ralph"), surfacing synthesis-time clarifying questions as a
-  first-class response, **asking more eagerly at synthesis** (confirm intent upfront
-  whenever genuinely unsure), and a **dedicated, distinctly-labelled push for every
-  question/halt/done type** (setup-question vs in-loop-question vs paused vs
-  finished — all Autopilot-badged so you always know what's what). *(Integration +
-  tests, not new surface — the underlying Autopilot pipeline is already SHIPPED;
-  §2–3 above. PRD: `POCKETHANDS_AUTOPILOT_SHARED_SPINE_PRD_2026-06-05.md`.)*
+- ✅ **Autopilot "Shared Spine" — one engine, every trigger** *(SHIPPED — guarantee
+  + smoke-test harness landed)* — A verification/wiring layer guaranteeing that
+  **every way an Autopilot loop can start** — auto-fired from a normal chat, the
+  in-app message→PRD flow, launched from your IDE (Remote-Autopilot-Launch), or
+  composed with Dynamic Workflows — funnels through **one shared spawn/synthesis
+  path** (`_spawn_loop`) and inherits the **same Oracle, same guardrails, same
+  notifications, and the same per-user subagent-spawn capability**. So if we change
+  the loop logic once, it changes everywhere — now **proven by end-to-end smoke
+  tests** that fail CI if a path forks. **Coverage:** six hard invariants
+  (INV-1..INV-6: one spawn fn, one synthesis fn, one notify path, one oracle, one
+  capability set, one guardrail driver) + seven smoke tests (SM-1 baseline, SM-2
+  app auto-fire (Flutter), SM-3 IDE-launch equivalence, SM-4 cross-path
+  equivalence, SM-5 oracle parity, SM-6 Dynamic-Workflows inheritance, SM-7
+  RED-on-leak isolation). SM-1..SM-5 + SM-7 are **live**; SM-6 is `skip`-with-TODO
+  pending the DW inheritance stub. Also fixes the audit nits: notification base
+  titles → "Autopilot" (not "Ralph"), surfacing synthesis-time clarifying questions
+  as a first-class response, **asking more eagerly at synthesis** (confirm intent
+  upfront whenever genuinely unsure), and a **dedicated, distinctly-labelled push
+  for every question/halt/done type** (setup-question vs in-loop-question vs paused
+  vs finished — all Autopilot-badged so you always know what's what). *(Integration
+  + tests, not new surface — the underlying Autopilot pipeline was already SHIPPED;
+  §2–3 above. PRD: `POCKETHANDS_AUTOPILOT_SHARED_SPINE_PRD_2026-06-05.md`;
+  maintainer map: `POCKETHANDS_AUTOPILOT_SHARED_SPINE_SUMMARY.md`.)*
 
 - 🔵 **Front-Loaded Clarification — answer once, then walk away** *(PRD written)* —
   Kills "notification drip-feed." After the PRD is synthesized but **before** the

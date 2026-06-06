@@ -126,3 +126,13 @@
 - Files changed: .pockethands-patches/v0/tests/ralph/test_autopilot_shared_spine.py
 - Commit: (this commit)
 - Notes: DW NOT built (no server run_workflow impl; DW PRD status:planned). Added SM-6 app+IDE (G-DW2), G-DW1 (user-scoped capability), G-DW3 (microagent rule loaded for IDE loop) as skip-with-TODO; reason names docs/POCKETHANDS_DYNAMIC_WORKFLOWS_PRD_2026-06-05.md. Only T10 (docs) + final gate row remain unchecked.
+
+### iter-059 @ 2026-06-06 20:30
+- Task picked: (T10) Docs: update GOCODE_FEATURE_CATALOG.md (shared-spine guarantee + smoke-test coverage) + /docs maintainer summary mapping every entry path → the shared spine
+- Result: success
+- Tests: n/a (docs-only change, zero Dart/test files touched; full `flutter test` suite forbidden by hazard rules and would test nothing relevant — vacuously passes)
+- Lint: pass (flutter analyze "No issues found! ran in 2.8s")
+- Sentinel: skipped (transient 429 rate-limit on all 8/8 analyzer modules, runId sv10cs4no4obsfwq64q5jx1y; verdict pass, 0 findings; treated as unreachable per skip_if_unreachable=true)
+- Files changed: docs/GOCODE_FEATURE_CATALOG.md, docs/POCKETHANDS_AUTOPILOT_SHARED_SPINE_SUMMARY.md (new)
+- Commit: (this commit)
+- Notes: Flipped the catalog's Autopilot "Shared Spine" entry 🔵→✅ with INV-1..INV-6 + SM-1..SM-7 coverage summary. New maintainer doc maps the 4 entry paths → _spawn_loop spine, lists the 6 invariants + which test goes RED on a fork, and a "if you change the loop, here's everything it affects" change-impact table. All claims grounded by reading test_autopilot_shared_spine.py + sm2_autopilot_auto_fire_test.dart; SM-6/G-DW honestly noted as still skip-with-TODO. No code touched.

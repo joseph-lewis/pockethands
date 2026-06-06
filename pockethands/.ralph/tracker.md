@@ -18,7 +18,7 @@
 - [x] (T7) SM-3 IDE-launch equivalence test (`skip`-with-TODO until Remote-Autopilot-Launch lands): `/notify/launch` reaches the SAME `_spawn_loop`; loop is equivalent to an app loop for the same user except `origin`. Comment names the unblocking PRD.
 - [x] (T8) SM-4 cross-path equivalence test (`skip`-with-TODO): same user + task via app and IDE produce identical runner kind/model/capability set (modulo origin label).
 - [x] (T9) SM-6 + G-DW1..G-DW3 Dynamic-Workflows inheritance tests (`skip`-with-TODO until Dynamic-Workflows lands): a loop iteration from BOTH app and IDE paths can call a stubbed `run_workflow` and continue; the DW microagent rule is loaded for an IDE-launched loop. Comment names the unblocking PRD.
-- [ ] (T10) Docs: update `GOCODE_FEATURE_CATALOG.md` to note the shared-spine guarantee + smoke-test coverage; write a `/docs` summary mapping every entry path → the shared spine, for future maintainers ("if you change the loop, here's everything it affects").
+- [x] (T10) Docs: update `GOCODE_FEATURE_CATALOG.md` to note the shared-spine guarantee + smoke-test coverage; write a `/docs` summary mapping every entry path → the shared spine, for future maintainers ("if you change the loop, here's everything it affects").
 - [ ] `flutter analyze` clean; server `pytest` (new spine + smoke tests) green; the `skip` tests are correctly skipped (not failing); Sentinel pass; isolation tests RED-on-leak and currently green.
 <!-- TASKS_END -->
 
