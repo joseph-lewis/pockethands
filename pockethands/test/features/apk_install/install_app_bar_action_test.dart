@@ -12,6 +12,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:pockethands/features/apk_install/apk_crash.dart';
+import 'package:pockethands/features/apk_install/apk_crash_watcher.dart';
 import 'package:pockethands/features/apk_install/apk_detect_service.dart';
 import 'package:pockethands/features/apk_install/apk_installer.dart';
 import 'package:pockethands/features/apk_install/install_app_bar_action.dart';
@@ -51,6 +53,19 @@ class _FakeInstaller implements ApkInstaller {
   }
 }
 
+/// No-op crash channel so the arm-before-launch path on Open (T-RC4) is
+/// deterministic in widget tests — never confirms a crash and never leaves a
+/// live native reader.
+class _FakeCrashChannel implements ApkCrashChannel {
+  @override
+  Future<void> startCrashWatch(String packageId,
+      {Duration window = kApkCrashWatchWindow}) async {}
+  @override
+  Future<void> stopCrashWatch() async {}
+  @override
+  Future<ApkCrashReport?> getLastCrash() async => null;
+}
+
 Future<void> _pump(
   WidgetTester tester, {
   required ApkDetectResult detect,
@@ -63,6 +78,7 @@ Future<void> _pump(
             .overrideWithValue(_FakeDetectService(detect)),
         apkInstallerProvider
             .overrideWithValue(installer ?? _FakeInstaller()),
+        apkCrashChannelProvider.overrideWithValue(_FakeCrashChannel()),
       ],
       child: const MaterialApp(
         home: Scaffold(
@@ -154,6 +170,12 @@ void main() {
     await tester.tap(find.byKey(openKey));
     await tester.pumpAndSettle();
     expect(installer.openCalled, isTrue);
+
+    // Open now arms a crash watcher (arm-before-launch, T-RC4). Dispose the
+    // tree so the watcher's window timer is cancelled (no pending timer at
+    // teardown).
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
   });
 
   testWidgets('multi-app monorepo offers a picker on Install', (tester) async {
