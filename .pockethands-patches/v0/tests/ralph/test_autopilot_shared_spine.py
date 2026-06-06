@@ -1,0 +1,397 @@
+"""(T1) The Autopilot "single spine" invariants (PRD §2, INV-1..INV-6).
+
+This is the safety net the operator asked for: every way an Autopilot ("Ralph")
+loop can begin MUST converge on ONE shared implementation, so a future change to
+the loop body, the synthesis, the oracle, the notifications, or the capability
+set applies to *every* entry path — no forks, no copies, no path-specific drift.
+If a refactor accidentally forks a path, these tests fail (not production).
+
+The six hard invariants (PRD §2 "Hard invariants (testable)"), and where each is
+enforced:
+
+* **INV-1 — one spawn function.** Every loop-start path calls ``_spawn_loop``
+  (``routes/ralph.py``); no path re-implements the spawn/runner/JWT/owner logic.
+  → ENFORCED HERE: dynamic spies on ``_spawn_loop`` for ``/start`` + ``/synthesize``
+    (each reaches it), plus a static AST "fork guard" that the real spawn call
+    (``supervisor.start_loop``) exists in exactly one place — inside ``_spawn_loop``.
+* **INV-2 — one synthesis function.** Every message→PRD path calls
+  ``synthesize_prd_markdown`` (+ shared ``build_fallback_prd``); no path embeds
+  its own synthesis prompt.
+  → ENFORCED HERE: dynamic spy (``/synthesize`` reaches it; ``/start`` does not,
+    since it carries a supplied PRD) + a single-definition static check.
+* **INV-3 — one notification path.** Every loop-lifecycle push goes through
+  ``send_ralph_event`` → the unified ``PushDispatcher`` carrying
+  ``{source:"gocode", autopilot:"true"}``; no path emits a bespoke notification.
+  → ENFORCED HERE: dynamic spy (``/notify`` reaches ``send_ralph_event``), a unit
+    assertion that the tag pair rides every send, a one-title-map-per-kind check,
+    and a single-definition static check.
+* **INV-4 — one oracle.** Every in-loop question resolves through the same
+  ``.ralph/questions/`` + oracle path, regardless of how the loop started.
+  → ASSERTED by SM-5 (oracle parity) — tracker T4. Documented here.
+* **INV-5 — same capability set.** A loop's per-user MCP set + microagent rules
+  are resolved from the *bound user's* settings, not the entry point — so an
+  IDE-launched loop and an app loop have identical capabilities by construction.
+  → ASSERTED by SM-4 / SM-6 (cross-path equivalence, DW inheritance) — tracker
+    T8/T9 (``skip``-with-TODO until those PRDs land). Documented here.
+* **INV-6 — same guardrails.** The loop driver's gates (test→lint→Sentinel,
+  NO-QUESTIONS, halt-only-on-real-blocker) live in the shared
+  ``.cursor/skills/ralph/`` scripts, not duplicated per path.
+  → Single shared loop driver; cross-path equivalence (T8) covers it. Documented.
+
+Per PRD §7 ("call-graph assertions are brittle if done by grep") the INV-1..INV-3
+enforcement here prefers *actual invocation* (drive the endpoint, assert the
+shared function ran via a spy) over static grep, so a refactor that renames but
+preserves the spine doesn't false-fail. The static AST guards are an additional,
+narrowly-scoped backstop that only fires when a *new* spawn/synthesis/send site
+is introduced.
+
+If FastAPI is not installed (Mac shell during local Ralph iters) the endpoint
+tests skip cleanly; the pure AST/structural/unit tests still run.
+"""
+from __future__ import annotations
+
+import ast
+import asyncio
+import base64
+from pathlib import Path
+
+import pytest
+
+from openhands.server.push import ralph_events
+
+
+# --------------------------------------------------------------------------
+# Source locations (the v0 overlay tree, made importable by conftest)
+# --------------------------------------------------------------------------
+
+#: v0 overlay root, from `<root>/.pockethands-patches/v0/tests/ralph/<this file>`.
+_V0_ROOT = Path(__file__).resolve().parents[2]
+_RALPH_ROUTES = _V0_ROOT / 'openhands' / 'server' / 'routes' / 'ralph.py'
+_RALPH_SYNTHESIS = _V0_ROOT / 'openhands' / 'server' / 'routes' / 'ralph_synthesis.py'
+_RALPH_EVENTS = _V0_ROOT / 'openhands' / 'server' / 'push' / 'ralph_events.py'
+
+_CHECKBOX_PRD = (
+    '# Synthesized task\n\n'
+    '## TL;DR\n\nDo a thing.\n\n'
+    '## Tasks\n\n- [ ] T1 — do the thing\n'
+)
+
+
+def _parse(path: Path) -> ast.Module:
+    return ast.parse(path.read_text(encoding='utf-8'))
+
+
+def _find_function(tree: ast.AST, name: str):
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            return node
+    return None
+
+
+def _function_defs(tree: ast.AST, name: str) -> list:
+    return [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name
+    ]
+
+
+# --------------------------------------------------------------------------
+# INV-1 — one spawn function (static fork guard)
+# --------------------------------------------------------------------------
+
+
+def test_inv1_supervisor_spawn_is_called_from_exactly_one_place():
+    # The ACTUAL loop spawn is `supervisor.start_loop(...)`. INV-1 says no path
+    # re-implements that — so the attribute access `*.start_loop` must appear in
+    # exactly ONE function, and that function must be `_spawn_loop`. A new call
+    # site (a route forking its own spawn) trips this immediately.
+    tree = _parse(_RALPH_ROUTES)
+    start_loop_refs = [
+        n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr == 'start_loop'
+    ]
+    assert len(start_loop_refs) == 1, (
+        'supervisor.start_loop must be invoked from exactly ONE place '
+        '(_spawn_loop). A second reference means an entry path forked the spawn '
+        '— route it through _spawn_loop instead (INV-1).'
+    )
+
+    spawn = _find_function(tree, '_spawn_loop')
+    assert spawn is not None, '_spawn_loop must exist in routes/ralph.py (the spine)'
+    spawn_refs = [
+        n for n in ast.walk(spawn) if isinstance(n, ast.Attribute) and n.attr == 'start_loop'
+    ]
+    assert len(spawn_refs) == 1, 'the single supervisor.start_loop call lives inside _spawn_loop'
+
+
+def test_inv1_spawn_function_has_a_single_definition():
+    # One spine, literally: `_spawn_loop` is defined exactly once.
+    assert len(_function_defs(_parse(_RALPH_ROUTES), '_spawn_loop')) == 1
+
+
+# --------------------------------------------------------------------------
+# INV-2 — one synthesis function (static single-source)
+# --------------------------------------------------------------------------
+
+
+def test_inv2_synthesis_has_a_single_definition():
+    # `synthesize_prd_markdown` (+ `build_fallback_prd`) is the one message→PRD
+    # source of truth; the route imports it rather than embedding a prompt.
+    synth_tree = _parse(_RALPH_SYNTHESIS)
+    assert len(_function_defs(synth_tree, 'synthesize_prd_markdown')) == 1
+    assert len(_function_defs(synth_tree, 'build_fallback_prd')) == 1
+
+    routes_src = _RALPH_ROUTES.read_text(encoding='utf-8')
+    # The /synthesize route uses the shared seam by name (not a local re-impl).
+    assert 'synthesize_prd_markdown' in routes_src
+    assert 'build_fallback_prd' in routes_src
+
+
+# --------------------------------------------------------------------------
+# INV-3 — one notification path (static single-source + unit tag check)
+# --------------------------------------------------------------------------
+
+
+def test_inv3_send_ralph_event_is_the_single_exported_sender():
+    # One sender, exported as the single source of truth; no second sender.
+    assert len(_function_defs(_parse(_RALPH_EVENTS), 'send_ralph_event')) == 1
+    assert 'send_ralph_event' in ralph_events.__all__
+
+
+def test_inv3_every_lifecycle_kind_has_exactly_one_title_source():
+    # Every canonical ralph kind renders through the ONE `_DEFAULT_TITLES` map —
+    # no path carries a bespoke per-kind title. (A new kind added to the wire set
+    # without a title source, or a rogue extra title, trips this.)
+    from openhands.server.push.dispatcher import RALPH_KINDS
+
+    assert set(ralph_events._DEFAULT_TITLES) == set(RALPH_KINDS)
+    assert set(ralph_events._DEFAULT_BODIES) == set(RALPH_KINDS)
+
+
+def test_inv3_send_ralph_event_tags_every_push_autopilot_and_gocode():
+    # The whole point of INV-3: every loop-lifecycle push rides the unified
+    # dispatcher carrying {source:"gocode", autopilot:"true"} so the client can
+    # always tell it's an Autopilot event. Assert the tag pair reaches the
+    # dispatcher's `send_for_event` data payload for a representative kind.
+    captured: dict = {}
+
+    class _FakeDispatcher:
+        fcm_enabled = True
+
+        async def send_for_event(self, *, user_id, conversation_id, kind, title, body, data_extra):
+            captured['data_extra'] = data_extra
+            captured['kind'] = kind
+            captured['user_id'] = user_id
+            return 1
+
+    result = asyncio.run(
+        ralph_events.send_ralph_event(
+            _FakeDispatcher(),
+            kind=ralph_events.RALPH_COMPLETED,
+            user_id='github:1',
+            project_id='conv-1',
+        )
+    )
+    assert captured['data_extra']['source'] == 'gocode'
+    assert captured['data_extra']['autopilot'] == 'true'
+    assert captured['kind'] == 'ralph_completed'
+    assert result.successes == 1
+
+
+# --------------------------------------------------------------------------
+# INV-4 / INV-5 / INV-6 — documented here, asserted by sibling tasks
+# --------------------------------------------------------------------------
+
+
+def test_inv4_5_6_are_documented_and_delegated_to_sibling_tasks():
+    # These three invariants are about behaviour proven by *driving two paths and
+    # comparing* (oracle parity, capability set, guardrails) — their dedicated
+    # assertions live in the SM-5 / SM-4 / SM-6 smoke tests (tracker T4/T8/T9).
+    # This test documents that delegation so the module covers all six, and the
+    # module docstring is the authoritative INV-1..INV-6 reference. (A pure
+    # documentation anchor — it never fails, it keeps the six numbered in one
+    # place for the next maintainer.)
+    doc = __doc__ or ''
+    for inv in ('INV-1', 'INV-2', 'INV-3', 'INV-4', 'INV-5', 'INV-6'):
+        assert inv in doc, f'{inv} must be documented in this module (single-spine reference)'
+
+
+# --------------------------------------------------------------------------
+# Endpoint-driven call-graph assertions (the preferred, refactor-robust form)
+# --------------------------------------------------------------------------
+
+pytest.importorskip('fastapi')
+
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from openhands.server.routes import ralph as ralph_routes  # noqa: E402
+
+
+class _FakeUserAuth:
+    def __init__(self, user_id):
+        self._uid = user_id
+
+    async def get_user_id(self):
+        return self._uid
+
+
+class _SpawnSpy:
+    """Stand-in for `_spawn_loop` that records every call so a test can assert an
+    entry path reached the shared spine, without the supervisor's filesystem +
+    bash plumbing."""
+
+    def __init__(self, status=None):
+        self.calls: list[dict] = []
+        self.status = status or {
+            'status': 'running',
+            'loop_id': 'loop-spine',
+            'completed_tasks': 0,
+            'total_tasks': 1,
+        }
+
+    async def __call__(self, request, supervisor, user_id, *, project_id, prd, **kwargs):
+        self.calls.append({'user_id': user_id, 'project_id': project_id, 'prd': prd, **kwargs})
+        return self.status
+
+
+class _SeamSpy:
+    """Stand-in for `synthesize_prd_markdown` that records every call."""
+
+    def __init__(self, value):
+        self._value = value
+        self.calls: list[dict] = []
+
+    async def __call__(self, user_id, message, *, conversation_id=None, selected_repository=None):
+        self.calls.append(
+            {
+                'user_id': user_id,
+                'message': message,
+                'conversation_id': conversation_id,
+                'selected_repository': selected_repository,
+            }
+        )
+        return self._value
+
+
+def _make_client(monkeypatch, *, user_id='joseph-lewis', spawn=None, seam=None, with_jwt=True):
+    # `joseph-lewis` is the DEFAULT_ALLOWED_LOGINS identity (permissions.py), so
+    # it clears the `ralph:*` allow-list with no env override — same as the
+    # existing test_ralph_synthesize harness.
+    async def _fake_get_user_auth(request):
+        return _FakeUserAuth(user_id)
+
+    monkeypatch.setattr(ralph_routes, 'get_user_auth', _fake_get_user_auth)
+    monkeypatch.delenv('RALPH_ALLOWED_GITHUB_LOGINS', raising=False)
+    monkeypatch.delenv('OPENHANDS_ALLOWED_GITHUB_LOGINS', raising=False)
+    if spawn is not None:
+        monkeypatch.setattr(ralph_routes, '_spawn_loop', spawn)
+    if seam is not None:
+        monkeypatch.setattr(ralph_routes, 'synthesize_prd_markdown', seam)
+
+    app = FastAPI()
+    app.include_router(ralph_routes.ralph_router)
+    # The spawn spy replaces the supervisor entirely, but the dependency must
+    # still resolve — a sentinel object is enough.
+    app.dependency_overrides[ralph_routes.get_supervisor] = lambda: object()
+    headers = {'Authorization': 'Bearer test-jwt'} if with_jwt else {}
+    return TestClient(app, headers=headers)
+
+
+def _b64(text: str) -> str:
+    return base64.b64encode(text.encode('utf-8')).decode('ascii')
+
+
+# --- INV-1: both loop-start endpoints reach the shared `_spawn_loop` ---------
+
+
+def test_inv1_start_endpoint_reaches_shared_spawn(monkeypatch):
+    spy = _SpawnSpy()
+    client = _make_client(monkeypatch, spawn=spy)
+    resp = client.post(
+        '/api/v1/ralph/start',
+        json={'project_id': 'conv-1', 'prd_markdown': _b64(_CHECKBOX_PRD)},
+    )
+    assert resp.status_code == 200, resp.text
+    assert len(spy.calls) == 1, '/start must funnel through the shared _spawn_loop (INV-1)'
+    assert spy.calls[0]['project_id'] == 'conv-1'
+    assert spy.calls[0]['prd'] == _CHECKBOX_PRD
+
+
+def test_inv1_synthesize_endpoint_reaches_shared_spawn(monkeypatch):
+    spy = _SpawnSpy()
+    client = _make_client(monkeypatch, spawn=spy, seam=_SeamSpy(_CHECKBOX_PRD))
+    resp = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'do a thing', 'conversation_id': 'conv-1'},
+    )
+    assert resp.status_code == 200, resp.text
+    assert len(spy.calls) == 1, '/synthesize must auto-start via the SAME _spawn_loop (INV-1)'
+    assert spy.calls[0]['project_id'] == 'conv-1'
+
+
+# --- INV-2: the synthesis path reaches the shared synthesis seam -------------
+
+
+def test_inv2_synthesize_endpoint_reaches_shared_synthesis(monkeypatch):
+    seam = _SeamSpy(_CHECKBOX_PRD)
+    client = _make_client(monkeypatch, spawn=_SpawnSpy(), seam=seam)
+    resp = client.post(
+        '/api/v1/ralph/synthesize',
+        json={'message': 'do a thing', 'conversation_id': 'conv-1'},
+    )
+    assert resp.status_code == 200, resp.text
+    assert len(seam.calls) == 1, '/synthesize must draft the PRD via synthesize_prd_markdown (INV-2)'
+    assert seam.calls[0]['message'] == 'do a thing'
+    assert seam.calls[0]['conversation_id'] == 'conv-1'
+
+
+def test_inv2_start_does_not_re_synthesize(monkeypatch):
+    # /start carries a supplied PRD — it must NOT invoke the synthesis seam. This
+    # proves synthesis is centralized to the one path that needs it, not sprayed
+    # across loop-start endpoints.
+    seam = _SeamSpy(_CHECKBOX_PRD)
+    client = _make_client(monkeypatch, spawn=_SpawnSpy(), seam=seam)
+    resp = client.post(
+        '/api/v1/ralph/start',
+        json={'project_id': 'conv-1', 'prd_markdown': _b64(_CHECKBOX_PRD)},
+    )
+    assert resp.status_code == 200, resp.text
+    assert seam.calls == [], '/start must not re-synthesize a supplied PRD (INV-2)'
+
+
+# --- INV-3: the lifecycle push endpoint reaches the shared send_ralph_event --
+
+
+def test_inv3_notify_endpoint_reaches_shared_send_ralph_event(monkeypatch):
+    # `/notify` lazily imports `send_ralph_event` from the events module, so spy
+    # there. Bypass the ownership/workspace gates (covered by test_ralph_notify)
+    # to isolate the call-graph assertion: the push goes through the ONE sender.
+    calls: list[dict] = []
+
+    async def _spy(dispatcher, *, kind, user_id, project_id, **kwargs):
+        calls.append({'kind': kind, 'user_id': user_id, 'project_id': project_id, **kwargs})
+        return ralph_events.RalphEventResult(
+            kind=kind,
+            user_id=user_id,
+            conversation_id=project_id,
+            deep_link=ralph_events.deep_link_for(project_id),
+            send_attempted=False,
+            successes=0,
+        )
+
+    monkeypatch.setattr(ralph_events, 'send_ralph_event', _spy)
+    monkeypatch.setattr(ralph_routes, '_require_workspace', lambda sup, pid: None)
+    monkeypatch.setattr(ralph_routes, '_read_project_owner', lambda sup, pid: 'joseph-lewis')
+    monkeypatch.setattr(ralph_routes, '_read_project_origin', lambda sup, pid: (None, None))
+
+    client = _make_client(monkeypatch)
+    resp = client.post(
+        '/api/v1/ralph/notify',
+        json={'event': 'ralph_completed', 'project_id': 'conv-1'},
+    )
+    assert resp.status_code == 200, resp.text
+    assert len(calls) == 1, '/notify must emit through the shared send_ralph_event (INV-3)'
+    assert calls[0]['kind'] == 'ralph_completed'
+    assert calls[0]['user_id'] == 'joseph-lewis'
+    assert calls[0]['project_id'] == 'conv-1'
