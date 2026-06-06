@@ -40,6 +40,8 @@
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../features/conversations/manual_dynamic_workflow_action.dart'
+    show suggestMaxAgents;
 import 'ralph_api.dart';
 
 // ─── Command vocabulary ─────────────────────────────────────────────
@@ -81,6 +83,13 @@ enum SlashCommandKind {
 
   /// `/ralph-review [<slug>]` — list archives, or open one.
   review,
+
+  /// `/workflow <task>` (+ `/fanout` alias) — explicit Lane B launch of a
+  /// Dynamic Workflow (decompose → fan-out → synthesize). Unlike the rest of
+  /// this family it does NOT hit the Autopilot REST API: the agent runs it via
+  /// the `run_workflow` MCP tool, so dispatch returns a [SlashCommandWorkflowRequested]
+  /// for the composer to launch (Dynamic Workflows PRD §3.2 Lane B, T-DW4).
+  workflow,
 }
 
 // ─── Parsed command ─────────────────────────────────────────────────
@@ -159,6 +168,9 @@ class SlashCommandParser {
     'ralph',
     // ── `/auto` — short start alias ──
     'auto',
+    // ── Dynamic Workflows (Lane B) — explicit fan-out launch ──
+    'workflow',
+    'fanout',
   ];
 
   /// `^/(<token>)(\s+<args>)?$` — case-insensitive, args may span
@@ -203,6 +215,9 @@ class SlashCommandParser {
     'ralph-queue-remove': SlashCommandKind.queueRemove,
     'ralph-queue-clear': SlashCommandKind.queueClear,
     'ralph-review': SlashCommandKind.review,
+    // ── Dynamic Workflows (Lane B) ──
+    'workflow': SlashCommandKind.workflow,
+    'fanout': SlashCommandKind.workflow,
   };
 
   /// Parses [text] into a [ParsedSlashCommand], or returns `null` when
@@ -305,6 +320,30 @@ class SlashCommandStreamOpened extends SlashCommandResult {
   String toString() => 'SlashCommandStreamOpened()';
 }
 
+/// `/workflow <task>` (+ `/fanout`) requested an explicit Dynamic Workflow
+/// launch (Lane B, T-DW4). Unlike the other variants this carries no API
+/// result — the workflow runs through the `run_workflow` MCP tool, not the
+/// Autopilot REST API. The composer takes [task] + the auto-suggested
+/// [suggestedMaxAgents] cap, shows the cost-guardrail confirm sheet, and (on
+/// confirm) frames the message into a `run_workflow` call and sends it.
+class SlashCommandWorkflowRequested extends SlashCommandResult {
+  const SlashCommandWorkflowRequested({
+    required this.task,
+    required this.suggestedMaxAgents,
+  });
+
+  /// The free-text task after `/workflow` / `/fanout`, trimmed.
+  final String task;
+
+  /// The launch-time `maxAgents` cap suggested from the task size (the confirm
+  /// sheet surfaces it; the user can still cancel).
+  final int suggestedMaxAgents;
+
+  @override
+  String toString() =>
+      'SlashCommandWorkflowRequested(maxAgents: $suggestedMaxAgents)';
+}
+
 // ─── Handler ────────────────────────────────────────────────────────
 
 /// Routes a [ParsedSlashCommand] to the matching [RalphApi] call.
@@ -357,6 +396,8 @@ class SlashCommandHandler {
           return await _queueClear(baseUrl, projectId);
         case SlashCommandKind.review:
           return await _review(command, baseUrl, projectId);
+        case SlashCommandKind.workflow:
+          return _workflow(command);
       }
     } on RalphApiException catch (e) {
       return SlashCommandFailure(e.message,
@@ -594,6 +635,27 @@ class SlashCommandHandler {
           '${report.commits.length} commits.',
         );
     }
+  }
+
+  // ── /workflow, /fanout (Dynamic Workflows, Lane B) ──────────────
+
+  /// `/workflow <task>` / `/fanout <task>` — explicit Lane B launch (T-DW4).
+  /// This is a CLIENT-side hand-off, not a REST call: the workflow runs via the
+  /// `run_workflow` MCP tool, so we just validate the task is present and return
+  /// it (with the auto-suggested `maxAgents` cap) for the composer to confirm +
+  /// launch. Synchronous — no `await`, no [RalphApi] — but kept inside
+  /// [dispatch]'s try so its signature matches the other branches.
+  SlashCommandResult _workflow(ParsedSlashCommand command) {
+    if (command.args.isEmpty) {
+      return const SlashCommandFailure(
+        'Usage: /workflow <task> — describe the wide job to fan out.',
+        kind: SlashCommandKind.workflow,
+      );
+    }
+    return SlashCommandWorkflowRequested(
+      task: command.args,
+      suggestedMaxAgents: suggestMaxAgents(command.args),
+    );
   }
 
   // ── helpers ─────────────────────────────────────────────────────

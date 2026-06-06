@@ -590,4 +590,63 @@ void main() {
       expect((result as SlashCommandFailure).statusCode, 422);
     });
   });
+
+  // ── Dynamic Workflows — /workflow + /fanout (Lane B, T-DW4) ────────
+
+  group('SlashCommandParser.parse — /workflow + /fanout', () {
+    test('/workflow and /fanout both map to SlashCommandKind.workflow', () {
+      expect(
+          SlashCommandParser.parse('/workflow audit X')!.kind,
+          SlashCommandKind.workflow);
+      expect(
+          SlashCommandParser.parse('/fanout audit X')!.kind,
+          SlashCommandKind.workflow);
+    });
+
+    test('captures the task as trimmed args', () {
+      final p = SlashCommandParser.parse('/workflow   audit every .dart file  ');
+      expect(p!.args, 'audit every .dart file');
+      expect(p.command, 'workflow');
+    });
+
+    test('is case-insensitive and survives the back-compat /ralph family', () {
+      expect(SlashCommandParser.parse('/FANOUT go')!.kind,
+          SlashCommandKind.workflow);
+      // The new tokens never shadow the existing ones.
+      expect(SlashCommandParser.parse('/ralph-status')!.kind,
+          SlashCommandKind.status);
+    });
+  });
+
+  group('SlashCommandHandler.dispatch — /workflow (no REST call)', () {
+    test('dispatch returns a workflow request with a suggested maxAgents cap',
+        () async {
+      final adapter = _happyAdapter();
+      final result = await _dispatch(adapter, '/workflow audit 200 files');
+      expect(result, isA<SlashCommandWorkflowRequested>());
+      final req = result as SlashCommandWorkflowRequested;
+      expect(req.task, 'audit 200 files');
+      // 200 explicit subtasks clamps to the 110 hard ceiling.
+      expect(req.suggestedMaxAgents, 110);
+      // No Autopilot REST endpoint was touched — this is a client-side hand-off.
+      expect(adapter.hasRequest, isFalse);
+    });
+
+    test('a bare /workflow with no task → SlashCommandFailure', () async {
+      final adapter = _happyAdapter();
+      final result = await _dispatch(adapter, '/workflow');
+      expect(result, isA<SlashCommandFailure>());
+      expect((result as SlashCommandFailure).kind, SlashCommandKind.workflow);
+      expect(adapter.hasRequest, isFalse);
+    });
+
+    test('/fanout dispatches identically to /workflow', () async {
+      final adapter = _happyAdapter();
+      final result =
+          await _dispatch(adapter, '/fanout review every module');
+      expect(result, isA<SlashCommandWorkflowRequested>());
+      expect((result as SlashCommandWorkflowRequested).task,
+          'review every module');
+    });
+  });
 }

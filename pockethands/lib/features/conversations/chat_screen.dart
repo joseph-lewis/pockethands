@@ -82,6 +82,7 @@ import 'event.dart';
 import 'events_service.dart';
 import 'file_upload_service.dart';
 import 'manual_autopilot_action.dart';
+import 'manual_dynamic_workflow_action.dart';
 import 'message_bubble.dart';
 import 'model_badge.dart';
 import 'outbox_repository.dart';
@@ -2146,7 +2147,7 @@ class ComposerState {
 /// knows which downstream picker to invoke. Internal — never
 /// surfaces in widget tests directly; tests drive the sheet rows
 /// by their `ValueKey`s.
-enum _AttachSource { camera, gallery, file, clipboard, autopilot }
+enum _AttachSource { camera, gallery, file, clipboard, autopilot, workflow }
 
 /// Canonical copy + timing for the §3.3 auto-fire "Undo" snackbar. Centralized
 /// here (Phase 4) so the message, the ~8s window, and the action label have a
@@ -2657,6 +2658,18 @@ class _ComposerState extends ConsumerState<Composer> {
         message = 'Autopilot stream opened.';
         clearField = true;
         openStream = true;
+      case SlashCommandWorkflowRequested(task: final t):
+        // Lane B (T-DW4): clear the `/workflow …` command out of the composer,
+        // then hand the bare task to the shared launcher (confirm sheet +
+        // `run_workflow` framing). Returns early so we don't also flash a
+        // SnackBar over the confirm sheet.
+        _textController.clear();
+        ref
+            .read(composerControllerProvider(widget.conversationId).notifier)
+            .updateText('');
+        unawaited(ref.read(composerDraftStoreProvider).clear(_draftKey));
+        await _runAsDynamicWorkflow(taskOverride: t);
+        return;
     }
     if (clearField) {
       _textController.clear();
@@ -2673,6 +2686,9 @@ class _ComposerState extends ConsumerState<Composer> {
     // `SlashCommandStreamOpened` events are not threaded through. Push (not go)
     // so the back button returns to the chat.
     if (openStream) {
+      // Re-guard: the workflow branch above can `await`, so the analyzer now
+      // sees this `context` use as flowing past an async gap.
+      if (!mounted) return;
       GoRouter.of(context).pushNamed(
         RalphStreamScreen.routeName,
         pathParameters: {'projectId': widget.conversationId},
@@ -2769,6 +2785,14 @@ class _ComposerState extends ConsumerState<Composer> {
                     );
                   },
                 ),
+                // Dynamic Workflows PRD §3.2 Lane B (T-DW4): the explicit
+                // "Run as Dynamic Workflow" entry — one tap opens the
+                // cost-guardrail confirm sheet, then fans the message out via
+                // the `run_workflow` MCP tool.
+                DynamicWorkflowOverflowMenuItem(
+                  onRunWorkflow: () =>
+                      Navigator.of(sheetCtx).pop(_AttachSource.workflow),
+                ),
               ],
             ),
           ),
@@ -2787,7 +2811,44 @@ class _ComposerState extends ConsumerState<Composer> {
         await _pasteImageFromClipboard();
       case _AttachSource.autopilot:
         await _startAutopilot();
+      case _AttachSource.workflow:
+        await _runAsDynamicWorkflow();
     }
+  }
+
+  /// Explicit Lane B launch of a Dynamic Workflow (Dynamic Workflows PRD §3.2,
+  /// T-DW4). Shared by the "Run as Dynamic Workflow" overflow entry and the
+  /// `/workflow` / `/fanout` slash commands (which pass the task via
+  /// [taskOverride]).
+  ///
+  /// Flow: resolve the task (the slash arg, or the current composer text), show
+  /// the cost-guardrail confirm sheet (which surfaces the auto-suggested
+  /// `maxAgents` cap), and on confirm frame the message into a `run_workflow`
+  /// call with [buildRunWorkflowMessage] and send it as a normal agent turn —
+  /// the agent then invokes the `run_workflow` MCP tool (T-DW1). Nothing is sent
+  /// if the task is empty or the user cancels.
+  Future<void> _runAsDynamicWorkflow({String? taskOverride}) async {
+    final task = (taskOverride ??
+            ref.read(composerControllerProvider(widget.conversationId)).text)
+        .trim();
+    if (task.isEmpty) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text('Type a request first, then run it as a workflow.'),
+        ),
+      );
+      return;
+    }
+    final maxAgents =
+        await showDynamicWorkflowConfirmSheet(context, task: task);
+    if (!mounted || maxAgents == null) return; // cancelled / dismissed.
+
+    final framed = buildRunWorkflowMessage(task, maxAgents: maxAgents);
+    final notifier =
+        ref.read(composerControllerProvider(widget.conversationId).notifier);
+    _textController.text = framed;
+    notifier.updateText(framed);
+    await _sendAgentTurn(notifier);
   }
 
   Future<void> _pickImageFrom(ImagePickerSource source) async {
