@@ -1,0 +1,41 @@
+# v53 — GoCode OPTIONAL server crash-persist route (Post-Install Runtime-Crash
+# Self-Heal PRD §3.6, T-RC5). Mounts the stretch crash endpoints on the LIVE
+# app_server (the rest of the feature is client-only):
+#   POST /api/v1/apk/crash        (JWT-scoped, extra="forbid") -> {crashId}
+#   GET  /api/v1/apk/crash/:id    (owner-only; foreign/unknown id -> 404)
+# The two new route modules (apk_crash.py + apk_crash_flow.py, T-RC5) ride in, and
+# app_server/app.py gains the `apk_crash_router` include (a clean SUPERSET of the
+# v52 router set — every prior router is preserved, only the crash route is added).
+# All testable logic (id minting, the per-user path layout, persist/load with
+# owner-scoped isolation, the log-tail cap, the symbolication seam) lives in the
+# FastAPI-free apk_crash_flow.py; the route module is a thin web adapter. The crash
+# report is persisted UNDER the JWT sub only (per-user isolation, PRD §5); a crashId
+# minted by user A is unreadable to user B. Pure additive Python overlay on top of
+# :patches-v52 (no new pip deps, no system packages). COPY into BOTH the live tree
+# (/app/openhands/...) and the in-image overlay mirror
+# (/app/.pockethands-patches/v0/openhands/...) per the runbook.
+FROM pockethands-openhands:e3d9abf-patches-v52
+
+# Build context is the deploy dir with `.pockethands-patches/` mapped to `patches/`
+# (per DEPLOY_RUNBOOK §2.5, matching Dockerfile.v52). The COPY sources below are the
+# CANONICAL repo-tracked overlay files — NOT a transient `v53-stage/` build dir.
+# This makes the image rebuildable from git alone (centralized source of truth).
+
+# --- live tree (what the running app imports) ---
+COPY patches/v0/openhands/server/routes/apk_crash.py /app/openhands/server/routes/apk_crash.py
+COPY patches/v0/openhands/server/routes/apk_crash_flow.py /app/openhands/server/routes/apk_crash_flow.py
+COPY patches/v0/openhands/app_server/app.py /app/openhands/app_server/app.py
+
+# --- in-image overlay mirror (source-of-truth copy for redeploy-from-image) ---
+COPY patches/v0/openhands/server/routes/apk_crash.py /app/.pockethands-patches/v0/openhands/server/routes/apk_crash.py
+COPY patches/v0/openhands/server/routes/apk_crash_flow.py /app/.pockethands-patches/v0/openhands/server/routes/apk_crash_flow.py
+COPY patches/v0/openhands/app_server/app.py /app/.pockethands-patches/v0/openhands/app_server/app.py
+RUN find /app/openhands/server/routes /app/openhands/app_server -maxdepth 1 -name __pycache__ -type d -prune -exec rm -rf {} + || true
+
+# In-container import smoke (route-reachability check): the new route module + its
+# pure flow must import cleanly and expose the router so the v53 app_server boots
+# with the crash endpoints mounted (runbook §2.5 acceptance — fails the build early
+# if the overlay has a syntax/import error).
+RUN python -c "from openhands.server.routes.apk_crash import apk_crash_router; assert any(getattr(r, 'path', '') == '/api/v1/apk/crash' for r in apk_crash_router.routes), 'apk crash route missing'; import openhands.server.routes.apk_crash_flow as f; assert f.is_valid_crash_id(f.new_crash_id()); print('apk_crash overlay import smoke OK')"
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v53"

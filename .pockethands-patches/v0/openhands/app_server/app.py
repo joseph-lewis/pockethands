@@ -429,6 +429,20 @@ app.include_router(git_ops_router)
 from openhands.server.routes.apk_build import apk_build_router
 app.include_router(apk_build_router)
 
+# PocketHands GOCODE_APK_RUNTIME_CRASH_SELFHEAL — OPTIONAL server crash persist
+# (Post-Install Runtime-Crash Self-Heal PRD §3.6, T-RC5). Mounts the stretch
+# endpoints on the LIVE app_server (mirrors the apk_build_router precedent directly
+# above): POST /api/v1/apk/crash (JWT-scoped, extra="forbid") -> {crashId}, and
+# GET /api/v1/apk/crash/:id (owner-only; a foreign/unknown id reads as 404). The
+# feature is client-only for v1 — these let a seeded chat reference a stable crashId
+# instead of inlining the whole log tail. Per-user isolation: the report is stored
+# UNDER the JWT sub only (never the body), and load_crash reads only the caller's
+# own user segment, so a crashId minted by user A is unreadable to user B. All
+# testable logic (id minting, path layout, persist/load, log-tail cap, the
+# symbolication seam) lives in apk_crash_flow.py (FastAPI-free, unit-tested).
+from openhands.server.routes.apk_crash import apk_crash_router
+app.include_router(apk_crash_router)
+
 # PocketHands Phase 6 — FCM push device-token endpoints (notifications PRD §Phase 6).
 # Mounts POST /api/v1/push/device-tokens + /api/v1/push/device-tokens/test on the
 # LIVE app_server (mirrors the transcription_router/oracle_router precedent above) —
