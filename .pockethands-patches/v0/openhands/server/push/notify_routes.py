@@ -90,6 +90,14 @@ _CODE_GEN_ATTEMPTS = 20  # PK-collision retries; 1M space ⇒ effectively never 
 CLAIM_RATE_WINDOW_S = 600.0
 CLAIM_RATE_MAX = 10
 
+# /notify/launch anti-abuse (Remote Autopilot Launch PRD §3.4 invariant 4 / §7
+# #3): max 10 server-loop launches per ``gck_`` key per 10-min window. A leaked
+# key cannot spin up unbounded server loops. Keyed by the KEY HASH (not the
+# user) so the budget binds to the specific credential — mirrors /pair/claim's
+# per-IP brute-force defense.
+LAUNCH_RATE_WINDOW_S = 600.0
+LAUNCH_RATE_MAX = 10
+
 # /notify/send dedupe: coalesce duplicate sends within 30s (PRD §3.2).
 DEDUPE_WINDOW_S = 30.0
 
@@ -536,6 +544,10 @@ _dedupe_cache: dict[tuple[str, str], float] = {}
 # (PRD §3.2 rate limit). Keyed by webhook so one builder's flood cannot starve
 # another's budget.
 _webhook_fire_attempts: dict[str, list[float]] = {}
+# key_hash → list[monotonic timestamps] of recent /notify/launch attempts
+# (Remote Autopilot Launch PRD §3.4 invariant 4). Keyed by the ``gck_`` key hash
+# so a leaked key has its own bounded launch budget (never the plaintext key).
+_launch_attempts: dict[str, list[float]] = {}
 
 
 def _now_monotonic() -> float:
@@ -575,6 +587,25 @@ def _check_webhook_fire_rate(webhook_id: str) -> bool:
         return len(bucket) <= WEBHOOK_FIRE_RATE_MAX
 
 
+def _check_launch_rate(key_hash: str) -> bool:
+    """Record a launch attempt for ``key_hash``; True if within budget (§3.4 #4).
+
+    Prunes timestamps older than :data:`LAUNCH_RATE_WINDOW_S`, appends the
+    current attempt (counted whether or not the launch ultimately succeeds — a
+    leaked key's budget is consumed by every authenticated call), and returns
+    False once the window count exceeds :data:`LAUNCH_RATE_MAX` (route → 429).
+    Keyed by the ``gck_`` key hash so the cap binds to the specific credential,
+    not the user — mirrors :func:`_check_claim_rate`.
+    """
+    now = _now_monotonic()
+    cutoff = now - LAUNCH_RATE_WINDOW_S
+    with _state_lock:
+        bucket = [t for t in _launch_attempts.get(key_hash, ()) if t >= cutoff]
+        bucket.append(now)
+        _launch_attempts[key_hash] = bucket
+        return len(bucket) <= LAUNCH_RATE_MAX
+
+
 def _dedupe_should_send(user_id: str, dedupe_key: str) -> bool:
     """Return True if this ``(user_id, dedupe_key)`` is OUTSIDE the dedupe window.
 
@@ -601,6 +632,7 @@ def _reset_rate_limit_state() -> None:
         _claim_attempts.clear()
         _dedupe_cache.clear()
         _webhook_fire_attempts.clear()
+        _launch_attempts.clear()
 
 
 # --------------------------------------------------------------------------
@@ -875,6 +907,7 @@ async def _launch_loop(
 @notify_router.post("/launch")
 async def notify_launch(
     body: LaunchRequest,
+    request: Request,
     user_id: str = Depends(_require_api_key_user),
     session_factory: sessionmaker[Session] = Depends(get_session_factory),
 ) -> Any:
@@ -888,7 +921,23 @@ async def notify_launch(
     here regardless. Exactly one of ``message`` / ``prd_markdown`` is required
     (422 on neither/both). The mint bridge + loop spawn are wired by later
     tasks; this skeleton delegates to :func:`_launch_loop`.
+
+    Rate-limited per ``gck_`` key (PRD §3.4 invariant 4 / §7 #3): max
+    :data:`LAUNCH_RATE_MAX` launches per :data:`LAUNCH_RATE_WINDOW_S` window →
+    429, so a leaked key cannot spin up unbounded server loops. Checked AFTER
+    auth (a valid key is required, so a bad key is a 401 that never consumes
+    budget) but BEFORE the expensive mint/spawn. Keyed by the key HASH — the
+    auth dependency already proved the header carries a valid ``gck_`` key, so
+    re-hashing it here yields the same binding without holding the plaintext.
     """
+    # ``_require_api_key_user`` already validated the Bearer ``gck_`` token, so
+    # this header read is guaranteed present + well-formed; hashing it gives the
+    # stable per-credential bucket key (never the plaintext key in memory).
+    _scheme, _, token = (request.headers.get("authorization") or "").partition(" ")
+    if not _check_launch_rate(hash_api_key(token.strip())):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "too many launches"
+        )
     return await _launch_loop(
         user_id=user_id, body=body, session_factory=session_factory,
     )
