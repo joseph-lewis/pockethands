@@ -1,0 +1,44 @@
+# v54 — FIX: register the GoCode "Install" detection probe route on the LIVE server.
+#
+# ROOT CAUSE (found by the APK real-E2E, 2026-06-06): the deployed
+# :patches-v52 image was baked from the iter-049 `apk_build.py` (build-only),
+# BEFORE iter-051 (commit 4f713eb) added `@apk_build_router.get('/detect')` and
+# the `apk_detect_flow.py` pure-flow module it imports. As a result the live
+# server's `apk_build_router` exposes ONLY the /build* routes — `GET
+# /api/v1/apk/detect` falls through to the SPA catch-all and returns HTML, so the
+# Install button's detection probe never sees `installable:true` and the button
+# never shows for anyone.
+#
+# Confirmed on the live container (e3d9abf-patches-v52):
+#   - `grep -c "router.get..detect" apk_build.py` == 0
+#   - apk_build_router.routes == [/build, /build/{id}/stream, /build/{id}/result,
+#     /build/{id}/apk]   (no /detect)
+#   - apk_detect_flow.py == ABSENT from the image
+#
+# THE FIX (pure additive overlay, no new pip deps / system packages):
+# re-COPY the CURRENT repo `apk_build.py` (which has the /detect route) AND the
+# `apk_detect_flow.py` it imports (without which the router import would crash on
+# boot). app.py already includes apk_build_router on v52, so no app.py change is
+# needed — the route simply starts resolving once the file carries it.
+#
+# Build context is the deploy dir with `.pockethands-patches/` mapped to
+# `patches/` (DEPLOY_RUNBOOK §2.5). COPY into BOTH the live tree
+# (/app/openhands/...) and the in-image overlay mirror
+# (/app/.pockethands-patches/v0/openhands/...) per the runbook.
+FROM pockethands-openhands:e3d9abf-patches-v52
+
+# --- live tree (what the running app imports) ---
+COPY patches/v0/openhands/server/routes/apk_build.py /app/openhands/server/routes/apk_build.py
+COPY patches/v0/openhands/server/routes/apk_detect_flow.py /app/openhands/server/routes/apk_detect_flow.py
+
+# --- in-image overlay mirror (source-of-truth copy for redeploy-from-image) ---
+COPY patches/v0/openhands/server/routes/apk_build.py /app/.pockethands-patches/v0/openhands/server/routes/apk_build.py
+COPY patches/v0/openhands/server/routes/apk_detect_flow.py /app/.pockethands-patches/v0/openhands/server/routes/apk_detect_flow.py
+
+# Drop any stale bytecode so the new sources are the only thing importable.
+RUN find /app/openhands/server/routes -maxdepth 1 -name __pycache__ -type d -prune -exec rm -rf {} + || true
+
+# Import smoke: the /detect route MUST be present, and apk_detect_flow must import.
+RUN python -c "from openhands.server.routes.apk_build import apk_build_router; paths=[getattr(r,'path','') for r in apk_build_router.routes]; assert '/api/v1/apk/detect' in paths, 'detect route missing: '+repr(paths); import openhands.server.routes.apk_detect_flow as f; assert callable(f.detect_installable); print('apk detect overlay import smoke OK -> '+repr(sorted(paths)))"
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v54"
