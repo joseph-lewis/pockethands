@@ -107,6 +107,18 @@ const Map<String, McpOptOutCopy> kMcpOptOutCopy = <String, McpOptOutCopy>{
     confirmLabel: 'Turn off',
     isArchive: false,
   ),
+  // T-DW1 — Dynamic Workflows is a transport-first stdio bridge client,
+  // not a per-user container, so opting out just disconnects the tool.
+  // Nothing is stored in the app and the user's bridge key is untouched,
+  // so there is no archive / restore window.
+  'claude-workflows': McpOptOutCopy(
+    title: 'Turn off Dynamic Workflows?',
+    body: 'This immediately disconnects the fan-out workflow tool from '
+        'your bridge. Nothing is stored in the app, so there is no restore '
+        'window — your bridge key stays in your local creds, untouched.',
+    confirmLabel: 'Turn off',
+    isArchive: false,
+  ),
 };
 
 /// Resolve the opt-out copy for [entry]. Falls back to a safe generic

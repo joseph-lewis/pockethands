@@ -56,6 +56,13 @@ const Map<String, ({String titleNeedle, String bodyNeedle, bool isArchive})>
     bodyNeedle: 'tears down your Marionette emulator',
     isArchive: false,
   ),
+  // T-DW1 — Dynamic Workflows: a transport-first stdio bridge client, so
+  // opt-out just disconnects the tool with no archive / restore window.
+  'claude-workflows': (
+    titleNeedle: 'Dynamic Workflows',
+    bodyNeedle: 'disconnects the fan-out workflow tool',
+    isArchive: false,
+  ),
 };
 
 GlobalMcpCatalogEntry _entry(String name) =>

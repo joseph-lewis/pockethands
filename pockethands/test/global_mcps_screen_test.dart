@@ -132,12 +132,12 @@ Future<void> _seedActiveAccount(InMemoryAccountStore store) async {
   );
 }
 
-/// The six catalog cards overflow the default 800×600 test surface,
+/// The seven catalog cards overflow the default 800×600 test surface,
 /// and `ListView` only builds tiles near the viewport — so off-screen
-/// switches can't be found or tapped. A tall surface keeps all six
+/// switches can't be found or tapped. A tall surface keeps all seven
 /// rows realised for the duration of the test.
 void _setTallViewport(WidgetTester tester) {
-  tester.view.physicalSize = const Size(800, 1800);
+  tester.view.physicalSize = const Size(800, 2200);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -322,12 +322,30 @@ void main() {
   });
 
   group('kGlobalMcpCatalog', () {
-    test('is the fixed 6-entry Part-2 set in mockup order', () {
+    test('is the Part-2 set + the T-DW1 workflows entry in order', () {
       expect(
         kGlobalMcpCatalog.map((e) => e.name).toList(),
         ['sentinel', 'obsidian', 'mempalace', 'dbmcp', 'playwright',
-            'marionette'],
+            'marionette', 'claude-workflows'],
       );
+    });
+
+    // T-DW1: Dynamic Workflows is a transport-first **stdio** MCP, not a
+    // docker container. It carries the npx bridge-client command and is
+    // flagged [isStdio]; every other catalog entry is a docker MCP.
+    test('only claude-workflows is a transport-first stdio entry', () {
+      final stdio = kGlobalMcpCatalog.where((e) => e.isStdio).toList();
+      expect(stdio.map((e) => e.name).toList(), ['claude-workflows']);
+      final wf = stdio.single;
+      expect(wf.stdioEntry, {
+        'command': 'npx',
+        'args': ['-y', '@bigsms/claude-workflows', 'mcp'],
+      });
+      // The docker MCPs carry no stdio command.
+      for (final e in kGlobalMcpCatalog.where((e) => e.name != 'claude-workflows')) {
+        expect(e.isStdio, isFalse, reason: e.name);
+        expect(e.stdioEntry, isNull, reason: e.name);
+      }
     });
 
     // T18 (PRD §5.3): the five general-purpose MCPs ship a bundled usage
@@ -352,7 +370,7 @@ void main() {
   });
 
   group('GlobalMcpsScreen', () {
-    testWidgets('renders all six catalog entries with Install CTAs',
+    testWidgets('renders all seven catalog entries with Install CTAs',
         (tester) async {
       _setTallViewport(tester);
       final store = InMemoryAccountStore();
@@ -374,7 +392,7 @@ void main() {
           reason: entry.name,
         );
       }
-      expect(find.widgetWithText(FilledButton, 'Install'), findsNWidgets(6));
+      expect(find.widgetWithText(FilledButton, 'Install'), findsNWidgets(7));
       // DBMCP carries its per-project-setup hint (PRD §3.4).
       expect(find.text('Requires per-project setup'), findsOneWidget);
     });

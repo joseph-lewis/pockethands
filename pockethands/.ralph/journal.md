@@ -26,3 +26,13 @@
 - Files changed: .ralph/tracker.md
 - Commit: (this iter)
 - Notes: Prev PRD (branded notification T-S1..T-S6) completed @ iter-052; queue advanced + re-scaffolded fresh tracker w/ placeholder. Replaced placeholder with real T-DW1..T-DW7 (each w/ PRD verify criteria). No code touched. Next iter picks up T-DW1.
+
+### iter-048 @ 2026-06-06 15:51
+- Task picked: T-DW1: Register `@bigsms/claude-workflows` as a bundled/opt-in stdio MCP (transport-first, NOT docker YAML); surface as opt-in toggle on Global MCPs screen
+- Result: success
+- Tests: pass (flutter test test/global_mcps_screen_test.dart test/mcp_optout_confirm_dialog_test.dart → 43 passed; full suite forbidden per long-running rule 6)
+- Lint: pass (flutter analyze — No issues found, 3.7s)
+- Sentinel: pass (runId k66fe024inwpozrhc6smndwc — verdict pass, 0 findings; 8/8 analyzer modules hit transient 429 rate-limit → infra, skip_if_unreachable=true → gate passes per §15)
+- Files changed: lib/features/settings/global_mcps_screen.dart, lib/features/settings/mcp_optout_confirm_dialog.dart, test/global_mcps_screen_test.dart, test/mcp_optout_confirm_dialog_test.dart
+- Commit: (this iter)
+- Notes: Added 7th catalog entry "claude-workflows" (Dynamic Workflows) with new optional `stdioEntry`/`isStdio` on GlobalMcpCatalogEntry → transport-first stdio, NO mcp-catalog/*.yml added (respects PRD §2/§6 "not a docker catalog YAML"). Opt-in reuses existing POST/DELETE mcp_opt_ins routes; server creds/mcp_config wiring is T-DW2. bundledRule=false until T-DW3 ships the usage rule. No engine code added to pockethands (PRD §6 non-goal honored).

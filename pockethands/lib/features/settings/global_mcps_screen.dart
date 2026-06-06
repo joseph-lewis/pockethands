@@ -58,6 +58,7 @@ class GlobalMcpCatalogEntry {
     required this.stores,
     required this.serverResource,
     this.bundledRule = false,
+    this.stdioEntry,
   });
 
   final String name;
@@ -79,6 +80,23 @@ class GlobalMcpCatalogEntry {
   /// only ever exists once a user opts in per-project — §5.1.1). Drives
   /// the row's "Includes usage rules" affordance (T18 / §5.4).
   final bool bundledRule;
+
+  /// For a transport-first **stdio** MCP (PRD §2 / T-DW1) — the npx stdio
+  /// command this opt-in registers INSTEAD of provisioning a per-user
+  /// docker container. `null` for the docker-image catalog MCPs. When set
+  /// (shaped `{command, args}`, the [classifyMcpEntry] stdio form), the
+  /// entry rides the transport-first Add-MCP lane: the opt-in writes this
+  /// command into the user's `mcp_config` rather than spinning up a
+  /// container, and the row shows no container footprint. Dynamic
+  /// Workflows is the first such entry —
+  /// `{"command":"npx","args":["-y","@bigsms/claude-workflows","mcp"]}`.
+  final Map<String, Object?>? stdioEntry;
+
+  /// True for a transport-first stdio MCP (it carries a [stdioEntry]) —
+  /// i.e. a remote-bridge client like `@bigsms/claude-workflows`, not a
+  /// per-user docker container. Drives the no-container copy on its row
+  /// and install snackbar.
+  bool get isStdio => stdioEntry != null;
 }
 
 /// The fixed Part-2 catalog — five Part-1 entries + marionette, in the
@@ -142,6 +160,26 @@ const List<GlobalMcpCatalogEntry> kGlobalMcpCatalog = <GlobalMcpCatalogEntry>[
     stores: 'nothing — an Android emulator session',
     serverResource: '~2 GB emulator',
     bundledRule: true,
+  ),
+  // T-DW1 (Dynamic Workflows PRD §4). A transport-first **stdio** MCP, NOT
+  // a docker catalog YAML: opting in registers the npx bridge client
+  // `@bigsms/claude-workflows` in the user's mcp_config (the [stdioEntry]
+  // below) so the agent gets a `run_workflow` tool that fans a hard task
+  // out across many cheap workers on the user's own bridge. There is no
+  // per-user container — the key stays in the user's local creds (§5).
+  // `bundledRule` stays false here; T-DW3 ships the usage microagent and
+  // flips it on.
+  GlobalMcpCatalogEntry(
+    name: 'claude-workflows',
+    displayName: 'Dynamic Workflows',
+    icon: Icons.hub_outlined,
+    description: 'Fan out a hard task across many cheap workers on your bridge',
+    stores: 'nothing — your bridge key stays in your local creds',
+    serverResource: 'none — a stdio client to your bridge',
+    stdioEntry: <String, Object?>{
+      'command': 'npx',
+      'args': <String>['-y', '@bigsms/claude-workflows', 'mcp'],
+    },
   ),
 ];
 
@@ -456,8 +494,14 @@ class GlobalMcpsScreen extends ConsumerWidget {
           SnackBar(
             content: Text(
               turnOn
-                  ? 'Installing ${entry.displayName} — your isolated '
-                      'container will be ready in ~30s'
+                  // A transport-first stdio MCP (T-DW1) has no per-user
+                  // container to spin up — it just registers the bridge
+                  // client — so it gets its own no-container copy.
+                  ? (entry.isStdio
+                      ? 'Enabling ${entry.displayName} — connecting to '
+                          'your bridge'
+                      : 'Installing ${entry.displayName} — your isolated '
+                          'container will be ready in ~30s')
                   : '${entry.displayName} uninstalled',
             ),
           ),
