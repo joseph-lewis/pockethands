@@ -7,13 +7,7 @@
 ## Tasks
 
 <!-- TASKS_START -->
-- [ ] Rising-bubble sound plays in ALL six states (foreground/background/cold-start × Android/iOS) from the test matrix.
-- [x] Upgrade installs (Android) pick up the new sound (channel bumped).
-- [x] Server `build_payload` emits the `android` + `apns` sound blocks, with a unit test, and a data-only push emits neither.
-- [x] Bundled asset confirmed present in built APK + `.app`.
-- [x] No regression: deep-link, title decoration, dedup, retry all still pass.
-- [x] Feature Catalog updated (✅ branded sound).
-- [x] All work committed (AGENTS.md rule 5 — commit before any Ralph op).
+- [ ] FIRST_TASK: Fill this in. The PRD had no checkboxes — edit .ralph/tracker.md and add real, independently-verifiable tasks before running the loop.
 <!-- TASKS_END -->
 
 ## When all boxes are checked
