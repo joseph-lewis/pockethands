@@ -106,3 +106,13 @@
 - Files changed: lib/features/apk_install/apk_detect_service.dart, lib/features/apk_install/apk_build_service.dart, lib/features/apk_install/apk_build_sheet.dart, lib/features/apk_install/install_app_bar_action.dart, lib/features/projects/project_detail_screen.dart, test/features/apk_install/apk_detect_service_test.dart, test/features/apk_install/apk_build_service_test.dart, test/features/apk_install/install_app_bar_action_test.dart
 - Commit: <set on commit>
 - Notes: Flutter client + UI for the build farm. apk_detect_service (SOLID gate, fail-closed: any auth/network/parse error → not-installable so no false button). apk_build_service (startBuild 429→isInFlight; streamBuild SSE via static parseSse mirroring RalphApi; downloadApk streams into app-private apk_install/ matching file_paths.xml, .part→final rename, sha256-verify before native install — modelled on ModelManagerService). apk_build_sheet (live SSE checklist + wall-clock timer, timer cancelled in dispose+on-terminal, mounted-guarded; success shows total time per operator ask; failure returns result for T-IA7). install_app_bar_action wired into ProjectDetailScreen (hidden unless installable; multi-candidate picker; flips Install→Open via apkInstalledProvider invalidate). The "Verify (full, emulator)" E2E (tap→build→install on emulator-5554, time it) is the deferred on-device verification step — contract is locked by the 33 unit/widget tests; emulator round-trip belongs to the E2E pass (same pattern as T-IA5).
+
+### iter-056 @ 2026-06-06 18:22
+- Task picked: FOLLOW-UP — fix stale test/core/cache/app_database_test.dart (asserted schemaVersion==5, committed schema is 6)
+- Result: success
+- Tests: pass (flutter test test/core/cache/app_database_test.dart --timeout=30s → +4 All tests passed; scoped per hazard rule §6)
+- Lint: pass (flutter analyze test/core/cache/app_database_test.dart → No issues found, 0.8s)
+- Sentinel: skipped (run jjqgdpddntyoznnvrsykleuv failed ANALYZER_NO_REPO_ACCESS — Core container can't read the repo from disk; infra reason, skip_if_unreachable=true → pass per §15/§221)
+- Files changed: test/core/cache/app_database_test.dart
+- Commit: <set on commit>
+- Notes: Test-only change. Bumped the schema-version assertion 5→6 and updated the description (v6 = Hybrid Local-EDIT T-H1 added offline_edit_repos, per app_database.dart:293/343-352). Added a v6 round-trip test: insert an OfflineEditReposCompanion (accountId/repoKey/rootPath) into db.offlineEditRepos, select, assert the row + the table-def defaults (fileCount=0, bytes=0, status='ready'). No production code touched. 1 FOLLOW-UP remains (the 2 pre-existing project_detail_screen_test.dart failures).

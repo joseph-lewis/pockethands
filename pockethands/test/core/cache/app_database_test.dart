@@ -19,9 +19,30 @@ void main() {
     await db.close();
   });
 
-  test('schema is at version 5 (Offline-Ask T-L6 added local_conversations + '
-      'local_events)', () {
-    expect(db.schemaVersion, 5);
+  test('schema is at version 6 (Hybrid Local-EDIT T-H1 added '
+      'offline_edit_repos)', () {
+    expect(db.schemaVersion, 6);
+  });
+
+  test('v6 offline_edit_repos table exists and round-trips a row', () async {
+    await db.into(db.offlineEditRepos).insert(
+          const OfflineEditReposCompanion(
+            accountId: Value('acct-1'),
+            repoKey: Value('github:owner/repo'),
+            rootPath: Value('/tmp/wc/owner-repo'),
+          ),
+        );
+
+    final rows = await db.select(db.offlineEditRepos).get();
+
+    expect(rows, hasLength(1));
+    expect(rows.single.accountId, 'acct-1');
+    expect(rows.single.repoKey, 'github:owner/repo');
+    expect(rows.single.rootPath, '/tmp/wc/owner-repo');
+    // Column defaults from the v6 table definition.
+    expect(rows.single.fileCount, 0);
+    expect(rows.single.bytes, 0);
+    expect(rows.single.status, 'ready');
   });
 
   test('cache_meta round-trips a key/value row', () async {
