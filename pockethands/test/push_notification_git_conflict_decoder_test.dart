@@ -85,7 +85,10 @@ void main() {
       expect(decoded, isNotNull);
       expect(decoded!.kind, equals(PushNotificationKind.gitConflict));
       expect(decoded.conversationId, equals('conv-9'));
-      expect(decoded.title, equals('Push needs a merge'));
+      // decode now decorates the title with the per-kind status emoji
+      // (🔀 for gitConflict) — no source/autopilot prefix here, so the
+      // shape is "<emoji> <raw title>".
+      expect(decoded.title, equals('🔀 Push needs a merge'));
       expect(
         decoded.body,
         equals('acme/widgets · main — remote changed. Tap to resolve.'),
@@ -124,7 +127,9 @@ void main() {
       );
       final decoded = decodeRemoteMessage(message);
       expect(decoded, isNotNull);
-      expect(decoded!.title, equals('data-title'));
+      // `data.title` wins over the notification block, then gets the
+      // gitConflict status-emoji prefix; `body` is never decorated.
+      expect(decoded!.title, equals('🔀 data-title'));
       expect(decoded.body, equals('data-body'));
     });
   });
@@ -151,6 +156,14 @@ void main() {
             path: '/',
             name: 'host',
             builder: (context, state) => const Scaffold(body: Text('host')),
+          ),
+          GoRoute(
+            // `_deepLinkPush` resets the stack to Home before PUSHing the
+            // target on top, so every deep-link needs a `home` route to land
+            // on first. Mirrors `kHomeRouteName` (see push_notification_service).
+            path: '/home',
+            name: kHomeRouteName,
+            builder: (context, state) => const Scaffold(body: Text('home')),
           ),
           GoRoute(
             // Mirrors the real ChatScreen.routePath shape so

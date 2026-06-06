@@ -9,9 +9,11 @@
 //      `loop_*` push (no `data` copy AND no `notification` block) decodes to the
 //      branded fallback title/body so the funnel push never shows empty.
 //
-//   B) [PushNotificationListener] routes the decoded `loop_*` kinds to the chat
-//      conversation (the default path) — these external loops carry a synthetic
-//      conversation id and have no Ralph dashboard to route to.
+//   B) [PushNotificationListener] routes the decoded `loop_*` kinds HOME — they
+//      are EXTERNAL-IDE/funnel events ([PushNotification.isExternalIde] is true
+//      for both loop kinds) whose synthetic conversation id has no real in-app
+//      chat behind it, so the listener lands Home (the detailed body already
+//      says what happened) rather than opening a phantom chat or a dashboard.
 //
 // Mirrors the harness idiom of `push_notification_ralph_decoder_test.dart`.
 
@@ -86,7 +88,9 @@ void main() {
       );
       final decoded = decodeRemoteMessage(message);
       expect(decoded, isNotNull);
-      expect(decoded!.title, equals('data-title'));
+      // decode now prefixes the title with the per-kind status emoji
+      // (✅ for loopCompleted); `body` is never decorated.
+      expect(decoded!.title, equals('✅ data-title'));
       expect(decoded.body, equals('data-body'));
     });
 
@@ -103,7 +107,8 @@ void main() {
       );
       final decoded = decodeRemoteMessage(message);
       expect(decoded, isNotNull);
-      expect(decoded!.title, equals('notif-title'));
+      // ⚠️ for loopHalted, prefixed onto the notification-block title.
+      expect(decoded!.title, equals('⚠️ notif-title'));
       expect(decoded.body, equals('notif-body'));
     });
 
@@ -118,7 +123,7 @@ void main() {
       );
       final decoded = decodeRemoteMessage(message);
       expect(decoded, isNotNull);
-      expect(decoded!.title, equals('GoCode: loop completed'));
+      expect(decoded!.title, equals('✅ GoCode: loop completed'));
       expect(decoded.body, contains('finished'));
     });
 
@@ -134,7 +139,7 @@ void main() {
       );
       final decoded = decodeRemoteMessage(message);
       expect(decoded, isNotNull);
-      expect(decoded!.title, equals('GoCode: loop completed'));
+      expect(decoded!.title, equals('✅ GoCode: loop completed'));
       expect(decoded.body, contains('finished'));
     });
 
@@ -149,7 +154,7 @@ void main() {
       );
       final decoded = decodeRemoteMessage(message);
       expect(decoded, isNotNull);
-      expect(decoded!.title, equals('notif-title'));
+      expect(decoded!.title, equals('⚠️ notif-title'));
     });
 
     test('data-only loop_halted (no copy anywhere) → GoCode-branded fallback',
@@ -162,15 +167,15 @@ void main() {
       );
       final decoded = decodeRemoteMessage(message);
       expect(decoded, isNotNull);
-      expect(decoded!.title, equals('GoCode: loop halted — needs you'));
+      expect(decoded!.title, equals('⚠️ GoCode: loop halted — needs you'));
       expect(decoded.body, contains('needs your input'));
     });
   });
 
   // ----------------------------------------------------------------------
-  // B) PushNotificationListener routes the loop_* kinds to the chat
+  // B) PushNotificationListener routes the loop_* kinds Home
   // ----------------------------------------------------------------------
-  group('PushNotificationListener routes loop_* kinds', () {
+  group('PushNotificationListener routes loop_* kinds Home', () {
     Future<_Harness> pumpListenerHarness(
       WidgetTester tester, {
       required StubPushNotificationService service,
@@ -183,6 +188,13 @@ void main() {
             path: '/',
             name: 'host',
             builder: (context, state) => const Scaffold(body: Text('host')),
+          ),
+          GoRoute(
+            // `_deepLinkPush` resets to Home then PUSHes the chat target on
+            // top, so the harness needs a `home` route to land on first.
+            path: '/home',
+            name: kHomeRouteName,
+            builder: (context, state) => const Scaffold(body: Text('home')),
           ),
           GoRoute(
             path: '/conversations/:id',
@@ -219,7 +231,7 @@ void main() {
       return _Harness(router: router, visited: visited);
     }
 
-    testWidgets('loopCompleted routes to the chat conversation',
+    testWidgets('loopCompleted routes Home (not a phantom chat)',
         (tester) async {
       final service = StubPushNotificationService();
       addTearDown(service.closeForTest);
@@ -234,12 +246,14 @@ void main() {
       await tester.pump();
       await tester.pumpAndSettle();
 
-      expect(harness.visited.chatIds, contains('done-loop'));
+      // External-IDE/funnel push → lands Home; never opens the phantom chat
+      // or the Ralph dashboard.
+      expect(harness.visited.chatIds, isEmpty);
       expect(harness.visited.dashboardProjectIds, isEmpty);
-      expect(find.text('chat-done-loop'), findsOneWidget);
+      expect(find.text('home'), findsOneWidget);
     });
 
-    testWidgets('loopHalted routes to the chat conversation (not the dashboard)',
+    testWidgets('loopHalted routes Home (not the chat, not the dashboard)',
         (tester) async {
       final service = StubPushNotificationService();
       addTearDown(service.closeForTest);
@@ -254,9 +268,9 @@ void main() {
       await tester.pump();
       await tester.pumpAndSettle();
 
-      expect(harness.visited.chatIds, contains('halt-loop'));
+      expect(harness.visited.chatIds, isEmpty);
       expect(harness.visited.dashboardProjectIds, isEmpty);
-      expect(find.text('chat-halt-loop'), findsOneWidget);
+      expect(find.text('home'), findsOneWidget);
     });
   });
 }

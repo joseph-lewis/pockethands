@@ -113,7 +113,9 @@ void main() {
       );
       final decoded = decodeRemoteMessage(message);
       expect(decoded, isNotNull);
-      expect(decoded!.title, equals('data-title'));
+      // decode now prefixes the title with the per-kind status emoji
+      // (❓ for ralphQuestion); `body` is never decorated.
+      expect(decoded!.title, equals('❓ data-title'));
       expect(decoded.body, equals('data-body'));
     });
 
@@ -130,7 +132,8 @@ void main() {
       );
       final decoded = decodeRemoteMessage(message);
       expect(decoded, isNotNull);
-      expect(decoded!.title, equals('notif-title'));
+      // ✅ for ralphCompleted, prefixed onto the notification-block title.
+      expect(decoded!.title, equals('✅ notif-title'));
       expect(decoded.body, equals('notif-body'));
     });
   });
@@ -157,6 +160,14 @@ void main() {
             path: '/',
             name: 'host',
             builder: (context, state) => const Scaffold(body: Text('host')),
+          ),
+          GoRoute(
+            // `_deepLinkPush` resets the stack to Home before PUSHing the
+            // chat/dashboard target on top, so the harness needs a `home`
+            // route to land on first (mirrors `kHomeRouteName`).
+            path: '/home',
+            name: kHomeRouteName,
+            builder: (context, state) => const Scaffold(body: Text('home')),
           ),
           GoRoute(
             // Mirrors the real ChatScreen.routePath shape so
