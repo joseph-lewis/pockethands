@@ -28,6 +28,7 @@ import 'package:pockethands/features/apk_install/apk_detect_service.dart';
 import 'package:pockethands/features/apk_install/apk_installer.dart';
 import 'package:pockethands/features/apk_install/install_app_bar_action.dart';
 import 'package:pockethands/features/web_install/web_detect_service.dart';
+import 'package:pockethands/features/web_install/git_connection_service.dart';
 import 'package:pockethands/features/web_install/web_sites_service.dart';
 
 class _FakeApkDetect implements ApkDetectService {
@@ -146,6 +147,9 @@ Future<void> _pump(
         // The durable web source of truth (T-D3): the multi-target web leg must
         // derive Install↔Open from THIS list, not an in-session flag.
         webSitesProvider.overrideWith((ref) async => sites),
+        // The web Open menu now reads auto-deploy status (T-G9); stub it offline.
+        gitConnectionsProvider
+            .overrideWith((ref) async => const <GitConnection>[]),
         // The Android device check — overridden directly to model "the OS says
         // this package is (not) installed", independent of the web path.
         apkInstalledProvider(_kPackageId)

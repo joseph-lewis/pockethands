@@ -135,6 +135,32 @@ class GitConnection {
     return sha.length <= 7 ? sha : sha.substring(0, 7);
   }
 
+  /// Compact one-line auto-deploy status for the web Open menu (PRD §4 status
+  /// surface: "the Open menu shows 'Auto-deploy: ON (branch `main`) — last
+  /// deployed `<sha7>` `<relative time>`' or 'OFF'"). This is the deploy-history
+  /// glance the user gets WITHOUT opening the full sheet (T-G9). Building/error
+  /// states win so an in-flight or broken push deploy is obvious at a glance:
+  ///   * building → "Deploying `<sha7>`…" / "Deploying…"
+  ///   * error    → "Last deploy failed — reconnect needed"
+  ///   * ON       → "ON (branch `x`) · `<sha7>` `<relative>`" (or "· no pushes yet")
+  ///   * OFF      → "OFF (branch `x`)"
+  String openMenuStatusLabel(DateTime now) {
+    if (isBuilding) {
+      final sha = shortCommit;
+      return sha.isNotEmpty ? 'Deploying $sha…' : 'Deploying…';
+    }
+    if (isError) return 'Last deploy failed — reconnect needed';
+    final state = autoDeployEnabled ? 'ON' : 'OFF';
+    final branchLabel = branch.isNotEmpty ? ' (branch $branch)' : '';
+    if (!autoDeployEnabled) return '$state$branchLabel';
+    final sha = shortCommit;
+    if (sha.isEmpty) return '$state$branchLabel · no pushes yet';
+    final when = lastActivityLabel(now);
+    return when.isNotEmpty
+        ? '$state$branchLabel · $sha · $when'
+        : '$state$branchLabel · $sha';
+  }
+
   /// Human "`<relative time>`" label for the last push deploy (PRD §4), computed
   /// against [now] from [lastEventAt] (falling back to [createdAt]). Empty when
   /// neither is recorded (a freshly-created connection with no pushes yet).

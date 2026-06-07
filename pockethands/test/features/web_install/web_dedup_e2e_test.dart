@@ -44,6 +44,7 @@ import 'package:pockethands/features/apk_install/install_app_bar_action.dart';
 import 'package:pockethands/features/web_install/web_build_service.dart';
 import 'package:pockethands/features/web_install/web_detect_service.dart';
 import 'package:pockethands/features/web_install/web_opener.dart';
+import 'package:pockethands/features/web_install/git_connection_service.dart';
 import 'package:pockethands/features/web_install/web_sites_service.dart';
 
 const _kAppName = 'me/site';
@@ -200,6 +201,8 @@ Future<void> _launch(
         webDetectServiceProvider.overrideWithValue(_FakeWebDetect()),
         webBuildServiceProvider.overrideWithValue(build),
         webSitesProvider.overrideWith((ref) async => server.fetch()),
+        // The web Open menu now reads auto-deploy status (T-G9); stub it offline.
+        gitConnectionsProvider.overrideWith((ref) async => const <GitConnection>[]),
         // Keep the post-deploy Add-to-Home-Screen coach offline + trivial.
         webSiteOpenerProvider.overrideWithValue((context, url) async => true),
       ],

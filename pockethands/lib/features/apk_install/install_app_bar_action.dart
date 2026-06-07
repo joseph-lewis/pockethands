@@ -29,6 +29,7 @@ import '../web_install/web_error_dialog.dart';
 import '../web_install/web_sites_service.dart';
 import '../web_install/web_opener.dart';
 import '../web_install/auto_deploy_sheet.dart';
+import '../web_install/git_connection_service.dart';
 import 'apk_build_service.dart';
 import 'apk_build_sheet.dart';
 import 'apk_crash.dart';
@@ -667,6 +668,14 @@ class _WebOpenMenu extends ConsumerWidget {
           data: (list) => list.deployedSiteForRepo(action.fullName),
           orElse: () => null,
         );
+    // The repo's auto-deploy connection (if any) drives the at-a-glance deploy
+    // history on this menu (PRD §4 status surface / T-G9). The read path
+    // degrades every failure to "no connection", so a broken probe just hides
+    // the status line — it never falsely claims a connection.
+    final connection = ref.watch(gitConnectionsProvider).maybeWhen(
+          data: (list) => list.connectionForRepo(action.fullName),
+          orElse: () => null,
+        );
     final slug = site?.slug ?? '';
     final url = site?.url ?? '';
     final updateSubtitle = slug.isNotEmpty
@@ -722,13 +731,22 @@ class _WebOpenMenu extends ConsumerWidget {
           ),
         // "Auto-deploy on push…" (Git-Push Auto-Deploy PRD §4 / T-G8) — opens the
         // optional connection sheet (connect/branch/status/toggle/disconnect).
-        const PopupMenuItem<String>(
-          key: ValueKey('web-auto-deploy-action'),
+        // When the repo IS connected, surface the at-a-glance deploy history
+        // (last deployed `<sha7>` + relative time + ON/OFF/building/error) right
+        // here so the user sees it without opening the sheet (PRD §4 / T-G9).
+        PopupMenuItem<String>(
+          key: const ValueKey('web-auto-deploy-action'),
           value: 'autodeploy',
           child: ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.rocket_launch_outlined),
-            title: Text('Auto-deploy on push…'),
+            leading: const Icon(Icons.rocket_launch_outlined),
+            title: const Text('Auto-deploy on push…'),
+            subtitle: connection == null
+                ? null
+                : Text(
+                    connection.openMenuStatusLabel(DateTime.now()),
+                    key: const ValueKey('web-auto-deploy-status'),
+                  ),
           ),
         ),
       ],
