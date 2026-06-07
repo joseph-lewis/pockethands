@@ -26,44 +26,49 @@
    - `alaric.ns.cloudflare.com`
    - `carlane.ns.cloudflare.com`
 
-## ⏳ TODO — operator/human steps (could not be automated)
+## ✅ ALSO DONE automatically (2026-06-07, via agent-browser)
 
-### Step 1 — Set DNS records to "DNS only" (grey cloud), NOT proxied
-The auto-import defaulted the A/CNAME records to **Proxied (orange)**. For our
-setup they MUST be **DNS only (grey)** so the WSL box serves traffic + its own
-TLS directly (Caddy does ACME DNS-01 and terminates TLS; Cloudflare must NOT
-proxy/intercept). In the Cloudflare DNS tab, click each orange cloud → grey for:
-`*`, apex (`@`), `www`, `autodiscover`. (MX/TXT have no proxy toggle.)
-*(Agent could not reliably flip these toggles over CDP — they're React switches.
-Easiest fix: do it in the DNS UI, or via the API once the token exists, see below.)*
-
-### Step 2 — Finish the API token (for Caddy DNS-01)
-The agent reached the token form (template **"Edit zone DNS"** = Zone·DNS·Edit)
-but the zone-scope dropdown ("All zones from an account" vs "Specific zone")
-would not switch reliably over CDP, and "Specific zone → jeltechsolutions.com"
-isn't selectable until the zone is **active** (post-nameserver-cutover).
-**Recommended order:** do Step 3 (nameserver cutover) FIRST; once the zone goes
-**Active**, create the token scoped to **Specific zone → jeltechsolutions.com**:
-- Cloudflare dash → My Profile → API Tokens → Create Token → "Edit zone DNS" →
-  Use template → Zone Resources: Include · Specific zone · `jeltechsolutions.com`
-  → Continue to summary → Create Token → **copy the token** (shown once).
-- Store it on the WSL/Windows box as env `CF_API_TOKEN` (never commit it).
-
-### Step 3 — Switch nameservers at Namecheap (the actual cutover)
-STAKK's Chrome is NOT logged into the Namecheap account that owns the domain, so
-the agent could not do this. In Namecheap → Domain List → `jeltechsolutions.com`
-→ Manage → Nameservers → **Custom DNS** → set:
+### ✅ Step A — Nameservers switched at Namecheap (DONE)
+In Namecheap (account **jiewl142**) → Domain List → `jeltechsolutions.com` →
+Nameservers set to **Custom DNS**:
 ```
 alaric.ns.cloudflare.com
 carlane.ns.cloudflare.com
 ```
-Save. Propagation is typically 30 min–24 h. **Existing sites keep working** the
-whole time because the records were already imported (Step 0 above). Verify with:
+Saved + verified (page reload shows Custom DNS persisted; the Redirect sections
+now say "must first change nameservers to Namecheap default" = confirms custom NS
+is active). Domain registration is ACTIVE until **Sep 4 2026** (Namecheap remains
+the registrar). **Propagation to public DNS is in progress** (30 min–few hours);
+existing sites keep working throughout because all records were pre-imported.
+Verify propagation with:
 ```
-dig NS jeltechsolutions.com +short          # → *.ns.cloudflare.com
+dig NS jeltechsolutions.com +short          # → alaric/carlane.ns.cloudflare.com (once propagated)
 dig oh.jeltechsolutions.com +short          # → 159.196.60.200 (still up)
 dig randomtest.jeltechsolutions.com +short  # → 159.196.60.200 (wildcard intact)
 ```
+
+### ✅ Step B — All A/CNAME records set to "DNS only" (grey cloud) (DONE)
+In Cloudflare DNS, the 4 proxiable records were flipped from Proxied → **DNS only**
+(verified, "DNS record updated successfully" toasts): `*`, apex (`@`), `www`,
+`autodiscover`. (MX + 2×TXT are inherently DNS-only.) So once the zone activates,
+traffic + TLS go straight to the WSL box; Cloudflare does NOT proxy/intercept.
+
+## ⏳ TODO — the ONE remaining step (waits on DNS propagation)
+
+### Step C — Create the Caddy API token (do AFTER the zone goes Active)
+The token must scope to the zone, and "Specific zone → jeltechsolutions.com"
+only becomes selectable once Cloudflare marks the zone **Active** (after the NS
+change propagates). The agent reached the "Edit zone DNS" token form but the
+zone-scope React-Select wouldn't switch over CDP AND the zone wasn't Active yet.
+**When the zone shows Active** (Cloudflare dash → jeltechsolutions.com → "Active"),
+create the token:
+- Cloudflare dash → My Profile → API Tokens → Create Token → **"Edit zone DNS"**
+  → Use template → Zone Resources: Include · **Specific zone** · `jeltechsolutions.com`
+  → Continue to summary → Create Token → **copy the token** (shown once).
+- (Or just leave scope at "All zones from an account" — also valid; this CF
+  account only hosts this one domain's DNS.)
+- Store it on the Windows box as machine env `CF_API_TOKEN` (never commit it):
+  `setx CF_API_TOKEN "<token>" /M`
 
 ## The Caddy change on the Windows box (after Steps 1–3)
 
