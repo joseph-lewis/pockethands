@@ -28,6 +28,7 @@ import '../web_install/web_detect_service.dart';
 import '../web_install/web_error_dialog.dart';
 import '../web_install/web_sites_service.dart';
 import '../web_install/web_opener.dart';
+import '../web_install/auto_deploy_sheet.dart';
 import 'apk_build_service.dart';
 import 'apk_build_sheet.dart';
 import 'apk_crash.dart';
@@ -681,6 +682,12 @@ class _WebOpenMenu extends ConsumerWidget {
             action.onWebUpdate(context, ref, detect);
           case 'copy':
             _copyUrl(context, url);
+          case 'autodeploy':
+            showAutoDeploySheet(
+              context,
+              repoFullName: action.fullName,
+              siteSlug: site?.slug,
+            );
         }
       },
       itemBuilder: (context) => <PopupMenuEntry<String>>[
@@ -713,6 +720,17 @@ class _WebOpenMenu extends ConsumerWidget {
               title: Text('Copy URL'),
             ),
           ),
+        // "Auto-deploy on push…" (Git-Push Auto-Deploy PRD §4 / T-G8) — opens the
+        // optional connection sheet (connect/branch/status/toggle/disconnect).
+        const PopupMenuItem<String>(
+          key: ValueKey('web-auto-deploy-action'),
+          value: 'autodeploy',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.rocket_launch_outlined),
+            title: Text('Auto-deploy on push…'),
+          ),
+        ),
       ],
     );
   }
