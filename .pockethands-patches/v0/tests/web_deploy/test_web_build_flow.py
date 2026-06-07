@@ -405,3 +405,41 @@ def test_deploy_id_roundtrip():
     assert flow.is_valid_deploy_id(did)
     assert not flow.is_valid_deploy_id('nope')
     assert not flow.is_valid_deploy_id('')
+
+
+# --------------------------------------------------------------------------
+# T-G3 regression — the new trigger/actor provenance fields default to the
+# manual path and DO NOT leak into the phone-facing /result JSON (so the manual
+# deploy's API surface is byte-unchanged for clients who never connect git).
+# --------------------------------------------------------------------------
+
+
+def test_deploy_job_trigger_actor_default_to_manual():
+    job = _job()
+    assert job.trigger == 'manual'
+    assert job.actor is None
+
+
+def test_deploy_job_to_public_omits_trigger_and_actor():
+    # Across QUEUED / READY / ERROR shapes, the public JSON must never carry the
+    # internal provenance fields — that is the T-G3 "no behaviour change to
+    # manual deploy" guarantee for the existing /result contract.
+    for status in (flow.WebDeployStatus.QUEUED,
+                   flow.WebDeployStatus.READY,
+                   flow.WebDeployStatus.ERROR):
+        job = _job()
+        job.status = status
+        job.trigger = 'git_push'
+        job.actor = 'github:999'
+        public = job.to_public()
+        assert 'trigger' not in public
+        assert 'actor' not in public
+
+
+def test_deploy_job_to_public_keys_unchanged_for_git_push():
+    # Setting trigger/actor must not add or drop any key vs a default manual job.
+    manual = _job().to_public()
+    pushed = _job()
+    pushed.trigger = 'git_push'
+    pushed.actor = 'github:999'
+    assert set(pushed.to_public().keys()) == set(manual.keys())

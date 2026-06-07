@@ -190,6 +190,13 @@ class WebDeployJob:
     slug: str
     ref: Optional[str] = None
     module_dir: str = ''
+    # Provenance of this deploy (T-G3): what kicked it off and who. ``trigger``
+    # is ``manual`` (POST /web/deploy) or ``git_push`` (the auto-deploy webhook,
+    # T-G4); ``actor`` is the user/pusher identity. Defaults preserve the manual
+    # path exactly and are NOT surfaced in ``to_public()`` — purely internal
+    # metadata the webhook + connection status (T-G7) read.
+    trigger: str = 'manual'
+    actor: Optional[str] = None
     status: str = WebDeployStatus.QUEUED
     # Result fields (populated as the job progresses / on success).
     kind: Optional[str] = None

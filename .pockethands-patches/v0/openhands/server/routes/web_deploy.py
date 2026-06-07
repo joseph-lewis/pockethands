@@ -355,22 +355,67 @@ async def web_deploy_start(request: Request, body: WebDeployBody):
              'detail': 'You already have a deploy running. Wait for it to finish.'},
         )
 
+    job = run_deploy(
+        user_id=user_id,
+        repo=repo,
+        provider=provider,
+        site_slug=slug,
+        ref=body.ref,
+        module_dir=body.moduleDir or '',
+        trigger='manual',
+        actor=user_id,
+    )
+
+    return {'deployId': job.deploy_id, 'slug': job.slug, 'status': job.status}
+
+
+def run_deploy(
+    *,
+    user_id: str,
+    repo: str,
+    provider: str,
+    site_slug: str,
+    ref: Optional[str] = None,
+    module_dir: str = '',
+    trigger: str = 'manual',
+    actor: Optional[str] = None,
+) -> WebDeployJob:
+    """Shared deploy entrypoint for BOTH the manual `POST /web/deploy` route and
+    the git-push auto-deploy webhook (T-G4) — the single `run_deploy(...)` the PRD
+    §3.4 / T-G3 mandates so there is exactly ONE build implementation.
+
+    Constructs the :class:`WebDeployJob`, registers it under the bounded worker
+    pool + per-user in-flight set, resolves the owner's OWN clone token
+    (``user_id``→token server-side, never the caller's body), and launches the
+    build off the event loop via :func:`_run_deploy`. Returns the registered job
+    (already QUEUED; progress arrives over `/stream`).
+
+    ``trigger`` is ``manual`` or ``git_push``; ``actor`` is the triggering user /
+    pusher. The webhook reuses the connection's existing ``site_slug`` (same URL,
+    TTL resets — exactly like the manual redeploy) and passes the pushed commit as
+    ``ref``. Callers own their OWN policy gates (the manual route's 429 in-flight
+    cap; the webhook's debounce/coalesce in T-G7) BEFORE calling this.
+
+    NOTE: must be invoked from within a running event loop (both call sites are
+    async request handlers) — ``asyncio.ensure_future`` schedules the build there.
+    """
     job = WebDeployJob(
         deploy_id=new_deploy_id(),
         user_id=user_id,
         repo=repo,
         git_provider=provider,
-        slug=slug,
-        ref=(body.ref or None),
-        module_dir=(body.moduleDir or ''),
+        slug=site_slug,
+        ref=(ref or None),
+        module_dir=(module_dir or ''),
+        trigger=trigger,
+        actor=actor,
     )
     state = _DeployState(job)
     _deploy_registry.register(state)
 
     token = _resolve_token(user_id, provider)
     asyncio.ensure_future(_run_deploy(state, token))
-
-    return {'deployId': job.deploy_id, 'slug': job.slug, 'status': job.status}
+    return job
 
 
 async def _run_deploy(state: _DeployState, token: Optional[str]) -> None:
@@ -833,6 +878,7 @@ def _default_build_deps(token: Optional[str]) -> WebBuildDeps:
 __all__ = [
     'web_deploy_router',
     'configure_web_deploy',
+    'run_deploy',
     'TokenResolver',
     'WebDeployBody',
 ]
