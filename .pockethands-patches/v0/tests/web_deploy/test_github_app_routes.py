@@ -32,9 +32,18 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from openhands.server.auth import state_cookie  # noqa: E402
 from openhands.server.routes import github_app as ga  # noqa: E402
+from openhands.server.routes import web_deploy as wd  # noqa: E402
+from openhands.server.routes.git_connection import (  # noqa: E402
+    GitConnection,
+    GitConnectionRegistry,
+)
 from openhands.server.routes.github_app_flow import (  # noqa: E402
     GithubInstallation,
     GithubInstallationRegistry,
+)
+from openhands.server.routes.web_registry import (  # noqa: E402
+    WebRegistry,
+    WebSiteRecord,
 )
 
 
@@ -76,10 +85,15 @@ def _isolated(tmp_path, monkeypatch):
     monkeypatch.setenv('POCKETHANDS_GITHUB_APP_ID', '4242')
     monkeypatch.setenv('POCKETHANDS_GITHUB_APP_PRIVATE_KEY', '-----PEM-----')
     reg = GithubInstallationRegistry(root=tmp_path / 'inst')
-    ga._reset_github_app_state_for_tests(reg)
+    conn_registry = GitConnectionRegistry(root=tmp_path / 'conn')
+    ga._reset_github_app_state_for_tests(reg, conn_registry)
+    site_registry = WebRegistry(root=tmp_path / 'sites')
+    wd._reset_site_registry_for_tests(site_registry)
     client = _FakeGithubClient()
     ga.configure_github_app(client_factory=lambda: client, jwt_signer=_fake_signer)
-    yield types.SimpleNamespace(reg=reg, client=client)
+    yield types.SimpleNamespace(
+        reg=reg, conn=conn_registry, site=site_registry, client=client
+    )
 
 
 def _client(monkeypatch, *, user_id='github:1'):
@@ -221,3 +235,174 @@ def test_repos_unconfigured_app_is_503(monkeypatch, _isolated):
     )
     assert resp.status_code == 503
     assert not _isolated.client.token_calls
+
+
+# --------------------------------------------------------------------------
+# /connect (FOLLOW-UP T-G8: create a GitHub GitConnection)
+# --------------------------------------------------------------------------
+
+
+def _seed_site(env, *, user='github:1', slug='mysite', repo='me/site'):
+    env.site.put(
+        WebSiteRecord(
+            slug=slug, user_id=user, repo=repo, git_provider='github',
+            module_dir='', created_at=1.0,
+        )
+    )
+
+
+def test_connect_stores_connection_for_owned_install_and_site(monkeypatch, _isolated):
+    _isolated.reg.put(GithubInstallation(installation_id='900', user_id='github:1'))
+    _seed_site(_isolated, user='github:1', slug='mysite')
+    resp = _client(monkeypatch, user_id='github:1').post(
+        '/api/v1/web/git/github/connect',
+        json={'installationId': '900', 'repoId': '101', 'repoFullName': 'me/site',
+              'branch': 'main', 'siteSlug': 'mysite'},
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body['status'] == 'connected'
+    conn_pub = body['connection']
+    assert conn_pub['provider'] == 'github'
+    assert conn_pub['installationId'] == '900'
+    assert conn_pub['repoId'] == '101'
+    assert conn_pub['branch'] == 'main'
+    assert conn_pub['siteSlug'] == 'mysite'
+    assert conn_pub['autoDeployEnabled'] is True
+    # The secret is never returned — only its hash is persisted.
+    assert 'webhookSecret' not in conn_pub
+    stored = _isolated.conn.get('github:1', conn_pub['connectionId'])
+    assert stored is not None
+    assert stored.provider == 'github'
+    assert stored.webhook_secret_hash  # a hash was stored
+
+
+def test_connect_foreign_installation_is_404(monkeypatch, _isolated):
+    # Installation owned by another user — caller can't bind it.
+    _isolated.reg.put(GithubInstallation(installation_id='900', user_id='github:other'))
+    _seed_site(_isolated, user='github:1', slug='mysite')
+    resp = _client(monkeypatch, user_id='github:1').post(
+        '/api/v1/web/git/github/connect',
+        json={'installationId': '900', 'repoId': '101', 'repoFullName': 'me/site',
+              'branch': 'main', 'siteSlug': 'mysite'},
+    )
+    assert resp.status_code == 404
+    assert resp.json()['reason'] == 'no_installation'
+    assert _isolated.conn.list_for_user('github:1') == []
+
+
+def test_connect_foreign_site_is_404(monkeypatch, _isolated):
+    _isolated.reg.put(GithubInstallation(installation_id='900', user_id='github:1'))
+    _seed_site(_isolated, user='github:other', slug='mysite')
+    resp = _client(monkeypatch, user_id='github:1').post(
+        '/api/v1/web/git/github/connect',
+        json={'installationId': '900', 'repoId': '101', 'repoFullName': 'me/site',
+              'branch': 'main', 'siteSlug': 'mysite'},
+    )
+    assert resp.status_code == 404
+    assert resp.json()['reason'] == 'site_not_found'
+    assert _isolated.conn.list_for_user('github:1') == []
+
+
+def test_connect_unauthenticated_is_401(monkeypatch):
+    resp = _client(monkeypatch, user_id=None).post(
+        '/api/v1/web/git/github/connect',
+        json={'installationId': '900', 'repoId': '101', 'repoFullName': 'me/site',
+              'branch': 'main', 'siteSlug': 'mysite'},
+    )
+    assert resp.status_code == 401
+
+
+# --------------------------------------------------------------------------
+# /connections (owner-scoped, github-only)
+# --------------------------------------------------------------------------
+
+
+def test_connections_list_is_owner_scoped_and_github_only(monkeypatch, _isolated):
+    _isolated.conn.put(GitConnection(
+        connection_id='gc_a', user_id='github:1', provider='github',
+        repo_full_name='me/site', repo_id='101', branch='main', site_slug='mysite',
+        webhook_secret_hash='h', installation_id='900',
+    ))
+    # A gitlab connection owned by the same user must NOT appear in the github list.
+    _isolated.conn.put(GitConnection(
+        connection_id='gc_gl', user_id='github:1', provider='gitlab',
+        repo_full_name='me/gl', repo_id='22', branch='main', site_slug='glsite',
+        webhook_secret_hash='h',
+    ))
+    # Another user's github connection must NOT leak.
+    _isolated.conn.put(GitConnection(
+        connection_id='gc_b', user_id='github:other', provider='github',
+        repo_full_name='o/site', repo_id='55', branch='main', site_slug='osite',
+        webhook_secret_hash='h', installation_id='901',
+    ))
+    resp = _client(monkeypatch, user_id='github:1').get(
+        '/api/v1/web/git/github/connections'
+    )
+    assert resp.status_code == 200
+    ids = [c['connectionId'] for c in resp.json()['connections']]
+    assert ids == ['gc_a']
+
+
+# --------------------------------------------------------------------------
+# PATCH /connections/{id} (toggle auto_deploy)
+# --------------------------------------------------------------------------
+
+
+def test_toggle_flips_auto_deploy(monkeypatch, _isolated):
+    _isolated.conn.put(GitConnection(
+        connection_id='gc_a', user_id='github:1', provider='github',
+        repo_full_name='me/site', repo_id='101', branch='main', site_slug='mysite',
+        webhook_secret_hash='h', installation_id='900', auto_deploy_enabled=True,
+    ))
+    resp = _client(monkeypatch, user_id='github:1').patch(
+        '/api/v1/web/git/github/connections/gc_a',
+        json={'autoDeployEnabled': False},
+    )
+    assert resp.status_code == 200
+    assert resp.json()['connection']['autoDeployEnabled'] is False
+    assert _isolated.conn.get('github:1', 'gc_a').auto_deploy_enabled is False
+    # Flip it back on.
+    resp = _client(monkeypatch, user_id='github:1').patch(
+        '/api/v1/web/git/github/connections/gc_a',
+        json={'autoDeployEnabled': True},
+    )
+    assert resp.status_code == 200
+    assert _isolated.conn.get('github:1', 'gc_a').auto_deploy_enabled is True
+
+
+def test_toggle_foreign_connection_is_404(monkeypatch, _isolated):
+    _isolated.conn.put(GitConnection(
+        connection_id='gc_a', user_id='github:other', provider='github',
+        repo_full_name='o/site', repo_id='55', branch='main', site_slug='osite',
+        webhook_secret_hash='h', installation_id='901', auto_deploy_enabled=True,
+    ))
+    resp = _client(monkeypatch, user_id='github:1').patch(
+        '/api/v1/web/git/github/connections/gc_a',
+        json={'autoDeployEnabled': False},
+    )
+    assert resp.status_code == 404
+    # The other user's connection is untouched.
+    assert _isolated.conn.get('github:other', 'gc_a').auto_deploy_enabled is True
+
+
+def test_toggle_unknown_connection_is_404(monkeypatch, _isolated):
+    resp = _client(monkeypatch, user_id='github:1').patch(
+        '/api/v1/web/git/github/connections/nope',
+        json={'autoDeployEnabled': False},
+    )
+    assert resp.status_code == 404
+
+
+def test_toggle_non_github_connection_is_404(monkeypatch, _isolated):
+    # A gitlab connection must not be togglable via the github route.
+    _isolated.conn.put(GitConnection(
+        connection_id='gc_gl', user_id='github:1', provider='gitlab',
+        repo_full_name='me/gl', repo_id='22', branch='main', site_slug='glsite',
+        webhook_secret_hash='h',
+    ))
+    resp = _client(monkeypatch, user_id='github:1').patch(
+        '/api/v1/web/git/github/connections/gc_gl',
+        json={'autoDeployEnabled': False},
+    )
+    assert resp.status_code == 404

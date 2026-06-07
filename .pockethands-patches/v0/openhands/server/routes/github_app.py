@@ -43,10 +43,19 @@ from typing import Callable, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict
 
+import openhands.server.routes.web_deploy as wd
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 from openhands.server.auth import state_cookie
 from openhands.server.routes.apk_build_flow import BuildError
+from openhands.server.routes.git_connection import (
+    GitConnection,
+    GitConnectionRegistry,
+    hash_secret,
+    new_connection_id,
+    new_webhook_secret,
+)
 from openhands.server.routes.github_app_flow import (
     AppJwtSigner,
     GithubAppClient,
@@ -78,6 +87,11 @@ _jwt_signer: AppJwtSigner = default_app_jwt
 #: Per-user installation store (installation->user binding). A module-level
 #: instance like web_deploy._site_registry so the app factory + tests share a root.
 _installation_registry = GithubInstallationRegistry()
+#: Per-user connection store (the GitConnection records the connect/list/toggle
+#: routes own). A module-level instance like ``gitlab_connect._connection_registry``;
+#: in production both default to the same FS root (``git_connection_root()``), so a
+#: GitHub connection is resolvable by the inbound webhook + visible to the toggle.
+_connection_registry = GitConnectionRegistry()
 
 
 def configure_github_app(
@@ -99,11 +113,20 @@ def configure_github_app(
 
 def _reset_github_app_state_for_tests(
     registry: Optional[GithubInstallationRegistry] = None,
+    conn_registry: Optional[GitConnectionRegistry] = None,
 ) -> None:
-    """Test hook — fresh installation store (temp root). Never called in prod."""
-    global _installation_registry
+    """Test hook — fresh installation + connection stores (temp roots). Never prod.
+
+    ``registry`` resets the installation store (back-compat positional); the optional
+    ``conn_registry`` resets the GitConnection store the connect/list/toggle routes
+    use, so a test can share ONE temp connection root with the gitlab/inbound modules.
+    """
+    global _installation_registry, _connection_registry
     _installation_registry = (
         registry if registry is not None else GithubInstallationRegistry()
+    )
+    _connection_registry = (
+        conn_registry if conn_registry is not None else GitConnectionRegistry()
     )
 
 
@@ -121,6 +144,31 @@ def _error_response(exc: BuildError) -> JSONResponse:
     return JSONResponse(
         status_code=exc.status, content={'reason': exc.reason, 'detail': exc.detail}
     )
+
+
+class GithubConnectBody(BaseModel):
+    """`POST /connect` body. ``extra='forbid'`` so a client can NOT smuggle a
+    ``user_id`` (PRD §5) — the owner identity is taken from the JWT only. Mirrors
+    ``gitlab_connect.GitlabConnectBody`` plus the GitHub App ``installationId`` the
+    connection binds to (no per-repo hook to create — the App receives push events
+    centrally and the inbound endpoint verifies them with the App webhook secret)."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    installationId: str
+    repoId: str
+    repoFullName: str
+    branch: str
+    siteSlug: str
+
+
+class GitConnectionToggleBody(BaseModel):
+    """`PATCH /connections/{id}` body — pause/resume auto-deploy (PRD §4 "Manage:
+    toggle"). ``extra='forbid'`` so only the one flippable field is accepted."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    autoDeployEnabled: bool
 
 
 # --------------------------------------------------------------------------
@@ -251,6 +299,109 @@ async def github_list_installation_repos(
     except BuildError as exc:
         return _error_response(exc)
     return {'repos': [r.to_public() for r in repos]}
+
+
+@github_app_router.post('/connect')
+async def github_connect(request: Request, body: GithubConnectBody) -> JSONResponse:
+    """`POST …/git/github/connect` — store a GitHub auto-deploy connection (§4).
+
+    JWT + owner-scoped on BOTH ends (PRD §5.2): the ``installationId`` must belong to
+    the caller (a foreign/unknown installation → 404, never bound to another user) AND
+    the caller must own ``siteSlug`` (a foreign/missing slug → 404, never a cross-user
+    deploy target). Unlike GitLab there is NO per-repo hook to register — the GoCode
+    GitHub App receives ``push`` events centrally and the inbound endpoint (T-G4)
+    HMAC-verifies them with the App webhook secret — so connect just persists a
+    :class:`GitConnection` (provider ``github``, the installation id, secret hashed
+    only) that the inbound resolver joins by ``(github, repo_id, branch)``.
+    """
+    user_id = await _require_user_id(request)
+
+    # Isolation (PRD §5.2): the installation must be the caller's own (owner-scoped
+    # read → None for a foreign/unknown id → 404, never binds another user's install).
+    if _installation_registry.get(user_id, body.installationId) is None:
+        raise HTTPException(
+            404,
+            {'reason': 'no_installation', 'detail': 'unknown installation'},
+        )
+
+    # Isolation (PRD §5.2): only connect a site the caller owns. Resolve through the
+    # web_deploy module object so the per-test site-registry reset is honoured.
+    site = wd._site_registry.get(user_id, body.siteSlug)
+    if site is None:
+        raise HTTPException(
+            404,
+            {'reason': 'site_not_found',
+             'detail': 'unknown site, or not owned by caller'},
+        )
+
+    # The model requires a secret hash; GitHub inbound verifies against the global
+    # App webhook secret (not this per-connection one), but generate + hash one so the
+    # record shape matches GitLab and never carries plaintext (PRD §5.3).
+    secret = new_webhook_secret()
+    conn = GitConnection(
+        connection_id=new_connection_id(),
+        user_id=user_id,
+        provider='github',
+        repo_full_name=body.repoFullName,
+        repo_id=str(body.repoId),
+        branch=body.branch,
+        site_slug=body.siteSlug,
+        webhook_secret_hash=hash_secret(secret),
+        installation_id=str(body.installationId),
+        created_at=time.time(),
+    )
+    try:
+        _connection_registry.put(conn)
+    except BuildError as exc:
+        return _error_response(exc)
+    logger.info(
+        'github connect: user_id=%s repo=%s branch=%s slug=%s installation=%s',
+        user_id, conn.repo_full_name, conn.branch, conn.site_slug, conn.installation_id,
+    )
+    return JSONResponse(
+        status_code=201,
+        content={'status': 'connected', 'connection': conn.to_public()},
+    )
+
+
+@github_app_router.get('/connections')
+async def github_list_connections(request: Request) -> dict:
+    """`GET …/git/github/connections` — the caller's GitHub connections (owner-scoped)."""
+    user_id = await _require_user_id(request)
+    records = [
+        c for c in _connection_registry.list_for_user(user_id)
+        if c.provider == 'github'
+    ]
+    return {'connections': [c.to_public() for c in records]}
+
+
+@github_app_router.patch('/connections/{connection_id}')
+async def github_set_auto_deploy(
+    request: Request, connection_id: str, body: GitConnectionToggleBody
+) -> JSONResponse:
+    """`PATCH …/git/github/connections/:id` — pause/resume auto-deploy (PRD §4).
+
+    JWT + owner-scoped: flips ``auto_deploy_enabled`` on the caller's OWN GitHub
+    connection so a user can pause pushes without disconnecting (a paused connection
+    is skipped by the inbound resolver's ``enabled_only`` filter). A foreign/unknown/
+    non-github connection → 404 (never touches another user's row).
+    """
+    user_id = await _require_user_id(request)
+    conn = _connection_registry.get(user_id, connection_id)
+    if conn is None or conn.provider != 'github':
+        raise HTTPException(
+            404,
+            {'reason': 'no_connection', 'detail': 'unknown connection'},
+        )
+    conn.auto_deploy_enabled = body.autoDeployEnabled
+    try:
+        _connection_registry.put(conn)
+    except BuildError as exc:
+        return _error_response(exc)
+    return JSONResponse(
+        status_code=200,
+        content={'status': 'updated', 'connection': conn.to_public()},
+    )
 
 
 __all__ = [

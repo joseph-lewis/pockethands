@@ -157,6 +157,16 @@ class GitlabConnectBody(BaseModel):
     siteSlug: str
 
 
+class GitConnectionToggleBody(BaseModel):
+    """`PATCH /connections/{id}` body — pause/resume auto-deploy (PRD §4 "Manage:
+    toggle"). ``extra='forbid'`` so only the one flippable field is accepted; the
+    owner identity is taken from the JWT (a client can NOT smuggle a ``user_id``)."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    autoDeployEnabled: bool
+
+
 async def _require_user_id(request: Request) -> str:
     """JWT ``sub`` or 401 (mirror github_app._require_user_id)."""
     user_auth: UserAuth = await get_user_auth(request)
@@ -293,6 +303,35 @@ async def gitlab_list_connections(request: Request) -> dict:
         if c.provider == 'gitlab'
     ]
     return {'connections': [c.to_public() for c in records]}
+
+
+@gitlab_connect_router.patch('/connections/{connection_id}')
+async def gitlab_set_auto_deploy(
+    request: Request, connection_id: str, body: GitConnectionToggleBody
+) -> JSONResponse:
+    """`PATCH …/git/gitlab/connections/:id` — pause/resume auto-deploy (PRD §4).
+
+    JWT + owner-scoped: flips ``auto_deploy_enabled`` on the caller's OWN GitLab
+    connection so a user can pause pushes without tearing down the hook (a paused
+    connection is skipped by the inbound resolver's ``enabled_only`` filter). A
+    foreign/unknown/non-gitlab connection → 404 (never touches another user's row).
+    """
+    user_id = await _require_user_id(request)
+    conn = _connection_registry.get(user_id, connection_id)
+    if conn is None or conn.provider != 'gitlab':
+        raise HTTPException(
+            404,
+            {'reason': 'no_connection', 'detail': 'unknown connection'},
+        )
+    conn.auto_deploy_enabled = body.autoDeployEnabled
+    try:
+        _connection_registry.put(conn)
+    except BuildError as exc:
+        return _error_response(exc)
+    return JSONResponse(
+        status_code=200,
+        content={'status': 'updated', 'connection': conn.to_public()},
+    )
 
 
 @gitlab_connect_router.delete('/connections/{connection_id}')

@@ -303,3 +303,69 @@ def test_disconnect_unknown_connection_is_404(monkeypatch, _isolated):
         '/api/v1/web/git/gitlab/connections/nope'
     )
     assert resp.status_code == 404
+
+
+# --------------------------------------------------------------------------
+# PATCH /connections/{id} (toggle auto_deploy)
+# --------------------------------------------------------------------------
+
+
+def test_toggle_flips_auto_deploy(monkeypatch, _isolated):
+    _isolated.conn.put(GitConnection(
+        connection_id='gc_a', user_id='gitlab:1', provider='gitlab',
+        repo_full_name='me/site', repo_id='11', branch='main', site_slug='mysite',
+        webhook_secret_hash='h', gitlab_project_hook_id='77',
+        auto_deploy_enabled=True,
+    ))
+    resp = _client(monkeypatch, user_id='gitlab:1').patch(
+        '/api/v1/web/git/gitlab/connections/gc_a',
+        json={'autoDeployEnabled': False},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body['status'] == 'updated'
+    assert body['connection']['autoDeployEnabled'] is False
+    assert _isolated.conn.get('gitlab:1', 'gc_a').auto_deploy_enabled is False
+    # Flip back on.
+    resp = _client(monkeypatch, user_id='gitlab:1').patch(
+        '/api/v1/web/git/gitlab/connections/gc_a',
+        json={'autoDeployEnabled': True},
+    )
+    assert resp.status_code == 200
+    assert _isolated.conn.get('gitlab:1', 'gc_a').auto_deploy_enabled is True
+
+
+def test_toggle_foreign_connection_is_404(monkeypatch, _isolated):
+    _isolated.conn.put(GitConnection(
+        connection_id='gc_a', user_id='gitlab:other', provider='gitlab',
+        repo_full_name='o/site', repo_id='22', branch='main', site_slug='osite',
+        webhook_secret_hash='h', auto_deploy_enabled=True,
+    ))
+    resp = _client(monkeypatch, user_id='gitlab:1').patch(
+        '/api/v1/web/git/gitlab/connections/gc_a',
+        json={'autoDeployEnabled': False},
+    )
+    assert resp.status_code == 404
+    assert _isolated.conn.get('gitlab:other', 'gc_a').auto_deploy_enabled is True
+
+
+def test_toggle_non_gitlab_connection_is_404(monkeypatch, _isolated):
+    # A github connection must not be togglable via the gitlab route.
+    _isolated.conn.put(GitConnection(
+        connection_id='gc_gh', user_id='gitlab:1', provider='github',
+        repo_full_name='me/gh', repo_id='99', branch='main', site_slug='ghsite',
+        webhook_secret_hash='h', installation_id='900',
+    ))
+    resp = _client(monkeypatch, user_id='gitlab:1').patch(
+        '/api/v1/web/git/gitlab/connections/gc_gh',
+        json={'autoDeployEnabled': False},
+    )
+    assert resp.status_code == 404
+
+
+def test_toggle_unknown_connection_is_404(monkeypatch, _isolated):
+    resp = _client(monkeypatch, user_id='gitlab:1').patch(
+        '/api/v1/web/git/gitlab/connections/nope',
+        json={'autoDeployEnabled': False},
+    )
+    assert resp.status_code == 404
