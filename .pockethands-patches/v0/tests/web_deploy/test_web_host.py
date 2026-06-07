@@ -27,6 +27,7 @@ from openhands.server.routes.web_host import (
     resolve_request_path,
     resolve_site_file,
     site_serve_plan,
+    tls_ask_is_live,
 )
 from openhands.server.routes.web_registry import (
     WebRegistry,
@@ -303,3 +304,68 @@ def test_not_found_html_is_html_and_escapes_slug():
 
 def test_serve_plan_returns_serveplan_type(tmp_path):
     assert isinstance(_plan(tmp_path, 'mysite', '/'), ServePlan)
+
+
+# --------------------------------------------------------------------------
+# tls_ask_is_live — the PUBLIC on-demand-TLS gate decision (PRD §3.4, T-W6)
+# --------------------------------------------------------------------------
+
+
+def _ask(tmp_path, domain, *, now=NOW, **kw):
+    reg, _resolver, _root = _registry_with_site(tmp_path, **kw)
+    return tls_ask_is_live(domain, registry=reg, now=now, base_domain=BASE)
+
+
+def test_tls_ask_live_slug_authorized(tmp_path):
+    assert _ask(tmp_path, 'mysite.jeltechsolutions.com') is True
+
+
+def test_tls_ask_strips_port_and_case(tmp_path):
+    assert _ask(tmp_path, 'MySite.jeltechsolutions.com:443') is True
+
+
+def test_tls_ask_unknown_slug_denied(tmp_path):
+    assert _ask(tmp_path, 'nosuchsite.jeltechsolutions.com') is False
+
+
+def test_tls_ask_expired_slug_denied(tmp_path):
+    # Past expiresAt → deny (Caddy must not mint/serve a cert for a dead site).
+    assert _ask(tmp_path, 'mysite.jeltechsolutions.com',
+                now=NOW + 91 * 24 * 3600) is False
+
+
+@pytest.mark.parametrize('label', ['oh', 'www', 'api', 'admin', 'app'])
+def test_tls_ask_reserved_label_denied(tmp_path, label):
+    assert _ask(tmp_path, f'{label}.jeltechsolutions.com') is False
+
+
+def test_tls_ask_apex_denied(tmp_path):
+    assert _ask(tmp_path, 'jeltechsolutions.com') is False
+
+
+def test_tls_ask_multilevel_subdomain_denied(tmp_path):
+    # foo.mysite.<base> is not a single-label slug host — deny.
+    assert _ask(tmp_path, 'foo.mysite.jeltechsolutions.com') is False
+
+
+def test_tls_ask_foreign_host_denied(tmp_path):
+    reg, _resolver, _root = _registry_with_site(tmp_path)
+    for host in ('mysite.evil.com', 'mysite.jeltechsolutions.com.evil.com'):
+        assert tls_ask_is_live(host, registry=reg, now=NOW, base_domain=BASE) is False
+
+
+def test_tls_ask_blank_or_none_denied(tmp_path):
+    reg, _resolver, _root = _registry_with_site(tmp_path)
+    for host in ('', None):
+        assert tls_ask_is_live(host, registry=reg, now=NOW, base_domain=BASE) is False
+
+
+def test_tls_ask_does_not_leak_other_state(tmp_path):
+    # A different live slug owned by another user IS authorized (the gate is
+    # global by design — Caddy has no JWT), but an unrelated name is not.
+    reg, _resolver, _root = _registry_with_site(
+        tmp_path, user='github:B', slug='ownedbyb')
+    assert tls_ask_is_live('ownedbyb.jeltechsolutions.com',
+                           registry=reg, now=NOW, base_domain=BASE) is True
+    assert tls_ask_is_live('somethingelse.jeltechsolutions.com',
+                           registry=reg, now=NOW, base_domain=BASE) is False

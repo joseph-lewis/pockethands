@@ -203,6 +203,30 @@ class WebRegistry:
                     continue
         return None
 
+    def live_record(self, slug: str, now: float) -> Optional[WebSiteRecord]:
+        """The GLOBAL, expiry-aware record for ``slug``, or ``None`` (PRD §3.4, T-W6).
+
+        Unlike :meth:`get` (owner-scoped), this resolves a slug WITHOUT a caller
+        identity — it is the authoritative "is this slug a live, non-expired site"
+        check that backs the PUBLIC ``/web/tls-ask`` Caddy on-demand-TLS gate and
+        the reaper. Returns ``None`` for an unknown, reserved, or expired slug. The
+        stored ``user_id`` (not the dir name) stays authoritative via
+        :meth:`slug_owner` + :meth:`get`. Leaks nothing beyond "is this slug live"
+        (already public via DNS), so it is safe to expose unauthenticated.
+        """
+        s = slugify(slug)
+        if not s or s in reserved_slugs():
+            return None
+        owner = self.slug_owner(s)
+        if not owner:
+            return None
+        record = self.get(owner, s)
+        if record is None:
+            return None
+        if record.expires_at is not None and now >= record.expires_at:
+            return None
+        return record
+
     def is_available(self, slug: str, *, for_user: Optional[str] = None) -> bool:
         """True iff ``slug`` is a valid, non-reserved, unowned name.
 

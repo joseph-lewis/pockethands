@@ -255,6 +255,59 @@ def test_list_for_user_empty_when_none(tmp_path):
 
 
 # --------------------------------------------------------------------------
+# live_record — the global, expiry-aware lookup behind /web/tls-ask (T-W6)
+# --------------------------------------------------------------------------
+
+
+def test_live_record_returns_non_expired(tmp_path):
+    r = _registry(tmp_path)
+    # created 1000, expires 1000 + 90d; "now" well within the window.
+    r.put(_record(slug='livesite', user_id='github:1'))
+    rec = r.live_record('livesite', now=1000.0 + 24 * 3600)
+    assert rec is not None
+    assert rec.slug == 'livesite'
+    assert rec.user_id == 'github:1'
+
+
+def test_live_record_global_no_caller_identity(tmp_path):
+    # No owner_user passed — resolves across users (Caddy/the reaper have no JWT).
+    r = _registry(tmp_path)
+    r.put(_record(slug='ownedbyb', user_id='github:B'))
+    assert r.live_record('ownedbyb', now=1000.0 + 24 * 3600) is not None
+
+
+def test_live_record_expired_is_none(tmp_path):
+    r = _registry(tmp_path)
+    r.put(_record(slug='oldsite', user_id='github:1'))
+    # past expiresAt → not live (the reaper/tls-ask must 404 it).
+    assert r.live_record('oldsite', now=1000.0 + 91 * 24 * 3600) is None
+
+
+def test_live_record_unknown_is_none(tmp_path):
+    r = _registry(tmp_path)
+    assert r.live_record('neverpublished', now=2000.0) is None
+
+
+def test_live_record_reserved_is_none(tmp_path):
+    r = _registry(tmp_path)
+    # A reserved label can never be a live site (defence-in-depth on the gate).
+    assert r.live_record('oh', now=2000.0) is None
+    assert r.live_record('api', now=2000.0) is None
+
+
+def test_live_record_blank_slug_is_none(tmp_path):
+    r = _registry(tmp_path)
+    assert r.live_record('', now=2000.0) is None
+    assert r.live_record('!!!', now=2000.0) is None
+
+
+def test_live_record_no_expiry_is_live(tmp_path):
+    r = _registry(tmp_path)
+    r.put(_record(slug='forever', user_id='github:1', expires_at=None))
+    assert r.live_record('forever', now=9e12) is not None
+
+
+# --------------------------------------------------------------------------
 # Registry root env override
 # --------------------------------------------------------------------------
 

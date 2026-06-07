@@ -53,6 +53,7 @@ from openhands.server.routes.web_detect_flow import (
     slugify,
     web_detect_cache_key,
 )
+from openhands.server.routes.web_host import tls_ask_is_live
 from openhands.server.routes.web_registry import (
     WebRegistry,
     WebSiteRecord,
@@ -516,6 +517,34 @@ async def web_sites(request: Request) -> dict:
     user_id = await _require_user_id(request)
     records = await asyncio.to_thread(_site_registry.list_for_user, user_id)
     return {'sites': [r.to_public() for r in records]}
+
+
+# --------------------------------------------------------------------------
+# On-demand-TLS gate (PRD §2.2/§3.4, T-W6): the ONE public, unauthenticated
+# route. Caddy's `on_demand_tls { ask <url> }` hits this before minting a cert
+# for a freshly-seen subdomain; the reaper uses the same signal so an expired
+# slug stops resolving. 200 ⇒ Caddy may issue/serve; any non-2xx ⇒ deny.
+# --------------------------------------------------------------------------
+
+
+@web_deploy_router.get('/tls-ask')
+async def web_tls_ask(domain: str = Query(...)) -> JSONResponse:
+    """`GET /api/v1/web/tls-ask?domain=` → 200 for a live slug, 404 otherwise.
+
+    PUBLIC (no JWT — Caddy calls it server-to-server). Returns ``200`` iff
+    ``domain`` is a provisioned, non-expired ``<slug>.<base>`` app host; the apex,
+    a reserved label (``oh``/``api``/…), a multi-level subdomain, an unknown slug,
+    or an expired slug all return ``404`` so Caddy will NOT mint a cert for it
+    (PRD §3.4 — the on-demand fallback when the wildcard DNS-01 cert isn't applied;
+    also the reaper's "stop serving expired slugs" signal). Leaks nothing beyond
+    "is this slug live" — already public via DNS. Never raises.
+    """
+    live = await asyncio.to_thread(
+        tls_ask_is_live, domain, registry=_site_registry, now=time.time()
+    )
+    if not live:
+        return JSONResponse(status_code=404, content={'authorized': False})
+    return JSONResponse(status_code=200, content={'authorized': True})
 
 
 # --------------------------------------------------------------------------

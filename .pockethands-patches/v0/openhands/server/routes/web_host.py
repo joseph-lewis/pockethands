@@ -113,6 +113,40 @@ def decide_host_route(
 
 
 # --------------------------------------------------------------------------
+# On-demand-TLS gate decision (PRD §3.4, T-W6) — pure, registry-backed
+# --------------------------------------------------------------------------
+
+
+def tls_ask_is_live(
+    domain: Optional[str],
+    *,
+    registry: WebRegistry,
+    now: float,
+    base_domain: Optional[str] = None,
+    reserved: Optional[frozenset[str]] = None,
+) -> bool:
+    """True iff ``domain`` is a LIVE, non-expired app slug under the base domain.
+
+    This is the decision behind the PUBLIC ``GET /api/v1/web/tls-ask`` endpoint —
+    Caddy's on-demand-TLS ``ask`` gate (PRD §3.4 fallback leg) and the reaper's
+    "should this host still resolve" probe. It reuses :func:`decide_host_route` to
+    parse the domain (so the apex, a reserved label like ``oh``/``api``, a
+    multi-level subdomain, or any foreign host is rejected EXACTLY as the host
+    router rejects it — Caddy must never be told to mint a cert for a reserved or
+    non-site host), then confirms the slug maps to a live, non-expired registry
+    record. Never raises; leaks nothing beyond "is this slug live" (already public
+    via DNS). The wildcard DNS-01 cert (the PRIMARY path) needs no per-host ask —
+    this guards only the on-demand fallback and the reaper.
+    """
+    base = base_domain if base_domain is not None else web_base_domain()
+    reserved_set = reserved if reserved is not None else reserved_slugs()
+    decision = decide_host_route(domain, base_domain=base, reserved=reserved_set)
+    if decision.kind != 'site' or not decision.slug:
+        return False
+    return registry.live_record(decision.slug, now) is not None
+
+
+# --------------------------------------------------------------------------
 # Request-path normalization (pure, traversal-safe)
 # --------------------------------------------------------------------------
 
@@ -504,6 +538,7 @@ __all__ = [
     'RouteDecision',
     'ServePlan',
     'decide_host_route',
+    'tls_ask_is_live',
     'resolve_request_path',
     'resolve_site_file',
     'site_serve_plan',
