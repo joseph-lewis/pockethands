@@ -3,6 +3,7 @@
 // test the top-level `encodeForegroundPayload` / `decodeForegroundPayload`
 // round-trip + the platform-support guard, which are Firebase/plugin-free.
 
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pockethands/services/foreground_push_presenter.dart';
 import 'package:pockethands/services/push_notification_service.dart';
@@ -84,6 +85,40 @@ void main() {
       // the default chime.
       expect(kBrandedSoundRawResource, 'gocode_notify');
       expect(kBrandedSoundRawResource, isNot(contains('.')));
+    });
+  });
+
+  group('Android background/locked push channel (PRD T-P3)', () {
+    test('background channel id equals the server constant (single source of '
+        'truth)', () {
+      // dispatcher.py stamps ANDROID_PUSH_CHANNEL_ID = "gocode_push_high_v1"
+      // into android.notification.channel_id. If the client constant ever
+      // diverges, Android falls back to the low-importance default channel and
+      // locked-screen pushes silently get deferred again (PRD §4 risk #1).
+      expect(kBackgroundPushChannelId, 'gocode_push_high_v1');
+    });
+
+    test('background channel id is distinct from the foreground channel id', () {
+      // A NEW id is required because Android caches a channel's importance at
+      // first creation; reusing the foreground id would not guarantee HIGH
+      // importance on existing installs (PRD §4 risk #2).
+      expect(kBackgroundPushChannelId, isNot(kForegroundChannelId));
+    });
+
+    test('background channel is created with HIGH importance + branded sound',
+        () {
+      // Importance.high is what lets a backgrounded/locked phone draw a
+      // heads-up banner instead of a silent status-bar entry.
+      expect(kBackgroundPushChannel.id, 'gocode_push_high_v1');
+      expect(kBackgroundPushChannel.importance, Importance.high);
+      expect(kBackgroundPushChannel.playSound, isTrue);
+      // RawResourceAndroidNotificationSound has no value `==`, so assert the
+      // resolved raw-resource name via its `.sound` getter instead.
+      expect(
+        kBackgroundPushChannel.sound,
+        isA<RawResourceAndroidNotificationSound>(),
+      );
+      expect(kBackgroundPushChannel.sound?.sound, kBrandedSoundRawResource);
     });
   });
 

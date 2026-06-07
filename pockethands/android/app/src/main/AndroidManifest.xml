@@ -141,6 +141,20 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!--
+            FCM default notification channel (PRD T-P3). FCM uses this channel
+            id for an OS-rendered background/locked push when the message does
+            NOT name a channel_id. The server DOES name it
+            (android.notification.channel_id = "gocode_push_high_v1", see
+            dispatcher.py ANDROID_PUSH_CHANNEL_ID), so this is a defensive
+            fallback that also covers any push reaching FCM before Dart has run
+            to create the channel. The value MUST match kBackgroundPushChannelId
+            in foreground_push_presenter.dart (single source of truth).
+        -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="gocode_push_high_v1" />
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

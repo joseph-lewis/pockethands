@@ -74,6 +74,44 @@ const String kForegroundChannelDescription =
     'Heads-up banners for chat + IDE notifications that arrive while the '
     'app is open.';
 
+/// Channel id the SERVER names in `android.notification.channel_id` for
+/// OS-rendered (background / locked / cold-start) pushes. MUST equal the
+/// server constant `ANDROID_PUSH_CHANNEL_ID` in
+/// `.pockethands-patches/v0/openhands/server/push/dispatcher.py`. If these
+/// two strings ever diverge, Android falls back to the low-importance default
+/// channel and locked-screen pushes silently get deferred again (PRD §4
+/// risk #1 — single source of truth). See PRD T-P3.
+///
+/// A NEW id (`..._high_v1`, NOT a reuse of [kForegroundChannelId]) is required
+/// because Android caches a channel's importance at first creation and ignores
+/// later changes — a fresh id always gets the requested HIGH importance
+/// (PRD §4 risk #2).
+const String kBackgroundPushChannelId = 'gocode_push_high_v1';
+
+const String kBackgroundPushChannelName = 'Alerts';
+const String kBackgroundPushChannelDescription =
+    'High-priority notifications (agent finished / needs you) that break '
+    'through on the lock screen even when the app is closed.';
+
+/// The high-importance Android channel for OS-rendered BACKGROUND / locked /
+/// cold-start pushes. Exposed `@visibleForTesting` so the round-trip can be
+/// asserted on a plugin-less host (constructing the channel is pure data; only
+/// `createNotificationChannel` is plugin-bound). Created at startup in
+/// [ForegroundPushPresenter._doInitialize] so it exists before the first push.
+@visibleForTesting
+const AndroidNotificationChannel kBackgroundPushChannel =
+    AndroidNotificationChannel(
+  kBackgroundPushChannelId,
+  kBackgroundPushChannelName,
+  description: kBackgroundPushChannelDescription,
+  importance: Importance.high,
+  playSound: true,
+  // Same branded "rising bubble" sound as the foreground banner so a
+  // locked-screen alert sounds identical to one shown while the app is open.
+  sound: RawResourceAndroidNotificationSound(kBrandedSoundRawResource),
+  enableVibration: true,
+);
+
 /// Renders native heads-up banners for foreground FCM pushes.
 class ForegroundPushPresenter {
   ForegroundPushPresenter({
@@ -164,6 +202,14 @@ class ForegroundPushPresenter {
         enableVibration: true,
       ),
     );
+    // High-importance channel for OS-rendered BACKGROUND / locked / cold-start
+    // pushes. The server stamps this channel id into
+    // android.notification.channel_id (dispatcher.py: ANDROID_PUSH_CHANNEL_ID),
+    // so it MUST exist before the first push arrives — create it at startup
+    // here. Without a high-importance channel Android 8+ renders the push on
+    // the low-importance default channel and it never breaks through on a
+    // locked screen (PRD T-P3 / §4 risk #1-2).
+    await androidImpl?.createNotificationChannel(kBackgroundPushChannel);
   }
 
   /// Show a native heads-up banner for [push]. Title/body fall back to a
