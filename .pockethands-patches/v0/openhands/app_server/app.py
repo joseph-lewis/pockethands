@@ -680,6 +680,20 @@ app.add_middleware(
     rate_limiter=InMemoryRateLimiter(requests=10, seconds=1),
 )
 
+# PocketHands GOCODE_WEB_DEPLOY — Host-header routing for published web sites
+# (Web App Build→Host→Install Sub-PRD §3.5, T-W5). Added LAST so it is the
+# OUTERMOST middleware: a request whose Host is `<slug>.jeltechsolutions.com` is
+# served that owner's published static bundle (SPA fallback, MIME, immutable
+# cache, gzip) BEFORE the app's auth/CORS/rate-limit layers run — a static page
+# loading dozens of hashed assets must not trip the 10-req/s limiter, and a
+# public site must not require a JWT. Everything else (the apex, the reserved
+# `oh`/`www`/`api` labels, any non-matching host) falls through UNCHANGED to the
+# normal OpenHands app, so `oh.jeltechsolutions.com` keeps working. The slug→user
+# map (the same WebRegistry the deploy path writes) is authoritative — a slug can
+# never serve another user's bundle; unknown/expired → a friendly 404, never 500.
+from openhands.server.routes.web_host import WebHostMiddleware
+app.add_middleware(WebHostMiddleware)
+
 # ---------------------------------------------------------------------------
 # PATCH FOOTER — gocode-notify router mount (gap #1 close)
 # ---------------------------------------------------------------------------
