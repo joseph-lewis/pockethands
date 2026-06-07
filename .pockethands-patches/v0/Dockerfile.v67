@@ -1,0 +1,8 @@
+# v67 — Autopilot-label fix: LOOP_KIND_COPY -> "Autopilot completed" /
+# "Autopilot halted — needs you". Layers notify dispatcher overlay onto v66.
+FROM pockethands-openhands:e3d9abf-patches-v66
+COPY v67-stage/openhands/server/push/dispatcher.py /app/openhands/server/push/dispatcher.py
+COPY v67-stage/openhands/server/push/dispatcher.py /app/.pockethands-patches/v0/openhands/server/push/dispatcher.py
+RUN find /app/openhands/server/push -maxdepth 1 -name __pycache__ -type d -prune -exec rm -rf {} + || true
+RUN python -c "from openhands.server.push.dispatcher import LOOP_KIND_COPY as L; assert L['loop_completed'][0]=='Autopilot completed', L; assert L['loop_halted'][0].startswith('Autopilot halted'), L; print('v67 smoke OK:', L['loop_completed'][0])"
+LABEL pockethands.deploy.version="e3d9abf-patches-v67"

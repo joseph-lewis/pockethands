@@ -128,3 +128,27 @@ so the durable fix lives on this Mac (settings.json + setup.js + zshrc). The
 - The `setup.ts` change is backward-compatible (opt-in env); safe to publish.
 - The server badge keys on `LOOP_KINDS` — if a new loop kind is added to
   `dispatcher.LOOP_KINDS`, it inherits the Autopilot badge automatically.
+
+## Deploy status — UPDATE 2026-06-07 (what's actually LIVE)
+
+- **npm:** `@trygocode/notify@0.2.0` **published** (dist-tag `latest`). The
+  `GOCODE_NOTIFY_SKIP_RUNTIMES` skip-runtimes logic is now in the published
+  package, so it survives package updates permanently. Mac global install
+  upgraded to 0.2.0 (no more local hack).
+- **Server image `e3d9abf-patches-v67` BUILT + DEPLOYED + LIVE** on WSL
+  (systemd `openhands-app`, root 200). Built `FROM v66` via the standard
+  `vNN-stage/` + `Dockerfile.vNN` pattern (Dockerfile.v67 committed to repo
+  for git-record). In-image smoke test asserted the copy; live container
+  verified:
+  - `LOOP_KIND_COPY['loop_completed'][0]` == **"Autopilot completed"** ✅
+  - `LOOP_KIND_COPY['loop_halted'][0]`    == **"Autopilot halted — needs you"** ✅
+- **`notify_routes.py` `or body.kind in LOOP_KINDS` auto-badge — DEFERRED
+  (not yet live, intentionally).** Reason: repo `notify_routes.py` imports a
+  sibling `loop_oh_jwt.py` from a separate, not-yet-deployed feature; a v68 that
+  synced notify_routes alone failed its build smoke (`ModuleNotFoundError:
+  openhands.server.push.loop_oh_jwt`) and the service was rolled back to v67.
+  **This does NOT affect correctness:** the auto-badge was belt-and-braces —
+  every loop path already sets `data.autopilot` explicitly (WSL loops pass
+  `autopilot=true`; local loops pass CLI `--autopilot`), and the *title* comes
+  from `LOOP_KIND_COPY` which is live. The auto-badge will deploy naturally on
+  the next full-overlay server build (which also ships `loop_oh_jwt.py`).
