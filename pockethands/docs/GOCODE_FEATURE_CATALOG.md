@@ -42,6 +42,47 @@
   (per-task: `detect.md`, `T-E2-flutter-build.md`, `T-E3-native-build.md`,
   `T-E4-multiapp-picker.md`, `T-E5-error-and-crash.md`, `PROGRESS.md`).
 
+## Build & Host & Install Web App (Vercel-style on-device PWA install)
+
+- **Status:** ✅ shipped (client) · ✅ server (overlay `v66`, `web-builder:v1` image) ·
+  ✅ **build+host+install real E2E verified** (2026-06-07) · ⛔ live `https://<slug>`
+  TLS leg + on-device A2HS screenshot **BLOCKED-ON-OPERATOR** (one-time Caddy DNS-01
+  wildcard block — `CADDY_BLOCK.md`).
+- **What:** the web sibling of the APK Install pipeline. The server detects a web
+  project of any stack (`static|node|next|vite|cra|blazor_wasm|dotnet`), builds it
+  in a one-shot non-root `web-builder:v1` sidecar, publishes the static bundle, and
+  hosts it at `<slug>.jeltechsolutions.com` (Host-header routed, per-user isolated,
+  90-day TTL). The phone "Install" button offers a web target (and a [Android]/[Web]
+  picker when a repo has both), streams SSE build progress, flips to **Open**, and
+  offers **Add-to-Home-Screen** with the site's own favicon (PWA manifest injected
+  server-side). Build-failure → "Send to AI" self-heal (reuses the APK seed seam).
+- **Source of truth:**
+  - Phone: `lib/features/web_install/` (`web_detect_service.dart`,
+    `web_build_service.dart`, `web_build_sheet.dart`, `web_error_dialog.dart`,
+    `web_opener.dart`); multi-target gate in
+    `lib/features/apk_install/install_app_bar_action.dart`.
+  - Server overlay: `web_detect_flow.py`, `web_build_flow.py`, `web_deploy.py`,
+    `web_host.py`, `web_registry.py`, `web_reaper.py`, `web_pwa.py`
+    (`/api/v1/web/{detect,deploy,deploy/:id/stream,deploy/:id/result,slug/check,
+    sites,sites/:slug DELETE,tls-ask}` + Host-header `WebHostMiddleware`).
+  - Build image: `pockethands/builds/web-builder/{Dockerfile,README.md}`
+    (Node 22 LTS + pnpm + yarn + .NET 8 SDK, non-root uid 10001).
+- **Real E2E (2026-06-07):** deployed `:patches-v66` driven against the operator's
+  REAL GitHub repos + JWT on emulator-5554. Detect gate correct across web/lib/
+  Android/Python/PHP repos; static publish proven on disk (`.git` excluded);
+  container-mode gate fires on the SSR `next` repo; slug allocation/collision/
+  reserved/registry persisted; Host-header serving + traversal-safety proven via the
+  `Host:` fallback harness; `tls-ask` 200/404 gate live; PWA manifest+favicon proven
+  via ASGI. App: `flutter analyze` clean + 210 server + 109 app tests green. One real
+  bug found+fixed+redeployed (`.git/` leaked into the published bundle → v63).
+- **Operator tail:** apply the one-time Caddy DNS-01 wildcard block
+  (`docs/test-reports/2026-06-07-web-deploy-e2e/CADDY_BLOCK.md`) — then every site
+  is automatic forever (one auto-renewed `*.jeltechsolutions.com` cert).
+- **Docs:** **final E2E report:**
+  `docs/test-reports/2026-06-07-web-deploy-e2e/REPORT.md` (per-task: `detect.md`,
+  `builder.md`, `deploy-static.md`, `slugs.md`, `routing.md`, `tls.md`, `app-ui.md`,
+  `pwa.md`, `ttl.md`, `CADDY_BLOCK.md`).
+
 ## Post-Install Runtime-Crash Self-Heal
 
 - **Status:** ✅ shipped (client, Android, v1) · ✅ **real E2E verified** (parser vs. real `adb logcat -b crash`, 2026-06-07) · ⏸️* optional server persist/symbolicate (T-RC5)
