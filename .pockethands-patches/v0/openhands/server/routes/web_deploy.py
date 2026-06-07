@@ -173,12 +173,25 @@ class _DeployState:
 
 
 class _DeployRegistry:
-    """Process-wide deploy registry + concurrency governor (PRD §3.3)."""
+    """Process-wide deploy registry + concurrency governor (PRD §3.3).
+
+    Beyond the live-job map + per-user in-flight cap, this also holds the
+    **coalesce-to-latest** queue (T-G7): a push that lands while a deploy is
+    already running for the owner is not dropped — the webhook records its
+    LATEST commit here (keyed by the target ``site_slug``; a rapid burst
+    overwrites older commits) and :func:`_drain_coalesced_deploys` re-fires the
+    most recent one the moment the in-flight deploy finishes (PRD §3.3 step 5
+    "cancel in-flight, build latest" / §5.6 "coalesce rapid pushes to latest
+    commit").
+    """
 
     def __init__(self, max_concurrent: int) -> None:
         self._jobs: dict[str, _DeployState] = {}
         self._sema = asyncio.Semaphore(max(1, max_concurrent))
         self._inflight_users: set[str] = set()
+        #: site_slug -> the `run_deploy` kwargs of the LATEST coalesced push
+        #: waiting for the in-flight deploy to finish (latest-wins per key).
+        self._coalesced: dict[str, dict[str, Any]] = {}
 
     def get(self, deploy_id: str) -> Optional[_DeployState]:
         return self._jobs.get(deploy_id)
@@ -192,6 +205,28 @@ class _DeployRegistry:
 
     def finish(self, state: _DeployState) -> None:
         self._inflight_users.discard(state.job.user_id)
+
+    # -- coalesce-to-latest queue (T-G7) ----------------------------------
+    def coalesce(self, key: str, deploy_kwargs: dict[str, Any]) -> None:
+        """Record (latest-wins) a push that arrived while a deploy was running.
+
+        ``key`` is the target ``site_slug`` and ``deploy_kwargs`` is the exact
+        :func:`run_deploy` call the webhook would have made. Re-recording the
+        same key OVERWRITES the older entry, so only the most recent commit of a
+        rapid burst is ever built (PRD §5.6). Drained on the next deploy finish
+        for that owner by :func:`_drain_coalesced_deploys`.
+        """
+        self._coalesced[key] = deploy_kwargs
+
+    def has_coalesced(self, key: str) -> bool:
+        return key in self._coalesced
+
+    def pop_coalesced_for_user(self, user_id: str) -> list[dict[str, Any]]:
+        """Pop + return every coalesced push owned by ``user_id`` (latest per key)."""
+        keys = [
+            k for k, v in self._coalesced.items() if v.get('user_id') == user_id
+        ]
+        return [self._coalesced.pop(k) for k in keys]
 
     @property
     def sema(self) -> asyncio.Semaphore:
@@ -446,6 +481,24 @@ async def _run_deploy(state: _DeployState, token: Optional[str]) -> None:
     finally:
         _deploy_registry.finish(state)
         loop.call_soon_threadsafe(state.done.set)
+        # Coalesce-to-latest (T-G7): a push that landed mid-deploy for this owner
+        # was stored latest-wins; now that the in-flight deploy has cleared, build
+        # the most recent commit (PRD §3.3 step 5). Re-firing schedules a fresh
+        # async deploy via `run_deploy`; it never recurses synchronously.
+        _drain_coalesced_deploys(state.job.user_id)
+
+
+def _drain_coalesced_deploys(user_id: str) -> None:
+    """Re-fire the latest coalesced push(es) for ``user_id`` after a deploy ends.
+
+    A push that arrived while a deploy was in flight was stored (latest-wins,
+    keyed by slug) by the webhook; with the in-flight deploy now cleared we
+    rebuild the latest commit (PRD §3.3 step 5 / §5.6). Best-effort — a re-fire
+    failure must NEVER crash the finishing deploy's teardown.
+    """
+    for kwargs in _deploy_registry.pop_coalesced_for_user(user_id):
+        with contextlib.suppress(Exception):
+            run_deploy(**kwargs)
 
 
 def _owned_deploy_or_404(deploy_id: str, user_id: str) -> _DeployState:

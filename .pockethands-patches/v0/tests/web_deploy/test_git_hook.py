@@ -331,21 +331,62 @@ def test_github_disabled_connection_is_noop(_isolated):
     assert not env.recorder.calls
 
 
-def test_github_debounced_when_owner_has_inflight(_isolated, monkeypatch):
+def test_github_coalesces_when_owner_has_inflight(_isolated, monkeypatch):
+    """A push that lands while a deploy is running is coalesced, not dropped (T-G7).
+
+    The per-user in-flight cap holds back an immediate deploy (so no two run for
+    the same slug), but the LATEST commit is queued on the deploy registry's
+    coalesce queue to be re-fired when the in-flight deploy finishes.
+    """
     env = _isolated
     _seed(env)
     monkeypatch.setattr(
         wd._deploy_registry, 'user_has_inflight', lambda uid: True
     )
-    raw = _gh_body()
+    raw = _gh_body(commit='abc123def', pusher='alice')
 
     resp = _client().post(
         '/api/v1/web/git-hook/github', content=raw, headers=_gh_headers(raw)
     )
 
     assert resp.status_code == 202
-    assert resp.json()['status'] == 'debounced'
+    assert resp.json()['status'] == 'coalesced'
+    # No immediate deploy (capped); the pushed commit is queued for re-fire.
     assert not env.recorder.calls
+    pending = wd._deploy_registry.pop_coalesced_for_user('github:1')
+    assert len(pending) == 1
+    queued = pending[0]
+    assert queued['ref'] == 'abc123def'
+    assert queued['site_slug'] == 'mysite'
+    assert queued['repo'] == 'owner/site'
+    assert queued['module_dir'] == 'web'
+    assert queued['trigger'] == 'git_push'
+    assert queued['actor'] == 'alice'
+
+
+def test_github_coalesce_keeps_only_latest_commit(_isolated, monkeypatch):
+    """A rapid burst during an in-flight deploy collapses to the LATEST commit (T-G7)."""
+    env = _isolated
+    _seed(env)
+    monkeypatch.setattr(
+        wd._deploy_registry, 'user_has_inflight', lambda uid: True
+    )
+    client = _client()
+
+    raw1 = _gh_body(commit='aaa111')
+    raw2 = _gh_body(commit='bbb222')  # newer push to the same branch/slug
+    r1 = client.post('/api/v1/web/git-hook/github', content=raw1,
+                     headers=_gh_headers(raw1, delivery='d-a'))
+    r2 = client.post('/api/v1/web/git-hook/github', content=raw2,
+                     headers=_gh_headers(raw2, delivery='d-b'))
+
+    assert r1.json()['status'] == 'coalesced'
+    assert r2.json()['status'] == 'coalesced'
+    assert not env.recorder.calls
+    # Both pushes targeted the same slug → one queued entry, the latest commit.
+    pending = wd._deploy_registry.pop_coalesced_for_user('github:1')
+    assert len(pending) == 1
+    assert pending[0]['ref'] == 'bbb222'
 
 
 # --------------------------------------------------------------------------

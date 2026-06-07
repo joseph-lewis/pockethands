@@ -374,14 +374,32 @@ async def _resolve_and_deploy(
             content={'status': 'duplicate', 'connectionId': conn.connection_id},
         )
 
-    # Debounce floor (PRD §3.3 step 5 / §10): never run two concurrent deploys
-    # for the same owner. The richer cancel-in-flight/coalesce-latest is T-G7;
-    # here we reuse the existing per-user in-flight cap as the minimum guard.
+    # Concurrency cap + coalesce-to-latest (PRD §3.3 step 5 / §5.6 / §10, T-G7).
+    # The per-user in-flight cap guarantees no two concurrent deploys for the
+    # same slug (a slug is owned by exactly one user). A push that lands while a
+    # deploy is already running is NOT dropped: we record its LATEST commit on
+    # the deploy registry's coalesce queue (keyed by the target slug, so a rapid
+    # burst overwrites older commits) and the registry re-fires the most recent
+    # one the moment the in-flight deploy finishes. Still a fast 202 — the build
+    # runs later, never blocking the webhook.
     if wd._deploy_registry.user_has_inflight(conn.user_id):
-        _touch_connection(conn, event.commit, status='debounced')
+        wd._deploy_registry.coalesce(
+            conn.site_slug,
+            {
+                'user_id': conn.user_id,
+                'repo': site.repo,
+                'provider': conn.provider,
+                'site_slug': conn.site_slug,
+                'ref': event.commit or None,
+                'module_dir': site.module_dir or '',
+                'trigger': 'git_push',
+                'actor': event.pusher or conn.user_id,
+            },
+        )
+        _touch_connection(conn, event.commit, status='coalesced')
         return JSONResponse(
             status_code=202,
-            content={'status': 'debounced', 'connectionId': conn.connection_id},
+            content={'status': 'coalesced', 'connectionId': conn.connection_id},
         )
 
     # Enqueue the SHARED build path (T-G3) with the pushed commit as ref. The

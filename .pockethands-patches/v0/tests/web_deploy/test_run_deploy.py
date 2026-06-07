@@ -126,3 +126,70 @@ def test_run_deploy_git_push_trigger_reuses_slug(_isolated):
     # Same slug/URL reused — one record, not two.
     records = registry.list_for_user('github:7')
     assert [r.slug for r in records] == ['reuse']
+
+
+# --------------------------------------------------------------------------
+# T-G7 coalesce-to-latest: the deploy registry's coalesce queue + drain-on-finish.
+# --------------------------------------------------------------------------
+
+
+def test_coalesce_queue_latest_wins_and_pops_per_user(_isolated):
+    """The coalesce queue keeps only the latest commit per slug, owner-scoped."""
+    reg = wd._deploy_registry
+    reg.coalesce('siteA', {'user_id': 'u1', 'site_slug': 'siteA', 'ref': 'old'})
+    reg.coalesce('siteA', {'user_id': 'u1', 'site_slug': 'siteA', 'ref': 'new'})
+    reg.coalesce('siteB', {'user_id': 'u2', 'site_slug': 'siteB', 'ref': 'zzz'})
+
+    assert reg.has_coalesced('siteA')
+    assert reg.has_coalesced('siteB')
+
+    popped = reg.pop_coalesced_for_user('u1')
+    assert len(popped) == 1
+    assert popped[0]['ref'] == 'new'  # latest-wins overwrote 'old'
+    assert not reg.has_coalesced('siteA')  # consumed
+    assert reg.has_coalesced('siteB')  # other owner's entry untouched
+    assert reg.pop_coalesced_for_user('u1') == []  # nothing left for u1
+
+
+def test_finishing_deploy_refires_latest_coalesced_commit(_isolated):
+    """A coalesced push is re-fired with the LATEST commit once the deploy ends."""
+
+    async def _go():
+        # A deploy is in flight; before it finishes (the build is scheduled but
+        # hasn't run yet — we're still on this synchronous turn) a burst of two
+        # pushes lands and coalesces to the latest commit for the same slug.
+        job1 = wd.run_deploy(
+            user_id='github:9', repo='Owner/site', provider='github',
+            site_slug='reuse', ref='main', trigger='git_push', actor='github:9',
+        )
+        wd._deploy_registry.coalesce('reuse', {
+            'user_id': 'github:9', 'repo': 'Owner/site', 'provider': 'github',
+            'site_slug': 'reuse', 'ref': 'aaa111', 'module_dir': '',
+            'trigger': 'git_push', 'actor': 'pusher'})
+        wd._deploy_registry.coalesce('reuse', {  # newer push overwrites 'aaa111'
+            'user_id': 'github:9', 'repo': 'Owner/site', 'provider': 'github',
+            'site_slug': 'reuse', 'ref': 'bbb222', 'module_dir': '',
+            'trigger': 'git_push', 'actor': 'pusher'})
+
+        state1 = wd._deploy_registry.get(job1.deploy_id)
+        assert state1 is not None
+        await asyncio.wait_for(state1.done.wait(), timeout=10)
+        # The finishing deploy drained the queue and re-fired the latest commit;
+        # await any deploys still running (the re-fired one).
+        for _ in range(5):
+            pending = [
+                s for s in wd._deploy_registry._jobs.values()
+                if not s.done.is_set()
+            ]
+            if not pending:
+                break
+            await asyncio.gather(
+                *[asyncio.wait_for(s.done.wait(), timeout=10) for s in pending]
+            )
+
+    asyncio.run(_go())
+
+    refs = {s.job.ref for s in wd._deploy_registry._jobs.values()}
+    assert 'bbb222' in refs  # the LATEST coalesced commit was built
+    assert 'aaa111' not in refs  # the superseded commit was never built
+    assert not wd._deploy_registry.has_coalesced('reuse')  # queue drained
