@@ -16,7 +16,13 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { onStop, projectLabel, type OnStopOptions } from "../src/on_stop.js";
+import {
+  onStop,
+  projectLabel,
+  autopilotOwnsTurn,
+  AUTOPILOT_OWNS_TURN_ENV,
+  type OnStopOptions,
+} from "../src/on_stop.js";
 import { cmdOnStop } from "../src/cli.js";
 import type { PushOnStopOptions, PushResult } from "../src/push.js";
 import type { SendPayload, SendResult } from "../src/send.js";
@@ -427,4 +433,99 @@ test("uninstall removes a NEW Claude `on-stop` Stop hook", async () => {
   const s = JSON.parse(await fs.readFile(claudeSettingsPath({ home }), "utf8"));
   assert.equal(s.hooks?.Stop, undefined, "on-stop Stop hook removed");
   assert.equal(s.hooks?.Notification, undefined, "Notification hook removed");
+});
+
+// ── T-N7: Autopilot-owns-turn gate (no double-fire of per-turn + loop ping) ─────
+//
+// An Autopilot loop sends its OWN loop_completed/loop_halted ping; if it also
+// exports AUTOPILOT_OWNS_TURN_ENV, any per-turn stop-hook ping for the same turn
+// is suppressed at the source so the user never gets BOTH (PRD §3.2).
+
+test("autopilotOwnsTurn: truthy markers own the turn, falsy/absent do not", () => {
+  for (const v of ["1", "true", "yes", "on", "TRUE", "  Yes  "]) {
+    assert.equal(autopilotOwnsTurn({ [AUTOPILOT_OWNS_TURN_ENV]: v }), true, `truthy: ${JSON.stringify(v)}`);
+  }
+  for (const v of ["", "0", "false", "no", "off", "  ", "FALSE"]) {
+    assert.equal(autopilotOwnsTurn({ [AUTOPILOT_OWNS_TURN_ENV]: v }), false, `falsy: ${JSON.stringify(v)}`);
+  }
+  assert.equal(autopilotOwnsTurn({}), false, "absent → not owned");
+});
+
+test("autopilot owns turn → per-turn send suppressed (plain-send path)", async () => {
+  const pushCalls: PushOnStopOptions[] = [];
+  const sendCalls: SendPayload[] = [];
+  let resolveCalls = 0;
+  const res = await onStop({
+    source: "cursor",
+    env: { [AUTOPILOT_OWNS_TURN_ENV]: "1" },
+    // settings/repo/dedup would only run if the gate failed — track them to prove
+    // they are never consulted once the marker owns the turn.
+    resolveSettings: async () => {
+      resolveCalls++;
+      return { settings: settings(false), source: "cache" };
+    },
+    deriveRepo: async () => REPO,
+    pushImpl: async (o: PushOnStopOptions): Promise<PushResult> => {
+      pushCalls.push(o);
+      return { outcome: "pushed", branch: "b", sha: "s", notified: true };
+    },
+    sendImpl: async (p: SendPayload): Promise<SendResult> => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "autopilot-suppressed");
+  assert.equal(sendCalls.length, 0, "no plain send when the loop owns the turn");
+  assert.equal(pushCalls.length, 0, "no push when the loop owns the turn");
+  assert.equal(resolveCalls, 0, "gate short-circuits before any settings resolution");
+});
+
+test("autopilot owns turn → suppressed even with auto-push ON (no duplicate push ping)", async () => {
+  const pushCalls: PushOnStopOptions[] = [];
+  const res = await onStop({
+    source: "claude_code",
+    env: { [AUTOPILOT_OWNS_TURN_ENV]: "true" },
+    resolveSettings: stubResolve(settings(true)),
+    deriveRepo: async () => REPO,
+    pushImpl: async (o: PushOnStopOptions): Promise<PushResult> => {
+      pushCalls.push(o);
+      return { outcome: "pushed", branch: "b", sha: "s", notified: true };
+    },
+  });
+  assert.equal(res.mode, "autopilot-suppressed");
+  assert.equal(pushCalls.length, 0, "auto-push flow skipped — the loop ping is authoritative");
+});
+
+test("no marker → normal per-turn send still fires (gate is opt-in only)", async () => {
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "cursor",
+    env: {}, // no AUTOPILOT_OWNS_TURN_ENV → a normal hand-driven turn
+    resolveSettings: stubResolve(settings(false)),
+    deriveRepo: async () => REPO,
+    dedupCheck: async () => "send",
+    sendImpl: async (p: SendPayload): Promise<SendResult> => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "send", "absent marker leaves the normal flow untouched");
+  assert.equal(sendCalls.length, 1, "the per-turn finished ping still fires");
+});
+
+test("falsy marker ('0') → not suppressed; normal send fires", async () => {
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "cursor",
+    env: { [AUTOPILOT_OWNS_TURN_ENV]: "0" },
+    resolveSettings: stubResolve(settings(false)),
+    deriveRepo: async () => REPO,
+    dedupCheck: async () => "send",
+    sendImpl: async (p: SendPayload): Promise<SendResult> => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "send", "a '0' marker must never silently eat the ping");
+  assert.equal(sendCalls.length, 1);
 });
