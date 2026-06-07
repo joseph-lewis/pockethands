@@ -43,6 +43,18 @@ from typing import Callable, Optional
 
 from openhands.server.routes.web_build_flow import publish_dir, web_base_domain
 from openhands.server.routes.web_detect_flow import slugify
+from openhands.server.routes.web_pwa import (
+    ICON_CONTENT_TYPE,
+    ICON_ROUTE,
+    MANIFEST_CONTENT_TYPE,
+    MANIFEST_ROUTE,
+    derive_app_name,
+    find_bundle_icons,
+    inject_pwa_head,
+    manifest_bytes,
+    pwa_icon_svg,
+    theme_color_for,
+)
 from openhands.server.routes.web_registry import WebRegistry, reserved_slugs
 
 logger = logging.getLogger(__name__)
@@ -372,6 +384,206 @@ def site_serve_plan(
 
 
 # --------------------------------------------------------------------------
+# PWA / Add-to-Home-Screen (PRD §3.6.1, T-W8) — manifest + favicon-derived icons
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PwaContext:
+    """Resolved per-site PWA facts used to synthesise the manifest + inject head.
+
+    ``icon_href`` / ``apple_href`` are SITE-ABSOLUTE paths (the bundle's own
+    favicon when it ships one — PRD §3.6.1 "use the site's favicon" — else the
+    generated :data:`ICON_ROUTE`). ``has_own_manifest`` is True when the built
+    ``index.html`` already links a manifest, so we never shadow the bundle's.
+    """
+
+    app_name: str
+    icon_href: str
+    apple_href: str
+    theme_color: str
+    has_own_manifest: bool
+
+
+def _site_abs_href(href: str) -> str:
+    """Normalise a bundle favicon href to a site-absolute path (or keep absolute URL)."""
+    h = (href or '').strip()
+    if not h:
+        return ''
+    low = h.lower()
+    if low.startswith(('http://', 'https://', 'data:', '//')):
+        return h
+    if h.startswith('/'):
+        return h
+    if h.startswith('./'):
+        h = h[2:]
+    return '/' + h.lstrip('/')
+
+
+#: Root-level favicon filenames probed when index.html declares no icon link.
+_FAVICON_CANDIDATES = ('favicon.svg', 'favicon.png', 'favicon.ico', 'icon.png', 'logo.png')
+_APPLE_CANDIDATES = ('apple-touch-icon.png', 'apple-touch-icon-precomposed.png')
+
+
+def pwa_site_context(
+    slug: str,
+    *,
+    registry: WebRegistry,
+    now: float,
+    root_resolver: RootResolver = publish_dir,
+) -> Optional[PwaContext]:
+    """Build the :class:`PwaContext` for a live slug, or ``None`` if not serveable.
+
+    Resolves the live (non-expired) registry record for ``slug`` (the authoritative
+    slug→user map), derives the display name from the repo, then PREFERS the
+    bundle's own favicon — first any ``<link rel=icon/apple-touch-icon>`` in the
+    built ``index.html``, then a conventional root-level ``favicon.*`` /
+    ``apple-touch-icon.png`` — falling back to the generated SVG icon. Never raises.
+    """
+    s = slugify(slug)
+    if not s:
+        return None
+    record = registry.live_record(s, now)
+    if record is None:
+        return None
+    owner = record.user_id
+    app_name = derive_app_name(record.repo, s)
+    theme = theme_color_for(app_name)
+
+    try:
+        root = root_resolver(owner, s)
+    except Exception:  # pragma: no cover - defensive (bad user/slug seg)
+        return None
+
+    index_html = ''
+    index = root / 'index.html'
+    try:
+        if index.is_file() and _is_within(root, index):
+            index_html = index.read_text(encoding='utf-8', errors='replace')
+    except OSError:  # pragma: no cover - race with reaper
+        index_html = ''
+
+    bundle = find_bundle_icons(index_html)
+    icon = _site_abs_href(bundle.icon)
+    apple = _site_abs_href(bundle.apple)
+
+    if not icon:
+        for cand in _FAVICON_CANDIDATES:
+            f = root / cand
+            if f.is_file() and _is_within(root, f):
+                icon = '/' + cand
+                break
+    if not apple:
+        for cand in _APPLE_CANDIDATES:
+            f = root / cand
+            if f.is_file() and _is_within(root, f):
+                apple = '/' + cand
+                break
+
+    if not icon:
+        icon = ICON_ROUTE
+    if not apple:
+        apple = icon if icon != ICON_ROUTE else ICON_ROUTE
+
+    return PwaContext(
+        app_name=app_name,
+        icon_href=icon,
+        apple_href=apple,
+        theme_color=theme,
+        has_own_manifest=bundle.has_manifest,
+    )
+
+
+@dataclass(frozen=True)
+class SyntheticResponse:
+    """A generated (non-file) PWA response: the manifest or the fallback icon."""
+
+    status: int
+    body: bytes
+    content_type: str
+    cache_control: str = 'no-cache'
+
+
+def pwa_synthetic_response(
+    slug: str,
+    url_path: str,
+    *,
+    registry: WebRegistry,
+    now: float,
+    root_resolver: RootResolver = publish_dir,
+) -> Optional[SyntheticResponse]:
+    """Serve a synthesised manifest / generated icon, or ``None`` to fall through.
+
+    * :data:`MANIFEST_ROUTE` → the per-site manifest, UNLESS the bundle ships its
+      own (then ``None`` so the on-disk file is served verbatim) or the slug isn't
+      live (``None`` → normal flow returns the friendly 404).
+    * :data:`ICON_ROUTE` → the generated fallback SVG icon (always ours; it lives
+      under a reserved ``/_pwa/`` prefix a real bundle never uses).
+    * anything else → ``None``.
+    """
+    path = (resolve_request_path(url_path) or '')
+    norm = '/' + path
+    if norm not in (MANIFEST_ROUTE, ICON_ROUTE):
+        return None
+    ctx = pwa_site_context(
+        slug, registry=registry, now=now, root_resolver=root_resolver
+    )
+    if ctx is None:
+        return None
+    if norm == ICON_ROUTE:
+        return SyntheticResponse(
+            200, pwa_icon_svg(ctx.app_name), ICON_CONTENT_TYPE,
+            cache_control='public, max-age=86400',
+        )
+    # MANIFEST_ROUTE — defer to the bundle's own manifest file if present.
+    if ctx.has_own_manifest:
+        return None
+    body = manifest_bytes(
+        ctx.app_name, icon_href=ctx.icon_href, theme_color=ctx.theme_color,
+    )
+    return SyntheticResponse(200, body, MANIFEST_CONTENT_TYPE)
+
+
+def maybe_inject_index(
+    body: bytes,
+    plan: ServePlan,
+    *,
+    registry: WebRegistry,
+    now: float,
+    root_resolver: RootResolver = publish_dir,
+) -> bytes:
+    """Inject PWA head tags into a served ``index.html`` body (PRD §3.6.1).
+
+    Returns ``body`` unchanged unless the served file is the site's
+    ``index.html`` (the entry shell / SPA fallback) — then the manifest +
+    apple-touch-icon + a2hs metas are added iff absent. Best-effort: any failure
+    (non-UTF-8, missing context) returns the original bytes so serving never
+    breaks.
+    """
+    if plan.file_path is None or plan.file_path.name.lower() != 'index.html':
+        return body
+    ctx = pwa_site_context(
+        plan.slug, registry=registry, now=now, root_resolver=root_resolver
+    )
+    if ctx is None:
+        return body
+    try:
+        text = body.decode('utf-8')
+    except UnicodeDecodeError:  # pragma: no cover - index.html is text
+        return body
+    injected = inject_pwa_head(
+        text,
+        app_name=ctx.app_name,
+        manifest_href=MANIFEST_ROUTE,
+        apple_touch_href=ctx.apple_href,
+        theme_color=ctx.theme_color,
+    )
+    if injected == text:
+        return body
+    return injected.encode('utf-8')
+
+
+# --------------------------------------------------------------------------
 # Friendly 404 page
 # --------------------------------------------------------------------------
 
@@ -460,13 +672,33 @@ class WebHostMiddleware:
             )
             return
 
+        head = method == 'HEAD'
+
+        # Synthetic PWA routes (manifest / generated fallback icon) are rendered
+        # from the site's registry metadata + bundle, not a file on disk.
+        synthetic = await asyncio.to_thread(
+            pwa_synthetic_response,
+            decision.slug, scope.get('path') or '/',
+            registry=self._registry, now=time.time(),
+            root_resolver=self._root_resolver,
+        )
+        if synthetic is not None:
+            await _send_response(
+                send, synthetic.status, content_type=synthetic.content_type,
+                body=synthetic.body,
+                extra_headers=[
+                    (b'cache-control', synthetic.cache_control.encode('latin-1')),
+                ],
+                head=head,
+            )
+            return
+
         plan = await asyncio.to_thread(
             site_serve_plan,
             decision.slug, scope.get('path') or '/',
             registry=self._registry, now=time.time(),
             root_resolver=self._root_resolver,
         )
-        head = method == 'HEAD'
         if plan.status != 200 or plan.file_path is None:
             await _send_response(
                 send, 404, content_type='text/html; charset=utf-8',
@@ -488,6 +720,14 @@ class WebHostMiddleware:
                 extra_headers=[(b'cache-control', b'no-cache')], head=head,
             )
             return
+
+        # Inject the PWA / A2HS head tags into the served index.html (PRD §3.6.1)
+        # so an Install→Open site is home-screen-installable with its own favicon.
+        body = await asyncio.to_thread(
+            maybe_inject_index, body, plan,
+            registry=self._registry, now=time.time(),
+            root_resolver=self._root_resolver,
+        )
 
         ctype = content_type_for(plan.file_path.name)
         cache = cache_control_for(plan.relpath, is_fallback=plan.is_fallback)
@@ -547,4 +787,9 @@ __all__ = [
     'looks_hashed',
     'is_compressible',
     'not_found_html',
+    'PwaContext',
+    'SyntheticResponse',
+    'pwa_site_context',
+    'pwa_synthetic_response',
+    'maybe_inject_index',
 ]
