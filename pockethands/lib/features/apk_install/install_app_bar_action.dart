@@ -25,6 +25,7 @@ import '../web_install/web_build_service.dart';
 import '../web_install/web_build_sheet.dart';
 import '../web_install/web_detect_service.dart';
 import '../web_install/web_error_dialog.dart';
+import '../web_install/web_sites_service.dart';
 import '../web_install/web_opener.dart';
 import 'apk_build_service.dart';
 import 'apk_build_sheet.dart';
@@ -338,7 +339,11 @@ class InstallAppBarAction extends ConsumerWidget {
     if (outcome.success) {
       final url = outcome.result?.url;
       if (url != null && url.isNotEmpty) {
-        ref.read(webInstalledUrlProvider(fullName).notifier).state = url;
+        // Optimistic in-session flip (instant Install→Open), then refresh the
+        // durable server list so the dedup survives a restart (T-D3 / §3.1).
+        ref.read(webInstalledUrlOptimisticProvider(fullName).notifier).state =
+            url;
+        ref.invalidate(webSitesProvider);
       }
       ref.invalidate(webDetectProvider(_webQuery));
       messenger.showSnackBar(
