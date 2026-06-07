@@ -106,6 +106,75 @@ def web_base_domain() -> str:
     return os.getenv('POCKETHANDS_WEB_BASE_DOMAIN', 'jeltechsolutions.com')
 
 
+#: Default total web-sites disk cap in GB (operator: "only host 90 days" + a
+#: bounded footprint — PRD §2.4). Tune per host via ``POCKETHANDS_WEB_MAX_DISK_GB``.
+DEFAULT_WEB_MAX_DISK_GB = 20.0
+
+
+def web_max_disk_bytes() -> Optional[int]:
+    """The total web-sites disk cap in bytes (``POCKETHANDS_WEB_MAX_DISK_GB``).
+
+    PRD §2.4 disk guard: a publish that would push the total published footprint
+    over this cap is refused with a classified ``disk_full`` error. A non-positive
+    or non-numeric value DISABLES the guard (returns ``None``) — an operator who
+    sets ``0`` opts out rather than refusing every build. The default is
+    :data:`DEFAULT_WEB_MAX_DISK_GB`.
+    """
+    raw = os.getenv('POCKETHANDS_WEB_MAX_DISK_GB')
+    if raw is None or not raw.strip():
+        gb = DEFAULT_WEB_MAX_DISK_GB
+    else:
+        try:
+            gb = float(raw)
+        except (TypeError, ValueError):
+            logger.warning(
+                'web disk guard: invalid POCKETHANDS_WEB_MAX_DISK_GB=%r; '
+                'using default %s', raw, DEFAULT_WEB_MAX_DISK_GB
+            )
+            gb = DEFAULT_WEB_MAX_DISK_GB
+    if gb <= 0:
+        return None
+    return int(gb * (1 << 30))
+
+
+def disk_guard_exceeded(
+    current_bytes: int, incoming_bytes: int, cap_bytes: Optional[int]
+) -> bool:
+    """True iff publishing ``incoming_bytes`` more would exceed ``cap_bytes``.
+
+    PRD §2.4: the guard trips only when the cap is set (``cap_bytes`` not ``None``)
+    AND the existing footprint plus the new bundle would exceed it. ``None`` cap
+    (guard disabled) → never trips; a negative ``current_bytes`` (an unknowable
+    usage probe) fails OPEN (never blocks) so a transient stat error can't refuse
+    every deploy.
+    """
+    if cap_bytes is None:
+        return False
+    if current_bytes < 0:
+        return False
+    return (current_bytes + max(0, incoming_bytes)) > cap_bytes
+
+
+def web_sites_disk_usage_bytes(root: Optional[Path] = None) -> int:
+    """Total bytes used by every published bundle under ``web_sites_root``.
+
+    Best-effort: a stat error on one file is skipped. Returns ``0`` when the root
+    does not exist yet (no sites published). Used by the §2.4 disk guard as the
+    default "current footprint" probe (injected as a fake in tests).
+    """
+    base = web_sites_root() if root is None else root
+    if not base.exists():
+        return 0
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(base):
+        for name in filenames:
+            try:
+                total += (Path(dirpath) / name).stat().st_size
+            except OSError:
+                continue
+    return total
+
+
 @dataclass
 class WebDeployJob:
     """One server-side web build+publish, owned by exactly one user (PRD §5).
@@ -495,6 +564,12 @@ class WebBuildDeps:
     locate_output: OutputLocator = default_output_locator
     monotonic: Callable[[], float] = time.monotonic
     wall_clock: Callable[[], float] = time.time
+    #: Current total bytes used by published bundles (PRD §2.4 disk guard); the
+    #: default walks ``web_sites_root``. Tests inject a fake to exercise the cap.
+    disk_usage: Callable[[], int] = web_sites_disk_usage_bytes
+    #: The total disk cap in bytes, or ``None`` to disable the guard. Default reads
+    #: ``POCKETHANDS_WEB_MAX_DISK_GB`` lazily (so the env can be set per-test).
+    disk_cap_bytes: Optional[Callable[[], Optional[int]]] = web_max_disk_bytes
 
 
 def run_web_deploy_job(
@@ -596,6 +671,34 @@ def run_web_deploy_job(
                             'hint': 'A web bundle must contain an index.html.'},
             )
 
+        # 4b. disk guard (PRD §2.4) — refuse a publish that would push the total
+        # published footprint over POCKETHANDS_WEB_MAX_DISK_GB. This is an
+        # OPERATOR concern, NOT a repo/setup error, so it raises with
+        # ``classified=None`` (status 507) — the §3.6 Send-to-AI gate keys off a
+        # non-empty classified kind, so a disk_full error shows the dialog WITHOUT
+        # the "Send to AI" button (mirrors the apk low_disk boundary). A re-deploy
+        # of an existing slug overwrites in place, but the cap is checked against
+        # the whole footprint conservatively (the old bundle is removed only at
+        # copy time) — refusing slightly early is the safe direction for a cap.
+        cap = deps.disk_cap_bytes() if deps.disk_cap_bytes is not None else None
+        if cap is not None:
+            _, incoming_bytes = _count_tree(output)
+            try:
+                current = deps.disk_usage()
+            except Exception:  # noqa: BLE001 — an unknowable usage probe fails OPEN
+                current = -1
+            if disk_guard_exceeded(current, incoming_bytes, cap):
+                raise BuildError(
+                    'disk_full',
+                    'the web hosting service is out of space '
+                    f'({current // (1 << 20)}MB used + '
+                    f'{incoming_bytes // (1 << 20)}MB new exceeds the '
+                    f'{cap // (1 << 20)}MB cap) — please try again later',
+                    status=507,
+                    stage=WebDeployStatus.PUBLISHING,
+                    classified=None,
+                )
+
         # 5. publish — copy the bundle into the per-user/slug site dir ----
         # Exclude VCS metadata: the no-build `static` kind publishes the repo root
         # (outputDir='.'), so a naive copy would leak `.git/` into the publicly
@@ -649,6 +752,10 @@ __all__ = [
     'WEB_DEPLOY_STAGES',
     'WEB_SITE_TTL_SEC',
     'web_base_domain',
+    'web_max_disk_bytes',
+    'disk_guard_exceeded',
+    'web_sites_disk_usage_bytes',
+    'DEFAULT_WEB_MAX_DISK_GB',
     'WebDeployJob',
     'WebBuildDeps',
     'new_deploy_id',

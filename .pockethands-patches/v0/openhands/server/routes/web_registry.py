@@ -325,6 +325,33 @@ class WebRegistry:
             return None
         return _record_from_dict(data)
 
+    def all_records(self) -> list[WebSiteRecord]:
+        """Every site record across ALL users (for the T-W9 reaper sweep).
+
+        Scans ``<root>/<user>/<slug>.json`` for every user dir (small N — one
+        record per published site). The stored ``user_id`` is authoritative (a
+        record whose payload lacks a user_id, or is unreadable, is skipped) so a
+        moved/tampered file can never be reaped under the wrong owner. Owner-scoped
+        reads (:meth:`get`/:meth:`delete`) stay the per-user API; this is the
+        admin-scoped enumeration the background reaper needs and is NEVER reachable
+        from a per-user route.
+        """
+        if not self._root.exists():
+            return []
+        out: list[WebSiteRecord] = []
+        for user_dir in sorted(self._root.iterdir()):
+            if not user_dir.is_dir():
+                continue
+            for rec_file in sorted(user_dir.glob('*.json')):
+                try:
+                    data = json.loads(rec_file.read_text(encoding='utf-8'))
+                except (OSError, ValueError):
+                    continue
+                if not data.get('user_id'):
+                    continue
+                out.append(_record_from_dict(data))
+        return out
+
     def list_for_user(self, user_id: str) -> list[WebSiteRecord]:
         """Every record the caller owns (sorted by slug), for `GET /web/sites`."""
         user_dir = self._user_dir(user_id)
@@ -372,4 +399,5 @@ __all__ = [
     'WebSiteRecord',
     'web_registry_root',
     'reserved_slugs',
+    '_record_from_dict',
 ]

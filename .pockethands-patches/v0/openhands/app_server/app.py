@@ -214,6 +214,23 @@ from openhands.app_server.sandbox.sandbox_reaper import (
 lifespans.append(_ttl_sandbox_reaper_lifespan)
 
 
+# PocketHands GoCode "Install → Web" Sub-PRD §2.4 (T-W9) — 90-day TTL reaper for
+# published web sites. Mirrors the sandbox reaper above (and the apk output sweep)
+# as a REAL lifespan (Starlette never invokes on_event handlers under a custom
+# lifespan=, the same dead-no-op trap documented for the reconciler/automine
+# blocks). Every POCKETHANDS_WEB_REAPER_INTERVAL_SEC it enumerates the per-user
+# web-site registry and tears down (files + container + record) any site past its
+# expiresAt — after which /web/tls-ask 404s the slug so Caddy on-demand-TLS auto-
+# forgets it (no Caddyfile edit per teardown). ENABLED BY DEFAULT
+# (POCKETHANDS_WEB_REAPER_ENABLED default "true"); the lifespan SELF-GATES on
+# enabled and is FAIL-SAFE — any wiring fault degrades to a logged warning and the
+# server boots normally. To disable: POCKETHANDS_WEB_REAPER_ENABLED=false.
+from openhands.server.routes.web_reaper import (
+    web_reaper_lifespan as _web_ttl_reaper_lifespan,
+)
+lifespans.append(_web_ttl_reaper_lifespan)
+
+
 # PocketHands Phase 6 — FCM PushDispatcher + agent-state-change hook lifespan
 # (notifications PRD §Phase 6 / §2.2 / §2.4). The device-token ENDPOINTS are
 # mounted further down (push_router, ~L195), but the process-wide PushDispatcher,

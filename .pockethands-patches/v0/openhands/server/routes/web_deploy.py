@@ -54,6 +54,7 @@ from openhands.server.routes.web_detect_flow import (
     web_detect_cache_key,
 )
 from openhands.server.routes.web_host import tls_ask_is_live
+from openhands.server.routes.web_reaper import teardown_site
 from openhands.server.routes.web_registry import (
     WebRegistry,
     WebSiteRecord,
@@ -517,6 +518,27 @@ async def web_sites(request: Request) -> dict:
     user_id = await _require_user_id(request)
     records = await asyncio.to_thread(_site_registry.list_for_user, user_id)
     return {'sites': [r.to_public() for r in records]}
+
+
+@web_deploy_router.delete('/sites/{slug}')
+async def web_site_delete(request: Request, slug: str) -> dict:
+    """`DELETE /api/v1/web/sites/:slug` → tear a site down early (PRD §2.4, T-W9).
+
+    Owner-only: resolves the CALLER's OWN record first (``registry.get`` is
+    owner-scoped), so a slug owned by another user — or an unknown slug — maps to
+    404 and user A can never tear down user B's site (PRD §5). On a hit it deletes
+    the published bundle, stops+removes any per-app container, and drops the
+    registry record (the SAME :func:`teardown_site` the background reaper uses).
+    Once the record is gone, ``/web/tls-ask`` 404s the slug, so Caddy on-demand-TLS
+    auto-forgets it (no Caddyfile edit). Idempotent-ish: a second DELETE 404s. A
+    re-deploy of the same repo resets the 90-day clock (it re-stamps the record).
+    """
+    user_id = await _require_user_id(request)
+    record = await asyncio.to_thread(_site_registry.get, user_id, slug)
+    if record is None:
+        raise HTTPException(404, {'reason': 'no_site', 'detail': 'unknown slug'})
+    await asyncio.to_thread(teardown_site, record, _site_registry)
+    return {'deleted': True, 'slug': record.slug}
 
 
 # --------------------------------------------------------------------------
