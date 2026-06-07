@@ -441,3 +441,52 @@ final webInstalledUrlProvider = Provider.family<String?, String>((ref, repo) {
   final url = site.url;
   return (url != null && url.isNotEmpty) ? url : null;
 });
+
+/// The four web-target button states the app-bar action renders (PRD §3.2 / T-D4).
+/// Driven by [deployedSiteForRepo] + the in-session deploy flag — NOT a server
+/// `status` field (the `/web/sites` shape has none; see identity.md §4):
+///   * [install]  — no matching live site (none persisted, or the record's URL is
+///     missing) → offer a fresh deploy.
+///   * [open]     — a live, non-expired site exists (or one was just deployed this
+///     session) → open the URL.
+///   * [building] — a deploy this session is in flight ([webInstallBuildingProvider]
+///     is set) → show a disabled "Building…" affordance.
+///   * [expired]  — a record exists but is past its 90-day TTL → fall back to
+///     Install, with a subtle "expired, re-deploy" hint (PRD §3.2 row 4).
+enum WebInstallButtonState { install, open, building, expired }
+
+/// In-session flag: `true` while a deploy/update for [repo] is in flight, set by
+/// `onWebInstall` around the build sheet so the button can show "Building…".
+/// Keyed by repo `owner/repo`; resets to `false` once the deploy finishes. This is
+/// the ONLY source of the building state — `/web/sites` only ever lists already-
+/// READY sites (identity.md §4), so building is never derivable from the list.
+final webInstallBuildingProvider =
+    StateProvider.family<bool, String>((ref, repo) => false);
+
+/// Derived web button state for [repo] (PRD §3.2, T-D4). Composes the in-flight
+/// deploy flag, the optimistic+durable URL ([webInstalledUrlProvider]), and the
+/// raw server record (to tell an EXPIRED record apart from "never deployed"):
+///   building flag → [WebInstallButtonState.building]
+///   live URL      → [WebInstallButtonState.open]
+///   expired record→ [WebInstallButtonState.expired]
+///   otherwise     → [WebInstallButtonState.install]
+final webInstallStateProvider =
+    Provider.family<WebInstallButtonState, String>((ref, repo) {
+  if (ref.watch(webInstallBuildingProvider(repo))) {
+    return WebInstallButtonState.building;
+  }
+  final url = ref.watch(webInstalledUrlProvider(repo));
+  if (url != null && url.isNotEmpty) return WebInstallButtonState.open;
+
+  // No live URL: distinguish an expired record (show the re-deploy hint) from a
+  // repo that was never deployed (plain Install).
+  final sites = ref.watch(webSitesProvider).maybeWhen(
+        data: (list) => list,
+        orElse: () => const <WebSiteRecord>[],
+      );
+  final site = sites.deployedSiteForRepo(repo);
+  if (site != null && site.isExpired(DateTime.now())) {
+    return WebInstallButtonState.expired;
+  }
+  return WebInstallButtonState.install;
+});

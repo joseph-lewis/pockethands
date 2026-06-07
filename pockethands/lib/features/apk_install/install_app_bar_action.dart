@@ -143,11 +143,20 @@ class InstallAppBarAction extends ConsumerWidget {
     WidgetRef ref,
     WebDetectResult detect,
   ) {
-    final url = ref.watch(webInstalledUrlProvider(fullName));
-    if (url == null || url.isEmpty) {
-      return _WebInstallButton(action: this, detect: detect);
+    // PRD §3.2 — render by the derived button state (Install / Open / Building /
+    // Expired) instead of the bare URL, so an in-flight deploy shows Building and
+    // an expired record shows Install + a re-deploy hint (T-D4).
+    final state = ref.watch(webInstallStateProvider(fullName));
+    switch (state) {
+      case WebInstallButtonState.open:
+        return _WebOpenButton(action: this);
+      case WebInstallButtonState.building:
+        return const _WebBuildingButton();
+      case WebInstallButtonState.expired:
+        return _WebInstallButton(action: this, detect: detect, expired: true);
+      case WebInstallButtonState.install:
+        return _WebInstallButton(action: this, detect: detect);
     }
-    return _WebOpenButton(action: this);
   }
 
   // -------------------------------------------------------------------------
@@ -326,14 +335,23 @@ class InstallAppBarAction extends ConsumerWidget {
     }
     if (!context.mounted) return;
 
-    final outcome = await WebBuildSheet.show(
-      context,
-      repo: fullName,
-      gitProvider: gitProvider,
-      ref: gitRef,
-      moduleDir: moduleDir,
-      slug: detect.slugSuggestion,
-    );
+    // Flag the in-flight deploy so the button shows "Building…" (PRD §3.2 / T-D4);
+    // always clear it, even on dismissal/failure, so it never sticks.
+    final buildingFlag = ref.read(webInstallBuildingProvider(fullName).notifier);
+    buildingFlag.state = true;
+    final WebDeployOutcome? outcome;
+    try {
+      outcome = await WebBuildSheet.show(
+        context,
+        repo: fullName,
+        gitProvider: gitProvider,
+        ref: gitRef,
+        moduleDir: moduleDir,
+        slug: detect.slugSuggestion,
+      );
+    } finally {
+      buildingFlag.state = false;
+    }
     if (outcome == null) return;
 
     if (outcome.success) {
@@ -486,20 +504,68 @@ class _InstallButton extends ConsumerWidget {
   }
 }
 
-/// The single Web Install button (web-only repo, not yet deployed).
+/// The single Web Install button (web-only repo, not yet deployed). When
+/// [expired] is set the prior deploy is past its TTL (PRD §3.2 row 4): the button
+/// still deploys, but a subtle "expired" hint precedes it so the user knows the
+/// old site is gone and this re-creates it.
 class _WebInstallButton extends ConsumerWidget {
-  const _WebInstallButton({required this.action, required this.detect});
+  const _WebInstallButton({
+    required this.action,
+    required this.detect,
+    this.expired = false,
+  });
 
   final InstallAppBarAction action;
   final WebDetectResult detect;
+  final bool expired;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return TextButton.icon(
+    final button = TextButton.icon(
       key: const ValueKey('web-install-button'),
       onPressed: () => action.onWebInstall(context, ref, detect),
       icon: const Icon(Icons.download_for_offline_outlined),
       label: const Text('Install'),
+    );
+    if (!expired) return button;
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(right: 2),
+          child: Tooltip(
+            message: 'Previous deploy expired — Install to redeploy',
+            child: Icon(
+              Icons.history,
+              key: const ValueKey('web-expired-hint'),
+              size: 18,
+              color: scheme.outline,
+            ),
+          ),
+        ),
+        button,
+      ],
+    );
+  }
+}
+
+/// The disabled "Building…" affordance shown while an in-flight web deploy is
+/// running for this repo (PRD §3.2, T-D4). Driven by [webInstallBuildingProvider].
+class _WebBuildingButton extends StatelessWidget {
+  const _WebBuildingButton();
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton.icon(
+      key: const ValueKey('web-building-button'),
+      onPressed: null,
+      icon: const SizedBox(
+        width: 16,
+        height: 16,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      ),
+      label: const Text('Building…'),
     );
   }
 }
