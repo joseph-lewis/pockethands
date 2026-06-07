@@ -67,3 +67,12 @@ __pycache__/
 
 # Claude Code harness transient (not project state)
 .claude/scheduled_tasks.lock
+.ralph/
+.ralph-*
+.ralph.*
+.homer/
+.homer-*
+.homer.*
+.ralph/iterations/
+.ralph/STOP
+.ralph/state.json
