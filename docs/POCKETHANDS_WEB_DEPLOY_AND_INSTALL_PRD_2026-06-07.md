@@ -285,9 +285,23 @@ settles it):**
 The "manual renewal" worry is unfounded: **DNS-01 is auto-renewed by Caddy** —
 the only one-time cost is giving Caddy a DNS-provider API token once.
 
+**DECISION MADE — Cloudflare (Option A), ALREADY PARTLY SET UP (2026-06-07):**
+The operator chose Cloudflare. A human/agent has ALREADY: added the
+`jeltechsolutions.com` zone to the **Admin@stakksoftware.com** Cloudflare account
+(id `437f6efaf58b9cfb66385dc30d54687b`), verified the auto-scan imported ALL
+records (wildcard `*`, apex, www, the Microsoft-365 MX/SPF/MS-verify/autodiscover
+— nothing breaks on cutover), and obtained the assigned nameservers
+`alaric.ns.cloudflare.com` + `carlane.ns.cloudflare.com`. The FULL remaining
+runbook (set records to DNS-only, switch Namecheap nameservers, create the
+`CF_API_TOKEN`, xcaddy-build + Caddyfile block) is written verbatim in
+`docs/test-reports/2026-06-07-web-deploy-e2e/CADDY_BLOCK.md`. **Ralph CANNOT do
+these legs** (no browser, no STAKK/Namecheap creds, no Windows-host access) — they
+are the operator tail. Ralph DOES build the server `tls-ask` endpoint + web
+hosting that the Caddy block proxies to. Use `caddy-dns/cloudflare`.
+
 **DNS provider (verified):** `jeltechsolutions.com` nameservers are
-`dns1/dns2.registrar-servers.com` → **Namecheap**. Two supported options; the
-PRD must support EITHER and the operator picks in §7:
+`dns1/dns2.registrar-servers.com` → **Namecheap** (being delegated to Cloudflare
+per the decision above). Two supported options were considered; Cloudflare won:
 - **Option A (recommended): delegate `jeltechsolutions.com` DNS to Cloudflare
   (free)** and use the `caddy-dns/cloudflare` plugin. Cloudflare's DNS API is the
   gold standard for ACME DNS-01 (fast, reliable, a scoped API token). This is the
