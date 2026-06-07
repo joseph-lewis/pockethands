@@ -36,6 +36,25 @@ UNLIMITED=0
 # lock/log within 60s" failed_to_start — the exact auto-advance bug this guards
 # against. Accept-and-forward future-proofs against the same class of mismatch.
 FROM_QUEUE_ADVANCE=0
+# --fresh: if the existing .ralph state is a STALE terminal hold (awaiting_human/
+# stopped/paused) older than the staleness threshold, archive it and re-init from
+# the same PRD before running, instead of resuming a days-old hold. See the
+# STALE-STATE GUARD below.
+FRESH=0
+# Worktree resolution: when --worktree (or RALPH_WORKTREE=1) + --branch are
+# given, ralph_run resolves PROJECT_ROOT to the isolated worktree dir for that
+# branch instead of the main checkout. Lets you start a specific loop's worktree
+# without manually typing its path. If exactly one ralph/* worktree exists for
+# the project, --worktree alone (no --branch) auto-selects it.
+# DEFAULT ON (2026-06-07) to match ralph_init.sh. If PROJECT_ROOT already points
+# at a .ralph dir (the usual case), resolution is a no-op; otherwise we auto-
+# select the single ralph worktree. Opt out with --no-worktree / RALPH_WORKTREE=0.
+WORKTREE="${RALPH_WORKTREE:-1}"
+WT_BRANCH=""
+# Days after which a terminal-status .ralph counts as "stale". Override with
+# RALPH_STALE_DAYS in the env. 3 days is conservative — an overnight run that
+# legitimately paused this morning is NOT stale; a hold from last week is.
+STALE_DAYS="${RALPH_STALE_DAYS:-3}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -46,6 +65,10 @@ while [[ $# -gt 0 ]]; do
     --attended) ATTENDED=1; shift ;;
     --foreground) FOREGROUND=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
+    --fresh) FRESH=1; shift ;;
+    --worktree) WORKTREE=1; shift ;;
+    --no-worktree) WORKTREE=0; shift ;;
+    --branch) WT_BRANCH="$2"; shift 2 ;;
     --from-queue-advance) FROM_QUEUE_ADVANCE=1; shift ;;
     -h|--help) sed -n '2,18p' "${BASH_SOURCE[0]}"; exit 0 ;;
     # Forward-compat: an UNKNOWN flag must NOT kill a queue-advance-spawned loop.
@@ -67,6 +90,45 @@ if [[ "$UNLIMITED" -eq 1 ]]; then
   MAX_ITER=10000
 fi
 
+# ============================================================================
+# WORKTREE RESOLUTION (2026-06-07)
+# ----------------------------------------------------------------------------
+# In worktree mode, this loop's .ralph lives inside its isolated worktree dir,
+# NOT in the main checkout. Resolve PROJECT_ROOT to that worktree so all the
+# logic below (which assumes PROJECT_ROOT contains .ralph) works unchanged.
+#
+# Resolution order:
+#   1. If --project-root already points at a dir containing .ralph -> use it
+#      (covers "ralph_run --project-root <worktree_path>", the path init prints).
+#   2. Else if --worktree + --branch -> derive the worktree dir for that branch.
+#   3. Else if --worktree alone and exactly one ralph/* worktree exists -> use it.
+if [[ "${WORKTREE:-0}" == "1" ]] && type wt_ensure >/dev/null 2>&1; then
+  _rr_base="${PROJECT_ROOT:-$PWD}"
+  if [[ -n "$PROJECT_ROOT" && -d "$PROJECT_ROOT/.ralph" ]]; then
+    : # already pointing at an initialized (worktree) root — nothing to do
+  else
+    _origin_repo="$(wt_resolve_origin_repo "$_rr_base")"
+    if [[ -n "$WT_BRANCH" ]]; then
+      _wt_path="$(wt_ensure "$_origin_repo" "$WT_BRANCH")" || die "Could not resolve worktree for branch '$WT_BRANCH'."
+      [[ -n "$_wt_path" && -d "$_wt_path/.ralph" ]] || die "Worktree for '$WT_BRANCH' has no .ralph — run ralph_init.sh --worktree first."
+      PROJECT_ROOT="$_wt_path"
+      say "Worktree mode: resolved branch '$WT_BRANCH' -> $PROJECT_ROOT"
+    else
+      # Auto-select if exactly one ralph/* worktree exists.
+      _wt_lines="$(wt_list "$_origin_repo" | grep -E '^ralph/' || true)"
+      _wt_count="$(printf '%s\n' "$_wt_lines" | grep -c . || true)"
+      if [[ "$_wt_count" == "1" ]]; then
+        PROJECT_ROOT="$(printf '%s\n' "$_wt_lines" | head -1 | cut -f2)"
+        say "Worktree mode: auto-selected the only ralph worktree -> $PROJECT_ROOT"
+      elif [[ "$_wt_count" -gt 1 ]]; then
+        warn "Multiple ralph worktrees exist — specify --branch <ralph/...>:"
+        printf '%s\n' "$_wt_lines" | sed 's/^/    /' >&2
+        die "Ambiguous worktree selection."
+      fi
+    fi
+  fi
+fi
+
 PROJECT_ROOT="$(resolve_project_root "$PROJECT_ROOT")"
 require_ralph_initialized "$PROJECT_ROOT"
 cd "$PROJECT_ROOT"
@@ -77,11 +139,100 @@ TRACKER=".ralph/tracker.md"
 STOP_FILE=".ralph/STOP"
 LOG_DIR=".ralph/iterations"
 
+# ============================================================================
+# STALE-STATE GUARD (2026-06-04)
+# ----------------------------------------------------------------------------
+# Two failure modes this fixes (both observed on the WSL openhandapp install,
+# whose .ralph sat at awaiting_human + a STOP sentinel for ~10 days):
+#
+#   (1) Leftover STOP sentinel. If a prior run left .ralph/STOP on disk, the
+#       very first iter of _loop_inner.sh sees it and exits instantly — so a
+#       user "starting" Ralph gets a silent no-op. We are EXPLICITLY starting
+#       the loop now, so a stale STOP from a previous session is meaningless.
+#       Clear it (loud log) before launch.
+#
+#   (2) Stale terminal hold. If state.status is a terminal hold
+#       (awaiting_human / stopped / paused_max_failures / blocked) AND the last
+#       iteration was > STALE_DAYS ago, resuming silently re-enters a days-old
+#       blocker that may no longer be relevant. Default: WARN loudly and proceed
+#       (the user asked to run). With --fresh: archive the stale .ralph and
+#       re-init from the same PRD so the next run starts clean. Never auto-
+#       destructive without --fresh.
+#
+# This runs BEFORE branch checks / preflight so the decision is made on the
+# state as-found, and (for --fresh) re-init happens before we read branch/config.
+# ============================================================================
+if [[ -f "$STOP_FILE" ]]; then
+  warn "Found a leftover STOP sentinel ($STOP_FILE) from a previous session — removing it before launch (we are explicitly starting now)."
+  rm -f "$STOP_FILE"
+fi
+
+if [[ -f "$STATE" ]]; then
+  _st_status="$(json_get "$STATE" status 2>/dev/null || echo '')"
+  _st_last="$(json_get "$STATE" last_iter_at 2>/dev/null || echo '')"
+  case "$_st_status" in
+    awaiting_human|stopped|paused_max_failures|paused_oracle_failures|blocked|killed)
+      # Compute age in days from last_iter_at (ISO-8601 UTC). Portable across
+      # GNU date (Linux/WSL) and BSD date (macOS).
+      _age_days=""
+      if [[ -n "$_st_last" && "$_st_last" != "null" ]]; then
+        _last_epoch="$(date -u -d "$_st_last" +%s 2>/dev/null || date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "$_st_last" +%s 2>/dev/null || echo '')"
+        if [[ -n "$_last_epoch" ]]; then
+          _now_epoch="$(date -u +%s)"
+          _age_days=$(( (_now_epoch - _last_epoch) / 86400 ))
+        fi
+      fi
+      if [[ -n "$_age_days" && "$_age_days" -ge "$STALE_DAYS" ]]; then
+        if [[ "$FRESH" -eq 1 ]]; then
+          warn "STALE state: status='$_st_status', last iter ${_age_days}d ago (>= ${STALE_DAYS}d). --fresh given → archiving and re-initializing from the same PRD."
+          _stale_prd="$(json_get "$STATE" running_prd_path 2>/dev/null || echo '')"
+          # Mark completed=false → archive_and_advance refuses; so we archive by
+          # hand via ralph_init's archive-before-clobber path: easiest is to set
+          # status to a sentinel then call ralph_init with the same PRD, which
+          # archives the existing .ralph (archive-loss-safe now) and scaffolds anew.
+          if [[ -n "$_stale_prd" && "$_stale_prd" != "null" && -f "$_stale_prd" ]]; then
+            say "Re-initializing fresh from: $_stale_prd"
+            bash "$SCRIPT_DIR/ralph_init.sh" --project-root "$PROJECT_ROOT" --prd "$_stale_prd" --runner-kind "$(json_get "$CONFIG" runner.kind 2>/dev/null || echo claude-tmux)" || die "ralph_init --fresh re-init failed"
+          else
+            warn "Cannot --fresh re-init: running_prd_path missing or file gone ('$_stale_prd'). Proceeding with existing state instead."
+          fi
+        else
+          warn "⚠️  STALE Ralph state detected: status='$_st_status', last iteration was ${_age_days} day(s) ago (threshold ${STALE_DAYS}d)."
+          warn "    Resuming this loop will re-enter a stale hold that may no longer be relevant."
+          warn "    Proceeding anyway (you explicitly ran ralph_run). To start clean instead, stop and re-run with:  --fresh"
+        fi
+      fi
+      ;;
+  esac
+fi
+
 # For the openhands-conversation runner: a "VARNAME='<jwt>'" fragment injected
 # into the backgrounded loop's env whitelist so _loop_inner.sh / the OH runner
 # can authenticate. Empty for every other runner kind. Populated in the
 # openhands-conversation preflight branch below (the JWT is never logged).
 OH_JWT_PASSTHROUGH=""
+
+# Per-project secrets passthrough. The nohup background whitelist below does NOT
+# inherit arbitrary env, so deploy secrets (e.g. AI2_PASS) set only in the
+# launching shell get lost — every iter that shells out to a remote deploy then
+# halts for credentials. Source ~/.config/ralph/<project>.env (chmod 600, never
+# committed) and forward each exported var verbatim into the backgrounded loop.
+# Values are single-quote-escaped so metacharacters survive; never echoed.
+PROJECT_SECRETS_PASSTHROUGH=""
+_proj_name="$(basename "$PROJECT_ROOT")"
+_secret_file="$HOME/.config/ralph/${_proj_name}.env"
+if [[ -f "$_secret_file" ]]; then
+  # shellcheck disable=SC1090
+  set -a; . "$_secret_file"; set +a
+  # Forward only vars the file declares (parse VAR= lines, ignore comments).
+  while IFS= read -r _vn; do
+    [[ -z "$_vn" ]] && continue
+    _vv="${!_vn:-}"
+    [[ -z "$_vv" ]] && continue
+    _ve="${_vv//\'/\'\\\'\'}"
+    PROJECT_SECRETS_PASSTHROUGH+=" $_vn='$_ve'"
+  done < <(grep -oE '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=' "$_secret_file" | sed -E 's/^[[:space:]]*(export[[:space:]]+)?//; s/=$//' | sort -u)
+fi
 
 [[ -z "$MAX_ITER" ]] && MAX_ITER="$(json_get "$CONFIG" loop.default_max_iterations)"
 [[ -z "$MODEL" ]] && MODEL="$(json_get "$CONFIG" loop.default_model)"
@@ -130,8 +281,23 @@ elif [[ "$RUNNER_KIND" == "claude-tmux" ]]; then
   command -v tmux >/dev/null || die "runner=claude-tmux but tmux not installed (run: brew install tmux)"
   command -v claude >/dev/null || die "runner=claude-tmux but claude CLI not installed (run: npm i -g @anthropic-ai/claude-code)"
   say "Runner is claude-tmux — running MCP preflight..."
-  if ! bash "$SCRIPT_DIR/ralph_mcp_preflight.sh" --project-root "$PROJECT_ROOT"; then
-    die "MCP preflight failed. See above. Fix the required MCPs and re-run."
+  set +e
+  bash "$SCRIPT_DIR/ralph_mcp_preflight.sh" --project-root "$PROJECT_ROOT"
+  _pf_rc=$?
+  set -e
+  if [[ "$_pf_rc" -eq 3 ]]; then
+    # AUTH wall: claude not logged in inside tmux (macOS Keychain/#10127, or a
+    # lost login after an account logout). Do NOT die — that leaves the loop
+    # thrashing every 60s under the watchdog. Park it in a watchdog-skippable
+    # awaiting_human hold + fire ONE phone notification; the watchdog will
+    # auto-re-arm once login is healthy again (see ralph_watchdog*.sh).
+    warn "claude-tmux auth wall detected (preflight exit 3). Parking loop as awaiting_human + notifying."
+    bash "$SCRIPT_DIR/ralph_hold.sh" --project-root "$PROJECT_ROOT" \
+         --reason claude_auth \
+         --note "claude is not logged in inside tmux — run: claude  then  /login (the loop auto-resumes once login is restored)" || true
+    exit 3
+  elif [[ "$_pf_rc" -ne 0 ]]; then
+    die "MCP preflight failed (rc=$_pf_rc). See above. Fix the required MCPs and re-run."
   fi
   say "MCP preflight passed."
 elif [[ "$RUNNER_KIND" == "openhands-conversation" ]]; then
@@ -275,6 +441,7 @@ else
     ATTENDED=0 \
     RALPH_PROMPTS='$RALPH_PROMPTS' \
     $OH_JWT_PASSTHROUGH \
+    $PROJECT_SECRETS_PASSTHROUGH \
     bash '$SCRIPT_DIR/_loop_inner.sh'
   " > "$RUNNER_LOG" 2>&1 &
   BG_PID=$!

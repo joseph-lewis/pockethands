@@ -589,6 +589,12 @@ oh_poll_loop() {
   local oh_actions_seen=0 oh_messages_seen=0
   start_ts="$(date +%s)"; idle_at="$start_ts"
   local last_iso; last_iso="$(oh_now_iso)"
+  # API-CALL LIVENESS HEARTBEAT (2026-06-07): a long, quiet agent turn makes
+  # $ITER_LOG stop growing, which the outer _loop_inner.sh hang-watchdog can
+  # mistake for a deadlock and kill mid-turn. Emit a periodic liveness line to
+  # stderr (-> agent.log). Independent of --verbose. Override OH_POLL_HEARTBEAT_SEC.
+  local oh_hb_every="${OH_POLL_HEARTBEAT_SEC:-20}"
+  local oh_hb_last="$start_ts"
   while :; do
     now="$(date +%s)"
     if (( now - start_ts > total_timeout )); then echo "RALPH_BLOCKED: total timeout"; return 0; fi
@@ -596,6 +602,12 @@ oh_poll_loop() {
     # specific "not agentic-capable" marker; a true no-output hang stays generic.
     if (( now - idle_at  > idle_timeout  )); then
       oh_idle_marker "$oh_actions_seen" "$oh_messages_seen"; return 0
+    fi
+    # Liveness heartbeat to stderr while waiting on a (possibly quiet) turn.
+    if (( now - oh_hb_last >= oh_hb_every )); then
+      printf '[oh-runner] waiting on agent turn (%ss idle, %ss elapsed)\n' \
+        "$((now - idle_at))" "$((now - start_ts))" >&2
+      oh_hb_last="$now"
     fi
 
     if ! oh_curl GET "$base/api/v1/conversation/$conv_id/events/search?sort_order=TIMESTAMP&limit=100&timestamp__gte=$last_iso" ""; then

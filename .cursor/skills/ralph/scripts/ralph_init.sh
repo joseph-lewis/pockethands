@@ -51,6 +51,14 @@ MODEL_OVERRIDE=""
 ORACLE_MODEL_OVERRIDE=""
 MAX_ITER=""
 RUNNER_KIND=""
+# Worktree isolation: when on, the loop runs in its own git worktree dir on its
+# own branch, leaving the user's main checkout untouched. Default off (env
+# RALPH_WORKTREE=1 also enables). See _worktree.sh.
+# DEFAULT ON (2026-06-07): worktree isolation is now the BAKED-IN default so a
+# loop NEVER hijacks the user's current checkout / branch. Opt out explicitly
+# with --no-worktree or RALPH_WORKTREE=0. If the project isn't a git repo with a
+# commit, we auto-fall-back to an in-place loop (with a loud warning) below.
+WORKTREE="${RALPH_WORKTREE:-1}"
 
 usage() {
   sed -n '2,30p' "${BASH_SOURCE[0]}"
@@ -74,6 +82,8 @@ while [[ $# -gt 0 ]]; do
     --oracle-model-override) ORACLE_MODEL_OVERRIDE="$2"; shift 2 ;;
     --max-iter) MAX_ITER="$2"; shift 2 ;;
     --runner-kind) RUNNER_KIND="$2"; shift 2 ;;
+    --worktree) WORKTREE=1; shift ;;
+    --no-worktree) WORKTREE=0; shift ;;
     -h|--help) usage ;;
     -*) die "Unknown flag: $1" ;;
     *) if [[ -z "$PRD_PATH" ]]; then PRD_PATH="$1"; shift; else die "Unexpected arg: $1"; fi ;;
@@ -229,10 +239,103 @@ if [[ -z "$BRANCH" ]]; then
   fi
 fi
 
+# ============================================================================
+# ARCHIVE-LOSS ROOT-CAUSE FIX (2026-06-04)
+# ----------------------------------------------------------------------------
+# The `git stash push -u` below stages+cleans ALL untracked files. Archived
+# loop dirs (.ralph-<slug>/ , .homer-<slug>/) are untracked, so unless they are
+# git-IGNORED, `git stash -u`'s internal `git clean` DELETES their top-level
+# files (state.json, queue.json, config.json, prd.md) — silently destroying the
+# queue carry-over. This is THE bug that dropped queued PRDs at every phase
+# boundary (observed 3×: Phase1→2, 2→3, 3→4 on COC_Player).
+#
+# The 2026-05-26 rescue-tarball defense SAVED the metadata but never PREVENTED
+# the deletion, and the promised "refuse if .gitignore doesn't ignore .ralph-*"
+# guard was never actually implemented. Fix it at the source: ensure the ignore
+# patterns are written to .gitignore BEFORE the stash runs (not after, as the
+# old code did at the bottom of this script — far too late).
+#
+# We write the FULL ignore set here (idempotent) so the archive dirs are
+# protected before ANY git mutation. The bottom-of-script block is now a no-op
+# re-assertion (kept for the non-branch-switch path).
+# ============================================================================
+ensure_ralph_gitignore() {
+  # $PFX is "ralph" or "homer" (unified loop). Ignore BOTH the live dir and
+  # every archive/clobber variant so git stash/clean can never reap them.
+  local _entries=(
+    ".ralph/" ".ralph-*" ".ralph.*"
+    ".homer/" ".homer-*" ".homer.*"
+    ".ralph/iterations/" ".ralph/STOP" ".ralph/state.json"
+  )
+  touch .gitignore
+  local _added=0 _e
+  for _e in "${_entries[@]}"; do
+    if ! grep -qxF "$_e" .gitignore 2>/dev/null; then
+      echo "$_e" >> .gitignore
+      _added=$((_added + 1))
+    fi
+  done
+  if (( _added > 0 )); then
+    warn "gitignore: added $_added ralph/homer ignore pattern(s) (archive-loss guard)."
+  fi
+}
+ensure_ralph_gitignore
+
+# ============================================================================
+# WORKTREE ISOLATION (2026-06-07)
+# ----------------------------------------------------------------------------
+# When --worktree (or RALPH_WORKTREE=1) is set, do NOT switch the user's main
+# checkout onto the ralph branch. Instead create a dedicated git worktree for
+# $BRANCH in a sibling dir and re-point PROJECT_ROOT at it. Everything below
+# (and all of ralph_run.sh / _loop_inner.sh) then operates inside that worktree
+# — a full checkout already on $BRANCH with a clean tree — so the user's main
+# checkout (and whatever branch they have open in Cursor) is never touched.
+#
+# The stash/checkout block immediately below becomes a no-op inside the fresh
+# worktree (CURRENT_BRANCH already == BRANCH), so we keep it for the non-
+# worktree path without special-casing.
+#
+# AUTO-FALLBACK: worktrees require git + at least one commit. If this project
+# can't support that, downgrade to an in-place loop with a LOUD warning rather
+# than hard-failing — this is what makes "ON by default" safe everywhere.
+if [[ "${WORKTREE:-0}" == "1" ]] && type wt_is_git_repo >/dev/null 2>&1 \
+   && ! wt_is_git_repo "$PROJECT_ROOT"; then
+  warn "Worktree isolation is the default, but '$PROJECT_ROOT' is not a git repo with a commit."
+  warn "  -> Falling back to an IN-PLACE loop (it will use/own the current checkout)."
+  warn "  -> To isolate: 'git init && git add -A && git commit -m init' first, or pass --no-worktree to silence this."
+  WORKTREE=0
+fi
+if [[ "${WORKTREE:-0}" == "1" ]] && type wt_ensure >/dev/null 2>&1; then
+  _origin_repo="$(wt_resolve_origin_repo "$PROJECT_ROOT")"
+  say "Worktree mode: creating isolated worktree for branch '$BRANCH' (your main checkout stays put)."
+  _wt_path="$(wt_ensure "$_origin_repo" "$BRANCH")" \
+    || die "Failed to create git worktree for '$BRANCH'. Is '$_origin_repo' a git repo with at least one commit?"
+  if [[ -z "$_wt_path" || ! -d "$_wt_path" ]]; then
+    die "Worktree creation returned no path for '$BRANCH'."
+  fi
+  PROJECT_ROOT="$(cd "$_wt_path" && pwd)"
+  cd "$PROJECT_ROOT"
+  CURRENT_BRANCH="$(git branch --show-current 2>/dev/null || echo "")"
+  # Re-assert the ignore set inside the worktree (its index is independent).
+  ensure_ralph_gitignore
+  say "  Worktree: $PROJECT_ROOT  (branch $CURRENT_BRANCH)"
+elif [[ "${WORKTREE:-0}" == "1" ]]; then
+  warn "Worktree mode requested but wt_ensure helper unavailable (old install). Falling back to in-place branch switch."
+fi
+
 if [[ "$CURRENT_BRANCH" != "$BRANCH" ]]; then
   # If working tree is dirty, stash first.
   if [[ -n "$(git status --porcelain)" ]]; then
-    git stash push -u -m "ralph_init_stash_$(date +%s)" >/dev/null
+    # Belt-and-braces: even with the gitignore guard above, explicitly exclude
+    # archive dirs from the stash via pathspec so a stale git index / odd CWD
+    # can never let `git clean` reap them. The `:(exclude)` magic pathspec is
+    # supported by git stash push since 2.13 (2017); harmless if no match.
+    if ! git stash push -u -m "ralph_init_stash_$(date +%s)" \
+          -- ':(exclude).ralph-*' ':(exclude).homer-*' ':(exclude).ralph.*' ':(exclude).homer.*' \
+          >/dev/null 2>&1; then
+      # Fallback for very old git that rejects exclude pathspec on stash.
+      git stash push -u -m "ralph_init_stash_$(date +%s)" >/dev/null 2>&1 || true
+    fi
     warn "Stashed local changes before creating ralph branch (run: git stash list)."
   fi
   # Create or switch.
@@ -403,6 +506,25 @@ json_set .ralph/state.json "completed_tasks" "$checked"
 PRD_ABS_ESC="$(printf '%s' "$PRD_ABS" | sed 's/"/\\"/g')"
 json_set .ralph/state.json "running_prd_path" "\"$PRD_ABS_ESC\""
 
+# Record the baseline commit (loop start) so the post-loop verification gate
+# (_verify_complete.sh) can diff HEAD..start_commit to show the oracle exactly
+# what this loop changed. Best-effort; verifier has fallbacks if absent.
+_START_COMMIT="$(git rev-parse HEAD 2>/dev/null || true)"
+[[ -n "$_START_COMMIT" ]] && json_set .ralph/state.json "start_commit" "\"$_START_COMMIT\""
+
+# Record worktree provenance so ralph_run.sh (and status/stop) can locate this
+# loop's isolated checkout, and so a human can find/clean it up later. In non-
+# worktree mode these are written as the project root itself (a no-op marker).
+if [[ "${WORKTREE:-0}" == "1" ]]; then
+  _origin_for_cfg="$(wt_resolve_origin_repo "$PROJECT_ROOT")"
+  _main_for_cfg="$(wt_main_worktree_root "$_origin_for_cfg")"
+  PROJECT_ROOT_ESC="$(printf '%s' "$PROJECT_ROOT" | sed 's/"/\\"/g')"
+  MAIN_ESC="$(printf '%s' "$_main_for_cfg" | sed 's/"/\\"/g')"
+  json_set .ralph/config.json "loop.worktree_enabled" "true"
+  json_set .ralph/config.json "loop.worktree_path" "\"$PROJECT_ROOT_ESC\""
+  json_set .ralph/config.json "loop.origin_repo" "\"$MAIN_ESC\""
+fi
+
 # Supervisor-compat: fold --max-iter / --model-override / --runner-kind into config.json.
 # Used by the WSL ralph-supervisor's start_loop; ignored if not supplied.
 #
@@ -456,17 +578,11 @@ PYEOF
 fi
 
 # --- gitignore additions ---
-GIT_IGNORE_ENTRIES=(
-  ".ralph/iterations/"
-  ".ralph/STOP"
-  ".ralph/state.json"
-)
-touch .gitignore
-for entry in "${GIT_IGNORE_ENTRIES[@]}"; do
-  if ! grep -qxF "$entry" .gitignore 2>/dev/null; then
-    echo "$entry" >> .gitignore
-  fi
-done
+# Re-assert the full ignore set (idempotent). The critical write already
+# happened BEFORE the stash above (ensure_ralph_gitignore) — this covers the
+# code path where CURRENT_BRANCH == BRANCH (no stash) and documents intent.
+# Includes .ralph-* / .homer-* archive patterns (the archive-loss root-cause fix).
+ensure_ralph_gitignore
 
 # --- Initial commit on the ralph branch ---
 git add -A
@@ -476,6 +592,9 @@ git -c user.email=ralph@local -c user.name=ralph commit -q -m "ralph(init): scaf
 say "Initialized .ralph in $PROJECT_ROOT"
 say "  Stack:      $STACK"
 say "  Branch:     $BRANCH"
+if [[ "${WORKTREE:-0}" == "1" ]]; then
+  say "  Worktree:   $PROJECT_ROOT  (isolated — your main checkout is untouched)"
+fi
 say "  Tests:      $TEST_CMD"
 say "  Lint:       $LINT_CMD"
 [[ -n "$RUNNER_KIND" ]] && say "  Runner:     $RUNNER_KIND"

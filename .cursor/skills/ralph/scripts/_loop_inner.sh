@@ -389,6 +389,36 @@ refresh_hang_tunables() {
 }
 refresh_hang_tunables  # initial read at startup
 
+# REQUEST-AWARE LIVENESS (2026-06-07)
+# -----------------------------------
+# A long, legitimately-quiet in-flight model call (cold bridge worker + big
+# first-call context can take 30-200s to first byte) makes agent.log stop
+# growing — which the byte-growth productivity check below mistakes for a
+# deadlock and KILLS, even though the agent is just waiting on the model
+# (incident 2026-06-07: iter-1 killed at 1865s mid-206s cold-start round, 0/3
+# extensions used). The python runners now emit an API heartbeat so the log
+# keeps growing; this is the SECOND line of defence for runner kinds that don't
+# (claude-tmux / openhands) or if a heartbeat thread ever dies.
+#
+# Returns 0 (TRUE — a model request is in flight) if the tail of agent.log shows
+# a "calling API" / "waiting on model API" marker that has NO matching "finish="
+# AFTER it. Returns non-zero otherwise. Cheap: only scans the last 60 lines.
+_request_in_flight() {
+  local logf="$1"
+  [[ -f "$logf" ]] || return 1
+  # Last line index that STARTS a request vs last line that FINISHES one.
+  # awk tracks the most recent line number for each marker; if a start marker
+  # is more recent than the last finish, a call is in flight.
+  awk '
+    /round [0-9]+: calling API/      { start = NR }
+    /waiting on model API/           { start = NR }   # python runner heartbeat
+    /waiting on agent turn/          { start = NR }   # openhands runner heartbeat
+    /round [0-9]+: finish=/          { fin   = NR }
+    /API call failed|API unreachable|RUNNER FATAL/ { fin = NR }   # errored call is not "in flight"
+    END { if (start > fin) exit 0; else exit 1 }
+  ' <(tail -n 60 "$logf" 2>/dev/null)
+}
+
 # Returns 0 (success) if the configured API endpoint is reachable, non-zero
 # otherwise. "Reachable" means curl gets ANY HTTP response — 4xx/5xx are fine,
 # they prove DNS+TCP+TLS all work. Only network-layer failures (DNS, connect-
@@ -575,6 +605,15 @@ run_one_iter() {
   ITER_LOG="$iter_dir/agent.log"
   ITER_HUNG=0
 
+  # CROSS-LAYER TRACE CORRELATION (2026-06-07)
+  # Stamp a stable per-iter trace id the openai runner forwards to the model
+  # endpoint as the X-CPB-Homer-Trace header (see homer_runner.py). A claude-
+  # pty-bridge backend logs request headers, so you can grep this exact id to
+  # tie one iteration's model calls back to their bridge request_log rows. Pure
+  # metadata: any endpoint that doesn't know the header ignores it. Harmless for
+  # the claude-tmux/openhands runners (they never read it).
+  local iter_trace_id="${PROJECT_NAME}:${CURRENT_BRANCH}:iter$(printf '%03d' "$iter_num")"
+
   # Re-read hang tunables from config — supports live-editing
   # .${PFX}/config.json mid-loop without a restart.
   refresh_hang_tunables
@@ -745,6 +784,8 @@ run_one_iter() {
   case "$RUNNER_KIND" in
     openai|python)
       env "${PFX_UC}_API_KEY=$iter_api_key" \
+          HOMER_TRACE_ID="$iter_trace_id" \
+          HOMER_TRACE_ROLE="worker" \
         python3 "$RUNNER_PY" \
           --prompt-file "$prompt_file" \
           --workspace "$PROJECT_ROOT" \
@@ -805,6 +846,8 @@ run_one_iter() {
     *)
       warn "unknown runner.kind '$RUNNER_KIND' — defaulting to the openai/python agent"
       env "${PFX_UC}_API_KEY=$iter_api_key" \
+          HOMER_TRACE_ID="$iter_trace_id" \
+          HOMER_TRACE_ROLE="worker" \
         python3 "$RUNNER_PY" \
           --prompt-file "$prompt_file" \
           --workspace "$PROJECT_ROOT" \
@@ -897,6 +940,20 @@ run_one_iter() {
         # Reset baseline so we re-measure at the next soft ceiling.
         productive_check_baseline_size=-1
         productive_check_baseline_time=0
+      elif (( productive_check_baseline_size >= 0 && (now - productive_check_baseline_time) >= HANG_PRODUCTIVE_WINDOW_SEC )) \
+           && _request_in_flight "$ITER_LOG"; then
+        # REQUEST-AWARE GUARD (2026-06-07): the byte-growth check says "not
+        # productive", BUT the runner log shows a model API call is still in
+        # flight (a long quiet cold-start round). Killing now would murder a
+        # working agent mid-call. Defer: re-arm the productivity window so we
+        # measure again after the call has had a chance to return, WITHOUT
+        # consuming an extension (the agent isn't over-budget on work, it's
+        # just waiting on a slow model). This loops at most until the request
+        # finishes or errors (then _request_in_flight goes false and the normal
+        # kill path applies), so it can't spin forever.
+        say "Iter $iter_num: productivity window low on bytes, but a model API call is IN FLIGHT — deferring kill (not a stall, just a slow/cold model round)."
+        productive_check_baseline_size=-1
+        productive_check_baseline_time=0
       elif (( productive_check_baseline_size >= 0 && (now - productive_check_baseline_time) >= HANG_PRODUCTIVE_WINDOW_SEC )); then
         # Window elapsed but productivity threshold not met → kill.
         warn "Iter $iter_num exceeded budget at ${elapsed}s (limit ${current_total_limit}s, extensions used ${extensions_used}/${HANG_MAX_EXTENSIONS}) and is NOT productive. Killing."
@@ -918,6 +975,16 @@ run_one_iter() {
       last_change_time="$now"
     else
       local stall=$((now - last_change_time))
+      # REQUEST-AWARE GUARD (2026-06-07): don't count a silent in-flight model
+      # call as a stall. A cold/slow round can be quiet for 30-200s; the python
+      # runners emit a heartbeat to avoid this, but for runner kinds that don't
+      # (claude-tmux / openhands) — or if a heartbeat thread died — re-arm the
+      # stall timer while a request is in flight so we never kill mid-call.
+      if (( stall > HANG_STALL_SEC )) && _request_in_flight "$ITER_LOG"; then
+        say "Iter $iter_num: ${stall}s without log growth, but a model API call is IN FLIGHT — not a stall, re-arming stall timer."
+        last_change_time="$now"
+        stall=0
+      fi
       if (( stall > HANG_STALL_SEC )); then
         # Check whether output looks like an interactive prompt ("?", "Choose", etc.) — heuristic.
         local tail_chunk
@@ -1145,6 +1212,32 @@ if [[ -d "$LOG_DIR" ]]; then
 fi
 if (( iter > 0 )); then
   say "Resuming iter numbering from $iter (next iter will be $((iter + 1)))"
+
+  # ORPHAN-QUESTION CLEANUP ON RESUME (2026-06-04 fix)
+  # --------------------------------------------------
+  # When a loop is paused and later resumed, any *-hung / *-stuck / *-blocked
+  # questions left in questions/pending/ from the PRIOR run are stale: the loop
+  # has moved on and will not re-ask them. If they linger, the oracle's
+  # "answer the pending question" logic can pick the wrong (oldest stale) file
+  # instead of the live one the loop is actually pausing on. This caused a
+  # real mismatch (iter 58 scope-fence question vs an iter-28-era stale answer).
+  # Archive orphans to questions/stale/ so only live questions remain in pending/.
+  _PENDING_DIR=".${PFX}/questions/pending"
+  _STALE_DIR=".${PFX}/questions/stale"
+  if [[ -d "$_PENDING_DIR" ]]; then
+    _orphans="$(ls -1 "$_PENDING_DIR"/Q-*-iter*-hung.md \
+                       "$_PENDING_DIR"/Q-*-iter*-stuck.md \
+                       "$_PENDING_DIR"/Q-*-iter*-blocked.md 2>/dev/null || true)"
+    if [[ -n "$_orphans" ]]; then
+      mkdir -p "$_STALE_DIR"
+      _n=0
+      while IFS= read -r _oq; do
+        [[ -f "$_oq" ]] || continue
+        mv "$_oq" "$_STALE_DIR/" 2>/dev/null && _n=$((_n + 1))
+      done <<< "$_orphans"
+      (( _n > 0 )) && say "Archived $_n stale pending question(s) from a prior run → $_STALE_DIR (kept any live questions)."
+    fi
+  fi
 fi
 
 say "Background loop started (pid $$)"
@@ -1215,6 +1308,25 @@ while (( iter < MAX_ITER )); do
 
   read -r unchecked checked <<<"$(count_tasks "$TRACKER")"
   if (( unchecked == 0 )); then
+    # POST-LOOP REQUIREMENTS-VERIFICATION GATE (2026-06-07) — before declaring
+    # the loop complete, optionally ask the oracle to confirm the ACTUAL code
+    # satisfies the PRD. If it finds unmet requirements it appends new tracker
+    # tasks and we keep looping; otherwise we exit clean. Engine-agnostic
+    # (reuses ${PFX}_answer_question.sh). Inert unless loop.verify_on_complete
+    # is true in config.json, so existing loops are unchanged. Fail-open: any
+    # error inside the verifier returns 0 so we never trap a finished loop.
+    if [[ -f "$SCRIPT_DIR/_verify_complete.sh" ]]; then
+      PROJECT_ROOT="$PROJECT_ROOT" CONFIG="$CONFIG" STATE="$STATE" \
+      TRACKER="$TRACKER" LOG_DIR="$LOG_DIR" SCRIPT_DIR="$SCRIPT_DIR" \
+      PFX="$PFX" PFX_UC="$PFX_UC" \
+        bash "$SCRIPT_DIR/_verify_complete.sh"
+      _vc_rc=$?
+      if (( _vc_rc == 10 )); then
+        # REOPEN — verifier appended new tasks to the tracker. Loop again.
+        say "Post-loop verification REOPENED the task list — continuing loop."
+        continue
+      fi
+    fi
     say "All tracker tasks complete ($checked done). Exiting."
     json_set "$STATE" "status" "completed"
     json_set "$STATE" "completed_tasks" "$checked"
@@ -1515,7 +1627,9 @@ too broad for one iter — splitting almost always unblocks. Halt only if the ta
 is genuinely architectural and no PRD guidance applies.
 EOF
         say "    auto-question written: $synth_q_file. Invoking oracle..."
-        if bash "$SCRIPT_DIR/${PFX}_answer_question.sh" --project-root "$PROJECT_ROOT" >> "$LOG_DIR/runner.log" 2>&1; then
+        # Pass --question explicitly so the oracle answers THIS question, not the
+        # oldest pending file (orphan questions from a prior run can otherwise win).
+        if bash "$SCRIPT_DIR/${PFX}_answer_question.sh" --project-root "$PROJECT_ROOT" --question "$synth_q_file" >> "$LOG_DIR/runner.log" 2>&1; then
           say "    oracle answered the stuck-task question. Immediately retrying (no wasted iter)."
           consecutive_failures=0
           json_set "$STATE" "consecutive_failures" "0"
@@ -1773,7 +1887,10 @@ EOF3
       else
         say "  ? iter $iter raised a question (same-task hang ${same_task_hang_count}/${SAME_TASK_HANG_LIMIT}). Invoking oracle..."
       # Run the oracle. Failure here is non-fatal — we still continue (with a warn).
-      if bash "$SCRIPT_DIR/${PFX}_answer_question.sh" --project-root "$PROJECT_ROOT" >> "$LOG_DIR/runner.log" 2>&1; then
+      # Pass --question explicitly: answer the EXACT question the loop is pausing on
+      # ($newest_pending_q, computed above as `ls -1t | head -1`), never the oldest
+      # orphan in pending/. This is the 2026-06-04 fix for the oracle-answers-wrong-file bug.
+      if bash "$SCRIPT_DIR/${PFX}_answer_question.sh" --project-root "$PROJECT_ROOT" ${newest_pending_q:+--question "$newest_pending_q"} >> "$LOG_DIR/runner.log" 2>&1; then
         say "    oracle answered. Immediately retrying same task (no wasted iter)."
         # Reset consecutive_failures: a question is not a failure.
         consecutive_failures=0
@@ -1901,8 +2018,10 @@ left a journal entry explaining why.
 Option 1 (skip + flip). Per the M1 precedent, infrastructure tasks should not block
 the Flutter loop. Only halt if NO subsequent task can make progress without this one.
 EOF
-      say "    auto-question written. Invoking oracle..."
-      if bash "$SCRIPT_DIR/${PFX}_answer_question.sh" --project-root "$PROJECT_ROOT" >> "$LOG_DIR/runner.log" 2>&1; then
+      say "    auto-question written: $synth_q_file. Invoking oracle..."
+      # Pass --question explicitly so the oracle answers THIS escalation, not the
+      # oldest pending file (orphan questions from a prior run can otherwise win).
+      if bash "$SCRIPT_DIR/${PFX}_answer_question.sh" --project-root "$PROJECT_ROOT" --question "$synth_q_file" >> "$LOG_DIR/runner.log" 2>&1; then
         say "    oracle answered the BLOCKED escalation. Immediately retrying (no wasted iter)."
         consecutive_failures=0
         json_set "$STATE" "consecutive_failures" "0"

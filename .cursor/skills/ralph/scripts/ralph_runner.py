@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import threading
 import re
 import ssl
 import subprocess
@@ -55,6 +56,12 @@ DEFAULT_MAX_ROUNDS = 60
 DEFAULT_MAX_TOKENS = 8192
 DEFAULT_TEMPERATURE = -1.0  # -1 means "do not send the field at all" (opus 4.x rejects temperature)
 REQUEST_TIMEOUT_SEC = 300  # per-API-call
+# How often (seconds) the API call emits a liveness heartbeat to stderr while a
+# model request is in flight, so the loop's hang-watchdog (which measures
+# agent.log byte-growth) does not false-kill an iter that is legitimately
+# waiting on a slow/cold model call (incident 2026-06-07). Override via
+# RALPH_API_HEARTBEAT_SEC.
+API_HEARTBEAT_SEC = int(os.environ.get("RALPH_API_HEARTBEAT_SEC", "20"))
 
 EXIT_MARKERS = (
     "RALPH_ITER_OK",
@@ -94,6 +101,40 @@ class Log:
 # Tool definitions and implementations
 # --------------------------------------------------------------------------- #
 
+
+def _lenient_json_loads(blob: str) -> Any:
+    """json.loads, but tolerant of INVALID backslash escapes.
+
+    A model's run_shell command often contains shell/regex backslash escapes
+    that are valid in a shell but ILLEGAL in JSON — e.g. grep 'a\\|b\\|c',
+    sed '\\.x', grep '\\d+'. Strict json.loads rejects the whole tool call on
+    the first \\| (incident 2026-06-07). This tries strict first, then doubles
+    any backslash that is NOT a valid JSON escape (" \\ / b f n r t u) so it
+    becomes a literal backslash, then retries. Valid escapes are left alone.
+    """
+    try:
+        return json.loads(blob)
+    except Exception:
+        pass
+    valid_next = set('"\\/bfnrtu')
+    out: list[str] = []
+    i = 0
+    n = len(blob)
+    while i < n:
+        ch = blob[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = blob[i + 1]
+            if nxt in valid_next:
+                out.append(ch)
+                out.append(nxt)
+                i += 2
+                continue
+            out.append("\\\\")
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return json.loads("".join(out))
 
 def tool_specs(workspace: Path) -> list[dict[str, Any]]:
     """OpenAI-format tool specs. The model sees these as available functions."""
@@ -451,6 +492,25 @@ def _chat_complete_once(
         },
     )
     ctx = _make_ssl_context(insecure)
+    # API-CALL LIVENESS HEARTBEAT (2026-06-07): urlopen() is fully blocking; a
+    # cold bridge worker can take 30-200s to first byte with ZERO log output, so
+    # the loop's byte-growth hang-watchdog would false-kill the iter mid-call.
+    # Emit an unconditional liveness line to stderr (-> agent.log) every
+    # API_HEARTBEAT_SEC so the watchdog sees the iter is alive.
+    _api_hb_stop = threading.Event()
+    _api_hb_start = time.time()
+
+    def _api_heartbeat() -> None:
+        while not _api_hb_stop.wait(API_HEARTBEAT_SEC):
+            _waited = int(time.time() - _api_hb_start)
+            sys.stderr.write(
+                f"[runner] waiting on model API "
+                f"(model='{model}', {_waited}s elapsed, timeout {REQUEST_TIMEOUT_SEC}s)\n"
+            )
+            sys.stderr.flush()
+
+    _api_hb = threading.Thread(target=_api_heartbeat, daemon=True)
+    _api_hb.start()
     try:
         with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_SEC, context=ctx) as resp:
             return json.loads(resp.read().decode("utf-8"))
@@ -464,6 +524,9 @@ def _chat_complete_once(
         raise ChatHTTPError(e.code, err_body, retry_after) from None
     except urllib.error.URLError as e:
         raise ChatNetworkError(e.reason) from None
+    finally:
+        _api_hb_stop.set()
+        _api_hb.join(timeout=2)
 
 
 def chat_complete(
@@ -676,7 +739,9 @@ def run_agent(
             name = fn.get("name", "")
             raw_args = fn.get("arguments", "{}")
             try:
-                args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                # Lenient: tolerate shell/regex backslash escapes (\| \. \d) in
+                # the tool args that strict json rejects (incident 2026-06-07).
+                args = _lenient_json_loads(raw_args) if isinstance(raw_args, str) else raw_args
             except Exception as e:
                 args = {}
                 err_result = f"ERROR: invalid JSON args: {e} | raw: {raw_args[:500]}"

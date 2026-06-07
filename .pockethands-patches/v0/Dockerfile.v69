@@ -1,0 +1,54 @@
+# v69 — FIX: surface the REAL build log tail on APK build failure (close the
+# observability gap). The build farm classified failures correctly but stored
+# the literal placeholder `'the release build failed'` in job.log_tail, throwing
+# away the real `flutter pub get` / Gradle output. That contradicts PRD §3.6 /
+# T-IA7 (the failure must carry a "log tail") and starved the "Send to AI" self
+# -heal of the actual error — e.g. bclewisenterprises/hub2one only ever showed
+# the generic "A dependency could not be resolved." with zero detail.
+#
+#   FIX (apk_build_flow.py):
+#     * run_build_job now carries the real, SECRET-SCRUBBED build/clone tail into
+#       BuildError.detail → job.log_tail → SSE/result → phone dialog + Send-to-AI.
+#     * new scrub_secrets() redacts URL-embedded clone tokens, GitHub/GitLab token
+#       shapes, k=v password/token/secret pairs, and `Authorization: Bearer`
+#       headers BEFORE the log leaves the server (PRD §5). The classifier reads
+#       the scrubbed text too, so redaction can never change the failure kind.
+#   FIX (apk_build.py):
+#     * _default_build_deps wires the per-build clone token + keystore password
+#       into BuildDeps.secrets for exact-string redaction.
+#
+# +12 unit tests (real-tail surfaced, multiline pub-get failure, token scrubbing
+# on build+clone, scrubber edge cases, classification-preserving) — 57 pass on
+# the Mac. v69 builds FROM v68 (live). Same vNN-stage/ convention; two files only.
+FROM pockethands-openhands:e3d9abf-patches-v68
+
+# --- live tree (what the running app imports) ---
+COPY v69-stage/openhands/server/routes/apk_build_flow.py /app/openhands/server/routes/apk_build_flow.py
+COPY v69-stage/openhands/server/routes/apk_build.py /app/openhands/server/routes/apk_build.py
+
+# --- in-image overlay mirror (source-of-truth copy for redeploy-from-image) ---
+COPY v69-stage/openhands/server/routes/apk_build_flow.py /app/.pockethands-patches/v0/openhands/server/routes/apk_build_flow.py
+COPY v69-stage/openhands/server/routes/apk_build.py /app/.pockethands-patches/v0/openhands/server/routes/apk_build.py
+
+RUN find /app/openhands/server/routes -maxdepth 1 -name __pycache__ -type d -prune -exec rm -rf {} + || true
+
+# Import smoke + behaviour markers:
+#  * routes still registered;
+#  * scrub_secrets is exported AND actually redacts a token-bearing clone URL;
+#  * the build-failed branch carries the real tail (the old placeholder-only
+#    `'the release build failed'` literal must no longer be the sole detail —
+#    assert the scrub call + tail-carry markers are present in source).
+RUN python -c "import inspect; \
+from openhands.server.routes.apk_build import apk_build_router; \
+paths=[getattr(r,'path','') for r in apk_build_router.routes]; \
+assert '/api/v1/apk/detect' in paths and '/api/v1/apk/build' in paths, 'apk routes missing'; \
+from openhands.server.routes import apk_build_flow as F; \
+assert hasattr(F,'scrub_secrets'), 'scrub_secrets missing'; \
+s=F.scrub_secrets('clone https://ghp_abcdefghijklmnopqrstuvwxyz@github.com/o/r.git'); \
+assert 'ghp_abcdefghijklmnopqrstuvwxyz' not in s and 'github.com/o/r.git' in s, 'scrub_secrets not redacting'; \
+src=inspect.getsource(F.run_build_job); \
+assert 'scrub_secrets(raw_tail' in src, 'real build tail not carried'; \
+assert \"tail or 'the release build failed'\" in src, 'tail-carry fallback marker missing'; \
+print('apk v69 real-log-tail + secret-scrub smoke OK')"
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v69"

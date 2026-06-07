@@ -76,3 +76,10 @@ __pycache__/
 .ralph/iterations/
 .ralph/STOP
 .ralph/state.json
+.homer/iterations/
+.homer/STOP
+.homer/state.json
+
+# Ralph/Homer script sync + merge backups (transient — never commit)
+.cursor/skills/**/*.bak-sync-*
+.cursor/skills/**/*.bak-merge-*
