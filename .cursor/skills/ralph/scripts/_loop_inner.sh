@@ -66,6 +66,48 @@ if [[ -z "$NOTIFY_JWT" || "$NOTIFY_JWT" == "null" ]]; then
 fi
 NOTIFY_PROJECT_ID="$(json_get "$CONFIG" runner.openhands.conversation_id)"
 
+# Notifier binary for the LOCAL fallback path (when there is no OpenHands
+# binding to POST /ralph/notify). Overridable for tests. Default: gocode-notify.
+NOTIFY_CLI_BIN="${RALPH_NOTIFY_BIN:-gocode-notify}"
+
+# push_notify_local <event> [detail]
+#   Local-loop fallback used when runner.openhands.* is NOT configured (a
+#   purely-local Ralph/Homer loop with no server conversation behind it). Routes
+#   the lifecycle event through the gocode-notify CLI's loop kinds so the phone
+#   still gets a push — and, crucially, one that is badged "Autopilot" (the
+#   server auto-stamps autopilot=true for loop_completed/loop_halted, so a local
+#   loop is visually DISTINCT from a normal chat-finished push). Best-effort:
+#   missing CLI / slow send can never block or fail the loop. Accuracy: only
+#   real loop lifecycle events reach here (a normal chat never calls push_notify),
+#   so this can never mislabel a hand-driven chat.
+push_notify_local() {
+  local event="$1"
+  local detail="${2:-}"
+  command -v "$NOTIFY_CLI_BIN" >/dev/null 2>&1 || return 0
+  # Map the ralph lifecycle event → a CLI loop kind + tray title. Only terminal
+  # / needs-you events get a push locally; purely-informational ones (advanced)
+  # are skipped to avoid noise.
+  local kind title
+  case "$event" in
+    ralph_completed) kind="loop_completed"; title="Autopilot finished" ;;
+    ralph_halted)    kind="loop_halted";    title="Autopilot paused — needs you" ;;
+    ralph_question)  kind="loop_halted";    title="Autopilot has a question" ;;
+    ralph_waiting)   kind="loop_halted";    title="Autopilot waiting (will auto-resume)" ;;
+    *)               return 0 ;;  # ralph_advanced + anything else: no local push
+  esac
+  local body_text="${detail:-Autopilot loop update for ${PROJECT_NAME}.}"
+  # --source ${PFX} ("ralph"/"homer") gives the tray its origin label; the
+  # server adds the "· Autopilot" badge off the loop kind. Fire-and-forget.
+  "$NOTIFY_CLI_BIN" send \
+    --kind "$kind" \
+    --source "$PFX" \
+    --project "$PROJECT_NAME" \
+    --title "$title" \
+    --body "$body_text" >/dev/null 2>&1 || true
+  say "push notify local ($event -> $kind) via $NOTIFY_CLI_BIN"
+  return 0
+}
+
 # push_notify <event> [detail]
 #   event : ralph_question | ralph_halted | ralph_completed | ralph_advanced | ralph_waiting
 push_notify() {
@@ -75,6 +117,9 @@ push_notify() {
   if [[ -z "$NOTIFY_BASE_URL" || "$NOTIFY_BASE_URL" == "null" \
      || -z "$NOTIFY_JWT" || "$NOTIFY_JWT" == "null" \
      || -z "$NOTIFY_PROJECT_ID" || "$NOTIFY_PROJECT_ID" == "null" ]]; then
+    # No OpenHands binding → fall back to the local CLI path so a purely-local
+    # loop still produces an Autopilot-badged phone push (Fix C).
+    push_notify_local "$event" "$detail"
     return 0
   fi
   local payload

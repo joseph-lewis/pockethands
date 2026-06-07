@@ -111,14 +111,21 @@ LOOP_KINDS: frozenset[str] = frozenset({"loop_completed", "loop_halted"})
 # caller omits one (PRD §3.2: "server provides a default per-kind"); the body is
 # available for callers that want a default body too. Kept here, next to
 # ``LOOP_KINDS``, so the kind set and its copy share one source of truth.
+# "Autopilot" wording (not "Loop") keeps these consistent with the app's
+# Ralph→Autopilot rename (``ralph_events._DEFAULT_TITLES`` say "Autopilot
+# finished") so a loop-completion tray entry reads the same regardless of which
+# runner produced it. ``notify_send`` also stamps ``autopilot:"true"`` for these
+# kinds, so the decorated title becomes "✅ <source> · Autopilot — Autopilot
+# completed" — clearly distinct from a normal chat's "✅ <source> — Agent
+# finished".
 LOOP_KIND_COPY: dict[str, tuple[str, str]] = {
     "loop_completed": (
-        "Loop completed",
-        "Your coding-agent loop finished — tap to review.",
+        "Autopilot completed",
+        "Your Autopilot loop finished — tap to review.",
     ),
     "loop_halted": (
-        "Loop halted — needs you",
-        "Your loop stopped and needs your input — tap to resolve.",
+        "Autopilot halted — needs you",
+        "Your Autopilot loop stopped and needs your input — tap to resolve.",
     ),
 }
 

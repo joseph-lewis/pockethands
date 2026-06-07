@@ -43,6 +43,13 @@ export interface SendPayload {
   source?: string;
   project?: string;
   dedupe_key?: string;
+  /**
+   * Force the "Autopilot" tray-title badge on. Loop kinds
+   * (`loop_completed`/`loop_halted`) are badged automatically server-side, so
+   * this is only needed to badge a non-loop kind (e.g. an Autopilot-labelled
+   * `finished`). Omitted when false so a normal chat send is never mislabelled.
+   */
+  autopilot?: boolean;
 }
 
 /** Outcome of a send attempt. `ok` reflects delivery to the server (HTTP 2xx). */
@@ -94,12 +101,15 @@ function normalizeServer(url: string): string {
 }
 
 /** Build the JSON body, dropping any undefined/empty optional fields. */
-function buildBody(payload: SendPayload): Record<string, string> {
-  const body: Record<string, string> = { kind: payload.kind };
+function buildBody(payload: SendPayload): Record<string, string | boolean> {
+  const body: Record<string, string | boolean> = { kind: payload.kind };
   for (const field of ["title", "body", "source", "project", "dedupe_key"] as const) {
     const v = payload[field];
     if (typeof v === "string" && v !== "") body[field] = v;
   }
+  // Boolean field — only included when explicitly true so a normal send keeps
+  // its minimal body (and the server's `autopilot` default of false applies).
+  if (payload.autopilot === true) body.autopilot = true;
   return body;
 }
 

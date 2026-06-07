@@ -249,6 +249,9 @@ export async function cmdSend(args: readonly string[], deps: SendCommandDeps = {
   if (project) payload.project = project;
   const dedupeKey = flagString(flags, "dedupe-key");
   if (dedupeKey) payload.dedupe_key = dedupeKey;
+  // --autopilot forces the "Autopilot" tray badge on (loop kinds are badged
+  // automatically server-side; this is for an explicit non-loop Autopilot send).
+  if (flagBool(flags, "autopilot")) payload.autopilot = true;
 
   const server = await resolveServerUrl(flagString(flags, "server"), deps);
   const sendOpts: SendOptions = {

@@ -165,9 +165,31 @@ export async function setup(opts: SetupOptions = {}): Promise<SetupResult> {
   // ── Step 3: write configs for each DETECTED runtime ───────────────────────
   // Undetected runtimes are skipped silently (PRD §5.2) — only what's installed
   // gets configured.
+  //
+  // OPT-OUT: GOCODE_NOTIFY_SKIP_RUNTIMES is a comma-separated, case-insensitive
+  // list of runtime names to NOT configure even when detected (e.g.
+  // "Claude Code"). Use case: a user who runs Claude Code *inside* Cursor only
+  // wants Cursor's hooks — installing Claude's identical stop/notify hooks too
+  // would fire a SECOND, duplicate push for every turn. This is opt-in by env,
+  // so default behaviour (configure all detected runtimes) is unchanged for
+  // everyone who doesn't set it.
+  const skipRuntimes = new Set(
+    (process.env.GOCODE_NOTIFY_SKIP_RUNTIMES ?? "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.length > 0),
+  );
   const writeConfig = opts.writeConfig ?? defaultConfigWriter;
   const configs: ConfigWriteResult[] = [];
   for (const runtime of detected.filter((r) => r.detected)) {
+    if (skipRuntimes.has(runtime.name.toLowerCase())) {
+      steps.push({
+        step: `config:${runtime.name}`,
+        ok: true,
+        detail: "skipped (GOCODE_NOTIFY_SKIP_RUNTIMES)",
+      });
+      continue;
+    }
     const result = await writeConfig(runtime, pathOpts);
     configs.push(result);
     steps.push({

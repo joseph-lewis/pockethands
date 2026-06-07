@@ -53,7 +53,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 from openhands.server.auth.permissions import require_ralph_permission
 
-from .dispatcher import CONFLICT_KIND_COPY, LOOP_KIND_COPY, PushDispatcher
+from .dispatcher import CONFLICT_KIND_COPY, LOOP_KIND_COPY, LOOP_KINDS, PushDispatcher
 from .loop_oh_jwt import LoopJwtMintUnavailable, mint_loop_oh_jwt
 from .models import (
     AgentApiKey,
@@ -997,7 +997,19 @@ async def notify_send(
     data_extra: dict[str, str] = {"source": body.source}
     if body.project:
         data_extra["project"] = body.project
-    if body.autopilot:
+    # Autopilot badge resolution (accuracy-first, no false positives):
+    #   * ``loop_completed`` / ``loop_halted`` are emitted EXCLUSIVELY by
+    #     autonomous loop runners (Ralph / Homer / any third-party autopilot
+    #     script that funnels through ``/notify/send``). A hand-driven chat turn
+    #     sends ``finished`` / ``error`` / ``awaiting_input`` — NEVER a loop
+    #     kind — so keying the badge off the kind cannot mislabel a normal chat.
+    #   * This makes the distinction DYNAMIC: any external loop runner that sends
+    #     a loop kind automatically gets the "Autopilot" tray prefix without
+    #     having to opt in via the ``autopilot`` flag.
+    #   * The explicit ``body.autopilot`` flag still forces the badge on (e.g.
+    #     for a runner that wants an Autopilot-labelled ``finished``), so it is
+    #     OR-ed in rather than overriding the kind-based inference.
+    if body.autopilot or body.kind in LOOP_KINDS:
         data_extra["autopilot"] = "true"
     sent = await dispatcher.send_for_event(
         user_id=user_id,
