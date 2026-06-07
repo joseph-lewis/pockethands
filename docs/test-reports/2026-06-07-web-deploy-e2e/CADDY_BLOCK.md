@@ -1,4 +1,31 @@
-# Wildcard TLS via Cloudflare DNS-01 — setup state + the exact Caddy block
+# Web hosting TLS — setup state + the exact Caddy block
+
+## 🟢 LIVE AND WORKING (2026-06-07 ~14:35) — on-demand TLS path complete
+
+**Publishing a site → public HTTPS now works end-to-end with zero manual steps.**
+Verified live:
+- `https://spoon-knife.jeltechsolutions.com/` → **HTTP 200** over an auto-issued
+  Let's Encrypt cert (`CN=spoon-knife.jeltechsolutions.com`).
+- `https://tw4-second.jeltechsolutions.com/` → **HTTP 200**.
+- Unknown slug `random-not-a-site-xyz` → **refused, no cert** (the `tls-ask` gate
+  blocks cert issuance for non-sites — security working).
+- Existing sites unaffected: `oh`→200, `ai2`→404(normal root), `iworkrapp.com`→307(normal redirect).
+
+**What's live:** stock Caddy v2.7.6 on the Windows host now has (a) `on_demand_tls`
+in the global block pointing at `http://localhost:3000/api/v1/web/tls-ask`, and
+(b) a `*.jeltechsolutions.com { tls { on_demand } reverse_proxy localhost:3000 }`
+catch-all. Backup of the pre-change Caddyfile: `C:\Caddy\Caddyfile.bak.20260607-1430`.
+DNS is fully delegated to Cloudflare (NS = alaric/carlane.ns.cloudflare.com, zone
+Active). The `CF_API_TOKEN` for the (optional) wildcard upgrade is created + verified
+and stored at `~/.config/openhandapp/cloudflare_dns_token` (chmod 600, Mac-side).
+
+**Remaining (OPTIONAL, not blocking):** the DNS-01 *wildcard* upgrade below
+(unlimited certs, no 50/week cap) needs an xcaddy binary swap — defer until volume
+warrants it. On-demand covers launch volume fine for now.
+
+---
+
+# (Original) Wildcard TLS via Cloudflare DNS-01 — setup state + the exact Caddy block
 
 > Status as of 2026-06-07 (set up via agent-browser on the STAKK Chrome profile,
 > Cloudflare account **Admin@stakksoftware.com**, account id
