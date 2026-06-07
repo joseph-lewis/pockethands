@@ -149,7 +149,7 @@ class InstallAppBarAction extends ConsumerWidget {
     final state = ref.watch(webInstallStateProvider(fullName));
     switch (state) {
       case WebInstallButtonState.open:
-        return _WebOpenButton(action: this);
+        return _WebOpenButton(action: this, detect: detect);
       case WebInstallButtonState.building:
         return const _WebBuildingButton();
       case WebInstallButtonState.expired:
@@ -187,7 +187,7 @@ class InstallAppBarAction extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (androidInstalled) _OpenButton(action: this, packageId: pkg),
-        if (webInstalled) _WebOpenButton(action: this),
+        if (webInstalled) _WebOpenButton(action: this, detect: web),
         if (remaining.isNotEmpty)
           _MultiInstallButton(
             action: this,
@@ -323,9 +323,19 @@ class InstallAppBarAction extends ConsumerWidget {
   Future<void> onWebInstall(
     BuildContext context,
     WidgetRef ref,
-    WebDetectResult detect,
-  ) async {
+    WebDetectResult detect, {
+    String? slugOverride,
+  }) async {
     final messenger = ScaffoldMessenger.of(context);
+    // The triggering button can unmount mid-deploy — the web target swaps to the
+    // disabled "Building…" affordance (T-D4), which disposes the caller's
+    // [WidgetRef]. Bind the in-flight flag + post-deploy provider writes to the
+    // stable [ProviderContainer] (captured now, while [context] is mounted) so
+    // the building-flag reset, the optimistic Install→Open flip, and the durable
+    // cache refresh all survive that unmount instead of throwing "ref after
+    // dispose". UI that needs a live element ([messenger] / the A2HS coach) keeps
+    // using the captured messenger + a `context.mounted` guard.
+    final container = ProviderScope.containerOf(context);
     String? moduleDir = detect.moduleDir;
 
     if (detect.hasMultipleCandidates) {
@@ -337,7 +347,8 @@ class InstallAppBarAction extends ConsumerWidget {
 
     // Flag the in-flight deploy so the button shows "Building…" (PRD §3.2 / T-D4);
     // always clear it, even on dismissal/failure, so it never sticks.
-    final buildingFlag = ref.read(webInstallBuildingProvider(fullName).notifier);
+    final buildingFlag =
+        container.read(webInstallBuildingProvider(fullName).notifier);
     buildingFlag.state = true;
     final WebDeployOutcome? outcome;
     try {
@@ -347,7 +358,10 @@ class InstallAppBarAction extends ConsumerWidget {
         gitProvider: gitProvider,
         ref: gitRef,
         moduleDir: moduleDir,
-        slug: detect.slugSuggestion,
+        // Update/Redeploy pins the EXISTING slug ([slugOverride]) so the server
+        // reuses the same site (PRD §1/§3.2); a fresh Install passes the detect
+        // suggestion (the server allocates/collides as needed).
+        slug: slugOverride ?? detect.slugSuggestion,
       );
     } finally {
       buildingFlag.state = false;
@@ -359,11 +373,12 @@ class InstallAppBarAction extends ConsumerWidget {
       if (url != null && url.isNotEmpty) {
         // Optimistic in-session flip (instant Install→Open), then refresh the
         // durable server list so the dedup survives a restart (T-D3 / §3.1).
-        ref.read(webInstalledUrlOptimisticProvider(fullName).notifier).state =
-            url;
-        ref.invalidate(webSitesProvider);
+        container
+            .read(webInstalledUrlOptimisticProvider(fullName).notifier)
+            .state = url;
+        container.invalidate(webSitesProvider);
       }
-      ref.invalidate(webDetectProvider(_webQuery));
+      container.invalidate(webDetectProvider(_webQuery));
       messenger.showSnackBar(
         SnackBar(
           content: Text(
@@ -399,6 +414,32 @@ class InstallAppBarAction extends ConsumerWidget {
     } else if (outcome.message != null) {
       messenger.showSnackBar(SnackBar(content: Text(outcome.message!)));
     }
+  }
+
+  /// "Update / Redeploy" the already-deployed web app (PRD §3.2). Reuses the
+  /// SAME deploy path ([onWebInstall]) — the server reuses the existing slug and
+  /// resets the 90-day TTL (PRD §1), so NO parallel update endpoint is needed.
+  /// We pin the slug to the deployed site's recorded slug ([webSitesProvider] →
+  /// `deployedSiteForRepo`) so the redeploy is unambiguous even if the live
+  /// detection's `slugSuggestion` has since drifted. On success `onWebInstall`
+  /// already invalidates [webSitesProvider], refreshing the shown deployed-at +
+  /// 90-day expiry.
+  Future<void> onWebUpdate(
+    BuildContext context,
+    WidgetRef ref,
+    WebDetectResult detect,
+  ) async {
+    final site = ref.read(webSitesProvider).maybeWhen(
+          data: (list) => list.deployedSiteForRepo(fullName),
+          orElse: () => null,
+        );
+    final slug = site?.slug;
+    await onWebInstall(
+      context,
+      ref,
+      detect,
+      slugOverride: (slug != null && slug.isNotEmpty) ? slug : null,
+    );
   }
 
   /// Open the live web app + offer Add-to-Home-Screen (§3.6). The coach sheet
@@ -570,19 +611,76 @@ class _WebBuildingButton extends StatelessWidget {
   }
 }
 
-/// The Open button for an installed (live) web app.
+/// The Open affordance for an installed (live) web app: the primary one-tap
+/// "Open" plus a small overflow menu carrying the secondary "Update / Redeploy"
+/// action (PRD §3.2 — a menu next to Open, so the bar isn't crowded with two
+/// full buttons). [detect] feeds the redeploy its module/candidate info.
 class _WebOpenButton extends ConsumerWidget {
-  const _WebOpenButton({required this.action});
+  const _WebOpenButton({required this.action, required this.detect});
 
   final InstallAppBarAction action;
+  final WebDetectResult detect;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return TextButton.icon(
-      key: const ValueKey('web-open-button'),
-      onPressed: () => action.onWebOpen(context, ref),
-      icon: const Icon(Icons.public),
-      label: const Text('Open'),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextButton.icon(
+          key: const ValueKey('web-open-button'),
+          onPressed: () => action.onWebOpen(context, ref),
+          icon: const Icon(Icons.public),
+          label: const Text('Open'),
+        ),
+        _WebOpenMenu(action: action, detect: detect),
+      ],
+    );
+  }
+}
+
+/// The overflow menu on the web Open affordance (PRD §3.2). Today it offers the
+/// "Update / Redeploy" action, which re-runs the deploy against the EXISTING
+/// slug ([InstallAppBarAction.onWebUpdate]) and resets the 90-day TTL. The
+/// subtitle names the live `<slug>.jeltechsolutions.com` so it's unambiguous the
+/// update overwrites the same URL. (T-D6 will hang the URL/deployed-at/expiry
+/// metadata + Copy URL off this same menu.)
+class _WebOpenMenu extends ConsumerWidget {
+  const _WebOpenMenu({required this.action, required this.detect});
+
+  final InstallAppBarAction action;
+  final WebDetectResult detect;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final site = ref.watch(webSitesProvider).maybeWhen(
+          data: (list) => list.deployedSiteForRepo(action.fullName),
+          orElse: () => null,
+        );
+    final slug = site?.slug ?? '';
+    final updateSubtitle = slug.isNotEmpty
+        ? 'Redeploy latest code to $slug.jeltechsolutions.com'
+        : 'Redeploy the latest code to the live site';
+    return PopupMenuButton<String>(
+      key: const ValueKey('web-open-menu'),
+      tooltip: 'More web actions',
+      icon: const Icon(Icons.more_vert),
+      onSelected: (value) {
+        if (value == 'update') {
+          action.onWebUpdate(context, ref, detect);
+        }
+      },
+      itemBuilder: (context) => <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(
+          key: const ValueKey('web-update-action'),
+          value: 'update',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.refresh),
+            title: const Text('Update'),
+            subtitle: Text(updateSubtitle),
+          ),
+        ),
+      ],
     );
   }
 }
