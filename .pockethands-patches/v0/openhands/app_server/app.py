@@ -456,6 +456,19 @@ def _apk_token_resolver(user_id: str, provider: str) -> str | None:
 
 _configure_apk_build(token_resolver=_apk_token_resolver)
 
+# PocketHands GOCODE_WEB_DEPLOY — the "Install → Web" pipeline (Web App
+# Build→Host→Install Sub-PRD, T-W1). Mounts the web sibling of apk_build_router:
+# GET /api/v1/web/detect (JWT-scoped) → {installable, kind, candidates[],
+# slugSuggestion, ...} via the lightweight provider-tree probe. The build/publish/
+# host legs land in later T-W tasks. Reuse the SAME per-user provider-token store
+# as the APK path (PRD §2.1 — "do not add a second token store"): _apk_token_resolver
+# already maps (JWT sub, provider) → that user's OWN git token (per-user isolation,
+# PRD §5). The detect-client factory is left as its real HTTP default (pass None).
+from openhands.server.routes.web_deploy import web_deploy_router
+app.include_router(web_deploy_router)
+from openhands.server.routes.web_deploy import configure_web_deploy as _configure_web_deploy
+_configure_web_deploy(token_resolver=_apk_token_resolver)
+
 # PocketHands GOCODE_APK_RUNTIME_CRASH_SELFHEAL — OPTIONAL server crash persist
 # (Post-Install Runtime-Crash Self-Heal PRD §3.6, T-RC5). Mounts the stretch
 # endpoints on the LIVE app_server (mirrors the apk_build_router precedent directly
