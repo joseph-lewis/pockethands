@@ -497,6 +497,16 @@ _configure_web_deploy(token_resolver=_apk_token_resolver)
 from openhands.server.routes.web_git_hook import web_git_hook_router
 app.include_router(web_git_hook_router)
 
+# PocketHands GIT_PUSH_AUTODEPLOY — the GitHub App connect path (Git-Push
+# Auto-Deploy PRD §3.2/§4, T-G5): JWT-scoped routes under
+# /api/v1/web/git/github/* for the install-URL flow, the signed-state setup
+# callback that binds an installation->user, the owner-scoped installation list,
+# and the grantable-repo listing (which mints a short-lived, never-persisted
+# installation token). The GitHub REST client + App-JWT signer are injected seams
+# (configure_github_app) the app factory binds to the real API; tests mock them.
+from openhands.server.routes.github_app import github_app_router
+app.include_router(github_app_router)
+
 # PocketHands GOCODE_APK_RUNTIME_CRASH_SELFHEAL — OPTIONAL server crash persist
 # (Post-Install Runtime-Crash Self-Heal PRD §3.6, T-RC5). Mounts the stretch
 # endpoints on the LIVE app_server (mirrors the apk_build_router precedent directly
