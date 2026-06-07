@@ -17,6 +17,7 @@ import 'package:pockethands/features/apk_install/apk_crash_watcher.dart';
 import 'package:pockethands/features/apk_install/apk_detect_service.dart';
 import 'package:pockethands/features/apk_install/apk_installer.dart';
 import 'package:pockethands/features/apk_install/install_app_bar_action.dart';
+import 'package:pockethands/features/web_install/web_detect_service.dart';
 
 class _FakeDetectService implements ApkDetectService {
   _FakeDetectService(this.result);
@@ -29,6 +30,19 @@ class _FakeDetectService implements ApkDetectService {
     String? ref,
   }) async =>
       result;
+}
+
+/// A web detect that always reports NOT installable, so these APK-only tests
+/// hit the single-target Android path (the original gate, T-W7 keeps it intact).
+class _FakeWebDetectService implements WebDetectService {
+  @override
+  Future<WebDetectResult> detect({
+    required String baseUrl,
+    required String repo,
+    required String gitProvider,
+    String? ref,
+  }) async =>
+      const WebDetectResult.notInstallable('not web');
 }
 
 class _FakeInstaller implements ApkInstaller {
@@ -76,6 +90,8 @@ Future<void> _pump(
       overrides: [
         apkDetectServiceProvider
             .overrideWithValue(_FakeDetectService(detect)),
+        webDetectServiceProvider
+            .overrideWithValue(_FakeWebDetectService()),
         apkInstallerProvider
             .overrideWithValue(installer ?? _FakeInstaller()),
         apkCrashChannelProvider.overrideWithValue(_FakeCrashChannel()),

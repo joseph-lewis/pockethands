@@ -1,20 +1,31 @@
 // InstallAppBarAction — the Replit-style "Install / Open" app-bar action on
-// `ProjectDetailScreen` (GoCode Build & Install APK Sub-PRD §3.2 / §3.5, T-IA6).
+// `ProjectDetailScreen`. Originally APK-only (GoCode Build & Install APK Sub-PRD
+// §3.2 / §3.5, T-IA6); generalized in T-W7 (Web App Build→Host→Install Sub-PRD
+// §3.6) to surface BOTH an Android target AND a Web target.
 //
-// It is the SOLID gate's UI: it watches the cached detect result and renders
-// NOTHING unless the server says the repo is installable. When installable it
-// shows:
-//   - "Open"  if the resolved applicationId is already installed (§3.5), or
-//   - "Install" otherwise → on tap, a multi-app picker (only for a real
-//     monorepo with >1 candidate) then the live build sheet.
-// After a successful install it invalidates the installed-state provider so the
-// button flips Install→Open without a manual refresh.
+// It is the SOLID gate's UI: it watches the cached detect results (APK + web)
+// and renders NOTHING unless the server says the repo is installable as at least
+// one target. Behavior by available targets:
+//   - Android only → the existing APK Install/Open path, untouched (incl. the
+//     monorepo candidate picker + the runtime-crash "fix?" chip).
+//   - Web only → a Web Install button → live deploy sheet → flips to Open
+//     (opens `https://<slug>...` + offers Add to Home Screen).
+//   - Both → a single Install button that opens an "Install as… [Android] [Web]"
+//     target picker, then the chosen target's flow. Once a target is installed
+//     it shows its Open affordance; if both are installed, both Opens show.
+// After a successful install it invalidates the relevant providers so the button
+// flips Install→Open without a manual refresh.
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../web_install/web_build_service.dart';
+import '../web_install/web_build_sheet.dart';
+import '../web_install/web_detect_service.dart';
+import '../web_install/web_error_dialog.dart';
+import '../web_install/web_opener.dart';
 import 'apk_build_service.dart';
 import 'apk_build_sheet.dart';
 import 'apk_crash.dart';
@@ -23,6 +34,9 @@ import 'apk_crash_watcher.dart';
 import 'apk_detect_service.dart';
 import 'apk_error_dialog.dart';
 import 'apk_installer.dart';
+
+/// Which target the user chose in the multi-target "Install as…" picker.
+enum InstallTarget { android, web }
 
 class InstallAppBarAction extends ConsumerWidget {
   const InstallAppBarAction({
@@ -45,6 +59,9 @@ class InstallAppBarAction extends ConsumerWidget {
   ApkDetectQuery get _query =>
       ApkDetectQuery(repo: fullName, gitProvider: gitProvider, ref: gitRef);
 
+  WebDetectQuery get _webQuery =>
+      WebDetectQuery(repo: fullName, gitProvider: gitProvider, ref: gitRef);
+
   ApkCrashKey _crashKey(String packageId) => ApkCrashKey(
         repo: fullName,
         packageId: packageId,
@@ -53,45 +70,171 @@ class InstallAppBarAction extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final detectAsync = ref.watch(apkDetectProvider(_query));
-    return detectAsync.maybeWhen(
-      data: (detect) {
-        if (!detect.installable) return const SizedBox.shrink();
-        final pkg = detect.packageId ?? '';
-        if (pkg.isEmpty) {
-          // Installed-state unknown (no resolvable packageId pre-build) →
-          // default to Install; the build result resolves the id afterward.
-          return _InstallButton(action: this, detect: detect, packageId: null);
-        }
-        final installed = ref.watch(apkInstalledProvider(pkg)).maybeWhen(
+    final apk = ref.watch(apkDetectProvider(_query)).maybeWhen(
+          data: (d) => d,
+          orElse: () => null,
+        );
+    final web = ref.watch(webDetectProvider(_webQuery)).maybeWhen(
+          data: (d) => d,
+          orElse: () => null,
+        );
+    final androidInstallable = apk?.installable ?? false;
+    final webInstallable = web?.installable ?? false;
+
+    // Err toward hiding (PRD §3.2): show nothing unless at least one target is
+    // installable.
+    if (!androidInstallable && !webInstallable) return const SizedBox.shrink();
+
+    // Single-target Android: the original APK path, byte-for-byte unchanged.
+    if (androidInstallable && !webInstallable) {
+      return _buildAndroid(context, ref, apk!);
+    }
+    // Single-target Web.
+    if (webInstallable && !androidInstallable) {
+      return _buildWebOnly(context, ref, web!);
+    }
+    // Both targets available → the multi-target row.
+    return _buildMultiTarget(context, ref, apk!, web!);
+  }
+
+  // -------------------------------------------------------------------------
+  // Android (APK) — the original gate, preserved exactly.
+  // -------------------------------------------------------------------------
+
+  Widget _buildAndroid(
+    BuildContext context,
+    WidgetRef ref,
+    ApkDetectResult detect,
+  ) {
+    final pkg = detect.packageId ?? '';
+    if (pkg.isEmpty) {
+      // Installed-state unknown (no resolvable packageId pre-build) → default to
+      // Install; the build result resolves the id afterward.
+      return _InstallButton(action: this, detect: detect, packageId: null);
+    }
+    final installed = ref.watch(apkInstalledProvider(pkg)).maybeWhen(
+          data: (v) => v,
+          orElse: () => false,
+        );
+    if (!installed) {
+      return _InstallButton(action: this, detect: detect, packageId: pkg);
+    }
+    // Installed → "Open", plus a "crashed — fix?" chip when a runtime crash was
+    // recorded for this repo's package (PRD §3.4).
+    final crash = ref.watch(apkLastCrashProvider(_crashKey(pkg)));
+    final showChip =
+        crash != null && crash.availability != ApkCrashAvailability.none;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showChip) _CrashChip(action: this, packageId: pkg, crash: crash),
+        _OpenButton(action: this, packageId: pkg),
+      ],
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Web — single target.
+  // -------------------------------------------------------------------------
+
+  Widget _buildWebOnly(
+    BuildContext context,
+    WidgetRef ref,
+    WebDetectResult detect,
+  ) {
+    final url = ref.watch(webInstalledUrlProvider(fullName));
+    if (url == null || url.isEmpty) {
+      return _WebInstallButton(action: this, detect: detect);
+    }
+    return _WebOpenButton(action: this);
+  }
+
+  // -------------------------------------------------------------------------
+  // Both targets — Open(s) for what's installed + a single Install for the rest.
+  // -------------------------------------------------------------------------
+
+  Widget _buildMultiTarget(
+    BuildContext context,
+    WidgetRef ref,
+    ApkDetectResult apk,
+    WebDetectResult web,
+  ) {
+    final pkg = apk.packageId ?? '';
+    final androidInstalled = pkg.isNotEmpty &&
+        ref.watch(apkInstalledProvider(pkg)).maybeWhen(
               data: (v) => v,
               orElse: () => false,
             );
-        if (!installed) {
-          return _InstallButton(action: this, detect: detect, packageId: pkg);
-        }
-        // Installed → "Open", plus a "crashed — fix?" chip when a runtime crash
-        // was recorded for this repo's package (PRD §3.4). The chip lets the
-        // user re-open the fix flow without re-launching.
-        final crash = ref.watch(apkLastCrashProvider(_crashKey(pkg)));
-        final showChip =
-            crash != null && crash.availability != ApkCrashAvailability.none;
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (showChip) _CrashChip(action: this, packageId: pkg, crash: crash),
-            _OpenButton(action: this, packageId: pkg),
-          ],
-        );
-      },
-      // While probing — or on any probe failure — show nothing (err toward
-      // hiding, PRD §3.2).
-      orElse: () => const SizedBox.shrink(),
+    final webUrl = ref.watch(webInstalledUrlProvider(fullName));
+    final webInstalled = webUrl != null && webUrl.isNotEmpty;
+
+    final remaining = <InstallTarget>[
+      if (!androidInstalled) InstallTarget.android,
+      if (!webInstalled) InstallTarget.web,
+    ];
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (androidInstalled) _OpenButton(action: this, packageId: pkg),
+        if (webInstalled) _WebOpenButton(action: this),
+        if (remaining.isNotEmpty)
+          _MultiInstallButton(
+            action: this,
+            apk: apk,
+            web: web,
+            remaining: remaining,
+          ),
+      ],
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Flows.
+  // -------------------------------------------------------------------------
+
+  /// The "Install as…" target picker (only shown when >1 target is offered).
+  /// Resolves to the chosen target, or `null` if dismissed.
+  Future<InstallTarget?> pickTarget(
+    BuildContext context, {
+    required bool android,
+    required bool web,
+  }) {
+    return showDialog<InstallTarget>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        key: const ValueKey('install-target-picker'),
+        title: const Text('Install as…'),
+        children: [
+          if (android)
+            SimpleDialogOption(
+              key: const ValueKey('install-target-android'),
+              onPressed: () => Navigator.of(ctx).pop(InstallTarget.android),
+              child: const ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.android),
+                title: Text('Android app'),
+                subtitle: Text('Build + install the APK on this device'),
+              ),
+            ),
+          if (web)
+            SimpleDialogOption(
+              key: const ValueKey('install-target-web'),
+              onPressed: () => Navigator.of(ctx).pop(InstallTarget.web),
+              child: const ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.public),
+                title: Text('Web app'),
+                subtitle: Text('Build + host it live, add to home screen'),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
   /// Resolve the module to build (picker for a real monorepo), then drive the
-  /// build sheet and flip the button on success.
+  /// APK build sheet and flip the button on success. (Unchanged from T-IA6.)
   Future<void> onInstall(
     BuildContext context,
     WidgetRef ref,
@@ -163,10 +306,89 @@ class InstallAppBarAction extends ConsumerWidget {
     }
   }
 
+  /// The web mirror of [onInstall]: resolve the module (monorepo picker), drive
+  /// the live deploy sheet, and on success record the URL (flips Web→Open) +
+  /// offer Add-to-Home-Screen. A classified failure gets the web "Send to AI"
+  /// dialog (§3.6).
+  Future<void> onWebInstall(
+    BuildContext context,
+    WidgetRef ref,
+    WebDetectResult detect,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    String? moduleDir = detect.moduleDir;
+
+    if (detect.hasMultipleCandidates) {
+      final chosen = await _pickWebCandidate(context, detect.candidates);
+      if (chosen == null) return; // user dismissed the picker
+      moduleDir = chosen.moduleDir;
+    }
+    if (!context.mounted) return;
+
+    final outcome = await WebBuildSheet.show(
+      context,
+      repo: fullName,
+      gitProvider: gitProvider,
+      ref: gitRef,
+      moduleDir: moduleDir,
+      slug: detect.slugSuggestion,
+    );
+    if (outcome == null) return;
+
+    if (outcome.success) {
+      final url = outcome.result?.url;
+      if (url != null && url.isNotEmpty) {
+        ref.read(webInstalledUrlProvider(fullName).notifier).state = url;
+      }
+      ref.invalidate(webDetectProvider(_webQuery));
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Deployed in ${(outcome.elapsed.inMilliseconds / 1000).toStringAsFixed(1)}s.',
+          ),
+        ),
+      );
+      // Open + offer Add to Home Screen (§3.6 / §3.6.1).
+      if (url != null && url.isNotEmpty && context.mounted) {
+        await showAddToHomeScreenCoach(context, ref, url: url, appName: fullName);
+      }
+      return;
+    }
+
+    final result = outcome.result;
+    if (isWebErrorAiFixable(result) && context.mounted) {
+      final send = await showWebErrorDialog(
+        context,
+        result: result!,
+        message: outcome.message,
+      );
+      if (send == true && context.mounted) {
+        sendWebErrorToAi(
+          context,
+          ref,
+          repo: fullName,
+          gitProvider: gitProvider,
+          gitRef: gitRef,
+          moduleDir: moduleDir,
+          result: result,
+        );
+      }
+    } else if (outcome.message != null) {
+      messenger.showSnackBar(SnackBar(content: Text(outcome.message!)));
+    }
+  }
+
+  /// Open the live web app + offer Add-to-Home-Screen (§3.6). The coach sheet
+  /// both opens the URL and shows the per-platform A2HS steps.
+  Future<void> onWebOpen(BuildContext context, WidgetRef ref) async {
+    final url = ref.read(webInstalledUrlProvider(fullName));
+    if (url == null || url.isEmpty) return;
+    await showAddToHomeScreenCoach(context, ref, url: url, appName: fullName);
+  }
+
   /// Show the runtime-crash dialog for an already-recorded [crash] and, if the
   /// user taps "Send to AI", seed a GoCode chat with the crash signature
-  /// (PRD §3.4/§3.5). Used by both the "crashed — fix?" chip and the
-  /// auto-surface on Open.
+  /// (PRD §3.4/§3.5). (Unchanged from T-IA6.)
   Future<void> onCrashFix(
     BuildContext context,
     WidgetRef ref,
@@ -210,6 +432,31 @@ class InstallAppBarAction extends ConsumerWidget {
       ),
     );
   }
+
+  Future<WebCandidate?> _pickWebCandidate(
+    BuildContext context,
+    List<WebCandidate> candidates,
+  ) {
+    return showDialog<WebCandidate>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        key: const ValueKey('web-candidate-picker'),
+        title: const Text('Which web app to install?'),
+        children: [
+          for (final c in candidates)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(ctx).pop(c),
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.public),
+                title: Text(c.label),
+                subtitle: Text(c.kind),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _InstallButton extends ConsumerWidget {
@@ -228,6 +475,88 @@ class _InstallButton extends ConsumerWidget {
     return TextButton.icon(
       key: const ValueKey('apk-install-button'),
       onPressed: () => action.onInstall(context, ref, detect, packageId),
+      icon: const Icon(Icons.download_for_offline_outlined),
+      label: const Text('Install'),
+    );
+  }
+}
+
+/// The single Web Install button (web-only repo, not yet deployed).
+class _WebInstallButton extends ConsumerWidget {
+  const _WebInstallButton({required this.action, required this.detect});
+
+  final InstallAppBarAction action;
+  final WebDetectResult detect;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return TextButton.icon(
+      key: const ValueKey('web-install-button'),
+      onPressed: () => action.onWebInstall(context, ref, detect),
+      icon: const Icon(Icons.download_for_offline_outlined),
+      label: const Text('Install'),
+    );
+  }
+}
+
+/// The Open button for an installed (live) web app.
+class _WebOpenButton extends ConsumerWidget {
+  const _WebOpenButton({required this.action});
+
+  final InstallAppBarAction action;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return TextButton.icon(
+      key: const ValueKey('web-open-button'),
+      onPressed: () => action.onWebOpen(context, ref),
+      icon: const Icon(Icons.public),
+      label: const Text('Open'),
+    );
+  }
+}
+
+/// The single Install button shown when BOTH targets are available and at least
+/// one is not yet installed. If both remain it opens the "Install as…" target
+/// picker; if only one remains it goes straight into that target's flow.
+class _MultiInstallButton extends ConsumerWidget {
+  const _MultiInstallButton({
+    required this.action,
+    required this.apk,
+    required this.web,
+    required this.remaining,
+  });
+
+  final InstallAppBarAction action;
+  final ApkDetectResult apk;
+  final WebDetectResult web;
+  final List<InstallTarget> remaining;
+
+  Future<void> _onPressed(BuildContext context, WidgetRef ref) async {
+    InstallTarget? target;
+    if (remaining.length == 1) {
+      target = remaining.first;
+    } else {
+      target = await action.pickTarget(
+        context,
+        android: remaining.contains(InstallTarget.android),
+        web: remaining.contains(InstallTarget.web),
+      );
+    }
+    if (target == null || !context.mounted) return;
+    switch (target) {
+      case InstallTarget.android:
+        await action.onInstall(context, ref, apk, apk.packageId);
+      case InstallTarget.web:
+        await action.onWebInstall(context, ref, web);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return TextButton.icon(
+      key: const ValueKey('install-target-button'),
+      onPressed: () => _onPressed(context, ref),
       icon: const Icon(Icons.download_for_offline_outlined),
       label: const Text('Install'),
     );

@@ -1,0 +1,449 @@
+// WebBuildSheet — the live "Install (Web)" build sheet (GoCode Web App
+// Build→Host→Install Sub-PRD §2.2 / §3.6, T-W7). The web sibling of
+// `ApkBuildSheet`. Opened from the multi-target Install action, it drives the
+// full happy path end-to-end and times it (the operator's explicit ask):
+//
+//   start deploy → SSE stages (clone → detect → build → publish)
+//                → ready: the site is LIVE at `https://<slug>...`
+//
+// Unlike the APK sheet there is NO device download/install step — the site is
+// published server-side. Everything is driven through the injectable
+// [webBuildServiceProvider] so widget tests can run the whole flow with a
+// scripted stream — no live server. A failed build lands on the failure card
+// with the classified reason; the caller picks up the result for the "Send to
+// AI" self-heal (web_error_dialog.dart).
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/server/server_config.dart';
+import 'web_build_service.dart';
+
+/// What the sheet returns to its caller (the Install action) on close.
+@immutable
+class WebDeployOutcome {
+  const WebDeployOutcome({
+    required this.success,
+    this.result,
+    this.message,
+    this.elapsed = Duration.zero,
+  });
+
+  final bool success;
+
+  /// The terminal deploy result — present on success and on a classified
+  /// failure (so the caller can seed its "Send to AI" chat).
+  final WebDeployResult? result;
+
+  /// A human error message on failure.
+  final String? message;
+
+  /// Wall-clock time for the whole deploy (the headline timing).
+  final Duration elapsed;
+}
+
+/// The sheet's coarse phase — selects which card body renders.
+enum _Phase { preparing, building, success, failure }
+
+class WebBuildSheet extends ConsumerStatefulWidget {
+  const WebBuildSheet({
+    super.key,
+    required this.repo,
+    required this.gitProvider,
+    this.ref,
+    this.moduleDir,
+    this.slug,
+  });
+
+  final String repo;
+  final String gitProvider;
+  final String? ref;
+
+  /// The chosen module dir (from the multi-app picker, or the detect default).
+  final String? moduleDir;
+
+  /// The suggested slug to request (the server allocates/collides as needed).
+  final String? slug;
+
+  /// Open the sheet and resolve with the [WebDeployOutcome] (or `null` if the
+  /// platform popped it without a result).
+  static Future<WebDeployOutcome?> show(
+    BuildContext context, {
+    required String repo,
+    required String gitProvider,
+    String? ref,
+    String? moduleDir,
+    String? slug,
+  }) {
+    return showModalBottomSheet<WebDeployOutcome>(
+      context: context,
+      isScrollControlled: true,
+      isDismissible: false,
+      enableDrag: false,
+      builder: (_) => WebBuildSheet(
+        repo: repo,
+        gitProvider: gitProvider,
+        ref: ref,
+        moduleDir: moduleDir,
+        slug: slug,
+      ),
+    );
+  }
+
+  @override
+  ConsumerState<WebBuildSheet> createState() => _WebBuildSheetState();
+}
+
+class _WebBuildSheetState extends ConsumerState<WebBuildSheet> {
+  _Phase _phase = _Phase.preparing;
+  String? _currentStage;
+  final Set<String> _completedStages = <String>{};
+  String? _errorMessage;
+  WebDeployResult? _result;
+
+  final Stopwatch _stopwatch = Stopwatch();
+  Timer? _ticker;
+  Duration _elapsed = Duration.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _stopwatch.start();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() => _elapsed = _stopwatch.elapsed);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_run()));
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    _stopwatch.stop();
+    super.dispose();
+  }
+
+  void _stopTimer() {
+    _ticker?.cancel();
+    _ticker = null;
+    _stopwatch.stop();
+    _elapsed = _stopwatch.elapsed;
+  }
+
+  Future<void> _run() async {
+    final buildService = ref.read(webBuildServiceProvider);
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+
+    // 1. start the deploy ---------------------------------------------------
+    final WebDeployHandle handle;
+    try {
+      handle = await buildService.startDeploy(
+        baseUrl: baseUrl,
+        repo: widget.repo,
+        gitProvider: widget.gitProvider,
+        ref: widget.ref,
+        moduleDir: widget.moduleDir,
+        slug: widget.slug,
+      );
+    } on WebBuildException catch (e) {
+      return _fail(
+        e.isInFlight
+            ? 'You already have a deploy running. Wait for it to finish.'
+            : e.message,
+      );
+    }
+    if (!mounted) return;
+    setState(() {
+      _phase = _Phase.building;
+      _currentStage = WebDeployStage.cloning;
+    });
+
+    // 2. tail the SSE stages ------------------------------------------------
+    WebDeployResult? terminal;
+    try {
+      await for (final ev in buildService.streamDeploy(
+        baseUrl: baseUrl,
+        deployId: handle.deployId,
+      )) {
+        if (ev.isHeartbeat) continue;
+        if (ev.isTerminal) {
+          terminal = WebDeployResult.fromJson(ev.data);
+          break;
+        }
+        _onStage(ev.stage);
+      }
+    } catch (e) {
+      terminal = await _safeResult(buildService, baseUrl, handle.deployId);
+      if (terminal == null) return _fail('Lost the deploy connection.');
+    }
+    terminal ??= await _safeResult(buildService, baseUrl, handle.deployId);
+    if (terminal == null) return _fail('The deploy ended unexpectedly.');
+    if (terminal.isError) return _failResult(terminal);
+
+    // 3. done — the site is live -------------------------------------------
+    if (!mounted) return;
+    setState(() {
+      _stopTimer();
+      _completedStages.addAll(WebDeployStage.ordered);
+      _currentStage = null;
+      _phase = _Phase.success;
+      _result = terminal;
+    });
+    debugPrint(
+      '[web-install] ready repo=${widget.repo} slug=${terminal.slug} '
+      'url=${terminal.url} wall=${_elapsed.inMilliseconds}ms '
+      'serverStages=${terminal.timingsMs}',
+    );
+  }
+
+  Future<WebDeployResult?> _safeResult(
+    WebBuildService service,
+    String baseUrl,
+    String deployId,
+  ) async {
+    try {
+      return await service.getResult(baseUrl: baseUrl, deployId: deployId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _onStage(String stage) {
+    if (!mounted) return;
+    final idx = WebDeployStage.ordered.indexOf(stage);
+    setState(() {
+      _currentStage = stage;
+      if (idx > 0) {
+        _completedStages.addAll(WebDeployStage.ordered.sublist(0, idx));
+      }
+    });
+  }
+
+  void _fail(String message) {
+    if (!mounted) return;
+    setState(() {
+      _stopTimer();
+      _phase = _Phase.failure;
+      _errorMessage = message;
+    });
+    debugPrint('[web-install] fail repo=${widget.repo} reason=$message');
+  }
+
+  void _failResult(WebDeployResult result) {
+    if (!mounted) return;
+    setState(() {
+      _stopTimer();
+      _phase = _Phase.failure;
+      _result = result;
+      _errorMessage = result.classified?['hint'] ??
+          result.errorReason ??
+          'The web build failed.';
+    });
+    debugPrint(
+      '[web-install] fail repo=${widget.repo} stage=${result.errorStage} '
+      'reason=${result.errorReason}',
+    );
+  }
+
+  void _close(WebDeployOutcome outcome) =>
+      Navigator.of(context).pop(outcome);
+
+  String get _elapsedLabel {
+    final s = _elapsed.inMilliseconds / 1000.0;
+    return '${s.toStringAsFixed(1)}s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _title,
+                    style: text.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Text(
+                  _elapsedLabel,
+                  key: const ValueKey('web-build-timer'),
+                  style: text.titleMedium?.copyWith(
+                    color: scheme.primary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              widget.repo,
+              style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 16),
+            _body(scheme, text),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String get _title {
+    switch (_phase) {
+      case _Phase.preparing:
+        return 'Starting deploy…';
+      case _Phase.building:
+        return 'Building site';
+      case _Phase.success:
+        return 'Live';
+      case _Phase.failure:
+        return 'Build failed';
+    }
+  }
+
+  Widget _body(ColorScheme scheme, TextTheme text) {
+    switch (_phase) {
+      case _Phase.preparing:
+      case _Phase.building:
+        return _stagesChecklist(scheme, text);
+      case _Phase.success:
+        return _successBody(scheme, text);
+      case _Phase.failure:
+        return _failureBody(scheme, text);
+    }
+  }
+
+  Widget _stagesChecklist(ColorScheme scheme, TextTheme text) {
+    return Column(
+      key: const ValueKey('web-build-stages'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final stage in WebDeployStage.ordered)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                _stageIcon(stage, scheme),
+                const SizedBox(width: 12),
+                Text(
+                  WebDeployStage.label(stage),
+                  style: text.bodyMedium?.copyWith(
+                    color: _completedStages.contains(stage) ||
+                            _currentStage == stage
+                        ? scheme.onSurface
+                        : scheme.onSurfaceVariant,
+                    fontWeight: _currentStage == stage
+                        ? FontWeight.w600
+                        : FontWeight.w400,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _stageIcon(String stage, ColorScheme scheme) {
+    if (_completedStages.contains(stage)) {
+      return Icon(Icons.check_circle, size: 20, color: scheme.primary);
+    }
+    if (_currentStage == stage) {
+      return const SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    }
+    return Icon(Icons.circle_outlined, size: 20, color: scheme.outlineVariant);
+  }
+
+  Widget _successBody(ColorScheme scheme, TextTheme text) {
+    final result = _result;
+    final url = result?.url;
+    return Column(
+      key: const ValueKey('web-build-success'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.check_circle, color: scheme.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Live in $_elapsedLabel',
+                style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (url != null && url.isNotEmpty)
+          Text(
+            url,
+            style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            overflow: TextOverflow.ellipsis,
+          ),
+        const SizedBox(height: 16),
+        Align(
+          alignment: Alignment.centerRight,
+          child: FilledButton(
+            key: const ValueKey('web-build-done-button'),
+            onPressed: () => _close(WebDeployOutcome(
+              success: true,
+              result: result,
+              elapsed: _elapsed,
+            )),
+            child: const Text('Done'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _failureBody(ColorScheme scheme, TextTheme text) {
+    return Column(
+      key: const ValueKey('web-build-failure'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.error_outline, color: scheme.error),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _errorMessage ?? 'The web build failed.',
+                style: text.bodyMedium,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            key: const ValueKey('web-build-close-button'),
+            onPressed: () => _close(WebDeployOutcome(
+              success: false,
+              result: _result,
+              message: _errorMessage,
+              elapsed: _elapsed,
+            )),
+            child: const Text('Close'),
+          ),
+        ),
+      ],
+    );
+  }
+}
