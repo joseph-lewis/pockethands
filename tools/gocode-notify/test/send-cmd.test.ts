@@ -163,6 +163,44 @@ test("cmdSend omits unset optional flags from the payload", async (t) => {
   assert.deepEqual(JSON.parse(srv.requests[0].body), { kind: "error" });
 });
 
+test("cmdSend maps --autopilot to payload.autopilot:true in the posted body", async (t) => {
+  const home = await tempHome();
+  const srv = await mockServer(() => 200);
+  t.after(() => srv.close());
+  await pair(home, srv.url);
+
+  // A loop's own completion ping passes --autopilot to force the Autopilot badge.
+  // The bare flag (trailing, no value) parses to `true` via flagBool.
+  const code = await quiet(() =>
+    cmdSend(["--kind", "loop_completed", "--source", "ralph", "--autopilot"], home),
+  );
+
+  assert.equal(code, 0);
+  assert.equal(srv.requests.length, 1);
+  assert.deepEqual(JSON.parse(srv.requests[0].body), {
+    kind: "loop_completed",
+    source: "ralph",
+    autopilot: true,
+  });
+});
+
+test("cmdSend omits autopilot from the body when --autopilot is not passed", async (t) => {
+  const home = await tempHome();
+  const srv = await mockServer(() => 200);
+  t.after(() => srv.close());
+  await pair(home, srv.url);
+
+  // A normal (non-Autopilot) send must never carry the flag, so the server's
+  // `autopilot` default of false applies and a chat ping is never mislabelled.
+  const code = await quiet(() =>
+    cmdSend(["--kind", "loop_completed", "--source", "ralph"], home),
+  );
+
+  assert.equal(code, 0);
+  const body = JSON.parse(srv.requests[0].body);
+  assert.equal("autopilot" in body, false, "a non-Autopilot send must not carry the flag");
+});
+
 test("cmdSend exits 0 and queues to the outbox when delivery fails (non-blocking)", async (t) => {
   const home = await tempHome();
   const srv = await mockServer(() => 500);
