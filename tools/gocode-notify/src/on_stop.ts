@@ -25,6 +25,7 @@
 // injectable so the dispatcher is unit-testable with zero network / git / fs.
 //
 // Zero runtime deps — Node built-ins only, matching the package's zero-dep rule.
+import path from "node:path";
 import { resolveNotifySettings, type ResolveResult } from "./config.js";
 import { deriveRepoIdentity, type RepoIdentity } from "./repo_key.js";
 import {
@@ -132,6 +133,24 @@ function toPushSettings(settings: NotifySettings): ResolvedPushSettings {
 }
 
 /**
+ * Resolve the `project` label for a per-turn ping (T-N4 / PRD §3.4). Prefers the
+ * derived repo identity's `repo_label`; when that is blank — the repo-derive
+ * threw (so `repo` is undefined) or a non-git cwd produced an empty label — falls
+ * back to the cwd basename so the phone ALWAYS shows SOMETHING ("better-than-
+ * nothing"). Returns `undefined` only when even the basename is empty (e.g. cwd
+ * is the filesystem root), so the caller still omits the field gracefully.
+ */
+export function projectLabel(
+  repo: RepoIdentity | undefined,
+  cwd: string,
+): string | undefined {
+  const label = repo?.repo_label?.trim();
+  if (label) return label;
+  const base = path.basename(path.resolve(cwd)).trim();
+  return base || undefined;
+}
+
+/**
  * The end-of-turn dispatcher (PRD §2.2). Resolves settings, then either delegates
  * to the auto-push flow (which sends its own notification) OR fires the plain
  * `finished` ping — NEVER both, so a turn produces exactly one notification.
@@ -195,7 +214,7 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
         settings: toPushSettings(settings),
         source,
         cwd,
-        project: repo?.repo_label,
+        project: projectLabel(repo, cwd),
         dedupeKey: opts.dedupeKey,
         dryRun: opts.dryRun,
         server: opts.server,
@@ -241,7 +260,8 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
     }
 
     const payload: SendPayload = { kind: "finished", source };
-    if (repo?.repo_label) payload.project = repo.repo_label;
+    const project = projectLabel(repo, cwd);
+    if (project) payload.project = project;
     if (opts.dedupeKey) payload.dedupe_key = opts.dedupeKey;
     const sent = await sendImpl(payload);
     await logLine(`send path → finished ${sent.ok ? "delivered" : "failed"} (source: ${source}, settings: ${resolved.source})`);

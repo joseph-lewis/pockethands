@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { onStop, type OnStopOptions } from "../src/on_stop.js";
+import { onStop, projectLabel, type OnStopOptions } from "../src/on_stop.js";
 import { cmdOnStop } from "../src/cli.js";
 import type { PushOnStopOptions, PushResult } from "../src/push.js";
 import type { SendPayload, SendResult } from "../src/send.js";
@@ -132,14 +132,16 @@ test("missing auto_push (default blob) → fail-safe send path", async () => {
   assert.equal(sendCalls.length, 1);
 });
 
-test("repo-derive failure is tolerated → resolves global blob, still sends", async () => {
+test("repo-derive failure is tolerated → resolves global blob, still sends with cwd-basename project (T-N4)", async () => {
   const sendCalls: SendPayload[] = [];
   const res = await onStop({
     source: "cursor",
+    cwd: "/tmp/my-cool-project",
     resolveSettings: stubResolve(settings(false)),
     deriveRepo: async () => {
       throw new Error("not a repo");
     },
+    dedupCheck: async () => "send", // force the send path
     sendImpl: async (p) => {
       sendCalls.push(p);
       return { ok: true };
@@ -147,8 +149,9 @@ test("repo-derive failure is tolerated → resolves global blob, still sends", a
   });
   assert.equal(res.mode, "send");
   assert.equal(sendCalls.length, 1);
-  // No repo → no project label on the payload.
-  assert.equal(sendCalls[0].project, undefined);
+  // T-N4: repo-derive failed → fall back to the cwd basename so the per-turn
+  // ping ALWAYS carries a project name ("better-than-nothing", PRD §3.4).
+  assert.equal(sendCalls[0].project, "my-cool-project");
 });
 
 test("--dry-run with auto-push off sends nothing", async () => {
@@ -195,6 +198,65 @@ test("dispatcher never throws — a thrown resolveSettings degrades to a no-op",
     sendImpl: async () => ({ ok: true }),
   });
   assert.equal(res.detail, "unexpected error");
+});
+
+// ── T-N4: project label always carries a name (cwd-basename fallback) ───────────
+
+test("projectLabel prefers a non-empty repo_label over the cwd basename", () => {
+  assert.equal(projectLabel(REPO, "/tmp/some-dir"), "owner/repo");
+});
+
+test("projectLabel falls back to the cwd basename when repo is undefined", () => {
+  assert.equal(projectLabel(undefined, "/Users/me/src/OpenHandApp"), "OpenHandApp");
+});
+
+test("projectLabel falls back to the cwd basename when repo_label is blank/whitespace", () => {
+  const blank: RepoIdentity = { repo_key: "local:x", repo_label: "   ", synced: false };
+  assert.equal(projectLabel(blank, "/var/www/my-app/"), "my-app");
+  const empty: RepoIdentity = { repo_key: "local:x", repo_label: "", synced: false };
+  assert.equal(projectLabel(empty, "/var/www/my-app"), "my-app");
+});
+
+test("projectLabel returns undefined only when even the basename is empty (fs root)", () => {
+  assert.equal(projectLabel(undefined, "/"), undefined);
+});
+
+test("on-stop send path: blank repo_label → per-turn ping still carries the cwd basename (T-N4)", async () => {
+  const sendCalls: SendPayload[] = [];
+  const blankRepo: RepoIdentity = { repo_key: "local:x", repo_label: "", synced: false };
+  const res = await onStop({
+    source: "cursor",
+    cwd: "/tmp/checkout-flow",
+    resolveSettings: stubResolve(settings(false)),
+    deriveRepo: async () => blankRepo,
+    dedupCheck: async () => "send", // force the send path
+    sendImpl: async (p) => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "send");
+  assert.equal(sendCalls.length, 1);
+  assert.equal(sendCalls[0].project, "checkout-flow");
+});
+
+test("on-stop push path: blank repo_label → push flow still receives the cwd basename (T-N4)", async () => {
+  const pushCalls: PushOnStopOptions[] = [];
+  const blankRepo: RepoIdentity = { repo_key: "local:x", repo_label: "", synced: false };
+  const res = await onStop({
+    source: "cursor",
+    cwd: "/tmp/checkout-flow",
+    resolveSettings: stubResolve(settings(true)),
+    deriveRepo: async () => blankRepo,
+    pushImpl: async (o) => {
+      pushCalls.push(o);
+      return { outcome: "pushed", branch: "feature", sha: "deadbee", notified: true };
+    },
+    sendImpl: async () => ({ ok: true }),
+  });
+  assert.equal(res.mode, "push");
+  assert.equal(pushCalls.length, 1);
+  assert.equal(pushCalls[0].project, "checkout-flow");
 });
 
 // ── cmdOnStop always exits 0 (non-blocking contract) ───────────────────────────
