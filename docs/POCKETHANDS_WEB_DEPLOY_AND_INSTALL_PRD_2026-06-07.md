@@ -1,5 +1,5 @@
 ---
-tags: [project-doc, pockethands, web-deploy, vercel-clone, wildcard-tls, pwa, install, gocode]
+tags: [project-doc, pockethands, web-deploy, vercel-clone, on-demand-tls, wildcard-dns, pwa, install, gocode]
 date: 2026-06-07
 status: planned
 owner: ralph
@@ -43,13 +43,19 @@ the Android path already ships.
 | Server build (npm/pnpm/yarn, dotnet, static) in a sandbox container | ✅ yes | mirror the apk-builder one-shot container |
 | Subdomain allocation + collision handling | ✅ yes | server-side registry, slug generator |
 | Per-app static hosting + reverse-proxy by Host header | ✅ yes | openhands-app serves/proxies keyed on subdomain |
-| Caddy on-demand TLS wiring (`ask` endpoint) | ⚠️ mostly | the **Caddyfile edit on the Windows box** is a host-config change — Ralph drafts it; the operator (or the host-diagnostics seam) applies+reloads. See §3.7 + §7. |
+| Wildcard TLS (DNS-01 cert, the Vercel model) | ⚠️ mostly | one-time host change on the Windows box (xcaddy DNS-plugin build + a `*.jeltechsolutions.com` DNS-01 block + a DNS-API token) — Ralph drafts it; the operator applies+reloads ONCE, then every site is automatic forever. See §3.4 + §3.7 + §7. |
 | 90-day TTL reaper | ✅ yes | background sweep, mirrors sandbox_reaper |
 | PWA install (add-to-home-screen, favicon icon) | ✅ yes | inject/serve a manifest; deep-link the OS A2HS |
 | Real E2E on operator repos + emulator | ✅ yes | curl the live endpoints + drive Chrome on emulator-5554 |
 
-The ONLY genuinely host-bound step is the **one-time Caddyfile wildcard +
-on-demand-TLS block** on the Windows box (§3.7). Everything else Ralph owns.
+The ONLY genuinely host-bound step is the **one-time DNS-01 wildcard Caddy setup**
+on the Windows box (xcaddy build w/ a DNS plugin + a `*.jeltechsolutions.com`
+DNS-01 block + a DNS-API token — §3.4/§3.7). Applied ONCE; thereafter every new
+site is fully automatic forever: wildcard DNS already resolves all prefixes, and
+ONE auto-renewed `*.jeltechsolutions.com` Let's Encrypt wildcard cert covers
+unlimited subdomains (NO per-site cert issuance, NO Let's Encrypt rate-limit
+concern, NO Namecheap edit per site, NO manual renewal — exactly like Vercel; see
+§3.4). Everything else Ralph owns.
 
 ## 1. Ground truth (audited 2026-06-07 — infra is READY)
 
@@ -240,18 +246,100 @@ Two hosting modes, both locked to the user's per-app sandbox but publicly reacha
   detect returns installable but the build returns a classified
   `needs_container_mode` error with a clear message (NOT a crash).
 
-### 3.4 TLS: Caddy on-demand (the Vercel-style wildcard, no DNS-01)
+### 3.4 TLS: DNS-01 wildcard cert (the ACTUAL Vercel model) — PRIMARY mechanism
 
-- One-time Caddyfile addition on the Windows box (§3.7 + §7): a block matching
-  `*.jeltechsolutions.com` that uses `tls { on_demand }` + a global
-  `on_demand_tls { ask http://<wsl>:3000/api/v1/web/tls-ask }`. Caddy calls `ask`
-  before issuing a cert; our endpoint returns 200 only for live slugs → certs are
-  minted lazily, per-app, automatically, like Vercel. The block reverse-proxies to
-  `localhost:3000` preserving the Host header so `web_host.py` routes by slug.
-- This is the ONE host-config change. Ralph drafts the exact block + backup +
-  `caddy validate` + reload; the operator applies it (§7).
-- E2E caveat to verify + record: Let's Encrypt rate limits (50 certs/registered-
-  domain/week). Reuse a small set of test slugs; note the limit in the report.
+**This is exactly how Vercel/Netlify/Cloudflare Pages serve thousands of
+customer subdomains: ONE auto-renewed wildcard certificate, not one cert per
+site.** A `*.jeltechsolutions.com` wildcard cert covers **unlimited** subdomains
+under a SINGLE certificate, so the Let's Encrypt per-domain new-cert rate limit
+(50/week) is **structurally a non-issue** — we issue ONE cert and Caddy renews
+that same one cert (~every 60 days; renewals are rate-limit-exempt). New sites
+launch **instantly** (the cert already exists — zero per-site issuance, nothing
+to fail or throttle). This is all **free** (Let's Encrypt) and **fully automatic**
+(Caddy renews via the DNS API — the operator NEVER manually renews anything).
+
+**Two separate, both-already-handled pieces (don't conflate):**
+
+1. **Wildcard DNS A-record** — `*.jeltechsolutions.com` → the box's public IP
+   (159.196.60.200) **already exists in Namecheap** (verified live:
+   `randomtest123.jeltechsolutions.com` resolves). So ANY new prefix resolves
+   automatically, in seconds, with **NO Namecheap change per site, ever.**
+2. **Wildcard TLS cert** — `*.jeltechsolutions.com`, obtained by Caddy via the
+   **ACME DNS-01 challenge** (Caddy writes a temporary `_acme-challenge` TXT
+   record via the DNS provider API, Let's Encrypt verifies it, issues the
+   wildcard). Caddy then **auto-renews it forever** the same way. DNS-01 is the
+   ONLY ACME challenge type Let's Encrypt allows for wildcard certs.
+
+**Why DNS-01 wildcard over per-subdomain on-demand TLS (the comparison that
+settles it):**
+
+| | DNS-01 wildcard (PRIMARY) | On-demand per-subdomain (fallback only) |
+|---|---|---|
+| Certs issued | **1, covers all subdomains** | 1 per site |
+| LE 50-new-certs/week limit | **never relevant** (one cert) | **hits the wall at ~50 sites/week** |
+| New-site launch | **instant** (cert already exists) | Caddy must call LE per site (can throttle/fail) |
+| Renewal | Caddy auto-renews the 1 cert | Caddy auto-renews each cert |
+| Operator manual renewal | **none** | none |
+| One-time setup cost | a DNS-API token + an xcaddy build w/ the DNS plugin | a Caddyfile `on_demand` block |
+
+The "manual renewal" worry is unfounded: **DNS-01 is auto-renewed by Caddy** —
+the only one-time cost is giving Caddy a DNS-provider API token once.
+
+**DNS provider (verified):** `jeltechsolutions.com` nameservers are
+`dns1/dns2.registrar-servers.com` → **Namecheap**. Two supported options; the
+PRD must support EITHER and the operator picks in §7:
+- **Option A (recommended): delegate `jeltechsolutions.com` DNS to Cloudflare
+  (free)** and use the `caddy-dns/cloudflare` plugin. Cloudflare's DNS API is the
+  gold standard for ACME DNS-01 (fast, reliable, a scoped API token). This is the
+  most Vercel-like, most robust path. Migration = change the 2 NS records at the
+  registrar + re-create existing records in Cloudflare (one-time, ~15 min).
+- **Option B (no DNS migration): `caddy-dns/namecheap` plugin** against
+  Namecheap's API directly. Works, but Namecheap's API requires API-access
+  enabled on the account + the server's public IP allowlisted, and is more flaky
+  for ACME than Cloudflare. Acceptable if the operator won't move DNS.
+
+**The one-time host change (drafted by Ralph, applied by operator — §3.7/§7):**
+1. Build a **custom Caddy with the DNS plugin** via `xcaddy`
+   (`xcaddy build --with github.com/caddy-dns/cloudflare` — or `/namecheap`).
+   Stock `caddy.exe` v2.7.6 does NOT include DNS plugins; this replaces the
+   binary (back up the old one). Verify `caddy list-modules | findstr dns`.
+2. Put the DNS-API token in the Caddyfile global block + a wildcard site block:
+   ```
+   {
+     # ...existing email/acme_ca...
+   }
+   *.jeltechsolutions.com {
+     tls {
+       dns cloudflare {env.CF_API_TOKEN}   # or: dns namecheap {env.NAMECHEAP_API_KEY} {env.NAMECHEAP_API_USER}
+     }
+     reverse_proxy localhost:3000 {
+       header_up Host {host}
+       header_up X-Forwarded-Proto {scheme}
+       header_up X-Forwarded-For {remote}
+     }
+     encode zstd gzip
+   }
+   ```
+   Caddy obtains + auto-renews the `*.jeltechsolutions.com` wildcard via DNS-01.
+   Existing `oh.`/`ai2.` explicit blocks still match first (Caddy prefers the most
+   specific host), so nothing existing breaks.
+3. `caddy validate` + reload. Done — every future site is automatic forever.
+
+**On-demand TLS = OPTIONAL fallback only.** If the operator declines the DNS-API
+token / xcaddy build, the system still works via Caddy `on_demand` TLS gated by
+`GET /api/v1/web/tls-ask` (200 for live slugs). This issues a free LE cert
+per-subdomain on first hit — fine for low volume but subject to the 50/week cap.
+The `tls-ask` endpoint MUST be built regardless (it's cheap and also used by the
+reaper to stop serving expired slugs), but the PRIMARY production path is the
+DNS-01 wildcard above.
+
+**E2E for T-W6:** prove the wildcard path — after the DNS-01 block is applied,
+`https://<any-new-slug>.jeltechsolutions.com/` serves over a valid
+`*.jeltechsolutions.com` Let's Encrypt cert WITHOUT any new per-site issuance
+(record cert subject `CN=*.jeltechsolutions.com` + issuer + dates). If the
+operator hasn't applied the DNS-01 block during the run, fall back to the
+on-demand path for the test and mark the wildcard leg BLOCKED-ON-OPERATOR (do NOT
+fake it).
 
 ### 3.5 Host-header routing (one app server, many sites)
 
@@ -296,12 +384,18 @@ Generalize `InstallAppBarAction` (today APK-only):
 
 ### 3.7 The one host-config change (Caddy) — drafted by Ralph, applied by operator
 
-Ralph writes the exact `*.jeltechsolutions.com` on-demand-TLS block + a backup
-command + `caddy validate` + reload into
-`docs/test-reports/2026-06-07-web-deploy-e2e/CADDY_BLOCK.md`. The operator applies
-it once. Until applied, slugs resolve via DNS but TLS won't issue — the E2E can
-still verify build+publish+routing via a `Host:`-header fallback harness against
-the existing `oh` host (note this clearly; do not fake the TLS leg).
+Ralph writes the full **DNS-01 wildcard** setup (PRIMARY, §3.4) into
+`docs/test-reports/2026-06-07-web-deploy-e2e/CADDY_BLOCK.md`: the `xcaddy` build
+command with the DNS plugin (`caddy-dns/cloudflare` recommended, `/namecheap`
+alternative), the Windows `caddy.exe` backup+swap, the global block + the
+`*.jeltechsolutions.com { tls { dns ... } reverse_proxy localhost:3000 }` block,
+the DNS-API-token env wiring, `caddy validate`, and reload — PLUS the on-demand
+fallback block as a secondary option. The operator applies it **once**; after
+that EVERY future site is automatic forever (wildcard DNS already resolves; the
+one wildcard cert covers all subdomains and Caddy auto-renews it). Until applied,
+slugs resolve via DNS but TLS won't issue — the E2E can still verify
+build+publish+routing via a `Host:`-header fallback harness against the existing
+`oh` host (note this clearly; do not fake the TLS leg).
 
 ## 4. Task breakdown (REAL repos, REAL emulator, REAL build+host — test & fix)
 
@@ -319,7 +413,7 @@ the existing `oh` host (note this clearly; do not fake the TLS leg).
 - [ ] T-W3 — Build+publish state machine (static mode). Author `web_build_flow.py` (pure clone→detect→build→publish→ready machine, injected BuildDeps) + the prod `_default_build_deps` in `web_deploy.py` mirroring apk_build (clone as root → chown -R 10001:10001 → one-shot web-builder `--network bridge` build → copy outputDir into `/home/claude/web-sites/<user_id>/<slug>/`). Add `POST /api/v1/web/deploy` + `GET .../stream` (SSE) + `.../result`. Unit-test the pure flow. Deploy. VERIFY LIVE: a real `POST /api/v1/web/deploy` for the operator's REAL React/Vite repo reaches `status:ready` with a published bundle on disk (list files, assert `index.html` + hashed assets). FIX any build failure at its real layer; capture rich logTail+classified. Save to `.../deploy-static.md`.
 - [ ] T-W4 — Slug allocation + collision + registry + reserved denylist. Implement the slug suggester (≤30 chars), `GET /api/v1/web/slug/check`, auto-suffix on collision, the reserved denylist (oh/ai/ai2/www/api/admin/app + existing Caddy hosts), and the per-user registry under `/.openhands/web-sites/<user_id>/<slug>.json` with createdAt/expiresAt(90d). Unit-test suggester + collision + denylist + per-user isolation (user A cannot read/delete user B's slug → 404). VERIFY LIVE: deploy two repos → distinct slugs; a reserved slug → rejected; `GET /api/v1/web/sites` returns only the caller's sites. Save to `.../slugs.md`.
 - [ ] T-W5 — Host-header routing + the live site (web_host.py). Implement Host-based routing: `<slug>.jeltechsolutions.com` → serve that user's published static bundle (SPA fallback, MIME, gzip, immutable cache); unknown/expired → friendly 404; everything else falls through to the normal OpenHands app unchanged. Pure routing-decision fn unit-tested + a path-traversal test. Deploy. VERIFY LIVE (fallback harness until the Caddy TLS block is applied): hit the app server with `Host: <slug>.jeltechsolutions.com` (curl `--resolve` or `-H Host`) → published `index.html` + an asset served; `Host: oh.jeltechsolutions.com` still serves the normal app. Save to `.../routing.md`.
-- [ ] T-W6 — Caddy on-demand TLS gate + the host block. Implement `GET /api/v1/web/tls-ask?domain=` (200 for live non-expired slugs, 404 otherwise; PUBLIC). Draft the exact `*.jeltechsolutions.com` on-demand-TLS Caddy block + backup + `caddy validate` + reload into `.../CADDY_BLOCK.md`. Apply it via the operator tail (§7) OR, if the operator pre-approved, the host-diagnostics seam. VERIFY LIVE once applied: `https://<slug>.jeltechsolutions.com/` returns the site over a valid Let's Encrypt cert (`curl -I` → HTTP/2 200 + real cert) and `https://<unallocated>...` does NOT get a cert (tls-ask 404). If the block isn't applied during the run, mark this task BLOCKED-ON-OPERATOR (do NOT fake it) and proceed via the §3.7 fallback harness. Save to `.../tls.md`.
+- [ ] T-W6 — Wildcard TLS (DNS-01 PRIMARY) + on-demand fallback gate (§3.4). PRIMARY: draft the full DNS-01 wildcard setup into `docs/test-reports/2026-06-07-web-deploy-e2e/CADDY_BLOCK.md` — the `xcaddy build --with github.com/caddy-dns/cloudflare` (and the `/namecheap` variant), the binary-swap + backup steps, the global block + `*.jeltechsolutions.com { tls { dns ... } reverse_proxy localhost:3000 }` block, the DNS-API-token env wiring, `caddy validate`, and reload. ALSO implement `GET /api/v1/web/tls-ask?domain=` (200 for live non-expired slugs, 404 otherwise; PUBLIC) — required regardless (reaper + on-demand fallback use it). The on-demand fallback Caddy block goes in the same doc as Option-fallback. Apply the wildcard block via the operator tail (§7). VERIFY LIVE once applied: `https://<any-new-slug>.jeltechsolutions.com/` serves the site over a valid `CN=*.jeltechsolutions.com` Let's Encrypt cert with NO new per-site issuance (`echo | openssl s_client -connect <slug>.jeltechsolutions.com:443 -servername <slug>.jeltechsolutions.com | openssl x509 -noout -subject -issuer -dates` → subject is the wildcard); a brand-new slug works instantly with zero extra cert issuance. If the operator hasn't applied the DNS-01 block during the run, prove the on-demand fallback instead and mark the wildcard leg BLOCKED-ON-OPERATOR (do NOT fake it). Save to `.../tls.md`.
 - [ ] T-W7 — Multi-target Install + Install→Open in the Flutter app. Generalize `InstallAppBarAction` so detect surfaces BOTH android + web targets: with >1 target type, an "Install as… [Android] [Web]" sheet (+ the existing monorepo candidate picker within each). Add a web build sheet (SSE progress mirroring apk_build_sheet) + a web error→Send-to-AI dialog (reuse the seed plumbing). After web install, Open opens `https://<slug>...` + offers Add-to-Home-Screen. Keep ALL existing APK paths intact. Widget+unit tests for the target picker + Install→Open flip + the web error gate. VERIFY: `flutter analyze` clean + `flutter test` green for the apk_install feature. Save to `.../app-ui.md`.
 - [ ] T-W8 — PWA / Add-to-Home-Screen with the favicon icon (iOS + Android). Serve `manifest.webmanifest` per site with favicon-derived icons (resolve the repo favicon/apple-touch-icon or generate from the name initial; emit 192/512/maskable/180). Inject `<link rel=manifest>` + apple-touch-icon + apple-mobile-web-app-capable into the served index.html if absent. In-app: Android deep-links the Chrome A2HS prompt; iOS shows the Safari Share→Add-to-Home-Screen coach with the favicon preview. VERIFY LIVE on emulator-5554: deploy a real site, open `https://<slug>...` in the emulator browser, confirm the PWA manifest loads + the install/A2HS affordance appears + the icon is the site favicon; screenshot it. Save to `.../pwa.md` + screenshots.
 - [ ] T-W9 — 90-day TTL reaper + early teardown + disk guard. Background reaper (mirror sandbox_reaper) deletes published files / stops+rm per-app containers past expiresAt + drops the registry record (on-demand TLS auto-forgets via tls-ask 404). `DELETE /api/v1/web/sites/:slug` (owner-only) for early teardown; re-deploy resets the 90-day clock. Disk cap (POCKETHANDS_WEB_MAX_DISK_GB) → classified `disk_full` (not sent to AI). Unit-test the reaper decision (expired vs not) + owner-only delete. VERIFY LIVE: deploy a site, force-expire its record, run a reaper tick → files gone + slug 404s + tls-ask 404s. Save to `.../ttl.md`.
@@ -358,12 +452,21 @@ the existing `oh` host (note this clearly; do not fake the TLS leg).
 
 ## 7. Operator tail (MINIMAL)
 
-1. **One-time:** apply the `*.jeltechsolutions.com` on-demand-TLS Caddy block from
-   `.../CADDY_BLOCK.md` on the Windows box (backup + `caddy validate` + reload).
-   This is the only host-config step; everything else Ralph drives.
-2. (Optional) approve adding a host-diagnostics WRITE command if you want Ralph to
+1. **Pick a DNS-01 provider path** (one-time decision): (A, recommended) delegate
+   `jeltechsolutions.com` DNS to Cloudflare (free, ~15 min) for the
+   `caddy-dns/cloudflare` plugin, OR (B) keep Namecheap and enable its API +
+   IP-allowlist for `caddy-dns/namecheap`. Provide the resulting DNS-API token to
+   the box as an env var (e.g. `CF_API_TOKEN`).
+2. **One-time host change:** from `.../CADDY_BLOCK.md`, build the custom Caddy with
+   the DNS plugin (`xcaddy`), back up + swap `C:\Caddy\caddy.exe`, add the
+   `*.jeltechsolutions.com` DNS-01 wildcard block, `caddy validate`, reload. After
+   this, EVERY future site is automatic forever — no per-site work, no renewals.
+3. (Optional) approve adding a host-diagnostics WRITE command if you want Ralph to
    apply Caddy reloads itself later — default is operator-applies.
-3. emulator-5554 is already signed in; adb/Chrome on it need no extra steps.
+4. (Fallback) if you decline the DNS-API token / xcaddy build, apply the simpler
+   on-demand-TLS block instead (also in `.../CADDY_BLOCK.md`) — works, but capped
+   at ~50 new sites/week by Let's Encrypt.
+5. emulator-5554 is already signed in; adb/Chrome on it need no extra steps.
 
 ## 8. Non-goals (v1)
 
