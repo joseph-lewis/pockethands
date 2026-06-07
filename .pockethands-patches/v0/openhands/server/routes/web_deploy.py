@@ -17,20 +17,37 @@ the SAME per-user provider-token resolver the APK path already builds — PRD §
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
+import shlex
 import time
-from typing import Any, Callable, Optional
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, AsyncIterator, Callable, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict
 
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 from openhands.server.routes.apk_build_flow import (
     BuildError,
+    CommandResult,
+    make_command_runner,
     validate_provider,
     validate_repo,
+)
+from openhands.server.routes.web_build_flow import (
+    WebBuildDeps,
+    WebDeployJob,
+    WebDeployStatus,
+    is_valid_deploy_id,
+    new_deploy_id,
+    normalize_slug,
+    run_web_deploy_job,
+    web_sites_root,
 )
 from openhands.server.routes.web_detect_flow import (
     ProviderClient,
@@ -55,25 +72,38 @@ TokenResolver = Callable[[str, str], Optional[str]]
 
 _token_resolver: Optional[TokenResolver] = None
 _detect_client_factory: Optional[Callable[[Optional[str]], ProviderClient]] = None
+_build_deps_factory: Optional[Callable[[Optional[str]], WebBuildDeps]] = None
 
 
 def configure_web_deploy(
     *,
     token_resolver: TokenResolver,
     detect_client_factory: Optional[Callable[[Optional[str]], ProviderClient]] = None,
+    build_deps_factory: Optional[Callable[[Optional[str]], WebBuildDeps]] = None,
 ) -> None:
-    """Install the process-wide clone-token resolver + detect-client factory.
+    """Install the process-wide clone-token resolver + detect/build factories.
 
     Called once from the app factory. ``token_resolver`` maps the caller's
-    identity + provider to that user's OWN git token (user A can never probe
-    user B's private repo — PRD §5). ``detect_client_factory(token)`` yields the
-    :class:`ProviderClient` (tree/languages/file) the §3.1 probe drives; the
-    default hits the GitHub/GitLab REST APIs. Tests inject fakes via the same call.
+    identity + provider to that user's OWN git token (user A can never probe or
+    clone user B's private repo — PRD §5). ``detect_client_factory(token)`` yields
+    the :class:`ProviderClient` (tree/languages/file) the §3.1 probe drives;
+    ``build_deps_factory(token)`` yields the injected :class:`WebBuildDeps`
+    (clone/build) for a deploy. The defaults hit the GitHub/GitLab REST APIs and
+    shell out to git + the ``web-builder`` container. Tests inject fakes via the
+    same call.
     """
-    global _token_resolver, _detect_client_factory
+    global _token_resolver, _detect_client_factory, _build_deps_factory
     _token_resolver = token_resolver
     if detect_client_factory is not None:
         _detect_client_factory = detect_client_factory
+    if build_deps_factory is not None:
+        _build_deps_factory = build_deps_factory
+
+
+def _make_build_deps(token: Optional[str]) -> WebBuildDeps:
+    if _build_deps_factory is not None:
+        return _build_deps_factory(token)
+    return _default_build_deps(token)
 
 
 def _resolve_token(user_id: str, provider: str) -> Optional[str]:
@@ -103,6 +133,87 @@ async def _require_user_id(request: Request) -> str:
     if not user_id:
         raise HTTPException(401, 'Missing user identity')
     return user_id
+
+
+# --------------------------------------------------------------------------
+# In-process deploy registry + bounded worker pool (mirrors apk_build).
+# --------------------------------------------------------------------------
+
+#: Seconds of stream idleness after which a `heartbeat` SSE frame is emitted —
+#: keeps load balancers / Caddy from reaping the deploy connection.
+SSE_HEARTBEAT_SEC = 30.0
+
+#: Bounded worker pool: max concurrent server-side web builds (PRD §3.3). Small
+#: by default so one box can't be starved; the rest queue on the semaphore. The
+#: per-user 1-in-flight cap is enforced separately, before queueing.
+_MAX_CONCURRENT_DEPLOYS = int(os.getenv('POCKETHANDS_WEB_MAX_BUILDS', '2'))
+
+
+class _DeployState:
+    """A live deploy: the :class:`WebDeployJob`, its subscribers' event queues, and
+    a `done` flag so a late `/stream` reader replays the terminal event + closes."""
+
+    def __init__(self, job: WebDeployJob) -> None:
+        self.job = job
+        self.subscribers: list[asyncio.Queue] = []
+        self.done = asyncio.Event()
+        self.events: list[dict[str, Any]] = []  # replay buffer for late readers
+
+    def publish(self, event: dict[str, Any]) -> None:
+        self.events.append(event)
+        for q in list(self.subscribers):
+            with contextlib.suppress(Exception):
+                q.put_nowait(event)
+
+
+class _DeployRegistry:
+    """Process-wide deploy registry + concurrency governor (PRD §3.3)."""
+
+    def __init__(self, max_concurrent: int) -> None:
+        self._jobs: dict[str, _DeployState] = {}
+        self._sema = asyncio.Semaphore(max(1, max_concurrent))
+        self._inflight_users: set[str] = set()
+
+    def get(self, deploy_id: str) -> Optional[_DeployState]:
+        return self._jobs.get(deploy_id)
+
+    def user_has_inflight(self, user_id: str) -> bool:
+        return user_id in self._inflight_users
+
+    def register(self, state: _DeployState) -> None:
+        self._jobs[state.job.deploy_id] = state
+        self._inflight_users.add(state.job.user_id)
+
+    def finish(self, state: _DeployState) -> None:
+        self._inflight_users.discard(state.job.user_id)
+
+    @property
+    def sema(self) -> asyncio.Semaphore:
+        return self._sema
+
+
+_deploy_registry = _DeployRegistry(_MAX_CONCURRENT_DEPLOYS)
+
+
+def _reset_deploy_registry_for_tests(
+    max_concurrent: int = _MAX_CONCURRENT_DEPLOYS,
+) -> None:
+    """Test hook — fresh registry between cases (never called in production)."""
+    global _deploy_registry
+    _deploy_registry = _DeployRegistry(max_concurrent)
+
+
+class WebDeployBody(BaseModel):
+    """`POST /deploy` body. ``extra="forbid"`` so a client can NOT smuggle a
+    ``user_id`` (PRD §5) — the identity is taken from the JWT only."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    repo: str
+    gitProvider: str
+    ref: Optional[str] = None
+    moduleDir: Optional[str] = None
+    slug: Optional[str] = None
 
 
 # --------------------------------------------------------------------------
@@ -190,8 +301,157 @@ async def web_detect(
 
 
 # --------------------------------------------------------------------------
+# Build+publish endpoints (PRD §2.2, T-W3): POST /deploy + SSE stream + result.
+# --------------------------------------------------------------------------
+
+
+@web_deploy_router.post('/deploy')
+async def web_deploy_start(request: Request, body: WebDeployBody):
+    """`POST /api/v1/web/deploy` → ``{deployId, slug, status}`` (returns now).
+
+    Validates the request, normalises the slug (full collision/registry is T-W4),
+    enforces the per-user 1-in-flight cap (429), registers the job, and launches
+    the build+publish off the event loop. The phone then opens ``/stream`` for
+    live progress (clone→detect→build→publish→ready).
+    """
+    user_id = await _require_user_id(request)
+    try:
+        repo = validate_repo(body.repo)
+        provider = validate_provider(body.gitProvider)
+        slug = normalize_slug(
+            body.slug, repo=repo, module_dir=(body.moduleDir or '')
+        )
+    except BuildError as exc:
+        return _error_response(exc)
+
+    if _deploy_registry.user_has_inflight(user_id):
+        raise HTTPException(
+            429,
+            {'reason': 'deploy_in_flight',
+             'detail': 'You already have a deploy running. Wait for it to finish.'},
+        )
+
+    job = WebDeployJob(
+        deploy_id=new_deploy_id(),
+        user_id=user_id,
+        repo=repo,
+        git_provider=provider,
+        slug=slug,
+        ref=(body.ref or None),
+        module_dir=(body.moduleDir or ''),
+    )
+    state = _DeployState(job)
+    _deploy_registry.register(state)
+
+    token = _resolve_token(user_id, provider)
+    asyncio.ensure_future(_run_deploy(state, token))
+
+    return {'deployId': job.deploy_id, 'slug': job.slug, 'status': job.status}
+
+
+async def _run_deploy(state: _DeployState, token: Optional[str]) -> None:
+    """Run one deploy under the bounded worker pool, fanning stage events out to
+    subscribers. The blocking `run_web_deploy_job` runs in a thread so the event
+    loop (and every other deploy's SSE stream) stays responsive."""
+    loop = asyncio.get_event_loop()
+
+    def _emit(event: dict[str, Any]) -> None:
+        loop.call_soon_threadsafe(state.publish, event)
+
+    try:
+        async with _deploy_registry.sema:
+            deps = _make_build_deps(token)
+            await asyncio.to_thread(run_web_deploy_job, state.job, deps, emit=_emit)
+    except Exception:  # pragma: no cover - run_web_deploy_job never raises
+        logger.exception('web deploy %s failed to run', state.job.deploy_id)
+        state.job.status = WebDeployStatus.ERROR
+        state.job.error_reason = 'internal_error'
+        state.publish({'stage': WebDeployStatus.ERROR,
+                       'status': WebDeployStatus.ERROR, **state.job.to_public()})
+    finally:
+        _deploy_registry.finish(state)
+        loop.call_soon_threadsafe(state.done.set)
+
+
+def _owned_deploy_or_404(deploy_id: str, user_id: str) -> _DeployState:
+    """Resolve a deploy the caller OWNS, or 404 (never leak another user's id)."""
+    if not is_valid_deploy_id(deploy_id):
+        raise HTTPException(404, {'reason': 'no_deploy', 'detail': 'unknown deployId'})
+    state = _deploy_registry.get(deploy_id)
+    if state is None or state.job.user_id != user_id:
+        raise HTTPException(404, {'reason': 'no_deploy', 'detail': 'unknown deployId'})
+    return state
+
+
+@web_deploy_router.get('/deploy/{deploy_id}/stream')
+async def web_deploy_stream(request: Request, deploy_id: str) -> StreamingResponse:
+    """`GET /api/v1/web/deploy/:id/stream` — SSE of the deploy stages (PRD §2.2)."""
+    user_id = await _require_user_id(request)
+    state = _owned_deploy_or_404(deploy_id, user_id)
+    return StreamingResponse(
+        _sse_event_stream(state),
+        media_type='text/event-stream',
+        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'},
+    )
+
+
+@web_deploy_router.get('/deploy/{deploy_id}/result')
+async def web_deploy_result(request: Request, deploy_id: str) -> dict:
+    """`GET /api/v1/web/deploy/:id/result` — the final/current job JSON (PRD §2.2)."""
+    user_id = await _require_user_id(request)
+    state = _owned_deploy_or_404(deploy_id, user_id)
+    return state.job.to_public()
+
+
+# --------------------------------------------------------------------------
 # Helpers
 # --------------------------------------------------------------------------
+
+
+def _utcnow_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _format_sse(event: str, data: dict) -> str:
+    """Render one stage event as an SSE `event:`/`data:` frame (mirrors apk_build)."""
+    return f'event: {event}\ndata: {json.dumps(data)}\n\n'
+
+
+async def _sse_event_stream(
+    state: _DeployState,
+    *,
+    heartbeat_sec: float = SSE_HEARTBEAT_SEC,
+) -> AsyncIterator[str]:
+    """Proxy a deploy's stage events as SSE frames, with idle heartbeats.
+
+    Replays any events already emitted (so a `/stream` opened mid-deploy doesn't
+    miss the early stages), then tails live events until the job is terminal.
+    """
+    queue: asyncio.Queue = asyncio.Queue()
+    state.subscribers.append(queue)
+    try:
+        for event in list(state.events):
+            yield _format_sse(str(event.get('status', 'message')), event)
+        if state.done.is_set() and queue.empty():
+            return
+        elapsed = 0.0
+        while True:
+            try:
+                event = await asyncio.wait_for(queue.get(), timeout=heartbeat_sec)
+            except asyncio.TimeoutError:
+                if state.done.is_set():
+                    break
+                elapsed += heartbeat_sec
+                yield _format_sse(
+                    'heartbeat', {'at': _utcnow_iso(), 'elapsed_sec': int(elapsed)}
+                )
+                continue
+            yield _format_sse(str(event.get('status', 'message')), event)
+            if event.get('status') in (WebDeployStatus.READY, WebDeployStatus.ERROR):
+                break
+    finally:
+        with contextlib.suppress(ValueError):
+            state.subscribers.remove(queue)
 
 
 def _error_response(exc: BuildError) -> JSONResponse:
@@ -332,8 +592,81 @@ def _default_detect_client(token: Optional[str]) -> ProviderClient:  # pragma: n
     )
 
 
+# --------------------------------------------------------------------------
+# Default container-backed build deps (production wiring; bypassed in tests).
+# Mirrors apk_build._default_build_deps: git clone (with the user's token), a
+# one-shot `web-builder` container build, then a host-side copy of the produced
+# bundle into the per-user/slug site dir. PRD §3.2/§3.3, T-W3 (static mode).
+# --------------------------------------------------------------------------
+
+#: The pinned web-builder image tag (T-W2). Overridable at deploy.
+_BUILDER_IMAGE = os.getenv('POCKETHANDS_WEB_BUILDER_IMAGE', 'web-builder:v1')
+
+
+def _default_build_deps(token: Optional[str]) -> WebBuildDeps:
+    """Real subprocess-backed deps: git clone (with the user's token) + a one-shot
+    `web-builder` container build. The publish (host-side copytree) lives in the
+    pure flow. Wired only in production — the unit tests inject fakes through
+    :func:`configure_web_deploy`.
+
+    The build mirrors the v58/v60 apk fixes: the clone runs as root in the
+    openhands-app host container, so the checkout is chown'd to the builder uid
+    (10001) before the non-root web-builder container runs the build over the WHOLE
+    checkout mounted at /work (so a monorepo subdir build can resolve workspace
+    roots above its moduleDir). The clone token lives ONLY in the clone URL — never
+    logged, never inside the build container.
+    """
+    run = make_command_runner()
+
+    def _clone(
+        repo: str, provider: str, ref: Optional[str], dest: Path
+    ) -> CommandResult:
+        host = 'github.com' if provider == 'github' else 'gitlab.com'
+        # GitLab OAuth/PAT tokens must use the `oauth2:TOKEN@` form; GitHub accepts
+        # a bare `TOKEN@` (matches the apk clone fix, 2026-06-06).
+        if not token:
+            auth = ''
+        elif provider == 'gitlab':
+            auth = f'oauth2:{token}@'
+        else:
+            auth = f'{token}@'
+        url = f'https://{auth}{host}/{repo}.git'
+        argv = ['git', 'clone', '--depth', '1']
+        if ref:
+            argv += ['--branch', ref]
+        argv += [url, str(dest)]
+        return run(argv, None)
+
+    def _build(
+        kind: str, checkout: Path, module_dir: str, build_cmd: str
+    ) -> CommandResult:
+        # Hand the whole checkout to the builder uid first so the non-root build
+        # (uid 10001) can write node_modules/dist/etc. into the root-owned clone
+        # (the v58 apk permission fix). Chown the ENTIRE checkout because a
+        # monorepo build resolves paths above module_dir.
+        builder_uid = os.getenv('POCKETHANDS_WEB_BUILDER_UID', '10001')
+        run(['chown', '-R', f'{builder_uid}:{builder_uid}', str(checkout)], None)
+        rel = module_dir.strip('/') if module_dir else ''
+        cwd_in = f'/work/{rel}' if rel else '/work'
+        # Deps are fetched from the npm/pub/NuGet registries at build time, so the
+        # container needs egress (the v58 apk `--network bridge` fix). Resource
+        # caps + non-root keep the build sandboxed.
+        net = os.getenv('POCKETHANDS_WEB_BUILD_NETWORK', 'bridge')
+        argv = [
+            'docker', 'run', '--rm', '--network', net,
+            '--memory', os.getenv('POCKETHANDS_WEB_MEM', '4g'),
+            '--cpus', os.getenv('POCKETHANDS_WEB_CPUS', '2'),
+            '-v', f'{checkout}:/work', '-w', cwd_in,
+            _BUILDER_IMAGE, 'bash', '-lc', build_cmd,
+        ]
+        return run(argv, None)
+
+    return WebBuildDeps(run=run, clone=_clone, build=_build)
+
+
 __all__ = [
     'web_deploy_router',
     'configure_web_deploy',
     'TokenResolver',
+    'WebDeployBody',
 ]
