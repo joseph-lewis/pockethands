@@ -123,8 +123,9 @@ void main() {
       );
     });
 
-    test('autopilot loop ping does NOT fold project into the title', () {
-      // Project rides the body for loop pings; the title keeps "· Autopilot".
+    test('autopilot loop ping drops the loop-tool brand + folds no project', () {
+      // Project rides the body for loop pings; the title reads "Autopilot"
+      // and NEVER exposes the loop tool's name (user preference 2026-06-07).
       expect(
         decorateNotificationTitle(
           rawTitle: 'Autopilot finished',
@@ -133,7 +134,7 @@ void main() {
           autopilot: true,
           project: 'openhandapp',
         ),
-        equals('✅ Ralph · Autopilot — Autopilot finished'),
+        equals('✅ Autopilot — finished'),
       );
     });
 
@@ -222,8 +223,8 @@ void main() {
         decoded.body,
         equals('OpenHandApp › Notif Diff PRD · Loop completed — tap to review.'),
       );
-      // Loop title keeps the Autopilot badge; project is NOT in the title.
-      expect(decoded.title, equals('✅ Ralph · Autopilot — Autopilot finished'));
+      // Loop title reads "Autopilot" (no "Ralph"); project is NOT in the title.
+      expect(decoded.title, equals('✅ Autopilot — finished'));
     });
   });
 }

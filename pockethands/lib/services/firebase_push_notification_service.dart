@@ -446,9 +446,10 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
       fallback?.$2;
 
   // Decorate the title so it reads at a glance:
-  //   "<status-emoji> <Source>[ · <project>][ · Autopilot] — <raw title>"
+  //   per-turn  "<status-emoji> <Source>[ · <project>] — <raw title>"
+  //   loop ping "<status-emoji> Autopilot — <raw title>"  (brand DROPPED)
   // e.g. "✅ Cursor · openhandapp — Agent finished" /
-  //      "✅ GoCode · Autopilot — Loop completed" / "⚠️ Cursor — Agent needs you".
+  //      "✅ Autopilot — finished" / "⚠️ Autopilot — has a question".
   // For an IDE-LAUNCHED server loop (origin == "ide-launch") the banner instead
   // reads "<emoji> Autopilot (from <IDE>) — done/needs you" (PRD §3.3).
   final title = decorateNotificationTitle(
@@ -529,10 +530,19 @@ String _ideLaunchStatusWord(PushNotificationKind kind) {
   }
 }
 
-/// Build the displayed title: `<emoji> <Source>[ · Autopilot] — <raw>`.
+/// Build the displayed title:
+///   per-turn ping  → `<emoji> <Source>[ · <project>] — <raw>`
+///   Autopilot loop → `<emoji> Autopilot — <raw>`  (loop-tool brand DROPPED)
 /// Falls back gracefully when source/raw are absent (legacy pushes) so a
 /// title is never empty. Top-level + `@visibleForTesting` so the title
 /// format is unit-testable without an FCM message.
+///
+/// For an Autopilot loop ping (`autopilot == true`, the `loop_*` kinds) the
+/// title reads `✅ Autopilot — finished` / `⚠️ Autopilot — has a question` and
+/// NEVER exposes the loop tool's name ("Ralph" / "Homer") — explicit user
+/// preference (2026-06-07). The brand source label is dropped and a redundant
+/// leading "Autopilot" in the raw copy is collapsed so the badge isn't echoed.
+/// The project rides the BODY (decorateNotificationBody) for loop pings.
 ///
 /// For an IDE-LAUNCHED server loop (`origin == "ide-launch"` with an `ide`
 /// label) the banner reads `<emoji> Autopilot (from <IDE>) — done/needs you`
@@ -560,22 +570,37 @@ String decorateNotificationTitle({
     }
   }
 
-  final label = sourceLabelFor(source); // "GoCode" / "Cursor" / null
-  // Fold the project into the title prefix for a per-turn (non-Autopilot)
-  // ping — "✅ Cursor · openhandapp — Agent finished" (PRD §3.5). Autopilot
-  // loop pings keep the "· Autopilot" badge in the title and surface the
-  // project in the BODY instead (decorateNotificationBody), so the loop title
-  // stays "✅ Ralph · Autopilot — …" and doesn't get cluttered.
+  // For an Autopilot loop ping we DROP the loop-tool's brand label entirely
+  // (explicit user preference 2026-06-07): the title must read
+  // "✅ Autopilot — finished", never "✅ Ralph · Autopilot — …". Per-turn
+  // (non-Autopilot) pings keep their source label + folded project, e.g.
+  // "✅ Cursor · openhandapp — Agent finished" (PRD §3.5); the project rides
+  // the BODY for loop pings (decorateNotificationBody).
+  final brandLabel = autopilot ? null : sourceLabelFor(source);
   final projectLabel = autopilot ? null : truncateNotificationName(project);
   final prefixParts = <String>[
-    ?label,
+    ?brandLabel,
     ?projectLabel,
     if (autopilot) 'Autopilot',
   ];
   final prefix = prefixParts.join(' · ');
-  final base = (rawTitle != null && rawTitle.trim().isNotEmpty)
+
+  var base = (rawTitle != null && rawTitle.trim().isNotEmpty)
       ? rawTitle.trim()
       : null;
+  if (autopilot && base != null) {
+    // Collapse a redundant leading "Autopilot" token from the raw copy so the
+    // "Autopilot" badge isn't echoed: "Autopilot finished" → "finished",
+    // "Autopilot has a question" → "has a question". A title that is ONLY
+    // "Autopilot" drops to null (the badge alone carries it).
+    final stripped = base
+        .replaceFirst(
+          RegExp(r'^autopilot\b[\s:·—–-]*', caseSensitive: false),
+          '',
+        )
+        .trim();
+    base = stripped.isEmpty ? null : stripped;
+  }
 
   // Assemble: "<emoji> <prefix> — <base>", omitting any empty segment.
   final left = prefix.isNotEmpty ? '$emoji $prefix' : emoji;
