@@ -536,7 +536,9 @@ export async function cmdOnStop(args: readonly string[], deps: OnStopCommandDeps
         ? "dry-run: would send finished (auto-push off)"
         : result.mode === "deduped"
           ? "deduped: another source already notified for this run"
-          : `finished ${delivered ? "delivered" : "not delivered"}`;
+          : result.mode === "autopilot-suppressed"
+            ? "autopilot-suppressed: an Autopilot loop owns this turn's ping"
+            : `finished ${delivered ? "delivered" : "not delivered"}`;
 
   if (agent) {
     sink({ step: "on-stop", ok: true, detail });

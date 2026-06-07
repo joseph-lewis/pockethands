@@ -418,6 +418,11 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
   // phantom chat — see `_onPush`). All optional / legacy-safe.
   final source = _nonBlank(data['source'] as String?);
   final project = _nonBlank(data['project'] as String?);
+  // Optional free-text conversation / PRD-title context (this PRD §3.4). The
+  // loop ping can pass `chat:"<prd-title>"`; per-turn IDE pings usually omit
+  // it. Folded into the body after the project (`<project> › <chat> · …`) by
+  // [decorateNotificationBody]. Legacy-safe (absent on every pre-feature push).
+  final chat = _nonBlank(data['chat'] as String?);
   final autopilot = (data['autopilot'] as String?)?.toLowerCase() == 'true';
   // FUTURE_PRD_IDE_CHAT_LINK — optional linked synced-transcript id. When the
   // `@trygocode/sync` companion is enabled, an IDE notification carries the
@@ -436,13 +441,15 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
   final rawTitle = _nonBlank(data['title'] as String?) ??
       _nonBlank(message.notification?.title) ??
       fallback?.$1;
-  final body = _nonBlank(data['body'] as String?) ??
+  final rawBody = _nonBlank(data['body'] as String?) ??
       _nonBlank(message.notification?.body) ??
       fallback?.$2;
 
   // Decorate the title so it reads at a glance:
-  //   "<status-emoji> <Source>[ · Autopilot] — <raw title>"
-  // e.g. "✅ GoCode · Autopilot — Loop completed" / "⚠️ Cursor — Agent needs you".
+  //   per-turn  "<status-emoji> <Source>[ · <project>] — <raw title>"
+  //   loop ping "<status-emoji> Autopilot — <raw title>"  (brand DROPPED)
+  // e.g. "✅ Cursor · openhandapp — Agent finished" /
+  //      "✅ Autopilot — finished" / "⚠️ Autopilot — has a question".
   // For an IDE-LAUNCHED server loop (origin == "ide-launch") the banner instead
   // reads "<emoji> Autopilot (from <IDE>) — done/needs you" (PRD §3.3).
   final title = decorateNotificationTitle(
@@ -450,8 +457,20 @@ PushNotification? decodeRemoteMessage(RemoteMessage message) {
     kind: kind,
     source: source,
     autopilot: autopilot,
+    project: project,
     origin: origin,
     ide: ide,
+  );
+
+  // Fold the project (and optional chat/PRD title) into the body so every
+  // push is distinguishable on the phone (this PRD §3.1):
+  //   "<project> · <body>"  or  "<project> › <chat> · <body>".
+  // Graceful when project/chat are absent — the raw body is returned unchanged
+  // (legacy pushes render exactly as before).
+  final body = decorateNotificationBody(
+    rawBody: rawBody,
+    project: project,
+    chat: chat,
   );
 
   return PushNotification(
@@ -511,10 +530,19 @@ String _ideLaunchStatusWord(PushNotificationKind kind) {
   }
 }
 
-/// Build the displayed title: `<emoji> <Source>[ · Autopilot] — <raw>`.
+/// Build the displayed title:
+///   per-turn ping  → `<emoji> <Source>[ · <project>] — <raw>`
+///   Autopilot loop → `<emoji> Autopilot — <raw>`  (loop-tool brand DROPPED)
 /// Falls back gracefully when source/raw are absent (legacy pushes) so a
 /// title is never empty. Top-level + `@visibleForTesting` so the title
 /// format is unit-testable without an FCM message.
+///
+/// For an Autopilot loop ping (`autopilot == true`, the `loop_*` kinds) the
+/// title reads `✅ Autopilot — finished` / `⚠️ Autopilot — has a question` and
+/// NEVER exposes the loop tool's name ("Ralph" / "Homer") — explicit user
+/// preference (2026-06-07). The brand source label is dropped and a redundant
+/// leading "Autopilot" in the raw copy is collapsed so the badge isn't echoed.
+/// The project rides the BODY (decorateNotificationBody) for loop pings.
 ///
 /// For an IDE-LAUNCHED server loop (`origin == "ide-launch"` with an `ide`
 /// label) the banner reads `<emoji> Autopilot (from <IDE>) — done/needs you`
@@ -528,6 +556,7 @@ String decorateNotificationTitle({
   required PushNotificationKind kind,
   required String? source,
   required bool autopilot,
+  String? project,
   String? origin,
   String? ide,
 }) {
@@ -541,20 +570,89 @@ String decorateNotificationTitle({
     }
   }
 
-  final label = sourceLabelFor(source); // "GoCode" / "Cursor" / null
+  // For an Autopilot loop ping we DROP the loop-tool's brand label entirely
+  // (explicit user preference 2026-06-07): the title must read
+  // "✅ Autopilot — finished", never "✅ Ralph · Autopilot — …". Per-turn
+  // (non-Autopilot) pings keep their source label + folded project, e.g.
+  // "✅ Cursor · openhandapp — Agent finished" (PRD §3.5); the project rides
+  // the BODY for loop pings (decorateNotificationBody).
+  final brandLabel = autopilot ? null : sourceLabelFor(source);
+  final projectLabel = autopilot ? null : truncateNotificationName(project);
   final prefixParts = <String>[
-    ?label,
+    ?brandLabel,
+    ?projectLabel,
     if (autopilot) 'Autopilot',
   ];
   final prefix = prefixParts.join(' · ');
-  final base = (rawTitle != null && rawTitle.trim().isNotEmpty)
+
+  var base = (rawTitle != null && rawTitle.trim().isNotEmpty)
       ? rawTitle.trim()
       : null;
+  if (autopilot && base != null) {
+    // Collapse a redundant leading "Autopilot" token from the raw copy so the
+    // "Autopilot" badge isn't echoed: "Autopilot finished" → "finished",
+    // "Autopilot has a question" → "has a question". A title that is ONLY
+    // "Autopilot" drops to null (the badge alone carries it).
+    final stripped = base
+        .replaceFirst(
+          RegExp(r'^autopilot\b[\s:·—–-]*', caseSensitive: false),
+          '',
+        )
+        .trim();
+    base = stripped.isEmpty ? null : stripped;
+  }
 
   // Assemble: "<emoji> <prefix> — <base>", omitting any empty segment.
   final left = prefix.isNotEmpty ? '$emoji $prefix' : emoji;
   if (base == null) return left;
   return prefix.isNotEmpty ? '$left — $base' : '$emoji $base';
+}
+
+/// Max display length for a project / chat name folded into the title or
+/// body. Phones truncate a notification to ~2 lines, so an over-long repo
+/// name or PRD title is ellipsized to keep the actual message visible.
+@visibleForTesting
+const int kNotificationNameMaxLen = 40;
+
+/// Trim + cap a project / chat name at [kNotificationNameMaxLen], appending an
+/// ellipsis when truncated. Null when [name] is null or only whitespace so a
+/// blank field never folds an empty segment into the title/body.
+@visibleForTesting
+String? truncateNotificationName(String? name) {
+  final n = _nonBlank(name)?.trim();
+  if (n == null) return null;
+  if (n.length <= kNotificationNameMaxLen) return n;
+  // Reserve one char for the ellipsis so the result length equals the cap.
+  return '${n.substring(0, kNotificationNameMaxLen - 1)}…';
+}
+
+/// Fold the project (and optional chat/PRD-title) context into the
+/// notification body so every push is distinguishable at a glance:
+///   `<project> · <body>`  or  `<project> › <chat> · <body>`.
+/// When BOTH project and chat are absent the [rawBody] is returned unchanged
+/// (legacy pushes render exactly as before). When the body itself is absent
+/// the context alone is returned. Long names are truncated via
+/// [truncateNotificationName]. Top-level + `@visibleForTesting` so the format
+/// is unit-testable without an FCM message. Works for every source
+/// (cursor / claude / gocode / ralph) since they all send `project`.
+@visibleForTesting
+String? decorateNotificationBody({
+  required String? rawBody,
+  required String? project,
+  String? chat,
+}) {
+  final base = _nonBlank(rawBody)?.trim();
+  final proj = truncateNotificationName(project);
+  final conv = truncateNotificationName(chat);
+
+  final contextParts = <String>[
+    ?proj,
+    ?conv,
+  ];
+  if (contextParts.isEmpty) return base;
+  final context = contextParts.join(' › ');
+  if (base == null) return context;
+  return '$context · $base';
 }
 
 /// Null when [v] is null or only whitespace, otherwise [v] unchanged.

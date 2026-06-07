@@ -327,3 +327,107 @@ def test_send_revoked_key_is_401(tmp_path, monkeypatch):
 
     assert resp.status_code == 401
     assert dispatcher.calls == []
+
+
+# ==========================================================================
+# C. `project` + `autopilot` forwarded into the FCM `data` payload UNCHANGED
+#    (Notification Differentiation PRD — T-N6 "VERIFY the server forwards
+#    project+autopilot into FCM data unchanged"). The route stamps these into
+#    `data_extra` at `notify_routes.notify_send` (~L997-1013); the dispatcher
+#    carries non-reserved `data` keys verbatim. These pins are the server-side
+#    half of the client render T-N1/T-N2 added: project drives the body/title
+#    line, autopilot drives the "Autopilot" badge. We assert the EXACT wire
+#    values so a future route edit can't silently drop or rename either.
+# ==========================================================================
+
+
+def test_send_forwards_project_verbatim(tmp_path, monkeypatch):
+    """A `project` on the body is forwarded UNCHANGED into `data.project`
+    (the client deep-links + renders the project from it)."""
+    session_factory = _make_session_factory(tmp_path)
+    _seed_key(session_factory, 'github:cli-user', 'gck_clikeyaaaa')
+    dispatcher = _RecordingDispatcher()
+    client = _make_client(monkeypatch, session_factory, dispatcher, {'id': None})
+
+    resp = _send(
+        client, 'gck_clikeyaaaa',
+        kind='finished', source='cursor', project='acme/Widgets-Repo',
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert len(dispatcher.calls) == 1
+    assert dispatcher.calls[0]['data_extra']['project'] == 'acme/Widgets-Repo'
+
+
+def test_send_omits_project_key_when_absent(tmp_path, monkeypatch):
+    """No `project` on the body → NO `data.project` key (graceful absence — the
+    client must not receive an empty-string project to render)."""
+    session_factory = _make_session_factory(tmp_path)
+    _seed_key(session_factory, 'github:cli-user', 'gck_clikeyaaaa')
+    dispatcher = _RecordingDispatcher()
+    client = _make_client(monkeypatch, session_factory, dispatcher, {'id': None})
+
+    resp = _send(client, 'gck_clikeyaaaa', kind='finished', source='cursor')
+
+    assert resp.status_code == 200, resp.text
+    assert len(dispatcher.calls) == 1
+    assert 'project' not in dispatcher.calls[0]['data_extra']
+
+
+def test_send_explicit_autopilot_flag_forwarded_as_string_true(tmp_path, monkeypatch):
+    """`autopilot: true` on the body → `data.autopilot == "true"` (string, since
+    FCM data is string-only) so the client renders the Autopilot badge even on a
+    `finished` kind."""
+    session_factory = _make_session_factory(tmp_path)
+    _seed_key(session_factory, 'github:cli-user', 'gck_clikeyaaaa')
+    dispatcher = _RecordingDispatcher()
+    client = _make_client(monkeypatch, session_factory, dispatcher, {'id': None})
+
+    resp = _send(
+        client, 'gck_clikeyaaaa',
+        kind='finished', source='ralph', autopilot=True,
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert len(dispatcher.calls) == 1
+    assert dispatcher.calls[0]['data_extra']['autopilot'] == 'true'
+
+
+@pytest.mark.parametrize('kind', ['loop_completed', 'loop_halted'])
+def test_send_loop_kind_infers_autopilot_badge(tmp_path, monkeypatch, kind):
+    """A loop kind (`loop_completed`/`loop_halted`) is emitted ONLY by autonomous
+    runners, so the route infers `data.autopilot == "true"` WITHOUT the caller
+    having to set the flag — the dynamic Autopilot distinction the client renders."""
+    session_factory = _make_session_factory(tmp_path)
+    _seed_key(session_factory, 'github:cli-user', 'gck_clikeyaaaa')
+    dispatcher = _RecordingDispatcher()
+    client = _make_client(monkeypatch, session_factory, dispatcher, {'id': None})
+
+    resp = _send(
+        client, 'gck_clikeyaaaa',
+        kind=kind, source='ralph', project='acme/widgets',
+        dedupe_key=f'autopilot-{kind}',
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert len(dispatcher.calls) == 1
+    call = dispatcher.calls[0]
+    assert call['data_extra']['autopilot'] == 'true'
+    # project still rides along on the loop ping (the client renders it in the body).
+    assert call['data_extra']['project'] == 'acme/widgets'
+
+
+def test_send_omits_autopilot_key_for_plain_chat_finish(tmp_path, monkeypatch):
+    """A hand-driven chat finish (`finished` kind, no flag) → NO `data.autopilot`
+    key, so a normal chat is NEVER mislabelled "Autopilot" (accuracy-first:
+    absence, not `"false"`)."""
+    session_factory = _make_session_factory(tmp_path)
+    _seed_key(session_factory, 'github:cli-user', 'gck_clikeyaaaa')
+    dispatcher = _RecordingDispatcher()
+    client = _make_client(monkeypatch, session_factory, dispatcher, {'id': None})
+
+    resp = _send(client, 'gck_clikeyaaaa', kind='finished', source='cursor')
+
+    assert resp.status_code == 200, resp.text
+    assert len(dispatcher.calls) == 1
+    assert 'autopilot' not in dispatcher.calls[0]['data_extra']

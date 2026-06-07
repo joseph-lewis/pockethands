@@ -25,6 +25,7 @@
 // injectable so the dispatcher is unit-testable with zero network / git / fs.
 //
 // Zero runtime deps — Node built-ins only, matching the package's zero-dep rule.
+import path from "node:path";
 import { resolveNotifySettings, type ResolveResult } from "./config.js";
 import { deriveRepoIdentity, type RepoIdentity } from "./repo_key.js";
 import {
@@ -43,6 +44,7 @@ export type OnStopMode =
   | "push" // auto-push enabled → delegated to the push-on-stop git flow
   | "send" // auto-push disabled → plain `finished` notification
   | "deduped" // client fast-path saw a fresh cross-source lock → sent nothing
+  | "autopilot-suppressed" // an Autopilot loop owns the turn → sent nothing (T-N7)
   | "dry-run-send"; // --dry-run with auto-push off → reported, sent nothing
 
 /** Structured result of {@link onStop}. Always resolved; the caller exits 0. */
@@ -107,6 +109,12 @@ export interface OnStopOptions extends PathOpts {
   now?: () => number;
   /** Timestamp source for log lines (defaults to ISO now). */
   timestamp?: () => string;
+  /**
+   * Environment used to detect the Autopilot-owns-turn marker (T-N7). Defaults to
+   * `process.env`. Injectable so tests can flip {@link AUTOPILOT_OWNS_TURN_ENV}
+   * without mutating the real process environment.
+   */
+  env?: NodeJS.ProcessEnv;
 
   // ── injectable dependencies (defaulted to the real implementations) ──
   /** Settings resolver. Defaults to {@link resolveNotifySettings}. */
@@ -129,6 +137,53 @@ function toPushSettings(settings: NotifySettings): ResolvedPushSettings {
     auto_push: settings.auto_push,
     commit_message: settings.commit_message,
   };
+}
+
+/**
+ * Resolve the `project` label for a per-turn ping (T-N4 / PRD §3.4). Prefers the
+ * derived repo identity's `repo_label`; when that is blank — the repo-derive
+ * threw (so `repo` is undefined) or a non-git cwd produced an empty label — falls
+ * back to the cwd basename so the phone ALWAYS shows SOMETHING ("better-than-
+ * nothing"). Returns `undefined` only when even the basename is empty (e.g. cwd
+ * is the filesystem root), so the caller still omits the field gracefully.
+ */
+export function projectLabel(
+  repo: RepoIdentity | undefined,
+  cwd: string,
+): string | undefined {
+  const label = repo?.repo_label?.trim();
+  if (label) return label;
+  const base = path.basename(path.resolve(cwd)).trim();
+  return base || undefined;
+}
+
+/**
+ * Env var an Autopilot (Ralph/Homer) loop exports to mark that IT owns the
+ * current turn's notification (T-N7 / PRD §3.2). When truthy, {@link onStop}
+ * suppresses its per-turn ping entirely: the loop sends its OWN
+ * `loop_completed`/`loop_halted` Autopilot ping (`_loop_inner.sh
+ * push_notify_local`), so any stop-hook-driven `finished`/`push` ping for the
+ * same turn would be a duplicate of it.
+ *
+ * Defensive by design: today a Ralph `claude-tmux` iteration runs `claude` in its
+ * own tmux pane (Claude Code has no `Stop` hook here) and is NOT a Cursor turn, so
+ * the only per-turn hook (`cursor stop`) never fires for a loop — no double-fire
+ * exists to suppress. This gate is the READING half of the contract (the loop
+ * script exports the marker, T-N5) so that if a future loop arrangement DOES trip
+ * a stop hook, the duplicate is gated off at the source.
+ */
+export const AUTOPILOT_OWNS_TURN_ENV = "GOCODE_AUTOPILOT_OWNS_TURN";
+
+/**
+ * True when {@link AUTOPILOT_OWNS_TURN_ENV} is set to a truthy value. Treats the
+ * usual falsy strings (`""`, `0`, `false`, `no`, `off`, any case) as not-owned so
+ * an accidental empty/`0` export never silently eats every per-turn ping.
+ */
+export function autopilotOwnsTurn(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = env[AUTOPILOT_OWNS_TURN_ENV];
+  if (raw == null) return false;
+  const v = raw.trim().toLowerCase();
+  return v !== "" && v !== "0" && v !== "false" && v !== "no" && v !== "off";
 }
 
 /**
@@ -167,6 +222,24 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
       }));
 
   try {
+    // ── Step 0: Autopilot-owns-turn gate (T-N7 / PRD §3.2). ──
+    // When an Autopilot loop has marked that it owns this turn, it sends its OWN
+    // loop_completed/loop_halted Autopilot ping, so ANY per-turn stop-hook ping
+    // here (plain `finished` OR the auto-push notification) would be a duplicate.
+    // Suppress entirely — no send, no git push — before doing any other work.
+    // Best-effort + safe: gated behind an explicit truthy env marker only, so a
+    // normal hand-driven turn (no marker) is never affected.
+    if (autopilotOwnsTurn(opts.env)) {
+      await logLine(
+        `autopilot owns turn (${AUTOPILOT_OWNS_TURN_ENV}) → suppressed per-turn ${source} ping (loop ping is authoritative)`,
+      );
+      return {
+        mode: "autopilot-suppressed",
+        settingsSource: "default",
+        detail: "autopilot loop owns the turn — per-turn ping suppressed",
+      };
+    }
+
     // ── Step 1: derive repo identity (never throws — local fallback on failure). ──
     let repo: RepoIdentity | undefined;
     try {
@@ -195,7 +268,7 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
         settings: toPushSettings(settings),
         source,
         cwd,
-        project: repo?.repo_label,
+        project: projectLabel(repo, cwd),
         dedupeKey: opts.dedupeKey,
         dryRun: opts.dryRun,
         server: opts.server,
@@ -241,7 +314,8 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
     }
 
     const payload: SendPayload = { kind: "finished", source };
-    if (repo?.repo_label) payload.project = repo.repo_label;
+    const project = projectLabel(repo, cwd);
+    if (project) payload.project = project;
     if (opts.dedupeKey) payload.dedupe_key = opts.dedupeKey;
     const sent = await sendImpl(payload);
     await logLine(`send path → finished ${sent.ok ? "delivered" : "failed"} (source: ${source}, settings: ${resolved.source})`);
