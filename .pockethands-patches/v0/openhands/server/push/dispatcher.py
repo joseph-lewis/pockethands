@@ -522,9 +522,24 @@ def build_payload(
         # the push on the low-importance default channel and it never breaks
         # through on lock.
         android_notif["channel_id"] = ANDROID_PUSH_CHANNEL_ID
-        message.setdefault("apns", {}).setdefault("payload", {}).setdefault(
-            "aps", {}
-        )["sound"] = "gocode_notify.caf"
+        # APNs delivery hardening (T-P2). A missing/low apns-priority lets APNs
+        # throttle or delay an alert while the device is LOCKED (the iOS analogue
+        # of the Android-Doze deferral above); a missing apns-push-type is
+        # increasingly rejected/penalised by APNs for user-visible alerts. Both
+        # ride apns.headers (HTTP/2 headers, NOT inside aps). Only meaningful
+        # alongside a notification block, so — like the android block — this
+        # stays INSIDE the title/body branch: a data-only push gets no apns block.
+        apns = message.setdefault("apns", {})
+        # apns-priority 10 = deliver immediately (5 = throttle-eligible).
+        # apns-push-type "alert" is REQUIRED by APNs for user-visible alerts.
+        apns_headers = apns.setdefault("headers", {})
+        apns_headers["apns-priority"] = "10"
+        apns_headers["apns-push-type"] = "alert"
+        aps = apns.setdefault("payload", {}).setdefault("aps", {})
+        aps["sound"] = "gocode_notify.caf"  # preserve the existing branded sound
+        # mutable-content is harmless and lets a future Notification Service
+        # Extension enrich the alert; it also helps wake a locked screen.
+        aps["mutable-content"] = 1
 
     return message
 
