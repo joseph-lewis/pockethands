@@ -162,6 +162,15 @@ _RESERVED_DATA_KEYS: frozenset[str] = frozenset(
     {"conversation_id", "kind", "title", "body"}
 )
 
+# MUST match the Android channel id the Flutter client creates at startup
+# (foreground_push_presenter.dart: kBackgroundPushChannelId). A high-importance
+# channel is what lets a backgrounded/locked phone draw a heads-up banner — the
+# server names it in ``android.notification.channel_id`` so the OS renders the
+# background/cold-start push on it instead of the low-importance default channel
+# (root cause: NORMAL-priority pushes on the default channel were deferred under
+# Doze until the screen unlocked). Single source of truth for the channel id.
+ANDROID_PUSH_CHANNEL_ID = "gocode_push_high_v1"
+
 # Per-kind status emoji prefixed onto the OS-rendered ``notification.title`` so
 # the FIRST glyph the user sees in the tray signals pass / fail / needs-you at a
 # glance (✅ green-success / ❌ red-error / ❓ question / ⚠️ halted / 🔀 conflict).
@@ -501,9 +510,18 @@ def build_payload(
         # gets neither block. Android resolves `sound` against
         # `res/raw/<name>` (NO extension); iOS resolves against the app bundle
         # (WITH extension).
-        message.setdefault("android", {}).setdefault("notification", {})[
-            "sound"
-        ] = "gocode_notify"
+        android = message.setdefault("android", {})
+        # HIGH delivery priority so Android does NOT defer the push under Doze /
+        # App Standby (root cause: NORMAL-priority pushes were queued until the
+        # screen unlocked). Valid HTTP-v1 values are "NORMAL" | "HIGH".
+        android["priority"] = "HIGH"
+        android_notif = android.setdefault("notification", {})
+        android_notif["sound"] = "gocode_notify"
+        # Route to a high-importance channel the Flutter client creates at
+        # startup (foreground_push_presenter). Without this, Android 8+ renders
+        # the push on the low-importance default channel and it never breaks
+        # through on lock.
+        android_notif["channel_id"] = ANDROID_PUSH_CHANNEL_ID
         message.setdefault("apns", {}).setdefault("payload", {}).setdefault(
             "aps", {}
         )["sound"] = "gocode_notify.caf"
