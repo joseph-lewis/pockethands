@@ -181,3 +181,193 @@ non-owners. tls-ask is the ONLY unauthenticated route and it leaks nothing beyon
 - Disk guard: cap total web-sites disk (env `POCKETHANDS_WEB_MAX_DISK_GB`,
   default e.g. 20) and per-site size; refuse a publish that would exceed it with a
   classified `disk_full` error (NOT sent to AI — it's an operator concern).
+
+## 3. Design details
+
+### 3.1 Web detection (any stack — be generous but honest)
+
+Probe the repo tree (provider tree API, no full clone — mirror apk detect) and
+classify by signal files, returning the build recipe:
+
+| kind | signal | build (in sandbox) | output dir |
+|---|---|---|---|
+| `next` | `next.config.*` / `"next"` dep | `npm ci && npm run build` (+ export if static) | `.next` (SSR → container) or `out/` (static export) |
+| `vite` | `vite.config.*` | `npm ci && npm run build` | `dist/` |
+| `cra` | `react-scripts` dep | `npm ci && npm run build` | `build/` |
+| `node` (generic) | `package.json` w/ `build`+`start` | `npm ci && npm run build` | per `start` (container) |
+| `static` | `index.html` at root/`public/` and NO package.json build | none (publish as-is) | repo/subdir root |
+| `blazor_wasm` | `*.csproj` w/ `Components.WebAssembly` | `dotnet publish -c Release` | `bin/Release/**/wwwroot` |
+| `dotnet` (server) | `*.csproj` (Razor Pages/MVC, not WASM) | `dotnet publish -c Release` | container (kestrel) |
+| `unknown` | none of the above | — | not installable-as-web + reason |
+
+- Respect the package-manager lockfile (`pnpm-lock.yaml`→pnpm, `yarn.lock`→yarn,
+  else npm). Respect an explicit `"build"`/`"start"` script over heuristics.
+- **Monorepo:** return MULTIPLE `candidates[]` (each with its own
+  `moduleDir`/`kind`/`buildCmd`/`outputDir`) so the UI shows a picker — same as
+  the APK monorepo path. Rank by signal score.
+- Detection NEVER throws out of a single file fetch (degrade to skip); only a
+  tree-list failure marks an infra error. Mirror `apk_detect_flow`.
+
+### 3.2 Build sandbox (mirror apk-builder; add a web-builder image)
+
+- Add a **`web-builder:v1`** container image (Node LTS + pnpm + yarn + the .NET 8
+  SDK + a static file server), non-root uid 10001 (match the apk chown convention),
+  authored in the same build context as apk-builder.
+- `web_deploy._build` mirrors `apk_build._build`: clone as root → `chown -R
+  10001:10001 <checkout>` → run the build in a one-shot `web-builder` container
+  with `--network bridge` (deps need the registry), `--memory`/`--cpus` caps,
+  `-v <checkout>:/work`. Capture full stdout/stderr; keep a rich `logTail` AND a
+  parsed `classified` (kind/hint/file/line) so error→Send-to-AI gets a good seed
+  (fix the classification-quality gap noted in the APK work here).
+- The clone token is embedded ONLY in the clone URL (GitLab `oauth2:TOKEN@`,
+  GitHub `TOKEN@`), never logged, never inside the build container.
+
+### 3.3 Publish + hosting (static vs. server-rendered)
+
+Two hosting modes, both locked to the user's per-app sandbox but publicly reachable:
+- **Static mode** (vite/cra/static/next-export/blazor-wasm): copy the build
+  `outputDir` into `/home/claude/web-sites/<user_id>/<slug>/` (bind-mounted into
+  openhands-app). `web_host.py` serves it directly (SPA fallback to `index.html`,
+  correct MIME, gzip, immutable cache for hashed assets).
+- **Container mode** (next-SSR/node/dotnet-server): build a per-app image and run
+  a long-lived **non-root, resource-capped, no-inbound-host-port** container on an
+  internal docker network; `web_host.py` reverse-proxies `<slug>` → that
+  container. This is the "still locked to their docker container but publicly
+  available" requirement. The reaper stops+rm it at TTL.
+- **v1 default:** ship **static mode first** (covers React/Vite/CRA/HTML/
+  Blazor-WASM = the bulk). Container mode (SSR/dotnet-server) is a `kind`-gated
+  follow-up within this PRD; if a kind needs container mode before it's built,
+  detect returns installable but the build returns a classified
+  `needs_container_mode` error with a clear message (NOT a crash).
+
+### 3.4 TLS: Caddy on-demand (the Vercel-style wildcard, no DNS-01)
+
+- One-time Caddyfile addition on the Windows box (§3.7 + §7): a block matching
+  `*.jeltechsolutions.com` that uses `tls { on_demand }` + a global
+  `on_demand_tls { ask http://<wsl>:3000/api/v1/web/tls-ask }`. Caddy calls `ask`
+  before issuing a cert; our endpoint returns 200 only for live slugs → certs are
+  minted lazily, per-app, automatically, like Vercel. The block reverse-proxies to
+  `localhost:3000` preserving the Host header so `web_host.py` routes by slug.
+- This is the ONE host-config change. Ralph drafts the exact block + backup +
+  `caddy validate` + reload; the operator applies it (§7).
+- E2E caveat to verify + record: Let's Encrypt rate limits (50 certs/registered-
+  domain/week). Reuse a small set of test slugs; note the limit in the report.
+
+### 3.5 Host-header routing (one app server, many sites)
+
+`web_host.py` middleware: if `request.url.hostname` ends with
+`.jeltechsolutions.com` AND the label is a known slug → serve/proxy that site;
+else fall through to the normal OpenHands app (so `oh.jeltechsolutions.com` keeps
+working unchanged). Unknown/expired slug → a friendly 404 page. Never 500. Add a
+pure-function unit test for the routing decision.
+
+### 3.6 Multi-target Install (the operator's key ask)
+
+Generalize `InstallAppBarAction` (today APK-only):
+- A unified detect returns BOTH `androidInstallable` (existing apk detect) and
+  `webInstallable` (new). When >1 target type is available (repo has an Android
+  app AND a web front-end), the Install button opens a sheet:
+  **"Install as… [Android app] [Web app]"** (+ the existing monorepo candidate
+  picker within each).
+- After install, the button flips to **Open**:
+  - Android installed → Open launches the package (existing behavior).
+  - Web installed → Open opens `https://<slug>.jeltechsolutions.com` + offers
+    **Add to Home Screen** (§3.6.1).
+  - If BOTH installed, Open shows a menu listing both.
+- Keep ALL existing APK code paths intact; add web as a sibling, not a rewrite.
+
+### 3.6.1 PWA / Add-to-Home-Screen with the site favicon (iOS + Android)
+
+- `web_host.py` serves a `manifest.webmanifest` per site: `name` (app/repo name),
+  `start_url: /`, `display: standalone`, `theme_color`, and **icons derived from
+  the site's favicon** (operator's explicit ask). Resolve via the repo's
+  `favicon.ico`/`apple-touch-icon`/`<link rel=icon>` in the built `index.html`;
+  fallback to a generated icon from the app-name initial. Emit the required sizes
+  (192/512/maskable/apple-touch 180). Inject `<link rel=manifest>` +
+  `apple-touch-icon` + `apple-mobile-web-app-capable` into the served index.html
+  if absent.
+- **Android:** Chrome shows the native install/A2HS prompt for a valid PWA; GoCode
+  deep-links it.
+- **iOS:** Safari A2HS is manual (Share → Add to Home Screen); GoCode shows a
+  one-time coach overlay with the steps + favicon preview. Our injected
+  `apple-touch-icon` becomes the home-screen icon. No app required.
+- Result: a real home-screen launcher on BOTH platforms with the site's own
+  favicon — no store, no review.
+
+### 3.7 The one host-config change (Caddy) — drafted by Ralph, applied by operator
+
+Ralph writes the exact `*.jeltechsolutions.com` on-demand-TLS block + a backup
+command + `caddy validate` + reload into
+`docs/test-reports/2026-06-07-web-deploy-e2e/CADDY_BLOCK.md`. The operator applies
+it once. Until applied, slugs resolve via DNS but TLS won't issue — the E2E can
+still verify build+publish+routing via a `Host:`-header fallback harness against
+the existing `oh` host (note this clearly; do not fake the TLS leg).
+
+## 4. Task breakdown (REAL repos, REAL emulator, REAL build+host — test & fix)
+
+> Ralph parses the `- [ ]` lines below into its tracker. Each task is
+> independently verifiable and ends with an explicit live-verification step.
+> Author all server code as overlays on the Mac under `.pockethands-patches/v0`
+> (AGENTS.md rule 1), deploy via the env-file image-tag bump + `systemctl --user
+> restart` (NOT a raw `docker run`), and COMMIT before any branch switch (rule 5).
+> The JWT + clone tokens are at `~/.config/openhandapp/e2e_jwt`. Do NOT re-link
+> providers — the tokens are valid.
+
+<!-- TASKS_START -->
+- [ ] T-W1 — Web detection flow + endpoint. Author `web_detect_flow.py` (pure tree/file probe, §3.1) + `GET /api/v1/web/detect` in `web_deploy.py`, wired in `app.py` via the EXISTING provider-token resolver (reuse the APK one; do not add a second token store). Classify static/node/next/vite/cra/blazor_wasm/dotnet/unknown with buildCmd+outputDir+candidates[]+slugSuggestion. Unit-test the pure classifier headless (a fixture per kind + a monorepo + a non-web repo + the reserved-slug denylist). Deploy (vNN overlay). VERIFY LIVE: `GET /api/v1/web/detect` against the operator's REAL repos (a React/Vite app, a static HTML site, a repo that ALSO has an Android app, and a non-web repo) returns correct installable/kind/candidates; write results to `docs/test-reports/2026-06-07-web-deploy-e2e/detect.md`.
+- [ ] T-W2 — web-builder container image. Author the `web-builder:v1` Dockerfile (Node LTS + pnpm + yarn + .NET 8 SDK + a static server), non-root uid 10001, same build context as apk-builder. Build it on the WSL host. VERIFY: `docker run --rm web-builder:v1 bash -lc 'node -v; pnpm -v; yarn -v; dotnet --version'` prints all versions; record in `docs/test-reports/2026-06-07-web-deploy-e2e/builder.md`.
+- [ ] T-W3 — Build+publish state machine (static mode). Author `web_build_flow.py` (pure clone→detect→build→publish→ready machine, injected BuildDeps) + the prod `_default_build_deps` in `web_deploy.py` mirroring apk_build (clone as root → chown -R 10001:10001 → one-shot web-builder `--network bridge` build → copy outputDir into `/home/claude/web-sites/<user_id>/<slug>/`). Add `POST /api/v1/web/deploy` + `GET .../stream` (SSE) + `.../result`. Unit-test the pure flow. Deploy. VERIFY LIVE: a real `POST /api/v1/web/deploy` for the operator's REAL React/Vite repo reaches `status:ready` with a published bundle on disk (list files, assert `index.html` + hashed assets). FIX any build failure at its real layer; capture rich logTail+classified. Save to `.../deploy-static.md`.
+- [ ] T-W4 — Slug allocation + collision + registry + reserved denylist. Implement the slug suggester (≤30 chars), `GET /api/v1/web/slug/check`, auto-suffix on collision, the reserved denylist (oh/ai/ai2/www/api/admin/app + existing Caddy hosts), and the per-user registry under `/.openhands/web-sites/<user_id>/<slug>.json` with createdAt/expiresAt(90d). Unit-test suggester + collision + denylist + per-user isolation (user A cannot read/delete user B's slug → 404). VERIFY LIVE: deploy two repos → distinct slugs; a reserved slug → rejected; `GET /api/v1/web/sites` returns only the caller's sites. Save to `.../slugs.md`.
+- [ ] T-W5 — Host-header routing + the live site (web_host.py). Implement Host-based routing: `<slug>.jeltechsolutions.com` → serve that user's published static bundle (SPA fallback, MIME, gzip, immutable cache); unknown/expired → friendly 404; everything else falls through to the normal OpenHands app unchanged. Pure routing-decision fn unit-tested + a path-traversal test. Deploy. VERIFY LIVE (fallback harness until the Caddy TLS block is applied): hit the app server with `Host: <slug>.jeltechsolutions.com` (curl `--resolve` or `-H Host`) → published `index.html` + an asset served; `Host: oh.jeltechsolutions.com` still serves the normal app. Save to `.../routing.md`.
+- [ ] T-W6 — Caddy on-demand TLS gate + the host block. Implement `GET /api/v1/web/tls-ask?domain=` (200 for live non-expired slugs, 404 otherwise; PUBLIC). Draft the exact `*.jeltechsolutions.com` on-demand-TLS Caddy block + backup + `caddy validate` + reload into `.../CADDY_BLOCK.md`. Apply it via the operator tail (§7) OR, if the operator pre-approved, the host-diagnostics seam. VERIFY LIVE once applied: `https://<slug>.jeltechsolutions.com/` returns the site over a valid Let's Encrypt cert (`curl -I` → HTTP/2 200 + real cert) and `https://<unallocated>...` does NOT get a cert (tls-ask 404). If the block isn't applied during the run, mark this task BLOCKED-ON-OPERATOR (do NOT fake it) and proceed via the §3.7 fallback harness. Save to `.../tls.md`.
+- [ ] T-W7 — Multi-target Install + Install→Open in the Flutter app. Generalize `InstallAppBarAction` so detect surfaces BOTH android + web targets: with >1 target type, an "Install as… [Android] [Web]" sheet (+ the existing monorepo candidate picker within each). Add a web build sheet (SSE progress mirroring apk_build_sheet) + a web error→Send-to-AI dialog (reuse the seed plumbing). After web install, Open opens `https://<slug>...` + offers Add-to-Home-Screen. Keep ALL existing APK paths intact. Widget+unit tests for the target picker + Install→Open flip + the web error gate. VERIFY: `flutter analyze` clean + `flutter test` green for the apk_install feature. Save to `.../app-ui.md`.
+- [ ] T-W8 — PWA / Add-to-Home-Screen with the favicon icon (iOS + Android). Serve `manifest.webmanifest` per site with favicon-derived icons (resolve the repo favicon/apple-touch-icon or generate from the name initial; emit 192/512/maskable/180). Inject `<link rel=manifest>` + apple-touch-icon + apple-mobile-web-app-capable into the served index.html if absent. In-app: Android deep-links the Chrome A2HS prompt; iOS shows the Safari Share→Add-to-Home-Screen coach with the favicon preview. VERIFY LIVE on emulator-5554: deploy a real site, open `https://<slug>...` in the emulator browser, confirm the PWA manifest loads + the install/A2HS affordance appears + the icon is the site favicon; screenshot it. Save to `.../pwa.md` + screenshots.
+- [ ] T-W9 — 90-day TTL reaper + early teardown + disk guard. Background reaper (mirror sandbox_reaper) deletes published files / stops+rm per-app containers past expiresAt + drops the registry record (on-demand TLS auto-forgets via tls-ask 404). `DELETE /api/v1/web/sites/:slug` (owner-only) for early teardown; re-deploy resets the 90-day clock. Disk cap (POCKETHANDS_WEB_MAX_DISK_GB) → classified `disk_full` (not sent to AI). Unit-test the reaper decision (expired vs not) + owner-only delete. VERIFY LIVE: deploy a site, force-expire its record, run a reaper tick → files gone + slug 404s + tls-ask 404s. Save to `.../ttl.md`.
+- [ ] T-W10 — REAL end-to-end on the operator's emulator + repos, final report. Drive the WHOLE flow against the operator's REAL repos on emulator-5554 (already signed in; reuse the JWT seam): detect → Install (web target) → SSE build → published → `https://<slug>...` live → Open in emulator browser → Add-to-Home-Screen with favicon. Use agent-browser/Chrome on the emulator for the OS A2HS step if needed. Test the BOTH-targets repo (Android + web offered). FIX anything unintended at its real layer. Write `docs/test-reports/2026-06-07-web-deploy-e2e/REPORT.md` (final ledger: repos used, slugs, timings clone/build/publish, screenshots, every bug found+fixed, Caddy-block status, caveats) + update the MCP catalog/docs if a new image was added. Mark the PRD verified ONLY when build+host+install are proven live (or honestly flag the Caddy-TLS leg if operator-blocked).
+<!-- TASKS_END -->
+
+## 5. Per-user isolation & security (non-negotiable — AGENTS.md rule 3+4)
+
+- `user_id = JWT sub`; bodies `extra="forbid"`; every `:id`/`:slug` call
+  re-derives ownership server-side → 404 for non-owners. The slug registry is the
+  authority; a slug can NEVER serve another user's bundle.
+- Build + per-app containers run **non-root, resource-capped, no inbound host
+  port** (only reachable via the app server's internal proxy). The clone token
+  lives ONLY in the clone URL — never logged, never inside the build container.
+- `tls-ask` is the only public endpoint and leaks nothing beyond "is this slug
+  live" (already public via DNS). The reserved-slug denylist prevents hijacking
+  `oh`/`api`/etc.
+- Published static content is untrusted user output: no server-side execution in
+  static mode, and never let a served path traverse outside the site dir
+  (path-traversal test required).
+
+## 6. Testing matrix (REAL — the whole point)
+
+| Case | Expect |
+|---|---|
+| React/Vite real repo | detect web → deploy ready → site live → PWA installable |
+| Static HTML real repo | detect static → publish as-is → live |
+| Repo with Android + web | Install offers BOTH; each installs independently |
+| Non-web repo | detect not-installable-as-web + reason |
+| Monorepo, >1 web app | candidate picker; chosen module deploys |
+| Slug collision | auto-suffix; reserved slug rejected |
+| TTL expiry | reaper deletes; slug + tls-ask 404 |
+| Non-owner slug access | 404 (isolation) |
+| Path traversal on a site | blocked |
+| iOS + Android A2HS | home-screen icon = site favicon |
+
+## 7. Operator tail (MINIMAL)
+
+1. **One-time:** apply the `*.jeltechsolutions.com` on-demand-TLS Caddy block from
+   `.../CADDY_BLOCK.md` on the Windows box (backup + `caddy validate` + reload).
+   This is the only host-config step; everything else Ralph drives.
+2. (Optional) approve adding a host-diagnostics WRITE command if you want Ralph to
+   apply Caddy reloads itself later — default is operator-applies.
+3. emulator-5554 is already signed in; adb/Chrome on it need no extra steps.
+
+## 8. Non-goals (v1)
+
+- Custom user-owned domains (only `*.jeltechsolutions.com` slugs).
+- Server-rendered/container hosting is a gated follow-up; static mode ships first.
+- Billing/quotas beyond the disk guard + 90-day TTL.
+- iOS NATIVE app install — covered by the SEPARATE iOS PRD (read-by-human-first).
