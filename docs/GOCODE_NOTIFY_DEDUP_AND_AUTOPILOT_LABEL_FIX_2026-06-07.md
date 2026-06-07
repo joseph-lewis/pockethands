@@ -142,13 +142,19 @@ so the durable fix lives on this Mac (settings.json + setup.js + zshrc). The
   verified:
   - `LOOP_KIND_COPY['loop_completed'][0]` == **"Autopilot completed"** ✅
   - `LOOP_KIND_COPY['loop_halted'][0]`    == **"Autopilot halted — needs you"** ✅
-- **`notify_routes.py` `or body.kind in LOOP_KINDS` auto-badge — DEFERRED
-  (not yet live, intentionally).** Reason: repo `notify_routes.py` imports a
-  sibling `loop_oh_jwt.py` from a separate, not-yet-deployed feature; a v68 that
-  synced notify_routes alone failed its build smoke (`ModuleNotFoundError:
-  openhands.server.push.loop_oh_jwt`) and the service was rolled back to v67.
-  **This does NOT affect correctness:** the auto-badge was belt-and-braces —
-  every loop path already sets `data.autopilot` explicitly (WSL loops pass
-  `autopilot=true`; local loops pass CLI `--autopilot`), and the *title* comes
-  from `LOOP_KIND_COPY` which is live. The auto-badge will deploy naturally on
-  the next full-overlay server build (which also ships `loop_oh_jwt.py`).
+- **`notify_routes.py` `or body.kind in LOOP_KINDS` auto-badge — NOW LIVE in
+  `e3d9abf-patches-v68`.** First attempt (syncing repo's full notify_routes.py)
+  failed its build smoke with `ModuleNotFoundError: openhands.server.push.loop_oh_jwt`
+  — the repo file had advanced to depend on the unshipped Remote-Autopilot-Launch
+  + Inbound-Webhook features (`loop_oh_jwt.py`, `models.InboundWebhook`). Rather
+  than drag two unrelated features onto production, v68 was built **surgically**:
+  it takes the LIVE v67 `notify_routes.py` and applies ONLY the two needed edits
+  (import `LOOP_KINDS`; `if body.autopilot or body.kind in LOOP_KINDS:`). Built
+  `FROM v67`, single-file overlay, smoke-tested + live-verified:
+  - `notify_routes` imports cleanly (no ModuleNotFound) ✅
+  - `if body.autopilot or body.kind in LOOP_KINDS:` present ✅
+  - dispatcher copy still "Autopilot completed" ✅, root 200 ✅
+  Dockerfile.v68 committed for git-record. **Note:** the repo's
+  `notify_routes.py` (full feature version) intentionally differs from the
+  deployed surgical v68 file — the repo file will deploy in full when the
+  Remote-Launch/Inbound-Webhook features ship together with their deps.

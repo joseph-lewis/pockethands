@@ -1,0 +1,11 @@
+# v68 — notify_routes.py LOOP_KINDS auto-badge (surgical, single-file).
+# Takes the LIVE v67 notify_routes.py and adds ONLY: import LOOP_KINDS +
+# `or body.kind in LOOP_KINDS` so loop_completed/loop_halted always set
+# data.autopilot="true" even when the caller omits the explicit flag. No
+# unrelated feature files (Inbound-Webhook / Remote-Launch) are pulled in.
+FROM pockethands-openhands:e3d9abf-patches-v67
+COPY v68-stage/openhands/server/push/notify_routes.py /app/openhands/server/push/notify_routes.py
+COPY v68-stage/openhands/server/push/notify_routes.py /app/.pockethands-patches/v0/openhands/server/push/notify_routes.py
+RUN find /app/openhands/server/push -maxdepth 1 -name __pycache__ -type d -prune -exec rm -rf {} + || true
+RUN python -c "import openhands.server.push.notify_routes as N; import inspect; src=inspect.getsource(N); assert 'body.kind in LOOP_KINDS' in src, 'auto-badge missing'; from openhands.server.push.dispatcher import LOOP_KINDS; assert 'loop_completed' in LOOP_KINDS; print('v68 smoke OK: notify_routes imports + LOOP_KINDS auto-badge present')"
+LABEL pockethands.deploy.version="e3d9abf-patches-v68"
