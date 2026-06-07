@@ -486,6 +486,17 @@ app.include_router(web_deploy_router)
 from openhands.server.routes.web_deploy import configure_web_deploy as _configure_web_deploy
 _configure_web_deploy(token_resolver=_apk_token_resolver)
 
+# PocketHands GIT_PUSH_AUTODEPLOY — the inbound auto-deploy webhook (Git-Push
+# Auto-Deploy PRD §3.3, T-G4): POST /api/v1/web/git-hook/{provider}. PUBLIC (no
+# JWT — GitHub/GitLab call it server-to-server), HMAC/secret-verified per
+# provider, push-only, resolves the owning GitConnection by (provider, repo_id,
+# branch), dedupes the delivery id, cross-checks site ownership, and enqueues the
+# SAME shared run_deploy (T-G3) the manual /web/deploy route uses — returning 202
+# without blocking on the build. Mounted right after web_deploy_router since it
+# reuses that module's run_deploy + site/deploy registries.
+from openhands.server.routes.web_git_hook import web_git_hook_router
+app.include_router(web_git_hook_router)
+
 # PocketHands GOCODE_APK_RUNTIME_CRASH_SELFHEAL — OPTIONAL server crash persist
 # (Post-Install Runtime-Crash Self-Heal PRD §3.6, T-RC5). Mounts the stretch
 # endpoints on the LIVE app_server (mirrors the apk_build_router precedent directly
