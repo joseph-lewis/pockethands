@@ -507,6 +507,20 @@ app.include_router(web_git_hook_router)
 from openhands.server.routes.github_app import github_app_router
 app.include_router(github_app_router)
 
+# PocketHands GIT_PUSH_AUTODEPLOY — the GitLab connect path (Git-Push Auto-Deploy
+# PRD §3.2 GitLab / §4, T-G6): JWT-scoped routes under /api/v1/web/git/gitlab/* for
+# listing the user's Maintainer+ projects (via their OWN GitLab OAuth token), the
+# connect call that registers a push PROJECT WEBHOOK on GitLab (pointed at the T-G4
+# inbound endpoint, carrying a per-connection X-Gitlab-Token verified inbound) and
+# stores an owner-scoped GitConnection (secret hashed only, T-G2), the owner-scoped
+# connection list, and the disconnect that tears the GitLab hook down AND drops the
+# record so no further deploys fire. The GitLab REST client + the user-token resolver
+# are injected seams (configure_gitlab_connect) the app factory binds to the real API
+# + provider-token store; tests mock them. Mounted after github_app_router since it
+# reuses the same GitConnection store + web_deploy site registry.
+from openhands.server.routes.gitlab_connect import gitlab_connect_router
+app.include_router(gitlab_connect_router)
+
 # PocketHands GOCODE_APK_RUNTIME_CRASH_SELFHEAL — OPTIONAL server crash persist
 # (Post-Install Runtime-Crash Self-Heal PRD §3.6, T-RC5). Mounts the stretch
 # endpoints on the LIVE app_server (mirrors the apk_build_router precedent directly
