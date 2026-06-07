@@ -87,6 +87,46 @@ class WebSiteRecord {
   /// openable site (PRD §3.2 "matching site, status ready" → Open).
   bool isLive(DateTime now) => !isExpired(now);
 
+  /// Human "Deployed `<relative time>`" label (PRD §3.3) computed against [now]
+  /// from [createdAt] — the 90-day TTL clock resets on every re-deploy, so this
+  /// reads as "last deployed". Degrades gracefully to 'Deployed recently' when an
+  /// old/partial record has no `createdAt`.
+  String deployedAtLabel(DateTime now) {
+    final at = createdAt;
+    if (at == null) return 'Deployed recently';
+    final d = now.difference(at);
+    if (d.isNegative || d.inSeconds < 60) return 'Deployed just now';
+    if (d.inMinutes < 60) {
+      final m = d.inMinutes;
+      return 'Deployed $m ${m == 1 ? 'minute' : 'minutes'} ago';
+    }
+    if (d.inHours < 24) {
+      final h = d.inHours;
+      return 'Deployed $h ${h == 1 ? 'hour' : 'hours'} ago';
+    }
+    final days = d.inDays;
+    return 'Deployed $days ${days == 1 ? 'day' : 'days'} ago';
+  }
+
+  /// Human "Expires in N days" label (PRD §3.3) computed against [now] from
+  /// [expiresAt] — the reason-to-Update hint. Empty string when there's no
+  /// recorded expiry (old record); 'Expired' once past the TTL.
+  String expiresInLabel(DateTime now) {
+    final at = expiresAt;
+    if (at == null) return '';
+    if (!now.isBefore(at)) return 'Expired';
+    final d = at.difference(now);
+    if (d.inDays >= 1) {
+      final days = d.inDays;
+      return 'Expires in $days ${days == 1 ? 'day' : 'days'}';
+    }
+    if (d.inHours >= 1) {
+      final h = d.inHours;
+      return 'Expires in $h ${h == 1 ? 'hour' : 'hours'}';
+    }
+    return 'Expires soon';
+  }
+
   /// Parse one record from the `/sites` array. Returns `null` (and the caller
   /// drops it) only when the entry can't yield a usable join — i.e. it isn't a
   /// map or is missing the `repo`/`slug` keys. Every other field is optional and

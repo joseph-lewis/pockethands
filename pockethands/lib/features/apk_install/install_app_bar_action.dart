@@ -19,6 +19,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../web_install/web_build_service.dart';
@@ -638,17 +639,26 @@ class _WebOpenButton extends ConsumerWidget {
   }
 }
 
-/// The overflow menu on the web Open affordance (PRD §3.2). Today it offers the
-/// "Update / Redeploy" action, which re-runs the deploy against the EXISTING
-/// slug ([InstallAppBarAction.onWebUpdate]) and resets the 90-day TTL. The
-/// subtitle names the live `<slug>.jeltechsolutions.com` so it's unambiguous the
-/// update overwrites the same URL. (T-D6 will hang the URL/deployed-at/expiry
-/// metadata + Copy URL off this same menu.)
+/// The overflow menu on the web Open affordance (PRD §3.2/§3.3). It surfaces the
+/// live-site metadata header (URL + "Deployed `<relative>`" + "Expires in N days",
+/// T-D6) and two actions: "Update / Redeploy" — re-runs the deploy against the
+/// EXISTING slug ([InstallAppBarAction.onWebUpdate]) and resets the 90-day TTL,
+/// its subtitle naming the live `<slug>.jeltechsolutions.com` so it's unambiguous
+/// the update overwrites the same URL — and "Copy URL", which copies the live URL
+/// to the clipboard. Kept as a single overflow menu so the app bar isn't crowded
+/// with full buttons (PRD §3.2/§3.3 "keep it lightweight").
 class _WebOpenMenu extends ConsumerWidget {
   const _WebOpenMenu({required this.action, required this.detect});
 
   final InstallAppBarAction action;
   final WebDetectResult detect;
+
+  void _copyUrl(BuildContext context, String url) {
+    if (url.isEmpty) return;
+    Clipboard.setData(ClipboardData(text: url));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Link copied')));
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -657,6 +667,7 @@ class _WebOpenMenu extends ConsumerWidget {
           orElse: () => null,
         );
     final slug = site?.slug ?? '';
+    final url = site?.url ?? '';
     final updateSubtitle = slug.isNotEmpty
         ? 'Redeploy latest code to $slug.jeltechsolutions.com'
         : 'Redeploy the latest code to the live site';
@@ -665,11 +676,23 @@ class _WebOpenMenu extends ConsumerWidget {
       tooltip: 'More web actions',
       icon: const Icon(Icons.more_vert),
       onSelected: (value) {
-        if (value == 'update') {
-          action.onWebUpdate(context, ref, detect);
+        switch (value) {
+          case 'update':
+            action.onWebUpdate(context, ref, detect);
+          case 'copy':
+            _copyUrl(context, url);
         }
       },
       itemBuilder: (context) => <PopupMenuEntry<String>>[
+        // Live-site metadata header (PRD §3.3) — non-actionable, so the row
+        // stays open until the user picks an action.
+        if (site != null)
+          PopupMenuItem<String>(
+            key: const ValueKey('web-site-meta'),
+            enabled: false,
+            child: _WebSiteMeta(site: site),
+          ),
+        if (site != null) const PopupMenuDivider(),
         PopupMenuItem<String>(
           key: const ValueKey('web-update-action'),
           value: 'update',
@@ -680,6 +703,66 @@ class _WebOpenMenu extends ConsumerWidget {
             subtitle: Text(updateSubtitle),
           ),
         ),
+        if (url.isNotEmpty)
+          const PopupMenuItem<String>(
+            key: ValueKey('web-copy-url-action'),
+            value: 'copy',
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.copy),
+              title: Text('Copy URL'),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// The live-site metadata block (PRD §3.3) shown at the top of the web Open menu:
+/// the public URL, "Deployed `<relative time>`", and "Expires in N days" — the last
+/// giving the user a reason to Update. Relative labels are computed off [site]'s
+/// recorded `createdAt`/`expiresAt` against the current wall clock.
+class _WebSiteMeta extends StatelessWidget {
+  const _WebSiteMeta({required this.site});
+
+  final WebSiteRecord site;
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final subtle = theme.textTheme.bodySmall?.copyWith(color: scheme.outline);
+    final url = site.url ?? '';
+    final deployed = site.deployedAtLabel(now);
+    final expires = site.expiresInLabel(now);
+    return Column(
+      key: const ValueKey('web-site-meta-body'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (url.isNotEmpty)
+          Text(
+            url,
+            key: const ValueKey('web-site-meta-url'),
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(color: scheme.primary),
+          ),
+        if (deployed.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              deployed,
+              key: const ValueKey('web-site-meta-deployed'),
+              style: subtle,
+            ),
+          ),
+        if (expires.isNotEmpty)
+          Text(
+            expires,
+            key: const ValueKey('web-site-meta-expires'),
+            style: subtle,
+          ),
       ],
     );
   }
