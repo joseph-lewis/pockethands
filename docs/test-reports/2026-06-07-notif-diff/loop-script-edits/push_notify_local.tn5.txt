@@ -1,0 +1,53 @@
+push_notify_local() {
+  local event="$1"
+  local detail="${2:-}"
+  command -v "$NOTIFY_CLI_BIN" >/dev/null 2>&1 || return 0
+  # Map the ralph lifecycle event → a CLI loop kind + tray title. Only terminal
+  # / needs-you events get a push locally; purely-informational ones (advanced)
+  # are skipped to avoid noise.
+  local kind title
+  case "$event" in
+    ralph_completed) kind="loop_completed"; title="Autopilot finished" ;;
+    ralph_halted)    kind="loop_halted";    title="Autopilot paused — needs you" ;;
+    ralph_question)  kind="loop_halted";    title="Autopilot has a question" ;;
+    ralph_waiting)   kind="loop_halted";    title="Autopilot waiting (will auto-resume)" ;;
+    *)               return 0 ;;  # ralph_advanced + anything else: no local push
+  esac
+  # T-N5: derive a FRIENDLY project name for the tray, NOT the worktree dir.
+  #   Priority: (a) basename of loop.origin_repo (= "OpenHandApp", not
+  #   "ralph-20260607-211432"); (b) loop.repo_label; (c) the raw PROJECT_NAME.
+  #   All lookups are best-effort — a missing field falls through silently.
+  local friendly_project="$PROJECT_NAME"
+  local _origin_repo _repo_label
+  _origin_repo="$(json_get "$CONFIG" loop.origin_repo 2>/dev/null)"
+  _repo_label="$(json_get "$CONFIG" loop.repo_label 2>/dev/null)"
+  if [[ -n "$_origin_repo" && "$_origin_repo" != "null" ]]; then
+    friendly_project="$(basename "$_origin_repo")"
+  elif [[ -n "$_repo_label" && "$_repo_label" != "null" ]]; then
+    friendly_project="$_repo_label"
+  fi
+  # T-N5: derive a short PRD/chat title for context and fold it into the body so
+  #   the phone shows WHICH task. The CLI has no --chat flag, so we enrich --body
+  #   (the client renders the body verbatim). Best-effort: no PRD → plain detail.
+  local _prd_path _prd_title=""
+  _prd_path="$(json_get "$STATE" running_prd_path 2>/dev/null)"
+  if [[ -n "$_prd_path" && "$_prd_path" != "null" ]]; then
+    # Humanize: drop dir + .md + trailing date, replace _/- with spaces.
+    _prd_title="$(basename "$_prd_path" .md | sed -E 's/_2[0-9]{3}-[0-9]{2}-[0-9]{2}$//; s/^POCKETHANDS_//; s/_PRD$//; s/[_-]+/ /g')"
+  fi
+  local body_text="${detail:-Autopilot loop update.}"
+  if [[ -n "$_prd_title" ]]; then
+    body_text="${body_text} · ${_prd_title}"
+  fi
+  # --source ${PFX} ("ralph"/"homer") gives the tray its origin label; the
+  # server adds the "· Autopilot" badge off the loop kind. --autopilot forces the
+  # Autopilot badge explicitly (belt-and-braces if the server kind mapping ever
+  # changes). --project is the FRIENDLY name. Fire-and-forget.
+  "$NOTIFY_CLI_BIN" send \
+    --kind "$kind" \
+    --source "$PFX" \
+    --project "$friendly_project" \
+    --autopilot \
+    --title "$title" \
+    --body "$body_text" >/dev/null 2>&1 || true
+  say "push notify local ($event -> $kind, project=$friendly_project) via $NOTIFY_CLI_BIN"
