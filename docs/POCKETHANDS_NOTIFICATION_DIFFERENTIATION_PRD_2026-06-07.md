@@ -34,6 +34,44 @@ because the work touches THREE separate deploy targets that must align (see §1)
 
 ## 1. Why past attempts didn't stick (root-cause map — READ FIRST)
 
+### 1.0 CRITICAL ARCHITECTURE CLARIFICATION (corrects an earlier misframing)
+
+A deeper trace (2026-06-07, second pass) corrected an important misunderstanding:
+
+- **Ralph/Homer loops do NOT run the agent inside Cursor.** Ralph's `claude-tmux`
+  runner launches `claude` in its OWN standalone tmux pane; Homer's python runner
+  has no `claude`/stop-hook at all. So **the Cursor stop hook never fires for loop
+  iterations.** Loops ALREADY self-report via `_loop_inner.sh::push_notify_local`
+  (`gocode-notify send --kind loop_completed --source ralph --project … --title
+  "Autopilot finished"`). **No consumer/IDE/script changes are required for a loop
+  to be detectable as a loop — the loop announces itself.**
+- **The user's screenshot of 11× "✅ Cursor — Agent finished" is NOT loops.** It is
+  their INTERACTIVE Cursor session (normal chats, one ping per turn) via
+  `~/.cursor/hooks.json` → `on-stop --source cursor`. Those SHOULD look like normal
+  chat pings — they are not loop completions.
+- **Therefore the "differentiation" the user wants is almost entirely a CLIENT
+  RENDERING problem**, not a detection problem: the loop's `loop_completed` ping
+  already carries source+autopilot-able kind, but (a) the client doesn't render the
+  Autopilot/project distinctly enough, and (b) the project name passed is the ugly
+  worktree dir. There is NO need to env-mark consumers or have third parties "add
+  anything" — a loop that uses this package's `send --kind loop_completed` is
+  self-identifying. (An OPTIONAL generic env marker — §3.2a — is a nice-to-have for
+  a hypothetical loop that runs the agent INSIDE an IDE we don't control, but it is
+  NOT needed for Ralph/Homer and is explicitly low priority.)
+
+### 1.0a SOURCE-OF-TRUTH LOSS (must fix — separate Homer task, see §9)
+
+`@trygocode/notify` is **published at v0.2.0** (globally installed) but the source
+repo `/Users/bigsms/src/gocode-notify-public` is stuck at **v0.1.2** and is MISSING
+the TypeScript source for the 4 files added in 0.2.0:
+`dedup_lock`, `launch`, `on_stop`, `opencode` (verified by diffing the published
+`dist/src/*.js` against `src/*.ts`). The other 20 modules have source. `@trygocode/
+sync` (the other hook package) similarly has no local source. **Editing the package
+cleanly is blocked until the 0.2.0 source is reconstructed + committed.** This is
+its own task (§9) and the user asked to run it as a **Homer** loop.
+
+### 1.1-trace The original field-plumbing trace (still valid)
+
 A full pipeline trace (2026-06-07) found the fields are *plumbed* but the
 **display** and **flagging** are incomplete. The pipeline is:
 
@@ -294,3 +332,60 @@ The DIFFERENTIATION the user wants = (a) project name everywhere, (b) the word
 - Changing the dedup window semantics beyond the loop-vs-turn suppression (T-N7).
 - iOS-specific notification work beyond what the shared Flutter path gives.
 - Adding new notification KINDS beyond the existing loop_completed/loop_halted set.
+- **The npm source reconstruction (§9) — that is a SEPARATE Homer task** that must
+  land FIRST if any `@trygocode/notify` `.ts` edit is required. This (notification)
+  PRD's client-only fixes (T-N1/T-N2) do NOT depend on it and can ship alone.
+
+## 9. PREREQUISITE — `@trygocode/notify` v0.2.0 source reconstruction (HOMER TASK)
+
+> **This is its own task, to be run as a HOMER loop** (per the user). It is a hard
+> prerequisite for any npm-package edit (T-N3/T-N4). The client-only notification
+> fixes (T-N1/T-N2) can proceed in parallel without it.
+
+**Problem:** v0.2.0 is published + installed but its TS source was never committed
+(§1.0a). The repo `/Users/bigsms/src/gocode-notify-public` is at 0.1.2.
+
+**Missing source files (reconstruct from the published `dist/src/*.js`):**
+`dedup_lock.ts`, `launch.ts`, `on_stop.ts`, `opencode.ts` — plus reconcile any
+DIFFS in the 20 files that DO have source (the published 0.2.0 `.js` may have
+drifted from the 0.1.2 `.ts`; diff each and update the source to match what's
+actually shipped, so a rebuild reproduces 0.2.0 byte-for-behavior).
+
+**Acceptance:**
+1. `gocode-notify-public` builds (`npm run build`) and `npm test` passes.
+2. A fresh `npm pack` / build reproduces the v0.2.0 behavior (CLI surface:
+   `on-stop`, `launch`, `send --autopilot`, `dedup_lock`, `opencode` adapter).
+3. `package.json` version reconciled to ≥ 0.2.0 with a `repository` field set (it
+   is currently MISSING — add it so this never happens again).
+4. Source committed + pushed. A short `docs/SOURCE_RECONSTRUCTION.md` notes which
+   files were decompiled vs. recovered and how fidelity was verified.
+5. (Optional, ask the user) do the same audit for `@trygocode/sync` — it also lacks
+   local source.
+
+**Method:** the published `dist/src/*.js` is clean ESM (Node built-ins only, zero
+runtime deps per the package rule) and reads almost like the original TS — this is
+a transcribe-and-type task, not a hostile-minifier decompile. Preserve the existing
+.ts style (JSDoc headers, injectable deps for testability) so the reconstructed
+files match the repo's conventions. Do NOT change behavior during reconstruction —
+fidelity first; the on-stop loop-detection ENHANCEMENT (§3.2a / T-N3/T-N4) is a
+SEPARATE follow-up applied AFTER source parity is proven.
+
+**Once §9 is done**, the notification PRD's npm tasks (T-N3 `--autopilot` flag —
+note: `send --autopilot` ALREADY EXISTS per cli.ts:218; verify it; T-N4 empty-name
+fallback) become trivial edits on a real source tree, rebuilt + reinstalled
+globally on the Mac (`npm run build && npm i -g .` or `npm link`).
+
+## 10. Revised priority (given §1.0 + §9)
+
+1. **T-N1 (client: render project in body/title)** — highest value, no deps, ships
+   with an app build. Do FIRST.
+2. **T-N2 (client: verify Autopilot loop-kind renders distinctly)** — pairs with
+   T-N1; together they deliver the user's entire visible ask for LOOP pings.
+3. **§9 Homer task (source reconstruction)** — unblocks npm edits; run as Homer.
+4. **T-N4/T-N5 (friendly project name in the loop ping + empty-name fallback)** —
+   after §9. The loop-script edit (T-N5) is a 1-line env/arg change; do it ONLY
+   when no loop is running (mid-run edits crashed the loop 2026-06-07) — or fold it
+   into a loop the user starts deliberately.
+5. **T-N3 (`--autopilot` flag)** — likely already present; verify + test.
+6. **T-N7 (dedup)** — only relevant if a single turn double-fires; for Ralph/Homer
+   it does NOT (loops don't trip the Cursor hook), so this is low priority.
