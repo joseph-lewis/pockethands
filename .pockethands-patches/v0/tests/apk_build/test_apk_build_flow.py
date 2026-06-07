@@ -213,6 +213,61 @@ def test_classify_failure(log, kind):
 
 
 # --------------------------------------------------------------------------
+# Secret scrubbing for surfaced build logs (PRD §5)
+# --------------------------------------------------------------------------
+
+
+def test_scrub_redacts_url_userinfo_keeps_scheme_host():
+    s = flow.scrub_secrets('clone https://ghp_abc123def456ghi789@github.com/o/r.git')
+    assert 'ghp_abc123def456ghi789' not in s
+    assert 'https://' in s and 'github.com/o/r.git' in s
+
+
+def test_scrub_redacts_oauth2_userinfo():
+    s = flow.scrub_secrets('https://oauth2:glpat-secrettokenvalue00@gitlab.com/g/p.git')
+    assert 'glpat-secrettokenvalue00' not in s
+    assert 'gitlab.com/g/p.git' in s
+
+
+def test_scrub_redacts_provider_token_shapes():
+    assert 'ghp_' + 'A' * 30 not in flow.scrub_secrets('token=ghp_' + 'A' * 30)
+    assert 'glpat-' + 'B' * 25 not in flow.scrub_secrets('glpat-' + 'B' * 25)
+
+
+def test_scrub_redacts_kv_password():
+    s = flow.scrub_secrets('keystore password=hunter2 used')
+    assert 'hunter2' not in s and '«redacted»' in s
+
+
+def test_scrub_redacts_bearer_header():
+    s = flow.scrub_secrets('sent Authorization: Bearer abc.def.ghi to api')
+    assert 'abc.def.ghi' not in s
+    assert 'Authorization: Bearer' in s and '«redacted»' in s
+
+
+def test_scrub_redacts_extra_exact_secrets():
+    s = flow.scrub_secrets('the pw is supersecretpw here', extra=['supersecretpw'])
+    assert 'supersecretpw' not in s and '«redacted»' in s
+
+
+def test_scrub_leaves_clean_log_untouched():
+    clean = 'Because hub2one depends on foo ^1.0, version solving failed.'
+    assert flow.scrub_secrets(clean) == clean
+
+
+def test_scrub_empty_is_empty():
+    assert flow.scrub_secrets('') == ''
+    assert flow.scrub_secrets(None) == ''  # type: ignore[arg-type]
+
+
+def test_scrub_does_not_change_classification():
+    # Scrubbing must not remove the tokens the classifier matches on.
+    leaky = 'https://ghp_xxxxxxxxxxxxxxxxxxxx@github.com/o/r.git\nCould not resolve dep'
+    scrubbed = flow.scrub_secrets(leaky)
+    assert flow.classify_failure('building', scrubbed)['kind'] == 'missing_dep'
+
+
+# --------------------------------------------------------------------------
 # Keystore
 # --------------------------------------------------------------------------
 
@@ -297,6 +352,62 @@ def test_run_build_job_build_failure_classified_for_send_to_ai(tmp_path):
     assert out.status == flow.BuildStatus.ERROR
     assert out.error_stage == flow.BuildStatus.BUILDING
     assert out.classified['kind'] == 'missing_dep'  # the §3.6 self-heal payload
+    # The REAL build error is now surfaced as the log tail (NOT the old
+    # placeholder string) so the phone + "Send to AI" can see WHY it failed
+    # (PRD §3.6 / T-IA7). This is the observability-gap fix.
+    assert 'Could not resolve com.x:y:1.0' in (out.log_tail or '')
+    assert out.log_tail != 'the release build failed'
+
+
+def test_run_build_job_build_failure_surfaces_multiline_tail(tmp_path):
+    # A realistic Flutter `pub get` version-solve failure spans many lines; the
+    # whole tail (≤60 lines) must reach the user, not a one-liner.
+    log = (
+        'Running "flutter pub get" in Hub2One...\n'
+        'Because hub2one depends on some_pkg ^9.9.9 which doesn\'t match any '
+        'versions, version solving failed.\n'
+        'pub get failed (1)\n'
+    )
+    job = _job()
+    deps = _make_deps(tmp_path, build=lambda *a: _fail(log))
+    out = flow.run_build_job(job, deps)
+    assert out.classified['kind'] == 'missing_dep'
+    assert 'version solving failed' in (out.log_tail or '')
+    assert 'some_pkg ^9.9.9' in (out.log_tail or '')
+
+
+def test_run_build_job_build_failure_scrubs_token_from_tail(tmp_path):
+    # If the build output ever echoes the clone URL (token-bearing), the surfaced
+    # tail must NOT contain the token (PRD §5 — no secrets leave the server).
+    token = 'ghp_TOPSECRET0123456789abcdefABCDEF0000'  # noqa: S105 - test fixture
+    leaky = (
+        f'fatal: could not read from https://{token}@github.com/Owner/Repo.git\n'
+        'Could not resolve dependency\n'
+    )
+    job = _job()
+    deps = _make_deps(tmp_path, build=lambda *a: _fail(leaky))
+    deps = flow.BuildDeps(
+        run=deps.run, clone=deps.clone, build=deps.build, sign=deps.sign,
+        probe_badging=deps.probe_badging, monotonic=deps.monotonic,
+        secrets=(token,),
+    )
+    out = flow.run_build_job(job, deps)
+    assert token not in (out.log_tail or '')
+    assert '«redacted»' in (out.log_tail or '')
+
+
+def test_run_build_job_clone_failure_scrubs_token(tmp_path):
+    token = 'glpat-ABCDEF0123456789abcdef'  # noqa: S105 - test fixture
+    leaky = f'fatal: Authentication failed for https://oauth2:{token}@gitlab.com/g/p.git'
+    deps = _make_deps(tmp_path, clone=lambda *a: _fail(leaky))
+    deps = flow.BuildDeps(
+        run=deps.run, clone=deps.clone, build=deps.build, sign=deps.sign,
+        probe_badging=deps.probe_badging, monotonic=deps.monotonic,
+        secrets=(token,),
+    )
+    out = flow.run_build_job(_job(), deps)
+    assert out.classified['kind'] == 'clone_failed'
+    assert token not in (out.log_tail or '')
 
 
 def test_run_build_job_not_installable_repo(tmp_path):

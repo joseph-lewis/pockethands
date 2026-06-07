@@ -593,6 +593,69 @@ def classify_failure(stage: str, log_tail: str) -> dict[str, str]:
     }
 
 
+# --------------------------------------------------------------------------
+# Secret scrubbing for surfaced build logs (PRD §3.6 / §5 "no secrets").
+# The real per-line build tail is now carried back to the phone (so the user
+# and the "Send to AI" self-heal see WHY the build failed — T-IA7 requires a
+# "log tail"). Before it leaves the server we redact anything that looks like a
+# credential so a clone token / keystore password embedded in a remote URL or an
+# echoed argv can NEVER ride out in the log. Conservative + ordered: redact the
+# known-exact secrets first (passed in), then structural patterns.
+# --------------------------------------------------------------------------
+
+_REDACTED = '«redacted»'
+
+#: Structural secret patterns (ordered). First the URL-embedded basic-auth form
+#: `https://TOKEN@host` / `https://oauth2:TOKEN@host` the clone step uses, then a
+#: few common provider token shapes, then generic `password=`/`token=` k=v pairs.
+_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # userinfo in a URL: scheme://<userinfo>@host  → keep scheme + host.
+    re.compile(r'(https?://)[^/\s:@]+(?::[^/\s@]+)?@'),
+    # provider token shapes (GitHub PAT/OAuth, GitLab PAT, generic long hex).
+    re.compile(r'\b(?:gh[posru]|github_pat)_[A-Za-z0-9_]{20,}\b'),
+    re.compile(r'\bglpat-[A-Za-z0-9_-]{20,}\b'),
+    # `Authorization: Bearer <tok>` — run BEFORE the generic k=v rule below so
+    # the whole `Bearer <tok>` value is redacted (the k=v rule would otherwise
+    # match `Authorization:` and only eat the word `Bearer`).
+    re.compile(r'(?i)(Authorization:\s*Bearer\s+)\S+'),
+    # key=value style secrets (password / token / secret / api-key).
+    re.compile(
+        r'(?i)\b(password|passwd|pwd|token|secret|api[_-]?key)\b'
+        r'(\s*[:=]\s*)\S+'
+    ),
+)
+
+
+def scrub_secrets(text: str, *, extra: Optional[Sequence[str]] = None) -> str:
+    """Redact credentials from a build log before it is surfaced to the phone.
+
+    ``extra`` is a list of known-exact secret strings (e.g. the clone token, the
+    keystore password) that are replaced verbatim first; then the structural
+    :data:`_SECRET_PATTERNS` catch the URL-embedded / k=v / provider-token forms.
+    NEVER raises — scrubbing a log must not be able to break a build's error
+    path. Returns the scrubbed text (best-effort: it is always safer to over
+    -redact than to leak).
+    """
+    if not text:
+        return ''
+    out = text
+    try:
+        for sec in extra or ():
+            if sec and len(sec) >= 4:  # don't redact trivially short strings
+                out = out.replace(sec, _REDACTED)
+        # URL userinfo: keep the scheme prefix, drop the credentials + '@'.
+        out = _SECRET_PATTERNS[0].sub(lambda m: f'{m.group(1)}{_REDACTED}@', out)
+        out = _SECRET_PATTERNS[1].sub(_REDACTED, out)
+        out = _SECRET_PATTERNS[2].sub(_REDACTED, out)
+        # Authorization: Bearer <tok> — keep the header label, redact the token.
+        out = _SECRET_PATTERNS[3].sub(lambda m: f'{m.group(1)}{_REDACTED}', out)
+        # key=value — keep the key + separator, redact the value.
+        out = _SECRET_PATTERNS[4].sub(lambda m: f'{m.group(1)}{m.group(2)}{_REDACTED}', out)
+    except Exception:  # pragma: no cover - scrubbing must never break the flow
+        return _REDACTED
+    return out
+
+
 def _log_tail(text: str, *, lines: int = 60) -> str:
     parts = (text or '').splitlines()
     return '\n'.join(parts[-lines:])
@@ -670,6 +733,10 @@ class BuildDeps:
     locate_apk: ApkLocator = default_apk_locator
     probe_badging: BadgingProbe = lambda _p: {}
     monotonic: Callable[[], float] = time.monotonic
+    #: Known-exact secret strings (clone token, keystore password) the surfaced
+    #: build log must be scrubbed of before it leaves the server (PRD §5). The
+    #: router wires the per-build token here; tests pass `()`.
+    secrets: Sequence[str] = ()
 
 
 def run_build_job(
@@ -702,8 +769,13 @@ def run_build_job(
         checkout.parent.mkdir(parents=True, exist_ok=True)
         res = deps.clone(job.repo, job.git_provider, job.ref, checkout)
         if res.code != 0:
+            # git's own error commonly echoes the (token-bearing) remote URL —
+            # scrub it before it becomes job.log_tail (PRD §5).
+            clone_tail = scrub_secrets(
+                _log_tail(res.stderr or res.stdout), extra=deps.secrets
+            )
             raise BuildError(
-                'clone_failed', _log_tail(res.stderr or res.stdout) or 'git clone failed',
+                'clone_failed', clone_tail or 'git clone failed',
                 stage=BuildStatus.CLONING,
                 classified={'kind': 'clone_failed',
                             'hint': 'Could not clone the repo at that ref.'},
@@ -724,9 +796,17 @@ def run_build_job(
         t = _enter(BuildStatus.BUILDING)
         res = deps.build(job.kind, checkout, job.module_dir)
         if res.code != 0:
-            tail = _log_tail(res.stdout + '\n' + res.stderr)
+            # Capture the REAL build tail so the phone + the "Send to AI" self
+            # -heal see WHY it failed (PRD §3.6/T-IA7 require a "log tail"). It is
+            # secret-scrubbed (PRD §5) before it leaves the server, then fed to
+            # the classifier AND carried as the BuildError detail (→ job.log_tail).
+            # The classifier reads the scrubbed text too — credentials never
+            # match a failure-class regex, so scrubbing can't change the kind.
+            raw_tail = _log_tail(res.stdout + '\n' + res.stderr)
+            tail = scrub_secrets(raw_tail, extra=deps.secrets)
             raise BuildError(
-                'build_failed', 'the release build failed',
+                'build_failed',
+                tail or 'the release build failed',
                 stage=BuildStatus.BUILDING,
                 classified=classify_failure(BuildStatus.BUILDING, tail),
             )
@@ -820,6 +900,7 @@ __all__ = [
     'ensure_installer_keystore',
     'detect_build_kind',
     'classify_failure',
+    'scrub_secrets',
     'default_apk_locator',
     'sha256_of',
     'run_build_job',

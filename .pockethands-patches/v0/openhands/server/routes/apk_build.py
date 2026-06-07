@@ -722,7 +722,23 @@ def _default_build_deps(token: Optional[str]) -> BuildDeps:
             None,
         )
 
-    return BuildDeps(run=_builder_run, clone=_clone, build=_build, sign=_sign)
+    # Known-exact secrets the surfaced build log must be scrubbed of (PRD §5):
+    # the user's clone token and the server keystore password. These NEVER appear
+    # in a build log under normal operation (the token only lived in the clone
+    # URL inside the host process; the keystore pw is passed via container env),
+    # but we redact them defensively so even an unexpected echo can't leak.
+    from openhands.server.routes.apk_build_flow import _keystore_password
+
+    secrets: list[str] = []
+    if token:
+        secrets.append(token)
+    with contextlib.suppress(Exception):
+        secrets.append(_keystore_password())
+
+    return BuildDeps(
+        run=_builder_run, clone=_clone, build=_build, sign=_sign,
+        secrets=tuple(secrets),
+    )
 
 
 # --------------------------------------------------------------------------
