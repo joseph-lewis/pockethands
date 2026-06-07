@@ -45,14 +45,18 @@ from openhands.server.routes.web_build_flow import (
     WebDeployStatus,
     is_valid_deploy_id,
     new_deploy_id,
-    normalize_slug,
     run_web_deploy_job,
-    web_sites_root,
 )
 from openhands.server.routes.web_detect_flow import (
     ProviderClient,
     detect_web_installable,
+    slugify,
     web_detect_cache_key,
+)
+from openhands.server.routes.web_registry import (
+    WebRegistry,
+    WebSiteRecord,
+    reserved_slugs,
 )
 
 logger = logging.getLogger(__name__)
@@ -203,6 +207,21 @@ def _reset_deploy_registry_for_tests(
     _deploy_registry = _DeployRegistry(max_concurrent)
 
 
+# --------------------------------------------------------------------------
+# Persistent per-user slug/site registry (PRD §2.3, T-W4). Distinct from the
+# in-process _DeployRegistry above (live jobs): this is the on-disk slug→user map
+# + per-user site records that survive restarts and back slug/check + /sites.
+# --------------------------------------------------------------------------
+
+_site_registry = WebRegistry()
+
+
+def _reset_site_registry_for_tests(registry: Optional[WebRegistry] = None) -> None:
+    """Test hook — point the site registry at a temp root (never called in prod)."""
+    global _site_registry
+    _site_registry = registry if registry is not None else WebRegistry()
+
+
 class WebDeployBody(BaseModel):
     """`POST /deploy` body. ``extra="forbid"`` so a client can NOT smuggle a
     ``user_id`` (PRD §5) — the identity is taken from the JWT only."""
@@ -318,8 +337,11 @@ async def web_deploy_start(request: Request, body: WebDeployBody):
     try:
         repo = validate_repo(body.repo)
         provider = validate_provider(body.gitProvider)
-        slug = normalize_slug(
-            body.slug, repo=repo, module_dir=(body.moduleDir or '')
+        # Allocate against the persistent registry so two repos get DISTINCT slugs
+        # (auto-suffix on collision) and a reserved name is rejected (PRD §2.3,
+        # T-W4). A re-deploy by the same user keeps its existing slug.
+        slug = _site_registry.allocate_slug(
+            body.slug, user_id, repo=repo, module_dir=(body.moduleDir or '')
         )
     except BuildError as exc:
         return _error_response(exc)
@@ -362,6 +384,12 @@ async def _run_deploy(state: _DeployState, token: Optional[str]) -> None:
         async with _deploy_registry.sema:
             deps = _make_build_deps(token)
             await asyncio.to_thread(run_web_deploy_job, state.job, deps, emit=_emit)
+        if state.job.status == WebDeployStatus.READY:
+            # Record the slug→user binding so it survives a restart and backs
+            # slug/check + GET /web/sites + the TTL reaper (PRD §2.3, T-W4). A
+            # registry write must never fail the (already-published) deploy.
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(_persist_site_record, state.job)
     except Exception:  # pragma: no cover - run_web_deploy_job never raises
         logger.exception('web deploy %s failed to run', state.job.deploy_id)
         state.job.status = WebDeployStatus.ERROR
@@ -401,6 +429,93 @@ async def web_deploy_result(request: Request, deploy_id: str) -> dict:
     user_id = await _require_user_id(request)
     state = _owned_deploy_or_404(deploy_id, user_id)
     return state.job.to_public()
+
+
+def _persist_site_record(job: WebDeployJob) -> None:
+    """Write the registry record for a READY deploy (PRD §2.3, T-W4)."""
+    _site_registry.put(
+        WebSiteRecord(
+            slug=job.slug,
+            user_id=job.user_id,
+            repo=job.repo,
+            git_provider=job.git_provider,
+            ref=job.ref,
+            module_dir=job.module_dir or '',
+            kind=job.kind,
+            created_at=job.created_at,
+            expires_at=job.expires_at,
+            publish_dir=job.publish_dir,
+            url=job.url,
+        )
+    )
+
+
+# --------------------------------------------------------------------------
+# Slug allocation surface (PRD §2.3, T-W4): availability check + caller's sites.
+# --------------------------------------------------------------------------
+
+
+@web_deploy_router.get('/slug/check')
+async def web_slug_check(
+    request: Request,
+    slug: str = Query(...),
+) -> dict:
+    """`GET /api/v1/web/slug/check?slug=` → ``{slug, available, reason?, suggestion?}``.
+
+    The "Vercel name" availability gate (PRD §2.3). Normalises the requested slug,
+    then reports whether it can be allocated: a reserved name or one already owned
+    by ANOTHER user is unavailable. When unavailable, returns a free
+    ``suggestion`` (auto-suffixed) the UI can offer. A slug the CALLER already owns
+    reads as available (a re-deploy keeps its slug).
+    """
+    user_id = await _require_user_id(request)
+    normalized = slugify(slug)
+    if not normalized:
+        return {
+            'slug': '',
+            'available': False,
+            'reason': 'invalid_slug',
+            'suggestion': None,
+        }
+    if normalized in reserved_slugs():
+        # Offer a softened, free alternative WITHOUT going through the
+        # explicit-request path (which rejects reserved names) — derive it as a
+        # suggestion from the reserved label so `api` → `api-app`.
+        suggestion = await asyncio.to_thread(
+            lambda: _site_registry.allocate_slug(None, user_id, repo=normalized)
+        )
+        return {
+            'slug': normalized,
+            'available': False,
+            'reason': 'reserved',
+            'suggestion': suggestion,
+        }
+    available = await asyncio.to_thread(
+        _site_registry.is_available, normalized, for_user=user_id
+    )
+    if available:
+        return {'slug': normalized, 'available': True}
+    suggestion = await asyncio.to_thread(
+        _site_registry.allocate_slug, normalized, user_id
+    )
+    return {
+        'slug': normalized,
+        'available': False,
+        'reason': 'taken',
+        'suggestion': suggestion,
+    }
+
+
+@web_deploy_router.get('/sites')
+async def web_sites(request: Request) -> dict:
+    """`GET /api/v1/web/sites` → ``{sites: [...]}`` — ONLY the caller's own sites.
+
+    Owner-scoped (PRD §5): reads only the JWT ``sub``'s registry segment, so user A
+    never sees user B's sites.
+    """
+    user_id = await _require_user_id(request)
+    records = await asyncio.to_thread(_site_registry.list_for_user, user_id)
+    return {'sites': [r.to_public() for r in records]}
 
 
 # --------------------------------------------------------------------------
