@@ -857,8 +857,22 @@ class PushDispatcher:
 
         # Foreground suppression (T-S3 / PRD §5.3): if the user is foregrounded
         # on the same chat, suppress the push (they see it live). App backgrounded
-        # or on a different chat → push goes out. Fail-open on lookup error.
-        if self._foreground_should_suppress(user_id=user_id, conversation_id=conversation_id):
+        # or on a different chat → push goes out. Fail-open on lookup error (INV-2).
+        try:
+            should_suppress = self._foreground_should_suppress(
+                user_id=user_id, conversation_id=conversation_id
+            )
+        except Exception:
+            logger.exception(
+                "push: foreground suppression lookup failed (fail-open: allowing push) "
+                "kind=%s user=%s conversation=%s",
+                kind,
+                user_id,
+                conversation_id,
+            )
+            should_suppress = False
+        
+        if should_suppress:
             logger.info(
                 "push: foreground-suppressed kind=%s user=%s conversation=%s "
                 "(user is actively viewing this chat)",
