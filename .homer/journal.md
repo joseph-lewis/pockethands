@@ -25,6 +25,16 @@
 - Commit: 96b3b34d
 - Notes: Added DownloadAuthException class; defaultDownloadOpener catches DioException 401/403 and throws typed friendly error; download() outer catch chain handles DownloadAuthException before generic catch to surface friendly copy without "Download failed:" prefix.
 
+### iter-011 @ 2026-06-10 01:39
+- Task picked: T1.2 (expanded) — Graceful 401/403 handling + clear error copy (already implemented in iter-010, expanded checkbox not checked)
+- Result: success
+- Tests: pass (13/13 model_manager_service tests + lint clean)
+- Lint: pass (No issues found)
+- Sentinel: skipped
+- Files changed: .homer/tracker.md (check expanded T1.2 box)
+- Commit: (this iter)
+- Notes: iter-010 implemented the code and checked the compact T1.2 box but left the expanded description checkbox unchecked. Verified all 13 tests pass including the 401/403 mapping tests. Simply checking the expanded T1.2 box to align tracker state.
+
 ## Entry format
 
 ```
