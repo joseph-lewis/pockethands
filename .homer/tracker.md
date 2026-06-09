@@ -73,7 +73,7 @@
 - [ ] **T-FINAL3 — Self-review gate.** Re-read the full `git diff` critically (Homer's review step — no Sentinel in Homer). Confirm: no secrets committed, no server `.py` edited outside `.pockethands-patches/v0/`, `flutter analyze`/`flutter test` green, TS tests green, every bug has a screenshot or a HUMAN-NEEDED flag.
 - [ ] T0 — Verify §1 preconditions (emulator booted, flutter debug running, Marionette attached). Capture the attach proof.
 - [x] T1.1 — Pin real ungated GGUF URLs in `catalog.json` (verify each 200).
-- [ ] T1.2 — Graceful 401/403 download error mapping + friendly copy.
+- [x] T1.2 — Graceful 401/403 download error mapping + friendly copy.
 - [ ] T1.3 — (Optional) HF token support for gated models.
 - [ ] T1.4 — LLM-Profiles menu restructure (Autopilot sub-page, on-device item, Sentinel, then cloud profiles) + routes + Keys.
 - [ ] T1-SMOKE — `flutter analyze` + `flutter test` green for Bug 1.

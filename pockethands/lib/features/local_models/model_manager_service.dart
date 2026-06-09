@@ -23,6 +23,18 @@ import '../../core/cache/app_database.dart';
 import 'model_catalog.dart';
 import 'model_download.dart';
 
+/// Thrown by [defaultDownloadOpener] when the server returns 401 or 403 to
+/// give the UI a typed, human-readable error instead of a raw DioException.
+class DownloadAuthException implements Exception {
+  const DownloadAuthException(this.statusCode, this.message);
+
+  final int statusCode;
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// Default real byte-source: a streamed dio GET with an HTTP Range header so
 /// resume works when the server allows it.
 Future<RangedDownload> defaultDownloadOpener(
@@ -32,6 +44,7 @@ Future<RangedDownload> defaultDownloadOpener(
   final dio = Dio();
   final headers = <String, dynamic>{};
   if (rangeStart > 0) headers['Range'] = 'bytes=$rangeStart-';
+  try {
   final resp = await dio.get<ResponseBody>(
     url,
     options: Options(
@@ -64,6 +77,17 @@ Future<RangedDownload> defaultDownloadOpener(
     chunks: body.stream,
     rangeSupported: rangeSupported,
   );
+  } on DioException catch (e) {
+    final code = e.response?.statusCode;
+    if (code == 401 || code == 403) {
+      throw DownloadAuthException(
+        code!,
+        'This model needs a HuggingFace access token (it\'s a gated model). '
+        'Tap Settings → add a token, or pick an ungated model.',
+      );
+    }
+    rethrow;
+  }
 }
 
 class ModelManagerService {
@@ -303,6 +327,11 @@ class ModelManagerService {
           status: ModelDownloadStatus.downloaded,
           received: bytes,
           total: bytes));
+    } on DownloadAuthException catch (e) {
+      _emit(ModelDownloadState(
+          modelId: id,
+          status: ModelDownloadStatus.failed,
+          error: e.message));
     } catch (e) {
       _emit(ModelDownloadState(
           modelId: id,

@@ -293,4 +293,47 @@ void main() {
     final svc = ModelManagerService(dao: dao, modelsDir: dir);
     expect(await svc.offlineAskAvailable(), isFalse);
   });
+
+  group('download error mapper — 401/403 → friendly DownloadAuthException', () {
+    // Simulate what defaultDownloadOpener does after catching a 401/403:
+    // it throws DownloadAuthException. The service must surface the friendly
+    // message rather than wrapping it in "Download failed: ...".
+    DownloadOpener openerThatThrows(int statusCode) {
+      return (url, {required int rangeStart}) async {
+        throw DownloadAuthException(
+          statusCode,
+          'This model needs a HuggingFace access token (it\'s a gated model). '
+          'Tap Settings → add a token, or pick an ungated model.',
+        );
+      };
+    }
+
+    for (final code in [401, 403]) {
+      test('HTTP $code is mapped to DownloadAuthException with friendly copy',
+          () async {
+        final svc = ModelManagerService(
+          dao: dao,
+          modelsDir: dir,
+          opener: openerThatThrows(code),
+        );
+        final i = info(sha256: '');
+
+        await svc.download(i);
+
+        final state = svc.stateOf(i.id);
+        expect(state.status, ModelDownloadStatus.failed);
+        expect(state.error, isNotNull);
+        expect(
+          state.error,
+          contains('HuggingFace access token'),
+          reason: 'error copy must mention HuggingFace access token',
+        );
+        expect(
+          state.error,
+          isNot(contains('DioException')),
+          reason: 'raw Dio exception text must NOT be shown to the user',
+        );
+      });
+    }
+  });
 }
