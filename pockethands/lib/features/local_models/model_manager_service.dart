@@ -20,6 +20,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/cache/app_database.dart';
+import 'hf_token_service.dart';
 import 'model_catalog.dart';
 import 'model_download.dart';
 
@@ -41,9 +42,32 @@ Future<RangedDownload> defaultDownloadOpener(
   String url, {
   required int rangeStart,
 }) async {
+  return _doOpen(url, rangeStart: rangeStart, hfToken: null);
+}
+
+/// Creates a [DownloadOpener] that injects an optional HuggingFace token.
+///
+/// Use this factory when an HF token is available (T1.3). The happy path
+/// (ungated models) works fine with [defaultDownloadOpener] (no token).
+DownloadOpener makeDownloadOpener({String? hfToken}) {
+  if (hfToken == null || hfToken.isEmpty) return defaultDownloadOpener;
+  return (url, {required int rangeStart}) =>
+      _doOpen(url, rangeStart: rangeStart, hfToken: hfToken);
+}
+
+/// Internal implementation shared by [defaultDownloadOpener] and
+/// [makeDownloadOpener]. Adds `Authorization: Bearer <token>` when present.
+Future<RangedDownload> _doOpen(
+  String url, {
+  required int rangeStart,
+  required String? hfToken,
+}) async {
   final dio = Dio();
   final headers = <String, dynamic>{};
   if (rangeStart > 0) headers['Range'] = 'bytes=$rangeStart-';
+  if (hfToken != null && hfToken.isNotEmpty) {
+    headers['Authorization'] = 'Bearer $hfToken';
+  }
   try {
   final resp = await dio.get<ResponseBody>(
     url,
@@ -394,7 +418,15 @@ final modelManagerServiceProvider =
     FutureProvider<ModelManagerService>((ref) async {
   final dir = await ref.watch(modelsDirProvider.future);
   final db = ref.watch(appDatabaseProvider);
-  final service = ModelManagerService(dao: db.localModelsDao, modelsDir: dir);
+  // T1.3 — inject the optional HF token so gated model downloads can succeed.
+  // The happy path (ungated models) passes null → no Authorization header.
+  final hfToken = await ref.watch(hfTokenProvider.future);
+  final opener = makeDownloadOpener(hfToken: hfToken);
+  final service = ModelManagerService(
+    dao: db.localModelsDao,
+    modelsDir: dir,
+    opener: opener,
+  );
   ref.onDispose(service.dispose);
   return service;
 });
