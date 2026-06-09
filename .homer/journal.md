@@ -45,6 +45,16 @@
 - Commit: 59041cc6
 - Notes: Created HfTokenService backed by flutter_secure_storage; makeDownloadOpener factory injects Authorization: Bearer header when token present; UI tile on ModelManagerScreen with set/change/clear dialog; happy path (ungated models) unchanged.
 
+### iter-014 @ 2026-06-10 01:51
+- Task picked: T1.3 (expanded box) — HF token support for gated models
+- Result: success
+- Tests: pass (15/15 model_manager_service tests; 115/115 local_models suite; pre-existing 2 timer-related llm_profiles_screen_test failures unchanged)
+- Lint: pass (No issues found)
+- Sentinel: skipped
+- Files changed: .homer/tracker.md (check expanded T1.3 box only)
+- Commit: 2647d888
+- Notes: T1.3 was already fully implemented in iter-012 (HfTokenService backed by flutter_secure_storage; makeDownloadOpener factory injects Bearer token; _HfTokenTile UI). The expanded long-form T1.3 checkbox was never checked. Verified all 15 tests pass (including T1.3 token-injection tests). Stashed T1.4 partial work (ralph-iter-stash-t1.4-work) — pick that up next iter from git stash.
+
 ## Entry format
 
 ```
