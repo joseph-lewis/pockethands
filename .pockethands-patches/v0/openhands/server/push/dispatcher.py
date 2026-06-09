@@ -927,6 +927,59 @@ class PushDispatcher:
         if key in self._stall_state:
             del self._stall_state[key]
 
+    def _stall_gc(self) -> None:
+        """Garbage-collect expired stall entries (T-S4 / PRD §6.1 TTL safety valve)."""
+        now = self._monotonic()
+        if self._stall_state:
+            expired = [
+                k for k, entry in self._stall_state.items()
+                if entry.expiry <= now
+            ]
+            for k in expired:
+                del self._stall_state[k]
+
+    def _stall_should_suppress(self, *, user_id: str, project_id: str) -> bool:
+        """Return True if ralph_waiting should be dropped (already stalled, T-S4).
+
+        Per-(user, project) edge-triggered debounce:
+        - First ralph_waiting while armed → push and transition to stalled
+        - Subsequent ralph_waiting while stalled → drop (spam suppression)
+        - Returns True (suppress) when already stalled, False (allow) when armed
+        """
+        self._stall_gc()
+        key = (user_id, project_id)
+        entry = self._stall_state.get(key)
+        now = self._monotonic()
+
+        # No entry or expired → armed, allow push and transition to stalled
+        if entry is None or entry.expiry <= now:
+            self._stall_state[key] = _StallEntry(
+                state="stalled",
+                expiry=now + self._stall_ttl_s,
+            )
+            return False
+
+        # Entry exists and not expired → check state
+        if entry.state == "stalled":
+            return True  # Already stalled, drop this waiting
+
+        # Armed state (should not happen, but fail-safe)
+        self._stall_state[key] = _StallEntry(
+            state="stalled",
+            expiry=now + self._stall_ttl_s,
+        )
+        return False
+
+    def _stall_rearm(self, *, user_id: str, project_id: str) -> None:
+        """Reset stall state to armed on ralph_resumed/completed/halted (T-S4).
+
+        Clears the stalled state so the next ralph_waiting edge will fire again.
+        """
+        key = (user_id, project_id)
+        # Remove the entry entirely → armed (no state means armed)
+        if key in self._stall_state:
+            del self._stall_state[key]
+
     async def _list_tokens_for_user(self, user_id: str) -> list[str]:
         """Return every FCM token registered for ``user_id`` (PRD §2.3 isolation)."""
         if self._session_factory is None:
