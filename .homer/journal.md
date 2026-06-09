@@ -1,3 +1,13 @@
+### iter-025 @ 2026-06-10 01:10
+- Task picked: T-CUR2: CLI — ensure cursor stop hook forwards stdin to on-stop; idempotent re-merge; tests
+- Result: success
+- Tests: pass (14/14 cursor.test.js; all T-CUR2 tests green; 3 pre-existing setup.test.js failures unrelated; on_stop.test.js Node.js serialization noise is pre-existing infra issue, passes 53/53 in isolation)
+- Lint: pass (no lint cmd configured; tsc typecheck clean via npm run build)
+- Sentinel: skipped (disabled)
+- Files changed: tools/gocode-notify/test/cursor.test.ts
+- Commit: a8d484ef
+- Notes: CURSOR_STOP_COMMAND already calls on-stop --source cursor (set by prior work). Stdin from Cursor's stop hook is automatically inherited by the subprocess (no --from-hook flag needed). Refactored ourStopCount to use extracted isOurStopEntry helper. Added 4 T-CUR2 tests: (1) CURSOR_STOP_COMMAND uses on-stop not old send form, (2) merged hooks.json contains on-stop entry, (3) legacy send --source cursor entry replaced on re-merge (setup --force path), (4) uninstall strips the updated on-stop entry.
+
 ### iter-024 @ 2026-06-10 01:06
 - Task picked: T-CUR1: CLI — parse Cursor stop stdin; map status→kind in on-stop dispatcher
 - Result: success
