@@ -156,6 +156,43 @@ ACCEPTED_KINDS: frozenset[str] = (
     CANONICAL_KINDS | RALPH_KINDS | LOOP_KINDS | CONFLICT_KINDS
 )
 
+# Push-worthy kinds — the gate that decides which kinds actually reach FCM.
+# Non-push-worthy kinds are logged server-side for observability but never
+# sent to the device. Per PRD §4 (Kind taxonomy) / T-S1:
+#   • Chat kinds (finished, error, awaiting_input) → push-worthy
+#   • Ralph loop completion/halt → push-worthy (ralph_completed, ralph_halted)
+#   • Generic loop completion/halt → push-worthy (loop_completed, loop_halted)
+#   • Setup question before loop starts → push-worthy (ralph_synth_question)
+#   • In-loop Oracle-answerable question → silent, NOT pushed (ralph_question)
+#   • Queue advance → silent, NOT pushed (ralph_advanced)
+#   • Git conflict → push-worthy (git_conflict)
+PUSH_WORTHY_KINDS: frozenset[str] = frozenset(
+    {
+        # Chat kinds (always push-worthy)
+        "finished",
+        "error",
+        "awaiting_input",
+        # Ralph loop lifecycle (only the genuinely human-facing ones)
+        "ralph_completed",
+        "ralph_halted",
+        "ralph_synth_question",
+        # Generic loop lifecycle
+        "loop_completed",
+        "loop_halted",
+        # Conflict (always push-worthy)
+        "git_conflict",
+    }
+)
+
+def _is_push_worthy(kind: str) -> bool:
+    """Return True iff ``kind`` is allowed to reach FCM (PRD §4 / T-S1).
+
+    Non-push-worthy kinds are logged server-side but never sent to the device.
+    This is the authoritative gate — all callers funnel through
+    :meth:`PushDispatcher.send_for_event`, which checks this before any fan-out.
+    """
+    return kind in PUSH_WORTHY_KINDS
+
 # Topic naming convention shared with the client subscription code
 # (``FirebasePushNotificationService.subscribeToConversation``).
 TOPIC_PREFIX = "conversations."
@@ -641,6 +678,9 @@ class PushDispatcher:
         BOTH fan-out legs so a deep-link push (``git_conflict``) carries its
         payload to every device whether it subscribed to the topic or is reached
         directly.
+
+        Non-push-worthy kinds (e.g. ``ralph_question``, ``ralph_advanced``) are
+        logged server-side for observability but never sent to FCM (PRD §4 / T-S1).
         """
         if not user_id:
             raise ValueError("user_id is required")
@@ -651,6 +691,18 @@ class PushDispatcher:
                 f"kind must be one of {sorted(ACCEPTED_KINDS)} "
                 f"(canonical chat or ralph loop kinds, no aliases); got {kind!r}"
             )
+
+        # PRD §4 / T-S1: gate non-push-worthy kinds here (authoritative gate).
+        # These are logged for observability but never reach FCM.
+        if not _is_push_worthy(kind):
+            logger.info(
+                "push: kind=%s is not push-worthy (logged only, no FCM send) "
+                "user=%s conversation=%s",
+                kind,
+                user_id,
+                conversation_id,
+            )
+            return 0
 
         if not self.fcm_enabled:
             _warn_unconfigured_once()
