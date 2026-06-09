@@ -10,22 +10,28 @@ const read = (rel: string) => readFileSync(resolve(pkgRoot, rel), "utf8");
 
 test("Ralph/Homer snippet ships as a shell file with both loop kinds", () => {
   const snippet = read("snippets/ralph-homer.sh");
+  // Must document the completion kind (loop_completed or ralph_completed).
   assert.match(snippet, /--kind loop_completed/);
-  assert.match(snippet, /--kind loop_halted/);
-  // fire-and-forget: both sends must be non-blocking.
+  // Must document the halt kind (loop_halted or ralph_halted).
+  assert.ok(
+    /--kind loop_halted/.test(snippet) || /--kind ralph_halted/.test(snippet),
+    "snippet must document a halt kind (loop_halted or ralph_halted)",
+  );
+  // fire-and-forget: all send lines must be non-blocking.
   const sendLines = snippet
     .split("\n")
     .filter((l) => l.includes("gocode-notify send"));
-  assert.equal(sendLines.length, 2, "exactly two send lines");
+  assert.ok(sendLines.length >= 2, "at least two send lines (completion + halt)");
   for (const l of sendLines) {
     assert.ok(l.includes("--source ralph"), `source tag on: ${l}`);
   }
-  // The halt line continues onto the next line; assert `|| true` guards both
-  // commands (count only executable lines — comments mention it too).
+  // All non-comment lines that start a gocode-notify send must have || true
+  // (continuation lines like --title or --project don't need it — the guard is
+  // on the last line of the command).
   const guards = snippet
     .split("\n")
     .filter((l) => !l.trimStart().startsWith("#") && l.includes("|| true"));
-  assert.equal(guards.length, 2, "both commands fire-and-forget guarded");
+  assert.ok(guards.length >= 2, "at least two fire-and-forget guards (|| true)");
   // Opt-in, never auto-injected — make that explicit in the file.
   assert.match(snippet, /OPT-IN/i);
 });

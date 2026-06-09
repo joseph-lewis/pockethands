@@ -125,6 +125,21 @@ The installed rule/skill tells the agent **not** to call the MCP tool for
 done/idle/error pings — those are owned by the deterministic hook (A), so you
 never get double-pinged.
 
+> **Cursor `stop.status` → kind mapping (since 0.3.0).** Cursor's `stop` hook
+> carries a `status` field in its stdin JSON. The `on-stop` dispatcher maps it
+> to the right notification kind automatically:
+>
+> | Cursor `stop.status` | Notification kind | Meaning |
+> |---|---|---|
+> | `completed` | `finished` | Agent turned cleanly (default — same as before 0.3.0) |
+> | `aborted` | `awaiting_input` | Agent yielded back to you — may need your input |
+> | `error` | `error` | Agent hit an error |
+> | absent / unrecognised | `finished` | Back-compatible fallback |
+>
+> Before 0.3.0, Cursor only ever sent `finished` regardless of what the agent
+> did. The status mapping requires no hook re-installation — run
+> `gocode-notify setup --force` once to apply the updated hook command.
+
 > **OpenCode's hook (A)** is a small `session.idle` plugin written to
 > `~/.config/opencode/plugin/gocode-notify.js`; on each `session.idle` event it
 > fire-and-forgets `gocode-notify on-stop --source opencode` (the same
@@ -316,7 +331,7 @@ Valid keys (mirror of the canonical schema):
 
 | Key | Type | Meaning |
 |---|---|---|
-| `kinds.finished` / `kinds.error` / `kinds.awaiting_input` / `kinds.loop_completed` / `kinds.loop_halted` | bool | Per-kind notification toggles |
+| `kinds.finished` / `kinds.error` / `kinds.awaiting_input` / `kinds.loop_completed` / `kinds.loop_halted` / `kinds.ralph_waiting` | bool | Per-kind notification toggles |
 | `min_duration_seconds` | int ≥ 0 | Only notify if the turn ran ≥ N seconds (0 = always) |
 | `quiet_hours.enabled` / `quiet_hours.start` / `quiet_hours.end` / `quiet_hours.tz` | bool / `HH:MM` / `HH:MM` / IANA tz | Do-not-disturb window |
 | `auto_push.enabled` | bool | Master auto-push switch (OFF by default) |
@@ -388,6 +403,29 @@ npm publish, real-device E2E), see
 [`docs/GOCODE_NOTIFY_MANUAL_STEPS.md`](../../docs/GOCODE_NOTIFY_MANUAL_STEPS.md).
 
 ## Changelog
+
+### 0.3.0
+
+- **New: Cursor `stop.status` → kind mapping (T-CUR1/T-CUR4).** The `on-stop`
+  dispatcher now reads the Cursor `stop` hook's stdin JSON and maps `status` to
+  the right notification kind: `completed→finished`, `aborted→awaiting_input`,
+  `error→error`. Back-compatible: absent/unrecognised status → `finished`.
+  Run `gocode-notify setup --force` to pick up the updated hook command.
+- **New: `ralph_waiting` + `ralph_resumed` kinds (T-C1).** `NOTIFY_KINDS` now
+  includes the Ralph/Homer offline-stall lifecycle kinds. `ralph_waiting` fires
+  once on the stall edge (server drops repeats until a recovery event re-arms
+  it); `ralph_resumed` is a silent control event that resets the stall state
+  machine. See `snippets/ralph-homer.sh` for the edge-trigger pattern.
+- **Kind taxonomy (T-S1).** The server now classifies every kind into push-worthy
+  vs. silent-info buckets: `ralph_question` / `ralph_advanced` are never pushed
+  (Oracle-answerable questions are silent); `ralph_halted` / `ralph_completed` /
+  `ralph_waiting` (edge) are the only loop kinds that reach FCM.
+- **Foreground suppression (T-S2/T-S3).** The server suppresses a push when the
+  app is open on that exact chat (`POST /api/v1/notify/presence` heartbeat, 45s
+  TTL). Different-chat or closed app → push goes out as normal.
+- **Offline/stall debounce (T-S4).** Server-side edge-triggered state machine:
+  a loop retrying every 60s on a quota outage pushes once on stall and stays
+  silent until it recovers and stalls again.
 
 ### 0.2.0
 
