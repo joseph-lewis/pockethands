@@ -450,6 +450,12 @@ def _env_dedup_window_s() -> float:
 DEFAULT_STALL_TTL_S = 21600.0  # 6 hours in seconds
 _STALL_TTL_ENV = "POCKETHANDS_STALL_TTL_S"
 
+# ── Foreground presence (T-S2 / PRD §5.1) ──────────────────────────────────
+# Per-user presence map with TTL. The app heartbeats "I'm foregrounded on this chat"
+# so the dispatcher can suppress pushes for that same chat (the user sees it live).
+DEFAULT_PRESENCE_TTL_S = 45.0  # 45 seconds in seconds
+_PRESENCE_TTL_ENV = "POCKETHANDS_PRESENCE_TTL_S"
+
 
 def _env_stall_ttl_s() -> float:
     """Resolve the stall TTL (seconds) from the env (default 6h)."""
@@ -468,6 +474,23 @@ def _env_stall_ttl_s() -> float:
         return DEFAULT_STALL_TTL_S
 
 
+def _env_presence_ttl_s() -> float:
+    """Resolve the presence TTL (seconds) from the env (default 45s)."""
+    raw = os.environ.get(_PRESENCE_TTL_ENV)
+    if raw is None:
+        return DEFAULT_PRESENCE_TTL_S
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        logger.warning(
+            "%s=%r is not a number; using default %ss",
+            _PRESENCE_TTL_ENV,
+            raw,
+            DEFAULT_PRESENCE_TTL_S,
+        )
+        return DEFAULT_PRESENCE_TTL_S
+
+
 # Stall entry carries state + expiry for GC.
 class _StallEntry:
     """Per-(user, project) stall state entry.
@@ -481,6 +504,24 @@ class _StallEntry:
     def __init__(self, state: str, expiry: float) -> None:
         self.state = state  # "armed" | "stalled"
         self.expiry = expiry  # monotonic timestamp
+
+
+# Foreground presence entry (T-S2 / PRD §5.1). Per-user, per-conversation
+# presence with TTL. The app heartbeats "I'm foregrounded on this chat" so
+# the dispatcher can suppress pushes for that same chat (the user sees it live).
+class _ForegroundPresence:
+    """Per-user foreground presence entry.
+
+    ``conversation_id`` is the chat the user is actively watching (or None if
+    backgrounded). ``expiry`` is the monotonic timestamp after which the entry
+    is considered expired (TTL safety valve).
+    """
+
+    __slots__ = ("conversation_id", "expiry")
+
+    def __init__(self, conversation_id: Optional[str], expiry: float) -> None:
+        self.conversation_id = conversation_id
+        self.expiry = expiry
 
 
 
@@ -706,6 +747,11 @@ class PushDispatcher:
             tuple[str, str], _StallEntry
         ] = {}
         self._stall_ttl_s = _env_stall_ttl_s()
+        # Foreground presence store (T-S2 / PRD §5.1): per-user presence map with TTL.
+        # The app heartbeats "I'm foregrounded on this chat" so pushes to that chat
+        # are suppressed (the user sees it live). Keys are GC'd on expiry.
+        self._presence: dict[str, _ForegroundPresence] = {}
+        self._presence_ttl_s = _env_presence_ttl_s()
 
     @property
     def fcm_enabled(self) -> bool:
@@ -809,6 +855,19 @@ class PushDispatcher:
                     project_id,
                 )
 
+        # Foreground suppression (T-S3 / PRD §5.3): if the user is foregrounded
+        # on the same chat, suppress the push (they see it live). App backgrounded
+        # or on a different chat → push goes out. Fail-open on lookup error.
+        if self._foreground_should_suppress(user_id=user_id, conversation_id=conversation_id):
+            logger.info(
+                "push: foreground-suppressed kind=%s user=%s conversation=%s "
+                "(user is actively viewing this chat)",
+                kind,
+                user_id,
+                conversation_id,
+            )
+            return 0
+
         successes = 0
 
         topic_message = build_payload(
@@ -873,6 +932,50 @@ class PushDispatcher:
         # First arrival (or the window has expired): record it and allow the send.
         self._dedup_state[key] = (now + self._dedup_window_s, source)
         return False
+
+    # ── Foreground presence helpers (T-S2 / T-S3) ──────────────────────────
+
+    def set_presence(self, *, user_id: str, conversation_id: Optional[str]) -> None:
+        """Set/clear the user's foreground presence (T-S2 / PRD §5.1).
+
+        ``conversation_id`` is the chat the user is actively viewing, or ``None``
+        if the app is backgrounded / on the list screen. Presence has a TTL so
+        a missed heartbeat doesn't wedge suppression forever.
+        """
+        now = self._monotonic()
+        if conversation_id is None:
+            # Clear presence: remove the entry entirely
+            if user_id in self._presence:
+                del self._presence[user_id]
+        else:
+            # Set presence: refresh TTL
+            self._presence[user_id] = _ForegroundPresence(
+                conversation_id=conversation_id,
+                expiry=now + self._presence_ttl_s,
+            )
+
+    def _foreground_should_suppress(
+        self, *, user_id: str, conversation_id: str
+    ) -> bool:
+        """Return True if the push should be suppressed (T-S3 / PRD §5.3).
+
+        Suppression happens when:
+        - The user has a live foreground presence entry, AND
+        - That entry's ``conversation_id`` matches this push's ``conversation_id``, AND
+        - The entry hasn't expired (TTL check).
+
+        App open on a different chat or backgrounded → no suppression.
+        """
+        now = self._monotonic()
+        entry = self._presence.get(user_id)
+        if entry is None:
+            return False  # No presence → not foregrounded
+        if entry.expiry <= now:
+            # Expired → treat as no presence (lazy GC)
+            del self._presence[user_id]
+            return False
+        # Check conversation match
+        return entry.conversation_id == conversation_id
 
     def _stall_gc(self) -> None:
         """Garbage-collect expired stall entries (T-S4 / PRD §6.1 TTL safety valve)."""
