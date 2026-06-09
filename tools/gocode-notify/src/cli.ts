@@ -49,6 +49,42 @@ export const COMMAND_ALIASES: Readonly<Record<string, Command>> = {
 
 export type Command = (typeof COMMANDS)[number];
 
+/**
+ * Read all available data from `process.stdin` when it is a pipe (not a TTY),
+ * returning the full content as a string. Best-effort: returns an empty string on
+ * any error or if stdin is a TTY (no data to consume). Used by {@link cmdOnStop}
+ * to consume the Cursor `stop` hook's JSON payload (T-CUR1 / PRD §8.5).
+ *
+ * The read is bounded to {@link MAX_STDIN_BYTES} to prevent a misbehaving hook
+ * from blocking with an enormous payload. The function resolves (never rejects)
+ * so it can never block the hook's turn.
+ */
+export const MAX_STDIN_BYTES = 65536; // 64 KiB — far more than any hook JSON
+
+export async function readStdinIfPipe(stream?: NodeJS.ReadableStream): Promise<string> {
+  const src = stream ?? process.stdin;
+  // In a TTY / non-pipe context there is nothing to read — return early so we
+  // never block waiting for input on an interactive terminal.
+  if ((src as NodeJS.ReadStream).isTTY) return "";
+  return new Promise<string>((resolve) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    src.on("data", (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.byteLength;
+      if (totalBytes <= MAX_STDIN_BYTES) chunks.push(buf);
+    });
+    src.on("end", () => {
+      try {
+        resolve(Buffer.concat(chunks).toString("utf8"));
+      } catch {
+        resolve("");
+      }
+    });
+    src.on("error", () => resolve(""));
+  });
+}
+
 export function printHelp(): void {
   console.log(
     [
@@ -491,6 +527,19 @@ export interface OnStopCommandDeps extends PathOpts {
   onStopImpl?: (opts: OnStopOptions) => Promise<Awaited<ReturnType<typeof onStop>>>;
   /** Sink for `--agent-driven` step lines (defaults to {@link stdoutSink}). */
   sink?: StepSink;
+  /**
+   * Raw stdin text from the hook process (T-CUR1 / PRD §8.5). When set, bypasses
+   * the real stdin read so tests can stub per-status without touching the TTY.
+   * The CLI reads process.stdin automatically when undefined AND stdin is a pipe
+   * (not a TTY). Pass an empty string to explicitly suppress reading.
+   */
+  hookStdin?: string;
+  /**
+   * Injectable stdin reader (defaults to reading `process.stdin`). Returns the
+   * full stdin contents as a string or an empty string on error/timeout. Tests
+   * should prefer the `hookStdin` shortcut over providing this function directly.
+   */
+  readStdin?: () => Promise<string>;
 }
 
 /**
@@ -509,6 +558,19 @@ export async function cmdOnStop(args: readonly string[], deps: OnStopCommandDeps
   const agent = isAgentDriven(flags);
   const sink = deps.sink ?? stdoutSink;
 
+  // Read the hook's stdin JSON (T-CUR1 / PRD §8.5). The Cursor `stop` hook pipes
+  // its event data to the process stdin; we consume it here so on-stop can map
+  // the `status` field to the correct notification kind. Best-effort: errors and
+  // TTY contexts return an empty string (falls back to `finished` in on_stop.ts).
+  //
+  // Injection priority: deps.hookStdin (test stub) > deps.readStdin (test reader)
+  // > real stdin read. An explicit empty string from deps.hookStdin means "no
+  // stdin provided" (do not read from the real process.stdin).
+  const hookStdin =
+    deps.hookStdin !== undefined
+      ? deps.hookStdin
+      : await (deps.readStdin ?? readStdinIfPipe)();
+
   const server = await resolveServerUrl(flagString(flags, "server"), deps);
   const run = deps.onStopImpl ?? onStop;
   const result = await run({
@@ -521,6 +583,7 @@ export async function cmdOnStop(args: readonly string[], deps: OnStopCommandDeps
     fetchImpl: deps.fetchImpl,
     timeoutMs: deps.timeoutMs,
     timestamp: deps.timestamp,
+    hookStdin,
   });
 
   const delivered =

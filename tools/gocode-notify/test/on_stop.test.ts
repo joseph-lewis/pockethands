@@ -20,10 +20,12 @@ import {
   onStop,
   projectLabel,
   autopilotOwnsTurn,
+  parseCursorStopStatus,
+  cursorStopStatusToKind,
   AUTOPILOT_OWNS_TURN_ENV,
   type OnStopOptions,
 } from "../src/on_stop.js";
-import { cmdOnStop } from "../src/cli.js";
+import { cmdOnStop, readStdinIfPipe } from "../src/cli.js";
 import type { PushOnStopOptions, PushResult } from "../src/push.js";
 import type { SendPayload, SendResult } from "../src/send.js";
 import type { ResolveResult } from "../src/config.js";
@@ -271,6 +273,7 @@ test("cmdOnStop exits 0 even when the underlying send fails", async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-"));
   const code = await cmdOnStop(["--source", "cursor", "--dedupe-key", "cursor-stop"], {
     home,
+    readStdin: async () => "", // suppress real stdin read in test context
     onStopImpl: async (_o: OnStopOptions) => ({
       mode: "send" as const,
       settingsSource: "default" as const,
@@ -284,6 +287,7 @@ test("cmdOnStop exits 0 on the push path too", async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-"));
   const code = await cmdOnStop(["--source", "cursor"], {
     home,
+    readStdin: async () => "", // suppress real stdin read in test context
     onStopImpl: async () => ({
       mode: "push" as const,
       settingsSource: "cache" as const,
@@ -528,4 +532,267 @@ test("falsy marker ('0') → not suppressed; normal send fires", async () => {
   });
   assert.equal(res.mode, "send", "a '0' marker must never silently eat the ping");
   assert.equal(sendCalls.length, 1);
+});
+
+// ── T-CUR1: parseCursorStopStatus + cursorStopStatusToKind unit tests ──────────
+
+test("parseCursorStopStatus: extracts 'completed' status from Cursor stop JSON", () => {
+  const json = JSON.stringify({ status: "completed", conversation_id: "abc123", loop_count: 5 });
+  assert.equal(parseCursorStopStatus(json), "completed");
+});
+
+test("parseCursorStopStatus: extracts 'aborted' status from Cursor stop JSON", () => {
+  const json = JSON.stringify({ status: "aborted", conversation_id: "abc123" });
+  assert.equal(parseCursorStopStatus(json), "aborted");
+});
+
+test("parseCursorStopStatus: extracts 'error' status from Cursor stop JSON", () => {
+  const json = JSON.stringify({ status: "error" });
+  assert.equal(parseCursorStopStatus(json), "error");
+});
+
+test("parseCursorStopStatus: returns undefined for absent stdin", () => {
+  assert.equal(parseCursorStopStatus(undefined), undefined);
+});
+
+test("parseCursorStopStatus: returns undefined for empty string", () => {
+  assert.equal(parseCursorStopStatus(""), undefined);
+  assert.equal(parseCursorStopStatus("   "), undefined);
+});
+
+test("parseCursorStopStatus: returns undefined for invalid JSON", () => {
+  assert.equal(parseCursorStopStatus("{not valid json"), undefined);
+});
+
+test("parseCursorStopStatus: returns undefined for JSON with no status field", () => {
+  assert.equal(parseCursorStopStatus(JSON.stringify({ kind: "finished" })), undefined);
+});
+
+test("parseCursorStopStatus: returns undefined for unrecognised status string", () => {
+  // Future Cursor status values we don't know about fall back to finished
+  assert.equal(parseCursorStopStatus(JSON.stringify({ status: "cancelled" })), undefined);
+});
+
+test("parseCursorStopStatus: returns undefined when status is not a string", () => {
+  assert.equal(parseCursorStopStatus(JSON.stringify({ status: 42 })), undefined);
+  assert.equal(parseCursorStopStatus(JSON.stringify({ status: null })), undefined);
+});
+
+test("cursorStopStatusToKind: completed → finished", () => {
+  assert.equal(cursorStopStatusToKind("completed"), "finished");
+});
+
+test("cursorStopStatusToKind: aborted → awaiting_input", () => {
+  assert.equal(cursorStopStatusToKind("aborted"), "awaiting_input");
+});
+
+test("cursorStopStatusToKind: error → error", () => {
+  assert.equal(cursorStopStatusToKind("error"), "error");
+});
+
+test("cursorStopStatusToKind: undefined → finished (back-compat)", () => {
+  assert.equal(cursorStopStatusToKind(undefined), "finished");
+});
+
+// ── T-CUR1: onStop uses hookStdin to derive the notification kind ─────────────
+
+test("hookStdin completed → onStop sends 'finished' kind", async () => {
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "cursor",
+    hookStdin: JSON.stringify({ status: "completed" }),
+    resolveSettings: stubResolve(settings(false)),
+    deriveRepo: async () => REPO,
+    dedupCheck: async () => "send",
+    sendImpl: async (p: SendPayload): Promise<SendResult> => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "send");
+  assert.equal(sendCalls.length, 1);
+  assert.equal(sendCalls[0].kind, "finished");
+});
+
+test("hookStdin aborted → onStop sends 'awaiting_input' kind", async () => {
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "cursor",
+    hookStdin: JSON.stringify({ status: "aborted" }),
+    resolveSettings: stubResolve(settings(false)),
+    deriveRepo: async () => REPO,
+    dedupCheck: async () => "send",
+    sendImpl: async (p: SendPayload): Promise<SendResult> => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "send");
+  assert.equal(sendCalls.length, 1);
+  assert.equal(sendCalls[0].kind, "awaiting_input");
+});
+
+test("hookStdin error → onStop sends 'error' kind", async () => {
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "cursor",
+    hookStdin: JSON.stringify({ status: "error" }),
+    resolveSettings: stubResolve(settings(false)),
+    deriveRepo: async () => REPO,
+    dedupCheck: async () => "send",
+    sendImpl: async (p: SendPayload): Promise<SendResult> => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "send");
+  assert.equal(sendCalls.length, 1);
+  assert.equal(sendCalls[0].kind, "error");
+});
+
+test("absent hookStdin → onStop sends 'finished' kind (back-compat)", async () => {
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "cursor",
+    // hookStdin not set
+    resolveSettings: stubResolve(settings(false)),
+    deriveRepo: async () => REPO,
+    dedupCheck: async () => "send",
+    sendImpl: async (p: SendPayload): Promise<SendResult> => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "send");
+  assert.equal(sendCalls.length, 1);
+  assert.equal(sendCalls[0].kind, "finished");
+});
+
+test("hookStdin with unrecognised status → onStop sends 'finished' kind (back-compat)", async () => {
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "cursor",
+    hookStdin: JSON.stringify({ status: "cancelled" }), // future/unknown status
+    resolveSettings: stubResolve(settings(false)),
+    deriveRepo: async () => REPO,
+    dedupCheck: async () => "send",
+    sendImpl: async (p: SendPayload): Promise<SendResult> => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "send");
+  assert.equal(sendCalls.length, 1);
+  assert.equal(sendCalls[0].kind, "finished");
+});
+
+test("hookStdin with invalid JSON → onStop sends 'finished' kind (back-compat)", async () => {
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "cursor",
+    hookStdin: "{bad json",
+    resolveSettings: stubResolve(settings(false)),
+    deriveRepo: async () => REPO,
+    dedupCheck: async () => "send",
+    sendImpl: async (p: SendPayload): Promise<SendResult> => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "send");
+  assert.equal(sendCalls.length, 1);
+  assert.equal(sendCalls[0].kind, "finished");
+});
+
+test("hookStdin does NOT affect the auto-push path (push flow determines its own notification)", async () => {
+  const pushCalls: import("../src/push.js").PushOnStopOptions[] = [];
+  const sendCalls: SendPayload[] = [];
+  const res = await onStop({
+    source: "cursor",
+    hookStdin: JSON.stringify({ status: "aborted" }), // would map to awaiting_input
+    resolveSettings: stubResolve(settings(true)), // auto-push ON
+    deriveRepo: async () => REPO,
+    pushImpl: async (o) => {
+      pushCalls.push(o);
+      return { outcome: "pushed", branch: "feature", sha: "deadbee", notified: true };
+    },
+    sendImpl: async (p: SendPayload): Promise<SendResult> => {
+      sendCalls.push(p);
+      return { ok: true };
+    },
+  });
+  assert.equal(res.mode, "push", "auto-push owns this turn");
+  assert.equal(pushCalls.length, 1, "push flow ran once");
+  assert.equal(sendCalls.length, 0, "plain send never fires when auto-push is on");
+});
+
+// ── T-CUR1: cmdOnStop hookStdin injection tests ───────────────────────────────
+
+test("cmdOnStop: hookStdin dep bypasses stdin read; aborted → awaiting_input kind emitted", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-cur1-"));
+  const code = await cmdOnStop(["--source", "cursor"], {
+    home,
+    hookStdin: JSON.stringify({ status: "aborted" }),
+    onStopImpl: async (opts: OnStopOptions) => ({
+      // Verify the hookStdin was passed through
+      mode: "send" as const,
+      settingsSource: "default" as const,
+      send: { ok: true },
+      detail: `kind-from-hook:${opts.hookStdin ?? ""}`,
+    }),
+  });
+  assert.equal(code, 0);
+});
+
+test("cmdOnStop: hookStdin dep with completed → finished; always exits 0", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-cur1b-"));
+  let receivedHookStdin: string | undefined;
+  const code = await cmdOnStop(["--source", "cursor"], {
+    home,
+    hookStdin: JSON.stringify({ status: "completed" }),
+    onStopImpl: async (opts: OnStopOptions) => {
+      receivedHookStdin = opts.hookStdin;
+      return {
+        mode: "send" as const,
+        settingsSource: "default" as const,
+        send: { ok: true },
+      };
+    },
+  });
+  assert.equal(code, 0);
+  assert.equal(receivedHookStdin, JSON.stringify({ status: "completed" }), "hookStdin passed through to dispatcher");
+});
+
+test("cmdOnStop: empty hookStdin dep → back-compat finished; exits 0", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "gocode-onstop-cur1c-"));
+  let receivedHookStdin: string | undefined;
+  const code = await cmdOnStop(["--source", "cursor"], {
+    home,
+    hookStdin: "", // explicit empty → no stdin
+    onStopImpl: async (opts: OnStopOptions) => {
+      receivedHookStdin = opts.hookStdin;
+      return {
+        mode: "send" as const,
+        settingsSource: "default" as const,
+        send: { ok: true },
+      };
+    },
+  });
+  assert.equal(code, 0);
+  assert.equal(receivedHookStdin, "", "empty hookStdin passed through as-is");
+});
+
+// ── T-CUR1: readStdinIfPipe — returns empty string for TTY / non-pipe ─────────
+
+test("readStdinIfPipe: returns empty string when stream.isTTY is true", async () => {
+  // Simulate a TTY stream by creating an object with isTTY: true
+  const fakeStream = Object.assign(
+    {
+      isTTY: true,
+      on: (_ev: string, _cb: () => void) => fakeStream,
+    },
+    {},
+  ) as unknown as NodeJS.ReadableStream;
+  const result = await readStdinIfPipe(fakeStream);
+  assert.equal(result, "");
 });

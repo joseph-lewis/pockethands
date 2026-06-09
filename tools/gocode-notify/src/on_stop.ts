@@ -34,7 +34,7 @@ import {
   type PushResult,
   type ResolvedPushSettings,
 } from "./push.js";
-import { appendLog, send, type SendPayload, type SendResult } from "./send.js";
+import { appendLog, send, type SendPayload, type SendResult, type NotifyKind } from "./send.js";
 import { checkDedupLock, type DedupDecision } from "./dedup_lock.js";
 import type { NotifySettings } from "./settings.js";
 import type { PathOpts } from "./creds.js";
@@ -115,6 +115,16 @@ export interface OnStopOptions extends PathOpts {
    * without mutating the real process environment.
    */
   env?: NodeJS.ProcessEnv;
+  /**
+   * Raw stdin JSON from the Cursor `stop` hook (T-CUR1 / PRD §8.5). When present
+   * and parseable, the dispatcher maps `status` to the right kind:
+   *   - `completed`  → `finished`          (today's behaviour — keep)
+   *   - `aborted`    → `awaiting_input`     (nearest Cursor signal to "needs you")
+   *   - `error`      → `error`              (agent hit an error)
+   * Back-compatible: absent/unparseable/unrecognised status → `finished`.
+   * Only used by the plain-send path (auto-push handles its own notification kind).
+   */
+  hookStdin?: string;
 
   // ── injectable dependencies (defaulted to the real implementations) ──
   /** Settings resolver. Defaults to {@link resolveNotifySettings}. */
@@ -129,6 +139,57 @@ export interface OnStopOptions extends PathOpts {
   dedupCheck?: DedupCheckFn;
   /** Best-effort logger. Defaults to appending to `~/.gocode/notify.log`. */
   log?: (line: string) => void | Promise<void>;
+}
+
+/**
+ * The `status` values Cursor emits in the `stop` hook's stdin JSON (PRD §8.5).
+ * Cursor docs: `'completed' | 'aborted' | 'error'` (2026-06).
+ */
+export type CursorStopStatus = "completed" | "aborted" | "error";
+
+/**
+ * Parse the Cursor `stop` hook stdin JSON and extract the `status` field.
+ * Best-effort: returns `undefined` on absent/empty/unparseable input or when the
+ * `status` field is missing, so the caller falls back to `finished` gracefully.
+ * Never throws.
+ */
+export function parseCursorStopStatus(stdin: string | undefined): CursorStopStatus | undefined {
+  if (!stdin || stdin.trim() === "") return undefined;
+  try {
+    const parsed = JSON.parse(stdin) as unknown;
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "status" in parsed &&
+      typeof (parsed as Record<string, unknown>).status === "string"
+    ) {
+      const s = (parsed as Record<string, string>).status;
+      if (s === "completed" || s === "aborted" || s === "error") return s;
+    }
+  } catch {
+    // Unparseable stdin → fall back to `finished` (back-compat)
+  }
+  return undefined;
+}
+
+/**
+ * Map a Cursor `stop` status to the appropriate {@link NotifyKind} (T-CUR1 / PRD §8.5):
+ *   - `completed`  → `finished`          (agent turned cleanly)
+ *   - `aborted`    → `awaiting_input`     (agent yielded back to the human)
+ *   - `error`      → `error`              (agent hit an error)
+ *   - `undefined`  → `finished`           (back-compat: absent/unrecognised)
+ */
+export function cursorStopStatusToKind(status: CursorStopStatus | undefined): NotifyKind {
+  switch (status) {
+    case "completed":
+      return "finished";
+    case "aborted":
+      return "awaiting_input";
+    case "error":
+      return "error";
+    default:
+      return "finished"; // back-compat: absent/unrecognised → finished
+  }
 }
 
 /** Slice the merged settings down to what the push flow consumes. */
@@ -281,14 +342,23 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
       return { mode: "push", settingsSource: resolved.source, push, repo, detail: push.detail };
     }
 
-    // ── Step 3b: auto-push off → the plain `finished` notification (legacy flow). ──
+    // ── Step 3b: auto-push off → the plain notification (legacy flow). ──
+    // Derive the notification kind from the Cursor stop hook's stdin JSON (T-CUR1
+    // / PRD §8.5). The status maps:
+    //   completed  → finished          (agent turned cleanly)
+    //   aborted    → awaiting_input    (agent yielded back to the human)
+    //   error      → error             (agent hit an error)
+    //   absent     → finished          (back-compat: no stdin or unrecognised status)
+    const hookStatus = parseCursorStopStatus(opts.hookStdin);
+    const sendKind = cursorStopStatusToKind(hookStatus);
+
     if (opts.dryRun) {
-      await logLine(`dry-run: would send finished (auto-push off, source: ${source}, settings: ${resolved.source})`);
+      await logLine(`dry-run: would send ${sendKind} (auto-push off, source: ${source}, settings: ${resolved.source})`);
       return { mode: "dry-run-send", settingsSource: resolved.source, repo };
     }
 
     // Client fast-path cross-source dedup (T-N2 / PRD §2.2): before the plain
-    // `finished` send, consult a short-TTL lock keyed by repo+kind+minute-bucket.
+    // send, consult a short-TTL lock keyed by repo+kind+minute-bucket.
     // If another source (e.g. the Cursor `stop` hook vs this Claude `Stop` hook)
     // already claimed the bucket within the window, skip OUR local send — the
     // first arrival's notification stands. Best-effort + fail-open: the check
@@ -300,7 +370,7 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
     try {
       decision = await dedupCheck({
         repoKey: repo?.repo_key,
-        kind: "finished",
+        kind: sendKind,
         source,
         windowMs: opts.dedupWindowMs,
         home: opts.home,
@@ -309,16 +379,16 @@ export async function onStop(opts: OnStopOptions = {}): Promise<OnStopResult> {
       decision = "send"; // defence in depth — never let dedup block the send
     }
     if (decision === "suppress") {
-      await logLine(`dedup fast-path → suppressed duplicate finished (source: ${source}, settings: ${resolved.source})`);
+      await logLine(`dedup fast-path → suppressed duplicate ${sendKind} (source: ${source}, settings: ${resolved.source})`);
       return { mode: "deduped", settingsSource: resolved.source, repo };
     }
 
-    const payload: SendPayload = { kind: "finished", source };
+    const payload: SendPayload = { kind: sendKind, source };
     const project = projectLabel(repo, cwd);
     if (project) payload.project = project;
     if (opts.dedupeKey) payload.dedupe_key = opts.dedupeKey;
     const sent = await sendImpl(payload);
-    await logLine(`send path → finished ${sent.ok ? "delivered" : "failed"} (source: ${source}, settings: ${resolved.source})`);
+    await logLine(`send path → ${sendKind} ${sent.ok ? "delivered" : "failed"} (source: ${source}, settings: ${resolved.source})`);
     return { mode: "send", settingsSource: resolved.source, send: sent, repo };
   } catch (err) {
     // Defence in depth: the dispatcher must never throw. Degrade to a logged
