@@ -1,10 +1,71 @@
 ---
 tags: [project-doc, pockethands, gocode, autopilot, ralph, clarification, notifications, oracle, ux]
 date: 2026-06-05
-status: planned
+revised: 2026-06-09
+status: queued
+owner: joseph-lewis
+sequencing: "Build AFTER the Notify Human-Gating PRD (homer-20260609-230931). Part B (coalescing) MUST build on top of that PRD's _gate_and_dispatch + PUSH_WORTHY_KINDS, not the old fire_async_push path. See §0.1."
 ---
 
 # PocketHands — Front-Loaded Clarification + Notification Coalescing
+
+> **2026-06-09 REVISION NOTE (read first).** This PRD was authored 2026-06-05 and
+> never ran. Since then a **Notify Human-Gating PRD** has been built (Homer loop
+> `homer-20260609-230931`) which reworks the entire server notification gate. That
+> changes Part B materially and adds a hard dependency. This revision:
+> 1. Re-targets **Part B** to build ON TOP of the new gate (not the old
+>    `fire_async_push`), since `ralph_question` is now demoted to **never-push**.
+> 2. Adds **§0.1 — dependency + no-regression guardrails** so the loop that builds
+>    this CANNOT undo the Notify Human-Gating work.
+> 3. Leaves **Part A** (the high-value pre-flight clarification sweep) essentially
+>    unchanged — it has zero overlap with the notify work.
+> 4. Marks `status: queued` — this is queued to Homer to auto-advance AFTER the
+>    Notify Human-Gating loop finishes cleanly (so Part B builds on its committed
+>    output, never concurrently).
+
+## 0.1 Dependency + NO-REGRESSION guardrails (2026-06-09)
+
+**Hard dependency:** the **Notify Human-Gating PRD** must be SHIPPED before Part B
+is built. It introduces these primitives in
+`.pockethands-patches/v0/openhands/server/push/dispatcher.py`, and Part B builds on
+them rather than reinventing or bypassing them:
+
+- `PUSH_WORTHY_KINDS` frozenset + `_is_push_worthy(kind)` — and it **demotes
+  `ralph_question` + `ralph_advanced` to NON-push info kinds** (logged, never FCM'd).
+- `_gate_and_dispatch` — the SINGLE shared gate run by BOTH `/api/v1/notify/send`
+  and `/api/v1/ralph/notify` (Notify-Gating INV-4: no second classifier).
+- A per-`(user, project)` offline/quota-stall state machine with edge-triggered
+  debounce (`ralph_waiting` → stalled → `ralph_resumed` re-arm; TTL safety valve).
+- Foreground-presence suppression (`POST /api/v1/notify/presence`).
+
+**NO-REGRESSION GUARDRAILS (no caveats — these are acceptance criteria):**
+
+1. **Do NOT re-promote `ralph_question` to a push kind.** The Notify-Gating PRD
+   intentionally made Oracle questions silent. Part B's coalescing applies ONLY to
+   kinds that are ALREADY in `PUSH_WORTHY_KINDS` (the genuine human-needed events:
+   `ralph_halted`/`awaiting_human`, `paused_max_failures`, `ralph_synth_question`,
+   `ralph_completed`). It must NOT add `ralph_question` back to the push set.
+2. **Coalesce INSIDE `_gate_and_dispatch`, after the gate, never around it.** The
+   debounce wraps the dispatch of ALREADY-push-worthy, already-gate-passed events.
+   It must run AFTER push-worthiness + presence-suppression + stall-state checks,
+   so it can never resurrect a notification the gate suppressed.
+3. **Do NOT touch the offline/quota-stall state machine or its edge-trigger.** The
+   coalescing debounce is a SEPARATE, additive layer keyed on
+   `(user, project, kind)`; it must not merge with, reset, or interfere with the
+   stall machine's arm/disarm transitions.
+4. **`user_blocking` halts still fire immediately** (Part B §3.3) — never held by
+   the coalesce window. This is unchanged and reinforces Notify-Gating's intent.
+5. **All Notify-Gating pytest suites must stay GREEN.** Part B adds new tests; it
+   must not modify or weaken the Notify-Gating tests (foreground suppression,
+   stall edge-trigger, push-worthiness). If a Notify-Gating test would need to
+   change, STOP and raise a question — that's a regression signal.
+
+**Net effect on Part B scope:** because `ralph_question` is now never-push, the
+original "coalesce N question pushes → one" goal is mostly **already achieved** by
+the Notify-Gating demotion. Part B's REMAINING value is narrower: coalesce
+**multiple genuine, push-worthy human-needed events** that land in the same window
+(e.g. two distinct `ralph_halted`/setup-question events) into ONE "N items need
+you" push — using the new `_gate_and_dispatch` seam. See revised §3.
 
 ## 0. TL;DR / why this PRD exists
 
@@ -175,46 +236,58 @@ file format the in-loop oracle uses (`loop_body.md` step 11 already says "check
 
 Either way: **answer-once-then-walk-away**, which is the product promise.
 
-## 3. Part B — notification coalescing (debounce the rare mid-run pings)
+## 3. Part B — notification coalescing (REVISED 2026-06-09: build on the new gate)
 
-Even with the pre-flight sweep, a long run *can* surface a few genuine, truly
-unforeseeable blockers. Today each escalation calls `fire_async_push` → one push
-per question. If two or three land in the same window, that's two or three pings.
+> **REVISED.** The original Part B (coalesce N `ralph_question` pushes → one) is
+> now **mostly redundant**: the Notify Human-Gating PRD demoted `ralph_question`
+> to a **never-push** info kind, so those pings no longer fire at all. The
+> remaining, still-valuable Part B is narrower and MUST build on the new gate.
+> Read §0.1 guardrails before implementing.
+
+**What's left to coalesce:** genuine, **already-push-worthy human-needed events**
+(`ralph_halted`/`awaiting_human`, `paused_max_failures`, `ralph_synth_question`,
+`ralph_completed`). If two distinct such events land close together (e.g. a setup
+question AND a halt-needs-human within seconds), that's two pings — Part B
+debounces *same-kind* push-worthy events into ONE "N items need you" push.
 
 ### 3.1 The coalescing rule
 
-- **Debounce window.** When an in-loop question escalates (below oracle
-  threshold), don't fire its push immediately. Hold for a short window
-  (`ralph_notify_coalesce_window_secs`, default e.g. 90s).
-- **Coalesce.** Any additional escalations within the window join the same pending
-  notification. When the window closes, fire **ONE** push:
-  - 1 question → `❓ Autopilot — needs your input` (today's copy, unchanged).
-  - N≥2 questions → `❓ Autopilot — N questions need you` (body lists them; tap
-    opens the dashboard showing all N pending).
-- **The dashboard is the source of truth** (it already lists all pending
-  questions). Coalescing only changes how many *push* notifications fire — never
-  loses a question. A question always reaches `answered/` or the dashboard.
-- **Still distinctly labelled.** Coalescing applies WITHIN a kind. A halt
-  (`ralph_halted` ⚠️) and a question (`ralph_question` ❓) never merge into one
-  ambiguous push — they stay separate, distinctly-labelled events (Shared-Spine
-  §5.3). We only coalesce *same-kind* events.
+- **Runs INSIDE `_gate_and_dispatch`, AFTER the gate (guardrail §0.1.2).** Only
+  events that have already passed push-worthiness + foreground-suppression +
+  stall-state checks are eligible. Coalescing can NEVER resurrect a suppressed or
+  demoted notification.
+- **Debounce window.** A push-worthy event isn't dispatched immediately; hold for
+  a short window (`ralph_notify_coalesce_window_secs`, default e.g. 90s), keyed on
+  `(user, project, kind)`.
+- **Coalesce same-kind only.** Additional push-worthy events of the SAME kind
+  within the window join the pending dispatch. When the window closes, fire ONE
+  push:
+  - 1 event → today's single-event copy (unchanged).
+  - N≥2 → `⚠️ Autopilot — N items need you` (body lists them; tap opens the
+    dashboard). Distinct kinds (`ralph_halted` ⚠️ vs `ralph_synth_question` ❓)
+    NEVER merge — they stay separate, distinctly-labelled events (Shared-Spine
+    §5.3 + Notify-Gating push-worthiness).
+- **The dashboard is the source of truth.** Coalescing only changes how many
+  *push* notifications fire — never loses an event; everything still lands on the
+  dashboard / on disk.
 
-### 3.2 Where it lives (single notification path)
+### 3.2 Where it lives (the new single gate, NOT the old path)
 
-Coalescing is implemented in the shared notification path
-(`ralph_events.send_ralph_event` / the `fire_async_push` caller in
-`ralph_answer_question.sh`), NOT per-entry-point — so every loop (app, IDE-launch,
-DW) inherits it. This satisfies Shared-Spine INV-3 (one notification path). The
-debounce state is per-loop (`.ralph/notify/pending-coalesce.json`), so two
-different users' loops never cross-coalesce (isolation preserved).
+Coalescing is implemented as an **additive layer inside `_gate_and_dispatch`**
+(the single shared gate the Notify Human-Gating PRD created, run by BOTH
+`/api/v1/notify/send` and `/api/v1/ralph/notify`). It does **NOT** live in the old
+`ralph_events.send_ralph_event` / `fire_async_push` path (that path is superseded
+by the gate). This satisfies Notify-Gating INV-4 (one classifier) and Shared-Spine
+INV-3 (one notification path). The debounce state is per-`(user, project, kind)`,
+separate from the stall state machine (guardrail §0.1.3), so users never
+cross-coalesce (isolation preserved).
 
 ### 3.3 Interaction with `user_blocking` halts
 
-A `user_blocking` question (human-only blocker — secret paste, hardware, second
-account) HALTS the loop immediately and is **not** coalesced or delayed — it fires
-its push right away, because the loop is fully stopped and the user must act for
-anything else to proceed. Coalescing only applies to non-halting `blocking`
-oracle-escalations where the loop could keep grinding other tasks.
+A `user_blocking` halt (human-only blocker — secret paste, hardware, second
+account) fires its push **immediately**, never held by the coalesce window
+(guardrail §0.1.4). The loop is fully stopped; the user must act. Coalescing only
+batches non-halting push-worthy events that arrive close together.
 
 ## 4. Acceptance tracker (Ralph checklist)
 
@@ -223,10 +296,11 @@ oracle-escalations where the loop could keep grinding other tasks.
 - [ ] (T2) Adaptive skip-if-clear: the sweep emits NOTHING (no card, no push, no speed-bump) when the PRD is already fully determined; gated behind `ralph_mode_ask_if_ambiguous` (shared with Shared-Spine §5.2 eager-ask). Tests: fully-specified PRD → no sweep round + loop starts immediately; ambiguous PRD → one batched round.
 - [ ] (T3) Batched round + cap: when it asks, the sweep emits ONE `pockethands.question.v1` round (`origin: ralph_preflight`), capped at 4 questions, batching ALL material ambiguities together (never drip). Test: a PRD with 3 scattered ambiguities yields ONE card with ≤4 questions, not 3 cards.
 - [ ] (T4) Pre-seed answered/: the sweep writes answers to `.ralph/questions/answered/` in the existing oracle file format BEFORE iter 1, and records Q→A via `/api/v1/oracle/record`. Test: an iter that would raise pre-answered question Q finds it in answered/ and proceeds without escalating (drip-feed eliminated).
-- [ ] (T5) Surface as `ralph_synth_question` push on detached paths (reuses Shared-Spine §5.3 kind, emoji ❓, `autopilot:"true"`); no double-fire when the app shows the card inline.
-- [ ] (T6) Notification coalescing: add a debounce window (`ralph_notify_coalesce_window_secs`, default 90) in the shared `fire_async_push` path; N≥2 same-kind escalations within the window fire ONE "N questions need you" push; 1 → today's single-question copy. Per-loop state file; isolation preserved.
+- [ ] (T5) Surface as `ralph_synth_question` push on detached paths (reuses Shared-Spine §5.3 kind, emoji ❓, `autopilot:"true"`); no double-fire when the app shows the card inline. NOTE: `ralph_synth_question` MUST already be in `PUSH_WORTHY_KINDS` (Notify-Gating T-S1) — verify, do not re-add `ralph_question`.
+- [ ] (T6) Notification coalescing (REVISED): add a debounce window (`ralph_notify_coalesce_window_secs`, default 90) INSIDE `_gate_and_dispatch` (the Notify-Gating shared gate), running AFTER push-worthiness + presence + stall-state checks. N≥2 SAME-KIND already-push-worthy events within the window fire ONE "N items need you" push; 1 → today's single-event copy. State keyed on `(user, project, kind)`, SEPARATE from the stall state machine. Pytest: 2 distinct `ralph_halted` within window → 1 push; a demoted `ralph_question` is NEVER coalesced or pushed (it was gated out upstream).
+- [ ] (T6b) NO-REGRESSION (guardrail §0.1): all Notify Human-Gating pytest suites (push-worthiness, foreground suppression, stall edge-trigger) stay GREEN unmodified; `ralph_question` stays NON-push; coalescing never resurrects a gate-suppressed event. Pytest asserts the full Notify-Gating matrix still passes alongside the new coalesce tests.
 - [ ] (T7) `user_blocking` exemption: human-only blockers fire immediately, never coalesced/delayed (loop is fully halted). Test asserts a `user_blocking` push is not held by the debounce window.
-- [ ] (T8) Spine inheritance test: assert the pre-flight sweep + coalescing apply identically to an app-launched and (skip-with-TODO) an IDE-launched loop — same code path, not per-entry. Aligns with Shared-Spine INV-1/INV-3.
+- [ ] (T8) Spine inheritance test: assert the pre-flight sweep + coalescing apply identically to an app-launched and (skip-with-TODO) an IDE-launched loop — same code path (the single `_gate_and_dispatch`), not per-entry. Aligns with Shared-Spine INV-1/INV-3 + Notify-Gating INV-4.
 - [ ] (T9) Docs: update `GOCODE_FEATURE_CATALOG.md` (front-loaded clarification + coalescing under the Autopilot section); write a `/docs` summary of the question lifecycle (synthesis → pre-flight sweep → in-loop oracle → coalesced escalation).
 - [ ] `flutter analyze` clean; server `pytest` (sweep + coalescing tests) green; isolation tests RED-on-leak and currently green; Sentinel pass.
 <!-- TASKS_END -->
