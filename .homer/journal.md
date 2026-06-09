@@ -1,3 +1,13 @@
+### iter-026 @ 2026-06-10 01:14
+- Task picked: T-L1: Snippet — update ralph-homer.sh with full kind contract + edge-only stall pattern
+- Result: success
+- Tests: pass (no test cmd configured)
+- Lint: pass (no lint cmd configured)
+- Sentinel: skipped (disabled)
+- Files changed: tools/gocode-notify/snippets/ralph-homer.sh
+- Commit: 1a5cc3b9
+- Notes: Expanded snippet from 2 minimal stanzas to a full documented contract. Added KIND CONTRACT table covering all 10 kinds with push-worthiness + when-to-emit. Added PATTERN 1 (completion), PATTERN 2 (halt — user_blocking/max-failures only, not oracle-answerable), PATTERN 3 (edge-only stall with _stall_notified flag + ralph_resumed on recovery), PATTERN 4 (oracle-answerable questions → silent, do NOT emit ralph_question). Changed loop_halted to ralph_halted in the halt stanza (ralph_halted is the more specific kind).
+
 ### iter-025 @ 2026-06-10 01:10
 - Task picked: T-CUR2: CLI — ensure cursor stop hook forwards stdin to on-stop; idempotent re-merge; tests
 - Result: success
