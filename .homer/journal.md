@@ -1,3 +1,8 @@
+### iter-032 @ 2026-06-10 01:38
+- Task picked: T-COV1: CLI/snippet — make the silent no-op LOUD
+- Actions: Moved UNPAIRED_WARNING constant from doctor.ts to status.ts (avoiding circular import). Doctor re-exports it for backward compat. Added UNPAIRED_WARNING surfacing to formatStatus when unpaired. Added 2 new tests to status.test.ts. Build + all 36 tests green.
+- Result: completed
+
 ### iter-031 @ 2026-06-10 01:34
 - Task picked: T-COV4: CLI — `gocode-notify doctor` self-diagnostic subcommand (PRD §8.6 R10)
 - Actions: Applied stash from prior partial iteration. Created `tools/gocode-notify/src/doctor.ts` with `gatherDoctor`/`formatDoctor`/`UNPAIRED_WARNING`; added `cmdDoctor`+`DoctorCommandDeps` to `cli.ts`; added `doctor` to COMMANDS + printHelp + runAsync dispatch; updated smoke.test.ts COMMANDS assertion; added 309-line `test/doctor.test.ts` with 19 tests covering all 5 checks, formatDoctor rendering, and cmdDoctor exit-0 contract.
