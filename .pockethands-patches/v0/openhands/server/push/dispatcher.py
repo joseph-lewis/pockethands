@@ -758,7 +758,7 @@ class PushDispatcher:
         """True iff a real send will actually go out for this dispatcher."""
         return self._config.fcm_enabled and self._fcm_client is not None
 
-    async def send_for_event(
+    async def _gate_and_dispatch(
         self,
         user_id: str,
         conversation_id: str,
@@ -767,20 +767,19 @@ class PushDispatcher:
         body: Optional[str] = None,
         data_extra: Optional[Mapping[str, str]] = None,
     ) -> int:
-        """Fan out one push event to a user's topic + every registered device.
+        """Single shared gate for BOTH /notify/send and /ralph/notify (T-S6 / INV-4).
 
-        Returns the count of successful FCM sends (topic counts as one;
-        each successful direct send counts as one more). A partial failure
-        (e.g. topic ok, one of two tokens 4xx) returns the partial count
-        without raising. When FCM is unconfigured returns 0.
+        Runs the IDENTICAL gate logic (presence + stall + push-worthiness) for
+        every push entry point so there is no second classifier to drift. Returns
+        the count of successful FCM sends (topic + per-token) or 0 when suppressed.
 
-        ``data_extra`` (string-only, see :func:`build_payload`) is shipped on
-        BOTH fan-out legs so a deep-link push (``git_conflict``) carries its
-        payload to every device whether it subscribed to the topic or is reached
-        directly.
-
-        Non-push-worthy kinds (e.g. ``ralph_question``, ``ralph_advanced``) are
-        logged server-side for observability but never sent to FCM (PRD §4 / T-S1).
+        Gate order (authoritative):
+        1. Push-worthiness check (T-S1): non-push-worthy kinds → logged, never FCM'd
+        2. FCM enabled check: unconfigured → warn-once, return 0
+        3. Cross-source dedup (T-N1): /notify/send path only (has repo key)
+        4. Stall state machine (T-S4): ralph_waiting edge-gate + resumed/completed re-arm
+        5. Foreground suppression (T-S3): same-chat foreground → suppress, fail-open
+        6. Fan-out: topic send + per-token direct sends
         """
         if not user_id:
             raise ValueError("user_id is required")
@@ -911,6 +910,42 @@ class PushDispatcher:
 
         return successes
 
+    async def send_for_event(
+        self,
+        user_id: str,
+        conversation_id: str,
+        kind: str,
+        title: Optional[str] = None,
+        body: Optional[str] = None,
+        data_extra: Optional[Mapping[str, str]] = None,
+    ) -> int:
+        """Fan out one push event to a user's topic + every registered device.
+
+        Returns the count of successful FCM sends (topic counts as one;
+        each successful direct send counts as one more). A partial failure
+        (e.g. topic ok, one of two tokens 4xx) returns the partial count
+        without raising. When FCM is unconfigured returns 0.
+
+        ``data_extra`` (string-only, see :func:`build_payload`) is shipped on
+        BOTH fan-out legs so a deep-link push (``git_conflict``) carries its
+        payload to every device whether it subscribed to the topic or is reached
+        directly.
+
+        Non-push-worthy kinds (e.g. ``ralph_question``, ``ralph_advanced``) are
+        logged server-side for observability but never sent to FCM (PRD §4 / T-S1).
+
+        This is now a thin wrapper over :meth:`_gate_and_dispatch` (T-S6 / INV-4)
+        so /notify/send and /ralph/notify run the IDENTICAL gate.
+        """
+        return await self._gate_and_dispatch(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            kind=kind,
+            title=title,
+            body=body,
+            data_extra=data_extra,
+        )
+
     def _dedup_should_suppress(
         self,
         *,
@@ -990,59 +1025,6 @@ class PushDispatcher:
             return False
         # Check conversation match
         return entry.conversation_id == conversation_id
-
-    def _stall_gc(self) -> None:
-        """Garbage-collect expired stall entries (T-S4 / PRD §6.1 TTL safety valve)."""
-        now = self._monotonic()
-        if self._stall_state:
-            expired = [
-                k for k, entry in self._stall_state.items()
-                if entry.expiry <= now
-            ]
-            for k in expired:
-                del self._stall_state[k]
-
-    def _stall_should_suppress(self, *, user_id: str, project_id: str) -> bool:
-        """Return True if ralph_waiting should be dropped (already stalled, T-S4).
-
-        Per-(user, project) edge-triggered debounce:
-        - First ralph_waiting while armed → push and transition to stalled
-        - Subsequent ralph_waiting while stalled → drop (spam suppression)
-        - Returns True (suppress) when already stalled, False (allow) when armed
-        """
-        self._stall_gc()
-        key = (user_id, project_id)
-        entry = self._stall_state.get(key)
-        now = self._monotonic()
-
-        # No entry or expired → armed, allow push and transition to stalled
-        if entry is None or entry.expiry <= now:
-            self._stall_state[key] = _StallEntry(
-                state="stalled",
-                expiry=now + self._stall_ttl_s,
-            )
-            return False
-
-        # Entry exists and not expired → check state
-        if entry.state == "stalled":
-            return True  # Already stalled, drop this waiting
-
-        # Armed state (should not happen, but fail-safe)
-        self._stall_state[key] = _StallEntry(
-            state="stalled",
-            expiry=now + self._stall_ttl_s,
-        )
-        return False
-
-    def _stall_rearm(self, *, user_id: str, project_id: str) -> None:
-        """Reset stall state to armed on ralph_resumed/completed/halted (T-S4).
-
-        Clears the stalled state so the next ralph_waiting edge will fire again.
-        """
-        key = (user_id, project_id)
-        # Remove the entry entirely → armed (no state means armed)
-        if key in self._stall_state:
-            del self._stall_state[key]
 
     def _stall_gc(self) -> None:
         """Garbage-collect expired stall entries (T-S4 / PRD §6.1 TTL safety valve)."""
