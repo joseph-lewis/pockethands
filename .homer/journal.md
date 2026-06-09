@@ -1,3 +1,10 @@
+### iter-033 @ 2026-06-10 01:42
+- Task picked: T-COV2: Snippet — crash-safe terminal notify via trap
+- Actions: Added PATTERN 5 to tools/gocode-notify/snippets/ralph-homer.sh — a `trap '_loop_crash_trap' EXIT` that fires `loop_halted` on any unexpected exit. Includes `_LOOP_EXITED` flag mechanism, `|| true` guards, SIGKILL limitation note, and minimal copy-paste block.
+- Gates: bash syntax check clean; test/lint no-ops both exit 0.
+- Result: completed
+- Commit: 9ae1b985
+
 ### iter-032 @ 2026-06-10 01:38
 - Task picked: T-COV1: CLI/snippet — make the silent no-op LOUD
 - Actions: Moved UNPAIRED_WARNING constant from doctor.ts to status.ts (avoiding circular import). Doctor re-exports it for backward compat. Added UNPAIRED_WARNING surfacing to formatStatus when unpaired. Added 2 new tests to status.test.ts. Build + all 36 tests green.
