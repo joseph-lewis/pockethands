@@ -15,6 +15,16 @@
 - Commit: e37e3280
 - Notes: Replaced all 9 REPLACE placeholder URLs with real HF GGUFs verified HTTP 200. Gated models (gemma-4-e2b, gemma-4-e4b, smollm3-3b) replaced with open equivalents. Recommended model changed to gemma-3-4b-it (ungated). 19 pre-existing test failures in T4/T1.4-related tests (not yet implemented features) — not introduced by this change.
 
+### iter-010 @ 2026-06-10 01:35
+- Task picked: T1.2 — Graceful 401/403 download error mapping + friendly copy
+- Result: success
+- Tests: pass (13 model_manager_service tests + 113 local_models suite; 0 failures)
+- Lint: pass
+- Sentinel: skipped
+- Files changed: pockethands/lib/features/local_models/model_manager_service.dart, pockethands/test/features/local_models/model_manager_service_test.dart
+- Commit: 96b3b34d
+- Notes: Added DownloadAuthException class; defaultDownloadOpener catches DioException 401/403 and throws typed friendly error; download() outer catch chain handles DownloadAuthException before generic catch to surface friendly copy without "Download failed:" prefix.
+
 ## Entry format
 
 ```
