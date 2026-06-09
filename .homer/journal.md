@@ -1,3 +1,10 @@
+### iter-029 @ 2026-06-10 01:22
+- Task picked: T-COV3: CLI — third-party one-liner + discoverability (PRD §8.6)
+- Actions: Added exported `STATUS_ONELINER_HINT` constant to `src/status.ts`; appended the hint to `formatStatus()` output; added new README section "Notify from any custom script (the minimal one-liner)" with the one-liner + kind table; updated Contents; added 2 tests in `status.test.ts` verifying hint content.
+- Gates: `npm run build` clean; `npm test` 403 pass / 3 fail (all 3 failures pre-existing, confirmed by git stash experiment; new T-COV3 tests green). Top-level test/lint gates (`echo no test cmd configured && true`) both exit 0.
+- Result: ok
+- Commit: bfe5332a
+
 ### iter-028 @ 2026-06-10 01:21
 - Task picked: T-CUR4: CLI — document the Cursor `stop.status`→kind mapping in README.md (folded into T-C2 0.3.0 bump)
 - Actions: Verified the mapping table was already present in README.md (The three triggers section, lines 128-140, added by iter-027 as T-C2 included this). Acceptance criterion "README contains the mapping table" fully satisfied. No code changes required — just checked the box.
