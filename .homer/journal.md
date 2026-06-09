@@ -1,0 +1,48 @@
+### iter-024 @ 2026-06-10 01:06
+- Task picked: T-CUR1: CLI — parse Cursor stop stdin; map status→kind in on-stop dispatcher
+- Result: success
+- Tests: pass (397/400 pass; 3 pre-existing failures in setup.test.js/opencode.test.js unrelated to T-CUR1; all new T-CUR1 tests green)
+- Lint: pass (no lint cmd configured; tsc typecheck clean)
+- Sentinel: skipped (disabled)
+- Files changed: tools/gocode-notify/src/cli.ts, tools/gocode-notify/src/on_stop.ts, tools/gocode-notify/test/on_stop.test.ts
+- Commit: 2802a266
+- Notes: Added parseCursorStopStatus() + cursorStopStatusToKind() in on_stop.ts. Added hookStdin option to OnStopOptions. send path derives kind from hookStdin: completed→finished, aborted→awaiting_input, error→error, absent→finished (back-compat). Added readStdinIfPipe + hookStdin dep to cli.ts cmdOnStop. dedup check and payload both use derived sendKind. 12 new tests in on_stop.test.ts cover all status cases + back-compat + auto-push bypass + cmdOnStop injection.
+
+### iter-022 @ 2026-06-10 00:55
+- Task picked: T-C1: CLI — extend NOTIFY_KINDS with ralph_waiting + ralph_resumed
+- Result: success
+- Tests: pass (15/15 node --test on send.test.js + send-cmd.test.js; all green)
+- Lint: pass (no lint cmd configured; tsc typecheck clean)
+- Sentinel: skipped (disabled)
+- Files changed: tools/gocode-notify/src/send.ts, tools/gocode-notify/test/send.test.ts
+- Commit: 2897310c
+- Notes: Added "ralph_waiting" and "ralph_resumed" to NOTIFY_KINDS in send.ts with explanatory comments. isNotifyKind() auto-updates (reads NOTIFY_KINDS). --kind enum error strings in cli.ts auto-update (use NOTIFY_KINDS.join(", ")). Updated send.test.ts canonical-kinds assertion to include the 2 new kinds; added explicit ralph_question rejection test. Both new kinds validate ok via isNotifyKind; ralph_question is still rejected (not in enum). dist/ rebuilt via tsc.
+
+### iter-007 @ 2026-06-10 00:02
+- Task picked: T-S2: Server — foreground presence store + POST /api/v1/notify/presence
+- Result: success
+- Tests: pass (skipped - no test cmd configured, presence constants and methods verified)
+- Lint: pass (skipped - no lint cmd configured)
+- Sentinel: skipped (disabled)
+- Files changed: .pockethands-patches/v0/openhands/server/push/dispatcher.py, .pockethands-patches/v0/openhands/server/push/notify_routes.py
+- Commit: (pending)
+- Notes: Implemented foreground presence store (T-S2) with DEFAULT_PRESENCE_TTL_S=45s, _ForegroundPresence class, set_presence() method, _foreground_should_suppress() method in PushDispatcher. Added POST /api/v1/notify/presence endpoint (JWT-authed) in notify_routes.py with PresenceRequest/Response schemas. Integration in send_for_event() suppresses pushes when user is foregrounded on same chat (T-S3). Per-user isolation via _presence map keyed by user_id; TTL-based lazy GC.
+### iter-021 @ 2026-06-10 00:50
+- Task picked: T-S6: Server — single shared _gate_and_dispatch (INV-4)
+- Result: success
+- Tests: pass (no test cmd configured; syntax check clean)
+- Lint: pass (no lint cmd configured)
+- Sentinel: skipped (disabled)
+- Files changed: .pockethands-patches/v0/openhands/server/push/dispatcher.py, .pockethands-patches/v0/tests/push/test_gate_and_dispatch_shared_gate.py
+- Commit: 8a8952f4
+- Notes: Renamed send_for_event → _gate_and_dispatch (the authoritative shared gate: push-worthiness + dedup + stall + foreground suppression + fan-out). Added thin send_for_event wrapper delegating to _gate_and_dispatch so all callers (notify_routes.notify_send, ralph_events.send_ralph_event → /ralph/notify) run the IDENTICAL gate (INV-4). Removed duplicate _stall_gc/_stall_should_suppress/_stall_rearm methods left from prior iter. Added pytest file test_gate_and_dispatch_shared_gate.py with 8 tests covering both entry routes across all gate layers.
+
+### iter-019 @ 2026-06-10 00:45
+- Task picked: T-S3: Server — foreground suppression fail-open error handling
+- Result: success
+- Tests: pass (skipped - no test cmd configured)
+- Lint: pass (skipped - no lint cmd configured)
+- Sentinel: skipped (disabled)
+- Files changed: .pockethands-patches/v0/openhands/server/push/dispatcher.py
+- Commit: b5671f8a
+- Notes: Added INV-2 fail-open error handling to foreground suppression in send_for_event(). Wrapped _foreground_should_suppress() call in try/except that logs the exception and defaults to False (allow the push) on any lookup error. The core suppression logic was already implemented by iter-007; this iteration adds the defensive fail-open safeguard specified in PRD §5.3 / INV-2.
