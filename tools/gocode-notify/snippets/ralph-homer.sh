@@ -210,3 +210,132 @@ _LOOP_EXITED=1
 #   trap '_loop_crash_trap' EXIT
 #
 # Then at every terminal exit path, set _LOOP_EXITED=1 before the final push.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PATTERN 6 — `terminal_halt` helper (PRD §8.7 R12)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# PROBLEM this solves:
+#   When a loop has many exit paths (task-complete, user_blocking halt,
+#   max-consecutive-failures, stall, explicit stop) each one must:
+#     1. Set _LOOP_EXITED=1       (so the crash trap stays silent)
+#     2. Send the right push kind
+#     3. Break out of the main loop
+#   Duplicating those 3 steps at every exit point is error-prone — it is easy
+#   to add a new `break` or `exit` path and forget the push.
+#
+# SOLUTION — one-call `terminal_halt <kind> <detail>`:
+#   Centralise the 3 steps in a single helper.  Every exit path calls the
+#   helper; the push is guaranteed by construction.
+#
+# TERMINAL KINDS — the three categories an exit can belong to:
+#
+#   ┌──────────────────────┬────────────────────────────────────────────────┐
+#   │ Kind                 │ When to use                                    │
+#   ├──────────────────────┼────────────────────────────────────────────────┤
+#   │ loop_halted          │ Loop stopped; a HUMAN is needed.               │
+#   │   (ralph_halted)     │ • user_blocking question raised                │
+#   │                      │ • max consecutive failures reached             │
+#   │                      │ • explicit operator stop (.homer/STOP file)    │
+#   ├──────────────────────┼────────────────────────────────────────────────┤
+#   │ loop_completed       │ Loop finished all work cleanly — all tasks     │
+#   │   (ralph_completed)  │ checked off or tracker fully satisfied.        │
+#   ├──────────────────────┼────────────────────────────────────────────────┤
+#   │ ralph_waiting        │ Loop cannot proceed right now (offline /       │
+#   │                      │ quota stall) — emit on the EDGE only (first    │
+#   │                      │ stall). Use PATTERN 3's _stall_notified guard  │
+#   │                      │ before calling terminal_halt with this kind.   │
+#   └──────────────────────┴────────────────────────────────────────────────┘
+#
+# SIGNATURE:
+#   terminal_halt <kind> <detail>
+#
+#   <kind>    — one of the terminal kinds above (loop_halted, loop_completed,
+#               ralph_halted, ralph_completed, ralph_waiting, …)
+#   <detail>  — short human-readable description that becomes --title / body text
+#               on the push notification.  Keep it under 80 chars.
+#
+# HOW TO USE — paste the function definition at the top of your loop script
+# (right after the _LOOP_EXITED + trap block), then call `terminal_halt` at
+# every exit point instead of inline _LOOP_EXITED=1 + gocode-notify + break.
+#
+# ─── PASTE THIS FUNCTION DEFINITION AT THE TOP OF YOUR LOOP SCRIPT ───────────
+
+terminal_halt() {
+  # terminal_halt <kind> <detail>
+  # Marks the loop as exiting (silences crash trap), sends the push, then
+  # breaks out of the enclosing loop.  Safe to call from inside `while`/`for`.
+  local _th_kind="${1:-loop_halted}"
+  local _th_detail="${2:-Loop exited}"
+  _LOOP_EXITED=1
+  gocode-notify send --kind "$_th_kind" --source ralph \
+    --project "$(basename "$PWD")" \
+    --title "$_th_detail" || true
+  # `break` exits the innermost loop.  If you call terminal_halt from a nested
+  # function inside the main loop, use `return` + then call `break` in the
+  # caller, or replace this with `exit 0` for a top-level script.
+  break
+}
+
+# ─── END OF FUNCTION DEFINITION ──────────────────────────────────────────────
+
+# ─── USAGE EXAMPLES — replace the inline _LOOP_EXITED=1 + send + break ───────
+
+# Example — loop completed cleanly:
+#   terminal_halt loop_completed "All tasks finished"
+
+# Example — loop halted (user_blocking question):
+#   terminal_halt ralph_halted "User action required — see .homer/questions/"
+
+# Example — loop halted (max consecutive failures):
+#   terminal_halt ralph_halted "Max consecutive failures reached — check logs"
+
+# Example — stall edge (wrap in the _stall_notified guard from PATTERN 3):
+#   if [[ "$_stall_notified" -eq 0 ]]; then
+#     terminal_halt ralph_waiting "Offline / quota stall — retrying when ready"
+#     # NOTE: terminal_halt breaks the loop here.  For a stall you may prefer
+#     # to stay in the loop and retry — in that case emit ralph_waiting inline
+#     # (PATTERN 3) and do NOT call terminal_halt (which would exit the loop).
+#   fi
+
+# ─── COMPLETE BOILERPLATE (combine PATTERN 5 + PATTERN 6) ────────────────────
+#
+# Minimal drop-in for a new loop script — covers crash-safe trap + terminal_halt:
+#
+#   _LOOP_EXITED=0
+#
+#   _loop_crash_trap() {
+#     [[ "${_LOOP_EXITED:-0}" -eq 0 ]] && \
+#       gocode-notify send --kind loop_halted --source ralph \
+#         --project "$(basename "$PWD")" \
+#         --title "Loop exited unexpectedly — check logs" || true
+#   }
+#   trap '_loop_crash_trap' EXIT
+#
+#   terminal_halt() {
+#     local _th_kind="${1:-loop_halted}"
+#     local _th_detail="${2:-Loop exited}"
+#     _LOOP_EXITED=1
+#     gocode-notify send --kind "$_th_kind" --source ralph \
+#       --project "$(basename "$PWD")" \
+#       --title "$_th_detail" || true
+#     break
+#   }
+#
+#   # Main loop
+#   while true; do
+#     # ... your loop body ...
+#
+#     if all_tasks_done; then
+#       terminal_halt loop_completed "All tasks finished"
+#     fi
+#     if user_blocking_halt; then
+#       terminal_halt ralph_halted "User action required"
+#     fi
+#     if max_failures_exceeded; then
+#       terminal_halt ralph_halted "Max consecutive failures reached"
+#     fi
+#   done
+#
+# Any path that exits without calling terminal_halt is caught by the trap.
+# Any path that calls terminal_halt gets exactly one push, then breaks cleanly.
