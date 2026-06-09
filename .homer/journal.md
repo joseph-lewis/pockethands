@@ -1,3 +1,11 @@
+### iter-028 @ 2026-06-10 01:21
+- Task picked: T-CUR4: CLI — document the Cursor `stop.status`→kind mapping in README.md (folded into T-C2 0.3.0 bump)
+- Actions: Verified the mapping table was already present in README.md (The three triggers section, lines 128-140, added by iter-027 as T-C2 included this). Acceptance criterion "README contains the mapping table" fully satisfied. No code changes required — just checked the box.
+- Tests: pass (no test cmd configured)
+- Lint: pass (no lint cmd configured)
+- Sentinel: skipped (disabled)
+- Result: ok
+
 ### iter-027 @ 2026-06-10 01:19
 - Task picked: T-C2: CLI — bump package 0.2.0 → 0.3.0, rebuild dist/, update README kind table
 - Actions: bumped package.json + src/version.ts to 0.3.0; added Cursor stop.status→kind mapping table to README Three Triggers section; updated kinds.* settings table to include ralph_waiting; added 0.3.0 changelog entry; updated readme-snippet.test.ts to match T-L1 richer snippet (≥2 send lines, halt alias OK); rebuilt with npm run build
