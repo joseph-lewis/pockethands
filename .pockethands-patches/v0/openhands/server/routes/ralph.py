@@ -1117,6 +1117,71 @@ async def ralph_synthesize(
     # it guarantees the contract the downstream auto-start depends on.
     _require_checkboxes(prd)
 
+    # ── PRE-FLIGHT CLARIFICATION SWEEP (Front-Loaded Clarification PRD §2.1) ──
+    # One LLM pass reads the WHOLE finished PRD + original message and surfaces
+    # ALL material ambiguities as a SINGLE batched round BEFORE the first
+    # grinding iteration.  The sweep is ADAPTIVE: if the PRD is already clear,
+    # it emits nothing and we proceed directly to auto-start.  If the sweep
+    # finds ≥1 hard-to-reverse ambiguity, we surface the question card and do
+    # NOT start the loop — the user answers once up front (pre-seeding
+    # .ralph/questions/answered/) so later iters read the answers silently
+    # (drip-feed eliminated).  Any failure (model unavailable, timeout) degrades
+    # to needs_clarification=False so the sweep NEVER blocks the loop.
+    from openhands.server.routes.ralph_preflight import (
+        PreflightResult,
+        run_preflight_sweep,
+    )
+
+    try:
+        preflight = await run_preflight_sweep(
+            user_id,
+            prd,
+            message,
+            conversation_id=body.conversation_id,
+            ask_if_ambiguous=ask_if_ambiguous,
+        )
+    except Exception:  # noqa: BLE001 — sweep failure must never block the loop
+        logger.warning(
+            'ralph synthesize: pre-flight sweep raised an unexpected exception '
+            '(conversation_id=%s); degrading to loop start',
+            body.conversation_id,
+            exc_info=True,
+        )
+        preflight = PreflightResult(needs_clarification=False)
+
+    if preflight.needs_clarification and preflight.question_round is not None:
+        logger.info(
+            'ralph synthesize pre-flight sweep raised %d question(s) before '
+            'loop start (conversation_id=%s) — loop NOT started, awaiting '
+            'preflight answers',
+            len(preflight.question_round.questions),
+            body.conversation_id,
+        )
+        # §5.3 / T5: on a DETACHED caller (background path not showing the
+        # question card inline), fire the existing ralph_synth_question push so
+        # the user learns a pre-flight setup question is waiting.  On an
+        # interactive session the card is already inline — no double-fire.
+        # NOTE: ralph_synth_question is ALREADY in PUSH_WORTHY_KINDS
+        # (Notify-Gating T-S1); we just emit it, never modify the dispatcher's
+        # push-worthiness set (guardrail §0.1.1).
+        if body.detached:
+            await _emit_synth_question_push(
+                user_id, body.conversation_id, preflight.question_round
+            )
+        return {
+            'conversation_id': body.conversation_id,
+            'ralph_project_id': body.conversation_id,
+            'prd_markdown': prd,
+            'prd_title': _first_h1(prd),
+            'asked_questions': True,
+            'question': preflight.question_round.model_dump(by_alias=True),
+            'source': source,
+            'runner_kind': None,
+            'status': None,
+            'preflight': True,
+        }
+    # ── END PRE-FLIGHT SWEEP ──
+
     # Auto-start the loop on the synthesized PRD (PRD §3.2 step 4). The runner
     # kind comes from the per-user setting (default openhands-conversation), the
     # model from the user's "Default Ralph Wiggums Loop Model", and the JWT is

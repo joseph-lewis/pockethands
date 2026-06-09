@@ -109,3 +109,23 @@
   for an unrelated package. See `docs/test-reports/2026-06-06-apk-real-e2e/T-E5-error-and-crash.md`.
 - **Docs:** `docs/GOCODE_APK_RUNTIME_CRASH_SELFHEAL_SUMMARY.md`; **real E2E report:**
   `docs/test-reports/2026-06-06-apk-real-e2e/REPORT.md` (T-E5).
+
+## Autopilot — Front-Loaded Clarification
+
+- **Status:** ✅ shipped (server overlay `v70`, adaptive pre-flight sweep)
+- **What:** when a user starts a GoCode Autopilot loop (Ralph) with a vague message, the system now asks all material questions **upfront in ONE batched round** (not drip-fed mid-loop). After synthesis writes the PRD, an adaptive pre-flight sweep reads the WHOLE finished PRD + the original message, judges whether clarification is needed, and if so surfaces ≤4 questions in a single card. The user answers once, then the loop runs quiet — **"answer-once-then-walk-away"** experience. If the PRD is already clear, the sweep is a no-op: no card, no push, loop starts immediately.
+- **Mechanism:**
+  - Adaptive judgment: gated behind the existing `ralph_mode_ask_if_ambiguous` flag (shared with Shared-Spine eager-ask policy).
+  - Pre-seeding: sweep answers are written to `.ralph/questions/answered/` BEFORE iter-1, so grinding iterations read them and never re-ask (drip-feed eliminated).
+  - Push: on detached paths (background), the sweep fires the existing `ralph_synth_question` push kind (already push-worthy per Notify-Gating). Inline sessions show the card directly (no double-fire).
+  - Graceful degradation: any sweep failure (model down, timeout) never blocks the loop — it just starts normally.
+- **NO-REGRESSION GUARDRAILS (§0.1):**
+  - ✅ Does NOT modify `PUSH_WORTHY_KINDS` or re-promote `ralph_question`.
+  - ✅ Does NOT touch `_gate_and_dispatch`, foreground-presence store, or offline/quota-stall state machine.
+  - ✅ All Notify-Gating pytest suites still GREEN (verified 2026-06-09).
+  - ✅ No double-fire when showing the question card inline.
+- **Source of truth:**
+  - Server overlay: `openhands/server/routes/ralph_preflight.py` (sweep implementation + batching logic) + `openhands/server/questions/models.py` (added `ralph_preflight` to `QuestionOrigin`).
+  - Tests: `tests/ralph/test_ralph_preflight.py` (22 tests: adaptive skip-if-clear, batching, cap, pre-seed, origin validation, spine inheritance TODOs).
+  - Integration: swept into `ralph_synthesize` route AFTER PRD write, BEFORE loop auto-start (shared-spine compliance).
+- **Docs:** `docs/RALPH_FRONTLOADED_CLARIFICATION_SUMMARY.md` (question lifecycle: synthesis → pre-flight sweep → in-loop oracle). Part B (notification coalescing) dropped as superseded by Notify-Gating PRD.
