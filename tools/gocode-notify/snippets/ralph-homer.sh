@@ -1,21 +1,127 @@
 # gocode-notify — Ralph/Homer loop opt-in snippet  (PRD §5.6, trigger C)
 #
 # OPT-IN. This snippet is NOT auto-injected by `gocode-notify setup`; the
-# installer never edits your loop scripts without consent. Paste these two
-# lines into the completion/halt path of any loop you control (this repo's
-# `ralph`/`homer` skills, Geoffrey Huntley's `while :; do … done` one-liner,
-# or your own driver) to get a phone push when the loop finishes or halts.
+# installer never edits your loop scripts without consent. Paste the relevant
+# stanzas into the completion/halt/stall paths of any loop you control (this
+# repo's `ralph`/`homer` skills, Geoffrey Huntley's `while :; do … done`
+# one-liner, or your own driver) to get phone pushes for the right events.
 #
 # Prereq: you've already paired this machine once with
 #   npx @trygocode/notify@latest login --code <CODE>
 # (get <CODE> from the GoCode app → "Connect a coding agent").
 #
-# Both lines are fire-and-forget: the `|| true` guarantees a failed/slow push
+# All calls are fire-and-forget: the `|| true` guarantees a failed/slow push
 # can never block or fail your loop (the CLI also self-times-out in 5s).
+#
+# ─────────────────────────────────────────────────────────────────────────────
+# KIND CONTRACT (PRD §4 "Notify Human-Gating")
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# The *kind* is the contract. The GoCode server classifies every kind into
+# exactly one push-worthiness bucket. Callers only need to emit the RIGHT kind;
+# the server handles foreground-suppression, stall-dedup, and FCM delivery.
+#
+#  Kind                 Push-worthy?  When to emit
+#  ─────────────────    ────────────  ────────────────────────────────────────
+#  loop_completed       ✅  YES       Loop finished all work cleanly.
+#  ralph_completed      ✅  YES       Ralph-specific alias for loop_completed.
+#  loop_halted          ✅  YES       Loop paused — a HUMAN is needed.
+#  ralph_halted         ✅  YES       Ralph-specific alias for loop_halted.
+#                                     Covers: user_blocking question, max
+#                                     consecutive failures.
+#  ralph_synth_question ✅  YES       Setup question raised BEFORE the loop
+#                                     starts — genuinely needs a human.
+#  ralph_waiting        ✅  EDGE ONLY Offline / quota stall. Emit ONLY on the
+#                                     stall EDGE (first failure). Server drops
+#                                     repeats until a resumed/completed/halted
+#                                     re-arms the edge. See pattern below.
+#  ralph_resumed        🔕  NO push   Stall recovered; loop running again.
+#                                     Silent control event: its only effect is
+#                                     to reset the server-side stall state
+#                                     machine back to ARMED so the NEXT genuine
+#                                     stall edge will push again.
+#  ralph_question       🔕  NO push   In-loop question the Oracle answers
+#                                     autonomously. Server logs it for the
+#                                     dashboard but NEVER sends to FCM. Do NOT
+#                                     emit this on oracle-answerable paths.
+#  ralph_advanced       🔕  NO push   Queue advanced to next PRD (info only).
+#  finished             ✅  YES       Generic agent-finished (non-loop hooks).
+#  awaiting_input       ✅  YES       Generic agent needs the human (non-loop).
+#  error                ✅  YES       Generic agent hit an error.
+#
+# Rule: only emit push-worthy kinds on the paths where a HUMAN is genuinely
+# needed. Oracle-answerable questions and routine loop events must be silent.
+#
+# ─────────────────────────────────────────────────────────────────────────────
+# PATTERN 1 — Loop completion (all work done cleanly)
+# ─────────────────────────────────────────────────────────────────────────────
 
-# --- At loop completion (the loop finished all work cleanly) -----------------
-gocode-notify send --kind loop_completed --source ralph --project "$(basename "$PWD")" || true
+# Use loop_completed (or ralph_completed for Ralph-specific loops).
+gocode-notify send --kind loop_completed --source ralph \
+  --project "$(basename "$PWD")" || true
 
-# --- At loop halt (paused_max_failures / awaiting_human / question raised) ---
-gocode-notify send --kind loop_halted --source ralph --project "$(basename "$PWD")" \
+# ─────────────────────────────────────────────────────────────────────────────
+# PATTERN 2 — Loop halt (a HUMAN is needed — user_blocking / max-failures)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# Emit ralph_halted ONLY when the loop is genuinely paused awaiting human action:
+#   - A user_blocking question was raised (the Oracle cannot answer it).
+#   - The loop hit max consecutive failures and stopped.
+#
+# Do NOT emit ralph_halted for oracle-answerable (blocking) questions — the
+# Oracle handles those autonomously; emitting halted would be a false alarm.
+
+gocode-notify send --kind ralph_halted --source ralph \
+  --project "$(basename "$PWD")" \
   --title "Ralph halted — needs you" || true
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PATTERN 3 — Offline / quota stall (edge-triggered, NOT every retry)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# A loop that polls every ~60s on a network/quota outage must push ONCE when
+# it first stalls, stay SILENT while still stalled, and push AGAIN only after
+# it recovers and then stalls again. Never spam on every retry.
+#
+# Caller-side responsibility: only fire ralph_waiting on the EDGE (first stall),
+# not on every subsequent retry. The server also deduplicates repeats as a
+# defense-in-depth backstop.
+#
+# Shell pattern (adapt to your loop's retry logic):
+
+_stall_notified=0   # reset to 0 at loop start or after recovery
+
+# Inside your retry / offline-backoff loop:
+if [[ "$_stall_notified" -eq 0 ]]; then
+  # First time we're stalled — notify on the edge.
+  gocode-notify send --kind ralph_waiting --source ralph \
+    --project "$(basename "$PWD")" \
+    --title "Ralph waiting — offline or quota" || true
+  _stall_notified=1
+fi
+sleep 60
+
+# When the endpoint recovers — emit ralph_resumed to reset the server edge state.
+# This re-arms the next genuine stall edge so it will push again.
+# Then reset the caller-side flag.
+_stall_notified=0
+gocode-notify send --kind ralph_resumed --source ralph \
+  --project "$(basename "$PWD")" || true
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PATTERN 4 — Oracle-answerable question (SILENT — do NOT push)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# When the loop raises a question that the Oracle will answer autonomously
+# (a normal "blocking" question, not "user_blocking"), emit NOTHING. The
+# Oracle will handle it and the loop will continue with no human in the picture.
+#
+# Previously: some loops emitted `ralph_question` here. DO NOT do this —
+# ralph_question is classified as a non-push info kind server-side (it is
+# logged for the dashboard but never sent to FCM), and the caller should stop
+# emitting it entirely on oracle-answerable paths to minimize noise.
+#
+# Summary:
+#   user_blocking halt  → push (ralph_halted)
+#   oracle-answerable   → push NOTHING (or at most ralph_question, which is
+#                         server-side demoted to a silent info event)
