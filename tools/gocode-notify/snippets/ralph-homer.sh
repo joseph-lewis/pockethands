@@ -125,3 +125,88 @@ gocode-notify send --kind ralph_resumed --source ralph \
 #   user_blocking halt  → push (ralph_halted)
 #   oracle-answerable   → push NOTHING (or at most ralph_question, which is
 #                         server-side demoted to a silent info event)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PATTERN 5 — Crash-safe terminal notify via trap (PRD §8.6)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# Problem: a loop killed by an unexpected signal (SIGTERM, SIGKILL, SIGINT),
+# an unhandled error, or a shell `exit` on a non-zero status will terminate
+# WITHOUT ever reaching the explicit halt/completed path — so the user's phone
+# is never notified, leaving them unaware the loop stopped.
+#
+# Solution: register a bash `trap` at the TOP of your loop script that fires a
+# best-effort `loop_halted` push on ANY unexpected exit.  The `|| true` guard
+# ensures the trap itself can never cause a secondary failure.
+#
+# HOW IT WORKS
+# ─────────────
+# 1. Set _LOOP_EXITED=0 at the top of your script (before the main loop).
+# 2. At every NORMAL exit path (completed / halted / stall) flip the flag to 1
+#    BEFORE sending the final push, so the trap knows a push already went out.
+# 3. The trap only fires a push when _LOOP_EXITED == 0 (i.e. the script reached
+#    the EXIT signal without a controlled terminal notification).
+#
+# SIGNALS COVERED
+# ────────────────
+# Bash's EXIT pseudo-signal fires on:
+#   • Normal exit (fall-through past the last line)     ← covered by flag
+#   • `exit N` from any point in the script             ← covered by flag
+#   • SIGTERM (graceful kill, e.g. `kill <pid>`)        ← ✅ caught
+#   • SIGINT  (Ctrl-C / terminal close)                 ← ✅ caught
+#   • Unhandled ERR (set -e + unset command)            ← ✅ caught
+#
+# NOTE: SIGKILL (kill -9) cannot be trapped by any process — that's a kernel
+# hard-kill.  Nothing can be done for SIGKILL; document this for your users.
+#
+# ─── PASTE THIS BLOCK AT THE TOP OF YOUR LOOP SCRIPT ────────────────────────
+
+# 1. Flag: 0 = no terminal push has gone out yet; 1 = push already sent.
+_LOOP_EXITED=0
+
+# 2. Crash-safe trap — fires on EXIT (normal fall-through, `exit N`, SIGTERM,
+#    SIGINT, unhandled ERR).  Sends loop_halted if no controlled push went out.
+_loop_crash_trap() {
+  if [[ "${_LOOP_EXITED:-0}" -eq 0 ]]; then
+    # Unexpected exit — best-effort push, never block.
+    gocode-notify send --kind loop_halted --source ralph \
+      --project "$(basename "$PWD")" \
+      --title "Loop exited unexpectedly — check logs" || true
+  fi
+}
+trap '_loop_crash_trap' EXIT
+
+# ─── END OF TOP-OF-SCRIPT BLOCK ──────────────────────────────────────────────
+
+# ─── AT EACH NORMAL TERMINAL EXIT PATH, set the flag THEN send the push ──────
+
+# Example — loop completed cleanly:
+_LOOP_EXITED=1
+gocode-notify send --kind loop_completed --source ralph \
+  --project "$(basename "$PWD")" || true
+
+# Example — loop halted (user_blocking / max-failures):
+_LOOP_EXITED=1
+gocode-notify send --kind ralph_halted --source ralph \
+  --project "$(basename "$PWD")" \
+  --title "Ralph halted — needs you" || true
+
+# Example — explicit clean exit (no push needed, but mark so trap is silent):
+_LOOP_EXITED=1
+
+# ─────────────────────────────────────────────────────────────────────────────
+# MINIMAL COPY-PASTE (drop-in for any loop script)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# Add these 6 lines to the top of your script and the trap handles the rest:
+#
+#   _LOOP_EXITED=0
+#   _loop_crash_trap() {
+#     [[ "${_LOOP_EXITED:-0}" -eq 0 ]] && \
+#       gocode-notify send --kind loop_halted --source ralph \
+#         --project "$(basename "$PWD")" \
+#         --title "Loop exited unexpectedly — check logs" || true
+#   }
+#   trap '_loop_crash_trap' EXIT
+#
+# Then at every terminal exit path, set _LOOP_EXITED=1 before the final push.
