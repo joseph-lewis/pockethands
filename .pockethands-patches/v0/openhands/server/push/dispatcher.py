@@ -163,6 +163,8 @@ ACCEPTED_KINDS: frozenset[str] = (
 #   • Ralph loop completion/halt → push-worthy (ralph_completed, ralph_halted)
 #   • Generic loop completion/halt → push-worthy (loop_completed, loop_halted)
 #   • Setup question before loop starts → push-worthy (ralph_synth_question)
+#   • Offline/quota stall → push-worthy BUT edge-only (ralph_waiting, T-S4)
+#   • Stall recovery → silent, never pushed (ralph_resumed, T-S5)
 #   • In-loop Oracle-answerable question → silent, NOT pushed (ralph_question)
 #   • Queue advance → silent, NOT pushed (ralph_advanced)
 #   • Git conflict → push-worthy (git_conflict)
@@ -176,6 +178,7 @@ PUSH_WORTHY_KINDS: frozenset[str] = frozenset(
         "ralph_completed",
         "ralph_halted",
         "ralph_synth_question",
+        "ralph_waiting",  # edge-only via stall state machine (T-S4)
         # Generic loop lifecycle
         "loop_completed",
         "loop_halted",
