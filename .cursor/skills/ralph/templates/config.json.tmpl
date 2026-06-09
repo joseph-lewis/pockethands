@@ -83,7 +83,16 @@
     "_default_shell_timeout_sec_comment": "Shell-command timeout floor (seconds) exported to the runner env as RALPH_DEFAULT_SHELL_TIMEOUT_SEC. The worker model applies it as the minimum timeout for any run_shell-equivalent call. Bumped 300→600 to match Homer — a 'timed out after N s' error means the command needs MORE time, not a different approach. Per-command timeouts may exceed this floor; this is just the minimum.",
     "hang_timeout_seconds": 1800,
     "hang_stall_seconds": 300,
-    "_hang_comment": "hang_timeout_seconds should be >= runner.claude_total_timeout_sec so the runner's own watchdog fires FIRST. If hang_timeout < runner.claude_total_timeout, heavy-IO iters (Docker rebuilds, large test suites, big SCP/SSH transfers) get spurious hang-questions even though they're actively working. hang_stall_seconds=300 lets long-silence operations (apt-get install inside a Docker RUN, slow tar/gzip, model warmup) breathe without triggering a hang verdict. For trivial edit-then-test loops you can lower both — but 300/1800 is a safer default."
+    "_hang_comment": "hang_timeout_seconds should be >= runner.claude_total_timeout_sec so the runner's own watchdog fires FIRST. If hang_timeout < runner.claude_total_timeout, heavy-IO iters (Docker rebuilds, large test suites, big SCP/SSH transfers) get spurious hang-questions even though they're actively working. hang_stall_seconds=300 lets long-silence operations (apt-get install inside a Docker RUN, slow tar/gzip, model warmup) breathe without triggering a hang verdict. For trivial edit-then-test loops you can lower both — but 300/1800 is a safer default.",
+    "network": {
+      "check_url": "https://api.anthropic.com/",
+      "check_timeout_sec": 5,
+      "retry_interval_sec": 60,
+      "_comment": "Network resilience. Before every iter the driver curls check_url with check_timeout_sec; if the curl fails with a network-layer error (DNS/connect-refused/timeout) the loop sleeps retry_interval_sec and probes again — INDEFINITELY. Only .ralph/STOP or kill-9 ends the wait. Also: if an iter's agent.log contains API-error fingerprints (FailedToOpenSocket, ConnectionRefused, etc.) the iter is reclassified RALPH_API_OFFLINE — does NOT count against consecutive_failures. This means overnight internet outages of arbitrary length never kill the loop. For an OpenAI/local endpoint, set check_url to that endpoint's root. For the openhands-conversation runner the driver derives the probe host from the server base_url. To make the probe more aggressive set retry_interval_sec to 30; less aggressive set to 300 (5 min)."
+    },
+    "verify_on_complete": true,
+    "verify_max_passes": 1,
+    "_verify_comment": "Homer-parity end-of-run review (2026-06-09). When all tracker tasks are checked, _verify_complete.sh asks the ORACLE (fresh context, usually a higher tier) to compare the PRD against the REAL git diff. If requirements are unmet it appends new '- [ ]' tasks and the loop continues; otherwise the loop exits complete. CRUCIALLY: on a REOPEN, _loop_inner.sh sets PRIME_ITER_REASON='verify_reopen' so the FIX iteration runs on Oracle Prime (the stronger model) rather than re-running the cheap worker that already missed the spec — but only when oracle_prime.enabled is true; otherwise the cheap worker retries (old behaviour). verify_max_passes caps REOPEN cycles (default 1) so an over-eager oracle can't loop forever. Set verify_on_complete=false to disable. Fail-open: any verifier error accepts completion."
   },
   "oracle": {
     "claude_idle_timeout_sec": 90,

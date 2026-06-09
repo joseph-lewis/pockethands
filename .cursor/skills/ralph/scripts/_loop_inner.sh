@@ -1323,7 +1323,20 @@ while (( iter < MAX_ITER )); do
       _vc_rc=$?
       if (( _vc_rc == 10 )); then
         # REOPEN — verifier appended new tasks to the tracker. Loop again.
-        say "Post-loop verification REOPENED the task list — continuing loop."
+        # Drive the next (fix) iter onto the strong Oracle Prime model instead of
+        # the cheap worker: the worker already produced code the fresh-context
+        # oracle judged INCOMPLETE, so re-running the SAME cheap worker tends to
+        # reproduce the same gap. Prime (a >= worker model) reviews+fixes it
+        # directly — the "Prime fixes the finished work rather than relaunching
+        # the weak agent" behaviour (Homer parity, 2026-06-09). If Prime is
+        # DISABLED, PRIME_ITER_REASON stays unset and the weak worker retries
+        # (old behaviour) — so this is a no-op for loops without Prime.
+        if [[ "${PRIME_ENABLED:-0}" -eq 1 ]]; then
+          PRIME_ITER_REASON="verify_reopen: the post-loop requirements review (fresh-context oracle) compared the PRD against the real git diff and found unmet/partially-met requirements, re-opened as new tracker tasks. The cheap worker's output did NOT fully satisfy the spec. Review the re-opened tasks AND the existing code, diagnose what was missed, and genuinely complete the requirements (do not just re-stub)."
+          say "Post-loop verification REOPENED the task list — next (fix) iter runs on Oracle Prime; continuing loop."
+        else
+          say "Post-loop verification REOPENED the task list — continuing loop (Prime disabled; cheap worker retries)."
+        fi
         continue
       fi
     fi

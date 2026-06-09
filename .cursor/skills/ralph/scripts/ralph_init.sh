@@ -49,6 +49,7 @@ BRANCH=""
 BRANCH_SUFFIX=""
 MODEL_OVERRIDE=""
 ORACLE_MODEL_OVERRIDE=""
+PRIME_MODEL_OVERRIDE=""
 MAX_ITER=""
 RUNNER_KIND=""
 # Worktree isolation: when on, the loop runs in its own git worktree dir on its
@@ -80,6 +81,7 @@ while [[ $# -gt 0 ]]; do
     --branch-suffix) BRANCH_SUFFIX="$2"; shift 2 ;;
     --model-override) MODEL_OVERRIDE="$2"; shift 2 ;;
     --oracle-model-override) ORACLE_MODEL_OVERRIDE="$2"; shift 2 ;;
+    --oracle-prime-model-override) PRIME_MODEL_OVERRIDE="$2"; shift 2 ;;
     --max-iter) MAX_ITER="$2"; shift 2 ;;
     --runner-kind) RUNNER_KIND="$2"; shift 2 ;;
     --worktree) WORKTREE=1; shift ;;
@@ -534,10 +536,10 @@ fi
 # so the oracle arm can target a stronger model than the bulk worker iters. The template
 # already carries the runner.openhands sub-block defaults (base_url / jwt_env / timeouts /
 # oracle_conversation_id); we only need to flip the kind and stamp the profile names here.
-if [[ -n "$MAX_ITER" || -n "$MODEL_OVERRIDE" || -n "$ORACLE_MODEL_OVERRIDE" || -n "$RUNNER_KIND" ]]; then
-  python3 - .ralph/config.json "$MAX_ITER" "$MODEL_OVERRIDE" "$RUNNER_KIND" "$ORACLE_MODEL_OVERRIDE" <<'PYEOF'
+if [[ -n "$MAX_ITER" || -n "$MODEL_OVERRIDE" || -n "$ORACLE_MODEL_OVERRIDE" || -n "$PRIME_MODEL_OVERRIDE" || -n "$RUNNER_KIND" ]]; then
+  python3 - .ralph/config.json "$MAX_ITER" "$MODEL_OVERRIDE" "$RUNNER_KIND" "$ORACLE_MODEL_OVERRIDE" "$PRIME_MODEL_OVERRIDE" <<'PYEOF'
 import json, sys
-cfg_path, max_iter_s, model_override, runner_kind, oracle_override = sys.argv[1:]
+cfg_path, max_iter_s, model_override, runner_kind, oracle_override, prime_override = sys.argv[1:]
 with open(cfg_path) as f:
     cfg = json.load(f)
 
@@ -571,6 +573,25 @@ if runner_kind:
             oh['oracle_profile_name'] = worker_profile
         # A fresh loop has no oracle conversation yet; preserve any template default.
         oh.setdefault('oracle_conversation_id', None)
+
+# Oracle Prime profile (PRD §4.5 resolution: prime -> oracle -> worker -> active).
+# Stamped into the TOP-LEVEL oracle_prime.profile_name (runner-agnostic — the
+# loop-level Prime rescue AND the verify_reopen->Prime path both read this), the
+# same way oracle_profile_name is stamped, so the supervisor's
+# --oracle-prime-model-override reaches the loop instead of being silently
+# dropped. Resolution chain (highest precedence first):
+#     prime override  ->  oracle override  ->  worker override  ->  active ("")
+# An empty resolved value means "inherit the user's active profile" (server-side).
+# Only stamp when the runner is model-controlled (openhands-conversation/python)
+# OR an explicit prime override was passed; for plain claude-tmux loops the loop
+# can't swap Claude's model mid-flight so we leave the template default untouched.
+if runner_kind in ('openhands-conversation', 'python') or (prime_override and prime_override.strip()):
+    _prime = (prime_override or '').strip()
+    _oracle = (oracle_override or '').strip()
+    _worker = (model_override or '').strip()
+    resolved_prime = _prime or _oracle or _worker  # else "" = active
+    op = cfg.setdefault('oracle_prime', {})
+    op['profile_name'] = resolved_prime
 
 with open(cfg_path, 'w') as f:
     json.dump(cfg, f, indent=2)
