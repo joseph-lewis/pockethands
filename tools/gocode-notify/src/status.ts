@@ -140,6 +140,13 @@ function mark(ok: boolean): string {
   return ok ? "✓" : "✗";
 }
 
+/**
+ * One-liner hint appended at the bottom of {@link formatStatus}.
+ * Kept as an exported constant so tests can match against the exact text.
+ */
+export const STATUS_ONELINER_HINT =
+  "To notify from your own script, add: gocode-notify send --kind finished --source <name> || true";
+
 /** Render a {@link StatusReport} as human-readable lines (one per element). */
 export function formatStatus(report: StatusReport): string[] {
   const lines: string[] = ["gocode-notify status", ""];
@@ -168,6 +175,8 @@ export function formatStatus(report: StatusReport): string[] {
     lines.push(`  ${mark(true)} ${r.name}: detected (${cfg})`);
     lines.push(`      config: ${r.configPath}`);
   }
+
+  lines.push("", STATUS_ONELINER_HINT);
 
   return lines;
 }

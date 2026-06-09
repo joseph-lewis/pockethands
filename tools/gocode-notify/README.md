@@ -17,6 +17,7 @@ waiting for you**, **errors out**, or when an overnight **loop completes / halts
 - [Auto-push to git (opt-in)](#auto-push-to-git-opt-in)
 - [Settings sync — the `config` command](#settings-sync--the-config-command)
 - [Ralph/Homer opt-in snippet (trigger C)](#ralphhomer-opt-in-snippet-trigger-c)
+- [Notify from any custom script (the minimal one-liner)](#notify-from-any-custom-script-the-minimal-one-liner)
 - [Troubleshooting](#troubleshooting)
 - [Changelog](#changelog)
 - [Develop](#develop)
@@ -372,6 +373,41 @@ The ready-to-copy version with comments lives at
 **This is opt-in and never auto-injected** — the installer does not edit your
 loop scripts. Both lines are fire-and-forget (`|| true` + the CLI's 5s
 self-timeout), so a failed or slow push can never block or fail your loop.
+
+## Notify from any custom script (the minimal one-liner)
+
+Any shell script — a cron job, a `Makefile` target, a post-build hook, or
+someone else's automation — can send a push with a single line, no configuration
+beyond a one-time `gocode-notify login` pairing:
+
+```bash
+gocode-notify send --kind finished --source <name> || true
+```
+
+Replace `<name>` with a short identifier for the script (e.g. `ci`, `build`,
+`deploy`). The `|| true` guard ensures a failed or slow push **never** blocks the
+calling script (the CLI also self-times-out in 5 seconds).
+
+> **Discovery hint:** `gocode-notify status` always prints this line at the
+> bottom of its report so you can copy-paste it even when you don't have the
+> README handy.
+
+**Other useful kinds for custom scripts:**
+
+| Kind | When to use |
+|---|---|
+| `finished` | Script completed cleanly |
+| `error` | Script hit an error |
+| `awaiting_input` | Script paused; a human is needed |
+| `loop_completed` | Long-running loop finished all work |
+| `loop_halted` | Long-running loop stopped; human needed |
+
+Pass `--title "My script"` and `--body "extra detail"` to customise the
+notification text. Use `--project "$(basename "$PWD")"` to badge it with the
+project name on your phone. All flags are optional — only `--kind` is required.
+
+See `snippets/ralph-homer.sh` for the full Ralph/Homer lifecycle pattern
+(completed / halted / stall-edge / resumed).
 
 ## Troubleshooting
 
