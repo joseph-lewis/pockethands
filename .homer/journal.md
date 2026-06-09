@@ -35,6 +35,16 @@
 - Commit: (this iter)
 - Notes: iter-010 implemented the code and checked the compact T1.2 box but left the expanded description checkbox unchecked. Verified all 13 tests pass including the 401/403 mapping tests. Simply checking the expanded T1.2 box to align tracker state.
 
+### iter-012 @ 2026-06-10 01:41
+- Task picked: T1.3 — (Optional) HF token support for gated models
+- Result: success
+- Tests: pass (15/15 model_manager_service tests)
+- Lint: pass (No issues found)
+- Sentinel: skipped
+- Files changed: pockethands/lib/features/local_models/hf_token_service.dart (new), model_manager_service.dart (makeDownloadOpener factory + hfToken injection in provider), model_manager_screen.dart (_HfTokenTile UI), model_manager_service_test.dart (T1.3 group)
+- Commit: 59041cc6
+- Notes: Created HfTokenService backed by flutter_secure_storage; makeDownloadOpener factory injects Authorization: Bearer header when token present; UI tile on ModelManagerScreen with set/change/clear dialog; happy path (ungated models) unchanged.
+
 ## Entry format
 
 ```
