@@ -1,3 +1,9 @@
+### iter-027 @ 2026-06-10 01:19
+- Task picked: T-C2: CLI — bump package 0.2.0 → 0.3.0, rebuild dist/, update README kind table
+- Actions: bumped package.json + src/version.ts to 0.3.0; added Cursor stop.status→kind mapping table to README Three Triggers section; updated kinds.* settings table to include ralph_waiting; added 0.3.0 changelog entry; updated readme-snippet.test.ts to match T-L1 richer snippet (≥2 send lines, halt alias OK); rebuilt with npm run build
+- npm test: 401 pass, 3 fail (same 3 pre-existing setup.test failures, verified by stash/unstash)
+- Result: ok
+
 ### iter-026 @ 2026-06-10 01:14
 - Task picked: T-L1: Snippet — update ralph-homer.sh with full kind contract + edge-only stall pattern
 - Result: success
