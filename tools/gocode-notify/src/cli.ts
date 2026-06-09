@@ -27,6 +27,7 @@ import { setup, type SetupOptions } from "./setup.js";
 import { uninstall, type UninstallOptions } from "./uninstall.js";
 import { cmdConfig } from "./config.js";
 import { onStop, type OnStopOptions } from "./on_stop.js";
+import { gatherDoctor, formatDoctor } from "./doctor.js";
 
 /** Subcommands the finished CLI will expose (see PRD §4.1). */
 export const COMMANDS = [
@@ -35,6 +36,7 @@ export const COMMANDS = [
   "test",
   "setup",
   "status",
+  "doctor",
   "mcp",
   "uninstall",
   "config",
@@ -100,6 +102,7 @@ export function printHelp(): void {
       "  test       Send a canned test push",
       "  setup      Pair + detect runtimes + write configs",
       "  status     Report credentials / server / detected runtimes",
+      "  doctor     Self-diagnostic checklist with exact fix commands",
       "  mcp        Run as an MCP server over stdio",
       "  uninstall  Remove entries this tool added",
       "  config     Get/set Notify settings (get | set <key> <value> | pull)",
@@ -387,6 +390,38 @@ export async function cmdStatus(args: readonly string[], deps: SendCommandDeps =
   } else {
     for (const line of formatStatus(report)) console.log(line);
   }
+  return 0;
+}
+
+/** Injectable dependencies for {@link cmdDoctor} (lets tests stub fetch/HOME/PATH). */
+export interface DoctorCommandDeps extends PathOpts {
+  /** Injectable fetch for the server probe. */
+  fetchImpl?: typeof fetch;
+  /** Probe timeout override in ms. */
+  timeoutMs?: number;
+  /** Override for `$PATH` (lets tests inject a fixture PATH). */
+  pathEnv?: string;
+  /** `--server` flag override (used when deps supply it programmatically). */
+  serverFlag?: string;
+}
+
+/**
+ * Handle `gocode-notify doctor [--server URL]` (PRD §8.6 R10 / T-COV4).
+ * Prints a checklist: (1) paired? (2) server reachable? (3) which runner hooks
+ * installed (Cursor stop / Claude Stop + Notification)? (4) gocode-notify on
+ * PATH for non-login shells? Each ✗ item prints the exact fix command.
+ * Always exits 0 — it is an informational report, not a gate.
+ */
+export async function cmdDoctor(args: readonly string[], deps: DoctorCommandDeps = {}): Promise<number> {
+  const flags = parseFlags(args);
+  const report = await gatherDoctor({
+    home: deps.home,
+    serverFlag: flagString(flags, "server") ?? deps.serverFlag,
+    fetchImpl: deps.fetchImpl,
+    timeoutMs: deps.timeoutMs,
+    pathEnv: deps.pathEnv,
+  });
+  for (const line of formatDoctor(report)) console.log(line);
   return 0;
 }
 
@@ -749,6 +784,7 @@ export async function runAsync(argv: readonly string[]): Promise<number> {
   if (cmd === "send") return cmdSend(argv.slice(1));
   if (cmd === "test") return cmdTest(argv.slice(1));
   if (cmd === "status") return cmdStatus(argv.slice(1));
+  if (cmd === "doctor") return cmdDoctor(argv.slice(1));
   if (cmd === "setup") return cmdSetup(argv.slice(1));
   if (cmd === "mcp") return cmdMcp(argv.slice(1));
   if (cmd === "uninstall") return cmdUninstall(argv.slice(1));
