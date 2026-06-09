@@ -1,3 +1,10 @@
+### iter-034 @ 2026-06-10 01:44
+- Task picked: T-COV5: Snippet/contract — document the "every terminal-exit path notifies" pattern
+- Actions: Added PATTERN 6 to tools/gocode-notify/snippets/ralph-homer.sh — defines `terminal_halt <kind> <detail>` helper that (1) sets _LOOP_EXITED=1, (2) calls gocode-notify send, (3) calls break. Includes terminal kinds table (halted/completed/waiting), usage examples, and complete boilerplate combining PATTERN 5 + PATTERN 6.
+- Gates: bash -n syntax check clean; test/lint no-ops both exit 0.
+- Result: completed
+- Commit: 5f36892c
+
 ### iter-033 @ 2026-06-10 01:42
 - Task picked: T-COV2: Snippet — crash-safe terminal notify via trap
 - Actions: Added PATTERN 5 to tools/gocode-notify/snippets/ralph-homer.sh — a `trap '_loop_crash_trap' EXIT` that fires `loop_halted` on any unexpected exit. Includes `_LOOP_EXITED` flag mechanism, `|| true` guards, SIGKILL limitation note, and minimal copy-paste block.
