@@ -89,6 +89,8 @@ RALPH_KINDS: frozenset[str] = frozenset(
         "ralph_completed",
         "ralph_advanced",
         "ralph_synth_question",
+        "ralph_resumed",
+        "ralph_waiting",  # edge-only via stall state machine (T-S4)
     }
 )
 
@@ -439,6 +441,48 @@ def _env_dedup_window_s() -> float:
         )
         return DEFAULT_DEDUP_WINDOW_S
 
+# ── Stall state machine (T-S4 / PRD §6.1) ──────────────────────────────────
+# Per-(user_id, project_id) edge-triggered offline/quota-stall debounce.
+# States: ARMED → STALLED (on first ralph_waiting) → ARMED (on ralph_resumed/
+# completed/halted or TTL expiry). Repeated ralph_waiting while STALLED are
+# dropped (no push spam). TTL safety valve (default 6h) re-arms if loop crashes
+# mid-stall and never sends ralph_resumed.
+DEFAULT_STALL_TTL_S = 21600.0  # 6 hours in seconds
+_STALL_TTL_ENV = "POCKETHANDS_STALL_TTL_S"
+
+
+def _env_stall_ttl_s() -> float:
+    """Resolve the stall TTL (seconds) from the env (default 6h)."""
+    raw = os.environ.get(_STALL_TTL_ENV)
+    if raw is None:
+        return DEFAULT_STALL_TTL_S
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        logger.warning(
+            "%s=%r is not a number; using default %ss",
+            _STALL_TTL_ENV,
+            raw,
+            DEFAULT_STALL_TTL_S,
+        )
+        return DEFAULT_STALL_TTL_S
+
+
+# Stall entry carries state + expiry for GC.
+class _StallEntry:
+    """Per-(user, project) stall state entry.
+
+    ``state`` is "armed" | "stalled". ``expiry`` is the monotonic timestamp at
+    which a stalled entry auto-re-arms (TTL safety valve).
+    """
+
+    __slots__ = ("state", "expiry")
+
+    def __init__(self, state: str, expiry: float) -> None:
+        self.state = state  # "armed" | "stalled"
+        self.expiry = expiry  # monotonic timestamp
+
+
 
 _unconfigured_warning_lock = threading.Lock()
 _unconfigured_warned = False
@@ -655,6 +699,13 @@ class PushDispatcher:
         self._dedup_state: dict[
             tuple[str, str, str], tuple[float, Optional[str]]
         ] = {}
+        # Stall state machine (T-S4 / PRD §6.1): per-(user_id, project_id)
+        # edge-triggered debounce for ralph_waiting. TTL safety valve (6h default)
+        # re-arms if loop crashes mid-stall. Keys are GC'd on expiry.
+        self._stall_state: dict[
+            tuple[str, str], _StallEntry
+        ] = {}
+        self._stall_ttl_s = _env_stall_ttl_s()
 
     @property
     def fcm_enabled(self) -> bool:
@@ -731,6 +782,33 @@ class PushDispatcher:
             )
             return 0
 
+        # Stall state machine (T-S4 / PRD §6.1): edge-triggered debounce for
+        # ralph_waiting. First waiting pushes (stalls), subsequent waiting while
+        # stalled are dropped. ralph_resumed/completed/halted re-arm.
+        # Only applies to requests carrying a project identity.
+        project_id = extra.get(_DEDUP_REPO_KEY)
+        if kind == "ralph_waiting" and project_id:
+            self._stall_gc()
+            if self._stall_should_suppress(user_id=user_id, project_id=project_id):
+                logger.info(
+                    "push: stall state machine dropped ralph_waiting "
+                    "(already stalled) user=%s project=%s",
+                    user_id,
+                    project_id,
+                )
+                return 0
+        elif project_id:
+            # Re-arm on any non-waiting Ralph event (resumed/completed/halted).
+            # This clears the stalled state so the next waiting edge will fire again.
+            if kind in ("ralph_resumed", "ralph_completed", "ralph_halted"):
+                self._stall_rearm(user_id=user_id, project_id=project_id)
+                logger.debug(
+                    "push: stall state re-armed on kind=%s user=%s project=%s",
+                    kind,
+                    user_id,
+                    project_id,
+                )
+
         successes = 0
 
         topic_message = build_payload(
@@ -795,6 +873,59 @@ class PushDispatcher:
         # First arrival (or the window has expired): record it and allow the send.
         self._dedup_state[key] = (now + self._dedup_window_s, source)
         return False
+
+    def _stall_gc(self) -> None:
+        """Garbage-collect expired stall entries (T-S4 / PRD §6.1 TTL safety valve)."""
+        now = self._monotonic()
+        if self._stall_state:
+            expired = [
+                k for k, entry in self._stall_state.items()
+                if entry.expiry <= now
+            ]
+            for k in expired:
+                del self._stall_state[k]
+
+    def _stall_should_suppress(self, *, user_id: str, project_id: str) -> bool:
+        """Return True if ralph_waiting should be dropped (already stalled, T-S4).
+
+        Per-(user, project) edge-triggered debounce:
+        - First ralph_waiting while armed → push and transition to stalled
+        - Subsequent ralph_waiting while stalled → drop (spam suppression)
+        - Returns True (suppress) when already stalled, False (allow) when armed
+        """
+        self._stall_gc()
+        key = (user_id, project_id)
+        entry = self._stall_state.get(key)
+        now = self._monotonic()
+
+        # No entry or expired → armed, allow push and transition to stalled
+        if entry is None or entry.expiry <= now:
+            self._stall_state[key] = _StallEntry(
+                state="stalled",
+                expiry=now + self._stall_ttl_s,
+            )
+            return False
+
+        # Entry exists and not expired → check state
+        if entry.state == "stalled":
+            return True  # Already stalled, drop this waiting
+
+        # Armed state (should not happen, but fail-safe)
+        self._stall_state[key] = _StallEntry(
+            state="stalled",
+            expiry=now + self._stall_ttl_s,
+        )
+        return False
+
+    def _stall_rearm(self, *, user_id: str, project_id: str) -> None:
+        """Reset stall state to armed on ralph_resumed/completed/halted (T-S4).
+
+        Clears the stalled state so the next ralph_waiting edge will fire again.
+        """
+        key = (user_id, project_id)
+        # Remove the entry entirely → armed (no state means armed)
+        if key in self._stall_state:
+            del self._stall_state[key]
 
     async def _list_tokens_for_user(self, user_id: str) -> list[str]:
         """Return every FCM token registered for ``user_id`` (PRD §2.3 isolation)."""
