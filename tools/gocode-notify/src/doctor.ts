@@ -20,7 +20,11 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { readCredentials, resolveServerUrl, type PathOpts } from "./creds.js";
-import { probeServer, DEFAULT_PROBE_TIMEOUT_MS } from "./status.js";
+import { probeServer, DEFAULT_PROBE_TIMEOUT_MS, UNPAIRED_WARNING } from "./status.js";
+
+// Re-export UNPAIRED_WARNING so existing `from "./doctor.js"` imports keep
+// working after the constant moved to status.ts (T-COV1).
+export { UNPAIRED_WARNING } from "./status.js";
 
 // ─── Hook markers ──────────────────────────────────────────────────────────
 // We detect our hook entries by looking for these stable tokens in the command
@@ -287,12 +291,7 @@ function mark(ok: boolean): string {
   return ok ? "✓" : "✗";
 }
 
-/**
- * Exported for tests — the warning text appended when not paired and the warn
- * check needs to match exactly.
- */
-export const UNPAIRED_WARNING =
-  "⚠️  loop completion pushes will NOT reach your phone — run `gocode-notify login`";
+// UNPAIRED_WARNING is defined in status.ts and re-exported above (T-COV1).
 
 /**
  * Render a {@link DoctorReport} as human-readable lines. Each failing check

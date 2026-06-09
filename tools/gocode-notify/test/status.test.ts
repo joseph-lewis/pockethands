@@ -14,6 +14,7 @@ import {
   probeServer,
   RUNTIMES,
   STATUS_ONELINER_HINT,
+  UNPAIRED_WARNING,
   type StatusReport,
 } from "../src/status.js";
 import { cmdStatus } from "../src/cli.js";
@@ -198,4 +199,27 @@ test("STATUS_ONELINER_HINT mentions the finished kind and the || true guard (T-C
   assert.match(STATUS_ONELINER_HINT, /gocode-notify send/);
   assert.match(STATUS_ONELINER_HINT, /--kind finished/);
   assert.match(STATUS_ONELINER_HINT, /\|\| true/);
+});
+
+test("formatStatus surfaces UNPAIRED_WARNING when not paired (T-COV1)", () => {
+  const report: StatusReport = {
+    credentials: { present: false, path: "/h/.gocode/credentials" },
+    server: { url: "https://x", reachable: true, detail: "HTTP 200" },
+    runtimes: [],
+  };
+  const out = formatStatus(report).join("\n");
+  assert.ok(
+    out.includes(UNPAIRED_WARNING),
+    `formatStatus must surface the unpaired warning:\n  expected: ${UNPAIRED_WARNING}\n  got: ${out}`,
+  );
+});
+
+test("formatStatus does NOT show UNPAIRED_WARNING when paired (T-COV1)", () => {
+  const report: StatusReport = {
+    credentials: { present: true, path: "/h/.gocode/credentials", user_id: "github:9", label: "Lbl" },
+    server: { url: "https://x", reachable: true, detail: "HTTP 200" },
+    runtimes: [],
+  };
+  const out = formatStatus(report).join("\n");
+  assert.ok(!out.includes(UNPAIRED_WARNING), "warning must not appear when paired");
 });
