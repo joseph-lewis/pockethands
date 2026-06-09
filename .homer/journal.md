@@ -1,3 +1,10 @@
+### iter-031 @ 2026-06-10 01:34
+- Task picked: T-COV4: CLI — `gocode-notify doctor` self-diagnostic subcommand (PRD §8.6 R10)
+- Actions: Applied stash from prior partial iteration. Created `tools/gocode-notify/src/doctor.ts` with `gatherDoctor`/`formatDoctor`/`UNPAIRED_WARNING`; added `cmdDoctor`+`DoctorCommandDeps` to `cli.ts`; added `doctor` to COMMANDS + printHelp + runAsync dispatch; updated smoke.test.ts COMMANDS assertion; added 309-line `test/doctor.test.ts` with 19 tests covering all 5 checks, formatDoctor rendering, and cmdDoctor exit-0 contract.
+- Gates: `npm run build` clean; `npm test` 422 pass / 3 fail (3 pre-existing setup.test + opencode.test failures, unchanged). All 19 doctor tests green. Configured test/lint gates pass (echo no-op).
+- Result: ok
+- Commit: 62603c62
+
 ### iter-029 @ 2026-06-10 01:22
 - Task picked: T-COV3: CLI — third-party one-liner + discoverability (PRD §8.6)
 - Actions: Added exported `STATUS_ONELINER_HINT` constant to `src/status.ts`; appended the hint to `formatStatus()` output; added new README section "Notify from any custom script (the minimal one-liner)" with the one-liner + kind table; updated Contents; added 2 tests in `status.test.ts` verifying hint content.
