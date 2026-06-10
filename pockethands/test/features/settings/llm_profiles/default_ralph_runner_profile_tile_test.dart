@@ -4,7 +4,7 @@
 // Wiggums Loop Model' tile with the exact label string (case + wording
 // matters)."
 //
-//   - T-D1: the tile renders on LlmProfilesScreen with the exact label
+//   - T-D1: the tile renders on AutopilotModelsScreen with the exact label
 //     "Default Ralph Wiggums Loop Model" and the "Not set" subtitle when
 //     the server has no default yet.
 //   - T-D2: tapping it opens a bottom-sheet listing every profile + a
@@ -28,7 +28,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pockethands/features/conversations/profiles_service.dart';
-import 'package:pockethands/features/settings/llm_profiles/llm_profiles_screen.dart';
+import 'package:pockethands/features/settings/llm_profiles/autopilot_models_screen.dart';
 import 'package:pockethands/features/settings/system_prompt/settings_service.dart';
 
 class _FakeSettingsService extends SettingsService {
@@ -103,7 +103,7 @@ Widget _harness({
       settingsServiceProvider.overrideWithValue(settings),
       profilesServiceProvider.overrideWithValue(profiles),
     ],
-    child: const MaterialApp(home: LlmProfilesScreen()),
+    child: const MaterialApp(home: AutopilotModelsScreen()),
   );
 }
 
@@ -213,6 +213,12 @@ void main() {
           .toList();
       expect(profileWrite, hasLength(1));
       expect(profileWrite.single.value, 'haiku');
+      // homer T1.4 snappy-save coverage retained: the force flag is cleared
+      // on a clean profile pick.
+      final runnerForceWrite = settings.updates
+          .where((u) => u.field == 'default_ralph_runner_profile_force')
+          .toList();
+      expect(runnerForceWrite.single.value, false);
 
       // Subtitle updated optimistically.
       expect(find.text('Currently: haiku'), findsOneWidget);
@@ -531,6 +537,11 @@ void main() {
           .toList();
       expect(primeWrite, hasLength(1));
       expect(primeWrite.single.value, 'opus');
+      // homer T1.4 snappy-save coverage retained: prime force flag cleared.
+      final primeForceWrite = settings.updates
+          .where((u) => u.field == 'default_ralph_oracle_prime_profile_force')
+          .toList();
+      expect(primeForceWrite.single.value, false);
 
       // Subtitle updated optimistically.
       expect(find.text('Currently: opus'), findsOneWidget);
@@ -634,6 +645,15 @@ void main() {
           (field: 'default_ralph_oracle_profile', value: 'opus'));
       expect(profileWrites[2],
           (field: 'default_ralph_oracle_prime_profile', value: 'opus'));
+      // homer T1.4 snappy-save coverage retained: worker + prime each clear
+      // their force flag (oracle has no force field). Assert by filter rather
+      // than absolute index so a reordered background write can't break it.
+      final forceWrites = settings.updates
+          .where((u) => u.field.endsWith('_force'))
+          .map((u) => u.field)
+          .toList();
+      expect(forceWrites, contains('default_ralph_runner_profile_force'));
+      expect(forceWrites, contains('default_ralph_oracle_prime_profile_force'));
     });
   });
 }

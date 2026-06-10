@@ -43,7 +43,9 @@ import '../../../core/connectivity/connectivity_controller.dart';
 import '../../../core/server/server_config.dart';
 import '../../conversations/profiles_repository.dart';
 import '../../conversations/profiles_service.dart';
+import '../../local_models/model_manager_screen.dart';
 import '../system_prompt/settings_service.dart';
+import 'autopilot_models_screen.dart';
 import 'capability_probe_service.dart';
 import 'provider_picker_screen.dart';
 import 'role_cascade_screen.dart';
@@ -1524,28 +1526,56 @@ class LlmProfilesScreen extends ConsumerWidget {
       ),
       body: Column(
         children: [
-          // Oracle-split PRD §5.1 / Oracle-Prime §5 — the "Ralph loop models"
-          // group sits above the profile list, visible in every state
-          // (loading/empty/list). Worker tile picks the bulk-coding model; the
-          // oracle tile picks the (typically stronger) overseer model; the
-          // oracle-prime tile picks the last-resort rescuer. §5.3 helper copy
-          // below all three.
-          // PER_ROLE_CASCADE — display order Prime → Oracle → Worker. Oracle
-          // Prime sits on top because it's the strongest role (it intercepts
-          // wedges/spirals mid-loop and does the final end-of-run review,
-          // making code changes itself), with the Oracle (overseer) in the
-          // middle and the Worker (bulk coder) at the bottom. This is a
-          // suggested ordering — the user can configure each independently.
-          const DefaultRalphOraclePrimeProfileTile(),
-          const DefaultRalphOracleProfileTile(),
-          const DefaultRalphRunnerProfileTile(),
-          const _RalphLoopModelsHelper(),
+          // Five-Bug Fix PRD §2.3 T1.4 — LLM-Profiles menu restructure.
+          // The three Ralph-loop model tiles (Worker, Oracle, Oracle Prime)
+          // are grouped into a single "Autopilot models" menu item that
+          // pushes a sub-screen (AutopilotModelsScreen). "On-device (local)
+          // models" follows as another menu item. Then Sentinel, then the
+          // cloud profile list.
+          //
+          // MERGE NOTE (2026-06-10, homer/20260609-234147 ← main): main's
+          // PER_ROLE_CASCADE feature previously rendered the three role tiles
+          // (DefaultRalphOraclePrime/Oracle/Runner ProfileTile) INLINE here.
+          // Per the resolved design, those tiles now live INSIDE
+          // AutopilotModelsScreen (reached via the grouped menu item below),
+          // and main's per-role cascade pages (RoleCascadeScreen) remain the
+          // deeper layer that the sub-screen's tiles push into. So the inline
+          // tiles are intentionally NOT duplicated on this top-level screen.
+          ListTile(
+            key: const ValueKey('llm-profiles-autopilot-models'),
+            leading: const Icon(Icons.smart_toy_outlined),
+            title: const Text('Autopilot models'),
+            subtitle: const Text(
+              'Worker, oracle & prime model setup',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const AutopilotModelsScreen(),
+              ),
+            ),
+          ),
+          const Divider(height: 1),
+          ListTile(
+            key: const ValueKey('llm-profiles-on-device-models'),
+            leading: const Icon(Icons.phone_android_outlined),
+            title: const Text('On-device (local) models'),
+            subtitle: const Text(
+              'Download a local model for read-only Offline Ask',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const ModelManagerScreen(),
+              ),
+            ),
+          ),
           const Divider(height: 1),
           // SENTINEL_MULTI_TENANT §7.1 — the Sentinel review-model picker
-          // sits directly below the Ralph tile (sibling tile, shared
-          // picker). Gated on feature.sentinel_review_profile_picker
-          // (PRD §9.1), which now defaults true (T-10) since the v22 deploy
-          // verified the server-side sync + Sentinel core.
+          // sits below the On-device item. Gated on
+          // feature.sentinel_review_profile_picker (PRD §9.1), which now
+          // defaults true (T-10) since the v22 deploy verified the
+          // server-side sync + Sentinel core.
           if (ref.watch(featureSentinelReviewProfilePickerProvider)) ...[
             const DefaultSentinelReviewProfileTile(),
             const Divider(height: 1),
@@ -1735,8 +1765,8 @@ class LlmProfilesScreen extends ConsumerWidget {
 
 /// The §5.3 cost-education tip shown directly under the "Ralph loop models"
 /// group (worker + oracle tiles). Mirrors the Homer doc rationale.
-class _RalphLoopModelsHelper extends StatelessWidget {
-  const _RalphLoopModelsHelper();
+class RalphLoopModelsHelper extends StatelessWidget {
+  const RalphLoopModelsHelper({super.key});
 
   /// The exact §5.3 helper copy.
   static const String tip =

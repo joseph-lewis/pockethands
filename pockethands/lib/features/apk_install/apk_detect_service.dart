@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/server/server_config.dart';
+import 'detect_cache_store.dart';
 
 /// One installable Android app module found in the repo tree (§3.2.2). A
 /// monorepo with more than one app returns several of these so the UI can offer
@@ -69,6 +70,14 @@ class ApkCandidate {
 
   @override
   int get hashCode => Object.hash(kind, moduleDir, packageId, signalScore);
+
+  /// Serialize for the on-device detect cache (T5.3). Mirrors [fromJson] keys.
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'kind': kind,
+        'moduleDir': moduleDir,
+        if (packageId != null) 'packageId': packageId,
+        'signalScore': signalScore,
+      };
 
   @override
   String toString() => 'ApkCandidate($kind @ $label, pkg=$packageId)';
@@ -142,6 +151,17 @@ class ApkDetectResult {
       reason: raw['reason'] as String?,
     );
   }
+
+  /// Serialize for the on-device detect cache (T5.3). Mirrors [fromJson] keys
+  /// so a cached blob round-trips back through [ApkDetectResult.fromJson].
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'installable': installable,
+        if (kind != null) 'kind': kind,
+        if (moduleDir != null) 'moduleDir': moduleDir,
+        if (packageId != null) 'packageId': packageId,
+        'candidates': candidates.map((c) => c.toJson()).toList(),
+        if (reason != null) 'reason': reason,
+      };
 
   @override
   String toString() =>
@@ -226,17 +246,36 @@ class ApkDetectQuery {
   int get hashCode => Object.hash(repo, gitProvider, ref);
 }
 
-/// Cached, reactive install-gate result for one project. The Install/Open
-/// action watches this; invalidate it after an install completes if the gate
-/// could have changed (it normally won't — install state is tracked separately).
+/// Cached, reactive install-gate result for one project. Uses stale-while-
+/// revalidate: returns a cached result instantly (no Install-button flash), then
+/// fetches fresh from the server and writes back to cache (T5.3). Falls back to
+/// the live probe result when no cache entry exists.
 final apkDetectProvider =
     FutureProvider.family<ApkDetectResult, ApkDetectQuery>((ref, q) async {
   final service = ref.watch(apkDetectServiceProvider);
+  final cache = ref.watch(detectCacheStoreProvider);
   final baseUrl = ref.watch(serverConfigProvider).baseUrl;
-  return service.detect(
+  final cacheKey = apkDetectCacheKey(q.repo, q.gitProvider, q.ref);
+
+  // Return cached result immediately if present (eliminates the flash).
+  final cached = await cache.readApk(cacheKey);
+
+  // Fetch from server in background; write result to cache.
+  final liveFuture = service.detect(
     baseUrl: baseUrl,
     repo: q.repo,
     gitProvider: q.gitProvider,
     ref: q.ref,
   );
+
+  if (cached != null) {
+    // Revalidate in background without blocking the caller.
+    liveFuture.then((fresh) => cache.writeApk(cacheKey, fresh)).ignore();
+    return cached;
+  }
+
+  final live = await liveFuture;
+  // Fire-and-forget cache write — failures are non-fatal per DetectCacheStore.
+  cache.writeApk(cacheKey, live).ignore();
+  return live;
 });

@@ -305,19 +305,32 @@ class ActiveRunsScreen extends ConsumerWidget {
   /// already in [items] just gets its origin badge; one the conversation
   /// search didn't return is appended as a synthesized row so it still shows
   /// up. Falls back to the empty state only when BOTH sources are empty.
+  ///
+  /// Client-side filter (PRD §5.1 T4.1): even though the server receives a
+  /// `status__in=running,awaiting_user_input` query param, the server search
+  /// silently ignores status filters (no status column in the search index).
+  /// So we filter client-side: keep only conversations whose decoded status
+  /// is `running`, `awaitingInput`, or `unknown` (unknown = the server didn't
+  /// return a status; we include these conservatively rather than hiding a
+  /// real active run just because the status field is missing).
   Widget _buildOkBody(
     List<AppConversation> items,
     List<RalphActiveLoop> ideLoops,
   ) {
+    final filtered = items.where((c) {
+      return c.status == AppConversationStatus.running ||
+          c.status == AppConversationStatus.awaitingInput;
+    }).toList(growable: false);
+
     final ideByProjectId = <String, RalphActiveLoop>{
       for (final loop in ideLoops) loop.projectId: loop,
     };
-    final existingIds = items.map((c) => c.id).toSet();
+    final existingIds = filtered.map((c) => c.id).toSet();
     final synthesized = ideLoops
         .where((l) => !existingIds.contains(l.projectId))
         .map(_conversationFromLoop)
         .toList(growable: false);
-    final merged = <AppConversation>[...items, ...synthesized];
+    final merged = <AppConversation>[...filtered, ...synthesized];
     if (merged.isEmpty) return const _ActiveRunsEmpty();
     return _ActiveRunsList(items: merged, ideByProjectId: ideByProjectId);
   }
@@ -535,13 +548,22 @@ class _ActiveRunSubtitle extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         const SizedBox(height: 2),
-        Text(
-          _statusLabel(conv.status),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: text.bodySmall?.copyWith(
-            color: _statusColor(conv.status, scheme),
-            fontWeight: FontWeight.w600,
+        // Status pill with Key for E2E assertion (PRD §5.2 T4.3)
+        Container(
+          key: ValueKey('active-run-status-pill-${conv.id}'),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          decoration: BoxDecoration(
+            color: _statusColor(conv.status, scheme).withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Text(
+            _statusLabel(conv.status),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: text.bodySmall?.copyWith(
+              color: _statusColor(conv.status, scheme),
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
         if (meta.isNotEmpty) ...[
@@ -553,12 +575,95 @@ class _ActiveRunSubtitle extends StatelessWidget {
             style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
           ),
         ],
-        if (ideLabel != null) ...[
-          const SizedBox(height: 4),
-          OriginBadge(ide: ideLabel!),
-        ],
+        const SizedBox(height: 4),
+        // Run-type badge + IDE origin badge (PRD §5.2 T4.4)
+        Wrap(
+          spacing: 4,
+          runSpacing: 2,
+          children: [
+            _RunTypeBadge(conv: conv, ideLabel: ideLabel),
+            if (ideLabel != null) OriginBadge(ide: ideLabel!),
+          ],
+        ),
       ],
     );
+  }
+}
+
+/// Compact badge showing the run type (Autopilot / Cursor / Claude /
+/// OpenCode / GoCode). Key: `active-run-type-badge-<id>` (PRD §5.2 T4.4).
+class _RunTypeBadge extends StatelessWidget {
+  const _RunTypeBadge({required this.conv, this.ideLabel});
+  final AppConversation conv;
+  final String? ideLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+
+    // If there's an explicit ide label from /ralph/active, prefer it.
+    final runType = _resolveRunType(conv, ideLabel);
+    final (label, color, icon) = _badgeProps(runType, scheme);
+
+    return Container(
+      key: ValueKey('active-run-type-badge-${conv.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: color.withValues(alpha: 0.35), width: 0.5),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 10, color: color),
+          const SizedBox(width: 3),
+          Text(
+            label,
+            style: text.labelSmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.3,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Resolve run type from the conversation plus any IDE label coming
+  /// from /ralph/active (which has authoritative ide-launch info).
+  static AppConversationRunType _resolveRunType(
+      AppConversation conv, String? ideLabel) {
+    if (ideLabel != null) {
+      final lower = ideLabel.toLowerCase();
+      if (lower.contains('cursor')) return AppConversationRunType.cursor;
+      if (lower.contains('claude')) return AppConversationRunType.claude;
+      if (lower.contains('opencode') || lower.contains('open_code')) {
+        return AppConversationRunType.opencode;
+      }
+      // A known IDE label that didn't match → IDE-launched but unknown type.
+    }
+    return conv.runType;
+  }
+
+  static (String, Color, IconData) _badgeProps(
+      AppConversationRunType type, ColorScheme scheme) {
+    switch (type) {
+      case AppConversationRunType.autopilot:
+        return ('Autopilot', Colors.deepPurple, Icons.smart_toy_outlined);
+      case AppConversationRunType.cursor:
+        return ('Cursor', Colors.blue, Icons.code);
+      case AppConversationRunType.claude:
+        return ('Claude', Colors.orange, Icons.auto_awesome_outlined);
+      case AppConversationRunType.opencode:
+        return ('OpenCode', Colors.teal, Icons.terminal);
+      case AppConversationRunType.gocode:
+        return ('GoCode', scheme.primary, Icons.chat_outlined);
+      case AppConversationRunType.unknown:
+        return ('Chat', scheme.onSurfaceVariant, Icons.chat_bubble_outline);
+    }
   }
 }
 

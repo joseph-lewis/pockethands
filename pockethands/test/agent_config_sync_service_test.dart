@@ -274,4 +274,65 @@ void main() {
       expect(out, isA<LastSyncStatusUnauthorized>());
     });
   });
+
+  group('AgentConfigSyncService.clearLastSyncStatus', () {
+    test('200 — maps to LastSyncStatusNever (cleared)', () async {
+      final adapter = _CapturingAdapter((opts) async {
+        return _json(<String, Object>{
+          'synced': {'rules': 0},
+          'skipped': {'duplicate': 0, 'non_portable': 0},
+          'errors': <String>[],
+        });
+      });
+      final svc = AgentConfigSyncService(dio: _buildDio(adapter));
+
+      final out = await svc.clearLastSyncStatus(baseUrl: 'http://example.test');
+      expect(out, isA<LastSyncStatusNever>());
+      expect(adapter.lastOptions!.method, 'DELETE');
+      expect(adapter.lastOptions!.path,
+          contains('/api/v1/admin/agent-config/last-sync-status'));
+    });
+
+    test('404 — maps to LastSyncStatusNever (already absent, no-op success)', () async {
+      final adapter = _CapturingAdapter(
+          (opts) async => _json(<String, Object>{}, status: 404));
+      final svc = AgentConfigSyncService(dio: _buildDio(adapter));
+
+      final out = await svc.clearLastSyncStatus(baseUrl: 'http://example.test');
+      expect(out, isA<LastSyncStatusNever>());
+    });
+
+    test('405 — maps to LastSyncStatus405LocalClear (old server, NOT an error)', () async {
+      // T3.1: when the old server image (pre-v70) returns 405 because the
+      // DELETE endpoint is not yet deployed, the client must treat it as a
+      // graceful local-only clear — NOT surface "Server replied HTTP 405."
+      final adapter = _CapturingAdapter(
+          (opts) async => _json(<String, Object>{}, status: 405));
+      final svc = AgentConfigSyncService(dio: _buildDio(adapter));
+
+      final out = await svc.clearLastSyncStatus(baseUrl: 'http://example.test');
+      expect(out, isA<LastSyncStatus405LocalClear>(),
+          reason: 'a 405 from DELETE /last-sync-status must yield a graceful '
+              'local-clear result, not LastSyncStatusError');
+    });
+
+    test('401 — LastSyncStatusUnauthorized', () async {
+      final adapter = _CapturingAdapter(
+          (opts) async => _json(<String, Object>{}, status: 401));
+      final svc = AgentConfigSyncService(dio: _buildDio(adapter));
+
+      final out = await svc.clearLastSyncStatus(baseUrl: 'http://example.test');
+      expect(out, isA<LastSyncStatusUnauthorized>());
+    });
+
+    test('500 — LastSyncStatusError with HTTP code', () async {
+      final adapter = _CapturingAdapter(
+          (opts) async => _json(<String, Object>{}, status: 500));
+      final svc = AgentConfigSyncService(dio: _buildDio(adapter));
+
+      final out = await svc.clearLastSyncStatus(baseUrl: 'http://example.test');
+      expect(out, isA<LastSyncStatusError>());
+      expect((out as LastSyncStatusError).message, contains('500'));
+    });
+  });
 }

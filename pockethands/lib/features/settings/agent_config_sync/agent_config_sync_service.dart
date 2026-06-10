@@ -89,6 +89,15 @@ class LastSyncStatusError extends LastSyncStatusResult {
   final String message;
 }
 
+/// The server returned HTTP 405 from DELETE, meaning the old server image
+/// doesn't have the DELETE endpoint yet. The client clears state locally
+/// so the user isn't stuck; they'll see a "will fully clear after update"
+/// message. A proper server-side clear will happen after the overlay is
+/// redeployed (T3.5).
+class LastSyncStatus405LocalClear extends LastSyncStatusResult {
+  const LastSyncStatus405LocalClear();
+}
+
 // ─── Repo-import (§7.3 / tracker T21) result types ────────────────
 //
 // The "Sync from repo" picker flow (`RepoSyncImportScreen`) renders the
@@ -303,6 +312,11 @@ class AgentConfigSyncService {
       final code = response.statusCode ?? 0;
       if (code == 401 || code == 403) return const LastSyncStatusUnauthorized();
       if (code == 404) return const LastSyncStatusNever();
+      // 405 = old server image without the DELETE endpoint. Fall back to a
+      // graceful local-only clear so the user isn't stuck on the "Errors: N"
+      // state. The status will be properly cleared server-side once the
+      // overlay is redeployed (T3.5 / HUMAN-NEEDED in report).
+      if (code == 405) return const LastSyncStatus405LocalClear();
       if (code < 200 || code >= 300) {
         return LastSyncStatusError('Server replied HTTP $code.');
       }

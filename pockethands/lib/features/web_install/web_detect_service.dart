@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/server/server_config.dart';
+import '../apk_install/detect_cache_store.dart';
 
 /// One installable web app module found in the repo tree (§3.1). A monorepo with
 /// more than one web app returns several so the UI can offer a "which app?"
@@ -94,6 +95,17 @@ class WebCandidate {
         packageManager,
         signalScore,
       );
+
+  /// Serialize for the on-device detect cache (T5.3). Mirrors [fromJson] keys.
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'kind': kind,
+        'moduleDir': moduleDir,
+        if (buildCmd != null) 'buildCmd': buildCmd,
+        if (outputDir != null) 'outputDir': outputDir,
+        if (hostMode != null) 'hostMode': hostMode,
+        if (packageManager != null) 'packageManager': packageManager,
+        'signalScore': signalScore,
+      };
 
   @override
   String toString() => 'WebCandidate($kind @ $label)';
@@ -194,6 +206,21 @@ class WebDetectResult {
     );
   }
 
+  /// Serialize for the on-device detect cache (T5.3). Mirrors [fromJson] keys
+  /// so a cached blob round-trips back through [WebDetectResult.fromJson].
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'installable': installable,
+        if (kind != null) 'kind': kind,
+        if (moduleDir != null) 'moduleDir': moduleDir,
+        if (buildCmd != null) 'buildCmd': buildCmd,
+        if (outputDir != null) 'outputDir': outputDir,
+        if (hostMode != null) 'hostMode': hostMode,
+        if (packageManager != null) 'packageManager': packageManager,
+        if (slugSuggestion != null) 'slugSuggestion': slugSuggestion,
+        'candidates': candidates.map((c) => c.toJson()).toList(),
+        if (reason != null) 'reason': reason,
+      };
+
   @override
   String toString() =>
       'WebDetectResult(installable: $installable, kind: $kind, '
@@ -277,16 +304,34 @@ class WebDetectQuery {
   int get hashCode => Object.hash(repo, gitProvider, ref);
 }
 
-/// Cached, reactive web-install-gate result for one project. The multi-target
-/// Install action watches this alongside the APK gate.
+/// Cached, reactive web-install-gate result for one project. Uses stale-while-
+/// revalidate: returns a cached result instantly (no Install-button flash), then
+/// fetches fresh from the server and writes back to cache (T5.3).
 final webDetectProvider =
     FutureProvider.family<WebDetectResult, WebDetectQuery>((ref, q) async {
   final service = ref.watch(webDetectServiceProvider);
+  final cache = ref.watch(detectCacheStoreProvider);
   final baseUrl = ref.watch(serverConfigProvider).baseUrl;
-  return service.detect(
+  final cacheKey = webDetectCacheKey(q.repo, q.gitProvider, q.ref);
+
+  // Return cached result immediately if present (eliminates the flash).
+  final cached = await cache.readWeb(cacheKey);
+
+  // Fetch from server in background; write result to cache.
+  final liveFuture = service.detect(
     baseUrl: baseUrl,
     repo: q.repo,
     gitProvider: q.gitProvider,
     ref: q.ref,
   );
+
+  if (cached != null) {
+    // Revalidate in background without blocking the caller.
+    liveFuture.then((fresh) => cache.writeWeb(cacheKey, fresh)).ignore();
+    return cached;
+  }
+
+  final live = await liveFuture;
+  cache.writeWeb(cacheKey, live).ignore();
+  return live;
 });

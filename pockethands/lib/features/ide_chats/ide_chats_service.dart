@@ -54,6 +54,7 @@ class IdeChatSummary {
     this.project,
     this.title,
     this.updatedAt,
+    this.autopilot = false,
   });
 
   final String externalChatId;
@@ -63,6 +64,7 @@ class IdeChatSummary {
   final String? project;
   final String? title;
   final DateTime? updatedAt;
+  final bool autopilot;
 
   factory IdeChatSummary.fromJson(Map<String, dynamic> json) {
     DateTime? parse(Object? v) =>
@@ -75,6 +77,7 @@ class IdeChatSummary {
       project: json['project'] as String?,
       title: json['title'] as String?,
       updatedAt: parse(json['updated_at']),
+      autopilot: (json['autopilot'] as bool?) ?? false,
     );
   }
 }
@@ -91,6 +94,7 @@ class IdeChatDetail {
     this.title,
     this.workspacePath,
     this.updatedAt,
+    this.autopilot = false,
   });
 
   final String externalChatId;
@@ -101,6 +105,7 @@ class IdeChatDetail {
   final String? title;
   final String? workspacePath;
   final DateTime? updatedAt;
+  final bool autopilot;
 
   factory IdeChatDetail.fromJson(Map<String, dynamic> json) {
     DateTime? parse(Object? v) =>
@@ -119,6 +124,7 @@ class IdeChatDetail {
       title: json['title'] as String?,
       workspacePath: json['workspace_path'] as String?,
       updatedAt: parse(json['updated_at']),
+      autopilot: (json['autopilot'] as bool?) ?? false,
     );
   }
 }
