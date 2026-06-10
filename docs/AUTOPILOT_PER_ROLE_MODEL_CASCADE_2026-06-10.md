@@ -343,3 +343,35 @@ entries self-expire at `until` regardless.
 Oracle & Oracle-Prime fallback lists are persisted + plumbed through config, but
 their **runtime consumption** (Prime takeover walking its own fallback+cooldown
 chain) remains a fast-follow. Only the **Worker** cascade is wired end-to-end.
+
+---
+
+# Homer ↔ OpenHands-runner cascade parity (verified 2026-06-10)
+
+The user's directive was *"refer to Homer — we already do this."* This table maps
+each behaviour in Homer's proven cascade (`homer_runner.py` +
+`homer_cooldowns.sh`) to its OpenHands-runner (`ralph_runner_openhands.sh`)
+equivalent, so a reviewer can confirm they match. The one structural difference:
+Homer drives raw `endpoint|model` HTTP calls and keys cooldowns by
+`endpoint|model`; the OH runner drives a server-managed conversation via
+`switch_profile` and keys by saved-profile NAME (`profile:<name>`).
+
+| Behaviour | Homer (`homer_runner.py`) | OH runner (`ralph_runner_openhands.sh`) |
+|---|---|---|
+| Advance trigger | model-capability failure in a turn (wedge / ErrorEvent / context-overflow); transient 5xx retried first | `oh_marker_is_capability_fail` (no-tool-call / context-overflow / API-offline) |
+| Same conversation on advance | re-sends same prompt to next target | `oh_switch_profile` + `oh_send_message` re-sends same prompt, same conv |
+| Walk the whole list | iterates fallback targets until one works or exhausted | `while … OH_CASCADE_IDX < #fallbacks` |
+| Error taxonomy | `_classify_error` → quota / auth / transient / wedge / permanent | `oh_classify_marker_reason` → quota / wedge / transient / none |
+| quota signals | 429, GLM 1302-1313, "insufficient balance", "rate limit", "quota", "concurrency" | same set (429 / GLM 1302-1313 / insufficient-balance / rate-limit / quota / concurrency) |
+| Cooldown on quota | cool model 5h (was 24h) | `oh_cooldown_set … quota` → 5h (`OH_COOLDOWN_QUOTA_SEC`) |
+| Cooldown on wedge | short ~20m so the same big payload doesn't re-wedge every round | `oh_cooldown_set … wedge` → 20m (`OH_COOLDOWN_WEDGE_SEC`) |
+| transient 5xx | no cooldown, same-target retry budget | classified `transient` → no cooldown (cascade just advances) |
+| Cooldown files | shared `~/.homer/cooldowns.json` + per-project `.homer/cooldowns.json`, merged (longest `until` wins) | shared `~/.openhands/cooldowns.json` + per-project `.ralph/cooldowns.json`, merged (longest `until` wins) |
+| Skip cooled targets | skips cooled model/group when choosing next hop | `oh_cooldown_active` skip in the advance loop |
+| Self-expiry | entries expire at `until`; `--clear` wipes | entries expire at `until`; delete file/key to clear early |
+| Spiral handling (separate) | repeated-identical-action spirals → Oracle/Prime takeover, NOT the cascade | same — `oh_spiral_*` + Prime takeover; cascade only fires on capability-fail |
+
+**Not yet at parity (fast-follow):** Homer's cascade also walks fallbacks for the
+**Oracle** and **Prime** roles; the OH runner currently wires only the **Worker**
+cascade end-to-end (Oracle/Prime fallback lists are persisted + plumbed through
+config but their runtime consumption is deferred — see "Still a fast-follow").
