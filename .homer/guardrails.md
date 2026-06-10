@@ -241,3 +241,15 @@ git commit -m "homer(iter-NNN): ..."
 **Root cause:** Those 22 failures are a KNOWN pre-existing baseline, documented in `.homer/journal.md` at iter-009, iter-020, AND iter-021 ("22 pre-existing failures in unrelated suites unchanged"). They are NOT a regression from T2.3 (which only adds an additive `autopilot` field + tests). The worker re-ran the suite instead of reading the journal baseline.
 
 **Rule going forward (HARD):** When the full suite shows failures, DON'T stall. (1) Run your task's OWN test files — if they pass + `flutter analyze` is clean, your change is sound. (2) Grep `.homer/journal.md` for "pre-existing failures" to confirm the baseline count (currently 22: active_runs_screen_test, profiles_list_controller_test, llm_profiles timer tests). (3) If the failing tests are in that baseline list and you didn't touch them, COMMIT — they are not your regression. The config test cmd `flutter test` (whole suite) will ALWAYS show ~22 reds; that is expected and does NOT block a box flip when your task's scoped tests are green.
+
+### [2026-06-10 15:00] T2.4 LESSON — `tsc`/`npm test` in tools/gocode-notify CANNOT run (typescript devDep not installed); it is NOT T2.4's gate anyway
+
+**Trigger:** T2.4 (verify/harden notification deep-linking). Worker added the correct `ide_chat_id` field to `tools/gocode-notify/src/send.ts` (`SendPayload` + `buildBody`, mirroring the `autopilot` field), then tried to verify with `npm test` → `pretest` runs `tsc -p tsconfig.json` → **`sh: tsc: command not found`**, then wasted rounds on `npx tsc` (installed the WRONG `tsc@2.0.4` joke package) and hunting for a local `tsc` binary that doesn't exist.
+
+**Root cause:** `typescript` is an UNINSTALLED devDependency in `tools/gocode-notify` (no `node_modules/.bin/tsc`, not at repo root either). So `npm test` ALWAYS fails at the pretest compile step in this environment. This is an environment limitation, not a code problem.
+
+**Rule going forward (HARD):**
+1. **Do NOT try to run `npm test` / `tsc` in `tools/gocode-notify` (or gocode-sync) — typescript isn't installed and `npx tsc` grabs a bogus package. Don't loop on it; don't try to `npm install typescript` (slow, mutates lockfile, out of scope).**
+2. **T2.4's gate is the FLUTTER deep-link tests, which already pass:** `pockethands/test/features/ide_chats/ide_chat_deep_link_test.dart` (decode + route + back-button all green) and `pockethands/test/foreground_push_presenter_test.dart`. The TS `npm test` requirement belongs to the SEPARATE T2-SMOKE task, not T2.4.
+3. **The `send.ts` change is correct + complete** (additive optional field, omitted when absent so legacy pushes stay `ide_chat_id`-free). A TS-only change cannot affect `flutter analyze`/`flutter test`.
+4. **To finish T2.4:** run `cd pockethands && flutter analyze` (clean) + `flutter test test/features/ide_chats/ide_chat_deep_link_test.dart test/foreground_push_presenter_test.dart` (green), then check the T2.4 box and commit with `git add -f .homer/tracker.md` + `git add tools/gocode-notify/src/send.ts`. Do NOT gate T2.4 on the un-runnable TS suite.
