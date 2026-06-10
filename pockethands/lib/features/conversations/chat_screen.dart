@@ -3765,6 +3765,13 @@ class _MessageList extends ConsumerStatefulWidget {
 class _MessageListState extends ConsumerState<_MessageList> {
   final ScrollController _scrollController = ScrollController();
 
+  // PRD §2.2 (deliverable 2 polish): when the chat opens with an UNANSWERED
+  // question round present, that pending question "wins the scroll target" —
+  // we anchor it into view instead of the bottom so the user notices it even
+  // when later (assistant) messages sit below it. This key is attached to the
+  // pending card so the one-shot open can `Scrollable.ensureVisible` it.
+  final GlobalKey _pendingQuestionKey = GlobalKey();
+
   // PRD §2.1 (deliverable 1): on first open of a chat that already has
   // messages, land on the NEWEST message ("where we left off") instead of
   // the oldest at the top. One-shot — guarded so later poll-driven rebuilds
@@ -3805,9 +3812,52 @@ class _MessageListState extends ConsumerState<_MessageList> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _didInitialJump) return;
       if (!_scrollController.hasClients || widget.messages.isEmpty) return;
-      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
       _didInitialJump = true;
+      // PRD §2.2: an unanswered question round wins the open scroll target —
+      // bring it into view (near the top of the viewport) so the §2.1
+      // bottom-anchor does not hide a question that sits above later messages.
+      // The first layout pass is top-anchored, so a pending card near the top
+      // is already built and has a context to `ensureVisible`. If it is null
+      // (no pending question, or it is below the fold and not yet built by the
+      // lazy ListView) we fall through to the plain bottom-anchor — which, for
+      // the common "question is the latest item" case, lands it in view anyway.
+      if (_pendingQuestionIndex(widget.messages) != null) {
+        final ctx = _pendingQuestionKey.currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            alignment: 0.1,
+            duration: Duration.zero,
+          );
+          return;
+        }
+      }
+      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
     });
+  }
+
+  /// Index of the unanswered question round that should win the open scroll
+  /// target, or null when there is none. A round is treated as ANSWERED once a
+  /// user message follows it in the transcript (the answer summary is echoed
+  /// as an optimistic user bubble on submit — see `_submitAnswerRound`).
+  /// Assistant messages after a round do NOT count as an answer, so a question
+  /// the agent left above its own follow-up chatter still wins. Scans newest
+  /// → oldest so the most recent pending question is chosen.
+  int? _pendingQuestionIndex(List<ConversationEvent> messages) {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      if (!messages[i].isQuestionRound) continue;
+      var answered = false;
+      for (var j = i + 1; j < messages.length; j++) {
+        final e = messages[j];
+        if (e.role == MessageRole.user &&
+            (e.isRenderableMessage || e.isOptimistic)) {
+          answered = true;
+          break;
+        }
+      }
+      if (!answered) return i;
+    }
+    return null;
   }
 
   /// True when the viewport is at (or within a few px of) the very bottom of
@@ -3837,6 +3887,9 @@ class _MessageListState extends ConsumerState<_MessageList> {
   Widget build(BuildContext context) {
     final messages = widget.messages;
     final conversationId = widget.conversationId;
+    // Computed once per build (not per row) so the pending question card can be
+    // tagged with `_pendingQuestionKey` for the open-time `ensureVisible`.
+    final pendingQuestionIndex = _pendingQuestionIndex(messages);
     return ListView.separated(
       controller: _scrollController,
       // Always-scrollable so RefreshIndicator engages even for short
@@ -3853,12 +3906,18 @@ class _MessageListState extends ConsumerState<_MessageList> {
         // via the existing optimistic-message path.
         final round = event.questionRound;
         if (round != null) {
-          return QuestionCard(
+          final card = QuestionCard(
             key: ValueKey('question-card-${round.roundId}'),
             round: round,
             onSubmit: (answer, summary) =>
                 _submitAnswerRound(answer, summary),
           );
+          // The unanswered question that wins the open scroll target is wrapped
+          // in a keyed subtree so `_scheduleInitialJump` can ensureVisible it.
+          if (i == pendingQuestionIndex) {
+            return KeyedSubtree(key: _pendingQuestionKey, child: card);
+          }
+          return card;
         }
         // T13b: a Failed optimistic row gets Retry / Discard wired to the
         // chat controller so the held text can be re-sent (without a

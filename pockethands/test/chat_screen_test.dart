@@ -815,6 +815,134 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets(
+        'an UNANSWERED question above later messages wins the open scroll '
+        'target — it is brought into view instead of the bottom (PRD §2.2)',
+        (tester) async {
+      // PRD §2.2 acceptance: "An unanswered question card is scrolled into view
+      // when the chat opens … the pending question wins the scroll target if
+      // one is unanswered." The agent asked a question, then kept streaming
+      // assistant messages BELOW it without the user answering. A plain
+      // bottom-anchor (§2.1) would scroll the question off the top of the
+      // viewport and hide it. The pending-question ensureVisible must override
+      // that and land the unanswered card on screen.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final body = <Map<String, Object?>>[
+        {
+          'id': 'evt-q',
+          'kind': 'message',
+          'timestamp': '2024-01-02T03:04:00Z',
+          'schema': 'pockethands.question.v1',
+          'round_id': 'qr_pending',
+          'origin': 'agent_clarify',
+          'conversation_id': 'conv-1',
+          'questions': <Map<String, Object?>>[
+            {
+              'id': 'q1',
+              'header': 'Pick',
+              'prompt': 'Which unanswered path?',
+              'multiSelect': false,
+              'options': <Map<String, Object?>>[
+                {'id': 'a', 'label': 'Option A'},
+                {'id': 'b', 'label': 'Option B'},
+              ],
+            },
+          ],
+        },
+        // A wall of assistant chatter AFTER the question — none of it is a user
+        // answer, so the round stays pending. Enough rows to overflow the test
+        // viewport so a bottom-anchor would cull the question off the top.
+        for (var i = 0; i < 40; i++)
+          {
+            'id': 'evt-$i',
+            'kind': 'message',
+            'role': 'assistant',
+            'content': 'assistant follow-up $i',
+            'timestamp':
+                '2024-01-02T03:05:${(5 + i).toString().padLeft(2, '0')}Z',
+          },
+      ];
+      final adapter = _FakeAdapter(statusCode: 200, body: body);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // The unanswered question is on screen (ensureVisible built + scrolled it
+      // into view) even though 40 later messages sit below it.
+      expect(find.byType(QuestionCard), findsOneWidget);
+      expect(find.text('Which unanswered path?'), findsOneWidget);
+      // It won over the bottom-anchor: the NEWEST assistant message is pushed
+      // off-screen below (the lazy ListView has not built it).
+      expect(find.text('assistant follow-up 39'), findsNothing);
+    });
+
+    testWidgets(
+        'an ANSWERED question does NOT win the scroll target — the chat still '
+        'opens at the bottom (PRD §2.2 / §2.1)', (tester) async {
+      // PRD §2.2: only an UNANSWERED round wins the scroll target. A question
+      // the user already answered (a user bubble follows it — the echoed answer
+      // summary) must not hijack the open; the chat anchors on the newest
+      // message as usual (§2.1).
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final body = <Map<String, Object?>>[
+        {
+          'id': 'evt-q',
+          'kind': 'message',
+          'timestamp': '2024-01-02T03:04:00Z',
+          'schema': 'pockethands.question.v1',
+          'round_id': 'qr_answered',
+          'origin': 'agent_clarify',
+          'conversation_id': 'conv-1',
+          'questions': <Map<String, Object?>>[
+            {
+              'id': 'q1',
+              'header': 'Pick',
+              'prompt': 'Which answered path?',
+              'multiSelect': false,
+              'options': <Map<String, Object?>>[
+                {'id': 'a', 'label': 'Option A'},
+                {'id': 'b', 'label': 'Option B'},
+              ],
+            },
+          ],
+        },
+        // The user's answer echo immediately after the round marks it answered.
+        {
+          'id': 'evt-answer',
+          'kind': 'message',
+          'role': 'user',
+          'content': 'I chose Option A',
+          'timestamp': '2024-01-02T03:04:30Z',
+        },
+        for (var i = 0; i < 40; i++)
+          {
+            'id': 'evt-$i',
+            'kind': 'message',
+            'role': 'assistant',
+            'content': 'post-answer line $i',
+            'timestamp':
+                '2024-01-02T03:05:${(5 + i).toString().padLeft(2, '0')}Z',
+          },
+      ];
+      final adapter = _FakeAdapter(statusCode: 200, body: body);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // Bottom-anchored on the newest message; the answered question is culled
+      // off the top by the lazy ListView (it did NOT win the scroll target).
+      expect(find.text('post-answer line 39'), findsOneWidget);
+      expect(find.byType(QuestionCard), findsNothing);
+    });
+
     testWidgets('shows the unauthorized state on a 401', (tester) async {
       final store = InMemoryAccountStore();
       await _seedActiveAccount(store);
