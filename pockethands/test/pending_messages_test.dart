@@ -849,6 +849,87 @@ void main() {
     });
   });
 
+  // PRD §2.3 acceptance: "Queuing another message while expanded appends it
+  // live + increments the count." The banner keeps a stable ValueKey and stores
+  // `_expanded` in its own State, while it watches `pending` reactively — so a
+  // new enqueue made WHILE the panel is open must append a chip in place
+  // (without re-tapping the toggle) and bump the header count. This locks that
+  // in — it fails if the panel ever collapses on enqueue or the new row is not
+  // rendered live.
+  group('queued banner live-append while expanded (PRD §2.3)', () {
+    Future<void> queueMsg(WidgetTester tester, String text) async {
+      await tester.enterText(
+        find.byKey(const ValueKey('composer-text-field')),
+        text,
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('composer-send-button')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+        'enqueuing while the panel is expanded appends the chip live and '
+        'increments the count without re-tapping the toggle', (tester) async {
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.queue('/events/search', 200, <Map<String, Object?>>[
+        _runningStateEvent,
+      ]);
+      adapter.on('/events/search', 200, const <Object>[]);
+      adapter.on('/pending-messages', 200, {'ok': true});
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // Queue one, then OPEN the panel.
+      await queueMsg(tester, 'first');
+      expect(find.text('1 queued — agent is busy'), findsOneWidget);
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
+
+      final panel = find.byKey(const ValueKey('chat-pending-expanded-panel'));
+      expect(panel, findsOneWidget);
+      // First chip is visible in the open panel.
+      expect(
+        find.descendant(of: panel, matching: find.text('first')),
+        findsOneWidget,
+      );
+
+      // Enqueue a SECOND message while the panel is still open — DO NOT tap the
+      // toggle again.
+      await queueMsg(tester, 'second');
+
+      // The panel stayed open (its key is still present, the arrow is still the
+      // "expanded" down-chevron).
+      expect(find.byKey(const ValueKey('chat-pending-expanded-panel')),
+          findsOneWidget);
+      // The count incremented live.
+      expect(find.text('2 queued — agent is busy'), findsOneWidget);
+      // BOTH chips are rendered in the expanded panel — the new one appended
+      // live without re-expanding.
+      final panelAfter =
+          find.byKey(const ValueKey('chat-pending-expanded-panel'));
+      expect(
+        find.descendant(of: panelAfter, matching: find.text('first')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: panelAfter, matching: find.text('second')),
+        findsOneWidget,
+      );
+    });
+  });
+
   group('T13c pending queue mutations (edit + real delete)', () {
     Future<void> queueMsg(WidgetTester tester, String text) async {
       await tester.enterText(
