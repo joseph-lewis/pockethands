@@ -1,0 +1,51 @@
+# PocketHands overlay image v71 — Autopilot per-role model cascade (Phase 2 + 2.1)
+#
+# Additive Python overlay ONLY (no new pip deps, no system packages) on top of
+# the current live tag :patches-v70. This bakes the three overlay .py files the
+# Worker fallback-cascade + cooldowns runner needs so a NEW Autopilot loop's
+# supervisor reads the user's per-role fallback list into the loop config
+# instead of stamping an empty array.
+#
+# Build context = /home/claude/openhands-build/current (the vNN-stage flow).
+# Staged sources live under v71-stage/ mirroring the in-image tree.
+#
+#   cd /home/claude/openhands-build/current
+#   TMPDC=$(mktemp -d); echo '{}' > "$TMPDC/config.json"
+#   DOCKER_CONFIG="$TMPDC" docker build -f Dockerfile.v71 \
+#     -t pockethands-openhands:e3d9abf-patches-v71 .
+#
+# See docs/AUTOPILOT_PER_ROLE_MODEL_CASCADE_2026-06-10.md ("Deploy (Phase 2)").
+
+FROM pockethands-openhands:e3d9abf-patches-v70
+
+# --- ralph_runner_profile.py: fallback-list accessors + normaliser ---
+COPY v71-stage/openhands/app_server/ralph_runner_profile.py \
+     /app/openhands/app_server/ralph_runner_profile.py
+COPY v71-stage/openhands/app_server/ralph_runner_profile.py \
+     /app/.pockethands-patches/v0/openhands/app_server/ralph_runner_profile.py
+
+# --- ralph_supervisor.py: _resolve_ralph_profiles returns worker fallbacks; --worker-fallback-profiles ---
+COPY v71-stage/openhands/server/services/ralph_supervisor.py \
+     /app/openhands/server/services/ralph_supervisor.py
+COPY v71-stage/openhands/server/services/ralph_supervisor.py \
+     /app/.pockethands-patches/v0/openhands/server/services/ralph_supervisor.py
+
+# --- schema.py: default_ralph_*_fallback_profiles list[str] fields ---
+COPY v71-stage/openhands/server/settings/schema.py \
+     /app/openhands/server/settings/schema.py
+COPY v71-stage/openhands/server/settings/schema.py \
+     /app/.pockethands-patches/v0/openhands/server/settings/schema.py
+
+# Clear any stale bytecode so the new sources win at import time.
+RUN find /app/openhands/app_server /app/openhands/server/services /app/openhands/server/settings \
+      -maxdepth 1 -name '__pycache__' -type d -prune -exec rm -rf {} + || true
+
+# --- Mandatory in-container import smoke (a bad overlay must fail HERE) ---
+COPY v71-stage/smoke_check_v71.py /tmp/smoke_check_v71.py
+RUN python3 /tmp/smoke_check_v71.py
+
+LABEL pockethands.deploy.version="e3d9abf-patches-v71"
+LABEL pockethands.deploy.date="2026-06-10"
+LABEL pockethands.deploy.batch="autopilot per-role model cascade Phase 2+2.1 (worker fallback runner consumption)"
+LABEL version="e3d9abf-patches-v71"
+LABEL description="PocketHands v71: Autopilot worker model-cascade overlay (fallback_profiles supervisor + schema + runner-profile accessors)"

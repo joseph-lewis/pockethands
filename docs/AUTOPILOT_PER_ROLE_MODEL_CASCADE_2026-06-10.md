@@ -256,8 +256,32 @@ ralph_runner_openhands.sh  (cascade advance loop in oh_main)
   OpenHands server restart on the live box. Until that rebuild runs, a new loop
   start will stamp an **empty** `fallback_profiles` (the supervisor that reads
   the fallback list lives in the un-rebuilt image), so the cascade is dormant.
-  Once rebuilt, the worker cascade is live end-to-end. *(This rebuild is a
-  user-impacting op on a multi-user server — left for an explicit go-ahead.)*
+  Once rebuilt, the worker cascade is live end-to-end.
+
+  **✅ DONE — rebuilt + deployed `:patches-v71` (2026-06-10).** Built `FROM`
+  the live `:patches-v70` via the standard vNN-stage flow in
+  `/home/claude/openhands-build/current/` (`Dockerfile.v71` +
+  `v71-stage/…` mirror; checked into the repo at
+  `.pockethands-patches/v0/Dockerfile.v71`). The in-container import smoke
+  (`v71-stage/smoke_check_v71.py`) asserts all three overlays import with the
+  right symbols — **10/10 OK** at build time. Flipped `POCKETHANDS_IMAGE=` in
+  `/home/claude/openhands-app.env` (prior v70 line commented as rollback +
+  `.bak-<ts>` backup) and `systemctl --user restart openhands-app`. Verified:
+  `is-active=active`, `Application startup complete` + Uvicorn on :3000 with no
+  Traceback/ImportError, the live container's three overlay files md5-match the
+  repo (`f872f85a…` / `dba887f3…` / `8812bca7…`), the three
+  `default_ralph_*_fallback_profiles` fields are present in the running
+  `schema.py` (lines 100–102), `read_user_runner_fallback_profiles` is callable
+  in-container, and `https://oh.jeltechsolutions.com/ → 200`. **Rollback:** set
+  `POCKETHANDS_IMAGE=` back to the commented `:patches-v70` (or the `.bak-*`
+  backup) and restart.
+
+  > Drift note: the live tag was already at `:patches-v70` while the repo /
+  > build-dir topped out at `Dockerfile.v69` — v70 (the `agent_config_import
+  > DELETE /last-sync-status` batch) was built on WSL but its `Dockerfile.v70`
+  > was never checked back in. v71 was therefore authored `FROM` the live v70
+  > **tag** directly (the correct base), and its Dockerfile IS checked in to
+  > stop the drift compounding.
 
 
 ---
