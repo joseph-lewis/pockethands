@@ -104,9 +104,22 @@ so no transitive dependency — Python siblings imported via `sys.path`, sourced
 
 ### Design
 A single `run_completion_verifier()` helper is the ONE place `_verify_complete.sh`
-is invoked. It echoes the verifier rc (`0`=approved/disabled, `10`=REOPEN, other=
-approved/fail-open) and sets a global `_VERIFY_RAN=1`. Three call sites now route
-through it:
+is invoked. It stores the verifier rc in a **global `_VC_RC`** (`0`=approved/
+disabled, `10`=REOPEN, other=approved/fail-open) and sets a global `_VERIFY_RAN=1`.
+Three call sites now route through it: `run_completion_verifier` then `(( _VC_RC
+== 10 ))`.
+
+> **rc-capture caveat (fixed in the follow-up commit, self-review catch):** the
+> helper must NOT be called via command substitution
+> (`_vc_rc="$(run_completion_verifier)"`). `_verify_complete.sh` writes
+> human-readable status to **stdout** (`_vc_say`), so capturing its output would
+> fold that text into the rc and corrupt the `== 10` comparison. The helper runs
+> the verifier with stdout flowing to the terminal (as the original inline code
+> did) and returns the rc via the global `_VC_RC`. Verified in isolation: a chatty
+> verifier returning 10 yields `_VC_RC=[10]`; the buggy cmd-subst form yielded the
+> polluted multi-line value.
+
+Three call sites now route through it:
 
 1. **Tracker-complete gate** (`unchecked==0`) — sets `_TRACKER_COMPLETE_SEEN=1`,
    then calls the helper (unchanged behaviour, refactored to the shared site).
