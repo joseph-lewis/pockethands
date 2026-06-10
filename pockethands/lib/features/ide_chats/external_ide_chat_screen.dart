@@ -170,6 +170,10 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
                   ),
                 ),
               ),
+              if (detail.autopilot) ...[
+                const SizedBox(width: 8),
+                _AutopilotDetailBadge(),
+              ],
             ],
           ),
         ),
@@ -275,6 +279,32 @@ class _MessageBubble extends StatelessWidget {
       default:
         return role;
     }
+  }
+}
+
+/// "Autopilot" badge shown on the read-only banner when the synced chat
+/// originated from an autonomous loop (Ralph/Homer). Matches the home-row
+/// `_AutopilotBadge` styling.
+class _AutopilotDetailBadge extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const Key('ide-chat-autopilot-badge'),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: scheme.tertiaryContainer,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Text(
+        'Autopilot',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: scheme.onTertiaryContainer,
+              fontWeight: FontWeight.w600,
+            ),
+      ),
+    );
   }
 }
 

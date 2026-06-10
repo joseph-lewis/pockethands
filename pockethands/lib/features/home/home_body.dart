@@ -1236,6 +1236,10 @@ class _SyncedChatRow extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           _SyncedBadge(),
+          if (summary.autopilot) ...[
+            const SizedBox(width: 8),
+            _AutopilotBadge(),
+          ],
         ],
       ),
       subtitle: subtitleParts.isEmpty
@@ -1272,6 +1276,31 @@ class _SyncedBadge extends StatelessWidget {
         'Synced',
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
               color: scheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
+      ),
+    );
+  }
+}
+
+/// "Autopilot" badge for synced chats that originated from an autonomous
+/// loop (Ralph/Homer). Matches the notification badge styling.
+class _AutopilotBadge extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const ValueKey('home-autopilot-badge'),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: scheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Text(
+        'Autopilot',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: scheme.onSecondaryContainer,
               fontWeight: FontWeight.w600,
             ),
       ),

@@ -223,3 +223,21 @@ git commit -m "homer(iter-NNN): ..."
 - Next task.
 
 **Why this matters:** Every read without a write is wasted budget. The cheap worker's job is to IMPLEMENT from a CLEAR spec, not to endlessly explore. The spec is in the PRD/tracker. Re-reading code is research; implementation is work. After ~3 reads you're circling, not learning.
+
+### [2026-06-10 14:48] T2.3 LESSON — Code was ALREADY done in the working tree; check `git status` FIRST before reading impl files
+
+**Trigger:** Worker stalled 4 rounds on T2.3 (autopilot label end-to-end) reading ide_chats_service.dart / home_body.dart / transcript.ts without editing anything.
+
+**Root cause:** The T2.3 implementation was ALREADY COMPLETE in the uncommitted working tree (`git status --porcelain` showed 7 modified files: ide_chats_routes.py, models.py, home_body.dart, external_ide_chat_screen.dart, ide_chats_service.dart, transcript.ts, upload.ts). The `autopilot` field was threaded through every layer + both badges (`_AutopilotBadge` home_body.dart:1286, `_AutopilotDetailBadge` external_ide_chat_screen.dart:288). The ONLY missing piece was the round-trip unit test the smoke gate requires.
+
+**What Prime did:** (1) ran `git status --porcelain` → saw the work was done; (2) added 3 `autopilot` round-trip tests to `test/features/ide_chats/ide_chats_service_test.dart`; (3) ran that one test file → 7/7 pass.
+
+**Rule going forward (HARD):** At iter start, ALWAYS run `git status --porcelain` BEFORE reading implementation files. If the task's files already show as modified, the prior iter likely finished the code — your job is to VERIFY (find/add the required test, run analyze + the specific test file) and COMMIT, NOT to re-read the implementation. For T2.3 specifically: code is done, tests pass. NEXT STEP = run `flutter analyze` (full Bug-2 smoke gate also wants the tool-chip + deep-link tests green), then check the T2.3 box, then commit with `git add -f .homer/tracker.md` + the source files.
+
+### [2026-06-10 14:48] T2.3 LESSON — Pre-existing full-suite failures are a documented BASELINE; don't stall second-guessing them
+
+**Trigger:** After T2.3 analyze-clean + its own tests pass (ide_chats_service 7/7, render 2/2), the worker ran the full `flutter test` suite, saw **22 failures** (active_runs_screen_test, profiles_list_controller_test), and stalled — unable to decide whether to commit.
+
+**Root cause:** Those 22 failures are a KNOWN pre-existing baseline, documented in `.homer/journal.md` at iter-009, iter-020, AND iter-021 ("22 pre-existing failures in unrelated suites unchanged"). They are NOT a regression from T2.3 (which only adds an additive `autopilot` field + tests). The worker re-ran the suite instead of reading the journal baseline.
+
+**Rule going forward (HARD):** When the full suite shows failures, DON'T stall. (1) Run your task's OWN test files — if they pass + `flutter analyze` is clean, your change is sound. (2) Grep `.homer/journal.md` for "pre-existing failures" to confirm the baseline count (currently 22: active_runs_screen_test, profiles_list_controller_test, llm_profiles timer tests). (3) If the failing tests are in that baseline list and you didn't touch them, COMMIT — they are not your regression. The config test cmd `flutter test` (whole suite) will ALWAYS show ~22 reds; that is expected and does NOT block a box flip when your task's scoped tests are green.

@@ -33,6 +33,8 @@ export interface UploadBody {
   title?: string;
   status: SyncStatus;
   messages: CapturedTranscript["messages"];
+  /** True when the session originated from an autonomous loop (Ralph/Homer). */
+  autopilot?: boolean;
 }
 
 /** Outcome of an upload attempt. `ok` is true only on a 2xx response. */
@@ -134,6 +136,7 @@ export async function uploadTranscript(
   };
   if (transcript.project) body.project = transcript.project;
   if (transcript.title) body.title = transcript.title;
+  if (transcript.autopilot) body.autopilot = transcript.autopilot;
 
   const server = normalizeServer(opts.server ?? creds.server ?? DEFAULT_SERVER);
   const url = `${server}/api/v1/ide-chats/upload`;
