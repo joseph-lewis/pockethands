@@ -35,6 +35,16 @@ export interface UploadBody {
   messages: CapturedTranscript["messages"];
   /** True when the session originated from an autonomous loop (Ralph/Homer). */
   autopilot?: boolean;
+  /** 16-hex stable key or `local:<basename>` — ties synced chats to projects. */
+  repo_key?: string;
+  /** Friendly `owner/repo` or basename (the human/clone label). */
+  repo_label?: string;
+  /** Git provider: 'github' | 'gitlab' | null (conservative). */
+  git_provider?: "github" | "gitlab" | null;
+  /** Branch name from `git rev-parse --abbrev-ref HEAD`. Null when detached/unknown. */
+  branch?: string | null;
+  /** True when derived from an `origin` remote (syncable). */
+  synced?: boolean;
 }
 
 /** Outcome of an upload attempt. `ok` is true only on a 2xx response. */
@@ -137,6 +147,11 @@ export async function uploadTranscript(
   if (transcript.project) body.project = transcript.project;
   if (transcript.title) body.title = transcript.title;
   if (transcript.autopilot) body.autopilot = transcript.autopilot;
+  if (transcript.repo_key) body.repo_key = transcript.repo_key;
+  if (transcript.repo_label) body.repo_label = transcript.repo_label;
+  if (transcript.git_provider) body.git_provider = transcript.git_provider;
+  if (transcript.branch !== undefined) body.branch = transcript.branch;
+  if (transcript.synced) body.synced = transcript.synced;
 
   const server = normalizeServer(opts.server ?? creds.server ?? DEFAULT_SERVER);
   const url = `${server}/api/v1/ide-chats/upload`;
