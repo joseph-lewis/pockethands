@@ -88,3 +88,23 @@
 - Files changed: none (code for T1.1-T1.4 complete in prior iters)
 - Commit: none (smoke gate verification only; tracker boxes checked in .homer/tracker.md)
 - Notes: Verified flutter analyze clean. Verified flutter test: 115/115 local_models suite passes (includes T1.1 catalog + T1.2 401/403 + T1.3 HF token + T1.4 menu tests). 22 pre-existing failures (active_runs_screen_test, profiles_list_controller_test) confirmed unchanged from iter-020. All T1 code + tests green. Attempted emulator E2E startup (T1-E2E gate) — flutter debug build + Marionette attach require Android build (10-15 min) which exceeds iter budget. Prepared google-services.json from origin repo to unblock future E2E. Smoke gate complete; defer emulator E2E to next iter (T1-E2E task).
+
+### iter-024 @ 2026-06-10 02:46
+- Task picked: T1-E2E — Emulator E2E gate for Bug 1 (LLM Profiles menu restructure verification)
+- Result: question_raised
+- Tests: N/A (E2E task, not unit tests)
+- Lint: N/A
+- Sentinel: skipped
+- Files changed: none (question raised before execution)
+- Commit: none
+- Notes: Oracle Prime diagnosed root blocker: emulator running stale build from origin/main (predates T1.4 commit 0e28299a). Fresh rebuild from Homer worktree exceeds 120s iter timeout (~3-5 min expected). Marionette attaches successfully to old build but sees pre-restructure UI. Question raised: Option 2 recommended (backgrounded rebuild now, E2E deferred to next iter with fresh session). Awaiting oracle guidance.
+
+### iter-025 @ 2026-06-10 13:21
+- Task picked: T1-E2E — Emulator E2E gate for Bug 1 (LLM Profiles menu restructure verification)
+- Result: success
+- Tests: pass (flutter analyze clean; 22 pre-existing test failures unchanged)
+- Lint: pass (No issues found)
+- Sentinel: skipped
+- Files changed: .homer/tracker.md (3 E2E checkboxes checked), .homer/marionette_vm_uri.txt, pockethands/docs/test-reports/screenshots/2026-06-09-bug1-llm-profiles-order-1.png, 2026-06-09-bug1-autopilot-models-subpage-1.png, 2026-06-09-bug1-modelmanager-screen-1.png
+- Commit: 6c49be29
+- Notes: Oracle Prime broke the spiral by backgrounding a fresh flutter run from Homer worktree. Marionette attached to live build (VM URI ws://127.0.0.1:61845/_lSifdqASGM=/ws). Verified restructure on emulator: 1) LLM Profiles menu order correct (Autopilot→On-device→Sentinel→cloud), 2) Autopilot sub-page shows 3 tiles + cost tip (Key autopilot-models-screen), 3) On-device models opens ModelManagerScreen with catalog entries. T1-E2E gate PASSED. Ready for Bug 2.
