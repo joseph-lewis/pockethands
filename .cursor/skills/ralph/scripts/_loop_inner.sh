@@ -1309,7 +1309,40 @@ on_driver_signal() {
   json_set "$STATE" "stop_requested" "true" 2>/dev/null || true
   exit 0
 }
+# ──────────────────────────────────────────────────────────────────────────────
+# COMPLETION VERIFIER — single entry point (2026-06-10 hardening, Homer parity).
+# ──────────────────────────────────────────────────────────────────────────────
+# Every "the loop is finished" path routes through here so the final Oracle-Prime
+# PRD verification can never be silently skipped (it used to be skipped on the
+# RALPH_ALL_DONE marker path, and on any crash near the completion boundary).
+# Echoes the verifier rc on stdout: 0=approved/disabled/no-op, 10=REOPEN, other=
+# treated as approved (fail-open). Sets _VERIFY_RAN=1 for the EXIT-trap fallback.
+_VERIFY_RAN=0
+_TRACKER_COMPLETE_SEEN=0
+run_completion_verifier() {
+  _VERIFY_RAN=1
+  if [[ -f "$SCRIPT_DIR/_verify_complete.sh" ]]; then
+    PROJECT_ROOT="$PROJECT_ROOT" CONFIG="$CONFIG" STATE="$STATE" \
+    TRACKER="$TRACKER" LOG_DIR="$LOG_DIR" SCRIPT_DIR="$SCRIPT_DIR" \
+    PFX="$PFX" PFX_UC="$PFX_UC" \
+      bash "$SCRIPT_DIR/_verify_complete.sh"
+    printf '%s' "$?"
+    return 0
+  fi
+  printf '0'
+}
+
 on_driver_exit() {
+  # LAST-RESORT VERIFIER FALLBACK (2026-06-10): if the loop dies while the tracker
+  # is fully complete but the completion verifier never ran (e.g. a bash error
+  # crashed the loop at the completion boundary), run it now from the trap so a
+  # finished PRD still gets its final check. Guarded to run AT MOST once, only
+  # when it genuinely didn't run on the normal path. Best-effort; never blocks
+  # lock release or changes the exit code.
+  if [[ "${_TRACKER_COMPLETE_SEEN:-0}" -eq 1 && "${_VERIFY_RAN:-0}" -eq 0 ]]; then
+    warn "Loop exiting with tracker complete but verifier never ran — running final verification from EXIT trap (safety net)." 2>/dev/null || true
+    ( run_completion_verifier >/dev/null 2>&1 ) || true
+  fi
   # Always release the project-scoped lock so the next ${PFX}_run.sh (or the
   # watchdog) can re-acquire without warning. This runs even on bash errors.
   rm -f ".${PFX}/loop.lock" 2>/dev/null || true
@@ -1343,6 +1376,9 @@ while (( iter < MAX_ITER )); do
 
   read -r unchecked checked <<<"$(count_tasks "$TRACKER")"
   if (( unchecked == 0 )); then
+    # Mark tracker-complete so the EXIT-trap safety net knows a finished PRD needs
+    # (or already got) its final verification.
+    _TRACKER_COMPLETE_SEEN=1
     # POST-LOOP REQUIREMENTS-VERIFICATION GATE (2026-06-07) — before declaring
     # the loop complete, optionally ask the oracle to confirm the ACTUAL code
     # satisfies the PRD. If it finds unmet requirements it appends new tracker
@@ -1350,12 +1386,10 @@ while (( iter < MAX_ITER )); do
     # (reuses ${PFX}_answer_question.sh). Inert unless loop.verify_on_complete
     # is true in config.json, so existing loops are unchanged. Fail-open: any
     # error inside the verifier returns 0 so we never trap a finished loop.
+    # Routed through run_completion_verifier (2026-06-10) so the ALL_DONE path and
+    # the EXIT-trap fallback share the same call site.
     if [[ -f "$SCRIPT_DIR/_verify_complete.sh" ]]; then
-      PROJECT_ROOT="$PROJECT_ROOT" CONFIG="$CONFIG" STATE="$STATE" \
-      TRACKER="$TRACKER" LOG_DIR="$LOG_DIR" SCRIPT_DIR="$SCRIPT_DIR" \
-      PFX="$PFX" PFX_UC="$PFX_UC" \
-        bash "$SCRIPT_DIR/_verify_complete.sh"
-      _vc_rc=$?
+      _vc_rc="$(run_completion_verifier)"
       if (( _vc_rc == 10 )); then
         # REOPEN — verifier appended new tasks to the tracker. Loop again.
         # Drive the next (fix) iter onto the strong Oracle Prime model instead of
@@ -2007,8 +2041,24 @@ EOF3
       fi  # end of same-task auto-skip vs oracle-invocation branching
       ;;
     ${PFX_UC}_ALL_DONE)
-      push_notify ralph_completed "iter $iter reports ALL DONE" 2>/dev/null || true
       say "  ✓ iter $iter reports ALL DONE"
+      # HARDENED (2026-06-10): route the agent's self-reported ALL_DONE through
+      # the SAME completion verifier as the tracker-complete path so a premature
+      # "I'm done" still gets independently checked. REOPEN (rc 10) → keep looping.
+      _TRACKER_COMPLETE_SEEN=1
+      if [[ -f "$SCRIPT_DIR/_verify_complete.sh" ]]; then
+        _vc_rc="$(run_completion_verifier)"
+        if (( _vc_rc == 10 )); then
+          if [[ "${PRIME_ENABLED:-0}" -eq 1 ]]; then
+            PRIME_ITER_REASON="verify_reopen: the agent self-reported ALL_DONE, but the post-loop requirements review (fresh-context oracle) compared the PRD against the real git diff and found unmet/partially-met requirements, re-opened as new tracker tasks. Review the re-opened tasks AND the existing code, diagnose what was missed, and genuinely complete the requirements (do not just re-stub)."
+            say "ALL_DONE verification REOPENED the task list — next (fix) iter runs on Oracle Prime; continuing loop."
+          else
+            say "ALL_DONE verification REOPENED the task list — continuing loop (Prime disabled; cheap worker retries)."
+          fi
+          continue
+        fi
+      fi
+      push_notify ralph_completed "iter $iter reports ALL DONE" 2>/dev/null || true
       json_set "$STATE" "status" "completed"
       break
       ;;

@@ -408,6 +408,32 @@ _unused_run_one_iter_legacy() {
   echo "$marker"
 }
 
+# ──────────────────────────────────────────────────────────────────────────────
+# PER-RUN SCRIPT PIN (2026-06-10) — immutability against mid-run global edits.
+# ──────────────────────────────────────────────────────────────────────────────
+# Snapshot the whole scripts dir + prompts into this run's OWN .ralph/ at launch
+# and exec from THAT frozen copy, so editing/rsyncing the global (or WSL host)
+# scripts while a loop is live can't crash the running bash interpreter. Per-
+# project (lives in this project's .ralph/), so parallel loops are unaffected.
+# Fail-open: if the pin can't be written, fall back to the global dir.
+PINNED_DIR=".ralph/bin"
+PINNED_PROMPTS=".ralph/prompts"
+_pin_ok=0
+if mkdir -p "$PINNED_DIR" "$PINNED_PROMPTS" 2>/dev/null; then
+  if cp -rf "$SCRIPT_DIR"/* "$PINNED_DIR"/ 2>/dev/null && [[ -f "$PINNED_DIR/_loop_inner.sh" ]]; then
+    cp -rf "$RALPH_PROMPTS"/* "$PINNED_PROMPTS"/ 2>/dev/null || true
+    _pin_ok=1
+  fi
+fi
+if (( _pin_ok == 1 )); then
+  EXEC_DIR="$PROJECT_ROOT/$PINNED_DIR"
+  RALPH_PROMPTS="$PROJECT_ROOT/$PINNED_PROMPTS"
+  say "Pinned loop scripts → $PINNED_DIR (immutable for this run)."
+else
+  EXEC_DIR="$SCRIPT_DIR"
+  warn "Could not pin loop scripts to $PINNED_DIR — running from global skill dir."
+fi
+
 # Common env block both modes use.
 export PROJECT_ROOT MAX_ITER MODEL MAX_CONSECUTIVE_FAILURES MIN_SECONDS
 export CURRENT_BRANCH PROJECT_NAME CURSOR_AGENT LOG_DIR CONFIG STATE
@@ -417,14 +443,14 @@ if [[ "$FOREGROUND" -eq 1 || "$ATTENDED" -eq 1 ]]; then
   say "Starting Ralph loop on $PROJECT_NAME ($CURRENT_BRANCH) [foreground]"
   say "Max iterations: $MAX_ITER  •  Model: $MODEL  •  Log dir: $LOG_DIR/"
   json_set "$STATE" "last_pid" "$$"
-  bash "$SCRIPT_DIR/_loop_inner.sh"
+  bash "$EXEC_DIR/_loop_inner.sh"
 else
   # Background via nohup.
   RUNNER_LOG="$LOG_DIR/runner.log"
   say "Backgrounding loop. Tail: tail -f $PROJECT_ROOT/$RUNNER_LOG"
   nohup bash -c "
     cd '$PROJECT_ROOT' && \
-    source '$SCRIPT_DIR/_common.sh' && \
+    source '$EXEC_DIR/_common.sh' && \
     PROJECT_ROOT='$PROJECT_ROOT' \
     MAX_ITER='$MAX_ITER' \
     MODEL='$MODEL' \
@@ -442,7 +468,7 @@ else
     RALPH_PROMPTS='$RALPH_PROMPTS' \
     $OH_JWT_PASSTHROUGH \
     $PROJECT_SECRETS_PASSTHROUGH \
-    bash '$SCRIPT_DIR/_loop_inner.sh'
+    bash '$EXEC_DIR/_loop_inner.sh'
   " > "$RUNNER_LOG" 2>&1 &
   BG_PID=$!
   json_set "$STATE" "last_pid" "$BG_PID"
