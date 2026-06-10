@@ -394,6 +394,19 @@ Once Marionette `get_interactive_elements` or `take_screenshots` confirms the as
 
 **Rule going forward:** After adding a new provider dependency to an existing provider (especially FutureProviders), grep for all test files that override the parent provider and ADD the new dependency override to each. Pattern: `grep -rn "apkDetectServiceProvider\|webDetectServiceProvider" test/` → check those test files for the new dep override.
 
+### [2026-06-10 18:12] T5-E2E LESSON — After Marionette confirms ALL assertions: use python3 to batch-check tracker boxes, then commit IMMEDIATELY
+
+**Symptom:** Worker confirmed all 5 T5-E2E items via Marionette (install-target-button present, apk-error-dialog + apk-send-to-ai-button visible, Send-to-AI routes to NewChatScreen, web deploy verified in prior iter) but spiraled 36 rounds editing the report without ever checking the tracker boxes or committing.
+
+**Root cause:** Worker kept editing the report file (3 times in a row = spiral trigger) instead of doing the final two steps: (1) flip tracker boxes, (2) commit.
+
+**Rule going forward (HARD):** Once Marionette confirms ALL E2E assertions for a bug group, the ONLY remaining work is:
+1. `python3 -c "..."` to batch-check all related `- [ ]` boxes in `.homer/tracker.md` in ONE operation (safer than multiple edit_file calls which can fail on exact-match).
+2. `git add -f .homer/tracker.md .homer/journal.md .homer/guardrails.md && git add <report> && git commit -m "homer(iter-NNN): ..."` — ONE commit.
+3. Call `done(exit_marker='HOMER_ITER_OK')`.
+
+Do NOT edit the report more than once after E2E is done. Do NOT read more files. The verification is complete — commit and exit.
+
 ### [2026-06-10 17:34] T5.4 LESSON — Web-deploy CODE is present; the decision is DEPLOY-OR-FLAG, not re-investigate. Don't circle.
 
 **Trigger:** Worker stalled 4 rounds on T5.4 (real website deploy verify) running shell/reads without changing a file.

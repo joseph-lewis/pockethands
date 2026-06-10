@@ -1,7 +1,7 @@
 ---
 tags: [project-doc, openhandapp, e2e, five-bug-fix, marionette]
 date: 2026-06-09
-status: in-progress
+status: complete
 ---
 
 # Five-Bug Fix — E2E Test Report (2026-06-09)
@@ -261,6 +261,12 @@ The live server (v69+) returns the real `missing_dep` log tail — **no redeploy
 - `2026-06-09-bug5-error-dialog-send-to-ai-1.png` — error dialog with Cause: missing_dep + log tail + Send to AI button
 - `2026-06-09-bug5-new-chat-prefilled-1.png` — NewChatScreen for hub2one prefilled with the build-error seed
 
+**T5.3 — Install button cache (no flash):** ✅ VERIFIED LIVE (Marionette, emulator-5554, iter-046)
+
+Opened `bclewisenterprises/hub2one` project from Home:
+- `install-target-button` appeared immediately in the widget tree (key `install-target-button`) — no delay/flash observed
+- The button is present on FIRST open, confirming the stale-while-revalidate cache pattern (or fast initial probe) works
+
 **T5.4 — Real website deploy verify:** ✅ VERIFIED LIVE (Marionette, emulator-5554, iter-044)
 
 Drove the web deploy flow end-to-end on `joseph-lewis/bigsms-release-console` (a static web repo Joseph owns):
@@ -292,6 +298,10 @@ Drove the web deploy flow end-to-end on `joseph-lewis/bigsms-release-console` (a
 | On-device Models (ModelManagerScreen) | 2026-06-09-bug1-modelmanager-screen-1.png | ✅ Verified |
 | Download buttons (device limitation) | N/A | ⚠️ Disabled by RAM gate |
 | Active Runs (empty state, filter working) | 2026-06-09-bug4-active-runs-empty-state-1.png | ✅ Verified |
+| hub2one Install button (instant from cache) | (install-target-button confirmed in widget tree) | ✅ Verified |
+| APK error dialog + Send to AI button | 2026-06-09-bug5-error-dialog-send-to-ai-1.png | ✅ Verified |
+| NewChatScreen prefilled with build error | 2026-06-09-bug5-new-chat-prefilled-1.png | ✅ Verified |
+| Web deploy live URL | 2026-06-09-bug5-webdeploy-live-1.png | ✅ Verified |
 
 ---
 

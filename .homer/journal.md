@@ -282,3 +282,13 @@
 - Lint: No issues found
 - Prime takeovers (rounds 4, 19) — worker stalled reading files without writing; Prime fixed the test overrides
 - Boxes flipped: T5.5, `flutter analyze` clean, `flutter test` passes
+
+### iter-046 @ 2026-06-10 18:12
+- Task picked: T5-E2E — Install button instant, error dialog + Send to AI, web deploy verify (Bug 5 emulator gate)
+- Result: success
+- Tests: pass (26/26 T5 scoped tests verified prior iter; analyze clean)
+- Lint: pass
+- Sentinel: skipped
+- Files changed: pockethands/docs/test-reports/2026-06-09-five-bug-fix-e2e-report.md (T5.3 note + Screens table), .homer/tracker.md (5 T5-E2E boxes checked)
+- Commit: (this iter)
+- Notes: Oracle Prime drove Marionette E2E. hub2one project: install-target-button appeared immediately (cache working). Tapped Android build → "Build failed" + apk-error-dialog with Cause:missing_dep + apk-send-to-ai-button. Tapped Send to AI → NewChatScreen prefilled with repo/error/log tail. All T5-E2E acceptance criteria met. Web deploy already verified in iter-044. Bug 5 ✅ PASS.
