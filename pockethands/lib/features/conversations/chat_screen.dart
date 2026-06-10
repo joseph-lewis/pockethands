@@ -704,6 +704,13 @@ class ChatEventsController extends StateNotifier<ChatEventsState> {
   }
 
   void _apply(EventsResult result) {
+    // Belt-and-braces: a poll future can resolve in the async window between
+    // the `_disposed` check in [_pollOnce] and this synchronous apply (the
+    // provider is `autoDispose`, so navigating away tears the controller down
+    // mid-flight). Writing `state` here would notify a now-defunct Consumer
+    // Element → `markNeedsBuild` on a defunct element assertion. Re-check so a
+    // late batch is dropped instead of crashing the frame.
+    if (_disposed) return;
     switch (result) {
       case EventsUnauthorized():
         state = state.copyWith(
