@@ -101,6 +101,26 @@ void main() {
       expect(empty.hasRemote, isFalse);
     });
 
+    test('GitLocalStatus parses fields; tolerant defaults', () {
+      final r = GitLocalStatus.fromJson(<String, Object?>{
+        'ok': true,
+        'is_repo': true,
+        'has_files': true,
+        'has_remote': false,
+        'branch': 'main',
+      });
+      expect(r.isRepo, isTrue);
+      expect(r.hasFiles, isTrue);
+      expect(r.hasRemote, isFalse);
+      expect(r.branch, 'main');
+      // Missing / null → all-false, empty branch (no-repo / still-warming).
+      final empty = GitLocalStatus.fromJson(null);
+      expect(empty.isRepo, isFalse);
+      expect(empty.hasFiles, isFalse);
+      expect(empty.hasRemote, isFalse);
+      expect(empty.branch, '');
+    });
+
     test('GitPushResult parses branch + remote', () {
       final r = GitPushResult.fromJson(
           <String, Object?>{'ok': true, 'branch': 'ralph/x', 'remote': 'upstream'});
@@ -220,6 +240,29 @@ void main() {
       expect(opts.method, 'POST');
       expect(opts.path, '$_baseUrl/api/v1/git/local-init');
       expect((opts.data as Map)['conversation_id'], 'conv-lf');
+    });
+
+    test('localStatus GETs with conversation_id and parses the result',
+        () async {
+      final adapter = _CapturingAdapter((_) async => _json(<String, Object?>{
+            'ok': true,
+            'is_repo': true,
+            'has_files': true,
+            'has_remote': false,
+            'branch': 'main',
+          }));
+      final api = GitOpsApi(dio: _buildDio(adapter));
+
+      final r =
+          await api.localStatus(baseUrl: _baseUrl, conversationId: 'conv-lf');
+
+      expect(r.isRepo, isTrue);
+      expect(r.hasFiles, isTrue);
+      expect(r.hasRemote, isFalse);
+      final opts = adapter.lastOptions!;
+      expect(opts.method, 'GET');
+      expect(opts.path, '$_baseUrl/api/v1/git/local-status');
+      expect(opts.queryParameters['conversation_id'], 'conv-lf');
     });
 
     test('pull POSTs the conversation_id and parses the result', () async {

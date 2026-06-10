@@ -393,6 +393,51 @@ def do_local_init(git: GitRunner, *, default_branch: str = 'main') -> dict[str, 
     }
 
 
+def do_local_status(git: GitRunner) -> dict[str, Any]:
+    """Read-only working-tree probe for the local-first GitBar (PRD §2.6).
+
+    The local-first new-project flow hides **Push** until files exist and
+    **Pull** until a remote exists. This reports, for the conversation sandbox:
+
+    * ``is_repo``    — the work dir is a git work tree at all (a no-repo sandbox,
+      e.g. before ``local-init`` ran or while still warming, returns ``False``).
+    * ``has_files``  — the work tree holds at least one real file: a tracked
+      (committed/staged) file OR an untracked working file (``.git`` excluded).
+      Gates Push visibility — hidden while ``False``, shown once ``True`` (never
+      push an empty project).
+    * ``has_remote`` — a git remote is configured. Gates Pull visibility.
+    * ``branch``     — the current branch (best-effort; may be empty before the
+      first commit on some gits).
+
+    NEVER raises for the not-a-repo case — it returns ``is_repo=False`` so the
+    client degrades to "no files / no remote yet" rather than erroring on a
+    still-warming sandbox.
+    """
+    inside = git(['rev-parse', '--is-inside-work-tree'])
+    if inside.code != 0 or inside.stdout.strip() != 'true':
+        return {
+            'ok': True,
+            'is_repo': False,
+            'has_files': False,
+            'has_remote': False,
+            'branch': '',
+        }
+    tracked = git(['ls-files'])
+    has_files = tracked.code == 0 and bool(tracked.stdout.strip())
+    if not has_files:
+        # No tracked files yet (fresh init): a single untracked working file
+        # still counts as "has files" so Push appears once the agent writes one.
+        status = git(['status', '--porcelain', '--untracked-files=all'])
+        has_files = status.code == 0 and bool(status.stdout.strip())
+    return {
+        'ok': True,
+        'is_repo': True,
+        'has_files': has_files,
+        'has_remote': _has_remote(git),
+        'branch': _current_branch(git),
+    }
+
+
 def do_pull(git: GitRunner) -> dict[str, Any]:
     """``git pull --rebase --autostash`` on the current branch (PRD §11.2).
 
@@ -607,6 +652,7 @@ __all__ = [
     'PullRequestOpener',
     'unconfigured_pr_opener',
     'do_local_init',
+    'do_local_status',
     'do_pull',
     'do_push',
     'do_diff',

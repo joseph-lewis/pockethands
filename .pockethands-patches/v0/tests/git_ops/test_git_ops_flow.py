@@ -22,6 +22,7 @@ from openhands.server.routes.git_ops_flow import (
     do_branches_search,
     do_diff,
     do_local_init,
+    do_local_status,
     do_merge,
     do_pull,
     do_pull_request,
@@ -425,3 +426,66 @@ def test_local_init_raises_init_failed_when_init_cannot_run():
     with pytest.raises(GitOpError) as ei:
         do_local_init(git)
     assert ei.value.reason == 'init_failed'
+
+
+# --------------------------------------------------------------------------
+# do_local_status (local-first Push/Pull visibility probe — PRD §2.6)
+# --------------------------------------------------------------------------
+
+
+def test_local_status_not_a_repo_reports_is_repo_false():
+    git = FakeGit(
+        {('rev-parse', '--is-inside-work-tree'): GitResult(128, stderr='not a git repo')}
+    )
+    out = do_local_status(git)
+    assert out['is_repo'] is False
+    assert out['has_files'] is False
+    assert out['has_remote'] is False
+    assert out['branch'] == ''
+
+
+def test_local_status_fresh_repo_no_files():
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('ls-files',): GitResult(0, stdout=''),
+            ('status', '--porcelain'): GitResult(0, stdout=''),
+            ('remote',): GitResult(0, stdout=''),
+            ('rev-parse', '--abbrev-ref'): GitResult(0, stdout='main\n'),
+        }
+    )
+    out = do_local_status(git)
+    assert out['is_repo'] is True
+    assert out['has_files'] is False
+    assert out['has_remote'] is False
+    assert out['branch'] == 'main'
+
+
+def test_local_status_untracked_file_counts_as_files():
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('ls-files',): GitResult(0, stdout=''),
+            ('status', '--porcelain'): GitResult(0, stdout='?? notes.txt\n'),
+        }
+    )
+    assert do_local_status(git)['has_files'] is True
+
+
+def test_local_status_tracked_file_counts_as_files_without_status():
+    git = FakeGit({**_REPO_OK, ('ls-files',): GitResult(0, stdout='lib/main.dart\n')})
+    out = do_local_status(git)
+    assert out['has_files'] is True
+    # Tracked files short-circuit — no need to fall back to `git status`.
+    assert not git.ran('status', '--porcelain')
+
+
+def test_local_status_reports_configured_remote():
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('ls-files',): GitResult(0, stdout='a.txt\n'),
+            ('remote',): GitResult(0, stdout='origin\n'),
+        }
+    )
+    assert do_local_status(git)['has_remote'] is True

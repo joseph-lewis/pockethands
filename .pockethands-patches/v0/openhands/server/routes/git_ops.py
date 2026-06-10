@@ -53,6 +53,7 @@ from openhands.server.routes.git_ops_flow import (
     do_branches_search,
     do_diff,
     do_local_init,
+    do_local_status,
     do_merge,
     do_pull,
     do_pull_request,
@@ -195,6 +196,26 @@ async def git_local_init(request: Request, body: LocalInitBody):
     work_dir = _resolve_work_dir(user_id, body.conversation_id)
     try:
         return do_local_init(make_git_runner(work_dir))
+    except GitOpError as exc:
+        return _error_response(exc)
+
+
+@git_ops_router.get('/local-status')
+async def git_local_status(
+    request: Request,
+    conversation_id: str = Query(...),
+):
+    """`GET /api/v1/git/local-status` — read-only working-tree probe for the
+    local-first GitBar (PRD §2.6): ``{is_repo, has_files, has_remote, branch}``.
+
+    Gates the GitBar's local-first visibility — Push stays hidden until
+    ``has_files``, Pull until ``has_remote``. Per-user isolation: the work dir is
+    resolved through the same JWT-scoped resolver as every other endpoint.
+    """
+    user_id = await _require_user_id(request)
+    work_dir = _resolve_work_dir(user_id, conversation_id)
+    try:
+        return do_local_status(make_git_runner(work_dir))
     except GitOpError as exc:
         return _error_response(exc)
 

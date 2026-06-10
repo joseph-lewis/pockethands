@@ -161,6 +161,45 @@ class GitLocalInitResult {
   }
 }
 
+/// Result of `GET /api/v1/git/local-status` (`{ok, is_repo, has_files,
+/// has_remote, branch}`) — the read-only working-tree probe that gates the
+/// local-first GitBar (PRD §2.6): **Push** stays hidden until [hasFiles],
+/// **Pull** until [hasRemote].
+@immutable
+class GitLocalStatus {
+  const GitLocalStatus({
+    this.isRepo = false,
+    this.hasFiles = false,
+    this.hasRemote = false,
+    this.branch = '',
+  });
+
+  /// Whether the conversation sandbox is a git work tree yet — `false` before
+  /// `local-init` runs or while the sandbox is still warming.
+  final bool isRepo;
+
+  /// Whether the work tree holds at least one real file (tracked OR untracked).
+  /// The GitBar keeps **Push** HIDDEN while this is `false` and shows it once
+  /// `true` (PRD §2.6 — never push an empty project).
+  final bool hasFiles;
+
+  /// Whether a git remote is configured. **Pull** stays hidden until `true`.
+  final bool hasRemote;
+
+  /// The repo's current branch (best-effort; may be empty before first commit).
+  final String branch;
+
+  factory GitLocalStatus.fromJson(Object? raw) {
+    final m = _map(raw);
+    return GitLocalStatus(
+      isRepo: _boolOr(m?['is_repo'], false),
+      hasFiles: _boolOr(m?['has_files'], false),
+      hasRemote: _boolOr(m?['has_remote'], false),
+      branch: _strOr(m?['branch'], ''),
+    );
+  }
+}
+
 /// Result of `POST /api/v1/git/pull` (`{ok, detail}`).
 @immutable
 class GitPullResult {
@@ -464,6 +503,21 @@ class GitOpsApi {
       'conversation_id': conversationId,
     });
     return GitLocalInitResult.fromJson(data);
+  }
+
+  /// `GET /local-status` — read-only working-tree probe for the local-first
+  /// GitBar (PRD §2.6). Reports whether the sandbox is a repo yet, whether it
+  /// holds any files (gates Push visibility), and whether it has a remote (gates
+  /// Pull visibility).
+  Future<GitLocalStatus> localStatus({
+    required String baseUrl,
+    required String conversationId,
+  }) async {
+    final data =
+        await _get('$_base/local-status', baseUrl, query: <String, dynamic>{
+      'conversation_id': conversationId,
+    });
+    return GitLocalStatus.fromJson(data);
   }
 
   /// `POST /pull` — rebase-autostash pull of the conversation's branch (§11.2).

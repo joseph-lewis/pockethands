@@ -57,6 +57,7 @@ class GitBar extends StatelessWidget {
     required this.composerActive,
     required this.hasRepo,
     this.canReviewMerge = false,
+    this.showPush = true,
     this.busy = false,
     this.onPull,
     this.onPush,
@@ -75,6 +76,12 @@ class GitBar extends StatelessWidget {
   /// Whether the conversation has a mergeable `ralph/*` Autopilot branch. Gates
   /// the **Review & Merge** action's visibility (§11.1) — hidden when `false`.
   final bool canReviewMerge;
+
+  /// Whether to render the **Push** action at all. The local-first new-project
+  /// flow hides Push until the project has files (PRD §2.6 — never push an empty
+  /// project); a normal repo keeps it visible. Defaults to `true` so existing
+  /// call-sites are unaffected.
+  final bool showPush;
 
   /// Whether a git op is already in flight — disables the actions (but keeps
   /// them visible) so the user can't fire two at once.
@@ -148,15 +155,17 @@ class GitBar extends StatelessWidget {
             tooltip: mutedTooltip,
             onPressed: enabled ? onPull : null,
           ),
-          const SizedBox(width: 4),
-          _action(
-            context,
-            key: kGitBarPushKey,
-            icon: Icons.north,
-            label: 'Push',
-            tooltip: mutedTooltip,
-            onPressed: enabled ? onPush : null,
-          ),
+          if (showPush) ...<Widget>[
+            const SizedBox(width: 4),
+            _action(
+              context,
+              key: kGitBarPushKey,
+              icon: Icons.north,
+              label: 'Push',
+              tooltip: mutedTooltip,
+              onPressed: enabled ? onPush : null,
+            ),
+          ],
           if (canReviewMerge) ...<Widget>[
             const SizedBox(width: 4),
             _action(

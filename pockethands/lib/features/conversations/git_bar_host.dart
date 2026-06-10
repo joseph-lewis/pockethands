@@ -53,6 +53,29 @@ import 'review_merge_sheet.dart';
 final composerActiveProvider =
     StateProvider.autoDispose.family<bool, String>((ref, _) => false);
 
+/// The local-first working-tree status for a conversation (PRD §2.6).
+///
+/// Drives the GitBar's local-first visibility: **Push** stays HIDDEN until the
+/// project has files, **Pull** until a remote exists. Best-effort — any failure
+/// (the 404 before the server overlay is rebuilt, a no-repo/still-warming
+/// sandbox, a transport error) resolves to `null` so the bar degrades to "no
+/// files / no remote yet" rather than throwing. `autoDispose` + per-id family so
+/// it refreshes per open chat; [GitBarHost] invalidates it on agent activity so
+/// Push appears once the agent writes a file.
+final chatLocalGitStatusProvider =
+    FutureProvider.autoDispose.family<GitLocalStatus?, String>(
+        (ref, conversationId) async {
+  final baseUrl = ref.read(serverConfigProvider).baseUrl;
+  try {
+    return await ref.read(gitOpsApiProvider).localStatus(
+          baseUrl: baseUrl,
+          conversationId: conversationId,
+        );
+  } on GitOpException {
+    return null;
+  }
+});
+
 /// The effective `git_publish` defaults for a conversation's repo (PRD C / §11).
 ///
 /// Resolves the conversation's [ChatRepoIdentity] then reads the per-repo
@@ -364,6 +387,12 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
       (prev, next) {
         final was = prev?.valueOrNull ?? false;
         final now = next.valueOrNull ?? false;
+        if (was != now) {
+          // The agent just started or finished working — it may have created
+          // files in a local-first repo, so refresh the Push-visibility probe
+          // (PRD §2.6: Push appears once files exist).
+          ref.invalidate(chatLocalGitStatusProvider(_id));
+        }
         if (was && !now) {
           _onLoopFinished();
         } else if (now) {
@@ -380,11 +409,22 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
     final repo =
         ref.watch(conversationRepoIdentityProvider(_id)).valueOrNull;
     final settings = ref.watch(chatGitPublishSettingsProvider(_id)).valueOrNull;
+    final hasRemoteRepo = repo != null;
+
+    // Push visibility (PRD §2.6 — never push an empty project). A normal repo
+    // (a real remote identity) always shows Push. A local-first project (no
+    // remote identity) HIDES Push until the sandbox has files; while the probe
+    // is loading / unavailable it reads as "no files yet" so an empty new
+    // project never flashes a Push it can't honour.
+    final localStatus =
+        ref.watch(chatLocalGitStatusProvider(_id)).valueOrNull;
+    final showPush = hasRemoteRepo || (localStatus?.hasFiles ?? false);
 
     return GitBar(
       composerActive: _composerActive,
-      hasRepo: repo != null,
+      hasRepo: hasRemoteRepo,
       canReviewMerge: _loopFinished,
+      showPush: showPush,
       busy: _busy,
       onPull: () => unawaited(_pull()),
       onPush: () => unawaited(_push()),

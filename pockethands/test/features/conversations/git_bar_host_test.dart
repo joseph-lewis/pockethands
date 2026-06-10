@@ -123,14 +123,17 @@ ProviderScope _scope({
   required _FakeGitOpsApi api,
   required Stream<bool> loopActive,
   required GitPublishSettings settings,
+  ChatRepoIdentity? repo = _repo,
+  GitLocalStatus? localStatus,
 }) {
   return ProviderScope(
     overrides: <Override>[
       gitOpsApiProvider.overrideWithValue(api),
       conversationRepoIdentityProvider
-          .overrideWith((ref, id) async => _repo),
+          .overrideWith((ref, id) async => repo),
       chatGitPublishSettingsProvider.overrideWith((ref, id) async => settings),
       autopilotLoopActiveProvider.overrideWith((ref, id) => loopActive),
+      chatLocalGitStatusProvider.overrideWith((ref, id) async => localStatus),
     ],
     child: _host(),
   );
@@ -155,6 +158,42 @@ void main() {
       expect(find.byKey(kGitBarPushKey), findsOneWidget);
       // No loop has finished yet → Review & Merge hidden.
       expect(find.byKey(kGitBarReviewMergeKey), findsNothing);
+    });
+
+    testWidgets(
+        'local-first with no files yet: Push is hidden, Pull still mounts',
+        (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+
+      await tester.pumpWidget(_scope(
+        api: _FakeGitOpsApi(),
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(),
+        repo: null, // local-first: no remote identity
+        localStatus: const GitLocalStatus(isRepo: true, hasFiles: false),
+      ));
+      await tester.pump(); // resolve repo-identity + local-status futures
+
+      expect(find.byKey(kChatGitBarKey), findsOneWidget);
+      expect(find.byKey(kGitBarPullKey), findsOneWidget);
+      expect(find.byKey(kGitBarPushKey), findsNothing);
+    });
+
+    testWidgets('local-first once files exist: Push appears', (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+
+      await tester.pumpWidget(_scope(
+        api: _FakeGitOpsApi(),
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(),
+        repo: null,
+        localStatus: const GitLocalStatus(isRepo: true, hasFiles: true),
+      ));
+      await tester.pump();
+
+      expect(find.byKey(kGitBarPushKey), findsOneWidget);
     });
 
     testWidgets(

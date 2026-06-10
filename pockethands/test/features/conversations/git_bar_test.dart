@@ -102,6 +102,36 @@ void main() {
       expect(pulls, 0);
     });
 
+    testWidgets('showPush=false hides Push (Pull stays); true shows it again',
+        (tester) async {
+      final active = ValueNotifier<bool>(false);
+      addTearDown(active.dispose);
+
+      // Local-first project with no files yet → Push hidden, Pull still shown
+      // (PRD §2.6 — never push an empty project).
+      await tester.pumpWidget(_wrap(GitBar(
+        composerActive: active,
+        hasRepo: false,
+        showPush: false,
+        onPull: () {},
+        onPush: () {},
+      )));
+      await tester.pumpAndSettle();
+      expect(find.byKey(kGitBarPullKey), findsOneWidget);
+      expect(find.byKey(kGitBarPushKey), findsNothing);
+
+      // Files now exist → Push appears.
+      await tester.pumpWidget(_wrap(GitBar(
+        composerActive: active,
+        hasRepo: false,
+        showPush: true,
+        onPull: () {},
+        onPush: () {},
+      )));
+      await tester.pumpAndSettle();
+      expect(find.byKey(kGitBarPushKey), findsOneWidget);
+    });
+
     testWidgets('busy disables the actions even with a repo', (tester) async {
       final active = ValueNotifier<bool>(false);
       addTearDown(active.dispose);
