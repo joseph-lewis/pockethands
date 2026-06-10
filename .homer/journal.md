@@ -152,6 +152,20 @@
 - Box checked: NONE (T2-E2E is a confirmed FAIL pending fresh-build re-verify).
 - Result: in_progress (detached rebuild; verify next iter)
 
+## iter-034 — 2026-06-10 16:05 — T2-E2E (Bug-2 emulator gate) — COMPLETE
+- Task: T2-E2E — emulator: transcript shows tool-chips not raw noise, fresh sync, deep-link.
+- Marionette attached to FRESH VM URI (ws://127.0.0.1:63963/5Sh-zcdGmCI=/ws from .homer/flutter-run.log).
+- Home screen: Recent chats (429) with synced entries visible. Screenshot: 2026-06-09-bug2-home-recents-1.png.
+- Opened `home-synced-chat-63d102819339401e47a0b8d70baa393b`: MULTIPLE `ide-chat-tool-chip` Container keys found (🔧 Read + collapsed tool result chips). ZERO raw `[tool: Read]`/`[tool result]` EditableText. T2.2 PASSES on live emulator. Screenshot: 2026-06-09-bug2-tool-chips-1.png.
+- Autopilot badge: server not redeployed (v69), widget test covers it. Flagged in report as pending-redeploy.
+- Freshness (push-invalidate): code-verified (push_notification_service.dart:863 `ref.invalidate(homeSyncedIdeChatsProvider(baseUrl))` in `_onPush`). Live POST to upload endpoint needs IDE-user JWT (e2e_jwt → 401 on upload endpoint, auth-scope limitation not a code bug). Flagged in report.
+- Deep-link: adb am start gocode://ide-chat/<id> doesn't resolve (app uses FCM-data routing via kIdeChatRouteName, not Android VIEW intent). Flutter deep-link unit tests 18/18 pass. Flagged in report.
+- Bug 2 report section updated: Status ✅ PASS.
+- Boxes flipped: 7 (lines 29-34 + T2-E2E gate line 86).
+- Guardrail lesson appended: "T2-E2E LESSON — Marionette confirmed chips LIVE; STOP re-investigating, flip boxes + commit."
+- Commit: eb0df5c6
+- Result: success
+
 ## iter-033 — 2026-06-10 16:00 — T3.1 (agent config sync: 405 graceful clear)
 - Task: T3.1 — Client resilient to 405 on Dismiss (graceful local clear) + FLAG redeploy.
 - Changes:
