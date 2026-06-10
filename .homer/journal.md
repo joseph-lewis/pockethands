@@ -118,3 +118,13 @@
 - Files changed: pockethands/lib/features/ide_chats/external_ide_chat_screen.dart (chip renderer + parser), pockethands/test/features/ide_chats/external_ide_chat_render_test.dart (T2.2 widget test)
 - Commit: 0e5e2881
 - Notes: Oracle Prime broke worker spiral (reading not writing) by adding the missing widget test and committing. Tool-call sentinel lines (zero-width-space prefix) now render as _IdeToolChip widgets with tooltip explanation. T2.1 tracker box also committed (was staged uncommitted). Two guardrail lessons added: (1) when diff exists + analyze clean → add test + commit immediately; (2) always use git add -f for .homer/ files.
+
+### iter-030 @ 2026-06-10 14:48
+- Task picked: T2.3 — Autopilot/source label threaded through sync schema (overlay) + Flutter badge
+- Result: success
+- Tests: pass (ide_chats_service_test 7/7 incl. 3 new autopilot round-trip tests; external_ide_chat_render_test 2/2; 22 pre-existing full-suite failures unchanged — baseline per iter-009/020/021)
+- Lint: pass (No issues found, ran in 2.1s)
+- Sentinel: skipped
+- Files changed: tools/gocode-sync/src/transcript.ts, tools/gocode-sync/src/upload.ts, .pockethands-patches/v0/openhands/server/push/ide_chats_routes.py, .pockethands-patches/v0/openhands/server/push/models.py, pockethands/lib/features/ide_chats/ide_chats_service.dart, pockethands/lib/features/home/home_body.dart, pockethands/lib/features/ide_chats/external_ide_chat_screen.dart, pockethands/test/features/ide_chats/ide_chats_service_test.dart
+- Commit: (this iter)
+- Notes: T2.3 code was already complete in the working tree (autopilot field threaded end-to-end + _AutopilotBadge home_body.dart:1286 + _AutopilotDetailBadge external_ide_chat_screen.dart:288). Oracle Prime (round 4) added the missing round-trip unit tests; Prime (round 19) confirmed the 22 full-suite failures are pre-existing baseline (not a T2.3 regression) and flipped both T2.3 boxes. Backend autopilot field is overlay-only until WSL redeploy — FLAG pending-redeploy for the live emulator badge.
