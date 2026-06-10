@@ -140,6 +140,22 @@ function mark(ok: boolean): string {
   return ok ? "✓" : "✗";
 }
 
+/**
+ * One-liner hint appended at the bottom of {@link formatStatus}.
+ * Kept as an exported constant so tests can match against the exact text.
+ */
+export const STATUS_ONELINER_HINT =
+  "To notify from your own script, add: gocode-notify send --kind finished --source <name> || true";
+
+/**
+ * Warning surfaced when credentials are absent (T-COV1: make the silent no-op LOUD).
+ * Defined here so both `status` and `doctor` can use the same text without a
+ * circular import (doctor.ts already imports from status.ts).
+ * Exported so tests can match against the exact text.
+ */
+export const UNPAIRED_WARNING =
+  "⚠️  loop completion pushes will NOT reach your phone — run `gocode-notify login`";
+
 /** Render a {@link StatusReport} as human-readable lines (one per element). */
 export function formatStatus(report: StatusReport): string[] {
   const lines: string[] = ["gocode-notify status", ""];
@@ -153,6 +169,12 @@ export function formatStatus(report: StatusReport): string[] {
     lines.push(`${mark(false)} Credentials: not paired — run \`gocode-notify login\``);
   }
   lines.push(`    path: ${c.path}`);
+
+  // T-COV1: Surface the loud unpaired warning so loop scripts that check
+  // `gocode-notify status` never silently miss that pushes are disabled.
+  if (!c.present) {
+    lines.push("", UNPAIRED_WARNING);
+  }
 
   lines.push(
     `${mark(report.server.reachable)} Server: ${report.server.url} (${report.server.detail})`,
@@ -168,6 +190,8 @@ export function formatStatus(report: StatusReport): string[] {
     lines.push(`  ${mark(true)} ${r.name}: detected (${cfg})`);
     lines.push(`      config: ${r.configPath}`);
   }
+
+  lines.push("", STATUS_ONELINER_HINT);
 
   return lines;
 }

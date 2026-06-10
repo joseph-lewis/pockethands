@@ -49,12 +49,17 @@ const cursorRuntime: RuntimeStatus = {
 
 /** How many of OUR entries the `stop` array holds (matches npx + legacy forms). */
 function ourStopCount(arr: unknown[]): number {
-  return arr.filter(
-    (h: any) =>
-      typeof h?.command === "string" &&
-      h.command.includes("--source cursor") &&
-      (h.command.includes("@trygocode/notify") || h.command.includes("gocode-notify")),
-  ).length;
+  return arr.filter((h) => isOurStopEntry(h)).length;
+}
+
+/** True when a single entry is one of our stop hook entries (any command form). */
+function isOurStopEntry(h: unknown): boolean {
+  if (typeof (h as any)?.command !== "string") return false;
+  const cmd = (h as any).command as string;
+  return (
+    cmd.includes("--source cursor") &&
+    (cmd.includes("@trygocode/notify") || cmd.includes("gocode-notify"))
+  );
 }
 
 test("fresh install writes the stop hook, the MCP entry, and the rule", async () => {
@@ -238,4 +243,96 @@ test("defaultConfigWriter routes Cursor to writeCursorConfig", async () => {
   assert.ok(await exists(cursorHooksPath(home)));
   assert.ok(await exists(cursorMcpPath(home)));
   assert.ok(await exists(cursorRulesDir(home)));
+});
+
+// ── T-CUR2: stop hook forwards stdin + updated on-stop command is in hooks.json ──
+
+test("T-CUR2: CURSOR_STOP_COMMAND uses the on-stop dispatcher (not the old send form)", () => {
+  // After T-CUR1, the stop hook must call `on-stop` so the Cursor hook's stdin
+  // JSON (status: completed|aborted|error) is inherited by the subprocess and
+  // consumed by cmdOnStop via readStdinIfPipe(). No explicit --from-hook flag is
+  // needed — stdin is forwarded implicitly by the shell.
+  assert.ok(
+    CURSOR_STOP_COMMAND.includes("on-stop"),
+    `CURSOR_STOP_COMMAND should include 'on-stop'; got: ${CURSOR_STOP_COMMAND}`,
+  );
+  assert.ok(
+    CURSOR_STOP_COMMAND.includes("--source cursor"),
+    "CURSOR_STOP_COMMAND should include '--source cursor'",
+  );
+  // Must NOT use the old `send --kind finished` form that always emits `finished`
+  // regardless of the Cursor stop status.
+  assert.ok(
+    !CURSOR_STOP_COMMAND.includes("send --kind finished"),
+    "CURSOR_STOP_COMMAND must not use the pre-T-CUR1 'send --kind finished' form",
+  );
+  // Must be fire-and-forget (ends with || true).
+  assert.ok(
+    CURSOR_STOP_COMMAND.trim().endsWith("|| true"),
+    "CURSOR_STOP_COMMAND must end with '|| true' so a push failure never blocks the agent",
+  );
+});
+
+test("T-CUR2: merged hooks.json contains exactly our updated on-stop stop entry", async () => {
+  const home = await tempHome();
+  await writeCursorConfig(cursorRuntime, home);
+
+  const hooks = await readJson(cursorHooksPath(home));
+  assert.ok(Array.isArray(hooks.hooks.stop), "stop array written");
+  assert.equal(ourStopCount(hooks.hooks.stop), 1, "exactly one of our stop entries");
+  const entry = hooks.hooks.stop.find((h: any) => isOurStopEntry(h));
+  assert.ok(entry, "our stop entry present");
+  assert.ok(
+    entry.command.includes("on-stop"),
+    `stop entry should use on-stop; got: ${entry.command}`,
+  );
+});
+
+test("T-CUR2: legacy send --source cursor entry is replaced by on-stop on re-merge (setup --force path)", async () => {
+  // Simulate a pre-T-CUR1 install that wrote the old 'send --source cursor' form.
+  const home = await tempHome();
+  const legacyCommand = "npx -y @trygocode/notify send --kind finished --source cursor || true";
+  await fs.mkdir(path.dirname(cursorHooksPath(home)), { recursive: true });
+  await fs.writeFile(
+    cursorHooksPath(home),
+    JSON.stringify({
+      version: 1,
+      hooks: { stop: [{ command: legacyCommand }] },
+    }),
+  );
+
+  // Re-merge (simulates `setup --force`).
+  await writeCursorConfig(cursorRuntime, home);
+
+  const hooks = await readJson(cursorHooksPath(home));
+  assert.equal(ourStopCount(hooks.hooks.stop), 1, "exactly one of our entries after upgrade");
+  const entry = hooks.hooks.stop.find((h: any) => isOurStopEntry(h));
+  assert.ok(entry, "our stop entry present after upgrade");
+  assert.ok(
+    entry.command.includes("on-stop"),
+    `upgraded entry should use on-stop; got: ${entry.command}`,
+  );
+  // The legacy entry must be gone.
+  assert.ok(
+    !hooks.hooks.stop.some((h: any) => h.command === legacyCommand),
+    "legacy send --source cursor entry removed",
+  );
+});
+
+test("T-CUR2: uninstall strips the updated on-stop stop entry", async () => {
+  const home = await tempHome();
+  await writeCursorConfig(cursorRuntime, home);
+  // Confirm our entry is there.
+  const hooksBefore = await readJson(cursorHooksPath(home));
+  assert.equal(ourStopCount(hooksBefore.hooks.stop), 1);
+
+  const u = await uninstallCursorConfig(home);
+  assert.ok(u.removed.includes(cursorHooksPath(home)), "hooks.json listed in removed");
+
+  const hooksAfter = await readJson(cursorHooksPath(home));
+  assert.equal(
+    ourStopCount(hooksAfter?.hooks?.stop ?? []),
+    0,
+    "our on-stop entry stripped by uninstall",
+  );
 });

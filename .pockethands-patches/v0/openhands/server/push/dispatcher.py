@@ -89,6 +89,8 @@ RALPH_KINDS: frozenset[str] = frozenset(
         "ralph_completed",
         "ralph_advanced",
         "ralph_synth_question",
+        "ralph_resumed",
+        "ralph_waiting",  # edge-only via stall state machine (T-S4)
     }
 )
 
@@ -155,6 +157,46 @@ CONFLICT_KIND_COPY: dict[str, tuple[str, str]] = {
 ACCEPTED_KINDS: frozenset[str] = (
     CANONICAL_KINDS | RALPH_KINDS | LOOP_KINDS | CONFLICT_KINDS
 )
+
+# Push-worthy kinds — the gate that decides which kinds actually reach FCM.
+# Non-push-worthy kinds are logged server-side for observability but never
+# sent to the device. Per PRD §4 (Kind taxonomy) / T-S1:
+#   • Chat kinds (finished, error, awaiting_input) → push-worthy
+#   • Ralph loop completion/halt → push-worthy (ralph_completed, ralph_halted)
+#   • Generic loop completion/halt → push-worthy (loop_completed, loop_halted)
+#   • Setup question before loop starts → push-worthy (ralph_synth_question)
+#   • Offline/quota stall → push-worthy BUT edge-only (ralph_waiting, T-S4)
+#   • Stall recovery → silent, never pushed (ralph_resumed, T-S5)
+#   • In-loop Oracle-answerable question → silent, NOT pushed (ralph_question)
+#   • Queue advance → silent, NOT pushed (ralph_advanced)
+#   • Git conflict → push-worthy (git_conflict)
+PUSH_WORTHY_KINDS: frozenset[str] = frozenset(
+    {
+        # Chat kinds (always push-worthy)
+        "finished",
+        "error",
+        "awaiting_input",
+        # Ralph loop lifecycle (only the genuinely human-facing ones)
+        "ralph_completed",
+        "ralph_halted",
+        "ralph_synth_question",
+        "ralph_waiting",  # edge-only via stall state machine (T-S4)
+        # Generic loop lifecycle
+        "loop_completed",
+        "loop_halted",
+        # Conflict (always push-worthy)
+        "git_conflict",
+    }
+)
+
+def _is_push_worthy(kind: str) -> bool:
+    """Return True iff ``kind`` is allowed to reach FCM (PRD §4 / T-S1).
+
+    Non-push-worthy kinds are logged server-side but never sent to the device.
+    This is the authoritative gate — all callers funnel through
+    :meth:`PushDispatcher.send_for_event`, which checks this before any fan-out.
+    """
+    return kind in PUSH_WORTHY_KINDS
 
 # Topic naming convention shared with the client subscription code
 # (``FirebasePushNotificationService.subscribeToConversation``).
@@ -399,6 +441,89 @@ def _env_dedup_window_s() -> float:
         )
         return DEFAULT_DEDUP_WINDOW_S
 
+# ── Stall state machine (T-S4 / PRD §6.1) ──────────────────────────────────
+# Per-(user_id, project_id) edge-triggered offline/quota-stall debounce.
+# States: ARMED → STALLED (on first ralph_waiting) → ARMED (on ralph_resumed/
+# completed/halted or TTL expiry). Repeated ralph_waiting while STALLED are
+# dropped (no push spam). TTL safety valve (default 6h) re-arms if loop crashes
+# mid-stall and never sends ralph_resumed.
+DEFAULT_STALL_TTL_S = 21600.0  # 6 hours in seconds
+_STALL_TTL_ENV = "POCKETHANDS_STALL_TTL_S"
+
+# ── Foreground presence (T-S2 / PRD §5.1) ──────────────────────────────────
+# Per-user presence map with TTL. The app heartbeats "I'm foregrounded on this chat"
+# so the dispatcher can suppress pushes for that same chat (the user sees it live).
+DEFAULT_PRESENCE_TTL_S = 45.0  # 45 seconds in seconds
+_PRESENCE_TTL_ENV = "POCKETHANDS_PRESENCE_TTL_S"
+
+
+def _env_stall_ttl_s() -> float:
+    """Resolve the stall TTL (seconds) from the env (default 6h)."""
+    raw = os.environ.get(_STALL_TTL_ENV)
+    if raw is None:
+        return DEFAULT_STALL_TTL_S
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        logger.warning(
+            "%s=%r is not a number; using default %ss",
+            _STALL_TTL_ENV,
+            raw,
+            DEFAULT_STALL_TTL_S,
+        )
+        return DEFAULT_STALL_TTL_S
+
+
+def _env_presence_ttl_s() -> float:
+    """Resolve the presence TTL (seconds) from the env (default 45s)."""
+    raw = os.environ.get(_PRESENCE_TTL_ENV)
+    if raw is None:
+        return DEFAULT_PRESENCE_TTL_S
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        logger.warning(
+            "%s=%r is not a number; using default %ss",
+            _PRESENCE_TTL_ENV,
+            raw,
+            DEFAULT_PRESENCE_TTL_S,
+        )
+        return DEFAULT_PRESENCE_TTL_S
+
+
+# Stall entry carries state + expiry for GC.
+class _StallEntry:
+    """Per-(user, project) stall state entry.
+
+    ``state`` is "armed" | "stalled". ``expiry`` is the monotonic timestamp at
+    which a stalled entry auto-re-arms (TTL safety valve).
+    """
+
+    __slots__ = ("state", "expiry")
+
+    def __init__(self, state: str, expiry: float) -> None:
+        self.state = state  # "armed" | "stalled"
+        self.expiry = expiry  # monotonic timestamp
+
+
+# Foreground presence entry (T-S2 / PRD §5.1). Per-user, per-conversation
+# presence with TTL. The app heartbeats "I'm foregrounded on this chat" so
+# the dispatcher can suppress pushes for that same chat (the user sees it live).
+class _ForegroundPresence:
+    """Per-user foreground presence entry.
+
+    ``conversation_id`` is the chat the user is actively watching (or None if
+    backgrounded). ``expiry`` is the monotonic timestamp after which the entry
+    is considered expired (TTL safety valve).
+    """
+
+    __slots__ = ("conversation_id", "expiry")
+
+    def __init__(self, conversation_id: Optional[str], expiry: float) -> None:
+        self.conversation_id = conversation_id
+        self.expiry = expiry
+
+
 
 _unconfigured_warning_lock = threading.Lock()
 _unconfigured_warned = False
@@ -615,13 +740,25 @@ class PushDispatcher:
         self._dedup_state: dict[
             tuple[str, str, str], tuple[float, Optional[str]]
         ] = {}
+        # Stall state machine (T-S4 / PRD §6.1): per-(user_id, project_id)
+        # edge-triggered debounce for ralph_waiting. TTL safety valve (6h default)
+        # re-arms if loop crashes mid-stall. Keys are GC'd on expiry.
+        self._stall_state: dict[
+            tuple[str, str], _StallEntry
+        ] = {}
+        self._stall_ttl_s = _env_stall_ttl_s()
+        # Foreground presence store (T-S2 / PRD §5.1): per-user presence map with TTL.
+        # The app heartbeats "I'm foregrounded on this chat" so pushes to that chat
+        # are suppressed (the user sees it live). Keys are GC'd on expiry.
+        self._presence: dict[str, _ForegroundPresence] = {}
+        self._presence_ttl_s = _env_presence_ttl_s()
 
     @property
     def fcm_enabled(self) -> bool:
         """True iff a real send will actually go out for this dispatcher."""
         return self._config.fcm_enabled and self._fcm_client is not None
 
-    async def send_for_event(
+    async def _gate_and_dispatch(
         self,
         user_id: str,
         conversation_id: str,
@@ -630,17 +767,19 @@ class PushDispatcher:
         body: Optional[str] = None,
         data_extra: Optional[Mapping[str, str]] = None,
     ) -> int:
-        """Fan out one push event to a user's topic + every registered device.
+        """Single shared gate for BOTH /notify/send and /ralph/notify (T-S6 / INV-4).
 
-        Returns the count of successful FCM sends (topic counts as one;
-        each successful direct send counts as one more). A partial failure
-        (e.g. topic ok, one of two tokens 4xx) returns the partial count
-        without raising. When FCM is unconfigured returns 0.
+        Runs the IDENTICAL gate logic (presence + stall + push-worthiness) for
+        every push entry point so there is no second classifier to drift. Returns
+        the count of successful FCM sends (topic + per-token) or 0 when suppressed.
 
-        ``data_extra`` (string-only, see :func:`build_payload`) is shipped on
-        BOTH fan-out legs so a deep-link push (``git_conflict``) carries its
-        payload to every device whether it subscribed to the topic or is reached
-        directly.
+        Gate order (authoritative):
+        1. Push-worthiness check (T-S1): non-push-worthy kinds → logged, never FCM'd
+        2. FCM enabled check: unconfigured → warn-once, return 0
+        3. Cross-source dedup (T-N1): /notify/send path only (has repo key)
+        4. Stall state machine (T-S4): ralph_waiting edge-gate + resumed/completed re-arm
+        5. Foreground suppression (T-S3): same-chat foreground → suppress, fail-open
+        6. Fan-out: topic send + per-token direct sends
         """
         if not user_id:
             raise ValueError("user_id is required")
@@ -651,6 +790,18 @@ class PushDispatcher:
                 f"kind must be one of {sorted(ACCEPTED_KINDS)} "
                 f"(canonical chat or ralph loop kinds, no aliases); got {kind!r}"
             )
+
+        # PRD §4 / T-S1: gate non-push-worthy kinds here (authoritative gate).
+        # These are logged for observability but never reach FCM.
+        if not _is_push_worthy(kind):
+            logger.info(
+                "push: kind=%s is not push-worthy (logged only, no FCM send) "
+                "user=%s conversation=%s",
+                kind,
+                user_id,
+                conversation_id,
+            )
+            return 0
 
         if not self.fcm_enabled:
             _warn_unconfigured_once()
@@ -673,6 +824,60 @@ class PushDispatcher:
                 user_id,
                 extra.get(_DEDUP_REPO_KEY),
                 extra.get("source"),
+            )
+            return 0
+
+        # Stall state machine (T-S4 / PRD §6.1): edge-triggered debounce for
+        # ralph_waiting. First waiting pushes (stalls), subsequent waiting while
+        # stalled are dropped. ralph_resumed/completed/halted re-arm.
+        # Only applies to requests carrying a project identity.
+        project_id = extra.get(_DEDUP_REPO_KEY)
+        if kind == "ralph_waiting" and project_id:
+            self._stall_gc()
+            if self._stall_should_suppress(user_id=user_id, project_id=project_id):
+                logger.info(
+                    "push: stall state machine dropped ralph_waiting "
+                    "(already stalled) user=%s project=%s",
+                    user_id,
+                    project_id,
+                )
+                return 0
+        elif project_id:
+            # Re-arm on any non-waiting Ralph event (resumed/completed/halted).
+            # This clears the stalled state so the next waiting edge will fire again.
+            if kind in ("ralph_resumed", "ralph_completed", "ralph_halted"):
+                self._stall_rearm(user_id=user_id, project_id=project_id)
+                logger.debug(
+                    "push: stall state re-armed on kind=%s user=%s project=%s",
+                    kind,
+                    user_id,
+                    project_id,
+                )
+
+        # Foreground suppression (T-S3 / PRD §5.3): if the user is foregrounded
+        # on the same chat, suppress the push (they see it live). App backgrounded
+        # or on a different chat → push goes out. Fail-open on lookup error (INV-2).
+        try:
+            should_suppress = self._foreground_should_suppress(
+                user_id=user_id, conversation_id=conversation_id
+            )
+        except Exception:
+            logger.exception(
+                "push: foreground suppression lookup failed (fail-open: allowing push) "
+                "kind=%s user=%s conversation=%s",
+                kind,
+                user_id,
+                conversation_id,
+            )
+            should_suppress = False
+        
+        if should_suppress:
+            logger.info(
+                "push: foreground-suppressed kind=%s user=%s conversation=%s "
+                "(user is actively viewing this chat)",
+                kind,
+                user_id,
+                conversation_id,
             )
             return 0
 
@@ -704,6 +909,42 @@ class PushDispatcher:
                 successes += 1
 
         return successes
+
+    async def send_for_event(
+        self,
+        user_id: str,
+        conversation_id: str,
+        kind: str,
+        title: Optional[str] = None,
+        body: Optional[str] = None,
+        data_extra: Optional[Mapping[str, str]] = None,
+    ) -> int:
+        """Fan out one push event to a user's topic + every registered device.
+
+        Returns the count of successful FCM sends (topic counts as one;
+        each successful direct send counts as one more). A partial failure
+        (e.g. topic ok, one of two tokens 4xx) returns the partial count
+        without raising. When FCM is unconfigured returns 0.
+
+        ``data_extra`` (string-only, see :func:`build_payload`) is shipped on
+        BOTH fan-out legs so a deep-link push (``git_conflict``) carries its
+        payload to every device whether it subscribed to the topic or is reached
+        directly.
+
+        Non-push-worthy kinds (e.g. ``ralph_question``, ``ralph_advanced``) are
+        logged server-side for observability but never sent to FCM (PRD §4 / T-S1).
+
+        This is now a thin wrapper over :meth:`_gate_and_dispatch` (T-S6 / INV-4)
+        so /notify/send and /ralph/notify run the IDENTICAL gate.
+        """
+        return await self._gate_and_dispatch(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            kind=kind,
+            title=title,
+            body=body,
+            data_extra=data_extra,
+        )
 
     def _dedup_should_suppress(
         self,
@@ -740,6 +981,103 @@ class PushDispatcher:
         # First arrival (or the window has expired): record it and allow the send.
         self._dedup_state[key] = (now + self._dedup_window_s, source)
         return False
+
+    # ── Foreground presence helpers (T-S2 / T-S3) ──────────────────────────
+
+    def set_presence(self, *, user_id: str, conversation_id: Optional[str]) -> None:
+        """Set/clear the user's foreground presence (T-S2 / PRD §5.1).
+
+        ``conversation_id`` is the chat the user is actively viewing, or ``None``
+        if the app is backgrounded / on the list screen. Presence has a TTL so
+        a missed heartbeat doesn't wedge suppression forever.
+        """
+        now = self._monotonic()
+        if conversation_id is None:
+            # Clear presence: remove the entry entirely
+            if user_id in self._presence:
+                del self._presence[user_id]
+        else:
+            # Set presence: refresh TTL
+            self._presence[user_id] = _ForegroundPresence(
+                conversation_id=conversation_id,
+                expiry=now + self._presence_ttl_s,
+            )
+
+    def _foreground_should_suppress(
+        self, *, user_id: str, conversation_id: str
+    ) -> bool:
+        """Return True if the push should be suppressed (T-S3 / PRD §5.3).
+
+        Suppression happens when:
+        - The user has a live foreground presence entry, AND
+        - That entry's ``conversation_id`` matches this push's ``conversation_id``, AND
+        - The entry hasn't expired (TTL check).
+
+        App open on a different chat or backgrounded → no suppression.
+        """
+        now = self._monotonic()
+        entry = self._presence.get(user_id)
+        if entry is None:
+            return False  # No presence → not foregrounded
+        if entry.expiry <= now:
+            # Expired → treat as no presence (lazy GC)
+            del self._presence[user_id]
+            return False
+        # Check conversation match
+        return entry.conversation_id == conversation_id
+
+    def _stall_gc(self) -> None:
+        """Garbage-collect expired stall entries (T-S4 / PRD §6.1 TTL safety valve)."""
+        now = self._monotonic()
+        if self._stall_state:
+            expired = [
+                k for k, entry in self._stall_state.items()
+                if entry.expiry <= now
+            ]
+            for k in expired:
+                del self._stall_state[k]
+
+    def _stall_should_suppress(self, *, user_id: str, project_id: str) -> bool:
+        """Return True if ralph_waiting should be dropped (already stalled, T-S4).
+
+        Per-(user, project) edge-triggered debounce:
+        - First ralph_waiting while armed → push and transition to stalled
+        - Subsequent ralph_waiting while stalled → drop (spam suppression)
+        - Returns True (suppress) when already stalled, False (allow) when armed
+        """
+        self._stall_gc()
+        key = (user_id, project_id)
+        entry = self._stall_state.get(key)
+        now = self._monotonic()
+
+        # No entry or expired → armed, allow push and transition to stalled
+        if entry is None or entry.expiry <= now:
+            self._stall_state[key] = _StallEntry(
+                state="stalled",
+                expiry=now + self._stall_ttl_s,
+            )
+            return False
+
+        # Entry exists and not expired → check state
+        if entry.state == "stalled":
+            return True  # Already stalled, drop this waiting
+
+        # Armed state (should not happen, but fail-safe)
+        self._stall_state[key] = _StallEntry(
+            state="stalled",
+            expiry=now + self._stall_ttl_s,
+        )
+        return False
+
+    def _stall_rearm(self, *, user_id: str, project_id: str) -> None:
+        """Reset stall state to armed on ralph_resumed/completed/halted (T-S4).
+
+        Clears the stalled state so the next ralph_waiting edge will fire again.
+        """
+        key = (user_id, project_id)
+        # Remove the entry entirely → armed (no state means armed)
+        if key in self._stall_state:
+            del self._stall_state[key]
 
     async def _list_tokens_for_user(self, user_id: str) -> list[str]:
         """Return every FCM token registered for ``user_id`` (PRD §2.3 isolation)."""

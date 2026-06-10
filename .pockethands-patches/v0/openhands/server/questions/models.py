@@ -29,7 +29,11 @@ QUESTION_ROUND_SCHEMA = "pockethands.question.v1"
 ANSWER_ROUND_SCHEMA = "pockethands.answer.v1"
 
 # Which surface raised the round (§4 `origin`).
-QuestionOrigin = Literal["agent_clarify", "ralph_synthesis", "ralph_inloop"]
+# ``ralph_preflight`` is the pre-flight sweep stage (Front-Loaded Clarification
+# PRD §2.1): a single batched clarification round run AFTER synthesis but BEFORE
+# the first grinding iteration, so users answer once up front rather than getting
+# drip-fed mid-loop interruptions.
+QuestionOrigin = Literal["agent_clarify", "ralph_synthesis", "ralph_inloop", "ralph_preflight"]
 
 
 class QuestionOption(BaseModel):

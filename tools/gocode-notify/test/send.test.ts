@@ -68,13 +68,26 @@ async function pair(home: { home: string }, server: string): Promise<void> {
   await writeCredentials(creds, home);
 }
 
-test("isNotifyKind accepts the five canonical kinds and rejects others", () => {
+test("isNotifyKind accepts all canonical kinds (incl. ralph_waiting/ralph_resumed) and rejects others", () => {
   assert.deepEqual(
     [...NOTIFY_KINDS],
-    ["finished", "error", "awaiting_input", "loop_completed", "loop_halted"],
+    [
+      "finished",
+      "error",
+      "awaiting_input",
+      "loop_completed",
+      "loop_halted",
+      "ralph_waiting",
+      "ralph_resumed",
+    ],
   );
   for (const k of NOTIFY_KINDS) assert.ok(isNotifyKind(k));
+  // New ralph kinds are valid.
+  assert.ok(isNotifyKind("ralph_waiting"));
+  assert.ok(isNotifyKind("ralph_resumed"));
+  // Unknown / old non-push kinds are rejected.
   assert.equal(isNotifyKind("nope"), false);
+  assert.equal(isNotifyKind("ralph_question"), false);
   assert.equal(isNotifyKind(undefined), false);
 });
 

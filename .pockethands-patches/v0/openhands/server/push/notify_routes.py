@@ -964,6 +964,48 @@ async def notify_send(
     the derived ``(kind, project, minute-bucket)`` key) within 30s are
     coalesced to a single dispatch.
     """
+
+
+# Presence request/response schemas (T-S2 / PRD §5.1)
+
+
+class PresenceRequest(BaseModel):
+    """Body for ``POST /notify/presence`` — set/clear foreground presence."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    conversation_id: Optional[str] = Field(
+        default=None, max_length=255, description="The chat id, or null to clear"
+    )
+
+
+class PresenceResponse(BaseModel):
+    """Response for ``POST /notify/presence`` — TTL confirmation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ok: bool
+    ttl_s: float
+
+
+@notify_router.post("/presence", response_model=PresenceResponse)
+async def set_presence(
+    body: PresenceRequest,
+    user_id: str = Depends(_require_user_id),
+    dispatcher: PushDispatcher = Depends(get_dispatcher),
+) -> PresenceResponse:
+    """Set/clear the caller's foreground presence (T-S2 / PRD §5.1).
+
+    JWT-authed. ``conversation_id`` is the chat the user is actively viewing,
+    or ``None`` if the app is backgrounded / on the list screen. Presence has
+    a TTL (default 45s) so a missed heartbeat doesn't wedge suppression forever.
+    Best-effort, always returns 200 — the presence map is in-memory only.
+    """
+    dispatcher.set_presence(user_id=user_id, conversation_id=body.conversation_id)
+    return PresenceResponse(
+        ok=True,
+        ttl_s=dispatcher._presence_ttl_s,
+    )
     dedupe_key = body.dedupe_key
     if not dedupe_key:
         minute_bucket = int(_now_monotonic() // 60)

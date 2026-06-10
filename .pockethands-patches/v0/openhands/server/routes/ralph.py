@@ -541,6 +541,188 @@ def _require_workspace(supervisor: RalphSupervisor, project_id: str) -> Path:
     return ws
 
 
+def _create_preflight_ralph_dir(
+    supervisor: RalphSupervisor, project_id: str
+) -> Path:
+    """Create the ``.ralph/questions/{pending,answered,resolved}/`` structure.
+
+    Used when the pre-flight sweep raises questions BEFORE a loop has started
+    (no workspace exists yet).  Creates the project workspace and ``.ralph/``
+    directory so that:
+      - Pending question files are discoverable by the ``/answer`` endpoint.
+      - Answered questions get persisted to ``answered/`` *before* iter-1
+        runs, so the drip-feed elimination works (PRD §2.4).
+
+    Returns the ``.ralph/`` directory path.
+    """
+    ws = _workspace(supervisor, project_id)
+    ws.mkdir(parents=True, exist_ok=True)
+    ralph_dir = ws / '.ralph'
+    (ralph_dir / 'questions' / 'pending').mkdir(parents=True, exist_ok=True)
+    (ralph_dir / 'questions' / 'answered').mkdir(parents=True, exist_ok=True)
+    (ralph_dir / 'questions' / 'resolved').mkdir(parents=True, exist_ok=True)
+    return ralph_dir
+
+
+def _write_preflight_pending(
+    ralph_dir: Path,
+    question_round: QuestionRound,
+) -> None:
+    """Write pre-flight questions as pending markdown files (PRD §2.4).
+
+    Each question becomes a ``.md`` file under ``questions/pending/`` so the
+    existing ``/answer`` endpoint can find it, write the answer to
+    ``questions/answered/``, and move it to ``questions/resolved/``.
+
+    The format is the SAME oracle file format the in-loop path reads:
+    a markdown file with the question header, prompt, and options, plus
+    metadata frontmatter (origin, round_id, conversation_id).
+    """
+    pending_dir = ralph_dir / 'questions' / 'pending'
+    pending_dir.mkdir(parents=True, exist_ok=True)
+
+    for q in question_round.questions:
+        # Build options text.
+        options_lines: list[str] = []
+        for opt in q.options:
+            line = f'- `{opt.id}`: {opt.label}'
+            if opt.description:
+                line += f' — {opt.description}'
+            options_lines.append(line)
+
+        options_section = (
+            '\n'.join(options_lines) if options_lines else '_No options provided_'
+        )
+
+        content = (
+            f'# {q.header}\n\n'
+            f'{q.prompt}\n\n'
+            f'## Options\n\n{options_section}\n\n'
+            f'## Additional context\n\n'
+            f'- _origin: ralph_preflight_\n'
+            f'- _round_id: {question_round.round_id}_\n'
+            f'- _conversation_id: {question_round.conversation_id}_\n'
+        )
+        filename = f'Q-{q.id}.md'
+        (pending_dir / filename).write_text(content, encoding='utf-8')
+
+
+def _record_preflight_oracle(
+    user_id: str,
+    project_id: str,
+    ralph_dir: Path,
+    question_id: str,
+    answer_markdown: str,
+) -> None:
+    """Record a resolved pre-flight Q-A pair via the Learned Oracle (PRD §2.4).
+
+    Reads the original pending question file to extract ``question_text`` and
+    ``options_presented``, then calls ``oracle_store.append_decision`` and
+    ``oracle_calibration.update`` so the Learned Oracle keeps learning from
+    upfront answers.
+
+    Best-effort: any failure is logged but does NOT break the answer flow —
+    the answer itself is already persisted to ``questions/answered/``.
+    """
+    qid = _safe_basename(question_id)
+    pending_dir = ralph_dir / 'questions' / 'pending'
+    resolved_dir = ralph_dir / 'questions' / 'resolved'
+
+    # Find the matching pending question file (the _write_answer helper moves
+    # it to resolved/ after writing the answer, so look in both).
+    match: Optional[Path] = None
+    for parent_dir in (pending_dir, resolved_dir):
+        if parent_dir.is_dir():
+            for cand in sorted(parent_dir.glob('*.md')):
+                stem = cand.stem
+                if stem == qid or stem == f'Q-{qid}' or stem.startswith(qid):
+                    match = cand
+                    break
+        if match is not None:
+            break
+
+    if match is None:
+        logger.warning(
+            'oracle record: no pending pre-flight question found for id=%s '
+            '(project_id=%s) — skipping oracle record',
+            question_id,
+            project_id,
+        )
+        return
+
+    # Extract question text from the markdown file.
+    try:
+        text = match.read_text(encoding='utf-8')
+    except OSError as exc:
+        logger.warning(
+            'oracle record: could not read question file %s: %s',
+            match,
+            exc,
+        )
+        return
+
+    # Parse: first real line after # header is the prompt, then ## Options.
+    lines = text.splitlines()
+    prompt: str = ''
+    options_text: list[str] = []
+    in_options = False
+    for line in lines:
+        if line.startswith('# '):
+            continue
+        if line.startswith('## Options'):
+            in_options = True
+            continue
+        if line.startswith('## Additional context'):
+            in_options = False
+            break
+        if in_options and line.startswith('- `'):
+            options_text.append(line.strip())
+        elif not in_options and not line.startswith('##') and line.strip():
+            if not prompt:
+                prompt = line.strip()
+
+    try:
+        from openhands.server.oracle import calibration as oracle_calibration
+        from openhands.server.oracle import features as oracle_features
+        from openhands.server.oracle import store as oracle_store
+
+        category = oracle_features.classify_category(
+            prompt, options_text if options_text else None
+        )
+        features_block = oracle_features.extract_features(
+            prompt, options_text if options_text else None, None, None
+        )
+
+        record = {
+            'id': f'preflight_{question_id}_{_utc_compact()}',
+            'ts': _utcnow_iso(),
+            'project_id': project_id,
+            'question_text': prompt,
+            'category': category,
+            'options_presented': options_text,
+            'features': features_block,
+            'answer': {
+                'chosen': answer_markdown.strip()[:200],
+                'free_text': answer_markdown.strip(),
+            },
+            'answered_by': 'human',
+            'oracle_predicted': None,
+            'oracle_confidence': None,
+            'human_overrode': None,
+            'embedding_ref': None,
+        }
+        oracle_store.append_decision(user_id, record)
+        oracle_calibration.update(user_id, record, ts=record['ts'])
+    except Exception:  # noqa: BLE001 — best-effort; never break the answer flow
+        logger.warning(
+            'oracle record failed for pre-flight answer (project_id=%s, '
+            'question_id=%s); answer is still persisted to answered/',
+            project_id,
+            question_id,
+            exc_info=True,
+        )
+
+
 # --------------------------------------------------------------------------
 # Per-project ownership registry (Phase 7 — POST /notify AUTHZ; Sentinel
 # f_cf6d3c / f_dcbf9a; iter-081 hardening, Sentinel kigi23as7148ofw824qz79n3)
@@ -1117,6 +1299,83 @@ async def ralph_synthesize(
     # it guarantees the contract the downstream auto-start depends on.
     _require_checkboxes(prd)
 
+    # ── PRE-FLIGHT CLARIFICATION SWEEP (Front-Loaded Clarification PRD §2.1) ──
+    # One LLM pass reads the WHOLE finished PRD + original message and surfaces
+    # ALL material ambiguities as a SINGLE batched round BEFORE the first
+    # grinding iteration.  The sweep is ADAPTIVE: if the PRD is already clear,
+    # it emits nothing and we proceed directly to auto-start.  If the sweep
+    # finds ≥1 hard-to-reverse ambiguity, we surface the question card and do
+    # NOT start the loop — the user answers once up front (pre-seeding
+    # .ralph/questions/answered/) so later iters read the answers silently
+    # (drip-feed eliminated).  Any failure (model unavailable, timeout) degrades
+    # to needs_clarification=False so the sweep NEVER blocks the loop.
+    from openhands.server.routes.ralph_preflight import (
+        PreflightResult,
+        run_preflight_sweep,
+    )
+
+    try:
+        preflight = await run_preflight_sweep(
+            user_id,
+            prd,
+            message,
+            conversation_id=body.conversation_id,
+            ask_if_ambiguous=ask_if_ambiguous,
+        )
+    except Exception:  # noqa: BLE001 — sweep failure must never block the loop
+        logger.warning(
+            'ralph synthesize: pre-flight sweep raised an unexpected exception '
+            '(conversation_id=%s); degrading to loop start',
+            body.conversation_id,
+            exc_info=True,
+        )
+        preflight = PreflightResult(needs_clarification=False)
+
+    if preflight.needs_clarification and preflight.question_round is not None:
+        logger.info(
+            'ralph synthesize pre-flight sweep raised %d question(s) before '
+            'loop start (conversation_id=%s) — loop NOT started, awaiting '
+            'preflight answers',
+            len(preflight.question_round.questions),
+            body.conversation_id,
+        )
+        # §5.3 / T5: on a DETACHED caller (background path not showing the
+        # question card inline), fire the existing ralph_synth_question push so
+        # the user learns a pre-flight setup question is waiting.  On an
+        # interactive session the card is already inline — no double-fire.
+        # NOTE: ralph_synth_question is ALREADY in PUSH_WORTHY_KINDS
+        # (Notify-Gating T-S1); we just emit it, never modify the dispatcher's
+        # push-worthiness set (guardrail §0.1.1).
+        if body.detached:
+            await _emit_synth_question_push(
+                user_id, body.conversation_id, preflight.question_round
+            )
+
+        # ── PRE-SEED PENDING QUESTIONS (PRD §2.4 / T4) ──
+        # Persist the pre-flight questions as pending markdown files in
+        # `.ralph/questions/pending/` so the existing `/answer` endpoint can
+        # find them, write the answer to `questions/answered/`, and move to
+        # `questions/resolved/`.  This creates the project's `.ralph/`
+        # directory structure BEFORE the loop starts, so iter-1 finds answers
+        # already in `answered/` (drip-feed elimination).
+        _ralph_dir = _create_preflight_ralph_dir(supervisor, body.conversation_id)
+        _write_preflight_pending(_ralph_dir, preflight.question_round)
+        # ── END PRE-SEED ──
+
+        return {
+            'conversation_id': body.conversation_id,
+            'ralph_project_id': body.conversation_id,
+            'prd_markdown': prd,
+            'prd_title': _first_h1(prd),
+            'asked_questions': True,
+            'question': preflight.question_round.model_dump(by_alias=True),
+            'source': source,
+            'runner_kind': None,
+            'status': None,
+            'preflight': True,
+        }
+    # ── END PRE-FLIGHT SWEEP ──
+
     # Auto-start the loop on the synthesized PRD (PRD §3.2 step 4). The runner
     # kind comes from the per-user setting (default openhands-conversation), the
     # model from the user's "Default Ralph Wiggums Loop Model", and the JWT is
@@ -1402,15 +1661,43 @@ async def ralph_answer(
 
     Writes the answer into `.ralph/questions/answered/` (where the next iter
     reads it) and moves the originating `pending/` file to `resolved/`.
+
+    Also handles **pre-flight questions** (PRD §2.4 / T4): when the pre-flight
+    sweep raised questions before a loop started (no workspace exists yet),
+    this creates the ``.ralph/`` structure and persists the answer so iter-1
+    finds it in ``answered/`` (drip-feed elimination).  After persisting the
+    answer it also records the Q-A pair via the Learned Oracle so the engine
+    keeps learning from upfront answers.
     """
-    await _require_permission(request, 'ralph:answer')
-    workspace = _require_workspace(supervisor, body.project_id)
-    return _write_answer(
-        workspace / '.ralph',
+    user_id = await _require_permission(request, 'ralph:answer')
+
+    # Pre-flight answer path: the `.ralph/` structure was created by
+    # `_create_preflight_ralph_dir` when the pre-flight sweep ran in
+    # `/synthesize`.  If no workspace exists yet (pre-flight path), create
+    # it now — the workspace is created by the pre-seed step above.
+    ralph_dir = _workspace(supervisor, body.project_id) / '.ralph'
+    if not ralph_dir.is_dir():
+        ralph_dir = _create_preflight_ralph_dir(supervisor, body.project_id)
+
+    result = _write_answer(
+        ralph_dir,
         body.project_id,
         body.question_id,
         body.answer_markdown,
     )
+
+    # Record the resolved Q-A pair via the Learned Oracle (PRD §2.4 / T4).
+    # Best-effort: the answer is already persisted; a record failure must
+    # never break the answer flow.
+    _record_preflight_oracle(
+        user_id,
+        body.project_id,
+        ralph_dir,
+        body.question_id,
+        body.answer_markdown,
+    )
+
+    return result
 
 
 def _write_answer(

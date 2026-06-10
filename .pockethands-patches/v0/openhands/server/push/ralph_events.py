@@ -77,6 +77,9 @@ RALPH_ADVANCED = "ralph_advanced"
 # server-side synthesis path (an interactive app already shows the card inline,
 # so it does NOT push — see the ``/synthesize`` route's detached gate).
 RALPH_SYNTH_QUESTION = "ralph_synth_question"
+# Stall recovery — silent, never pushed (T-S5). Only effect is to reset the stall
+# state machine to "armed" so the next ``ralph_waiting`` edge will push again.
+RALPH_RESUMED = "ralph_resumed"
 
 # The OpenHands deep-link scheme. Deliberately NOT ``pockethands://`` — the
 # legacy ``ralph_push.py`` emitted ``pockethands://ralph/<id>``; this unified
@@ -109,6 +112,10 @@ _DEFAULT_TITLES: dict[str, str] = {
     # "Autopilot needs your input" — so the four tray states (setup-question /
     # in-loop-question / paused / finished) are tellable apart at a glance.
     RALPH_SYNTH_QUESTION: "Autopilot setup question",
+    # T-S5: stall recovery — silent, never pushed. Title/body defined for API
+    # consistency but will not be used in normal operation (the kind is not
+    # push-worthy).
+    RALPH_RESUMED: "Autopilot resumed",
 }
 
 _DEFAULT_BODIES: dict[str, str] = {
@@ -117,6 +124,10 @@ _DEFAULT_BODIES: dict[str, str] = {
     RALPH_COMPLETED: "All tasks finished — tap to review.",
     RALPH_ADVANCED: "Moved on to the next task in the queue.",
     RALPH_SYNTH_QUESTION: "A question before your loop starts — tap to answer.",
+    # T-S5: stall recovery — silent, never pushed. Body defined for API
+    # consistency but will not be used in normal operation (the kind is not
+    # push-worthy).
+    RALPH_RESUMED: "Loop resumed after stall.",
 }
 
 
@@ -319,6 +330,7 @@ __all__ = [
     "RALPH_HALTED",
     "RALPH_QUESTION",
     "RALPH_SYNTH_QUESTION",
+    "RALPH_RESUMED",
     "RalphEventResult",
     "deep_link_for",
     "send_ralph_event",

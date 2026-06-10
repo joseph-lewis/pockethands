@@ -27,6 +27,7 @@ import { setup, type SetupOptions } from "./setup.js";
 import { uninstall, type UninstallOptions } from "./uninstall.js";
 import { cmdConfig } from "./config.js";
 import { onStop, type OnStopOptions } from "./on_stop.js";
+import { gatherDoctor, formatDoctor } from "./doctor.js";
 
 /** Subcommands the finished CLI will expose (see PRD §4.1). */
 export const COMMANDS = [
@@ -35,6 +36,7 @@ export const COMMANDS = [
   "test",
   "setup",
   "status",
+  "doctor",
   "mcp",
   "uninstall",
   "config",
@@ -48,6 +50,42 @@ export const COMMAND_ALIASES: Readonly<Record<string, Command>> = {
 };
 
 export type Command = (typeof COMMANDS)[number];
+
+/**
+ * Read all available data from `process.stdin` when it is a pipe (not a TTY),
+ * returning the full content as a string. Best-effort: returns an empty string on
+ * any error or if stdin is a TTY (no data to consume). Used by {@link cmdOnStop}
+ * to consume the Cursor `stop` hook's JSON payload (T-CUR1 / PRD §8.5).
+ *
+ * The read is bounded to {@link MAX_STDIN_BYTES} to prevent a misbehaving hook
+ * from blocking with an enormous payload. The function resolves (never rejects)
+ * so it can never block the hook's turn.
+ */
+export const MAX_STDIN_BYTES = 65536; // 64 KiB — far more than any hook JSON
+
+export async function readStdinIfPipe(stream?: NodeJS.ReadableStream): Promise<string> {
+  const src = stream ?? process.stdin;
+  // In a TTY / non-pipe context there is nothing to read — return early so we
+  // never block waiting for input on an interactive terminal.
+  if ((src as NodeJS.ReadStream).isTTY) return "";
+  return new Promise<string>((resolve) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    src.on("data", (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.byteLength;
+      if (totalBytes <= MAX_STDIN_BYTES) chunks.push(buf);
+    });
+    src.on("end", () => {
+      try {
+        resolve(Buffer.concat(chunks).toString("utf8"));
+      } catch {
+        resolve("");
+      }
+    });
+    src.on("error", () => resolve(""));
+  });
+}
 
 export function printHelp(): void {
   console.log(
@@ -64,6 +102,7 @@ export function printHelp(): void {
       "  test       Send a canned test push",
       "  setup      Pair + detect runtimes + write configs",
       "  status     Report credentials / server / detected runtimes",
+      "  doctor     Self-diagnostic checklist with exact fix commands",
       "  mcp        Run as an MCP server over stdio",
       "  uninstall  Remove entries this tool added",
       "  config     Get/set Notify settings (get | set <key> <value> | pull)",
@@ -354,6 +393,38 @@ export async function cmdStatus(args: readonly string[], deps: SendCommandDeps =
   return 0;
 }
 
+/** Injectable dependencies for {@link cmdDoctor} (lets tests stub fetch/HOME/PATH). */
+export interface DoctorCommandDeps extends PathOpts {
+  /** Injectable fetch for the server probe. */
+  fetchImpl?: typeof fetch;
+  /** Probe timeout override in ms. */
+  timeoutMs?: number;
+  /** Override for `$PATH` (lets tests inject a fixture PATH). */
+  pathEnv?: string;
+  /** `--server` flag override (used when deps supply it programmatically). */
+  serverFlag?: string;
+}
+
+/**
+ * Handle `gocode-notify doctor [--server URL]` (PRD §8.6 R10 / T-COV4).
+ * Prints a checklist: (1) paired? (2) server reachable? (3) which runner hooks
+ * installed (Cursor stop / Claude Stop + Notification)? (4) gocode-notify on
+ * PATH for non-login shells? Each ✗ item prints the exact fix command.
+ * Always exits 0 — it is an informational report, not a gate.
+ */
+export async function cmdDoctor(args: readonly string[], deps: DoctorCommandDeps = {}): Promise<number> {
+  const flags = parseFlags(args);
+  const report = await gatherDoctor({
+    home: deps.home,
+    serverFlag: flagString(flags, "server") ?? deps.serverFlag,
+    fetchImpl: deps.fetchImpl,
+    timeoutMs: deps.timeoutMs,
+    pathEnv: deps.pathEnv,
+  });
+  for (const line of formatDoctor(report)) console.log(line);
+  return 0;
+}
+
 /** True when a flag is present as a bare boolean or explicit `=true`. */
 function flagBool(flags: Map<string, string | true>, name: string): boolean {
   const v = flags.get(name);
@@ -491,6 +562,19 @@ export interface OnStopCommandDeps extends PathOpts {
   onStopImpl?: (opts: OnStopOptions) => Promise<Awaited<ReturnType<typeof onStop>>>;
   /** Sink for `--agent-driven` step lines (defaults to {@link stdoutSink}). */
   sink?: StepSink;
+  /**
+   * Raw stdin text from the hook process (T-CUR1 / PRD §8.5). When set, bypasses
+   * the real stdin read so tests can stub per-status without touching the TTY.
+   * The CLI reads process.stdin automatically when undefined AND stdin is a pipe
+   * (not a TTY). Pass an empty string to explicitly suppress reading.
+   */
+  hookStdin?: string;
+  /**
+   * Injectable stdin reader (defaults to reading `process.stdin`). Returns the
+   * full stdin contents as a string or an empty string on error/timeout. Tests
+   * should prefer the `hookStdin` shortcut over providing this function directly.
+   */
+  readStdin?: () => Promise<string>;
 }
 
 /**
@@ -509,6 +593,19 @@ export async function cmdOnStop(args: readonly string[], deps: OnStopCommandDeps
   const agent = isAgentDriven(flags);
   const sink = deps.sink ?? stdoutSink;
 
+  // Read the hook's stdin JSON (T-CUR1 / PRD §8.5). The Cursor `stop` hook pipes
+  // its event data to the process stdin; we consume it here so on-stop can map
+  // the `status` field to the correct notification kind. Best-effort: errors and
+  // TTY contexts return an empty string (falls back to `finished` in on_stop.ts).
+  //
+  // Injection priority: deps.hookStdin (test stub) > deps.readStdin (test reader)
+  // > real stdin read. An explicit empty string from deps.hookStdin means "no
+  // stdin provided" (do not read from the real process.stdin).
+  const hookStdin =
+    deps.hookStdin !== undefined
+      ? deps.hookStdin
+      : await (deps.readStdin ?? readStdinIfPipe)();
+
   const server = await resolveServerUrl(flagString(flags, "server"), deps);
   const run = deps.onStopImpl ?? onStop;
   const result = await run({
@@ -521,6 +618,7 @@ export async function cmdOnStop(args: readonly string[], deps: OnStopCommandDeps
     fetchImpl: deps.fetchImpl,
     timeoutMs: deps.timeoutMs,
     timestamp: deps.timestamp,
+    hookStdin,
   });
 
   const delivered =
@@ -686,6 +784,7 @@ export async function runAsync(argv: readonly string[]): Promise<number> {
   if (cmd === "send") return cmdSend(argv.slice(1));
   if (cmd === "test") return cmdTest(argv.slice(1));
   if (cmd === "status") return cmdStatus(argv.slice(1));
+  if (cmd === "doctor") return cmdDoctor(argv.slice(1));
   if (cmd === "setup") return cmdSetup(argv.slice(1));
   if (cmd === "mcp") return cmdMcp(argv.slice(1));
   if (cmd === "uninstall") return cmdUninstall(argv.slice(1));

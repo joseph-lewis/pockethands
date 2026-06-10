@@ -26,6 +26,13 @@ export const NOTIFY_KINDS = [
   "awaiting_input",
   "loop_completed",
   "loop_halted",
+  // Ralph/Homer lifecycle kinds (PRD §4 — Notify Human-Gating PRD 2026-06-08).
+  // ralph_waiting: offline/quota stall edge — pushed once on the stall edge;
+  //   server drops repeats until a resumed/completed/halted re-arms the edge.
+  // ralph_resumed: stall recovered, loop running again — NEVER pushed (silent
+  //   control event that resets the server-side stall state machine to ARMED).
+  "ralph_waiting",
+  "ralph_resumed",
 ] as const;
 
 export type NotifyKind = (typeof NOTIFY_KINDS)[number];
