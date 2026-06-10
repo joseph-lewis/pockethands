@@ -90,6 +90,45 @@ HARD_FAIL_REASONS = frozenset(
     {REASON_NO_TOOL_CALL, REASON_REFUSED, REASON_CONTEXT_TOO_SMALL}
 )
 
+# ── role-aware probing (PER_ROLE_CASCADE) ────────────────────────────────────
+#
+# The same endpoint qualifies a profile for one of three Autopilot roles, and
+# the roles have DIFFERENT pass criteria (mirrors the Homer role split):
+#
+#   * ``worker`` / ``oracle_prime`` (AGENTIC): must emit a well-formed tool
+#     call. These drive the loop / fix code, so a non-tool-caller wedges the
+#     loop. This is the ORIGINAL, default behaviour — unchanged.
+#   * ``oracle`` (ADVISOR / "ASK"): the overseer only *reasons* — it answers
+#     escalated questions in prose and never makes tool calls. Requiring a tool
+#     call here would wrongly reject perfectly good reasoning-only models. So
+#     the oracle probe passes on a reachable model that returns a NON-EMPTY
+#     assistant completion, and does NOT send a tool / tool_choice at all.
+#
+#: The set of roles that demand the agentic (tool-call) probe. Anything not in
+#: this set (only ``oracle`` today) gets the lighter advisor probe. ``None`` /
+#: unknown role strings fall back to AGENTIC (the safe, strict default).
+_AGENTIC_ROLES = frozenset({'worker', 'oracle_prime', 'prime', 'runner'})
+_ADVISOR_ROLES = frozenset({'oracle'})
+
+#: Replied with empty/whitespace-only content AND no tool call — the advisor
+#: (oracle) probe's only hard fail on a 200. A model that can't even produce a
+#: sentence of prose is unusable as an overseer.
+REASON_EMPTY_COMPLETION = 'model_returned_empty_completion'
+
+
+def _normalize_role(role: Optional[str]) -> str:
+    """Map an inbound ``role`` query param → ``'agentic'`` or ``'advisor'``.
+
+    Unknown / missing roles resolve to ``'agentic'`` (the strict, original
+    default), so an old client that never sends ``role`` keeps the exact
+    pre-PER_ROLE_CASCADE behaviour.
+    """
+    if isinstance(role, str):
+        r = role.strip().lower()
+        if r in _ADVISOR_ROLES:
+            return 'advisor'
+    return 'agentic'
+
 
 # ── the probe prompt + tool (PRD §3.2) ───────────────────────────────────────
 
@@ -102,6 +141,17 @@ PROBE_SYSTEM_PROMPT = (
     'something, call the appropriate tool.'
 )
 PROBE_USER_PROMPT = "Call report_ok with status='ready'."
+
+#: ADVISOR (oracle) probe prompt — no tools. The oracle answers escalated
+#: questions in prose; this just checks the model can return usable text.
+ADVISOR_SYSTEM_PROMPT = (
+    'You are a senior engineering advisor. You answer questions clearly and '
+    'concisely in prose. You do not run tools — you reason and explain.'
+)
+ADVISOR_USER_PROMPT = (
+    "In one sentence, what's the difference between a unit test and an "
+    'integration test?'
+)
 
 #: One trivial tool. A model that can tool-call will emit a ``report_ok`` call.
 PROBE_TOOL = {
@@ -297,6 +347,62 @@ def _classify_2xx(payload: Any) -> tuple[bool, str, str]:
     )
 
 
+def _classify_2xx_advisor(payload: Any) -> tuple[bool, str, str]:
+    """Classify a 200 completion body for the ADVISOR (oracle) role.
+
+    The oracle never tool-calls; it reasons in prose. So a non-empty assistant
+    ``content`` → pass (``ok``). A ``content_filter`` finish → refused. An empty
+    / whitespace-only completion → ``model_returned_empty_completion`` (the only
+    advisor hard-fail on a 200). A model that DOES emit a tool call still
+    passes — being agentic is a superset of being a good reasoner.
+    """
+    choices = payload.get('choices') if isinstance(payload, dict) else None
+    if not isinstance(choices, list) or not choices:
+        return (
+            False,
+            REASON_EMPTY_COMPLETION,
+            'no choices in completion response',
+        )
+    choice = choices[0] if isinstance(choices[0], dict) else {}
+    message = choice.get('message') if isinstance(choice, dict) else {}
+    message = message if isinstance(message, dict) else {}
+    finish_reason = choice.get('finish_reason')
+
+    # A model that tool-calls is more than capable of advising → pass.
+    tool_calls = message.get('tool_calls')
+    if isinstance(tool_calls, list) and tool_calls:
+        return True, REASON_OK, 'emitted a tool call — more than advisor-capable'
+
+    content = message.get('content')
+    if isinstance(content, str) and content.strip():
+        return True, REASON_OK, 'returned a non-empty completion — advisor-capable'
+    # Some providers nest content as a list of parts ({type:text,text:...}).
+    if isinstance(content, list):
+        for part in content:
+            if isinstance(part, dict):
+                txt = part.get('text')
+                if isinstance(txt, str) and txt.strip():
+                    return (
+                        True,
+                        REASON_OK,
+                        'returned a non-empty completion — advisor-capable',
+                    )
+
+    if finish_reason == 'content_filter':
+        return (
+            False,
+            REASON_REFUSED,
+            'finish_reason=content_filter — model refused the prompt',
+        )
+
+    return (
+        False,
+        REASON_EMPTY_COMPLETION,
+        f'finish_reason={finish_reason}, empty completion — the overseer '
+        'returned no usable text',
+    )
+
+
 def _classify_4xx(status: int, payload: Any, raw: str) -> tuple[bool, str, str]:
     """Classify a 4xx → ``(agentic_capable, reason, detail)``."""
     if status in (401, 403):
@@ -344,11 +450,12 @@ async def probe_model(
     base_url: Optional[str],
     api_key: Optional[str],
     *,
+    role: Optional[str] = None,
     timeout_s: Optional[float] = None,
     connect_timeout_s: float = 5.0,
     transport: Any = None,
 ) -> dict:
-    """Probe ONE model for tool-calling capability (the pure, testable core).
+    """Probe ONE model for role-appropriate capability (the pure, testable core).
 
     Issues one non-streaming ``/chat/completions`` and classifies the result
     into the §3.3 ``reason`` enum. ``transport`` injects an
@@ -356,12 +463,21 @@ async def probe_model(
     production. The ``api_key`` is sent ONLY as the upstream bearer token and is
     never returned in (or derivable from) the result dict.
 
+    ``role`` (PER_ROLE_CASCADE) selects the pass criteria. ``worker`` /
+    ``oracle_prime`` (or ``None`` / unknown — the strict default) run the
+    AGENTIC probe: a tool + ``tool_choice:auto`` and a tool-call requirement.
+    ``oracle`` runs the ADVISOR probe: NO tool is sent and a non-empty prose
+    completion passes. This keeps the original behaviour byte-for-byte for the
+    agentic roles while letting reasoning-only models qualify as the overseer.
+
     ``timeout_s`` of ``None`` (the default) resolves the read timeout from
     :func:`_probe_timeout_sec` (env ``POCKETHANDS_CAPABILITY_PROBE_TIMEOUT_SEC``,
     default 30s) so slow reasoning models aren't mislabelled ``provider_error``;
     pass an explicit float to override (tests do this).
     """
     import httpx  # local import: httpx runs in the OpenHands container, not on the Mac test shell
+
+    probe_kind = _normalize_role(role)  # 'agentic' | 'advisor'
 
     if not model:
         return _result(
@@ -381,17 +497,31 @@ async def probe_model(
         )
 
     url = _chat_completions_url(base_url)
-    body = {
-        'model': model,
-        'messages': [
-            {'role': 'system', 'content': PROBE_SYSTEM_PROMPT},
-            {'role': 'user', 'content': PROBE_USER_PROMPT},
-        ],
-        'tools': [PROBE_TOOL],
-        'tool_choice': 'auto',
-        'stream': False,
-        'max_tokens': 256,
-    }
+    if probe_kind == 'advisor':
+        # Oracle (ASK) probe: reasoning only, NO tools. A model passes by
+        # returning a sentence of prose, so we ask it a trivial question.
+        body = {
+            'model': model,
+            'messages': [
+                {'role': 'system', 'content': ADVISOR_SYSTEM_PROMPT},
+                {'role': 'user', 'content': ADVISOR_USER_PROMPT},
+            ],
+            'stream': False,
+            'max_tokens': 256,
+        }
+    else:
+        # Worker / Oracle-Prime (AGENTIC) probe: must emit a tool call.
+        body = {
+            'model': model,
+            'messages': [
+                {'role': 'system', 'content': PROBE_SYSTEM_PROMPT},
+                {'role': 'user', 'content': PROBE_USER_PROMPT},
+            ],
+            'tools': [PROBE_TOOL],
+            'tool_choice': 'auto',
+            'stream': False,
+            'max_tokens': 256,
+        }
     headers = {'Content-Type': 'application/json'}
     if api_key:
         headers['Authorization'] = f'Bearer {api_key}'
@@ -429,7 +559,10 @@ async def probe_model(
     context_window = _extract_context_window(payload)
 
     if status == 200:
-        capable, reason, detail = _classify_2xx(payload)
+        if probe_kind == 'advisor':
+            capable, reason, detail = _classify_2xx_advisor(payload)
+        else:
+            capable, reason, detail = _classify_2xx(payload)
     elif 400 <= status < 500:
         capable, reason, detail = _classify_4xx(status, payload, raw)
     else:  # 5xx and anything else → inconclusive
@@ -476,13 +609,21 @@ class CapabilityProbeResponse(BaseModel):
 
 
 @llm_capability_router.post('/{profile_name}/capability-probe')
-async def capability_probe(profile_name: str, request: Request) -> dict:
-    """Probe a saved profile's tool-calling capability (PRD §3.2 / GATE 1).
+async def capability_probe(
+    profile_name: str, request: Request, role: Optional[str] = None
+) -> dict:
+    """Probe a saved profile's role-appropriate capability (PRD §3.2 / GATE 1).
 
     Resolves the caller's profile from their JWT-isolated settings, runs ONE
     ``/chat/completions`` probe, and returns the §3.3 result. The response NEVER
     contains the API key. A missing profile → 404; an unauthenticated caller →
     401; a malformed identity → 400.
+
+    ``role`` (PER_ROLE_CASCADE, optional query param) selects the pass
+    criteria: ``oracle`` runs the lighter ADVISOR probe (non-empty prose
+    passes); ``worker`` / ``oracle_prime`` / omitted run the strict AGENTIC
+    (tool-call) probe — so an old client that never sends ``role`` is
+    byte-for-byte unchanged.
     """
     user_id = await _require_user_id(request)
 
@@ -500,8 +641,13 @@ async def capability_probe(profile_name: str, request: Request) -> dict:
     base_url = _str_field(profile, 'base_url')
     api_key = _str_field(profile, 'api_key')
 
-    result = await probe_model(model, base_url, api_key)
+    result = await probe_model(model, base_url, api_key, role=role)
 
-    # Compose the key-safe response: profile_name + model + the result block.
+    # Compose the key-safe response: profile_name + model + role + result block.
     # ``result`` is constructed by :func:`_result` and provably has no api_key.
-    return {'profile_name': profile_name, 'model': model, **result}
+    return {
+        'profile_name': profile_name,
+        'model': model,
+        'role': _normalize_role(role),
+        **result,
+    }

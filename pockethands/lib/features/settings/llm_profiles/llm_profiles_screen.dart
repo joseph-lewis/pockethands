@@ -46,6 +46,7 @@ import '../../conversations/profiles_service.dart';
 import '../system_prompt/settings_service.dart';
 import 'capability_probe_service.dart';
 import 'provider_picker_screen.dart';
+import 'role_cascade_screen.dart';
 import 'sentinel_strings.dart';
 
 // ─── List / state controller ──────────────────────────────────────
@@ -811,11 +812,16 @@ class _DefaultRalphRunnerProfileTileState
             ? 'Not set — Autopilot will use your active profile'
             : 'Currently: $selected',
       ),
-      // Snappy-save fix: the capability probe is now non-blocking (runs in the
-      // background after the pick saves), so the tile always shows a chevron
-      // and is always tappable — no more pre-save spinner freeze.
+      // PER_ROLE_CASCADE: tapping the tile opens the dedicated Worker cascade
+      // page (primary + ordered fallbacks + role test). Long-press keeps the
+      // fast in-place picker (with its snappy-save + background verify) for
+      // users who just want to swap the primary without leaving the list.
       trailing: const Icon(Icons.chevron_right),
-      onTap: () => _pickRalphProfile(context),
+      onTap: () => context.pushNamed(
+        RoleCascadeScreen.routeName,
+        pathParameters: {'role': CascadeRole.worker.slug},
+      ),
+      onLongPress: () => _pickRalphProfile(context),
     );
   }
 
@@ -969,9 +975,14 @@ class _DefaultRalphOracleProfileTileState
             ? 'Same as worker — the oracle reuses your worker model'
             : 'Currently: $selected',
       ),
-      // Snappy-save fix: probe is non-blocking now (background), so no spinner.
+      // PER_ROLE_CASCADE: tap → dedicated Oracle cascade page; long-press →
+      // fast in-place primary picker.
       trailing: const Icon(Icons.chevron_right),
-      onTap: () => _pickOracleProfile(context),
+      onTap: () => context.pushNamed(
+        RoleCascadeScreen.routeName,
+        pathParameters: {'role': CascadeRole.oracle.slug},
+      ),
+      onLongPress: () => _pickOracleProfile(context),
     );
   }
 
@@ -1095,9 +1106,14 @@ class _DefaultRalphOraclePrimeProfileTileState
             ? 'Same as Oracle — Oracle Prime reuses your oracle model'
             : 'Currently: $selected',
       ),
-      // Snappy-save fix: probe is non-blocking now (background), so no spinner.
+      // PER_ROLE_CASCADE: tap → dedicated Oracle Prime cascade page;
+      // long-press → fast in-place primary picker.
       trailing: const Icon(Icons.chevron_right),
-      onTap: () => _pickOraclePrimeProfile(context),
+      onTap: () => context.pushNamed(
+        RoleCascadeScreen.routeName,
+        pathParameters: {'role': CascadeRole.oraclePrime.slug},
+      ),
+      onLongPress: () => _pickOraclePrimeProfile(context),
     );
   }
 
@@ -1514,9 +1530,15 @@ class LlmProfilesScreen extends ConsumerWidget {
           // oracle tile picks the (typically stronger) overseer model; the
           // oracle-prime tile picks the last-resort rescuer. §5.3 helper copy
           // below all three.
-          const DefaultRalphRunnerProfileTile(),
-          const DefaultRalphOracleProfileTile(),
+          // PER_ROLE_CASCADE — display order Prime → Oracle → Worker. Oracle
+          // Prime sits on top because it's the strongest role (it intercepts
+          // wedges/spirals mid-loop and does the final end-of-run review,
+          // making code changes itself), with the Oracle (overseer) in the
+          // middle and the Worker (bulk coder) at the bottom. This is a
+          // suggested ordering — the user can configure each independently.
           const DefaultRalphOraclePrimeProfileTile(),
+          const DefaultRalphOracleProfileTile(),
+          const DefaultRalphRunnerProfileTile(),
           const _RalphLoopModelsHelper(),
           const Divider(height: 1),
           // SENTINEL_MULTI_TENANT §7.1 — the Sentinel review-model picker
