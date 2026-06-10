@@ -35,10 +35,24 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
   IdeChatDetailResult? _result;
   bool _loading = true;
 
+  final ScrollController _scrollController = ScrollController();
+
+  // PRD §2.1 (deliverable 1, T3): a synced IDE transcript opens anchored to the
+  // NEWEST message at the bottom — "where they left off" — rather than the
+  // oldest at the top. One-shot, guarded by [_didInitialJump] so a later
+  // Refresh never yanks a user who has scrolled up to re-read history.
+  bool _didInitialJump = false;
+
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -52,6 +66,21 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
     setState(() {
       _result = result;
       _loading = false;
+    });
+    _scheduleInitialJump();
+  }
+
+  /// Schedule the one-shot post-frame jump to the bottom of the transcript.
+  /// Runs only once per screen lifetime (the first load that has messages);
+  /// no-op once [_didInitialJump] is set so a Refresh leaves the scroll where
+  /// the user put it.
+  void _scheduleInitialJump() {
+    if (_didInitialJump) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _didInitialJump) return;
+      if (!_scrollController.hasClients) return;
+      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+      _didInitialJump = true;
     });
   }
 
@@ -212,6 +241,7 @@ class _ExternalIdeChatScreenState extends ConsumerState<ExternalIdeChatScreen> {
                   final merged = _mergeConsecutiveByRole(detail.messages);
                   return ListView.builder(
                     key: const Key('ide_chat_message_list'),
+                    controller: _scrollController,
                     padding: const EdgeInsets.all(12),
                     itemCount: merged.length,
                     itemBuilder: (context, i) =>
