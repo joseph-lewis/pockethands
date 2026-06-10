@@ -1266,7 +1266,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             // also wires auto-publish-on-finish (§11.6). Collapses while the
             // user types (driven by [composerActiveProvider]).
             if (!s.unauthorized)
-              GitBarHost(conversationId: conversationId),
+              GitBarHost(
+                conversationId: conversationId,
+                // PRD §2.6 — telling the AI to push: when the agent emits a
+                // push-request signal, route it through the same `_push()` flow
+                // the Push button uses (name → provider → create-remote → push).
+                pushRequestId: conversationPendingPushRequest(s),
+              ),
             if (!s.unauthorized)
               Composer(conversationId: conversationId),
           ],
@@ -3893,6 +3899,21 @@ bool conversationHasPendingQuestion(ChatEventsState s) {
       if (e.isRenderableMessage) e,
   ];
   return unansweredQuestionRoundIndex(messages) != null;
+}
+
+/// PRD §2.6 (deliverable 6): the [PushRequest.requestId] of the most recent
+/// agent-originated push request in the transcript, or null when there is none.
+/// Scans the server event stream (push requests only ever arrive from the
+/// server/agent, never optimistically) newest-first and returns the first one
+/// found. [GitBarHost] watches this and runs the SAME `_push()` flow the Push
+/// button uses — once per [requestId] — so telling the AI to push and tapping
+/// Push are one code path.
+String? conversationPendingPushRequest(ChatEventsState s) {
+  for (final e in s.events.reversed) {
+    final req = e.pushRequest;
+    if (req != null) return req.requestId;
+  }
+  return null;
 }
 
 /// PRD §2.2: a subtle, always-on-while-unanswered strip under the status pill

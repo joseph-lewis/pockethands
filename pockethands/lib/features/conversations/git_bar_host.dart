@@ -113,9 +113,18 @@ class GitBarHost extends ConsumerStatefulWidget {
   const GitBarHost({
     super.key,
     required this.conversationId,
+    this.pushRequestId,
   });
 
   final String conversationId;
+
+  /// The [PushRequest.requestId] of the most recent agent-originated push
+  /// request in the transcript, or null when there is none (PRD §2.6 — "telling
+  /// the AI to push"). When this transitions to a new non-null value the host
+  /// fires the SAME `_push()` flow the Push button uses — exactly once per id —
+  /// so an AI-originated push and a tap-Push are one code path. The chat screen
+  /// computes it via [conversationPendingPushRequest].
+  final String? pushRequestId;
 
   @override
   ConsumerState<GitBarHost> createState() => _GitBarHostState();
@@ -126,6 +135,60 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
   /// stateless [GitBar]'s `ValueListenableBuilder` has a stable target across
   /// rebuilds.
   final ValueNotifier<bool> _composerActive = ValueNotifier<bool>(false);
+
+  /// The push-request id we have already acted on, so re-polling the same
+  /// `pockethands.push_request.v1` event never re-prompts (PRD §2.6). Null until
+  /// the first AI-originated push request is handled.
+  String? _handledPushRequestId;
+
+  @override
+  void initState() {
+    super.initState();
+    // An AI push request can already be present on first mount (the chat opened
+    // on a transcript that ends with one). React after first layout so the bar
+    // exists and a dialog/drawer has a context to mount in.
+    WidgetsBinding.instance.addPostFrameCallback(
+        (_) => unawaited(_maybeHandlePushRequest()));
+  }
+
+  @override
+  void didUpdateWidget(covariant GitBarHost old) {
+    super.didUpdateWidget(old);
+    // A new push request arrived via poll (the id changed) → honour it.
+    if (widget.pushRequestId != old.pushRequestId) {
+      unawaited(_maybeHandlePushRequest());
+    }
+  }
+
+  /// PRD §2.6 — telling the AI to push. When a fresh agent push request appears,
+  /// run the SAME `_push()` flow the Push button uses (no-remote → name →
+  /// provider → create-remote → push; remote → plain push), exactly once per id.
+  Future<void> _maybeHandlePushRequest() async {
+    if (!mounted) return;
+    final id = widget.pushRequestId;
+    if (id == null || id == _handledPushRequestId) return;
+    // Mark handled up-front so a re-poll of the same event (or a duplicate
+    // post-frame) never re-prompts, even while the resolves below are pending.
+    _handledPushRequestId = id;
+    // The request can arrive before the repo-identity / local-status probes
+    // resolve (e.g. the chat opened on a transcript that ends with one). Wait
+    // for them so `_push()` reads a settled no-remote-vs-remote posture rather
+    // than the loading null. Best-effort — a probe failure just means `_push()`
+    // falls back to the local-first (name → create) branch.
+    try {
+      await ref.read(conversationRepoIdentityProvider(_id).future);
+    } catch (_) {}
+    try {
+      await ref.read(chatLocalGitStatusProvider(_id).future);
+    } catch (_) {}
+    if (!mounted) return;
+    // A newer request superseded this one while we waited → let it drive.
+    if (widget.pushRequestId != id) return;
+    // Don't stack on top of an in-flight op (e.g. a tap already opened the
+    // dialog); it stays handled so it won't re-trigger later.
+    if (_busy) return;
+    unawaited(_push());
+  }
 
   @override
   void dispose() {

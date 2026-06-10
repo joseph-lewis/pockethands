@@ -69,9 +69,20 @@ class _FakeGitOpsApi extends GitOpsApi {
   int mergeCalls = 0;
   int prCalls = 0;
   int createRemoteCalls = 0;
+  int pushCalls = 0;
   String? mergedTarget;
   String? createdName;
   String? createdProvider;
+
+  @override
+  Future<GitPushResult> push({
+    required String baseUrl,
+    required String conversationId,
+    String? branch,
+  }) async {
+    pushCalls++;
+    return const GitPushResult(branch: 'main', remote: 'origin');
+  }
 
   @override
   Future<GitCreateRemoteResult> createRemote({
@@ -162,9 +173,9 @@ class _FakeGitOpsApi extends GitOpsApi {
   }
 }
 
-Widget _host() => const MaterialApp(
+Widget _host({String? pushRequestId}) => MaterialApp(
       home: Scaffold(
-        body: GitBarHost(conversationId: _cid),
+        body: GitBarHost(conversationId: _cid, pushRequestId: pushRequestId),
       ),
     );
 
@@ -175,6 +186,7 @@ ProviderScope _scope({
   ChatRepoIdentity? repo = _repo,
   GitLocalStatus? localStatus,
   List<String> linkedKinds = const <String>['github'],
+  String? pushRequestId,
 }) {
   return ProviderScope(
     overrides: <Override>[
@@ -189,7 +201,7 @@ ProviderScope _scope({
       linkedProvidersControllerProvider
           .overrideWith(() => _FakeLinkedProvidersController(linkedKinds)),
     ],
-    child: _host(),
+    child: _host(pushRequestId: pushRequestId),
   );
 }
 
@@ -395,6 +407,111 @@ void main() {
       expect(api.createRemoteCalls, 1);
       // The server's empty_project message is surfaced; the project stays local.
       expect(find.textContaining('nothing to push'), findsOneWidget);
+    });
+
+    // ── Telling the AI to push (PRD §2.6) ───────────────────────────────
+    // An agent-originated push request (a `pockethands.push_request.v1` event,
+    // surfaced via `pushRequestId`) must run the SAME `_push()` flow the Push
+    // button uses — so AI-push and tap-Push are one code path.
+
+    testWidgets(
+        'AI push request on a no-remote project runs the name → create → push flow',
+        (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+      final api = _FakeGitOpsApi();
+
+      await tester.pumpWidget(_scope(
+        api: api,
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(),
+        repo: null, // local-first: no remote identity
+        localStatus: const GitLocalStatus(isRepo: true, hasFiles: true),
+        linkedKinds: const <String>['github'],
+        pushRequestId: 'pr_1', // the AI asked to push
+      ));
+      await tester.pump(); // resolve futures + fire the post-frame trigger
+      await tester.pumpAndSettle();
+
+      // The SAME sleek name dialog the Push button opens appears — no tap.
+      expect(find.byKey(kPushRepoNameDialogKey), findsOneWidget);
+      expect(find.text('my-test-project'), findsOneWidget);
+
+      // Confirm → only one provider (github) → resolved silently → create + push.
+      await tester.tap(find.byKey(kPushRepoNameCreateKey));
+      await tester.pumpAndSettle();
+      expect(find.byKey(kPushProviderDrawerKey), findsNothing);
+      expect(api.createRemoteCalls, 1);
+      expect(api.createdProvider, 'github');
+      expect(api.createdName, 'my-test-project');
+    });
+
+    testWidgets(
+        'AI push request on a repo with a remote does a plain push (no dialog)',
+        (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+      final api = _FakeGitOpsApi();
+
+      await tester.pumpWidget(_scope(
+        api: api,
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(), // _repo => has a remote identity
+        pushRequestId: 'pr_remote',
+      ));
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      // Remote exists → straight to a plain push, no name dialog / create.
+      expect(find.byKey(kPushRepoNameDialogKey), findsNothing);
+      expect(api.createRemoteCalls, 0);
+      expect(api.pushCalls, 1);
+    });
+
+    testWidgets('the same push request id fires the flow exactly once',
+        (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+      final api = _FakeGitOpsApi();
+
+      await tester.pumpWidget(_scope(
+        api: api,
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(),
+        pushRequestId: 'pr_dup',
+      ));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(api.pushCalls, 1);
+
+      // A re-poll re-renders the host with the SAME id → must NOT push again.
+      await tester.pumpWidget(_scope(
+        api: api,
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(),
+        pushRequestId: 'pr_dup',
+      ));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(api.pushCalls, 1);
+    });
+
+    testWidgets('no push request → no push fires on mount', (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+      final api = _FakeGitOpsApi();
+
+      await tester.pumpWidget(_scope(
+        api: api,
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(),
+      ));
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(api.pushCalls, 0);
+      expect(api.createRemoteCalls, 0);
+      expect(find.byKey(kPushRepoNameDialogKey), findsNothing);
     });
 
     testWidgets(
