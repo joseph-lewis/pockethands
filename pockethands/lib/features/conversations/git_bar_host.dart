@@ -38,10 +38,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/server/server_config.dart';
 import '../../services/git_ops_api.dart';
+import '../home/home_body.dart';
 import '../settings/project_settings/project_settings_model.dart';
 import '../settings/project_settings/project_settings_service.dart';
 import 'autopilot_loop_active.dart';
 import 'git_bar.dart';
+import 'push_provider_drawer.dart';
 import 'push_repo_name_dialog.dart';
 import 'repo_identity.dart';
 import 'review_merge_sheet.dart';
@@ -143,6 +145,13 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
   /// Guards against firing auto-publish twice for a single loop run.
   bool _autoPublishedThisRun = false;
 
+  /// The user's linked-provider kinds, captured each [build] from
+  /// [homeLinkedProviderKinds] (which `ref.watch`es the linked-providers state).
+  /// Read by the push-name flow's provider resolution so it never calls
+  /// `ref.watch` from an async callback. Defaults to GitHub-only (the
+  /// always-present primary) until the list resolves.
+  List<String> _linkedKinds = const <String>[kPushProviderGithub];
+
   String get _id => widget.conversationId;
 
   String _baseUrl() => ref.read(serverConfigProvider).baseUrl;
@@ -193,8 +202,10 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
   /// Prompt for a repository name when pushing a no-remote local-first project
   /// (PRD §2.6 step 3). Pre-fills a sanitized slug derived from the chat title
   /// (resolved open question O1) which the user can edit; validation lives in
-  /// the dialog. The chosen name feeds the provider-selection + create-remote +
-  /// push steps wired by the following tracker tasks.
+  /// the dialog. After the name is confirmed it resolves the target provider
+  /// (silent when only one is linked, a bottom-drawer when both are) — the
+  /// create-remote & push using the chosen name + provider land in the
+  /// following tracker task.
   Future<void> _promptRepoNameForPush() async {
     String title = '';
     try {
@@ -206,10 +217,29 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
     final initial = sanitizeRepoName(title);
     final name = await showPushRepoNameDialog(context, initialName: initial);
     if (name == null) return; // cancelled / dismissed
-    // TODO(tracker §2.6): provider selection (bottom-drawer when both linked) +
-    // create-remote & push using [name]. Until then, confirm the choice so the
-    // tap is never a silent no-op.
-    _notify('Project will be named "$name" — creating the remote next.');
+    if (!mounted) return;
+
+    // Provider selection (PRD §2.6 step 3): only-github → github silently,
+    // only-gitlab → gitlab silently, BOTH linked → bottom-drawer selector.
+    final resolution = resolvePushProvider(_linkedKinds);
+    String provider;
+    if (resolution.needsSelection) {
+      final picked = await showPushProviderDrawer(
+        context,
+        options: resolution.options,
+      );
+      if (picked == null) return; // dismissed the drawer without choosing
+      provider = picked;
+    } else {
+      provider = resolution.provider!;
+    }
+
+    if (!mounted) return;
+    // TODO(tracker §2.6): create-remote & push using [name] on [provider].
+    // Until then, confirm the resolved choice so the tap is never a silent
+    // no-op.
+    _notify('Project "$name" will be created on '
+        '${provider == kPushProviderGitlab ? 'GitLab' : 'GitHub'}.');
   }
 
   // ── Review & Merge (§11.4 / §11.5) ──────────────────────────────────
@@ -436,6 +466,11 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
     // Keep the stable [_composerActive] listenable in sync with the provider
     // the composer writes (idempotent — only notifies on a real change).
     _composerActive.value = ref.watch(composerActiveProvider(_id));
+
+    // Snapshot the linked-provider kinds for the push-name provider resolution
+    // (PRD §2.6 step 3). Captured here (the build method, where `ref.watch` is
+    // valid) so the async push flow reads a field instead of watching.
+    _linkedKinds = homeLinkedProviderKinds(ref);
 
     final repo =
         ref.watch(conversationRepoIdentityProvider(_id)).valueOrNull;

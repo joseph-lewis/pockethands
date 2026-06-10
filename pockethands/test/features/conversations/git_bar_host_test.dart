@@ -23,12 +23,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pockethands/features/conversations/autopilot_loop_active.dart';
 import 'package:pockethands/features/conversations/git_bar.dart';
 import 'package:pockethands/features/conversations/git_bar_host.dart';
+import 'package:pockethands/features/conversations/push_provider_drawer.dart';
 import 'package:pockethands/features/conversations/push_repo_name_dialog.dart';
 import 'package:pockethands/features/conversations/repo_identity.dart';
+import 'package:pockethands/features/settings/linked_providers/linked_provider.dart';
+import 'package:pockethands/features/settings/linked_providers/linked_providers_controller.dart';
 import 'package:pockethands/features/settings/project_settings/project_settings_model.dart';
 import 'package:pockethands/services/git_ops_api.dart';
 
 const String _cid = 'conv-1';
+
+/// A [LinkedProvidersController] whose `build` returns a canned list — the host
+/// watches the linked providers (via `homeLinkedProviderKinds`) for the
+/// push-name provider resolution (PRD §2.6), so the test must override it to
+/// avoid a real network fetch (a pending-timer leak).
+class _FakeLinkedProvidersController extends LinkedProvidersController {
+  _FakeLinkedProvidersController(this.kinds);
+
+  final List<String> kinds;
+
+  @override
+  Future<List<LinkedProvider>> build() async {
+    return <LinkedProvider>[
+      for (final k in kinds) LinkedProvider(kind: k, username: '$k-user'),
+    ];
+  }
+}
 
 const ChatRepoIdentity _repo = ChatRepoIdentity(
   repoKey: 'k0',
@@ -126,6 +146,7 @@ ProviderScope _scope({
   required GitPublishSettings settings,
   ChatRepoIdentity? repo = _repo,
   GitLocalStatus? localStatus,
+  List<String> linkedKinds = const <String>['github'],
 }) {
   return ProviderScope(
     overrides: <Override>[
@@ -137,6 +158,8 @@ ProviderScope _scope({
       chatLocalGitStatusProvider.overrideWith((ref, id) async => localStatus),
       conversationTitleProvider
           .overrideWith((ref, id) async => 'My Test Project'),
+      linkedProvidersControllerProvider
+          .overrideWith(() => _FakeLinkedProvidersController(linkedKinds)),
     ],
     child: _host(),
   );
@@ -246,6 +269,68 @@ void main() {
       // The sleek name dialog appears, pre-filled with a slug of the chat title.
       expect(find.byKey(kPushRepoNameDialogKey), findsOneWidget);
       expect(find.text('my-test-project'), findsOneWidget);
+    });
+
+    testWidgets(
+        'local-first Push with only GitHub linked: no provider drawer (§2.6)',
+        (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+
+      await tester.pumpWidget(_scope(
+        api: _FakeGitOpsApi(),
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(),
+        repo: null, // local-first: no remote identity
+        localStatus: const GitLocalStatus(isRepo: true, hasFiles: true),
+        linkedKinds: const <String>['github'], // only github
+      ));
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(kGitBarPushKey));
+      await tester.pumpAndSettle();
+      // Confirm the name → Create.
+      await tester.tap(find.byKey(kPushRepoNameCreateKey));
+      await tester.pumpAndSettle();
+
+      // Only one provider → resolved silently; NO drawer, straight to GitHub.
+      expect(find.byKey(kPushProviderDrawerKey), findsNothing);
+      expect(find.textContaining('GitHub'), findsOneWidget);
+    });
+
+    testWidgets(
+        'local-first Push with both linked: bottom-drawer selector appears (§2.6)',
+        (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+
+      await tester.pumpWidget(_scope(
+        api: _FakeGitOpsApi(),
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(),
+        repo: null, // local-first: no remote identity
+        localStatus: const GitLocalStatus(isRepo: true, hasFiles: true),
+        linkedKinds: const <String>['github', 'gitlab'], // BOTH linked
+      ));
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(kGitBarPushKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(kPushRepoNameCreateKey));
+      await tester.pumpAndSettle();
+
+      // Both linked → the bottom-drawer selector is shown with both providers.
+      expect(find.byKey(kPushProviderDrawerKey), findsOneWidget);
+      expect(find.byKey(kPushProviderGithubTileKey), findsOneWidget);
+      expect(find.byKey(kPushProviderGitlabTileKey), findsOneWidget);
+
+      // Picking GitLab resolves the choice (drawer closes, GitLab confirmed).
+      await tester.tap(find.byKey(kPushProviderGitlabTileKey));
+      await tester.pumpAndSettle();
+      expect(find.byKey(kPushProviderDrawerKey), findsNothing);
+      expect(find.textContaining('GitLab'), findsOneWidget);
     });
 
     testWidgets(
