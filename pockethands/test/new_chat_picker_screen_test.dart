@@ -1,35 +1,129 @@
-// Widget tests for NewChatPickerScreen (GOCODE_CHAT_HOME_UX §2.5).
+// Widget tests for the new-chat picker page (GOCODE_CHAT_HOME_UX §2.5).
 //
-// Tracker line under test (deliverable 4 → 5 hand-off):
-//   "Tapping it navigates to the new-chat picker page (2.5)."
+// Tracker line under test:
+//   "Page shows: search bar (top), 'New Project' row (always visible), then
+//    projects sorted most-recently-changed."
 //
-// This iteration only stands up the navigation destination — the picker
-// content (search bar, always-visible "New Project" row, recency-sorted
-// projects) lands in the following deliverable-5 tasks. These tests assert
-// the page renders as a real, titled destination so the Home wiring has
-// somewhere to land.
+// The screen itself ([NewChatPickerScreen]) watches Riverpod providers for
+// the project/chat data; its presentational body [NewChatPickerView] is pure
+// (given an already-recency-sorted project list) and is what these tests
+// exercise, so no ProviderScope plumbing is needed to assert the layout.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pockethands/features/conversations/new_chat/new_chat_picker_screen.dart';
+import 'package:pockethands/features/projects/repository.dart';
+
+Widget _host(Widget child) => MaterialApp(home: Scaffold(body: child));
 
 void main() {
-  testWidgets('renders an AppBar titled "New chat" and is keyed',
-      (tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(home: NewChatPickerScreen()),
-    );
-
-    expect(find.byKey(NewChatPickerScreen.screenKey), findsOneWidget);
-    expect(
-      find.descendant(of: find.byType(AppBar), matching: find.text('New chat')),
-      findsOneWidget,
-    );
+  group('NewChatPickerScreen route', () {
+    test('exposes a stable route name and path for go_router', () {
+      expect(NewChatPickerScreen.routeName, 'new-chat-picker');
+      expect(NewChatPickerScreen.routePath, '/new-chat-picker');
+    });
   });
 
-  test('exposes a stable route name and path for go_router', () {
-    expect(NewChatPickerScreen.routeName, 'new-chat-picker');
-    expect(NewChatPickerScreen.routePath, '/new-chat-picker');
+  group('NewChatPickerView layout (§2.5)', () {
+    testWidgets('shows the search bar, the New Project row, then the projects',
+        (tester) async {
+      await tester.pumpWidget(_host(
+        const NewChatPickerView(
+          projects: [
+            Repository(fullName: 'octocat/alpha'),
+            Repository(fullName: 'octocat/beta'),
+          ],
+        ),
+      ));
+
+      // 1) Search bar at the top.
+      expect(find.byKey(NewChatPickerView.searchFieldKey), findsOneWidget);
+      // 2) "New Project" row visible.
+      expect(find.byKey(NewChatPickerView.newProjectRowKey), findsOneWidget);
+      expect(find.text('New Project'), findsOneWidget);
+      // 3) Projects rendered below.
+      expect(find.text('octocat/alpha'), findsOneWidget);
+      expect(find.text('octocat/beta'), findsOneWidget);
+    });
+
+    testWidgets('renders projects in the order given (recency-sorted upstream)',
+        (tester) async {
+      // The caller (NewChatPickerScreen) sorts via sortReposByRecency; the
+      // view must preserve that order. "beta" first, "alpha" second.
+      await tester.pumpWidget(_host(
+        const NewChatPickerView(
+          projects: [
+            Repository(fullName: 'octocat/beta'),
+            Repository(fullName: 'octocat/alpha'),
+          ],
+        ),
+      ));
+
+      final betaY = tester
+          .getTopLeft(find.byKey(const ValueKey(
+              'new-chat-picker-project-octocat/beta')))
+          .dy;
+      final alphaY = tester
+          .getTopLeft(find.byKey(const ValueKey(
+              'new-chat-picker-project-octocat/alpha')))
+          .dy;
+      expect(betaY, lessThan(alphaY),
+          reason: 'view must preserve the order it was handed');
+    });
+
+    testWidgets('a query matching no project still shows the New Project row',
+        (tester) async {
+      await tester.pumpWidget(_host(
+        const NewChatPickerView(
+          projects: [
+            Repository(fullName: 'octocat/alpha'),
+            Repository(fullName: 'octocat/beta'),
+          ],
+        ),
+      ));
+
+      await tester.enterText(
+          find.byKey(NewChatPickerView.searchFieldKey), 'zzz-no-match');
+      await tester.pumpAndSettle();
+
+      // Projects are filtered out…
+      expect(find.text('octocat/alpha'), findsNothing);
+      expect(find.text('octocat/beta'), findsNothing);
+      // …but "New Project" remains, plus the empty hint.
+      expect(find.byKey(NewChatPickerView.newProjectRowKey), findsOneWidget);
+      expect(find.text('No matching projects.'), findsOneWidget);
+    });
+
+    testWidgets('a query narrows the project list (case-insensitive)',
+        (tester) async {
+      await tester.pumpWidget(_host(
+        const NewChatPickerView(
+          projects: [
+            Repository(fullName: 'octocat/alpha'),
+            Repository(fullName: 'octocat/beta'),
+          ],
+        ),
+      ));
+
+      await tester.enterText(
+          find.byKey(NewChatPickerView.searchFieldKey), 'ALPHA');
+      await tester.pumpAndSettle();
+
+      expect(find.text('octocat/alpha'), findsOneWidget);
+      expect(find.text('octocat/beta'), findsNothing);
+      expect(find.byKey(NewChatPickerView.newProjectRowKey), findsOneWidget);
+    });
+
+    testWidgets('shows a spinner while loading with no cached projects',
+        (tester) async {
+      await tester.pumpWidget(_host(
+        const NewChatPickerView(projects: [], loading: true),
+      ));
+
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      // New Project is available even during the first load.
+      expect(find.byKey(NewChatPickerView.newProjectRowKey), findsOneWidget);
+    });
   });
 }

@@ -4,27 +4,37 @@
 // Starting a chat today forces the user to drill into a project first; this
 // page is the dedicated surface for "what do I start a chat under?".
 //
-// Scope of THIS iteration (tracker line):
-//   "Tapping it navigates to the new-chat picker page (2.5)."
-// That is purely the NAVIGATION wiring: the Home button now pushes this
-// route, and this page exists as a real destination with an AppBar titled
-// "New chat". The page BODY — search bar, the always-visible "New Project"
-// row, and the recency-sorted project list — is built by the deliverable-5
-// tracker tasks that follow (2.5 acceptance criteria). Until then the body
-// is a clearly-labelled placeholder so the navigation is verifiable on its
-// own without pulling deliverable-5 content forward.
+// Layout (top → bottom, §2.5):
+//   1. A search bar at the top that filters the project list below.
+//   2. A "New Project" row that ALWAYS stays visible — even when the search
+//      filter matches no project (it is never filtered out).
+//   3. The user's projects, sorted MOST-RECENTLY-CHANGED, reusing the exact
+//      same recency logic as the home projects section (`sortReposByRecency`
+//      in home_body.dart) so the two surfaces always agree on order.
+//
+// Scope note: this iteration builds what the page SHOWS (search bar +
+// always-visible "New Project" row + recency-sorted project list) plus the
+// live search filter. The TAP destinations land in the following §2.5 tracker
+// tasks: tapping a project → a new chat under it, tapping "New Project" → the
+// local-first flow (§2.6). The rows are therefore rendered without an onTap
+// here; the handlers are wired by those tasks.
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/server/server_config.dart';
+import '../../home/home_body.dart'
+    show homeLinkedProviderKinds, kHomeRecentChatsLimit, sortReposByRecency;
+import '../../projects/app_conversation.dart';
+import '../../projects/app_conversations_service.dart';
+import '../../projects/git_repositories_service.dart';
+import '../../projects/repository.dart';
+import '../../settings/linked_providers/linked_providers_controller.dart';
 
 /// The page opened from the Home "New chat" button. A pushed go_router
 /// route (registered in `app.dart`) so the device/app back button returns
 /// to Home.
-///
-/// This is currently a navigation shell: the search bar + "New Project" row
-/// + recency-sorted project list (§2.5) land in the next tracker tasks. The
-/// scaffold, route, and stable keys are in place so the picker can be filled
-/// in incrementally without re-touching the routing or the Home wiring.
-class NewChatPickerScreen extends StatelessWidget {
+class NewChatPickerScreen extends ConsumerWidget {
   const NewChatPickerScreen({super.key});
 
   /// go_router route name (used by `context.pushNamed`).
@@ -37,22 +47,255 @@ class NewChatPickerScreen extends StatelessWidget {
   static const screenKey = ValueKey('new-chat-picker-screen');
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final baseUrl = ref.watch(serverConfigProvider).baseUrl;
+
+    // Recent chats across ALL projects — needed only to drive the recency
+    // sort (a repo with a recent chat floats to the top). Same query the home
+    // body uses so the timelines match.
+    final chatsAsync = ref.watch(appConversationsSearchProvider(
+      AppConversationsQuery(baseUrl: baseUrl, limit: kHomeRecentChatsLimit),
+    ));
+
+    // Projects: fan out across every linked provider (GitHub + GitLab). Gate
+    // the repo fetch on the linked-providers list having resolved, exactly as
+    // the home body does, so GitLab repos don't get dropped on first paint.
+    final linkedAsync = ref.watch(linkedProvidersControllerProvider);
+    final reposQuery = GitRepositoriesAllProvidersQuery(
+      baseUrl: baseUrl,
+      providers: homeLinkedProviderKinds(ref),
+    );
+    final AsyncValue<GitRepositoriesResult> reposAsync =
+        linkedAsync.isLoading && !linkedAsync.hasValue
+            ? const AsyncValue<GitRepositoriesResult>.loading()
+            : ref.watch(gitRepositoriesAllProvidersSearchProvider(reposQuery));
+
+    final repos = _reposFrom(reposAsync);
+    final chats = _chatsFrom(chatsAsync);
+    // Reuse the home recency sort (§2.5 acceptance: "Project sort matches the
+    // home page's recency ordering").
+    final orderedRepos = sortReposByRecency(repos, chats);
+    final reposLoading = reposAsync.isLoading && !reposAsync.hasValue;
+
     return Scaffold(
       key: screenKey,
       appBar: AppBar(title: const Text('New chat')),
-      // Placeholder body — replaced by the §2.5 picker content (search bar,
-      // always-visible "New Project" row, recency-sorted projects) in the
-      // following tracker tasks.
-      body: const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-            'Choose a project to start a chat under, or start a new project.',
-            textAlign: TextAlign.center,
+      body: NewChatPickerView(
+        projects: orderedRepos,
+        loading: reposLoading,
+      ),
+    );
+  }
+
+  static List<Repository> _reposFrom(AsyncValue<GitRepositoriesResult> async) {
+    final r = async.valueOrNull;
+    if (r is GitRepositoriesOk) return r.items;
+    return const <Repository>[];
+  }
+
+  static List<AppConversation> _chatsFrom(
+      AsyncValue<AppConversationsResult> async) {
+    final r = async.valueOrNull;
+    if (r is AppConversationsOk) return r.items;
+    return const <AppConversation>[];
+  }
+}
+
+/// Presentational body of the picker (GOCODE_CHAT_HOME_UX §2.5).
+///
+/// Pure with respect to data: given the already-recency-sorted [projects], it
+/// renders the search bar, the always-visible "New Project" row, and the
+/// filtered project list. It owns only the local search text. Split out from
+/// [NewChatPickerScreen] so the layout can be widget-tested without a
+/// `ProviderScope`.
+class NewChatPickerView extends StatefulWidget {
+  const NewChatPickerView({
+    super.key,
+    required this.projects,
+    this.loading = false,
+  });
+
+  /// Projects already sorted most-recently-changed (see [sortReposByRecency]).
+  final List<Repository> projects;
+
+  /// True while the first projects fetch is in flight (nothing cached yet).
+  final bool loading;
+
+  /// Stable key for the search field.
+  static const searchFieldKey = ValueKey('new-chat-picker-search');
+
+  /// Stable key for the always-visible "New Project" row.
+  static const newProjectRowKey = ValueKey('new-chat-picker-new-project');
+
+  @override
+  State<NewChatPickerView> createState() => _NewChatPickerViewState();
+}
+
+class _NewChatPickerViewState extends State<NewChatPickerView> {
+  final TextEditingController _controller = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onQueryChanged(String value) {
+    setState(() => _query = value);
+  }
+
+  /// Case-insensitive substring filter on the repo's full name. The
+  /// "New Project" row is rendered separately and is NEVER filtered out.
+  List<Repository> get _filtered {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return widget.projects;
+    return widget.projects
+        .where((r) => r.fullName.toLowerCase().contains(q))
+        .toList(growable: false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = _filtered;
+    final showEmptyHint =
+        !widget.loading && filtered.isEmpty && _query.trim().isNotEmpty;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: TextField(
+            key: NewChatPickerView.searchFieldKey,
+            controller: _controller,
+            onChanged: _onQueryChanged,
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              hintText: 'Search projects',
+              prefixIcon: const Icon(Icons.search),
+              isDense: true,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
           ),
         ),
+        Expanded(
+          child: ListView(
+            children: [
+              // ALWAYS visible — never filtered out by search (§2.5).
+              const _NewProjectRow(),
+              const Divider(height: 1),
+              if (widget.loading && widget.projects.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 32),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (showEmptyHint)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 24, 16, 24),
+                  child: Text(
+                    'No matching projects.',
+                    textAlign: TextAlign.center,
+                  ),
+                )
+              else
+                for (final repo in filtered) _PickerProjectRow(repo: repo),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The always-visible "New Project" row at the top of the project list. Tap
+/// destination (the local-first flow, §2.6) is wired by a following §2.5
+/// tracker task; rendered here as the persistent entry point.
+class _NewProjectRow extends StatelessWidget {
+  const _NewProjectRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListTile(
+      key: NewChatPickerView.newProjectRowKey,
+      leading: Icon(Icons.add_circle_outline, color: scheme.primary),
+      title: Text(
+        'New Project',
+        style: TextStyle(
+          fontWeight: FontWeight.w600,
+          color: scheme.primary,
+        ),
       ),
+      subtitle: const Text('Start a fresh project with a local repo'),
+    );
+  }
+}
+
+/// A single project row in the picker. Mirrors the home `_ProjectRow` styling
+/// (icon + full name + provider) for visual coherence. Tap → "new chat under
+/// this project" is wired by a following §2.5 tracker task.
+class _PickerProjectRow extends StatelessWidget {
+  const _PickerProjectRow({required this.repo});
+  final Repository repo;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListTile(
+      key: ValueKey('new-chat-picker-project-${repo.fullName}'),
+      leading: Icon(
+        repo.isPrivate ? Icons.lock_outline : Icons.folder_outlined,
+        color: scheme.onSurfaceVariant,
+      ),
+      title: Text(
+        repo.fullName,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w600),
+      ),
+      subtitle: repo.description == null
+          ? null
+          : Text(
+              repo.description!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+      trailing: _PickerProviderBadge(provider: repo.gitProvider),
+    );
+  }
+}
+
+/// Compact provider badge — mirrors the home `_ProviderBadge` so the picker
+/// and home projects feel coherent.
+class _PickerProviderBadge extends StatelessWidget {
+  const _PickerProviderBadge({required this.provider});
+  final String provider;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bg = switch (provider.toLowerCase()) {
+      'gitlab' => const Color(0xFFFC6D26),
+      'github' => scheme.onSurface,
+      _ => scheme.outline,
+    };
+    return Chip(
+      label: Text(
+        provider,
+        style: TextStyle(
+          color: scheme.surface,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      backgroundColor: bg,
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      side: BorderSide.none,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
     );
   }
 }

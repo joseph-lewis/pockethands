@@ -972,6 +972,18 @@ class _HomeContent extends StatelessWidget {
   }
 }
 
+/// Public reuse hook (GOCODE_CHAT_HOME_UX §2.5): sort [repos] by "last worked
+/// in" using the SAME logic the home projects section applies, so the new-chat
+/// picker page (`NewChatPickerScreen`) and Home always agree on project order
+/// (§2.5 acceptance: "Project sort matches the home page's recency ordering").
+/// Delegates to the single implementation `_HomeContent` uses on Home — do NOT
+/// reimplement the sort elsewhere.
+List<Repository> sortReposByRecency(
+  List<Repository> repos,
+  List<AppConversation> chats,
+) =>
+    _HomeContent._sortReposByRecency(repos, chats);
+
 /// The single-scroll "recent chats + projects" body (GOCODE_HOME_UX §2.5).
 ///
 /// Recent chats render at the top as a COLLAPSIBLE section: the
