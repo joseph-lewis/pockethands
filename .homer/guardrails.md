@@ -293,6 +293,14 @@ No more source file reads needed. The implementation is done. Move on.
 
 **Rule going forward (HARD):** For an E2E task, once Marionette has CONFIRMED the assertion (keys present in the live tree) AND the report documents it, the verification gate is SATISFIED. Do NOT reconnect Marionette "to be sure", do NOT re-POST to the upload endpoint, do NOT retry the adb deep-link. The ONLY remaining work is: (1) flip the verified tracker boxes (`sed -i '' 'N,Ms/^- \[ \]/- [x]/'`), (2) `git add -f .homer/tracker.md` + `git commit`, (3) exit HOMER_ITER_OK. Env-limited sub-steps (upload-JWT, FCM-tap) are flagged in the report as code-verified — they do NOT block the box flip.
 
+### [2026-06-10 16:15] T3.3 LESSON — Disabling a button breaks tests that tap it; always run tests first to find exactly which 2 fail, then fix just those tests
+
+**Trigger:** T3.3 added `isPathBlank` to disable "Sync now" when repo_path is blank. This broke 2 existing tests that tapped the blank-field button and asserted `find.byIcon(Icons.info_outline)` from the `_InfoBanner` (which only appears AFTER the tap fires `_onSync`). A disabled button rejects taps silently, so `_onSync` never ran, `state.localInfo` stayed null, `_InfoBanner` never rendered.
+
+**Fix:** (1) Run tests to identify exactly which ones fail. (2) Update ONLY those 2 tests: replace the tap + `find.byIcon(Icons.info_outline)` assertions with `find.byKey(ValueKey('agent-config-sync-empty-state'))` (the new widget that's ALWAYS visible when blank). (3) Keep all other test assertions unchanged.
+
+**Rule going forward:** After any UI change that disables a button, run the scoped test file IMMEDIATELY (before committing). If tests tap a button that's now disabled, update those tests to assert the new static state instead. Never guess which tests break — let the runner tell you.
+
 ### [2026-06-10 16:11] T3.2 LESSON — Some tracker tasks are ACCEPTANCE-ONLY (no new code); a prior task already satisfied them
 
 **Trigger:** Worker stalled 4 rounds on T3.2 ("Clear the user's stale status (best-effort)") reading/grepping files hunting for code to write — but T3.2 needs NO new code.

@@ -507,6 +507,7 @@ class _AgentConfigSyncScreenState extends ConsumerState<AgentConfigSyncScreen> {
             onDryRunChanged: (v) => setState(() => _dryRun = v),
             isSyncing: state.isSyncing,
             helperText: _helperText(),
+            isPathBlank: _repoPath.text.trim().isEmpty && !_resolvingDefault,
             onSyncPressed: () => _onSync(ctrl, context),
           ),
           if (state.localInfo != null && !state.unauthorized) ...[
@@ -890,6 +891,7 @@ class _SyncForm extends StatelessWidget {
     required this.isSyncing,
     required this.helperText,
     required this.onSyncPressed,
+    this.isPathBlank = false,
   });
 
   final TextEditingController repoPath;
@@ -899,9 +901,15 @@ class _SyncForm extends StatelessWidget {
   final String helperText;
   final VoidCallback onSyncPressed;
 
+  /// True when the repo-path field is empty AND auto-detection has
+  /// finished. Disables the "Sync now" button with a helper subtitle so
+  /// the empty state is unmistakably non-functional (not a silent no-op).
+  final bool isPathBlank;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final buttonDisabled = isSyncing || isPathBlank;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -939,7 +947,7 @@ class _SyncForm extends StatelessWidget {
         const SizedBox(height: 12),
         FilledButton.icon(
           key: const ValueKey('agent-config-sync-run'),
-          onPressed: isSyncing ? null : onSyncPressed,
+          onPressed: buttonDisabled ? null : onSyncPressed,
           icon: isSyncing
               ? const SizedBox(
                   width: 16,
@@ -949,6 +957,20 @@ class _SyncForm extends StatelessWidget {
               : const Icon(Icons.sync),
           label: Text(isSyncing ? 'Syncing…' : 'Sync now'),
         ),
+        if (isPathBlank) ...[
+          const SizedBox(height: 8),
+          // Empty-state explainer: key for E2E assertions (T3.3).
+          Text(
+            key: const ValueKey('agent-config-sync-empty-state'),
+            'Enter a repo path above to enable sync. '
+            'This imports rules/skills/MCP from the repo cloned into your '
+            'active chat — open a chat with a repo first, then come back.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
       ],
     );
   }

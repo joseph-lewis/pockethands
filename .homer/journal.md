@@ -180,6 +180,15 @@
 - Commit: fcc710b6
 - Result: success
 
+## iter-035 - 2026-06-10 16:15 - T3.3 (empty-state UX fix + disabled Sync-now + Key)
+- Task: T3.3 — Fix the confusing empty-state UX on Agent Config Sync screen.
+- Change: `_SyncForm` got `isPathBlank` param; button `onPressed` is null when `repo_path.trim().isEmpty && !_resolvingDefault`; `Key('agent-config-sync-empty-state')` Text renders below disabled button with clarification copy.
+- Tests updated: 2 tests that tapped the now-disabled blank-field button were updated to assert `find.byKey(ValueKey('agent-config-sync-empty-state'))` instead.
+- Verify: agent_config_sync_screen_test 32/32 pass; agent_config_sync_service_test 5/5 pass; flutter analyze -> No issues found.
+- Prime takeover (round 17): worker stalled reading files without implementing. Prime implemented the screen change, ran tests, found 2 failures, started fixing them. Worker completed the 2 test fixes after control returned.
+- Commit: (this iter)
+- Result: success
+
 ## iter-035 - 2026-06-10 16:11 - T3.2 (clear stale status, acceptance-only)
 - Task: T3.2 - Clear the user's stale status (best-effort).
 - Finding: ACCEPTANCE-ONLY task, no new code. T3.1 (commit fcc710b6) already delivers both paths: clearLastSyncStatus() maps 200->success clear (redeployed server) AND 405->graceful local clear (old server). Both flip hasNeverSynced:true + clear the result so 'Errors: 1' is no longer a dead-end - exactly T3.2's acceptance.

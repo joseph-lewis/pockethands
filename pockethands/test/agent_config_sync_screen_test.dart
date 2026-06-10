@@ -388,12 +388,13 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const ValueKey('agent-config-sync-run')));
-      await tester.pumpAndSettle();
-
-      // Neutral info glyph present; no error glyph (the red banner /
-      // the errors-collapsible both use Icons.error_outline).
-      expect(find.byIcon(Icons.info_outline), findsWidgets);
+      // Button is disabled when path is blank — no tap needed.
+      // The empty-state key is visible and no red error banner appears.
+      expect(
+        find.byKey(const ValueKey('agent-config-sync-empty-state')),
+        findsOneWidget,
+        reason: 'empty-state explainer must appear when path is blank',
+      );
       expect(
         find.byIcon(Icons.error_outline),
         findsNothing,
@@ -614,14 +615,14 @@ void main() {
       // The helper copy already closes the GitHub/GitLab mental loop.
       expect(find.textContaining('GitHub or GitLab'), findsWidgets);
 
-      // Tapping Sync on the blank field surfaces the same clarification via
-      // the neutral info banner (Icons.info_outline) — never the red error
-      // banner (Icons.error_outline) — and never hits the wire.
-      await tester.tap(find.byKey(const ValueKey('agent-config-sync-run')));
-      await tester.pumpAndSettle();
-
-      expect(find.textContaining('GitHub or GitLab'), findsWidgets);
-      expect(find.byIcon(Icons.info_outline), findsWidgets);
+      // With blank field, the Sync-now button is DISABLED (T3.3).
+      // The empty-state explainer renders below the button — no tap needed.
+      // The empty state must not render as a red error banner.
+      expect(
+        find.byKey(const ValueKey('agent-config-sync-empty-state')),
+        findsOneWidget,
+        reason: 'T3.3: empty-state explainer must appear when path is blank',
+      );
       expect(
         find.byIcon(Icons.error_outline),
         findsNothing,
