@@ -12,15 +12,17 @@
 //      same recency logic as the home projects section (`sortReposByRecency`
 //      in home_body.dart) so the two surfaces always agree on order.
 //
-// Scope note: this iteration builds what the page SHOWS (search bar +
-// always-visible "New Project" row + recency-sorted project list) plus the
-// live search filter. The TAP destinations land in the following §2.5 tracker
-// tasks: tapping a project → a new chat under it, tapping "New Project" → the
-// local-first flow (§2.6). The rows are therefore rendered without an onTap
-// here; the handlers are wired by those tasks.
+// Scope note: this iteration wires the project-row TAP → "open a new chat under
+// that project". Tapping a project navigates to the existing [NewChatScreen]
+// (carrying `repo` + `gitProvider`), which owns the branch picker
+// (`showNewChatBranchPicker`) — so "branch picker works" comes for free by
+// reusing that flow rather than duplicating it (§2.5 / §3 rule: reuse existing
+// new-chat path). The "New Project" row tap (the local-first flow, §2.6) lands
+// in a following tracker task and is still rendered without an onTap here.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/server/server_config.dart';
 import '../../home/home_body.dart'
@@ -30,6 +32,7 @@ import '../../projects/app_conversations_service.dart';
 import '../../projects/git_repositories_service.dart';
 import '../../projects/repository.dart';
 import '../../settings/linked_providers/linked_providers_controller.dart';
+import 'new_chat_screen.dart';
 
 /// The page opened from the Home "New chat" button. A pushed go_router
 /// route (registered in `app.dart`) so the device/app back button returns
@@ -83,7 +86,23 @@ class NewChatPickerScreen extends ConsumerWidget {
       body: NewChatPickerView(
         projects: orderedRepos,
         loading: reposLoading,
+        onSelectProject: (repo) => _openNewChatUnder(context, repo),
       ),
+    );
+  }
+
+  /// Open a new chat under [repo]. Reuses the existing new-chat path: push the
+  /// [NewChatScreen] route with the repo + its provider as query params (the
+  /// same way the home project row and the project-detail FAB do it). That
+  /// screen owns the branch picker, so "branch picker works" is inherited from
+  /// the existing flow rather than reimplemented here (§2.5).
+  static void _openNewChatUnder(BuildContext context, Repository repo) {
+    GoRouter.of(context).pushNamed(
+      NewChatScreen.routeName,
+      queryParameters: {
+        'repo': repo.fullName,
+        'gitProvider': repo.gitProvider,
+      },
     );
   }
 
@@ -113,6 +132,7 @@ class NewChatPickerView extends StatefulWidget {
     super.key,
     required this.projects,
     this.loading = false,
+    this.onSelectProject,
   });
 
   /// Projects already sorted most-recently-changed (see [sortReposByRecency]).
@@ -120,6 +140,12 @@ class NewChatPickerView extends StatefulWidget {
 
   /// True while the first projects fetch is in flight (nothing cached yet).
   final bool loading;
+
+  /// Invoked with the tapped project when the user picks a project row. The
+  /// screen supplies a handler that opens a new chat under that project (via
+  /// [NewChatScreen], which owns the branch picker). Optional so the pure view
+  /// can be widget-tested without a router; a null handler makes rows inert.
+  final void Function(Repository repo)? onSelectProject;
 
   /// Stable key for the search field.
   static const searchFieldKey = ValueKey('new-chat-picker-search');
@@ -201,7 +227,13 @@ class _NewChatPickerViewState extends State<NewChatPickerView> {
                   ),
                 )
               else
-                for (final repo in filtered) _PickerProjectRow(repo: repo),
+                for (final repo in filtered)
+                  _PickerProjectRow(
+                    repo: repo,
+                    onTap: widget.onSelectProject == null
+                        ? null
+                        : () => widget.onSelectProject!(repo),
+                  ),
             ],
           ),
         ),
@@ -235,17 +267,20 @@ class _NewProjectRow extends StatelessWidget {
 }
 
 /// A single project row in the picker. Mirrors the home `_ProjectRow` styling
-/// (icon + full name + provider) for visual coherence. Tap → "new chat under
-/// this project" is wired by a following §2.5 tracker task.
+/// (icon + full name + provider) for visual coherence. Tapping it opens a new
+/// chat under this project via [onTap] (the screen routes to [NewChatScreen],
+/// which owns the branch picker).
 class _PickerProjectRow extends StatelessWidget {
-  const _PickerProjectRow({required this.repo});
+  const _PickerProjectRow({required this.repo, this.onTap});
   final Repository repo;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return ListTile(
       key: ValueKey('new-chat-picker-project-${repo.fullName}'),
+      onTap: onTap,
       leading: Icon(
         repo.isPrivate ? Icons.lock_outline : Icons.folder_outlined,
         color: scheme.onSurfaceVariant,

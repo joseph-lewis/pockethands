@@ -150,4 +150,52 @@ void main() {
       expect(find.byKey(NewChatPickerView.newProjectRowKey), findsOneWidget);
     });
   });
+
+  // Tracker (§2.5): "Tapping a project opens a new chat under it (branch picker
+  // works)." The screen routes to NewChatScreen (which owns the branch picker);
+  // the pure view's job is to surface the tap with the exact repo — full name
+  // AND provider — so the route carries the right `repo`/`gitProvider`.
+  group('NewChatPickerView project tap (§2.5)', () {
+    testWidgets('tapping a project invokes onSelectProject with that repo',
+        (tester) async {
+      Repository? picked;
+      await tester.pumpWidget(_host(
+        NewChatPickerView(
+          projects: const [
+            Repository(fullName: 'octocat/alpha'),
+            Repository(fullName: 'glab/beta', gitProvider: 'gitlab'),
+          ],
+          onSelectProject: (repo) => picked = repo,
+        ),
+      ));
+
+      await tester.tap(find.byKey(
+          const ValueKey('new-chat-picker-project-glab/beta')));
+      await tester.pumpAndSettle();
+
+      expect(picked, isNotNull);
+      // The provider must ride along so the new-chat route opens under the
+      // right host (GitLab here, not the default GitHub).
+      expect(picked!.fullName, 'glab/beta');
+      expect(picked!.gitProvider, 'gitlab');
+    });
+
+    testWidgets('tapping the New Project row does NOT select a project',
+        (tester) async {
+      Repository? picked;
+      await tester.pumpWidget(_host(
+        NewChatPickerView(
+          projects: const [Repository(fullName: 'octocat/alpha')],
+          onSelectProject: (repo) => picked = repo,
+        ),
+      ));
+
+      await tester.tap(find.byKey(NewChatPickerView.newProjectRowKey));
+      await tester.pumpAndSettle();
+
+      // "New Project" is the local-first flow (§2.6), a separate handler — it
+      // must not fire the project-select callback.
+      expect(picked, isNull);
+    });
+  });
 }
