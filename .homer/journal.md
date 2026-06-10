@@ -108,3 +108,13 @@
 - Files changed: .homer/tracker.md (3 E2E checkboxes checked), .homer/marionette_vm_uri.txt, pockethands/docs/test-reports/screenshots/2026-06-09-bug1-llm-profiles-order-1.png, 2026-06-09-bug1-autopilot-models-subpage-1.png, 2026-06-09-bug1-modelmanager-screen-1.png
 - Commit: 6c49be29
 - Notes: Oracle Prime broke the spiral by backgrounding a fresh flutter run from Homer worktree. Marionette attached to live build (VM URI ws://127.0.0.1:61845/_lSifdqASGM=/ws). Verified restructure on emulator: 1) LLM Profiles menu order correct (Autopilot→On-device→Sentinel→cloud), 2) Autopilot sub-page shows 3 tiles + cost tip (Key autopilot-models-screen), 3) On-device models opens ModelManagerScreen with catalog entries. T1-E2E gate PASSED. Ready for Bug 2.
+
+### iter-028 @ 2026-06-10 14:35
+- Task picked: T2.2 — Tool-call chip renderer in external_ide_chat_screen.dart
+- Result: success
+- Tests: pass (17/17 ide_chats suite; 2/2 external_ide_chat_render_test including new T2.2 chip test)
+- Lint: pass (No issues found)
+- Sentinel: skipped
+- Files changed: pockethands/lib/features/ide_chats/external_ide_chat_screen.dart (chip renderer + parser), pockethands/test/features/ide_chats/external_ide_chat_render_test.dart (T2.2 widget test)
+- Commit: 0e5e2881
+- Notes: Oracle Prime broke worker spiral (reading not writing) by adding the missing widget test and committing. Tool-call sentinel lines (zero-width-space prefix) now render as _IdeToolChip widgets with tooltip explanation. T2.1 tracker box also committed (was staged uncommitted). Two guardrail lessons added: (1) when diff exists + analyze clean → add test + commit immediately; (2) always use git add -f for .homer/ files.

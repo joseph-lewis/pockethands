@@ -165,6 +165,19 @@ emulator + Marionette + DB tooling wired up.
 
 **Rule going forward:** When working-tree diffs show code changes already exist AND `flutter analyze` is clean, STOP reading and go straight to: (a) check if the required test exists for the task, (b) add it if missing (one focused edit), (c) run that test file specifically, (d) commit. Do NOT re-read implementation files "to make sure." If the diff is there and lint is clean, the implementation is done — verify it with tests and commit.
 
+### [2026-06-10 14:35] COMMIT LESSON — Always use `git add -f` for .homer/ files (they are gitignored)
+
+**Symptom:** `git add .homer/tracker.md` fails with "The following paths are ignored by one of your .gitignore files." The worker (and Prime) stall because the tracker checkbox update can't be committed.
+
+**Root cause:** `.homer/` is in `.gitignore`. This is by design so normal `git add .` doesn't accidentally commit loop state. But Homer MUST commit tracker+guardrails changes — they are the loop's authoritative state.
+
+**Rule going forward (HARD):** ALWAYS use `git add -f .homer/tracker.md .homer/guardrails.md .homer/journal.md` (force-flag) when staging Homer's own files. Never plain `git add .homer/...` without `-f`. For Flutter source files, plain `git add` works fine. The canonical commit pattern is:
+```bash
+git add -f .homer/tracker.md .homer/guardrails.md .homer/journal.md
+git add <flutter-source-files...>
+git commit -m "homer(iter-NNN): ..."
+```
+
 ### 2026-06-10 LESSON — Marionette: ALWAYS connect to a FRESH VM Service URI (fixes "works once, then fails to reconnect")
 
 **Root cause:** a Flutter app's VM Service URI CHANGES every (re)start — every `flutter run`, hot restart, or rebuild mints a NEW `ws://127.0.0.1:<port>/<token>/ws`. Marionette holds a stateful websocket to ONE URI and has NO auto-reconnect. So it connects fine the FIRST time, then a later attempt reuses a STALE URI → `SEVERE Failed to connect to VM service` and the agent loops forever "connecting."
