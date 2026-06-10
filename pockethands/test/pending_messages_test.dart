@@ -1143,6 +1143,114 @@ void main() {
     });
   });
 
+  // PRD §2.3 acceptance: "Offline-queued vs agent-busy-queued is
+  // distinguishable in the header." The chip-label tests above prove the
+  // per-row marker; this group locks the BANNER HEADER itself — the keyed
+  // `chat-pending-header` Text plus its leading status icon (cloud_off for
+  // offline vs schedule for busy) — so the collapsed banner alone tells the
+  // two states apart without expanding. It also covers the MIXED queue (one
+  // offline + one online) where the `pending.any(isOffline)` header semantics
+  // must surface the offline wording so a buffered message is never hidden
+  // behind a "busy" label. Fails if the header text/icon ever stops
+  // reflecting the offline-vs-busy distinction.
+  group('queued banner header distinguishes offline vs busy (PRD §2.3)', () {
+    ChatEventsController controllerOf(WidgetTester tester) {
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatScreen)),
+      );
+      return container.read(
+        chatEventsControllerProvider('conv-1').notifier,
+      );
+    }
+
+    Text headerText(WidgetTester tester) => tester.widget<Text>(
+          find.byKey(const ValueKey('chat-pending-header')),
+        );
+
+    testWidgets(
+        'a busy (online) queue shows the busy header + schedule icon, no '
+        'offline marker', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      controllerOf(tester).addPendingMessage('busy one');
+      await tester.pump();
+
+      // The keyed header itself carries the busy wording.
+      expect(headerText(tester).data, '1 queued — agent is busy');
+      // Busy → schedule glyph, never the offline cloud-off glyph.
+      expect(find.byIcon(Icons.schedule), findsOneWidget);
+      expect(find.byIcon(Icons.cloud_off), findsNothing);
+    });
+
+    testWidgets(
+        'an offline queue shows the offline header + cloud_off icon, no busy '
+        'wording', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      controllerOf(tester).addPendingMessage('offline one', isOffline: true);
+      await tester.pump();
+
+      expect(
+        headerText(tester).data,
+        '1 queued offline — will send on reconnect',
+      );
+      // Offline → cloud-off glyph, never the busy schedule glyph.
+      expect(find.byIcon(Icons.cloud_off), findsOneWidget);
+      expect(find.byIcon(Icons.schedule), findsNothing);
+    });
+
+    testWidgets(
+        'a MIXED queue (offline + online) surfaces the offline header so a '
+        'buffered message is never hidden behind a busy label', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final adapter = _FakeAdapter();
+      adapter.on('/events/search', 200, const <Object>[]);
+
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // One ordinary busy-queued row, one offline-buffered row.
+      controllerOf(tester).addPendingMessage('busy row');
+      controllerOf(tester).addPendingMessage('offline row', isOffline: true);
+      await tester.pump();
+
+      // `pending.any(isOffline)` wins: the header reflects the offline state
+      // (with the plural count) rather than the busy wording.
+      expect(
+        headerText(tester).data,
+        '2 queued offline — will send on reconnect',
+      );
+      expect(find.byIcon(Icons.cloud_off), findsOneWidget);
+      expect(find.byIcon(Icons.schedule), findsNothing);
+      expect(find.textContaining('agent is busy'), findsNothing);
+    });
+  });
+
   // PRD §2.3 acceptance: "Reorder / edit / delete of queued messages still
   // work from the expanded view." Edit + delete from the expanded panel are
   // exercised in the groups above; this locks in REORDER (the drag-handle
