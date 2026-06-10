@@ -115,6 +115,8 @@ class GitOpException implements Exception {
     'pr_opener_unconfigured':
         'Opening pull requests is not set up on this server.',
     'pr_failed': 'Could not open the pull request.',
+    // local-first new project (PRD §2.6)
+    'init_failed': 'Could not set up a local git repo for this project.',
     // routing / validation
     'invalid_request': 'That request was missing or had an invalid value.',
     'not_a_repo': 'This conversation has no git repository yet.',
@@ -127,6 +129,37 @@ class GitOpException implements Exception {
 }
 
 // ─── Models ─────────────────────────────────────────────────────────
+
+/// Result of `POST /api/v1/git/local-init` (`{ok, initialized, branch,
+/// has_remote}`) — the local-first new-project flow (PRD §2.6 / deliverable 6).
+@immutable
+class GitLocalInitResult {
+  const GitLocalInitResult({
+    required this.initialized,
+    required this.branch,
+    this.hasRemote = false,
+  });
+
+  /// True only when THIS call created the repo (`git init`); false when the
+  /// sandbox already had a git work tree (idempotent no-op).
+  final bool initialized;
+
+  /// The repo's current branch (the initial branch on a fresh init).
+  final String branch;
+
+  /// Whether the repo already has a git remote. The GitBar keeps Pull hidden
+  /// until this is true (a remote is created on first Push — later deliverables).
+  final bool hasRemote;
+
+  factory GitLocalInitResult.fromJson(Object? raw) {
+    final m = _map(raw);
+    return GitLocalInitResult(
+      initialized: _boolOr(m?['initialized'], false),
+      branch: _strOr(m?['branch'], 'main'),
+      hasRemote: _boolOr(m?['has_remote'], false),
+    );
+  }
+}
 
 /// Result of `POST /api/v1/git/pull` (`{ok, detail}`).
 @immutable
@@ -417,6 +450,21 @@ class GitOpsApi {
   final Dio _dio;
 
   static const String _base = '/api/v1/git';
+
+  /// `POST /local-init` — ensure a local git repo exists in the conversation's
+  /// sandbox for the local-first new-project flow (PRD §2.6 / deliverable 6).
+  /// Idempotent server-side: a chat whose sandbox is already a git work tree is
+  /// left untouched. Returns whether it initialised the repo, the branch, and
+  /// whether a remote exists yet (drives Pull visibility).
+  Future<GitLocalInitResult> localInit({
+    required String baseUrl,
+    required String conversationId,
+  }) async {
+    final data = await _post('$_base/local-init', baseUrl, <String, dynamic>{
+      'conversation_id': conversationId,
+    });
+    return GitLocalInitResult.fromJson(data);
+  }
 
   /// `POST /pull` — rebase-autostash pull of the conversation's branch (§11.2).
   Future<GitPullResult> pull({

@@ -6,22 +6,33 @@
 // has NO git repo yet" — the user is dropped into a local git repo they can
 // work in freely, and only later (on Push) is a remote auto-created.
 //
-// Scope note (this iteration — the §2.5 tracker line "Tapping 'New Project'
-// enters the local-first flow (2.6)"): this iteration delivers the NAVIGATION
-// entry only — the picker row now routes here, and this page introduces the
-// local-first concept. The heavy lifting of §2.6 (server-side `git init` in
-// the sandbox, opening the working chat, Push-hidden-until-files /
-// Pull-hidden-until-remote, on-demand remote creation) lands in the FOLLOWING
-// §2.6 tracker tasks. Those tasks flesh out the "Start" action on this page;
-// keeping the entry separate keeps each step independently verifiable.
+// Scope (this iteration — tracker line "Tapping 'New Project' opens a working
+// chat with a local repo and no remote; the agent can create files in it"):
+// the landing page's "Start working" CTA now OPENS a working chat with NO
+// cloned repo. It pre-mints a conversation id, kicks the background sandbox
+// warmup with no repository (the sandbox boots empty), and `pushReplacement`s
+// to the real [ChatScreen] carrying a LOCAL-FIRST [NewChatHandoff]
+// (`repository == null`). Once the sandbox is READY the chat screen does a
+// `POST /api/v1/git/local-init` so the agent works in a real `git init` repo.
+//
+// The FOLLOWING §2.6 tracker tasks build on this: Push-hidden-until-files /
+// Pull-hidden-until-remote (GitBar), the on-Push name dialog + provider drawer,
+// and the on-demand remote creation. Those reuse the local repo this step sets
+// up; keeping each step independently verifiable.
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../chat_screen.dart';
+import 'new_chat_screen.dart' show NewChatHandoff;
+import 'sandbox_warmup_controller.dart';
 
 /// The landing page of the local-first new-project flow (§2.6), opened from the
 /// "New Project" row of [NewChatPickerScreen]. A pushed go_router route
 /// (registered in `app.dart`) so the device/app back button returns to the
 /// picker.
-class NewLocalProjectScreen extends StatelessWidget {
+class NewLocalProjectScreen extends ConsumerWidget {
   const NewLocalProjectScreen({super.key});
 
   /// go_router route name (used by `context.pushNamed`).
@@ -33,8 +44,11 @@ class NewLocalProjectScreen extends StatelessWidget {
   /// Stable key for widget tests / navigation assertions.
   static const screenKey = ValueKey('new-local-project-screen');
 
+  /// Stable key for the "Start working" CTA.
+  static const startButtonKey = ValueKey('new-local-project-start');
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     return Scaffold(
@@ -77,10 +91,51 @@ class NewLocalProjectScreen extends StatelessWidget {
                       'Push whenever you’re ready — we’ll create the '
                       'GitHub/GitLab repo for you.',
                 ),
+                const SizedBox(height: 28),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    key: startButtonKey,
+                    onPressed: () => _startLocalProject(context, ref),
+                    icon: const Icon(Icons.rocket_launch_outlined),
+                    label: const Text('Start working'),
+                  ),
+                ),
               ],
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  /// Open a working chat backed by a LOCAL-FIRST (no-repo) sandbox (§2.6).
+  ///
+  /// Mirrors [NewChatScreen]'s optimistic launch: pre-mint the conversation id,
+  /// kick the background warmup (with NO `selectedRepository`, so the sandbox
+  /// boots empty), then `pushReplacement` to the real [ChatScreen] with a
+  /// local-first [NewChatHandoff]. The chat screen `git init`s the sandbox once
+  /// it reports READY. `pushReplacement` so the device back button from the chat
+  /// returns to the picker, not this transient launcher.
+  static void _startLocalProject(BuildContext context, WidgetRef ref) {
+    final conversationId = generateConversationUuidV4();
+    // Start warming the empty sandbox now so it's hot by the time the chat opens
+    // (idempotent per id — the chat reads the same family-keyed warmup state).
+    ref
+        .read(sandboxWarmupControllerProvider(conversationId).notifier)
+        .warmUp(
+          conversationId: conversationId,
+          // No repository → local-first; the sandbox boots empty.
+          selectedRepository: null,
+          gitProvider: 'github',
+        );
+    GoRouter.of(context).pushReplacementNamed(
+      ChatScreen.routeName,
+      pathParameters: {'id': conversationId},
+      extra: const NewChatHandoff(
+        // Null repository is the local-first signal (see NewChatHandoff).
+        repository: null,
+        gitProvider: 'github',
       ),
     );
   }

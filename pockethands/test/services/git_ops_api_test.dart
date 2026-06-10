@@ -75,6 +75,32 @@ void main() {
       expect(GitPullResult.fromJson(null).detail, 'up to date');
     });
 
+    test('GitLocalInitResult parses fields; defaults when absent', () {
+      final r = GitLocalInitResult.fromJson(<String, Object?>{
+        'ok': true,
+        'initialized': true,
+        'branch': 'main',
+        'has_remote': false,
+      });
+      expect(r.initialized, isTrue);
+      expect(r.branch, 'main');
+      expect(r.hasRemote, isFalse);
+      // Idempotent no-op shape (already a repo with a remote).
+      final existing = GitLocalInitResult.fromJson(<String, Object?>{
+        'ok': true,
+        'initialized': false,
+        'branch': 'feature-x',
+        'has_remote': true,
+      });
+      expect(existing.initialized, isFalse);
+      expect(existing.hasRemote, isTrue);
+      // Tolerant defaults.
+      final empty = GitLocalInitResult.fromJson(null);
+      expect(empty.initialized, isFalse);
+      expect(empty.branch, 'main');
+      expect(empty.hasRemote, isFalse);
+    });
+
     test('GitPushResult parses branch + remote', () {
       final r = GitPushResult.fromJson(
           <String, Object?>{'ok': true, 'branch': 'ralph/x', 'remote': 'upstream'});
@@ -175,6 +201,27 @@ void main() {
   });
 
   group('GitOpsApi happy paths', () {
+    test('localInit POSTs the conversation_id and parses the result', () async {
+      final adapter = _CapturingAdapter((_) async => _json(<String, Object?>{
+            'ok': true,
+            'initialized': true,
+            'branch': 'main',
+            'has_remote': false,
+          }));
+      final api = GitOpsApi(dio: _buildDio(adapter));
+
+      final r =
+          await api.localInit(baseUrl: _baseUrl, conversationId: 'conv-lf');
+
+      expect(r.initialized, isTrue);
+      expect(r.branch, 'main');
+      expect(r.hasRemote, isFalse);
+      final opts = adapter.lastOptions!;
+      expect(opts.method, 'POST');
+      expect(opts.path, '$_baseUrl/api/v1/git/local-init');
+      expect((opts.data as Map)['conversation_id'], 'conv-lf');
+    });
+
     test('pull POSTs the conversation_id and parses the result', () async {
       final adapter = _CapturingAdapter((_) async =>
           _json(<String, Object?>{'ok': true, 'detail': 'Already up to date.'}));

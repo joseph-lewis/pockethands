@@ -21,6 +21,7 @@ from openhands.server.routes.git_ops_flow import (
     RemoteInfo,
     do_branches_search,
     do_diff,
+    do_local_init,
     do_merge,
     do_pull,
     do_pull_request,
@@ -318,3 +319,109 @@ def test_branches_search_dedupes_collapses_remote_and_filters():
 
     filtered = do_branches_search(git, 'ralph')['branches']
     assert filtered == ['ralph/123']
+
+
+# --------------------------------------------------------------------------
+# do_local_init (local-first new project — PRD §2.6 / deliverable 6)
+# --------------------------------------------------------------------------
+
+
+def test_local_init_fresh_dir_inits_on_main_and_seeds_identity():
+    # Not yet a repo → `rev-parse --is-inside-work-tree` fails.
+    git = FakeGit(
+        {
+            ('rev-parse', '--is-inside-work-tree'): GitResult(128, stderr='not a git repo'),
+            ('config', 'user.name'): GitResult(1, stdout=''),
+            ('config', 'user.email'): GitResult(1, stdout=''),
+        }
+    )
+    out = do_local_init(git)
+    assert out == {
+        'ok': True,
+        'initialized': True,
+        'branch': 'main',
+        'has_remote': False,
+    }
+    assert git.ran('init', '-b', 'main')
+    # A fresh sandbox has no identity → we seed a repo-local one so the agent's
+    # first commit doesn't fail.
+    assert git.ran('config', 'user.name', 'PocketHands')
+    assert git.ran('config', 'user.email', 'pockethands@localhost')
+
+
+def test_local_init_is_idempotent_when_already_a_repo():
+    # Already a repo → leave it completely untouched (no init, no config write).
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('rev-parse', '--abbrev-ref', 'HEAD'): GitResult(0, stdout='feature-x\n'),
+            ('remote',): GitResult(0, stdout=''),
+        }
+    )
+    out = do_local_init(git)
+    assert out == {
+        'ok': True,
+        'initialized': False,
+        'branch': 'feature-x',
+        'has_remote': False,
+    }
+    assert not git.ran('init')
+    assert not git.ran('config', 'user.name', 'PocketHands')
+
+
+def test_local_init_reports_existing_remote():
+    git = FakeGit(
+        {
+            **_REPO_OK,
+            ('rev-parse', '--abbrev-ref', 'HEAD'): GitResult(0, stdout='main\n'),
+            ('remote',): GitResult(0, stdout='origin\n'),
+        }
+    )
+    out = do_local_init(git)
+    assert out['initialized'] is False
+    assert out['has_remote'] is True
+
+
+def test_local_init_does_not_seed_identity_when_already_set():
+    git = FakeGit(
+        {
+            ('rev-parse', '--is-inside-work-tree'): GitResult(128, stderr='not a git repo'),
+            ('config', 'user.name'): GitResult(0, stdout='Joseph\n'),
+            ('config', 'user.email'): GitResult(0, stdout='j@example.com\n'),
+        }
+    )
+    do_local_init(git)
+    # Existing identity is honoured — we never overwrite it.
+    assert not git.ran('config', 'user.name', 'PocketHands')
+    assert not git.ran('config', 'user.email', 'pockethands@localhost')
+
+
+def test_local_init_falls_back_to_symbolic_ref_when_init_b_unsupported():
+    # Older git: `init -b main` fails; plain `init` succeeds; HEAD is pointed at
+    # the desired initial branch before the first commit.
+    git = FakeGit(
+        {
+            ('rev-parse', '--is-inside-work-tree'): GitResult(128, stderr='not a git repo'),
+            ('init', '-b'): GitResult(129, stderr="unknown switch `b'"),
+            ('init',): GitResult(0, stdout='Initialized empty repository'),
+            ('config', 'user.name'): GitResult(1, stdout=''),
+            ('config', 'user.email'): GitResult(1, stdout=''),
+        }
+    )
+    out = do_local_init(git)
+    assert out['initialized'] is True
+    assert out['branch'] == 'main'
+    assert git.ran('symbolic-ref', 'HEAD', 'refs/heads/main')
+
+
+def test_local_init_raises_init_failed_when_init_cannot_run():
+    git = FakeGit(
+        {
+            ('rev-parse', '--is-inside-work-tree'): GitResult(128, stderr='not a git repo'),
+            ('init', '-b'): GitResult(127, stderr='git: command not found'),
+            ('init',): GitResult(127, stderr='git: command not found'),
+        }
+    )
+    with pytest.raises(GitOpError) as ei:
+        do_local_init(git)
+    assert ei.value.reason == 'init_failed'

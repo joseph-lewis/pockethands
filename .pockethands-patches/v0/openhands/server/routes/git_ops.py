@@ -52,6 +52,7 @@ from openhands.server.routes.git_ops_flow import (
     RemoteInfo,
     do_branches_search,
     do_diff,
+    do_local_init,
     do_merge,
     do_pull,
     do_pull_request,
@@ -140,6 +141,10 @@ async def _require_user_id(request: Request) -> str:
 # --------------------------------------------------------------------------
 
 
+class LocalInitBody(BaseModel):
+    conversation_id: str
+
+
 class PullBody(BaseModel):
     conversation_id: str
 
@@ -173,6 +178,25 @@ def _error_response(exc: GitOpError) -> JSONResponse:
         status_code=exc.status,
         content={'reason': exc.reason, 'detail': exc.detail},
     )
+
+
+@git_ops_router.post('/local-init')
+async def git_local_init(request: Request, body: LocalInitBody):
+    """`POST /api/v1/git/local-init` — ensure a local git repo in the sandbox.
+
+    The local-first new-project flow (PRD §2.6 / deliverable 6) opens a chat with
+    NO cloned repo; this idempotently ``git init``s the conversation's sandbox
+    working copy so the agent can create files in a real repo and a later
+    ``create-remote`` can add ``origin`` + push. Per-user isolation: the work dir
+    is resolved through the same JWT-scoped resolver as every other endpoint, so
+    one user's init never touches another user's sandbox.
+    """
+    user_id = await _require_user_id(request)
+    work_dir = _resolve_work_dir(user_id, body.conversation_id)
+    try:
+        return do_local_init(make_git_runner(work_dir))
+    except GitOpError as exc:
+        return _error_response(exc)
 
 
 @git_ops_router.post('/pull')

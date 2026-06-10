@@ -174,6 +174,40 @@ def _remote(git: GitRunner) -> str:
     return out[0].strip() if out and out[0].strip() else 'origin'
 
 
+def _has_remote(git: GitRunner) -> bool:
+    """True when the work tree has at least one configured git remote.
+
+    The local-first flow (PRD §2.6) hides Pull until a real remote exists, so
+    ``do_local_init`` reports this so the client can gate the GitBar. ``git
+    remote`` lists one name per line; an empty list (fresh ``git init``) → no
+    remote yet.
+    """
+    out = git(['remote'])
+    return out.code == 0 and bool(out.stdout.strip())
+
+
+def _ensure_identity(
+    git: GitRunner,
+    *,
+    name: str = 'PocketHands',
+    email: str = 'pockethands@localhost',
+) -> None:
+    """Make sure a commit identity is set in THIS repo so the agent's first
+    commit on a fresh sandbox doesn't fail with "Please tell me who you are".
+
+    Repo-local (``git config`` without ``--global``) so it never touches the
+    sandbox's other repos or any shared config. Only fills a field that is
+    currently unset — an existing identity (e.g. inherited from a cloned repo)
+    is left untouched.
+    """
+    have_name = git(['config', 'user.name'])
+    if have_name.code != 0 or not have_name.stdout.strip():
+        git(['config', 'user.name', name])
+    have_email = git(['config', 'user.email'])
+    if have_email.code != 0 or not have_email.stdout.strip():
+        git(['config', 'user.email', email])
+
+
 def _first_line(text: str) -> str:
     for line in (text or '').split('\n'):
         if line.strip():
@@ -309,6 +343,54 @@ def parse_remote(remote_url: str) -> RemoteInfo:
 # --------------------------------------------------------------------------
 # The git flows (each driven through the injected GitRunner)
 # --------------------------------------------------------------------------
+
+
+def do_local_init(git: GitRunner, *, default_branch: str = 'main') -> dict[str, Any]:
+    """Ensure a LOCAL git repo exists in the conversation sandbox (PRD §2.6).
+
+    The local-first new-project flow (deliverable 6) drops the user into a chat
+    with NO cloned repo. This initialises a real ``git init`` working tree in the
+    sandbox so the agent's file ops are real and a later ``create-remote`` can
+    just add ``origin`` + push.
+
+    IDEMPOTENT: if the work dir is already a git work tree it is left completely
+    untouched — never re-inits, never clobbers history — and we just report the
+    current branch + whether a remote exists. On a fresh dir we ``git init`` on
+    ``default_branch`` (falling back to ``init`` + ``symbolic-ref`` for gits too
+    old for ``init -b``) and seed a repo-local commit identity so the agent's
+    first commit succeeds.
+
+    Returns ``{ok, initialized, branch, has_remote}`` — ``initialized`` is True
+    only when this call created the repo; ``has_remote`` lets the client keep
+    Pull hidden until a remote is added (PRD §2.6).
+    """
+    branch = _validate_ref(default_branch, 'default_branch')
+    inside = git(['rev-parse', '--is-inside-work-tree'])
+    if inside.code == 0 and inside.stdout.strip() == 'true':
+        # Already a repo — never touch it. Report current state only.
+        return {
+            'ok': True,
+            'initialized': False,
+            'branch': _current_branch(git),
+            'has_remote': _has_remote(git),
+        }
+    res = git(['init', '-b', branch])
+    if res.code != 0:
+        # Older git lacks `init -b` — fall back to a plain init then point HEAD
+        # at the desired initial branch before the first commit.
+        plain = git(['init'])
+        if plain.code != 0:
+            raise GitOpError(
+                'init_failed', _first_line(plain.stderr) or 'git init failed', status=409
+            )
+        git(['symbolic-ref', 'HEAD', f'refs/heads/{branch}'])
+    _ensure_identity(git)
+    return {
+        'ok': True,
+        'initialized': True,
+        'branch': branch,
+        'has_remote': False,
+    }
 
 
 def do_pull(git: GitRunner) -> dict[str, Any]:
@@ -524,6 +606,7 @@ __all__ = [
     'parse_remote',
     'PullRequestOpener',
     'unconfigured_pr_opener',
+    'do_local_init',
     'do_pull',
     'do_push',
     'do_diff',

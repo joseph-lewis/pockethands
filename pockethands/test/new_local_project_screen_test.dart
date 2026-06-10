@@ -7,11 +7,14 @@
 // invoking onNewProject) is covered in new_chat_picker_screen_test.dart.
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pockethands/features/conversations/new_chat/new_local_project_screen.dart';
 
-Widget _host(Widget child) => MaterialApp(home: child);
+// NewLocalProjectScreen is a ConsumerWidget (it reads providers to launch the
+// local-first chat), so it needs a ProviderScope ancestor.
+Widget _host(Widget child) => ProviderScope(child: MaterialApp(home: child));
 
 void main() {
   group('NewLocalProjectScreen route', () {
@@ -33,6 +36,18 @@ void main() {
         find.textContaining('No remote until you push'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('shows an enabled "Start working" CTA that opens the chat',
+        (tester) async {
+      await tester.pumpWidget(_host(const NewLocalProjectScreen()));
+
+      final start = find.byKey(NewLocalProjectScreen.startButtonKey);
+      expect(start, findsOneWidget);
+      expect(find.text('Start working'), findsOneWidget);
+      // The CTA is enabled (a tappable launch action, not a disabled stub).
+      final button = tester.widget<FilledButton>(start);
+      expect(button.onPressed, isNotNull);
     });
   });
 }

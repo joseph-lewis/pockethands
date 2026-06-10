@@ -649,7 +649,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
 /// the first message once the sandbox reports READY. All fields are immutable.
 class NewChatHandoff {
   const NewChatHandoff({
-    required this.repository,
+    this.repository,
     required this.gitProvider,
     this.selectedBranch,
     this.initialMessage,
@@ -657,8 +657,16 @@ class NewChatHandoff {
   });
 
   /// `owner/repo` the sandbox is cloning — also used to (re)start warmup on a
-  /// manual retry from inside the chat.
-  final String repository;
+  /// manual retry from inside the chat. Null ⇒ a LOCAL-FIRST chat (PRD §2.6):
+  /// the sandbox boots with no repo and the client `git init`s it once warm
+  /// (see [isLocalFirst]).
+  final String? repository;
+
+  /// True when this is a local-first (no-repo) chat — the chat screen does a
+  /// `POST /api/v1/git/local-init` once the sandbox is READY so the agent has a
+  /// real local git repo to create files in (PRD §2.6 / deliverable 6).
+  bool get isLocalFirst =>
+      repository == null || repository!.trim().isEmpty;
 
   /// Git provider (`github` / `gitlab`).
   final String gitProvider;

@@ -146,7 +146,7 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
   /// is a no-op (the chat screen rebuilds; we must not re-POST).
   void warmUp({
     required String conversationId,
-    required String selectedRepository,
+    String? selectedRepository,
     required String gitProvider,
     String? selectedBranch,
     String? initialMessage,
@@ -157,7 +157,11 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
     _abandoned = false;
     final request = StartConversationRequest(
       conversationId: conversationId,
-      selectedRepository: selectedRepository,
+      // Null → a local-first (no-repo) warmup: the sandbox boots empty and is
+      // `git init`-ed afterwards (PRD §2.6).
+      selectedRepository: (selectedRepository?.trim().isEmpty ?? true)
+          ? null
+          : selectedRepository!.trim(),
       gitProvider: gitProvider,
       selectedBranch: (selectedBranch?.trim().isEmpty ?? true)
           ? null
@@ -258,7 +262,7 @@ class SandboxWarmupController extends StateNotifier<SandboxWarmupState> {
   /// Manual retry after a terminal failure (the warming pill's "Retry").
   void retry({
     required String conversationId,
-    required String selectedRepository,
+    String? selectedRepository,
     required String gitProvider,
     String? selectedBranch,
     String? initialMessage,

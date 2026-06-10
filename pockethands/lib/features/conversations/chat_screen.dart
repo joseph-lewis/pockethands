@@ -56,6 +56,7 @@ import '../local_models/local_chat_repository.dart';
 import '../../core/server/server_config.dart';
 import '../../services/autopilot_classifier_api.dart';
 import '../../services/clipboard_image_service.dart';
+import '../../services/git_ops_api.dart';
 import '../../services/file_attachment_service.dart';
 import '../../services/image_attachment_service.dart';
 import '../../services/push_notification_service.dart';
@@ -1043,6 +1044,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  /// Local-first new project (PRD §2.6 / deliverable 6): once the no-repo
+  /// sandbox is READY, `git init` a real local repo in it via
+  /// `POST /api/v1/git/local-init` so the agent creates files in a true git
+  /// work tree (and a later Push can just add a remote). Idempotent server-side,
+  /// so a duplicate call is harmless. Best-effort: any failure (incl. the 404
+  /// before the server overlay is rebuilt) is swallowed — it must never break
+  /// the chat. Runs once per chat (guarded by the [_handoffFlushed] latch set by
+  /// the caller).
+  Future<void> _localInitForHandoff(String conversationId) async {
+    final baseUrl = ref.read(serverConfigProvider).baseUrl;
+    try {
+      final result = await ref
+          .read(gitOpsApiProvider)
+          .localInit(baseUrl: baseUrl, conversationId: conversationId);
+      debugPrint('[ChatScreen] local-init for $conversationId: '
+          'initialized=${result.initialized} branch=${result.branch}');
+    } on GitOpException catch (e) {
+      // Endpoint not live yet (operator rebuild pending) or a transient error —
+      // the chat still works; the user just won't have a git repo until the
+      // overlay ships. Breadcrumb only.
+      debugPrint('[ChatScreen] local-init skipped for $conversationId: '
+          '${e.message}');
+    } catch (e) {
+      debugPrint('[ChatScreen] local-init error for $conversationId: $e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final conversationId = widget.conversationId;
@@ -1058,6 +1086,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         (prev, next) {
           if (!_handoffFlushed && next.isReady) {
             _handoffFlushed = true;
+            // Local-first new project (PRD §2.6): the sandbox booted with NO
+            // repo, so `git init` a real local repo in it now that it's READY,
+            // before any first message runs — the agent then creates files in
+            // a true git work tree. Fire-and-forget + swallow (best-effort, like
+            // warm-on-open): until the server overlay is rebuilt the endpoint
+            // 404s, which must not break the chat.
+            if (handoff.isLocalFirst) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                unawaited(_localInitForHandoff(conversationId));
+              });
+            }
             final msg = handoff.initialMessage?.trim();
             if (msg != null && msg.isNotEmpty) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
