@@ -46,11 +46,14 @@ from pydantic import BaseModel
 
 from openhands.app_server.user_auth.user_auth import UserAuth, get_user_auth
 from openhands.server.routes.git_ops_flow import (
+    CreatedRemote,
     GitOpError,
     GitResult,
     PullRequestOpener,
     RemoteInfo,
+    RepoCreator,
     do_branches_search,
+    do_create_remote,
     do_diff,
     do_local_init,
     do_local_status,
@@ -60,12 +63,14 @@ from openhands.server.routes.git_ops_flow import (
     do_push,
     make_git_runner,
     unconfigured_pr_opener,
+    unconfigured_repo_creator,
 )
 
 # Re-exported so callers/tests can reach the flow primitives from the router
 # module too (and so a monkeypatch on `git_ops.make_git_runner` reaches the
 # endpoints, which resolve the name in THIS module's namespace).
 _unconfigured_pr_opener = unconfigured_pr_opener
+_unconfigured_repo_creator = unconfigured_repo_creator
 
 logger = logging.getLogger(__name__)
 
@@ -81,25 +86,31 @@ WorkDirResolver = Callable[[str, str], str]
 
 _work_dir_resolver: Optional[WorkDirResolver] = None
 _pr_opener: PullRequestOpener = unconfigured_pr_opener
+_repo_creator: RepoCreator = unconfigured_repo_creator
 
 
 def configure_git_ops(
     *,
     work_dir_resolver: WorkDirResolver,
     pr_opener: Optional[PullRequestOpener] = None,
+    repo_creator: Optional[RepoCreator] = None,
 ) -> None:
-    """Install the process-wide work-dir resolver (and optional PR opener).
+    """Install the process-wide work-dir resolver (and optional PR opener /
+    repo creator).
 
     Called once from the app factory (mirrors ``routes/ralph.py``'s
     ``configure_supervisor``). The resolver maps the caller's identity +
     ``conversation_id`` to that conversation's JWT-isolated sandbox working copy;
-    ``pr_opener`` wires the real GitHub/GitLab PR client (using the user's
-    linked-provider OAuth token). Tests inject fakes via the same call.
+    ``pr_opener`` wires the real GitHub/GitLab PR client and ``repo_creator`` the
+    real GitHub/GitLab repo-create client (both using the user's linked-provider
+    OAuth token, server-side). Tests inject fakes via the same call.
     """
-    global _work_dir_resolver, _pr_opener
+    global _work_dir_resolver, _pr_opener, _repo_creator
     _work_dir_resolver = work_dir_resolver
     if pr_opener is not None:
         _pr_opener = pr_opener
+    if repo_creator is not None:
+        _repo_creator = repo_creator
 
 
 def _resolve_work_dir(user_id: str, conversation_id: str) -> str:
@@ -144,6 +155,12 @@ async def _require_user_id(request: Request) -> str:
 
 class LocalInitBody(BaseModel):
     conversation_id: str
+
+
+class CreateRemoteBody(BaseModel):
+    conversation_id: str
+    name: str
+    provider: str
 
 
 class PullBody(BaseModel):
@@ -216,6 +233,32 @@ async def git_local_status(
     work_dir = _resolve_work_dir(user_id, conversation_id)
     try:
         return do_local_status(make_git_runner(work_dir))
+    except GitOpError as exc:
+        return _error_response(exc)
+
+
+@git_ops_router.post('/create-remote')
+async def git_create_remote(request: Request, body: CreateRemoteBody):
+    """`POST /api/v1/git/create-remote` — create a remote for a no-remote
+    local-first project and push it (PRD §2.6 / deliverable 6).
+
+    Validates the requested ``name`` + ``provider``, refuses an empty project
+    (server-side half of "never push an empty project"), refuses a project that
+    already has a remote, commits any uncommitted work, creates the repo under
+    the user's linked GitHub/GitLab account (the ``repo_creator`` seam holds the
+    user's OAuth token server-side), adds ``origin`` + pushes. Per-user isolation:
+    the work dir is resolved through the same JWT-scoped resolver as every other
+    endpoint, and the creator acts only with the requesting user's own token.
+    """
+    user_id = await _require_user_id(request)
+    work_dir = _resolve_work_dir(user_id, body.conversation_id)
+    try:
+        return do_create_remote(
+            make_git_runner(work_dir),
+            body.name,
+            body.provider,
+            create_repo=_repo_creator,
+        )
     except GitOpError as exc:
         return _error_response(exc)
 
@@ -309,5 +352,6 @@ __all__ = [
     'GitOpError',
     'GitResult',
     'RemoteInfo',
+    'CreatedRemote',
     'make_git_runner',
 ]

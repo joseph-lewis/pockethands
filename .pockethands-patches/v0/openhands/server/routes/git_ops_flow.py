@@ -438,6 +438,161 @@ def do_local_status(git: GitRunner) -> dict[str, Any]:
     }
 
 
+#: A repo name we accept for `create-remote` (PRD §2.6). Same posture as the
+#: client dialog's validation: must start alphanumeric, then alnum / `.` / `_` /
+#: `-`. Rejects leading `-` (would read as a git flag), slashes, whitespace, and
+#: control chars so a crafted name can never inject an argument or a path.
+_REPO_NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._\-]*$')
+
+
+def _validate_repo_name(name: str) -> str:
+    value = (name or '').strip()
+    if not value:
+        raise GitOpError('invalid_request', 'name must be non-empty', status=422)
+    if len(value) > 100 or not _REPO_NAME_RE.match(value):
+        raise GitOpError('invalid_request', 'name is not a valid repository name', status=422)
+    return value
+
+
+@dataclass(frozen=True)
+class CreatedRemote:
+    """The remote a :data:`RepoCreator` provisioned for a local-first project.
+
+    ``provider`` echoes the chosen kind (``github`` / ``gitlab``), ``full_name``
+    is the new ``owner/repo`` path, and ``clone_url`` is the URL ``origin`` is set
+    to before the initial push.
+    """
+
+    provider: str
+    full_name: str
+    clone_url: str
+
+
+#: Repo-creator seam: ``(provider, name) -> CreatedRemote``. The router wires the
+#: real GitHub/GitLab client (using the user's linked-provider OAuth token, which
+#: lives server-side — never in the app) at app start via ``configure_git_ops``;
+#: tests inject a fake.
+RepoCreator = Callable[[str, str], CreatedRemote]
+
+
+def unconfigured_repo_creator(provider: str, name: str) -> CreatedRemote:
+    raise GitOpError(
+        'repo_creator_unconfigured',
+        'remote repository creation is not configured on this server',
+        status=503,
+    )
+
+
+def do_create_remote(
+    git: GitRunner,
+    name: str,
+    provider: str,
+    *,
+    create_repo: RepoCreator,
+    default_remote: str = 'origin',
+) -> dict[str, Any]:
+    """Create a remote repo for a no-remote local-first project and push it
+    (PRD §2.6 / deliverable 6 — "auto-create the remote repo … then push").
+
+    The local-first flow drops the user into a ``git init``'d sandbox with no
+    remote; once files exist and the user confirms a name + provider, this:
+
+    1. validates ``name`` (a safe repo slug) and ``provider`` (github/gitlab);
+    2. REFUSES an empty project (no tracked AND no untracked files) →
+       ``empty_project`` — the server-side half of "never push an empty project"
+       (the client also hides Push; PRD §2.6 / guardrail 5/7);
+    3. REFUSES a project that already has a remote → ``remote_exists`` (this flow
+       is only for the no-remote local-first case);
+    4. commits any uncommitted working-tree files so there's a ref to push (a
+       fresh ``git init`` sandbox usually has none yet);
+    5. creates the remote repo via the injected ``create_repo`` seam (the user's
+       provider OAuth token, server-side), ``git remote add origin <url>``;
+    6. pushes the current branch with ``-u`` (NEVER ``--force``).
+
+    Returns ``{ok, provider, repo_full_name, clone_url, remote, branch}`` so the
+    client refreshes its repo identity and the chat shows as a normal remote repo
+    (push/pull work). Note: the initial push targets the project's own default
+    branch (commonly ``main``) — the protected-branch guard does NOT apply to a
+    brand-new repo's first push (it exists to stop direct pushes to a *shared*
+    repo's protected branch).
+    """
+    _ensure_repo(git)
+    repo_name = _validate_repo_name(name)
+    prov = (provider or '').strip().lower()
+    if prov not in ('github', 'gitlab'):
+        raise GitOpError('invalid_request', f'unsupported provider "{provider}"', status=422)
+
+    # Never create+push an empty project (server-side enforcement, PRD §2.6).
+    tracked = git(['ls-files'])
+    status = git(['status', '--porcelain', '--untracked-files=all'])
+    has_files = (tracked.code == 0 and bool(tracked.stdout.strip())) or (
+        status.code == 0 and bool(status.stdout.strip())
+    )
+    if not has_files:
+        raise GitOpError(
+            'empty_project',
+            'cannot create a remote for an empty project — add files first',
+            status=409,
+        )
+
+    # This flow is only for the no-remote local-first case; an existing remote
+    # means the project is already published (use plain push instead).
+    if _has_remote(git):
+        raise GitOpError('remote_exists', 'this project already has a remote', status=409)
+
+    # Commit any uncommitted work so there's a ref to push (a fresh `git init`
+    # sandbox usually has untracked files and no commits yet).
+    _ensure_identity(git)
+    if status.code == 0 and status.stdout.strip():
+        add = git(['add', '-A'])
+        if add.code != 0:
+            raise GitOpError(
+                'create_remote_failed', _first_line(add.stderr) or 'git add failed', status=409
+            )
+        commit = git(['commit', '-m', 'Initial commit'])
+        if commit.code != 0:
+            raise GitOpError(
+                'create_remote_failed',
+                _first_line(commit.stderr) or 'git commit failed',
+                status=409,
+            )
+
+    branch = _current_branch(git) or 'main'
+
+    # Create the remote repo via the user's provider token (server-side seam).
+    created = create_repo(prov, repo_name)
+    clone_url = (created.clone_url or '').strip()
+    if not clone_url:
+        raise GitOpError('create_remote_failed', 'repo creation returned no clone URL', status=409)
+
+    add_remote = git(['remote', 'add', default_remote, clone_url])
+    if add_remote.code != 0:
+        # A partial earlier attempt may have left the remote set — point it at
+        # the freshly-created URL instead of failing.
+        set_url = git(['remote', 'set-url', default_remote, clone_url])
+        if set_url.code != 0:
+            raise GitOpError(
+                'create_remote_failed',
+                _first_line(add_remote.stderr) or 'could not add remote',
+                status=409,
+            )
+
+    pushed = git(['push', '-u', default_remote, branch])
+    if pushed.code != 0:
+        if _is_non_fast_forward(pushed.stderr):
+            raise GitOpError('non_fast_forward', 'Remote moved — Pull first.', status=409)
+        raise GitOpError('push_failed', _first_line(pushed.stderr) or 'git push failed', status=409)
+
+    return {
+        'ok': True,
+        'provider': created.provider or prov,
+        'repo_full_name': created.full_name,
+        'clone_url': clone_url,
+        'remote': default_remote,
+        'branch': branch,
+    }
+
+
 def do_pull(git: GitRunner) -> dict[str, Any]:
     """``git pull --rebase --autostash`` on the current branch (PRD §11.2).
 
@@ -651,8 +806,12 @@ __all__ = [
     'parse_remote',
     'PullRequestOpener',
     'unconfigured_pr_opener',
+    'CreatedRemote',
+    'RepoCreator',
+    'unconfigured_repo_creator',
     'do_local_init',
     'do_local_status',
+    'do_create_remote',
     'do_pull',
     'do_push',
     'do_diff',

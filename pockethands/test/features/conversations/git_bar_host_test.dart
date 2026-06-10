@@ -61,12 +61,40 @@ const ChatRepoIdentity _repo = ChatRepoIdentity(
 /// failure path. The `Dio` is required by the superclass but never used (every
 /// method is overridden without calling `super`).
 class _FakeGitOpsApi extends GitOpsApi {
-  _FakeGitOpsApi({this.failMerge = false}) : super(dio: Dio());
+  _FakeGitOpsApi({this.failMerge = false, this.failCreateRemote = false})
+      : super(dio: Dio());
 
   final bool failMerge;
+  final bool failCreateRemote;
   int mergeCalls = 0;
   int prCalls = 0;
+  int createRemoteCalls = 0;
   String? mergedTarget;
+  String? createdName;
+  String? createdProvider;
+
+  @override
+  Future<GitCreateRemoteResult> createRemote({
+    required String baseUrl,
+    required String conversationId,
+    required String name,
+    required String provider,
+  }) async {
+    createRemoteCalls++;
+    createdName = name;
+    createdProvider = provider;
+    if (failCreateRemote) {
+      throw const GitOpException(409,
+          'cannot create a remote for an empty project',
+          reason: 'empty_project');
+    }
+    return GitCreateRemoteResult(
+      provider: provider,
+      repoFullName: 'owner/$name',
+      cloneUrl: 'https://example.com/owner/$name.git',
+      branch: 'main',
+    );
+  }
 
   @override
   Future<List<String>> branchesSearch({
@@ -272,13 +300,14 @@ void main() {
     });
 
     testWidgets(
-        'local-first Push with only GitHub linked: no provider drawer (§2.6)',
+        'local-first Push with only GitHub linked: no drawer, creates + pushes (§2.6)',
         (tester) async {
       final controller = StreamController<bool>.broadcast();
       addTearDown(controller.close);
+      final api = _FakeGitOpsApi();
 
       await tester.pumpWidget(_scope(
-        api: _FakeGitOpsApi(),
+        api: api,
         loopActive: controller.stream,
         settings: const GitPublishSettings(),
         repo: null, // local-first: no remote identity
@@ -296,17 +325,22 @@ void main() {
 
       // Only one provider → resolved silently; NO drawer, straight to GitHub.
       expect(find.byKey(kPushProviderDrawerKey), findsNothing);
+      // The remote was auto-created under github and the project pushed (§2.6).
+      expect(api.createRemoteCalls, 1);
+      expect(api.createdProvider, 'github');
+      expect(api.createdName, 'my-test-project');
       expect(find.textContaining('GitHub'), findsOneWidget);
     });
 
     testWidgets(
-        'local-first Push with both linked: bottom-drawer selector appears (§2.6)',
+        'local-first Push with both linked: drawer → GitLab create + push (§2.6)',
         (tester) async {
       final controller = StreamController<bool>.broadcast();
       addTearDown(controller.close);
+      final api = _FakeGitOpsApi();
 
       await tester.pumpWidget(_scope(
-        api: _FakeGitOpsApi(),
+        api: api,
         loopActive: controller.stream,
         settings: const GitPublishSettings(),
         repo: null, // local-first: no remote identity
@@ -326,11 +360,41 @@ void main() {
       expect(find.byKey(kPushProviderGithubTileKey), findsOneWidget);
       expect(find.byKey(kPushProviderGitlabTileKey), findsOneWidget);
 
-      // Picking GitLab resolves the choice (drawer closes, GitLab confirmed).
+      // Picking GitLab resolves the choice (drawer closes) and creates + pushes.
       await tester.tap(find.byKey(kPushProviderGitlabTileKey));
       await tester.pumpAndSettle();
       expect(find.byKey(kPushProviderDrawerKey), findsNothing);
+      expect(api.createRemoteCalls, 1);
+      expect(api.createdProvider, 'gitlab');
       expect(find.textContaining('GitLab'), findsOneWidget);
+    });
+
+    testWidgets(
+        'local-first Push create-remote failure surfaces the server message',
+        (tester) async {
+      final controller = StreamController<bool>.broadcast();
+      addTearDown(controller.close);
+      final api = _FakeGitOpsApi(failCreateRemote: true);
+
+      await tester.pumpWidget(_scope(
+        api: api,
+        loopActive: controller.stream,
+        settings: const GitPublishSettings(),
+        repo: null, // local-first: no remote identity
+        localStatus: const GitLocalStatus(isRepo: true, hasFiles: true),
+        linkedKinds: const <String>['github'],
+      ));
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(kGitBarPushKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(kPushRepoNameCreateKey));
+      await tester.pumpAndSettle();
+
+      expect(api.createRemoteCalls, 1);
+      // The server's empty_project message is surfaced; the project stays local.
+      expect(find.textContaining('nothing to push'), findsOneWidget);
     });
 
     testWidgets(

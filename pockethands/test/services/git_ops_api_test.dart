@@ -121,6 +121,28 @@ void main() {
       expect(empty.branch, '');
     });
 
+    test('GitCreateRemoteResult parses fields; tolerant defaults', () {
+      final r = GitCreateRemoteResult.fromJson(<String, Object?>{
+        'ok': true,
+        'provider': 'gitlab',
+        'repo_full_name': 'group/my-app',
+        'clone_url': 'https://gitlab.com/group/my-app.git',
+        'remote': 'origin',
+        'branch': 'main',
+      });
+      expect(r.provider, 'gitlab');
+      expect(r.repoFullName, 'group/my-app');
+      expect(r.cloneUrl, 'https://gitlab.com/group/my-app.git');
+      expect(r.branch, 'main');
+      expect(r.remote, 'origin');
+      // Missing / null → empty fields, origin default.
+      final empty = GitCreateRemoteResult.fromJson(null);
+      expect(empty.provider, '');
+      expect(empty.repoFullName, '');
+      expect(empty.branch, '');
+      expect(empty.remote, 'origin');
+    });
+
     test('GitPushResult parses branch + remote', () {
       final r = GitPushResult.fromJson(
           <String, Object?>{'ok': true, 'branch': 'ralph/x', 'remote': 'upstream'});
@@ -263,6 +285,60 @@ void main() {
       expect(opts.method, 'GET');
       expect(opts.path, '$_baseUrl/api/v1/git/local-status');
       expect(opts.queryParameters['conversation_id'], 'conv-lf');
+    });
+
+    test('createRemote POSTs name + provider and parses the result', () async {
+      final adapter = _CapturingAdapter((_) async => _json(<String, Object?>{
+            'ok': true,
+            'provider': 'github',
+            'repo_full_name': 'joseph/my-app',
+            'clone_url': 'https://github.com/joseph/my-app.git',
+            'remote': 'origin',
+            'branch': 'main',
+          }));
+      final api = GitOpsApi(dio: _buildDio(adapter));
+
+      final r = await api.createRemote(
+        baseUrl: _baseUrl,
+        conversationId: 'conv-lf',
+        name: 'My App',
+        provider: 'github',
+      );
+
+      expect(r.provider, 'github');
+      expect(r.repoFullName, 'joseph/my-app');
+      expect(r.branch, 'main');
+      final opts = adapter.lastOptions!;
+      expect(opts.method, 'POST');
+      expect(opts.path, '$_baseUrl/api/v1/git/create-remote');
+      final body = opts.data as Map;
+      expect(body['conversation_id'], 'conv-lf');
+      expect(body['name'], 'My App');
+      expect(body['provider'], 'github');
+    });
+
+    test('createRemote maps an empty_project rejection to a user message',
+        () async {
+      final adapter = _CapturingAdapter((_) async => _json(
+            <String, Object?>{
+              'reason': 'empty_project',
+              'detail': 'cannot create a remote for an empty project',
+            },
+            status: 409,
+          ));
+      final api = GitOpsApi(dio: _buildDio(adapter));
+
+      await expectLater(
+        api.createRemote(
+          baseUrl: _baseUrl,
+          conversationId: 'c',
+          name: 'app',
+          provider: 'github',
+        ),
+        throwsA(isA<GitOpException>()
+            .having((e) => e.reason, 'reason', 'empty_project')
+            .having((e) => e.userMessage, 'userMessage', contains('nothing to push'))),
+      );
     });
 
     test('pull POSTs the conversation_id and parses the result', () async {

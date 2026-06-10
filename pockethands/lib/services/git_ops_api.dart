@@ -117,6 +117,13 @@ class GitOpException implements Exception {
     'pr_failed': 'Could not open the pull request.',
     // local-first new project (PRD §2.6)
     'init_failed': 'Could not set up a local git repo for this project.',
+    // create-remote (PRD §2.6 — auto-create remote + push)
+    'empty_project':
+        'There’s nothing to push yet — create some files first.',
+    'remote_exists': 'This project already has a remote.',
+    'repo_creator_unconfigured':
+        'Creating repositories is not set up on this server.',
+    'create_remote_failed': 'Could not create the repository.',
     // routing / validation
     'invalid_request': 'That request was missing or had an invalid value.',
     'not_a_repo': 'This conversation has no git repository yet.',
@@ -196,6 +203,47 @@ class GitLocalStatus {
       hasFiles: _boolOr(m?['has_files'], false),
       hasRemote: _boolOr(m?['has_remote'], false),
       branch: _strOr(m?['branch'], ''),
+    );
+  }
+}
+
+/// Result of `POST /api/v1/git/create-remote` (`{ok, provider, repo_full_name,
+/// clone_url, remote, branch}`) — the local-first auto-create-remote + push flow
+/// (PRD §2.6 / deliverable 6). The GitBar uses this to confirm the push and to
+/// refresh the chat's repo identity so it shows as a normal remote repo.
+@immutable
+class GitCreateRemoteResult {
+  const GitCreateRemoteResult({
+    required this.provider,
+    required this.repoFullName,
+    required this.cloneUrl,
+    required this.branch,
+    this.remote = 'origin',
+  });
+
+  /// `"github"` | `"gitlab"` — the provider the repo was created under.
+  final String provider;
+
+  /// The new repo's `owner/repo` path.
+  final String repoFullName;
+
+  /// The clone URL `origin` was set to.
+  final String cloneUrl;
+
+  /// The branch that was pushed (the project's initial/default branch).
+  final String branch;
+
+  /// The git remote name the URL was added under (always `origin`).
+  final String remote;
+
+  factory GitCreateRemoteResult.fromJson(Object? raw) {
+    final m = _map(raw);
+    return GitCreateRemoteResult(
+      provider: _strOr(m?['provider'], ''),
+      repoFullName: _strOr(m?['repo_full_name'], ''),
+      cloneUrl: _strOr(m?['clone_url'], ''),
+      branch: _strOr(m?['branch'], ''),
+      remote: _strOr(m?['remote'], 'origin'),
     );
   }
 }
@@ -518,6 +566,27 @@ class GitOpsApi {
       'conversation_id': conversationId,
     });
     return GitLocalStatus.fromJson(data);
+  }
+
+  /// `POST /create-remote` — create a remote repo for a no-remote local-first
+  /// project and push it (PRD §2.6 / deliverable 6). [name] is the validated
+  /// repo slug the user confirmed in the name dialog; [provider] is the resolved
+  /// `github`/`gitlab` kind. The server holds the user's provider OAuth token and
+  /// rejects an empty project. Returns the new repo identity so the client can
+  /// refresh the GitBar to a normal remote repo.
+  Future<GitCreateRemoteResult> createRemote({
+    required String baseUrl,
+    required String conversationId,
+    required String name,
+    required String provider,
+  }) async {
+    final data =
+        await _post('$_base/create-remote', baseUrl, <String, dynamic>{
+      'conversation_id': conversationId,
+      'name': name,
+      'provider': provider,
+    });
+    return GitCreateRemoteResult.fromJson(data);
   }
 
   /// `POST /pull` — rebase-autostash pull of the conversation's branch (§11.2).

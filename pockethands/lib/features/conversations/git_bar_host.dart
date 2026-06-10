@@ -180,11 +180,14 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
   }
 
   Future<void> _push() async {
-    // Local-first project with no remote yet → tapping Push names the project
-    // first (PRD §2.6 step 3). The provider selection + remote create + push
-    // land in the following tracker tasks; here we own only the name prompt.
+    // Local-first project with no remote yet → tapping Push runs the
+    // name → provider → create-remote → push flow (PRD §2.6 step 3). Once a
+    // remote exists (a real repo identity, OR the local-status probe reports a
+    // remote after a successful create-remote) it's a normal push.
     final repo = ref.read(conversationRepoIdentityProvider(_id)).valueOrNull;
-    if (repo == null) {
+    final localStatus = ref.read(chatLocalGitStatusProvider(_id)).valueOrNull;
+    final hasRemote = repo != null || (localStatus?.hasRemote ?? false);
+    if (!hasRemote) {
       await _promptRepoNameForPush();
       return;
     }
@@ -199,13 +202,16 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
     }
   }
 
-  /// Prompt for a repository name when pushing a no-remote local-first project
-  /// (PRD §2.6 step 3). Pre-fills a sanitized slug derived from the chat title
-  /// (resolved open question O1) which the user can edit; validation lives in
-  /// the dialog. After the name is confirmed it resolves the target provider
-  /// (silent when only one is linked, a bottom-drawer when both are) — the
-  /// create-remote & push using the chosen name + provider land in the
-  /// following tracker task.
+  /// Prompt for a repository name when pushing a no-remote local-first project,
+  /// then create the remote + push (PRD §2.6 step 3). Pre-fills a sanitized slug
+  /// derived from the chat title (resolved open question O1) which the user can
+  /// edit; validation lives in the dialog. After the name is confirmed it
+  /// resolves the target provider (silent when only one is linked, a
+  /// bottom-drawer when both are), then calls `create-remote` to auto-create the
+  /// repo under that provider and push. On success it refreshes the repo identity
+  /// + local-status probe so the chat shows as a normal remote repo (push/pull
+  /// work); on failure it surfaces the server's message and leaves the project
+  /// local so the tap can be retried.
   Future<void> _promptRepoNameForPush() async {
     String title = '';
     try {
@@ -235,11 +241,30 @@ class _GitBarHostState extends ConsumerState<GitBarHost> {
     }
 
     if (!mounted) return;
-    // TODO(tracker §2.6): create-remote & push using [name] on [provider].
-    // Until then, confirm the resolved choice so the tap is never a silent
-    // no-op.
-    _notify('Project "$name" will be created on '
-        '${provider == kPushProviderGitlab ? 'GitLab' : 'GitHub'}.');
+    final providerLabel =
+        provider == kPushProviderGitlab ? 'GitLab' : 'GitHub';
+    // Auto-create the remote repo under the chosen provider and push (PRD §2.6
+    // step 3 — "All automatic from here").
+    setState(() => _busy = true);
+    try {
+      final res = await _api().createRemote(
+        baseUrl: _baseUrl(),
+        conversationId: _id,
+        name: name,
+        provider: provider,
+      );
+      _notify('Created ${res.repoFullName.isEmpty ? name : res.repoFullName} '
+          'on $providerLabel and pushed.');
+      // A remote now exists → refresh the visibility probe (Pull appears, and
+      // Push becomes a plain push) and the repo identity so the chat shows as a
+      // normal remote repo (PRD §2.6 — "push/pull work").
+      ref.invalidate(chatLocalGitStatusProvider(_id));
+      ref.invalidate(conversationRepoIdentityProvider(_id));
+    } on GitOpException catch (e) {
+      _notify(e.userMessage);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   // ── Review & Merge (§11.4 / §11.5) ──────────────────────────────────
