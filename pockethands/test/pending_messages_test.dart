@@ -378,6 +378,10 @@ void main() {
       expect(find.byKey(const ValueKey('chat-pending-header')),
           findsOneWidget);
       expect(find.text('1 queued — agent is busy'), findsOneWidget);
+      // Expand the slim count banner to reveal the chip list (PRD §2.3).
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
       // The chip carries our text.
       expect(
         find.descendant(
@@ -569,6 +573,11 @@ void main() {
       // Header reads "2 queued — agent is busy".
       expect(find.text('2 queued — agent is busy'), findsOneWidget);
 
+      // Expand the slim count banner to reveal the chips (PRD §2.3).
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
+
       // Tap the × on the first chip. The chips share a tooltip we
       // can target with `find.byTooltip` — first match is the first
       // chip.
@@ -676,6 +685,11 @@ void main() {
       await queueMsg(tester, 'second');
       expect(find.text('2 queued — agent is busy'), findsOneWidget);
 
+      // Expand the slim count banner to reveal the chips (PRD §2.3).
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
+
       // Tap the first chip's text to open the edit dialog.
       await tester.tap(find.text('first'));
       await tester.pumpAndSettle();
@@ -723,6 +737,11 @@ void main() {
 
       await queueMsg(tester, 'gone');
       await queueMsg(tester, 'stay');
+
+      // Expand the slim count banner to reveal the chips (PRD §2.3).
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
 
       final closeFinder = find.descendant(
         of: find.byKey(const ValueKey('chat-pending-bar')),
@@ -806,6 +825,10 @@ void main() {
       expect(find.text('1 queued offline — will send on reconnect'),
           findsOneWidget);
       expect(find.text('1 queued — agent is busy'), findsNothing);
+      // Expand the slim count banner to reveal the offline chip (PRD §2.3).
+      await tester.tap(
+          find.byKey(const ValueKey('chat-pending-banner-toggle')));
+      await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('chat-pending-offline-label-0')),
           findsOneWidget);
       expect(

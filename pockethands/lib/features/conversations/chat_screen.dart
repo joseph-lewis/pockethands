@@ -3486,21 +3486,36 @@ class _FilePreviewRow extends StatelessWidget {
 //     local-only mirror (documented gap) — see
 //     `pending_messages_service.dart`.
 
-class PendingMessagesBar extends ConsumerWidget {
+class PendingMessagesBar extends ConsumerStatefulWidget {
   const PendingMessagesBar({super.key, required this.conversationId});
 
   final String conversationId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PendingMessagesBar> createState() =>
+      _PendingMessagesBarState();
+}
+
+class _PendingMessagesBarState extends ConsumerState<PendingMessagesBar> {
+  // PRD §2.3 (deliverable 3): the queued-message bar is a slim, tappable COUNT
+  // BANNER by default. Collapsed, it shows just the queued count as a thin pill
+  // directly above the composer; tapping it reveals the existing
+  // reorder/edit/delete chip list. Collapsed-by-default keeps the queue
+  // unobtrusive and the composer flush against the message list. The expand
+  // sizing/scroll cap + live-append polish are tracked as later tasks; this
+  // task introduces the collapsed count banner without changing queue logic.
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
     final pending = ref
-        .watch(chatEventsControllerProvider(conversationId))
+        .watch(chatEventsControllerProvider(widget.conversationId))
         .pending;
     if (pending.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final notifier =
-        ref.read(chatEventsControllerProvider(conversationId).notifier);
+    final notifier = ref
+        .read(chatEventsControllerProvider(widget.conversationId).notifier);
 
     // When any row was buffered to the offline outbox (PRD §4.6) the queue is
     // waiting on reconnect, not on a busy agent — say so in the header.
@@ -3520,65 +3535,86 @@ class PendingMessagesBar extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Icon(
-                  anyOffline ? Icons.cloud_off : Icons.schedule,
-                  size: 16,
-                  color: scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    headerLabel,
-                    key: const ValueKey('chat-pending-header'),
-                    style: textTheme.labelMedium?.copyWith(
+            // Slim count banner: a thin, tappable pill showing the queued
+            // count. Tap to expand/collapse the queue's chip list below.
+            InkWell(
+              key: const ValueKey('chat-pending-banner-toggle'),
+              onTap: () => setState(() => _expanded = !_expanded),
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  children: [
+                    Icon(
+                      _expanded
+                          ? Icons.keyboard_arrow_down
+                          : Icons.keyboard_arrow_right,
+                      size: 18,
                       color: scheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
                     ),
-                  ),
-                ),
-                if (pending.length > 1)
-                  Text(
-                    'drag to reorder · tap to edit',
-                    key: const ValueKey('chat-pending-hint'),
-                    style: textTheme.labelSmall?.copyWith(
-                      color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                    const SizedBox(width: 2),
+                    Icon(
+                      anyOffline ? Icons.cloud_off : Icons.schedule,
+                      size: 16,
+                      color: scheme.onSurfaceVariant,
                     ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            SizedBox(
-              height: 48,
-              child: ReorderableListView.builder(
-                scrollDirection: Axis.horizontal,
-                buildDefaultDragHandles: false,
-                itemCount: pending.length,
-                // onReorder→onReorderItem migration changes newIndex semantics
-                // across the handler + its widget tests; deferred as a standalone
-                // migration to keep behavior identical.
-                // ignore: deprecated_member_use
-                onReorder: notifier.reorderPending,
-                proxyDecorator: (child, index, animation) => Material(
-                  color: Colors.transparent,
-                  elevation: 4,
-                  child: child,
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        headerLabel,
+                        key: const ValueKey('chat-pending-header'),
+                        style: textTheme.labelMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (_expanded && pending.length > 1)
+                      Text(
+                        'drag to reorder · tap to edit',
+                        key: const ValueKey('chat-pending-hint'),
+                        style: textTheme.labelSmall?.copyWith(
+                          color:
+                              scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                        ),
+                      ),
+                  ],
                 ),
-                itemBuilder: (context, i) {
-                  final row = pending[i];
-                  return _PendingChip(
-                    key: ValueKey('chat-pending-chip-${row.id}'),
-                    index: i,
-                    text: row.text ?? '',
-                    isOffline: row.isOffline,
-                    onRemove: () => notifier.deletePending(row.id),
-                    onEdit: (newText) =>
-                        notifier.editPending(row.id, newText),
-                  );
-                },
               ),
             ),
+            if (_expanded) ...[
+              const SizedBox(height: 6),
+              SizedBox(
+                height: 48,
+                child: ReorderableListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  buildDefaultDragHandles: false,
+                  itemCount: pending.length,
+                  // onReorder→onReorderItem migration changes newIndex semantics
+                  // across the handler + its widget tests; deferred as a
+                  // standalone migration to keep behavior identical.
+                  // ignore: deprecated_member_use
+                  onReorder: notifier.reorderPending,
+                  proxyDecorator: (child, index, animation) => Material(
+                    color: Colors.transparent,
+                    elevation: 4,
+                    child: child,
+                  ),
+                  itemBuilder: (context, i) {
+                    final row = pending[i];
+                    return _PendingChip(
+                      key: ValueKey('chat-pending-chip-${row.id}'),
+                      index: i,
+                      text: row.text ?? '',
+                      isOffline: row.isOffline,
+                      onRemove: () => notifier.deletePending(row.id),
+                      onEdit: (newText) =>
+                          notifier.editPending(row.id, newText),
+                    );
+                  },
+                ),
+              ),
+            ],
           ],
         ),
       ),
