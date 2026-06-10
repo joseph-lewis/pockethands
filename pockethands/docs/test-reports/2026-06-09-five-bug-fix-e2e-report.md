@@ -205,6 +205,68 @@ Bug 3 (Agent Config Sync "Dismiss" → HTTP 405) requires deploying the `.pocket
 
 ---
 
+## Bug 5: APK Build Failure → "Send to AI" Self-Heal Flow
+
+### Status: ✅ PASS (T5.1 + T5.2 verified live on emulator with real hub2one build failure)
+
+### Findings
+
+**T5.1 — "Send to AI" shows + routes on a real failed build:** ✅ VERIFIED LIVE (Marionette, emulator-5554)
+
+Drove the full flow on the known-failing repo `bclewisenterprises/hub2one`:
+1. Home → tapped project `bclewisenterprises/hub2one` → project detail screen.
+2. Tapped `install-target-button` → "Install as…" picker (`install-target-picker`).
+3. Tapped `install-target-android` → real APK build started (Cloning → Detecting → Building → Signing → Finalizing stages streamed; `apk-build-timer` ticked).
+4. Build **failed at ~20s** with **"A dependency could not be resolved."** → tapped `apk-build-close-button`.
+5. **`apk-error-dialog` appeared** with:
+   - Title "Build failed"
+   - **`Cause: missing_dep`** ✅ (correctly classified → `isApkErrorAiFixable` returns true)
+   - Full log tail (real Gradle/pub output, see T5.2)
+   - Both `apk-error-close-button` and **`apk-send-to-ai-button`** (enabled) ✅
+6. Tapped **`apk-send-to-ai-button`** → **routed to NewChatScreen** titled "New chat — bclewisenterprises/hub2one" ✅
+7. **`new-chat-initial-message` prefilled** with the build-error seed for that exact repo ✅
+
+Gating + routing work end-to-end. The user's "clearly not routing" concern is disproven — it routes correctly to a repo-scoped new chat.
+
+**T5.2 — AI gets the REAL error (v69 log tail):** ✅ VERIFIED LIVE
+
+The prefilled seed message carried the **actual** build log, not a placeholder:
+```
+The GoCode "Install" build for this Android app failed. Please read the
+relevant code, fix the build issue if you can, commit/push per my git
+settings, then tell me to press Install again...
+
+Repo: bclewisenterprises/hub2one (github)
+Ref: (default branch)
+Module: FlutterApp/Hub2One
+Failed stage: building
+Error kind: missing_dep
+Hint: A dependency could not be resolved.
+
+Build log:
+```
+Resolving dependencies...
+Because hub2one depends on floating_bubble_overlay from path which doesn't
+exist (No pubspec.yaml found for package floating_bubble_overlay in
+/work/FlutterApp/Hub2One/packages/floating_bubble_overlay.), version solving
+failed.
+Failed to update packages.
+```
+```
+The live server (v69+) returns the real `missing_dep` log tail — **no redeploy needed for Bug 5** (confirmed: the seed contains the genuine pub-get error, not an empty placeholder).
+
+**Smoke gate:** ✅ `flutter analyze` clean (No issues found); `apk_error_dialog_test.dart` 9/9 pass (gating, seed builder, dialog button contract).
+
+### Screenshots (captured via Marionette)
+- `2026-06-09-bug5-error-dialog-send-to-ai-1.png` — error dialog with Cause: missing_dep + log tail + Send to AI button
+- `2026-06-09-bug5-new-chat-prefilled-1.png` — NewChatScreen for hub2one prefilled with the build-error seed
+
+### Conclusion
+
+**Bug 5 (T5.1 + T5.2) FIXED + verified live.** Send-to-AI shows on a real classified build failure, routes to a repo-scoped new chat, and carries the genuine build log tail. Remaining Bug-5 sub-tasks (T5.3 install-button cache, T5.4 web deploy) tracked separately.
+
+---
+
 ## Screens Tested
 
 | Screen | Screenshot | Status |
