@@ -292,3 +292,13 @@
 - Files changed: pockethands/docs/test-reports/2026-06-09-five-bug-fix-e2e-report.md (T5.3 note + Screens table), .homer/tracker.md (5 T5-E2E boxes checked)
 - Commit: (this iter)
 - Notes: Oracle Prime drove Marionette E2E. hub2one project: install-target-button appeared immediately (cache working). Tapped Android build → "Build failed" + apk-error-dialog with Cause:missing_dep + apk-send-to-ai-button. Tapped Send to AI → NewChatScreen prefilled with repo/error/log tail. All T5-E2E acceptance criteria met. Web deploy already verified in iter-044. Bug 5 ✅ PASS.
+
+### iter-046b @ 2026-06-10 18:25
+- Task picked: T-FINAL — Write human-facing report (add Bugs Fixed summary table)
+- Result: success
+- Tests: N/A (report task)
+- Lint: N/A
+- Sentinel: skipped
+- Files changed: pockethands/docs/test-reports/2026-06-09-five-bug-fix-e2e-report.md (added Bugs Fixed table), .homer/tracker.md (T-FINAL checked)
+- Commit: (this iter)
+- Notes: Added "Bugs Fixed — Summary Table" with pass/fail for all 5 bugs before Screens Tested section. Report already had comprehensive per-bug sections; table provides the required summary view. T-FINAL box checked.

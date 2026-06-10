@@ -289,6 +289,18 @@ Drove the web deploy flow end-to-end on `joseph-lewis/bigsms-release-console` (a
 
 ---
 
+## Bugs Fixed — Summary Table
+
+| Bug | Description | Status | Notes |
+|-----|-------------|--------|-------|
+| Bug 1 | On-Device LLM Download 401 + LLM-Profiles Menu Restructure | ✅ PASS | Menu restructure verified on emulator; download gate works correctly (device RAM limit) |
+| Bug 2 | Stale Home "Recent Chats" + Raw Tool Noise + Missing Autopilot Badge + Deep-Link | ✅ PASS | Tool chips confirmed live on emulator; freshness + deep-link code-verified |
+| Bug 3 | Agent Config Sync "Dismiss" → HTTP 405 + Confusing Empty State | ✅ PASS | T3.1 graceful 405 clear + T3.3 empty-state + T3.5 v70 deployed; Dismiss verified on emulator |
+| Bug 4 | Active Runs Shows Stale/Idle Conversations + "Unknown" Status | ✅ PASS | Filter + friendly names + status pill + type badge verified on emulator (empty state correct) |
+| Bug 5 | Send-to-AI Not Routing + Install Button Flash + Web Deploy Missing | ✅ PASS | Send-to-AI routes with real log tail; install button instant from cache; web deploy live URL returned |
+
+---
+
 ## Screens Tested
 
 | Screen | Screenshot | Status |

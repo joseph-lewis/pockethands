@@ -394,6 +394,14 @@ Once Marionette `get_interactive_elements` or `take_screenshots` confirms the as
 
 **Rule going forward:** After adding a new provider dependency to an existing provider (especially FutureProviders), grep for all test files that override the parent provider and ADD the new dependency override to each. Pattern: `grep -rn "apkDetectServiceProvider\|webDetectServiceProvider" test/` → check those test files for the new dep override.
 
+### [2026-06-10 18:25] T-FINAL LESSON — "Report already exists" ≠ T-FINAL done; check for the REQUIRED summary table, add it, check box, commit
+
+**Symptom:** Worker stalled 4 rounds on T-FINAL reading/grepping the report without adding the missing element or checking the box.
+
+**Root cause:** T-FINAL requires a "Bugs Fixed" summary table with pass/fail per bug. The report had per-bug sections but NO summary table — so the acceptance criterion was not met. Worker saw "report exists + status: complete" and froze instead of adding the one missing piece.
+
+**Rule going forward:** T-FINAL acceptance = report EXISTS + has ALL required sections: (1) Summary, (2) 🚩 HUMAN-NEEDED, (3) per-bug findings, (4) **Bugs Fixed summary table** (pass/fail row per bug), (5) Screens Tested table. grep for "Bugs Fixed" — if absent, add it in ONE `edit_file` before the Screens Tested section, check the box with python3, commit. Total work: 3 operations.
+
 ### [2026-06-10 18:12] T5-E2E LESSON — After Marionette confirms ALL assertions: use python3 to batch-check tracker boxes, then commit IMMEDIATELY
 
 **Symptom:** Worker confirmed all 5 T5-E2E items via Marionette (install-target-button present, apk-error-dialog + apk-send-to-ai-button visible, Send-to-AI routes to NewChatScreen, web deploy verified in prior iter) but spiraled 36 rounds editing the report without ever checking the tracker boxes or committing.
