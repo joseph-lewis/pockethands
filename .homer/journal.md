@@ -179,3 +179,11 @@
 - Report: E2E report updated with Bug 3 section; WSL redeploy flagged as HUMAN-NEEDED
 - Commit: fcc710b6
 - Result: success
+
+## iter-035 - 2026-06-10 16:11 - T3.2 (clear stale status, acceptance-only)
+- Task: T3.2 - Clear the user's stale status (best-effort).
+- Finding: ACCEPTANCE-ONLY task, no new code. T3.1 (commit fcc710b6) already delivers both paths: clearLastSyncStatus() maps 200->success clear (redeployed server) AND 405->graceful local clear (old server). Both flip hasNeverSynced:true + clear the result so 'Errors: 1' is no longer a dead-end - exactly T3.2's acceptance.
+- Verify: Bug-3 scoped tests 32/32 pass (incl. #29 405-local-clear, #27 Dismiss-calls-clear-and-errors-disappear); flutter analyze --no-fatal-infos -> No issues found.
+- Prime takeover (round 4): cheap worker stalled 4 rounds hunting for code to write on an acceptance-only task. Prime confirmed the outcome holds, flipped the box, recorded a guardrail lesson.
+- Box flipped: T3.2.
+- Result: success

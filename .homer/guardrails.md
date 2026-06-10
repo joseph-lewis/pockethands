@@ -292,3 +292,11 @@ No more source file reads needed. The implementation is done. Move on.
 - The E2E report already documents Bug 2 as ✅ PASS with these exact caveats.
 
 **Rule going forward (HARD):** For an E2E task, once Marionette has CONFIRMED the assertion (keys present in the live tree) AND the report documents it, the verification gate is SATISFIED. Do NOT reconnect Marionette "to be sure", do NOT re-POST to the upload endpoint, do NOT retry the adb deep-link. The ONLY remaining work is: (1) flip the verified tracker boxes (`sed -i '' 'N,Ms/^- \[ \]/- [x]/'`), (2) `git add -f .homer/tracker.md` + `git commit`, (3) exit HOMER_ITER_OK. Env-limited sub-steps (upload-JWT, FCM-tap) are flagged in the report as code-verified — they do NOT block the box flip.
+
+### [2026-06-10 16:11] T3.2 LESSON — Some tracker tasks are ACCEPTANCE-ONLY (no new code); a prior task already satisfied them
+
+**Trigger:** Worker stalled 4 rounds on T3.2 ("Clear the user's stale status (best-effort)") reading/grepping files hunting for code to write — but T3.2 needs NO new code.
+
+**Root cause:** T3.2's acceptance ("Either way the 'Errors: 1' should no longer be a dead-end") was ALREADY fully satisfied by T3.1 (commit fcc710b6): `clearLastSyncStatus()` maps **200→success clear** (redeployed server) AND **405→graceful local clear** (old server). Both paths flip `hasNeverSynced: true` + clear the result. T3.2 literally says "If the live server already has the DELETE endpoint... one tap clears it. If not, T3.1(a) makes Dismiss appear to work" — i.e. it is the ACCEPTANCE statement for T3.1's dual-path logic, not a separate code task.
+
+**Rule going forward (HARD):** Before hunting for code to write, RE-READ the task line. If it describes an OUTCOME that a PRIOR completed task already delivers (it references that prior task by name, e.g. "T3.1(a) makes..."), it is an ACCEPTANCE-ONLY task. The work is: (1) run the scoped tests + analyze to CONFIRM the outcome holds, (2) flip the box with a note citing the prior commit, (3) commit. Do NOT invent new code for a task whose acceptance is already met. Grep the journal for the referenced task's commit to confirm. Acceptance-only tasks are common in this PRD (smoke/verify/gate lines).
