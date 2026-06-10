@@ -253,7 +253,7 @@ failed.
 Failed to update packages.
 ```
 ```
-The live server (v69+) returns the real `missing_dep` log tail — **no redeploy needed for Bug 5** (confirmed: the seed contains the genuine pub-get error, not an empty placeholder).
+The live server (v69+) returns the real `missing_dep` log tail — **no redeploy needed for Bug 5** (confirmed: the seed contains the genuine pub-get error, not an empty placeholder). Per PRD §10.1, Bug 5's server-side v69 log-tail fix is already deployed; this is NOT a HUMAN-NEEDED redeploy flag — the image is current.
 
 **Smoke gate:** ✅ `flutter analyze` clean (No issues found); `apk_error_dialog_test.dart` 9/9 pass (gating, seed builder, dialog button contract).
 

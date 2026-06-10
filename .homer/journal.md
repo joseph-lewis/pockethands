@@ -245,3 +245,13 @@
 - Multiple Prime takeovers (rounds 4, 23) — worker stalled after hot_reload returned empty state; kept looking at screen without updating report/flipping boxes/committing
 - Boxes flipped: T4-E2E (all 5 boxes)
 - Result: success
+
+### iter-041 @ 2026-06-10 17:11
+- Task picked: T5.2 — Ensure AI gets the real log tail (v69) or FLAG redeploy
+- Result: success (ACCEPTANCE-ONLY — no new code)
+- Verified: buildApkErrorSeed() (apk_error_dialog.dart:104/154) inlines result.logTail into the seed (capped 6000 chars); PRD §10.1 confirms running WSL image IS v69 (real-tail fix already live — NO redeploy, NO HUMAN-NEEDED flag)
+- Live evidence already in report: hub2one Send-to-AI seed carried the genuine pub-get/Gradle log tail, not a placeholder
+- Tests: apk_error_dialog_test.dart 9/9 pass; flutter analyze clean (No issues found)
+- Report updated: Bug 5 T5.2 note clarified — v69 already deployed, not a redeploy flag
+- Boxes flipped: T5.2 (both the §6.2 long-form line AND the §8 short tracker line)
+- Prime takeovers (rounds 4, 21) — worker stalled re-reading apk source then stalled on final journal+commit housekeeping
