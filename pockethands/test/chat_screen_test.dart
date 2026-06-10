@@ -491,6 +491,87 @@ void main() {
       expect(find.text('resume line 0'), findsNothing);
     });
 
+    testWidgets(
+        'scrolling up to read history is NOT undone when a new message '
+        'arrives on a poll (PRD §2.1 deliverable 1 — respect manual scroll)',
+        (tester) async {
+      // PRD §2.1: after the one-shot open-at-bottom anchor, a user who has
+      // scrolled UP to read history must NOT be force-scrolled back to the
+      // bottom when a new message lands on a poll. The `_didInitialJump`
+      // guard means later poll-driven rebuilds never re-jump; this test
+      // proves the scroll offset the user chose survives a new arrival.
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      final backlog = <Map<String, Object?>>[
+        for (var i = 0; i < 40; i++)
+          {
+            'id': 'evt-$i',
+            'kind': 'message',
+            'role': i.isEven ? 'user' : 'assistant',
+            'content': 'history line $i',
+            'timestamp':
+                '2024-01-02T03:04:${(5 + i).toString().padLeft(2, '0')}Z',
+          },
+      ];
+      // First poll: the full backlog (view anchors to newest at the bottom).
+      // Second poll: a brand-new agent message arriving while the user is
+      // reading history at the top.
+      final adapter = _FakeAdapter();
+      adapter.script([
+        backlog,
+        <Map<String, Object?>>[
+          {
+            'id': 'evt-new',
+            'kind': 'message',
+            'role': 'assistant',
+            'content': 'brand new arrival',
+            'timestamp': '2024-01-02T03:05:00Z',
+          },
+        ],
+      ]);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+        pollInterval: const Duration(milliseconds: 50),
+      ));
+      // Drain the first poll + run the one-shot bottom jump.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump();
+
+      // The message list's scroll position. The ListView's own Scrollable is
+      // the first in the tree (bubbles may nest their own horizontal code
+      // scrollables further down, so we cannot match by descendant alone).
+      ScrollPosition listPosition() => tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+
+      // Anchored at the bottom: newest visible, oldest off the top.
+      expect(find.text('history line 39'), findsOneWidget);
+      expect(find.text('history line 0'), findsNothing);
+
+      // User scrolls all the way UP to read the start of the conversation.
+      listPosition().jumpTo(0);
+      await tester.pump();
+      expect(find.text('history line 0'), findsOneWidget);
+      expect(listPosition().pixels, 0);
+
+      // A new agent message lands on the next poll.
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump();
+
+      // The new arrival was appended (transcript grew)…
+      expect(listPosition().maxScrollExtent, greaterThan(0));
+      // …but the user is STILL parked at the top reading history — not yanked
+      // to the bottom. Oldest line still on screen; the brand-new arrival
+      // (appended below) is off-screen.
+      expect(listPosition().pixels, 0);
+      expect(find.text('history line 0'), findsOneWidget);
+      expect(find.text('brand new arrival'), findsNothing);
+    });
+
     testWidgets('shows the empty state when the backlog is empty',
         (tester) async {
       final store = InMemoryAccountStore();
