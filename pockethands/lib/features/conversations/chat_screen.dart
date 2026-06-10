@@ -3753,14 +3753,63 @@ class _EditPendingDialogState extends State<_EditPendingDialog> {
   }
 }
 
-class _MessageList extends ConsumerWidget {
+class _MessageList extends ConsumerStatefulWidget {
   const _MessageList({required this.messages, required this.conversationId});
   final List<ConversationEvent> messages;
   final String conversationId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_MessageList> createState() => _MessageListState();
+}
+
+class _MessageListState extends ConsumerState<_MessageList> {
+  final ScrollController _scrollController = ScrollController();
+
+  // PRD §2.1 (deliverable 1): on first open of a chat that already has
+  // messages, land on the NEWEST message ("where we left off") instead of
+  // the oldest at the top. One-shot — guarded so later poll-driven rebuilds
+  // never yank a user who has scrolled up to read history.
+  bool _didInitialJump = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleInitialJump();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MessageList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Messages can arrive asynchronously after the first build (the list may
+    // be briefly empty, then filled once events load). If we haven't anchored
+    // to the bottom yet and there is now something to show, do the one-shot
+    // jump.
+    if (!_didInitialJump && widget.messages.isNotEmpty) {
+      _scheduleInitialJump();
+    }
+  }
+
+  void _scheduleInitialJump() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _didInitialJump) return;
+      if (!_scrollController.hasClients || widget.messages.isEmpty) return;
+      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+      _didInitialJump = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final messages = widget.messages;
+    final conversationId = widget.conversationId;
     return ListView.separated(
+      controller: _scrollController,
       // Always-scrollable so RefreshIndicator engages even for short
       // lists (matches ProjectDetailScreen).
       physics: const AlwaysScrollableScrollPhysics(),
@@ -3779,7 +3828,7 @@ class _MessageList extends ConsumerWidget {
             key: ValueKey('question-card-${round.roundId}'),
             round: round,
             onSubmit: (answer, summary) =>
-                _submitAnswerRound(ref, answer, summary),
+                _submitAnswerRound(answer, summary),
           );
         }
         // T13b: a Failed optimistic row gets Retry / Discard wired to the
@@ -3811,10 +3860,10 @@ class _MessageList extends ConsumerWidget {
   /// the optimistic-message mechanism). Returns true on success so the
   /// card can lock itself.
   Future<bool> _submitAnswerRound(
-    WidgetRef ref,
     AnswerRound answer,
     String summary,
   ) async {
+    final conversationId = widget.conversationId;
     final baseUrl = ref.read(serverConfigProvider).baseUrl;
     final service = ref.read(answerRoundServiceProvider);
     final notifier =

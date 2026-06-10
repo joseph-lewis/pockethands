@@ -405,6 +405,40 @@ void main() {
           '/api/v1/conversation/conv-1/events/search');
     });
 
+    testWidgets(
+        'opens an existing chat scrolled to the NEWEST message at the bottom '
+        '(PRD §2.1 deliverable 1)', (tester) async {
+      final store = InMemoryAccountStore();
+      await _seedActiveAccount(store);
+      // Seed enough messages to overflow the test viewport so "top" vs
+      // "bottom" is observable: ListView builds lazily, so the OLDEST rows are
+      // not in the tree when we open at the bottom, and the NEWEST are.
+      final backlog = <Map<String, Object?>>[
+        for (var i = 0; i < 40; i++)
+          {
+            'id': 'evt-$i',
+            'kind': 'message',
+            'role': i.isEven ? 'user' : 'assistant',
+            'content': 'scroll line $i',
+            'timestamp':
+                '2024-01-02T03:04:${(5 + i).toString().padLeft(2, '0')}Z',
+          },
+      ];
+      final adapter = _FakeAdapter(statusCode: 200, body: backlog);
+      await tester.pumpWidget(_harness(
+        store: store,
+        adapter: adapter,
+        conversationId: 'conv-1',
+      ));
+      await tester.pumpAndSettle();
+
+      // Newest message is visible at the bottom; oldest is scrolled off-screen
+      // above (and thus not built by the lazy ListView). Opening at the TOP
+      // would invert both expectations.
+      expect(find.text('scroll line 39'), findsOneWidget);
+      expect(find.text('scroll line 0'), findsNothing);
+    });
+
     testWidgets('shows the empty state when the backlog is empty',
         (tester) async {
       final store = InMemoryAccountStore();
