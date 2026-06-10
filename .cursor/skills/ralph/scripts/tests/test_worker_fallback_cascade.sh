@@ -127,17 +127,34 @@ run_cascade() {
   OH_RESCUE_PROFILE=""
   oh_poll_loop "$base" "$conv_id" "$poll" "$IDLE_TIMEOUT" "$TOTAL_TIMEOUT" "$prof"
   if [[ -z "$OH_RESCUE_PROFILE" || "$OH_RESCUE_PROFILE" == "null" ]]; then
+    local _failed_prof="$OH_WORKER_PROFILE"
     while oh_marker_is_capability_fail "$OH_TURN_MARKER" \
           && (( OH_CASCADE_IDX < ${#OH_WORKER_FALLBACKS[@]} )); do
-      local _next="${OH_WORKER_FALLBACKS[$OH_CASCADE_IDX]}"
-      OH_CASCADE_IDX=$(( OH_CASCADE_IDX + 1 ))
-      if ! oh_switch_profile "$base" "$conv_id" "$_next"; then continue; fi
-      OH_WORKER_PROFILE="$_next"
+      local _reason; _reason="$(oh_classify_marker_reason "$OH_TURN_MARKER")"
+      if [[ "$_reason" == "quota" || "$_reason" == "wedge" ]]; then
+        oh_cooldown_set "$_failed_prof" "$_reason"
+      fi
+      local _next=""
+      while (( OH_CASCADE_IDX < ${#OH_WORKER_FALLBACKS[@]} )); do
+        local _cand="${OH_WORKER_FALLBACKS[$OH_CASCADE_IDX]}"
+        OH_CASCADE_IDX=$(( OH_CASCADE_IDX + 1 ))
+        if oh_cooldown_active "$_cand"; then continue; fi
+        _next="$_cand"; break
+      done
+      [[ -n "$_next" ]] || break
+      if ! oh_switch_profile "$base" "$conv_id" "$_next"; then _failed_prof="$_next"; continue; fi
+      OH_WORKER_PROFILE="$_next"; _failed_prof="$_next"
       if ! oh_send_message "$base" "$conv_id" "$prompt"; then continue; fi
       oh_spiral_reset
       OH_TURN_MARKER=""
       oh_poll_loop "$base" "$conv_id" "$poll" "$IDLE_TIMEOUT" "$TOTAL_TIMEOUT" "$_next"
     done
+    if oh_marker_is_capability_fail "$OH_TURN_MARKER"; then
+      local _last_reason; _last_reason="$(oh_classify_marker_reason "$OH_TURN_MARKER")"
+      if [[ "$_last_reason" == "quota" || "$_last_reason" == "wedge" ]]; then
+        oh_cooldown_set "$_failed_prof" "$_last_reason"
+      fi
+    fi
   fi
 }
 
@@ -194,7 +211,101 @@ run_cascade "$BASE" "$CONV" "glm" "do the task" >"$_cap"; final="$(tail -1 "$_ca
 [[ "$final" == "RALPH_ITER_OK" ]] && ok "E: skipped the failed switch, reached OK on next fallback" || bad "E: final '$final'"
 [[ "$(grep -c '^SWITCH ' "$DOUBLE_LOG")" -eq 2 ]] && ok "E: attempted both fallbacks' switch" || bad "E: switch attempts != 2"
 [[ "$OH_WORKER_PROFILE" == "opus" ]] && ok "E: worker is the surviving fallback 'opus'" || bad "E: OH_WORKER_PROFILE=$OH_WORKER_PROFILE"
-# restore real switch_profile is not needed (test ends here)
+# Override switch_profile with a logging double that always succeeds, for the
+# cooldown cases below (case E left it failing the first call).
+oh_switch_profile() { printf 'SWITCH %s\n' "$3" >>"$DOUBLE_LOG"; return 0; }
+
+# ─── 4. Cooldown taxonomy + persistence (Phase 2.1, ported from Homer) ────────
+echo "== oh_classify_marker_reason =="
+# quota signals
+for m in \
+  "RALPH_API_OFFLINE: HTTP 429 Too Many Requests" \
+  "RALPH_API_OFFLINE: rate limit exceeded" \
+  "RALPH_API_OFFLINE: insufficient balance for model" \
+  "RALPH_API_OFFLINE: z.ai error 1302 concurrency" ; do
+  r="$(oh_classify_marker_reason "$m")"
+  [[ "$r" == "quota" ]] && ok "quota: ${m:0:38}..." || bad "expected quota, got '$r' for: $m"
+done
+# wedge signals
+for m in \
+  "RALPH_BLOCKED: model emitted a reply but no tool call (not agentic-capable?)" \
+  "RALPH_BLOCKED: context too long for model openai/cp/foo" \
+  "RALPH_API_OFFLINE: read timed out" ; do
+  r="$(oh_classify_marker_reason "$m")"
+  [[ "$r" == "wedge" ]] && ok "wedge: ${m:0:38}..." || bad "expected wedge, got '$r' for: $m"
+done
+# transient (5xx) → NO cooldown
+for m in "RALPH_API_OFFLINE: HTTP 503 from gateway" "RALPH_API_OFFLINE: HTTP 500" ; do
+  r="$(oh_classify_marker_reason "$m")"
+  [[ "$r" == "transient" ]] && ok "transient: ${m:0:38}..." || bad "expected transient, got '$r' for: $m"
+done
+# none → no cooldown
+for m in "RALPH_ITER_OK" "RALPH_QUESTION" "RALPH_BLOCKED: jwt expired" ; do
+  r="$(oh_classify_marker_reason "$m")"
+  [[ "$r" == "none" ]] && ok "none: '$m'" || bad "expected none, got '$r' for: $m"
+done
+
+echo "== oh_cooldown_set / oh_cooldown_active (isolated state dirs) =="
+# Point both cooldown files at temp dirs so we never touch the real ~/.openhands.
+_CD_HOME="$(mktemp -d -t ralph-cd-home.XXXXXX)"
+_CD_WS="$(mktemp -d -t ralph-cd-ws.XXXXXX)"
+mkdir -p "$_CD_WS/.ralph"
+export OPENHANDS_HOME="$_CD_HOME"
+WORKSPACE="$_CD_WS"
+cleanup_cd() { rm -rf "$_CD_HOME" "$_CD_WS"; }
+trap 'cleanup; cleanup_cd' EXIT
+
+# A fresh profile is NOT cooling.
+oh_cooldown_active "glm" && bad "fresh profile reported as cooling" || ok "fresh profile is not cooling"
+
+# Setting a quota cooldown makes it active, and writes BOTH files.
+oh_cooldown_set "glm" "quota"
+oh_cooldown_active "glm" && ok "quota cooldown makes 'glm' active" || bad "quota cooldown not active"
+[[ -f "$_CD_HOME/cooldowns.json" ]] && ok "wrote SHARED ~/.openhands/cooldowns.json" || bad "shared file missing"
+[[ -f "$_CD_WS/.ralph/cooldowns.json" ]] && ok "wrote PER-PROJECT .ralph/cooldowns.json" || bad "project file missing"
+grep -q '"reason": "quota"' "$_CD_HOME/cooldowns.json" && ok "reason=quota persisted" || bad "reason not persisted"
+grep -q '"profile:glm"' "$_CD_HOME/cooldowns.json" && ok "keyed by profile:<name>" || bad "wrong key"
+
+# transient/none reasons are a NO-OP (no cooldown written).
+oh_cooldown_set "sonnet" "transient"
+oh_cooldown_active "sonnet" && bad "transient should NOT cool" || ok "transient is a no-op (no cooldown)"
+oh_cooldown_set "sonnet" "none"
+oh_cooldown_active "sonnet" && bad "none should NOT cool" || ok "none is a no-op (no cooldown)"
+
+# An EXPIRED cooldown is not active (write a past `until` by hand, then check).
+python3 - "$_CD_HOME/cooldowns.json" <<'PYEOF'
+import json,sys,time
+p=sys.argv[1]
+d=json.load(open(p))
+d["profile:expired"]={"until":time.time()-10,"reason":"quota","label":"expired"}
+json.dump(d,open(p,"w"))
+PYEOF
+oh_cooldown_active "expired" && bad "expired cooldown still active" || ok "expired cooldown is not active"
+
+echo "== cascade SKIPS a cooling fallback =="
+# Pre-cool 'sonnet'. Primary glm fails (wedge) → cascade must SKIP sonnet (cooling)
+# and land on opus. Verifies skip-cooled-targets (Homer parity).
+reset_log
+oh_cooldown_set "sonnet" "quota"   # sonnet is cooling
+OH_WORKER_FALLBACKS=("sonnet" "opus"); OH_CASCADE_IDX=0; OH_WORKER_PROFILE="glm"
+OH_FAKE_MARKERS=("RALPH_BLOCKED: model emitted a reply but no tool call (not agentic-capable?)" "RALPH_ITER_OK"); OH_FAKE_IDX=0
+run_cascade "$BASE" "$CONV" "glm" "do the task" >"$_cap"; final="$(tail -1 "$_cap")"
+[[ "$final" == "RALPH_ITER_OK" ]] && ok "F: reached OK after skipping cooled fallback" || bad "F: final '$final'"
+[[ "$OH_WORKER_PROFILE" == "opus" ]] && ok "F: landed on 'opus' (skipped cooling 'sonnet')" || bad "F: OH_WORKER_PROFILE=$OH_WORKER_PROFILE"
+grep -q "SWITCH sonnet" "$DOUBLE_LOG" && bad "F: should NOT have switched to cooling sonnet" || ok "F: never switched to cooling sonnet"
+grep -q "SWITCH opus" "$DOUBLE_LOG" && ok "F: switched to opus" || bad "F: did not switch to opus"
+
+# Clear cooldowns for the final exhaustion case.
+rm -f "$_CD_HOME/cooldowns.json" "$_CD_WS/.ralph/cooldowns.json"
+
+echo "== cascade COOLS the failed primary on quota =="
+reset_log
+OH_WORKER_FALLBACKS=("opus"); OH_CASCADE_IDX=0; OH_WORKER_PROFILE="glm"
+# glm hits quota, opus succeeds → glm must be cooled (5h).
+OH_FAKE_MARKERS=("RALPH_API_OFFLINE: HTTP 429 quota" "RALPH_ITER_OK"); OH_FAKE_IDX=0
+run_cascade "$BASE" "$CONV" "glm" "do the task" >"$_cap"
+oh_cooldown_active "glm" && ok "G: failed primary 'glm' was cooled (quota)" || bad "G: glm not cooled after quota fail"
+oh_cooldown_active "opus" && bad "G: surviving 'opus' should NOT be cooled" || ok "G: surviving fallback not cooled"
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"

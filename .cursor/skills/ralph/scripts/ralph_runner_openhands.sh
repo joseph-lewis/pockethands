@@ -771,6 +771,148 @@ oh_marker_is_capability_fail() {
   esac
 }
 
+# -------- PER_ROLE_CASCADE (Phase 2.1) — cooldowns (ported from Homer) ----------
+# Homer's multi-provider cascade persists a cooldown for a quota'd / wedged model
+# so it stays SKIPPED across iterations instead of being re-hammered every turn
+# (homer_runner.py _classify_error + _save_cooldowns; homer_cooldowns.sh). We port
+# that here, keyed by saved-profile NAME (the OH runner switches by NAME, not by
+# endpoint|model). Two files, merged on read (longest `until` wins), written to
+# both — IDENTICAL policy to Homer's shared-global + per-project split:
+#   * SHARED  ~/.openhands/cooldowns.json   — quota is account-wide, true for every
+#                                             project, so it's global (matches
+#                                             Homer's ~/.homer/cooldowns.json).
+#   * PROJECT <workspace>/.ralph/cooldowns.json — local inspection / back-compat.
+# Shape (keyed by "profile:<name>"):
+#   { "profile:<name>": {"until": <epoch>, "reason": "quota"|"wedge", "label": "<name>"} }
+# Durations (match Homer + your 24h→5h change): quota=5h, wedge=20m (a wedge is
+# payload-specific & may clear, so SHORT — just long enough to skip it this iter).
+OH_COOLDOWN_QUOTA_SEC="${OH_COOLDOWN_QUOTA_SEC:-18000}"   # 5h  (was 24h; matches the global change)
+OH_COOLDOWN_WEDGE_SEC="${OH_COOLDOWN_WEDGE_SEC:-1200}"    # 20m (matches Homer wedge_min default)
+
+# oh_cooldowns_global_path / oh_cooldowns_project_path: the two state files.
+oh_cooldowns_global_path()  { printf '%s/cooldowns.json' "${OPENHANDS_HOME:-$HOME/.openhands}"; }
+oh_cooldowns_project_path() { printf '%s/.ralph/cooldowns.json' "${WORKSPACE:-.}"; }
+
+# oh_classify_marker_reason <marker>: map a turn's terminal marker to a cooldown
+# reason, mirroring Homer's _classify_error taxonomy (quota|wedge|transient|none).
+#   quota     — 429 / rate-limit / quota / insufficient-balance / GLM 1302-1313.
+#               COOL the profile (5h) — it's out of budget, skip it going forward.
+#   wedge     — non-tool-call wedge OR context-overflow OR read/connect timeout.
+#               COOL the profile SHORT (20m) — payload-specific, may clear.
+#   transient — 5xx server error. NO cooldown (Homer same-target-retries these).
+#   none      — anything else (success/human-gate/permanent) — NO cooldown.
+# Pure (string match only). Echoes the reason word.
+oh_classify_marker_reason() {
+  local m="$1" low
+  low="$(printf '%s' "$m" | tr '[:upper:]' '[:lower:]')"
+  # quota — strongest signal first (body wins over a bare status, as in Homer).
+  case "$low" in
+    *" 429"*|*"http 429"*|*"rate limit"*|*"rate_limit"*|*quota*|\
+    *"insufficient balance"*|*"usage limit"*|*concurrency*)
+      printf 'quota'; return 0 ;;
+  esac
+  # GLM z.ai numeric quota/concurrency codes 1302..1313 (same family as Homer).
+  if printf '%s' "$m" | grep -Eq '\b(130[2-9]|131[0-3])\b'; then
+    printf 'quota'; return 0
+  fi
+  # wedge — non-tool-call / context-overflow / timeout (model hung or wrong tool).
+  case "$low" in
+    *"no tool call"*|*"context too long for model"*|*"timed out"*|*timeout*|\
+    *"connection refused"*|*"connection reset"*)
+      printf 'wedge'; return 0 ;;
+  esac
+  # transient — 5xx server error: retryable, NO cooldown (Homer policy).
+  case "$low" in
+    *" 500"*|*" 502"*|*" 503"*|*" 504"*|*"http 5"*) printf 'transient'; return 0 ;;
+  esac
+  printf 'none'
+}
+
+# oh_cooldown_active <profile>: return 0 iff <profile> is currently cooling in
+# EITHER state file (merged: a hit in either means skip). Tolerant — a missing or
+# corrupt file is "not cooling" (a flaky cooldown file must never wedge an iter,
+# same guarantee Homer makes in _read_cooldowns_file).
+oh_cooldown_active() {
+  local prof="$1" g p
+  g="$(oh_cooldowns_global_path)"; p="$(oh_cooldowns_project_path)"
+  python3 - "$prof" "$g" "$p" <<'PYEOF' 2>/dev/null
+import json, sys, time
+prof, gpath, ppath = sys.argv[1], sys.argv[2], sys.argv[3]
+key = f"profile:{prof}"
+now = time.time()
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+until = 0.0
+for d in (load(gpath), load(ppath)):
+    v = d.get(key)
+    if isinstance(v, dict):
+        try:
+            until = max(until, float(v.get("until") or 0))
+        except (TypeError, ValueError):
+            pass
+sys.exit(0 if until > now else 1)
+PYEOF
+}
+
+# oh_cooldown_set <profile> <reason>: persist a cooldown for <profile> to BOTH
+# state files (mirrors Homer's _save_cooldowns: per-project for inspection, global
+# so a sibling project skips the same dead account). Merge-on-write — never clobber
+# another key, and a longer existing `until` wins (never un-cool early). Duration
+# is reason-driven: quota=5h, wedge=20m, anything else is a no-op.
+oh_cooldown_set() {
+  local prof="$1" reason="$2" secs=0
+  case "$reason" in
+    quota) secs="$OH_COOLDOWN_QUOTA_SEC" ;;
+    wedge) secs="$OH_COOLDOWN_WEDGE_SEC" ;;
+    *)     return 0 ;;   # transient/none → no cooldown (Homer policy)
+  esac
+  local g p
+  g="$(oh_cooldowns_global_path)"; p="$(oh_cooldowns_project_path)"
+  mkdir -p "$(dirname "$g")" "$(dirname "$p")" 2>/dev/null || true
+  python3 - "$prof" "$reason" "$secs" "$g" "$p" <<'PYEOF' 2>/dev/null || true
+import json, os, sys, tempfile, time
+prof, reason, secs, gpath, ppath = sys.argv[1:6]
+key = f"profile:{prof}"
+until = time.time() + float(secs)
+entry = {"until": until, "reason": reason, "label": prof}
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+def merge_write(path):
+    d = load(path)
+    cur = d.get(key)
+    # Longest `until` wins — never shorten an existing (possibly longer) cooldown.
+    if isinstance(cur, dict):
+        try:
+            if float(cur.get("until") or 0) >= until:
+                return
+        except (TypeError, ValueError):
+            pass
+    d[key] = entry
+    tmp = tempfile.NamedTemporaryFile("w", dir=os.path.dirname(path) or ".",
+                                      delete=False, encoding="utf-8")
+    try:
+        json.dump(d, tmp, indent=2); tmp.flush(); os.fsync(tmp.fileno()); tmp.close()
+        os.replace(tmp.name, path)
+    except Exception:
+        try: os.unlink(tmp.name)
+        except OSError: pass
+        raise
+for pth in (gpath, ppath):
+    try: merge_write(pth)
+    except Exception: pass
+PYEOF
+}
+
 # -------- Poll the event stream until a marker / error / timeout --------
 oh_poll_loop() {
   local base="$1" conv_id="$2" poll="$3" idle_timeout="$4" total_timeout="$5" model="${6:-}"
@@ -1057,18 +1199,43 @@ print(m)
   # then reads that final marker. If the whole cascade is exhausted, the last
   # turn's marker stands (today's behaviour for the primary).
   if [[ -z "$OH_RESCUE_PROFILE" || "$OH_RESCUE_PROFILE" == "null" ]]; then
+    # The profile that just drove the turn (primary first, then each fallback).
+    local _failed_prof="$OH_WORKER_PROFILE"
     while oh_marker_is_capability_fail "$OH_TURN_MARKER" \
           && (( OH_CASCADE_IDX < ${#OH_WORKER_FALLBACKS[@]} )); do
-      local _next="${OH_WORKER_FALLBACKS[$OH_CASCADE_IDX]}"
-      OH_CASCADE_IDX=$(( OH_CASCADE_IDX + 1 ))
-      log "worker cascade: primary/fallback failed ($OH_TURN_MARKER) — switching to fallback #$OH_CASCADE_IDX '$_next' and retrying the same turn"
+      # COOLDOWN (Phase 2.1, ported from Homer): a quota/wedge failure cools the
+      # just-failed profile so it's SKIPPED across iters, not re-hammered every
+      # turn. transient(5xx)/none → no cooldown (Homer keeps the retry budget).
+      local _reason; _reason="$(oh_classify_marker_reason "$OH_TURN_MARKER")"
+      if [[ "$_reason" == "quota" || "$_reason" == "wedge" ]]; then
+        oh_cooldown_set "$_failed_prof" "$_reason"
+        log "worker cascade: cooled '$_failed_prof' (reason=$_reason) — skipped across iters until it clears"
+      fi
+
+      # Pick the next fallback that is NOT currently cooling (Homer skips cooled
+      # targets when choosing the next hop). Exhaust the list if all are cooling.
+      local _next=""
+      while (( OH_CASCADE_IDX < ${#OH_WORKER_FALLBACKS[@]} )); do
+        local _cand="${OH_WORKER_FALLBACKS[$OH_CASCADE_IDX]}"
+        OH_CASCADE_IDX=$(( OH_CASCADE_IDX + 1 ))
+        if oh_cooldown_active "$_cand"; then
+          log "worker cascade: fallback '$_cand' is cooling — skipping to next"
+          continue
+        fi
+        _next="$_cand"; break
+      done
+      [[ -n "$_next" ]] || { log "worker cascade: no un-cooled fallback remains — last marker stands"; break; }
+
+      log "worker cascade: primary/fallback failed ($OH_TURN_MARKER) — switching to fallback '$_next' and retrying the same turn"
       if ! oh_switch_profile "$base" "$conv_id" "$_next"; then
         log "worker cascade: switch_profile to '$_next' failed — trying next fallback (if any)"
+        _failed_prof="$_next"   # so a switch failure doesn't re-cool the prior profile
         continue
       fi
       # This fallback is now the worker for the rest of the iter; handback (if a
       # later spiral takeover fires) should return HERE, not to the dead primary.
       OH_WORKER_PROFILE="$_next"
+      _failed_prof="$_next"
       if ! oh_send_message "$base" "$conv_id" "$prompt"; then
         log "worker cascade: re-send under '$_next' failed — trying next fallback (if any)"
         continue
@@ -1079,6 +1246,16 @@ print(m)
       OH_TURN_MARKER=""
       oh_poll_loop "$base" "$conv_id" "$poll" "$IDLE_TIMEOUT" "$TOTAL_TIMEOUT" "$_next"
     done
+    # COOLDOWN: if the cascade ENDED on a capability failure (whole list
+    # exhausted or all remaining cooled), cool the last profile too so the next
+    # iter doesn't lead with a known-dead model.
+    if oh_marker_is_capability_fail "$OH_TURN_MARKER"; then
+      local _last_reason; _last_reason="$(oh_classify_marker_reason "$OH_TURN_MARKER")"
+      if [[ "$_last_reason" == "quota" || "$_last_reason" == "wedge" ]]; then
+        oh_cooldown_set "$_failed_prof" "$_last_reason"
+        log "worker cascade: cooled final profile '$_failed_prof' (reason=$_last_reason)"
+      fi
+    fi
   fi
   return 0
 }

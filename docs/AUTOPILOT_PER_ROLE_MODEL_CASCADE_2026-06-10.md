@@ -259,3 +259,87 @@ ralph_runner_openhands.sh  (cascade advance loop in oh_main)
   Once rebuilt, the worker cascade is live end-to-end. *(This rebuild is a
   user-impacting op on a multi-user server — left for an explicit go-ahead.)*
 
+
+---
+
+# Phase 2.1 — Cooldowns + error taxonomy (ported from Homer)
+
+**Why:** Phase 2's cascade was correct but *thin* — it advanced through fallbacks
+*within a single turn* but had **no cross-iteration memory**. A model that died on
+a quota/429 would be re-tried as the lead worker on the **very next iteration**,
+burn the turn failing, then cascade again — every iter, forever. Homer solved this
+long ago with a **cooldown / circuit-breaker** (`homer_runner.py` `_classify_error`
++ `_save_cooldowns`; `homer_cooldowns.sh`). The user's directive was explicit:
+*"REFER TO HOMER — we already do this."* Phase 2.1 ports Homer's behaviour into
+the OpenHands runner so a quota/wedge-dead profile is **skipped across iters**.
+
+## What it does
+
+1. **Error taxonomy** — `oh_classify_marker_reason <marker>` maps a turn's
+   terminal marker to one of Homer's reason words:
+   - `quota` — HTTP 429, `rate limit`, `quota`, `insufficient balance`,
+     `concurrency`, or a GLM z.ai numeric code `1302..1313`. **Cool 5h.**
+   - `wedge` — non-tool-call wedge, context-overflow, or read/connect timeout.
+     **Cool 20m** (payload-specific, may clear — short, like Homer's `wedge_min`).
+   - `transient` — 5xx server error. **No cooldown** (Homer same-target-retries
+     these; here the cascade just advances without cooling).
+   - `none` — success / question / human-gate / permanent. **No cooldown.**
+
+2. **Cooldown persistence** — `oh_cooldown_set <profile> <reason>` writes to **two**
+   files, exactly mirroring Homer's shared-global + per-project split:
+   - SHARED `~/.openhands/cooldowns.json` — quota is an account-wide fact, true
+     for every project, so it's global (Homer: `~/.homer/cooldowns.json`).
+   - PER-PROJECT `<workspace>/.ralph/cooldowns.json` — local inspection / back-compat.
+   Merge-on-write — never clobbers another key, and a **longer existing `until`
+   wins** (never un-cool early). Keyed by `profile:<name>` (the OH runner switches
+   by saved-profile NAME, not by `endpoint|model` like Homer).
+
+3. **Skip-cooled on advance** — `oh_cooldown_active <profile>` reads BOTH files
+   (a hit in either ⇒ cooling). When the cascade picks the next hop it **skips any
+   fallback currently cooling** and lands on the first live one; if all remaining
+   are cooling, the list is exhausted and the last marker stands.
+
+4. **Cool-and-advance** — on each failed turn the just-failed profile (primary or
+   fallback) is cooled by reason, then the next un-cooled fallback is tried. If the
+   whole cascade ends on a capability failure, the final profile is cooled too so
+   the next iter doesn't lead with a known-dead model.
+
+## Durations (env-overridable)
+
+- `OH_COOLDOWN_QUOTA_SEC` — default **18000** (5h). Matches the global 24h→5h
+  change made to Homer's recheck window.
+- `OH_COOLDOWN_WEDGE_SEC` — default **1200** (20m). Matches Homer's `wedge_min`.
+
+## Key files (Phase 2.1)
+
+- `.cursor/skills/ralph/scripts/ralph_runner_openhands.sh` — the cooldown helpers
+  (`oh_cooldowns_*_path`, `oh_classify_marker_reason`, `oh_cooldown_active`,
+  `oh_cooldown_set`) and the cool-and-skip wiring inside `oh_main`'s cascade loop.
+- `.cursor/skills/ralph/scripts/tests/test_worker_fallback_cascade.sh` — extended
+  to **55 assertions** (was 28): taxonomy truth table, persistence to both files,
+  no-op on transient/none, expired-cooldown handling, cascade-skips-a-cooling
+  fallback (case F), cascade-cools-the-failed-primary (case G).
+
+## Testing / Verification (Phase 2.1)
+
+- `bash test_worker_fallback_cascade.sh` → **PASS=55 FAIL=0**. Cooldown cases use
+  isolated `OPENHANDS_HOME` + `WORKSPACE` temp dirs so they never touch the real
+  `~/.openhands/cooldowns.json`.
+- `bash -n` clean on the runner + test.
+- The pre-existing `test_loop_fallback_models_plumbing.sh` failure
+  (`PROJECT_ROOT: unbound variable` when `_loop_inner.sh` is sourced bare) is
+  **unrelated** — verified identical with these changes stashed.
+
+## Inspecting / clearing cooldowns (ops)
+
+The OH runner reuses the same on-disk shape Homer's `homer_cooldowns.sh` prints,
+so a quota'd profile is visible as a `profile:<name>` entry with `reason` +
+`until` in `~/.openhands/cooldowns.json` (shared) and the project's
+`.ralph/cooldowns.json`. Delete either file (or the specific key) to un-cool early;
+entries self-expire at `until` regardless.
+
+## Still a fast-follow (unchanged from Phase 2)
+
+Oracle & Oracle-Prime fallback lists are persisted + plumbed through config, but
+their **runtime consumption** (Prime takeover walking its own fallback+cooldown
+chain) remains a fast-follow. Only the **Worker** cascade is wired end-to-end.
