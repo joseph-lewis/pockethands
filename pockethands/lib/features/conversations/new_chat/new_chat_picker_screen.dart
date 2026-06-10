@@ -12,13 +12,13 @@
 //      same recency logic as the home projects section (`sortReposByRecency`
 //      in home_body.dart) so the two surfaces always agree on order.
 //
-// Scope note: this iteration wires the project-row TAP → "open a new chat under
-// that project". Tapping a project navigates to the existing [NewChatScreen]
-// (carrying `repo` + `gitProvider`), which owns the branch picker
-// (`showNewChatBranchPicker`) — so "branch picker works" comes for free by
-// reusing that flow rather than duplicating it (§2.5 / §3 rule: reuse existing
-// new-chat path). The "New Project" row tap (the local-first flow, §2.6) lands
-// in a following tracker task and is still rendered without an onTap here.
+// Scope note: project rows TAP → "open a new chat under that project" via the
+// existing [NewChatScreen] (carrying `repo` + `gitProvider`), which owns the
+// branch picker (`showNewChatBranchPicker`) — so "branch picker works" comes
+// for free by reusing that flow rather than duplicating it (§2.5 / §3 rule:
+// reuse existing new-chat path). The always-visible "New Project" row TAP enters
+// the LOCAL-FIRST flow (§2.6) by pushing [NewLocalProjectScreen]; the working
+// local-repo chat that screen leads into is built by the following §2.6 tasks.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,6 +33,7 @@ import '../../projects/git_repositories_service.dart';
 import '../../projects/repository.dart';
 import '../../settings/linked_providers/linked_providers_controller.dart';
 import 'new_chat_screen.dart';
+import 'new_local_project_screen.dart';
 
 /// The page opened from the Home "New chat" button. A pushed go_router
 /// route (registered in `app.dart`) so the device/app back button returns
@@ -87,8 +88,17 @@ class NewChatPickerScreen extends ConsumerWidget {
         projects: orderedRepos,
         loading: reposLoading,
         onSelectProject: (repo) => _openNewChatUnder(context, repo),
+        onNewProject: () => _enterLocalFirstFlow(context),
       ),
     );
+  }
+
+  /// Enter the LOCAL-FIRST new-project flow (§2.6). Pushes
+  /// [NewLocalProjectScreen] — the landing page that introduces the local-first
+  /// project and (in the following §2.6 tasks) leads into a working chat backed
+  /// by a local git repo with no remote. A pushed route so back returns here.
+  static void _enterLocalFirstFlow(BuildContext context) {
+    GoRouter.of(context).pushNamed(NewLocalProjectScreen.routeName);
   }
 
   /// Open a new chat under [repo]. Reuses the existing new-chat path: push the
@@ -133,6 +143,7 @@ class NewChatPickerView extends StatefulWidget {
     required this.projects,
     this.loading = false,
     this.onSelectProject,
+    this.onNewProject,
   });
 
   /// Projects already sorted most-recently-changed (see [sortReposByRecency]).
@@ -146,6 +157,12 @@ class NewChatPickerView extends StatefulWidget {
   /// [NewChatScreen], which owns the branch picker). Optional so the pure view
   /// can be widget-tested without a router; a null handler makes rows inert.
   final void Function(Repository repo)? onSelectProject;
+
+  /// Invoked when the user taps the always-visible "New Project" row. The screen
+  /// supplies a handler that enters the local-first flow (§2.6) by pushing
+  /// [NewLocalProjectScreen]. Optional so the pure view can be widget-tested
+  /// without a router; a null handler makes the row inert.
+  final VoidCallback? onNewProject;
 
   /// Stable key for the search field.
   static const searchFieldKey = ValueKey('new-chat-picker-search');
@@ -211,7 +228,7 @@ class _NewChatPickerViewState extends State<NewChatPickerView> {
           child: ListView(
             children: [
               // ALWAYS visible — never filtered out by search (§2.5).
-              const _NewProjectRow(),
+              _NewProjectRow(onTap: widget.onNewProject),
               const Divider(height: 1),
               if (widget.loading && widget.projects.isEmpty)
                 const Padding(
@@ -242,17 +259,21 @@ class _NewChatPickerViewState extends State<NewChatPickerView> {
   }
 }
 
-/// The always-visible "New Project" row at the top of the project list. Tap
-/// destination (the local-first flow, §2.6) is wired by a following §2.5
-/// tracker task; rendered here as the persistent entry point.
+/// The always-visible "New Project" row at the top of the project list. Tapping
+/// it enters the local-first flow (§2.6) via [onTap] (the screen pushes
+/// [NewLocalProjectScreen]). A null [onTap] leaves the row inert (used by the
+/// pure-view widget tests).
 class _NewProjectRow extends StatelessWidget {
-  const _NewProjectRow();
+  const _NewProjectRow({this.onTap});
+
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return ListTile(
       key: NewChatPickerView.newProjectRowKey,
+      onTap: onTap,
       leading: Icon(Icons.add_circle_outline, color: scheme.primary),
       title: Text(
         'New Project',

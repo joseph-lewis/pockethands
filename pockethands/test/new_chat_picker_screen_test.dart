@@ -198,4 +198,46 @@ void main() {
       expect(picked, isNull);
     });
   });
+
+  // Tracker (§2.5): "Tapping 'New Project' enters the local-first flow (2.6)."
+  // The row taps a SEPARATE handler (onNewProject) from the project rows; the
+  // screen wires that handler to push NewLocalProjectScreen.
+  group('NewChatPickerView New Project tap (§2.5 → §2.6)', () {
+    testWidgets('tapping the New Project row invokes onNewProject',
+        (tester) async {
+      var entered = 0;
+      Repository? picked;
+      await tester.pumpWidget(_host(
+        NewChatPickerView(
+          projects: const [Repository(fullName: 'octocat/alpha')],
+          onSelectProject: (repo) => picked = repo,
+          onNewProject: () => entered++,
+        ),
+      ));
+
+      await tester.tap(find.byKey(NewChatPickerView.newProjectRowKey));
+      await tester.pumpAndSettle();
+
+      // Entering the local-first flow fires its own handler exactly once and
+      // never the project-select handler.
+      expect(entered, 1);
+      expect(picked, isNull);
+    });
+
+    testWidgets('the New Project row is inert when onNewProject is null',
+        (tester) async {
+      // The pure view must tolerate a null handler (used by layout tests) — a
+      // tap simply does nothing, no exception.
+      await tester.pumpWidget(_host(
+        const NewChatPickerView(
+          projects: [Repository(fullName: 'octocat/alpha')],
+        ),
+      ));
+
+      await tester.tap(find.byKey(NewChatPickerView.newProjectRowKey));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
