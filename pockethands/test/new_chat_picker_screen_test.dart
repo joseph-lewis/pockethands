@@ -13,6 +13,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pockethands/features/conversations/new_chat/new_chat_picker_screen.dart';
+import 'package:pockethands/features/home/home_body.dart' show sortReposByRecency;
+import 'package:pockethands/features/projects/app_conversation.dart';
 import 'package:pockethands/features/projects/repository.dart';
 
 Widget _host(Widget child) => MaterialApp(home: Scaffold(body: child));
@@ -148,6 +150,99 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       // New Project is available even during the first load.
       expect(find.byKey(NewChatPickerView.newProjectRowKey), findsOneWidget);
+    });
+  });
+
+  // Tracker (§2.5): "Project sort matches the home page's recency ordering."
+  //
+  // The picker (NewChatPickerScreen) does NOT reimplement the sort — it calls
+  // the exported reuse hook `sortReposByRecency` (new_chat_picker_screen.dart
+  // :81), which delegates to the SAME private `_HomeContent._sortReposByRecency`
+  // the home body uses for its projects list (home_body.dart:981 → :938). These
+  // tests pin the contract that hook enforces, so the two surfaces can never
+  // drift: a project with a more-recent chat floats up, repos with no chat keep
+  // the server order behind those that do.
+  group('Project sort matches home recency ordering (§2.5)', () {
+    AppConversation chat(String repo, DateTime at) =>
+        AppConversation(id: repo, title: repo, selectedRepository: repo, lastUpdatedAt: at);
+
+    test('a more-recently-chatted project floats above an older one', () {
+      // Server order is alpha, beta; beta has the newer chat → beta first.
+      const repos = [
+        Repository(fullName: 'octocat/alpha'),
+        Repository(fullName: 'octocat/beta'),
+      ];
+      final chats = [
+        chat('octocat/alpha', DateTime.utc(2026, 6, 1)),
+        chat('octocat/beta', DateTime.utc(2026, 6, 9)),
+      ];
+
+      final ordered = sortReposByRecency(repos, chats);
+
+      expect(ordered.map((r) => r.fullName).toList(),
+          ['octocat/beta', 'octocat/alpha']);
+    });
+
+    test('projects with a chat sort above projects with none', () {
+      // gamma has no chat, so it sinks below the two that do; among those two,
+      // the newer chat (beta) leads. Server order (alpha, beta, gamma) only
+      // breaks ties — here it keeps gamma last.
+      const repos = [
+        Repository(fullName: 'octocat/alpha'),
+        Repository(fullName: 'octocat/beta'),
+        Repository(fullName: 'octocat/gamma'),
+      ];
+      final chats = [
+        chat('octocat/alpha', DateTime.utc(2026, 5, 1)),
+        chat('octocat/beta', DateTime.utc(2026, 6, 9)),
+      ];
+
+      final ordered = sortReposByRecency(repos, chats);
+
+      expect(ordered.map((r) => r.fullName).toList(),
+          ['octocat/beta', 'octocat/alpha', 'octocat/gamma']);
+    });
+
+    test('with no chats the server order is preserved unchanged', () {
+      const repos = [
+        Repository(fullName: 'octocat/alpha'),
+        Repository(fullName: 'octocat/beta'),
+      ];
+
+      final ordered =
+          sortReposByRecency(repos, const <AppConversation>[]);
+
+      expect(ordered.map((r) => r.fullName).toList(),
+          ['octocat/alpha', 'octocat/beta']);
+    });
+
+    testWidgets('the picker view renders projects in that recency order',
+        (tester) async {
+      // End-to-end for the acceptance line: feed the picker the SAME hook the
+      // home body uses and assert the rendered order matches. beta (newer chat)
+      // must sit above alpha, exactly as Home would show them.
+      const repos = [
+        Repository(fullName: 'octocat/alpha'),
+        Repository(fullName: 'octocat/beta'),
+      ];
+      final chats = [
+        chat('octocat/alpha', DateTime.utc(2026, 6, 1)),
+        chat('octocat/beta', DateTime.utc(2026, 6, 9)),
+      ];
+      final ordered = sortReposByRecency(repos, chats);
+
+      await tester.pumpWidget(_host(NewChatPickerView(projects: ordered)));
+
+      final betaY = tester
+          .getTopLeft(find.byKey(
+              const ValueKey('new-chat-picker-project-octocat/beta')))
+          .dy;
+      final alphaY = tester
+          .getTopLeft(find.byKey(
+              const ValueKey('new-chat-picker-project-octocat/alpha')))
+          .dy;
+      expect(betaY, lessThan(alphaY),
+          reason: 'picker order must match the home recency ordering');
     });
   });
 
