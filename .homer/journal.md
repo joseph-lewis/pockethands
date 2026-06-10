@@ -5,6 +5,14 @@
 
 ## Entries
 
+### iter-047 @ 2026-06-10 18:18
+- Task picked: T-FINAL2 — /docs summary + mark PRD status complete
+- Result: success
+- Tests: pass (detect_cache_store_test 12/12; flutter analyze clean)
+- Lint: pass
+- Sentinel: skipped
+- Files changed: pockethands/docs/FIVE_BUG_FIX_SUMMARY_2026-06-09.md (new), .homer/tracker.md
+
 ### iter-009 @ 2026-06-09 15:30
 - Task picked: T1.1 — Pin real ungated GGUF URLs in catalog.json (verify each 200)
 - Result: success

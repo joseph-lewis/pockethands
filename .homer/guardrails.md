@@ -384,6 +384,14 @@ Once Marionette `get_interactive_elements` or `take_screenshots` confirms the as
 
 **Rule:** The serialization layer is DONE and analyze-clean. Do NOT re-read the detect services to "understand" — write `detect_cache_store.dart` FIRST (copy `last_used_model_store.dart`'s shape), then wire the two providers, then test. STOP READING, START WRITING.
 
+### [2026-06-10 18:20] T-FINAL2 LESSON — Docs/summary tasks: check if the file already exists before "implementing" it
+
+**Trigger:** Worker stalled 4 rounds on T-FINAL2 without committing, even though `pockethands/docs/FIVE_BUG_FIX_SUMMARY_2026-06-09.md` already existed as an untracked file (created in a prior iter).
+
+**Root cause:** Worker kept reading the PRD and task description without checking `git status --porcelain` first. The summary doc was complete; only missing steps were (1) check the tracker box, (2) commit.
+
+**Rule going forward (HARD):** For documentation/summary tasks, ALWAYS run `git status --porcelain` first. If the file is listed as untracked (`??`) or modified, the PRIOR iter already wrote it — your only job is: (a) verify content looks reasonable (one quick read), (b) flip the tracker box, (c) `git add -f .homer/tracker.md .homer/journal.md .homer/guardrails.md && git add <doc-file> && git commit`. Do NOT re-read the PRD for a docs task when the output file already exists.
+
 ### [2026-06-10 18:08] T5-SMOKE FIX — When a provider is wrapped with a new dependency (T5.3 cache), ALL existing tests for widgets that use that provider must override the NEW dependency too
 
 **Trigger:** `install_app_bar_action_test.dart` 4 tests failing — `apk-install-button` key found 0 widgets after T5.3 introduced `detectCacheStoreProvider` into `apkDetectProvider`.
