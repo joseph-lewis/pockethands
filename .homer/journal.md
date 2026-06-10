@@ -189,6 +189,15 @@
 - Commit: (this iter)
 - Result: success
 
+## iter-036 — 2026-06-10 16:33 — T3.5 + T3.4 + Bug3 smoke gates
+- Task: T3.5 — Build + deploy patches-v70 to WSL (agent-config-sync DELETE endpoint). T3.4 design FLAG. Bug3 smoke gates.
+- Changes: Built pockethands-openhands:e3d9abf-patches-v70 FROM v69 (COPY router.py with DELETE /last-sync-status, smoke RUN python3 asserts route registered). Updated BOTH ~/.config/systemd/user/openhands-app.service AND ~/openhands-app.env to v70 (critical: EnvironmentFile overrides Environment= so both must be updated). Service restarted, active, running v70.
+- Verify: docker inspect confirms v70; `docker exec openhands-app python3` AST check confirms DELETE route present; Mac curl returns 401 (expected, server up); flutter analyze clean; agent_config_sync 32/32 + service 5/5 tests pass.
+- Root cause resolved: openhands-app.env had uncommented `POCKETHANDS_IMAGE=v69` which overrode the service file's `Environment=v70` (EnvironmentFile loads after Environment=, so it wins).
+- Guardrail lesson added: always update BOTH the .service file AND openhands-app.env when deploying.
+- Commit: bed9efbd
+- Result: success
+
 ## iter-035 - 2026-06-10 16:11 - T3.2 (clear stale status, acceptance-only)
 - Task: T3.2 - Clear the user's stale status (best-effort).
 - Finding: ACCEPTANCE-ONLY task, no new code. T3.1 (commit fcc710b6) already delivers both paths: clearLastSyncStatus() maps 200->success clear (redeployed server) AND 405->graceful local clear (old server). Both flip hasNeverSynced:true + clear the result so 'Errors: 1' is no longer a dead-end - exactly T3.2's acceptance.
