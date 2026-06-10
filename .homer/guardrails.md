@@ -279,3 +279,16 @@ git commit -m "homer(iter-NNN): ..."
 2. Flip the tracker checkbox(es): `edit_file` on `.homer/tracker.md`.
 3. Commit: `git add -f .homer/tracker.md .homer/journal.md && git add <source-files> && git commit -m "homer(iter-NNN): ..."`.
 No more source file reads needed. The implementation is done. Move on.
+
+### [2026-06-10 16:05] T2-E2E LESSON — Marionette confirmed chips LIVE; STOP re-investigating, flip boxes + commit
+
+**Trigger:** T2-E2E. Worker (and 3 Prime takeovers) spent ~35 rounds re-connecting Marionette, re-running `get_interactive_elements`, and re-reading push_notification_service.dart WITHOUT flipping a single tracker box or committing — even though the verification was already COMPLETE and documented.
+
+**The verification IS done (do not redo it):**
+- Live app (VM URI from `.homer/flutter-run.log`, NOT the stale `/tmp/marionette_vm_uri.txt`) shows multiple `ide-chat-tool-chip` Container keys: `🔧 Read` + collapsed `tool result`. ZERO raw `[tool: Read]` EditableText. → T2.2 chips PASS on emulator.
+- Home Recent chats list renders synced chats. → screenshot `2026-06-09-bug2-tool-chips-1.png` + `2026-06-09-bug2-home-recents-1.png`.
+- Push-driven invalidate is code-verified: `push_notification_service.dart:863` `ref.invalidate(homeSyncedIdeChatsProvider(baseUrl))` in `_onPush`. Live upload-POST needs an IDE-user JWT (the `e2e_jwt` returns 401 on `/ide-chats/upload`) — that's an auth-scope limitation, NOT a code bug. Freshness path is unit/code-verified.
+- Deep-link: `adb am start gocode://ide-chat/<id>` does NOT resolve (the app uses FCM-data routing via `kIdeChatRouteName`, not an Android VIEW intent filter). Flutter deep-link unit tests already pass 18/18. Live FCM-tap deferred — env limitation, code-verified.
+- The E2E report already documents Bug 2 as ✅ PASS with these exact caveats.
+
+**Rule going forward (HARD):** For an E2E task, once Marionette has CONFIRMED the assertion (keys present in the live tree) AND the report documents it, the verification gate is SATISFIED. Do NOT reconnect Marionette "to be sure", do NOT re-POST to the upload endpoint, do NOT retry the adb deep-link. The ONLY remaining work is: (1) flip the verified tracker boxes (`sed -i '' 'N,Ms/^- \[ \]/- [x]/'`), (2) `git add -f .homer/tracker.md` + `git commit`, (3) exit HOMER_ITER_OK. Env-limited sub-steps (upload-JWT, FCM-tap) are flagged in the report as code-verified — they do NOT block the box flip.
